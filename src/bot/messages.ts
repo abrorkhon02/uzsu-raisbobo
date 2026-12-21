@@ -1,8 +1,8 @@
-import { Composer, type InlineKeyboard } from 'grammy';
+import { Composer, GrammyError, type InlineKeyboard } from 'grammy';
 import type { Message, MessageEntity, UserFromGetMe } from 'grammy/types';
 import { TIER_RANK, type Access, type Tier } from '../access';
 import { accessSummary } from '../accessRegister';
-import { MAX_MESSAGE_CHARS, type Assistant, type Reply } from '../assistant';
+import { MAX_MESSAGE_CHARS, type Assistant, type Reply, type SummaryReply } from '../assistant';
 import { sendBrief } from '../brief/send';
 import type { BriefProvider } from '../brief/types';
 import { berlinDate, type Clock } from '../clock';
@@ -24,13 +24,14 @@ import { resolveStatusReply, type StatusAudience, type StatusReply } from '../st
 import type { AnswerRank, MemberRequestOutcome, Store } from '../store/types';
 import type { SpendLedger } from '../model/spend';
 import { MEMBER_VOICE_PER_DAY, type Transcriber } from '../model/transcribe';
+import { SUMMARY_PRIVATELY, SUMMARY_SEND_FAILED } from '../summaries/chatSummaries';
 import { truncate, type Pick, type Sleep } from '../text';
 import { closePings, newTurnPings, type TurnFacts } from '../tools/runner';
 import type { KeyedLock } from '../keyedLock';
 import { createLiveStatus, type LiveStatusHandle } from './liveStatus';
 import type { GroupAnswers } from './answers';
 import { askAssistant, SILENT_STATUS } from './answerTurn';
-import type { AnswerDelivery, DeliveryPlacement, DeliveryResult, OriginAudience, PrivateAudience } from './answerDelivery';
+import type { AnswerDelivery, DeliveryPlacement, DeliveryRequest, DeliveryResult, OriginAudience, PrivateAudience } from './answerDelivery';
 import { keepAnswer, type KeepDeps, type KeepRow } from './keepAnswer';
 import { candidateOf, carriesFile, precheck, prepareFile, requestCandidate, totalBytesRefusal, turnBytesRefusal, VOICE_MARKER, memoryText, forwardLabel, isForwarded, isUploadedVideo, type Candidate, type FileFetcher } from './attachments';
 import { carriesVoice, hearVoice, requestVoice, voiceOf, type VoiceCandidate, type VoiceGate } from './voice';
@@ -892,6 +893,35 @@ function sender(turn: Turn, record = true): (reply: string | null) => Promise<vo
   };
 }
 
+/**
+ * Sends a chat summary, or a line about one, through the delivery authority with its provenance: a summary or a list of
+ * keys goes under a summary audience, which re-checks the asker's standing and summary scope on every attempt; a line that
+ * discloses no chat goes to the origin or to the asker privately. A private send is announced in the asking group only
+ * once Telegram confirmed it. A stopped delivery says nothing. Summaries are never kept in chat memory.
+ */
+async function summarySender(turn: Turn, reply: SummaryReply): Promise<void> {
+  const { options } = turn;
+  const here = reply.placement === 'here';
+  const request = (): DeliveryRequest => {
+    const placement = here ? placementOf(turn) : {};
+    if (reply.targetIds.length > 0) {
+      return { audience: { kind: 'summary', askerId: reply.askerId, originId: reply.originId, targetIds: reply.targetIds, rank: reply.rank }, payload: { kind: 'summary', text: reply.text }, placement };
+    }
+    const audience = here ? audienceOf(turn) : ({ kind: 'private', userId: reply.askerId, rank: reply.rank } satisfies PrivateAudience);
+    return { audience, payload: { kind: 'text', text: reply.text }, placement };
+  };
+  const result = await options.delivery.deliver(request());
+  if (here) {
+    for (const { messageId } of result.acknowledged) if (!turn.isPrivate) options.answers?.add(turn.placement.chatId, messageId);
+    rethrow(result);
+    return;
+  }
+  const note = sender(turn, false);
+  if (result.state === 'complete' && result.acknowledged.length > 0) return note(SUMMARY_PRIVATELY);
+  if (result.state === 'failed') return note(result.error instanceof GrammyError && result.error.error_code === 403 ? SUMMARY_SEND_FAILED : reply.failedText);
+  if (result.state === 'unknown') return note(reply.failedText);
+}
+
 /** Sends one message written in the bot's own HTML (a start line, the access summary), split to Telegram's limit; the first part refused stops the rest. */
 function htmlSender(turn: Turn): (html: string) => Promise<void> {
   return async (html) => {
@@ -909,6 +939,7 @@ function replySender(turn: Turn, tier: 'exec' | 'member'): (reply: Reply | null)
   return async (reply) => {
     if (reply === null) return;
     if (reply.kind === 'fixed') return sender(turn, reply.record !== false)(reply.text);
+    if (reply.kind === 'summary') return summarySender(turn, reply);
     const register = tier === 'exec' && turn.facts.pings?.closed !== true ? turn.facts.pings : undefined;
     const links: LinkPolicy = {
       telegram: withBotUsername(options.linkTargets, ctx.me.username),

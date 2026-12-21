@@ -113,12 +113,12 @@ async function runTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: Path)
   const answerTier: AnswerTier = path.tier;
   const keep = { tier: answerTier, rank, row: { chatId: userId, threadId: null, chatTitle: null, replyTo: questionId, askerId: userId } };
   const { shown, kept } =
-    reply.kind === 'fixed'
+    reply.kind !== 'model'
       ? { shown: { markdown: reply.text, sources: [] }, kept: await keepAnswer(deps, { ...keep, page: null }) }
       : await modelAnswer(deps, input, reply, facts, keep);
   const answerId = await store.allocateChatMessageId(userId);
   const answeredAt = clock();
-  if (reply.kind === 'model' || reply.record !== false) await kept.record(answerId, shown.markdown, true);
+  if (reply.kind === 'model' || (reply.kind === 'fixed' && reply.record !== false)) await kept.record(answerId, shown.markdown, true);
   return { kind: 'answered', question, answer: { id: answerId, at: answeredAt, ...shown }, rank };
 }
 

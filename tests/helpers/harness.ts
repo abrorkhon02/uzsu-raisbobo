@@ -159,6 +159,8 @@ export interface Harness {
   storeCalls: string[];
   /** Every 429 wait the app asked for, in ms (tests never actually wait). */
   sleeps: number[];
+  /** Runs `hook` during every 429 wait, before the wait ends; null removes it. */
+  duringSleep(hook: (() => void | Promise<void>) | null): void;
   /** The person loses access: out of the group, and the membership cache has run out. */
   revoke(who: (typeof TG)[keyof typeof TG]): void;
   /** Moves the clock forward and runs one sweep, as the minute timer does. */
@@ -242,6 +244,7 @@ export async function createHarness(options: HarnessOptions = {}): Promise<Harne
   tg.allowHtml = true;
   if (options.door) tg.setStatus(options.door.memberChatId, TG.admin.id, 'administrator');
   const sleeps: number[] = [];
+  let sleepHook: (() => void | Promise<void>) | null = null;
   const model = new ScriptedModel();
   const linear = new FakeLinear();
   const linearClient = options.linearClient ?? linear;
@@ -266,9 +269,9 @@ export async function createHarness(options: HarnessOptions = {}): Promise<Harne
     clock: () => now.value,
     random: options.random ?? (() => 0),
     botInfo: BOT_INFO,
-    sleep: (ms) => {
+    sleep: async (ms) => {
       sleeps.push(ms);
-      return Promise.resolve();
+      await sleepHook?.();
     },
     transport: tg.transformer,
     fetchFile: tg.fetchFile,
@@ -349,6 +352,9 @@ export async function createHarness(options: HarnessOptions = {}): Promise<Harne
     rawStore,
     storeCalls: failable.calls,
     sleeps,
+    duringSleep: (hook) => {
+      sleepHook = hook;
+    },
     revoke,
     advance,
     press,

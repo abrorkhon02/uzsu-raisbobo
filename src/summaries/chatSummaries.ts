@@ -34,7 +34,7 @@ export interface ResolvedSummaryTarget extends SummaryTarget {
 
 export type TargetResolution =
   | { kind: 'found'; target: ResolvedSummaryTarget }
-  | { kind: 'ambiguous'; keys: string[] }
+  | { kind: 'ambiguous'; keys: string[]; chatIds: number[] }
   | { kind: 'none' };
 
 /** Lowercase letters and digits only, separated by single spaces. */
@@ -115,12 +115,12 @@ export async function resolveSummaryTarget(
   const lower = trimmed.toLowerCase();
   const keyMatches = await allowed(register.groups.filter((group) => group.key === lower));
   if (keyMatches.length === 1) return { kind: 'found', target: targetOf(keyMatches[0]!) };
-  if (keyMatches.length > 1) return { kind: 'ambiguous', keys: keyMatches.map((group) => group.key) };
+  if (keyMatches.length > 1) return { kind: 'ambiguous', keys: keyMatches.map((group) => group.key), chatIds: keyMatches.map((group) => group.chatId) };
 
   const parsed = parseBranchTeam(trimmed);
   if (parsed !== null) {
     const matches = await allowed(register.groups.filter((group) => group.branch === parsed.branch && group.team === parsed.team));
-    if (matches.length > 1) return { kind: 'ambiguous', keys: matches.map((group) => group.key) };
+    if (matches.length > 1) return { kind: 'ambiguous', keys: matches.map((group) => group.key), chatIds: matches.map((group) => group.chatId) };
     if (matches.length === 1) return { kind: 'found', target: targetOf(matches[0]!) };
   }
 
@@ -131,7 +131,7 @@ export async function resolveSummaryTarget(
     if (title === undefined || !titleMatches(title, trimmed)) continue;
     if (await canSummarise(group)) titleMatchesFound.push({ group, title });
   }
-  if (titleMatchesFound.length > 1) return { kind: 'ambiguous', keys: titleMatchesFound.map((entry) => entry.group.key) };
+  if (titleMatchesFound.length > 1) return { kind: 'ambiguous', keys: titleMatchesFound.map((entry) => entry.group.key), chatIds: titleMatchesFound.map((entry) => entry.group.chatId) };
   if (titleMatchesFound.length === 1) {
     const found = titleMatchesFound[0]!;
     return { kind: 'found', target: targetOf(found.group, found.title) };

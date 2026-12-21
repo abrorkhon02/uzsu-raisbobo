@@ -1,4 +1,4 @@
-import { Bot, GrammyError, type BotConfig, type Transformer } from 'grammy';
+import { Bot, type BotConfig, type Transformer } from 'grammy';
 import type { UserFromGetMe } from 'grammy/types';
 import { Access } from './access';
 import { AnswerDelivery } from './bot/answerDelivery';
@@ -383,18 +383,6 @@ export function createApp(options: AppOptions): App {
         );
       } catch {
         return false;
-      }
-    },
-    sendPrivate: async (userId, text) => {
-      try {
-        await bot.api.sendMessage(userId, text, { link_preview_options: { is_disabled: true } });
-        return 'sent';
-      } catch (error) {
-        logError(logger, error, 'summary_send_failed');
-        const record = error as { error_code?: unknown; status?: unknown; code?: unknown } | null;
-        const forbidden =
-          error instanceof GrammyError ? error.error_code === 403 : record?.error_code === 403 || record?.status === 403 || record?.code === 403;
-        return forbidden ? 'blocked' : 'failed';
       }
     },
     filterSummary: filterSummaryText,

@@ -17,8 +17,8 @@ import { normalizeTurnUrl } from './format/links';
 import { BRIEF_BLOCK, currentMessageLabel, HISTORY_NOTICE, memberMessageLabel, memberPreamble, preamble, NOT_DONE_PREFIX, RECALL_BLOCK, RECENT_BLOCK } from './model/prompt';
 import { maxRequestCostMicroUsd, type SpendLedger } from './model/spend';
 import { containsEmail } from './notion/write';
-import type { MemberRequestOutcome, SpendPool, Store } from './store/types';
-import { canSummariseGroup, collectSummaryMaterial, loadSummaryRoles, redact, resolveSummaryTarget, SUMMARY_DENIED, SUMMARY_MAX_CHARS, SUMMARY_PRIVATELY, SUMMARY_SEND_FAILED, SUMMARY_UNREACHABLE, type ResolvedSummaryTarget, type SummaryMaterial, type TargetResolution } from './summaries/chatSummaries';
+import type { AnswerRank, MemberRequestOutcome, SpendPool, Store } from './store/types';
+import { canSummariseGroup, collectSummaryMaterial, loadSummaryRoles, redact, resolveSummaryTarget, SUMMARY_DENIED, SUMMARY_MAX_CHARS, SUMMARY_UNREACHABLE, type ResolvedSummaryTarget, type SummaryMaterial, type TargetResolution } from './summaries/chatSummaries';
 import { summaryPlacement } from './summaries/scope';
 import { truncate, type Pick } from './text';
 import { CALENDAR_TOOL_NAMES, inputSchemas, isToolName, LINEAR_WRITE_TOOLS, mailTools, TOOLS } from './tools/definitions';
@@ -54,7 +54,28 @@ const HOUR_MS = 60 * 60 * 1000;
 
 /** What goes back to the asker: a fixed line (plain text) or the model's answer with the pages it drew on. */
 /** `record: false` keeps a fixed line out of chat memory. `code: true` marks the answer of `ask_code`, delivered under its output guard. */
-export type Reply = { kind: 'fixed'; text: string; record?: false } | { kind: 'model'; text: string; sources: AnswerSource[]; turnUrls: ReadonlySet<string>; code?: true };
+export type Reply =
+  | { kind: 'fixed'; text: string; record?: false }
+  | { kind: 'model'; text: string; sources: AnswerSource[]; turnUrls: ReadonlySet<string>; code?: true }
+  | SummaryReply;
+
+/**
+ * A chat summary, or a line about one (a denial, a failure, a list of ambiguous keys), with where it came from and whom it
+ * concerns, so delivery can judge it on its own: never kept in chat memory. `targetIds` are the chats whose content or keys
+ * the text discloses; empty for a line that discloses none. `placement` is `private` when the asker gets it in their own
+ * private chat and the asking group only a pointer.
+ */
+export interface SummaryReply {
+  kind: 'summary';
+  text: string;
+  askerId: number;
+  originId: number;
+  rank: AnswerRank;
+  targetIds: readonly number[];
+  placement: 'here' | 'private';
+  /** The line the asking group gets when the private send failed for another reason than a blocked chat. */
+  failedText: string;
+}
 
 export interface ModelChoice {
   model: string;
@@ -137,14 +158,9 @@ export interface AssistantOptions {
   probeChat?: (chatId: number) => Promise<boolean>;
   /** Whether a user is a member of a chat right now (Telegram getChatMember); a failed check is false. */
   probeMember?: (chatId: number, userId: number) => Promise<boolean>;
-  /** Sends a plain-text private message to a person; distinguishes a blocked or unstarted chat from other failures. */
-  sendPrivate?: (userId: number, text: string) => Promise<PrivateSendOutcome>;
   /** Applies the plain-text link filter to delivered summaries, on the in-place and private paths alike. */
   filterSummary: (text: string) => string;
 }
-
-/** The outcome of one private send: delivered, refused with 403 (blocked or chat not started), or any other failure. */
-export type PrivateSendOutcome = 'sent' | 'blocked' | 'failed';
 
 export interface Question {
   text: string;
@@ -522,6 +538,7 @@ export class Assistant {
               return null;
             }
             if (!Array.isArray(results)) {
+              if ('summary' in results) return results.summary;
               if ('final' in results) return finish(results.final, false, results.record);
               logger.info({ event: 'answered', tier: turn.context.tier, model: turn.choice.model, rounds }, 'answered');
               // The code answer goes out like any answer, with no sources and no link the turn vouched for, and under its output guard.
@@ -669,7 +686,7 @@ export class Assistant {
     searched: boolean,
     refusedLinear: ReadonlySet<number>,
     turnUrls: Set<string>,
-  ): Promise<Anthropic.ToolResultBlockParam[] | { final: string; record?: false } | { code: string } | null> {
+  ): Promise<Anthropic.ToolResultBlockParam[] | { final: string; record?: false } | { summary: SummaryReply } | { code: string } | null> {
     const results: Anthropic.ToolResultBlockParam[] = [];
     const toolContext = turn.files.length === 0 && !searched ? turn.context : { ...turn.context, fileTurn: true };
     const askedCode = new Map<number, ToolOutcome>();
@@ -716,7 +733,7 @@ export class Assistant {
             ? await this.askSummary(call.input, turn)
             : await this.options.tools.run(call.name, call.input, toolContext);
       if (outcome === null) return null;
-      if ('final' in outcome) return { final: outcome.final, ...(outcome.record === false ? { record: false } : {}) };
+      if ('summary' in outcome) return { summary: outcome.summary };
       if (outcome.fixedReply !== undefined) return { final: outcome.fixedReply, record: false };
       if (!outcome.isError) sources.note(call.name, outcome.content, call.input);
       // Only the structured addresses a tool opted in; never anything read from its text.
@@ -813,15 +830,15 @@ export class Assistant {
    * resolve the target chat among the groups the asker may summarise, check
    * reachability and exclusions, compute placement, read and redact the
    * material for that audience, take the hourly slot, write and redact the
-   * summary, recheck live access, the email rule and the roles, then deliver
-   * it. In the target chat or the asker's private chat the redacted summary is
-   * the final answer of the turn, kept out of chat memory. In any other group
-   * every outcome goes to the asker privately and the group gets one fixed
-   * line; a name matching several chats goes privately when asked in a group.
-   * Lost access at the final check returns null for silence. No model round
-   * ever reads the summary.
+   * summary, then return it as a typed summary reply. Nothing is sent here:
+   * delivery re-checks the asker's standing, roles and exclusions on every
+   * attempt. In the target chat or the asker's private chat the reply stays
+   * there, kept out of chat memory. In any other group every outcome is for the
+   * asker privately and the group gets one fixed line; a name matching several
+   * chats goes privately when asked in a group. No model round ever reads the
+   * summary.
    */
-  private async askSummary(input: unknown, turn: Turn): Promise<ToolOutcome | { final: string; record?: false } | null> {
+  private async askSummary(input: unknown, turn: Turn): Promise<ToolOutcome | { summary: SummaryReply } | null> {
     const fail = (error: string) => ({ content: JSON.stringify({ error }), isError: true });
     const parsed = inputSchemas.summarize_chat.safeParse(input ?? {});
     if (!parsed.success) return fail(`invalid input: ${parsed.error.issues.map((issue) => issue.message).join('; ')}`);
@@ -830,16 +847,12 @@ export class Assistant {
     const isExec = turn.context.tier === 'exec';
     const currentChatId = turn.context.placement.chatId;
     const failedText = this.fixed('failed');
-    // Sends one outcome to the asker privately; the asking group gets the generic line or why the send failed.
-    const privately = async (text: string): Promise<string> => {
-      const sent: PrivateSendOutcome =
-        this.options.sendPrivate === undefined
-          ? 'failed'
-          : await this.options.sendPrivate(askerId, text).catch((): PrivateSendOutcome => 'failed');
-      return sent === 'sent' ? SUMMARY_PRIVATELY : sent === 'blocked' ? SUMMARY_SEND_FAILED : failedText;
-    };
-    const outcome = async (text: string, elsewhere: boolean): Promise<{ final: string }> =>
-      elsewhere ? { final: await privately(text) } : { final: text };
+    const rank: AnswerRank = isExec ? 'exec' : turn.context.tier === 'member' && turn.context.officer === true ? 'officer' : 'member';
+    // The reply is only typed here; delivery sends it, re-checking the asker's standing and summary scope on every attempt.
+    const summaryReply = (text: string, placement: 'here' | 'private', targetIds: readonly number[] = []): { summary: SummaryReply } => ({
+      summary: { kind: 'summary', text, askerId, originId: currentChatId, rank, targetIds, placement, failedText },
+    });
+    const outcome = (text: string, elsewhere: boolean): { summary: SummaryReply } => summaryReply(text, elsewhere ? 'private' : 'here');
     let roles: Awaited<ReturnType<typeof loadSummaryRoles>>;
     try {
       roles = await loadSummaryRoles(store, register, askerId);
@@ -874,8 +887,7 @@ export class Assistant {
       const list = this.summaryFilter(
         `That matches more than one chat you can summarise: ${resolution.keys.join(', ')}. Name the one you mean by its key.`,
       );
-      if (currentChatId >= 0) return { final: list };
-      return { final: await privately(list) };
+      return summaryReply(list, currentChatId >= 0 ? 'here' : 'private', resolution.chatIds);
     }
     const target = resolution.target;
     const placement = summaryPlacement({ currentChatId, askerId, targetChatId: target.chatId });
@@ -902,22 +914,9 @@ export class Assistant {
     const raw = await this.brief.summarize(material.text, { pool: turn.pool, userId: turn.userId });
     if (raw === null) return outcome(failedText, elsewhere);
     const summary = truncate(redact(raw).trim(), SUMMARY_MAX_CHARS);
-    if (!(await this.summaryAccessStillValid(turn, askerId, currentChatId))) return null;
-    let freshRoles: Awaited<ReturnType<typeof loadSummaryRoles>>;
-    try {
-      freshRoles = await loadSummaryRoles(store, register, askerId);
-    } catch (error) {
-      logError(logger, error, 'summary_scope_failed');
-      return outcome(failedText, elsewhere);
-    }
-    if (!(await canSummariseGroup(freshRoles, targetGroup, askerId, this.options.probeMember))) {
-      return outcome(SUMMARY_DENIED, elsewhere);
-    }
-    if ((register.memory?.exclude ?? []).includes(target.chatId)) return outcome(SUMMARY_DENIED, elsewhere);
     const text = this.summaryText(target, summary);
     if (containsEmail(text)) return outcome(failedText, elsewhere);
-    if (placement === 'here') return { final: text, record: false };
-    return { final: await privately(text) };
+    return summaryReply(text, placement, [target.chatId]);
   }
 
   /**
@@ -942,19 +941,6 @@ export class Assistant {
   /** The delivered summary text: one plain first line naming the chat, then the summary, through the link filter. */
   private summaryText(target: ResolvedSummaryTarget, summary: string): string {
     return this.summaryFilter(`Summary of ${redact(target.title ?? target.key)}:\n\n${summary}`);
-  }
-
-  /**
-   * Live access right before a summary is delivered, never the turn's cached
-   * answer: execIn for an exec turn, inGroup for a member or officer in a
-   * group, tier in a private chat. Lost access returns false for silence.
-   */
-  private async summaryAccessStillValid(turn: Turn, askerId: number, currentChatId: number): Promise<boolean> {
-    const access = this.options.access;
-    if (turn.context.tier === 'exec') return (await access.execIn(askerId, currentChatId, { fresh: true })) !== null;
-    if (currentChatId < 0) return access.inGroup(askerId, currentChatId, { fresh: true });
-    const kind = (await access.tier(askerId, { fresh: true })).kind;
-    return turn.context.officer === true ? kind === 'officer' : kind !== 'none';
   }
 
   /**
