@@ -149,10 +149,10 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     }
     if (result.kind === 'refused') return { kind: 'refused' };
     // Access lost during the turn or since it ran keeps the result back, new or replayed. The tier, and for a summary the scope
-    // over every chat it discloses, are read together and judged once both have settled. A follow-up's page was judged by the
-    // turn itself, last, right before its answer was kept: that is the one decision, and nothing kept after it is taken back.
-    // A replay is a new read of a delivered answer, so it is judged against the page again here, and refused without a write.
-    // A new follow-up answered by its turn was decided there, page then rank, and is delivered as decided.
+    // over every chat it discloses, are read together and judged once both have settled. A new follow-up answered by its turn
+    // was decided there once (page, then rank, closed by the expiry check) and is delivered as decided; nothing kept after
+    // it is taken back. A replay is a new read of a delivered answer, so it is judged against the page again here, and
+    // refused without a write.
     const decided = followUp !== undefined && replayed === undefined && result.kind === 'answered';
     if (!decided) {
       // A replayed follow-up's page is judged first, so the rank read below is the last read and no lower one follows it.

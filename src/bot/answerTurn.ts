@@ -100,11 +100,8 @@ type Path = { tier: 'exec'; person: Person } | { tier: 'member'; officer: boolea
 
 const pathRank = (path: Path): AnswerRank => (path.tier === 'exec' ? 'exec' : path.officer ? 'officer' : 'member');
 
-/** The rank an answer keeps: the asker's own path rank, raised to the page's tier for a follow-up so it hides whenever the page does. */
-const answerRank = (path: Path, followUp: FollowUpContext | undefined): AnswerRank => {
-  const rank = pathRank(path);
-  return followUp !== undefined && TIER_RANK[followUp.requiredTier] > TIER_RANK[rank] ? followUp.requiredTier : rank;
-};
+/** The higher of two ranks. */
+const higherRank = (a: AnswerRank, b: AnswerRank): AnswerRank => (TIER_RANK[a] >= TIER_RANK[b] ? a : b);
 
 /** The page a follow-up continues, given to the model as quoted data ahead of the question. */
 function followUpBlock(followUp: FollowUpContext): string {
@@ -123,17 +120,20 @@ export async function answerTurn(deps: AnswerTurnDeps, input: AnswerTurnInput): 
   const tier = await deps.access.tier(input.userId, { fresh: true });
   if (tier.kind === 'none') return { kind: 'refused' };
   let path = pathOf(tier);
-  let rank = answerRank(path, input.followUp);
+  // Until a follow-up is admitted, a failure reports at least the page's tier, so the caller refuses anyone the page would.
+  let rank = input.followUp === undefined ? pathRank(path) : higherRank(pathRank(path), input.followUp.requiredTier);
   try {
     return await deps.lock.run(`${input.userId}:0:${input.userId}`, async () => {
-      // A follow-up is admitted under the lock: the page must still open for the asker, and only then is the tier read
-      // that the path, quota and rank follow, so no access read comes after it before the slot and the model call.
+      // A follow-up is admitted under the lock, before a slot, a stored row or a model call: the page must still open for
+      // the asker, and only then is the tier read that the path, quota and rank follow; it must hold the page's tier. No
+      // access read comes after it before the slot and the model call.
       if (input.followUp !== undefined) {
         if (!(await input.followUp.stillOpen())) return { kind: 'refused' } as const;
         const admitted = await deps.access.tier(input.userId, { fresh: true });
         if (admitted.kind === 'none') return { kind: 'refused' } as const;
         path = pathOf(admitted);
-        rank = answerRank(path, input.followUp);
+        if (TIER_RANK[pathRank(path)] < TIER_RANK[input.followUp.requiredTier]) return { kind: 'refused' } as const;
+        rank = pathRank(path);
       }
       return runTurn(deps, input, path, rank);
     });
@@ -149,11 +149,6 @@ function pathOf(tier: Exclude<Awaited<ReturnType<AnswerTurnDeps['access']['tier'
 async function runTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: Path, rank: AnswerRank): Promise<AnswerTurnResult> {
   const { userId, senderName, text } = input;
   const { memory, store, clock } = deps;
-  // A follow-up is admitted before a slot, a stored row or a model call only when the tier read under the lock holds the
-  // page's tier. The answer then belongs to the asker, as the page did at admission.
-  if (input.followUp !== undefined && TIER_RANK[pathRank(path)] < TIER_RANK[input.followUp.requiredTier]) {
-    return { kind: 'refused' };
-  }
   // A member takes the day's request slot first, as the private chat does, and the model call carries it on. A slot the send
   // already holds is reused, never taken twice. The web chat shows its own limit, so the claim leaves Telegram's one-time
   // over-cap notice alone. Over the cap, or with the cap closed to this member, nothing is stored and no id is given out; a
@@ -204,10 +199,9 @@ async function runTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: Path,
   // A card the turn posted is stored before the turn ends, as in the chat.
   await Promise.all(stored);
   // Access lost while the model worked ends the answer without a word, as the chat checks before every message, and the question row goes too.
-  // A follow-up also ends when its page has closed for the asker, so nothing drawn from the page is kept.
-  // For a follow-up this is the one delivery decision: the answer's rank is read fresh and the page last, and nothing kept
-  // after it is taken back. Model calls to the answering provider are inside the boundary; nothing else has left the app.
-  // A follow-up is decided from fresh reads only, never a cached one, and has stored nothing before this point.
+  // A follow-up is decided once here, from fresh reads only: the page first, then the asker's rank against the answer's,
+  // closed by the clock-only expiry check. It has stored nothing before this point and nothing kept after it is taken back.
+  // Model calls to the answering provider are inside the boundary; nothing else has left the app.
   const followUp = input.followUp;
   if (followUp !== undefined) {
     if (!(await followUpStillHolds(deps, userId, rank, followUp))) return { kind: 'refused' };
