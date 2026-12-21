@@ -102,6 +102,10 @@ body{margin:0;background:var(--bg);color:var(--text);font:400 17px/27px var(--sa
 .rb .file-t{display:grid;min-width:0}
 .rb .file-n{overflow:hidden;font:500 15px/22px var(--sans);text-overflow:ellipsis;white-space:nowrap}
 .rb .file-m{font:400 13px/18px var(--sans);color:var(--muted)}
+.rb a.file-n{color:var(--text);text-decoration:none}
+.rb .tbl:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.btn{display:inline-flex;align-items:center;justify-content:center;height:44px;padding:0 24px;border:0;border-radius:999px;background:var(--accent);color:var(--on-accent);font:600 15px/22px var(--sans);cursor:pointer;-webkit-tap-highlight-color:transparent}
+.btn:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
 .rb .tile{display:grid;place-items:center;flex:none;width:40px;height:40px;border-radius:12px;background:var(--card);color:var(--accent)}
 
 .rb .gone{display:flex;align-items:center;justify-content:center;gap:var(--s2);margin-top:var(--s6);font:400 13px/18px var(--sans);color:var(--soft)}

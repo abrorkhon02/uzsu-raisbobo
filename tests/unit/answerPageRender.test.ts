@@ -1,0 +1,232 @@
+import { describe, expect, it } from 'vitest';
+import { formatDate, mount, parse, type MountDocument, type MountElement, type MountNode, type PageNode } from '../../site/answer-page/page.js';
+
+/** The heading of a card as the page builds it, without an emoji. */
+const head = (title: string): PageNode => ({
+  tag: 'div',
+  attrs: { class: 'ch' },
+  children: [{ tag: 'div', attrs: { class: 'ch-t' }, children: [{ tag: 'h2', children: [title] }] }],
+});
+
+const card = (title: string, ...body: PageNode[]): PageNode => ({ tag: 'section', attrs: { class: 'card' }, children: [head(title), ...body] });
+
+describe('answer page parse: untrusted text', () => {
+  it('keeps a script tag and an onerror attribute as plain text', () => {
+    const tree = parse('## Intro\n\nHello <script>alert(1)</script> and <img src=x onerror="alert(1)"> end');
+    expect(tree).toEqual([card('Intro', { tag: 'p', children: ['Hello <script>alert(1)</script> and <img src=x onerror="alert(1)"> end'] })]);
+  });
+
+  it('keeps a javascript: link and an http link as plain text', () => {
+    const tree = parse('## Links\n\nA [click](javascript:alert(1)) and [plain](http://example.com/x) end');
+    expect(tree).toEqual([card('Links', { tag: 'p', children: ['A [click](javascript:alert(1)) and [plain](http://example.com/x) end'] })]);
+  });
+
+  it('keeps a link with a control character in its address as plain text', () => {
+    const tree = parse('## Links\n\n[a](https://example.com/\u0001x) end');
+    expect(tree).toEqual([card('Links', { tag: 'p', children: ['[a](https://example.com/\u0001x) end'] })]);
+  });
+
+  it('makes an https link and a bare https address into anchors with rel noopener noreferrer', () => {
+    const tree = parse('## Link\n\n[Docs](https://example.com/x) and https://a.org/p');
+    expect(tree).toEqual([
+      card('Link', {
+        tag: 'p',
+        children: [
+          { tag: 'a', attrs: { href: 'https://example.com/x', rel: 'noopener noreferrer' }, children: ['Docs'] },
+          ' and ',
+          { tag: 'a', attrs: { href: 'https://a.org/p', rel: 'noopener noreferrer' }, children: ['https://a.org/p'] },
+        ],
+      }),
+    ]);
+  });
+
+  it('does not parse inline Markdown inside a code fence', () => {
+    const tree = parse('## Code\n\n```\n**not bold** [x](https://e.com)\n```');
+    expect(tree).toEqual([card('Code', { tag: 'pre', attrs: { tabindex: '0' }, children: [{ tag: 'code', children: ['**not bold** [x](https://e.com)'] }] })]);
+  });
+});
+
+describe('answer page parse: structure', () => {
+  it('nests a list by indentation', () => {
+    const tree = parse('## L\n\n- a\n  - b\n    - c\n- d');
+    expect(tree).toEqual([
+      card('L', {
+        tag: 'ul',
+        children: [
+          { tag: 'li', children: ['a', { tag: 'ul', children: [{ tag: 'li', children: ['b', { tag: 'ul', children: [{ tag: 'li', children: ['c'] }] }] }] }] },
+          { tag: 'li', children: ['d'] },
+        ],
+      }),
+    ]);
+  });
+
+  it('flattens list items deeper than six levels into the sixth list', () => {
+    const lines = Array.from({ length: 9 }, (_, level) => `${'  '.repeat(level)}- l${level}`).join('\n');
+    const sixth: PageNode = { tag: 'ul', children: ['l5', 'l6', 'l7', 'l8'].map((text) => ({ tag: 'li', children: [text] })) };
+    const levels = ['l0', 'l1', 'l2', 'l3', 'l4'];
+    const nested = levels.reduceRight<PageNode>((inner, text) => ({ tag: 'ul', children: [{ tag: 'li', children: [text, inner] }] }), sixth);
+    expect(parse(`## D\n\n${lines}`)).toEqual([card('D', nested)]);
+  });
+
+  it('turns a table into a scrollable block with column headers, row headers and data labels', () => {
+    const tree = parse('## T\n\n| Name | Role |\n| --- | --- |\n| Odil | Lead |');
+    expect(tree).toEqual([
+      card('T', {
+        tag: 'div',
+        attrs: { class: 'tbl', tabindex: '0' },
+        children: [
+          {
+            tag: 'table',
+            children: [
+              {
+                tag: 'thead',
+                children: [
+                  {
+                    tag: 'tr',
+                    children: [
+                      { tag: 'th', attrs: { scope: 'col' }, children: ['Name'] },
+                      { tag: 'th', attrs: { scope: 'col' }, children: ['Role'] },
+                    ],
+                  },
+                ],
+              },
+              {
+                tag: 'tbody',
+                children: [
+                  {
+                    tag: 'tr',
+                    children: [
+                      { tag: 'th', attrs: { scope: 'row' }, children: ['Odil'] },
+                      { tag: 'td', attrs: { 'data-l': 'Role' }, children: ['Lead'] },
+                    ],
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      }),
+    ]);
+  });
+
+  it('starts a card at a bold-only paragraph and keeps an h3 inside the card', () => {
+    const tree = parse('## H\n\nBody\n\n### Sub\n\ntext\n\n**Next:**\n\nmore');
+    expect(tree).toEqual([
+      card('H', { tag: 'p', children: ['Body'] }, { tag: 'h3', children: ['Sub'] }, { tag: 'p', children: ['text'] }),
+      card('Next', { tag: 'p', children: ['more'] }),
+    ]);
+  });
+
+  it('puts text before the first card in a lead section with the Rais byline', () => {
+    const tree = parse('Lead text\n\n## Next\n\nmore');
+    expect(tree).toEqual([
+      {
+        tag: 'section',
+        attrs: { class: 'rais' },
+        children: [
+          {
+            tag: 'div',
+            attrs: { class: 'who' },
+            children: [{ tag: 'img', attrs: { class: 'av', src: '/a/assets/rais.svg', alt: '', width: '28', height: '28' } }, { tag: 'b', children: ['Rais'] }],
+          },
+          { tag: 'p', attrs: { class: 'lead' }, children: ['Lead text'] },
+        ],
+      },
+      card('Next', { tag: 'p', children: ['more'] }),
+    ]);
+  });
+
+  it('has no lead section when a card comes first', () => {
+    expect(parse('## Only\n\ntext')).toEqual([card('Only', { tag: 'p', children: ['text'] })]);
+  });
+
+  it('tints a card by its leading emoji and leaves other emoji untinted', () => {
+    const classOf = (markdown: string): string => {
+      const first = parse(markdown)[0];
+      if (typeof first === 'string' || first === undefined) throw new Error('no card');
+      return first.attrs?.class ?? '';
+    };
+    expect(classOf('## ⚠️ Careful\n\ntext')).toBe('card warn tint');
+    expect(classOf('## ✨ Nice\n\ntext')).toBe('card hi tint');
+    expect(classOf('## 💡 Idea\n\ntext')).toBe('card tip tint');
+    expect(classOf('## 🚀 Launch\n\ntext')).toBe('card');
+  });
+});
+
+describe('formatDate', () => {
+  it('formats in the given time zone: late evening UTC is the next day in Tashkent', () => {
+    const iso = '2026-12-21T23:30:00Z';
+    expect(formatDate(iso, 'en-GB', 'UTC', false)).toBe('21 Dec 2026');
+    expect(formatDate(iso, 'en-GB', 'Asia/Tashkent', false)).toBe('22 Dec 2026');
+  });
+
+  it('adds the time of day only when asked', () => {
+    expect(formatDate('2026-12-21T23:30:00Z', 'en-GB', 'Asia/Tashkent', true)).toBe('22 Dec 2026, 04:30');
+  });
+
+  it('is empty for an invalid date', () => {
+    expect(formatDate('not a date', 'en-GB', 'UTC', true)).toBe('');
+  });
+});
+
+/** A recording stand-in for a DOM document; dump() prints what was built. */
+interface Fake extends MountElement {
+  label: string;
+  attrs: Array<[string, string]>;
+  kids: Fake[];
+}
+
+function fakeDocument(): MountDocument {
+  const make = (label: string): Fake => {
+    const node: Fake = {
+      label,
+      attrs: [],
+      kids: [],
+      setAttribute: (name, value) => void node.attrs.push([name, value]),
+      appendChild: (child) => {
+        node.kids.push(child as Fake);
+        return child;
+      },
+    };
+    return node;
+  };
+  return {
+    createElement: (tag) => make(tag),
+    createElementNS: (namespace, tag) => make(`${namespace}#${tag}`),
+    createTextNode: (text) => make(`text:${JSON.stringify(text)}`),
+  };
+}
+
+function dump(node: MountNode): string {
+  const { label, attrs, kids } = node as Fake;
+  if (label.startsWith('text:')) return label.slice(5);
+  const own = attrs.map(([name, value]) => ` ${name}=${JSON.stringify(value)}`).join('');
+  return `<${label}${own}>${kids.map(dump).join('')}</${label}>`;
+}
+
+describe('mount', () => {
+  it('builds elements, svg elements and text nodes with the document create calls', () => {
+    const tree: PageNode = {
+      tag: 'p',
+      attrs: { class: 'x' },
+      children: ['a <b>', { tag: 'a', attrs: { href: 'https://example.com', rel: 'noopener noreferrer' }, children: ['Docs'] }, { tag: 'svg', attrs: { viewBox: '0 0 24 24' }, children: [{ tag: 'path', attrs: { d: 'M0 0' } }] }],
+    };
+    expect(dump(mount(fakeDocument(), tree))).toBe(
+      '<p class="x">"a <b>"<a href="https://example.com" rel="noopener noreferrer">"Docs"</a>' +
+        '<http://www.w3.org/2000/svg#svg viewBox="0 0 24 24"><http://www.w3.org/2000/svg#path d="M0 0"></http://www.w3.org/2000/svg#path></http://www.w3.org/2000/svg#svg></p>',
+    );
+  });
+
+  it('throws on a script tag', () => {
+    expect(() => mount(fakeDocument(), { tag: 'script', children: ['alert(1)'] })).toThrow('mount: tag not allowed: script');
+  });
+
+  it('throws on an event handler attribute', () => {
+    expect(() => mount(fakeDocument(), { tag: 'p', attrs: { onclick: 'alert(1)' }, children: [] })).toThrow('mount: attribute not allowed: onclick');
+  });
+
+  it('throws on an href that is not https', () => {
+    expect(() => mount(fakeDocument(), { tag: 'a', attrs: { href: 'javascript:alert(1)' }, children: ['x'] })).toThrow('mount: href must be https');
+    expect(() => mount(fakeDocument(), { tag: 'a', attrs: { href: 'http://example.com' }, children: ['x'] })).toThrow('mount: href must be https');
+  });
+});

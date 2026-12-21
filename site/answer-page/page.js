@@ -22,7 +22,7 @@ const ATTRS = new Set([
 
 /** The href of a link only when it is https without credentials, otherwise null. */
 function safeHref(raw) {
-  if (/[\s\u0000-\u001f]/.test(raw)) return null;
+  if (/[\s\p{Cc}]/u.test(raw)) return null;
   let url;
   try {
     url = new URL(raw);
