@@ -139,6 +139,19 @@ describe('a web chat turn', () => {
     expect(h.model.requests).toHaveLength(2);
   });
 
+  it('stores no row for a question asked over the member daily cap', async () => {
+    const h = await harness();
+    h.model.repeat(text('ok'));
+    await ask(h, TG.member, 'question one');
+    await ask(h, TG.member, 'question two');
+
+    const third = await ask(h, TG.member, 'question three');
+
+    expect(third).toEqual({ kind: 'answered', question: { id: QUESTION_ID + 4, at: h.now.value }, answer: null, rank: 'officer', notice: 'limit' });
+    expect(await h.rawStore.getChatMessage(TG.member.id, QUESTION_ID + 4)).toBeNull();
+    expect((await h.rawStore.getChatMessage(TG.member.id, QUESTION_ID + 2))?.text).toBe('question two');
+  });
+
   it('returns the fixed IT line for a code answer that shows a code fence once the link rule has run', async () => {
     const source: CodeSource = {
       tree: () => Promise.resolve({ paths: ['src/pass/scan.ts'], truncated: false }),

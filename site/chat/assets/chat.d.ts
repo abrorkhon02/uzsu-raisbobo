@@ -18,7 +18,7 @@ export interface ChatSheet {
   targets: Array<{ chatId: number; title: string }>;
   chosen: number | null;
   busy: boolean;
-  error: boolean | 'limit';
+  error: boolean | 'limit' | 'refused';
 }
 
 export interface ChatState {
@@ -89,4 +89,6 @@ export function view(state: ChatState, ctx: ViewContext): Screen;
 export function formatStamp(iso: string, ctx: ViewContext): string;
 export function titleOf(markdown: string): string;
 export function startTarget(webApp: { initDataUnsafe?: { start_param?: unknown } } | null, hash: string): string | null;
+export function initials(title: string): string;
+export function submitFrom(chat: Pick<ChatController, 'state' | 'send'>, field: { value: string }): boolean;
 export function icon(name: string, size?: number, width?: string): ViewNode;

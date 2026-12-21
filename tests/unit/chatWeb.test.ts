@@ -371,6 +371,62 @@ describe('chat history', () => {
     ]);
   });
 
+  describe('the daily question limit', () => {
+    const capped: AccessRegister = { ...register, members: { dailyRequests: 2, maxAnswerTokens: 400 } };
+    const historyOf = async (port: number, h: Harness, who: number) => JSON.parse((await post(port, 'history', { initData: signed(h, who) })).body) as { limit?: boolean; rows: { role: string; markdown: string }[] };
+
+    it('leaves the limit out one question under the daily cap', async () => {
+      const { h, port } = await start({ register: capped });
+      h.model.repeat(text('ok'));
+      await ask(port, signed(h, MEMBER.id), 'question one', 'client-0001');
+
+      const history = await historyOf(port, h, MEMBER.id);
+
+      expect(history.limit).toBeUndefined();
+      expect(history.rows.map((row) => row.markdown)).toEqual(['question one', 'ok']);
+    });
+
+    it('reports the limit once the daily cap is used up', async () => {
+      const { h, port } = await start({ register: capped });
+      h.model.repeat(text('ok'));
+      await ask(port, signed(h, MEMBER.id), 'question one', 'client-0001');
+      await ask(port, signed(h, MEMBER.id), 'question two', 'client-0002');
+
+      const history = await historyOf(port, h, MEMBER.id);
+
+      expect(history.limit).toBe(true);
+    });
+
+    it('reports the limit to an officer as well', async () => {
+      const { h, port } = await start({ register: capped });
+      h.model.repeat(text('ok'));
+      await ask(port, signed(h, OFFICER.id), 'question one', 'client-0001');
+      await ask(port, signed(h, OFFICER.id), 'question two', 'client-0002');
+
+      expect((await historyOf(port, h, OFFICER.id)).limit).toBe(true);
+    });
+
+    it('never reports a limit for an exec', async () => {
+      const { h, port } = await start({ register: capped });
+      h.model.repeat(text('ok'));
+      for (const clientId of ['client-0001', 'client-0002', 'client-0003']) await ask(port, signed(h, EXEC.id), 'a question', clientId);
+
+      expect((await historyOf(port, h, EXEC.id)).limit).toBeUndefined();
+    });
+
+    it('answers a question over the cap with the limit notice and keeps it out of the history', async () => {
+      const { h, port } = await start({ register: capped });
+      h.model.repeat(text('ok'));
+      await ask(port, signed(h, MEMBER.id), 'question one', 'client-0001');
+      await ask(port, signed(h, MEMBER.id), 'question two', 'client-0002');
+
+      const third = await ask(port, signed(h, MEMBER.id), 'question three', 'client-0003');
+
+      expect(JSON.parse(third.body)).toEqual({ question: { id: FIRST_ID + 4, at: h.now.value.toISOString() }, answer: null, notice: 'limit' });
+      expect((await historyOf(port, h, MEMBER.id)).rows.map((row) => row.markdown)).toEqual(['question one', 'ok', 'question two', 'ok']);
+    });
+  });
+
   it('refuses a user without a tier with the same 403 body', async () => {
     const { h, port } = await start();
 

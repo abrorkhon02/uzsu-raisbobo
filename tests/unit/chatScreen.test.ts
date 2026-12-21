@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { createChat, formatStamp, startTarget, view, type ChatApi, type ChatReply, type ChatSheet, type ViewNode } from '../../site/chat/assets/chat.js';
+import { createChat, formatStamp, initials, startTarget, submitFrom, view, type ChatApi, type ChatReply, type ChatSheet, type ViewNode } from '../../site/chat/assets/chat.js';
 
 const CTX = { now: '2026-03-10T10:00:00.000Z', locale: 'en-US', timeZone: 'UTC' };
 const PAGE_ID = 'Abcd1234Efgh5678';
@@ -22,6 +22,9 @@ const labels = (nodes: ViewNode[]) =>
   allElements(nodes)
     .filter((node) => node.tag === 'button' && node.attrs?.['aria-label'] !== undefined)
     .map((node) => node.attrs?.['aria-label']);
+
+/** The sprite symbols a rendered tree draws. */
+const iconsIn = (nodes: ViewNode[]) => allElements(nodes).filter((node) => node.tag === 'use').map((node) => node.attrs?.href);
 
 const reply = (status: number, body: unknown): ChatReply => ({ status, body });
 
@@ -100,9 +103,34 @@ describe('chat screen: history', () => {
     const screen = view(chat.state, CTX);
 
     expect(screen.msgs.className).toBe('msgs center');
-    expect(screen.msgs.nodes.map(textIn)).toEqual(['\u{1F512}', 'This chat isn’t available to you.']);
+    expect(screen.msgs.nodes.map(textIn)).toEqual(['', 'This chat isn’t available to you.']);
+    expect(iconsIn(withClass(screen.msgs.nodes, 'bigtile'))).toEqual(['#i-lock']);
     expect(screen.composer).toEqual({ locked: true, canSend: false });
     expect(screen.gate).toBe(true);
+  });
+
+  it('opens locked with the limit note when the history says today’s limit is used up', async () => {
+    const { api, calls } = fakeApi({ history: [reply(200, { rows: HISTORY, limit: true })] });
+    const { chat } = chatWith(api);
+
+    await chat.load();
+    await chat.send('One more');
+    const screen = view(chat.state, CTX);
+
+    expect(screen.composer).toEqual({ locked: true, canSend: false });
+    expect(screen.note?.nodes.map(textIn)).toContain('You’ve reached today’s question limit.');
+    expect(calls.send).toEqual([]);
+  });
+
+  it('opens ready to send with no note when the history carries no limit', async () => {
+    const { api } = fakeApi({ history: [reply(200, { rows: HISTORY })] });
+    const { chat } = chatWith(api);
+
+    await chat.load();
+    const screen = view(chat.state, CTX);
+
+    expect(screen.composer).toEqual({ locked: false, canSend: true });
+    expect(screen.note).toBeNull();
   });
 
   it('keeps the composer on screen for a chat that loaded', async () => {
@@ -233,6 +261,40 @@ describe('chat screen: post to chat sheet', () => {
     expect(chat.state.sheet?.busy).toBe(false);
   });
 
+  it('says the answer cannot go there, with no retry wording, when the post is refused with 403', async () => {
+    const { chat } = await opened(reply(200, [{ chatId: -1001, title: 'Berlin Team' }]), { post: [reply(403, { state: 'not_available' })] });
+
+    await chat.post();
+    const text = textIn({ tag: 'div', children: view(chat.state, CTX).sheet ?? [] });
+
+    expect(text).toContain('You can’t post this answer there.');
+    expect(text).not.toContain('Try again');
+    expect(chat.state.sheet?.busy).toBe(false);
+  });
+
+  it('keeps the retry wording when the post fails on the server', async () => {
+    const { chat } = await opened(reply(200, [{ chatId: -1001, title: 'Berlin Team' }]), { post: [reply(500, null)] });
+
+    await chat.post();
+    const text = textIn({ tag: 'div', children: view(chat.state, CTX).sheet ?? [] });
+
+    expect(text).toContain('Couldn’t post. Try again.');
+    expect(text).not.toContain('You can’t post this answer there.');
+  });
+
+  it('builds each target tile from letters and digits only, never punctuation or quotes', async () => {
+    const titles = ['Superheroes (QA)', '“Quotes” & Co', 'Berlin', 'Zürich 2026'];
+    const { chat } = await opened(reply(200, titles.map((title, at) => ({ chatId: -1001 - at, title }))));
+
+    const tiles = withClass(view(chat.state, CTX).sheet ?? [], 'tile').map(textIn);
+
+    expect(tiles).toEqual(['SQ', 'QC', 'BE', 'Z2']);
+  });
+
+  it('uses a neutral glyph for a target name without a letter or digit', () => {
+    expect(initials('(!) &&')).toBe('#');
+  });
+
   it('shows the limit text in the sheet when the post is refused by the rate limit', async () => {
     const { chat } = await opened(reply(200, [{ chatId: -1001, title: 'Berlin Team' }]), { post: [reply(429, { state: 'rate_limited', notice: 'limit' })] });
 
@@ -319,12 +381,50 @@ describe('chat screen: sending', () => {
     expect(screen.note?.nodes.map(textIn)).toContain('You’ve reached today’s question limit.');
   });
 
+  describe('the field of the composer', () => {
+    async function pendingChat() {
+      let finish: (value: ChatReply) => void = () => undefined;
+      const answer = new Promise<ChatReply>((resolve) => (finish = resolve));
+      const fake = fakeApi({ history: [reply(200, { rows: [] })] });
+      const sends: string[] = [];
+      const { chat } = chatWith({ ...fake.api, send: (text) => (sends.push(text), answer) });
+      await chat.load();
+      return { chat, sends, finish: () => finish(reply(200, { question: { id: 20, at: '2026-03-10T10:00:01.000Z' }, answer: ANSWER })) };
+    }
+
+    it('keeps the typed follow-up in the field while Rais is still answering', async () => {
+      const { chat, sends } = await pendingChat();
+      void chat.send('First question');
+      const field = { value: 'Follow-up typed while thinking' };
+
+      const sent = submitFrom(chat, field);
+
+      expect(sent).toBe(false);
+      expect(field.value).toBe('Follow-up typed while thinking');
+      expect(sends).toEqual(['First question']);
+    });
+
+    it('empties the field and sends once the answer has arrived', async () => {
+      const { chat, sends, finish } = await pendingChat();
+      const first = chat.send('First question');
+      finish();
+      await first;
+      const field = { value: 'Follow-up' };
+
+      const sent = submitFrom(chat, field);
+
+      expect(sent).toBe(true);
+      expect(field.value).toBe('');
+      expect(sends).toEqual(['First question', 'Follow-up']);
+    });
+  });
+
   it('shows the not available screen when a send is refused', async () => {
     const { chat } = await readyWith([reply(403, { state: 'not_available' })]);
 
     await chat.send('Hello');
 
-    expect(view(chat.state, CTX).msgs.nodes.map(textIn)).toEqual(['\u{1F512}', 'This chat isn’t available to you.']);
+    expect(view(chat.state, CTX).msgs.nodes.map(textIn)).toEqual(['', 'This chat isn’t available to you.']);
   });
 
   it('does not send blank text', async () => {

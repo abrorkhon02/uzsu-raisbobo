@@ -83,15 +83,18 @@ async function runTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: Path)
   const { memory, store, clock } = deps;
   const questionId = await store.allocateChatMessageId(userId);
   const askedAt = clock();
-  await memory.record({ chatId: userId, threadId: null, messageId: questionId, senderId: userId, senderName, chatTitle: null, date: askedAt, text });
   const question = { id: questionId, at: askedAt };
+  // A member at today's cap gets the limit notice before anything is stored or asked: the question is never kept as a row.
+  if (path.tier === 'member' && (await deps.assistant.memberCapReached(userId))) {
+    return { kind: 'answered', question, answer: null, rank: path.officer ? 'officer' : 'member', notice: 'limit' };
+  }
+  await memory.record({ chatId: userId, threadId: null, messageId: questionId, senderId: userId, senderName, chatTitle: null, date: askedAt, text });
 
   const stored: Promise<void>[] = [];
   const facts: TurnFacts = { messageId: questionId, date: askedAt, chatTitle: null, stored, cards: { posted: 0 }, pings: newTurnPings(), askerText: text };
   const placement = { chatId: userId };
   const chat = { id: userId, type: 'private' as const };
   const live = input.live ?? SILENT_STATUS;
-  const capped = path.tier === 'member' && (await deps.assistant.memberCapReached(userId));
   const reply =
     path.tier === 'exec'
       ? await askAssistant(deps, { tier: 'exec', question: { text, deep: false, files: [], context: { tier: 'exec', asker: path.person, placement, chat, turn: facts } }, live })
@@ -109,7 +112,6 @@ async function runTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: Path)
   }
 
   const rank: AnswerRank = path.tier === 'exec' ? 'exec' : path.officer ? 'officer' : 'member';
-  if (capped && reply?.kind !== 'model') return { kind: 'answered', question, answer: null, rank, notice: 'limit' };
   if (reply === null) return { kind: 'answered', question, answer: null, rank, ...(path.tier === 'exec' && facts.cards!.posted > 0 ? { notice: 'card_in_chat' as const } : {}) };
 
   const answerTier: AnswerTier = path.tier;

@@ -14,6 +14,8 @@ const GAP_MS = 6 * 60 * 60 * 1000;
 
 const LIMIT_NOTE = 'You’ve reached today’s question limit.';
 const POST_LIMIT_NOTE = 'Too many posts. Try again in a few minutes.';
+const POST_REFUSED_NOTE = 'You can’t post this answer there.';
+const POST_FAILED_NOTE = 'Couldn’t post. Try again.';
 const POST_PARTIAL_NOTE = 'Posted in part.';
 const ANSWERED = 'Rais answered';
 const CARD_NOTE = 'Rais sent the answer to your Telegram chat.';
@@ -98,7 +100,9 @@ export function createChat({ api, newId, now }) {
     if (status === 403) return set({ phase: 'blocked' });
     if (status !== 200 || body === null || !Array.isArray(body.rows)) return set({ phase: 'failed' });
     const rows = body.rows.filter(isRow).map(rowFrom);
-    return set({ phase: 'ready', rows, hasMore: body.rows.length >= PAGE_SIZE }, 'end');
+    // Today's limit already used up: the chat opens locked with the same notice a send over the limit leaves.
+    const limit = body.limit === true ? { limit: true, note: { kind: 'info', text: LIMIT_NOTE } } : {};
+    return set({ phase: 'ready', rows, hasMore: body.rows.length >= PAGE_SIZE, ...limit }, 'end');
   };
 
   const loadOlder = async () => {
@@ -185,6 +189,7 @@ export function createChat({ api, newId, now }) {
     const { status, body } = await api.post(sheet.answerId, sheet.chosen);
     if (state.sheet === null || state.sheet.answerId !== sheet.answerId) return;
     if (status === 429 && body !== null && typeof body === 'object' && body.notice === 'limit') return set({ sheet: { ...state.sheet, busy: false, error: 'limit' } });
+    if (status === 403) return set({ sheet: { ...state.sheet, busy: false, error: 'refused' } });
     if (status !== 200) return set({ sheet: { ...state.sheet, busy: false, error: true } });
     if (body !== null && typeof body === 'object' && body.state === 'partial') return set({ sheet: null, posted: { ...state.posted, [sheet.answerId]: target.title }, note: { kind: 'ok', text: POST_PARTIAL_NOTE } });
     set({ sheet: null, posted: { ...state.posted, [sheet.answerId]: target.title }, note: { kind: 'ok', text: `Posted to ${target.title}` } });
@@ -212,6 +217,21 @@ export function createChat({ api, newId, now }) {
     markCopied: (id) => set({ copied: id }),
     clearCopied: () => state.copied !== null && set({ copied: null }),
   };
+}
+
+/** Whether the chat takes a question now: loaded, under the limit and not waiting for an answer. */
+const canSend = (state) => state.phase === 'ready' && !state.limit && state.pending === null;
+
+/**
+ * Hands the text of a field to the chat when the chat takes it, and empties the field only then. While an answer is
+ * pending, or the limit is reached, nothing happens and the typed text stays. Returns whether the text went out.
+ */
+export function submitFrom(chat, field) {
+  const value = field.value;
+  if (value.trim() === '' || !canSend(chat.state)) return false;
+  field.value = '';
+  void chat.send(value);
+  return true;
 }
 
 // View
@@ -318,8 +338,8 @@ function failedBlock(row) {
 const THINKING = () =>
   el('div', { class: 'ai think', role: 'status', 'aria-label': 'Rais is thinking' }, el('img', { class: 'av', src: AVATAR_SRC, width: '28', height: '28', alt: '' }), el('span', { class: 'td', 'aria-hidden': 'true' }, el('i'), el('i'), el('i')));
 
-function centered(emoji, title, more = []) {
-  return [el('div', { class: 'bigtile', 'aria-hidden': 'true' }, emoji), el('h2', null, title), ...more];
+function centered(glyph, title, more = []) {
+  return [el('div', { class: 'bigtile', 'aria-hidden': 'true' }, glyph), el('h2', null, title), ...more];
 }
 
 function messageNodes(state, ctx) {
@@ -338,11 +358,18 @@ function messageNodes(state, ctx) {
   return nodes;
 }
 
-function initials(title) {
-  const words = title.trim().split(/\s+/).filter(Boolean);
-  const letters = words.length > 1 ? `${words[0][0]}${words[1][0]}` : (words[0] ?? '?').slice(0, 2);
+/** The tile text of a group: the first letter or digit of its first two words, never punctuation or quotes; '#' when it has none. */
+export function initials(title) {
+  const words = title
+    .split(/\s+/)
+    .map((word) => Array.from(word).filter((char) => /[\p{L}\p{N}]/u.test(char)))
+    .filter((chars) => chars.length > 0);
+  if (words.length === 0) return '#';
+  const letters = words.length > 1 ? `${words[0][0]}${words[1][0]}` : words[0].slice(0, 2).join('');
   return letters.toUpperCase();
 }
+
+const postError = (error) => (error === 'limit' ? POST_LIMIT_NOTE : error === 'refused' ? POST_REFUSED_NOTE : POST_FAILED_NOTE);
 
 function sheetTree(sheet) {
   const body = [];
@@ -368,14 +395,19 @@ function sheetTree(sheet) {
         ),
       ),
     );
-    if (sheet.error) body.push(el('p', { class: 'sh-line err', role: 'alert' }, icon('alert', 16), sheet.error === 'limit' ? POST_LIMIT_NOTE : 'Couldn’t post. Try again.'));
     const busy = sheet.busy;
+    // The footer stays put: the list is the one scroller, the error has its own slot and the rows never move when it appears.
     body.push(
       el(
-        'button',
-        { class: busy ? 'primary busy' : 'primary', type: 'button', 'data-action': 'post', ...(busy || sheet.chosen === null ? { disabled: '' } : {}) },
-        el('span', { class: 'lab' }, 'Post'),
-        ...(busy ? [{ tag: 'svg', attrs: { class: 'spin', width: '20', height: '20', viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': '2.5', 'stroke-linecap': 'round', 'aria-hidden': 'true' }, children: [{ tag: 'path', attrs: { d: 'M12 3a9 9 0 1 1-9 9' } }] }] : []),
+        'div',
+        { class: 'sh-f' },
+        sheet.error ? el('p', { class: 'sh-msg', role: 'alert' }, icon('alert', 16), postError(sheet.error)) : el('p', { class: 'sh-msg' }),
+        el(
+          'button',
+          { class: busy ? 'primary busy' : 'primary', type: 'button', 'data-action': 'post', ...(busy || sheet.chosen === null ? { disabled: '' } : {}) },
+          el('span', { class: 'lab' }, 'Post'),
+          ...(busy ? [{ tag: 'svg', attrs: { class: 'spin', width: '20', height: '20', viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': '2.5', 'stroke-linecap': 'round', 'aria-hidden': 'true' }, children: [{ tag: 'path', attrs: { d: 'M12 3a9 9 0 1 1-9 9' } }] }] : []),
+        ),
       ),
     );
   }
@@ -400,10 +432,10 @@ export function view(state, ctx) {
   let nodes = [];
   if (state.phase === 'blocked') {
     className = 'msgs center';
-    nodes = centered('\u{1F512}', 'This chat isn’t available to you.');
+    nodes = centered(icon('lock', 28), 'This chat isn’t available to you.');
   } else if (state.phase === 'failed') {
     className = 'msgs center';
-    nodes = centered('⚠️', 'Couldn’t load the chat', [el('button', { class: 'act', type: 'button', 'data-action': 'reload' }, icon('retry', 18), 'Try again')]);
+    nodes = centered(icon('alert', 28), 'Couldn’t load the chat', [el('button', { class: 'act', type: 'button', 'data-action': 'reload' }, icon('retry', 18), 'Try again')]);
   } else if (state.phase === 'ready' && state.rows.length === 0 && state.pending === null) {
     className = 'msgs empty';
     nodes = [
@@ -414,6 +446,8 @@ export function view(state, ctx) {
     nodes = messageNodes(state, ctx);
     const last = state.rows[state.rows.length - 1];
     if (state.selected !== null && last !== undefined && last.id === state.selected) className = 'msgs selend';
+    // The limit note stays on the screen: the list keeps clear of it from the start, so the note never moves it.
+    else if (state.limit) className = 'msgs lim';
   }
   const note =
     state.note === null ? null : { kind: state.note.kind, nodes: [icon(state.note.kind === 'ok' ? 'check' : 'alert', 16), el('span', null, state.note.text)] };
@@ -422,7 +456,7 @@ export function view(state, ctx) {
     gate: state.phase === 'blocked',
     msgs: { className, nodes, busy: state.phase === 'loading' },
     note,
-    composer: { locked: state.limit || state.phase !== 'ready', canSend: state.phase === 'ready' && !state.limit && state.pending === null },
+    composer: { locked: state.limit || state.phase !== 'ready', canSend: canSend(state) },
     sheet: state.sheet === null ? null : sheetTree(state.sheet),
   };
 }
@@ -529,7 +563,7 @@ function boot() {
     text.style.height = `${Math.min(text.scrollHeight, 144)}px`;
   };
   const syncSend = () => {
-    go.hidden = !(text.value.trim() !== '' && chat.state.phase === 'ready' && !chat.state.limit && chat.state.pending === null);
+    go.hidden = !(text.value.trim() !== '' && canSend(chat.state));
   };
 
   const nearEnd = () => msgs.scrollHeight - msgs.scrollTop - msgs.clientHeight < 80;
@@ -586,11 +620,7 @@ function boot() {
   chat.subscribe(render);
 
   const submit = () => {
-    const value = text.value;
-    if (value.trim() === '' || chat.state.phase !== 'ready') return;
-    text.value = '';
-    autosize();
-    void chat.send(value);
+    if (submitFrom(chat, text)) autosize();
   };
   composer.addEventListener('submit', (event) => {
     event.preventDefault();
