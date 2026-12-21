@@ -5,6 +5,7 @@ import { berlinDate } from '../../src/clock';
 import { runIdeasDigestTick, ideaCopy } from '../../src/ideas';
 import { createLogger } from '../../src/logger';
 import { toast } from '../../src/copy';
+import { IDEA_PROMPT } from '../../src/model/prompt';
 import { escapeHtml, visibleLength } from '../../src/text';
 import { createHarness, GROUP_ID, makeStore, START_TIME, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
 import { text, tool } from '../helpers/fakeModel';
@@ -59,8 +60,8 @@ async function ideas(status?: 'new' | 'taken' | 'skipped') {
   return h.rawStore.listIdeas({ ...(status === undefined ? {} : { status }), limit: 50 });
 }
 
-async function seed(store: Store, title: string, minutesAgo: number, askerId = TG.member.id) {
-  return store.createIdea({ createdAt: new Date(START_TIME.getTime() - minutesAgo * 60_000), askerId, chatId: askerId, tier: 'member', title, summary: `${title} summary` });
+async function seed(store: Store, title: string, minutesAgo: number, askerId = TG.member.id, summary = `${title} summary`) {
+  return store.createIdea({ createdAt: new Date(START_TIME.getTime() - minutesAgo * 60_000), askerId, chatId: askerId, tier: 'member', title, summary });
 }
 
 describe('the idea card', () => {
@@ -258,24 +259,40 @@ describe('the idea card payload', () => {
 });
 
 describe('the inbox switched off', () => {
-  it('does not offer propose_idea to the model and stores nothing from a card that was posted anyway', async () => {
+  it('leaves the idea prompt out, refuses a propose_idea call that arrives anyway, and posts no card', async () => {
     h = await createHarness({ register: REGISTER, ideasOwner: null });
-    h.model.script(text('Hello.'));
-    await h.send(privateText(OWNER, 'hi'));
-    expect((h.model.requests[0]!.tools as { name: string }[]).map((t) => t.name)).not.toContain('propose_idea');
+    let counted = 0;
+    h.onStore('takeIdeaProposal', () => {
+      counted += 1;
+    });
 
-    await propose(OWNER);
-    const card = h.tg.cardsIn(OWNER.id).at(-1)!;
-    h.tg.reset();
-    await h.press(OWNER, card, DO_IT);
+    const result = await propose(OWNER);
 
+    const request = h.model.requests[0]!;
+    expect((request.tools as { name: string }[]).map((t) => t.name)).not.toContain('propose_idea');
+    expect(JSON.stringify(request.system)).not.toContain(IDEA_PROMPT);
+    expect(JSON.stringify(result)).toContain('Ideas are not collected just now');
+    expect(counted).toBe(0);
+    expect(h.tg.cardsIn(OWNER.id)).toEqual([]);
     expect(await ideas()).toEqual([]);
-    expect(h.tg.toasts).toEqual([toast.stale]);
   });
 
-  it('offers propose_idea while the inbox has an owner', async () => {
+  it('leaves the idea prompt out of the member prompt and refuses a member\'s propose_idea call too', async () => {
+    h = await createHarness({ register: REGISTER, ideasOwner: null });
+    h.tg.setStatus(GROUP_ID, TG.member.id, 'left');
+    h.tg.setStatus(MEMBERS, TG.member.id, 'member');
+
+    const result = await propose(TG.member);
+
+    expect(JSON.stringify(h.model.requests[0]!.system)).not.toContain(IDEA_PROMPT);
+    expect(JSON.stringify(result)).toContain('Ideas are not collected just now');
+    expect(h.tg.cardsIn(TG.member.id)).toEqual([]);
+  });
+
+  it('offers propose_idea and its prompt while the inbox has an owner', async () => {
     h.model.script(text('Hello.'));
     await h.send(privateText(OWNER, 'hi'));
+    expect(JSON.stringify(h.model.requests[0]!.system)).toContain(IDEA_PROMPT);
     expect((h.model.requests[0]!.tools as { name: string }[]).map((t) => t.name)).toContain('propose_idea');
   });
 });
@@ -312,6 +329,20 @@ describe('Take and Skip, where they are accepted', () => {
     expect(h.tg.toasts).toEqual([ideaCopy.toastNotOwner]);
   });
 
+  it('changes nothing when the pressed message is inaccessible to the bot', async () => {
+    const card = await listed();
+    const data = card.buttons.find((b) => b.text === 'Take 1')!.data!;
+    const update = callback(OWNER, OWNER.id, data, card.messageId) as Update & { callback_query: { message: { date: number } } };
+    update.callback_query.message.date = 0;
+    h.tg.reset();
+
+    await h.send(update);
+
+    expect(await ideas('new')).toHaveLength(1);
+    expect(await ideas('taken')).toEqual([]);
+    expect(h.tg.toasts).toEqual([ideaCopy.toastNotOwner]);
+  });
+
   it('answers the stale toast and touches nothing for callback data that is not an idea id', async () => {
     const card = await listed();
     h.tg.reset();
@@ -342,6 +373,38 @@ describe('Take and Skip, where they are accepted', () => {
   });
 });
 
+describe('a row decided elsewhere', () => {
+  it('answers the already-decided toast and removes that row from the keyboard', async () => {
+    const first = await seed(h.rawStore, 'Alpha idea', 30);
+    await seed(h.rawStore, 'Beta idea', 20);
+    await h.send(privateText(OWNER, '/ideas'));
+    const card = h.tg.cardsIn(OWNER.id).at(-1)!;
+    await h.rawStore.decideIdea(first.id, 'skipped', START_TIME);
+    h.tg.reset();
+
+    await h.press(OWNER, card, 'Take 1');
+
+    expect(h.tg.toasts).toEqual([ideaCopy.toastGone]);
+    expect(h.tg.message(card.chatId, card.messageId).buttons.map((b) => b.text)).toEqual(['Take 2', 'Skip 2']);
+    expect(await ideas('taken')).toEqual([]);
+  });
+
+  it('keeps the decision toast when refreshing the keyboard fails', async () => {
+    await seed(h.rawStore, 'Alpha idea', 30);
+    await h.send(privateText(OWNER, '/ideas'));
+    const card = h.tg.cardsIn(OWNER.id).at(-1)!;
+    h.onStore('listIdeas', () => {
+      throw new Error('refresh failed');
+    });
+    h.tg.reset();
+
+    await h.press(OWNER, card, 'Take 1');
+
+    expect(h.tg.toasts).toEqual([ideaCopy.toastTaken]);
+    expect(await ideas('taken')).toHaveLength(1);
+  });
+});
+
 describe('the digest order', () => {
   class FakeApi {
     readonly sent: string[] = [];
@@ -369,8 +432,10 @@ describe('the digest order', () => {
 
 describe('/ideas with long titles', () => {
   it('ends on a whole row and sends a message Telegram parses when titles are full of quotes and ampersands', async () => {
-    const long = '"&'.repeat(60);
-    for (let i = 0; i < 20; i += 1) await seed(h.rawStore, `${i}${long}`, 100 - i);
+    // Titles stay within the VARCHAR(80) column; the length comes from the summaries.
+    const long = '"&'.repeat(36);
+    const summary = '"&'.repeat(100);
+    for (let i = 0; i < 20; i += 1) await seed(h.rawStore, `${i}${long}`, 100 - i, TG.member.id, summary);
     for (let i = 0; i < 10; i += 1) {
       const decided = await seed(h.rawStore, `d${i}${long}`, 300 - i);
       await h.rawStore.decideIdea(decided.id, 'skipped', new Date(START_TIME.getTime() - i * 1000));

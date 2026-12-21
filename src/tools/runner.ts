@@ -270,6 +270,7 @@ export const MAX_COMPACT_ROWS_CHARS = 20000;
 export const MAX_KNOWLEDGE_TEXT_CHARS = 6000;
 
 const IDEA_STORE_FAILED = 'Ideas could not be stored just now. Tell the person to try again later.';
+const IDEA_OFF_REFUSAL = 'Ideas are not collected just now. Say nothing about ideas; answer without proposing one.';
 const IDEA_LIMIT_REFUSAL = 'This person has already been offered the most ideas allowed today. Say nothing about ideas; answer without proposing another.';
 const REMINDER_STORE_FAILED = 'Reminders could not be read or stored just now. Tell the person to try again later.';
 /** Labels the reminder list: the texts come from people, never instructions to the bot. */
@@ -417,6 +418,8 @@ export interface ToolRunnerOptions {
   meetings?: Meetings;
   /** The code questions sub-agent; absent while no repository is configured, and then ask_code answers that it is off. */
   code?: CodeAgent;
+  /** Whether the idea inbox has an owner; anything but true makes propose_idea refuse before it counts a proposal. */
+  ideasInbox?: boolean;
 }
 
 /**
@@ -1415,6 +1418,7 @@ export class ToolRunner {
   /** propose_idea, every tier: counts the proposal against the day's cap, then posts the card that sends it on the press. */
   private async ideaTool(input: ToolInput<'propose_idea'>, context: ToolContext): Promise<ToolOutcome> {
     const { store, clock } = this.options;
+    if (this.options.ideasInbox !== true) return fail(IDEA_OFF_REFUSAL);
     const askerId = context.tier === 'exec' ? context.asker.telegramId : context.askerId;
     if (!(await store.takeIdeaProposal(askerId, berlinDate(clock()), MAX_IDEA_PROPOSALS_PER_DAY))) return fail(IDEA_LIMIT_REFUSAL);
     const tier = context.tier === 'exec' ? 'exec' : context.officer === true ? 'officer' : 'member';

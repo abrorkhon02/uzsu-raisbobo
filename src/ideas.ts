@@ -86,14 +86,16 @@ async function renderNew(store: IdeaStore, header: string, ideas: readonly Idea[
   let size = visibleLength(header);
   for (const idea of ideas.slice(0, MAX_NEW_SHOWN)) {
     const block = await newBlock(store, idea, shown.length + 1);
-    if (shown.length > 0 && size + visibleLength(block) + 2 > MAX_MESSAGE_CHARS) break;
+    const blockSize = visibleLength(block) + 2;
+    if (shown.length > 0 && size + blockSize > MAX_MESSAGE_CHARS) break;
     blocks.push(block);
     shown.push(idea);
-    size += visibleLength(block) + 2;
+    size += blockSize;
     const n = shown.length;
     if (n > 1) keyboard.row();
     keyboard.text(ideaCopy.take(n), ideaCallbackData('take', idea.id)).text(ideaCopy.skip(n), ideaCallbackData('skip', idea.id));
   }
+  if (shown.length === 0) size = 0;
   const parts = blocks.length > 0 ? [`<b>${escapeHtml(header)}</b>`, ...blocks] : [];
   const rows: string[] = [];
   let restSize = visibleLength(ideaCopy.decidedHeader) + 2;
@@ -226,7 +228,7 @@ async function press(ctx: BotContext, data: string, options: IdeasComposerOption
   }
   const message = ctx.callbackQuery?.message;
   const businessConnection = message !== undefined && 'business_connection_id' in message && message.business_connection_id !== undefined;
-  if (message === undefined || message.chat.type !== 'private' || message.chat.id !== ownerId || businessConnection) {
+  if (message === undefined || message.date === 0 || message.chat.type !== 'private' || message.chat.id !== ownerId || businessConnection) {
     logger.warn({ event: 'idea_press_refused', reason: 'chat' }, 'idea press refused');
     await answer(ideaCopy.toastNotOwner);
     return;
@@ -238,14 +240,20 @@ async function press(ctx: BotContext, data: string, options: IdeasComposerOption
   }
   const action = match[1] as 'take' | 'skip';
   const id = match[2]!;
+  let changed: boolean;
   try {
-    const changed = await store.decideIdea(id, action === 'take' ? 'taken' : 'skipped', clock());
+    changed = await store.decideIdea(id, action === 'take' ? 'taken' : 'skipped', clock());
     logger.info({ event: 'idea_decided', id, status: action === 'take' ? 'taken' : 'skipped', changed }, 'idea decided');
-    if (changed) await dropRow(ctx, store, logger);
-    await answer(!changed ? ideaCopy.toastGone : action === 'take' ? ideaCopy.toastTaken : ideaCopy.toastSkipped);
   } catch (error) {
     logError(logger, error, 'idea_decide_failed');
     await answer(ideaCopy.failed);
+    return;
+  }
+  await answer(!changed ? ideaCopy.toastGone : action === 'take' ? ideaCopy.toastTaken : ideaCopy.toastSkipped);
+  try {
+    await dropRow(ctx, store, logger);
+  } catch (error) {
+    logError(logger, error, 'idea_edit_failed');
   }
 }
 

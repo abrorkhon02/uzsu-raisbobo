@@ -774,7 +774,7 @@ export function callback(from: User, chatId: number, data: string, onMessage: nu
       data,
       message: {
         message_id: onMessage,
-        date: 0,
+        date: 1,
         chat,
         from: BOT_INFO,
         text: 'card',
