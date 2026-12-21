@@ -896,7 +896,7 @@ export class Assistant {
     if (targetGroup === undefined || !(await canSummarise(targetGroup))) return outcome(SUMMARY_DENIED, elsewhere);
     if ((register.memory?.exclude ?? []).includes(target.chatId)) return outcome(SUMMARY_DENIED, elsewhere);
     const reachable = this.options.probeChat === undefined ? true : await this.options.probeChat(target.chatId).catch(() => false);
-    if (!reachable) return outcome(SUMMARY_UNREACHABLE, elsewhere);
+    if (!reachable) return summaryReply(SUMMARY_UNREACHABLE, placement, [target.chatId]);
     const includeExec = isExec && (placement === 'private' || currentChatId === askerId);
     let material: SummaryMaterial;
     try {

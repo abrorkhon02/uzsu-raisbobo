@@ -7,7 +7,7 @@ import type { AccessRegister } from '../../src/accessRegister';
 import { AnswerDelivery } from '../../src/bot/answerDelivery';
 import { OPEN_FULL_ANSWER_BUTTON } from '../../src/copy';
 import { FIRST_ALLOCATED_CHAT_MESSAGE_ID } from '../../src/store/types';
-import { SUMMARY_DENIED } from '../../src/summaries/chatSummaries';
+import { SUMMARY_DENIED, SUMMARY_UNREACHABLE } from '../../src/summaries/chatSummaries';
 import { PAGE_CSP, startWebServer, type WebServer } from '../../src/web/server';
 import { send, type Raw } from '../helpers/answerPageWeb';
 import { text, tool } from '../helpers/fakeModel';
@@ -508,6 +508,21 @@ describe('chat send of a summary', () => {
     expect(res.body).toBe(REFUSED);
   });
 
+  it('refuses a summary whose scope was revoked while the chat was probed, instead of telling the asker the chat is unreachable', async () => {
+    const { h, port } = await summaryStart();
+    h.tg.failNext('getChat', 400, 'Bad Request: chat not found', INFOCOM);
+    h.tg.onCall = async (method) => {
+      if (method === 'getChat') await revokeInfocomRole(h);
+    };
+    h.model.script(tool('summarize_chat', { chat: 'DE Infocom' }), text('It cannot be reached.'));
+
+    const res = await ask(port, signed(h, EXEC.id), 'what happened in DE Infocom?', 'summary-unreach1');
+
+    expect(res.status).toBe(403);
+    expect(res.body).toBe(REFUSED);
+    expect(res.body).not.toContain(SUMMARY_UNREACHABLE);
+  });
+
   it('refuses the replay of a summary once the granting role was removed within the replay window', async () => {
     const { h, port } = await summaryStart();
     h.model.script(tool('summarize_chat', { chat: 'DE Infocom' }), text('The zebrasummary was agreed.'));
@@ -902,6 +917,40 @@ describe('chat post', () => {
     expect(res.status).toBe(200);
     expect(res.body).toBe(JSON.stringify({ state: 'partial' }));
     expect(h.tg.messagesTo(MEMBERS)).toHaveLength(1);
+    expect(created).toHaveLength(1);
+    expect(await h.rawStore.getAnswerPage(created[0]!)).toBeNull();
+  });
+
+  it('answers partial and sends no button when the poster loses the group after the first plain piece of the one button part whose plain fallback splits', async () => {
+    const { h, port } = await start({ pages: true });
+    const store = h.app.answerDeps.store;
+    // One short HTML part: the links are trusted and the labels short, but the plain fallback spells out every address and runs past the limit.
+    const links = Array.from({ length: 20 }, (_, i) => `[ticket ${String(i).padStart(2, '0')}](https://linear.app/team/issue/${'x'.repeat(280)}-${String(i).padStart(2, '0')})`).join(' ');
+    const answerId = await answered(h, port, MEMBER.id, `${links}\n---details---\n${DETAILS}`, 'post-partial-04');
+    const original = store.createAnswerPage.bind(store);
+    const created: string[] = [];
+    vi.spyOn(store, 'createAnswerPage').mockImplementation(async (page) => {
+      created.push(page.id);
+      return original(page);
+    });
+    h.tg.failNext('sendMessage', 400, "Bad Request: can't parse entities: test", MEMBERS);
+    const api = h.app.bot.api;
+    const send = api.sendMessage.bind(api);
+    const sent: Array<{ text: string; buttons: boolean }> = [];
+    vi.spyOn(api, 'sendMessage').mockImplementation(async (...args) => {
+      const result = await send(...args);
+      sent.push({ text: String(args[1]), buttons: (args[2] as { reply_markup?: unknown } | undefined)?.reply_markup !== undefined });
+      if (sent.length === 1) h.tg.setStatus(MEMBERS, MEMBER.id, 'left');
+      return result;
+    });
+
+    const res = await share(h, port, MEMBER.id, answerId, MEMBERS);
+
+    expect(res.status).toBe(200);
+    expect(res.body).toBe(JSON.stringify({ state: 'partial' }));
+    expect(h.tg.messagesTo(MEMBERS)).toHaveLength(1);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.buttons).toBe(false);
     expect(created).toHaveLength(1);
     expect(await h.rawStore.getAnswerPage(created[0]!)).toBeNull();
   });
