@@ -474,28 +474,35 @@ describe('chat follow-up send', () => {
     expect(offered).toEqual(['find_people', 'list_reminders', 'search_chat_memory', 'search_knowledge', 'whats_new']);
   });
 
-  it('runs a new turn for a retry of a follow-up whose rows were taken back at delivery', async () => {
+  it('delivers and keeps a follow-up judged open by the turn, with no second page check that could take it back', async () => {
     const { h, port } = await start();
     await h.rawStore.createAnswerPage(pageFor(h, PAGE_ID));
-    h.model.repeat(text('Follow-up answer.'));
+    h.model.script(text('Follow-up answer.'));
     const store = h.app.answerDeps.store;
     const read = store.getAnswerPage.bind(store);
+    // Entry, admission and the turn's last check find the page; any later read would find it gone.
     let reads = 0;
-    // Entry, admission and the check after the model find the page; delivery finds it gone, then it is back.
-    vi.spyOn(store, 'getAnswerPage').mockImplementation(async (id) => ((reads += 1) === 4 ? null : read(id)));
+    vi.spyOn(store, 'getAnswerPage').mockImplementation(async (id) => ((reads += 1) > 3 ? null : read(id)));
 
-    const first = await followUp(port, signed(h, EXEC.id), 'What about Bonn?', PAGE_ID, 'retry-taken-01');
-    expect(first.status).toBe(403);
-    const retry = await followUp(port, signed(h, EXEC.id), 'What about Bonn?', PAGE_ID, 'retry-taken-01');
+    const res = await followUp(port, signed(h, EXEC.id), 'What about Bonn?', PAGE_ID, 'decided-once-01');
 
-    expect(retry.status).toBe(200);
-    expect(h.model.requests).toHaveLength(2);
+    expect(res.status).toBe(200);
+    expect(reads).toBe(3);
     vi.restoreAllMocks();
     const history = await post(port, 'history', { initData: signed(h, EXEC.id) });
-    const ids = (JSON.parse(history.body) as { rows: { id: number }[] }).rows.map((row) => row.id);
-    const body = JSON.parse(retry.body) as { question: { id: number } };
-    expect(ids).toContain(body.question.id);
-    expect(ids).toHaveLength(2);
+    expect((JSON.parse(history.body) as { rows: unknown[] }).rows).toHaveLength(2);
+  });
+
+  it.each(['ask_chat_history', 'summarize_chat'])('refuses %s in a follow-up without a helper model call', async (name) => {
+    const { h, port } = await start();
+    await h.rawStore.createAnswerPage(pageFor(h, PAGE_ID));
+    h.model.script(tool(name, { question: 'what did they say?' }), text('Done.'));
+
+    const res = await followUp(port, signed(h, EXEC.id), 'ask the chat', PAGE_ID);
+
+    expect(res.status).toBe(200);
+    expect(h.model.requests).toHaveLength(2);
+    expect(h.model.toolResults(1)[0]).toMatchObject({ is_error: true, content: JSON.stringify({ error: FOLLOW_UP_TURN_REFUSAL }) });
   });
 
   it('posts no confirmation card in a follow-up', async () => {

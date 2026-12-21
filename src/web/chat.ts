@@ -148,25 +148,16 @@ export function createChatApi(deps: ChatDeps): ChatApi {
       throw error;
     }
     if (result.kind === 'refused') return { kind: 'refused' };
-    // Access lost during the turn or since it ran keeps the result back, new or replayed. The tier, for a summary the scope
-    // over every chat it discloses, and for a follow-up the page it continues are read together and judged once all have settled.
+    // Access lost during the turn or since it ran keeps the result back, new or replayed. The tier, and for a summary the scope
+    // over every chat it discloses, are read together and judged once both have settled. A follow-up's page was judged by the
+    // turn itself, last, right before its answer was kept: that is the one decision, and nothing kept after it is taken back.
+    // A replay is a new read of a delivered answer, so it is judged against the page again here, and refused without a write.
     const [tier, scoped, pageOpen] = await Promise.all([
       answer.access.tier(userId, { fresh: true }),
       result.kind !== 'answered' || result.summary === undefined ? true : deps.delivery.summaryAllowed({ kind: 'summary', originId: userId, ...result.summary }),
-      followUp === undefined ? true : followUp.stillOpen(),
+      followUp === undefined || replayed === undefined ? true : followUp.stillOpen(),
     ]);
-    if (!holds(tier.kind, result.rank) || !scoped || !pageOpen) {
-      // A new follow-up whose page closed after its answer was kept takes both rows back, so the history never shows what Send
-      // withheld. A replay only refuses: its rows were delivered before, and the refusal changes nothing stored.
-      if (!pageOpen && replayed === undefined && result.kind === 'answered') {
-        // A retry must not replay the rows taken back: it runs a new turn, on the slot this one already took.
-        const entry = replays.get(key);
-        if (entry !== undefined) entry.sent = undefined;
-        await answer.store.deleteChatMessage(userId, result.question.id);
-        if (result.answer !== null) await answer.store.deleteChatMessage(userId, result.answer.id);
-      }
-      return { kind: 'refused' };
-    }
+    if (!holds(tier.kind, result.rank) || !scoped || !pageOpen) return { kind: 'refused' };
     // The refusal above is decided first: a turn that failed is a server error only for a caller who still holds its rank.
     if (result.kind === 'failed') throw result.error;
     // Over the daily cap: nothing was stored, so there is no question to show, only the limit.

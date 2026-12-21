@@ -407,7 +407,9 @@ export class Assistant {
   }
 
   /** The model loop shared by both tiers; the turn sets the limits, the prompt, the tools and the access rule. */
-  private async converse(turn: Turn): Promise<Reply | null> {
+  private async converse(offered: Turn): Promise<Reply | null> {
+    // A follow-up's tool list is narrowed once, here, so what the model is offered and what dispatch honours are one list.
+    const turn = offered.context.turn?.followUpContext === undefined ? offered : { ...offered, tools: offered.tools.filter((tool) => FOLLOW_UP_TOOLS.has(tool.name)) };
     const { clock, logger } = this.options;
     const context = await this.contextBlocks(turn);
     const historyCalls = { count: 0 };
@@ -604,7 +606,7 @@ export class Assistant {
   private async offeredTools(turn: Turn, unrecorded: number): Promise<{ tools: Anthropic.ToolUnion[]; held: number }> {
     // A follow-up carries an answer page's internal text, which must never reach an outbound request: it is offered the
     // in-app reads only, and no web search.
-    if (turn.context.turn?.followUpContext !== undefined) return { tools: turn.tools.filter((tool) => FOLLOW_UP_TOOLS.has(tool.name)), held: 0 };
+    if (turn.context.turn?.followUpContext !== undefined) return { tools: turn.tools, held: 0 };
     if (!turn.webSearch) return { tools: turn.tools, held: 0 };
     const cap = this.options.webSearchDailyPerUser ?? 0;
     if (cap <= 0) return { tools: turn.tools, held: 0 };
