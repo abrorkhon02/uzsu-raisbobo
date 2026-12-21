@@ -390,9 +390,13 @@ export const inputSchemas = {
       team: registerText('team', 64).optional(),
       role: registerText('role', 64).optional(),
       country: registerCountry.optional(),
+      chat: registerText('chat', 100).optional(),
     })
-    .refine((value) => value.query !== undefined || value.team !== undefined || value.role !== undefined || value.country !== undefined, {
-      message: 'give at least one of query, team, role or country',
+    .refine((value) => value.chat !== undefined || value.query !== undefined || value.team !== undefined || value.role !== undefined || value.country !== undefined, {
+      message: 'give at least one of query, team, role, country or chat',
+    })
+    .refine((value) => value.chat === undefined || (value.query === undefined && value.team === undefined && value.role === undefined && value.country === undefined), {
+      message: 'chat lists the members of one Telegram group and takes no other filter',
     }),
   update_person: z
     .object({
@@ -1086,12 +1090,14 @@ export const MEMORY_TOOLS: Anthropic.Tool[] = [
 
 /** Most entries one people search returns. */
 export const MAX_PEOPLE_RESULTS = 20;
+/** Members of one Telegram group that find_people lists at most. */
+export const MAX_ROSTER_RESULTS = 100;
 
 /** The people register tools, exec tier only. */
 export const PEOPLE_TOOLS: Anthropic.Tool[] = [
   {
     name: 'find_people',
-    description: `Look up people in the UzSU people register by name, Telegram username, team, role or country. Returns up to ${MAX_PEOPLE_RESULTS} entries with name, Telegram username, country, team and role. The email is included only in a private chat. Each entry with a Telegram username or id carries a mention token for display; it does not ping (use mention_people for that). Give at least one filter.`,
+    description: `Look up people in the UzSU people register by name, Telegram username, team, role or country. Returns up to ${MAX_PEOPLE_RESULTS} entries with name, Telegram username, country, team and role. The email is included only in a private chat. Each entry with a Telegram username or id carries a mention token for display; it does not ping (use mention_people for that). Give at least one filter. For who is in a Telegram group ("Star Chamber members", "who is in this chat"), give chat alone: it lists the members Rais knows of, up to ${MAX_ROSTER_RESULTS}, for a group the person is in. Never say that a group's members cannot be read without trying it.`,
     input_schema: {
       type: 'object',
       properties: {
@@ -1099,6 +1105,7 @@ export const PEOPLE_TOOLS: Anthropic.Tool[] = [
         team: { type: 'string', maxLength: 64, description: 'Team name, for example InfoCom.' },
         role: { type: 'string', maxLength: 64, description: 'Role, for example Head of InfoCom.' },
         country: { type: 'string', enum: [...REGISTER_COUNTRIES], description: 'DE, UK or Global.' },
+        chat: { type: 'string', maxLength: 100, description: 'A Telegram group by title, for example Star Chamber, or "this" for the current group. Not together with another filter.' },
       },
     },
   },

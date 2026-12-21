@@ -1,4 +1,6 @@
 import type { RegisterCountry, RegisterPerson, Store } from '../store/types';
+import { NAMED_CHAT_PROBLEMS, resolveNamedChat, type NamedChatContext } from '../membership/namedChat';
+import { nameWords } from '../text';
 import { checkEmails } from './meetings';
 
 /**
@@ -41,20 +43,6 @@ export function parseInvitee(raw: string): InviteeParse {
   return { ok: true, entry: { kind: 'name', name: text } };
 }
 
-/** Apostrophe variants, removed from a name so O'tkir, Oʻtkir and Otkir are one word. */
-const APOSTROPHES = /['\u2018\u2019\u02BB\u02BC`]/gu;
-
-/** The words of a name: diacritics and apostrophes removed, lowercased, split on anything that is not a letter or digit. */
-export function nameWords(name: string): string[] {
-  return name
-    .normalize('NFKD')
-    .replace(/\p{M}/gu, '')
-    .replace(APOSTROPHES, '')
-    .toLowerCase()
-    .split(/[^\p{L}\p{N}]+/u)
-    .filter((word) => word !== '');
-}
-
 /**
  * Whether a given name names a register entry: every word of the register name is in the given name, or every word
  * of the given name is in the register name. "Samira Sabirova" names "Samira" but not "Samira Kadyrova".
@@ -90,20 +78,11 @@ export function matchByName<T extends { name: string; country: RegisterCountry |
 }
 
 /** The register entries `chat:` reaches and how the asker relates to the chat they are in. */
-export interface InviteeContext {
-  askerTelegramId: number;
-  /** The chat the request came from; a private chat has the asker's id. */
-  chatId: number;
-  privateChat: boolean;
+export interface InviteeContext extends NamedChatContext {
   /** The branch of a group chat, from the access register; null for a private chat or a group without one. */
   chatBranch: 'DE' | 'UK' | null;
   /** Whether a resolved person shows as "Name (email)"; otherwise by name only. */
   showEmails: boolean;
-  /**
-   * Whether the asker is in another chat right now, by a fresh Telegram check; `unknown` is a failed lookup. Absent,
-   * no chat but the current one can be named.
-   */
-  memberNow?: (chatId: number) => Promise<'allowed' | 'denied' | 'unknown'>;
 }
 
 export type InviteeStore = Pick<Store, 'findRegisterPeople' | 'findRegisterPersonByContact' | 'listStructureRoles' | 'listGroupMemberships' | 'chatTitles'>;
@@ -216,33 +195,12 @@ export async function resolveInvitees(raw: readonly string[], context: InviteeCo
   /** Invites the current members of the chat named, when it is this chat or one the asker is a member of. */
   async function chatMembers(chat: string): Promise<void> {
     const asked = `chat:${chat}`;
-    let chatId: number;
-    if (chat.toLowerCase() === 'this') {
-      if (context.privateChat) {
-        refuse(`"${asked}" works only in a group chat.`);
-        return;
-      }
-      chatId = context.chatId;
-    } else {
-      const own = (await store.listGroupMemberships()).filter((row) => row.telegramId === context.askerTelegramId && row.status === 'member').map((row) => row.chatId);
-      const reachable = [...new Set([...(context.privateChat ? [] : [context.chatId]), ...own])];
-      const titles = await store.chatTitles(reachable);
-      const wanted = nameWords(chat).join(' ');
-      const found = reachable.filter((id) => wanted !== '' && nameWords(titles.get(id) ?? '').join(' ') === wanted);
-      if (found.length !== 1) {
-        refuse(found.length === 0 ? `"${asked}" is not a chat this person is in.` : `"${asked}" names several chats.`);
-        return;
-      }
-      chatId = found[0]!;
-      // A stored row can be stale; another chat is named only while Telegram says the asker is in it now.
-      if (context.privateChat || chatId !== context.chatId) {
-        const status = context.memberNow === undefined ? 'unknown' : await context.memberNow(chatId);
-        if (status !== 'allowed') {
-          refuse(status === 'denied' ? `"${asked}" is not a chat this person is in.` : `"${asked}": whether this person is in that chat could not be checked just now.`);
-          return;
-        }
-      }
+    const named = await resolveNamedChat(chat, context, store);
+    if (!named.ok) {
+      refuse(`"${asked}"${NAMED_CHAT_PROBLEMS[named.reason]}`);
+      return;
     }
+    const { chatId } = named;
     const people = await everyone();
     if (people === null) {
       refuse('The people register is too large to search.');

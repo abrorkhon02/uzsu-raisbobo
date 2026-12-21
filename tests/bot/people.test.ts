@@ -123,7 +123,50 @@ describe('find_people', () => {
     const h = await createHarness();
     const result = await ask(h, 'find_people', {});
     expect(result.is_error).toBe(true);
-    expect(JSON.parse(result.content as string)).toEqual({ error: 'invalid input: give at least one of query, team, role or country' });
+    expect(JSON.parse(result.content as string)).toEqual({ error: 'invalid input: give at least one of query, team, role, country or chat' });
+  });
+
+  const CHAMBER = -1007770001;
+
+  /** A group called "The Star Chamber" with Amina, Malika, one member outside the register and one who left. */
+  async function chamber(h: Harness) {
+    await seedRegisterFromPeople(h.rawStore, PEOPLE, NOW);
+    await h.rawStore.insertRegisterPerson({ name: 'Malika Yusupova', email: 'malika@example.com', telegramId: 88001, team: 'Leadership', role: 'Chair', source: 'card', now: NOW });
+    await h.rawStore.insertRegisterPerson({ name: 'Gone Person', telegramId: 88003, source: 'card', now: NOW });
+    await h.rawStore.recordChatMessage({ chatId: CHAMBER, messageId: 1, threadId: null, senderId: TG.amina.id, senderName: 'Amina', chatTitle: 'The Star Chamber', date: h.now.value, text: 'hello' });
+    for (const [telegramId, status] of [[TG.amina.id, 'member'], [88001, 'member'], [88002, 'member'], [88003, 'left']] as const) {
+      await h.rawStore.recordGroupMembership({ chatId: CHAMBER, telegramId, status, source: 'import', at: NOW, allowNewPerson: false });
+    }
+    h.tg.setStatus(CHAMBER, TG.amina.id, 'member');
+  }
+
+  it('lists the current members of a group named without its article, and counts those outside the register', async () => {
+    const h = await createHarness();
+    await chamber(h);
+
+    const result = JSON.parse((await ask(h, 'find_people', { chat: 'Star Chamber' })).content as string) as { members_known: number; not_in_register: number; people: { name: string; role: string | null }[] };
+
+    expect(result.members_known).toBe(3);
+    expect(result.not_in_register).toBe(1);
+    expect(result.people.map((p) => p.name).sort()).toEqual(['Amina', 'Malika Yusupova']);
+    expect(result.people.find((p) => p.name === 'Malika Yusupova')?.role).toBe('Chair');
+  });
+
+  it('hides member emails when the group is listed in a group chat', async () => {
+    const h = await createHarness();
+    await chamber(h);
+    const result = await ask(h, 'find_people', { chat: 'Star Chamber' }, true);
+    expect(result.content as string).toContain('Malika Yusupova');
+    expect(result.content as string).not.toContain('@example.com');
+  });
+
+  it('refuses to list a group Telegram says the asker has left', async () => {
+    const h = await createHarness();
+    await chamber(h);
+    h.tg.setStatus(CHAMBER, TG.amina.id, 'left');
+    const result = await ask(h, 'find_people', { chat: 'Star Chamber' });
+    expect(result.is_error).toBe(true);
+    expect(errorOf(result)).toBe('"Star Chamber" is not a chat this person is in.');
   });
 
   it('returns at most 20 entries', async () => {
