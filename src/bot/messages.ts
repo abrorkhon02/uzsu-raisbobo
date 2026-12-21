@@ -1138,30 +1138,34 @@ async function readFiles(turn: Turn, tier: 'exec' | 'member'): Promise<AttachedF
     }
   }
   // Over the turn's limit, replied-to or forwarded files are dropped first, in arrival order, until the rest fits.
-  const kept = fitTurn(usable, (candidate) => declaredBytes([candidate]));
+  const kept = fitTurn(usable, (candidate) => [declaredBytes([candidate])], [MAX_TURN_BYTES]);
   const tooMany = totalBytesRefusal(kept.length === 0 && usable.length > 0 ? MAX_TURN_BYTES + 1 : declaredBytes(kept), deps);
   if (tooMany !== null) {
     await sender(turn, false)(tooMany.line);
     return null;
   }
   const prepared = await Promise.all(kept.map((candidate) => prepareFile(candidate, tier, deps)));
-  const loaded: { file: AttachedFile; bytes: number; replied: boolean }[] = [];
+  const loaded: { file: AttachedFile; bytes: number; pages: number; replied: boolean }[] = [];
   for (const [index, result] of prepared.entries()) {
-    if ('file' in result) loaded.push({ file: result.file, bytes: result.bytes, replied: kept[index]!.replied === true });
+    if ('file' in result) {
+      const pages = result.file.kind === 'pdf' ? result.file.pages : 0;
+      loaded.push({ file: result.file, bytes: result.bytes, pages, replied: kept[index]!.replied === true });
+    }
     else if (kept[index]!.replied !== true) {
       await sender(turn, false)(result.line);
       return null;
     }
   }
-  // The declared sizes can be missing or wrong: the files that came in must fit one turn too, by the same rule.
-  const fitted = fitTurn(loaded, (entry) => entry.bytes);
+  // The declared sizes can be missing or wrong: the files that came in must fit one turn too, by the same rule, and a
+  // replied-to or forwarded PDF is also dropped before it can push the asker's own PDFs over the page limit.
+  const fitted = fitTurn(loaded, (entry) => [entry.bytes, entry.pages], [MAX_TURN_BYTES, MAX_PDF_PAGES[tier]]);
   const selected = fitted.map((entry) => entry.file);
   const heavy = totalBytesRefusal(fitted.length === 0 && loaded.length > 0 ? MAX_TURN_BYTES + 1 : fitted.reduce((sum, entry) => sum + entry.bytes, 0), deps);
   if (heavy !== null) {
     await sender(turn, false)(heavy.line);
     return null;
   }
-  const pages = selected.reduce((sum, file) => sum + (file.kind === 'pdf' ? file.pages : 0), 0);
+  const pages = fitted.reduce((sum, entry) => sum + entry.pages, 0);
   if (pages > MAX_PDF_PAGES[tier]) {
     options.logger.info({ event: 'file_refused', kind: 'pdf', reason: 'pages', pages }, 'file refused');
     await sender(turn, false)(pdfTooLongLine(MAX_PDF_PAGES[tier]));
@@ -1171,16 +1175,17 @@ async function readFiles(turn: Turn, tier: 'exec' | 'member'): Promise<AttachedF
 }
 
 /**
- * The files of one turn that fit its byte limit, in arrival order: every file of the asker's own, then replied-to
- * or forwarded ones while the total stays within the limit. The asker's own files are never dropped here: when they
- * alone are over the limit the caller refuses the turn, as it does when nothing at all fits.
+ * The files of one turn that fit its limits, in arrival order: every file of the asker's own, then replied-to or
+ * forwarded ones while every total stays within its limit. The asker's own files are never dropped here: when they
+ * alone are over a limit the caller refuses the turn, as it does when nothing at all fits.
  */
-function fitTurn<T extends { replied?: boolean }>(items: readonly T[], size: (item: T) => number): T[] {
-  let total = items.reduce((sum, item) => sum + (item.replied === true ? 0 : size(item)), 0);
+function fitTurn<T extends { replied?: boolean }>(items: readonly T[], measure: (item: T) => number[], limits: readonly number[]): T[] {
+  const totals = limits.map((_, at) => items.reduce((sum, item) => sum + (item.replied === true ? 0 : measure(item)[at]!), 0));
   return items.filter((item) => {
     if (item.replied !== true) return true;
-    if (total + size(item) > MAX_TURN_BYTES) return false;
-    total += size(item);
+    const sizes = measure(item);
+    if (sizes.some((size, at) => totals[at]! + size > limits[at]!)) return false;
+    sizes.forEach((size, at) => (totals[at]! += size));
     return true;
   });
 }

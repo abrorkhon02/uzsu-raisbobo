@@ -461,6 +461,33 @@ describe('album details', () => {
     expect(h.tg.textsTo(TG.amina.id)).toEqual(['First read.']);
   });
 
+  it('drops a forwarded PDF that would push the asker\'s own PDF over the page limit and keeps one that fits', async () => {
+    const h = await withFiles(0);
+    const chat = privateChat(TG.amina);
+    const paged = (id: string, count: number): Buffer =>
+      Buffer.from(`%PDF-1.4\n1 0 obj\n<< /Type /Pages /Count ${count} >>\nendobj\n% ${id}\n%%EOF`, 'latin1');
+    const own = paged('own', 20);
+    const fits = paged('f1', 8);
+    const over = paged('f2', 15);
+    h.tg.addFile('own', own);
+    h.tg.addFile('f1', fits);
+    h.tg.addFile('f2', over);
+    h.model.script(text('Read.'));
+    await h.deliver(dated(h, documentMessage(TG.amina, chat, { id: 'own', name: 'own.pdf', mime: 'application/pdf', size: own.length }, 'read', { media_group_id: 'album-1' })));
+    for (const [id, file] of [['f1', fits], ['f2', over]] as const) {
+      await h.deliver(
+        dated(h, documentMessage(TG.amina, chat, { id, name: `${id}.pdf`, mime: 'application/pdf', size: file.length }, undefined, { media_group_id: 'album-1', forward_origin: { type: 'user', sender_user: TG.bek, date: 0 } })),
+      );
+    }
+    await vi.advanceTimersByTimeAsync(1500);
+    await h.app.idle();
+    expect(blocks(h).filter((b) => b.type === 'document')).toEqual([
+      { type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: own.toString('base64') } },
+      { type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: fits.toString('base64') } },
+    ]);
+    expect(h.tg.textsTo(TG.amina.id)).toEqual(['Read.']);
+  });
+
   it('runs the deep model for a /deep caption and a joined text, with the command first and once', async () => {
     const h = await withFiles(2);
     h.model.script(text('Deep.'), text('Plain.'));
