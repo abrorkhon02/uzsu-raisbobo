@@ -10,6 +10,7 @@ import { assistantHelp, line, pdfTooLongLine, whatsNewPageFor } from '../copy';
 import { FILE_QUESTION, MAX_PDF_PAGES, type AttachedFile } from '../model/files';
 import { CODE_WITHHELD_NOTICE, withholdAnswer } from '../code/agent';
 import { deliverAnswer, sendHtmlPart } from '../format/deliver';
+import { MAX_RETRY_ATTEMPTS, MAX_RETRY_DELAY_SECONDS } from './rateLimitRetry';
 import { askerLinkSet, withBotUsername, type LinkPolicy, type TelegramTargets } from '../format/links';
 import { splitHtml } from '../format/split';
 import { logError, type Logger } from '../logger';
@@ -24,7 +25,7 @@ import { resolveStatusReply, type StatusAudience, type StatusReply } from '../st
 import type { AnswerRank, MemberRequestOutcome, Store } from '../store/types';
 import type { SpendLedger } from '../model/spend';
 import { MEMBER_VOICE_PER_DAY, type Transcriber } from '../model/transcribe';
-import { splitMessage, truncate, type Pick } from '../text';
+import { splitMessage, truncate, type Pick, type Sleep } from '../text';
 import { closePings, newTurnPings, type TurnFacts } from '../tools/runner';
 import type { KeyedLock } from '../keyedLock';
 import { createLiveStatus, type LiveStatusHandle } from './liveStatus';
@@ -60,6 +61,8 @@ export interface MessageHandlerOptions {
   /** The Linear teams of officers, for scoping the status reply context; absent, an officer's reply carries none. */
   officers?: OfficerScopes;
   clock: Clock;
+  /** Waits out Telegram's flood control between the guarded attempts of an answer. */
+  sleep: Sleep;
   /** Records every answer sent in a group, so the door can tell a reply to an answer from a reply to its own messages. */
   answers?: GroupAnswers;
   /** Stores every answer the bot sends, so the asker's short-term window can be read back from it. */
@@ -317,13 +320,17 @@ export function messageComposer(options: MessageHandlerOptions): { composer: Com
     return !(isPrivate || reply.reply_markup !== undefined || pending);
   }
 
-  /** The tier of the sender of a message in its chat; null for a message with no sender, a group the bot does not serve, or a sender with no access. `fresh` asks Telegram again past the cache. */
+  /**
+   * The tier of the sender of a message in its chat; null for a message with no sender, a group the bot does not serve, or a
+   * sender with no access. `fresh` asks Telegram again past the cache and, in a group, requires the sender to be a current
+   * member of it by a conclusive lookup, since the message alone no longer proves that once a turn has waited.
+   */
   async function tierOf(message: Message, fresh = false): Promise<Exclude<Tier, { kind: 'none' }> | null> {
     const from = message.from;
     if (from === undefined) return null;
     const isPrivate = message.chat.type === 'private';
     if (!isPrivate && options.access.group(message.chat.id) === undefined) return null;
-    const tier = await options.access.tier(from.id, { ...(isPrivate ? {} : { chatId: message.chat.id }), ...(fresh ? { fresh: true } : {}) });
+    const tier = await options.access.tier(from.id, { ...(isPrivate ? {} : { chatId: message.chat.id, ...(fresh ? { present: true } : {}) }), ...(fresh ? { fresh: true } : {}) });
     return tier.kind === 'none' ? null : tier;
   }
 
@@ -407,12 +414,16 @@ export function messageComposer(options: MessageHandlerOptions): { composer: Com
   /**
    * Runs the turn of a launch inside its conversation lock: the exec or the member path of its tier. The tier, and so
    * the rank, is read fresh here, after any wait for the lock, and the exchange read and the rank comparison use it; a
-   * sender with no access by then gets nothing.
+   * sender with no access by then gets nothing. A refused ordinary turn still ends the exchange before it, as an answered
+   * one would, so a follow-up queued behind it never reads an exchange older than the refused question.
    */
   async function runTurn(launch: Launch, key: string): Promise<void> {
     const { message } = launch;
     const tier = await tierOf(message, true);
-    if (tier === null) return awaitStored([messageRecorded(launch.ctx), ...launch.alsoStored]);
+    if (tier === null) {
+      if (!launch.followUp) exchanges.delete(key);
+      return awaitStored([messageRecorded(launch.ctx), ...launch.alsoStored]);
+    }
     const isPrivate = message.chat.type === 'private';
     const execChat = isPrivate || options.access.group(message.chat.id)?.kind === 'exec';
     const turn = buildTurn(launch, tier, key, execChat, exchanges);
@@ -911,6 +922,8 @@ function replySender(turn: Turn, allowed: () => Promise<boolean>, tier: 'exec' |
           : null,
       row: keepRow(turn),
     });
+    // The page is linked to the row of the message that carried its button, known once Telegram returned that message.
+    let buttonMessage: number | undefined;
     await deliverAnswer(
       {
         api: ctx.api,
@@ -922,11 +935,16 @@ function replySender(turn: Turn, allowed: () => Promise<boolean>, tier: 'exec' |
         // A code answer is judged on the text that goes out and is recorded; the one owner of the rule is `withholdAnswer`.
         ...(reply.code === true ? { screen: { refuses: withholdAnswer, withheld: CODE_WITHHELD_NOTICE } } : {}),
         ...(kept.page?.button === undefined ? {} : { paged: { summary: kept.page.summary, button: kept.page.button } }),
-        sent: (messageId, shown, last) => {
+        sent: (messageId, shown) => {
           if (!turn.isPrivate) options.answers?.add(placement.chatId, messageId);
-          storeRow(turn, kept.record(messageId, shown, last));
+          storeRow(turn, kept.record(messageId, shown, messageId === buttonMessage));
           turn.answered.push(shown);
         },
+        pageButton: (outcome) => {
+          if (outcome.state === 'sent') buttonMessage = outcome.messageId;
+        },
+        // Every attempt, each 429 retry included, runs the guard again right before it goes out.
+        guarded: { sleep: options.sleep, maxAttempts: MAX_RETRY_ATTEMPTS, maxDelaySeconds: MAX_RETRY_DELAY_SECONDS },
         links,
       },
       reply.text,

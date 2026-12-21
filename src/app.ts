@@ -488,6 +488,7 @@ export function createApp(options: AppOptions): App {
     linear: options.linear,
     officers,
     clock,
+    sleep: options.sleep ?? realSleep,
     answers,
     memory,
     fetchFile: options.fetchFile ?? telegramFetcher(options.token),

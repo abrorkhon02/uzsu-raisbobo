@@ -223,6 +223,11 @@ export class TelegramStub {
     this.statuses.set(`${chatId}:${userId}`, status);
   }
 
+  /** Whether a status was ever set for this person in this chat. */
+  hasStatus(chatId: number, userId: number): boolean {
+    return this.statuses.has(`${chatId}:${userId}`);
+  }
+
   /**
    * Called at the start of every call, before it is answered; tests use it to
    * change the world mid-flow. A returned promise holds the call until it settles.

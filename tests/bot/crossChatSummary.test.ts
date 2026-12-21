@@ -119,7 +119,9 @@ async function aminaInfocomExec(h: Harness): Promise<void> {
   await setRoles(h, 'DE', [{ name: 'Amina', branch: 'DE', team: 'infocom', role: 'Head of InfoCom', level: 'executive', toConfirm: false }]);
 }
 
+/** Asks in a group; the asker writes there, so Telegram counts them a member of it unless the test set their status. */
 async function askGroup(h: Harness, user: typeof TG.amina, chatId: number, message: string): Promise<void> {
+  if (!h.tg.hasStatus(chatId, user.id)) h.tg.setStatus(chatId, user.id, 'member');
   await h.send(groupText(user, chatId, `${BOT_MENTION} ${message}`));
 }
 
@@ -216,12 +218,13 @@ describe('summaries of other chats: access', () => {
     expect(summaryRequests(h)).toHaveLength(1);
     expect(h.tg.textsTo(DE_INFOCOM).at(-1)).toBe('Summary of de-infocom:\n\nThe restricted member plan.');
 
+    // Restricted without is_member, the officer can no longer write there, so the next ask comes from another group.
     h.tg.setStatus(DE_INFOCOM, TG.member.id, 'restricted-out');
     h.model.script(tool('summarize_chat', { chat: 'DE Infocom' }));
-    await askGroup(h, TG.member, DE_INFOCOM, 'what happened in DE Infocom now?');
+    await askGroup(h, TG.member, DE_OPS, 'what happened in DE Infocom now?');
 
     expect(summaryRequests(h)).toHaveLength(1);
-    expect(h.tg.textsTo(DE_INFOCOM).at(-1)).toBe(SUMMARY_DENIED);
+    expect(h.tg.textsTo(TG.member.id)).toEqual([SUMMARY_DENIED]);
   });
 
   it('denies a stored group membership when the live Telegram check says no', async () => {
@@ -928,6 +931,7 @@ describe('summaries of other chats: material and redaction', () => {
     await seedMessage(h, DE_INFOCOM, 'the infocom plan');
     h.model.script(tool('summarize_chat', { chat: 'DE Infocom' }), () => {
       h.revoke(TG.amina);
+      h.tg.setStatus(DE_OPS, TG.amina.id, 'left');
       return text('SHOULD-NOT-REACH');
     });
 
@@ -982,6 +986,7 @@ describe('summaries of other chats: the asking turn is left out of the material'
     h.tg.addFile('a2', Buffer.from('fake-jpeg-2'));
     h.tg.addFile('a3', Buffer.from('fake-jpeg-3'));
     h.model.script(tool('summarize_chat', { chat: 'DE Infocom' }), text('The plan.'));
+    h.tg.setStatus(DE_INFOCOM, TG.amina.id, 'member');
     const chat = groupChat(DE_INFOCOM);
     const sizes = (id: string) => [{ id, size: 11, width: 800 }];
     await h.deliver(dated(h, photoMessage(TG.amina, chat, sizes('a1'), 'ALBUM-SIBLING-ONE', { media_group_id: 'album-ask' })));
@@ -1011,7 +1016,8 @@ describe('summaries of other chats: resolution cost', () => {
 
     expect(h.tg.textsTo(UNTAGGED).at(-1)).toBe(SUMMARY_PRIVATELY);
     expect(h.tg.textsTo(TG.member.id)).toEqual([SUMMARY_DENIED]);
-    expect(h.tg.callsOf('getChatMember')).toEqual([]);
+    // The one lookup is the turn's own check that the asker is still in the chat asked from; the summary probes none.
+    expect(h.tg.callsOf('getChatMember').map((call) => call.payload)).toEqual([{ chat_id: UNTAGGED, user_id: TG.member.id }]);
     expect(h.storeCalls.filter((call) => call === 'findRegisterPersonByContact')).toHaveLength(1);
     expect(h.storeCalls.filter((call) => call === 'listStructureRoles')).toHaveLength(1);
   });

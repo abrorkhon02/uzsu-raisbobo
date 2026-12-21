@@ -59,10 +59,11 @@ export interface KeptAnswer {
   /** The stored page, or null when the answer stays whole: it is short, no link can be made, or the store failed. */
   page: KeptPage | null;
   /**
-   * Records one message the answer was sent as, with the answer's rank; the last message also carries the page id.
-   * Rows hold only the text shown, never the page's details, so the page's deletion stays a deletion. Never throws.
+   * Records one message the answer was sent as, with the answer's rank; the message that carried the page button also
+   * carries the page id. Rows hold only the text shown, never the page's details, so the page's deletion stays a
+   * deletion. Never throws.
    */
-  record(messageId: number, text: string, last: boolean): Promise<void>;
+  record(messageId: number, text: string, carriesPage: boolean): Promise<void>;
 }
 
 /**
@@ -75,7 +76,7 @@ export async function keepAnswer(deps: KeepDeps, input: KeepInput): Promise<Kept
   const { row } = input;
   return {
     page,
-    record: async (messageId, text, last) => {
+    record: async (messageId, text, carriesPage) => {
       if (row === null || deps.memory === undefined) return;
       await deps.memory.recordAnswer({
         ...row,
@@ -83,7 +84,7 @@ export async function keepAnswer(deps: KeepDeps, input: KeepInput): Promise<Kept
         text,
         tier: input.tier,
         rank: input.rank,
-        ...(last && page !== null ? { pageId: page.id } : {}),
+        ...(carriesPage && page !== null ? { pageId: page.id } : {}),
       });
     },
   };

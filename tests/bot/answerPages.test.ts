@@ -109,6 +109,30 @@ describe('a long answer becomes a page', () => {
     ]);
   });
 
+  it('in a private chat records the page id only on the row of the message that carried the button, when the markup of that message is refused and it goes out plain', async () => {
+    const h = await harness({ pages: PAGES });
+    const longSummary = Array.from({ length: 70 }, (_, i) => `Item ${String(i).padStart(2, '0')} of the summary keeps this first part of the answer long.`).join('\n\n');
+    h.model.script(text(`${longSummary}\n---details---\n${DETAILS}`));
+    let sends = 0;
+    h.tg.onCall = (method) => {
+      if (method !== 'sendMessage') return;
+      sends += 1;
+      if (sends === 2) h.tg.failNext('sendMessage', 400, "Bad Request: can't parse entities: Unsupported start tag");
+    };
+
+    await h.send(privateText(TG.amina, QUESTION));
+
+    const sent = h.tg.latestShown(TG.amina.id);
+    const id = PAGE_URL.exec(sent.buttons[0]!.webApp!)![1]!;
+    const rows = await h.app.memory.dmHistory(TG.amina.id, 'exec');
+    const answers = rows.filter((row) => row.bot);
+    expect(answers.length).toBeGreaterThan(1);
+    expect(h.logs.filter((line) => line.includes('answer_html_rejected'))).toHaveLength(1);
+    expect(answers.filter((row) => row.pageId !== undefined).map((row) => ({ messageId: row.messageId, pageId: row.pageId }))).toEqual([
+      { messageId: sent.messageId, pageId: id },
+    ]);
+  });
+
   it('stores details past the chat cut whole, and the chat gets the summary only', async () => {
     const h = await harness({ pages: PAGES });
     h.model.script(text(HUGE));

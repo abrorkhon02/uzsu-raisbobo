@@ -123,12 +123,15 @@ export interface DeliverOptions {
   /** Makes every send of this answer guarded; see `GuardedRetry`. */
   guarded?: GuardedRetry;
   /**
-   * Told what became of the message carrying the page button of `paged`: `sent` once Telegram returned it, `unknown`
-   * when its send failed without an answer from Telegram, so it may have gone out. Never called when that message was
-   * refused by the guard, never reached, or refused by Telegram: it is then known not to be delivered.
+   * Told what became of the message carrying the page button of `paged`: `sent` with its id once Telegram returned it,
+   * `unknown` when its send failed without an answer from Telegram, so it may have gone out. Never called when that
+   * message was refused by the guard, never reached, or refused by Telegram: it is then known not to be delivered.
    */
-  pageButton?: (outcome: 'sent' | 'unknown') => void;
+  pageButton?: (outcome: PageButtonOutcome) => void;
 }
+
+/** What became of the message carrying a page button; see `DeliverOptions.pageButton`. */
+export type PageButtonOutcome = { state: 'sent'; messageId: number } | { state: 'unknown' };
 
 /**
  * The 429 rule of a guarded send. Every message goes out with a signal the
@@ -165,7 +168,7 @@ function gatedSender(
   allowed: () => Promise<boolean>,
   retry: GuardedRetry | undefined,
   watch: (other: SendOther) => boolean,
-  outcome: ((state: 'sent' | 'unknown') => void) | undefined,
+  outcome: ((state: PageButtonOutcome) => void) | undefined,
 ): SendApi {
   return {
     sendMessage: async (chatId, text, other) => {
@@ -177,11 +180,11 @@ function gatedSender(
             retry === undefined
               ? await api.sendMessage(chatId, text, other)
               : await api.sendMessage(chatId, text, other, withoutRetry(new AbortController().signal) as unknown as Parameters<Api['sendMessage']>[3]);
-          if (watched) outcome?.('sent');
+          if (watched) outcome?.({ state: 'sent', messageId: sent.message_id });
           return sent;
         } catch (error) {
           // Only an answer from Telegram proves the message did not go out; any other failure leaves it unknown.
-          if (watched && !(error instanceof GrammyError)) outcome?.('unknown');
+          if (watched && !(error instanceof GrammyError)) outcome?.({ state: 'unknown' });
           const wait = retry === undefined ? null : retryAfter(error);
           if (retry === undefined || wait === null || wait > retry.maxDelaySeconds || attempt >= retry.maxAttempts) throw error;
           await retry.sleep(wait * 1000);
@@ -211,8 +214,10 @@ export interface OutputScreen {
  * after every transform (formatting, the link rule, the cut, the plain
  * fallback), and judged before anything goes out: when the screen refuses any
  * of them, only its `withheld` line is sent and recorded.
+ *
+ * Resolves true when every message of the answer went out, false when the guard stopped it, possibly after some went out.
  */
-export async function deliverAnswer(options: DeliverOptions, text: string, sources: readonly AnswerSource[]): Promise<void> {
+export async function deliverAnswer(options: DeliverOptions, text: string, sources: readonly AnswerSource[]): Promise<boolean> {
   const { logger, placement, allowed, tier, links } = options;
   // The keyboard of the message that carries the page button, once it is built; that message is watched for `pageButton`.
   let pageKeyboard: InlineKeyboard | undefined;
@@ -272,18 +277,18 @@ export async function deliverAnswer(options: DeliverOptions, text: string, sourc
     });
     if (outgoing.some(refuses)) {
       logger.info({ event: 'answer_output_withheld' }, 'answer withheld by its output screen');
-      await send(escapeText(withheld), withheld, undefined, true);
-      return;
+      return send(escapeText(withheld), withheld, undefined, true);
     }
   }
-  for (const part of lead) if (!(await send(part))) return;
+  for (const part of lead) if (!(await send(part))) return false;
   // The sources buttons are built now (a page that closed meanwhile is left out), on the last part.
   const sourcesKeyboard = sourceKeyboard(readable(sources), paged?.button);
   if (paged !== null) pageKeyboard = sourcesKeyboard;
   for (const [index, part] of rest.entries()) {
     const last = index === rest.length - 1;
-    if (!(await send(part, singlePlain, last ? sourcesKeyboard : undefined, last))) return;
+    if (!(await send(part, singlePlain, last ? sourcesKeyboard : undefined, last))) return false;
   }
+  return true;
 }
 
 /** The inline keyboard of the page button, when there is one, and the source links, one button per row; undefined when there are none. */

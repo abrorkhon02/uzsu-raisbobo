@@ -209,6 +209,19 @@ describe('chat screen: post to chat sheet', () => {
     expect(labels(view(chat.state, CTX).msgs.nodes)).toEqual(['Copy', 'Posted']);
   });
 
+  it('closes the sheet and notes “Posted in part.” when the server answers partial', async () => {
+    const { chat } = await opened(reply(200, [{ chatId: -1001, title: 'Berlin Team' }]), { post: [reply(200, { state: 'partial' })] });
+
+    chat.pick(-1001);
+    await chat.post();
+
+    expect(chat.state.sheet).toBeNull();
+    expect(chat.state.note).toEqual({ kind: 'ok', text: 'Posted in part.' });
+    expect(view(chat.state, CTX).note?.nodes.map(textIn)).toContain('Posted in part.');
+    chat.select(2);
+    expect(labels(view(chat.state, CTX).msgs.nodes)).toEqual(['Copy', 'Posted']);
+  });
+
   it('keeps the sheet open with an error line when the post fails', async () => {
     const { chat } = await opened(reply(200, [{ chatId: -1001, title: 'Berlin Team' }]), { post: [reply(500, null)] });
 

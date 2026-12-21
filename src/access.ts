@@ -163,14 +163,19 @@ export class Access {
    * With `conclusive`, an exec-group lookup that failed (`unknown`) gives no
    * tier instead of falling through to a lower one: for a decision that must
    * not rest on a guess, such as posting into a group.
+   *
+   * With `present` and a group `chatId`, the message is not taken as proof: the sender must be a current member of that
+   * group by a lookup, and a lookup that fails gives no tier. For a turn that may have waited since its message arrived.
    */
-  async tier(userId: number, options: { fresh?: boolean; chatId?: number; conclusive?: boolean } = {}): Promise<Tier> {
+  async tier(userId: number, options: { fresh?: boolean; chatId?: number; conclusive?: boolean; present?: boolean } = {}): Promise<Tier> {
     const fresh = options.fresh === true;
     const conclusive = options.conclusive === true;
     const person = this.execPerson(userId);
     const group = options.chatId === undefined ? undefined : this.group(options.chatId);
     if (options.chatId !== undefined && options.chatId < 0 && group === undefined) return { kind: 'none' };
     if (group !== undefined) {
+      if (!person && this.options.register.members === null) return { kind: 'none' };
+      if (options.present === true && (await this.memberOf(group.chatId, userId, fresh)) !== 'allowed') return { kind: 'none' };
       if (group.kind === 'members') return this.options.register.members === null ? { kind: 'none' } : { kind: 'member' };
       if (person) {
         const execStatus = await this.membershipStatus(this.execGroups, userId, fresh);

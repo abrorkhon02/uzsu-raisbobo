@@ -207,6 +207,32 @@ describe('chat send', () => {
     expect(res.body).toBe(REFUSED);
   });
 
+  it('refuses a replay from a user whose access was revoked, while the first turn is still running', async () => {
+    const { h, port } = await start();
+    h.model.script(text('Membership costs **20 EUR** a year.'));
+    const assistant = h.app.answerDeps.assistant;
+    const original = assistant.answerMember.bind(assistant);
+    let entered!: () => void;
+    const modelEntered = new Promise<void>((resolve) => (entered = resolve));
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    vi.spyOn(assistant, 'answerMember').mockImplementation(async (question) => {
+      entered();
+      await gate;
+      return original(question);
+    });
+
+    const first = ask(port, signed(h, MEMBER.id), 'how much is membership?', 'revoked-0001');
+    await modelEntered;
+    h.tg.setStatus(MEMBERS, MEMBER.id, 'left');
+    const retry = await ask(port, signed(h, MEMBER.id), 'how much is membership?', 'revoked-0001');
+
+    expect(retry.status).toBe(403);
+    expect(retry.body).toBe(REFUSED);
+    release();
+    await first;
+  });
+
   it('makes a retry that arrives while the first send runs wait for it instead of asking again', async () => {
     const { h, port, clockReads } = await start();
     h.model.script(text('Membership costs **20 EUR** a year.'));
@@ -633,6 +659,29 @@ describe('chat post', () => {
     expect(created).toHaveLength(1);
     expect(h.tg.messagesTo(MEMBERS)).toEqual([]);
     expect(await h.rawStore.getAnswerPage(created[0]!)).toBeNull();
+  });
+
+  it('answers partial when the poster loses the group after the first message of a post went out', async () => {
+    const { h, port } = await start({ pages: true });
+    const store = h.app.answerDeps.store;
+    vi.spyOn(store, 'createAnswerPage').mockRejectedValue(new Error('page store unavailable'));
+    const oneParagraph = Array.from({ length: 90 }, (_, i) => `Sentence ${String(i).padStart(2, '0')} keeps this single paragraph past the Telegram limit of one message.`).join(' ');
+    const answerId = await answered(h, port, MEMBER.id, oneParagraph, 'post-partial-01');
+    const api = h.app.bot.api;
+    const original = api.sendMessage.bind(api);
+    let calls = 0;
+    vi.spyOn(api, 'sendMessage').mockImplementation(async (...args) => {
+      calls += 1;
+      const sent = await original(...args);
+      if (calls === 1) h.tg.setStatus(MEMBERS, MEMBER.id, 'left');
+      return sent;
+    });
+
+    const res = await share(h, port, MEMBER.id, answerId, MEMBERS);
+
+    expect(res.status).toBe(200);
+    expect(res.body).toBe(JSON.stringify({ state: 'partial' }));
+    expect(h.tg.messagesTo(MEMBERS)).toHaveLength(1);
   });
 
   it('refuses the eleventh post within ten minutes with the rate-limit body', async () => {

@@ -25,7 +25,7 @@ export interface ChatDeps {
 export type ChatAction = 'send' | 'history' | 'targets' | 'post';
 
 /** The result of one chat call: a body to send, a refusal that answers the one 403 body, a request over a limit, or a malformed request. */
-export type ChatOutcome = { kind: 'ok'; body: unknown; count?: number } | { kind: 'refused' } | { kind: 'limited' } | { kind: 'bad_request' };
+export type ChatOutcome = { kind: 'ok'; body: unknown; count?: number } | { kind: 'partial'; count: number } | { kind: 'refused' } | { kind: 'limited' } | { kind: 'bad_request' };
 
 export interface ChatApi {
   handle(action: ChatAction, userId: number, body: Record<string, unknown>): Promise<ChatOutcome>;
@@ -110,7 +110,10 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     const at = now().getTime();
     prune(at);
     const earlier = replays.get(key);
-    const result = earlier !== undefined && at - earlier.at < REPLAY_MS ? await earlier.sent : await runSend(key, userId, question);
+    const replayed = earlier !== undefined && at - earlier.at < REPLAY_MS ? earlier : undefined;
+    // A replay is checked at entry like a new send, before it waits on the turn it repeats.
+    if (replayed !== undefined && (await answer.access.tier(userId, { fresh: true })).kind === 'none') return { kind: 'refused' };
+    const result = replayed !== undefined ? await replayed.sent : await runSend(key, userId, question);
     if (result.kind === 'refused') return { kind: 'refused' };
     // Access lost during the turn or since it ran keeps the result back, new or replayed.
     if (!holds((await answer.access.tier(userId, { fresh: true })).kind, result.rank)) return { kind: 'refused' };
@@ -270,8 +273,9 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     // The group's page is deleted only when the message carrying its button is known not to have gone out: refused by
     // the guard, never reached, or refused by Telegram. A send with an unknown outcome keeps it until the 30-day purge.
     let button: 'sent' | 'unknown' | null = null;
+    let complete = false;
     try {
-      await deliverAnswer(
+      complete = await deliverAnswer(
         {
           api: deps.api,
           logger: answer.logger,
@@ -284,7 +288,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
             sent.push(messageId);
           },
           pageButton: (outcome) => {
-            button = outcome;
+            button = outcome.state;
           },
           guarded: { sleep, maxAttempts: MAX_RETRY_ATTEMPTS, maxDelaySeconds: MAX_RETRY_DELAY_SECONDS },
         },
@@ -296,6 +300,8 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     }
     const [first] = sent;
     if (first === undefined) return { kind: 'refused' };
+    // Stopped after some of it went out: the group holds a part of the answer and no page button.
+    if (!complete) return { kind: 'partial', count: sent.length };
     return { kind: 'ok', count: sent.length, body: { messageId: first } };
   };
 
