@@ -8,7 +8,13 @@ export const IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/gif', 'image/webp'
 export type ImageType = (typeof IMAGE_TYPES)[number];
 
 export const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
-export const MAX_PDF_BYTES = 10 * 1024 * 1024;
+export const MAX_PDF_BYTES = 20 * 1024 * 1024;
+/**
+ * Most bytes the files of one turn may add up to, declared before the downloads and real after them. Files go to the
+ * model inline as base64 (about +33%) and the Claude API refuses requests over 32 MB, so 20 MiB leaves room for the
+ * prompt, history and tool rounds.
+ */
+export const MAX_TURN_BYTES = 20 * 1024 * 1024;
 /** Pages of one PDF, by tier. */
 export const MAX_PDF_PAGES = { exec: 30, member: 30 } as const;
 

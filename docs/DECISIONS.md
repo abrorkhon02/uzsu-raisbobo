@@ -358,6 +358,13 @@ Why: owner's word, 2026-12-21 ("the welcome msg ... will be a direct questionnai
 Status: not built yet.
 Overrules: none.
 
+### D-048 2026-12-21 PDFs up to 20 MiB and voice messages up to 10 MiB
+
+Decision: A Telegram PDF may be up to 20 MiB and a voice message, audio message or round video note up to 10 MiB; all files of one turn together stay at or under 20 MiB. The owner's 50 MiB PDF limit applies to Mini App uploads later and is pending.
+Why: Owner's word, 2026-12-21 (PDFs up to 50 MiB, voice up to 10 MiB). Two ceilings hold in the Telegram chat: the Bot API downloads files up to 20 MiB, so 20 MiB is the most a Telegram PDF can be; files go to the model inline as base64 (about +33%) and the Claude API refuses requests over 32 MB, so one turn's files stay at or under 20 MiB, leaving room for the prompt, history and tool rounds.
+Status: in force from the PR that carries this entry; the 50 MiB PDF for Mini App uploads is pending a separate change with the Files API.
+Overrules: none.
+
 ### D-049 2026-12-21 The chat gets motion and an independent second design to compare
 
 Decision: a motion round follows the final chat design (wave typing dots with a "Still working on it" line, a progressive answer reveal capped at about 1.2 s, bubble rise, jump to latest, composer growth and send morph, copy check). Separately, Sonnet 5.6 high designs its own version of the chat and the stage 2 screens without seeing the approved one; both are shown side by side and the owner picks. The approved design ships first and does not wait; a winning redesign follows as its own PR.

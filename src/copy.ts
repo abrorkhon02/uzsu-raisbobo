@@ -3,6 +3,8 @@ import { splitHtml } from './format/split';
 import { formatNoteDate, noteByVersion, PATCH_NOTES, type PatchNote } from './patchNotes';
 import { priorityLabel } from './linear/types';
 import { escapeHtml, TELEGRAM_MAX_TEXT, visibleLength, type Pick } from './text';
+import { MAX_IMAGE_BYTES, MAX_PDF_BYTES } from './model/files';
+import { MAX_VIDEO_BYTES, MAX_VOICE_BYTES } from './model/transcribe';
 
 // Every fixed word the bot says, in one place. The start lines, the card
 // states and the brief are Telegram HTML (written here, so nothing in them
@@ -105,10 +107,10 @@ export const lines = {
     'Rais passes on that one. Ask me something else.',
   ],
   imageTooBig: [
-    '🖼 That image is over 5 MB. Send a smaller one.',
+    `🖼 That image is over ${MAX_IMAGE_BYTES / (1024 * 1024)} MB. Send a smaller one.`,
   ],
   pdfTooBig: [
-    '📄 That PDF is over 10 MB. Send a smaller one.',
+    `📄 That PDF is over ${MAX_PDF_BYTES / (1024 * 1024)} MB. Send a smaller one.`,
   ],
   filesTooBig: [
     '📎 Those files are too big together. Send fewer or smaller ones.',
@@ -129,13 +131,13 @@ export const lines = {
     '🎙 That voice message is over 5 minutes. Send a shorter one.',
   ],
   voiceTooBig: [
-    '🎙 That voice message is over 5 MB. Send a smaller one.',
+    `🎙 That voice message is over ${MAX_VOICE_BYTES / (1024 * 1024)} MB. Send a smaller one.`,
   ],
   videoTooLong: [
     '🎬 That video is over 5 minutes. Send a shorter one.',
   ],
   videoTooBig: [
-    '🎬 That video is over 20 MB. Send a shorter one.',
+    `🎬 That video is over ${MAX_VIDEO_BYTES / (1024 * 1024)} MB. Send a shorter one.`,
   ],
   voiceCapped: [
     "🎙 That's your 10 voice messages for today. Type it, or send more tomorrow.",
