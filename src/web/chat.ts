@@ -155,7 +155,14 @@ export function createChatApi(deps: ChatDeps): ChatApi {
       result.kind !== 'answered' || result.summary === undefined ? true : deps.delivery.summaryAllowed({ kind: 'summary', originId: userId, ...result.summary }),
       followUp === undefined ? true : followUp.stillOpen(),
     ]);
-    if (!holds(tier.kind, result.rank) || !scoped || !pageOpen) return { kind: 'refused' };
+    if (!holds(tier.kind, result.rank) || !scoped || !pageOpen) {
+      // A follow-up whose page closed after its answer was kept takes both rows back, so the history never shows what Send withheld.
+      if (!pageOpen && result.kind === 'answered') {
+        await answer.store.deleteChatMessage(userId, result.question.id);
+        if (result.answer !== null) await answer.store.deleteChatMessage(userId, result.answer.id);
+      }
+      return { kind: 'refused' };
+    }
     // The refusal above is decided first: a turn that failed is a server error only for a caller who still holds its rank.
     if (result.kind === 'failed') throw result.error;
     // Over the daily cap: nothing was stored, so there is no question to show, only the limit.

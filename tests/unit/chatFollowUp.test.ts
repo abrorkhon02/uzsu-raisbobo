@@ -307,6 +307,9 @@ describe('chat follow-up send', () => {
     expect(h.model.requests).toHaveLength(1);
     expect(res.status).toBe(403);
     expect(res.body).toBe(REFUSED);
+    const history = await post(port, 'history', { initData: signed(h, MEMBER.id) });
+    expect(history.status).toBe(200);
+    expect((JSON.parse(history.body) as { rows: unknown[] }).rows).toEqual([]);
   });
 
   it('answers a follow-up queued behind the turn lock on the member path when its exec asker is lowered while it waits', async () => {

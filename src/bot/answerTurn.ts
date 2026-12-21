@@ -200,7 +200,8 @@ async function runTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: Path,
   // A card the turn posted is stored before the turn ends, as in the chat.
   await Promise.all(stored);
   // Access lost while the model worked ends the answer without a word, as the chat checks before every message, and the question row goes too.
-  if (!(await stillAllowed(deps, userId, path))) {
+  // A follow-up also ends when its page has closed for the asker, so nothing drawn from the page is kept.
+  if (!(await stillAllowed(deps, userId, path)) || (input.followUp !== undefined && !(await input.followUp.stillOpen()))) {
     await store.deleteChatMessage(userId, questionId);
     return { kind: 'refused' };
   }

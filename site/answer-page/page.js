@@ -309,11 +309,13 @@ function boot() {
     measure();
   };
   if (composer !== null && field !== null && send !== null) {
+    const status = document.getElementById('followup-status');
     // A follow-up the WebView refuses to hand over stays in the field, marked as not sent until it changes.
     const submit = () => {
       if (submitFollowUp(storage, id, field.value, location.hash, (url) => location.assign(url)) !== 'refused') return;
       composer.classList.add('failed');
       field.setAttribute('aria-invalid', 'true');
+      if (status !== null) status.textContent = 'Follow-up wasn’t sent';
     };
     composer.addEventListener('submit', (event) => {
       event.preventDefault();
@@ -322,6 +324,7 @@ function boot() {
     field.addEventListener('input', () => {
       composer.classList.remove('failed');
       field.removeAttribute('aria-invalid');
+      if (status !== null) status.textContent = '';
       syncSend();
       autosize();
       measure();
