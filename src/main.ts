@@ -358,7 +358,12 @@ async function main(): Promise<void> {
       port,
       logger,
       calendar: calendarConfig.on ? app.calendar : null,
-      ...(pagesOn ? { pages: { store, access: app.access, botToken: env.BOT_TOKEN } } : {}),
+      ...(pagesOn
+        ? {
+            pages: { store, access: app.access, botToken: env.BOT_TOKEN },
+            chat: { answer: { ...app.answerDeps, botUsername: () => app.bot.botInfo.username }, api: app.bot.api, botToken: env.BOT_TOKEN },
+          }
+        : {}),
     }).catch((error: unknown) => {
       logError(logger, error, 'http_listen_failed');
       return null;

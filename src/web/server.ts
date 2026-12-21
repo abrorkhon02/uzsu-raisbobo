@@ -10,6 +10,7 @@ import { verifyInitData } from '../pages/initData';
 import { mayOpenPage } from '../pages/pageAccess';
 import type { Store } from '../store/types';
 import { answerPageFiles } from './answerPage';
+import { createChatApi, type ChatAction, type ChatApi, type ChatDeps } from './chat';
 import { homePage, type HomePage } from './home';
 import { PAGES, privacyPage } from './pages';
 
@@ -34,7 +35,7 @@ const PERMISSION_NAMES: Readonly<Record<string, string>> = {
   [SCOPE_MEET_SETTINGS]: 'Edit and view settings for Google Meet calls Rais creates',
 };
 
-type Route = 'home' | 'privacy' | 'start' | 'callback' | 'page' | 'pageApi' | 'pageAsset';
+type Route = 'home' | 'privacy' | 'start' | 'callback' | 'page' | 'pageApi' | 'pageAsset' | 'chatApi';
 
 /** What the answer page routes need; without it they answer 404. */
 export interface PagesDeps {
@@ -71,6 +72,8 @@ export interface WebOptions {
   siteDir?: string;
   /** The answer pages; routes /a/<id> and /api/answers/<id> answer 404 without it. */
   pages?: PagesDeps;
+  /** The web chat; routes /api/chat/* answer 404 without it. */
+  chat?: ChatDeps;
 }
 
 interface Reply {
@@ -198,6 +201,45 @@ async function pageApiReply(id: string, request: IncomingMessage, pages: PagesDe
   });
 }
 
+const CHAT_ACTIONS: ReadonlySet<string> = new Set<ChatAction>(['send', 'history', 'targets']);
+
+/** The chat action of a /api/chat/<action> URL, or null for any other path. */
+function matchChat(pathname: string): ChatAction | null {
+  const match = /^\/api\/chat\/([a-z]+)$/.exec(pathname);
+  return match !== null && CHAT_ACTIONS.has(match[1]!) ? (match[1] as ChatAction) : null;
+}
+
+/**
+ * One web chat call: the per-client limit, the JSON body, the user from verified initData only, then the call. Every
+ * refusal, a bad initData included, answers the one 403 body.
+ */
+async function chatApiReply(
+  action: ChatAction,
+  request: IncomingMessage,
+  chat: ChatDeps,
+  api: ChatApi,
+  limiter: RateLimiter,
+): Promise<{ reply: Reply; userId?: number; count?: number }> {
+  const now = chat.now ?? (() => new Date());
+  if (!limiter.allow(clientKey(request), now().getTime())) return { reply: jsonReply(429, { state: 'rate_limited' }) };
+  let body: unknown;
+  try {
+    body = await readJsonBody(request);
+  } catch (error) {
+    if (error instanceof BodyError) return { reply: jsonReply(error.status, { state: 'bad_request' }) };
+    throw error;
+  }
+  if (typeof body !== 'object' || body === null || Array.isArray(body)) return { reply: jsonReply(400, { state: 'bad_request' }) };
+  const fields = body as Record<string, unknown>;
+  if (typeof fields.initData !== 'string') return { reply: jsonReply(400, { state: 'bad_request' }) };
+  const user = verifyInitData(fields.initData, chat.botToken, now());
+  if (user === null) return { reply: jsonReply(403, NOT_AVAILABLE_BODY) };
+  const outcome = await api.handle(action, user.userId, fields);
+  if (outcome.kind === 'refused') return { reply: jsonReply(403, NOT_AVAILABLE_BODY), userId: user.userId };
+  if (outcome.kind === 'bad_request') return { reply: jsonReply(400, { state: 'bad_request' }), userId: user.userId };
+  return { reply: jsonReply(200, outcome.body), userId: user.userId, ...(outcome.count === undefined ? {} : { count: outcome.count }) };
+}
+
 /** The route of an answer page URL and its id, or for an asset its file name. */
 function matchPage(pathname: string): { route: 'page' | 'pageApi' | 'pageAsset'; id: string } | null {
   const asset = /^\/a\/assets\/([^/]+)$/.exec(pathname);
@@ -257,14 +299,27 @@ export function createWebHandler(
 ): (request: IncomingMessage, response: ServerResponse) => void {
   const { logger } = options;
   const limiter = new RateLimiter();
+  const chatApi = options.chat === undefined ? null : createChatApi(options.chat);
   const handle = async (request: IncomingMessage, response: ServerResponse): Promise<void> => {
     let route: Route | undefined;
     let pageId: string | undefined;
+    let chatCall: { action: ChatAction; userId?: number; count?: number } | undefined;
     let reply: Reply;
     try {
       const url = new URL(request.url ?? '/', 'http://localhost');
       const pageMatch = matchPage(url.pathname);
-      if (pageMatch !== null) {
+      const chatAction = matchChat(url.pathname);
+      if (chatAction !== null) {
+        route = 'chatApi';
+        chatCall = { action: chatAction };
+        if (options.chat === undefined || chatApi === null) reply = { status: 404, body: PAGES.notFound() };
+        else if (request.method !== 'POST') reply = { ...jsonReply(405, { state: 'method_not_allowed' }), headers: { allow: 'POST', 'cache-control': 'no-store' } };
+        else {
+          const result = await chatApiReply(chatAction, request, options.chat, chatApi, limiter);
+          reply = result.reply;
+          chatCall = { action: chatAction, ...(result.userId === undefined ? {} : { userId: result.userId }), ...(result.count === undefined ? {} : { count: result.count }) };
+        }
+      } else if (pageMatch !== null) {
         route = pageMatch.route;
         pageId = pageMatch.id;
         if (options.pages === undefined || (route !== 'pageAsset' && !isPageId(pageMatch.id))) reply = { status: 404, body: PAGES.notFound() };
@@ -289,7 +344,7 @@ export function createWebHandler(
       }
     } catch (error) {
       logError(logger, error, 'http_handler_failed');
-      reply = { status: 500, body: PAGES.error() };
+      reply = route === 'chatApi' ? jsonReply(500, { state: 'error' }) : { status: 500, body: PAGES.error() };
     }
     if (response.headersSent) {
       response.end();
@@ -301,7 +356,9 @@ export function createWebHandler(
     for (const [name, value] of Object.entries(reply.headers ?? {})) response.setHeader(name, value);
     response.setHeader('content-type', reply.contentType ?? 'text/html; charset=utf-8');
     response.end(reply.body);
-    if (route === 'page' || route === 'pageApi') {
+    if (route === 'chatApi' && chatCall !== undefined) {
+      logger.info({ event: 'chat_request', ...chatCall, status: reply.status }, 'chat request');
+    } else if (route === 'page' || route === 'pageApi') {
       logger.info({ event: 'answer_page_request', id: pageId !== undefined && isPageId(pageId) ? pageId : 'invalid', status: reply.status }, 'answer page request');
     } else {
       logger.info({ event: 'http_request', route: route ?? 'unknown', status: reply.status }, 'http request');
