@@ -332,7 +332,7 @@ const PAGE_ASSET_TYPES: Readonly<Record<string, string>> = {
   'page.css': 'text/css; charset=utf-8',
   'page.js': 'text/javascript; charset=utf-8',
   'markdown.js': 'text/javascript; charset=utf-8',
-  'rais.svg': 'image/svg+xml',
+  'rais.png': 'image/png',
 };
 
 /** The answer page shell, stamped by site/stamp.mjs and read per request; null when the file is missing. */

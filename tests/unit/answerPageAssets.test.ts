@@ -59,7 +59,7 @@ describe('answer page shell and assets', () => {
   it.each([
     ['page.css', 'text/css; charset=utf-8'],
     ['page.js', 'text/javascript; charset=utf-8'],
-    ['rais.svg', 'image/svg+xml'],
+    ['rais.png', 'image/png'],
   ])('serves %s with its content type, the page policy and a one-year immutable cache', async (file, type) => {
     const res = await send(await start(), 'GET', `/a/assets/${file}`, null);
     expect(res.status).toBe(200);

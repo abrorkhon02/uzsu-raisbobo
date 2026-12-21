@@ -4,7 +4,7 @@
 
 import { hostOf, mount as mountTree, parseInline, readBlocks, textOf } from './markdown.js?v=3ca625fcdbb6';
 
-const AVATAR_SRC = '/a/assets/rais.svg';
+const AVATAR_SRC = '/a/assets/rais.png';
 
 /** Builds the DOM for a tree; a tag or attribute outside the allowlist throws. */
 export function mount(doc, node) {
