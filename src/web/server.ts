@@ -200,7 +200,12 @@ async function pageApiReply(id: string, request: IncomingMessage, pages: PagesDe
   const tombstone = await pages.store.getAnswerPageTombstone(id);
   if (tombstone !== null) return removedReply(pages.access, user.userId, tombstone, tombstone.deletedAt);
   const page = await pages.store.getAnswerPage(id);
-  if (page === null) return jsonReply(403, NOT_AVAILABLE_BODY);
+  if (page === null) {
+    // The purge can land between the two lookups above: the tombstone is read once more before refusing.
+    const late = await pages.store.getAnswerPageTombstone(id);
+    if (late !== null) return removedReply(pages.access, user.userId, late, late.deletedAt);
+    return jsonReply(403, NOT_AVAILABLE_BODY);
+  }
   const removedAt = new Date(page.createdAt.getTime() + PAGE_DAYS * DAY_MS);
   if (pageExpired(page.createdAt, now())) return removedReply(pages.access, user.userId, page, removedAt);
   if (!(await mayOpenPage(pages.access, user.userId, page))) return jsonReply(403, NOT_AVAILABLE_BODY);

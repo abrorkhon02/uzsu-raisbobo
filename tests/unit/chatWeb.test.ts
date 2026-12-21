@@ -569,6 +569,72 @@ describe('chat post', () => {
     expect(await h.rawStore.getAnswerPage(created[0]!)).toBeNull();
   });
 
+  it('refuses a page post whose page passes 30 days during the guard lookups, sends nothing and deletes the page', async () => {
+    const { h, port } = await start({ pages: true });
+    const answerId = await answered(h, port, MEMBER.id, LONG, 'post-guard-0001');
+    h.now.value = new Date(h.now.value.getTime() + 30 * 24 * 60 * 60 * 1000 - 1);
+    const store = h.app.answerDeps.store;
+    const original = store.createAnswerPage.bind(store);
+    const created: string[] = [];
+    let armed = false;
+    vi.spyOn(store, 'createAnswerPage').mockImplementation(async (page) => {
+      created.push(page.id);
+      armed = true;
+      return original(page);
+    });
+    h.tg.onCall = (method) => {
+      if (armed && method === 'getChatMember') {
+        armed = false;
+        h.now.value = new Date(h.now.value.getTime() + 2);
+      }
+    };
+
+    const res = await share(h, port, MEMBER.id, answerId, MEMBERS);
+
+    expect(res.status).toBe(403);
+    expect(res.body).toBe(REFUSED);
+    expect(h.tg.messagesTo(MEMBERS)).toEqual([]);
+    expect(created).toHaveLength(1);
+    expect(await h.rawStore.getAnswerPage(created[0]!)).toBeNull();
+  });
+
+  it('keeps the group page when the send of the button message fails without an answer from Telegram', async () => {
+    const { h, port } = await start({ pages: true });
+    const answerId = await answered(h, port, MEMBER.id, LONG, 'post-unknown-01');
+    const store = h.app.answerDeps.store;
+    const original = store.createAnswerPage.bind(store);
+    const created: string[] = [];
+    vi.spyOn(store, 'createAnswerPage').mockImplementation(async (page) => {
+      created.push(page.id);
+      return original(page);
+    });
+    h.tg.throwNext('sendMessage');
+
+    await share(h, port, MEMBER.id, answerId, MEMBERS);
+
+    expect(created).toHaveLength(1);
+    expect((await h.rawStore.getAnswerPage(created[0]!))?.chatId).toBe(MEMBERS);
+  });
+
+  it('deletes the group page when Telegram refuses the button message', async () => {
+    const { h, port } = await start({ pages: true });
+    const answerId = await answered(h, port, MEMBER.id, LONG, 'post-refused-01');
+    const store = h.app.answerDeps.store;
+    const original = store.createAnswerPage.bind(store);
+    const created: string[] = [];
+    vi.spyOn(store, 'createAnswerPage').mockImplementation(async (page) => {
+      created.push(page.id);
+      return original(page);
+    });
+    h.tg.failNext('sendMessage', 403, 'Forbidden: bot was kicked from the supergroup chat');
+
+    await share(h, port, MEMBER.id, answerId, MEMBERS);
+
+    expect(created).toHaveLength(1);
+    expect(h.tg.messagesTo(MEMBERS)).toEqual([]);
+    expect(await h.rawStore.getAnswerPage(created[0]!)).toBeNull();
+  });
+
   it('refuses the eleventh post within ten minutes with the rate-limit body', async () => {
     const { h, port } = await start();
     const answerId = await answered(h, port, MEMBER.id, 'Membership costs 20 EUR a year.', 'post-limit-0001');

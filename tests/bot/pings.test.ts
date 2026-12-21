@@ -125,8 +125,12 @@ describe('poll_non_voters', () => {
     await h.send(pollUpdate(pollId, { texts: ['Yes', 'No'], counts: [2, 0] }));
   }
 
-  async function nonVoters(h: Harness): Promise<Record<string, unknown>> {
-    h.model.script(tool('poll_non_voters', {}), text('Done.'));
+  /** `arm` runs when the model asks for the tool, after the turn's own membership reads, so it only affects the non-voter probes. */
+  async function nonVoters(h: Harness, arm: () => void = () => undefined): Promise<Record<string, unknown>> {
+    h.model.script(() => {
+      arm();
+      return tool('poll_non_voters', {});
+    }, text('Done.'));
     await h.send(groupText(TG.amina, GROUP_ID, `${BOT_MENTION} ping the ones who did not vote`));
     return JSON.parse(h.model.toolResults(h.model.requests.length - 1)[0]!.content as string) as Record<string, unknown>;
   }
@@ -158,9 +162,8 @@ describe('poll_non_voters', () => {
     const h = await harness();
     await person(h, 'Plain Member', TG.member.id, 'plain_member');
     await votedPoll(h);
-    h.tg.failNext('getChatMember', 400, 'Bad Request: CHAT_ADMIN_REQUIRED', GROUP_ID);
 
-    const result = await nonVoters(h);
+    const result = await nonVoters(h, () => h.tg.failNext('getChatMember', 400, 'Bad Request: CHAT_ADMIN_REQUIRED', GROUP_ID));
 
     expect(result).toMatchObject({ checked: false, people: [] });
     expect(String(result.note)).toContain('could not be checked');
@@ -214,8 +217,12 @@ async function postedPoll(h: Harness): Promise<void> {
   await h.send(pollAnswer(TG.amina, pollId, [0], ['id-Yes']));
 }
 
-const askNonVoters = async (h: Harness): Promise<Record<string, unknown>> => {
-  h.model.script(tool('poll_non_voters', {}), text('Done.'));
+/** `arm` runs when the model asks for the tool, after the turn's own membership reads, so it only affects the non-voter probes. */
+const askNonVoters = async (h: Harness, arm: () => void = () => undefined): Promise<Record<string, unknown>> => {
+  h.model.script(() => {
+    arm();
+    return tool('poll_non_voters', {});
+  }, text('Done.'));
   await h.send(groupText(TG.amina, GROUP_ID, `${BOT_MENTION} ping the ones who did not vote`));
   return JSON.parse(h.model.toolResults(h.model.requests.length - 1)[0]!.content as string) as Record<string, unknown>;
 };
@@ -256,9 +263,11 @@ describe('poll_non_voters probing', () => {
     const h = await harness();
     await crowd(h, 120, true);
     await postedPoll(h);
-    const before = h.tg.callsOf('getChatMember').length;
+    let before = 0;
 
-    const result = await askNonVoters(h);
+    const result = await askNonVoters(h, () => {
+      before = h.tg.callsOf('getChatMember').length;
+    });
 
     expect(result).toMatchObject({ checked: true, count: 50, truncated: true });
     expect(h.tg.callsOf('getChatMember').length - before).toBeLessThanOrEqual(50);
@@ -268,9 +277,11 @@ describe('poll_non_voters probing', () => {
     const h = await harness();
     await crowd(h, 200, false);
     await postedPoll(h);
-    const before = h.tg.callsOf('getChatMember').length;
+    let before = 0;
 
-    const result = await askNonVoters(h);
+    const result = await askNonVoters(h, () => {
+      before = h.tg.callsOf('getChatMember').length;
+    });
 
     expect(result).toMatchObject({ checked: true, count: 0, truncated: true });
     expect(h.tg.callsOf('getChatMember').length - before).toBeLessThanOrEqual(150);
@@ -281,9 +292,8 @@ describe('poll_non_voters probing', () => {
     await person(h, 'Gone Person', 20001);
     await person(h, 'Plain Member', TG.member.id, 'plain_member');
     await postedPoll(h);
-    h.tg.failNext('getChatMember', 400, 'Bad Request: user not found', GROUP_ID);
 
-    const result = await askNonVoters(h);
+    const result = await askNonVoters(h, () => h.tg.failNext('getChatMember', 400, 'Bad Request: user not found', GROUP_ID));
 
     expect(result).toMatchObject({ checked: true, count: 1, people: [{ name: 'Plain Member', mention: '@plain_member' }] });
   });
@@ -292,10 +302,9 @@ describe('poll_non_voters probing', () => {
     const h = await harness();
     await person(h, 'Plain Member', TG.member.id, 'plain_member');
     await postedPoll(h);
-    h.tg.rateLimitNext('getChatMember', 5);
     const slept = h.sleeps.length;
 
-    const result = await askNonVoters(h);
+    const result = await askNonVoters(h, () => h.tg.rateLimitNext('getChatMember', 5));
 
     expect(result).toMatchObject({ checked: false, people: [] });
     expect(h.sleeps.length).toBe(slept);

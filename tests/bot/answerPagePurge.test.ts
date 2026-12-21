@@ -99,6 +99,19 @@ describe('the hourly answer page purge', () => {
     expect(await store.getAnswerPage(EDGE)).toBeNull();
   });
 
+  it('runs on both ticks of the repeated Berlin hour when the clocks go back', async () => {
+    const store = await makeStore();
+    await store.createAnswerPage(page(OLD, new Date('2026-09-01T00:00:00.000Z')));
+    let now = new Date('2026-10-25T00:30:00.000Z');
+    const { run } = runner(store, () => now);
+
+    expect(await run()).toEqual({ pages: 1, tombstones: 0 });
+    await store.createAnswerPage(page(EDGE, new Date('2026-09-02T00:00:00.000Z')));
+    now = new Date('2026-10-25T01:30:00.000Z');
+    expect(await run()).toEqual({ pages: 1, tombstones: 0 });
+    expect(await store.getAnswerPage(EDGE)).toBeNull();
+  });
+
   it('retries a failed run on the next tick of the same hour', async () => {
     const store = await makeStore();
     await store.createAnswerPage(page(OLD, daysAgo(31)));

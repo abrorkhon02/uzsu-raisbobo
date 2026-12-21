@@ -107,7 +107,7 @@ export interface DeliverOptions {
   api: SendApi;
   logger: Logger;
   placement: Placement;
-  /** Checked before every message; false stops the answer. */
+  /** The one guard of this answer, run right before every send attempt: the first, every plain piece and every retry; false stops the answer. */
   allowed: () => Promise<boolean>;
   tier: AnswerTier;
   /** For member answers: whether a Notion page may still be read by members; sources it refuses are dropped. */
@@ -122,14 +122,20 @@ export interface DeliverOptions {
   paged?: { summary: string; button: PageButton };
   /** Makes every send of this answer guarded; see `GuardedRetry`. */
   guarded?: GuardedRetry;
+  /**
+   * Told what became of the message carrying the page button of `paged`: `sent` once Telegram returned it, `unknown`
+   * when its send failed without an answer from Telegram, so it may have gone out. Never called when that message was
+   * refused by the guard, never reached, or refused by Telegram: it is then known not to be delivered.
+   */
+  pageButton?: (outcome: 'sent' | 'unknown') => void;
 }
 
 /**
  * The 429 rule of a guarded send. Every message goes out with a signal the
  * transport never retries; a 429 is waited out here instead, at most
  * `maxAttempts` times and only for a `retry_after` up to `maxDelaySeconds`,
- * and `allowed` runs again after each wait, before the retry. A refusal then
- * stops the answer as any other refusal does.
+ * and the guard runs again after each wait, right before the retry. A refusal
+ * then stops the answer as any other refusal does.
  */
 export interface GuardedRetry {
   sleep: Sleep;
@@ -137,7 +143,7 @@ export interface GuardedRetry {
   maxDelaySeconds: number;
 }
 
-/** Thrown by a guarded sender when the guard refuses after a 429 wait; it stops the answer quietly. */
+/** Thrown by a gated sender when the guard refuses a send; it stops the answer quietly. */
 class GuardRefused extends Error {}
 
 /** Seconds Telegram asks to wait for a 429, or null for any other error. */
@@ -146,19 +152,39 @@ function retryAfter(error: unknown): number | null {
   return error.parameters.retry_after ?? null;
 }
 
-/** `api` with every sendMessage made under the rule of `retry`, checking `allowed` after each wait. */
-function guardedSender(api: SendApi, allowed: () => Promise<boolean>, retry: GuardedRetry): SendApi {
+type SendOther = Parameters<Api['sendMessage']>[2];
+
+/**
+ * `api` with every sendMessage attempt gated by `allowed`: the guard runs right before each attempt, the first and
+ * every retry, and the attempt is made as soon as it answers yes, with no await between. A no throws `GuardRefused`.
+ * With `retry`, a 429 is waited out here under its rule; without it the transport's own rule applies. `watch` names
+ * the one message whose fate is reported to `outcome`.
+ */
+function gatedSender(
+  api: SendApi,
+  allowed: () => Promise<boolean>,
+  retry: GuardedRetry | undefined,
+  watch: (other: SendOther) => boolean,
+  outcome: ((state: 'sent' | 'unknown') => void) | undefined,
+): SendApi {
   return {
     sendMessage: async (chatId, text, other) => {
+      const watched = outcome !== undefined && watch(other);
       for (let attempt = 0; ; attempt += 1) {
+        if (!(await allowed())) throw new GuardRefused();
         try {
-          const signal = withoutRetry(new AbortController().signal) as unknown as Parameters<Api['sendMessage']>[3];
-          return await api.sendMessage(chatId, text, other, signal);
+          const sent =
+            retry === undefined
+              ? await api.sendMessage(chatId, text, other)
+              : await api.sendMessage(chatId, text, other, withoutRetry(new AbortController().signal) as unknown as Parameters<Api['sendMessage']>[3]);
+          if (watched) outcome?.('sent');
+          return sent;
         } catch (error) {
-          const wait = retryAfter(error);
-          if (wait === null || wait > retry.maxDelaySeconds || attempt >= retry.maxAttempts) throw error;
+          // Only an answer from Telegram proves the message did not go out; any other failure leaves it unknown.
+          if (watched && !(error instanceof GrammyError)) outcome?.('unknown');
+          const wait = retry === undefined ? null : retryAfter(error);
+          if (retry === undefined || wait === null || wait > retry.maxDelaySeconds || attempt >= retry.maxAttempts) throw error;
           await retry.sleep(wait * 1000);
-          if (!(await allowed())) throw new GuardRefused();
         }
       }
     },
@@ -188,7 +214,9 @@ export interface OutputScreen {
  */
 export async function deliverAnswer(options: DeliverOptions, text: string, sources: readonly AnswerSource[]): Promise<void> {
   const { logger, placement, allowed, tier, links } = options;
-  const api = options.guarded === undefined ? options.api : guardedSender(options.api, allowed, options.guarded);
+  // The keyboard of the message that carries the page button, once it is built; that message is watched for `pageButton`.
+  let pageKeyboard: InlineKeyboard | undefined;
+  const api = gatedSender(options.api, allowed, options.guarded, (other) => pageKeyboard !== undefined && other?.reply_markup === pageKeyboard, options.pageButton);
   const paged = options.screen === undefined ? (options.paged ?? null) : null;
   const { summary, details } = paged === null ? parseAnswer(text, tier) : { summary: paged.summary, details: null };
   // A member answer shows only pages members can still read.
@@ -202,8 +230,8 @@ export async function deliverAnswer(options: DeliverOptions, text: string, sourc
   const lead = summaryParts.slice(0, -1);
   const tail = summaryParts.at(-1) ?? '';
   let first = true;
+  // Every attempt of `api` runs the guard first, so a send needs no check of its own.
   const send = async (html: string, plain?: string, replyMarkup?: InlineKeyboard, lastPart = false): Promise<boolean> => {
-    if (!(await allowed())) return false;
     // The last message of the last part is reported once it is known to be the last: a refused part can go out in several plain pieces.
     let held = null as [number, string] | null;
     try {
@@ -220,7 +248,6 @@ export async function deliverAnswer(options: DeliverOptions, text: string, sourc
             if (held !== null) options.sent?.(held[0], held[1], false);
             held = [id, shown];
           },
-          allowed,
           plainPiece: (piece) => filterPlainLinks(piece, links),
         },
       );
@@ -252,6 +279,7 @@ export async function deliverAnswer(options: DeliverOptions, text: string, sourc
   for (const part of lead) if (!(await send(part))) return;
   // The sources buttons are built now (a page that closed meanwhile is left out), on the last part.
   const sourcesKeyboard = sourceKeyboard(readable(sources), paged?.button);
+  if (paged !== null) pageKeyboard = sourcesKeyboard;
   for (const [index, part] of rest.entries()) {
     const last = index === rest.length - 1;
     if (!(await send(part, singlePlain, last ? sourcesKeyboard : undefined, last))) return;

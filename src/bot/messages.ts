@@ -317,32 +317,28 @@ export function messageComposer(options: MessageHandlerOptions): { composer: Com
     return !(isPrivate || reply.reply_markup !== undefined || pending);
   }
 
-  /** The tier of the sender of a message in its chat; null for a message with no sender, a group the bot does not serve, or a sender with no access. */
-  async function tierOf(message: Message): Promise<Exclude<Tier, { kind: 'none' }> | null> {
+  /** The tier of the sender of a message in its chat; null for a message with no sender, a group the bot does not serve, or a sender with no access. `fresh` asks Telegram again past the cache. */
+  async function tierOf(message: Message, fresh = false): Promise<Exclude<Tier, { kind: 'none' }> | null> {
     const from = message.from;
     if (from === undefined) return null;
     const isPrivate = message.chat.type === 'private';
     if (!isPrivate && options.access.group(message.chat.id) === undefined) return null;
-    const tier = await options.access.tier(from.id, isPrivate ? {} : { chatId: message.chat.id });
+    const tier = await options.access.tier(from.id, { ...(isPrivate ? {} : { chatId: message.chat.id }), ...(fresh ? { fresh: true } : {}) });
     return tier.kind === 'none' ? null : tier;
   }
 
   /** Starts the turn of a request in the background after checking access for its sender; a follow-up joins the one already waiting for the running turn. */
   async function startTurn(launch: Launch): Promise<boolean> {
     const message = launch.message;
-    const from = message.from;
-    const tier = await tierOf(message);
-    if (from === undefined || tier === null) return false;
-    const isPrivate = message.chat.type === 'private';
-    const group = isPrivate ? undefined : options.access.group(message.chat.id);
+    // Nobody without access queues a turn; the turn's own tier is read again inside the lock (`runTurn`).
+    if ((await tierOf(message)) === null) return false;
     const key = conversationKey(message);
-    const execChat = isPrivate || group?.kind === 'exec';
     // Only a turn whose every word came from the asker or the bot may be silenced; any other runs at once, in order, as an ordinary turn.
     if (!launch.followUp || !trustedForFollowUp(launch)) {
       // A waiting follow-up bucket is detached, so later follow-ups queue after this turn instead of jumping ahead of it.
       queued.delete(key);
-      const turn = buildTurn({ ...launch, followUp: false }, tier, key, execChat, exchanges);
-      options.background(() => options.lock.run(key, () => runTurn(turn, tier, execChat)));
+      const ordinary = { ...launch, followUp: false };
+      options.background(() => options.lock.run(key, () => runTurn(ordinary, key)));
       return true;
     }
     // A follow-up waits for the running turn; those that pile up meanwhile are one turn. A launch
@@ -360,7 +356,7 @@ export function messageComposer(options: MessageHandlerOptions): { composer: Com
     options.background(() =>
       options.lock.run(key, () => {
         if (queued.get(key) === entry) queued.delete(key);
-        return runTurn(buildTurn(mergeLaunches(entry.launches), tier, key, execChat, exchanges), tier, execChat);
+        return runTurn(mergeLaunches(entry.launches), key);
       }),
     );
     return true;
@@ -408,8 +404,18 @@ export function messageComposer(options: MessageHandlerOptions): { composer: Com
     };
   }
 
-  /** Runs a turn inside its conversation lock: the exec or the member path of its tier. */
-  function runTurn(turn: Turn, tier: Exclude<Tier, { kind: 'none' }>, execChat: boolean): Promise<void> {
+  /**
+   * Runs the turn of a launch inside its conversation lock: the exec or the member path of its tier. The tier, and so
+   * the rank, is read fresh here, after any wait for the lock, and the exchange read and the rank comparison use it; a
+   * sender with no access by then gets nothing.
+   */
+  async function runTurn(launch: Launch, key: string): Promise<void> {
+    const { message } = launch;
+    const tier = await tierOf(message, true);
+    if (tier === null) return awaitStored([messageRecorded(launch.ctx), ...launch.alsoStored]);
+    const isPrivate = message.chat.type === 'private';
+    const execChat = isPrivate || options.access.group(message.chat.id)?.kind === 'exec';
+    const turn = buildTurn(launch, tier, key, execChat, exchanges);
     // A follow-up reads the exchange of the turn that ran before it; any other turn clears it, so only the latest answered turn is ever compared with.
     pruneExchanges(turn.exchanges, turn.options.clock().getTime());
     turn.prior = turn.followUp ? turn.exchanges.get(turn.key) : undefined;
@@ -784,14 +790,19 @@ async function withStoredAnswers(turn: Turn, work: () => Promise<void>): Promise
   try {
     await work();
   } finally {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const cap = new Promise<void>((resolve) => {
-      timer = setTimeout(resolve, STORED_WAIT_MS);
-      timer.unref?.();
-    });
-    await Promise.race([Promise.all(turn.stored), cap]);
-    clearTimeout(timer);
+    await awaitStored(turn.stored);
   }
+}
+
+/** Waits for the given stores to finish, at most STORED_WAIT_MS. */
+async function awaitStored(stored: readonly Promise<unknown>[]): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const cap = new Promise<void>((resolve) => {
+    timer = setTimeout(resolve, STORED_WAIT_MS);
+    timer.unref?.();
+  });
+  await Promise.race([Promise.all(stored), cap]);
+  clearTimeout(timer);
 }
 
 /** The topic of the replied message: the reply's own, else the one the asker wrote in; null outside a topic. */

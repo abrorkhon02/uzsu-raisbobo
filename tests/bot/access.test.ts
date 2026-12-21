@@ -43,9 +43,9 @@ describe('allowlisted people', () => {
 
     await h.send(privateText(TG.amina, 'salom'));
 
-    // The gate asks once; storing the private question and the private answer each ask Telegram afresh.
+    // The gate asks once, the turn reads the tier again inside its lock, and storing the private question and the private answer each ask Telegram afresh.
     const methods = h.tg.calls.map((c) => c.method);
-    expect(methods).toEqual(['getChatMember', 'getChatMember', 'sendChatAction', 'sendMessage', 'getChatMember']);
+    expect(methods).toEqual(['getChatMember', 'getChatMember', 'getChatMember', 'sendChatAction', 'sendMessage', 'getChatMember']);
     expect(h.tg.calls[0]!.payload).toMatchObject({ chat_id: GROUP_ID, user_id: TG.amina.id });
     expect(h.tg.textsTo(TG.amina.id)).toEqual(['Salom, Amina.']);
   });
@@ -98,25 +98,25 @@ describe('allowlisted people', () => {
     await h.send(privateText(TG.amina, 'second try'));
     expect(h.tg.textsTo(TG.amina.id)).toEqual(['Now I see you.']);
     // Counted without the failed call: the fresh check that stored the first question (it also filled the cache for the
-    // gate), then the fresh checks before the second question and its answer are stored.
-    expect(h.tg.callsOf('getChatMember')).toHaveLength(3);
+    // gate), then the in-lock tier read and the fresh checks before the second question and its answer are stored.
+    expect(h.tg.callsOf('getChatMember')).toHaveLength(4);
   });
 
   it('have their membership cached for a minute, then checked again', async () => {
     h.model.repeat(text('ok'));
     const asked = () => h.tg.calls.filter((c) => c.method === 'getChatMember').length;
     await h.send(privateText(TG.amina, 'one'));
-    // The gate asks once; storing the question and the answer each ask afresh, past the cache.
-    expect(asked()).toBe(3);
+    // The gate asks once, the turn reads the tier again inside its lock, and storing the question and the answer each ask afresh, past the cache.
+    expect(asked()).toBe(4);
     await h.send(privateText(TG.amina, 'two'));
-    // The gate answers from the cache; only the two fresh checks of storing remain.
-    expect(asked()).toBe(5);
+    // The gate answers from the cache; the in-lock tier read and the two fresh checks of storing remain.
+    expect(asked()).toBe(7);
 
     h.tg.setStatus(GROUP_ID, TG.amina.id, 'left');
     h.now.value = new Date(h.now.value.getTime() + MINUTE + 1);
     await h.send(privateText(TG.amina, 'three'));
     // The gate asks again once the minute is up and finds Amina gone; the fresh check before storing the question runs too.
-    expect(asked()).toBe(7);
+    expect(asked()).toBe(9);
     expect(h.tg.textsTo(TG.amina.id)).toEqual(['ok', 'ok']);
   });
 });

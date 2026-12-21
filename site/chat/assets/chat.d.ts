@@ -18,7 +18,7 @@ export interface ChatSheet {
   targets: Array<{ chatId: number; title: string }>;
   chosen: number | null;
   busy: boolean;
-  error: boolean;
+  error: boolean | 'limit';
 }
 
 export interface ChatState {

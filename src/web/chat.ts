@@ -226,12 +226,16 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     }
     /** Whether a poster holding `kind` may post this answer into the target group. */
     const fits = (kind: Tier['kind']): boolean => kind !== 'none' && holds(kind, rank) && target.kind === (rank !== 'member' || kind !== 'member' ? 'exec' : 'members');
-    /** Read fresh and conclusively before every send attempt, each 429 retry included: an unknown lookup, a change since the last read or an expired page stops the post. */
-    const allowed = async (): Promise<boolean> =>
-      (page === null || !pageExpired(page.createdAt, now())) &&
-      access.group(target.chatId) !== undefined &&
-      fits((await access.tier(userId, { fresh: true, conclusive: true })).kind) &&
-      (await access.inGroup(userId, target.chatId, { fresh: true }));
+    /**
+     * The one guard of the post, run right before every send attempt, each plain piece and 429 retry included: the tier
+     * and the target membership are read fresh and conclusively first, and only after the last of those lookups are the
+     * group's configuration and the page's age judged, on a clock read taken then. Any no stops the post.
+     */
+    const allowed = async (): Promise<boolean> => {
+      if (!fits((await access.tier(userId, { fresh: true, conclusive: true })).kind)) return false;
+      if (!(await access.inGroup(userId, target.chatId, { fresh: true }))) return false;
+      return access.group(target.chatId) !== undefined && (page === null || !pageExpired(page.createdAt, now()));
+    };
     if (!fits(tier.kind) || !(await access.inGroup(userId, target.chatId, { fresh: true }))) return { kind: 'refused' };
 
     // The page holds the summary, a blank line and the details; a page that does not start with the row's summary is split again.
@@ -263,8 +267,9 @@ export function createChatApi(deps: ChatDeps): ChatApi {
         row: null,
       },
     );
-    // The group's page is deleted unless the message carrying its button went out.
-    let delivered = false;
+    // The group's page is deleted only when the message carrying its button is known not to have gone out: refused by
+    // the guard, never reached, or refused by Telegram. A send with an unknown outcome keeps it until the 30-day purge.
+    let button: 'sent' | 'unknown' | null = null;
     try {
       await deliverAnswer(
         {
@@ -275,9 +280,11 @@ export function createChatApi(deps: ChatDeps): ChatApi {
           tier: answerTier,
           links,
           ...(kept.page?.button === undefined ? {} : { paged: { summary: kept.page.summary, button: kept.page.button } }),
-          sent: (messageId, _text, last) => {
+          sent: (messageId) => {
             sent.push(messageId);
-            if (last) delivered = true;
+          },
+          pageButton: (outcome) => {
+            button = outcome;
           },
           guarded: { sleep, maxAttempts: MAX_RETRY_ATTEMPTS, maxDelaySeconds: MAX_RETRY_DELAY_SECONDS },
         },
@@ -285,7 +292,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
         [],
       );
     } finally {
-      if (kept.page !== null && !delivered) await dropPage(kept.page.id);
+      if (kept.page !== null && button === null) await dropPage(kept.page.id);
     }
     const [first] = sent;
     if (first === undefined) return { kind: 'refused' };

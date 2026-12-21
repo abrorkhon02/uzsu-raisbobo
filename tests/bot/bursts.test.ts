@@ -392,6 +392,31 @@ describe('a follow-up while the earlier turn runs', () => {
     expect(questionOf(h, 1)).toContain('the one in the cellar, I mean');
   });
 
+  it('reads the tier of a follow-up fresh inside the lock, so an exec who left while the turn ran gets no exec exchange without any cache expiry', async () => {
+    const h = await harness();
+    let release: () => void = () => undefined;
+    const slow = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    h.model.script(async () => {
+      await slow;
+      return text('The ladder is in the cellar.');
+    }, text('It is in the cellar.'));
+    await h.deliver(dated(h, privateText(TG.amina, 'Where is the ladder?')));
+    await vi.advanceTimersByTimeAsync(BURST_QUIET_MS);
+    await vi.waitFor(() => expect(h.model.requests).toHaveLength(1));
+    await h.deliver(dated(h, privateText(TG.amina, 'the one in the cellar, I mean')));
+    await vi.advanceTimersByTimeAsync(BURST_QUIET_MS);
+    h.tg.setStatus(GROUP_ID, TG.amina.id, 'left');
+    h.tg.setStatus(DE_MEMBERS, TG.amina.id, 'member');
+    release();
+    await vi.waitFor(() => expect(h.tg.textsTo(TG.amina.id)).toContain('The ladder is in the cellar.'));
+    await h.app.idle();
+    expect(h.model.requests).toHaveLength(2);
+    expect(blocksOf(h, 1).join('\n')).not.toContain('Earlier in this conversation');
+    expect(questionOf(h, 1)).toContain('the one in the cellar, I mean');
+  });
+
   it('never lets another person\'s message be a follow-up of this one', async () => {
     const { h, release } = await busy(text('For Bek.'));
     await h.deliver(dated(h, privateText(TG.bek, 'And the hammer?')));

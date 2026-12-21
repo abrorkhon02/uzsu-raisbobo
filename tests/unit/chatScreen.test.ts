@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { createChat, formatStamp, startTarget, view, type ChatApi, type ChatReply, type ViewNode } from '../../site/chat/assets/chat.js';
+import { createChat, formatStamp, startTarget, view, type ChatApi, type ChatReply, type ChatSheet, type ViewNode } from '../../site/chat/assets/chat.js';
 
 const CTX = { now: '2026-03-10T10:00:00.000Z', locale: 'en-US', timeZone: 'UTC' };
 const PAGE_ID = 'Abcd1234Efgh5678';
@@ -229,6 +229,15 @@ describe('chat screen: post to chat sheet', () => {
     expect(textIn({ tag: 'div', children: sheet })).toContain('Too many posts. Try again in a few minutes.');
     expect(textIn({ tag: 'div', children: sheet })).not.toContain('Couldn’t post');
     expect(chat.state.sheet?.busy).toBe(false);
+  });
+
+  it('renders the limit text for a sheet whose error is the limit value', async () => {
+    const { chat } = await opened(reply(200, [{ chatId: -1001, title: 'Berlin Team' }]));
+    const sheet: ChatSheet = { ...(chat.state.sheet as ChatSheet), chosen: -1001, error: 'limit' };
+
+    const nodes = view({ ...chat.state, sheet }, CTX).sheet ?? [];
+
+    expect(textIn({ tag: 'div', children: nodes })).toContain('Too many posts. Try again in a few minutes.');
   });
 });
 

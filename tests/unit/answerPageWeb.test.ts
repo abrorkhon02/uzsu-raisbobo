@@ -24,14 +24,14 @@ let clock = NOW;
 const logs: string[] = [];
 const logger = createLogger('info', { write: (line: string) => logs.push(line) });
 
-async function start(pageAccess = access): Promise<number> {
+async function start(pageAccess = access, wrap: (inner: Store) => Store = (inner) => inner): Promise<number> {
   store = await makeStore();
   await store.createAnswerPage(page(OPEN_ID));
   await store.createAnswerPage(page(PRIVATE_ID, { chatId: MEMBER, askerId: MEMBER, requiredTier: 'member' }));
   await store.createAnswerPage(page(OLD_ID, { createdAt: new Date(NOW.getTime() - 31 * DAY) }));
   await purgeAnswerPages({ store, logger: createLogger('silent'), clock: () => NOW });
   clock = NOW;
-  server = await startWebServer({ port: 0, logger, calendar: null, pages: { store, access: pageAccess, botToken: TOKEN, now: () => clock } });
+  server = await startWebServer({ port: 0, logger, calendar: null, pages: { store: wrap(store), access: pageAccess, botToken: TOKEN, now: () => clock } });
   return server.port;
 }
 
@@ -110,6 +110,25 @@ describe('answer page API', () => {
 
     expect(res.status).toBe(410);
     expect(JSON.parse(res.body)).toEqual({ state: 'removed', removedAt: '2026-12-21T10:00:00.001Z' });
+  });
+
+  it('answers 410 when the purge removes the page between the tombstone lookup and the page lookup', async () => {
+    const port = await start(access, (inner) =>
+      new Proxy(inner, {
+        get(target, prop, receiver) {
+          if (prop !== 'getAnswerPage') return Reflect.get(target, prop, receiver) as unknown;
+          return async (id: string) => {
+            await target.purgeAnswerPages(new Date(NOW.getTime() + DAY), new Date(NOW.getTime() - 365 * DAY), NOW);
+            return target.getAnswerPage(id);
+          };
+        },
+      }),
+    );
+
+    const res = await open(port, OPEN_ID, signed(EXEC));
+
+    expect(res.status).toBe(410);
+    expect(JSON.parse(res.body)).toEqual({ state: 'removed', removedAt: NOW.toISOString() });
   });
 
   it('refuses a page past 30 days with the common 403 to a signed-in reader who fails its gate', async () => {
