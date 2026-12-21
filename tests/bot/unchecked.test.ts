@@ -42,11 +42,11 @@ describe('answers that claim something nobody looked up', () => {
 
   it('sends the claim back when the question itself, or a quoted earlier answer, speaks of invitees', async () => {
     const h = await createHarness();
-    h.model.script(text('No invitees yet.'), text('Let me see.'), text(STALE), text('Glad it helped.'));
+    h.model.script(text('No invitees yet.'), text('Let me see.'), text('UKOPER-12 is with Dana.'), text('Glad it helped.'));
 
     await h.send(privateText(TG.amina, 'any invitees for tomorrow?'));
     await h.send(
-      privateText(TG.amina, 'really?', { reply_to_message: { message_id: 6, date: 0, chat: { id: TG.amina.id, type: 'private' }, from: BOT_INFO, text: STALE } }),
+      privateText(TG.amina, 'really?', { reply_to_message: { message_id: 6, date: 0, chat: { id: TG.amina.id, type: 'private' }, from: BOT_INFO, text: 'UKOPER-12 is with Dana.' } }),
     );
 
     expect(h.model.requests).toHaveLength(4);
