@@ -444,6 +444,16 @@ describe('chat screen: reply and quote', () => {
     expect(iconsIn([bar])).toEqual(['#i-quote', '#i-close']);
   });
 
+  it('takes no quote from selected text at today’s limit', async () => {
+    const { chat } = chatWith(fakeApi({ history: [reply(200, { rows: HISTORY, limit: true })] }).api);
+    await chat.load();
+
+    chat.startQuote(2, 'line manager');
+
+    expect(chat.state.reply).toBeNull();
+    expect(view(chat.state, CTX).reply).toBeNull();
+  });
+
   it('sends the reply with the question and keeps the quote in the sent bubble', async () => {
     const fake = fakeApi({
       history: [reply(200, { rows: HISTORY })],
