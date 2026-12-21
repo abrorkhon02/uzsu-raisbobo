@@ -19,7 +19,7 @@ import { INVITEE_REGISTER_SCAN, attendeeLabels, resolveInvitees, type InviteeRes
 import { applyInvitees, findMeeting, mayManage, MeetingError, shortMeetingId, startProblem, titleProblem, type EventSnapshot, type Meetings } from '../calendar/meetings';
 import type { Mailbox } from '../mail/config';
 import type { MailClient } from '../mail/types';
-import { chatRoster, NAMED_CHAT_PROBLEMS, resolveNamedChat, type NamedChatContext } from '../membership/namedChat';
+import { chatRoster, groupsNamedIn, NAMED_CHAT_PROBLEMS, resolveNamedChat, type NamedChatContext } from '../membership/namedChat';
 import { MEMORY_DAYS, MEMORY_MS, type ChatMemory, type RecalledMessage } from '../memory/chatMemory';
 import type { MemoryAsker } from '../memory/memoryAccess';
 import { latestNotes, noteByVersion } from '../patchNotes';
@@ -66,6 +66,7 @@ import {
   DEFAULT_WHATS_NEW_COUNT,
   MAX_PEOPLE_RESULTS,
   MAX_ROSTER_RESULTS,
+  MAX_ROSTERS_UPFRONT,
   MEMORY_TOOL_NAMES,
   NOTION_WRITE_TOOLS,
   FOLLOW_UP_TOOLS,
@@ -1224,6 +1225,17 @@ export class ToolRunner {
       limit: MAX_PEOPLE_RESULTS,
     });
     return ok({ people: found.map(entry) });
+  }
+
+  /**
+   * The member lists of the groups a message names, looked up before the model answers, so that an earlier answer
+   * saying a list cannot be seen is never repeated. For execs only, by the same checks as find_people.
+   */
+  async rostersNamedIn(text: string, context: ToolContext): Promise<string[]> {
+    if (context.tier !== 'exec') return [];
+    const titles = (await groupsNamedIn(text, context.asker.telegramId, this.options.store)).slice(0, MAX_ROSTERS_UPFRONT);
+    const found = await Promise.all(titles.map((chat) => this.findPeople({ chat }, context)));
+    return found.flatMap((outcome) => (outcome.isError || typeof outcome.content !== 'string' ? [] : [outcome.content]));
   }
 
   /** Who asks and from where, for naming a chat; another chat counts only while Telegram says the asker is in it. */

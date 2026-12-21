@@ -1092,6 +1092,8 @@ export const MEMORY_TOOLS: Anthropic.Tool[] = [
 export const MAX_PEOPLE_RESULTS = 20;
 /** Members of one Telegram group that find_people lists at most. */
 export const MAX_ROSTER_RESULTS = 100;
+/** The most groups named in one message whose members are looked up before the model answers. */
+export const MAX_ROSTERS_UPFRONT = 2;
 
 /** The people register tools, exec tier only. */
 export const PEOPLE_TOOLS: Anthropic.Tool[] = [

@@ -1,5 +1,5 @@
 import type Anthropic from '@anthropic-ai/sdk';
-import { BRIEF_BLOCK, RECALL_BLOCK, RECENT_BLOCK } from '../../src/model/prompt';
+import { BRIEF_BLOCK, RECALL_BLOCK, RECENT_BLOCK, ROSTER_BLOCK } from '../../src/model/prompt';
 
 // What the answering model was given as chat context: the labelled text blocks
 // of the final user message of one request.
@@ -34,6 +34,12 @@ export function contextOf(request: Anthropic.MessageCreateParamsNonStreaming): C
     brief: pick(BRIEF_BLOCK),
     recalled: lines(pick(RECALL_BLOCK)),
   };
+}
+
+/** The member lists of the groups the message names, one per line; empty when the block is absent. */
+export function rostersOf(request: Anthropic.MessageCreateParamsNonStreaming): string[] {
+  const block = blocks(request).find((text) => text.startsWith(`${ROSTER_BLOCK}\n`));
+  return body(block, ROSTER_BLOCK)?.split('\n') ?? [];
 }
 
 /** Whether a request is the answering call of a turn (not a brief or chat-history call). */

@@ -60,6 +60,17 @@ export async function resolveNamedChat(
   return { ok: false, reason: status === 'denied' ? 'not-in-chat' : 'unchecked' };
 }
 
+/** The titles of the asker's groups a message names by all their telling words in a row, longest first. */
+export async function groupsNamedIn(text: string, askerTelegramId: number, store: Pick<Store, 'listGroupMemberships' | 'chatTitles'>): Promise<string[]> {
+  const said = ` ${telling(text).join(' ')} `;
+  if (said.trim() === '') return [];
+  const own = (await store.listGroupMemberships()).filter((row) => row.telegramId === askerTelegramId && row.status === 'member').map((row) => row.chatId);
+  const titles = new Set((await store.chatTitles(own)).values());
+  return [...titles]
+    .filter((title) => telling(title).length > 0 && said.includes(` ${telling(title).join(' ')} `))
+    .sort((a, b) => b.length - a.length || a.localeCompare(b));
+}
+
 /** The current members of a chat, as entries of the given register; members without an entry are only counted. */
 export async function chatRoster(
   chatId: number,
