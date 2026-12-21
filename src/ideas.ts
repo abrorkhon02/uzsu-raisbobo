@@ -3,6 +3,7 @@ import type { MiddlewareFn } from 'grammy';
 import { berlinDate, berlinHour, type Clock } from './clock';
 import type { BotContext } from './bot/context';
 import { logError, type Logger } from './logger';
+import { notModified } from './services/batchPages';
 import type { Idea, Store } from './store/types';
 import { escapeHtml, truncate, visibleLength } from './text';
 
@@ -269,5 +270,7 @@ async function dropRow(ctx: BotContext, store: IdeaStore, logger: Logger): Promi
   const ids = listed.flatMap((entry) => (entry.id === null ? [] : [entry.id]));
   const open = new Set((await store.listIdeas({ status: 'new', ids, limit: Math.max(ids.length, 1) })).map((idea) => idea.id));
   const kept = listed.filter((entry) => entry.id === null || open.has(entry.id)).map((entry) => entry.row);
-  await ctx.editMessageReplyMarkup({ reply_markup: { inline_keyboard: kept } }).catch((error: unknown) => logError(logger, error, 'idea_edit_failed'));
+  await ctx.editMessageReplyMarkup({ reply_markup: { inline_keyboard: kept } }).catch((error: unknown) => {
+    if (!notModified(error)) logError(logger, error, 'idea_edit_failed');
+  });
 }
