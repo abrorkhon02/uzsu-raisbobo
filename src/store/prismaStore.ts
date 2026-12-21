@@ -8,7 +8,7 @@ import { PrismaReminderStore } from '../reminders/prismaReminderStore';
 import { fieldsAllowed, normalizeEmail, normalizeUsername } from '../register/fields';
 import { planRegisterSync, type RegisterSyncPerson } from '../register/sync';
 import { isUniqueViolation } from './uniqueViolation';
-import { REMINDER_CLAIM_LEASE_MS } from './types';
+import { FIRST_ALLOCATED_CHAT_MESSAGE_ID, REMINDER_CLAIM_LEASE_MS } from './types';
 import type {
   ActionLogEntry,
   AnswerFollowUp,
@@ -790,11 +790,11 @@ export class PrismaStore extends PrismaReminderStore implements Store {
   async recordChatMessage(message: ChatMessageRecord): Promise<boolean> {
     const written = await this.prisma.$executeRaw`
       INSERT INTO "chat_messages" ("chat_id", "message_id", "thread_id", "sender_id", "sender_name", "chat_title", "sent_at", "text",
-        "reply_to", "asker_id", "tier", "card")
+        "reply_to", "asker_id", "tier", "card", "page_id")
       VALUES (${BigInt(message.chatId)}, ${message.messageId}, ${message.threadId}, ${message.senderId === null ? null : BigInt(message.senderId)},
         ${message.senderName}, ${message.chatTitle}, ${message.date}, ${message.text},
         ${message.answer?.replyTo ?? null}, ${message.answer ? BigInt(message.answer.askerId) : null}, ${message.answer?.tier ?? null},
-        ${message.answer?.card ?? false})
+        ${message.answer?.card ?? false}, ${message.answer?.pageId ?? null})
       ON CONFLICT ("chat_id", "message_id") DO NOTHING`;
     return written > 0;
   }
@@ -840,14 +840,18 @@ export class PrismaStore extends PrismaReminderStore implements Store {
   async chatContext(query: ChatContextQuery): Promise<ChatContextRow[]> {
     if (query.limit <= 0) return [];
     const execRows = query.includeExecRows ? Prisma.empty : Prisma.sql`AND (m."tier" IS DISTINCT FROM 'exec')`;
+    const before =
+      query.before === undefined
+        ? Prisma.empty
+        : Prisma.sql`AND (m."sent_at", m."message_id") < (${query.before.date}::timestamptz, ${query.before.messageId}::integer)`;
     const rows = await this.prisma.$queryRaw<ChatContextSqlRow[]>`
-      SELECT m."message_id", m."sent_at", m."sender_id", m."sender_name", m."text", (m."reply_to" IS NOT NULL) AS "bot", m."card"
+      SELECT m."message_id", m."sent_at", m."sender_id", m."sender_name", m."text", (m."reply_to" IS NOT NULL) AS "bot", m."card", m."page_id"
       FROM "chat_messages" m
       WHERE m."chat_id" = ${BigInt(query.chatId)} AND m."thread_id" IS NOT DISTINCT FROM ${query.threadId}
         AND m."sent_at" >= ${query.since} AND m."text" <> ''
         AND (${query.excludeMessageId}::integer IS NULL OR m."message_id" <> ${query.excludeMessageId}::integer)
         AND (m."reply_to" IS NULL OR EXISTS (
-          SELECT 1 FROM "chat_messages" q WHERE q."chat_id" = m."chat_id" AND q."message_id" = m."reply_to")) ${execRows}
+          SELECT 1 FROM "chat_messages" q WHERE q."chat_id" = m."chat_id" AND q."message_id" = m."reply_to")) ${execRows} ${before}
       ORDER BY m."sent_at" DESC, m."message_id" DESC
       LIMIT ${query.limit}`;
     return rows.map((row) => ({
@@ -858,11 +862,24 @@ export class PrismaStore extends PrismaReminderStore implements Store {
       text: row.text,
       bot: row.bot,
       card: row.card,
+      ...(row.page_id === null ? {} : { pageId: row.page_id }),
     }));
   }
 
   purgeChatMessages(before: Date): Promise<number> {
     return this.prisma.$executeRaw`DELETE FROM "chat_messages" WHERE "sent_at" < ${before}`;
+  }
+
+  async allocateChatMessageId(chatId: number): Promise<number> {
+    // One statement: the row lock of the upsert orders concurrent calls, and the CHECK on last_id rejects the call
+    // that would reach zero.
+    const rows = await this.prisma.$queryRaw<{ last_id: number }[]>`
+      INSERT INTO "chat_id_counters" ("chat_id", "last_id") VALUES (${BigInt(chatId)}, ${FIRST_ALLOCATED_CHAT_MESSAGE_ID})
+      ON CONFLICT ("chat_id") DO UPDATE SET "last_id" = "chat_id_counters"."last_id" + 1
+      RETURNING "last_id"`;
+    const row = rows[0];
+    if (!row) throw new Error('chat_id_counter_not_returned');
+    return row.last_id;
   }
 
   async saveFact(fact: NewSavedFact): Promise<SavedFact> {
@@ -1878,6 +1895,7 @@ interface ChatContextSqlRow {
   text: string;
   bot: boolean;
   card: boolean;
+  page_id: string | null;
 }
 
 interface ChatMessageRow {

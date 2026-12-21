@@ -4,7 +4,7 @@ import { berlinDate, berlinDateTime, type Clock } from '../clock';
 import { tokenize } from '../knowledge/index';
 import { logError, type Logger } from '../logger';
 import { normalizeName, type People } from '../people';
-import type { ChatContextRow, ChatMessageRecord, SavedFact, Store } from '../store/types';
+import type { ChatContextRow, ChatMessageRecord, ChatRowCursor, SavedFact, Store } from '../store/types';
 import { STATUS_ASK_RETENTION_DAYS } from '../statusRoundRules';
 import { truncate } from '../text';
 import { MEMORY_DAYS, MEMORY_MS, OLDER_MESSAGES, RECENT_MAX_CHARS, RECENT_MESSAGES, WINDOW_DAYS, WINDOW_MAX_CHARS, WINDOW_MS } from './constants';
@@ -180,7 +180,12 @@ export interface AnswerRow {
   askerId: number;
   tier: 'exec' | 'member';
   card?: boolean;
+  /** The answer page the answer was shown on, when it was. */
+  pageId?: string;
 }
+
+/** How many rows one page of private chat history holds unless the caller asks for fewer or more. */
+export const DM_HISTORY_PAGE = 50;
 
 export type ForgetResult = 'forgotten' | 'not_found';
 
@@ -308,7 +313,13 @@ export class ChatMemory {
         chatTitle: row.chatTitle,
         date: this.options.clock(),
         text: row.text,
-        answer: { replyTo: row.replyTo, askerId: row.askerId, tier: row.tier, card: row.card ?? false },
+        answer: {
+          replyTo: row.replyTo,
+          askerId: row.askerId,
+          tier: row.tier,
+          card: row.card ?? false,
+          ...(row.pageId === undefined ? {} : { pageId: row.pageId }),
+        },
       });
     });
   }
@@ -380,6 +391,30 @@ export class ChatMemory {
     }
     for (const line of lines) if (!add(line)) break;
     return [...picked.values()].sort((a, b) => a.date.getTime() - b.date.getTime() || a.messageId - b.messageId);
+  }
+
+  /**
+   * One page of the user's private chat with the bot, oldest first: every stored row of that chat outside a thread,
+   * whether it came through Telegram or the web chat, kept for MEMORY_DAYS. The page holds the newest `limit` rows
+   * after `before` in the newest-first order (the oldest row of the previous page), or the newest rows without it.
+   * `tier` is the tier the caller answers the user in; the read goes through the same scope as the window, so the
+   * bot's rows stored under the exec tier come back only while that tier and the live tier are both exec, and a user
+   * without a tier right now, or whose chat is excluded, gets nothing. A failed read throws.
+   */
+  async dmHistory(userId: number, tier: 'exec' | 'member', before?: ChatRowCursor, limit = DM_HISTORY_PAGE): Promise<ChatContextRow[]> {
+    const { store, clock } = this.options;
+    const { chats, execRows } = await this.policy.scope({ id: userId, tier }, userId, { fresh: false });
+    if (!chats.includes(userId)) return [];
+    const rows = await store.chatContext({
+      chatId: userId,
+      threadId: null,
+      since: new Date(clock().getTime() - MEMORY_MS),
+      excludeMessageId: null,
+      limit,
+      includeExecRows: execRows,
+      ...(before === undefined ? {} : { before }),
+    });
+    return rows.reverse();
   }
 
   /** The rows of the key's chat and thread over the last `spanMs`, newest first, or null when the asker may not read them or the read failed. */

@@ -190,6 +190,8 @@ export interface ChatAnswerOf {
   tier: 'exec' | 'member';
   /** A confirmation card, not an answer text. */
   card: boolean;
+  /** The answer page the answer was shown on, when it was. */
+  pageId?: string;
 }
 
 /** One stored message of a chat context read: a person's message or one of the bot's rows. */
@@ -203,7 +205,18 @@ export interface ChatContextRow {
   bot: boolean;
   /** A confirmation card among the bot's rows. */
   card: boolean;
+  /** The answer page one of the bot's rows links to; absent when it links to none. */
+  pageId?: string;
 }
+
+/** A place in the newest-first order of a chat's messages: by time, then by message id. */
+export interface ChatRowCursor {
+  date: Date;
+  messageId: number;
+}
+
+/** The first id the chat id counter gives out; each later one is one higher, and every id stays below zero. */
+export const FIRST_ALLOCATED_CHAT_MESSAGE_ID = -2147483647;
 
 /** The messages of one chat and thread since a date, from every sender, newest first, up to `limit` rows. */
 export interface ChatContextQuery {
@@ -215,6 +228,8 @@ export interface ChatContextQuery {
   limit: number;
   /** False leaves out the bot's rows stored under the exec tier, for anyone who is not an exec right now. */
   includeExecRows: boolean;
+  /** Only the rows after this place in the newest-first order: an earlier time, or the same time and a lower message id. */
+  before?: ChatRowCursor;
 }
 
 /** How several search terms combine: every term, or any of them. */
@@ -907,6 +922,12 @@ export interface Store extends ReminderStore {
   chatContext(query: ChatContextQuery): Promise<ChatContextRow[]>;
   /** Deletes every message dated before `before`; returns the count. */
   purgeChatMessages(before: Date): Promise<number>;
+  /**
+   * The next message id of the chat for a message that does not come through Telegram, in one atomic step: the first
+   * is FIRST_ALLOCATED_CHAT_MESSAGE_ID, each later one is one higher, and concurrent calls never get the same id.
+   * Rejects once the next id would reach zero.
+   */
+  allocateChatMessageId(chatId: number): Promise<number>;
   saveFact(fact: NewSavedFact): Promise<SavedFact>;
   /**
    * In one transaction: the card's action running -> done, then the fact,

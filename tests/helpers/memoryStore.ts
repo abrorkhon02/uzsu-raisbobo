@@ -7,7 +7,7 @@ import { planRegisterSync, type RegisterSyncPerson } from '../../src/register/sy
 import { tokenize } from '../../src/knowledge/index';
 import type { MailWatchState } from '../../src/mail/types';
 import type { BatchResult } from '../../src/services/batchPages';
-import { REMINDER_CLAIM_LEASE_MS } from '../../src/store/types';
+import { FIRST_ALLOCATED_CHAT_MESSAGE_ID, REMINDER_CLAIM_LEASE_MS } from '../../src/store/types';
 import type {
   CalendarAccount,
   CalendarLinkRequest,
@@ -677,6 +677,8 @@ export class MemoryStore extends MemoryReminderStore implements Store {
       const answer = this.chatAnswers.get(key);
       if (answer && !query.includeExecRows && answer.tier === 'exec') continue;
       if (answer && !this.chatMessages.has(`${query.chatId}:${answer.replyTo}`)) continue;
+      const { before } = query;
+      if (before && !(message.date < before.date || (message.date.getTime() === before.date.getTime() && message.messageId < before.messageId))) continue;
       rows.push({
         messageId: message.messageId,
         date: message.date,
@@ -685,11 +687,23 @@ export class MemoryStore extends MemoryReminderStore implements Store {
         text: message.text,
         bot: answer !== undefined,
         card: answer?.card ?? false,
+        ...(answer?.pageId === undefined ? {} : { pageId: answer.pageId }),
       });
     }
     return Promise.resolve(
       rows.sort((a, b) => b.date.getTime() - a.date.getTime() || b.messageId - a.messageId).slice(0, Math.max(0, query.limit)),
     );
+  }
+
+  /** The last allocated message id of each chat, like chat_id_counters. */
+  readonly chatIdCounters = new Map<number, number>();
+
+  allocateChatMessageId(chatId: number): Promise<number> {
+    const last = this.chatIdCounters.get(chatId);
+    const next = last === undefined ? FIRST_ALLOCATED_CHAT_MESSAGE_ID : last + 1;
+    if (next >= 0) return Promise.reject(new Error('chat_id_counters_last_id_negative'));
+    this.chatIdCounters.set(chatId, next);
+    return Promise.resolve(next);
   }
 
   searchChatMessages(query: ChatMessageQuery): Promise<ChatMessageRecord[]> {
