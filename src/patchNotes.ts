@@ -209,6 +209,17 @@ export const PATCH_NOTES: readonly PatchNote[] = [
       'Rais now offers to send an idea to the developer when you ask for something he cannot do yet, and sends it only when you press the button.',
     ],
   },
+  {
+    id: '2026-12-21-4',
+    version: '0.16',
+    date: '2026-12-21',
+    title: 'Full answers and the Rais app',
+    items: [
+      'Rais now opens a long answer as a full page in the Rais app.',
+      'Rais now chats in the app with the same history as your private chat.',
+      'Rais now posts an answer from the app into a group you choose.',
+    ],
+  },
 ];
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] as const;

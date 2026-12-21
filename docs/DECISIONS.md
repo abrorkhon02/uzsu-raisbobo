@@ -200,6 +200,34 @@ Overrules: none.
 
 Related rules sit under their own topics: the recorder keeps audio and transcript only for 30 days (D-005); code questions never read .env, key or credential-like files (D-009); forwarded, quoted and edited invites are refused, with speaker attribution and captions accepted as residual risks (D-011); idea text is never logged (D-027).
 
+### D-028 2026-12-21 One answer path stores pages and history
+
+Decision: Telegram private chats, groups, the web chat and Post all store pages and history through one function, so the link policy and ranks apply everywhere.
+Why: technical ruling from the PR #108 review; a second path would skip the link filter or the rank.
+Status: in force.
+Overrules: none.
+
+### D-029 2026-12-21 Access is checked fresh at every read and send
+
+Decision: pages, history, send and post check Telegram membership without the cache. An unknown exec-group lookup denies on the posting path and lowers a reader to member elsewhere.
+Why: technical ruling from the PR #108 review; a cached membership could outlive a person's removal from a chat.
+Status: in force.
+Overrules: none.
+
+### D-030 2026-12-21 Answer rows carry their rank and history keeps the summary only
+
+Decision: every answer row carries its rank, and rows from before ranks post as officer (exec groups only). History rows keep the summary only, so the 30-day deletion removes the details.
+Why: technical ruling from the PR #108 review; a rank on the row keeps a lower reader and a lower group from seeing a higher answer, and the summary-only history makes the deletion complete.
+Status: in force.
+Overrules: none.
+
+### D-031 2026-12-21 Page follow-ups are split out of this release
+
+Decision: follow-up questions on a page are not part of this release and ship as their own change.
+Why: technical ruling from the PR #108 review; the page and chat release stays small enough to review.
+Status: in force.
+Overrules: none.
+
 ## Site
 
 ### D-002 2026-12-17 Site shows Rais's real Telegram photo and name
