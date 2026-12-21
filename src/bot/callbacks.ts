@@ -17,8 +17,12 @@ export interface CallbackHandlerOptions {
 
 /**
  * Presses on confirmation cards. A presser who holds no tier of Rais in the
- * card's chat gets an empty answer and nothing else: no lookup, no toast, no
- * audit row. Anyone with a tier reaches the press only for a card button;
+ * card's chat (in a group, the chat is not a configured one; in a private
+ * chat, no allowed group holds them) gets an empty answer and nothing else:
+ * no row lookup, no toast, no audit row. For a non-exec in a group that check
+ * needs no Telegram call, and in a private chat it asks Telegram; the fresh
+ * membership checks are inside the role rule. Anyone with a tier reaches the
+ * press only for a card button;
  * there the card's row is read, and a presser whom `ActionService` does not
  * let act on a card of that kind in this chat gets the same empty answer.
  * Only the asker's press counts; other allowed people get a short toast. The

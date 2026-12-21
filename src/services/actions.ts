@@ -405,7 +405,8 @@ export class ActionService {
   async press(input: PressInput): Promise<PressResult> {
     const { store, access } = this.options;
     // Nobody without a tier of Rais in the card's chat learns anything or leaves a trace: the row is not even read.
-    // Asked of Telegram past the cache, so access revoked a moment ago counts.
+    // For a non-exec in a group the tier follows from the chat alone (it must be a configured one) with no Telegram call;
+    // in a private chat Telegram is asked past the cache. The fresh membership checks are inside `role`.
     const tier = await access.tier(input.fromId, { fresh: true, ...(input.chatId < 0 ? { chatId: input.chatId } : {}) });
     if (tier.kind === 'none') return {};
     const row = await store.getPending(input.id);

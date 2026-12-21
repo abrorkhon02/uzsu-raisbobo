@@ -332,8 +332,6 @@ export function createApp(options: AppOptions): App {
     const links = unaskedPolicy(withBotUsername(linkTargets, botUsername));
     return truncate(filterPlainLinks(text, links), TELEGRAM_MAX_TEXT);
   };
-  // propose_idea is offered only while the idea inbox has an owner to read it.
-  const ideaTools = (tools: ReturnType<typeof toolList>): ReturnType<typeof toolList> => (ideasOn ? tools : tools.filter((tool) => tool.name !== 'propose_idea'));
   const assistant = new Assistant({
     ...(options.briefTimeoutMs === undefined ? {} : { briefTimeoutMs: options.briefTimeoutMs }),
     access,
@@ -346,7 +344,7 @@ export function createApp(options: AppOptions): App {
     logger,
     pick,
     system: systemBlocks(options.knowledge, notion, mail !== null, webSearchOn, ideasOn),
-    toolDefinitions: ideaTools(toolList(notion, [], meetings !== null, codeAgent !== null)),
+    toolDefinitions: toolList(notion, [], meetings !== null, codeAgent !== null, ideasOn),
     ...(mail ? { mail: mail.access } : {}),
     defaultModel: options.defaultModel ?? DEFAULT_MODEL,
     strongModel: options.strongModel ?? STRONG_MODEL,
@@ -354,12 +352,12 @@ export function createApp(options: AppOptions): App {
     webSearchDailyPerUser,
     members: register.members,
     memberSystem: memberSystemBlocks(options.memberKnowledge ?? null, notion, webSearchOn, ideasOn),
-    memberTools: ideaTools(memberToolList(notion, meetings !== null, codeAgent !== null)),
+    memberTools: memberToolList(notion, meetings !== null, codeAgent !== null, ideasOn),
     officerSystem: officerSystemBlocks(options.memberKnowledge ?? null, notion, true, ideasOn),
-    officerTools: ideaTools(officerToolList(notion, true, meetings !== null, codeAgent !== null)),
+    officerTools: officerToolList(notion, true, meetings !== null, codeAgent !== null, ideasOn),
     ...(meetings ? { calendarConnected: () => meetings.connected() } : {}),
     officerUnlinkedSystem: officerSystemBlocks(options.memberKnowledge ?? null, notion, false, ideasOn),
-    officerUnlinkedTools: ideaTools(officerToolList(notion, false, meetings !== null, codeAgent !== null)),
+    officerUnlinkedTools: officerToolList(notion, false, meetings !== null, codeAgent !== null, ideasOn),
     officerLinked: (telegramId) => officers.linked(telegramId),
     labelSources: options.knowledgeIndex?.multiWorkspace === true,
     register,

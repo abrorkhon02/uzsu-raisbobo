@@ -198,7 +198,7 @@ Overrules: none.
 
 ## Privacy
 
-Related rules sit under their own topics: the recorder keeps audio and transcript only for 30 days (D-005); code questions never read .env, key or credential-like files (D-009); forwarded, quoted and edited invites are refused, with speaker attribution and captions accepted as residual risks (D-011).
+Related rules sit under their own topics: the recorder keeps audio and transcript only for 30 days (D-005); code questions never read .env, key or credential-like files (D-009); forwarded, quoted and edited invites are refused, with speaker attribution and captions accepted as residual risks (D-011); idea text is never logged (D-027).
 
 ## Site
 

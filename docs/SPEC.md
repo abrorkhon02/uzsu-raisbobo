@@ -1258,8 +1258,10 @@ reader. With no owner the tool, its prompt rule and the buttons are absent.
 - Card: posted in the asker's chat with two buttons, "📮 Send to the
   developer" and "Not now". Only the asker may press it; anyone else with a
   tier gets the not-yours toast and an audit row. Every card press is checked
-  the same way: first, fresh, that the presser holds a tier of Rais in the
-  card's chat (anyone else gets an empty answer and causes no row lookup), then
+  the same way: first, that the presser holds a tier of Rais in the card's chat
+  (for a non-exec in a group the chat must be a configured one, with no Telegram
+  call; in a private chat Telegram is asked past the cache; anyone else gets an
+  empty answer and causes no row lookup), then, with fresh membership checks,
   the role rule of the card's kind, the one the run applies: an exec for every
   kind, an officer for a Linear change, a member for a meeting card while the
   calendar is on, any tier in the chat for an idea card. A presser the rule

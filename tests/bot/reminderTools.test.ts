@@ -385,7 +385,7 @@ describe('cancel_reminder', () => {
 
 describe('the tool lists and the context line', () => {
   it('offers the three reminder tools to members and execs', () => {
-    expect(memberToolList(false).map((t) => t.name)).toEqual(['search_knowledge', 'search_chat_memory', 'ask_chat_history', 'summarize_chat', 'forget_message', 'set_reminder', 'list_reminders', 'cancel_reminder', 'propose_idea', 'whats_new', 'read_google_file']);
+    expect(memberToolList(false, false, false, true).map((t) => t.name)).toEqual(['search_knowledge', 'search_chat_memory', 'ask_chat_history', 'summarize_chat', 'forget_message', 'set_reminder', 'list_reminders', 'cancel_reminder', 'propose_idea', 'whats_new', 'read_google_file']);
     expect(toolList(false).map((t) => t.name).filter((name) => /reminder/.test(name))).toEqual(['set_reminder', 'list_reminders', 'cancel_reminder']);
   });
 
