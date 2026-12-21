@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { createHarness, TG, type Harness } from '../helpers/harness';
 import { text, tool } from '../helpers/fakeModel';
-import { privateText } from '../helpers/telegram';
+import { BOT_INFO, privateText } from '../helpers/telegram';
 
 const STALE = 'The meeting tomorrow (id df367f52) still has no invitees.';
 
@@ -21,7 +21,7 @@ describe('answers that claim something nobody looked up', () => {
     expect(h.tg.textsTo(TG.amina.id).join()).not.toContain('no invitees');
   });
 
-  it.each(['I checked again just now, all good.', 'Ich habe das gerade geprüft.', 'Я только что проверил.', 'UKOPER-12 is with Dana.'])('sends back "%s" when no tool ran', async (claim) => {
+  it.each(['I checked again just now, all good.', 'Ich habe das gerade geprüft.', 'Я только что проверил.', 'UKOPER-12 is with Dana.', 'No one is invited yet.', 'Die Aufgabe ist überfällig.', 'Никто ещё не приглашён.', 'Hozirgina tekshirdim.', 'Hali hech kim taklif qilinmagan.'])('sends back "%s" when no tool ran', async (claim) => {
     const h = await createHarness();
     h.model.script(text(claim), text('Glad it helped.'));
 
@@ -37,6 +37,29 @@ describe('answers that claim something nobody looked up', () => {
     await h.send(privateText(TG.amina, 'gj'));
 
     expect(h.model.requests).toHaveLength(2);
+    expect(lastText(h)).toContain('still has no invitees');
+  });
+
+  it('sends the claim back when the question itself, or a quoted earlier answer, speaks of invitees', async () => {
+    const h = await createHarness();
+    h.model.script(text('No invitees yet.'), text('Let me see.'), text(STALE), text('Glad it helped.'));
+
+    await h.send(privateText(TG.amina, 'any invitees for tomorrow?'));
+    await h.send(
+      privateText(TG.amina, 'really?', { reply_to_message: { message_id: 6, date: 0, chat: { id: TG.amina.id, type: 'private' }, from: BOT_INFO, text: STALE } }),
+    );
+
+    expect(h.model.requests).toHaveLength(4);
+    expect(lastText(h)).toContain('Glad it helped.');
+  });
+
+  it('lets a denial, a standard name and a plain use of "looked" through', async () => {
+    const h = await createHarness();
+    h.model.script(text('I looked at your draft: save it as UTF-8. Ich habe das noch nicht geprüft.'));
+
+    await h.send(privateText(TG.amina, 'how do I save it'));
+
+    expect(h.model.requests).toHaveLength(1);
   });
 
   it('lets a plain answer, an answer after a lookup and an id the person wrote through', async () => {

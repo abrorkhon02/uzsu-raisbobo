@@ -456,7 +456,6 @@ export class Assistant {
     let rounds = 0;
     let failedTools = 0;
     let freeGuardRoundUsed = false;
-    let sentBack = false;
     for (;;) {
       if (!(await turn.stillServed())) {
         logger.info({ event: 'access_lost' }, 'access lost while answering');
@@ -598,15 +597,12 @@ export class Assistant {
         return null;
       }
       if (text.length === 0) return finish(cardNotes.length > 0 ? withNotes('') : this.fixed('noAnswer'), cardNotes.length > 0);
-      // An answer built on the chat history alone is sent back once when it states something only a lookup can show.
-      if (!sentBack && rounds === 0 && !searchedInTurn && rosters.length === 0 && turn.files.length === 0 && turn.context.turn?.followUpContext === undefined) {
-        const given = [turn.text, turn.replyContext, turn.context.turn?.statusContext].join('\n');
-        if (claimsUnchecked(text, given)) {
-          sentBack = true;
-          logger.info({ event: 'answer_sent_back' }, 'answer claimed something that was not looked up');
-          messages.push({ role: 'assistant', content: response.content }, { role: 'user', content: CHECK_FIRST });
-          continue;
-        }
+      // The first response is already the answer, so no tool ran: it is sent back once when it states what only a lookup shows.
+      const noLookup = messages.length === 1 && !searchedInTurn && turn.files.length === 0 && turn.context.turn?.followUpContext === undefined;
+      if (noLookup && claimsUnchecked(text, turn.text, rosters.length > 0)) {
+        logger.info({ event: 'answer_sent_back' }, 'answer claimed something that was not looked up');
+        messages.push({ role: 'assistant', content: response.content }, { role: 'user', content: CHECK_FIRST });
+        continue;
       }
       logger.info({ event: 'answered', tier: turn.context.tier, model: turn.choice.model, rounds }, 'answered');
       return finish(withNotes(text), true);
@@ -620,11 +616,11 @@ export class Assistant {
    * first part of the cached prompt prefix) stays byte-identical from call to
    * call. `searchesInFlight` still holds only what is left, so the offer
    * stops once concurrent calls and uncounted searches (`unrecorded`, a store
-   * failure) use the day up. A turn may therefore pass the daily cap by at
-   * most WEB_SEARCH_MAX_USES - 1 searches: the accepted price of a stable
-   * cached prefix. A store that cannot be read offers no search. The first call
-   * of a turn decides for the whole turn: Sonnet 5.6 refuses a conversation
-   * whose tools changed after it started thinking.
+   * failure) use the day up. The first call of a turn decides for the whole
+   * turn: Sonnet 5.6 refuses a conversation whose tools changed after it
+   * started thinking. A turn may therefore pass the daily cap by at most
+   * WEB_SEARCH_MAX_USES searches per remaining model call. A store that cannot
+   * be read at the first call offers no search.
    */
   private async offeredTools(turn: Turn, search: { unrecorded: number; offered?: boolean }): Promise<{ tools: Anthropic.ToolUnion[]; held: number }> {
     // A follow-up carries an answer page's internal text, which must never reach an outbound request: it is offered the
@@ -649,7 +645,7 @@ export class Assistant {
     if (left <= 0 && !fixed) return { tools: turn.tools, held: 0 };
     const held = Math.max(0, Math.min(WEB_SEARCH_MAX_USES, left));
     search.offered = true;
-    this.searchesInFlight.set(turn.userId, (this.searchesInFlight.get(turn.userId) ?? 0) + held);
+    if (held > 0) this.searchesInFlight.set(turn.userId, (this.searchesInFlight.get(turn.userId) ?? 0) + held);
     return { tools: [...turn.tools, { type: 'web_search_20250305', name: 'web_search', max_uses: WEB_SEARCH_MAX_USES }], held };
   }
 

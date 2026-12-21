@@ -173,7 +173,9 @@ export class CodeAgent {
           model,
           max_tokens: CODE_MAX_TOKENS,
           system: SYSTEM,
-          ...(round < MAX_CODE_ROUNDS ? { tools: TOOLS } : {}),
+          // The tools stay on the last round too: newer models refuse a conversation whose tools changed.
+          tools: TOOLS,
+          ...(round < MAX_CODE_ROUNDS ? {} : { tool_choice: { type: 'none' as const } }),
           messages,
           output_config: { effort: 'low' },
         },
