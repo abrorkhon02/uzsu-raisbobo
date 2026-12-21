@@ -159,7 +159,8 @@ async function runTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: Path,
     cards: { posted: 0 },
     pings: newTurnPings(),
     askerText: text,
-    ...(input.followUp === undefined ? {} : { followUpContext: followUpBlock(input.followUp) }),
+    // The page's text is stored model output that can quote untrusted sources, so the turn writes only through cards.
+    ...(input.followUp === undefined ? {} : { followUpContext: followUpBlock(input.followUp), untrusted: true }),
   };
   const placement = { chatId: userId };
   const chat = { id: userId, type: 'private' as const };
