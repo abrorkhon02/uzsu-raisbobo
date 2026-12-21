@@ -228,6 +228,34 @@ Why: technical ruling from the PR #108 review; the page and chat release stays s
 Status: in force.
 Overrules: none.
 
+### D-032 2026-12-21 One delivery authority decides every answer send
+
+Decision: every answer send, in Telegram and in the web chat, goes through one delivery authority that checks access fresh for each attempt. All the reads of one attempt start inside it and run together, the decision is taken once they have all settled, and the send follows with no wait in between. A failed or unknown read refuses, except that a confirmed grant is never cancelled by an unknown read elsewhere and an unknown exec lookup only lowers a private asker to member. A summary is shown only while the asker's scope over every chat it names still holds, on new and replayed web results too.
+Why: technical ruling from the PR #108 security review (Sol rounds 5 to 9). Reads to Telegram can never be simultaneous, so a revocation that lands while a sibling read of the same attempt is in flight is the accepted window.
+Status: in force for ordinary replies, Post, summaries and the web chat. Scheduled briefs, cards, batch pages, status rounds and mail move onto it in the follow-up PR (D-035).
+Overrules: D-029 where they differ.
+
+### D-033 2026-12-21 Private chats and replies stay private
+
+Decision: Mini App chats and their follow-ups are private to the asker. Posting to a group is an explicit "Post to chat" action. Public threads may come later.
+Why: owner's word, 2026-12-21.
+Status: in force.
+Overrules: none.
+
+### D-034 2026-12-21 Chat screen colours
+
+Decision: the chat screen uses the approved board colours in light and dark, with no green, and the user bubble in #50709b.
+Why: owner's word, 2026-12-21 ("Colors are right").
+Status: in force.
+Overrules: none.
+
+### D-035 2026-12-21 Delivery authority lands in two PRs
+
+Decision: PR #108 carries the delivery authority for ordinary replies, Post, summaries and the web chat. Scheduled briefs, cards, batch pages, status rounds and mail move onto it in a follow-up PR, which also removes the old send hook and adds a lint and architecture test that forbids raw answer sends.
+Why: owner's word, 2026-12-21 ("Proceed"), on the proposed split.
+Status: #108 part in review; follow-up not started.
+Overrules: none.
+
 ## Site
 
 ### D-002 2026-12-17 Site shows Rais's real Telegram photo and name
