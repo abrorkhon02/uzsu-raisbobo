@@ -106,8 +106,10 @@ async function main(): Promise<void> {
     ...(mailboxes !== null ? { mail: { access: mailAccessRef, clientFor: mailClientFor } } : {}),
   });
   const ownerChat = alertRecipient(process.env, register.owner);
+  // The idea inbox belongs to the access register's owner only; the alert recipient never receives it.
+  const ideasOwner = register.owner ?? null;
   const app = createApp({
-    ownerChat,
+    ideasOwner,
     token: env.BOT_TOKEN,
     store,
     logger,
@@ -267,7 +269,7 @@ async function main(): Promise<void> {
   await app.bot.init();
   // The command menus run in the background: a hung Telegram request must not hold back polling or the timers.
   app.reminders?.syncProfile().catch((error: unknown) => logError(logger, error, 'command_sync_failed'));
-  syncPrivateMenus(app.bot.api, logger, { exec: register.exec, brief: register.brief, reminders: app.reminders !== null, ...(ownerChat === null ? {} : { ideasOwner: ownerChat }), ...(calendarConfig.on ? { calendarAdmin: calendarConfig.settings.adminTelegramId } : {}) }).catch((error: unknown) => logError(logger, error, 'command_sync_failed'));
+  syncPrivateMenus(app.bot.api, logger, { exec: register.exec, brief: register.brief, reminders: app.reminders !== null, ...(ideasOwner === null ? {} : { ideasOwner }), ...(calendarConfig.on ? { calendarAdmin: calendarConfig.settings.adminTelegramId } : {}) }).catch((error: unknown) => logError(logger, error, 'command_sync_failed'));
   // Patch notes go out in the background too; a failed send is logged, retried at the next start, and never holds back polling.
   if (ownerChat === null && (process.env.ALERT_TELEGRAM_ID?.trim() ?? '') !== '') {
     logger.warn({ event: 'alert_recipient_invalid' }, 'ALERT_TELEGRAM_ID is not a positive Telegram user id: patch notes are not sent');
@@ -322,9 +324,9 @@ async function main(): Promise<void> {
     { runNow: true },
   );
   const stopIdeasDigest =
-    ownerChat === null
+    ideasOwner === null
       ? (): void => {}
-      : scheduleEvery(logger, 'ideas_digest', IDEAS_DIGEST_INTERVAL_MS, () => runIdeasDigestTick({ store, api: app.bot.api, logger, clock: systemClock, ownerId: ownerChat }), { runNow: true });
+      : scheduleEvery(logger, 'ideas_digest', IDEAS_DIGEST_INTERVAL_MS, () => runIdeasDigestTick({ store, api: app.bot.api, logger, clock: systemClock, ownerId: ideasOwner }), { runNow: true });
   const stopPoll =
     app.reminders === null
       ? (): void => {}

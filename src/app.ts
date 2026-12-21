@@ -152,7 +152,8 @@ export interface AppOptions {
   /** The code questions: the GitHub reader and the configured repositories; absent when off. */
   code?: { source: CodeSource; repos: readonly string[] };
   /** The owner's Telegram user id: the idea box digest, /ideas and the Take and Skip buttons exist only with it. */
-  ownerChat?: number | null;
+  /** The owner of the idea inbox; null or absent turns the inbox off. */
+  ideasOwner?: number | null;
 }
 
 export interface App {
@@ -269,6 +270,7 @@ export function createApp(options: AppOptions): App {
     logger,
     memory,
     linkTargets,
+    ideasInbox: options.ideasOwner != null,
     ...(meetings ? { meetings } : {}),
     ...(options.knowledgeIndex ? { knowledge: options.knowledgeIndex } : {}),
     ...(options.notionSources ? { notionSources: options.notionSources } : {}),
@@ -329,6 +331,8 @@ export function createApp(options: AppOptions): App {
     const links = unaskedPolicy(withBotUsername(linkTargets, botUsername));
     return truncate(filterPlainLinks(text, links), TELEGRAM_MAX_TEXT);
   };
+  // propose_idea is offered only while the idea inbox has an owner to read it.
+  const ideaTools = (tools: ReturnType<typeof toolList>): ReturnType<typeof toolList> => (options.ideasOwner != null ? tools : tools.filter((tool) => tool.name !== 'propose_idea'));
   const assistant = new Assistant({
     ...(options.briefTimeoutMs === undefined ? {} : { briefTimeoutMs: options.briefTimeoutMs }),
     access,
@@ -341,7 +345,7 @@ export function createApp(options: AppOptions): App {
     logger,
     pick,
     system: systemBlocks(options.knowledge, notion, mail !== null, webSearchOn),
-    toolDefinitions: toolList(notion, [], meetings !== null, codeAgent !== null),
+    toolDefinitions: ideaTools(toolList(notion, [], meetings !== null, codeAgent !== null)),
     ...(mail ? { mail: mail.access } : {}),
     defaultModel: options.defaultModel ?? DEFAULT_MODEL,
     strongModel: options.strongModel ?? STRONG_MODEL,
@@ -349,12 +353,12 @@ export function createApp(options: AppOptions): App {
     webSearchDailyPerUser,
     members: register.members,
     memberSystem: memberSystemBlocks(options.memberKnowledge ?? null, notion, webSearchOn),
-    memberTools: memberToolList(notion, meetings !== null, codeAgent !== null),
+    memberTools: ideaTools(memberToolList(notion, meetings !== null, codeAgent !== null)),
     officerSystem: officerSystemBlocks(options.memberKnowledge ?? null, notion),
-    officerTools: officerToolList(notion, true, meetings !== null, codeAgent !== null),
+    officerTools: ideaTools(officerToolList(notion, true, meetings !== null, codeAgent !== null)),
     ...(meetings ? { calendarConnected: () => meetings.connected() } : {}),
     officerUnlinkedSystem: officerSystemBlocks(options.memberKnowledge ?? null, notion, false),
-    officerUnlinkedTools: officerToolList(notion, false, meetings !== null, codeAgent !== null),
+    officerUnlinkedTools: ideaTools(officerToolList(notion, false, meetings !== null, codeAgent !== null)),
     officerLinked: (telegramId) => officers.linked(telegramId),
     labelSources: options.knowledgeIndex?.multiWorkspace === true,
     register,
@@ -462,7 +466,7 @@ export function createApp(options: AppOptions): App {
   // /calendar answers the admin's private chat before the question path; installed only while the calendar is on.
   if (calendarOptions && calendar) bot.use(calendarComposer({ adminTelegramId: calendarOptions.settings.adminTelegramId, logger, service: calendar }));
   // /ideas and the Take and Skip buttons come before the card presses, which would answer an idea button as stale.
-  if (options.ownerChat != null) bot.use(ideasComposer({ store: options.store, logger, clock, ownerId: options.ownerChat }));
+  if (options.ideasOwner != null) bot.use(ideasComposer({ store: options.store, logger, clock, ownerId: options.ideasOwner }));
   bot.use(callbackComposer({ access, actions, logger, lock, background }));
   bot.use(pollComposer({ store: options.store, logger, clock }));
   const messages = messageComposer({

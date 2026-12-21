@@ -383,6 +383,10 @@ export interface IdeaFilter {
   status?: IdeaStatus;
   /** True: only ideas a digest included. False: only ideas it has not. */
   notified?: boolean;
+  /** Only these ideas. */
+  ids?: readonly string[];
+  /** Which end the limit keeps; default 'newest'. The result is always newest first unless 'oldest', then oldest first. */
+  order?: 'newest' | 'oldest';
   limit: number;
 }
 
@@ -724,7 +728,7 @@ export interface Store extends ReminderStore {
   createIdea(idea: NewIdea): Promise<Idea>;
   /** Counts one idea proposal for this Telegram id and Berlin date; false, and counts nothing, when `cap` is already reached. Atomic. */
   takeIdeaProposal(telegramUserId: number, day: string, cap: number): Promise<boolean>;
-  /** Ideas matching the filter, newest first. */
+  /** Ideas matching the filter, newest first (oldest first with order 'oldest', applied before the limit). */
   listIdeas(filter: IdeaFilter): Promise<Idea[]>;
   /** Marks these ideas as included in a digest at `at`. */
   markIdeasNotified(ids: readonly string[], at: Date): Promise<void>;

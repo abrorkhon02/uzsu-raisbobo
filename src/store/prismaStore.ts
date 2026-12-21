@@ -444,8 +444,10 @@ export class PrismaStore extends PrismaReminderStore implements Store {
   async listIdeas(filter: IdeaFilter): Promise<Idea[]> {
     const status = filter.status === undefined ? Prisma.empty : Prisma.sql`AND "status" = ${filter.status}`;
     const notified = filter.notified === undefined ? Prisma.empty : filter.notified ? Prisma.sql`AND "notified_at" IS NOT NULL` : Prisma.sql`AND "notified_at" IS NULL`;
+    const ids = filter.ids === undefined ? Prisma.empty : Prisma.sql`AND "id" = ANY(${[...filter.ids]}::uuid[])`;
+    const order = filter.order === 'oldest' ? Prisma.sql`ORDER BY "created_at" ASC, "id" ASC` : Prisma.sql`ORDER BY "created_at" DESC, "id" DESC`;
     const rows = await this.prisma.$queryRaw<IdeaRow[]>`
-      SELECT ${IDEA_COLUMNS} FROM "ideas" WHERE TRUE ${status} ${notified} ORDER BY "created_at" DESC, "id" DESC LIMIT ${filter.limit}`;
+      SELECT ${IDEA_COLUMNS} FROM "ideas" WHERE TRUE ${status} ${notified} ${ids} ${order} LIMIT ${filter.limit}`;
     return rows.map(toIdea);
   }
 

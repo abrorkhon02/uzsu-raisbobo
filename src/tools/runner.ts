@@ -1417,13 +1417,8 @@ export class ToolRunner {
     const { store, clock } = this.options;
     const askerId = context.tier === 'exec' ? context.asker.telegramId : context.askerId;
     if (!(await store.takeIdeaProposal(askerId, berlinDate(clock()), MAX_IDEA_PROPOSALS_PER_DAY))) return fail(IDEA_LIMIT_REFUSAL);
-    const { threadId, replyTo } = context.placement;
-    const where = { ...(threadId === undefined ? {} : { threadId }), ...(replyTo === undefined ? {} : { replyTo }) };
     const tier = context.tier === 'exec' ? 'exec' : context.officer === true ? 'officer' : 'member';
-    return this.post(
-      { kind: 'send_idea', askerName: context.tier === 'exec' ? context.asker.name : 'A member', ...where, title: input.title, summary: input.summary, tier },
-      context,
-    );
+    return this.post({ kind: 'send_idea', title: input.title, summary: input.summary, tier }, context);
   }
 
   /**

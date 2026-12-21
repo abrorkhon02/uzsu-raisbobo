@@ -235,6 +235,8 @@ export interface ActionServiceOptions {
   officers?: OfficerScopes;
   /** Google Calendar meetings; absent while the calendar is off, and then no meeting card is proposed or run. */
   meetings?: Meetings;
+  /** Whether the idea inbox is on; with it off, an idea card press stores nothing and answers the stale toast. */
+  ideasInbox?: boolean;
 }
 
 /**
@@ -415,6 +417,7 @@ export class ActionService {
     if (input.choice === 'pg') return this.pages.press(row, payload, input.page, exec);
     if (row.state !== 'pending') return { toast: row.state === 'expired' ? toast.expired : toast.handled };
     if (!payload) return { toast: toast.stale };
+    if (payload.kind === 'send_idea' && input.choice !== 'no' && this.options.ideasInbox !== true) return { toast: toast.stale };
     // Only a save card has a members button.
     if (input.choice === 'dm' && payload.kind !== 'save_fact') return { toast: toast.stale };
 

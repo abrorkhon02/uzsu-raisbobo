@@ -4,7 +4,7 @@ import { berlinDate, berlinHour, type Clock } from './clock';
 import type { BotContext } from './bot/context';
 import { logError, type Logger } from './logger';
 import type { Idea, Store } from './store/types';
-import { escapeHtml, truncate } from './text';
+import { escapeHtml, truncate, visibleLength } from './text';
 
 /** How often the digest job checks whether it is due. */
 export const IDEAS_DIGEST_INTERVAL_MS = 5 * 60 * 1000;
@@ -37,7 +37,7 @@ export const ideaCopy = {
   failed: 'Ideas could not be read just now. Try again later.',
 } as const;
 
-const CALLBACK = /^idea:(take|skip):([\w-]{1,40})$/;
+const CALLBACK = /^idea:(take|skip):([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/;
 
 /** The callback data of a Take or Skip button. */
 export function ideaCallbackData(action: 'take' | 'skip', id: string): string {
@@ -75,24 +75,35 @@ interface Rendered {
   shown: Idea[];
 }
 
-/** The message of `ideas` with a Take and a Skip button each, as many as fit one Telegram message. */
-async function renderNew(store: IdeaStore, header: string, ideas: readonly Idea[], rest: readonly string[]): Promise<Rendered> {
+/**
+ * The message of `ideas` with a Take and a Skip button each, then the `decided` lines, as many whole rows as fit one
+ * Telegram message by their visible length. Nothing is cut inside a row.
+ */
+async function renderNew(store: IdeaStore, header: string, ideas: readonly Idea[], decided: readonly string[]): Promise<Rendered> {
   const keyboard = new InlineKeyboard();
   const shown: Idea[] = [];
   const blocks: string[] = [];
-  let size = header.length + rest.reduce((sum, line) => sum + line.length + 2, 0);
+  let size = visibleLength(header);
   for (const idea of ideas.slice(0, MAX_NEW_SHOWN)) {
     const block = await newBlock(store, idea, shown.length + 1);
-    if (shown.length > 0 && size + block.length + 2 > MAX_MESSAGE_CHARS) break;
+    if (shown.length > 0 && size + visibleLength(block) + 2 > MAX_MESSAGE_CHARS) break;
     blocks.push(block);
     shown.push(idea);
-    size += block.length + 2;
+    size += visibleLength(block) + 2;
     const n = shown.length;
     if (n > 1) keyboard.row();
     keyboard.text(ideaCopy.take(n), ideaCallbackData('take', idea.id)).text(ideaCopy.skip(n), ideaCallbackData('skip', idea.id));
   }
-  const text = [...(blocks.length > 0 ? [`<b>${escapeHtml(header)}</b>`, ...blocks] : []), ...rest].join('\n\n');
-  return { text, keyboard, shown };
+  const parts = blocks.length > 0 ? [`<b>${escapeHtml(header)}</b>`, ...blocks] : [];
+  const rows: string[] = [];
+  let restSize = visibleLength(ideaCopy.decidedHeader) + 2;
+  for (const line of decided) {
+    if (size + restSize + visibleLength(line) + 1 > MAX_MESSAGE_CHARS) break;
+    rows.push(line);
+    restSize += visibleLength(line) + 1;
+  }
+  if (rows.length > 0) parts.push(`<b>${ideaCopy.decidedHeader}</b>\n${rows.join('\n')}`);
+  return { text: parts.join('\n\n'), keyboard, shown };
 }
 
 export interface IdeasDigestOptions {
@@ -124,9 +135,9 @@ export async function runIdeasDigestTick(options: IdeasDigestOptions): Promise<b
   }
   let sent = false;
   try {
-    const fresh = await store.listIdeas({ status: 'new', notified: false, limit: MAX_NEW_SHOWN });
-    // The store lists newest first; the digest reads oldest first.
-    const rendered = await renderNew(store, ideaCopy.digestHeader(fresh.length), [...fresh].reverse(), []);
+    // Oldest first, selected before the limit: a backlog is worked off in the order it came in.
+    const fresh = await store.listIdeas({ status: 'new', notified: false, limit: MAX_NEW_SHOWN, order: 'oldest' });
+    const rendered = await renderNew(store, ideaCopy.digestHeader(fresh.length), fresh, []);
     if (rendered.shown.length > 0) {
       await api.sendMessage(ownerId, rendered.text, { parse_mode: 'HTML', link_preview_options: { is_disabled: true }, reply_markup: rendered.keyboard });
       sent = true;
@@ -186,13 +197,12 @@ export function ideasComposer(options: IdeasComposerOptions): MiddlewareFn<BotCo
         .sort((a, b) => (b.decidedAt?.getTime() ?? 0) - (a.decidedAt?.getTime() ?? 0))
         .slice(0, DECIDED_IDEAS_SHOWN);
       const lines = decided.map((idea) => `${idea.status === 'taken' ? 'Taken' : 'Skipped'}: ${escapeHtml(idea.title)}`);
-      const rest = lines.length === 0 ? [] : [`<b>${ideaCopy.decidedHeader}</b>\n${lines.join('\n')}`];
-      const rendered = await renderNew(store, ideaCopy.ideasHeader, [...fresh].reverse(), rest);
+      const rendered = await renderNew(store, ideaCopy.ideasHeader, [...fresh].reverse(), lines);
       if (rendered.text === '') {
         await ctx.reply(ideaCopy.none);
         return;
       }
-      await ctx.reply(truncate(rendered.text, 4000), {
+      await ctx.reply(rendered.text, {
         parse_mode: 'HTML',
         link_preview_options: { is_disabled: true },
         ...(rendered.shown.length > 0 ? { reply_markup: rendered.keyboard } : {}),
@@ -214,6 +224,13 @@ async function press(ctx: BotContext, data: string, options: IdeasComposerOption
     await answer(ideaCopy.toastNotOwner);
     return;
   }
+  const message = ctx.callbackQuery?.message;
+  const businessConnection = message !== undefined && 'business_connection_id' in message && message.business_connection_id !== undefined;
+  if (message === undefined || message.chat.type !== 'private' || message.chat.id !== ownerId || businessConnection) {
+    logger.warn({ event: 'idea_press_refused', reason: 'chat' }, 'idea press refused');
+    await answer(ideaCopy.toastNotOwner);
+    return;
+  }
   const match = CALLBACK.exec(data);
   if (match === null) {
     await answer(ideaCopy.toastGone);
@@ -224,7 +241,7 @@ async function press(ctx: BotContext, data: string, options: IdeasComposerOption
   try {
     const changed = await store.decideIdea(id, action === 'take' ? 'taken' : 'skipped', clock());
     logger.info({ event: 'idea_decided', id, status: action === 'take' ? 'taken' : 'skipped', changed }, 'idea decided');
-    if (changed) await dropRow(ctx, id, logger);
+    if (changed) await dropRow(ctx, store, logger);
     await answer(!changed ? ideaCopy.toastGone : action === 'take' ? ideaCopy.toastTaken : ideaCopy.toastSkipped);
   } catch (error) {
     logError(logger, error, 'idea_decide_failed');
@@ -232,10 +249,17 @@ async function press(ctx: BotContext, data: string, options: IdeasComposerOption
   }
 }
 
-/** Removes the decided idea's buttons from the message, leaving the others. */
-async function dropRow(ctx: BotContext, id: string, logger: Logger): Promise<void> {
-  const rows = ctx.callbackQuery?.message !== undefined && 'reply_markup' in ctx.callbackQuery.message ? ctx.callbackQuery.message.reply_markup?.inline_keyboard : undefined;
+/** Rebuilds the keyboard of the message from the ideas on it that are still `new`, so a stale press cannot bring a decided row back. */
+async function dropRow(ctx: BotContext, store: IdeaStore, logger: Logger): Promise<void> {
+  const message = ctx.callbackQuery?.message;
+  const rows = message !== undefined && 'reply_markup' in message ? message.reply_markup?.inline_keyboard : undefined;
   if (rows === undefined) return;
-  const kept = rows.filter((row) => !row.some((button) => 'callback_data' in button && button.callback_data.endsWith(`:${id}`)));
+  const listed = rows.map((row) => {
+    const data = row.find((button) => 'callback_data' in button)?.callback_data;
+    return { row, id: data === undefined ? null : CALLBACK.exec(data)?.[2] ?? null };
+  });
+  const ids = listed.flatMap((entry) => (entry.id === null ? [] : [entry.id]));
+  const open = new Set((await store.listIdeas({ status: 'new', ids, limit: Math.max(ids.length, 1) })).map((idea) => idea.id));
+  const kept = listed.filter((entry) => entry.id === null || open.has(entry.id)).map((entry) => entry.row);
   await ctx.editMessageReplyMarkup({ reply_markup: { inline_keyboard: kept } }).catch((error: unknown) => logError(logger, error, 'idea_edit_failed'));
 }

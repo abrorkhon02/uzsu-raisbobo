@@ -255,8 +255,6 @@ export const payloadSchema = z.discriminatedUnion('kind', [
   }),
   z.object({
     kind: z.literal('send_idea'),
-    askerName: z.string(),
-    ...chatTarget,
     title: z.string().min(1).max(MAX_IDEA_TITLE_CHARS),
     summary: z.string().min(1).max(MAX_IDEA_SUMMARY_CHARS),
     tier: z.enum(['exec', 'officer', 'member']),

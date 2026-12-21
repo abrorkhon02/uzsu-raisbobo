@@ -5,9 +5,11 @@ import { berlinDate } from '../../src/clock';
 import { runIdeasDigestTick, ideaCopy } from '../../src/ideas';
 import { createLogger } from '../../src/logger';
 import { toast } from '../../src/copy';
+import { escapeHtml, visibleLength } from '../../src/text';
 import { createHarness, GROUP_ID, makeStore, START_TIME, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
 import { text, tool } from '../helpers/fakeModel';
 import { callback, privateText, user } from '../helpers/telegram';
+import type { Update } from 'grammy/types';
 import type { Store } from '../../src/store/types';
 
 afterAll(async () => {
@@ -38,7 +40,7 @@ const SUMMARY = 'Post a short list of every open task on Monday morning.';
 
 let h: Harness;
 beforeEach(async () => {
-  h = await createHarness({ register: REGISTER, ownerChat: OWNER.id });
+  h = await createHarness({ register: REGISTER, ideasOwner: OWNER.id });
   h.tg.setStatus(GROUP_ID, TG.member.id, 'left');
   h.tg.setStatus(MEMBERS, TG.member.id, 'member');
   h.tg.setStatus(MEMBERS, OTHER_MEMBER.id, 'member');
@@ -242,5 +244,146 @@ describe('logging', () => {
     expect(all).not.toContain(secretTitle);
     expect(all).not.toContain(secretSummary);
     expect(berlinDate(START_TIME)).toBe('2026-11-08');
+  });
+});
+
+describe('the idea card payload', () => {
+  it('holds only the idea and its tier, with no asker name or placement', async () => {
+    await propose(OWNER);
+    const card = h.tg.cardsIn(OWNER.id).at(-1)!;
+    const id = card.buttons.find((b) => b.text === DO_IT)!.data!.split(':')[2]!;
+
+    expect((await h.rawStore.getPending(id))!.payload).toEqual({ kind: 'send_idea', title: TITLE, summary: SUMMARY, tier: 'exec' });
+  });
+});
+
+describe('the inbox switched off', () => {
+  it('does not offer propose_idea to the model and stores nothing from a card that was posted anyway', async () => {
+    h = await createHarness({ register: REGISTER, ideasOwner: null });
+    h.model.script(text('Hello.'));
+    await h.send(privateText(OWNER, 'hi'));
+    expect((h.model.requests[0]!.tools as { name: string }[]).map((t) => t.name)).not.toContain('propose_idea');
+
+    await propose(OWNER);
+    const card = h.tg.cardsIn(OWNER.id).at(-1)!;
+    h.tg.reset();
+    await h.press(OWNER, card, DO_IT);
+
+    expect(await ideas()).toEqual([]);
+    expect(h.tg.toasts).toEqual([toast.stale]);
+  });
+
+  it('offers propose_idea while the inbox has an owner', async () => {
+    h.model.script(text('Hello.'));
+    await h.send(privateText(OWNER, 'hi'));
+    expect((h.model.requests[0]!.tools as { name: string }[]).map((t) => t.name)).toContain('propose_idea');
+  });
+});
+
+describe('Take and Skip, where they are accepted', () => {
+  async function listed() {
+    await seed(h.rawStore, 'Alpha idea', 30);
+    await h.send(privateText(OWNER, '/ideas'));
+    return h.tg.cardsIn(OWNER.id).at(-1)!;
+  }
+
+  it('changes nothing when the owner presses from a group chat', async () => {
+    const card = await listed();
+    const data = card.buttons.find((b) => b.text === 'Take 1')!.data!;
+    h.tg.reset();
+
+    await h.send(callback(OWNER, GROUP_ID, data, card.messageId));
+
+    expect(await ideas('new')).toHaveLength(1);
+    expect(await ideas('taken')).toEqual([]);
+    expect(h.tg.toasts).toEqual([ideaCopy.toastNotOwner]);
+  });
+
+  it('changes nothing when the press carries a business connection id', async () => {
+    const card = await listed();
+    const data = card.buttons.find((b) => b.text === 'Take 1')!.data!;
+    const update = callback(OWNER, OWNER.id, data, card.messageId) as Update & { callback_query: { message: Record<string, unknown> } };
+    update.callback_query.message.business_connection_id = 'bc1';
+    h.tg.reset();
+
+    await h.send(update);
+
+    expect(await ideas('new')).toHaveLength(1);
+    expect(h.tg.toasts).toEqual([ideaCopy.toastNotOwner]);
+  });
+
+  it('answers the stale toast and touches nothing for callback data that is not an idea id', async () => {
+    const card = await listed();
+    h.tg.reset();
+    let decideCalls = 0;
+    h.onStore('decideIdea', () => {
+      decideCalls += 1;
+    });
+
+    await h.send(callback(OWNER, OWNER.id, 'idea:take:abc', card.messageId));
+
+    expect(decideCalls).toBe(0);
+    expect(await ideas('new')).toHaveLength(1);
+    expect(h.tg.toasts).toEqual([ideaCopy.toastGone]);
+  });
+
+  it('does not bring a decided row back when the second press comes from the same stale keyboard', async () => {
+    await seed(h.rawStore, 'Alpha idea', 30);
+    await seed(h.rawStore, 'Beta idea', 20);
+    await seed(h.rawStore, 'Gamma idea', 10);
+    await h.send(privateText(OWNER, '/ideas'));
+    const stale = h.tg.cardsIn(OWNER.id).at(-1)!;
+
+    await h.press(OWNER, stale, 'Take 1');
+    await h.press(OWNER, stale, 'Skip 2');
+
+    const left = h.tg.message(stale.chatId, stale.messageId).buttons.map((b) => b.text);
+    expect(left).toEqual(['Take 3', 'Skip 3']);
+  });
+});
+
+describe('the digest order', () => {
+  class FakeApi {
+    readonly sent: string[] = [];
+    sendMessage = (_chatId: number | string, body: string): Promise<{ message_id: number }> => {
+      this.sent.push(body);
+      return Promise.resolve({ message_id: this.sent.length });
+    };
+  }
+
+  it('sends the 20 oldest of 25 new ideas first and the remaining 5 the next day', async () => {
+    const store = await makeStore();
+    const api = new FakeApi();
+    for (let i = 1; i <= 25; i += 1) await seed(store, `Idea ${String(i).padStart(2, '0')}`, 200 - i);
+    const run = (day: number): Promise<boolean> =>
+      runIdeasDigestTick({ store, api: api as never, logger: createLogger('silent'), clock: () => new Date(START_TIME.getTime() + day * 24 * 3_600_000), ownerId: OWNER.id });
+
+    expect(await run(0)).toBe(true);
+    expect(await run(1)).toBe(true);
+
+    const titles = (body: string): string[] => [...body.matchAll(/<b>\d+\. (Idea \d+)<\/b>/g)].map((m) => m[1]!);
+    expect(titles(api.sent[0]!)).toEqual(Array.from({ length: 20 }, (_, i) => `Idea ${String(i + 1).padStart(2, '0')}`));
+    expect(titles(api.sent[1]!)).toEqual(['Idea 21', 'Idea 22', 'Idea 23', 'Idea 24', 'Idea 25']);
+  });
+});
+
+describe('/ideas with long titles', () => {
+  it('ends on a whole row and sends a message Telegram parses when titles are full of quotes and ampersands', async () => {
+    const long = '"&'.repeat(60);
+    for (let i = 0; i < 20; i += 1) await seed(h.rawStore, `${i}${long}`, 100 - i);
+    for (let i = 0; i < 10; i += 1) {
+      const decided = await seed(h.rawStore, `d${i}${long}`, 300 - i);
+      await h.rawStore.decideIdea(decided.id, 'skipped', new Date(START_TIME.getTime() - i * 1000));
+    }
+
+    await h.send(privateText(OWNER, '/ideas'));
+
+    expect(h.tg.payloadErrors).toEqual([]);
+    const sent = h.tg.calls.filter((c) => c.method === 'sendMessage').at(-1)!;
+    const body = String(sent.payload.text);
+    expect(visibleLength(body)).toBeLessThanOrEqual(3800);
+    const wholeRows = Array.from({ length: 10 }, (_, i) => `Skipped: ${escapeHtml(`d${i}${long}`)}`);
+    expect(wholeRows).toContain(body.split('\n').at(-1));
+    expect(body).not.toMatch(/&[a-z]*$/);
   });
 });

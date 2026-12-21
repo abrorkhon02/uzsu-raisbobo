@@ -1213,7 +1213,8 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     const found = [...this.ideas.values()]
       .filter((i) => filter.status === undefined || i.status === filter.status)
       .filter((i) => filter.notified === undefined || (i.notifiedAt !== null) === filter.notified)
-      .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime() || b.id.localeCompare(a.id))
+      .filter((i) => filter.ids === undefined || filter.ids.includes(i.id))
+      .sort((a, b) => (filter.order === 'oldest' ? -1 : 1) * (b.createdAt.getTime() - a.createdAt.getTime() || b.id.localeCompare(a.id)))
       .slice(0, filter.limit);
     return Promise.resolve(structuredClone(found));
   }

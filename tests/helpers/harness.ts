@@ -212,8 +212,8 @@ export interface HarnessOptions {
   calendar?: CalendarOptions;
   /** Turns the code questions on, with a fake GitHub reader. */
   code?: { source: CodeSource; repos: readonly string[] };
-  /** The owner's private chat: turns /ideas and the idea buttons on. */
-  ownerChat?: number;
+  /** The idea inbox owner; defaults to Amina. null turns the inbox off: no propose_idea tool, no /ideas. */
+  ideasOwner?: number | null;
 }
 
 /** A bot on the offline Telegram stub, the scripted model and the fake Linear. */
@@ -280,7 +280,7 @@ export async function createHarness(options: HarnessOptions = {}): Promise<Harne
     ...(options.register ? { register: options.register } : {}),
     ...(options.calendar ? { calendar: options.calendar } : {}),
     ...(options.code ? { code: options.code } : {}),
-    ...(options.ownerChat === undefined ? {} : { ownerChat: options.ownerChat }),
+    ideasOwner: options.ideasOwner === undefined ? TG.amina.id : options.ideasOwner,
   });
   // bot.handleUpdate rethrows middleware errors; the polling loop of
   // bot.start() hands them to the installed error handler instead. The

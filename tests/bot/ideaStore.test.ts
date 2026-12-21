@@ -67,6 +67,20 @@ describe('idea listing', () => {
   });
 });
 
+describe('idea listing order and ids', () => {
+  it('keeps the oldest ideas under the limit with order oldest, and lists only the given ids', async () => {
+    const a = await store.createIdea(idea('Alpha', new Date(T0.getTime() - 3 * DAY)));
+    await store.createIdea(idea('Bravo', new Date(T0.getTime() - 2 * DAY)));
+    const c = await store.createIdea(idea('Charlie', new Date(T0.getTime() - DAY)));
+
+    const titles = async (filter: Parameters<Store['listIdeas']>[0]) => (await store.listIdeas(filter)).map((i) => i.title);
+    expect(await titles({ limit: 2, order: 'oldest' })).toEqual(['Alpha', 'Bravo']);
+    expect(await titles({ limit: 2 })).toEqual(['Charlie', 'Bravo']);
+    expect(await titles({ ids: [c.id, a.id], limit: 10 })).toEqual(['Charlie', 'Alpha']);
+    expect(await titles({ ids: [], limit: 10 })).toEqual([]);
+  });
+});
+
 describe('idea purge', () => {
   it('deletes decided ideas older than the date and keeps new ones', async () => {
     const old = await store.createIdea(idea('Old decided', new Date(T0.getTime() - 300 * DAY)));
