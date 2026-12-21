@@ -116,6 +116,16 @@ describe('searchChatMessages', () => {
     expect(ids(await store.searchChatMessages(query({ terms: ['budg'], includeExecRows: false })))).toEqual([6, 3, 1]);
   });
 
+  it('leaves out the bot rows of the officer rank unless officer rows are asked for', async () => {
+    const bot = { senderId: null, senderName: 'RaisBobo' };
+    await store.recordChatMessage(msg(5, 'Budget answer for an officer', { ...bot, answer: { replyTo: 3, askerId: 7001, tier: 'member', rank: 'officer', card: false } }));
+    await store.recordChatMessage(msg(6, 'Budget answer for a member', { ...bot, answer: { replyTo: 3, askerId: 7001, tier: 'member', rank: 'member', card: false } }));
+
+    expect(ids(await store.searchChatMessages(query({ terms: ['budg'], includeOfficerRows: false })))).toEqual([6, 3, 1]);
+    expect(ids(await store.searchChatMessages(query({ terms: ['budg'], includeOfficerRows: true })))).toEqual([6, 5, 3, 1]);
+    expect(ids(await store.searchChatMessages(query({ terms: ['budg'] })))).toEqual([6, 5, 3, 1]);
+  });
+
   it('does not match a prefix inside a word', async () => {
     expect(await store.searchChatMessages(query({ terms: ['udget'] }))).toEqual([]);
   });
@@ -411,7 +421,7 @@ describe('chatContext', () => {
 
     expect(await context()).toEqual([
       { messageId: 3, date: at(3), senderId: 9, senderName: 'Bek', text: 'a message of someone else', bot: false, card: false },
-      { messageId: 2, date: at(2), senderId: null, senderName: 'RaisBobo', text: 'first answer', bot: true, card: false },
+      { messageId: 2, date: at(2), senderId: null, senderName: 'RaisBobo', text: 'first answer', bot: true, card: false, rank: 'exec' },
       { messageId: 1, date: at(1), senderId: ASKER, senderName: 'Amina', text: 'first question', bot: false, card: false },
     ]);
   });
@@ -420,7 +430,7 @@ describe('chatContext', () => {
     await question(1, 'q');
     await reply(2, 'a', 1);
 
-    expect(await store.getChatMessage(CHAT, 2)).toEqual({ ...msg(2, 'a', BOT), answerTier: 'exec' });
+    expect(await store.getChatMessage(CHAT, 2)).toEqual({ ...msg(2, 'a', BOT), answerTier: 'exec', answerRank: 'exec' });
     expect((await store.searchChatMessages(query({ terms: ['a'] }))).map((row) => row.answer)).toEqual([undefined]);
   });
 
@@ -482,10 +492,21 @@ describe('chatContext', () => {
     await question(1, 'as exec');
     await reply(2, 'exec answer', 1);
     await question(3, 'as member');
-    await reply(4, 'member answer', 3, {}, { tier: 'member' });
+    await reply(4, 'member answer', 3, {}, { tier: 'member', rank: 'member' });
 
     expect(await ids({ includeExecRows: true })).toEqual([4, 3, 2, 1]);
     expect(await ids({ includeExecRows: false })).toEqual([4, 3, 1]);
+  });
+
+  it('leaves out the bot rows of the officer rank unless officer rows are asked for, and keeps people and member rows', async () => {
+    await question(1, 'as officer');
+    await reply(2, 'officer answer', 1, {}, { tier: 'member', rank: 'officer' });
+    await question(3, 'as member');
+    await reply(4, 'member answer', 3, {}, { tier: 'member', rank: 'member' });
+
+    expect(await ids({ includeOfficerRows: false })).toEqual([4, 3, 1]);
+    expect(await ids({ includeOfficerRows: true })).toEqual([4, 3, 2, 1]);
+    expect(await ids({})).toEqual([4, 3, 2, 1]);
   });
 
   it('leaves out the excluded message and obeys the row limit, newest rows first', async () => {
