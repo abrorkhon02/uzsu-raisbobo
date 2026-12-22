@@ -338,7 +338,7 @@ p.note{position:absolute;z-index:6;left:0;right:0;bottom:100%;margin-inline:auto
   .latest.on{transition:opacity .12s linear,visibility 0s;transform:none}
   .latest:active{transform:none}
   .latest .udot,.latest.unread .udot{transition:opacity .12s linear;transform:none}
-  .note{animation:fadeIn .12s linear both}
+  p.note{animation:fadeIn .12s linear both}
   .note.leaving{animation:fadeIn .12s linear reverse both}
   .spin{animation:none}
   .thinking .avw,.thinking .av,.td i{animation:none}

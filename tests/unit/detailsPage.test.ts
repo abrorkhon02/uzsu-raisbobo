@@ -58,6 +58,15 @@ describe('details page: loading', () => {
     expect(values(page)).toEqual(['Madina Rashidova', 'madina.rashidova@example.org', 'Events coordinator']);
   });
 
+  it('offers a retry when the load is refused by something in front of the API', async () => {
+    const page = await open([{ status: 403, body: null }, stored()]);
+    expect(screen(page, 'gate')).toEqual(['Couldn’t load your details', 'Try again']);
+
+    await page.click(page.find('button', page.byId('gate')));
+
+    expect(shown(page)).toEqual(['form']);
+  });
+
   it('shows the refusal, with nothing to press, when the load answers 403', async () => {
     const page = await open([NOT_AVAILABLE]);
 
@@ -176,6 +185,18 @@ describe('details page: saving', () => {
     await page.type(page.byId('email'), 'madina@example.org');
     expect(errorOf(page, 'email')).toBe('');
     expect(page.byId('email').getAttribute('aria-invalid')).toBe(null);
+  });
+
+  it('counts a 403 from in front of the API as a failed save', async () => {
+    const page = await open([stored()], [{ status: 403, body: null }, savedReply(false)]);
+
+    await submit(page);
+
+    expect(shown(page)).toEqual(['form']);
+    expect(page.byId('msg').textContent).toBe('Not saved. Try again');
+    expect(values(page)).toEqual(['Madina Rashidova', 'madina.rashidova@example.org', 'Events coordinator']);
+    await submit(page);
+    expect(shown(page)).toEqual(['done']);
   });
 
   it('shows the refusal when a save answers 403', async () => {
