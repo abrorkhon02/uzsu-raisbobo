@@ -606,26 +606,117 @@ export function linkAllowed(url: string, policy: LinkPolicy): boolean {
   return trustedUrl(url.trim(), policy, true);
 }
 
-/** A markdown link `[label](target "title")`: the label holds no brackets, the target no space or parenthesis. */
-const MARKDOWN_LINK = /\[([^[\]\n]*)\]\(\s*<?([^\s()<>]*)>?(?:\s+"[^"\n]*")?\s*\)/g;
+/**
+ * What the markdown rule reads as one unit, first match first: a fenced block or a code span; a link whose label holds
+ * no bracket or line break and whose target holds no space or unbalanced parenthesis; a bare https address.
+ */
+const MARKDOWN_TOKEN = new RegExp(
+  [
+    '^[^\\S\\n]*```[^\\n]*(?:\\n(?![^\\S\\n]*```[^\\S\\n]*$)[^\\n]*)*(?:\\n[^\\S\\n]*```[^\\S\\n]*$)?|(?<!\\\\)`[^`\\n]+`',
+    '\\[([^[\\]\\n]*)\\]\\(\\s{0,9}<?((?:[^\\s()<>]|\\([^\\s()<>]*\\))*)>?(?:\\s{1,9}"[^"\\n]*")?\\s{0,9}\\)',
+    '(?<![\\p{L}\\p{N}@])(https:\\/\\/[^\\s<>"`\\\\|«»“”„…]+)',
+  ].join('|'),
+  'gimu',
+);
+/** The pages read a label or a target only up to 2000 characters. */
+const MAX_LINK_CHARS = 1900;
 
-/** Rounds of unwrapping: a link refused around another refused one comes out after the inner one is gone. */
+const siteOf = (host: string): string => host.toLowerCase().replace(/^www\./, '');
+
+/** The address a markdown target opens, or null when it is refused or not https, the one scheme the pages link. */
+function httpsTarget(target: string, policy: LinkPolicy): URL | null {
+  if (!linkAllowed(target, policy)) return null;
+  const url = new URL(target.trim());
+  return url.protocol === 'https:' ? url : null;
+}
+
+/** A bare address without the sentence punctuation, emphasis markers and unpaired closing brackets after it. */
+function withoutTail(address: string): string {
+  const count = (char: string): number => address.split(char).length - 1;
+  const unpaired: Record<string, number> = { ')': count(')') - count('('), ']': count(']') - count('[') };
+  let end = address.length;
+  for (; end > 0; end -= 1) {
+    const char = address[end - 1]!;
+    if (/[.,;:!?'*_]/.test(char)) continue;
+    if ((unpaired[char] ?? 0) <= 0) break;
+    unpaired[char]! -= 1;
+  }
+  return address.slice(0, end);
+}
+
+/** Dots of other scripts and symbols that read as a dot between two letters. */
+const DOT_LOOKALIKE = /[\u00B7\u0701\u0702\u2024\u2027\u22C5\u30FB\uA4F8\uA60E\u{10A50}]|\u{1D16D}/gu;
+
+/**
+ * The label of a written link, without the brackets, backticks, backslashes and pipes that could end the link or a
+ * table cell early. The site the link opens is the label instead when there is no other, or when the given one holds an
+ * @ or an address that names another site, a trusted one too; formatting never hides such an address.
+ */
+function markdownLabel(raw: string, url: URL): string {
+  const site = siteOf(url.hostname);
+  const clean = raw.replace(/[`\\[\]]/g, '').replaceAll('|', '-').trim();
+  const written = clean.normalize('NFKC').replace(DOT_LOOKALIKE, '.');
+  const seen = written.replace(/[*_~]/g, '');
+  const namesSite = (piece: string): boolean => {
+    const [start, stop] = candidateRange(piece);
+    const named = parsedCandidate(piece.slice(start, stop));
+    return named !== null && named.scheme === undefined && siteOf(named.host) === site;
+  };
+  // The page shows a marker that closes nothing, so the label is judged with its markers too.
+  const misleads = (label: string): boolean => pieces(label).some((piece) => linkLike(piece.text) && !namesSite(piece.text));
+  if (seen === '' || seen.includes('@') || misleads(seen) || misleads(written)) return site;
+  return clean;
+}
+
+/** The one form a link is written in, `[label](https target)`, or null when it is refused or too long for the pages. */
+function markdownLink(label: string, target: string, policy: LinkPolicy): string | null {
+  const url = httpsTarget(target, policy);
+  if (url === null) return null;
+  const href = url.href.replace(/[\s"'`()[\]<>|\\]/g, (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`);
+  const written = `[${markdownLabel(label, url)}](${href})`;
+  return written.length > MAX_LINK_CHARS ? null : written;
+}
+
+/** Text that holds no written link, under the plain rule, with no `://` left in it for the pages to link. */
+const withoutAddresses = (text: string, policy: LinkPolicy): string => filterPlainLinks(text, policy).replaceAll('://', '[:]//');
+
+/** Rounds of unwrapping: a refused link around another comes out after the inner one is gone. One left after them is made inert as text. */
 const MARKDOWN_UNWRAP_ROUNDS = 8;
 
 /**
- * The link rule for model markdown shown outside Telegram. A markdown link whose target the rule refuses
- * (`linkAllowed`) keeps only its label; then the whole text passes the plain rule (`filterPlainLinks`), so an address
- * the unwrapping did not reach, written bare, in a label or in a link the pattern does not read, is made inert all the
- * same, and an @handle the asker did not write cannot ping.
+ * The link rule for model markdown shown outside Telegram. Every link the pages may show is written here, in one form:
+ * an allowed markdown link (`linkAllowed`), and a bare allowed https address, named by its site. A refused link keeps
+ * only its label. All other text passes the plain rule (`filterPlainLinks`) and holds neither `](` nor `://` after it,
+ * so nothing in it can be read as a link, however a page reads markdown; in code `](` stays, as code. Invisible
+ * characters are removed first.
  */
 export function filterMarkdownLinks(markdown: string, policy: LinkPolicy): string {
-  let text = markdown;
+  let text = normalized([markdown])[0]!;
   for (let round = 0; round < MARKDOWN_UNWRAP_ROUNDS; round += 1) {
-    const next = text.replace(MARKDOWN_LINK, (whole: string, label: string, target: string) => (linkAllowed(target, policy) ? whole : label));
+    const next = text.replace(MARKDOWN_TOKEN, (whole: string, label: string | undefined, target: string) =>
+      label === undefined || httpsTarget(target, policy) !== null ? whole : label,
+    );
     if (next === text) break;
     text = next;
   }
-  return filterPlainLinks(text, policy);
+  const plain = (from: number, to: number): string => withoutAddresses(text.slice(from, to), policy).replaceAll('](', '] (');
+  let out = '';
+  let last = 0;
+  let afterLink = false;
+  for (const { 0: whole, 1: label, 2: target, 3: bare, index } of text.matchAll(MARKDOWN_TOKEN)) {
+    // An address cut short by a backtick or a backslash is another address than the one written.
+    if (bare !== undefined && /[`\\]/.test(text[index + whole.length] ?? '')) continue;
+    const address = bare === undefined ? target : withoutTail(bare);
+    const written = address === undefined ? withoutAddresses(whole, policy) : markdownLink(label ?? '', address, policy);
+    if (written === null) continue;
+    const before = plain(last, index);
+    // A backslash right before a written link would escape its bracket.
+    // Links that touch would read as one label.
+    out += (address === undefined ? before : before.replace(/\\+$/, '')) + (afterLink && address !== undefined && /^[*_~\\]*$/.test(before) ? ' ' : '') + written;
+    afterLink = address !== undefined;
+    last = index + (bare === undefined ? whole.length : address!.length);
+  }
+  return out + plain(last, text.length);
 }
 
 /**
