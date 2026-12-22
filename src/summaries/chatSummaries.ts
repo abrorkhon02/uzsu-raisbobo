@@ -171,19 +171,19 @@ export async function loadSummaryRoles(store: Pick<Store, 'findRegisterPersonByC
 
 /**
  * The refusal of a summary asked outside the chat it names. Only an asker whom Telegram confirms as a member of a named
- * group learns more than the common line, so a refusal never tells anyone else that a chat exists.
+ * group learns more than the common line, so a refusal never tells anyone else that a chat exists. Every configured group
+ * is looked up before the name is matched, so the lookups do not tell it either.
  */
 export async function summaryRefusal(
   query: string,
   register: AccessRegister,
   store: Store,
-  askerId: number,
-  probeMember?: (chatId: number, userId: number) => Promise<boolean>,
+  memberOf: (chatId: number) => Promise<boolean>,
 ): Promise<string> {
-  const excluded = register.memory?.exclude ?? [];
-  const sitsIn = async (group: AccessGroup): Promise<boolean> =>
-    !excluded.includes(group.chatId) && probeMember !== undefined && (await probeMember(group.chatId, askerId).catch(() => false));
-  const { kind } = await resolveSummaryTarget(query, register, store, sitsIn);
+  const groups = register.groups.filter((group) => !(register.memory?.exclude ?? []).includes(group.chatId));
+  const sitsIn = await Promise.all(groups.map((group) => memberOf(group.chatId)));
+  const own = groups.filter((_, index) => sitsIn[index]);
+  const { kind } = await resolveSummaryTarget(query, { ...register, groups: own }, store, () => true);
   return kind === 'none' ? SUMMARY_DENIED : SUMMARY_ASK_THERE;
 }
 

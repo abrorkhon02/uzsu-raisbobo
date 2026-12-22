@@ -263,14 +263,10 @@ export class KnowledgeIndex {
     return this.corpora[scope].byId.get(id) ?? null;
   }
 
-  /** Whether members may read this page right now. */
-  memberVisibleId(id: string): boolean {
-    return this.corpora.public.byId.has(id);
-  }
-
-  /** The published web link of a page members may read right now; undefined for any other page. */
-  memberUrl(id: string): string | undefined {
-    return this.corpora.public.byId.get(id)?.publicUrl ?? undefined;
+  /** The title and published address of a page members may read right now; null for any other page. */
+  memberPage(id: string): { title: string; url: string } | null {
+    const page = this.corpora.public.byId.get(id);
+    return page === undefined || page.publicUrl === null ? null : { title: page.title, url: page.publicUrl };
   }
 
   /** The best `limit` pages of the scope for the query, best first; empty when nothing matches. Pages of `country`, the asker's own, that cover the question come first unless it names a country itself. */

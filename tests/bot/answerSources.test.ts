@@ -74,7 +74,7 @@ async function start(pageStore: (store: Store) => Store = (store) => store): Pro
     port: 0,
     logger: h.logger,
     calendar: null,
-    pages: { store: pageStore(h.rawStore), access: h.app.access, reads: deps.memory, memberVisible: deps.memberVisible!, memberUrl: deps.memberUrl!, botToken: TOKEN, now: () => h.now.value },
+    pages: { store: pageStore(h.rawStore), access: h.app.access, reads: deps.memory, memberPage: deps.memberPage!, botToken: TOKEN, now: () => h.now.value },
     chat: { answer: { ...deps, botUsername: () => h.app.bot.botInfo.username }, delivery: h.app.delivery, botToken: TOKEN, now: () => h.now.value },
   });
   return { h, port: server.port };
@@ -331,6 +331,16 @@ describe('sources of an answer posted to a group', () => {
     publish('page-open');
 
     expect((await openedPage(h, port, TG.bek.id, pageOf(buttons))).sources).toEqual([{ title: 'Member guide', url: GUIDE }]);
+  });
+
+  it('carry on the posted page the title the Notion page has now', async () => {
+    const { h, port } = await start();
+    h.model.script(readBoth, text(`${LONG}\n---sources: page-open---`));
+    const { buttons } = await posted(h, port, TG.amina.id, GROUP_ID);
+
+    index.load(pages.map((page) => (page.id === 'page-open' ? { ...page, title: 'Guide for members' } : page)));
+
+    expect((await openedPage(h, port, TG.bek.id, pageOf(buttons))).sources).toEqual([{ title: 'Guide for members', url: GUIDE }]);
   });
 
   it('are judged again whenever the posted page is opened', async () => {

@@ -620,7 +620,7 @@ Overrules: none.
 
 ### D-084 2026-12-22 An answer promises only what happened
 
-Decision: an answer never names a card that was not posted. A reminder for a team or other people is not set in private: Rais says so and names the group to ask in. Pages of the asker's own country rank first. A page that is not found is never said not to exist, only that it is not among the pages the person may read.
+Decision: an answer that names Rais's own card when none was posted and none waits goes back to the model once, with a note. Code never cuts or replaces what a person gets: the second answer goes out as it is, and the first one when the second is empty or fails. This and the rule for unchecked claims together add at most one model call to a turn. A reminder with the target `team` is not set in private: Rais says so and names the group to ask in. A reminder for the asker says that only they get it; code does not guess from their words whom they mean. A refused summary costs the same Telegram lookups whether the chat exists or not. Pages of the asker's own country rank first. A page that is not found is never said not to exist, only that it is not among the pages the person may read.
 Why: user test 3, 2026-12-22, answers told people to confirm a card that was not there, set a reminder for the asker alone and called it the team's, sent UK members to German pages and denied pages that exist.
 Status: built, not released.
 Overrules: none.

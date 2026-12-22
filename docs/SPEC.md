@@ -497,18 +497,19 @@ Answers and Sources, option A). Code: `src/format/`.
 
 ### Cards named in an answer
 
-An answer never names a card that was not posted. When no card and no button to the person's own details
-was posted in the turn and the answer speaks of a card, a button or confirming as something that waits for
-the person (English, German, Russian and Uzbek), it goes back to the model once with a note. This can add
-one model call to a turn, on top of the limits under Models and cost; it is not done on the last call of a
-turn past its tool rounds. Other cards (residence, bank and the like), a website's buttons and a sentence
-saying that there is no card are no such claim.
+Code never cuts or rewrites an answer for naming a card. When no card was posted in the turn, none waits in the
+chat's recent messages, and the answer names Rais's own card, the answer goes back to the model once with a note.
+Naming it means the quoted button "Do it", or "card", "Karte", "карточка" or "karta" with confirming or pressing in
+one sentence. The note says that no card was posted in this turn, asks for the fitting tool when the person asked
+for something that needs a card, and asks for the same answer again when it is not about a card of Rais (a residence
+card, or how the cards work). The second answer goes out as it is. When it is empty or its call fails, the first
+answer goes out.
 
-When the answer still claims it, the whole paragraph holding the claim (parted by blank lines or the
-details marker) is replaced by one plain sentence in the answer's language: nothing is set up, or, after a
-change made without a card (such as a private reminder), only that there is no card. Further such
-paragraphs are left out; the others stay. The answer is not replaced while an earlier card still waits in
-the recent messages, or when the person's own words speak of cards or buttons ("how do your cards work?").
+An answer written without any lookup that states something live, or says it was checked, goes back the same way
+(`src/model/unchecked.ts`). Both reasons share one note. A turn sends back at most one answer, so this adds at most one
+model call to a turn, on top of the limits under Models and cost, plus the tool rounds that call may ask for within the
+same limits. An answer of the last call of a turn past its tool rounds is not sent back. Whether a card waits is read
+from the stored state of the card, never from the text of a message.
 
 ### Links in answers
 
@@ -804,7 +805,7 @@ and pages that need officer access, go only to exec groups. The
 sources follow the answer under one rule, whatever the group's rank and the reader's: a source shows only if every
 member of the group may read it, which means a web result or a Notion page members may read. It is judged when the
 message is sent for the group text, and at every opening for the page (`answer_pages.sources`). A Notion page is listed
-by its published address, also when an exec posts. A source left out is
+by the title and the published address it has now, also when an exec posts. A source left out is
 left out silently, for the poster too. Posted pages from before the column list none. The sheet says under its list
 which groups it holds, and a request in words to post an answer is pointed to Post to chat. Tier, membership and
 group are rechecked before every Telegram send attempt. The limit is 10 posts
@@ -957,8 +958,8 @@ chat is in.
   (not `toConfirm`, not `head-of-office`, not `officer`) role that grants it: a Global
   executive for their team in any branch; a same-branch `branch-leadership` role whose
   role text names secretary-general or deputy; a same-branch role of the target team; or
-  current membership of the target group. An asker with no role is refused without a
-  lookup. The check runs again with fresh roles and membership right before delivery.
+  current membership of the target group, read through the membership cache. An asker with no role is not
+  looked up for the decision itself. The check runs again with fresh roles and membership right before delivery.
 - Material and model call: the newest 30 stored messages of the target chat and up to 50
   saved facts of that chat, with emails and phone numbers redacted from the message text,
   sender names, title and facts. Exec-only rows and facts are included only when the
@@ -982,7 +983,9 @@ chat is in.
   privately. A refusal is one plain line and never names a chat the asker may not read.
   Asked outside the group, a person Telegram confirms as a member of the group they named reads why and what works
   (`Your role does not cover summaries of that chat from outside it. Ask me in the group itself.`). A chat they are not
-  in, an unknown one, an excluded one and a failed lookup all get the common line. In the group itself a refused
+  in, an unknown one, an excluded one and a failed lookup all get the common line. Before a refusal is worded, the asker is looked up in every configured group (at once, past
+  the membership cache, each group once per call) and the name is matched against their own groups only, so the number
+  of lookups does not tell whether a chat exists. In the group itself a refused
   `summarize_chat` call sends the model to `ask_chat_history`, which answers everyone served there by its own rule.
 - How much was read: when older stored messages were left out, the line under the header says so (`Only the newest 30
   messages, since <date>.`, in the language of the summary). Hits of `search_chat_memory` are never given as a summary
@@ -1471,9 +1474,9 @@ failure.
 Both tiers get three tools, `set_reminder`, `list_reminders` and `cancel_reminder`.
 
 - `set_reminder` takes `text` (up to 500 characters), `due` (ISO 8601 with a UTC offset, in the future and at most 365 days ahead), `repeat` (`none`, `daily` or `weekly`, at the same Berlin time) and `target` (`me`, `here` or `team`).
-- A reminder for a team or other people is not set in private. In a private chat it is refused and nothing is stored, when the target is `team` or the person's own words ask to remind others (English, German, Russian and Uzbek; "remind me to tell the team" is the asker's own). The refusal tells an exec to ask in the team's group and names up to 8 groups Telegram says they are in now; it tells a member that leadership sets reminders there. In a group `team` is the same as `here`.
-- `target` `me` stores a private reminder at once, with no card; Rais sends it by private message, so the person must have started him in private; the result says so only when it was asked for in a group, and in the private chat says that it comes there. It is stored with the asker's Telegram id as the chat. Caps: 10 active per exec, 3 per member.
-- `target` `here` is for execs in a group or topic. It posts a card ("Set a reminder"); nothing is stored until the asker presses "Do it", and the press stores one reminder with the topic. The press ends the card without a reminder when the time has passed meanwhile or the chat holds 20 active reminders. A member asking for `here` in a chat is refused. In a private chat `here` means `me`, unless the words ask to remind others.
+- A reminder for a team or other people is not set in private. In a private chat it is refused and nothing is stored, when the target is `team`; the model picks the target, and code does not read the person's words for it. The refusal tells an exec to ask in the team's group and names up to 8 groups Telegram says they are in now; it tells a member that leadership sets reminders there. In a group `team` is the same as `here`.
+- `target` `me` stores a private reminder at once, with no card, and the result says that nobody but the asker gets it; Rais sends it by private message, so the person must have started him in private; the result says so only when it was asked for in a group, and in the private chat says that it comes there. It is stored with the asker's Telegram id as the chat. Caps: 10 active per exec, 3 per member.
+- `target` `here` is for execs in a group or topic. It posts a card ("Set a reminder"); nothing is stored until the asker presses "Do it", and the press stores one reminder with the topic. The press ends the card without a reminder when the time has passed meanwhile or the chat holds 20 active reminders. A member asking for `here` in a chat is refused. In a private chat `here` means `me`.
 - A chat excluded from memory (`memory.exclude`) refuses every reminder, because a reminder keeps its text.
 - `list_reminders` shows an exec the active reminders of this chat and their own private ones, and a member only their own private ones, each with a short id, text, Berlin time, repeat and place.
 - `cancel_reminder` takes the short id (at least 4 characters) or words of the text. A member cancels only their own; an exec also cancels any reminder of the group they ask in, and never another person's private one. Several matches cancel nothing and ask which.
@@ -2117,7 +2120,7 @@ three levels below the page, and the text is cut at 40,000 characters.
 For a person whose register country is DE or UK, pages of that country that cover at least half of the
 question's weight rank first, in a search and among the pages given with the question, unless the question
 names a country itself. The best page of all keeps a place in the list whatever its country. The model is
-also told whose pages, groups and contacts to name. Without a country, or for `Global`, the order is the
+also told whose pages, groups and contacts to name. The country is read once per turn. Without a country, or for `Global`, the order is the
 search's own.
 
 The search index is in memory, rebuilt from the pages table at startup and

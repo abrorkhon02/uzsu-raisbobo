@@ -65,6 +65,16 @@ describe('pages of the asker’s own country', () => {
     expect(await foundBy(await world([DE_PAGE, UK_PAGE], country), 'ask for help')).toEqual(['de-help', 'uk-help']);
   });
 
+  it('read the country once in a turn that searches twice', async () => {
+    const h = await world([DE_PAGE, UK_PAGE], 'UK');
+    h.model.script(tool('search_knowledge', { query: 'ask for help' }), tool('search_knowledge', { query: 'help group' }), text('Here it is.'));
+
+    await h.send(privateText(TG.member, 'how do I ask for help?'));
+
+    expect(h.model.requests).toHaveLength(3);
+    expect(h.storeCalls.filter((call) => call === 'findRegisterPersonByContact')).toHaveLength(1);
+  });
+
   it('leave a place for the best page of the other country, however many there are', async () => {
     const many = [1, 2, 3, 4, 5, 6].map((at) => ({ ...UK_PAGE, id: `uk-${at}`, title: `Support ${at}` }));
 

@@ -148,22 +148,31 @@ export const chosenSources = (sources: readonly AnswerSource[], policy: LinkPoli
 export const storedSources = (sources: readonly AnswerSource[]): StoredSource[] =>
   sources.map(({ title, url, pageId }) => ({ title: truncate(title, MAX_TITLE_CHARS), url, ...(pageId === undefined ? {} : { pageId }) }));
 
-/** Who reads a list of sources, and whether members may read a Notion page now; without that check a member sees no page. */
+/** The title and published address of a Notion page members may read now; null for any other page. */
+export type MemberPage = (pageId: string) => { title: string; url: string } | null;
+
+/** Who reads a list of sources; without `memberPage` a member sees no Notion page. */
 export interface SourceReader {
   tier: AnswerTier;
-  memberVisible: ((pageId: string) => boolean) | undefined;
-  /** The published address of a page members may read now, for a post: an exec's answer stores the workspace address, which members cannot open. */
-  memberUrl?: ((pageId: string) => string | undefined) | undefined;
+  memberPage: MemberPage | undefined;
+  /**
+   * A post, which a whole group reads: judged as a member whatever the tier, and a page shows the title and address members
+   * know it by, since an exec's answer stores the workspace address.
+   */
+  posted?: boolean | undefined;
 }
 
 /**
- * Whether this reader may see this source now: an exec every one, a member web results and the pages members may read.
+ * A source as this reader may see it now, or none: an exec every one, a member web results and the pages members may read.
  * A Notion page found by the web search is a Notion page: without an id that can be asked for, no member sees it.
  */
-function maySee({ url, pageId }: StoredSource, { tier, memberVisible }: SourceReader): boolean {
-  if (tier === 'exec') return true;
-  const page = pageId ?? notionPageOnWeb(url);
-  return page === undefined || memberVisible?.(page) === true;
+function seen<S extends StoredSource>(source: S, { tier, memberPage, posted = false }: SourceReader): S[] {
+  if (tier === 'exec' && !posted) return [source];
+  const pageId = source.pageId ?? notionPageOnWeb(source.url);
+  if (pageId === undefined) return [source];
+  const page = memberPage?.(pageId) ?? null;
+  if (page === null) return [];
+  return [posted ? { ...source, title: truncate(page.title, MAX_TITLE_CHARS), url: page.url } : source];
 }
 
 /**
@@ -173,9 +182,9 @@ function maySee({ url, pageId }: StoredSource, { tier, memberVisible }: SourceRe
 export function listedSources<S extends StoredSource>(sources: readonly S[], reader: SourceReader, text: string): S[] {
   const linked = holdsLink(text);
   return sources
-    .filter((source) => maySee(source, reader) && !(linked && source.pageId === undefined))
-    .slice(0, MAX_SOURCES)
-    .map((source) => ({ ...source, url: (source.pageId === undefined ? undefined : reader.memberUrl?.(source.pageId)) ?? source.url }));
+    .filter((source) => !(linked && source.pageId === undefined))
+    .flatMap((source) => seen(source, reader))
+    .slice(0, MAX_SOURCES);
 }
 
 /** The listed sources as the pages of the Mini App get them: `title` is the finished label. */

@@ -11,7 +11,7 @@ import { FILE_QUESTION, MAX_TURN_BYTES, type AttachedFile } from '../model/files
 import { CODE_WITHHELD_NOTICE, withholdAnswer } from '../code/agent';
 import { sendHtmlPart } from '../format/deliver';
 import { askerLinkSet, withBotUsername, type LinkPolicy, type TelegramTargets } from '../format/links';
-import { chosenSources } from '../format/sources';
+import { chosenSources, type MemberPage } from '../format/sources';
 import { splitHtml } from '../format/split';
 import { logError, type Logger } from '../logger';
 import type { ChatMemory } from '../memory/chatMemory';
@@ -80,10 +80,8 @@ export interface MessageHandlerOptions {
   answers?: GroupAnswers;
   /** Stores every answer the bot sends, so the asker's short-term window can be read back from it. */
   memory: ChatMemory;
-  /** Whether members may still read a Notion page; absent without the knowledge base. */
-  memberVisible?: (pageId: string) => boolean;
-  /** The published address of a page members may read now; absent without the knowledge base. */
-  memberUrl?: (pageId: string) => string | undefined;
+  /** The Notion pages members may read now; absent without the knowledge base. */
+  memberPage?: MemberPage;
   /** Downloads the file of a photo, image or PDF question from Telegram. */
   fetchFile: FileFetcher;
   /** The spend guard, so the cost of a transcription counts against the month's pool. */
@@ -986,7 +984,7 @@ function replySender(turn: Turn, tier: 'exec' | 'member'): (reply: Reply | null)
         text: reply.text,
         sources,
         tier,
-        ...(options.memberVisible ? { memberVisible: options.memberVisible } : {}),
+        ...(options.memberPage ? { memberPage: options.memberPage } : {}),
         // A code answer is judged on the text that goes out and is recorded; the one owner of the rule is `withholdAnswer`.
         ...(reply.code === true ? { screen: { refuses: withholdAnswer, withheld: CODE_WITHHELD_NOTICE } } : {}),
         // A group page whose button message is known not to have gone out is deleted by the delivery.

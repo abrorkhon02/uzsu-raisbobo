@@ -402,7 +402,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
 
   /** The sources of a history row, judged for this reader and against the row's own text on every read. */
   const sourceFields = (row: ChatContextRow, reader: Exclude<Tier['kind'], 'none'>): { sources?: { title: string; url: string }[] } => {
-    const sources = shownSources(row.sources ?? [], { tier: reader === 'exec' ? 'exec' : 'member', memberVisible: answer.memberVisible }, row.text);
+    const sources = shownSources(row.sources ?? [], { tier: reader === 'exec' ? 'exec' : 'member', memberPage: answer.memberPage }, row.text);
     return sources.length === 0 ? {} : { sources };
   };
 
@@ -589,9 +589,8 @@ export function createChatApi(deps: ChatDeps): ChatApi {
         text,
         // Judged as a member at every send, whatever the group's kind: a page some of the group may not read is left out, silently.
         sources,
-        sourceTier: 'member',
-        ...(answer.memberVisible === undefined ? {} : { memberVisible: answer.memberVisible }),
-        ...(answer.memberUrl === undefined ? {} : { memberUrl: answer.memberUrl }),
+        posted: true,
+        ...(answer.memberPage === undefined ? {} : { memberPage: answer.memberPage }),
       },
       placement: {},
     });

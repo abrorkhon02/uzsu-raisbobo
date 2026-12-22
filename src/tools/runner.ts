@@ -40,7 +40,6 @@ import {
   topicForTeam,
 } from '../statusRound';
 import { groupMessageUrl, mentionToken } from '../format/links';
-import { remindsOthers } from '../reminders/forOthers';
 import { countEmptyLookup } from './emptyLookups';
 import { GUEST_CHECK_FAILED, guestMeetings, NOT_A_GUEST } from './guestMeetings';
 import { singleLine, TELEGRAM_MAX_TEXT, truncate } from '../text';
@@ -198,6 +197,8 @@ export interface TurnFacts {
   statusAnswered?: () => Promise<void>;
   /** How often each lookup found nothing in this turn (`countEmptyLookup`). */
   emptyLookups?: Map<string, number>;
+  /** The asker's own country, read once in the turn (`askerCountry`). */
+  country?: Promise<'DE' | 'UK' | null>;
   /** Set once the turn's status_round started sending; a second call in the turn is refused. */
   statusRoundSent?: boolean;
   /** Every file of the turn is in the message it replies to: the person may still ask to forget that message. */
@@ -604,8 +605,13 @@ export class ToolRunner {
     return results.length === 0 ? null : ok({ results }, results.map((result) => result.url));
   }
 
-  /** The country of the asker's register entry, whose pages come first for them; null without one, for Global, and when the register cannot be read. */
-  async askerCountry(context: ToolContext): Promise<'DE' | 'UK' | null> {
+  /** The country of the asker's register entry, whose pages come first for them, read once per turn; null without one, for Global, and when the register cannot be read. */
+  askerCountry(context: ToolContext): Promise<'DE' | 'UK' | null> {
+    if (context.turn === undefined) return this.readCountry(context);
+    return (context.turn.country ??= this.readCountry(context));
+  }
+
+  private async readCountry(context: ToolContext): Promise<'DE' | 'UK' | null> {
     try {
       const entry = await this.options.store.findRegisterPersonByContact({ telegramId: context.tier === 'exec' ? context.asker.telegramId : context.askerId });
       return entry?.country === 'DE' || entry?.country === 'UK' ? entry.country : null;
@@ -1693,7 +1699,7 @@ export class ToolRunner {
     const repeat = reminder.repeat ?? 'none';
     // In a private chat "here" is the asker's own chat: the same as "me", with no card.
     const forChat = reminder.target !== 'me' && chatId < 0;
-    if (chatId > 0 && (reminder.target === 'team' || remindsOthers(context.turn?.askerText ?? ''))) {
+    if (chatId > 0 && reminder.target === 'team') {
       throw new ToolInputError(await this.remindOthersRefusal(context, askerId));
     }
     if (forChat && context.tier === 'member') {
@@ -1722,7 +1728,7 @@ export class ToolRunner {
       id: shortReminderId(saved),
       due: berlinDateTime(due),
       repeat,
-      reminds: 'only the person asking',
+      reminds: 'only the person asking: no team and nobody else gets it, so never say that they do',
       arrives: chatId < 0 ? 'as a private message from you' : 'here, in this chat',
       ...(chatId < 0 ? { note: 'It comes by private message: the person must have started Rais in private. Say so.' } : {}),
     });
