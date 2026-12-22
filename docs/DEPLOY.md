@@ -556,6 +556,7 @@ Events worth knowing:
 | `model_refused`, `model_cut_off` | The model refused, or ran out of output tokens or context. |
 | `model_call_failed` | The Messages API failed; the line carries the error class and status. 429 and 5xx get a friendly retry line. |
 | `membership_check_failed` | `getChatMember` failed; the person was treated as not allowed (fail closed). |
+| `membership_chat_unreachable` | Telegram refused a membership check because the bot is not in this access chat, the chat id is wrong, or the group moved to a new id. A warning with the group key, at most once an hour per chat; the person was treated as not allowed. |
 | `card_post_failed`, `card_edit_failed` | A confirmation card could not be posted (the action was dropped) or edited. |
 | `pending_finish_failed`, `payload_clear_failed` | After a Linear change the outcome or the payload clearing could not be stored. The card still shows the outcome; a row left running is marked `interrupted` by the sweep after 5 minutes, and rows older than 48 hours are deleted by the sweep (a missed sweep keeps them longer). |
 | `access_lost` | The asker lost access while a question was being answered; the answer stopped with no further model call, typing or reply. |
