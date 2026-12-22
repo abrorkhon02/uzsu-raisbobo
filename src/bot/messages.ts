@@ -9,8 +9,10 @@ import { berlinDate, type Clock } from '../clock';
 import { assistantHelp, line, whatsNewPageFor } from '../copy';
 import { FILE_QUESTION, MAX_TURN_BYTES, type AttachedFile } from '../model/files';
 import { CODE_WITHHELD_NOTICE, withholdAnswer } from '../code/agent';
+import { capDetails, parseAnswer, type AnswerSource } from '../format/answer';
 import { sendHtmlPart } from '../format/deliver';
-import { askerLinkSet, withBotUsername, type LinkPolicy, type TelegramTargets } from '../format/links';
+import { toPlainText } from '../format/html';
+import { askerLinkSet, filterPlainLinks, unaskedPolicy, withBotUsername, type LinkPolicy, type TelegramTargets } from '../format/links';
 import { splitHtml } from '../format/split';
 import { logError, type Logger } from '../logger';
 import type { ChatMemory } from '../memory/chatMemory';
@@ -26,14 +28,16 @@ import type { AnswerRank, MemberRequestOutcome, Store } from '../store/types';
 import type { SpendLedger } from '../model/spend';
 import type { Transcriber } from '../model/transcribe';
 import { SUMMARY_PRIVATELY, SUMMARY_SEND_FAILED } from '../summaries/chatSummaries';
-import { truncate, type Pick, type Sleep, safeFirstName } from '../text';
+import { isForwardedSummary, SUMMARY_FOLLOW_UP_HEADER, SUMMARY_FOLLOW_UP_LINE, SUMMARY_FORWARD_MARKER, summaryLine } from '../summaries/summaryPage';
+import { TELEGRAM_MAX_TEXT, truncate, type Pick, type Sleep, safeFirstName } from '../text';
 import { closePings, newTurnPings, noteMeetLinks, type TurnFacts } from '../tools/runner';
 import type { KeyedLock } from '../keyedLock';
 import { createLiveStatus, type LiveStatusHandle } from './liveStatus';
 import type { GroupAnswers } from './answers';
-import { askAssistant, SILENT_STATUS } from './answerTurn';
+import { askAssistant, followUpBlock, SILENT_STATUS, type FollowUpContext } from './answerTurn';
 import type { AnswerDelivery, DeliveryPlacement, DeliveryRequest, DeliveryResult, OriginAudience, PrivateAudience } from './answerDelivery';
-import { keepAnswer, type KeepDeps, type KeepRow } from './keepAnswer';
+import { keepAnswer, type KeepDeps, type KeepRow, type KeepSummary } from './keepAnswer';
+import { summaryReply } from './summaryReply';
 import { ChatFiles, type ChatTurnFiles } from './chatFiles';
 import { fitLoaded, fitTurn, type TurnLimit } from './fitFiles';
 import { candidateOf, isForwardedCopy, carriesFile, cutNotes, declaredBytes, isStill, leftOutLine, precheck, prepareFile, prepareStill, requestCandidate, stillNote, totalBytesRefusal, VOICE_MARKER, memoryText, forwardLabel, isForwarded, isUploadedVideo, type Candidate, type FileFetcher } from './attachments';
@@ -456,6 +460,7 @@ export function messageComposer(options: MessageHandlerOptions): { composer: Com
         resume: (launches) => options.lock.run(key, () => runHeld(launches, key)),
       });
       if (!admitted) return;
+      await applySummaryReply(turn);
       if (person !== null) return handle(turn, person);
       return handleMember(turn, turn.asker.id, tier.kind === 'officer');
     });
@@ -502,7 +507,7 @@ export function messageComposer(options: MessageHandlerOptions): { composer: Com
           else {
             const block =
               caption === null
-                ? forwardBlock(part.message, from, MAX_FORWARDED_TOTAL_CHARS - forwardedChars)
+                ? forwardBlock(part.message, from, part.ctx.me.id, MAX_FORWARDED_TOTAL_CHARS - forwardedChars)
                 : forwardTextBlock(caption, from, MAX_FORWARDED_TOTAL_CHARS - forwardedChars);
             if (block === null) forwardsDropped += 1;
             else {
@@ -703,8 +708,9 @@ function forwardTextBlock(shown: string, from: string, room: number): string | n
   return space < 1 ? null : label + truncate(shown.trim(), space);
 }
 
-/** A forwarded message as labelled data for the model: its text or caption, or a marker for what it carries. */
-function forwardBlock(message: Message, from: string, room: number = Infinity): string | null {
+/** A forwarded message as labelled data for the model: its text or caption, or a marker for what it carries; of a chat summary only a marker. */
+function forwardBlock(message: Message, from: string, botId: number, room: number = Infinity): string | null {
+  if (isForwardedSummary(message, botId)) return forwardTextBlock(SUMMARY_FORWARD_MARKER, from, room);
   const shown = memoryText(message) ?? (message.document !== undefined ? `[attachment: ${message.document.file_name ?? 'file'}]` : '[attachment]');
   return forwardTextBlock(shown, from, room);
 }
@@ -799,6 +805,8 @@ interface Turn {
   exchanges: Map<string, Exchange>;
   /** The question and answer of the turn this follow-up is compared with; set when the turn runs. */
   prior?: Exchange | undefined;
+  /** The summary page the question follows, checked for the asker; the answer is then kept as a summary of the same chats. */
+  followed?: FollowUpContext | undefined;
   /** What the turn's model answer showed, part by part. */
   answered: string[];
   /** The status ask reply context of the turn, read when the turn is answered; null when it does not reply to an ask. */
@@ -850,6 +858,31 @@ async function officerAudience(turn: Turn, askerId: number): Promise<StatusAudie
     logError(turn.options.logger, error, 'status_reply_scope_failed');
     return { kind: 'member' };
   }
+}
+
+/**
+ * Turns a private reply to a chat summary into a follow-up of the summary's page, with the trust of a file: no pings, no
+ * invites and no earlier exchange. A summary with no page that opens, and one beside files or forwards, which a follow-up
+ * cannot take, leaves an ordinary turn without the summary's text.
+ */
+async function applySummaryReply(turn: Turn): Promise<void> {
+  const { ctx, options, facts, asker } = turn;
+  if (ctx.message === undefined) return;
+  const reply = await summaryReply(options, ctx.message, ctx.me.id, asker.id);
+  if (reply.kind === 'none') return;
+  const wordsOnly = turn.candidates.length === 0 && turn.forwarded.length === 0 && !turn.voices.some(untrustedVoice(asker.id));
+  if (reply.kind === 'closed' || !wordsOnly || TIER_RANK[asker.rank] < TIER_RANK[reply.followUp.requiredTier]) {
+    turn.replyContext = null;
+    return;
+  }
+  // The page is given whole; only a part the asker picked out is worth repeating.
+  if (ctx.message.quote === undefined) turn.replyContext = null;
+  turn.followed = reply.followUp;
+  turn.prior = undefined;
+  turn.exchanges.delete(turn.key);
+  facts.followUpContext = followUpBlock(reply.followUp);
+  facts.inviteEligible = false;
+  closePings(facts.pings);
 }
 
 /** Reads the turn's status reply: the context block now, the answered mark once the turn is admitted to the model. */
@@ -962,15 +995,98 @@ function sender(turn: Turn, record = true): (reply: string | null) => Promise<vo
   };
 }
 
+/** A chat summary, or an answer drawn from one, as the private chat gets it. */
+interface SummaryMessage {
+  markdown: string;
+  /** The line that opens the message when the text has no header of its own, so the message is known for a summary when it comes back. */
+  header?: string;
+  /** What goes out when there is no page: one plain message. */
+  plain: string;
+  keep: KeepSummary;
+  links: LinkPolicy;
+  sources: readonly AnswerSource[];
+}
+
+/**
+ * Sends a summary to its asker's private chat as the first part of its page with the page button, re-checking the summary
+ * scope on every attempt. Without a page the text goes out as one plain message and leaves no row.
+ */
+async function sendSummary(turn: Turn, message: SummaryMessage): Promise<DeliveryResult> {
+  const { ctx, options, placement, asker } = turn;
+  const { keep, links, sources } = message;
+  const { pages } = options;
+  const kept = await keepAnswer(keepDeps(turn), {
+    tier: asker.tier,
+    rank: asker.rank,
+    summary: keep,
+    page:
+      pages === undefined
+        ? null
+        : {
+            markdown: message.markdown,
+            links,
+            chatId: placement.chatId,
+            askerId: asker.id,
+            threadId: null,
+            posted: false,
+            question: turn.text,
+            link: (id) => pageLink({ origin: pages.origin, shortName: pages.shortName, botUsername: ctx.me.username, id, isPrivate: true }),
+          },
+    row: keepRow(turn),
+  });
+  const page = kept.page;
+  const result = await options.delivery.deliver({
+    audience: { kind: 'summary', askerId: asker.id, originId: placement.chatId, targetIds: keep.sourceChatIds, rank: asker.rank },
+    payload:
+      page?.button === undefined
+        ? { kind: 'summary', text: capDetails(message.plain, TELEGRAM_MAX_TEXT) }
+        : {
+            kind: 'answer',
+            text: message.markdown,
+            sources,
+            tier: asker.tier,
+            ...(options.memberVisible ? { memberVisible: options.memberVisible } : {}),
+            links,
+            paged: { summary: message.header === undefined ? page.summary : `${message.header}\n\n${page.summary}`, button: page.button },
+          },
+    placement: placementOf(turn),
+  });
+  if (result.button.state === 'sent') storeRow(turn, kept.record(result.button.messageId, '', true));
+  rethrow(result);
+  return result;
+}
+
+/** Sends the answer to a question that followed a summary page; nothing goes out once that page closed for the asker. */
+async function sendSummaryAnswer(turn: Turn, followed: FollowUpContext, text: string, links: LinkPolicy, sources: readonly AnswerSource[]): Promise<boolean> {
+  if (!(await followed.stillOpen()) || followed.expired()) return false;
+  const { summary, details } = parseAnswer(text, turn.asker.tier, Infinity);
+  const whole = details === null ? summary : `${summary}\n\n${details}`;
+  const result = await sendSummary(turn, {
+    markdown: whole,
+    header: SUMMARY_FOLLOW_UP_HEADER,
+    plain: `${SUMMARY_FOLLOW_UP_HEADER}\n\n${filterPlainLinks(toPlainText(whole), links)}`,
+    keep: { line: SUMMARY_FOLLOW_UP_LINE, sourceChatIds: followed.sourceChatIds ?? [] },
+    links,
+    sources,
+  });
+  return result.state === 'complete';
+}
+
 /**
  * Sends a chat summary, or a line about one, through the delivery authority with its provenance: a summary or a list of
  * keys goes under a summary audience, which re-checks the asker's standing and summary scope on every attempt; a line that
  * discloses no chat goes to the origin or to the asker privately. A private send is announced in the asking group only
- * once Telegram confirmed it. A stopped delivery says nothing. Summaries are never kept in chat memory.
+ * once Telegram confirmed it. A stopped delivery says nothing. A summary asked in the private chat goes out with its page
+ * (`sendSummary`); the text of a summary is never kept in chat memory.
  */
 async function summarySender(turn: Turn, reply: SummaryReply): Promise<void> {
   const { options } = turn;
   const here = reply.placement === 'here';
+  if (turn.isPrivate && here && reply.about !== undefined) {
+    const links = unaskedPolicy(withBotUsername(options.linkTargets, turn.ctx.me.username));
+    await sendSummary(turn, { markdown: reply.text, plain: reply.text, keep: { line: summaryLine(reply.about), sourceChatIds: reply.targetIds }, links, sources: [] });
+    return;
+  }
   const request = (): DeliveryRequest => {
     const placement = here ? placementOf(turn) : {};
     if (reply.targetIds.length > 0) {
@@ -1027,6 +1143,7 @@ function replySender(turn: Turn, tier: 'exec' | 'member'): (reply: Reply | null)
       turnUrls: new Set([...reply.turnUrls, ...turn.askerLinks]),
       ...(register ? { register } : {}),
     };
+    if (turn.followed !== undefined) return sendSummaryAnswer(turn, turn.followed, reply.text, links, reply.sources);
     const { pages } = options;
     // A long answer becomes a page, except a code answer, which is screened and never stored.
     const kept = await keepAnswer(keepDeps(turn), {
@@ -1489,7 +1606,7 @@ function settleFollowUp(turn: Turn, answer: Reply | null): Reply | null {
  * as CODE_WITHHELD_NOTICE when refused.
  */
 function rememberExchange(turn: Turn, question: string, answer: Reply | null): void {
-  if (answer?.kind !== 'model' || turn.answered.length === 0) return;
+  if (answer?.kind !== 'model' || turn.answered.length === 0 || turn.followed !== undefined) return;
   const now = turn.options.clock().getTime();
   pruneExchanges(turn.exchanges, now);
   turn.exchanges.delete(turn.key);

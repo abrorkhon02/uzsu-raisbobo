@@ -5,11 +5,14 @@ import type { AnswerRow, ChatMemory } from '../memory/chatMemory';
 import type { PageButton } from '../format/deliver';
 import { needsPage, newPageId } from '../pages/answerPages';
 import type { AnswerRank, Store } from '../store/types';
+import { firstPart } from '../summaries/summaryPage';
 import { truncate } from '../text';
 
 // The one owner of what is kept of an answer: the page a long answer is stored
 // as, and the bot's answer rows with their rank and page id. Telegram (private
 // chats and groups), the web chat and a post into a group all go through it.
+// It also owns the rule of a chat summary, and of an answer drawn from one:
+// the text stands on its page only, and its row holds a neutral line.
 
 /** The longest question stored with a page. */
 const PAGE_QUESTION_CHARS = 300;
@@ -39,6 +42,14 @@ export interface KeepPage {
   link?: (id: string) => PageButton | null;
 }
 
+/** Marks a chat summary, or an answer drawn from a summary page. */
+export interface KeepSummary {
+  /** The neutral line its row holds in place of the text. */
+  line: string;
+  /** The summarised chats: the page opens only while its asker may summarise them all. */
+  sourceChatIds: readonly number[];
+}
+
 /** Where the bot's answer rows go and which exchange they belong to. */
 export type KeepRow = Pick<AnswerRow, 'chatId' | 'threadId' | 'chatTitle' | 'replyTo' | 'askerId'>;
 
@@ -48,6 +59,8 @@ export interface KeepInput {
   rank: AnswerRank;
   /** Null stores no page: a fixed line, a code answer, or pages turned off. */
   page: KeepPage | null;
+  /** Always a page of its own, however short, and never a row with its text: without a page there is no row. */
+  summary?: KeepSummary;
   /** Null records no rows. */
   row: KeepRow | null;
 }
@@ -65,7 +78,8 @@ export interface KeptAnswer {
   /**
    * Records one message the answer was sent as, with the answer's rank; the message that carried the page button also
    * carries the page id. Rows hold only the text shown, never the page's details, so the page's deletion stays a
-   * deletion. Never throws.
+   * deletion. Of a summary only the message that carries the page gets a row, and the row holds its neutral line whatever
+   * `text` is. Never throws.
    */
   record(messageId: number, text: string, carriesPage: boolean): Promise<void>;
 }
@@ -76,16 +90,17 @@ export interface KeptAnswer {
  * question or the answer.
  */
 export async function keepAnswer(deps: KeepDeps, input: KeepInput): Promise<KeptAnswer> {
-  const page = input.page === null ? null : await storePage(deps, input.page, input.tier, input.rank);
-  const { row } = input;
+  const page = input.page === null ? null : await storePage(deps, input.page, input);
+  const { row, summary } = input;
   return {
     page,
     record: async (messageId, text, carriesPage) => {
       if (row === null || deps.memory === undefined) return;
+      if (summary !== undefined && (page === null || !carriesPage)) return;
       await deps.memory.recordAnswer({
         ...row,
         messageId,
-        text,
+        text: summary === undefined ? text : summary.line,
         tier: input.tier,
         rank: input.rank,
         ...(carriesPage && page !== null ? { pageId: page.id } : {}),
@@ -94,9 +109,11 @@ export async function keepAnswer(deps: KeepDeps, input: KeepInput): Promise<Kept
   };
 }
 
-async function storePage(deps: KeepDeps, page: KeepPage, tier: AnswerTier, rank: AnswerRank): Promise<KeptPage | null> {
+async function storePage(deps: KeepDeps, page: KeepPage, { tier, rank, summary }: KeepInput): Promise<KeptPage | null> {
   const full = parseAnswer(filterMarkdownLinks(page.markdown, page.links), tier, Infinity);
-  if (full.details === null || !needsPage(full.summary, full.details)) return null;
+  if (summary === undefined ? !needsPage(full.summary, full.details) : summary.sourceChatIds.length === 0) return null;
+  const markdown = full.details === null ? full.summary : `${full.summary}\n\n${full.details}`;
+  const sourceChatIds = summary?.sourceChatIds ?? page.sourceChatIds ?? [];
   const id = newPageId();
   const button = page.link?.(id);
   if (button === null) {
@@ -112,8 +129,9 @@ async function storePage(deps: KeepDeps, page: KeepPage, tier: AnswerTier, rank:
       requiredTier: rank,
       posted: page.posted,
       question: truncate(page.question, PAGE_QUESTION_CHARS),
-      markdown: `${full.summary}\n\n${full.details}`,
-      ...(page.sourceChatIds === undefined || page.sourceChatIds.length === 0 ? {} : { sourceChatIds: page.sourceChatIds }),
+      markdown,
+      ...(summary === undefined ? {} : { kind: 'summary' as const }),
+      ...(sourceChatIds.length === 0 ? {} : { sourceChatIds }),
       createdAt: deps.clock(),
     });
   } catch (error) {
@@ -121,5 +139,5 @@ async function storePage(deps: KeepDeps, page: KeepPage, tier: AnswerTier, rank:
     return null;
   }
   deps.logger.info({ event: 'answer_page_created', pageId: id }, 'answer page created');
-  return { id, summary: full.summary, ...(button === undefined ? {} : { button }) };
+  return { id, summary: summary === undefined ? full.summary : firstPart(markdown), ...(button === undefined ? {} : { button }) };
 }

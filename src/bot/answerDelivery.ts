@@ -41,7 +41,7 @@ export type TextPayload = { kind: 'text'; text: string };
 export type HtmlPayload = { kind: 'html'; html: string; plain?: string; keyboard?: () => InlineKeyboard | undefined };
 /** A new text for a message already sent. */
 export type EditPayload = { kind: 'edit'; messageId: number; html: string; plain?: string; keyboard?: () => InlineKeyboard | undefined };
-/** A chat summary, plain text. */
+/** A chat summary that has no page, plain text; one with a page is an `AnswerPayload`. */
 export type SummaryPayload = { kind: 'summary'; text: string };
 
 export type DeliveryRequest =
@@ -51,7 +51,7 @@ export type DeliveryRequest =
       placement?: DeliveryPlacement;
     }
   | { audience: PrivateAudience | OriginAudience | PostAudience; payload: EditPayload; placement?: DeliveryPlacement }
-  | { audience: SummaryAudience; payload: SummaryPayload; placement?: DeliveryPlacement };
+  | { audience: SummaryAudience; payload: SummaryPayload | AnswerPayload; placement?: DeliveryPlacement };
 
 /** What became of the message carrying the page button: `unknown` when its send failed without an answer from Telegram. */
 export type ButtonOutcome = { state: 'undelivered' } | { state: 'sent'; messageId: number } | { state: 'unknown' };

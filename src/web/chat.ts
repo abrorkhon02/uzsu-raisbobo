@@ -1,14 +1,13 @@
 import { TIER_RANK, type Tier } from '../access';
-import { answerTurn, type AnswerTurnDeps, type AnswerTurnResult, type FollowUpContext, type SlotClaim } from '../bot/answerTurn';
+import { answerTurn, openFollowUp, type AnswerTurnDeps, type AnswerTurnResult, type FollowUpContext, type SlotClaim } from '../bot/answerTurn';
 import { keepAnswer } from '../bot/keepAnswer';
 import type { AnswerDelivery } from '../bot/answerDelivery';
 import type { FileRefusal } from '../bot/attachments';
 import { BURST_MAX_FILES } from '../bot/bursts';
-import { DETAILS_MARKER } from '../format/html';
+import { DETAILS_MARKER, toPlainText } from '../format/html';
 import { unaskedPolicy, withBotUsername } from '../format/links';
 import { isReaction } from '../format/reactions';
 import { isPageId, pageExpired, pageLink } from '../pages/answerPages';
-import { openAnswerPage } from '../pages/pageAccess';
 import type { AnswerPage, AnswerRank, ChatReplyRef, ChatRowCursor } from '../store/types';
 import { uploadCall, WaitingFiles, type HeldFiles, type UploadInput, type UploadOutcome } from './files';
 import { HeldVoices, voiceCall, type VoiceInput, type VoiceOutcome } from './voice';
@@ -64,9 +63,11 @@ interface ReplayEntry {
   claim: SlotClaim;
   /** The turn's result, still running or kept for replay; undefined once the turn failed, was refused or needs the details form, and a retry runs again. */
   sent: Promise<AnswerTurnResult> | undefined;
-  /** The answer page the send followed up on; a retry must name the same one, and the page is checked again before its result goes back. */
+  /** The answer page the send named; a retry must name the same one. */
   pageId: string | undefined;
-  /** The reply the send carries; a retry must carry the same one. */
+  /** The answer page the turn followed, named by the send or by the summary it replies to; it is checked again before the result goes back. */
+  followed: string | undefined;
+  /** The reply as the send carried it; a retry must carry the same one. */
   reply: ChatReplyRef | undefined;
   /** Whether the send asks with the transcript of its recording; a retry must too. */
   voice: boolean;
@@ -82,8 +83,11 @@ interface Turn {
   claim: SlotClaim;
   held: HeldFiles;
   pageId: string | undefined;
+  followed: string | undefined;
   followUp: FollowUpContext | undefined;
   reply: ChatReplyRef | undefined;
+  /** The reply as the turn takes it: without its quote when the quote may not be kept. */
+  carried: ChatReplyRef | undefined;
   voice: boolean;
 }
 
@@ -109,6 +113,15 @@ function parseReply(value: unknown): ChatReplyRef | undefined | null {
 /** Whether two sends name the same reply, message id and quote together. */
 function sameReply(one: ChatReplyRef | undefined, two: ChatReplyRef | undefined): boolean {
   return one === two || (one !== undefined && two !== undefined && one.messageId === two.messageId && one.quote === two.quote);
+}
+
+/** A reply that names its message and nothing of what it says. */
+const withoutQuote = ({ messageId }: ChatReplyRef): ChatReplyRef => ({ messageId });
+
+/** Whether a stored answer shows the quoted words, whatever its Markdown and line breaks. */
+function holdsQuote(markdown: string, quote: string): boolean {
+  const flat = (text: string): string => text.replace(/\s+/g, ' ').trim();
+  return flat(toPlainText(markdown)).includes(flat(quote));
 }
 
 /** The ids of a send's files, none when the field is missing; null when it is malformed. */
@@ -145,6 +158,7 @@ function perPerson(limit: number): (userId: number, at: number) => boolean {
  * that fresh read, before any failure of the turn is reported. A send takes at most one daily request slot, whatever
  * its retries. A send that names a page it follows up on checks the page's own access rule fresh on every call, replays
  * included, and hands the page's question and Markdown to the model as context; the stored question stays the typed text.
+ * A send that replies to a chat summary follows the summary's page the same way.
  * Uploaded files wait in memory for the send that names them and leave when it is answered; a replay needs none.
  * A spoken send carries no text: its question is the transcript held under its client id, with the request slot taken for it.
  */
@@ -171,15 +185,23 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     }
   };
 
-  /** The page a follow-up names, while it exists, has not expired and the user may open it; null otherwise. */
-  const openPage = async (userId: number, pageId: string): Promise<AnswerPage | null> => {
-    const opening = await openAnswerPage(answer.store, answer.access, userId, pageId, now, answer.memory);
-    return opening.kind === 'open' ? opening.page : null;
+  /**
+   * What a reply may carry, judged by the stored row it names: the quote is the client's word. A summary shown without a
+   * row, or whose page is gone, leaves nothing to tell it by, so a quote is then dropped unless the row itself holds it.
+   * `summaryPageId` names the summary page the row shows.
+   */
+  const repliedTo = async (userId: number, reply: ChatReplyRef): Promise<{ reply: ChatReplyRef; summaryPageId?: string }> => {
+    const row = await answer.store.getChatMessage(userId, reply.messageId);
+    if (row === null) return { reply: withoutQuote(reply) };
+    if (row.answerPageId === undefined) return { reply };
+    const page = await answer.store.getAnswerPage(row.answerPageId);
+    if (page === null) return { reply: reply.quote !== undefined && holdsQuote(row.text, reply.quote) ? reply : withoutQuote(reply) };
+    return page.kind === 'summary' ? { reply, summaryPageId: page.id } : { reply };
   };
 
-  const runSend = ({ key, userId, text, claim, held, pageId, followUp, reply, voice }: Turn): Promise<AnswerTurnResult> => {
-    const sent = answerTurn(answer, { userId, senderName: '', text, claim, files: held.files, ...(voice ? { voice: true as const } : {}), ...(followUp === undefined ? {} : { followUp }), ...(reply === undefined ? {} : { reply }) });
-    const entry: ReplayEntry = { at: now().getTime(), claim, sent, pageId, reply, voice };
+  const runSend = ({ key, userId, text, claim, held, pageId, followed, followUp, reply, carried, voice }: Turn): Promise<AnswerTurnResult> => {
+    const sent = answerTurn(answer, { userId, senderName: '', text, claim, files: held.files, ...(voice ? { voice: true as const } : {}), ...(followUp === undefined ? {} : { followUp }), ...(carried === undefined ? {} : { reply: carried }) });
+    const entry: ReplayEntry = { at: now().getTime(), claim, sent, pageId, followed, reply, voice };
     // Deleted first so the entry moves to the newest position, which the pruning relies on.
     replays.delete(key);
     replays.set(key, entry);
@@ -243,13 +265,18 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     if (fileIds === null || (fileIds.length > 0 && pageId !== undefined)) return { kind: 'bad_request' };
     const typed = text.trim();
     if ((typed.length === 0 && fileIds.length === 0 && !voice) || typed.length > MAX_TEXT_CHARS) return { kind: 'bad_request' };
-    // A follow-up names the answer page it continues: the page's own access rule decides, fresh on every send, replays included.
-    let followUp: FollowUpContext | undefined;
-    if (pageId !== undefined) {
-      const page = await openPage(userId, pageId);
-      if (page === null) return { kind: 'refused' };
-      followUp = { question: page.question, markdown: page.markdown, requiredTier: page.requiredTier, ...(page.sourceChatIds === undefined ? {} : { sourceChatIds: page.sourceChatIds }), stillOpen: async () => (await openPage(userId, pageId)) !== null, expired: () => pageExpired(page.createdAt, now()) };
-    }
+    // A reply to a summary follows the summary's page, unless the send names another page or carries files; its quote then stays out.
+    const named = reply === undefined ? undefined : await repliedTo(userId, reply);
+    const summaryPageId = named?.summaryPageId;
+    const followsSummary = summaryPageId !== undefined && fileIds.length === 0 && (pageId === undefined || pageId === summaryPageId);
+    // A follow-up continues an answer page: the page's own access rule decides, fresh on every send, replays included.
+    const wanted = pageId ?? (followsSummary ? summaryPageId : undefined);
+    const opened = wanted === undefined ? null : await openFollowUp(answer, userId, wanted, now);
+    // Only a page the send names itself refuses it; a reply to a summary that no longer opens is an ordinary question without the quote.
+    if (opened === null && pageId !== undefined) return { kind: 'refused' };
+    const carried = named === undefined ? undefined : summaryPageId !== undefined && !(followsSummary && opened !== null) ? withoutQuote(named.reply) : named.reply;
+    const followed = opened === null ? undefined : wanted;
+    let followUp = opened ?? undefined;
     const key = `${userId}:${clientId}`;
     const at = now().getTime();
     prune(at);
@@ -260,9 +287,14 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     const asked = found instanceof Promise ? await found : found;
     if ('kind' in asked) return asked;
     const { replayed } = asked;
+    // A replay is judged by the page its own turn followed, which may have closed, or opened, since.
+    if (replayed !== undefined && current?.followed !== followed) {
+      if (current?.followed !== undefined) return { kind: 'refused' };
+      followUp = undefined;
+    }
     let result: AnswerTurnResult;
     try {
-      result = await (asked.replayed ?? runSend({ key, userId, text: asked.text, claim: asked.claim, held: asked.held, pageId, followUp, reply, voice }));
+      result = await (asked.replayed ?? runSend({ key, userId, text: asked.text, claim: asked.claim, held: asked.held, pageId, followed, followUp, reply, carried, voice }));
     } catch (error) {
       // A caller who lost access gets the refusal, not the server error of the turn that failed on the way.
       if ((await answer.access.tier(userId, { fresh: true })).kind === 'none') return { kind: 'refused' };

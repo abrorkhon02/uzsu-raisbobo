@@ -218,6 +218,9 @@ export function redact(text: string): string {
 export interface SummaryMaterial {
   messages: number;
   facts: number;
+  /** When its oldest and newest messages were sent; absent without messages. */
+  from?: Date;
+  to?: Date;
   text: string;
 }
 
@@ -269,5 +272,6 @@ export async function collectSummaryMaterial(
     lines.length === 0 ? 'Stored messages: none' : `Stored messages (oldest first):\n${lines.join('\n')}`,
     factLines.length === 0 ? 'Saved facts: none' : `Saved facts of this chat:\n${factLines.join('\n')}`,
   ];
-  return { messages: messages.length, facts: facts.length, text: blocks.join('\n\n') };
+  const [first, last] = [messages[0], messages.at(-1)];
+  return { messages: messages.length, facts: facts.length, ...(first === undefined || last === undefined ? {} : { from: first.date, to: last.date }), text: blocks.join('\n\n') };
 }

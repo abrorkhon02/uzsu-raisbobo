@@ -1,0 +1,77 @@
+import type { Message } from 'grammy/types';
+import { capDetails } from '../format/answer';
+import { truncate } from '../text';
+
+// A chat summary holds other people's messages: its text stands on its answer page only. This module owns what
+// stands for it everywhere else (the neutral line of its row, the first part a chat shows) and how its text is
+// recognised when Telegram brings it back in a reply or a forward.
+
+/** What a summary is about, written by code and never by the model. */
+export interface SummaryAbout {
+  /** The title of the summarised chat. */
+  title: string;
+  /** The days its messages cover. */
+  period: string;
+}
+
+/** The row of an answer drawn from a summary page. */
+export const SUMMARY_FOLLOW_UP_LINE = 'Answer about a chat summary';
+/** What memory keeps, and the model reads, in place of a summary someone forwarded. */
+export const SUMMARY_FORWARD_MARKER = '[chat summary]';
+/** The first line of an answer drawn from a summary page, as Telegram shows it. */
+export const SUMMARY_FOLLOW_UP_HEADER = 'From a chat summary:';
+
+/** The most characters of a page shown in the chat itself. */
+const FIRST_PART_CHARS = 600;
+const MAX_TITLE_CHARS = 60;
+
+const HEADER = /^(?:Summary of [^\n]+:|From a chat summary:)[ \t]*(?:\n|$)/;
+
+const dayFormatter = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Berlin', day: 'numeric', month: 'short', year: 'numeric' });
+
+/** The days between two messages, in Berlin time; `none` when the summary read no message. */
+export function summaryPeriod(from: Date | undefined, to: Date | undefined): string {
+  if (from === undefined || to === undefined) return 'no messages';
+  const [first, last] = [dayFormatter.format(from), dayFormatter.format(to)];
+  return first === last ? last : `${first} to ${last}`;
+}
+
+/** The one line a chat's memory keeps of a summary. */
+export function summaryLine({ title, period }: SummaryAbout): string {
+  return `Summary: ${truncate(title.replace(/[\p{Cc}\p{Zl}\p{Zp}]+/gu, ' ').trim(), MAX_TITLE_CHARS)}, ${period}`;
+}
+
+/** The first line of a summary's own text. */
+export function summaryHeader(title: string): string {
+  return `Summary of ${title.replace(/\s+/g, ' ').trim()}:`;
+}
+
+/** Whether a text opens with the header line of a summary, or of an answer drawn from one. */
+export function hasSummaryHeader(text: string): boolean {
+  return HEADER.test(text.trimStart());
+}
+
+/** Whether a forwarded message is a summary the bot sent, or an answer drawn from one. */
+export function isForwardedSummary(message: Message, botId: number): boolean {
+  const legacy = (message as { forward_from?: { id?: number } }).forward_from;
+  const author = message.forward_origin?.type === 'user' ? message.forward_origin.sender_user.id : legacy?.id;
+  return author === botId && hasSummaryHeader(message.text ?? message.caption ?? '');
+}
+
+/** The first part of a page, for the chat itself: whole when short, else cut at a line, or at a word when the line is long. */
+export function firstPart(markdown: string): string {
+  if (markdown.length <= FIRST_PART_CHARS) return markdown;
+  const atLine = capDetails(markdown, FIRST_PART_CHARS);
+  if (atLine.length > FIRST_PART_CHARS / 3) return atLine;
+  let kept = markdown.slice(0, FIRST_PART_CHARS - 1);
+  do {
+    kept = kept.slice(0, Math.max(0, kept.search(/\s+\S*$/)));
+  } while (kept !== '' && !closed(kept));
+  return kept.length > atLine.length ? `${kept}…` : atLine;
+}
+
+/** Whether a cut text leaves no bold, code, spoiler or link open, which would show its marks. */
+function closed(text: string): boolean {
+  const pairs = ['**', '__', '||', '`'].every((mark) => text.split(mark).length % 2 === 1);
+  return pairs && !/\[[^\]\n]*$|\]\([^)\n]*$/.test(text);
+}
