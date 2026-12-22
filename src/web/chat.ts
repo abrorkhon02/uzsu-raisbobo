@@ -204,8 +204,11 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     return entry !== undefined && at - entry.at < REPLAY_MS ? entry : undefined;
   };
 
-  /** The question of a send, or the outcome that ends it before any turn. */
-  const askedBy = async (userId: number, clientId: string, current: ReplayEntry | undefined, typed: string, fileIds: string[], voice: boolean): Promise<Asked | ChatOutcome> => {
+  /**
+   * The question of a send, or the outcome that ends it before any turn. A new question comes back at once and not as a
+   * promise: the caller must record its turn before a second send of the same client id can look for it.
+   */
+  const askedBy = (userId: number, clientId: string, current: ReplayEntry | undefined, typed: string, fileIds: string[], voice: boolean): Asked | ChatOutcome | Promise<Asked | ChatOutcome> => {
     /** `otherwise`, unless the person holds no tier: then the refusal. */
     const unlessRefused = async <T>(otherwise: T): Promise<T | ChatOutcome> => ((await answer.access.tier(userId, { fresh: true })).kind === 'none' ? { kind: 'refused' } : otherwise);
     // A replay is checked at entry like a new send, before it waits on the turn it repeats.
@@ -244,7 +247,8 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     const current = standing(key, at);
     // A retry repeats the send it retries: naming another page, or none where one was named, or typing what was spoken, is a different request.
     if (current !== undefined && (current.pageId !== pageId || current.voice !== voice || !sameReply(current.reply, reply))) return { kind: 'bad_request' };
-    const asked = await askedBy(userId, clientId, current, typed, fileIds, voice);
+    const found = askedBy(userId, clientId, current, typed, fileIds, voice);
+    const asked = found instanceof Promise ? await found : found;
     if ('kind' in asked) return asked;
     const { replayed } = asked;
     let result: AnswerTurnResult;
