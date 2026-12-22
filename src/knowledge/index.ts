@@ -59,6 +59,8 @@ const RELATED: ReadonlyMap<string, readonly string[]> = new Map(
 );
 export const RELATED_WEIGHT = 0.5;
 
+const COUNTRY_WORDS: ReadonlySet<string> = new Set(Object.values(WORKSPACE_TITLE_TOKENS).flat());
+
 /** A page is offered unasked only when it covers this share of the question's weight, with at least two of its words. */
 const COVERED_SHARE = 0.5;
 const COVERED_WORDS = 2;
@@ -266,9 +268,9 @@ export class KnowledgeIndex {
     return this.corpora.public.byId.has(id);
   }
 
-  /** The best `limit` pages of the scope for the query, best first; empty when nothing matches. */
-  search(query: string, scope: KnowledgeScope, limit = MAX_SEARCH_RESULTS): KnowledgeHit[] {
-    return this.ranked(query, scope, limit);
+  /** The best `limit` pages of the scope for the query, best first; empty when nothing matches. Pages of `country`, the asker's own, that cover the question come first unless it names a country itself. */
+  search(query: string, scope: KnowledgeScope, limit = MAX_SEARCH_RESULTS, country: KnowledgeWorkspace | null = null): KnowledgeHit[] {
+    return this.ranked(query, scope, limit, country);
   }
 
   /**
@@ -276,12 +278,12 @@ export class KnowledgeIndex {
    * yet; empty when the question only brushes them. Ranked over the scope's
    * own pages, like a search.
    */
-  covering(question: string, scope: KnowledgeScope, limit: number): KnowledgeHit[] {
-    return this.ranked(question, scope, limit, (entry) => entry.words >= COVERED_WORDS && entry.share >= COVERED_SHARE);
+  covering(question: string, scope: KnowledgeScope, limit: number, country: KnowledgeWorkspace | null = null): KnowledgeHit[] {
+    return this.ranked(question, scope, limit, country, (entry) => entry.words >= COVERED_WORDS && entry.share >= COVERED_SHARE);
   }
 
   /** The best `limit` pages that pass `keep`. An excerpt reads the whole page text, so only the pages returned get one. */
-  private ranked(query: string, scope: KnowledgeScope, limit: number, keep: (entry: { share: number; words: number }) => boolean = () => true): KnowledgeHit[] {
+  private ranked(query: string, scope: KnowledgeScope, limit: number, country: KnowledgeWorkspace | null, keep: (entry: { share: number; words: number }) => boolean = () => true): KnowledgeHit[] {
     const { documents } = this.corpora[scope];
     const terms = queryTerms(query);
     if (terms.length === 0 || documents.length === 0) return [];
@@ -302,6 +304,7 @@ export class KnowledgeIndex {
     const heaviest = Math.max(...wanted.map(({ weight }) => weight));
     const asked = new Set(terms);
     const exactQuery = tokenize(query).join(' ');
+    const preferred = tokenize(query).some((token) => COUNTRY_WORDS.has(token)) ? null : country;
     const scored = documents.map((doc) => {
       let score = 0;
       let covered = 0;
@@ -323,19 +326,23 @@ export class KnowledgeIndex {
         score *= 1 + (TITLE_MATCH_FACTOR * titled) / heaviest;
         if (doc.exactTitle === exactQuery) score *= 1 + EXACT_TITLE_FACTOR;
       }
-      return { doc, score, share: covered / wantedWeight, words };
+      const share = covered / wantedWeight;
+      return { doc, score, share, words, own: doc.page.workspace === preferred && share >= COVERED_SHARE };
     });
     const shown = wanted.flatMap(({ forms }) => forms.map((form) => form.word));
 
-    return scored
+    const best = scored
       .filter((entry) => entry.score > 0 && keep(entry))
       .sort(
         (a, b) =>
           b.score - a.score ||
           a.doc.page.title.localeCompare(b.doc.page.title) ||
           a.doc.page.id.localeCompare(b.doc.page.id),
-      )
-      .slice(0, limit)
+      );
+    // Pages of the asker's country that cover the question come first; the best page of all keeps a place whatever its country.
+    const listed = [...best.filter(({ own }) => own), ...best.filter(({ own }) => !own)].slice(0, limit);
+    if (limit > 1 && best.length > 0 && !listed.includes(best[0]!)) listed[limit - 1] = best[0]!;
+    return listed
       .map(({ doc }) => ({
         id: doc.page.id,
         workspace: doc.page.workspace,

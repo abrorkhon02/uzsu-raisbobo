@@ -93,7 +93,7 @@ describe('get_knowledge_page with a pasted Notion link', () => {
     await h.send(privateText(TG.member, 'what does this say?'));
 
     expect(lastResult().isError).toBe(true);
-    expect(lastResult().content).toEqual({ error: 'no knowledge page with that id; call search_knowledge to find pages' });
+    expect(lastResult().content).toEqual({ error: 'no knowledge page with that id among those this person may read; call search_knowledge to find pages' });
     expect(de.pageReads).toEqual([]);
     expect(uk.pageReads).toEqual([]);
   });

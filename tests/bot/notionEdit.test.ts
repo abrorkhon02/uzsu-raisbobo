@@ -69,7 +69,7 @@ async function world(options: { sources?: ('DE' | 'UK')[]; register?: AccessRegi
 
 /** Amina asks in a private chat and the model calls one tool; returns that tool's result. */
 async function ask(h: Harness, name: string, input: unknown) {
-  h.model.script(tool(name, input), text('The card is waiting.'));
+  h.model.script(tool(name, input), text('Nothing to add.'));
   await h.send(privateText(TG.amina, 'please change Notion'));
   return h.model.toolResults(h.model.requests.length - 1)[0]!;
 }

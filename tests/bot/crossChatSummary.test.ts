@@ -1056,6 +1056,25 @@ describe('summaries of other chats: the asking turn is left out of the material'
   });
 });
 
+describe('the heading of a summary', () => {
+  it.each([
+    ['Zusammenfassung der Diskussion in Infocom Germany\n\nDer Saal ist gebucht und das Plakat wird gedruckt.', 'Zusammenfassung von Infocom Germany:\n\nDer Saal ist gebucht und das Plakat wird gedruckt.'],
+    ['**Summary of Infocom Germany (latest messages, 8 Nov 2026)**\n\nThe hall is booked.', 'Summary of Infocom Germany:\n\nThe hall is booked.'],
+    ['Сводка обсуждения\n\nЗал забронирован.', 'Сводка чата Infocom Germany:\n\nЗал забронирован.'],
+    ['Zal band qilindi va plakat ham tayyor.', 'Infocom Germany chati xulosasi:\n\nZal band qilindi va plakat ham tayyor.'],
+    ['Zusammenfassung: Der Saal ist gebucht.\nDas Plakat wird gedruckt.', 'Zusammenfassung von Infocom Germany:\n\nZusammenfassung: Der Saal ist gebucht.\nDas Plakat wird gedruckt.'],
+  ])('stands once, in the language of the summary: %s', async (written, shown) => {
+    const h = await createHarness({ register: register() });
+    await aminaInfocomExec(h);
+    await seedMessage(h, DE_INFOCOM, 'the infocom plan', { chatTitle: 'Infocom Germany' });
+    h.model.script(tool('summarize_chat', { chat: 'DE Infocom' }), text(written));
+
+    await askGroup(h, TG.amina, DE_INFOCOM, 'what happened here?');
+
+    expect(h.tg.textsTo(DE_INFOCOM).at(-1)).toBe(shown);
+  });
+});
+
 describe('summaries of other chats: resolution cost', () => {
   it('makes zero membership probes and loads the register entry and roles once when the asker has no roles', async () => {
     const h = await createHarness({ register: register() });
@@ -1072,7 +1091,8 @@ describe('summaries of other chats: resolution cost', () => {
     const origin = { chat_id: UNTAGGED, user_id: TG.member.id };
     const members = { chat_id: GROUP_ID, user_id: TG.member.id };
     expect(h.tg.callsOf('getChatMember').map((call) => call.payload)).toEqual([origin, members, origin]);
-    expect(h.storeCalls.filter((call) => call === 'findRegisterPersonByContact')).toHaveLength(1);
+    // Once for the asker's country at the start of the turn, once for their roles.
+    expect(h.storeCalls.filter((call) => call === 'findRegisterPersonByContact')).toHaveLength(2);
     expect(h.storeCalls.filter((call) => call === 'listStructureRoles')).toHaveLength(1);
   });
 

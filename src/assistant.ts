@@ -17,13 +17,15 @@ import { DETAILS_MARKER } from './format/html';
 import { normalizeTurnUrl } from './format/links';
 import { REACTIONS, takeReaction, type Reaction } from './format/reactions';
 import { takeSources } from './format/sources';
-import { BRIEF_BLOCK, currentMessageLabel, HISTORY_NOTICE, memberMessageLabel, memberPreamble, preamble, NO_MAILBOX_BLOCK, NOT_DONE_PREFIX, PAGES_BLOCK, RECALL_BLOCK, RECENT_BLOCK, ROSTER_BLOCK } from './model/prompt';
+import { BRIEF_BLOCK, currentMessageLabel, HISTORY_NOTICE, memberMessageLabel, memberPreamble, preamble, NO_MAILBOX_BLOCK, NOT_DONE_PREFIX, PAGES_BLOCK, RECALL_BLOCK, RECENT_BLOCK, ROSTER_BLOCK, countryNote } from './model/prompt';
+import { languageOf } from './language';
+import { claimsCard, NO_CARD_POSTED, withoutCardClaims } from './model/cardClaims';
 import { CHECK_FIRST, claimsUnchecked } from './model/unchecked';
 import { maxRequestCostMicroUsd, type SpendLedger } from './model/spend';
 import { containsEmail } from './notion/write';
 import type { AnswerRank, MemberRequestOutcome, SpendPool, Store } from './store/types';
 import { canSummariseGroup, collectSummaryMaterial, loadSummaryRoles, redact, resolveSummaryTarget, SUMMARY_DENIED, SUMMARY_MAX_CHARS, SUMMARY_UNREACHABLE, type SummaryMaterial, type TargetResolution } from './summaries/chatSummaries';
-import { summaryHeader, summaryPeriod, type SummaryAbout } from './summaries/summaryPage';
+import { summaryHeader, summaryPeriod, withoutOwnHeading, type SummaryAbout } from './summaries/summaryPage';
 import { summaryPlacement } from './summaries/scope';
 import { truncate, type Pick } from './text';
 import { CALENDAR_TOOL_NAMES, FOLLOW_UP_TOOLS, inputSchemas, isToolName, LINEAR_WRITE_TOOLS, mailTools, TOOLS } from './tools/definitions';
@@ -110,6 +112,9 @@ export interface ModelChoice {
 
 /** What a summary calls a chat no title is known of: its register key stays internal. */
 const UNTITLED_CHAT = 'the chat';
+
+/** Tools that change something at once, without a card. */
+const CARDLESS_CHANGES: ReadonlySet<string> = new Set(['set_reminder', 'cancel_reminder', 'forget_message', 'status_round']);
 
 /** Questions per user over a rolling hour, in memory. A question takes one slot, however many model calls it needs. */
 export class RateLimiter {
@@ -477,14 +482,15 @@ export class Assistant {
       logger.info({ event: 'access_lost' }, 'access lost while answering');
       return sourceLost ? { kind: 'fixed', text: this.fixed('chatFileNoAccess'), record: false } : null;
     };
-    const [context, rosters, recentFiles] = await Promise.all([this.contextBlocks(turn), this.rosters(turn), chatFiles?.listing() ?? null]);
+    const [context, rosters, recentFiles, country] = await Promise.all([this.contextBlocks(turn), this.rosters(turn), chatFiles?.listing() ?? null, this.options.tools.askerCountry(turn.context)]);
     const historyCalls = { count: 0 };
-    const pages = this.pagesFor(turn);
+    const pages = await this.pagesFor(turn);
     const messages: Anthropic.MessageParam[] = [
       {
         role: 'user',
         content: [
           { type: 'text', text: turn.preamble },
+          ...(country === null ? [] : [{ type: 'text' as const, text: countryNote(country) }]),
           ...context.map((block) => ({ type: 'text' as const, text: block })),
           ...(turn.replyContext === undefined ? [] : [{ type: 'text' as const, text: turn.replyContext }]),
           ...(turn.context.turn?.statusContext === undefined ? [] : [{ type: 'text' as const, text: turn.context.turn.statusContext }]),
@@ -531,6 +537,11 @@ export class Assistant {
     // Set when the model asks for tools past the round limit: it gets one more call, in which no tool can run, to answer from
     // what it has. A web search that pauses there gets no such call, and the turn ends with the fixed line.
     let lastCall = false;
+    // An answer that names a card nobody posted goes back once; a card still waiting from an earlier message is a real one.
+    let cardSentBack = false;
+    const cardWaits = context.some((block) => block.includes('[card, waiting]'));
+    // Set once a tool changed something without a card, such as a private reminder.
+    let changed = false;
     for (;;) {
       if (!(await turn.stillServed())) return lost();
       // Usage of this pool that could not be stored blocks further calls until it is written.
@@ -649,6 +660,7 @@ export class Assistant {
               rounds -= 1;
             }
             failedTools += results.filter((result, index) => result.is_error === true && (!refusedLinear.has(index) || guardRefusalCounts)).length;
+            changed ||= results.some((result, index) => result.is_error !== true && CARDLESS_CHANGES.has(calls[index]?.name ?? ''));
             messages.push({ role: 'assistant', content: response.content });
             messages.push({ role: 'user', content: [...results, ...turn.files.slice(held).map(fileBlock)] });
             continue;
@@ -692,10 +704,18 @@ export class Assistant {
       if (text.length === 0) return finish(cardNotes.length > 0 ? withNotes('') : this.fixed('noAnswer'), cardNotes.length > 0);
       // The first response is already the answer, so no tool ran: it is sent back once when it states what only a lookup shows.
       const noLookup = messages.length === 1 && !searchedInTurn && turn.files.length === 0 && turn.context.turn?.followUpContext === undefined;
-      if (noLookup && claimsUnchecked(text, turn.text, rosters.length > 0)) {
-        logger.info({ event: 'answer_sent_back' }, 'answer claimed something that was not looked up');
-        messages.push({ role: 'assistant', content: response.content }, { role: 'user', content: CHECK_FIRST });
+      const unchecked = noLookup && claimsUnchecked(text, turn.text, rosters.length > 0);
+      const noCard = cardsPosted === 0 && turn.context.turn?.formButtonPosted !== true && claimsCard(text, turn.text);
+      const cardBack: boolean = noCard && !cardSentBack && !lastCall;
+      if (unchecked || cardBack) {
+        cardSentBack ||= cardBack;
+        logger.info({ event: 'answer_sent_back', unchecked, no_card: cardBack }, 'answer claimed something that is not so');
+        messages.push({ role: 'assistant', content: response.content }, { role: 'user', content: [...(unchecked ? [CHECK_FIRST] : []), ...(cardBack ? [NO_CARD_POSTED] : [])].join('\n\n') });
         continue;
+      }
+      if (noCard && !cardWaits) {
+        logger.info({ event: 'answer_card_claim_replaced' }, 'answer named a card that was not posted');
+        return finish(withNotes(withoutCardClaims(text, turn.text, changed)), true);
       }
       logger.info({ event: 'answered', tier: turn.context.tier, model: turn.choice.model, rounds }, 'answered');
       return finish(withNotes(text), true);
@@ -917,7 +937,7 @@ export class Assistant {
   }
 
   /** The knowledge pages that cover the question; null when none does or this turn may not search them. */
-  private pagesFor(turn: Turn): ToolOutcome | null {
+  private async pagesFor(turn: Turn): Promise<ToolOutcome | null> {
     if (turn.context.turn?.followUpContext !== undefined || !turn.tools.some((tool) => tool.name === 'get_knowledge_page')) return null;
     return this.options.tools.pagesCovering(turn.text, turn.context);
   }
@@ -1098,9 +1118,10 @@ export class Assistant {
     return this.options.filterSummary(text);
   }
 
-  /** The delivered summary text: one plain first line naming the chat, then the summary, through the link filter. */
+  /** The delivered summary text: one plain first line naming the chat in the summary's language, then the summary, through the link filter. */
   private summaryText(title: string, summary: string): string {
-    return this.summaryFilter(`${summaryHeader(title)}\n\n${summary}`);
+    const body = withoutOwnHeading(summary, title);
+    return this.summaryFilter(`${summaryHeader(title, languageOf(body))}\n\n${body}`);
   }
 
   /**

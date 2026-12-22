@@ -147,7 +147,7 @@ describe('member knowledge: published pages only', () => {
     );
     await h.send(privateText(TG.member, 'show me the pages'));
     const [closed, missing, open] = lastResults(h);
-    expect(closed).toEqual({ content: { error: 'no knowledge page with that id; call search_knowledge to find pages' }, isError: true });
+    expect(closed).toEqual({ content: { error: 'no knowledge page with that id among those this person may read; call search_knowledge to find pages' }, isError: true });
     expect(closed).toEqual(missing);
     expect(open).toEqual({ content: { workspace: 'DE', title: 'Hall booking', url: 'https://uzsu.notion.site/page-open', text: PAGES[0]!.text, truncated: false }, isError: false });
 
@@ -174,14 +174,14 @@ describe('member knowledge: published pages only', () => {
     await h.send(privateText(TG.member, 'show me the pages'));
     return { search, reads: lastResults(h) };
   }
-  const NOT_FOUND = { content: { error: 'no knowledge page with that id; call search_knowledge to find pages' }, isError: true };
+  const NOT_FOUND = { content: { error: 'no knowledge page with that id among those this person may read; call search_knowledge to find pages' }, isError: true };
 
   it('gives a member no page, by search or by id, before the first listing, while an exec reads them all', async () => {
     const built = new KnowledgeIndex();
     built.load(PAGES);
     const h = await memberHarness({}, { notion: true, knowledgeIndex: built });
 
-    expect(await memberReads(h)).toEqual({ search: [{ content: { results: [], saved_facts: [] }, isError: false }], reads: [NOT_FOUND, NOT_FOUND] });
+    expect(await memberReads(h)).toEqual({ search: [{ content: { results: [], saved_facts: [], note: 'Nothing found in the pages this person may read. Say it in those words, never that it does not exist.' }, isError: false }], reads: [NOT_FOUND, NOT_FOUND] });
 
     h.model.script(tool('search_knowledge', { query: 'hall' }), text('Two pages.'));
     await h.send(privateText(TG.amina, 'what about the hall?'));
@@ -199,7 +199,7 @@ describe('member knowledge: published pages only', () => {
     // Four member messages: the daily cap is raised above them.
     const h = await memberHarness({ members: { dailyRequests: 10, maxAnswerTokens: 400 } }, { notion: true, knowledgeIndex: built });
 
-    expect(await memberReads(h)).toEqual({ search: [{ content: { results: [], saved_facts: [] }, isError: false }], reads: [NOT_FOUND, NOT_FOUND] });
+    expect(await memberReads(h)).toEqual({ search: [{ content: { results: [], saved_facts: [], note: 'Nothing found in the pages this person may read. Say it in those words, never that it does not exist.' }, isError: false }], reads: [NOT_FOUND, NOT_FOUND] });
 
     built.load([{ ...PAGES[0]!, publicUrl: 'https://uzsu.notion.site/page-open-moved' }, PAGES[1]!]);
     const { search, reads } = await memberReads(h);

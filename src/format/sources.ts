@@ -10,7 +10,7 @@ import { truncate } from '../text';
 
 /** Said in both system prompts: how an answer names the sources it rests on. */
 export const SOURCES_RULE =
-  'Sources: when a knowledge tool or a web search gave you anything for this answer, end the answer with a line of its own, ---sources: <list>---, and nothing after it. The line is always in English and on one line, whatever language the answer is in. The list names only what the answer really rests on, at most 3, separated by commas: the id of a knowledge page, the full address of a web result. Write ---sources: none--- when nothing you were given supports the answer, also when you say that you could not find it. The line is taken off before the person sees the answer: never mention it.';
+  'Sources: when a knowledge tool or a web search gave you anything for this answer, end the answer with a line of its own, ---sources: <list>---, and nothing after it. The line is always in English and on one line, whatever language the answer is in. The list names only what the answer really rests on, at most 3, separated by commas: the id of a knowledge page, the full address of a web result. Write ---sources: none--- when nothing you were given supports the answer, also when you say that you could not find it, even if you name the pages you looked in. Example: "I can\'t find a dress code in the pages you may read, the FAQ says nothing on it." ends with ---sources: none---. The line is taken off before the person sees the answer: never mention it.';
 
 /** What the model may wrap the marker in. */
 const WRAP = /(?:\*\*|__|`{1,3})?/.source;

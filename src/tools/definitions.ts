@@ -106,7 +106,7 @@ export const MAX_CHAT_REMINDERS = 20;
 export const MAX_PERSONAL_REMINDERS = 10;
 export const MAX_MEMBER_REMINDERS = 3;
 export const REMINDER_REPEATS = ['none', 'daily', 'weekly'] as const;
-export const REMINDER_TARGETS = ['here', 'me'] as const;
+export const REMINDER_TARGETS = ['here', 'me', 'team'] as const;
 
 /** Meetings: length bounds in minutes, the longest title and description, invitees per meeting and how far ahead one may start. */
 export const MIN_MEETING_MINUTES = 15;
@@ -1355,14 +1355,14 @@ export const MISSING_DETAILS_TOOLS: Anthropic.Tool[] = [
 export const REMINDER_TOOLS: Anthropic.Tool[] = [
   {
     name: 'set_reminder',
-    description: `Set a reminder: Rais posts the text at the due time, and again on each repeat. target "me" sends it to the asker in a private message from Rais, with no card; the result says how it arrives. target "here" posts it in this chat and topic, behind a confirmation card (nothing is set until the person who asked presses "Do it"), and is for leadership only. Convert the time the person gives to ISO 8601 with the Berlin UTC offset (+01:00 in winter, +02:00 in summer) from today's date in the context line; a time without a day means the next one. Not in the past and at most ${MAX_REMINDER_DAYS} days ahead. Text at most ${MAX_REMINDER_TEXT_CHARS} characters, written as it should read when it arrives. At most ${MAX_CHAT_REMINDERS} active per chat, ${MAX_PERSONAL_REMINDERS} private per person, ${MAX_MEMBER_REMINDERS} per member.`,
+    description: `Set a reminder: Rais posts the text at the due time, and again on each repeat. target "me" sends it to the asker in a private message from Rais, with no card; the result says how it arrives. target "here" posts it in this chat and topic, behind a confirmation card (nothing is set until the person who asked presses "Do it"), and is for leadership only. target "team" is for a team or other people, not the asker: in a group it is the same as "here", and in a private chat it is refused. Convert the time the person gives to ISO 8601 with the Berlin UTC offset (+01:00 in winter, +02:00 in summer) from today's date in the context line; a time without a day means the next one. Not in the past and at most ${MAX_REMINDER_DAYS} days ahead. Text at most ${MAX_REMINDER_TEXT_CHARS} characters, written as it should read when it arrives. At most ${MAX_CHAT_REMINDERS} active per chat, ${MAX_PERSONAL_REMINDERS} private per person, ${MAX_MEMBER_REMINDERS} per member.`,
     input_schema: {
       type: 'object',
       properties: {
         text: { type: 'string', maxLength: MAX_REMINDER_TEXT_CHARS },
         due: { type: 'string', description: 'ISO 8601 date and time with a UTC offset, for example 2026-12-18T18:00:00+01:00.' },
         repeat: { type: 'string', enum: [...REMINDER_REPEATS], description: 'none (default), daily or weekly, at the same Berlin time.' },
-        target: { type: 'string', enum: [...REMINDER_TARGETS], description: 'me: a private message to the asker. here: this chat, leadership only.' },
+        target: { type: 'string', enum: [...REMINDER_TARGETS], description: 'me: a private message to the asker. here: this chat, leadership only. team: a team or other people, only in their group.' },
       },
       required: ['text', 'due', 'target'],
     },
