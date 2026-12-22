@@ -66,6 +66,12 @@ export const actionLogClauses = {
   },
 };
 
+/** What a person Rais does not know reads in private (`src/bot/strangers.ts`). */
+export const stranger = {
+  text: "Hey! I don't think we know each other yet.\n\nAlready in UzSU? Ask your team to add you to their group, and we'll get properly acquainted.\n\nNot a member yet? You're welcome to join us.",
+  button: { text: 'Join UzSU', url: 'https://studentsunion.uz/join' },
+};
+
 export const lines = {
   start: [
     '<b>Assalomu alaykum.</b> Ask me about UzSU or your Linear tasks. I propose, you press <b>Do it</b>.',

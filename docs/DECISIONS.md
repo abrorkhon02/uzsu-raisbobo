@@ -531,3 +531,10 @@ Overrules: the rule that the bytes stay in memory only until the question is ans
 Decision: a person picks a role in the newcomers form, checked against the groups they are in; leadership roles are never picked. The menu of the Mini App lists the few Notion pages that matter for that role, each opens as a full page, and a page can start a thread.
 Why: owner, 2026-12-22, people should see the most important pages without having to ask for them.
 Status: idea approved, design not drawn, nothing built. Open: whether members may read listed pages that are not public, and who keeps the list of pages per role. It follows separate chats and threads.
+
+### D-078 2026-12-22 People Rais does not know get one greeting
+
+Decision: a person proven to be in no UzSU chat who writes to Rais in private gets a short greeting that says how to get added by their team or how to join, with a "Join UzSU" button to studentsunion.uz/join, at most once in 24 hours. A lookup that could not be made gives silence, groups stay silent, and no model is called and nothing is stored about the person. A walkthrough demo for such people comes later, with no real actions.
+Why: owner, 2026-12-22, silence left a newcomer with no way to learn who Rais is or how to get in.
+Status: built; the walkthrough demo is deferred.
+Overrules: silence toward people without access in a private chat.

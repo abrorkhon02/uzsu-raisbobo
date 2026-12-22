@@ -555,6 +555,8 @@ Events worth knowing:
 | `tool_rounds_capped` | The model kept calling tools past 6 rounds; the asker got the fixed line. |
 | `model_refused`, `model_cut_off` | The model refused, or ran out of output tokens or context. |
 | `model_call_failed` | The Messages API failed; the line carries the error class and status. 429 and 5xx get a friendly retry line. |
+| `stranger_answered` | A person with no access wrote in private and got the fixed greeting; carries no id, name or text. |
+| `stranger_answer_failed` | That greeting could not be sent (for example the bot is blocked); carries the error class and code. Not retried. |
 | `membership_check_failed` | `getChatMember` failed; the person was treated as not allowed (fail closed). |
 | `card_post_failed`, `card_edit_failed` | A confirmation card could not be posted (the action was dropped) or edited. |
 | `pending_finish_failed`, `payload_clear_failed` | After a Linear change the outcome or the payload clearing could not be stored. The card still shows the outcome; a row left running is marked `interrupted` by the sweep after 5 minutes, and rows older than 48 hours are deleted by the sweep (a missed sweep keeps them longer). |

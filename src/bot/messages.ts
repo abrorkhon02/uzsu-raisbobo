@@ -37,6 +37,7 @@ import { keepAnswer, type KeepDeps, type KeepRow } from './keepAnswer';
 import { ChatFiles, type ChatTurnFiles } from './chatFiles';
 import { fitLoaded, fitTurn, type TurnLimit } from './fitFiles';
 import { candidateOf, isForwardedCopy, carriesFile, cutNotes, declaredBytes, isStill, leftOutLine, precheck, prepareFile, prepareStill, requestCandidate, stillNote, totalBytesRefusal, VOICE_MARKER, memoryText, forwardLabel, isForwarded, isUploadedVideo, type Candidate, type FileFetcher } from './attachments';
+import { Strangers } from './strangers';
 import { carriesVoice, hearVoice, memberVoiceGate, requestVoice, voiceOf, type VoiceCandidate, type VoiceGate } from './voice';
 import { BURST_MAX_FILES, BurstCollector, type Burst, type BurstPart } from './bursts';
 import type { BotContext } from './context';
@@ -230,10 +231,12 @@ function splitCommand(text: string): { command: string | null; rest: string } {
  * Access is checked before anything is sent: chat (by the group guard), then
  * the tier of the access register. An exec in a private chat or an exec group
  * gets the full assistant; a member anywhere, and an exec in a members group,
- * gets the member tier; anyone else gets silence.
+ * gets the member tier; anyone else gets silence, apart from the greeting of
+ * `Strangers` in a private chat.
  */
 export function messageComposer(options: MessageHandlerOptions): { composer: Composer<BotContext>; flushBursts: () => void } {
   const composer = new Composer<BotContext>();
+  const strangers = new Strangers(options);
   const bursts = new BurstCollector({ background: options.background, flush: (burst) => answerBurst(burst), now: () => options.clock().getTime(), busy: (key) => options.lock.busy(key) });
   /** The last answered exchange of each conversation, for a follow-up that arrives while the next turn runs. */
   const exchanges = new Map<string, Exchange>();
@@ -250,6 +253,9 @@ export function messageComposer(options: MessageHandlerOptions): { composer: Com
     // A forward is somebody else's words: in a group it never addresses the bot, it only joins a burst that is pending.
     const addressed = unaddressedByDoor.has(ctx) || (forwarded && !isPrivate) ? null : addressedText(message, ctx.me, isPrivate);
     const part: BurstPart = { ctx, message, addressed, words: wordsWithoutMention(message, ctx.me) };
+    // /whatsnew answers anyone, so it is left to its own path below.
+    const asksWhatsNew = !forwarded && addressed !== null && whatsNewArgument(addressed, ctx.me) !== null;
+    if (!asksWhatsNew && (await strangers.answer(ctx, async () => (await tierOf(message)) !== null))) return;
     // The messages of an album are answered together once it is quiet; the update returns at once.
     if (message.media_group_id !== undefined && (carriesFile(message) || carriesVoice(message))) {
       // Nobody without access opens a burst; a part that joins one already pending needs no second look.

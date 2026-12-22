@@ -311,14 +311,14 @@ describe('who is answered where', () => {
     expect(h.model.requests).toHaveLength(0);
   });
 
-  it('stays silent for a user in no group writing in private', async () => {
+  it('sends a user in no group writing in private the greeting and no answer', async () => {
     const h = await memberHarness();
     h.model.script(text('should not be sent'));
     const outsider = user(8555, 'Outsider', 'outsider');
 
     await h.send(privateText(outsider, 'hello'));
 
-    expect(h.tg.calls.filter((call) => call.method !== 'getChatMember')).toEqual([]);
+    expect(h.tg.textsTo(outsider.id).map((sent) => sent.split('\n')[0])).toEqual(["Hey! I don't think we know each other yet."]);
     expect(h.model.requests).toHaveLength(0);
   });
 

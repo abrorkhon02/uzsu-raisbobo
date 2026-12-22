@@ -26,7 +26,7 @@ vitest, ESLint, PM2 in production. Claude through the official
 `@anthropic-ai/sdk` (Messages API, manual tool loop). No other runtime
 dependencies without a stated reason.
 
-## Access: the register decides who RaisBobo serves, everyone else gets silence
+## Access: the register decides who RaisBobo serves, everyone else gets no answer
 
 Access is decided in code, before any model call, on every update, by one
 module (`src/access.ts`) reading one register (`src/accessRegister.ts`).
@@ -81,8 +81,8 @@ Every update gets one tier, from live membership:
 - **member**: currently a member of any configured group, and not exec. An
   exec who is not in an exec group right now can still be a member through a
   members group. The tier exists only while the register is on.
-- **none**: everyone else. Silence: no reply, no typing indicator, no error;
-  `/start` from a stranger gets nothing either.
+- **none**: everyone else. No answer, no typing indicator, no error. The one
+  exception is the daily greeting in a private chat (see "Chats").
 
 An **officer** is a non-exec in an exec group while the member tier is on; see
 "Officers" below.
@@ -239,7 +239,18 @@ person gets no tier.
 ### Chats
 
 - Private chat: an exec gets the full assistant, a member gets the member
-  tier, anyone else gets silence.
+  tier. Anyone else gets silence, except that a person proven to have no access
+  gets one fixed greeting with a "Join UzSU" link button
+  (`https://studentsunion.uz/join`) at most once in 24 hours
+  (`src/bot/strangers.ts`). Proven means fresh membership lookups of every
+  configured group (`Access.provenTier`); when Telegram cannot be asked there
+  is no greeting and the next message is checked again. Text, commands, files,
+  recordings and forwards all count; bots and service messages do not.
+  `/whatsnew` and the other commands with a fixed answer of their own keep it.
+  The greeting is off while the member tier is off (`members` absent). No model
+  call is made and nothing is stored: who was greeted, and when, is held in
+  memory for at most 1000 people, the oldest dropped first, so a restart
+  forgets it. A failed send is logged and not retried. Groups never get it.
 - A group in `groups`: RaisBobo answers only when the message mentions
   `@<bot username>` or replies to one of its messages (in the members chat
   shared with the door, only to one of its answers; see "Scope and switch"). An exec in an exec group
