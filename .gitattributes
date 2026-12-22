@@ -1,0 +1,2 @@
+# The test lab stays out of the release copy that docs/DEPLOY.md makes with git archive.
+/lab export-ignore

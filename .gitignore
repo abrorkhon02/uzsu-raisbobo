@@ -13,5 +13,8 @@ config/application-routes.json
 config/departments.json
 config/access.json
 
+# The test lab's spend of the day, when its default settings file is used.
+lab/*.spend.json
+
 # Google OAuth web client of the calendar connection; lives only on the server.
 config/google-oauth.json
