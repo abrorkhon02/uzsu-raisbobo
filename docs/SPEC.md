@@ -824,7 +824,7 @@ may still press it.
 
 Who may see the cards is asked of Telegram only when there is a card. `history` asks afresh and answers 503
 `{"state":"busy"}` when Telegram cannot say. `changes` takes a membership answer remembered for up to 30 seconds and
-never waits out a rate limit. When it gets no answer, it returns the rest, leaves `cards` out and adds
+never waits out a rate limit. That one answer decides for every card, with no lookup per card. When it gets no answer, it returns the rest, leaves `cards` out and adds
 `cardsUnknown: true`, so the page keeps the cards it shows.
 
 A group lookup that fails is no refusal: `changes`, and `history` with `from`, answer 503 `{"state":"busy"}` and the
@@ -851,16 +851,18 @@ The answer is `{ cards: [{ id, state, again? }] }`, first the cards to run and t
 |---|---|
 | Every change was made. What fails or lapses afterwards, such as the note on the issue, the audit row, the edit of the chat message or the person's access, does not alter this. | `done` |
 | Some of the changes of a list or of an invite were made, or a Notion text was written in part. | `partly` |
-| The change was possibly made: Linear, Telegram, Notion or Google did not confirm it, the run was interrupted, the stored card no longer says how it failed, or the card cannot be read back after an error. | `unconfirmed` |
-| Nothing was made: the change did not work, or the card was cancelled because Telegram could not say whether the asker still has access. The card never runs again. | `failed` |
-| The card was not started and still waits: the server is stopping, a check failed, or the source message of a save or forget card could not be looked up. It can be pressed again. | `failed` with `again: true` |
-| The card expired, was replaced or was cancelled, or what it changes is no longer what it showed, such as the source message of a save or forget card that the asker can no longer use. | `changed` |
+| The change was possibly made: Linear, Telegram, Notion, Google or the database did not confirm it, a new meeting is in the calendar but could be neither stored nor removed, the run was interrupted, the stored card no longer says how it failed, or the card cannot be read back after an error. | `unconfirmed` |
+| Nothing was made: the change did not work, a list stopped before any of its changes was made, or the card was cancelled because Telegram could not say whether the asker still has access. The card never runs again. | `failed` |
+| The card was not started and still waits: the server is stopping, a check failed, or the source message of a save or forget card could not be looked up, by this press or by another one it waited for. It can be pressed again. | `failed` with `again: true` |
+| The card expired, was replaced or was cancelled, or what it changes is no longer what it showed, such as the source message of a save or forget card that the asker can no longer use, or an invited address that has an account or an open invite by now. | `changed` |
 | This call may not press the card, it does not exist, or access ended before the change. | `refused` |
 | Another press is still at work on the card. | `running` |
 | A card named in `skip` is cancelled. | `skipped` |
 
-A save or forget card whose source could not be looked up also waits again after a press in Telegram. A card that has
-already ended answers how it ended. Two calls of one person run one after the other, and a card being pressed in
+A save or forget card whose source could not be looked up also waits again after a press in Telegram, and a message in
+the chat says "I could not check the message just now. Press again in a moment." A toast says the same when Telegram
+could not be asked who presses. A card that a newer one corrected while its source was looked up ends as replaced instead
+of waiting again. A skip that waited for a press which gave the card back cancels it. A card that has already ended answers how it ended. Two calls of one person run one after the other, and a card being pressed in
 Telegram is waited for, so two devices run each card once. The log holds the number of cards, never what they say.
 
 Only a reader proven to be in no group gets the common 403, which locks the page. A person may check 120 times a

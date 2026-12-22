@@ -1,3 +1,4 @@
+import { Prisma } from '@prisma/client';
 import { GrammyError, HttpError } from 'grammy';
 import { MeetingError } from '../calendar/meetings';
 import { LinearError } from '../linear/types';
@@ -30,13 +31,18 @@ export interface EndedCard {
 /** The notes of a card whose target is no longer what the card showed. */
 const CHANGED_NOTES: readonly CardNote[] = ['field', 'page', 'stale', 'missing', 'changed', 'gone', 'closed'];
 
+/** The notes of an invite that sent nothing: the address has an account or an open invite by now. */
+const NOT_INVITED_NOTES: readonly CardNote[] = ['pending', 'existing'];
+
 export function cardEnd({ state, note, parts = [], access }: EndedCard): CardEnd {
   if (access !== undefined) return access === 'refused' ? 'refused' : 'failed';
   if (state === 'cancelled' || state === 'expired') return 'changed';
   const made = parts.filter((part) => part === 'done' || part === 'added' || part === 'already').length;
   if (made > 0) return made === parts.length ? 'done' : 'partly';
-  if (state === 'done') return note === 'partial' ? 'partly' : 'done';
-  if (state !== 'failed' || parts.some((part) => part === 'unknown' || part === 'unconfirmed')) return 'unconfirmed';
+  if (state === 'done') return note === 'partial' ? 'partly' : note !== undefined && NOT_INVITED_NOTES.includes(note) ? 'changed' : 'done';
+  if (parts.some((part) => part === 'unknown' || part === 'unconfirmed')) return 'unconfirmed';
+  // A run that stopped with every part accounted for made nothing; without parts, what it did is not known.
+  if (state === 'unconfirmed' || (state === 'interrupted' && parts.length === 0)) return 'unconfirmed';
   return note !== undefined && CHANGED_NOTES.includes(note) ? 'changed' : 'failed';
 }
 
@@ -52,9 +58,24 @@ export function storedEnd({ state, payload }: PendingAction): CardEnd | null {
   return cardEnd({ state: state === 'failed' ? 'unconfirmed' : state });
 }
 
+/** A write that was made, although a later step of it failed and what was made could not be taken back. */
+export class WriteStands extends Error {
+  constructor(cause: unknown) {
+    super('the write was made and could not be taken back', { cause });
+    this.name = 'WriteStands';
+  }
+}
+
+/** Whether the database broke off without saying what became of the query: Prisma's connection errors (P1xxx) and those it does not know. */
+function databaseLost(error: unknown): boolean {
+  if (error instanceof Prisma.PrismaClientKnownRequestError) return error.code.startsWith('P1');
+  return error instanceof Prisma.PrismaClientUnknownRequestError || error instanceof Prisma.PrismaClientInitializationError || error instanceof Prisma.PrismaClientRustPanicError;
+}
+
 /** Whether a write that ended in this error may have been made all the same: its answer was lost, or the service broke off. */
 export function mayHaveLanded(error: unknown): boolean {
   const unclear = (status: number | undefined): boolean => status === undefined || status < 400 || status >= 500;
+  if (error instanceof WriteStands || databaseLost(error)) return true;
   if (error instanceof LinearError) return error.mayHaveWritten;
   if (error instanceof GrammyError) return unclear(error.error_code);
   if (error instanceof NotionError) return unclear(error.status);

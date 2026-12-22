@@ -199,8 +199,8 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     return this.transition(id, (r) => r.state === 'pending' && r.expiresAt > now, { state: 'running', claimedAt: now });
   }
 
-  async releasePending(id: string): Promise<void> {
-    await this.transition(id, (r) => r.state === 'running', { state: 'pending', claimedAt: null });
+  async releasePending(id: string): Promise<boolean> {
+    return this.transition(id, (r) => r.state === 'running', { state: 'pending', claimedAt: null });
   }
 
   async interruptPending(id: string, now: Date, audit: readonly ActionLogEntry[] = []): Promise<boolean> {

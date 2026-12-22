@@ -248,6 +248,8 @@ export const toast = {
   expired: 'Too late, this card expired.',
   handled: 'Already handled.',
   stale: 'This button no longer works.',
+  /** Telegram or the source message could not be looked up, so the card still waits. Also sent as a message, when the press was answered before that was known. */
+  unchecked: 'I could not check the message just now. Press again in a moment.',
 } as const;
 
 /** The status line of a card that has ended; a card still waiting has none. */

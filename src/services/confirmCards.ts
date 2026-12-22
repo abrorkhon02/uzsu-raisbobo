@@ -4,7 +4,7 @@ import { logError, type Logger } from '../logger';
 import type { PendingAction, Store } from '../store/types';
 import { MAX_BATCH_CARD_STEPS, MAX_MEMBER_BATCH_CARD_STEPS } from '../tools/definitions';
 import { asksWhichYes, parsePayload, runsWithOthers } from '../tools/actions';
-import type { ActionService } from './actions';
+import type { ActionService, PressResult } from './actions';
 import { storedEnd, type CardEnd } from './cardEnd';
 
 export interface ConfirmDeps {
@@ -34,9 +34,9 @@ export interface ConfirmedCard {
 
 export type ConfirmOutcome = { kind: 'ok'; cards: ConfirmedCard[] } | { kind: 'refused' } | { kind: 'busy' } | { kind: 'too_many' };
 
-/** What a card that this call did not press itself has come to. `unproven`: whether the press failed instead of being refused. */
-function standing(row: PendingAction | null, press: Press, unproven: boolean): Omit<ConfirmedCard, 'id'> {
-  if (row?.state === 'pending') return unproven ? { state: 'failed', again: true } : { state: 'refused' };
+/** What a card that this call did not press itself has come to. `refused`: whether its press was, by the rule and not for a failed check or another press at work. */
+function standing(row: PendingAction | null, press: Press, refused: boolean): Omit<ConfirmedCard, 'id'> {
+  if (row?.state === 'pending') return refused ? { state: 'refused' } : { state: 'failed', again: true };
   if (row === null) return { state: 'refused' };
   if (row.state === 'cancelled' && press === 'no') return { state: 'skipped' };
   return { state: storedEnd(row) ?? 'running' };
@@ -69,26 +69,37 @@ export async function confirmCards(deps: ConfirmDeps, userId: number, asked: Pre
 
 async function pressCard({ actions, store, lock, logger, stopping }: ConfirmDeps, userId: number, id: string, press: Press): Promise<Omit<ConfirmedCard, 'id'>> {
   if (stopping()) return { state: 'failed', again: true };
-  let unproven = false;
+  const pressOnce = (row: PendingAction, messageId: number): Promise<PressResult> => actions.press({ fromId: userId, chatId: row.chatId, messageId, choice: press === 'no' ? 'no' : 'do', id });
   try {
     const row = await store.getPending(id);
     // Another person's card, or one in a group, answers like one that does not exist.
     if (row === null || row.telegramUserId !== userId || row.chatId !== userId || row.cardMessageId === null) return { state: 'refused' };
+    let beside = row.state === 'running';
+    let refused = false;
     if (row.state === 'pending') {
       const payload = parsePayload(row.payload);
       if (payload === null || (press === 'do' && !runsWithOthers(payload)) || (press === 'own' && asksWhichYes(payload))) return { state: 'refused' };
-      const { after, unproven: unchecked } = await actions.press({ fromId: userId, chatId: row.chatId, messageId: row.cardMessageId, choice: press === 'no' ? 'no' : 'do', id });
+      const { after, unproven, taken } = await pressOnce(row, row.cardMessageId);
       const end = after === undefined ? undefined : await lock.run(`action:${id}`, after);
       if (end) return end === 'again' ? { state: 'failed', again: true } : { state: end };
-      unproven = unchecked === true;
+      beside = taken === true;
+      refused = !beside && unproven !== true;
     }
     // A press beside this call may still be at work on it.
     await lock.run(`action:${id}`, () => Promise.resolve());
-    return standing(await store.getPending(id), press, unproven);
+    let left = await store.getPending(id);
+    // That press gave the card back: a cancel can still be made.
+    if (beside && press === 'no' && left?.state === 'pending') {
+      const { after, unproven, taken } = await pressOnce(row, row.cardMessageId);
+      if (after !== undefined) await lock.run(`action:${id}`, after);
+      refused = taken !== true && unproven !== true;
+      left = await store.getPending(id);
+    }
+    return standing(left, press, refused);
   } catch (error) {
     logError(logger, error, 'confirm_card_failed');
     const row = await store.getPending(id).catch(() => undefined);
     // Unread, the card may have run: the answer must not invite to ask for the change again.
-    return row === undefined ? { state: 'unconfirmed' } : standing(row, press, true);
+    return row === undefined ? { state: 'unconfirmed' } : standing(row, press, false);
   }
 }

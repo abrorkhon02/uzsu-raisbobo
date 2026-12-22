@@ -285,8 +285,9 @@ export class PrismaStore extends PrismaReminderStore implements Store {
     return result.count === 1;
   }
 
-  async releasePending(id: string): Promise<void> {
-    await this.prisma.pendingAction.updateMany({ where: { id, state: 'running' }, data: { state: 'pending', claimedAt: null } });
+  async releasePending(id: string): Promise<boolean> {
+    const result = await this.prisma.pendingAction.updateMany({ where: { id, state: 'running' }, data: { state: 'pending', claimedAt: null } });
+    return result.count === 1;
   }
 
   async interruptPending(id: string, now: Date, audit: readonly ActionLogEntry[] = []): Promise<boolean> {

@@ -1,3 +1,4 @@
+import { Prisma } from '@prisma/client';
 import { describe, expect, it } from 'vitest';
 import { SAVE_FOR_EXECS_BUTTON } from '../../src/copy';
 import { LinearError } from '../../src/linear/types';
@@ -232,6 +233,32 @@ describe('the cards of a conversation', () => {
     expect(s.h.sleeps).toEqual([]);
     release();
     answered(await sent);
+  });
+
+  it('show a meeting to an officer, who may schedule one', async () => {
+    const { s } = await calendarWorld();
+    s.h.tg.setStatus(GROUP_ID, MEMBER, 'member');
+    const id = await stored(s, { kind: 'meeting_create', ...ASKER, title: 'Planning', ...AT, description: null, invitees: [] }, { userId: MEMBER });
+
+    expect((await shown(s, {}, MEMBER)).cards?.map((listed) => listed.id)).toEqual([id]);
+  });
+
+  it('need no lookup of their own when Rais is not in one of the groups of the execs', async () => {
+    const GONE = -1001000000999;
+    const s = await start({ register: { ...register, groups: [{ key: 'gone', chatId: GONE, country: 'DE', kind: 'exec' } as never, ...register.groups] } });
+    let lookups = 0;
+    s.h.tg.onCall = (method) => {
+      if (method !== 'getChatMember') return;
+      lookups += 1;
+      s.h.tg.failNext('getChatMember', 400, 'Bad Request: chat not found', GONE);
+    };
+    s.h.tg.failNext('getChatMember', 400, 'Bad Request: chat not found', GONE);
+    for (let made = 0; made < 3; made += 1) await stored(s, { kind: 'set_due_date', ...ASKER, ...ISSUE, dueDate: '2026-11-30' });
+    await shown(s);
+    lookups = 0;
+
+    expect((await shown(s)).cards).toHaveLength(3);
+    expect(lookups).toBe(0);
   });
 
   it('answer busy without waiting when Telegram limits the lookup of the tier itself', async () => {
@@ -738,6 +765,102 @@ async function cancelling(): Promise<{ s: Started; google: FakeGoogle; cancel: A
   return { s, google, cancel: await pressed(s, { name: 'cancel_meeting', input: { meeting: 'Planning' } }, 'own') };
 }
 
+describe('a card given back while its source is looked up', () => {
+  const FORGET: Call = { name: 'forget_message', input: { ref: `${AMINA}:${MAIN_ROW}` } };
+  const RELEASED = 'I could not check the message just now. Press again in a moment.';
+
+  const said = ({ h }: Started): unknown[] => h.tg.callsOf('sendMessage').map(({ payload }) => payload.text);
+
+  /** A press in Telegram on a forget card, held at the lookup of its source, which fails once released. */
+  async function held(): Promise<{ s: Started; id: string; end: () => Promise<void> }> {
+    const s = await start();
+    await seed(s.h);
+    const { id } = await card(s, FORGET);
+    let arrive!: () => void;
+    let release!: () => void;
+    const arrived = new Promise<void>((resolve) => (arrive = resolve));
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    s.h.onStore('getChatMessage', async () => {
+      s.h.onStore('getChatMessage', null);
+      arrive();
+      await gate;
+      throw new Error('store unavailable');
+    });
+    const press = s.h.press(TG.amina, s.h.tg.cardsIn(AMINA)[0]!, '✅ Do it');
+    await arrived;
+    return {
+      s,
+      id,
+      end: async () => {
+        release();
+        await press;
+        await s.h.app.idle();
+      },
+    };
+  }
+
+  it('can be pressed again for a call that waited beside that press', async () => {
+    const { s, id, end } = await held();
+    const { answer } = await confirmBeside(s, { own: id });
+    await end();
+
+    expect(await answer).toEqual([200, { cards: [{ id, state: 'failed', again: true }] }]);
+  });
+
+  it('is cancelled by a skip that waited beside that press', async () => {
+    const { s, id, end } = await held();
+    const { answer } = await confirmBeside(s, { skip: [id] });
+    await end();
+
+    expect(await answer).toEqual([200, { cards: [{ id, state: 'skipped' }] }]);
+    expect((await s.h.rawStore.getPending(id))?.state).toBe('cancelled');
+  });
+
+  it('says in Telegram that it can be pressed again', async () => {
+    const { s, end } = await held();
+    await end();
+
+    expect(said(s).at(-1)).toBe(RELEASED);
+  });
+
+  it('ends as replaced when a newer card corrected it meanwhile', async () => {
+    const { s, id, end } = await held();
+    const messageId = s.h.tg.cardsIn(AMINA)[0]!.messageId;
+    s.h.model.script(tool(FORGET.name, FORGET.input), text('Corrected.'));
+    answered(await ask(s, 'no, forget that one instead', { clientId: 'client-corrected' }));
+    await end();
+
+    const listed = (await shown(s)).cards ?? [];
+    expect(listed.map(({ kind, state }) => [kind, state])).toEqual([['forget_message', 'waiting']]);
+    expect(listed[0]!.id).not.toBe(id);
+    expect(s.h.tg.message(AMINA, messageId).text).toContain('Replaced by the card below.');
+    expect(s.h.tg.message(AMINA, messageId).buttons).toEqual([]);
+    expect(await confirm(s, { own: id })).toEqual([200, { cards: [{ id, state: 'changed' }] }]);
+  });
+
+  it('stays interrupted when recovery ended it meanwhile', async () => {
+    const { s, id, end } = await held();
+    await s.h.advance(6 * MINUTE);
+    await end();
+
+    expect((await s.h.rawStore.getPending(id))?.state).toBe('interrupted');
+    expect(said(s)).not.toContain(RELEASED);
+    expect(await confirm(s, { own: id })).toEqual([200, { cards: [{ id, state: 'unconfirmed' }] }]);
+  });
+
+  it('is pressed in Telegram while nobody can be looked up: a toast says to press again', async () => {
+    const s = await start();
+    const { id } = await card(s, DUE);
+    s.h.now.value = new Date(s.h.now.value.getTime() + 2 * MINUTE);
+    failLookups(s.h, GROUP_ID);
+
+    await s.h.press(TG.amina, s.h.tg.cardsIn(AMINA)[0]!, '✅ Do it');
+
+    expect(s.h.tg.toasts.at(-1)).toBe(RELEASED);
+    expect((await s.h.rawStore.getPending(id))?.state).toBe('pending');
+  });
+});
+
 describe('the answer of a pressed card', () => {
   const rows: [string, string, () => Promise<Arranged>][] = [
     ['done', 'a change that was made', async () => pressed(await start(), DUE)],
@@ -834,6 +957,102 @@ describe('the answer of a pressed card', () => {
         await s.h.rawStore.claimPending(arranged[1], s.h.now.value);
         await s.h.rawStore.finishPending(arranged[1], 'failed', s.h.now.value);
         return arranged;
+      },
+    ],
+    [
+      'unconfirmed',
+      'an invite whose every target Linear lost the answer of',
+      async () => {
+        const s = await start();
+        s.h.linear.members['team-ops'] = [];
+        s.h.linear.addTeamMember = () => Promise.reject(new LinearError('lost', 'TIMEOUT', { mayHaveWritten: true }));
+        return [s, await stored(s, { ...WORKSPACE_INVITE, email: 'bek@uzsu.example', userId: 'lu-bek', personLabel: 'Bek' }), 'own'];
+      },
+    ],
+    ...[
+      new Prisma.PrismaClientKnownRequestError('Server has closed the connection.', { code: 'P1017', clientVersion: '6' }),
+      new Prisma.PrismaClientUnknownRequestError('The answer could not be read.', { clientVersion: '6' }),
+    ].map((lost): [string, string, () => Promise<Arranged>] => [
+      'unconfirmed',
+      `a reminder that was stored when the database broke off with ${lost.name}`,
+      async () => {
+        const s = await start();
+        const create = s.h.rawStore.createChatReminder.bind(s.h.rawStore);
+        s.h.rawStore.createChatReminder = async (reminder) => {
+          await create(reminder);
+          throw lost;
+        };
+        return [s, await stored(s, { kind: 'chat_reminder', ...ASKER, text: 'Pack the kites', dueAt: '2026-11-09T09:00:00.000Z', repeat: 'none' }), 'cards'];
+      },
+    ]),
+    [
+      'unconfirmed',
+      'a meeting that is in the calendar and could be neither activated nor removed',
+      async () => {
+        const { s } = await calendarWorld();
+        const arranged = await pressed(s, MEETING);
+        s.h.failStore('activateCalendarMeeting');
+        s.h.failStore('claimCalendarMeetingDiscard');
+        return arranged;
+      },
+    ],
+    [
+      'unconfirmed',
+      'a meeting whose row cleanup took and whose event could not be removed',
+      async () => {
+        const { s, google } = await calendarWorld();
+        const arranged = await pressed(s, MEETING);
+        s.h.rawStore.activateCalendarMeeting = () => Promise.resolve(false);
+        google.failDeleteWith = 403;
+        return arranged;
+      },
+    ],
+    [
+      'failed',
+      'a meeting that was removed again when its row could not be activated',
+      async () => {
+        const { s } = await calendarWorld();
+        const arranged = await pressed(s, MEETING);
+        s.h.rawStore.activateCalendarMeeting = () => Promise.reject(new Prisma.PrismaClientKnownRequestError('No connection.', { code: 'P1001', clientVersion: '6' }));
+        return arranged;
+      },
+    ],
+    [
+      'failed',
+      'a list that stopped at its first change, which Linear refused',
+      async () => {
+        const s = await start();
+        const arranged = await pressed(s, THREE_DATES);
+        failUpdate(s, 1, new LinearError('no', 'INVALID_INPUT'));
+        return arranged;
+      },
+    ],
+    [
+      'partly',
+      'a list of 100 changes, shown in pages, that stopped at the 60th',
+      async () => {
+        const s = await start();
+        failUpdate(s, 60, new LinearError('no', 'INVALID_INPUT'));
+        return [s, await stored(s, { kind: 'linear_batch', ...ASKER, steps: Array.from({ length: 100 }, () => DUE_STEP) }), 'cards'];
+      },
+    ],
+    [
+      'changed',
+      'an invite of an address that has an account by now',
+      async () => {
+        const s = await start();
+        const id = await stored(s, WORKSPACE_INVITE);
+        s.h.linear.users.push({ id: 'lu-new', name: 'New', email: 'newcomer@example.test' });
+        return [s, id, 'own'];
+      },
+    ],
+    [
+      'changed',
+      'an invite of an address that has an open invite by now',
+      async () => {
+        const s = await start();
+        s.h.linear.pendingInvites.push('newcomer@example.test');
+        return [s, await stored(s, WORKSPACE_INVITE), 'own'];
       },
     ],
     [
@@ -945,6 +1164,19 @@ describe('the answer of a pressed card', () => {
     expect(await confirm(s, body)).toEqual(answer);
   });
 
+  it('is unconfirmed when the run broke off and the card cannot be read back', async () => {
+    const s = await start();
+    const { id } = await card(s, DUE);
+    const claim = s.h.rawStore.claimPending.bind(s.h.rawStore);
+    s.h.rawStore.claimPending = async (cardId, now) => {
+      await claim(cardId, now);
+      s.h.failStore('getPending', 9);
+      throw new Error('the answer was lost');
+    };
+
+    expect(await confirm(s, { cards: [id] })).toEqual([200, { cards: [{ id, state: 'unconfirmed' }] }]);
+  });
+
   it('is running while the press that claimed the card is still at work', async () => {
     const s = await start();
     const { id } = await card(s, DUE);
@@ -972,6 +1204,7 @@ describe('the answer of a pressed card', () => {
 });
 
 const ASKER = { askerName: 'Amina' };
+const WORKSPACE_INVITE = { kind: 'linear_invite' as const, ...ASKER, email: 'newcomer@example.test', userId: null, personLabel: 'Newcomer', workspace: null, teamId: 'team-ops', teamName: 'Operations', projectId: null, projectName: null, role: 'member' };
 const ISSUE = { issueId: 'issue-OPS-12', identifier: 'OPS-12', title: 'Book the hall' };
 const NEW_ISSUE = { teamId: 'team-ops', teamName: 'Operations', title: 'Buy kites', description: null, assigneeId: null, assigneeName: null, dueDate: null };
 const TARGET = { workspace: 'DE', targetId: 'page-de', targetTitle: 'Spring event', targetUrl: 'https://www.notion.so/page-de' };

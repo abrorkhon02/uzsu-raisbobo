@@ -56,7 +56,7 @@ import {
 } from '../tools/actions';
 import { MAX_CHAT_REMINDERS, MAX_MEETING_INVITEES, MAX_MEMBER_MEETINGS_PER_DAY } from '../tools/definitions';
 import { BatchPages, callbackData, notModified, pageCallbackData, pendingKeyboard, withinTier, type BatchPage } from './batchPages';
-import { cardEnd, mayHaveLanded, type CardEnd } from './cardEnd';
+import { cardEnd, mayHaveLanded, WriteStands, type CardEnd } from './cardEnd';
 import { correctedCards, type PostedCard } from './corrections';
 import { failedIds, foundNote, LinearRejection, withWriteIds, writeGate, writeIdsFor, type AskerRole, type WriteGateDeps, type WriteIds } from './linearWrites';
 import { dropCancelled, runIssues, withOfficerLock, type CancelDeps } from './updateIssues';
@@ -245,6 +245,8 @@ export interface PressResult {
   after?: () => Promise<CardEnd | 'again' | void>;
   /** The press did nothing because Telegram could not be asked whether the person may press the card. */
   unproven?: true;
+  /** The press did nothing because another one had taken the card. */
+  taken?: true;
 }
 
 /** The cards of a conversation. */
@@ -315,6 +317,8 @@ export class ActionService {
    * waiting cards simply stay pressable next to a new one.
    */
   private readonly waiting = new Map<string, PostedCard[]>();
+  /** The runs that may still give their card back, by its id, with the card that corrected it meanwhile. */
+  private readonly returnable = new Map<string, { replacedBy: string | null }>();
   private readonly saveFact: FactSink;
   private readonly pages: BatchPages;
 
@@ -358,6 +362,14 @@ export class ActionService {
     if (IDEA_KINDS.includes(kind)) return (await this.memberHere(access, telegramUserId, chatId, fresh)) ? 'member' : null;
     if (officers === undefined || !OFFICER_CHANGE_KINDS.includes(kind)) return null;
     return (await access.officerIn(telegramUserId, chatId, { fresh })) ? 'officer' : null;
+  }
+
+  /** What `role` answers in a private chat for a person of this proven tier, without a lookup. */
+  private privateRole(tier: ReaderTier, kind: PendingKind): AskerRole | null {
+    if (tier === 'exec') return 'exec';
+    if (MEETING_KINDS.includes(kind)) return this.options.meetings === undefined ? null : 'member';
+    if (IDEA_KINDS.includes(kind)) return 'member';
+    return tier === 'officer' && this.options.officers !== undefined && OFFICER_CHANGE_KINDS.includes(kind) ? 'officer' : null;
   }
 
   /**
@@ -482,16 +494,18 @@ export class ActionService {
     const before = this.waiting.get(key) ?? [];
     const waiting: PostedCard[] = [];
     try {
-      for (const card of before) if ((await store.getPending(card.id))?.state === 'pending') waiting.push(card);
+      for (const card of before) {
+        const state = (await store.getPending(card.id))?.state;
+        if (state === 'pending' || (state === 'running' && this.returnable.has(card.id))) waiting.push(card);
+      }
       for (const card of correctedCards(waiting, posted.payload, posted.questionId, question.words ?? '')) {
         const row = await store.getPending(card.id);
+        // Noted before the cancel: a card that is given back after it is ended by its run.
+        const run = this.returnable.get(card.id);
+        if (run !== undefined) run.replacedBy = posted.id;
         if (row === null || !(await store.cancelPending(card.id, clock()))) continue;
         waiting.splice(waiting.indexOf(card), 1);
-        logger.info({ event: 'action_replaced', id: card.id, by: posted.id, kind: card.payload.kind }, 'card replaced by a corrected one');
-        const closed = (async () => {
-          await this.editCard(row, card.payload, 'replaced');
-          await this.log(row.telegramUserId, row, card.payload, 'cancelled');
-        })();
+        const closed = this.closeReplaced(row, card.payload, posted.id);
         if (question.stored) question.stored.push(closed);
         else await closed;
       }
@@ -499,6 +513,13 @@ export class ActionService {
       logError(logger, error, 'card_replace_failed');
     }
     this.waiting.set(key, [...waiting, posted]);
+  }
+
+  /** Shows and logs the end of a cancelled card that the card `by` corrects. */
+  private async closeReplaced(row: PendingAction, payload: ActionPayload, by: string): Promise<void> {
+    this.options.logger.info({ event: 'action_replaced', id: row.id, by, kind: payload.kind }, 'card replaced by a corrected one');
+    await this.editCard(row, payload, 'replaced');
+    await this.log(row.telegramUserId, row, payload, 'cancelled');
   }
 
   /**
@@ -514,7 +535,6 @@ export class ActionService {
     let rows = await rowsFor(reader);
     const mark = rows.map(({ id, state }) => `${id}:${state}`).join(',');
     if (rows.length === 0) return { cards: [], mark };
-    // Leaves the cache current for the role of each card.
     const proven = await access.provenTier(telegramUserId, lookup === 'fresh' ? { fresh: true } : { retry: false, maxAgeMs: CARDS_TIER_MAX_AGE_MS });
     if (proven === null) return { cards: null, mark };
     if (proven.kind === 'none') return { cards: [], mark };
@@ -523,7 +543,7 @@ export class ActionService {
     const cards: OpenCard[] = [];
     for (const row of rows) {
       const payload = parsePayload(row.payload);
-      const role = payload === null ? null : await this.role(telegramUserId, row.chatId, row.kind, false);
+      const role = payload === null ? null : this.privateRole(proven.kind, row.kind);
       if (payload === null || row.cardMessageId === null || role === null || !withinTier(payload, role === 'exec')) continue;
       const [title = '', ...lines] = cardLines(payload, today).map((line) => filterPlainLinks(line, this.cardLinkPolicy()));
       cards.push({ id: row.id, messageId: row.cardMessageId, kind: row.kind, title, lines, state: row.state === 'running' ? 'running' : 'waiting', doAll: runsWithOthers(payload) });
@@ -558,7 +578,7 @@ export class ActionService {
       return { toast: toast.notYours };
     }
     if (input.choice === 'pg') return this.pages.press(row, payload, input.page, role === 'exec');
-    if (row.state !== 'pending') return { toast: row.state === 'expired' ? toast.expired : toast.handled };
+    if (row.state !== 'pending') return row.state === 'expired' ? { toast: toast.expired } : { toast: toast.handled, taken: true };
     if (!payload) return { toast: toast.stale };
     if (payload.kind === 'send_idea' && input.choice !== 'no' && this.options.ideasInbox !== true) return { toast: toast.stale };
     // Only a save card has a members button.
@@ -594,9 +614,20 @@ export class ActionService {
    * the card's chat, and a forget card's message one the asker may make the
    * bot forget from there; otherwise it ends as cancelled and the card says
    * so. A source that could not be looked up cancels nothing: the card waits
-   * again. Every check here asks Telegram past the membership cache.
+   * again, unless a newer card corrected it meanwhile: then it ends as
+   * replaced. Every check here asks Telegram past the membership cache.
    */
   private async run(row: PendingAction, payload: ActionPayload): Promise<CardEnd | 'again'> {
+    if (payload.kind !== 'save_fact' && payload.kind !== 'forget_message') return this.runClaimed(row, payload);
+    this.returnable.set(row.id, { replacedBy: null });
+    try {
+      return await this.runClaimed(row, payload);
+    } finally {
+      this.returnable.delete(row.id);
+    }
+  }
+
+  private async runClaimed(row: PendingAction, payload: ActionPayload): Promise<CardEnd | 'again'> {
     const { store, clock, logger } = this.options;
     const lookups: LookupLog = { failed: false };
     const role = await this.role(row.telegramUserId, row.chatId, row.kind, true, lookups);
@@ -609,7 +640,14 @@ export class ActionService {
     }
     const source = await this.sourceReadable(row, payload);
     if (source === 'unchecked') {
-      await store.releasePending(row.id);
+      // Recovery may have ended the row while its source was looked up.
+      if (!(await store.releasePending(row.id))) return cardEnd({ state: 'interrupted' });
+      const by = this.returnable.get(row.id)?.replacedBy ?? null;
+      if (by !== null) {
+        // The correction may have ended the card itself, right after the release.
+        if (await store.cancelPending(row.id, clock())) await this.closeReplaced(row, payload, by);
+        return cardEnd({ state: 'cancelled' });
+      }
       logger.info({ event: 'action_waiting_source_unchecked', kind: payload.kind }, 'source not looked up, action waits again');
       return 'again';
     }
@@ -875,13 +913,19 @@ export class ActionService {
           activated = await store.activateCalendarMeeting(meeting.id, created.meetLink);
         } catch (error) {
           // An event nobody can change or list again must not stay in the calendar: removed now, or by the sweep.
-          await meetings.discard({ ...meeting, state: 'pending' });
-          throw error;
+          const discarded = await meetings.discard({ ...meeting, state: 'pending' });
+          if (created === undefined) throw error;
+          logError(this.options.logger, error, 'meeting_activation_failed');
+          if (!discarded) throw new WriteStands(error);
+          throw new Error('the meeting was removed again: its row could not be activated');
         }
         if (!activated) {
           // Cleanup took the row, possibly before this insert landed and while the event was still missing at Google.
           // This insert is known to have succeeded, so its event is removed here whatever state the row is in.
-          await meetings.removeUnconfirmedEvent(meeting.eventId).catch((error: unknown) => logError(this.options.logger, error, 'meeting_cleanup_failed'));
+          await meetings.removeUnconfirmedEvent(meeting.eventId).catch((error: unknown) => {
+            logError(this.options.logger, error, 'meeting_cleanup_failed');
+            throw new WriteStands(error);
+          });
           throw new Error('meeting row is no longer pending');
         }
         return { identifier: null, url: created.meetLink, ...(created.open ? {} : { note: 'not_open' as const }) };
@@ -1336,7 +1380,7 @@ export class ActionService {
         },
       };
     }
-    return { toast: row.state === 'expired' ? toast.expired : toast.handled };
+    return row.state === 'expired' ? { toast: toast.expired } : { toast: toast.handled, taken: true };
   }
 
   /**
