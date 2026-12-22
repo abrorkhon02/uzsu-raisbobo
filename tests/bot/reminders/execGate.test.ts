@@ -107,6 +107,7 @@ describe('private commands with the register (invariant 1)', () => {
 
     await h.send(privateText(TG.stranger, command));
 
+    expect(h.tg.calls.filter((call) => call.method !== 'getChatMember').map((call) => call.method)).toEqual(['sendMessage']);
     expect(h.tg.textsTo(TG.stranger.id).map((sent) => sent.split('\n')[0])).toEqual(["Hey! I don't think we know each other yet."]);
     expect(h.model.requests).toEqual([]);
     expect(h.linear.calls).toEqual([]);

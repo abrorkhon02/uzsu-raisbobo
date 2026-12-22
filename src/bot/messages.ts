@@ -255,7 +255,12 @@ export function messageComposer(options: MessageHandlerOptions): { composer: Com
     const part: BurstPart = { ctx, message, addressed, words: wordsWithoutMention(message, ctx.me) };
     // /whatsnew answers anyone, so it is left to its own path below.
     const asksWhatsNew = !forwarded && addressed !== null && whatsNewArgument(addressed, ctx.me) !== null;
-    if (!asksWhatsNew && (await strangers.answer(ctx, async () => (await tierOf(message)) !== null))) return;
+    // Nobody else without access in a private chat gets further; a burst already pending keeps its parts.
+    if (isPrivate && !asksWhatsNew && !bursts.has(owner) && (await tierOf(message)) === null) {
+      // Outside the update loop, so a slow lookup holds up nobody else.
+      options.background(() => strangers.greet(ctx));
+      return;
+    }
     // The messages of an album are answered together once it is quiet; the update returns at once.
     if (message.media_group_id !== undefined && (carriesFile(message) || carriesVoice(message))) {
       // Nobody without access opens a burst; a part that joins one already pending needs no second look.

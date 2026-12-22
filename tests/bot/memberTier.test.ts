@@ -318,6 +318,7 @@ describe('who is answered where', () => {
 
     await h.send(privateText(outsider, 'hello'));
 
+    expect(h.tg.calls.filter((call) => call.method !== 'getChatMember').map((call) => call.method)).toEqual(['sendMessage']);
     expect(h.tg.textsTo(outsider.id).map((sent) => sent.split('\n')[0])).toEqual(["Hey! I don't think we know each other yet."]);
     expect(h.model.requests).toHaveLength(0);
   });

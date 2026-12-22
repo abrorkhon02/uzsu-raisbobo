@@ -239,18 +239,26 @@ person gets no tier.
 ### Chats
 
 - Private chat: an exec gets the full assistant, a member gets the member
-  tier. Anyone else gets silence, except that a person proven to have no access
-  gets one fixed greeting with a "Join UzSU" link button
-  (`https://studentsunion.uz/join`) at most once in 24 hours
-  (`src/bot/strangers.ts`). Proven means fresh membership lookups of every
-  configured group (`Access.provenTier`); when Telegram cannot be asked there
-  is no greeting and the next message is checked again. Text, commands, files,
-  recordings and forwards all count; bots and service messages do not.
-  `/whatsnew` and the other commands with a fixed answer of their own keep it.
-  The greeting is off while the member tier is off (`members` absent). No model
-  call is made and nothing is stored: who was greeted, and when, is held in
-  memory for at most 1000 people, the oldest dropped first, so a restart
-  forgets it. A failed send is logged and not retried. Groups never get it.
+  tier. Anyone else gets silence, except that a person Rais has on no record,
+  proven to have no access, gets one fixed greeting with a "Join UzSU" link
+  button (`https://studentsunion.uz/join`) at most once in 24 hours
+  (`src/bot/strangers.ts`). On record means: listed in `config/people.json` or
+  in the register's exec list, held in `register_people` by Telegram id, or
+  holding a `group_memberships` row of a configured group whose status is not
+  left or kicked. A person on record is never greeted, whatever Telegram says
+  now, so the members of a group the bot was removed from are not told they are
+  unknown; a record that cannot be read means silence. Proven means fresh
+  membership lookups of every configured group (`Access.provenTier`); a group
+  that refuses the bot or does not find the user counts as no access, and when
+  Telegram cannot be asked there is no greeting. A person checked and not
+  greeted is not checked again for a minute. The check and the greeting run
+  outside the update loop, and their Telegram calls are never retried. Text,
+  commands, files, recordings and forwards all count; bots and service messages
+  do not. `/whatsnew` keeps its own answer. The greeting is off while the member
+  tier is off (`members` absent). No model call is made and nothing is stored:
+  who was checked or greeted, and when, is held in memory for at most 1000
+  people, the oldest dropped first, so a restart forgets it. A failed send is
+  logged and not retried. Groups never get it.
 - A group in `groups`: RaisBobo answers only when the message mentions
   `@<bot username>` or replies to one of its messages (in the members chat
   shared with the door, only to one of its answers; see "Scope and switch"). An exec in an exec group

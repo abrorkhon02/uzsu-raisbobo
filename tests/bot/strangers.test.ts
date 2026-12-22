@@ -1,8 +1,9 @@
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it, vi } from 'vitest';
 import type { AccessRegister } from '../../src/accessRegister';
-import { createHarness, GROUP_ID, HOUR, MINUTE, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
+import { createHarness, GROUP_ID, HOUR, MEMBER_GROUP_ID, MINUTE, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
 import { text } from '../helpers/fakeModel';
-import { BOT_MENTION, documentMessage, groupText, photoMessage, privateChat, privateText, user, voiceMessage } from '../helpers/telegram';
+import { TEST_LINKS } from '../helpers/doorSpec';
+import { documentMessage, groupText, photoMessage, privateChat, privateText, user, voiceMessage } from '../helpers/telegram';
 
 afterAll(async () => {
   if (usingPrisma()) await testPrisma().$disconnect();
@@ -94,14 +95,6 @@ describe('a stranger writing in private', () => {
     expect(sent(h, stranger.id)).toEqual([[HELLO, BUTTON]]);
   });
 
-  it('gets the greeting when on the exec list but in no group', async () => {
-    const h = await harness({ exec: [TG.dilnoza.id] });
-
-    await h.send(privateText(TG.dilnoza, 'hi'));
-
-    expect(sent(h, TG.dilnoza.id)).toEqual([[HELLO, BUTTON]]);
-  });
-
   it('is left in silence while the member tier is off', async () => {
     const h = await harness({ members: null });
 
@@ -147,6 +140,68 @@ describe('a stranger writing in private', () => {
   }, 30_000);
 });
 
+describe('a stranger whom a record or a slow call concerns', () => {
+  it('is greeted when an unreachable group is the only unknown and nothing is on record', async () => {
+    const h = await harness();
+    for (let n = 0; n < 2; n += 1) h.tg.failNext('getChatMember', 403, 'Forbidden: bot is not a member of the supergroup chat', MEMBERS);
+
+    await h.send(privateText(stranger, 'hi'));
+
+    expect(sent(h, stranger.id)).toEqual([[HELLO, BUTTON]]);
+  });
+
+  it.each([
+    ['who left a registered group', MEMBERS, 'left' as const],
+    ['seen in a chat outside the register', -1001000000999, 'member' as const],
+  ])('is greeted: %s', async (_name, chatId, status) => {
+    const h = await harness();
+    await h.rawStore.recordGroupMembership({ chatId, telegramId: stranger.id, status, source: 'message', at: h.now.value, allowNewPerson: false });
+
+    await h.send(privateText(stranger, 'hi'));
+
+    expect(sent(h, stranger.id)).toEqual([[HELLO, BUTTON]]);
+  });
+
+  it('is not waited for after a 429 on the greeting', async () => {
+    const h = await harness();
+    h.tg.rateLimitNext('sendMessage', 1);
+
+    await h.send(privateText(stranger, 'hi'));
+
+    expect(h.tg.calls.filter((call) => call.method === 'sendMessage')).toHaveLength(1);
+    expect(h.sleeps).toEqual([]);
+  });
+
+  it('is not waited for after a 429 on a lookup of the greeting', async () => {
+    const h = await harness();
+    // The record is read after the gate and before the greeting asks Telegram.
+    h.onStore('findRegisterPersonByContact', () => h.tg.rateLimitNext('getChatMember', 1));
+
+    await h.send(privateText(stranger, 'hi'));
+
+    expect(h.sleeps).toEqual([]);
+    expect(h.tg.visibleCalls()).toEqual([]);
+  });
+
+  it('does not delay the answer to a member while its own lookup is slow', async () => {
+    const h = await harness();
+    let release = (): void => {};
+    const slow = new Promise<void>((resolve) => (release = resolve));
+    h.onStore('findRegisterPersonByContact', (call) => (call === 1 ? slow : undefined));
+    h.model.script(text('Salom.'));
+
+    await h.deliver(privateText(stranger, 'hi'));
+    await h.deliver(privateText(TG.member, 'salom'));
+    h.app.flushBursts();
+    await vi.waitFor(() => expect(h.tg.textsTo(TG.member.id)).toEqual(['Salom.']));
+    expect(sent(h, stranger.id)).toEqual([]);
+    release();
+    await h.app.idle();
+
+    expect(sent(h, stranger.id)).toEqual([[HELLO, BUTTON]]);
+  });
+});
+
 describe('who is never greeted as a stranger', () => {
   it.each([
     ['a member', TG.member, MEMBERS],
@@ -163,17 +218,20 @@ describe('who is never greeted as a stranger', () => {
     expect(h.tg.textsTo(who.id)).toEqual(['Salom.']);
   });
 
-  it('someone Telegram cannot be asked about, who is greeted once it can', async () => {
+  it('someone Telegram cannot be asked about, who is checked again after a minute and not sooner', async () => {
     const h = await harness();
-    h.tg.failNext('getChatMember', 500, 'Internal Server Error');
-    h.tg.failNext('getChatMember', 500, 'Internal Server Error');
-    h.tg.failNext('getChatMember', 500, 'Internal Server Error');
-    h.tg.failNext('getChatMember', 500, 'Internal Server Error');
+    // The two lookups of the gate and the first of the greeting.
+    for (let n = 0; n < 3; n += 1) h.tg.failNext('getChatMember', 500, 'Internal Server Error');
 
     await h.send(privateText(stranger, 'hi'));
     expect(h.tg.visibleCalls()).toEqual([]);
 
+    h.now.value = new Date(h.now.value.getTime() + MINUTE - 1);
     await h.send(privateText(stranger, 'hi again'));
+    expect(sent(h, stranger.id)).toEqual([]);
+
+    h.now.value = new Date(h.now.value.getTime() + 1);
+    await h.send(privateText(stranger, 'and now?'));
     expect(sent(h, stranger.id)).toEqual([[HELLO, BUTTON]]);
   });
 
@@ -190,13 +248,78 @@ describe('who is never greeted as a stranger', () => {
     expect(h.tg.textsTo(stranger.id)).toEqual(['Now I know you.']);
   });
 
-  it('a person who writes in a group, even one a lookup does not find there', async () => {
+  const seen = (h: Harness, who: number, chatId: number, status: 'member' | 'left') =>
+    h.rawStore.recordGroupMembership({ chatId, telegramId: who, status, source: 'message', at: h.now.value, allowNewPerson: false });
+
+  it('a person listed in people.json who is in no group', async () => {
     const h = await harness();
 
-    await h.send(groupText(stranger, GROUP_ID, `${BOT_MENTION} hi`));
+    await h.send(privateText(TG.dilnoza, 'hi'));
 
-    expect(h.tg.messagesTo(GROUP_ID)).toEqual([]);
-    expect(h.tg.messagesTo(stranger.id)).toEqual([]);
+    expect(h.tg.visibleCalls()).toEqual([]);
+  });
+
+  it('a person on the exec list of the register who is in no group', async () => {
+    const h = await harness({ exec: [stranger.id] });
+
+    await h.send(privateText(stranger, 'hi'));
+
+    expect(h.tg.visibleCalls()).toEqual([]);
+  });
+
+  it('a person the register of people holds by Telegram id', async () => {
+    const h = await harness();
+    await h.rawStore.insertRegisterPerson({ name: 'Visitor Known', telegramId: stranger.id, source: 'telegram', now: h.now.value });
+
+    await h.send(privateText(stranger, 'hi'));
+
+    expect(h.tg.visibleCalls()).toEqual([]);
+  });
+
+  it('a recorded member of a group the bot was removed from', async () => {
+    const h = await harness();
+    await seen(h, stranger.id, MEMBERS, 'member');
+    for (let n = 0; n < 2; n += 1) h.tg.failNext('getChatMember', 403, 'Forbidden: bot is not a member of the supergroup chat', MEMBERS);
+
+    await h.send(privateText(stranger, 'hi'));
+
+    expect(h.tg.visibleCalls()).toEqual([]);
+  });
+
+  it.each([
+    ['findRegisterPersonByContact' as const],
+    ['listGroupMemberships' as const],
+  ])('a person whose record cannot be read (%s), until it can', async (method) => {
+    const h = await harness();
+    h.failStore(method);
+
+    await h.send(privateText(stranger, 'hi'));
+    expect(h.tg.visibleCalls()).toEqual([]);
+
+    h.now.value = new Date(h.now.value.getTime() + MINUTE);
+    await h.send(privateText(stranger, 'hi again'));
+    expect(sent(h, stranger.id)).toEqual([[HELLO, BUTTON]]);
+  });
+
+  it('someone greeted and added to a group within the day gets a normal answer', async () => {
+    const h = await harness();
+    await h.send(privateText(stranger, 'hi'));
+    h.tg.setStatus(MEMBERS, stranger.id, 'member');
+    h.now.value = new Date(h.now.value.getTime() + HOUR);
+    h.model.script(text('Now I know you.'));
+
+    await h.send(privateText(stranger, 'hi again'));
+
+    expect(h.tg.textsTo(stranger.id)).toEqual([HELLO, 'Now I know you.']);
+  });
+
+  it('a plain /whatsnew in a door member chat outside the register is still answered', async () => {
+    const h = await createHarness({ register: register(), door: { memberChatId: MEMBER_GROUP_ID, reminderHours: 48, links: TEST_LINKS } });
+
+    await h.send(groupText(stranger, MEMBER_GROUP_ID, '/whatsnew'));
+
+    expect(h.tg.textsTo(MEMBER_GROUP_ID)).toHaveLength(1);
+    expect(h.tg.textsTo(MEMBER_GROUP_ID)[0]).toContain("What's new");
   });
 
   it('a bot, and a service message from a person', async () => {
