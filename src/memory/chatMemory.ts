@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { TIER_RANK, type Access, type DecisionLookups, type Tier } from '../access';
 import type { GroupKind } from '../accessRegister';
 import { berlinDate, berlinDateTime, type Clock } from '../clock';
@@ -201,6 +202,8 @@ export interface AnswerRow {
 
 /** How many rows one page of private chat history holds unless the caller asks for fewer or more. */
 export const DM_HISTORY_PAGE = 50;
+/** The most rows one catch-up of an open web chat reads. */
+export const DM_CATCH_UP_ROWS = 1000;
 
 export type ForgetResult = 'forgotten' | 'not_found';
 
@@ -421,14 +424,30 @@ export class ChatMemory {
    * before ranks by the tier they were stored under. No tier or an excluded chat gives nothing. A failed read throws.
    */
   async dmHistory(userId: number, upTo: Exclude<Tier['kind'], 'none'>, before?: ChatRowCursor, limit = DM_HISTORY_PAGE): Promise<ChatContextRow[]> {
-    const { store, clock, access } = this.options;
+    return this.dmRows(userId, upTo, new Date(this.options.clock().getTime() - MEMORY_MS), limit, before);
+  }
+
+  /**
+   * Every row `dmHistory` would page through down to and including the place `from`, oldest first: what an open chat
+   * holds, read again in one go. `more` says that the newest DM_CATCH_UP_ROWS rows did not reach that far.
+   */
+  async dmHistoryFrom(userId: number, upTo: Exclude<Tier['kind'], 'none'>, from: ChatRowCursor): Promise<{ rows: ChatContextRow[]; more: boolean }> {
+    const since = new Date(Math.max(from.date.getTime(), this.options.clock().getTime() - MEMORY_MS));
+    const rows = await this.dmRows(userId, upTo, since, DM_CATCH_UP_ROWS + 1);
+    const more = rows.length > DM_CATCH_UP_ROWS;
+    const newest = more ? rows.slice(1) : rows;
+    return { rows: newest.filter((row) => row.date.getTime() !== from.date.getTime() || row.messageId >= from.messageId), more };
+  }
+
+  private async dmRows(userId: number, upTo: Exclude<Tier['kind'], 'none'>, since: Date, limit: number, before?: ChatRowCursor): Promise<ChatContextRow[]> {
+    const { store, access } = this.options;
     if (this.policy.excluded(userId)) return [];
     const rank = Math.min(TIER_RANK[upTo], TIER_RANK[(await access.tier(userId, {})).kind]);
     if (rank === TIER_RANK.none) return [];
     const rows = await store.chatContext({
       chatId: userId,
       threadId: null,
-      since: new Date(clock().getTime() - MEMORY_MS),
+      since,
       excludeMessageId: null,
       limit,
       includeExecRows: rank >= TIER_RANK.exec,
@@ -436,6 +455,16 @@ export class ChatMemory {
       ...(before === undefined ? {} : { before }),
     });
     return rows.reverse();
+  }
+
+  /**
+   * An opaque mark of the newest state of the user's private chat as someone of `tier` reads it: it changes whenever a
+   * `dmHistory` read may. A failed read throws.
+   */
+  async dmMark(userId: number, tier: Exclude<Tier['kind'], 'none'>): Promise<string> {
+    const { store, clock } = this.options;
+    const rows = this.policy.excluded(userId) ? '' : await store.chatMark(userId, new Date(clock().getTime() - MEMORY_MS));
+    return createHash('sha256').update(`${tier}:${rows}`).digest('base64url').slice(0, 22);
   }
 
   /** The rows of the key's chat and thread over the last `spanMs`, newest first, or null when the asker may not read them or the read failed. */

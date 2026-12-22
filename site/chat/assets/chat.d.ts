@@ -20,6 +20,8 @@ export interface ChatRow {
   card?: boolean;
   /** Text of a chat summary: it is never offered to Post to chat, nor kept in the browser's storage. */
   summary?: boolean;
+  /** The page of this summary does not open for the reader: `markdown` says so in place of its text. */
+  closed?: boolean;
   local?: boolean;
   /** The id a question of this visit had on the page before the server gave it its own. */
   localId?: string;
@@ -129,6 +131,8 @@ export interface ChatState {
   details: boolean;
   /** A recording is being finished: no other question may start before it is sent. */
   sealing: boolean;
+  /** Rais is answering the last question, which was asked elsewhere. */
+  answering: boolean;
 }
 
 export interface ChatReply {
@@ -138,6 +142,10 @@ export interface ChatReply {
 
 export interface ChatApi {
   history(before?: { at: string; id: number | string }): Promise<ChatReply>;
+  /** Every row from the given place on; counts as failed once it takes too long. */
+  news(from: { at: string; id: number | string }): Promise<ChatReply>;
+  /** The mark of the chat's newest state, and whether Rais is answering. */
+  changes(): Promise<ChatReply>;
   send(text: string, clientId: string, pageId?: string, reply?: ChatReplyRef, fileIds?: string[]): Promise<ChatReply>;
   voice(blob: Blob, clientId: string, type: string): Promise<ChatReply>;
   sendVoice(clientId: string, pageId?: string, reply?: ChatReplyRef): Promise<ChatReply>;
@@ -152,6 +160,8 @@ export interface ChatController {
   readonly state: ChatState;
   subscribe(listener: (state: ChatState) => void): () => void;
   load(): Promise<void>;
+  /** Merges in what changed elsewhere; false when the check failed. */
+  sync(): Promise<boolean>;
   loadOlder(): Promise<void>;
   send(text: string, pageId?: string | null): Promise<void>;
   holdSend(): void;
@@ -209,7 +219,7 @@ export interface Screen {
 export const AVATAR_SRC: string;
 /** The longest quote a reply carries, after trimming. */
 export const MAX_QUOTE_CHARS: number;
-export function createChat(deps: { api: ChatApi; newId: () => string; now: () => Date; urls?: { createObjectURL(blob: Blob): string; revokeObjectURL(url: string): void }; fits?: (text: string) => boolean; blank?: () => boolean }): ChatController;
+export function createChat(deps: { api: ChatApi; newId: () => string; now: () => Date; urls?: { createObjectURL(blob: Blob): string; revokeObjectURL(url: string): void }; fits?: (text: string) => boolean; blank?: () => boolean; held?: () => boolean }): ChatController;
 export function view(state: ChatState, ctx: ViewContext): Screen;
 export function formatStamp(iso: string, ctx: ViewContext): string;
 export function titleOf(markdown: string): string;

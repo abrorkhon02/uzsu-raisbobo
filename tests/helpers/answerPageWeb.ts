@@ -68,7 +68,7 @@ export function signed(userId: number, token = TOKEN): string {
   return new URLSearchParams({ ...fields, hash: createHmac('sha256', secret).update(check).digest('hex') }).toString();
 }
 
-export function page(id: string, overrides: Partial<AnswerPage> = {}): AnswerPage {
+export function page(id: string, overrides: Partial<Exclude<AnswerPage, { kind: 'summary' }>> = {}): AnswerPage {
   return {
     id,
     chatId: EXEC_GROUP,

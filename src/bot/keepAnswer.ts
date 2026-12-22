@@ -4,7 +4,7 @@ import { errorSummary, type Logger } from '../logger';
 import type { AnswerRow, ChatMemory } from '../memory/chatMemory';
 import type { PageButton } from '../format/deliver';
 import { needsPage, newPageId } from '../pages/answerPages';
-import type { AnswerRank, Store } from '../store/types';
+import type { AnswerRank, PageOrigin, Store } from '../store/types';
 import { firstPart } from '../summaries/summaryPage';
 import { truncate } from '../text';
 
@@ -113,7 +113,8 @@ async function storePage(deps: KeepDeps, page: KeepPage, { tier, rank, summary }
   const full = parseAnswer(filterMarkdownLinks(page.markdown, page.links), tier, Infinity);
   if (summary === undefined ? !needsPage(full.summary, full.details) : summary.sourceChatIds.length === 0) return null;
   const markdown = full.details === null ? full.summary : `${full.summary}\n\n${full.details}`;
-  const sourceChatIds = summary?.sourceChatIds ?? page.sourceChatIds ?? [];
+  const origin: PageOrigin =
+    summary !== undefined ? { kind: 'summary', sourceChatIds: summary.sourceChatIds } : page.sourceChatIds === undefined || page.sourceChatIds.length === 0 ? {} : { sourceChatIds: page.sourceChatIds };
   const id = newPageId();
   const button = page.link?.(id);
   if (button === null) {
@@ -130,8 +131,7 @@ async function storePage(deps: KeepDeps, page: KeepPage, { tier, rank, summary }
       posted: page.posted,
       question: truncate(page.question, PAGE_QUESTION_CHARS),
       markdown,
-      ...(summary === undefined ? {} : { kind: 'summary' as const }),
-      ...(sourceChatIds.length === 0 ? {} : { sourceChatIds }),
+      ...origin,
       createdAt: deps.clock(),
     });
   } catch (error) {

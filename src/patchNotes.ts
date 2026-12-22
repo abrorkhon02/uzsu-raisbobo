@@ -301,6 +301,13 @@ export const PATCH_NOTES: readonly PatchNote[] = [
     title: 'Files posted in groups',
     items: ['Ask Rais in your private chat about a photo, PDF or document posted in a group you are in. He finds it, opens it and answers from it.'],
   },
+  {
+    id: '2026-12-22-9',
+    version: '0.26',
+    date: '2026-12-22',
+    title: 'The Rais chat stays up to date',
+    items: ['New messages and answers now appear in the open Rais chat by themselves, also when you come back to it or wrote to Rais in Telegram.'],
+  },
 ];
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] as const;

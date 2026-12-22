@@ -61,6 +61,8 @@ const CHAT_CSP = PAGE_CSP.replace("img-src 'self' data:", "img-src 'self' data: 
 
 const PAGE_API_MAX_BODY_BYTES = 16 * 1024;
 const RATE_LIMIT_PER_MINUTE = 60;
+/** The open chat's check runs about 15 times a minute in each window. It is counted per person, apart from the other calls: people behind one address never lock each other out, and it never uses up the limit for sending. */
+const CHANGES_LIMIT_PER_MINUTE = 120;
 const RATE_WINDOW_MS = 60_000;
 const LOOPBACK = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
 const NOT_AVAILABLE_BODY = JSON.stringify({ state: 'not_available' });
@@ -137,6 +139,8 @@ export function clientKey(request: Pick<IncomingMessage, 'headers' | 'socket'>):
 class RateLimiter {
   private readonly windows = new Map<string, { start: number; count: number }>();
 
+  constructor(private readonly limit = RATE_LIMIT_PER_MINUTE) {}
+
   allow(key: string, nowMs: number): boolean {
     for (const [name, window] of this.windows) {
       if (nowMs - window.start >= RATE_WINDOW_MS) this.windows.delete(name);
@@ -147,7 +151,7 @@ class RateLimiter {
       return true;
     }
     window.count += 1;
-    return window.count <= RATE_LIMIT_PER_MINUTE;
+    return window.count <= this.limit;
   }
 }
 
@@ -233,7 +237,7 @@ type RawAction = 'upload' | 'voice';
 
 const isRaw = (action: string | null | undefined): action is RawAction => action === 'upload' || action === 'voice';
 
-const CHAT_ACTIONS: ReadonlySet<string> = new Set<ChatAction | RawAction>(['send', 'history', 'targets', 'post', 'react', 'unload', 'upload', 'voice']);
+const CHAT_ACTIONS: ReadonlySet<string> = new Set<ChatAction | RawAction>(['send', 'history', 'changes', 'targets', 'post', 'react', 'unload', 'upload', 'voice']);
 
 /** The chat action of a /api/chat/<action> URL, or null for any other path. */
 function matchChat(pathname: string): ChatAction | RawAction | null {
@@ -258,13 +262,31 @@ interface CallReply {
   file?: { kind?: string; bytes?: number; pages?: number; format?: string; characters?: number; state?: string; reason?: string };
 }
 
+type SignedCall = { reply: Reply } | { userId: number; fields: Record<string, unknown> };
+
+/** The limits of chat calls: `calls` per address, and for an open chat's checks `people` per verified person and `strangers` per address that fails sign-in. */
+type ChatLimits = Readonly<Record<'calls' | 'people' | 'strangers', RateLimiter>>;
+
+const timeOf = (chat: ChatDeps): number => (chat.now?.() ?? new Date()).getTime();
+
 /**
  * Admits one Mini App call: the per-client limit, the JSON body, then the user from verified initData only. Every
  * refusal, a bad initData included, answers the one 403 body.
  */
-async function signedCall(request: IncomingMessage, chat: ChatDeps, limiter: RateLimiter): Promise<{ reply: Reply } | { userId: number; fields: Record<string, unknown> }> {
-  const now = chat.now ?? (() => new Date());
-  if (!limiter.allow(clientKey(request), now().getTime())) return { reply: jsonReply(429, { state: 'rate_limited' }) };
+async function signedCall(request: IncomingMessage, chat: ChatDeps, limiter: RateLimiter): Promise<SignedCall> {
+  if (!limiter.allow(clientKey(request), timeOf(chat))) return { reply: jsonReply(429, { state: 'rate_limited' }) };
+  return signIn(request, chat);
+}
+
+/** Admits one check of an open chat: a failed sign-in never uses up the limit of the verified people behind its address. */
+async function signedCheck(request: IncomingMessage, chat: ChatDeps, { people, strangers }: ChatLimits): Promise<SignedCall> {
+  const call = await signIn(request, chat);
+  const allowed = 'reply' in call ? strangers.allow(clientKey(request), timeOf(chat)) : people.allow(String(call.userId), timeOf(chat));
+  return allowed ? call : { reply: jsonReply(429, { state: 'rate_limited' }) };
+}
+
+/** The JSON body of a Mini App call and the user its verified initData names, or the reply that refuses it. */
+async function signIn(request: IncomingMessage, chat: ChatDeps): Promise<SignedCall> {
   let body: unknown;
   try {
     body = await readJsonBody(request);
@@ -275,14 +297,14 @@ async function signedCall(request: IncomingMessage, chat: ChatDeps, limiter: Rat
   if (typeof body !== 'object' || body === null || Array.isArray(body)) return { reply: jsonReply(403, NOT_AVAILABLE_BODY) };
   const fields = body as Record<string, unknown>;
   if (typeof fields.initData !== 'string') return { reply: jsonReply(403, NOT_AVAILABLE_BODY) };
-  const user = verifyInitData(fields.initData, chat.botToken, now());
+  const user = verifyInitData(fields.initData, chat.botToken, new Date(timeOf(chat)));
   if (user === null) return { reply: jsonReply(403, NOT_AVAILABLE_BODY) };
   return { userId: user.userId, fields };
 }
 
 /** One web chat call. */
-async function chatApiReply(action: ChatAction, request: IncomingMessage, chat: ChatDeps, api: ChatApi, limiter: RateLimiter): Promise<CallReply> {
-  const call = await signedCall(request, chat, limiter);
+async function chatApiReply(action: ChatAction, request: IncomingMessage, chat: ChatDeps, api: ChatApi, limits: ChatLimits): Promise<CallReply> {
+  const call = await (action === 'changes' ? signedCheck(request, chat, limits) : signedCall(request, chat, limits.calls));
   if ('reply' in call) return call;
   const { userId } = call;
   return outcomeReply(await api.handle(action, userId, call.fields), userId);
@@ -503,6 +525,7 @@ export function createWebHandler(
 ): (request: IncomingMessage, response: ServerResponse) => void {
   const { logger } = options;
   const limiter = new RateLimiter();
+  const limits: ChatLimits = { calls: limiter, people: new RateLimiter(CHANGES_LIMIT_PER_MINUTE), strangers: new RateLimiter() };
   const chatApi = options.chat === undefined ? null : createChatApi(options.chat);
   const handle = async (request: IncomingMessage, response: ServerResponse): Promise<void> => {
     let route: Route | undefined;
@@ -529,7 +552,7 @@ export function createWebHandler(
             isRaw(chatAction)
               ? await rawReply(chatAction, request, options.chat, chatApi, limiter)
               : chatAction !== null
-                ? await chatApiReply(chatAction, request, options.chat, chatApi, limiter)
+                ? await chatApiReply(chatAction, request, options.chat, chatApi, limits)
                 : await detailsApiReply(detailsAction!, request, options.chat, limiter);
           reply = answered;
           chatCall = { action, ...logged };
@@ -574,7 +597,8 @@ export function createWebHandler(
     else response.end(reply.body);
     if (route === 'chatApi' && chatCall !== undefined) {
       const { file, ...call } = chatCall;
-      logger.info({ event: 'chat_request', ...call, ...file, status: reply.status }, 'chat request');
+      // Every open chat checks for news every few seconds: only a failed check is logged.
+      if (call.action !== 'changes' || reply.status !== 200) logger.info({ event: 'chat_request', ...call, ...file, status: reply.status }, 'chat request');
     } else if (route === 'detailsApi' && chatCall !== undefined) {
       logger.info({ event: 'details_request', ...chatCall, status: reply.status }, 'details request');
     } else if (route === 'page' || route === 'pageApi') {

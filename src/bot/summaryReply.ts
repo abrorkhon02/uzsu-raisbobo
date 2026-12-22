@@ -2,14 +2,14 @@ import type { Message } from 'grammy/types';
 import { logError } from '../logger';
 import { isPageId } from '../pages/answerPages';
 import { hasSummaryHeader, isForwardedSummary } from '../summaries/summaryPage';
-import { openFollowUp, type FollowUpContext, type FollowUpDeps } from './answerTurn';
+import { openFollowUp, type FollowUpDeps, type SummaryFollowUp } from './answerTurn';
 import { isForwarded } from './attachments';
 
 /**
  * What a private message replies to: no summary at all, a summary whose page opens for the asker now, or one with no page
  * that opens, whose text must not reach the turn.
  */
-export type SummaryReplyTo = { kind: 'none' } | { kind: 'closed' } | { kind: 'follows'; followUp: FollowUpContext };
+export type SummaryReplyTo = { kind: 'none' } | { kind: 'closed' } | { kind: 'follows'; followUp: SummaryFollowUp };
 
 /**
  * Judges the reply of a private message. Telegram hands over a copy of the replied text whatever became of the asker's
@@ -30,7 +30,7 @@ export async function summaryReply(deps: FollowUpDeps, message: Message, botId: 
     if (page !== null) {
       if (page.kind !== 'summary') return { kind: 'none' };
       const followUp = await openFollowUp(deps, askerId, page.id, deps.clock);
-      return followUp === null ? { kind: 'closed' } : { kind: 'follows', followUp };
+      return followUp?.kind !== 'summary' ? { kind: 'closed' } : { kind: 'follows', followUp };
     }
     return { kind: headed && !(row !== null && hasSummaryHeader(row.text)) ? 'closed' : 'none' };
   } catch (error) {

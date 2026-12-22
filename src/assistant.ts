@@ -64,19 +64,16 @@ export const REACTION_RULE = `You may react to the person's message below with o
 export type Reply =
   | { kind: 'fixed'; text: string; record?: false }
   | { kind: 'model'; text: string; sources: AnswerSource[]; turnUrls: ReadonlySet<string>; reaction?: Reaction; code?: true; fixed?: true }
-  | SummaryReply;
+  | SummaryReply
+  | SummaryLine;
 
 /**
- * A chat summary, or a line about one (a denial, a failure, a list of ambiguous keys), with where it came from and whom it
- * concerns, so delivery can judge it on its own: its text is never kept in chat memory. `targetIds` are the chats whose content or keys
- * the text discloses; empty for a line that discloses none. `placement` is `private` when the asker gets it in their own
- * private chat and the asking group only a pointer.
+ * What a chat summary and a line about one share: where it came from and whom it concerns, so delivery can judge it on
+ * its own. `targetIds` are the chats whose content or keys the text discloses; empty for a line that discloses none.
+ * `placement` is `private` when the asker gets it in their own private chat and the asking group only a pointer.
  */
-export interface SummaryReply {
-  kind: 'summary';
+interface SummaryOutcome {
   text: string;
-  /** Only on a real summary: what its row says in place of its text. A denial, a failure and a list of keys have none, and get no page. */
-  about?: SummaryAbout;
   askerId: number;
   originId: number;
   rank: AnswerRank;
@@ -84,6 +81,17 @@ export interface SummaryReply {
   placement: 'here' | 'private';
   /** The line the asking group gets when the private send failed for another reason than a blocked chat. */
   failedText: string;
+}
+
+/** A chat summary: its text is never kept in chat memory, and `about` is what its row says instead. */
+export interface SummaryReply extends SummaryOutcome {
+  kind: 'summary';
+  about: SummaryAbout;
+}
+
+/** A line about a summary that was not made: a denial, a failure or a list of ambiguous keys. It gets no page and no row. */
+export interface SummaryLine extends SummaryOutcome {
+  kind: 'summary_line';
 }
 
 export interface ModelChoice {
@@ -763,7 +771,7 @@ export class Assistant {
     searched: boolean,
     refusedLinear: ReadonlySet<number>,
     turnUrls: Set<string>,
-  ): Promise<Anthropic.ToolResultBlockParam[] | { final: string; record?: false } | { summary: SummaryReply } | { code: string; fixed?: true } | null> {
+  ): Promise<Anthropic.ToolResultBlockParam[] | { final: string; record?: false } | { summary: SummaryReply | SummaryLine } | { code: string; fixed?: true } | null> {
     const results: Anthropic.ToolResultBlockParam[] = [];
     const fileTurn: FileTurn = !searched && turn.context.turn?.onlyRepliedFiles === true ? 'replied' : 'other';
     // Read per call: a file opened by one call limits the calls after it.
@@ -934,7 +942,7 @@ export class Assistant {
    * chats goes privately when asked in a group. No model round ever reads the
    * summary.
    */
-  private async askSummary(input: unknown, turn: Turn): Promise<ToolOutcome | { summary: SummaryReply } | null> {
+  private async askSummary(input: unknown, turn: Turn): Promise<ToolOutcome | { summary: SummaryReply | SummaryLine } | null> {
     const fail = (error: string) => ({ content: JSON.stringify({ error }), isError: true });
     const parsed = inputSchemas.summarize_chat.safeParse(input ?? {});
     if (!parsed.success) return fail(`invalid input: ${parsed.error.issues.map((issue) => issue.message).join('; ')}`);
@@ -945,10 +953,10 @@ export class Assistant {
     const failedText = this.fixed('failed');
     const rank: AnswerRank = isExec ? 'exec' : turn.context.tier === 'member' && turn.context.officer === true ? 'officer' : 'member';
     // The reply is only typed here; delivery sends it, re-checking the asker's standing and summary scope on every attempt.
-    const summaryReply = (text: string, placement: 'here' | 'private', targetIds: readonly number[] = [], about?: SummaryAbout): { summary: SummaryReply } => ({
-      summary: { kind: 'summary', text, ...(about === undefined ? {} : { about }), askerId, originId: currentChatId, rank, targetIds, placement, failedText },
+    const concerns = { askerId, originId: currentChatId, rank, failedText };
+    const outcome = (text: string, elsewhere: boolean, targetIds: readonly number[] = []): { summary: SummaryLine } => ({
+      summary: { kind: 'summary_line', text, targetIds, placement: elsewhere ? 'private' : 'here', ...concerns },
     });
-    const outcome = (text: string, elsewhere: boolean): { summary: SummaryReply } => summaryReply(text, elsewhere ? 'private' : 'here');
     let roles: Awaited<ReturnType<typeof loadSummaryRoles>>;
     try {
       roles = await loadSummaryRoles(store, register, askerId);
@@ -983,7 +991,7 @@ export class Assistant {
       const list = this.summaryFilter(
         `That matches more than one chat you can summarise: ${resolution.keys.join(', ')}. Name the one you mean by its key.`,
       );
-      return summaryReply(list, currentChatId >= 0 ? 'here' : 'private', resolution.chatIds);
+      return outcome(list, currentChatId < 0, resolution.chatIds);
     }
     const target = resolution.target;
     const placement = summaryPlacement({ currentChatId, askerId, targetChatId: target.chatId });
@@ -992,7 +1000,7 @@ export class Assistant {
     if (targetGroup === undefined || !(await canSummarise(targetGroup))) return outcome(SUMMARY_DENIED, elsewhere);
     if ((register.memory?.exclude ?? []).includes(target.chatId)) return outcome(SUMMARY_DENIED, elsewhere);
     const reachable = this.options.probeChat === undefined ? true : await this.options.probeChat(target.chatId).catch(() => false);
-    if (!reachable) return summaryReply(SUMMARY_UNREACHABLE, placement, [target.chatId]);
+    if (!reachable) return { summary: { kind: 'summary_line', text: SUMMARY_UNREACHABLE, targetIds: [target.chatId], placement, ...concerns } };
     const includeExec = isExec && (placement === 'private' || currentChatId === askerId);
     let material: SummaryMaterial;
     try {
@@ -1013,7 +1021,7 @@ export class Assistant {
     const title = redact(target.title ?? (await this.storedTitle(target.chatId)) ?? UNTITLED_CHAT);
     const text = this.summaryText(title, summary);
     if (containsEmail(text)) return outcome(failedText, elsewhere);
-    return summaryReply(text, placement, [target.chatId], { title, period: summaryPeriod(material.from, material.to) });
+    return { summary: { kind: 'summary', text, about: { title, period: summaryPeriod(material.from, material.to) }, targetIds: [target.chatId], placement, ...concerns } };
   }
 
   /** The stored title of a chat; undefined when there is none or it cannot be read, which costs no summary. */

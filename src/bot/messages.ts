@@ -1,18 +1,16 @@
-import { Composer, GrammyError, type InlineKeyboard } from 'grammy';
+import { Composer, type InlineKeyboard } from 'grammy';
 import type { Message, MessageEntity, UserFromGetMe } from 'grammy/types';
 import { TIER_RANK, type Access, type Tier } from '../access';
 import { accessSummary } from '../accessRegister';
-import { MAX_MESSAGE_CHARS, type Assistant, type Reply, type SummaryReply } from '../assistant';
+import { MAX_MESSAGE_CHARS, type Assistant, type Reply } from '../assistant';
 import { sendBrief } from '../brief/send';
 import type { BriefProvider } from '../brief/types';
 import { berlinDate, type Clock } from '../clock';
 import { assistantHelp, line, whatsNewPageFor } from '../copy';
 import { FILE_QUESTION, MAX_TURN_BYTES, type AttachedFile } from '../model/files';
 import { CODE_WITHHELD_NOTICE, withholdAnswer } from '../code/agent';
-import { capDetails, parseAnswer, type AnswerSource } from '../format/answer';
 import { sendHtmlPart } from '../format/deliver';
-import { toPlainText } from '../format/html';
-import { askerLinkSet, filterPlainLinks, unaskedPolicy, withBotUsername, type LinkPolicy, type TelegramTargets } from '../format/links';
+import { askerLinkSet, withBotUsername, type LinkPolicy, type TelegramTargets } from '../format/links';
 import { splitHtml } from '../format/split';
 import { logError, type Logger } from '../logger';
 import type { ChatMemory } from '../memory/chatMemory';
@@ -27,18 +25,19 @@ import { resolveStatusReply, type StatusAudience, type StatusReply } from '../st
 import type { AnswerRank, MemberRequestOutcome, Store } from '../store/types';
 import type { SpendLedger } from '../model/spend';
 import type { Transcriber } from '../model/transcribe';
-import { SUMMARY_PRIVATELY, SUMMARY_SEND_FAILED } from '../summaries/chatSummaries';
-import { isForwardedSummary, SUMMARY_FOLLOW_UP_HEADER, SUMMARY_FOLLOW_UP_LINE, SUMMARY_FORWARD_MARKER, summaryLine } from '../summaries/summaryPage';
-import { TELEGRAM_MAX_TEXT, truncate, type Pick, type Sleep, safeFirstName } from '../text';
+import { isForwardedSummary, SUMMARY_FORWARD_MARKER } from '../summaries/summaryPage';
+import { truncate, type Pick, type Sleep, safeFirstName } from '../text';
 import { closePings, newTurnPings, noteMeetLinks, type TurnFacts } from '../tools/runner';
 import type { KeyedLock } from '../keyedLock';
 import { createLiveStatus, type LiveStatusHandle } from './liveStatus';
 import type { GroupAnswers } from './answers';
-import { askAssistant, followUpBlock, SILENT_STATUS, type FollowUpContext } from './answerTurn';
-import type { AnswerDelivery, DeliveryPlacement, DeliveryRequest, DeliveryResult, OriginAudience, PrivateAudience } from './answerDelivery';
-import { keepAnswer, type KeepDeps, type KeepRow, type KeepSummary } from './keepAnswer';
+import { askAssistant, followUpBlock, SILENT_STATUS } from './answerTurn';
+import type { AnswerDelivery } from './answerDelivery';
+import { keepAnswer } from './keepAnswer';
+import { sendSummaryAnswer, summarySender } from './summarySender';
+import { audienceOf, keepDeps, keepRow, placementOf, rethrow, sender, sourced, storeRow, type Turn } from './turn';
 import { summaryReply } from './summaryReply';
-import { ChatFiles, type ChatTurnFiles } from './chatFiles';
+import { ChatFiles } from './chatFiles';
 import { fitLoaded, fitTurn, type TurnLimit } from './fitFiles';
 import { candidateOf, isForwardedCopy, carriesFile, cutNotes, declaredBytes, isStill, leftOutLine, precheck, prepareFile, prepareStill, requestCandidate, stillNote, totalBytesRefusal, VOICE_MARKER, memoryText, forwardLabel, isForwarded, isUploadedVideo, type Candidate, type FileFetcher } from './attachments';
 import { carriesVoice, hearVoice, memberVoiceGate, requestVoice, voiceOf, type VoiceCandidate, type VoiceGate } from './voice';
@@ -742,7 +741,7 @@ interface Launch {
 }
 
 /** A recording of a turn, before it is downloaded. */
-interface VoiceItem {
+export interface VoiceItem {
   candidate: VoiceCandidate;
   message: Message;
   ctx: BotContext;
@@ -753,7 +752,7 @@ interface VoiceItem {
 }
 
 /** A question and the answer it got, kept to compare the next message of the same person against. */
-interface Exchange {
+export interface Exchange {
   question: string;
   answer: string;
   at: number;
@@ -773,45 +772,6 @@ export const NO_CHANGE = '[[no-change]]';
 
 /** The question of a burst that holds only what the sender forwarded. */
 export const FORWARD_QUESTION = 'What is this? Summarize what was forwarded.';
-
-/** One addressed message and where its answer goes. */
-interface Turn {
-  ctx: BotContext;
-  options: MessageHandlerOptions;
-  placement: Placement;
-  key: string;
-  text: string;
-  /** The web addresses the asker linked in their own messages of the turn; the answer may show them clickable. */
-  askerLinks: ReadonlySet<string>;
-  isPrivate: boolean;
-  chat: { id: number; type: string };
-  /** Who asked and in which tier: the key space the answer is stored under. */
-  asker: { id: number; tier: 'exec' | 'member'; rank: AnswerRank };
-  replyContext: string | null;
-  facts: TurnFacts;
-  /** The turn's question, answers and cards being stored; the turn ends only when they are done, so the next turn's window holds them. */
-  stored: Promise<void>[];
-  /** The files the question carries or replies to, before they are downloaded; one for a single message, several for an album. */
-  candidates: Candidate[];
-  /** The files the turn may open besides; undefined in a group. */
-  files: ChatTurnFiles | undefined;
-  /** The recordings the question carries or replies to, before they are downloaded. */
-  voices: VoiceItem[];
-  /** The forwarded texts of the burst, labelled as data. */
-  forwarded: string[];
-  /** The burst began while an earlier turn of this person was running. */
-  followUp: boolean;
-  /** The answered exchanges of the conversations, shared by all turns. */
-  exchanges: Map<string, Exchange>;
-  /** The question and answer of the turn this follow-up is compared with; set when the turn runs. */
-  prior?: Exchange | undefined;
-  /** The summary page the question follows, checked for the asker; the answer is then kept as a summary of the same chats. */
-  followed?: FollowUpContext | undefined;
-  /** What the turn's model answer showed, part by part. */
-  answered: string[];
-  /** The status ask reply context of the turn, read when the turn is answered; null when it does not reply to an ask. */
-  statusReply: (audience: () => Promise<StatusAudience>) => Promise<StatusReply>;
-}
 
 /** The line that refuses a turn replying to a forwarded copy of a chat's file the asker may not read now, or null. */
 async function refusedCopyLine(turn: Turn): Promise<string | null> {
@@ -936,180 +896,6 @@ export function turnFacts(message: Message): TurnFacts {
     chatTitle: title,
     ...(reply !== undefined && reply.forum_topic_created === undefined ? { replyTo: { messageId: reply.message_id, date: new Date(reply.date * 1000), topicId: replyTopicId(message, reply), fromBot: reply.from?.is_bot === true } } : {}),
   };
-}
-
-/** What is kept of the turn's answers: pages go to the store, rows to the chat memory. */
-function keepDeps(turn: Turn): KeepDeps {
-  const { options } = turn;
-  return { store: options.store, memory: options.memory, logger: options.logger, clock: options.clock };
-}
-
-/** The exchange the turn's answer rows belong to. */
-function keepRow(turn: Turn): KeepRow {
-  const { placement, asker, facts } = turn;
-  return { chatId: placement.chatId, threadId: placement.threadId ?? null, chatTitle: facts.chatTitle, replyTo: facts.messageId, askerId: asker.id };
-}
-
-/**
- * Stores a sent answer's row beside the reply, so a slow database never holds the next part; the turn waits for it
- * before it ends. Never throws.
- */
-function storeRow(turn: Turn, work: Promise<void>): void {
-  turn.stored.push(work.catch((error: unknown) => logError(turn.options.logger, error, 'memory_record_failed')));
-}
-
-/** Who a turn's replies are for: the asker in their private chat, or the group the turn came from, at the rank the turn was admitted under. */
-function audienceOf(turn: Turn): PrivateAudience | OriginAudience {
-  const { asker, chat } = turn;
-  return turn.isPrivate ? { kind: 'private', userId: asker.id, rank: asker.rank } : { kind: 'origin', askerId: asker.id, chatId: chat.id, rank: asker.rank };
-}
-
-/** The chats whose files the turn holds, for what is kept or shown of its answer. */
-function sourced(turn: Turn): { sourceChats?: readonly number[] } {
-  const chats = turn.files?.sourceChats() ?? [];
-  return chats.length === 0 ? {} : { sourceChats: chats };
-}
-
-function placementOf(turn: Turn): DeliveryPlacement {
-  const { threadId, replyTo } = turn.placement;
-  return { ...(threadId === undefined ? {} : { threadId }), ...(replyTo === undefined ? {} : { replyTo }) };
-}
-
-/** A send Telegram failed is rethrown after what did go out is recorded, as a thrown send always was. */
-function rethrow(result: DeliveryResult): void {
-  if (result.error === undefined) return;
-  throw result.error instanceof Error ? result.error : new Error('telegram send failed');
-}
-
-/** Sends a reply in parts, each through the delivery authority; null sends nothing. A canned line is sent with `record` false and is not stored. */
-function sender(turn: Turn, record = true): (reply: string | null) => Promise<void> {
-  return async (reply) => {
-    if (reply === null) return;
-    const kept = await keepAnswer(keepDeps(turn), { tier: turn.asker.tier, rank: turn.asker.rank, page: null, row: record ? keepRow(turn) : null });
-    const result = await turn.options.delivery.deliver({ audience: audienceOf(turn), payload: { kind: 'text', text: reply }, placement: placementOf(turn) });
-    for (const { messageId, text } of result.acknowledged) {
-      if (!turn.isPrivate) turn.options.answers?.add(turn.placement.chatId, messageId);
-      storeRow(turn, kept.record(messageId, text, false));
-    }
-    rethrow(result);
-  };
-}
-
-/** A chat summary, or an answer drawn from one, as the private chat gets it. */
-interface SummaryMessage {
-  markdown: string;
-  /** The line that opens the message when the text has no header of its own, so the message is known for a summary when it comes back. */
-  header?: string;
-  /** What goes out when there is no page: one plain message. */
-  plain: string;
-  keep: KeepSummary;
-  links: LinkPolicy;
-  sources: readonly AnswerSource[];
-}
-
-/**
- * Sends a summary to its asker's private chat, wherever it was asked, as the first part of its page with the page button,
- * re-checking the summary scope on every attempt. Without a page the text goes out as one plain message and leaves no row.
- * The page belongs to the chat the question was asked in, so it closes with the asker's standing there; the row is one of
- * the private chat, and stands alone there when the question is in a group. The caller judges the outcome.
- */
-async function sendSummary(turn: Turn, message: SummaryMessage): Promise<DeliveryResult> {
-  const { ctx, options, placement, asker } = turn;
-  const { keep, links, sources } = message;
-  const { pages } = options;
-  const kept = await keepAnswer(keepDeps(turn), {
-    tier: asker.tier,
-    rank: asker.rank,
-    summary: keep,
-    page:
-      pages === undefined
-        ? null
-        : {
-            markdown: message.markdown,
-            links,
-            chatId: placement.chatId,
-            askerId: asker.id,
-            threadId: null,
-            posted: false,
-            question: turn.text,
-            link: (id) => pageLink({ origin: pages.origin, shortName: pages.shortName, botUsername: ctx.me.username, id, isPrivate: true }),
-          },
-    row: turn.isPrivate ? keepRow(turn) : { chatId: asker.id, threadId: null, chatTitle: null, replyTo: null, askerId: asker.id },
-  });
-  const page = kept.page;
-  const result = await options.delivery.deliver({
-    audience: { kind: 'summary', askerId: asker.id, originId: placement.chatId, targetIds: keep.sourceChatIds, rank: asker.rank },
-    payload:
-      page?.button === undefined
-        ? { kind: 'summary', text: capDetails(message.plain, TELEGRAM_MAX_TEXT) }
-        : {
-            kind: 'answer',
-            text: message.markdown,
-            sources,
-            tier: asker.tier,
-            ...(options.memberVisible ? { memberVisible: options.memberVisible } : {}),
-            links,
-            paged: { summary: message.header === undefined ? page.summary : `${message.header}\n\n${page.summary}`, button: page.button },
-          },
-    placement: turn.isPrivate ? placementOf(turn) : {},
-  });
-  if (result.button.state === 'sent') storeRow(turn, kept.record(result.button.messageId, '', true));
-  return result;
-}
-
-/** Sends the answer to a question that followed a summary page; nothing goes out once that page closed for the asker. */
-async function sendSummaryAnswer(turn: Turn, followed: FollowUpContext, text: string, links: LinkPolicy, sources: readonly AnswerSource[]): Promise<boolean> {
-  if (!(await followed.stillOpen()) || followed.expired()) return false;
-  const { summary, details } = parseAnswer(text, turn.asker.tier, Infinity);
-  const whole = details === null ? summary : `${summary}\n\n${details}`;
-  const result = await sendSummary(turn, {
-    markdown: whole,
-    header: SUMMARY_FOLLOW_UP_HEADER,
-    plain: `${SUMMARY_FOLLOW_UP_HEADER}\n\n${filterPlainLinks(toPlainText(whole), links)}`,
-    keep: { line: SUMMARY_FOLLOW_UP_LINE, sourceChatIds: followed.sourceChatIds ?? [] },
-    links,
-    sources,
-  });
-  rethrow(result);
-  return result.state === 'complete';
-}
-
-/**
- * Sends a chat summary, or a line about one, through the delivery authority with its provenance: a summary or a list of
- * keys goes under a summary audience, which re-checks the asker's standing and summary scope on every attempt; a line that
- * discloses no chat goes to the origin or to the asker privately. A private send is announced in the asking group only
- * once Telegram confirmed it. A stopped delivery says nothing. A summary that goes to the private chat goes out with its
- * page (`sendSummary`); one shown in the group it is about is plain text and leaves no row anywhere. The text of a summary
- * is never kept in chat memory.
- */
-async function summarySender(turn: Turn, reply: SummaryReply): Promise<void> {
-  const { options } = turn;
-  const here = reply.placement === 'here';
-  const { about } = reply;
-  const paged = about !== undefined && (turn.isPrivate || !here);
-  const send = (): Promise<DeliveryResult> => {
-    if (!paged) return options.delivery.deliver(request());
-    const links = unaskedPolicy(withBotUsername(options.linkTargets, turn.ctx.me.username));
-    return sendSummary(turn, { markdown: reply.text, plain: reply.text, keep: { line: summaryLine(about), sourceChatIds: reply.targetIds }, links, sources: [] });
-  };
-  const request = (): DeliveryRequest => {
-    const placement = here ? placementOf(turn) : {};
-    if (reply.targetIds.length > 0) {
-      return { audience: { kind: 'summary', askerId: reply.askerId, originId: reply.originId, targetIds: reply.targetIds, rank: reply.rank }, payload: { kind: 'summary', text: reply.text }, placement };
-    }
-    const audience = here ? audienceOf(turn) : ({ kind: 'private', userId: reply.askerId, rank: reply.rank } satisfies PrivateAudience);
-    return { audience, payload: { kind: 'text', text: reply.text }, placement };
-  };
-  const result = await send();
-  if (here) {
-    for (const { messageId } of result.acknowledged) if (!turn.isPrivate) options.answers?.add(turn.placement.chatId, messageId);
-    rethrow(result);
-    return;
-  }
-  const note = sender(turn, false);
-  if (result.state === 'complete' && result.acknowledged.length > 0) return note(SUMMARY_PRIVATELY);
-  if (result.state === 'failed') return note(result.error instanceof GrammyError && result.error.error_code === 403 ? SUMMARY_SEND_FAILED : reply.failedText);
-  if (result.state === 'unknown') return note(reply.failedText);
 }
 
 /** Sends one message written in the bot's own HTML (a start line, the access summary), split to Telegram's limit; the first part refused stops the rest. */

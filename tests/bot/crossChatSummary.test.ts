@@ -18,7 +18,7 @@ import type { StructureRoleInput } from '../../src/store/types';
 import { text, tool } from '../helpers/fakeModel';
 import { createHarness, GROUP_ID, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
 import { MemoryStore } from '../helpers/memoryStore';
-import { BOT_MENTION, groupChat, groupText, photoMessage, privateText } from '../helpers/telegram';
+import { BOT_MENTION, groupText, photoMessage, privateText } from '../helpers/telegram';
 
 afterAll(async () => {
   if (usingPrisma()) await testPrisma().$disconnect();
@@ -28,6 +28,15 @@ const DE_INFOCOM = -1001000000701;
 const UK_INFOCOM = -1001000000702;
 const DE_OPS = -1001000000703;
 const UNTAGGED = -1001000000704;
+
+/** What Telegram calls each group. */
+const TITLES: Record<number, string> = {
+  [GROUP_ID]: 'Superheroes',
+  [DE_INFOCOM]: 'Infocom Germany',
+  [UK_INFOCOM]: 'Infocom Britain',
+  [DE_OPS]: 'Operations Germany',
+  [UNTAGGED]: 'Newcomers',
+};
 
 function register(over: Partial<AccessRegister> = {}): AccessRegister {
   return {
@@ -47,6 +56,9 @@ function register(over: Partial<AccessRegister> = {}): AccessRegister {
     ...over,
   };
 }
+
+const titled = (chatId: number) => ({ id: chatId, type: 'supergroup' as const, title: TITLES[chatId]!, is_forum: true as const });
+const askedIn = (user: typeof TG.amina, chatId: number, message: string): Update => groupText(user, chatId, `${BOT_MENTION} ${message}`, { chat: titled(chatId) });
 
 let nextId = 500_000;
 
@@ -122,7 +134,7 @@ async function aminaInfocomExec(h: Harness): Promise<void> {
 /** Asks in a group; the asker writes there, so Telegram counts them a member of it unless the test set their status. */
 async function askGroup(h: Harness, user: typeof TG.amina, chatId: number, message: string): Promise<void> {
   if (!h.tg.hasStatus(chatId, user.id)) h.tg.setStatus(chatId, user.id, 'member');
-  await h.send(groupText(user, chatId, `${BOT_MENTION} ${message}`));
+  await h.send(askedIn(user, chatId, message));
 }
 
 const summaryRequests = (h: Harness) => h.model.requests.filter((request) => request.system === SUMMARY_SYSTEM);
@@ -216,7 +228,7 @@ describe('summaries of other chats: access', () => {
     await askGroup(h, TG.member, DE_INFOCOM, 'what happened in DE Infocom?');
 
     expect(summaryRequests(h)).toHaveLength(1);
-    expect(h.tg.textsTo(DE_INFOCOM).at(-1)).toBe('Summary of Superheroes:\n\nThe restricted member plan.');
+    expect(h.tg.textsTo(DE_INFOCOM).at(-1)).toBe('Summary of Infocom Germany:\n\nThe restricted member plan.');
 
     // Restricted without is_member, the officer can no longer write there, so the next ask comes from another group.
     h.tg.setStatus(DE_INFOCOM, TG.member.id, 'restricted-out');
@@ -268,7 +280,7 @@ describe('summaries of other chats: access', () => {
     await askGroup(h, TG.bek, DE_INFOCOM, 'what happened in DE Infocom?');
 
     expect((await h.rawStore.listStructureRoles('UK')).map((row) => row.registerPersonId)).toEqual([holder!.id]);
-    expect(h.tg.textsTo(DE_INFOCOM).at(-1)).toBe('Summary of Superheroes:\n\nThe plan was agreed.');
+    expect(h.tg.textsTo(DE_INFOCOM).at(-1)).toBe('Summary of Infocom Germany:\n\nThe plan was agreed.');
   });
 
   it('denies a plain member with no role', async () => {
@@ -502,7 +514,7 @@ describe('summaries of other chats: placement', () => {
 
     await askGroup(h, TG.amina, DE_INFOCOM, 'what happened in DE Infocom?');
 
-    expect(h.tg.textsTo(DE_INFOCOM).at(-1)).toBe('Summary of Superheroes:\n\nThe plan.');
+    expect(h.tg.textsTo(DE_INFOCOM).at(-1)).toBe('Summary of Infocom Germany:\n\nThe plan.');
   });
 
   it('answers here in the asker private chat', async () => {
@@ -524,7 +536,7 @@ describe('summaries of other chats: placement', () => {
 
     await askGroup(h, TG.amina, DE_INFOCOM, 'what happened in DE Infocom?');
 
-    expect(h.tg.textsTo(DE_INFOCOM).at(-1)).toBe('Summary of Superheroes:\n\nThe zebrasummary was agreed.');
+    expect(h.tg.textsTo(DE_INFOCOM).at(-1)).toBe('Summary of Infocom Germany:\n\nThe zebrasummary was agreed.');
     const rows = await h.rawStore.searchChatMessages({
       chatIds: [DE_INFOCOM],
       terms: ['zebrasummary'],
@@ -548,7 +560,7 @@ describe('summaries of other chats: placement', () => {
     await askGroup(h, TG.amina, DE_INFOCOM, 'what happened in DE Infocom?');
 
     const delivered = h.tg.textsTo(DE_INFOCOM).at(-1)!;
-    expect(delivered).toContain('Summary of Superheroes:');
+    expect(delivered).toContain('Summary of Infocom Germany:');
     expect(delivered).toContain('Pay at');
     expect(delivered).not.toContain('https://evil.example/pay');
     expect(delivered).not.toContain('@treasurer');
@@ -941,7 +953,7 @@ describe('summaries of other chats: material and redaction', () => {
       return roles;
     });
 
-    await h.send(groupText(TG.amina, DE_OPS, `${BOT_MENTION} what happened in DE Infocom?`));
+    await h.send(askedIn(TG.amina, DE_OPS, 'what happened in DE Infocom?'));
 
     expect(loads).toBe(2);
     expect(h.tg.textsTo(TG.amina.id)).toEqual([]);
@@ -978,7 +990,7 @@ describe('summaries of other chats: material and redaction', () => {
 
     expect(summaryRequests(h)).toHaveLength(1);
     expect(await h.rawStore.memberRequestsUsed(TG.member.id, berlinDate(h.now.value))).toBe(1);
-    expect(h.tg.textsTo(DE_INFOCOM).at(-1)).toBe('Summary of Superheroes:\n\nThe plan.');
+    expect(h.tg.textsTo(DE_INFOCOM).at(-1)).toBe('Summary of Infocom Germany:\n\nThe plan.');
 
     h.model.script(tool('summarize_chat', { chat: 'DE Infocom' }));
     await askGroup(h, TG.member, DE_INFOCOM, 'what happened in DE Infocom again?');
@@ -1010,7 +1022,7 @@ describe('summaries of other chats: the asking turn is left out of the material'
     h.tg.addFile('a3', Buffer.from('fake-jpeg-3'));
     h.model.script(tool('summarize_chat', { chat: 'DE Infocom' }), text('The plan.'));
     h.tg.setStatus(DE_INFOCOM, TG.amina.id, 'member');
-    const chat = groupChat(DE_INFOCOM);
+    const chat = titled(DE_INFOCOM);
     const sizes = (id: string) => [{ id, size: 11, width: 800 }];
     await h.deliver(dated(h, photoMessage(TG.amina, chat, sizes('a1'), 'ALBUM-SIBLING-ONE', { media_group_id: 'album-ask' })));
     await h.deliver(dated(h, photoMessage(TG.amina, chat, sizes('a2'), 'ALBUM-SIBLING-TWO', { media_group_id: 'album-ask' })));
@@ -1024,7 +1036,7 @@ describe('summaries of other chats: the asking turn is left out of the material'
     expect(input).not.toContain('ALBUM-SIBLING-ONE');
     expect(input).not.toContain('ALBUM-SIBLING-TWO');
     expect(input).not.toContain('ALBUM-ASKING-CAPTION');
-    expect(h.tg.textsTo(DE_INFOCOM).at(-1)).toBe('Summary of Superheroes:\n\nThe plan.');
+    expect(h.tg.textsTo(DE_INFOCOM).at(-1)).toBe('Summary of Infocom Germany:\n\nThe plan.');
   });
 });
 
@@ -1112,7 +1124,7 @@ describe('I1.4 a summary waited out after a 429 is judged again before it goes o
     const h = await inPlace();
     h.duringSleep(() => h.tg.setStatus(DE_INFOCOM, TG.amina.id, 'left'));
 
-    await h.send(groupText(TG.amina, DE_INFOCOM, `${BOT_MENTION} what happened in DE Infocom?`));
+    await h.send(askedIn(TG.amina, DE_INFOCOM, 'what happened in DE Infocom?'));
 
     expect(h.sleeps).toEqual([WAIT * 1000]);
     expect(everyText(h)).not.toContain('zebrasummary');
@@ -1122,10 +1134,10 @@ describe('I1.4 a summary waited out after a 429 is judged again before it goes o
   it('posts the in-place summary after the wait when access continues', async () => {
     const h = await inPlace();
 
-    await h.send(groupText(TG.amina, DE_INFOCOM, `${BOT_MENTION} what happened in DE Infocom?`));
+    await h.send(askedIn(TG.amina, DE_INFOCOM, 'what happened in DE Infocom?'));
 
     expect(h.sleeps).toEqual([WAIT * 1000]);
-    expect(h.tg.textsTo(DE_INFOCOM)).toEqual(['Summary of Superheroes:\n\nThe zebrasummary was agreed.']);
+    expect(h.tg.textsTo(DE_INFOCOM)).toEqual(['Summary of Infocom Germany:\n\nThe zebrasummary was agreed.']);
     expect(await summaryRows(h)).toEqual([]);
   });
 
@@ -1134,7 +1146,7 @@ describe('I1.4 a summary waited out after a 429 is judged again before it goes o
     h.duringSleep(() => setRoles(h, 'DE', []));
     h.tg.setStatus(DE_OPS, TG.amina.id, 'member');
 
-    await h.send(groupText(TG.amina, DE_OPS, `${BOT_MENTION} what happened in DE Infocom?`));
+    await h.send(askedIn(TG.amina, DE_OPS, 'what happened in DE Infocom?'));
 
     expect(h.sleeps).toEqual([WAIT * 1000]);
     expect(h.tg.textsTo(DE_OPS)).toEqual([]);
@@ -1147,7 +1159,7 @@ describe('I1.4 a summary waited out after a 429 is judged again before it goes o
     const h = await crossGroup();
     h.tg.setStatus(DE_OPS, TG.amina.id, 'member');
 
-    await h.send(groupText(TG.amina, DE_OPS, `${BOT_MENTION} what happened in DE Infocom?`));
+    await h.send(askedIn(TG.amina, DE_OPS, 'what happened in DE Infocom?'));
 
     expect(h.sleeps).toEqual([WAIT * 1000]);
     expect(h.tg.textsTo(TG.amina.id)).toEqual(['Summary of the chat:\n\nThe zebrasummary was agreed.']);

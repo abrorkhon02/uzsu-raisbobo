@@ -804,6 +804,13 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     return Promise.resolve(found);
   }
 
+  chatMark(chatId: number, since: Date): Promise<string> {
+    const rows = [...this.chatMessages]
+      .filter(([, message]) => message.chatId === chatId && message.threadId === null && message.date >= since)
+      .map(([key, message]) => `${message.messageId}:${message.revision ?? 0}:${this.chatReactions.get(key) ?? ''}`);
+    return Promise.resolve(rows.sort().join(','));
+  }
+
   purgeChatMessages(before: Date): Promise<number> {
     let purged = 0;
     for (const [key, message] of this.chatMessages) {

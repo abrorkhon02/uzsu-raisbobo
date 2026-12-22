@@ -757,7 +757,13 @@ export type AnswerRank = 'exec' | 'officer' | 'member';
 export type PageTier = AnswerRank;
 
 /** A long model answer stored as a page; the id is the only public handle. */
-export interface AnswerPage {
+/**
+ * What a page holds and the chats it was drawn from. A page drawn from files of chats opens only while its reader may
+ * read them all; a summary page names every chat it summarises and opens only while its asker may summarise them all.
+ */
+export type PageOrigin = { kind?: undefined; sourceChatIds?: readonly number[] } | { kind: 'summary'; sourceChatIds: readonly number[] };
+
+export type AnswerPage = PageOrigin & {
   /** 128 random bits in base64url (22 characters). */
   id: string;
   chatId: number;
@@ -770,15 +776,8 @@ export interface AnswerPage {
   question: string;
   /** The full model answer, summary and details. */
   markdown: string;
-  /** `summary` for a page made from a chat summary; absent for every other page. It decides what the page asks of its source chats. */
-  kind?: 'summary';
-  /**
-   * The chats the answer was drawn from, when there are any. A page drawn from files of chats opens only while its reader
-   * may read them all; a summary page names every chat it summarises and opens only while its asker may summarise them all.
-   */
-  sourceChatIds?: readonly number[];
   createdAt: Date;
-}
+};
 
 /** What is left of a deleted page: its id, its gate (the page's chat, asker and required tier) and when it went. */
 export interface AnswerPageTombstone {
@@ -1042,6 +1041,11 @@ export interface Store extends ReminderStore {
    * the exec tier.
    */
   chatContext(query: ChatContextQuery): Promise<ChatContextRow[]>;
+  /**
+   * An opaque mark of the chat's rows outside topics dated at or after `since`: it changes when a row is added, removed
+   * or edited, or its reaction changes.
+   */
+  chatMark(chatId: number, since: Date): Promise<string>;
   /** Deletes every message dated before `before`; returns the count. */
   purgeChatMessages(before: Date): Promise<number>;
   /**

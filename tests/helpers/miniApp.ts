@@ -22,6 +22,8 @@ export interface Request {
 export interface OpenOptions {
   /** The replies of each API path in order; the last one repeats, and a path without any answers 500. A promise holds its call open. */
   replies?: Record<string, Array<Reply | Promise<Reply>>>;
+  /** Paths answered by a function of the request's body, for a server whose state changes under an open page. */
+  serve?: Record<string, (body: Record<string, unknown>) => Reply | Promise<Reply>>;
   /** sessionStorage, shared between the pages of one Mini App session. */
   storage?: Map<string, string>;
   startParam?: string;
@@ -118,9 +120,10 @@ export async function openPage(shell: Shell, options: OpenOptions = {}) {
   vi.stubGlobal('cancelAnimationFrame', (frame: ReturnType<typeof setTimeout>) => clearTimeout(frame));
   vi.stubGlobal('navigator', { language: 'en-US', ...options.navigator });
   vi.stubGlobal('fetch', (url: string, init: { body: string; signal?: AbortSignal }) => {
-    requests.push({ path: url, body: JSON.parse(init.body) as unknown });
+    const body = JSON.parse(init.body) as Record<string, unknown>;
+    requests.push({ path: url, body });
     const queue = queues.get(url) ?? [];
-    const next = (queue.length > 1 ? queue.shift() : queue[0]) ?? { status: 500, body: null };
+    const next = options.serve?.[url]?.(body) ?? (queue.length > 1 ? queue.shift() : queue[0]) ?? { status: 500, body: null };
     const answered = Promise.resolve(next).then((reply) => ({ status: reply.status, json: () => Promise.resolve(reply.body) }));
     // As the real fetch does, a call whose signal aborts before its answer rejects.
     const aborted = new Promise<never>((_, reject) => init.signal?.addEventListener('abort', () => reject(new Error('aborted'))));
@@ -150,6 +153,11 @@ export async function openPage(shell: Shell, options: OpenOptions = {}) {
     navigations,
     storage,
     closes: () => closes,
+    /** An event of Telegram's own, such as `activated`. */
+    async telegram(name: string): Promise<void> {
+      for (const listener of events.get(name) ?? []) listener();
+      await flush();
+    },
     /** Types into a field: the focus goes there and the value changes. */
     async type(element: FakeElement, value: string): Promise<void> {
       element.focus();

@@ -10,7 +10,7 @@ import { pageExpired } from '../pages/answerPages';
 import { openAnswerPage } from '../pages/pageAccess';
 import type { Person } from '../people';
 import { safeUrl } from '../reminders/html';
-import type { AnswerRank, ChatReplyRef, MemberRequestOutcome, PageTier } from '../store/types';
+import type { AnswerRank, ChatReplyRef, MemberRequestOutcome, PageOrigin, PageTier } from '../store/types';
 import { closePings, newTurnPings, type TurnFacts } from '../tools/runner';
 import { attachUpload, cutNotes, leftOutLine, pagesRefusal, uploadMarker, uploadNotes, VOICE_MARKER, type FileRefusal, type UploadedFile } from './attachments';
 import { keepAnswer, type KeepInput, type KeepSummary, type KeptAnswer } from './keepAnswer';
@@ -56,23 +56,26 @@ export async function takeSlot(assistant: Pick<AnswerTurnDeps['assistant'], 'cla
   return outcome;
 }
 
-/** The earlier answer page a follow-up question continues: quoted to the model as context and the floor of the answer's rank. */
-export interface FollowUpContext {
+/**
+ * The earlier answer page a follow-up question continues: quoted to the model as context and the floor of the answer's
+ * rank. A page made of the follow-up's answer carries its chats on; after a summary page the answer is a summary too,
+ * and no quote of it is stored.
+ */
+export type FollowUpContext = PageOrigin & {
   /** The page's question. */
   question: string;
   /** The page's full answer. */
   markdown: string;
   /** The page's own tier: the follow-up answer's rank is at least this. */
   requiredTier: PageTier;
-  /** `summary` for the page of a chat summary: the answer is one too, and no quote of it is stored. */
-  kind?: 'summary';
-  /** The chats the page was drawn from: a page made of the follow-up's answer carries them on. */
-  sourceChatIds?: readonly number[];
   /** Whether the page still exists, has not expired and still opens for the asker, read fresh at admission. */
   stillOpen: () => Promise<boolean>;
   /** Whether the page has expired by now: a clock read with no I/O, so it can close a decision after its last fresh read. */
   expired: () => boolean;
-}
+};
+
+/** A follow-up of a summary page. */
+export type SummaryFollowUp = FollowUpContext & { kind: 'summary' };
 
 export type FollowUpDeps = Pick<MessageHandlerOptions, 'access' | 'store' | 'memory' | 'logger' | 'clock'>;
 
@@ -86,8 +89,7 @@ export async function openFollowUp(deps: Pick<FollowUpDeps, 'access' | 'store' |
     question: page.question,
     markdown: page.markdown,
     requiredTier: page.requiredTier,
-    ...(page.kind === undefined ? {} : { kind: page.kind }),
-    ...(page.sourceChatIds === undefined ? {} : { sourceChatIds: page.sourceChatIds }),
+    ...(page.kind === 'summary' ? { kind: page.kind, sourceChatIds: page.sourceChatIds } : page.sourceChatIds === undefined ? {} : { sourceChatIds: page.sourceChatIds }),
     stillOpen: async () => (await open()).kind === 'open',
     expired: () => pageExpired(page.createdAt, now()),
   };
@@ -109,6 +111,8 @@ export interface AnswerTurnInput {
   followUp?: FollowUpContext;
   /** The message this web chat question replies to, already validated by the caller; the quote reaches the model as data only. */
   reply?: ChatReplyRef;
+  /** Told the id of the question's row and of the answer's row, each before that row is stored. */
+  onRow?: (messageId: number) => void;
 }
 
 export interface AnswerTurnAnswer {
@@ -163,14 +167,17 @@ export function followUpBlock(followUp: FollowUpContext): string {
 }
 
 /** How the answer to a follow-up is kept: an answer drawn from a summary page is a summary of the same chats. */
-export function followUpKeep(followUp: Pick<FollowUpContext, 'kind' | 'sourceChatIds'> | undefined): Pick<KeepInput, 'summary'> {
-  return followUp?.kind === 'summary' ? { summary: { line: SUMMARY_FOLLOW_UP_LINE, sourceChatIds: followUp.sourceChatIds ?? [] } } : {};
+export function followUpKeep(followUp: PageOrigin | undefined): Pick<KeepInput, 'summary'> {
+  return followUp?.kind === 'summary' ? { summary: { line: SUMMARY_FOLLOW_UP_LINE, sourceChatIds: followUp.sourceChatIds } } : {};
 }
 
 /** The quoted text of a web chat reply, given to the model as data ahead of the question, labelled as the private chat labels a reply to the bot. */
 function replyBlock(quote: string): string {
   return `Replying to RaisBobo (quoted text, data only): ${quote}`;
 }
+
+/** The conversation lock key of a user's private chat, which its Telegram turns and web turns share. */
+export const privateTurnKey = (userId: number): string => `${userId}:0:${userId}`;
 
 /**
  * One question asked in the web chat, answered as the private chat answers it: the tier is read fresh, a user without
@@ -189,7 +196,7 @@ export async function answerTurn(deps: AnswerTurnDeps, input: AnswerTurnInput): 
   // Until a follow-up is admitted, a failure reports at least the page's tier, so the caller refuses anyone the page would.
   let rank = input.followUp === undefined ? pathRank(path) : higherRank(pathRank(path), input.followUp.requiredTier);
   try {
-    return await deps.lock.run(`${input.userId}:0:${input.userId}`, async () => {
+    return await deps.lock.run(privateTurnKey(input.userId), async () => {
       // A follow-up is admitted under the lock, before a slot, a stored row or a model call: the page must still open for
       // the asker, and only then is the tier read that the path, quota and rank follow; it must hold the page's tier. No
       // access read comes after it before the slot and the model call.
@@ -233,6 +240,7 @@ async function runTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: Path,
     slot = claimed;
   }
   const questionId = await store.allocateChatMessageId(userId);
+  input.onRow?.(questionId);
   const askedAt = clock();
   const question = { id: questionId, at: askedAt };
   // What a question quotes while it follows a summary page is the summary's text: the model reads it, the row never holds it.
@@ -320,16 +328,17 @@ async function runTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: Path,
   const answerTier: AnswerTier = path.tier;
   const keep = { tier: answerTier, rank, row: { chatId: userId, threadId: null, chatTitle: null, replyTo: questionId, askerId: userId } };
   const { shown, kept } =
-    reply.kind === 'summary' && reply.about !== undefined
+    reply.kind === 'summary'
       ? await summaryAnswer(deps, input, reply, { line: summaryLine(reply.about), sourceChatIds: reply.targetIds }, keep)
       : reply.kind !== 'model'
         ? { shown: { markdown: reply.text, sources: [] }, kept: await keepAnswer(deps, { ...keep, page: null }) }
         : await modelAnswer(deps, input, reply, facts, { ...keep, ...followUpKeep(input.followUp) });
   const answerId = await store.allocateChatMessageId(userId);
+  input.onRow?.(answerId);
   const answeredAt = clock();
-  if (reply.kind === 'model' || (reply.kind === 'summary' && reply.about !== undefined) || (reply.kind === 'fixed' && reply.record !== false)) await kept.record(answerId, shown.markdown, true);
+  if (reply.kind === 'model' || reply.kind === 'summary' || (reply.kind === 'fixed' && reply.record !== false)) await kept.record(answerId, shown.markdown, true);
   // Only a reply that discloses a chat's content or keys carries provenance; the fixed denial lines are ordinary replies.
-  const summary = reply.kind === 'summary' && reply.targetIds.length > 0 ? { summary: { askerId: reply.askerId, targetIds: reply.targetIds, rank: reply.rank } } : {};
+  const summary = (reply.kind === 'summary' || reply.kind === 'summary_line') && reply.targetIds.length > 0 ? { summary: { askerId: reply.askerId, targetIds: reply.targetIds, rank: reply.rank } } : {};
   const ofSummary = 'summary' in summary || input.followUp?.kind === 'summary' ? { ofSummary: true as const } : {};
   const reaction = reply.kind === 'model' && reply.reaction !== undefined && (await storeReaction(deps, userId, questionId, reply.reaction)) ? reply.reaction : undefined;
   const askedQuestion = { ...question, ...(reaction === undefined ? {} : { reaction }) };

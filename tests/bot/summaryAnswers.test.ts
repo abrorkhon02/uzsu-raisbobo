@@ -414,6 +414,37 @@ describe('a private Telegram reply to a summary', () => {
     await expectNoTrace(h);
   });
 
+  it('is answered in plain text and leaves no row when the page of the answer cannot be stored', async () => {
+    const { h } = await world();
+    await shown(h);
+    vi.spyOn(h.app.answerDeps.store, 'createAnswerPage').mockRejectedValue(new Error('database down'));
+    h.model.script(text(`**Bek** does, the ${SECRET} is his.`));
+
+    await h.send(replying('Who paints?'));
+
+    const sent = h.tg.latestShown(AMINA);
+    expect(sent.text).toBe(`From a chat summary:\n\nBek does, the ${SECRET} is his.`);
+    expect(sent.buttons).toEqual([]);
+    expect(await h.rawStore.getChatMessage(AMINA, sent.messageId)).toBeNull();
+    await expectNoTrace(h);
+  });
+
+  it('is answered in plain text and leaves no page and no row when pages are off', async () => {
+    const { h } = await world({ pages: false });
+    await shown(h);
+    const stored = vi.spyOn(h.app.answerDeps.store, 'createAnswerPage');
+    h.model.script(text(`**Bek** does, the ${SECRET} is his.`));
+
+    await h.send(replying('Who paints?'));
+
+    const sent = h.tg.latestShown(AMINA);
+    expect(sent.text).toBe(`From a chat summary:\n\nBek does, the ${SECRET} is his.`);
+    expect(sent.buttons).toEqual([]);
+    expect(stored).not.toHaveBeenCalled();
+    expect(await h.rawStore.getChatMessage(AMINA, sent.messageId)).toBeNull();
+    await expectNoTrace(h);
+  });
+
   it('leaves no exchange a later message could be compared with', async () => {
     const { h } = await world();
     await shown(h);

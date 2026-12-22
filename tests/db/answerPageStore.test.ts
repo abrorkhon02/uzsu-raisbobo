@@ -28,7 +28,8 @@ function page(id: string, over: Partial<AnswerPage> = {}): AnswerPage {
     markdown: 'Summary.\n\n- The cellar',
     createdAt: new Date('2026-12-01T10:00:00.000Z'),
     ...over,
-  };
+    // The database refuses pages the type already rules out.
+  } as AnswerPage;
 }
 
 describe('deleteAnswerPage', () => {
@@ -103,5 +104,31 @@ describe('a summary page', () => {
     await expect(store.createAnswerPage(page(GONE_ID, { kind: 'summary', sourceChatIds: [-1001000000777], posted: true }))).rejects.toThrow('answer_pages_summary_sources');
 
     expect(await store.getAnswerPage(GONE_ID)).toBeNull();
+  });
+});
+
+describe('listSummaryPages', () => {
+  it('gives the summary pages among the ids, without ordinary pages, summaries not asked for and unknown ids', async () => {
+    await store.createAnswerPage(page(GONE_ID, { kind: 'summary', sourceChatIds: [-1001000000777, -1001000000778], markdown: 'Bek paints.' }));
+    await store.createAnswerPage(page(KEPT_ID, { sourceChatIds: [-1001000000777] }));
+    await store.createAnswerPage(page('CCCCCCCCCCCCCCCCCCCCCC', { kind: 'summary', sourceChatIds: [-1001000000777] }));
+
+    const found = await store.listSummaryPages([GONE_ID, KEPT_ID, 'DDDDDDDDDDDDDDDDDDDDDD']);
+
+    expect(found).toEqual([
+      {
+        id: 'AAAAAAAAAAAAAAAAAAAAAA',
+        chatId: -1001000000777,
+        askerId: 5_123_456_789,
+        threadId: null,
+        requiredTier: 'member',
+        posted: false,
+        question: 'Where is the ladder?',
+        markdown: 'Bek paints.',
+        kind: 'summary',
+        sourceChatIds: [-1001000000777, -1001000000778],
+        createdAt: new Date('2026-12-01T10:00:00.000Z'),
+      },
+    ]);
   });
 });

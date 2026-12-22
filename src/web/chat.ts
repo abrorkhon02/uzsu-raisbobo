@@ -1,5 +1,5 @@
 import { TIER_RANK, type Tier } from '../access';
-import { answerTurn, openFollowUp, type AnswerTurnDeps, type AnswerTurnResult, type FollowUpContext, type SlotClaim } from '../bot/answerTurn';
+import { answerTurn, openFollowUp, privateTurnKey, type AnswerTurnDeps, type AnswerTurnResult, type FollowUpContext, type SlotClaim } from '../bot/answerTurn';
 import { keepAnswer } from '../bot/keepAnswer';
 import type { AnswerDelivery } from '../bot/answerDelivery';
 import type { FileRefusal } from '../bot/attachments';
@@ -24,10 +24,10 @@ export interface ChatDeps {
   now?: () => Date;
 }
 
-export type ChatAction = 'send' | 'history' | 'targets' | 'post' | 'react' | 'unload';
+export type ChatAction = 'send' | 'history' | 'changes' | 'targets' | 'post' | 'react' | 'unload';
 
-/** The result of one chat call: a body to send, a refusal that answers the one 403 body, the details form that comes first, a request over a limit, files or a transcript no longer waiting, files refused, or a malformed request. */
-export type ChatOutcome = { kind: 'ok'; body: unknown; count?: number } | { kind: 'partial'; count: number } | { kind: 'refused' } | { kind: 'details' } | { kind: 'limited' } | { kind: 'files_gone' } | { kind: 'voice_gone' } | { kind: 'file_refused'; refusal: FileRefusal } | { kind: 'bad_request' };
+/** The result of one chat call: a body to send, a refusal that answers the one 403 body, the details form that comes first, a request over a limit, a reader whose access could not be checked, files or a transcript no longer waiting, files refused, or a malformed request. */
+export type ChatOutcome = { kind: 'ok'; body: unknown; count?: number } | { kind: 'partial'; count: number } | { kind: 'refused' } | { kind: 'details' } | { kind: 'limited' } | { kind: 'busy' } | { kind: 'files_gone' } | { kind: 'voice_gone' } | { kind: 'file_refused'; refusal: FileRefusal } | { kind: 'bad_request' };
 
 export interface ChatApi {
   handle(action: ChatAction, userId: number, body: Record<string, unknown>): Promise<ChatOutcome>;
@@ -57,6 +57,9 @@ export const UPLOAD_LIMIT = 30;
 /** Recordings one person may send within LIMIT_WINDOW_MS, refused and repeated ones included. */
 export const VOICE_LIMIT = 30;
 const LIMIT_WINDOW_MS = 10 * 60 * 1000;
+/** How long, and for how many rows, the history can say which send a row came from: a phone may lose a reply and return hours later. */
+const ORIGIN_MS = 24 * 60 * 60 * 1000;
+const ORIGIN_MAX = 10_000;
 
 interface ReplayEntry {
   at: number;
@@ -80,6 +83,7 @@ interface ReplayEntry {
 interface Turn {
   key: string;
   userId: number;
+  clientId: string;
   text: string;
   claim: SlotClaim;
   held: HeldFiles;
@@ -123,6 +127,16 @@ const withoutQuote = ({ messageId }: ChatReplyRef): ChatReplyRef => ({ messageId
 function holdsQuote(markdown: string, quote: string): boolean {
   const flat = (text: string): string => text.replace(/\s+/g, ' ').trim();
   return flat(toPlainText(markdown)).includes(flat(quote));
+}
+
+/** A place in the history a request names, undefined when it names none; null when it is malformed. */
+function parseCursor(value: unknown): ChatRowCursor | undefined | null {
+  if (value === undefined) return undefined;
+  if (typeof value !== 'object' || value === null) return null;
+  const { at, id } = value as { at?: unknown; id?: unknown };
+  const date = typeof at === 'string' ? new Date(at) : null;
+  if (date === null || Number.isNaN(date.getTime()) || typeof id !== 'number' || !Number.isSafeInteger(id)) return null;
+  return { date, messageId: id };
 }
 
 /** The ids of a send's files, none when the field is missing; null when it is malformed. */
@@ -180,6 +194,17 @@ export function createChatApi(deps: ChatDeps): ChatApi {
   const waiting = new WaitingFiles(() => now().getTime());
   const voices = new HeldVoices(() => now().getTime());
 
+  /** The client id of the send each row came from, by "<user>:<row>", oldest first: a page that lost the reply finds its send again. */
+  const origins = new Map<string, { at: number; clientId: string }>();
+  const cameFrom = (userId: number, clientId: string, messageId: number): void => {
+    const at = now().getTime();
+    for (const [key, origin] of origins) {
+      if (at - origin.at < ORIGIN_MS && origins.size < ORIGIN_MAX) break;
+      origins.delete(key);
+    }
+    origins.set(`${userId}:${messageId}`, { at, clientId });
+  };
+
   const prune = (at: number): void => {
     for (const [key, entry] of replays) {
       if (at - entry.at < REPLAY_MS) break;
@@ -206,8 +231,8 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     return page.kind === 'summary' ? { reply, summaryPageId: page.id } : { reply };
   };
 
-  const runSend = ({ key, userId, text, claim, held, pageId, followed, followUp, reply, carried, voice }: Turn): Promise<AnswerTurnResult> => {
-    const sent = answerTurn(answer, { userId, senderName: '', text, claim, files: held.files, ...(voice ? { voice: true as const } : {}), ...(followUp === undefined ? {} : { followUp }), ...(carried === undefined ? {} : { reply: carried }) });
+  const runSend = ({ key, userId, clientId, text, claim, held, pageId, followed, followUp, reply, carried, voice }: Turn): Promise<AnswerTurnResult> => {
+    const sent = answerTurn(answer, { userId, senderName: '', text, claim, files: held.files, onRow: (messageId) => cameFrom(userId, clientId, messageId), ...(voice ? { voice: true as const } : {}), ...(followUp === undefined ? {} : { followUp }), ...(carried === undefined ? {} : { reply: carried }) });
     const entry: ReplayEntry = { at: now().getTime(), claim, sent, pageId, followed, reply, voice };
     // Deleted first so the entry moves to the newest position, which the pruning relies on.
     replays.delete(key);
@@ -301,7 +326,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     }
     let result: AnswerTurnResult;
     try {
-      result = await (asked.replayed ?? runSend({ key, userId, text: asked.text, claim: asked.claim, held: asked.held, pageId, followed, followUp, reply, carried, voice }));
+      result = await (asked.replayed ?? runSend({ key, userId, clientId, text: asked.text, claim: asked.claim, held: asked.held, pageId, followed, followUp, reply, carried, voice }));
     } catch (error) {
       // A caller who lost access gets the refusal, not the server error of the turn that failed on the way.
       if ((await answer.access.tier(userId, { fresh: true })).kind === 'none') return { kind: 'refused' };
@@ -364,20 +389,28 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     return { kind: 'ok', body: { state: 'unloaded' } };
   };
 
+  /**
+   * What an open chat compares to learn of a change: the mark of its newest state, and whether a turn of the user's
+   * private chat, from Telegram or the web, is under way. The turn is read first, so one that ends in between already
+   * has its rows in the mark.
+   */
+  const chatState = async (userId: number, tier: Exclude<Tier['kind'], 'none'>): Promise<{ answering?: true; mark: string }> => ({
+    ...(answer.lock.busy(privateTurnKey(userId)) ? { answering: true } : {}),
+    mark: await answer.memory.dmMark(userId, tier),
+  });
+
   const history = async (userId: number, body: Record<string, unknown>): Promise<ChatOutcome> => {
-    let before: ChatRowCursor | undefined;
-    if (body.before !== undefined) {
-      const cursor: unknown = body.before;
-      if (typeof cursor !== 'object' || cursor === null) return { kind: 'bad_request' };
-      const { at, id } = cursor as { at?: unknown; id?: unknown };
-      const date = typeof at === 'string' ? new Date(at) : null;
-      if (date === null || Number.isNaN(date.getTime()) || typeof id !== 'number' || !Number.isSafeInteger(id)) return { kind: 'bad_request' };
-      before = { date, messageId: id };
-    }
-    // Read fresh: dmHistory scopes the rows by the tier this read leaves in the access cache.
-    const tier = await answer.access.tier(userId, { fresh: true });
+    const before = parseCursor(body.before);
+    const from = parseCursor(body.from);
+    if (before === null || from === null || (before !== undefined && from !== undefined)) return { kind: 'bad_request' };
+    // Read fresh: dmHistory scopes the rows by the tier this read leaves in the access cache. A chat already on screen
+    // (`from`) is neither locked nor cut to a lower tier over a lookup that failed.
+    const tier = await (from === undefined ? answer.access.tier(userId, { fresh: true }) : answer.access.provenTier(userId, { fresh: true }));
+    if (tier === null) return { kind: 'busy' };
     if (tier.kind === 'none') return { kind: 'refused' };
-    const rows = await answer.memory.dmHistory(userId, tier.kind, before);
+    // The state is read before the rows: a change in between leaves it old, and the next check reads again.
+    const state = before === undefined ? await chatState(userId, tier.kind) : {};
+    const { rows, more } = from === undefined ? { rows: await answer.memory.dmHistory(userId, tier.kind, before), more: false } : await answer.memory.dmHistoryFrom(userId, tier.kind, from);
     // A member or officer who has used today's cap opens the chat locked, as a send over it would leave it; an exec has no cap.
     // The page opens the form before it asks for the microphone, so no recording is made that the form would lose. Only
     // the first page asks, and a question that fails leaves the flag out: the history loads without it.
@@ -397,6 +430,8 @@ export function createChatApi(deps: ChatDeps): ChatApi {
       body: {
         ...(limit ? { limit: true } : {}),
         ...(details ? { details: true } : {}),
+        ...state,
+        ...(more ? { more: true } : {}),
         rows: rows.map((row) => ({
           id: row.messageId,
           role: row.bot ? 'rais' : 'user',
@@ -407,9 +442,18 @@ export function createChatApi(deps: ChatDeps): ChatApi {
           ...(row.reaction === undefined ? {} : { reaction: row.reaction }),
           ...(row.card ? { card: true } : {}),
           ...summaryFields(summaries.get(row.messageId)),
+          clientId: origins.get(`${userId}:${row.messageId}`)?.clientId,
         })),
       },
     };
+  };
+
+  /** The cheap check an open chat makes before it reads its history. The tier may come from the cache, since nothing of the chat is returned. */
+  const changes = async (userId: number): Promise<ChatOutcome> => {
+    const tier = await answer.access.provenTier(userId);
+    if (tier === null) return { kind: 'busy' };
+    if (tier.kind === 'none') return { kind: 'refused' };
+    return { kind: 'ok', body: await chatState(userId, tier.kind) };
   };
 
   const targets = async (userId: number): Promise<ChatOutcome> => {
@@ -558,6 +602,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
       if (action === 'unload') return unload(userId, body);
       if (action === 'send') return send(userId, body);
       if (action === 'history') return history(userId, body);
+      if (action === 'changes') return changes(userId);
       if (action === 'post') return post(userId, body);
       if (action === 'react') return react(userId, body);
       return targets(userId);

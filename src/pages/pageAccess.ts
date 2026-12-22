@@ -1,20 +1,16 @@
 import { TIER_RANK, type Access } from '../access';
-import type { AnswerPage, PageTier } from '../store/types';
+import type { AnswerPage, PageOrigin, PageTier } from '../store/types';
 import type { SourceReads } from '../memory/memoryAccess';
 import { pageExpired } from './answerPages';
 
 /** What a stored answer page needs to decide who may open it. */
-export interface PageGate {
+export type PageGate = PageOrigin & {
   chatId: number;
   askerId: number;
   requiredTier: PageTier;
   /** Created by Post to chat: the page opens for its group, not only its asker. */
   posted: boolean;
-  /** `summary` for a page made from a chat summary. */
-  kind?: 'summary';
-  /** The chats the page was drawn from. */
-  sourceChatIds?: readonly number[];
-}
+};
 
 /** The checks of the chats a page was drawn from. */
 export interface PageReads extends SourceReads {
@@ -55,8 +51,8 @@ export async function mayOpenPage(access: Access, userId: number, page: PageGate
  * The rule of a summary page, on fresh lookups that prove what they allow: the asker themselves, the scope of every chat
  * the page names, and the page's rank where the page was made. A page that names no chat never opens.
  */
-async function mayOpenSummary(access: Access, userId: number, page: PageGate, reads: PageReads | undefined): Promise<boolean> {
-  const sources = page.sourceChatIds ?? [];
+async function mayOpenSummary(access: Access, userId: number, page: PageGate & { kind: 'summary' }, reads: PageReads | undefined): Promise<boolean> {
+  const sources = page.sourceChatIds;
   if (reads === undefined || sources.length === 0 || page.posted || userId !== page.askerId) return false;
   const [scoped, standing] = await Promise.all([reads.summarisesAll(userId, sources), holdsRankIn(access, userId, page)]);
   return scoped && standing;
