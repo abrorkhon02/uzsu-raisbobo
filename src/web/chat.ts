@@ -72,6 +72,22 @@ interface ReplayEntry {
   voice: boolean;
 }
 
+/** One turn to start: its question, and what the replay entry keeps of the send. */
+interface Turn {
+  key: string;
+  userId: number;
+  text: string;
+  claim: SlotClaim;
+  held: HeldFiles;
+  pageId: string | undefined;
+  followUp: FollowUpContext | undefined;
+  reply: ChatReplyRef | undefined;
+  voice: boolean;
+}
+
+/** Where a send's question comes from: the turn it replays, or for a new turn the typed text or the held transcript. */
+type Asked = { replayed: Promise<AnswerTurnResult> } | ({ replayed?: undefined } & Pick<Turn, 'text' | 'claim' | 'held'>);
+
 /** Whether a text holds no lone surrogate: String.prototype.isWellFormed (Node 20+), outside the ES2023 lib compiled against. */
 const wellFormed = (text: string): boolean => (text as string & { isWellFormed(): boolean }).isWellFormed();
 
@@ -159,17 +175,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     return opening.kind === 'open' ? opening.page : null;
   };
 
-  const runSend = (
-    key: string,
-    userId: number,
-    text: string,
-    claim: SlotClaim,
-    pageId: string | undefined,
-    followUp: FollowUpContext | undefined,
-    reply: ChatReplyRef | undefined,
-    held: HeldFiles,
-    voice: boolean,
-  ): Promise<AnswerTurnResult> => {
+  const runSend = ({ key, userId, text, claim, held, pageId, followUp, reply, voice }: Turn): Promise<AnswerTurnResult> => {
     const sent = answerTurn(answer, { userId, senderName: '', text, claim, files: held.files, ...(voice ? { voice: true as const } : {}), ...(followUp === undefined ? {} : { followUp }), ...(reply === undefined ? {} : { reply }) });
     const entry: ReplayEntry = { at: now().getTime(), claim, sent, pageId, reply, voice };
     // Deleted first so the entry moves to the newest position, which the pruning relies on.
@@ -190,6 +196,26 @@ export function createChatApi(deps: ChatDeps): ChatApi {
       },
     );
     return sent;
+  };
+
+  /** The entry of a send that may still be retried. */
+  const standing = (key: string, at: number): ReplayEntry | undefined => {
+    const entry = replays.get(key);
+    return entry !== undefined && at - entry.at < REPLAY_MS ? entry : undefined;
+  };
+
+  /** The question of a send, or the outcome that ends it before any turn. */
+  const askedBy = async (userId: number, clientId: string, current: ReplayEntry | undefined, typed: string, fileIds: string[], voice: boolean): Promise<Asked | ChatOutcome> => {
+    /** `otherwise`, unless the person holds no tier: then the refusal. */
+    const unlessRefused = async <T>(otherwise: T): Promise<T | ChatOutcome> => ((await answer.access.tier(userId, { fresh: true })).kind === 'none' ? { kind: 'refused' } : otherwise);
+    // A replay is checked at entry like a new send, before it waits on the turn it repeats.
+    if (current?.sent !== undefined) return unlessRefused({ replayed: current.sent });
+    const held = waiting.hold(userId, fileIds);
+    if (held === null) return unlessRefused<ChatOutcome>({ kind: 'files_gone' });
+    if (!voice) return { text: typed, claim: current?.claim ?? { counted: false }, held };
+    const heard = voices.heard(userId, clientId);
+    if (heard === null) return unlessRefused<ChatOutcome>({ kind: 'voice_gone' });
+    return { text: heard.transcript, claim: current?.claim ?? heard.claim, held };
   };
 
   const send = async (userId: number, body: Record<string, unknown>): Promise<ChatOutcome> => {
@@ -215,20 +241,15 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     const key = `${userId}:${clientId}`;
     const at = now().getTime();
     prune(at);
-    const earlier = replays.get(key);
-    const current = earlier !== undefined && at - earlier.at < REPLAY_MS ? earlier : undefined;
+    const current = standing(key, at);
     // A retry repeats the send it retries: naming another page, or none where one was named, or typing what was spoken, is a different request.
     if (current !== undefined && (current.pageId !== pageId || current.voice !== voice || !sameReply(current.reply, reply))) return { kind: 'bad_request' };
-    const replayed = current?.sent;
-    // A replay is checked at entry like a new send, before it waits on the turn it repeats.
-    if (replayed !== undefined && (await answer.access.tier(userId, { fresh: true })).kind === 'none') return { kind: 'refused' };
-    const held = replayed === undefined ? waiting.hold(userId, fileIds) : null;
-    if (replayed === undefined && held === null) return (await answer.access.tier(userId, { fresh: true })).kind === 'none' ? { kind: 'refused' } : { kind: 'files_gone' };
-    const heard = replayed === undefined && voice ? voices.heard(userId, clientId) : null;
-    if (replayed === undefined && voice && heard === null) return (await answer.access.tier(userId, { fresh: true })).kind === 'none' ? { kind: 'refused' } : { kind: 'voice_gone' };
+    const asked = await askedBy(userId, clientId, current, typed, fileIds, voice);
+    if ('kind' in asked) return asked;
+    const { replayed } = asked;
     let result: AnswerTurnResult;
     try {
-      result = await (replayed ?? runSend(key, userId, heard?.transcript ?? typed, current?.claim ?? heard?.claim ?? { counted: false }, pageId, followUp, reply, held!, voice));
+      result = await (asked.replayed ?? runSend({ key, userId, text: asked.text, claim: asked.claim, held: asked.held, pageId, followUp, reply, voice }));
     } catch (error) {
       // A caller who lost access gets the refusal, not the server error of the turn that failed on the way.
       if ((await answer.access.tier(userId, { fresh: true })).kind === 'none') return { kind: 'refused' };
@@ -274,6 +295,8 @@ export function createChatApi(deps: ChatDeps): ChatApi {
         ...(result.notice === undefined ? {} : { notice: result.notice }),
         // Asked now and not at the turn: a replay comes later, when the files may be gone.
         ...(result.unanswered === true && fileIds.length > 0 && waiting.has(userId, fileIds) ? { filesKept: true } : {}),
+        // The page offers the transcript as typed text; the server asks nothing again.
+        ...(result.unanswered === true && voice ? { wordsKept: true } : {}),
       },
     };
   };
@@ -455,7 +478,12 @@ export function createChatApi(deps: ChatDeps): ChatApi {
 
   return {
     upload: (userId, input) => uploadCall({ access: answer.access, details: answer.details, logger: answer.logger, waiting, mayUpload: () => mayUpload(userId, now().getTime()) }, userId, input),
-    voice: (userId, input) => voiceCall({ answer, voices, mayCall: () => mayVoice(userId, now().getTime()), isClientId: (value) => CLIENT_ID.test(value) }, userId, input),
+    voice: (userId, input) =>
+      voiceCall(
+        { answer, voices, mayCall: () => mayVoice(userId, now().getTime()), isClientId: (value) => CLIENT_ID.test(value), sentClaim: (clientId) => standing(`${userId}:${clientId}`, now().getTime())?.claim },
+        userId,
+        input,
+      ),
     async handle(action, userId, body) {
       if (action === 'unload') return unload(userId, body);
       if (action === 'send') return send(userId, body);

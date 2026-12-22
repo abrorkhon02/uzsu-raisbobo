@@ -1158,7 +1158,7 @@ async function handleMember(turn: Turn, askerId: number, officer: boolean): Prom
   const read = capped ? { files: [], leftOut: 0, notes: [] } : await readFiles(turn, 'member');
   if (read === null) return;
   const { files, leftOut, notes } = read;
-  const claim: SlotClaim = {};
+  const claim: TurnSlot = {};
   const heard = capped ? undefined : await readVoices(turn, { pool: 'member', userId: askerId, gate: voiceGate(options, askerId, claim) }, typed);
   if (heard === null) return;
   const slot = claim.outcome;
@@ -1287,12 +1287,12 @@ function fitTurn<T extends { replied?: boolean }>(
 }
 
 /** The outcome of the request slot a recording's turn claimed before its download, for the answer to carry on. */
-interface SlotClaim {
+interface TurnSlot {
   outcome?: MemberRequestOutcome | 'failed';
 }
 
 /** A member's voice gate, whose claim of the daily request slot is kept in `claim`. */
-function voiceGate(options: MessageHandlerOptions, userId: number, claim: SlotClaim): VoiceGate {
+function voiceGate(options: MessageHandlerOptions, userId: number, claim: TurnSlot): VoiceGate {
   // One request slot per turn, however many recordings it carries.
   return memberVoiceGate(options, userId, async () => {
     claim.outcome ??= await options.assistant.claimMemberRequest(userId);

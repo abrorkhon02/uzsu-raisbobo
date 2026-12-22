@@ -420,6 +420,37 @@ describe('a transcript waiting for its send', () => {
     expect(started.h.model.requests).toHaveLength(1);
   });
 
+  it('hands the words of a spoken question the model did not answer back to the page, also on a replay', async () => {
+    const started = await start(stt().transcribe);
+    started.h.model.script(new Error('overloaded'));
+    await speak(started, MEMBER);
+
+    const first = await send(started, MEMBER);
+    const replay = await send(started, MEMBER);
+
+    expect(JSON.parse(first.body)).toMatchObject({ wordsKept: true });
+    expect(JSON.parse(replay.body)).toMatchObject({ wordsKept: true });
+    expect(started.h.model.requests).toHaveLength(1);
+  });
+
+  it('hands no words back for a spoken question that was answered', async () => {
+    const started = await start(stt().transcribe);
+    started.h.model.script(text('In the cellar.'));
+    await speak(started, MEMBER);
+
+    expect(JSON.parse((await send(started, MEMBER)).body)).not.toHaveProperty('wordsKept');
+  });
+
+  it('hands no words back for a typed question the model did not answer', async () => {
+    const started = await start();
+    started.h.model.script(new Error('overloaded'));
+
+    const res = await post(started.port, 'send', { initData: signed(started.h, MEMBER), clientId: 'client-0001', text: 'where is the ladder?' });
+
+    expect(res.status).toBe(200);
+    expect(JSON.parse(res.body)).not.toHaveProperty('wordsKept');
+  });
+
   it('refuses a typed retry of a spoken send', async () => {
     const started = await start(stt().transcribe);
     started.h.model.script(text('In the cellar.'));
@@ -490,6 +521,31 @@ describe('the daily caps of a member', () => {
     await send(started, MEMBER);
 
     expect(await started.h.store.memberRequestsUsed(MEMBER, DAY)).toBe(1);
+  });
+
+  it('count one request when the recording of a failed send is sent again after its transcript is gone', async () => {
+    const started = await start(stt().transcribe, { register: register(1) });
+    started.h.model.script(text('In the cellar.'));
+    await speak(started, MEMBER);
+    pass(started, 6 * MINUTE);
+    started.h.failStore('allocateChatMessageId');
+    expect((await send(started, MEMBER)).status).toBe(500);
+    pass(started, 5 * MINUTE);
+
+    expect(outcome(await speak(started, MEMBER))).toEqual(HEARD);
+    expect(answerOf(await send(started, MEMBER))).toBe('In the cellar.');
+
+    expect(await started.h.store.memberRequestsUsed(MEMBER, DAY)).toBe(1);
+  });
+
+  it('refuse a capped recording before its body is sent, and take no request for it', async () => {
+    const started = await start(stt().transcribe);
+    for (let n = 0; n < 10; n += 1) await started.h.store.takeMemberVoice(MEMBER, DAY, 10);
+
+    const answer = await rawRequest(started.port, voiceHead(started, MEMBER, 1000), 'voice_refused');
+
+    expect(answer).toContain('{"state":"voice_refused","reason":"capped"}');
+    expect(await started.h.store.memberRequestsUsed(MEMBER, DAY)).toBe(0);
   });
 
   it('answer the limit of a send, before any of the body is sent, once the requests are used up', async () => {
@@ -570,6 +626,16 @@ describe('the cost of a recording', () => {
     expect(outcome(await speak(await start(stt({ text: SAID, seconds: 300 }).transcribe), MEMBER))).toEqual(HEARD);
   });
 
+  it('is paid once for a recording without speech that is sent again', async () => {
+    const ear = stt({ text: ' \n', seconds: 3 });
+    const started = await start(ear.transcribe);
+
+    expect(outcome(await speak(started, MEMBER))).toEqual(notHeard('empty'));
+    expect(outcome(await speak(started, MEMBER))).toEqual(notHeard('empty'));
+
+    expect(ear.heard).toHaveLength(1);
+  });
+
   it('is booked for a recording of 301 seconds, which is then refused, also when it is sent again', async () => {
     const ear = stt({ text: SAID, seconds: 301 });
     const started = await start(ear.transcribe);
@@ -579,6 +645,16 @@ describe('the cost of a recording', () => {
 
     expect(await booked(started)).toEqual([['member', MEMBER, 16723]]);
     expect(outcome(await send(started, MEMBER))).toEqual(GONE);
+  });
+
+  it('leaves no budget reserved after a recording was heard', async () => {
+    const started = await start(stt().transcribe);
+    const usage = { at: started.h.now.value, pool: 'member' as const, telegramUserId: MEMBER, model: 'claude-haiku-5-5', inputTokens: 0, outputTokens: 0, cacheWriteTokens: 0, cacheReadTokens: 0 };
+    // Room for one reservation of 300 seconds (16,667) beside the 667 booked for the first recording, not for two.
+    await started.h.store.recordUsage({ ...usage, costMicroUsd: 30_000_000 - 20_000 });
+
+    expect(outcome(await speak(started, MEMBER))).toEqual(HEARD);
+    expect(outcome(await speak(started, MEMBER, WEBM, as('client-0002')))).toEqual(HEARD);
   });
 
   it('is not spent when 300 seconds no longer fit the budget, though 12 would', async () => {
