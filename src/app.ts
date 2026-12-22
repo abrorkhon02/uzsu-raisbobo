@@ -610,6 +610,6 @@ export function createApp(options: AppOptions): App {
 
   return {
     bot, actions, recover, sweep, idle, flushBursts: messages.flushBursts, shutdown, mailAccess: mail?.access ?? null, spend, access, delivery, memory, reminders, door: doorService, linkTargets, calendar, google, details,
-    answerDeps: { access, details, assistant, lock, logger, store: options.store, memory, clock, linkTargets, spend, work, confirmCards: confirm, openCards: (userId, conversationId) => actions.openCards(userId, conversationId), ...(options.transcribe ? { transcribe: options.transcribe } : {}), ...(memberVisible ? { memberVisible } : {}), ...(options.pages ? { pages: options.pages } : {}) },
+    answerDeps: { access, details, assistant, lock, logger, store: options.store, memory, clock, linkTargets, spend, work, confirmCards: confirm, openCards: (...asked) => actions.openCards(...asked), ...(options.transcribe ? { transcribe: options.transcribe } : {}), ...(memberVisible ? { memberVisible } : {}), ...(options.pages ? { pages: options.pages } : {}) },
   };
 }

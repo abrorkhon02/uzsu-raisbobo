@@ -18,7 +18,7 @@ import { keepAnswer, type KeepInput, type KeepSummary, type KeptAnswer } from '.
 import type { LiveStatusHandle } from './liveStatus';
 import { SUMMARY_FOLLOW_UP_LINE, summaryLine } from '../summaries/summaryPage';
 import { openSummaryPages } from '../summaries/summaryRows';
-import type { OpenCard } from '../services/actions';
+import type { ActionService } from '../services/actions';
 import type { ConfirmOutcome, PressedCards } from '../services/confirmCards';
 import type { MessageHandlerOptions } from './messages';
 
@@ -45,7 +45,7 @@ export type AnswerTurnDeps = Pick<MessageHandlerOptions, 'access' | 'details' | 
   /** Runs, or skips, the named cards of the person's private chat, as a press on each would. Shutdown waits for the card at work. */
   confirmCards: (userId: number, pressed: PressedCards) => Promise<ConfirmOutcome>;
   /** `ActionService.openCards`. */
-  openCards: (userId: number, conversationId: ConversationId) => Promise<OpenCard[] | null>;
+  openCards: ActionService['openCards'];
 };
 
 /**

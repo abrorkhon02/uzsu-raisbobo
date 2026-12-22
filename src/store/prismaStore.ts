@@ -262,7 +262,7 @@ export class PrismaStore extends PrismaReminderStore implements Store {
     return row ? toPending(row) : null;
   }
 
-  async openCards(userId: number, conversationId: ConversationId, now: Date): Promise<PendingAction[]> {
+  async openCards(userId: number, conversationId: ConversationId, now: Date, reader: Pick<ChatContextQuery, 'includeExecRows' | 'includeOfficerRows'>): Promise<PendingAction[]> {
     const open = await this.prisma.$queryRaw<{ id: string }[]>`
       SELECT a."id"::text AS "id"
       FROM "pending_actions" a
@@ -271,7 +271,7 @@ export class PrismaStore extends PrismaReminderStore implements Store {
       WHERE a."telegram_user_id" = ${BigInt(userId)} AND a."chat_id" = ${BigInt(userId)}
         AND (a."state" = 'running' OR (a."state" = 'pending' AND a."expires_at" > ${now}))
         AND (question."message_id" IS NOT NULL OR card."reply_to" > 0)
-        AND question."conversation_id" IS NOT DISTINCT FROM ${conversationId}::uuid`;
+        AND question."conversation_id" IS NOT DISTINCT FROM ${conversationId}::uuid ${rankCondition(reader, Prisma.sql`card.`)}`;
     if (open.length === 0) return [];
     const rows = await this.prisma.pendingAction.findMany({ where: { id: { in: open.map(({ id }) => id) } }, orderBy: [{ createdAt: 'asc' }, { cardMessageId: 'asc' }] });
     return rows.map(toPending);
@@ -314,8 +314,8 @@ export class PrismaStore extends PrismaReminderStore implements Store {
     });
   }
 
-  async clearPayload(id: string): Promise<void> {
-    await this.prisma.pendingAction.updateMany({ where: { id }, data: { payload: CLEARED } });
+  async clearPayload(id: string, end?: string): Promise<void> {
+    await this.prisma.pendingAction.updateMany({ where: { id }, data: { payload: end === undefined ? CLEARED : { end } } });
   }
 
   async finishWithResult(id: string, outcome: 'done' | 'failed' | 'interrupted', now: Date, result: BatchResult): Promise<boolean> {
@@ -1086,8 +1086,6 @@ export class PrismaStore extends PrismaReminderStore implements Store {
 
   async chatContext(query: ChatContextQuery): Promise<ChatContextRow[]> {
     if (query.limit <= 0) return [];
-    const execRows = query.includeExecRows ? Prisma.empty : Prisma.sql`AND (m."tier" IS DISTINCT FROM 'exec') AND (m."answer_rank" IS DISTINCT FROM 'exec')`;
-    const officerRows = query.includeOfficerRows === false ? Prisma.sql`AND (m."answer_rank" IS DISTINCT FROM 'officer')` : Prisma.empty;
     // A stored quote follows the same rank rule as the answers: a quote without a rank is shown to no one.
     const quoteRanks = visibleQuoteRanks(query);
     const before =
@@ -1103,7 +1101,7 @@ export class PrismaStore extends PrismaReminderStore implements Store {
         AND m."sent_at" >= ${query.since} AND m."text" <> ''
         AND (${query.excludeMessageId}::integer IS NULL OR m."message_id" <> ${query.excludeMessageId}::integer)
         AND (m."reply_to" IS NULL OR EXISTS (
-          SELECT 1 FROM "chat_messages" q WHERE q."chat_id" = m."chat_id" AND q."message_id" = m."reply_to")) ${execRows} ${officerRows} ${before}
+          SELECT 1 FROM "chat_messages" q WHERE q."chat_id" = m."chat_id" AND q."message_id" = m."reply_to")) ${rankCondition(query, Prisma.sql`m.`)} ${before}
       ORDER BY m."sent_at" DESC, m."message_id" DESC
       LIMIT ${query.limit}`;
     return rows.map((row) => ({
@@ -2441,6 +2439,13 @@ const CHAT_MESSAGE_COLUMNS = Prisma.sql`"chat_id", "message_id", "thread_id", "s
 function replyOf(row: { quoted_message_id: number | null; quote_text: string | null }): { reply?: ChatReplyRef } {
   if (row.quoted_message_id === null) return {};
   return { reply: { messageId: row.quoted_message_id, ...(row.quote_text === null ? {} : { quote: row.quote_text }) } };
+}
+
+/** The rows of `table` (its alias with the dot) a reader of these ranks may see. */
+function rankCondition({ includeExecRows, includeOfficerRows }: Pick<ChatContextQuery, 'includeExecRows' | 'includeOfficerRows'>, table: Prisma.Sql): Prisma.Sql {
+  const exec = includeExecRows ? Prisma.empty : Prisma.sql`AND (${table}"tier" IS DISTINCT FROM 'exec') AND (${table}"answer_rank" IS DISTINCT FROM 'exec')`;
+  const officer = includeOfficerRows === false ? Prisma.sql`AND (${table}"answer_rank" IS DISTINCT FROM 'officer')` : Prisma.empty;
+  return Prisma.sql`${exec} ${officer}`;
 }
 
 /** The quote ranks a context read may return: those of the answers the same read may return. */

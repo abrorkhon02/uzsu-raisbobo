@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
+import type { LookupLog } from '../access';
 import type { Clock } from '../clock';
 import { OFFICER_CHANGE_KINDS, OFFICER_DAILY_CHANGES, officerChangesToday, type OfficerScopes } from '../linear/officerScope';
 import { LinearError, type Authorize, type LinearClient } from '../linear/types';
@@ -29,6 +30,8 @@ export interface WriteGateDeps {
   logger: Logger;
   /** The role the asker holds for this card right now, asked of Telegram past every cache. */
   role: () => Promise<AskerRole | null>;
+  /** Whether a lookup of the last `role` failed, so that a refusal by it is not proven. */
+  lookups: LookupLog;
 }
 
 /**

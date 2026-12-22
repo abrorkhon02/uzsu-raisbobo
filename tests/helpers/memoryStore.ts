@@ -90,6 +90,10 @@ import type {
   UsageEntry,
 } from '../../src/store/types';
 
+/** Whether an answer or card is of a higher rank than its reader's. */
+const rankHidden = (answer: { tier?: unknown; rank?: unknown }, reader: Pick<ChatContextQuery, 'includeExecRows' | 'includeOfficerRows'>): boolean =>
+  (!reader.includeExecRows && (answer.tier === 'exec' || answer.rank === 'exec')) || (reader.includeOfficerRows === false && answer.rank === 'officer');
+
 /** A row as searches and single reads return it: the quote comes back through chatContext only. */
 function withoutQuote({ reply: _reply, quoteRank: _rank, ...row }: ChatMessageRecord): ChatMessageRecord {
   return row;
@@ -171,11 +175,12 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     return Promise.resolve(row ? { ...row, payload: structuredClone(row.payload) } : null);
   }
 
-  openCards(userId: number, conversationId: ConversationId, now: Date): Promise<PendingAction[]> {
+  openCards(userId: number, conversationId: ConversationId, now: Date, reader: Pick<ChatContextQuery, 'includeExecRows' | 'includeOfficerRows'>): Promise<PendingAction[]> {
     const open = [...this.pending.values()].filter((row) => {
       if (row.telegramUserId !== userId || row.chatId !== userId || !(row.state === 'running' || (row.state === 'pending' && row.expiresAt > now))) return false;
-      const asked = this.chatAnswers.get(`${userId}:${row.cardMessageId}`)?.replyTo;
-      if (typeof asked !== 'number') return false;
+      const answer = this.chatAnswers.get(`${userId}:${row.cardMessageId}`);
+      const asked = answer?.replyTo;
+      if (typeof asked !== 'number' || rankHidden(answer!, reader)) return false;
       const question = this.chatMessages.get(`${userId}:${asked}`);
       return (question !== undefined || asked > 0) && (question?.conversationId ?? null) === conversationId;
     });
@@ -211,8 +216,8 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     await this.transition(id, (r) => r.state === 'running', { state: outcome, resolvedAt: now });
   }
 
-  async clearPayload(id: string): Promise<void> {
-    await this.transition(id, () => true, { payload: {} });
+  async clearPayload(id: string, end?: string): Promise<void> {
+    await this.transition(id, () => true, { payload: end === undefined ? {} : { end } });
   }
 
   finishWithResult(id: string, outcome: 'done' | 'failed' | 'interrupted', now: Date, result: BatchResult): Promise<boolean> {
@@ -985,8 +990,7 @@ export class MemoryStore extends MemoryReminderStore implements Store {
       if (message.conversationId !== rowConversation(query.chatId, query.conversationId)) continue;
       if (message.text === '' || message.messageId === query.excludeMessageId) continue;
       const answer = this.chatAnswers.get(key);
-      if (answer && !query.includeExecRows && (answer.tier === 'exec' || answer.rank === 'exec')) continue;
-      if (answer && query.includeOfficerRows === false && answer.rank === 'officer') continue;
+      if (answer && rankHidden(answer, query)) continue;
       if (answer && !this.chatMessages.has(`${query.chatId}:${answer.replyTo}`)) continue;
       const { before } = query;
       if (before && !(message.date < before.date || (message.date.getTime() === before.date.getTime() && message.messageId < before.messageId))) continue;

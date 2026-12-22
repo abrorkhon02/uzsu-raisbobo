@@ -73,6 +73,8 @@ export const batchResultSchema = z.object({
     .min(2),
   /** How many steps the card had; a row written before this was kept has none, and stays pageable by anyone who could press it. */
   steps: z.number().int().positive().optional(),
+  /** How the card ended, as `Store.clearPayload` keeps it on other cards. */
+  end: z.string().optional(),
 });
 
 export type BatchResult = z.infer<typeof batchResultSchema>;

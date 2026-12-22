@@ -890,9 +890,10 @@ export interface Store extends ReminderStore {
   /**
    * The cards in the person's private chat that run or still wait at `now` and were asked for in this conversation,
    * oldest first. The question a card answers tells the conversation: one asked in Telegram is of the main chat, and a card
-   * whose web question is not stored, yet or any more, is left out.
+   * whose web question is not stored, yet or any more, is left out. Cards of a higher rank than the reader's are left out
+   * as `chatContext` leaves out their rows.
    */
-  openCards(userId: number, conversationId: ConversationId, now: Date): Promise<PendingAction[]>;
+  openCards(userId: number, conversationId: ConversationId, now: Date, reader: Pick<ChatContextQuery, 'includeExecRows' | 'includeOfficerRows'>): Promise<PendingAction[]>;
   /** pending -> running when not expired at `now`, stamping the claim time; true when this call won the claim. */
   claimPending(id: string, now: Date): Promise<boolean>;
   /** running -> done | failed | cancelled. The payload is cleared by `clearPayload`, in its own step. */
@@ -904,8 +905,8 @@ export interface Store extends ReminderStore {
   interruptPending(id: string, now: Date, audit?: readonly ActionLogEntry[]): Promise<boolean>;
   /** Running actions claimed at or before `cutoff`, or with no stored claim time. */
   runningClaimedBefore(cutoff: Date): Promise<PendingAction[]>;
-  /** Drops the payload of an action, since it can hold comment or issue text. */
-  clearPayload(id: string): Promise<void>;
+  /** Drops the payload of an action, since it can hold comment or issue text. `end` is kept in its place: how the card ended, for a later call. */
+  clearPayload(id: string, end?: string): Promise<void>;
   /**
    * running -> done | failed | interrupted in one write that also replaces the
    * payload with what the card's page buttons show: the finished pages of a long

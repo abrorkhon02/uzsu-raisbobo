@@ -4,7 +4,7 @@ import { answerTurn, drawnFrom, openFollowUp, privateTurnKey, type AnswerTurnDep
 import { keepAnswer } from '../bot/keepAnswer';
 import type { AnswerDelivery } from '../bot/answerDelivery';
 import type { ShownWork } from '../bot/liveWork';
-import type { OpenCard } from '../services/actions';
+import type { CardLookup, OpenCard } from '../services/actions';
 import type { PressedCards } from '../services/confirmCards';
 import type { FileRefusal } from '../bot/attachments';
 import { BURST_MAX_FILES } from '../bot/bursts';
@@ -500,17 +500,15 @@ export function createChatApi(deps: ChatDeps): ChatApi {
    * What an open conversation compares to learn of a change: the mark of its newest state, and whether a turn of this
    * conversation, for the main chat from Telegram or the web, is under way, with the work it shows and the cards that wait
    * or run. The turn is read first, so one that ends in between already has its rows in the mark. The cards are part of the
-   * mark: a card is a row of the main chat, whichever conversation asked for it. Null when Telegram could not be asked
-   * who may see the cards.
+   * mark: a card is a row of the main chat, whichever conversation asked for it. `cardsUnknown` stands in for the cards when
+   * Telegram could not be asked who may see them.
    */
-  const chatState = async (userId: number, conversationId: ConversationId, tier: Exclude<Tier['kind'], 'none'>): Promise<{ answering?: true; work?: ShownWork; cards?: OpenCard[]; mark: string } | null> => {
+  const chatState = async (userId: number, conversationId: ConversationId, tier: Exclude<Tier['kind'], 'none'>, lookup: CardLookup): Promise<{ answering?: true; work?: ShownWork; cards?: OpenCard[]; cardsUnknown?: true; mark: string }> => {
     const turn = { ...(answer.lock.busy(privateTurnKey(userId, conversationId)) ? { answering: true as const } : {}), ...workShown(userId, conversationId) };
-    const cards = await answer.openCards(userId, conversationId);
-    if (cards === null) return null;
+    const { cards, mark: shown } = await answer.openCards(userId, conversationId, tier, lookup);
     const mark = await answer.memory.dmMark(userId, conversationId, tier);
-    if (cards.length === 0) return { ...turn, mark };
-    const shown = cards.map(({ id, state }) => `${id}:${state}`).join(',');
-    return { ...turn, cards, mark: createHash('sha256').update(`${mark}:${shown}`).digest('base64url').slice(0, 22) };
+    if (shown === '') return { ...turn, mark };
+    return { ...turn, ...(cards === null ? { cardsUnknown: true as const } : cards.length === 0 ? {} : { cards }), mark: createHash('sha256').update(`${mark}:${shown}`).digest('base64url').slice(0, 22) };
   };
 
   /** Stored sources judged for this reader and against the text above them, as every read returns them. */
@@ -553,8 +551,8 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     const target = await conversations.open(userId, body.conversation, decision);
     if ('kind' in target) return target;
     // The state is read before the rows: a change in between leaves it old, and the next check reads again.
-    const state = before === undefined ? await chatState(userId, target.id, tier.kind) : {};
-    if (state === null) return { kind: 'busy' };
+    const state = before === undefined ? await chatState(userId, target.id, tier.kind, 'fresh') : {};
+    if ('cardsUnknown' in state) return { kind: 'busy' };
     const { rows, more } = from === undefined ? { rows: await answer.memory.dmHistory(userId, target.id, tier.kind, before), more: false } : await answer.memory.dmHistoryFrom(userId, target.id, tier.kind, from);
     // A member or officer who has used today's cap opens the chat locked, as a send over it would leave it; an exec has no cap.
     // The page opens the form before it asks for the microphone, so no recording is made that the form would lose. Only
@@ -609,7 +607,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
 
   /**
    * The cheap check an open chat makes before it reads its history. The tier may come from the cache, since of the chat only
-   * waiting cards are returned, which ask for themselves. A chat not yet known to the page names the send that starts it
+   * waiting cards are returned, which ask for themselves and are left out when that fails. A chat not yet known to the page names the send that starts it
    * instead of a conversation; one that is not running answers empty.
    */
   const changes = async (userId: number, body: Record<string, unknown>): Promise<ChatOutcome> => {
@@ -621,8 +619,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     const target = clientId === undefined ? await conversations.find(userId, body.conversation) : { id: runningIn(userId, clientId) };
     if (target === null) return { kind: 'refused' };
     if (target.id === undefined) return { kind: 'ok', body: {} };
-    const state = await chatState(userId, target.id, tier.kind);
-    return state === null ? { kind: 'busy' } : { kind: 'ok', body: state };
+    return { kind: 'ok', body: await chatState(userId, target.id, tier.kind, 'check') };
   };
 
   const targets = async (userId: number): Promise<ChatOutcome> => {
