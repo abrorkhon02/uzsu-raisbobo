@@ -640,3 +640,10 @@ Decision: an answer posted to a group lists its sources in the group text and on
 Why: user test 3, 2026-12-22, posted answers carried no sources, so the group could not check them.
 Status: built, not released. Needs the additive migration `20261222200000_posted_page_sources`.
 Overrules: the part of D-082 by which a page posted to a group lists no sources. A summary and an answer drawn from one still list none.
+
+### D-090 2026-12-23 The leadership pool may go up to USD 150 a month
+
+Decision: `MONTHLY_BUDGET_USD` may be set up to 150, the member pool stays at 50, so both together end at USD 200 a month. The default stays 70 and the server sets 150.
+Why: owner, 2026-12-23, "We can raise that up to 200$ if needed, no worries". The exec pool cost USD 17 in eight days and 4.29 on the busiest one, at which pace 70 would end after about 16 days.
+Status: built, not released.
+Overrules: the exec ceiling of USD 70.

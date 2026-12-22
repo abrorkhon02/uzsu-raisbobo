@@ -47,7 +47,7 @@ The role owns its database and nothing else. The database holds chat message tex
 
 ### Anthropic workspace
 
-Use a dedicated Anthropic Console workspace for RaisBobo with a monthly spend limit of USD 120 or lower. USD 120 is the sum of the two pool maxima the bot accepts (`MONTHLY_BUDGET_USD` at most 70 plus `MEMBER_MONTHLY_BUDGET_USD` at most 50), so the provider limit is the backstop behind the pools, never above them. The bot makes a call for a pool only when the call's maximum possible cost, together with the cost reserved for calls in flight, the usage not yet stored and the stored cost of the Berlin calendar month, fits under that pool's budget. Create the API key in that workspace.
+Use a dedicated Anthropic Console workspace for RaisBobo with a monthly spend limit of USD 200 or lower. USD 200 is the sum of the two pool maxima the bot accepts (`MONTHLY_BUDGET_USD` at most 150 plus `MEMBER_MONTHLY_BUDGET_USD` at most 50), so the provider limit is the backstop behind the pools, never above them. The bot makes a call for a pool only when the call's maximum possible cost, together with the cost reserved for calls in flight, the usage not yet stored and the stored cost of the Berlin calendar month, fits under that pool's budget. Create the API key in that workspace.
 
 ### Linear user
 
@@ -166,8 +166,8 @@ Upgrade from `people.json` plus `BRIEF_TELEGRAM_ID` plus mailbox readers:
 3. Move the readers: for each mailbox in `config/mailboxes.json`, copy its `readers` into `mail` under the same label and delete `readers` from the mailbox entry (`config/mailboxes.example.json` shows the register format, without `readers`; `config/mailboxes.fallback.example.json` shows the format without the register, with `readers`). A mailbox that keeps `readers`, a mailbox missing from `mail` and a label in `mail` that names no mailbox each stop the start.
 4. Application alert team leads in `config/application-routes.json` must all be execs in the register.
 5. Optional: write `config/knowledge.members.md`, the fact sheet of the member tier (at most 20,000 characters; the exec sheet `config/knowledge.md` is never shown to members). Without it members are answered from the Notion pages published to the web only.
-6. Set the Anthropic workspace spend limit to USD 120 or lower, the backstop behind the two pools.
-7. Check the limits before the start: `MONTHLY_BUDGET_USD` at most 70, `MEMBER_MONTHLY_BUDGET_USD` at most 50, and in the register `dailyRequests` 1 to 200 and `maxAnswerTokens` 100 to 600. A value above its maximum stops the start.
+6. Set the Anthropic workspace spend limit to USD 200 or lower, the backstop behind the two pools.
+7. Check the limits before the start: `MONTHLY_BUDGET_USD` at most 150, `MEMBER_MONTHLY_BUDGET_USD` at most 50, and in the register `dailyRequests` 1 to 200 and `maxAnswerTokens` 100 to 600. A value above its maximum stops the start.
 8. Deploy the release (section 2). Run `npx prisma migrate deploy` before the start: migration `20261215140000_knowledge_page_public` adds `public_url`, a nullable link, to `knowledge_pages`. Members see nothing until the next sync reads it; the next sync (every two Berlin hours) does.
 9. Restart, check the log for `access_register_on`, run `/access` as the owner in private chat and run the smoke check.
 
