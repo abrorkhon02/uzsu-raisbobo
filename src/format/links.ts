@@ -1,4 +1,5 @@
 import { escapeText } from './html';
+import { bareEnd, escapeAt, fencedRuns, readCode, readMarkdownLink, SCAN_WINDOW, type MarkdownLink } from './markdownReader';
 
 /**
  * The one owner of the link rule for model text sent to Telegram. A link
@@ -606,26 +607,167 @@ export function linkAllowed(url: string, policy: LinkPolicy): boolean {
   return trustedUrl(url.trim(), policy, true);
 }
 
-/** A markdown link `[label](target "title")`: the label holds no brackets, the target no space or parenthesis. */
-const MARKDOWN_LINK = /\[([^[\]\n]*)\]\(\s*<?([^\s()<>]*)>?(?:\s+"[^"\n]*")?\s*\)/g;
+/** The address a kept markdown link is written with: normalized, and with nothing in it that could end the link or a table cell early. Null when refused, or not https, the one scheme the pages link. */
+function markdownTarget(target: string, policy: LinkPolicy): string | null {
+  if (!linkAllowed(target, policy)) return null;
+  const url = new URL(target.trim());
+  if (url.protocol !== 'https:') return null;
+  const href = url.href.replaceAll('|', '%7C');
+  let depth = 0;
+  for (const char of href) {
+    if (char === '(') depth += 1;
+    else if (char === ')') depth -= 1;
+    if (depth < 0) break;
+  }
+  const written = depth === 0 ? href : href.replaceAll('(', '%28').replaceAll(')', '%29');
+  return written.length < SCAN_WINDOW ? written : null;
+}
 
-/** Rounds of unwrapping: a link refused around another refused one comes out after the inner one is gone. */
-const MARKDOWN_UNWRAP_ROUNDS = 8;
+const siteOf = (host: string): string => host.toLowerCase().replace(/^www\./, '');
+
+/** Whether an address in a label only names the site the link opens: its host and nothing more. */
+function namesSite(piece: string, target: string): boolean {
+  const [start, stop] = candidateRange(piece);
+  if (piece.slice(0, start).includes('@')) return false;
+  const parsed = parsedCandidate(piece.slice(start, stop));
+  return parsed !== null && parsed.port === undefined && /^\/?$/.test(parsed.rest) && siteOf(parsed.host) === siteOf(new URL(target).hostname);
+}
+
+/** The label as a reader sees it: links inside reduced to their labels. */
+function withoutLinks(src: string): string {
+  let out = '';
+  let i = 0;
+  while (i < src.length) {
+    const code = src[i] === '`' ? readCode(src, i) : null;
+    const link = src[i] === '[' ? readMarkdownLink(src, i) : null;
+    const end = code ?? link?.end ?? (escapeAt(src, i) ? i + 2 : i + 1);
+    out += link === null ? src.slice(i, end) : withoutLinks(link.label);
+    i = end;
+  }
+  return out;
+}
 
 /**
- * The link rule for model markdown shown outside Telegram. A markdown link whose target the rule refuses
- * (`linkAllowed`) keeps only its label; then the whole text passes the plain rule (`filterPlainLinks`), so an address
- * the unwrapping did not reach, written bare, in a label or in a link the pattern does not read, is made inert all the
- * same, and an @handle the asker did not write cannot ping.
+ * The label of a kept link under the plain rule, and stricter: an address in it stays only when it is the link's own
+ * or names its site, so a label never shows another site, trusted or not. An address put together by escapes or
+ * formatting counts as the address a reader sees, and the label then loses its formatting.
+ */
+function markdownLabel(raw: string, target: string, policy: LinkPolicy): string {
+  const label = withoutLinks(raw);
+  if (normalizeTurnUrl(label.trim()) === target) return label;
+  const foreign = (text: string): boolean => pieces(text).some((piece) => linkLike(piece.text) && !namesSite(piece.text, target));
+  const seen = label.replace(/\\([`*_()#+\-.!|{}>~])/g, '$1').replace(/[*`~]|(?<![\p{L}\p{N}])_|_(?![\p{L}\p{N}])/gu, '');
+  const text = foreign(seen) ? seen : label;
+  let out = '';
+  let last = 0;
+  for (const piece of pieces(text)) {
+    if (!linkLike(piece.text)) continue;
+    const [start, stop] = candidateRange(piece.text);
+    out += filterPlainLinks(text.slice(last, piece.at), policy);
+    out += namesSite(piece.text, target) ? piece.text : piece.text.split('').map((char, i) => inertChar(char, i >= start && i < stop)).join('');
+    last = piece.at + piece.text.length;
+  }
+  return out + filterPlainLinks(text.slice(last), policy);
+}
+
+/** Text that holds no kept link, under the plain rule; no address the page could read as a link is left in it. */
+function plainMarkdown(text: string, policy: LinkPolicy): string {
+  return filterPlainLinks(text, policy)
+    .replace(/(https?):\/\//gi, '$1[:]//')
+    // The brackets of an address made inert must not become the label of a link.
+    .replace(/\[([.:@])\]\(/g, '[$1]\\(');
+}
+
+/** A markdown link as the pages get it, or null when its target is refused or its label is too long for them to read. */
+function markdownLink(link: MarkdownLink, policy: LinkPolicy): string | null {
+  const target = markdownTarget(link.target, policy);
+  if (target === null) return null;
+  const label = markdownLabel(link.label, target, policy);
+  return label.length < SCAN_WINDOW - 1 ? `[${label}](${target})` : null;
+}
+
+/** The text with every refused link outside code reduced to its label, one level deep. */
+function withoutRefusedLinks(src: string, policy: LinkPolicy): string {
+  let out = '';
+  let i = 0;
+  while (i < src.length) {
+    const code = src[i] === '`' ? readCode(src, i) : null;
+    const link = src[i] === '[' ? readMarkdownLink(src, i) : null;
+    const end = code ?? link?.end ?? (escapeAt(src, i) ? i + 2 : i + 1);
+    out += link !== null && markdownLink(link, policy) === null ? link.label : src.slice(i, end);
+    i = end;
+  }
+  return out;
+}
+
+/** Applies `rule` to the text outside fenced code blocks and `codeRule` to the blocks. */
+function outsideFences(text: string, rule: (run: string) => string, codeRule: (run: string) => string): string {
+  return fencedRuns(text)
+    .map((run) => (run.code ? codeRule(run.text) : rule(run.text)))
+    .join('\n');
+}
+
+/** Rounds of unwrapping: a refused link around another comes out after the outer one is gone. One left after them is made inert as text. */
+const MARKDOWN_UNWRAP_ROUNDS = 8;
+const WEB_ADDRESS = /https?:\/\//iy;
+
+/** One run of markdown under the link rule, its refused links already unwrapped. In code only bare addresses are read, as nothing there is a link. */
+function markdownRun(src: string, policy: LinkPolicy, code: boolean): string {
+  let out = '';
+  let from = 0;
+  let i = 0;
+  const keep = (written: string, end: number): void => {
+    out += plainMarkdown(src.slice(from, i), policy) + written;
+    from = end;
+    i = end;
+  };
+  while (i < src.length) {
+    if (!code) {
+      if (escapeAt(src, i)) {
+        i += 2;
+        continue;
+      }
+      const codeEnd = src[i] === '`' ? readCode(src, i) : null;
+      if (codeEnd !== null) {
+        keep(markdownRun(src.slice(i, codeEnd), policy, true), codeEnd);
+        continue;
+      }
+      const link = src[i] === '[' ? readMarkdownLink(src, i) : null;
+      const written = link === null ? null : markdownLink(link, policy);
+      if (written !== null) {
+        keep(written, link!.end);
+        continue;
+      }
+    }
+    WEB_ADDRESS.lastIndex = i;
+    if (WEB_ADDRESS.test(src) && !/[\p{L}\p{N}@]/u.test(src[i - 1] ?? '')) {
+      const end = bareEnd(src, i);
+      const address = end === null ? '' : src.slice(i, end);
+      if (end !== null && linkAllowed(address, policy)) keep(address.replace(/^https?/i, (scheme) => scheme.toLowerCase()), end);
+      else i = Math.max(end ?? 0, i + 1);
+      continue;
+    }
+    i += 1;
+  }
+  return out + plainMarkdown(src.slice(from), policy);
+}
+
+/**
+ * The link rule for model markdown shown outside Telegram. It reads links as the pages do (`markdownReader.ts`): a
+ * markdown link whose target is allowed (`linkAllowed`) is written whole, as `[label](normalized target)`; a refused
+ * one keeps only its label. A bare allowed address stays whole, whatever punctuation is around it. All other text
+ * passes the plain rule (`filterPlainLinks`), so an address written any other way is made inert, and an @handle the
+ * asker did not write cannot ping. Invisible characters are removed first, so both readers see the same text, and
+ * refused links are unwrapped before anything is judged, so what a label joins up with is judged as the page reads it.
  */
 export function filterMarkdownLinks(markdown: string, policy: LinkPolicy): string {
-  let text = markdown;
+  let text = normalized([markdown])[0]!;
   for (let round = 0; round < MARKDOWN_UNWRAP_ROUNDS; round += 1) {
-    const next = text.replace(MARKDOWN_LINK, (whole: string, label: string, target: string) => (linkAllowed(target, policy) ? whole : label));
+    const next = outsideFences(text, (run) => withoutRefusedLinks(run, policy), (run) => run);
     if (next === text) break;
     text = next;
   }
-  return filterPlainLinks(text, policy);
+  return outsideFences(text, (run) => markdownRun(run, policy, false), (run) => markdownRun(run, policy, true));
 }
 
 /**

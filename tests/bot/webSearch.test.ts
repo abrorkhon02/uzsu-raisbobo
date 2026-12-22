@@ -1,5 +1,6 @@
 import type Anthropic from '@anthropic-ai/sdk';
 import { afterAll, describe, expect, it, vi } from 'vitest';
+import { answerTurn } from '../../src/bot/answerTurn';
 import { FILE_TURN_REFUSAL } from '../../src/tools/runner';
 import { message, text, tool } from '../helpers/fakeModel';
 import { createHarness, GROUP_ID, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
@@ -201,6 +202,20 @@ describe('links in an answer after a web search', () => {
         'Plain http: insecure (http[:]//example[.]org/paper?id=1).',
       ].join('\n'),
     ]);
+  });
+
+  it('keeps returned addresses clickable in the web chat, bare and in parentheses too, and stores the same text for a reload', async () => {
+    const h = await harness();
+    const wmo = 'https://worldweather.wmo.int/en/city.html?cityId=57';
+    const weather25 = 'https://www.weather25.com/europe/germany/berlin?page=today';
+    const answer = `Berlin is cloudy, 4 °C ([WMO](${wmo}), [Weather25](${weather25})). More (${wmo}).`;
+    h.model.script(searched([wmo, weather25], 1), text(answer));
+
+    const result = await answerTurn(h.app.answerDeps, { userId: TG.amina.id, senderName: 'Amina', text: 'weather in Berlin?' });
+
+    if (result.kind !== 'answered' || result.answer === null) throw new Error('expected an answer');
+    expect(result.answer.markdown).toBe(answer);
+    expect((await h.rawStore.getChatMessage(TG.amina.id, result.answer.id))?.text).toBe(answer);
   });
 
   it('does not carry a returned address into a later turn that searched nothing', async () => {
