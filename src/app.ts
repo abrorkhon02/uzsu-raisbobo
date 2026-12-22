@@ -54,6 +54,7 @@ import type { People } from './people';
 import { createReminders, type Reminders, type RemindersOptions } from './reminders/app';
 import { ActionService } from './services/actions';
 import { ChatMemory } from './memory/chatMemory';
+import { Mentions } from './mentions/mentions';
 import { membershipTracker } from './membership/tracker';
 import type { Store } from './store/types';
 import { randomPick, realSleep, TELEGRAM_MAX_TEXT, truncate, type Pick, type Sleep } from './text';
@@ -476,6 +477,7 @@ export function createApp(options: AppOptions): App {
       })
     : null;
 
+  const mentions = new Mentions({ store: options.store, access, ...(options.knowledgeIndex ? { knowledge: options.knowledgeIndex } : {}) });
   const lock = new KeyedLock();
   const doorOptions = options.door;
   const doorService = doorOptions
@@ -598,6 +600,6 @@ export function createApp(options: AppOptions): App {
 
   return {
     bot, actions, recover, sweep, idle, flushBursts: messages.flushBursts, shutdown, mailAccess: mail?.access ?? null, spend, access, delivery, memory, reminders, door: doorService, linkTargets, calendar, google, details,
-    answerDeps: { access, details, assistant, lock, logger, store: options.store, memory, clock, linkTargets, spend, ...(options.transcribe ? { transcribe: options.transcribe } : {}), ...(memberVisible ? { memberVisible } : {}), ...(options.pages ? { pages: options.pages } : {}) },
+    answerDeps: { access, details, assistant, mentions, lock, logger, store: options.store, memory, clock, linkTargets, spend, ...(options.transcribe ? { transcribe: options.transcribe } : {}), ...(memberVisible ? { memberVisible } : {}), ...(options.pages ? { pages: options.pages } : {}) },
   };
 }

@@ -66,6 +66,8 @@ const PAGE_API_MAX_BODY_BYTES = 16 * 1024;
 const RATE_LIMIT_PER_MINUTE = 60;
 /** The open chat's check runs about 15 times a minute in each window. It is counted per person, apart from the other calls: people behind one address never lock each other out, and it never uses up the limit for sending. */
 const CHANGES_LIMIT_PER_MINUTE = 120;
+/** The "@" list asks at each pause in typing; counted as the open chat's check is. */
+const MENTIONS_LIMIT_PER_MINUTE = 240;
 const RATE_WINDOW_MS = 60_000;
 const LOOPBACK = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
 const NOT_AVAILABLE_BODY = JSON.stringify({ state: 'not_available' });
@@ -257,7 +259,7 @@ type RawAction = 'upload' | 'voice';
 
 const isRaw = (action: string | null | undefined): action is RawAction => action === 'upload' || action === 'voice';
 
-const CHAT_ACTIONS: ReadonlySet<string> = new Set<ChatAction | RawAction>(['send', 'history', 'changes', 'targets', 'post', 'react', 'unload', 'conversations', 'rename', 'delete', 'restore', 'remove', 'upload', 'voice']);
+const CHAT_ACTIONS: ReadonlySet<string> = new Set<ChatAction | RawAction>(['send', 'history', 'changes', 'targets', 'post', 'react', 'unload', 'conversations', 'rename', 'delete', 'restore', 'remove', 'mentions', 'skills', 'upload', 'voice']);
 
 /** The chat action of a /api/chat/<action> URL, or null for any other path. */
 function matchChat(pathname: string): ChatAction | RawAction | null {
@@ -284,8 +286,8 @@ interface CallReply {
 
 type SignedCall = { reply: Reply } | { userId: number; fields: Record<string, unknown> };
 
-/** The limits of chat calls: `calls` per address, and for an open chat's checks `people` per verified person and `strangers` per address that fails sign-in. */
-type ChatLimits = Readonly<Record<'calls' | 'people' | 'strangers', RateLimiter>>;
+/** The limits of chat calls: `calls` per address; for an open chat's checks and the "@" list, `changes` and `mentions` per verified person and `strangers` per address that fails sign-in. */
+type ChatLimits = Readonly<Record<'calls' | 'changes' | 'mentions' | 'strangers', RateLimiter>>;
 
 const timeOf = (chat: ChatDeps): number => (chat.now?.() ?? new Date()).getTime();
 
@@ -298,8 +300,8 @@ async function signedCall(request: IncomingMessage, chat: ChatDeps, limiter: Rat
   return signIn(request, chat);
 }
 
-/** Admits one check of an open chat: a failed sign-in never uses up the limit of the verified people behind its address. */
-async function signedCheck(request: IncomingMessage, chat: ChatDeps, { people, strangers }: ChatLimits): Promise<SignedCall> {
+/** Admits one call counted by person: a failed sign-in never uses up the limit of the verified people behind its address. */
+async function signedByPerson(request: IncomingMessage, chat: ChatDeps, people: RateLimiter, strangers: RateLimiter): Promise<SignedCall> {
   const call = await signIn(request, chat);
   const allowed = 'reply' in call ? strangers.allow(clientKey(request), timeOf(chat)) : people.allow(String(call.userId), timeOf(chat));
   return allowed ? call : { reply: jsonReply(429, { state: 'rate_limited' }) };
@@ -324,7 +326,7 @@ async function signIn(request: IncomingMessage, chat: ChatDeps): Promise<SignedC
 
 /** One web chat call. */
 async function chatApiReply(action: ChatAction, request: IncomingMessage, chat: ChatDeps, api: ChatApi, limits: ChatLimits): Promise<CallReply> {
-  const call = await (action === 'changes' ? signedCheck(request, chat, limits) : signedCall(request, chat, limits.calls));
+  const call = await (action === 'changes' || action === 'mentions' ? signedByPerson(request, chat, limits[action], limits.strangers) : signedCall(request, chat, limits.calls));
   if ('reply' in call) return call;
   const { userId } = call;
   return outcomeReply(await api.handle(action, userId, call.fields), userId);
@@ -547,7 +549,7 @@ export function createWebHandler(
 ): (request: IncomingMessage, response: ServerResponse) => void {
   const { logger } = options;
   const limiter = new RateLimiter();
-  const limits: ChatLimits = { calls: limiter, people: new RateLimiter(CHANGES_LIMIT_PER_MINUTE), strangers: new RateLimiter() };
+  const limits: ChatLimits = { calls: limiter, changes: new RateLimiter(CHANGES_LIMIT_PER_MINUTE), mentions: new RateLimiter(MENTIONS_LIMIT_PER_MINUTE), strangers: new RateLimiter() };
   const chatApi = options.chat === undefined ? null : createChatApi(options.chat);
   const handle = async (request: IncomingMessage, response: ServerResponse): Promise<void> => {
     let route: Route | undefined;

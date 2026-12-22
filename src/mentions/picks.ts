@@ -31,8 +31,6 @@ function parsePick(value: unknown): MentionPick | null {
 /** One text per pick, the same for equal ones. */
 const pickKey = (pick: MentionPick): string => JSON.stringify('id' in pick ? [pick.kind, pick.id] : [pick.kind ?? null, null, pick.search]);
 
-export const samePicks = (one: readonly MentionPick[], two: readonly MentionPick[]): boolean => one.map(pickKey).join() === two.map(pickKey).join();
-
 /** The picks of a send, none when the field is missing; null when it is malformed. Anything but kind, id and search, a name included, is left unread. */
 export function parsePicks(value: unknown): MentionPick[] | null {
   if (value === undefined) return [];

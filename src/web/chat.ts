@@ -9,9 +9,12 @@ import { unaskedPolicy, withBotUsername } from '../format/links';
 import { isReaction } from '../format/reactions';
 import { shownSources } from '../format/sources';
 import { logError } from '../logger';
+import type { ShownPick } from '../mentions/mentions';
+import { isMentionKind, parsePicks } from '../mentions/picks';
+import { skillsOf } from '../mentions/skills';
 import { isPageId, pageEnd, pageExpired, pageLink } from '../pages/answerPages';
 import { inOriginGroup, newDecision, type Decision } from '../pages/pageAccess';
-import type { AnswerPage, ChatContextRow, ChatReplyRef, ChatRowCursor, Conversation, ConversationId, PageOrigin, StoredSource } from '../store/types';
+import type { AnswerPage, ChatContextRow, ChatReplyRef, ChatRowCursor, Conversation, ConversationId, MentionPick, PageOrigin, StoredSource } from '../store/types';
 import { summaryRowParts, type SummaryRowPart } from '../summaries/summaryRows';
 import { conversationTitle } from '../conversationTitle';
 import { conversationCalls, conversationName, type ConversationAction } from './conversationCalls';
@@ -30,7 +33,7 @@ export interface ChatDeps {
   now?: () => Date;
 }
 
-export type ChatAction = 'send' | 'history' | 'changes' | 'targets' | 'post' | 'react' | 'unload' | ConversationAction;
+export type ChatAction = 'send' | 'history' | 'changes' | 'targets' | 'post' | 'react' | 'unload' | 'mentions' | 'skills' | ConversationAction;
 
 /** The result of one chat call: a body to send, a refusal that answers the one 403 body, the details form that comes first, a request over a limit, a reader whose access could not be checked, a thread whose answer no longer opens, files or a transcript no longer waiting, files refused, or a malformed request. */
 export type ChatOutcome = { kind: 'ok'; body: unknown; count?: number } | { kind: 'partial'; count: number } | { kind: 'refused' } | { kind: 'details' } | { kind: 'limited' } | { kind: 'busy' } | { kind: 'removed' } | { kind: 'files_gone' } | { kind: 'voice_gone' } | { kind: 'file_refused'; refusal: FileRefusal } | { kind: 'bad_request' };
@@ -82,6 +85,8 @@ interface ReplayEntry {
   followed: string | undefined;
   /** The reply as the send carried it; a retry must carry the same one. */
   reply: ChatReplyRef | undefined;
+  /** What the send named with "@"; every retry goes with these, whatever it names itself. */
+  picks: readonly MentionPick[];
   /** Whether the send asks with the transcript of its recording; a retry must too. */
   voice: boolean;
   /** Set once the turn ended with an answer. */
@@ -108,6 +113,7 @@ interface Turn {
   reply: ChatReplyRef | undefined;
   /** The reply as the turn takes it: without its quote when the quote may not be kept. */
   carried: ChatReplyRef | undefined;
+  picks: readonly MentionPick[];
   voice: boolean;
 }
 
@@ -282,10 +288,10 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     return page.kind === 'summary' ? { reply, summary: page } : { reply };
   };
 
-  const runSend = ({ key, userId, clientId, text, claim, held, conversationId, start, thread, pageId, followed, followUp, reply, carried, voice }: Turn): Promise<AnswerTurnResult> => {
-    const sent = answerTurn(answer, { userId, conversationId, ...(start === undefined ? {} : { start }), ...(thread ? { thread: true as const } : {}), senderName: '', text, claim, files: held.files, onRow: (messageId) => cameFrom(userId, clientId, messageId), ...(voice ? { voice: true as const } : {}), ...(followUp === undefined ? {} : { followUp }), ...(carried === undefined ? {} : { reply: carried }) });
+  const runSend = ({ key, userId, clientId, text, claim, held, conversationId, start, thread, pageId, followed, followUp, reply, carried, picks, voice }: Turn): Promise<AnswerTurnResult> => {
+    const sent = answerTurn(answer, { userId, conversationId, ...(start === undefined ? {} : { start }), ...(thread ? { thread: true as const } : {}), senderName: '', text, claim, files: held.files, picks, onRow: (messageId) => cameFrom(userId, clientId, messageId), ...(voice ? { voice: true as const } : {}), ...(followUp === undefined ? {} : { followUp }), ...(carried === undefined ? {} : { reply: carried }) });
     countRunning(userId, conversationId, sent);
-    const entry: ReplayEntry = { at: now().getTime(), claim, sent, conversationId, start, pageId, followed, reply, voice };
+    const entry: ReplayEntry = { at: now().getTime(), claim, sent, conversationId, start, pageId, followed, reply, picks, voice };
     // Deleted first so the entry moves to the newest position, which the pruning relies on.
     replays.delete(key);
     replays.set(key, entry);
@@ -359,6 +365,8 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     if (reply === null) return { kind: 'bad_request' };
     const fileIds = parseFiles(body.files);
     if (fileIds === null || (fileIds.length > 0 && pageId !== undefined)) return { kind: 'bad_request' };
+    const named = parsePicks(body.mentions);
+    if (named === null) return { kind: 'bad_request' };
     const typed = text.trim();
     if ((typed.length === 0 && fileIds.length === 0 && !voice) || typed.length > MAX_TEXT_CHARS) return { kind: 'bad_request' };
     // Everything asked before the turn is one decision; the turn asks again when it begins and before it stores the answer.
@@ -369,8 +377,8 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     if (origin !== undefined && fileIds.length > 0) return { kind: 'bad_request' };
     const followedPage = starts ? undefined : pageId;
     // The conversation a reply is in is the one the call names; a conversation it starts has no messages yet.
-    const named = reply === undefined ? undefined : await repliedTo(userId, 'start' in target ? target.start.parentConversationId : conversationId, reply);
-    const summary = named?.summary;
+    const replied = reply === undefined ? undefined : await repliedTo(userId, 'start' in target ? target.start.parentConversationId : conversationId, reply);
+    const summary = replied?.summary;
     // A thread always follows the answer it started from. Elsewhere a follow-up names the page it continues, and a reply to
     // a summary follows the summary's page, unless the send names another page or carries files. The page's own access
     // rule decides, fresh on every send, replays included.
@@ -382,7 +390,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     if (opened === undefined && followedPage !== undefined) return { kind: 'refused' };
     // The quote of a summary goes along only with a question that follows it, or a thread under a summary of the same chats.
     const quotable = summary === undefined || (followsSummary && opened !== undefined) || (origin?.kind === 'summary' && drawnFrom(summary, origin));
-    const carried = named === undefined || quotable ? named?.reply : withoutQuote(named.reply);
+    const carried = replied === undefined || quotable ? replied?.reply : withoutQuote(replied.reply);
     const followed = opened === undefined ? undefined : wanted;
     let followUp = origin ?? opened;
     /** The refusal of this send: a thread whose answer closed on the way says so to its person. */
@@ -402,6 +410,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
       return { kind: gone ? 'refused' : 'bad_request' };
     }
     if (current?.removed === true) return { kind: 'refused' };
+    const picks = current?.picks ?? named;
     const found = askedBy(userId, starts ? null : conversationId, conversationId, clientId, current, typed, fileIds, voice);
     const asked = found instanceof Promise ? await found : found;
     if ('kind' in asked) return asked;
@@ -414,7 +423,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     const start = asked.replayed !== undefined ? asked.start : 'start' in target ? { ...target.start, title: target.title ?? conversationTitle(asked.text) } : undefined;
     let result: AnswerTurnResult;
     try {
-      result = await (asked.replayed ?? runSend({ key, userId, clientId, text: asked.text, claim: asked.claim, held: asked.held, conversationId, start, thread: origin !== undefined, pageId: followedPage, followed, followUp, reply, carried, voice }));
+      result = await (asked.replayed ?? runSend({ key, userId, clientId, text: asked.text, claim: asked.claim, held: asked.held, conversationId, start, thread: origin !== undefined, pageId: followedPage, followed, followUp, reply, carried, picks, voice }));
     } catch (error) {
       // A caller who lost access gets the refusal, not the server error of the turn that failed on the way.
       if ((await answer.access.tier(userId, { fresh: true })).kind === 'none') return { kind: 'refused' };
@@ -431,6 +440,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     // refused without a write.
     const decided = followUp !== undefined && replayed === undefined && result.kind === 'answered';
     let sources = result.kind === 'answered' ? (result.answer?.sources ?? []) : [];
+    let mentions = result.kind === 'answered' ? result.question.mentions : undefined;
     if (!decided) {
       // A replayed follow-up's page is judged first, so the rank read below is the last read and no lower one follows it.
       const pageOpen = followUp === undefined || replayed === undefined ? true : await followUp.stillOpen();
@@ -440,7 +450,11 @@ export function createChatApi(deps: ChatDeps): ChatApi {
       ]);
       if (!holds(tier.kind, result.rank) || !scoped || !pageOpen || followUp?.expired() === true) return refusal();
       // Judged for its first reading by the turn; a page may have closed to its reader since.
-      if (replayed !== undefined && result.kind === 'answered' && result.answer !== null && tier.kind !== 'none') sources = await sourcesNow(userId, conversationId, tier.kind, result.answer.id);
+      if (replayed !== undefined && result.kind === 'answered' && tier.kind !== 'none') {
+        const { answer: answered, dropped = [] } = result;
+        const kept = picks.filter((_, place) => !dropped.includes(place));
+        [sources, [mentions]] = await Promise.all([answered === null ? [] : sourcesNow(userId, conversationId, tier.kind, answered.id), picksNow(userId, tier.kind, [kept])]);
+      }
     }
     // The refusal above is decided first: a turn that failed is a server error only for a caller who still holds its rank.
     if (result.kind === 'failed') throw result.error;
@@ -452,7 +466,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     return {
       kind: 'ok',
       body: {
-        question: { id: result.question.id, at: result.question.at.toISOString(), ...(result.question.reaction === undefined ? {} : { reaction: result.question.reaction }) },
+        question: { id: result.question.id, at: result.question.at.toISOString(), ...(mentions === undefined || mentions.length === 0 ? {} : { mentions }), ...(result.question.reaction === undefined ? {} : { reaction: result.question.reaction }) },
         answer:
           answerRow === null
             ? null
@@ -464,6 +478,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
                 ...(answerRow.ofSummary === true ? { summary: true } : {}),
                 ...(sources.length === 0 ? {} : { sources }),
               },
+        ...(result.dropped === undefined ? {} : { dropped: result.dropped }),
         ...(result.notice === undefined ? {} : { notice: result.notice }),
         ...(start === undefined || conversationId === null ? {} : { conversation: { id: conversationId, kind: start.kind, title: start.title, ...('joined' in target ? { joined: true as const } : {}) } }),
         // Asked now and not at the turn: a replay comes later, when the files may be gone.
@@ -523,6 +538,24 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     }
   };
 
+  /** Stored picks as this reader sees them now, a list for each question; a failed read costs the picks, never the messages. */
+  const picksNow = async (userId: number, rank: Exclude<Tier['kind'], 'none'>, stored: readonly (readonly MentionPick[])[]): Promise<ShownPick[][]> => {
+    if (stored.every((picks) => picks.length === 0)) return [];
+    try {
+      return await answer.mentions.shown({ userId, rank }, stored);
+    } catch (error) {
+      logError(answer.logger, error, 'mentions_not_shown');
+      return [];
+    }
+  };
+
+  /** The picks of the questions of one read, by message id. */
+  const rowPicks = async (userId: number, rows: readonly ChatContextRow[], rank: Exclude<Tier['kind'], 'none'>): Promise<Map<number, ShownPick[]>> => {
+    const naming = rows.filter((row) => row.mentions !== undefined && row.mentions.length > 0);
+    const shown = await picksNow(userId, rank, naming.map((row) => row.mentions!));
+    return new Map(shown.map((picks, index) => [naming[index]!.messageId, picks]));
+  };
+
   const history = async (userId: number, body: Record<string, unknown>): Promise<ChatOutcome> => {
     const before = parseCursor(body.before);
     const from = parseCursor(body.from);
@@ -550,11 +583,12 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     // Seen up to the last message date read before the rows: a row is stored before it moves the conversation's date, so a
     // message that arrives during the read stays new.
     const row = before === undefined ? target.row : undefined;
-    const [limit, details, summaries, sources] = await Promise.all([
+    const [limit, details, summaries, sources, mentions] = await Promise.all([
       tier.kind !== 'exec' && answer.assistant.memberCapReached(userId),
       before === undefined && owes(),
       summaryRowParts(answer, userId, rows, now),
       rowSources(userId, rows, tier.kind, decision),
+      rowPicks(userId, rows, tier.kind),
       row !== undefined && markSeen(userId, row),
     ]);
     return {
@@ -575,6 +609,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
           ...(row.reply === undefined ? {} : { reply: row.reply }),
           ...(row.reaction === undefined ? {} : { reaction: row.reaction }),
           ...(sources.has(row.messageId) ? { sources: sources.get(row.messageId) } : {}),
+          ...(mentions.has(row.messageId) ? { mentions: mentions.get(row.messageId) } : {}),
           ...(row.card ? { card: true } : {}),
           ...summaryFields(summaries.get(row.messageId)),
           clientId: origins.get(`${userId}:${row.messageId}`)?.clientId,
@@ -592,6 +627,37 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     if (target === null) return { kind: 'refused' };
     return { kind: 'ok', body: await chatState(userId, target.id, tier.kind) };
   };
+
+  /**
+   * One read of a list for the message field. The tier may come from the minute's answer, since a send judges every pick
+   * and every tool again; a lookup that fails, of the tier or of the list, is `busy`, never an empty list.
+   */
+  const fieldList = async (userId: number, read: (rank: Exclude<Tier['kind'], 'none'>) => Promise<ChatOutcome>): Promise<ChatOutcome> => {
+    try {
+      const tier = await answer.access.provenTier(userId);
+      if (tier === null) return { kind: 'busy' };
+      return tier.kind === 'none' ? { kind: 'refused' } : await read(tier.kind);
+    } catch (error) {
+      logError(answer.logger, error, 'chat_list_failed');
+      return { kind: 'busy' };
+    }
+  };
+
+  /** The rows of the "@" list for what is typed, among one kind when the request names one. */
+  const mentions = async (userId: number, { query, kind }: Record<string, unknown>): Promise<ChatOutcome> => {
+    if (typeof query !== 'string' || (kind !== undefined && !isMentionKind(kind))) return { kind: 'bad_request' };
+    return fieldList(userId, async (rank) => {
+      const list = await answer.mentions.list({ userId, rank }, query, kind);
+      return list === null ? { kind: 'bad_request' } : { kind: 'ok', count: list.rows.length, body: list };
+    });
+  };
+
+  /** The rows of the "/" list: what this person may ask for now. */
+  const skills = (userId: number): Promise<ChatOutcome> =>
+    fieldList(userId, async (rank) => {
+      const list = await skillsOf(answer, userId, await answer.assistant.toolNames({ userId, rank }));
+      return { kind: 'ok', count: list.length, body: { skills: list } };
+    });
 
   const targets = async (userId: number): Promise<ChatOutcome> => {
     const tier = await answer.access.tier(userId, { fresh: true });
@@ -761,6 +827,8 @@ export function createChatApi(deps: ChatDeps): ChatApi {
       if (action === 'post') return post(userId, body);
       if (action === 'react') return react(userId, body);
       if (action === 'targets') return targets(userId);
+      if (action === 'mentions') return mentions(userId, body);
+      if (action === 'skills') return skills(userId);
       return calls[action](userId, body);
     },
   };

@@ -310,13 +310,8 @@ export class Assistant {
     const asker = question.context.asker;
     const userId = asker.telegramId;
     const followUp = question.context.turn?.followUpContext !== undefined;
-    // The tool list is chosen per asker and chat: the mail tools exist only
-    // when the access rule returns a mailbox here, which is never a group. A
-    // follow-up narrows to the follow-up reads in converse, so the mailbox and
-    // calendar lookups are skipped for it.
-    const mailboxes = followUp || !this.options.mail ? [] : await this.options.mail.mailboxesFor(userId, question.context.chat);
-    const base = this.options.toolDefinitions ?? TOOLS;
-    const tools = followUp ? base : await this.withCalendar(mailboxes.length === 0 ? base : [...base, ...mailTools(mailboxes.map((mailbox) => mailbox.label))]);
+    // A follow-up narrows to the follow-up reads in converse, so the mailbox and calendar lookups are skipped for it.
+    const { tools, mail } = followUp ? { tools: this.options.toolDefinitions ?? TOOLS, mail: false } : await this.execTools(userId, question.context.chat);
     const now = this.options.clock();
     return this.converse({
       text: question.text,
@@ -325,7 +320,7 @@ export class Assistant {
       ...(question.reactions === undefined ? {} : { reactions: question.reactions }),
       files: question.files ?? [],
       preamble: preamble(berlinDate(now), berlinClockLabel(now), asker.name, this.options.random),
-      ...(!followUp && this.options.mail && mailboxes.length === 0 && question.context.chat.type === 'private' ? { mailNote: NO_MAILBOX_BLOCK } : {}),
+      ...(!followUp && this.options.mail && !mail && question.context.chat.type === 'private' ? { mailNote: NO_MAILBOX_BLOCK } : {}),
       messageLabel: currentMessageLabel(asker.name),
       userId,
       pool: 'exec',
@@ -338,6 +333,33 @@ export class Assistant {
       stillServed: async () => (await this.options.access.execIn(userId, question.context.chat.id)) !== null,
       live: question.live,
     });
+  }
+
+  /** The names of the tools a question of this person in their private chat would be offered now, without the web search. */
+  async toolNames({ userId, rank }: { userId: number; rank: AnswerRank }): Promise<ReadonlySet<string>> {
+    if (rank !== 'exec' && (!this.options.members || !this.options.memberSystem)) return new Set();
+    const { tools } = rank === 'exec' ? await this.execTools(userId, { id: userId, type: 'private' }) : await this.memberTierTools(userId, rank === 'officer');
+    return new Set(tools.map((tool) => tool.name));
+  }
+
+  /**
+   * The tools of an exec's question in this chat, and whether the mail tools are among them: those exist only when the
+   * access rule returns a mailbox here, which is never a group.
+   */
+  private async execTools(userId: number, chat: ExecToolContext['chat']): Promise<{ tools: Anthropic.Tool[]; mail: boolean }> {
+    const mailboxes = this.options.mail ? await this.options.mail.mailboxesFor(userId, chat) : [];
+    const base = this.options.toolDefinitions ?? TOOLS;
+    return { tools: await this.withCalendar(mailboxes.length === 0 ? base : [...base, ...mailTools(mailboxes.map((mailbox) => mailbox.label))]), mail: mailboxes.length > 0 };
+  }
+
+  /**
+   * The tools of a member's or an officer's question. An officer gets Linear only when the register links them to a
+   * Linear user; a failed lookup offers no Linear.
+   */
+  private async memberTierTools(userId: number, officer: boolean): Promise<{ tools: Anthropic.Tool[]; linked: boolean }> {
+    const linked = officer && (await this.officerLinked(userId));
+    const { memberTools, officerTools, officerUnlinkedTools } = this.options;
+    return { tools: await this.withCalendar((officer ? (linked ? officerTools : officerUnlinkedTools) : memberTools) ?? []), linked };
   }
 
   /** The tools, without the meeting tools while no Google account is connected (or the check fails): they are offered only when they can work. */
@@ -404,15 +426,11 @@ export class Assistant {
       logger.info({ event: 'member_capped' }, 'member daily cap reached');
       return { kind: 'fixed', text: memberCappedLine(members.dailyRequests, this.options.pick) };
     }
-    // An officer gets Linear only when the register links them to a Linear user; a failed lookup offers no Linear. A
-    // follow-up offers no Linear tool, so it takes the member prompt (the variant without Linear) and skips both the
+    // A follow-up offers no Linear tool, so it takes the member prompt (the variant without Linear) and skips both the
     // linear link and calendar lookups.
     const followUp = question.context.turn?.followUpContext !== undefined;
-    const linked = officer && !followUp && (await this.officerLinked(userId));
+    const { tools, linked } = followUp ? { tools: this.options.memberTools ?? [], linked: false } : await this.memberTierTools(userId, officer);
     const system = officer && !followUp ? ((linked ? this.options.officerSystem : this.options.officerUnlinkedSystem) ?? memberSystem) : memberSystem;
-    const tools = followUp
-      ? (this.options.memberTools ?? [])
-      : await this.withCalendar(officer ? ((linked ? this.options.officerTools : this.options.officerUnlinkedTools) ?? []) : (this.options.memberTools ?? []));
     const now = this.options.clock();
     const chatAccess = question.context.placement.chatId < 0 ? { chatId: question.context.placement.chatId } : {};
     return this.converse({
