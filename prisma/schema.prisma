@@ -780,6 +780,8 @@ model AnswerPage {
   markdown     String
   // Set only by Post to chat: the page opens for the target group, not only its asker.
   posted       Boolean          @default(false)
+  // The chats whose content the answer was drawn from; null for every other page. The page opens only for a reader of them all.
+  sourceChatIds BigInt[]        @map("source_chat_ids")
   createdAt    DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
 
   @@index([createdAt])

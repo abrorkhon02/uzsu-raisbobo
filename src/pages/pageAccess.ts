@@ -1,5 +1,6 @@
 import { TIER_RANK, type Access } from '../access';
 import type { AnswerPage, PageTier } from '../store/types';
+import type { SourceReads } from '../memory/memoryAccess';
 import { pageExpired } from './answerPages';
 
 /** What a stored answer page needs to decide who may open it. */
@@ -9,6 +10,8 @@ export interface PageGate {
   requiredTier: PageTier;
   /** Created by Post to chat: the page opens for its group, not only its asker. */
   posted: boolean;
+  /** The chats whose files the answer was drawn from. */
+  sourceChatIds?: readonly number[];
 }
 
 /**
@@ -17,11 +20,14 @@ export interface PageGate {
  * there, while that person still holds at least the tier the answer was
  * produced under. A page from a group opens only for its asker, unless
  * it was posted there with Post to chat, then for any current member of that
- * group holding, under the one access rule, at least its tier. Any failure
- * denies.
+ * group holding, under the one access rule, at least its tier. A page drawn from
+ * files of chats opens, besides, only while this reader may read all of those
+ * chats (`reads`; without it such a page never opens). Any failure denies.
  */
-export async function mayOpenPage(access: Access, userId: number, page: PageGate): Promise<boolean> {
+export async function mayOpenPage(access: Access, userId: number, page: PageGate, reads?: SourceReads): Promise<boolean> {
   try {
+    const sources = page.sourceChatIds ?? [];
+    if (sources.length > 0 && !(reads !== undefined && (await reads.readsAll(userId, page.requiredTier, sources)))) return false;
     if (page.chatId > 0) {
       if (userId !== page.askerId || page.chatId !== page.askerId) return false;
       return TIER_RANK[(await access.tier(userId, { fresh: true })).kind] >= TIER_RANK[page.requiredTier];
@@ -53,11 +59,12 @@ export async function openAnswerPage(
   userId: number,
   id: string,
   now: () => Date,
+  reads?: SourceReads,
 ): Promise<PageOpening> {
   const page = await store.getAnswerPage(id);
   if (page === null) return { kind: 'missing' };
   if (pageExpired(page.createdAt, now())) return { kind: 'expired', page, gate: 'unchecked' };
-  if (!(await mayOpenPage(access, userId, page))) return { kind: 'refused' };
+  if (!(await mayOpenPage(access, userId, page, reads))) return { kind: 'refused' };
   // The gate's lookups can take long enough for the page to pass its age: it is read as removed then.
   if (pageExpired(page.createdAt, now())) return { kind: 'expired', page, gate: 'passed' };
   return { kind: 'open', page };

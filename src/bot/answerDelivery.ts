@@ -6,21 +6,22 @@ import { plainPieces, rejectedHtml, renderAnswer, type AnswerRender } from '../f
 import { htmlToPlain } from '../format/html';
 import { inertAddresses } from '../format/links';
 import { logError, type Logger } from '../logger';
+import type { SourceReads } from '../memory/memoryAccess';
 import { pageExpired } from '../pages/answerPages';
 import type { AnswerRank, Store } from '../store/types';
 import { groupSummaryDecision, loadSummaryRoles } from '../summaries/chatSummaries';
 import { splitMessage, TELEGRAM_MAX_TEXT, truncate, type Sleep } from '../text';
 import { MAX_RETRY_ATTEMPTS, MAX_RETRY_DELAY_SECONDS, withoutRetry } from './rateLimitRetry';
 
-/** One person in their private chat with the bot, answered at `rank`. */
-export type PrivateAudience = { kind: 'private'; userId: number; rank: AnswerRank };
+/** One person in their private chat with the bot, answered at `rank`. `sourceChats`: chats whose files the answer was drawn from, which the person must be able to read. */
+export type PrivateAudience = { kind: 'private'; userId: number; rank: AnswerRank; sourceChats?: readonly number[] };
 /**
  * The chat a Telegram turn came from, answered at the rank the turn was admitted under; the asker must still be admitted
  * there at that rank or higher.
  */
 export type OriginAudience = { kind: 'origin'; askerId: number; chatId: number; rank: AnswerRank };
 /** A group a poster sends one of their own answers into; `sourceCreatedAt` is the age of the answer's page, if it has one. */
-export type PostAudience = { kind: 'post'; posterId: number; targetId: number; rank: AnswerRank; sourceCreatedAt: Date | null };
+export type PostAudience = { kind: 'post'; posterId: number; targetId: number; rank: AnswerRank; sourceCreatedAt: Date | null; sourceChats?: readonly number[] };
 /** A summary of `targetIds` asked in `originId`; it goes to the origin when private or about the origin alone, else to the asker privately. */
 export type SummaryAudience = { kind: 'summary'; askerId: number; originId: number; targetIds: readonly number[]; rank: AnswerRank };
 
@@ -70,6 +71,8 @@ export interface DeliveryResult {
 export interface AnswerDeliveryDeps {
   api: Pick<Api, 'sendMessage' | 'editMessageText'>;
   access: Access;
+  /** The check of an answer's source chats; without it an answer that has any is refused. */
+  reads?: SourceReads;
   store: Store;
   clock: Clock;
   logger: Logger;
@@ -279,8 +282,8 @@ export class AnswerDelivery {
     const holds = (kind: keyof typeof TIER_RANK): boolean => TIER_RANK[kind] >= TIER_RANK[audience.rank];
     switch (audience.kind) {
       case 'private': {
-        const proven = await access.provesRank(audience.userId, audience.rank, lookups);
-        return () => proven;
+        const [proven, readable] = await Promise.all([access.provesRank(audience.userId, audience.rank, lookups), this.sourcesReadable(audience.userId, audience)]);
+        return () => proven && readable;
       }
       case 'origin':
         return this.standing(audience.askerId, audience.chatId, audience.rank, lookups);
@@ -294,19 +297,26 @@ export class AnswerDelivery {
       }
       case 'post': {
         const { posterId, targetId, rank, sourceCreatedAt } = audience;
-        const [tier, inTarget] = await Promise.all([
+        const [tier, inTarget, readable] = await Promise.all([
           access.tier(posterId, { fresh: true, conclusive: true, lookups }),
           access.inGroup(posterId, targetId, { fresh: true, lookups }),
+          this.sourcesReadable(posterId, audience),
         ]);
         return (now) => {
           const target = access.group(targetId);
-          if (target === undefined || !inTarget || tier.kind === 'none' || !holds(tier.kind)) return false;
+          if (target === undefined || !inTarget || !readable || tier.kind === 'none' || !holds(tier.kind)) return false;
           // Only a plain member's member answer goes into a members group; everything else only into exec groups.
           if (target.kind !== (rank !== 'member' || tier.kind !== 'member' ? 'exec' : 'members')) return false;
           return sourceCreatedAt === null || !pageExpired(sourceCreatedAt, now);
         };
       }
     }
+  }
+
+  /** Whether this person may read, on fresh evidence, every chat whose files the answer was drawn from. */
+  private async sourcesReadable(personId: number, { rank, sourceChats = [] }: { rank: AnswerRank; sourceChats?: readonly number[] }): Promise<boolean> {
+    if (sourceChats.length === 0) return true;
+    return this.deps.reads !== undefined && (await this.deps.reads.readsAll(personId, rank, sourceChats));
   }
 
   /** Whether a summary's scope holds now, on fresh evidence; for a caller that holds the asker's standing itself. */

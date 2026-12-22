@@ -294,6 +294,13 @@ export const PATCH_NOTES: readonly PatchNote[] = [
       'Rais now also takes voice messages in the Rais chat. Tap the microphone, speak and send, and the words show under your message.',
     ],
   },
+  {
+    id: '2026-12-22-8',
+    version: '0.25',
+    date: '2026-12-22',
+    title: 'Files posted in groups',
+    items: ['Ask Rais in your private chat about a photo, PDF or document posted in a group you are in. He finds it, opens it and answers from it.'],
+  },
 ];
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] as const;

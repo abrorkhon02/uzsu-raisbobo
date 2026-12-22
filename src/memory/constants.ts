@@ -7,6 +7,12 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 
 /** How long a chat message is kept and can be recalled. */
 export const MEMORY_DAYS = 180;
+
+/**
+ * The marker of a photo, an image, a PDF or another readable document at the end of a stored text, as `memoryText` writes
+ * it. Read the same way by JavaScript and by Postgres.
+ */
+export const FILE_MARKER_PATTERN = '(^|\\n)\\[(photo|(image|PDF|file): [^\\n]*)\\]$';
 export const MEMORY_MS = MEMORY_DAYS * DAY_MS;
 /** How far back the short-term window reaches. */
 export const WINDOW_DAYS = 30;
