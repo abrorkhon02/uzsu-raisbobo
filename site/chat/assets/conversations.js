@@ -28,7 +28,7 @@ function learn(entry, told) {
   entry.kind = told.kind;
   entry.title = told.title;
   if (typeof told.at === 'string') entry.at = told.at;
-  for (const key of ['parent', 'pageId', 'messageId', 'origin']) if (told[key] !== undefined) entry[key] = told[key];
+  for (const key of ['parent', 'pageId', 'messageId', 'origin', 'summary', 'messages']) if (told[key] !== undefined) entry[key] = told[key];
 }
 
 /** The first words of a question, cut at a word, which names a chat until the server has named it. */
@@ -87,7 +87,17 @@ export function chatCalls(initData, told = () => {}) {
   const forEntry = (entry, seed = () => ({})) => {
     const unborn = () => entry.id === null && !entry.main;
     const own = () => (entry.id === null ? {} : { conversation: entry.id });
-    const first = () => (unborn() ? { new: 'chat' } : own());
+    /** A thread not stored yet names what it starts from: the answer and the conversation that one is in. */
+    const starts = () =>
+      entry.kind !== 'thread'
+        ? { new: 'chat' }
+        : {
+            new: 'thread',
+            ...(entry.pageId === undefined ? {} : { pageId: entry.pageId }),
+            ...(entry.messageId === undefined ? {} : { messageId: entry.messageId }),
+            ...(entry.parent === undefined ? {} : { conversation: entry.parent }),
+          };
+    const first = () => (unborn() ? starts() : own());
     const hears = async (request) => {
       const reply = await request;
       const conversation = reply.body?.conversation;
@@ -118,6 +128,7 @@ export function chatCalls(initData, told = () => {}) {
 
   return {
     forEntry,
+    answer: (pageId) => within(CHECK_LIMIT_MS, `/api/answers/${encodeURIComponent(pageId)}`, {}),
     list: () => within(CHECK_LIMIT_MS, '/api/chat/conversations', {}),
     rename: (id, title) => call('/api/chat/rename', { conversation: id, title }),
     remove: (id) => call('/api/chat/delete', { conversation: id }),

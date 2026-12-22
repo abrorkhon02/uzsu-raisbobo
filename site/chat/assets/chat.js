@@ -9,6 +9,7 @@ import { bubbleFiles, fileRecord, goesAlong, HEIC, paintProgress, refusalLine, r
 import { longTexts } from './fold.js?v=4561ce9a8f6f';
 import { attachMenu, trayDrawing } from './attach.js?v=258a4d31968f';
 import { chatCalls, conversationStore } from './conversations.js?v=bd3c77483202';
+import { threadViews } from './thread.js?v=000000000000';
 import { navigation } from './menu.js?v=312f1efce5fb';
 import { asksElsewhere, byAge, mergeRows, printed, watchChanges } from './sync.js?v=13618a238380';
 import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=781510889d8b';
@@ -253,11 +254,11 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
    */
   const load = async () => {
     mark = null;
-    set({ phase: 'loading', answering: false });
+    set({ phase: 'loading', answering: false, busy: false });
     const { status, body } = await api.history();
     if (status === 403) return set({ phase: 'blocked' });
     if (isRemoved(status, body)) return set({ phase: 'removed' });
-    if (status !== 200 || body === null || !Array.isArray(body.rows)) return set({ phase: 'failed' });
+    if (status !== 200 || body === null || !Array.isArray(body.rows)) return set({ phase: 'failed', busy: status === 503 });
     const rows = body.rows.filter(isRow).map(rowFrom);
     mark = body.mark;
     readAs = new Map(rows.map((row) => [row.id, row.markdown]));
@@ -1321,7 +1322,7 @@ function replyBar(reply) {
  * What the screen shows for a state: the message list (class and nodes), the note line, the reply bar, the composer
  * flags, the gate flag (the chat is not available: no composer) and the target sheet. ctx is { now, locale, timeZone }.
  */
-export function view(state, ctx) {
+export function view(state, ctx, { thread = false } = {}) {
   let className = 'msgs';
   let nodes = [];
   if (state.phase === 'blocked') {
@@ -1329,7 +1330,7 @@ export function view(state, ctx) {
     nodes = centered(icon('lock', 28), 'This chat isn’t available to you.');
   } else if (state.phase === 'removed') {
     className = 'msgs center';
-    nodes = centered(icon('lock', 28), 'Thread not available');
+    nodes = centered(icon(state.access === true ? 'lock' : 'clock', 28), state.access === true ? 'This thread isn’t available to you' : 'This thread was removed');
   } else if (state.phase === 'failed') {
     className = 'msgs center';
     nodes = centered(icon('alert', 28), 'Couldn’t load the chat', [el('button', { class: 'act', type: 'button', 'data-action': 'reload' }, icon('retry', 18), 'Try again')]);
@@ -1341,7 +1342,7 @@ export function view(state, ctx) {
       el('div', { class: 'skb u s', 'aria-hidden': 'true' }),
       el('span', { class: 'vh', role: 'status' }, 'Loading chat'),
     ];
-  } else if (state.phase === 'ready' && state.rows.length === 0 && state.pending === null) {
+  } else if (state.phase === 'ready' && state.rows.length === 0 && state.pending === null && !thread) {
     className = 'msgs empty';
     nodes = [
       el('div', { class: 'hello' }, el('h2', null, 'What can I help with?')),

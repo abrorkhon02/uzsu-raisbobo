@@ -1089,6 +1089,8 @@ export interface Store extends ReminderStore {
   seeConversation(userId: number, id: string, upTo: Date): Promise<void>;
   /** The person's conversations that are not deleted, newest last message first, at most `limit`. */
   listConversations(userId: number, limit: number): Promise<Conversation[]>;
+  /** How many messages each of these conversations of the person holds; one without any is left out. */
+  countConversationMessages(userId: number, ids: readonly string[]): Promise<Map<string, number>>;
   /** Gives the person's conversation a title they chose, which no removal of a question changes. False when there is none. */
   renameConversation(userId: number, id: string, title: string): Promise<boolean>;
   /** Deletes the person's conversation and every thread under it, in one transaction, for `restoreConversation` to undo. False when there is none. */

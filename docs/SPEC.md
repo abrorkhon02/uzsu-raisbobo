@@ -803,7 +803,7 @@ except the list, which takes the known one:
 
 | Call | Body | Answer |
 | --- | --- | --- |
-| `conversations` | none | the newest 200 by last message: `{ conversations: [{ id, kind, title, at, unread, parent?, pageId?, messageId? }] }`. A thread whose answer closed is listed and says so when opened. |
+| `conversations` | none | the newest 200 by last message: `{ conversations: [{ id, kind, title, at, unread, parent?, pageId?, messageId?, messages? }] }`, `messages` being how many a thread holds. A thread whose answer closed is listed and says so when opened. |
 | `rename` | `conversation`, `title` | `{ conversation, title }`. 1 to 60 characters on one line, control characters left out; anything else is a 400. |
 | `delete` | `conversation` | `{ state: "deleted" }`. Every thread under it goes with it. |
 | `restore` | `conversation` | `{ state: "restored" }` within 10 minutes of the delete: exactly what that delete took. Later, or while the chat above it is deleted, the common 403. |

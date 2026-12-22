@@ -406,6 +406,85 @@ export function takeSources(nodes, links) {
   return out;
 }
 
+// Cards: a full answer as the answer page and a thread show it
+
+function cardIcon(children) {
+  return {
+    tag: 'svg',
+    attrs: { viewBox: '0 0 24 24', width: '20', height: '20', fill: 'none', stroke: 'currentColor', 'stroke-width': '1.8', 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' },
+    children,
+  };
+}
+
+const EMOJI = /^(\p{Extended_Pictographic}[️⃣]?(?:‍\p{Extended_Pictographic}[️]?)*)\s*/u;
+const TONES = { '✨': 'hi', '\u{1F4A1}': 'tip', '⚠': 'warn' };
+
+const PAGE_ICON = () => cardIcon([{ tag: 'path', attrs: { d: 'M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z' } }, { tag: 'path', attrs: { d: 'M14 3v5h5' } }]);
+
+function cardOf(title) {
+  const match = EMOJI.exec(title);
+  const emoji = match === null ? null : match[1];
+  const heading = parseInline(match === null ? title : title.slice(match[0].length));
+  const tone = emoji === null ? null : (TONES[emoji.replace(/️/g, '')] ?? null);
+  const head = [];
+  if (emoji !== null) head.push({ tag: 'span', attrs: { class: 'em', 'aria-hidden': 'true' }, children: [emoji] });
+  head.push({ tag: 'div', attrs: { class: 'ch-t' }, children: [{ tag: 'h2', children: heading }] });
+  const sources = ['sources', 'references'].includes(textOf(heading).trim().replace(/:$/, '').toLowerCase());
+  return {
+    sources,
+    node: {
+      tag: 'section',
+      attrs: { class: tone === null ? 'card' : `card ${tone} tint` },
+      children: [{ tag: 'div', attrs: { class: 'ch' }, children: head }],
+    },
+  };
+}
+
+/** A list of sources as rows: page icon, the link as the name, its host as the meta line. */
+function filesOf(list) {
+  const rows = list.children.map((item) => {
+    const own = (item.children ?? []).filter((child) => typeof child === 'string' || (child.tag !== 'ul' && child.tag !== 'ol'));
+    const first = own.find((child) => typeof child === 'object' && child.tag === 'a');
+    const linkOnly = first !== undefined && own.every((child) => child === first || (typeof child === 'string' && child.trim() === ''));
+    const name = linkOnly
+      ? { ...first, attrs: { ...first.attrs, class: 'file-n' } }
+      : { tag: 'span', attrs: { class: 'file-n' }, children: own };
+    const text = [name];
+    if (first !== undefined) text.push({ tag: 'span', attrs: { class: 'file-m' }, children: [hostOf(first.attrs.href)] });
+    return {
+      tag: 'div',
+      attrs: { class: 'file' },
+      children: [{ tag: 'span', attrs: { class: 'tile' }, children: [PAGE_ICON()] }, { tag: 'span', attrs: { class: 'file-t' }, children: text }],
+    };
+  });
+  return { tag: 'div', attrs: { class: 'files' }, children: rows };
+}
+
+/** The Markdown as a tree: a lead section before the first card, then one card per h1, h2 or bold-only paragraph. */
+export function cards(markdown, avatarSrc) {
+  const lead = [];
+  const cards = [];
+  let current = null;
+  for (const block of readBlocks(markdown)) {
+    if (block.opener !== undefined) {
+      current = cardOf(block.opener);
+      cards.push(current.node);
+    } else if (current === null) {
+      lead.push(block.node.tag === 'p' ? { ...block.node, attrs: { class: 'lead' } } : block.node);
+    } else {
+      const node = current.sources && (block.node.tag === 'ul' || block.node.tag === 'ol') ? filesOf(block.node) : block.node;
+      current.node.children.push(node);
+    }
+  }
+  if (lead.length === 0) return cards;
+  const who = {
+    tag: 'div',
+    attrs: { class: 'who' },
+    children: [{ tag: 'img', attrs: { class: 'av', src: avatarSrc, alt: '', width: '28', height: '28' } }, { tag: 'b', children: ['Rais'] }],
+  };
+  return [{ tag: 'section', attrs: { class: 'rais' }, children: [who, ...lead] }, ...cards];
+}
+
 // Mount
 
 function checkAttribute(tag, name, value, srcs) {

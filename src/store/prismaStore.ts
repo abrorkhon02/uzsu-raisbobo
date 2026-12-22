@@ -901,6 +901,11 @@ export class PrismaStore extends PrismaReminderStore implements Store {
     return rows.map(toConversation);
   }
 
+  async countConversationMessages(userId: number, ids: readonly string[]): Promise<Map<string, number>> {
+    const rows = await this.prisma.chatMessage.groupBy({ by: ['conversationId'], where: { chatId: BigInt(userId), conversationId: { in: [...ids] } }, _count: true });
+    return new Map(rows.map((row) => [row.conversationId!, row._count]));
+  }
+
   async renameConversation(userId: number, id: string, title: string): Promise<boolean> {
     const { count } = await this.prisma.conversation.updateMany({ where: { id, userId: BigInt(userId), deletedAt: null }, data: { title, titleChosen: true } });
     return count > 0;

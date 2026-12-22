@@ -726,6 +726,14 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     return Promise.resolve(rows.sort((a, b) => b.lastMessageAt.getTime() - a.lastMessageAt.getTime() || (a.id < b.id ? -1 : 1)).slice(0, limit).map(shownConversation));
   }
 
+  countConversationMessages(userId: number, ids: readonly string[]): Promise<Map<string, number>> {
+    const counts = new Map<string, number>();
+    for (const { chatId, conversationId } of this.chatMessages.values()) {
+      if (chatId === userId && conversationId !== null && ids.includes(conversationId)) counts.set(conversationId, (counts.get(conversationId) ?? 0) + 1);
+    }
+    return Promise.resolve(counts);
+  }
+
   renameConversation(userId: number, id: string, title: string): Promise<boolean> {
     const row = this.liveConversation(userId, id);
     if (row !== null) Object.assign(row, { title, titleChosen: true });

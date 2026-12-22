@@ -54,10 +54,19 @@ export function conversationCalls({ answer, conversations, now, removed }: Conve
       if (tier === null) return { kind: 'busy' };
       if (tier.kind === 'none') return { kind: 'refused' };
       const rows = await store.listConversations(userId, LIST_MAX);
+      const threads = rows.filter((row) => row.kind === 'thread').map((row) => row.id);
+      const messages = threads.length === 0 ? new Map<string, number>() : await store.countConversationMessages(userId, threads);
       return {
         kind: 'ok',
         count: rows.length,
-        body: { conversations: rows.map((row) => ({ ...conversationName(row), at: row.lastMessageAt.toISOString(), unread: row.seenAt === null || row.seenAt < row.lastMessageAt })) },
+        body: {
+          conversations: rows.map((row) => ({
+            ...conversationName(row),
+            at: row.lastMessageAt.toISOString(),
+            unread: row.seenAt === null || row.seenAt < row.lastMessageAt,
+            ...(row.kind === 'thread' ? { messages: messages.get(row.id) ?? 0 } : {}),
+          })),
+        },
       };
     },
 

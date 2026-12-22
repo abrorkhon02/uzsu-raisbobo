@@ -1,0 +1,279 @@
+// A thread as a view inside its chat: the full answer it started from at the top, its messages under it, in the chat's
+// own list and composer. Here: which thread an answer has, the way in and back, the answer block, the line under an
+// answer and the motion between the two views. chat.js holds the conversations; nothing of an answer is stored.
+
+import { el, icon } from './common.js?v=000000000000';
+import { cards } from './markdown.js?v=000000000000';
+
+const CURVE = 'cubic-bezier(.2,.8,.2,1)';
+const IN_MS = 320;
+const OUT_MS = 240;
+/** How far the view underneath gives way, as a share of the width, and how much it darkens. */
+const UNDER = 0.24;
+const SHADED = 'brightness(.6)';
+const RETRY_MS = 4000;
+const MAX_RETRY_MS = 60000;
+
+/** A date as the answer page shows it; empty for an invalid one. */
+function day(iso, ctx) {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return '';
+  return new Intl.DateTimeFormat(ctx.locale, { day: 'numeric', month: 'short', year: 'numeric', timeZone: ctx.timeZone }).format(date);
+}
+
+const skeleton = () => [
+  el('div', { class: 'skb a', 'aria-hidden': 'true' }),
+  el('div', { class: 'skb u', 'aria-hidden': 'true' }),
+  el('div', { class: 'skb a', 'aria-hidden': 'true' }),
+  el('span', { class: 'vh', role: 'status' }, 'Loading thread'),
+];
+
+/**
+ * `current` is the entry on screen, `show` puts another one there, `redraw` draws the chat on screen again, `answer`
+ * reads an answer page, `build` mounts a tree. `avatar` is Rais's picture.
+ */
+export function threadViews({ root, msgs, stage, composer, store, avatar, ctx, build, reduced, current, show, redraw, answer }) {
+  const isThread = (entry) => entry.kind === 'thread';
+
+  /** The thread of an answer: the newest of those that started from its message or its page. */
+  const of = (row) =>
+    row.role !== 'rais'
+      ? undefined
+      : store.listed('thread').find((item) => (item.messageId !== undefined && item.messageId === row.id) || (item.pageId !== undefined && item.pageId === row.pageId));
+
+  /** Where Back leads from a thread: the view it was opened from, else the chat it belongs to. */
+  const home = (entry, gone = []) => {
+    const from = entry.from;
+    if (from !== undefined && !from.removed && !gone.includes(from)) return from;
+    const parent = entry.parent === undefined ? store.main : store.known(entry.parent);
+    return parent.removed || gone.includes(parent) ? store.main : parent;
+  };
+
+  // The motion between a chat and a thread.
+
+  let run = null;
+  /** How far sideways a layer stands right now, in a move that is under way. */
+  const offset = (node) => {
+    const matrix = /^matrix\(([^)]*)\)$/.exec(globalThis.getComputedStyle(node).transform ?? '');
+    return matrix === null ? 0 : Number(matrix[1].split(',')[4]);
+  };
+  const stop = () => {
+    if (run === null) return;
+    for (const running of run.running) running.cancel();
+    run.ghost.remove();
+    root.classList.remove('sliding');
+    run = null;
+  };
+  /** A still copy of the header and the list as they are now, which moves out while the other view moves in. */
+  const still = (header) => {
+    const ghost = build([el('div', { class: 'tghost', 'aria-hidden': 'true' })])[0];
+    for (const node of [header, stage]) {
+      const copy = node.cloneNode(true);
+      for (const named of [copy, ...copy.querySelectorAll('[id]')]) named.removeAttribute('id');
+      ghost.appendChild(copy);
+    }
+    ghost.inert = true;
+    ghost.style.bottom = `${composer.offsetHeight}px`;
+    return ghost;
+  };
+  /**
+   * Runs `swap`, which puts the other view on screen, and moves from the one to the other: `into` a thread or back out
+   * of it. A move taken over while another runs starts where that one stands.
+   */
+  const move = (into, swap) => {
+    const header = root.querySelector('.hdr');
+    if (typeof stage.animate !== 'function' || typeof stage.cloneNode !== 'function') return swap();
+    if (reduced()) {
+      stop();
+      const done = swap();
+      for (const node of [header, stage]) node.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 120, easing: 'linear' });
+      return done;
+    }
+    const width = root.offsetWidth;
+    const under = -UNDER * width;
+    const was = run === null ? null : { live: offset(stage), ghost: offset(run.ghost) };
+    const ghost = still(header);
+    const top = msgs.scrollTop;
+    stop();
+    root.appendChild(ghost);
+    const list = ghost.querySelector('.msgs');
+    if (list !== null) list.scrollTop = top;
+    const done = swap();
+    const slide = (node, from, to, shade) =>
+      node.animate(
+        [
+          { transform: `translateX(${from}px)`, ...(shade === undefined ? {} : { filter: shade[0] }) },
+          { transform: `translateX(${to}px)`, ...(shade === undefined ? {} : { filter: shade[1] }) },
+        ],
+        { duration: into ? IN_MS : OUT_MS, easing: CURVE, fill: 'both' },
+      );
+    root.classList.add('sliding');
+    ghost.classList.toggle('over', !into);
+    const running = into
+      ? [slide(ghost, was?.live ?? 0, under, ['none', SHADED]), ...[header, stage].map((node) => slide(node, was?.ghost ?? width, 0))]
+      : [slide(ghost, was?.live ?? 0, width), ...[header, stage].map((node) => slide(node, was?.ghost ?? under, 0, [SHADED, 'none']))];
+    const mine = { ghost, running };
+    run = mine;
+    void running[0].finished.then(
+      () => run === mine && stop(),
+      () => {},
+    );
+    return done;
+  };
+
+  // The ways in and back.
+
+  /** Shows the thread `entry`, coming from `from`, at the top of its answer or at its end. */
+  const open = (entry, { from, at }) => {
+    const here = current();
+    if (entry === here) return Promise.resolve();
+    entry.from = from;
+    entry.place = at;
+    const reopen = entry.source?.state === 'failed';
+    if (reopen) delete entry.source;
+    const swap = () => show(entry, { exact: true, quiet: !isThread(here) });
+    return isThread(here) ? swap() : move(true, swap);
+  };
+
+  /** Opens the full answer of a row: its thread, or the view of one that does not exist before its first message. */
+  const openAnswer = (row) => {
+    const here = current();
+    const known = of(row);
+    if (known !== undefined) return open(known, { from: here, at: 'top' });
+    const entry = store.fresh(new Date().toISOString());
+    Object.assign(entry, {
+      kind: 'thread',
+      pageId: row.pageId,
+      ...(typeof row.id === 'number' ? { messageId: row.id } : {}),
+      ...(here.id === null ? {} : { parent: here.id }),
+    });
+    return open(entry, { from: here, at: 'top' });
+  };
+
+  /** Back to where the thread on screen was opened from, to the place the reader left there. */
+  const back = () => {
+    const left = current();
+    if (!isThread(left)) return Promise.resolve();
+    const dest = home(left);
+    const hadLine = dest.lines?.has(left.messageId) === true;
+    const done = move(false, () => show(dest, { quiet: true }));
+    const line = [...msgs.querySelectorAll('.tline')].find((node) => node.dataset.id === String(left.messageId));
+    const link = [...msgs.querySelectorAll('.ai[data-id]')].find((node) => node.dataset.id === String(left.messageId))?.querySelector('.open');
+    (line ?? link ?? document.getElementById('menubtn'))?.focus({ preventScroll: true });
+    if (line !== undefined && !hadLine) {
+      line.animate?.(reduced() ? [{ opacity: 0 }, { opacity: 1 }] : [{ opacity: 0, transform: 'translateY(6px)' }, { opacity: 1, transform: 'none' }], { duration: reduced() ? 120 : 220, delay: reduced() ? 0 : 80, easing: CURVE, fill: 'backwards' });
+    }
+    return done;
+  };
+
+  // The answer at the top.
+
+  /** Reads the answer page of a thread; a busy server is asked again, later each time, while the thread is on screen. */
+  const read = async (entry, tries = 0) => {
+    entry.source = { state: 'loading' };
+    const { status, body } = await answer(entry.pageId);
+    if (status === 200 && typeof body?.markdown === 'string' && typeof body.question === 'string') {
+      entry.source = { state: 'ready', question: body.question, createdAt: body.createdAt, markdown: body.markdown };
+      entry.heading = body.question;
+    } else if (status === 410 || status === 403) {
+      entry.source = { state: 'gone' };
+      entry.chat.refuse(status);
+      return;
+    } else if (status === 503 || status === 0) {
+      window.setTimeout(() => {
+        if (current() === entry) void read(entry, tries + 1);
+        else delete entry.source;
+      }, Math.min(RETRY_MS * 2 ** tries, MAX_RETRY_MS));
+      return;
+    } else entry.source = { state: 'failed' };
+    if (current() === entry) redraw();
+  };
+
+  /** The answer block of a thread: its node, null while it is being read, undefined when there is nothing to show. */
+  const block = (entry) => {
+    if (entry.pageId !== undefined && entry.source === undefined) void read(entry);
+    const source = entry.source ?? {};
+    if (source.state === 'loading') return null;
+    // The history names the answer a stored thread follows; the page adds its heading and date.
+    const markdown = entry.origin ?? source.markdown;
+    if (markdown === undefined) return entry.pageId === undefined && entry.id !== null && entry.chat.state.phase === 'loading' ? null : undefined;
+    const print = `${source.state}\n${markdown}`;
+    if (entry.block?.print !== print) {
+      const paged = entry.pageId !== undefined;
+      const head = source.state === 'ready' ? [el('h1', null, source.question), el('p', { class: 'by' }, el('time', { datetime: source.createdAt }, day(source.createdAt, ctx())))] : [];
+      const [node] = build([el('div', { class: paged ? 'ans' : 'ans short' }, ...head, ...cards(markdown, avatar))]);
+      entry.block = { print, node };
+    }
+    return entry.block.node;
+  };
+
+  // The line under an answer that has a thread.
+
+  const lines = (state) => {
+    for (const node of msgs.querySelectorAll('.tline')) node.remove();
+    const entry = current();
+    entry.lines = new Set();
+    if (state.phase !== 'ready') return;
+    for (const bubble of msgs.querySelectorAll('.ai[data-id]')) {
+      const row = state.rows.find((item) => String(item.id) === bubble.dataset.id);
+      const thread = row === undefined ? undefined : of(row);
+      const count = thread === undefined || thread === entry ? 0 : (thread.messages ?? 0);
+      if (count === 0) continue;
+      const words = `${count} ${count === 1 ? 'message' : 'messages'}`;
+      const [line] = build([
+        el(
+          'button',
+          { class: thread.unread ? 'tline new' : 'tline', type: 'button', 'data-action': 'thread-open', 'data-id': String(row.id), 'aria-label': `Thread, ${words}${thread.unread ? ', new reply' : ''}` },
+          ...(thread.unread ? [el('span', { class: 'nd', 'aria-hidden': 'true' })] : []),
+          icon('thread', 18),
+          el('span', null, `Thread · ${words}`),
+          icon('chevron', 16, '2.25'),
+        ),
+      ]);
+      const nodes = [...msgs.children];
+      let at = nodes.indexOf(bubble) + 1;
+      if (nodes[at]?.classList.contains('rxs')) at += 1;
+      msgs.insertBefore(line, nodes[at] ?? null);
+      entry.lines.add(row.id);
+    }
+  };
+
+  /** Fades the header's title in once the answer's heading has scrolled away, and lines the header off the list. */
+  const head = () => {
+    const header = root.querySelector('.hdr');
+    const thread = isThread(current());
+    const heading = thread ? msgs.querySelector('.ans h1') : null;
+    header.classList.toggle('titled', thread && (heading === null || heading.getBoundingClientRect().bottom < header.getBoundingClientRect().bottom));
+    header.classList.toggle('scrolled', thread && msgs.scrollTop > 2);
+  };
+
+  /** Takes a list just drawn for the view it is in: the lines, and on a thread its answer above the messages. */
+  const paint = (state) => {
+    const entry = current();
+    root.classList.toggle('inthread', isThread(entry));
+    lines(state);
+    if (!isThread(entry) || state.phase === 'blocked' || state.phase === 'removed') return;
+    const node = block(entry);
+    if (node === null) {
+      msgs.className = 'msgs load';
+      msgs.replaceChildren(...build(skeleton()));
+      return;
+    }
+    // While the thread's messages are read, or the server is too busy for them, the answer stands alone.
+    if (state.phase === 'loading' || (state.phase === 'failed' && state.busy)) msgs.replaceChildren();
+    if (state.phase !== 'failed' || state.busy) msgs.className = 'msgs';
+    if (node !== undefined) msgs.insertBefore(node, msgs.firstElementChild);
+    msgs.classList.add('inthread');
+  };
+
+  /** Puts a thread just opened where it is read from; false once that is done, so the reader's own place counts. */
+  const place = (state) => {
+    const entry = current();
+    if (!isThread(entry) || entry.place === undefined) return false;
+    msgs.scrollTop = entry.place === 'top' ? 0 : msgs.scrollHeight;
+    if (state.phase === 'ready' && entry.source?.state !== 'loading') delete entry.place;
+    return true;
+  };
+
+  return { of, home, open, openAnswer, back, paint, place, lines, head, isThread };
+}

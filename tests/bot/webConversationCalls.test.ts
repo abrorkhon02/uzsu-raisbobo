@@ -94,8 +94,8 @@ describe('the list of conversations', () => {
     const s = await start();
     await seedThreads(s.h);
     const { conversations } = JSON.parse((await call(s, 'conversations', {})).body) as { conversations: Listed[] };
-    expect(conversations.find((row) => row.id === THREAD)).toEqual({ id: THREAD, kind: 'thread', title: 'Night keeper', at: ago(s.h, DAY).toISOString(), unread: true, parent: TRIP, pageId: PAGE_ID, messageId: TRIP_ROW + 1 });
-    expect(conversations.find((row) => row.id === FROM_PAGE)).toEqual({ id: FROM_PAGE, kind: 'thread', title: 'Day keeper', at: ago(s.h, DAY).toISOString(), unread: true, pageId: PAGE_ID });
+    expect(conversations.find((row) => row.id === THREAD)).toEqual({ id: THREAD, kind: 'thread', title: 'Night keeper', at: ago(s.h, DAY).toISOString(), unread: true, parent: TRIP, pageId: PAGE_ID, messageId: TRIP_ROW + 1, messages: 2 });
+    expect(conversations.find((row) => row.id === FROM_PAGE)).toEqual({ id: FROM_PAGE, kind: 'thread', title: 'Day keeper', at: ago(s.h, DAY).toISOString(), unread: true, pageId: PAGE_ID, messages: 0 });
   });
 
   it('names a thread whose answer closed, without a word of that answer', async () => {
