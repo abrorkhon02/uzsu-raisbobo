@@ -69,6 +69,7 @@ function rowFrom(value) {
     if (sources.length > 0) row.sources = sources.map((source) => ({ title: typeof source.title === 'string' ? source.title : '', url: source.url }));
   }
   if (REACTIONS.has(value.reaction)) row.reaction = value.reaction;
+  if (value.role === 'rais' && value.card === true) row.card = true;
   if (value.role === 'user' && value.reply !== null && typeof value.reply === 'object') {
     const { messageId, quote } = value.reply;
     const idOk = typeof messageId === 'number' && Number.isInteger(messageId) && messageId >= MIN_MESSAGE_ID && messageId <= MAX_MESSAGE_ID;
@@ -308,8 +309,8 @@ export function createChat({ api, newId, now }) {
 
   const closeMenu = () => state.menu !== null && set({ menu: null });
 
-  /** Only an answer the server knows takes a reaction. */
-  const reactable = (row) => row !== undefined && row.role === 'rais' && row.local !== true && typeof row.id === 'number';
+  /** Only an answer the server knows takes a reaction, and never a confirmation card. */
+  const reactable = (row) => row !== undefined && row.role === 'rais' && row.card !== true && row.local !== true && typeof row.id === 'number';
 
   const togglePicker = (id) => {
     const row = rowOf(id);
@@ -590,7 +591,7 @@ function answerTools(row, state, cls) {
     el('button', { class: cls, type: 'button', 'aria-label': label, 'data-action': name, 'data-id': String(row.id), ...extra }, icon(iconName));
   return [
     el('button', { class: cls, type: 'button', 'aria-label': 'Copy', 'data-action': 'copy', 'data-id': String(row.id) }, copyIcon(copied)),
-    action('React', 'react', 'smile', { 'aria-expanded': String(picking) }),
+    ...(row.card === true ? [] : [action('React', 'react', 'smile', { 'aria-expanded': String(picking) })]),
     action('Reply', 'reply', 'reply'),
     action('More', 'more', 'dots', { 'aria-expanded': String(open) }),
     ...(open ? [moreMenu(row, state)] : []),
@@ -659,7 +660,6 @@ function answerBubble(row, state, newest) {
   if (!newest) children.push(toolbar(row, state));
   const classes = ['ai'];
   if (wide) classes.push('wide');
-  if (reactionIn(state, row) !== undefined) classes.push('reacted');
   if (state.highlight === row.id) classes.push('hl');
   return el('div', { class: classes.join(' '), 'data-id': String(row.id), ...(newest ? {} : { 'data-action': 'select', tabindex: '0' }) }, ...children);
 }
@@ -1594,10 +1594,16 @@ function boot() {
       trigger.parentElement.appendChild(panel);
       if (trigger.parentElement.classList.contains('pick')) trigger.parentElement.classList.add('open');
     } else if (panel !== null) {
-      // The plus adds or takes the second rows in place, so it keeps its focus.
-      for (const node of panel.querySelectorAll('.xtra')) node.remove();
-      if (picker.more) for (const node of build(reactionButtons(row, state, QUICK_REACTIONS))) panel.appendChild(node);
-      panel.querySelector('.plus').setAttribute('aria-expanded', String(picker.more));
+      // The plus adds or takes the second rows in place, so it keeps its focus; a reaction only moves the pressed state.
+      if (was.picker.more !== picker.more) {
+        for (const node of panel.querySelectorAll('.xtra')) node.remove();
+        if (picker.more) for (const node of build(reactionButtons(row, state, QUICK_REACTIONS))) panel.appendChild(node);
+        panel.querySelector('.plus').setAttribute('aria-expanded', String(picker.more));
+      }
+      const current = reactionIn(state, row);
+      for (const node of panel.querySelectorAll('.emo-b')) {
+        if (!node.classList.contains('plus')) node.setAttribute('aria-pressed', String(node.textContent === current));
+      }
       panel.classList.add('still');
     }
     if (panel !== null) placePicker(panel);
@@ -1611,20 +1617,35 @@ function boot() {
       const bubble = msgs.querySelector(`.ai[data-id="${String(row.id)}"]`);
       if (bubble === null) continue;
       const top = msgs.scrollTop;
+      const under = newest?.id === row.id;
+      // A short thread stands at its end by its first child's auto margin. An older answer keeps its place under the
+      // reader's hand, so that margin is pinned until the next full draw and what follows the answer gives way.
+      const first = msgs.firstElementChild;
+      if (!under && first !== null) first.style.marginTop = globalThis.getComputedStyle(first).marginTop;
+      // A pinned thread is measured with a full view of room at its end, so free space never hides what a chip takes and
+      // the room an earlier change left there is not counted.
+      const pinned = !under || first.style.marginTop !== '';
+      const end = msgs.lastElementChild;
+      if (pinned) end.style.marginBottom = `${msgs.clientHeight}px`;
       const height = msgs.scrollHeight;
-      const atBottom = height - top - msgs.clientHeight <= 2;
       msgs.querySelector(`.rxs[data-id="${String(row.id)}"]`)?.remove();
-      bubble.classList.toggle('reacted', reaction !== undefined);
       if (reaction !== undefined) {
         const [chip] = build([chipRow(row, reaction)]);
         chip.querySelector('.rx').classList.add('pop');
         const siblings = [...msgs.children];
         msgs.insertBefore(chip, siblings[siblings.indexOf(bubble) + 1] ?? null);
       }
-      // The newest answer's action row sits under the chip and stays where the finger is; elsewhere the list holds
-      // its place, or its end when it stood there.
-      if (newest?.id === row.id) msgs.scrollTop = top + (msgs.scrollHeight - height);
-      else msgs.scrollTop = atBottom ? msgs.scrollHeight : top;
+      // The newest answer's action row sits under the chip and stays where the finger is.
+      const want = under ? top + (msgs.scrollHeight - height) : top;
+      // A chip that goes at the end of the list leaves too little to scroll for the place to hold: what the place needs of
+      // that room stays.
+      if (pinned) {
+        const room = msgs.clientHeight - (msgs.scrollHeight - msgs.clientHeight - want);
+        end.style.marginBottom = room > 0 && want > 0 ? `${room}px` : '';
+        // With nothing left to scroll, the newest answer's action row is held from above.
+        if (want < 0) first.style.marginTop = `${(Number.parseFloat(first.style.marginTop) || 0) - want}px`;
+      }
+      msgs.scrollTop = want;
     }
   };
 
@@ -1647,8 +1668,9 @@ function boot() {
     // A picker or a reaction is patched in place: a redraw would replay the toolbar's entry and end a running reveal.
     const changed = was === null ? [] : Object.keys(state).filter((key) => key !== 'anchor' && state[key] !== was[key]);
     if ((changed.includes('picker') || changed.includes('reactions')) && changed.every((key) => ['picker', 'reactions', 'note'].includes(key))) {
-      syncPicker(was, state);
+      // The chips go first: the picker then records where the list stands, so their scroll does not close it.
       syncChips(was, state);
+      syncPicker(was, state);
       syncNote(state, view(state, ctx()));
       syncEnd();
       fadeStamps();
@@ -1873,6 +1895,7 @@ function boot() {
   });
   if (typeof globalThis.ResizeObserver === 'function') {
     new globalThis.ResizeObserver(() => {
+      msgs.firstElementChild?.style.removeProperty('margin-top');
       if (stuck) msgs.scrollTop = msgs.scrollHeight;
       syncLatest();
     }).observe(msgs);

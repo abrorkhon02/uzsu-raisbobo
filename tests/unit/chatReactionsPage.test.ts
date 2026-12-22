@@ -261,6 +261,14 @@ describe('chat reactions: where the React button is', () => {
     expect(list(page).querySelector('.think')?.querySelector('button')).toBe(null);
   });
 
+  it('is not offered on a confirmation card, which keeps its other actions', async () => {
+    const page = await open({ rows: ROWS.map((row) => (row.id === 4 ? { ...row, card: true } : row)) });
+    const tools = (id: number) => list(page).querySelectorAll(`[data-id="${id}"]`).map((node) => node.getAttribute('data-action')).filter((action) => ['copy', 'react', 'reply', 'more'].includes(String(action)));
+
+    expect(tools(2)).toEqual(['copy', 'react', 'reply', 'more']);
+    expect(tools(4)).toEqual(['copy', 'reply', 'more']);
+  });
+
   it('is out of reach while the answer is still being revealed, and there once it shows in full', async () => {
     const page = await open({ send: [answered()] });
     await submit(page, 'Tell me more');
@@ -314,6 +322,7 @@ describe('chat reactions: the picker', () => {
     await page.click(reactButton(page, 4));
     expect(reactButton(page, 4).getAttribute('aria-expanded')).toBe('true');
 
+    expect(picker(page)).not.toBe(null);
     key(page, 'Escape');
     await flush();
 
@@ -333,6 +342,7 @@ describe('chat reactions: the picker', () => {
   it('is gone from the page once its exit has played', async () => {
     const page = await open();
     await page.click(reactButton(page, 4));
+    expect(picker(page)).not.toBe(null);
     await page.click(reactButton(page, 4));
 
     await vi.advanceTimersByTimeAsync(100);
@@ -344,6 +354,7 @@ describe('chat reactions: the picker', () => {
     const page = await open();
     await page.click(reactButton(page, 4));
 
+    expect(picker(page)).not.toBe(null);
     await page.click(page.byId('text'));
 
     expect(picker(page)).toBe(null);
@@ -353,6 +364,7 @@ describe('chat reactions: the picker', () => {
     const page = await open();
     await page.click(reactButton(page, 4));
 
+    expect(picker(page)).not.toBe(null);
     await page.click(page.find('.ai[data-id="2"]'));
 
     expect([picker(page), list(page).querySelector('.pick.on')]).toEqual([null, null]);
@@ -365,6 +377,7 @@ describe('chat reactions: the picker', () => {
     list(page).scrollTop = 1200;
     await page.click(reactButton(page, 4));
 
+    expect(picker(page)).not.toBe(null);
     list(page).scrollTop = 1100;
     fire(list(page), 'scroll');
 
@@ -376,6 +389,7 @@ describe('chat reactions: the picker', () => {
     await page.type(page.byId('text'), 'Thanks');
     await page.click(reactButton(page, 4));
 
+    expect(picker(page)).not.toBe(null);
     fire(page.byId('composer'), 'submit');
     await flush();
 
@@ -386,6 +400,7 @@ describe('chat reactions: the picker', () => {
     const page = await open();
     await page.click(reactButton(page, 4));
 
+    expect(picker(page)).not.toBe(null);
     fire(page.doc.activeElement, 'keydown', { key: 'Tab' });
     page.byId('text').focus();
     await vi.advanceTimersByTimeAsync(0);
@@ -409,6 +424,7 @@ describe('chat reactions: the picker', () => {
   it('closes when the Quote popover opens over a selection', async () => {
     const page = await open();
     await page.click(reactButton(page, 4));
+    expect(picker(page)).not.toBe(null);
     const words = page.find('.ai[data-id="2"]').querySelector('p')!.childNodes[0]!;
     const range = { startContainer: words, endContainer: words, cloneRange: () => range, getBoundingClientRect: () => ({ top: 100, bottom: 120, left: 0, right: 80 }) };
     Object.assign(page.doc, { getSelection: () => ({ rangeCount: 1, isCollapsed: false, toString: () => 'line manager', getRangeAt: () => range }) });
@@ -417,6 +433,51 @@ describe('chat reactions: the picker', () => {
     await flush();
 
     expect([picker(page), list(page).querySelector('.qpop') !== null]).toEqual([null, true]);
+  });
+
+  it('moves the pressed state back on every button when a call fails with the picker open', async () => {
+    const call = held();
+    const page = await open({ rows: reacted(4, '🎉'), react: [call.reply] });
+    await page.click(reactButton(page, 4));
+    await page.click(option(page, 'More reactions'));
+    await page.click(option(page, 'fire'));
+    await page.click(reactButton(page, 4));
+    await page.click(option(page, 'More reactions'));
+    const pressed = () => optionNames(page).filter((name) => option(page, name!).getAttribute('aria-pressed') === 'true');
+    expect(pressed()).toEqual(['fire']);
+
+    await call.answer(FAILED);
+
+    expect(pressed()).toEqual(['party']);
+  });
+
+  it('keeps focus on an emoji of the second rows when a call fails under it', async () => {
+    const call = held();
+    const page = await open({ react: [call.reply] });
+    await pick(page, 4, 'thumbs up');
+    await page.click(reactButton(page, 4));
+    await page.click(option(page, 'More reactions'));
+    option(page, 'fire').focus();
+
+    await call.answer(FAILED);
+
+    expect([focused(page), option(page, 'fire') === page.doc.activeElement]).toEqual(['fire', true]);
+  });
+
+  it('stays open when the list scrolls to hold the newest action row after a failed call', async () => {
+    const call = held();
+    const page = await open({ react: [call.reply] });
+    list(page).measure = () => 2000 + 34 * list(page).querySelectorAll('.rxs').length;
+    list(page).clientHeight = 800;
+    list(page).scrollTop = 1200;
+    await pick(page, 4, 'thumbs up');
+    await page.click(reactButton(page, 4));
+
+    await call.answer(FAILED);
+    // A browser reports the scroll that held the row.
+    fire(list(page), 'scroll');
+
+    expect([list(page).scrollTop, picker(page) !== null]).toEqual([1200, true]);
   });
 
   it('opens from the toolbar of an older answer and holds that toolbar open', async () => {
@@ -444,12 +505,110 @@ describe('chat reactions: the thread stays put', () => {
     ['the newest answer, scrolled up: the action row holds still', 4, 1000, 1034],
     ['the newest answer, at the bottom: the list stays at the bottom', 4, 1200, 1234],
     ['an older answer, scrolled up: the position holds', 2, 1000, 1000],
-    ['an older answer, at the bottom: the list stays at the bottom', 2, 1200, 1234],
+    ['an older answer, at the bottom: its toolbar holds still and the list does not follow the chip', 2, 1200, 1200],
   ])('%s', async (_name, id, top, after) => {
     const page = await measured(top);
 
     await pick(page, id, 'thumbs up');
 
     expect(list(page).scrollTop).toBe(after);
+  });
+
+  /** Three answers, chips on those named, the reader at the bottom; the room set at the end counts into the height. */
+  async function atBottom(ids: number[]): Promise<Page> {
+    const later = [
+      { id: 5, role: 'user', at: '2026-03-10T09:14:00.000Z', markdown: 'And on Friday?' },
+      { id: 6, role: 'rais', at: '2026-03-10T09:14:30.000Z', markdown: 'The office closes at 16:00.' },
+    ];
+    const page = await open({ rows: [...ROWS, ...later].map((row) => (ids.includes(row.id) ? { ...row, reaction: '👍' } : row)) });
+    const end = () => Number.parseFloat(list(page).lastElementChild!.style.marginBottom) || 0;
+    list(page).measure = () => 2000 + 34 * list(page).querySelectorAll('.rxs').length + end();
+    list(page).clientHeight = 800;
+    list(page).scrollTop = list(page).scrollHeight - 800;
+    return page;
+  }
+
+  const chipOf = (page: Page, id: number): FakeElement => page.find(`[data-action="react-chip"][data-id="${id}"]`);
+
+  it('holds the position when chips are taken off two older answers in turn', async () => {
+    const page = await atBottom([2, 4]);
+    expect(list(page).scrollTop).toBe(1268);
+
+    await page.click(chipOf(page, 2));
+    await page.click(chipOf(page, 4));
+
+    expect([list(page).scrollTop, list(page).scrollHeight]).toEqual([1268, 2068]);
+  });
+
+  it('leaves no blank room at the end once a chip taken off an older answer is put back', async () => {
+    const page = await atBottom([2]);
+    await page.click(chipOf(page, 2));
+
+    await pick(page, 2, 'thumbs up');
+
+    expect([list(page).scrollTop, list(page).scrollHeight]).toEqual([1234, 2034]);
+  });
+
+  /** As atBottom on a view of 2020 px, where, as in a browser, a thread shorter than the view still measures as the view. */
+  async function barelyScrolling(ids: number[]): Promise<Page> {
+    const page = await atBottom(ids);
+    const natural = list(page).measure!;
+    list(page).measure = () => Math.max(2020, natural());
+    list(page).clientHeight = 2020;
+    list(page).scrollTop = list(page).scrollHeight - 2020;
+    return page;
+  }
+
+  it('holds the position when taking a chip off leaves the thread shorter than the view', async () => {
+    const page = await barelyScrolling([2]);
+    expect(list(page).scrollTop).toBe(14);
+
+    await page.click(chipOf(page, 2));
+
+    expect([list(page).scrollTop, list(page).scrollHeight]).toEqual([14, 2034]);
+  });
+
+  it('keeps the action row still when the newest chip goes and the thread is shorter than the view without it', async () => {
+    const page = await barelyScrolling([2, 6]);
+    await page.click(chipOf(page, 2));
+    expect(list(page).scrollTop).toBe(48);
+
+    await page.click(chipOf(page, 6));
+
+    expect([list(page).scrollTop, list(page).scrollHeight]).toEqual([14, 2034]);
+  });
+
+  it('keeps the action row still when the newest answer gets a chip after an older one went from a short thread', async () => {
+    const page = await atBottom([2]);
+    const natural = list(page).measure!;
+    list(page).measure = () => Math.max(2100, natural());
+    list(page).clientHeight = 2100;
+    await page.click(chipOf(page, 2));
+    expect([list(page).scrollTop, list(page).scrollHeight]).toEqual([0, 2100]);
+
+    await pick(page, 6, 'thumbs up');
+
+    expect([list(page).scrollTop, list(page).scrollHeight]).toEqual([34, 2134]);
+  });
+
+  it('holds the newest action row from above when its chip goes in a short thread that an older chip was taken off', async () => {
+    const page = await atBottom([2, 6]);
+    const natural = list(page).measure!;
+    list(page).measure = () => Math.max(2100, natural());
+    list(page).clientHeight = 2100;
+    await page.click(chipOf(page, 2));
+
+    await page.click(chipOf(page, 6));
+
+    expect(list(page).firstElementChild!.style.marginTop).toBe('34px');
+  });
+
+  it('keeps the action row still when the newest chip goes after an older one', async () => {
+    const page = await atBottom([2, 6]);
+    await page.click(chipOf(page, 2));
+
+    await page.click(chipOf(page, 6));
+
+    expect([list(page).scrollTop, list(page).scrollHeight]).toEqual([1234, 2034]);
   });
 });

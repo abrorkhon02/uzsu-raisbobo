@@ -648,7 +648,8 @@ answer of the caller's private chat that is not a card and that the caller's
 history shows at their tier now; every refusal is the common 403. An emoji
 outside the list is a 400. The limit is 60 calls per 10 minutes per person,
 then 429 `{"state":"rate_limited","notice":"limit"}`. History rows carry
-`reaction` when there is one.
+`reaction` when there is one, and `card: true` on a confirmation card, on which
+the page offers no React. A send's answer is never a card.
 
 Rais may begin an answer with a line `---react:<emoji>---`. Only web chat turns
 are told so, to use it rarely (thanks, good news, a joke). The line is removed
@@ -2079,7 +2080,7 @@ Rais) can ask for a meeting. Rais's own Google account is the organizer; invitee
 
 | Tool | Does |
 |---|---|
-| `create_meeting` | title, start (ISO 8601 with offset), duration 15 to 480 minutes (default 60), optional description, 0 to 20 invitee emails. Not in the past, at most 180 days ahead. |
+| `create_meeting` | title, start (ISO 8601 with offset), duration 15 to 480 minutes (default 60), optional description, 0 to 20 invitee emails, optional `meet_link` of an existing Meet room. Not in the past, at most 180 days ahead. |
 | `list_meetings` | A member sees their own upcoming meetings, an executive all of them: short id, title, Berlin time, invitee count, Meet link. |
 | `update_meeting` | By short id or part of the title: new start, duration or title, invitees added or removed. |
 | `cancel_meeting` | By short id or part of the title. |
@@ -2092,6 +2093,19 @@ card (`anna[@]example[.]com`); the Meet link of a created meeting is the one add
 **Open access.** After the event is created the Meet space is set to open access (read the conference code,
 resolve the space, patch `config.accessType` to `OPEN`). If that step fails the meeting stays created and the
 status line says the link is not open. The failure is logged with its status only.
+
+**A room that already exists.** `meet_link` schedules the meeting in a Google Meet room that people posted,
+instead of a new one. The link is accepted only when it is written in the asker's message, in the message replied
+to, or in a message of the same chat that is in the turn's context (the recent window, the older part once its
+brief is in, a recalled message, or one read by `search_chat_memory` or `ask_chat_history`). A link in a message
+somebody forwarded here counts, wherever the forwarded message came from; the card shows the link before the press.
+Links in Rais's own messages do not count. Any other value is refused and the person is asked to paste the link. Only Google Meet rooms pass:
+`meet.google.com/abc-defg-hij`, with or without `https://` or a query, stored as
+`https://meet.google.com/abc-defg-hij`; other links and other Meet paths are refused. The event carries the link
+as its `location` and as the first line of its description. No conference is created and open access is not set,
+because the room is not Rais's: the card says once that the room's host decides who gets in. The stored meeting
+holds the link as its Meet link, so listing, changing, cancelling and cleanup work as for any meeting, and a
+change leaves the location and the description untouched. The link of an existing meeting cannot be changed.
 
 **Who may change what.** The creator id stored in `calendar_meetings` is the authority. Only the creator or an
 executive may update or cancel a meeting; an event without a row is invisible to the tools. The check runs at the

@@ -1,9 +1,10 @@
-import { afterAll, afterEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import type { AccessRegister } from '../../src/accessRegister';
 import type { Raw } from '../helpers/answerPageWeb';
 import { ask, post, signed, startChatServer, type Started } from '../helpers/chatWeb';
 import { text } from '../helpers/fakeModel';
 import { GROUP_ID, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
+import { openPage } from '../helpers/miniApp';
 import { privateText } from '../helpers/telegram';
 
 afterAll(async () => {
@@ -37,6 +38,7 @@ interface Row {
   role: 'user' | 'rais';
   markdown: string;
   reaction?: string;
+  card?: boolean;
 }
 
 let server: Started | null = null;
@@ -90,7 +92,49 @@ function blocks(h: Harness, request: number): string[] {
 
 const asksForReaction = (h: Harness, request: number): boolean => blocks(h, request).some((block) => block.startsWith(RULE_START));
 
+/** The emojis the page's picker offers once its second rows are open, read off the running page. */
+async function offered(): Promise<string[]> {
+  const rows = [{ id: 2, role: 'rais', at: '2026-03-10T09:12:30.000Z', markdown: 'Your line manager approves it.' }];
+  const page = await openPage('index.html', { replies: { '/api/chat/history': [{ status: 200, body: { rows } }] } });
+  await page.click(page.find('[data-action="react"][data-id="2"]'));
+  await page.click(page.find('[data-action="react-more"]'));
+  const emojis = page.find('.rxp').querySelectorAll('[data-action="react-pick"]').map((node) => node.textContent);
+  vi.unstubAllGlobals();
+  vi.resetModules();
+  return emojis;
+}
+
 describe('chat react', () => {
+  it('accepts and stores each of the sixteen emojis the page offers', async () => {
+    const emojis = await offered();
+    const { h, port } = await start();
+    const { answer } = await turn(h, port, MEMBER.id, 'what is on Friday?', 'The meeting is at 18:00.');
+    const taken: unknown[] = [];
+
+    for (const emoji of emojis) {
+      const res = await react(h, port, MEMBER.id, answer.id, emoji);
+      taken.push([res.status, (await reactions(h, port, MEMBER.id))[1]]);
+    }
+
+    expect(new Set(emojis).size).toBe(16);
+    expect(taken).toEqual(emojis.map((emoji) => [200, emoji]));
+  });
+
+  it('refuses a person removed from every group with the common 403', async () => {
+    const { h, port } = await start();
+    const { answer } = await turn(h, port, MEMBER.id, 'what is on Friday?', 'The meeting is at 18:00.');
+    h.tg.setStatus(MEMBERS, MEMBER.id, 'left');
+    h.tg.setStatus(GROUP_ID, MEMBER.id, 'left');
+
+    const res = await react(h, port, MEMBER.id, answer.id, '❤️');
+
+    expect(res.status).toBe(403);
+    expect(res.body).toBe(REFUSED);
+    h.tg.setStatus(MEMBERS, MEMBER.id, 'member');
+    expect(await reactions(h, port, MEMBER.id)).toEqual([null, null]);
+  });
+
+
   it('shows the person’s reaction on the answer row of a new history read', async () => {
     const { h, port } = await start();
     const { answer } = await turn(h, port, MEMBER.id, 'what is on Friday?', 'The meeting is at 18:00.');
@@ -185,6 +229,22 @@ describe('chat react', () => {
     expect(await reactions(h, port, MEMBER.id)).toEqual([null, null]);
   });
 
+  it('marks a card row of the history, and no other row', async () => {
+    const { h, port } = await start();
+    const { question } = await turn(h, port, MEMBER.id, 'what is on Friday?', 'The meeting is at 18:00.');
+    const { memory, store } = h.app.answerDeps;
+    const cardId = await store.allocateChatMessageId(MEMBER.id);
+    await memory.recordAnswer({ chatId: MEMBER.id, threadId: null, messageId: cardId, chatTitle: null, text: 'Book the hall?', replyTo: question.id, askerId: MEMBER.id, tier: 'member', rank: 'member', card: true });
+
+    const rows = await history(h, port, MEMBER.id);
+
+    expect(rows.map((row) => [row.markdown, row.card ?? false])).toEqual([
+      ['what is on Friday?', false],
+      ['The meeting is at 18:00.', false],
+      ['Book the hall?', true],
+    ]);
+  });
+
   it('refuses a reaction on an answer above the person’s rank now', async () => {
     const { h, port } = await start();
     const { answer } = await turn(h, port, EXEC.id, 'what is the budget?', 'Exec-only figure.');
@@ -274,6 +334,65 @@ describe('Rais’s reaction', () => {
     expect(body.question).not.toHaveProperty('reaction');
     expect(body.answer.markdown).toBe('Any time.');
     expect(await reactions(h, port, MEMBER.id)).toEqual([null, null]);
+  });
+
+  it.each([
+    ['bare', '---react:🙏--- Any time.'],
+    ['in bold', '**---react:🙏---** Any time.'],
+    ['in underscores', '__---react:🙏---__ Any time.'],
+    ['in backticks', '`---react:🙏---` Any time.'],
+    ['before a bold word', '---react:🙏--- **Any** time.'],
+  ])('is taken from a marker %s that shares its line with the answer', async (_name, answer) => {
+    const { h, port } = await start();
+
+    const body = await turn(h, port, MEMBER.id, 'thanks', answer);
+
+    expect(body.question.reaction).toBe('🙏');
+    expect(body.answer.markdown.replaceAll('**', '')).toBe('Any time.');
+    expect(body.answer.markdown).not.toContain('react');
+  });
+
+  it('keeps bold that opens before the marker and closes after the words', async () => {
+    const { h, port } = await start();
+
+    const body = await turn(h, port, MEMBER.id, 'thanks', '**---react:🙏--- Any time.**');
+
+    expect(body.answer.markdown).toBe('**Any time.**');
+  });
+
+  it('keeps the words of a first line that also ends in dashes', async () => {
+    const { h, port } = await start();
+
+    const body = await turn(h, port, MEMBER.id, 'thanks', '---react:🙏--- Any time. ---');
+
+    expect(body.question.reaction).toBe('🙏');
+    expect(body.answer.markdown).toBe('Any time. ---');
+  });
+
+  it('keeps a further line that starts with a marker and holds words before closing dashes', async () => {
+    const { h, port } = await start();
+
+    const body = await turn(h, port, MEMBER.id, 'thanks', 'Done.\n---react:🙏--- see you Friday ---');
+
+    expect(body.question).not.toHaveProperty('reaction');
+    expect(body.answer.markdown).toBe('Done.\n---react:🙏--- see you Friday ---');
+  });
+
+  it('leaves a marker inside a quote as it is', async () => {
+    const { h, port } = await start();
+
+    const body = await turn(h, port, MEMBER.id, 'show me the marker', '> ---react:🙏--- is the marker.');
+
+    expect(body.question).not.toHaveProperty('reaction');
+    expect(body.answer.markdown).toBe('> ---react:🙏--- is the marker.');
+  });
+
+  it('asks the model never to send the marker line alone', async () => {
+    const { h, port } = await start();
+
+    await turn(h, port, MEMBER.id, 'thanks', 'Any time.');
+
+    expect(blocks(h, 0).find((block) => block.startsWith(RULE_START))).toContain('Never send that line alone: an answer always follows it.');
   });
 
   it('is not taken from a marker line further down, which is removed', async () => {

@@ -6,7 +6,7 @@ import { berlinClockLabel, berlinDate, berlinDateTime, type Clock } from './cloc
 import { DEFAULT_MODEL, EXEC_MAX_TOKENS } from './config';
 import { line, memberCappedLine } from './copy';
 import { logError, type Logger } from './logger';
-import { transcript, type ChatMemory, type ContextLine, type WindowKey } from './memory/chatMemory';
+import { transcript, type ChatMemory, type ContextLine, type RecalledMessage, type WindowKey } from './memory/chatMemory';
 import { ContextBrief } from './memory/contextBrief';
 import type { MailAccess } from './mail/access';
 import type { ModelClient } from './model/client';
@@ -24,7 +24,7 @@ import { canSummariseGroup, collectSummaryMaterial, loadSummaryRoles, redact, re
 import { summaryPlacement } from './summaries/scope';
 import { truncate, type Pick } from './text';
 import { CALENDAR_TOOL_NAMES, FOLLOW_UP_TOOLS, inputSchemas, isToolName, LINEAR_WRITE_TOOLS, mailTools, TOOLS } from './tools/definitions';
-import { closePings, type ExecToolContext, type MemberToolContext, type ToolContext, type ToolOutcome, type ToolRunner, type TurnFacts } from './tools/runner';
+import { closePings, noteMeetLinks, noteRecalledMeetLinks, type ExecToolContext, type MemberToolContext, type ToolContext, type ToolOutcome, type ToolRunner, type TurnFacts } from './tools/runner';
 
 export const MAX_TOOL_ROUNDS = 6;
 /** Searches one model call may make; lowered to what the asker has left today. */
@@ -55,7 +55,7 @@ export const ESCALATION_CHARS = 800;
 const HOUR_MS = 60 * 60 * 1000;
 
 /** Said only in a web chat turn: how Rais puts an emoji on the person's message, and how seldom. */
-export const REACTION_RULE = `You may react to the person's message below with one emoji: begin your answer with a line of its own, ---react:<emoji>---, then the answer. Use only one of ${REACTIONS.join(' ')}. Do it rarely, only when a person would react (thanks, good news, a joke), never for a plain question, a problem or bad news.`;
+export const REACTION_RULE = `You may react to the person's message below with one emoji: begin your answer with a line of its own, ---react:<emoji>---, then the answer. Never send that line alone: an answer always follows it. Use only one of ${REACTIONS.join(' ')}. Do it rarely, only when a person would react (thanks, good news, a joke), never for a plain question, a problem or bad news.`;
 
 /** What goes back to the asker: a fixed line (plain text) or the model's answer with the pages it drew on. */
 /** `record: false` keeps a fixed line out of chat memory. `code: true` marks the answer of `ask_code`, delivered under its output guard; `fixed` says it is a fixed line of the code, not an answer. */
@@ -248,6 +248,8 @@ async function markStatusAnswered(facts: TurnFacts | undefined): Promise<void> {
   delete facts.statusAnswered;
   await mark();
 }
+
+const recallLine = (hit: RecalledMessage): string => `[${berlinDateTime(hit.date)} ${hit.chatTitle ?? (hit.chatId > 0 ? 'private chat' : 'group')}, ${hit.senderName}] ${hit.text}`;
 
 export class Assistant {
   private readonly limiter = new RateLimiter();
@@ -812,6 +814,9 @@ export class Assistant {
     const key = windowKey(turn.context);
     const { recent, older } = await memory.context(key);
     const olderText = transcript(older);
+    const facts = turn.context.turn;
+    const people = (lines: readonly ContextLine[]): string[] => lines.filter((line) => !line.bot).map((line) => line.text);
+    noteMeetLinks(facts, people(recent));
     // The brief is not a question and takes no slot of the hourly limit, but a person already at the limit gets no brief: the turn ends without a model call.
     const briefed = older.length > 0 && this.limiter.hasRoom(turn.userId, this.options.clock().getTime());
     const [brief, recalled] = await Promise.all([
@@ -819,8 +824,12 @@ export class Assistant {
       this.autoRecall(key, turn.text, recent),
     ]);
     const blocks: string[] = [];
-    if (recalled.length > 0) blocks.push(`${RECALL_BLOCK}\n${recalled.join('\n')}`);
-    if (brief !== null) blocks.push(`${BRIEF_BLOCK}\n${brief}`);
+    if (recalled.length > 0) blocks.push(`${RECALL_BLOCK}\n${recalled.map(recallLine).join('\n')}`);
+    noteRecalledMeetLinks(facts, key.chatId, recalled);
+    if (brief !== null) {
+      blocks.push(`${BRIEF_BLOCK}\n${brief}`);
+      noteMeetLinks(facts, people(older));
+    }
     if (recent.length > 0) blocks.push(`${RECENT_BLOCK}\n${transcript(recent)}`);
     logger.info(
       { event: 'context_built', recent: recent.length, older_chars: olderText.length, brief_used: brief !== null, recall_hits: recalled.length },
@@ -845,7 +854,7 @@ export class Assistant {
    * given word for word. Nothing for a message of fewer than
    * AUTO_RECALL_MIN_WORDS words, and nothing when the recall fails.
    */
-  private async autoRecall(key: WindowKey, text: string, given: readonly ContextLine[]): Promise<string[]> {
+  private async autoRecall(key: WindowKey, text: string, given: readonly ContextLine[]): Promise<RecalledMessage[]> {
     if (text.trim().split(/\s+/).filter((word) => word.length > 0).length < AUTO_RECALL_MIN_WORDS) return [];
     try {
       const exclude = new Set([key.messageId, ...(key.siblingIds ?? []), ...given.map((line) => line.messageId)].map((id) => `${key.chatId}:${id}`));
@@ -855,9 +864,7 @@ export class Assistant {
         fill: true,
         ...(key.inChat === true ? { inChat: true } : {}),
       });
-      return found
-        .slice(0, AUTO_RECALL_HITS)
-        .map((hit) => `[${berlinDateTime(hit.date)} ${hit.chatTitle ?? (hit.chatId > 0 ? 'private chat' : 'group')}, ${hit.senderName}] ${hit.text}`);
+      return found.slice(0, AUTO_RECALL_HITS);
     } catch (error) {
       logError(this.options.logger, error, 'auto_recall_failed');
       return [];
@@ -877,6 +884,7 @@ export class Assistant {
     historyCalls.count += 1;
     const { question, range } = parsed.data;
     const lines = await this.options.memory.history(windowKey(turn.context), range, question);
+    noteMeetLinks(turn.context.turn, lines.filter((line) => !line.bot).map((line) => line.text));
     if (lines.length === 0) return { content: JSON.stringify({ range, answer: 'No stored messages of this chat in that range.' }), isError: false };
     if (!this.limiter.take(turn.userId, this.options.clock().getTime(), 1)) return fail('The hourly limit is reached; answer from what you have.');
     const answer = await this.brief.ask(transcript(lines), question, { pool: turn.pool, userId: turn.userId });

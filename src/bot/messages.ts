@@ -27,7 +27,7 @@ import type { SpendLedger } from '../model/spend';
 import { MEMBER_VOICE_PER_DAY, type Transcriber } from '../model/transcribe';
 import { SUMMARY_PRIVATELY, SUMMARY_SEND_FAILED } from '../summaries/chatSummaries';
 import { truncate, type Pick, type Sleep, safeFirstName } from '../text';
-import { closePings, newTurnPings, type TurnFacts } from '../tools/runner';
+import { closePings, newTurnPings, noteMeetLinks, type TurnFacts } from '../tools/runner';
 import type { KeyedLock } from '../keyedLock';
 import { createLiveStatus, type LiveStatusHandle } from './liveStatus';
 import type { GroupAnswers } from './answers';
@@ -379,6 +379,9 @@ export function messageComposer(options: MessageHandlerOptions): { composer: Com
     // The turn ends only once its own question, every answer and every card it posted are stored.
     const stored = [messageRecorded(ctx), ...launch.alsoStored];
     const facts = { ...turnFacts(message), ...(launch.siblingIds.length > 0 ? { siblingIds: launch.siblingIds } : {}), stored, cards: { posted: 0 }, pings: newTurnPings(), inviteEligible: launch.inviteEligible };
+    const replied = message.reply_to_message;
+    // The asker's words, what they forwarded and what they replied to; a reply to Rais itself holds no link a person gave.
+    noteMeetLinks(facts, [text, ...forwarded, ...(replied === undefined || replied.from?.id === ctx.me.id ? [] : [replied.text ?? replied.caption ?? ''])]);
     // A forward, another person's recording, or an uploaded audio or video file, is untrusted input like a file: no pinging in that turn.
     const untrusted = forwarded.length > 0 || voices.some(untrustedVoice(from.id));
     if (untrusted) closePings(facts.pings);

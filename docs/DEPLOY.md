@@ -451,6 +451,12 @@ head -c 100000 /dev/zero | curl -si -X POST -H 'content-type: application/octet-
 
 `npm ci` keeps the dev dependencies, because the build needs TypeScript and `migrate deploy` needs the Prisma CLI.
 
+Rollback past the release that added `meet_link` to meetings (patch note 0.20): the previous build drops the link from an open meeting card and would create a new room on "Do it". Before the rollback, leave the open cards to expire (10 minutes), or expire their rows:
+
+```sql
+UPDATE pending_actions SET state = 'expired', resolved_at = now() WHERE state = 'pending' AND kind = 'meeting_create';
+```
+
 An upgrade that applies a migration stops the running bot before `npx prisma migrate deploy` and starts it again after the migration succeeded (`pm2 restart uzsu-raisbobo`), because a running older build can write rows back that the migration just reset.
 
 Every schema change is its own folder under `prisma/migrations`, and a migration file is never edited once applied. Prisma applies them in folder order:
@@ -480,6 +486,7 @@ Every schema change is its own folder under `prisma/migrations`, and a migration
 - `20261218130000_status_round`: `forum_topics` (one row per chat and topic: chat id, thread id, name up to 128 characters, update time; the General topic is thread 1) and `status_asks` (one row per status ask Rais posted: chat id, message id, topic, the person asked, the issue identifiers asked about, who asked, ask time and the time the person answered). Additive; both tables are empty after the deploy. Run `npx prisma migrate deploy` before the start. Topic names are learned from group messages from then on, so a team topic is found only after it has had a message. Rollback: an older build runs fine on the new schema.
 - `20261221200000_dev_messages`: `dev_messages`, the messages the owner sent with `/dev` or as a reply to a "Dev: " message (text, replied-to text, file id and kind, read time). Additive; the table is empty after the deploy. Run `npx prisma migrate deploy` before the start. The development session reads unread rows and sets `read_at`; the sweep deletes rows read more than 30 days ago. Rollback: an older build runs fine on the new schema.
 - `20261222120000_member_details`: `member_details` (what a person typed into the details form), `before_details` and `details_note_at` on `register_people`. Additive. Every register entry present at the migration is marked `before_details` and is answered without the form; entries added later are not. Run `npx prisma migrate deploy` before the start. Rollback: an older build runs fine on the new schema; an entry it adds is not marked, so that person fills in the form after the next upgrade. To stop only the form, set `RAIS_DETAILS=off` and restart first: the page and the buttons already sent keep working, which they do not on an older build.
+- `20261222130000_chat_reactions`: `reaction` on `chat_messages` (nullable, up to 16 characters), the one reaction a message holds; empty for existing rows. Additive. Run `npx prisma migrate deploy` before the start. Rollback: an older build runs fine on the new schema.
 
 Only `chat_messages` (the discussion memory, 180 days) and `dev_messages` (the owner's `/dev` messages) hold message text; no other table holds a message. `polls` and `poll_answers` hold poll texts and the votes of named polls for the same 180 days. `chat_reminders` holds the text of each reminder a person asked for.
 

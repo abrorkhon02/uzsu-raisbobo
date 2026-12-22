@@ -12,6 +12,11 @@ import type { GoogleApi, GoogleClient } from './google';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const MEETING_CODE = /^[a-z]{3}-[a-z]{4}-[a-z]{3}$/;
+/** A Meet room address: the scheme is optional, a query or fragment is allowed, any further path is not. */
+const MEET_ADDRESS = String.raw`(?:https?:\/\/)?meet\.google\.com\/([a-z]{3}-[a-z]{4}-[a-z]{3})(?![\w-]|\/[\w-])`;
+const WHOLE_MEET_LINK = new RegExp(`^${MEET_ADDRESS}\\/?(?:[?#]\\S*)?$`, 'i');
+// Not preceded by what would make it part of another host or path.
+const WRITTEN_MEET_LINK = new RegExp(String.raw`(?<![\w.\/@-])` + MEET_ADDRESS, 'gi');
 const PENDING_READS = 5;
 const PENDING_WAIT_MS = 1000;
 /** A pending row older than this is an insert whose outcome nobody recorded: the sweep removes its event. */
@@ -38,6 +43,19 @@ export class MeetingError extends Error {
   }
 }
 
+const meetUrl = (code: string): string => `https://meet.google.com/${code.toLowerCase()}`;
+
+/** `raw` as the one stored form of a Meet link, or null when it is not a Google Meet link. */
+export function normalMeetLink(raw: string): string | null {
+  const code = WHOLE_MEET_LINK.exec(raw.trim())?.[1];
+  return code === undefined ? null : meetUrl(code);
+}
+
+/** Every Google Meet link written in a text, in the stored form. */
+export function writtenMeetLinks(text: string): string[] {
+  return [...text.matchAll(WRITTEN_MEET_LINK)].map((match) => meetUrl(match[1]!));
+}
+
 /** One attendee as Google returns it; everything but the email is kept so a change leaves answers intact. */
 export interface Attendee {
   email: string;
@@ -52,12 +70,14 @@ export interface NewEvent {
   startAt: Date;
   endAt: Date;
   invitees: readonly string[];
+  /** A Meet room that already exists: the event carries it and no conference is created. */
+  meetLink?: string;
 }
 
 export interface CreatedEvent {
   eventId: string;
   meetLink: string;
-  /** False when switching the call to open access failed: people may have to knock. */
+  /** False when switching the call to open access failed: people may have to knock. True for a room Rais does not own. */
   open: boolean;
 }
 
@@ -224,24 +244,30 @@ export class Meetings {
    * Creates the event under the id Rais chose, with a Meet link and invitations, then switches the call to open
    * access. A failure of the open-access step leaves the meeting created (`open: false`) and is logged by class and
    * status only. Any other failure is thrown as is: the caller discards the event by its id.
+   *
+   * With `meetLink`, the event carries that room as its location and as the first line of its description. The room is
+   * not Rais's: no conference is created and who may join is left as it is.
    */
   async createEvent(event: NewEvent): Promise<CreatedEvent> {
-    const requestId = this.newId();
-    const created = await this.call('create_event', 'calendar', '/calendars/primary/events?conferenceDataVersion=1&sendUpdates=all', {
+    const own = event.meetLink === undefined;
+    const description = own ? event.description : [event.meetLink, ...(event.description === null ? [] : [event.description])].join('\n');
+    const created = await this.call('create_event', 'calendar', `/calendars/primary/events?${own ? 'conferenceDataVersion=1&' : ''}sendUpdates=all`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({
         id: event.eventId,
         summary: event.title,
-        ...(event.description === null ? {} : { description: event.description }),
+        ...(description === null ? {} : { description }),
+        ...(own ? {} : { location: event.meetLink }),
         start: { dateTime: event.startAt.toISOString() },
         end: { dateTime: event.endAt.toISOString() },
         ...(event.invitees.length === 0 ? {} : { attendees: event.invitees.map((email) => ({ email })) }),
-        conferenceData: { createRequest: { requestId, conferenceSolutionKey: { type: 'hangoutsMeet' } } },
+        ...(own ? { conferenceData: { createRequest: { requestId: this.newId(), conferenceSolutionKey: { type: 'hangoutsMeet' } } } } : {}),
         ...GUEST_LIMITS,
       }),
     });
     if (created.body?.id !== event.eventId) throw new MeetingError('google');
+    if (event.meetLink !== undefined) return { eventId: event.eventId, meetLink: event.meetLink, open: true };
     const eventPath = `/calendars/primary/events/${encodeURIComponent(event.eventId)}`;
     let current: Record<string, unknown> | null = created.body;
     for (let read = 0; read < PENDING_READS && conferenceStatus(current) === 'pending'; read += 1) {

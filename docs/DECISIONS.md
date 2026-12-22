@@ -429,11 +429,18 @@ Rules out: reading the motion of a GIF; the server has no video tool.
 Status: Telegram part built, not deployed. Web chat part not started.
 Overrules: the earlier behaviour that ignored animations and stickers.
 
+### D-057 2026-12-22 A meeting can use a Meet link that already exists
+
+Decision: Rais accepts an existing Google Meet link when scheduling a meeting instead of always creating a new one. The link comes from a message people wrote, never from the model. A link in a message somebody forwarded here counts, wherever the forwarded message came from, and the card shows the link before the press. Links in Rais's own messages do not count. Rais creates no conference for it and does not change who may join.
+Why: owner's idea of 21 December, "accept an existing Google Meet link when scheduling a meeting instead of always creating a new one". A second link puts people in two rooms.
+Status: built, not deployed.
+Overrules: none.
+
 ### D-058 2026-12-22 Reactions in the web chat
 
 Decision: a person puts one emoji on an answer of Rais in the web chat and takes it off again, and Rais sometimes puts one on the person's message. The emojis are one list of sixteen on the server, the first six as the quick row. A message holds one reaction, and a reaction sends no message to anyone. Rais's reaction comes as a marker line in the answer, so it costs no extra model call.
 Why: decided within D-051. Decided by: Personal Agent stand-in (D-186).
-Status: built, not deployed. The server part is built; the page is not.
+Status: built, not deployed. The server and the page are built.
 Overrules: none.
 
 ### D-059 2026-12-22 Files in the web chat
