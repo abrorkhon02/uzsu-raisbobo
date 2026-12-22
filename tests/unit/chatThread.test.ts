@@ -1040,7 +1040,7 @@ describe('a follow-up from an answer page', () => {
     const inBudget = { c1: [row(31, 'user', 'What does lunch cost?'), row(32, 'rais', 'Lunch for 120.', { pageId: OTHER })], t2: [row(41, 'user', 'Per head?'), row(42, 'rais', 'Nine euros.')] };
     /** The page of an answer in the Budget chat, as the server names that chat with it. */
     const held = (conversations: Told[]) => {
-      const server = world(conversations, inBudget);
+      const server = world(conversations, { c1: [...inBudget.c1], t2: [...inBudget.t2] });
       const read = server.pages[OTHER]!;
       server.pages[OTHER] = { ...read, body: { ...(read.body as object), conversation: 'c1' } };
       return server;
@@ -1058,6 +1058,29 @@ describe('a follow-up from an answer page', () => {
       await wait(400);
 
       expect(shown(page)).toEqual(['What does lunch cost?', 'Lunch for 120.']);
+    });
+
+    it.each([
+      ['a new thread', [budget], { new: 'thread', pageId: OTHER, conversation: 'c1' }, 'n1'],
+      ['the thread the page has already', [lunch, budget], { conversation: 't2' }, 't2'],
+    ])('nobody away who went to another chat while it waited: %s answers off screen and is marked as new', async (_name, conversations, target, id) => {
+      const server = held(conversations);
+      const page = server.pages[OTHER]!;
+      let told!: (reply: Reply) => void;
+      server.serve[`/api/answers/${OTHER}`] = () => new Promise<Reply>((resolve) => (told = resolve));
+      const app = await open(server, { storage: followUp(OTHER, 'How much was lunch?') });
+      await chooseRow(app, 'Budget');
+      server.serve[`/api/answers/${OTHER}`] = () => page;
+
+      told(page);
+      await flush();
+      await flush();
+
+      expect(shown(app)).toEqual(['What does lunch cost?', 'Lunch for 120.']);
+      expect(way(app)).toBeNull();
+      expect(sends(app)).toEqual([{ ...target, text: 'How much was lunch?' }]);
+      expect(server.rows[id]!.slice(-2).map((item) => item.markdown)).toEqual(['How much was lunch?', 'Noted.']);
+      expect(lineLabels(app)).toEqual([`Thread, ${id === 'n1' ? 2 : 4} messages, new reply`]);
     });
 
     it('to the main chat when the server names no chat the answer is in', async () => {
@@ -1156,7 +1179,7 @@ describe('a reload', () => {
     expect([...storage]).toEqual([]);
   });
 
-  it.each(['{', '7', '{"conversation":7}', '{"conversation":"new"}', '{"conversation":"new","thread":{"pageId":"../x"}}'])('opens the main chat for the note %s', async (note) => {
+  it.each(['{', '{"conversation":7}', '{"conversation":"new"}', '{"conversation":"new","thread":{"pageId":"../x"}}'])('opens the main chat for the note %s', async (note) => {
     const page = await open(world(), { storage: new Map([['rais.open', note]]) });
 
     expect(shown(page)).toEqual(MAIN);

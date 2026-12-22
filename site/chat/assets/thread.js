@@ -3,7 +3,8 @@
 // answer and the motion between the two views. chat.js holds the conversations; nothing of an answer is stored.
 
 import { centered, el, icon } from './common.js?v=4c3843422647';
-import { cutTitle } from './conversations.js?v=d4f4deacd4f8';
+import { cutTitle } from './conversations.js?v=53f916124e0f';
+import { byAge } from './sync.js?v=614a4d6f7f8a';
 import { cards, sourceRow } from './markdown.js?v=00a5a3f0bd25';
 
 const CURVE = 'cubic-bezier(.2,.8,.2,1)';
@@ -145,10 +146,10 @@ export function threadViews({ root, msgs, stage, composer, store, avatar, ctx, b
     return { origin: row.markdown, sources: row.sources, heading: asked === undefined ? '' : cutTitle(asked.markdown) };
   };
 
-  /** Opens the full answer of a row: its thread, or the view of one that does not exist before its first message. */
-  const openAnswer = (row, { at = 'top', from = current() } = {}) => {
+  /** The thread of a row, or the entry of one that does not exist before its first message. */
+  const entryOf = (row, from) => {
     const known = of(row) ?? unasked(row);
-    if (known !== undefined) return open(known, { from, at });
+    if (known !== undefined) return known;
     const entry = store.fresh(new Date().toISOString());
     Object.assign(entry, {
       kind: 'thread',
@@ -156,18 +157,23 @@ export function threadViews({ root, msgs, stage, composer, store, avatar, ctx, b
       ...(typeof row.id === 'number' ? { messageId: row.id } : {}),
       ...(from.id === null ? {} : { parent: from.id }),
     });
-    return open(entry, { from, at });
+    return entry;
   };
 
+  /** Opens the full answer of a row in its thread. */
+  const openAnswer = (row, { at = 'top', from = current() } = {}) => open(entryOf(row, from), { from, at });
+
   /**
-   * Opens the thread of an answer at its end for a question from the answer's own page; returns its entry. `holder` is the
-   * separate chat the answer is in. Without one a known thread keeps its own way back, a new one leads to the main chat.
+   * The thread of an answer for a question from the answer's own page, opened at its end, or only read when not
+   * `onScreen`. `holder` is the separate chat the answer is in. Without one a known thread keeps its own way back, a new
+   * one leads to the main chat.
    */
-  const openFrom = (row, holder) => {
+  const openFrom = (row, holder, { onScreen }) => {
     const known = of(row);
-    if (known === undefined) void openAnswer(row, { at: 'end', from: holder ?? store.main });
-    else void open(known, { from: holder, at: 'end' });
-    return current();
+    const entry = known ?? entryOf(row, holder ?? store.main);
+    if (onScreen) void open(entry, { from: known === undefined ? (holder ?? store.main) : holder, at: 'end' });
+    else stateOf(entry);
+    return entry;
   };
 
   /** Back to where the thread on screen was opened from, to the place the reader left there. */
@@ -209,21 +215,58 @@ export function threadViews({ root, msgs, stage, composer, store, avatar, ctx, b
     if (current() === entry) redraw();
   };
 
+  /** The chat the answer of a thread is in. */
+  const chatAbove = (entry) => (entry.parent === undefined ? store.main : store.known(entry.parent));
+
   /**
-   * A thread not stored yet has no history, so its page says whether the reader may still see it. What is held stays
-   * on screen for any answer but a refusal.
+   * Reads the chat a short answer came from again and takes the answer as it stands there now. The status its page would
+   * give: 200 while the reader may see it, 403 or 410 when not, 0 when nothing could be read.
    */
-  const recheck = async () => {
+  const askAbove = async (entry) => {
+    const { chat } = chatAbove(entry);
+    if (chat === null) return 0;
+    const find = () => chat.state.rows.find((item) => item.id === entry.messageId);
+    const held = find();
+    const landed = await chat.lookAgain();
+    const { phase, rows, hasMore } = chat.state;
+    if (phase === 'blocked') return 403;
+    if (phase === 'removed') return 410;
+    if (!landed) return 0;
+    const row = find();
+    // A long chat keeps its newest rows only, so an answer older than those is not known to be gone.
+    if (row === undefined) return hasMore && (held === undefined || rows.length === 0 || byAge(held, rows[0]) < 0) ? 200 : 410;
+    if (row.closed === true) return 410;
+    const now = fromRow(row, rows);
+    if (JSON.stringify([now.origin, now.sources]) !== JSON.stringify([entry.origin, entry.sources])) {
+      Object.assign(entry, now);
+      if (current() === entry) redraw();
+    }
+    return 200;
+  };
+
+  /**
+   * A thread not stored yet has no history, so its page, or for an answer without one the chat it is in, says whether
+   * the reader may still see it. What is held stays on screen for any answer but a refusal; a server that gave none is
+   * asked again, later each time, while the thread is on screen.
+   */
+  const recheck = async (tries = 0) => {
     const entry = current();
-    if (!isThread(entry) || entry.id !== null || entry.source?.state !== 'ready') return;
-    const { status } = await answer(entry.pageId);
-    if (status !== 410 && status !== 403) return;
-    entry.source = { state: 'gone' };
-    entry.chat.refuse(status);
+    if (!isThread(entry) || entry.id !== null) return;
+    const paged = entry.pageId !== undefined;
+    if (paged ? entry.source?.state !== 'ready' : entry.origin === undefined) return;
+    window.clearTimeout(entry.recheck);
+    const status = paged ? (await answer(entry.pageId)).status : await askAbove(entry);
+    if (status === 410 || status === 403) {
+      entry.source = { state: 'gone' };
+      entry.chat.refuse(status);
+    } else if (status === 503 || status === 0) {
+      window.clearTimeout(entry.recheck);
+      entry.recheck = window.setTimeout(() => current() === entry && void recheck(tries + 1), Math.min(RETRY_MS * 2 ** tries, MAX_RETRY_MS));
+    }
   };
 
   /** The chat whose message a thread not stored yet follows, when it has no page to show instead; else null. */
-  const source = (entry) => (entry.id !== null || entry.pageId !== undefined || entry.origin !== undefined ? null : entry.parent === undefined ? store.main : store.known(entry.parent));
+  const source = (entry) => (entry.id !== null || entry.pageId !== undefined || entry.origin !== undefined ? null : chatAbove(entry));
 
   /** Takes the answer from that chat; a reload keeps no text of it, so the chat is read again for it. */
   const follow = (entry) => {

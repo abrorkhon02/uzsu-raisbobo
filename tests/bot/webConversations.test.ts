@@ -552,6 +552,18 @@ describe('a thread from a full answer', () => {
     expect((await conversation(s.h, made!.id)).title).toBe('Please tell me who runs the lighthouse on the north pier');
   });
 
+  it.each([['the main chat', {}], ['another chat', { conversationId: BOAT }]])('is not started in a chat that names a page made in %s', async (_name, madeIn) => {
+    const s = await start();
+    await seed(s.h);
+    await s.h.rawStore.createAnswerPage(page(s.h, madeIn));
+    s.h.model.script(text('Nilufar.'));
+    const before = await conversations(s.h);
+
+    const res = await ask(s, 'who at night?', { new: 'thread', pageId: PAGE_ID, conversation: TRIP });
+
+    expect([outcome(res), await conversations(s.h) - before]).toEqual([REFUSED, 0]);
+  });
+
   it('from a short answer is titled with the question that answer replied to', async () => {
     const s = await start();
     await seed(s.h);
@@ -600,7 +612,7 @@ describe('a thread from a full answer', () => {
   it('knows the answer and the chat it came from', async () => {
     const s = await start();
     await seed(s.h);
-    await s.h.rawStore.createAnswerPage(page(s.h));
+    await s.h.rawStore.createAnswerPage(page(s.h, { conversationId: TRIP }));
     await exchange(s.h, TRIP, 900_011, 'keeper', AMINA, { pageId: PAGE_ID });
     s.h.model.script(text('Nilufar.'));
     const { id } = await thread(s, 'who at night?', { conversation: TRIP, messageId: 900_012 });

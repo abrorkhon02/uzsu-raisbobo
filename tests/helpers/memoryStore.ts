@@ -707,6 +707,7 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     const answer = originMessageId === null ? undefined : this.chatMessages.get(`${userId}:${originMessageId}`);
     if ((originPageId !== null && page === undefined) || (originMessageId !== null && answer === undefined)) return false;
     if (parentConversationId !== null && !this.conversations.has(parentConversationId)) return false;
+    if (parentConversationId !== null && page !== undefined && page.conversationId !== parentConversationId) return false;
     if ([parentConversationId, page?.conversationId, answer?.conversationId].some((id) => this.isDeleted(id))) return false;
     const standing = this.conversations.get(conversation.id);
     if (standing === undefined) this.conversations.set(conversation.id, { ...conversation, lastMessageAt: conversation.createdAt, seenAt: null, deletedAt: null, deletedWith: null, titleChosen: false });

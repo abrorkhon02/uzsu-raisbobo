@@ -106,7 +106,8 @@ describe('chat and the details form', () => {
 
   it('keeps the quoted reply when the history is reloaded after the form', async () => {
     const storage = new Map([['rais.draft', JSON.stringify({ text: 'And who is that?', reply: { messageId: 2, quote: 'Line manager', label: 'Quoting', icon: 'quote' }, pageId: null })]]);
-    const back = await openPage('index.html', { storage, replies: { '/api/chat/history': [{ status: 500, body: null }, HISTORY] } });
+    const history: Reply = { status: 200, body: { rows: [{ id: 2, role: 'rais', at: '2026-03-10T09:12:30.000Z', markdown: 'Line manager approves it.' }] } };
+    const back = await openPage('index.html', { storage, replies: { '/api/chat/history': [{ status: 500, body: null }, history] } });
 
     await back.click(back.find('[data-action="reload"]'));
     await back.click(back.byId('go'));

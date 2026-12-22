@@ -226,6 +226,7 @@ describe('chat screen: history', () => {
       'keep',
       'load',
       'loadOlder',
+      'lookAgain',
       'markCopied',
       'notify',
       'onUpload',

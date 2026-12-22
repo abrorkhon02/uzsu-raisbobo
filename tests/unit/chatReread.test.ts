@@ -18,7 +18,7 @@ const BUSY: Reply = { status: 503, body: { state: 'busy' } };
 const ok = (body: unknown = {}): Reply => ({ status: 200, body });
 const at = (second: number): string => new Date(Date.UTC(2026, 2, 10, 9, 0, second)).toISOString();
 const q = (id: number, markdown: string) => ({ id, role: 'user', at: at(id), markdown });
-const a = (id: number, markdown: string) => ({ id, role: 'rais', at: at(id), markdown });
+const a = (id: number, markdown: string, extra: object = {}) => ({ id, role: 'rais', at: at(id), markdown, ...extra });
 
 /** The server: the main chat with a summary in it, one more chat and a thread under the summary. */
 function world({ thread = true } = {}) {
@@ -71,8 +71,8 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
-async function open(server: ReturnType<typeof world>): Promise<Page> {
-  const page = await openPage('index.html', { serve: server.serve, layout: (element) => (element.id === 'msgs' ? 2000 : undefined) });
+async function open(server: ReturnType<typeof world>, options: { storage?: Map<string, string> } = {}): Promise<Page> {
+  const page = await openPage('index.html', { ...options, serve: server.serve, layout: (element) => (element.id === 'msgs' ? 2000 : undefined) });
   page.byId('msgs').clientHeight = 500;
   return page;
 }
@@ -306,5 +306,190 @@ describe('a thread nothing was asked in yet, come back to', () => {
     await comeBack(page);
 
     expect(msgs(page).textContent).toContain(SECRET);
+  });
+});
+
+describe('the sources under an answer, come back to', () => {
+  const plan = { title: 'Hall plan', url: 'https://example.org/hall' };
+  const listed = (page: Page) =>
+    page
+      .find('.ai[data-id="4"]', msgs(page))
+      .querySelectorAll('.src')
+      .flatMap((node) => node.querySelectorAll('a'))
+      .map((node) => node.getAttribute('href'));
+
+  it.each([
+    ['go once the history lists none', [plan], undefined, []],
+    ['show once the history lists them', undefined, [plan], ['https://example.org/hall']],
+  ])('%s', async (_what, before, after, expected) => {
+    const server = world();
+    const main = server.main;
+    server.main = [...main, a(4, 'Hall C it is.', { sources: before })];
+    const page = await open(server);
+
+    server.main = [...main, a(4, 'Hall C it is.', { sources: after })];
+    await comeBack(page);
+
+    expect(listed(page)).toEqual(expected);
+  });
+});
+
+describe('a reply to an answer, come back to', () => {
+  const bar = (page: Page) => page.doc.body.querySelector('.replybar')?.querySelector('.rb-t')?.textContent ?? null;
+  const replyTo = async (page: Page, id: number) => {
+    const control = () => msgs(page).querySelector(`[data-action="reply"][data-id="${id}"]`);
+    if (control() === null) await page.click(page.find(`.ai[data-id="${id}"]`, msgs(page)));
+    await page.click(control()!);
+  };
+  const quoted = (page: Page) => msgs(page).querySelectorAll('.q-t').map((node) => node.textContent);
+  const DRAFT = 'rais.draft';
+  const kept = (messageId: number) => new Map([[DRAFT, JSON.stringify({ text: 'Which one?', reply: { messageId, quote: 'An older answer', label: 'Quoting', icon: 'quote' }, pageId: null })]]);
+  const many = (count: number) => Array.from({ length: count }, (_, k) => q(100 + k, `Line ${k}`));
+
+  it('loses its quote and keeps the typed words when the summary closes', async () => {
+    const server = world();
+    const page = await open(server);
+    await replyTo(page, 2);
+    await page.type(page.byId('text'), 'Since when?');
+    expect(bar(page)).toBe(SECRET);
+    server.lost = true;
+
+    await comeBack(page);
+
+    expect([bar(page), page.byId('text').value]).toEqual([null, 'Since when?']);
+  });
+
+  it('loses its quote when the answer is gone from the history', async () => {
+    const server = world();
+    const page = await open(server);
+    await replyTo(page, 2);
+    server.main = [q(1, 'What happened there?'), q(3, 'Thanks')];
+
+    await comeBack(page);
+
+    expect(bar(page)).toBeNull();
+  });
+
+  it('stays while the answer does', async () => {
+    const server = world();
+    const page = await open(server);
+    await replyTo(page, 2);
+    server.main = [...server.main, q(4, 'Bye')];
+
+    await comeBack(page);
+
+    expect([shown(page).at(-1), bar(page)]).toEqual(['Bye', SECRET]);
+  });
+
+  it('is not brought back by an Undo once the summary closed', async () => {
+    const server = world();
+    const page = await open(server);
+    await replyTo(page, 2);
+    await page.click(page.find('[data-action="more"][data-id="2"]', msgs(page)));
+    await page.click(page.find('[data-action="delete"][data-id="2"]', msgs(page)));
+    server.lost = true;
+    server.mark = 'n';
+    await pass(4000);
+
+    await page.click(page.find('[data-nav="undo"]', page.byId('toastw')));
+
+    expect([shown(page), bar(page)]).toEqual([AFTER, null]);
+  });
+
+  it('leaves the bubble of a question that failed when the summary closes', async () => {
+    const server = world();
+    server.answering = Promise.resolve({ status: 500, body: null });
+    const page = await open(server);
+    await replyTo(page, 2);
+    await page.type(page.byId('text'), 'Since when?');
+    await page.click(page.byId('go'));
+    expect(quoted(page)).toEqual([SECRET]);
+    server.lost = true;
+
+    await comeBack(page);
+
+    expect(quoted(page)).toEqual([]);
+    expect(msgs(page).textContent).toContain('Since when?');
+  });
+
+  it('kept for the details form is dropped when the whole history no longer has its answer', async () => {
+    const page = await open(world(), { storage: kept(50) });
+
+    expect([bar(page), page.byId('text').value]).toEqual([null, 'Which one?']);
+  });
+
+  it('kept for the details form stays while its answer may be further up, and goes when that one shows as closed', async () => {
+    const server = world();
+    server.main = many(50);
+    const page = await open(server, { storage: kept(2) });
+    const before = bar(page);
+    server.lost = true;
+    server.main = [q(1, 'What happened there?'), a(2, LINE)];
+
+    msgs(page).scrollTop = 0;
+    fire(msgs(page), 'scroll');
+    await flush();
+
+    expect([before, shown(page).slice(0, 2), bar(page)]).toEqual(['An older answer', ['What happened there?', CLOSED], null]);
+  });
+});
+
+describe('a thread on a short answer nothing was asked in yet, come back to', () => {
+  const FEE = 'It costs 40 EUR.';
+  const startThread = async (page: Page) => {
+    await chooseRow(page, 'Stall fees');
+    await page.click(page.find('[data-action="more"][data-id="12"]', msgs(page)));
+    await page.click(page.find('[data-action="thread-start"][data-id="12"]', msgs(page)));
+    expect(msgs(page).querySelector('.ans')?.textContent).toContain(FEE);
+  };
+  const inChat = (rows: object[]) => (body: Record<string, unknown>): Reply => ok({ rows: body.conversation === 'c1' ? rows : [], mark: 'm', answering: false });
+
+  it('says it is not available once the chat of the answer is refused', async () => {
+    const server = world();
+    const page = await open(server);
+    await startThread(page);
+    server.broken = { status: 403, body: { state: 'not_available' } };
+
+    await comeBack(page);
+
+    expect(msgs(page).textContent).toBe('This thread isn’t available to you');
+  });
+
+  it('says it was removed once that chat no longer has the answer', async () => {
+    const server = world();
+    const page = await open(server);
+    await startThread(page);
+    server.history = inChat([q(11, 'What does a stall cost?')]);
+
+    await comeBack(page);
+
+    expect(msgs(page).textContent).toBe('This thread was removed');
+  });
+
+  it('shows the answer as that chat has it now', async () => {
+    const server = world();
+    const page = await open(server);
+    await startThread(page);
+    server.lost = true;
+
+    await comeBack(page);
+
+    expect(msgs(page).querySelector('.ans')?.querySelector('p')?.textContent).toBe('Ask the exec team.');
+    expect(msgs(page).textContent).not.toContain(FEE);
+  });
+
+  it('keeps the answer while that chat cannot be read, and asks again until it can', async () => {
+    const server = world();
+    const page = await open(server);
+    await startThread(page);
+    server.broken = BUSY;
+    await comeBack(page);
+    const during = msgs(page).querySelector('.ans')?.textContent ?? '';
+
+    server.broken = { status: 403, body: { state: 'not_available' } };
+    await pass(4000);
+
+    expect(during).toContain(FEE);
+    expect(msgs(page).textContent).toBe('This thread isn’t available to you');
   });
 });

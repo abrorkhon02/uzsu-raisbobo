@@ -2279,7 +2279,7 @@ async function lockConversation(tx: Prisma.TransactionClient, userId: number, id
  * Whether what a conversation starts from still stands, held until the commit: the conversation above it, those its page
  * and its answer were made in, then the answer and the page. A delete or a removal comes wholly before this and is seen,
  * or after it and takes the new thread. The page is read under the lock of its conversation, so one whose
- * conversation was purged meanwhile is gone.
+ * conversation was purged meanwhile is gone. A page followed inside a named conversation must have been made in it.
  */
 async function holdOrigin(tx: Prisma.TransactionClient, { userId, originPageId, originMessageId, parentConversationId }: NewConversation): Promise<boolean> {
   if (parentConversationId === null && originPageId === null && originMessageId === null) return true;
@@ -2297,7 +2297,8 @@ async function holdOrigin(tx: Prisma.TransactionClient, { userId, originPageId, 
     if (answer.length === 0) return false;
   }
   if (originPageId === null) return true;
-  return (await tx.$queryRaw<unknown[]>`SELECT 1 FROM "answer_pages" WHERE "id" = ${originPageId} FOR KEY SHARE`).length > 0;
+  const [page] = await tx.$queryRaw<{ conversation_id: string | null }[]>`SELECT "conversation_id" FROM "answer_pages" WHERE "id" = ${originPageId} FOR KEY SHARE`;
+  return page !== undefined && (parentConversationId === null || page.conversation_id === parentConversationId);
 }
 
 /**

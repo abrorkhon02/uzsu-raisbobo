@@ -316,3 +316,41 @@ describe('the chat of an answer page', () => {
     expect(await told()).toEqual([null, null, null]);
   });
 });
+
+describe('the send that started a thread, repeated after a restart', () => {
+  it('comes back to that thread, also while the person has a newer one of the page', async () => {
+    const s = await start();
+    await s.h.rawStore.createAnswerPage(page(s.h));
+    const first = { new: 'thread', pageId: PAGE_ID };
+    s.h.model.script(text('At noon.'), text('At noon again.'));
+    const { conversation: own } = answered(await ask(s, WORDS, first));
+    s.h.now.value = new Date(s.h.now.value.getTime() + 60_000);
+    await s.h.rawStore.createConversation({ id: BOAT, userId: AMINA, kind: 'thread', title: 'Newer', originPageId: PAGE_ID, originMessageId: null, parentConversationId: null, createdAt: s.h.now.value });
+    await s.close();
+    const next = await restarted(s);
+
+    const { conversation } = answered(await ask(next, WORDS, first));
+
+    expect(conversation).toEqual({ id: own!.id, kind: 'thread', title: 'Who runs the lighthouse?' });
+    expect(await conversations(s.h)).toBe(2);
+    expect(await textsIn(next, BOAT)).toEqual([]);
+    expect((await textsIn(next, own!.id)).slice(-2)).toEqual([WORDS, 'At noon again.']);
+  });
+
+  it('is refused once that thread is deleted, and does not go into the newer thread of the page', async () => {
+    const s = await start();
+    await s.h.rawStore.createAnswerPage(page(s.h));
+    const first = { new: 'thread', pageId: PAGE_ID };
+    s.h.model.script(text('At noon.'), text('Otabek.'), text('never asked'));
+    const { conversation: gone } = answered(await ask(s, WORDS, first));
+    expect((await call(s, 'delete', { conversation: gone!.id })).status).toBe(200);
+    const { conversation: newer } = answered(await ask(s, 'and by day?', { ...first, clientId: 'client-0003' }));
+    await s.close();
+    const next = await restarted(s);
+
+    expect(outcome(await ask(next, WORDS, first))).toEqual(REFUSED);
+
+    expect(await textsIn(next, newer!.id)).toEqual(['and by day?', 'Otabek.']);
+    expect(s.h.model.requests).toHaveLength(2);
+  });
+});
