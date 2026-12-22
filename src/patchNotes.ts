@@ -241,6 +241,17 @@ export const PATCH_NOTES: readonly PatchNote[] = [
     id: '2026-12-22-2',
     version: '0.19',
     date: '2026-12-22',
+    title: 'Getting to know you',
+    items: [
+      'New people fill in a short form first: name, email and position. Rais then answers what they asked meanwhile.',
+      'Change your own details any time: ask Rais in your own words.',
+      'Meeting invitations also find people by the name and email they gave in the form.',
+    ],
+  },
+  {
+    id: '2026-12-22-3',
+    version: '0.20',
+    date: '2026-12-22',
     title: 'Use a Meet link you already have',
     items: [
       'Reply to a posted Google Meet link and ask Rais to put it in the calendar: the invitation leads to that room, not a new one.',

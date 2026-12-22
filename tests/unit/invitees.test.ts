@@ -85,7 +85,7 @@ describe('parseInvitee', () => {
 describe('resolveInvitees', () => {
   const NOW = new Date('2026-12-01T10:00:00.000Z');
   const ASKER = 5_100_000_001;
-  const privateAsk: InviteeContext = { askerTelegramId: ASKER, chatId: ASKER, privateChat: true, chatBranch: null, showEmails: false };
+  const privateAsk: InviteeContext = { askerTelegramId: ASKER, chatId: ASKER, privateChat: true, chatBranch: null, teamChats: [], showEmails: false };
 
   it('looks up the branch of an asker who is not in the register once for several names', async () => {
     const store = new MemoryStore();
@@ -103,6 +103,27 @@ describe('resolveInvitees', () => {
 
     expect(resolved).toEqual({ ok: true, emails: ['timur@example.org', 'lola@example.org'], labels: ['Timur', 'Lola'] });
     expect(branchLookups).toEqual([ASKER]);
+  });
+
+  it('reads the group memberships once for several people found by their form alone', async () => {
+    const store = new MemoryStore();
+    const TEAM = -1001000000500;
+    for (const [telegramId, fullName] of [[7101, 'Zarina Usmonova'], [7102, 'Mirza Aliev']] as const) {
+      await store.saveMemberDetails({ telegramId, fullName, email: `p${telegramId}@example.org`, position: 'Volunteer', now: NOW });
+      await store.recordGroupMembership({ chatId: TEAM, telegramId, status: 'member', source: 'import', at: NOW, allowNewPerson: false });
+    }
+    let reads = 0;
+    const counted = Object.assign(Object.create(store) as MemoryStore, {
+      listGroupMemberships: (chatId?: number) => {
+        reads += 1;
+        return store.listGroupMemberships(chatId);
+      },
+    });
+
+    const resolved = await resolveInvitees(['Zarina', 'Mirza'], { ...privateAsk, teamChats: [TEAM] }, counted);
+
+    expect(resolved).toEqual({ ok: true, emails: ['p7101@example.org', 'p7102@example.org'], labels: ['Zarina Usmonova (name not confirmed)', 'Mirza Aliev (name not confirmed)'] });
+    expect(reads).toBe(1);
   });
 
   it('refuses the members of this chat when no member rows are stored for it', async () => {
@@ -124,7 +145,7 @@ describe('resolveInvitees', () => {
     );
     for (let n = 0; n < INVITEE_REGISTER_SCAN; n += 1) {
       const id = `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
-      const filler: RegisterPerson = { id, name: `Filler ${n}`, telegramId: null, telegramUsername: null, email: null, linearId: null, country: null, team: null, role: null, source: 'people', updatedBy: null, createdAt: NOW, updatedAt: NOW };
+      const filler: RegisterPerson = { id, name: `Filler ${n}`, telegramId: null, telegramIdByUsername: false, telegramUsername: null, email: null, linearId: null, country: null, team: null, role: null, source: 'people', updatedBy: null, createdAt: NOW, updatedAt: NOW };
       store.register.set(id, filler);
     }
 

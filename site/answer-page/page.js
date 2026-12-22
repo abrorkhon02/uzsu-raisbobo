@@ -3,9 +3,9 @@
 // createTextNode only: answer text is never handed to an HTML parser, so it cannot become markup.
 
 import { hostOf, mount as mountTree, parseInline, readBlocks, textOf } from './markdown.js?v=0efc8466e400';
-import { FOLLOWUP_KEY, followUpEntry, takeFromChat } from './handoff.js?v=c123b6c6eaf8';
+import { FOLLOWUP_KEY, followUpEntry, takeFromChat } from './handoff.js?v=3732c1d73aec';
 
-export { FOLLOWUP_KEY, FROM_CHAT_KEY, followUpEntry, takeFromChat } from './handoff.js?v=c123b6c6eaf8';
+export { FOLLOWUP_KEY, FROM_CHAT_KEY, followUpEntry, takeFromChat } from './handoff.js?v=3732c1d73aec';
 
 const AVATAR_SRC = '/a/assets/rais.png';
 

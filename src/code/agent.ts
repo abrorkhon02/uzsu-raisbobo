@@ -128,18 +128,20 @@ export class CodeAgent {
    * misses; the guard on the final sent text runs in delivery (`deliverAnswer` with its `screen`). A withheld answer
    * gives CODE_WITHHELD_NOTICE. The log carries counts, repo and duration only.
    */
-  async answer(ask: CodeAsk): Promise<{ text: string; ok: boolean }> {
+  async answer(ask: CodeAsk): Promise<{ text: string; ok: boolean; fixed?: true }> {
     const { logger, clock } = this.options;
     const started = clock().getTime();
     const stats = { rounds: 0, toolCalls: 0, skipped: 0, spent: false };
     let ok = true;
     let withheld = false;
+    let empty = false;
     let text: string;
     try {
       const draft = await this.loop(ask, stats, new RequestBudget(MAX_GITHUB_CALLS_PER_ASK));
       const cut = draft.slice(0, MAX_ANSWER_CHARS);
       withheld = withholdAnswer(draft);
-      text = withheld ? CODE_WITHHELD_NOTICE : cut.trim().length === 0 ? CODE_EMPTY_NOTICE : cut;
+      empty = cut.trim().length === 0;
+      text = withheld ? CODE_WITHHELD_NOTICE : empty ? CODE_EMPTY_NOTICE : cut;
     } catch {
       ok = false;
       text = CODE_FAILED_NOTICE;
@@ -158,7 +160,7 @@ export class CodeAgent {
       },
       'code question answered',
     );
-    return { text, ok };
+    return { text, ok, ...(!ok || withheld || empty ? { fixed: true as const } : {}) };
   }
 
   private async loop(ask: CodeAsk, stats: { rounds: number; toolCalls: number; skipped: number; spent: boolean }, budget: RequestBudget): Promise<string> {

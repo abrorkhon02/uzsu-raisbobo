@@ -17,14 +17,14 @@ describe('system cache breakpoint', () => {
 
   it('puts a 1h TTL on the last block of the member system prompt, with and without knowledge', () => {
     expectTtl1hOnLast(memberSystemBlocks(null));
-    expectTtl1hOnLast(memberSystemBlocks('member fact sheet', true, true));
+    expectTtl1hOnLast(memberSystemBlocks('member fact sheet', { notion: true, webSearch: true }));
     expect(memberSystemBlocks('member fact sheet')).toHaveLength(2);
   });
 
   it('puts a 1h TTL on the last block of every officer system prompt', () => {
     expectTtl1hOnLast(officerSystemBlocks(null));
-    expectTtl1hOnLast(officerSystemBlocks('member fact sheet', true, true));
-    expectTtl1hOnLast(officerSystemBlocks('member fact sheet', false, false));
+    expectTtl1hOnLast(officerSystemBlocks('member fact sheet', { notion: true }));
+    expectTtl1hOnLast(officerSystemBlocks('member fact sheet', { linked: false }));
     expect(officerSystemBlocks('member fact sheet')).toHaveLength(2);
   });
 });

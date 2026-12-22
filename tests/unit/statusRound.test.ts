@@ -47,6 +47,7 @@ function person(over: Partial<RegisterPerson> = {}): RegisterPerson {
     role: null,
     linearId: null,
     telegramId: 1,
+    telegramIdByUsername: false,
     source: 'card',
     updatedBy: null,
     createdAt: new Date(0),

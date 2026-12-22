@@ -1279,6 +1279,14 @@ Prisma models (message content only in `ChatMessage` and `SavedFact`, see
   message the owner sent for the development session, and read at. An unread row
   is kept; a row read more than 30 days ago is deleted by the sweep. See
   "Development channel".
+- `MemberDetails` (table `member_details`): Telegram id (primary key), full name
+  (up to 64 characters), email (lowercased, up to 254, not unique), position (up
+  to 64), created at and updated at: what a person typed about themselves. See
+  "Details form".
+- `RegisterPerson` (table `register_people`, see "Access") also carries
+  `before_details`, true only for the entries that existed when the details form
+  went live, and `details_note_at`, the time of the last note asking for missing
+  details.
 - `MailCursor`: mailbox label (primary key), IMAP `UIDVALIDITY`, the last uid
   passed, `failedUids` (owed uids with their counts of witnessed failures) and
   `owedAfter` (where the owed round-robin resumes), so the next watch run
@@ -1369,6 +1377,162 @@ the database and sets `read_at`; Rais does not answer them.
   stored and its new text is not kept in chat memory either.
 - `/dev` is listed in the command menu of the owner's private chat only.
 - Logs: event name, row id and booleans only. Never the text, file id or names.
+
+## Details form
+
+Rais asks a newcomer for their details before he answers (D-055). The rule is on
+only while the public host and the Mini App short name
+(`RAIS_WEBAPP_SHORTNAME`) are set and the web server that serves the form
+listens, since nobody could open the form otherwise. `RAIS_DETAILS=off`
+switches the rule, the note, the welcome and the two tools off and leaves the
+pages as they are; unset means on. The log says `details_off` when the rule is
+off. The code is `src/details/`. The rule is asked after admission and never
+grants or changes access.
+
+**Who.** For each person the need is one of:
+
+- `required`: no submitted form, and no register entry that existed when the
+  form went live (`register_people.before_details`). Nothing is answered before
+  the form: no model call, no file download, no transcription, no quota used.
+- `missing`: an earlier register entry, no submitted form, and no email or no
+  role. Answered as usual, followed now and then by the note below.
+- `none`: a submitted form, or an earlier entry with both email and role.
+
+A store failure gives no answer.
+
+**What waits.** Every question in private, in a group or in a topic, voice and
+video messages, files, albums and bursts, queued follow-ups, a member's
+`/help`, `/brief`, `/tasks` (private and department group) and the send of the
+web chat. Not gated, since they call no model: `/start`, an exec's `/help` in
+private, the owner's `/access`, `/whatsnew`, `/ideas`, `/dev`, the other
+reminder commands and card buttons.
+
+**The request.** One reply with one button, where the question was asked.
+Private: "Add your details and I'll answer that." with a Mini App button to
+`/app/details`. Group: "Add your details first and I'll answer." with a
+`t.me` link that opens the Mini App with `startapp=details`. The button reads
+"Add your details". It is not repeated to one person in one chat for ten
+minutes; a request that did not go out does not count.
+
+**Held messages.** A message held for the form is answered as it would have
+been without the form, once, in order. Holding only delays. What a person writes
+while the form is owed is kept in the order written, per conversation (chat,
+topic and person). At most 10 messages per person (the oldest stay, later ones
+are dropped; one first burst is held whole), for 24 hours, at most 500 people
+(the one who wrote longest ago is dropped), in memory only and gone after a
+restart. Resuming a conversation runs what it held in order, inside one lock,
+each request as its own turn with its own admission, reply anchor, files and
+limits, in the chat and topic it was asked in; without access by then nothing is
+answered. Only neighbouring plain texts join into one turn: no file, recording,
+forward, reply or command, and together at most the length one question may
+have. A turn that is refused or fails does not stop the later ones. A held
+`/tasks` runs once, for an exec whom Telegram, asked again, confirms: in a group,
+as a member of that very group. A failed lookup counts as no, and nothing is posted.
+
+**When the need ends.** The saved form, a register change seen at the next
+message and a save between two reads end the need alike: everything held is
+resumed, each conversation once in its own chat, and a new message goes behind
+what waits in its conversation. When 10 messages are already held, the new
+message goes on by itself. A send from the web chat is answered itself, and what
+was held is answered in Telegram. Nothing is dropped except by the three limits
+(10 messages, 24 hours, 500 people), and nothing held is answered a second time
+later.
+
+**Web chat.** A send answers `409` with `{"state":"details"}`, and nothing is
+stored, asked or counted; the same client id works after the form. A caller
+without access, or without the rank of the page a follow-up names, gets the
+usual `403`.
+
+**Routes.** The form is the Mini App page `/app/details`. It posts to
+`/api/details/get` and `/api/details/save`, both signed by Telegram `initData`,
+with the web chat's limits and refusals; only a person with a tier passes. `get`
+fills the form with what the person typed before, else with their register entry
+(an entry tied to the account by its username alone keeps its email back).
+`save` takes name and position (2 to 64 printable characters, no `@`) and one
+email, answers `422` with the fields that do not pass, and resumes the held
+messages.
+
+**The note.** After a delivered model answer in Telegram, a person whose need is
+`missing` gets one separate message with a "Complete your details" button, at
+most once in three days over all chats, with the texts taken in turn. It is
+claimed in one database step before the send. No note follows a refusal, a
+limit, a failed or silent turn, a fixed line (those of a code question and a
+withheld code answer included), a turn in which `open_my_details` posted its
+button, a web chat answer, `/brief` or `/tasks`. A note that cannot be sent is
+logged and changes nothing.
+
+**Welcome.** A join of a known team group (kind `exec`; never a members group)
+is greeted with "Welcome, <first name>, tell us who you are." and the button,
+once ten seconds pass without a further join, all joiners in one message of at
+most 50 names. Bots, people without a tier, people who need nothing, people
+asked for their details in that group within the last ten minutes and people
+who left meanwhile are left out. A greeted person counts as asked for those ten
+minutes; leaving the group clears that. The two update types Telegram sends for one
+join count once. A restart greets nobody already there; a shutdown greets at
+once whoever still waits.
+
+**Tools.** `open_my_details` (every tier) sends "Here are your details." with a
+"Your details" button to the asker, where they asked. `list_missing_details`
+(execs, checked against Telegram at the call) names the members without a
+submitted form of the group named; without one, of the group it was asked in, or,
+in a private chat, of every group the asker is in now. Names only, members
+without a register entry are counted. While the rule is off, neither tool is
+offered and the prompt line about own details is left out; this is read at each
+turn, so it also holds when the web server turns out not to listen.
+
+**Invitations and people lookup.** Meeting invitees, `find_people` and chat
+rosters show and invite a person by what they typed, before what the register
+holds. All of them read one list of known people (`src/details/people.ts`): an
+entry with the form of its account, an entry alone, and a form alone. An entry
+tied to an account by username alone and the form of that account are two people;
+the account's side carries the entry's name, never its role, team or country.
+
+A typed name only adds a candidate and never outranks a register name. A form is a
+candidate only when no register name matches and the person is a stored member of a
+team group (kind `exec`) now, in three cases: without a register entry, beside an
+entry that is only a self-named Telegram profile (source `telegram`, no email), and
+for an account tied to an entry by username alone. It never makes a register name
+ambiguous. Whoever is invited, by name or through a chat, shows on the card as
+"<name> (name not confirmed)" in the first two cases, and as "(registered as
+<register name>)" for the tied account and wherever the typed name does not name the
+register's. The asker's own name carries no mark.
+
+A name that only typed names match is settled only when one of them holds every
+word asked for, so a person who typed a first name alone never takes the place of a
+misspelled colleague, and when nobody else known could carry it: a form without a register entry, whether or not its person is in a team
+group, the form of an account tied to an entry by username alone and an entry
+without an email all make it ambiguous, by the name in the form when there is
+one, else by the register's, whole or in part. A
+Telegram profile name that holds every word asked for counts beside the form. A
+role holder found by name alone is taken from the register. A refusal for an
+ambiguous name puts the register's name or the @username beside equal names,
+never an email.
+
+`find_people` lists the same team group members by typed name, position or both,
+after the register's own matches and with `in_register: false`. A team or country
+filter leaves them out, since a form has neither. Emails show in private chats only.
+
+Where the typed position differs from the register's role, a lookup gives both
+(`register_role`, null when the register holds none), as it does for the name.
+Removing a person from a meeting names everyone the removed address belongs to,
+in groups too. A card shows a person found by @username or through a chat with
+"(registered as <register name>)" when the name they typed does not name their
+register entry.
+
+**Post to existing members.** `npm run details:post -- <group chat id> [--send]`
+posts "Add your details so meeting invites reach you." with the button into one
+group of the access register. Without `--send` it only prints the group, the
+text and the link.
+
+**Separation.** What a person types stays in `member_details`. It never reaches
+`register_people`, the Linear matching, the Structure roles or a tier: it is a
+claim, not a proof. Two people may give the same email and are never merged.
+
+**Logs.** `details_off`, `details_required` (state `asked`, `quiet` or
+`unsent`), `details_resumed`, `details_note` (state), `details_welcome` (state
+and count) and `details_request` (action and status, the
+Telegram id redacted); failures as `details_note_failed` and `details_welcome_failed` with the
+error class. Never a name, email, position or question text.
 
 ## Morning brief
 

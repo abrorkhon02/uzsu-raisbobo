@@ -469,7 +469,7 @@ describe('who gets the tools', () => {
   const MEETING = ['create_meeting', 'list_meetings', 'update_meeting', 'cancel_meeting'];
 
   it('offers no meeting tool in any list while the calendar is off', async () => {
-    for (const list of [toolList(false), toolList(true), memberToolList(false), memberToolList(true), officerToolList(true), officerToolList(true, false)]) {
+    for (const list of [toolList(), toolList({ knowledge: true }), memberToolList(), memberToolList({ knowledge: true }), officerToolList({ knowledge: true }), officerToolList({ knowledge: true, linked: false })]) {
       expect(names(list).filter((name) => MEETING.includes(name))).toEqual([]);
     }
     const h = await createHarness({ register: REGISTER });
