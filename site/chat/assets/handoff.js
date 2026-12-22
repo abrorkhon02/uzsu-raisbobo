@@ -14,7 +14,7 @@ export const MAX_MESSAGE_ID = 2147483646;
 export const FOLLOWUP_KEY = 'rais.followup';
 /** Where the chat marks the answer page it opened, so the page's Back button returns through history. */
 export const FROM_CHAT_KEY = 'rais.fromChat';
-/** Where the chat marks the start_param page the launch redirect was taken for, so the same link is not followed twice. */
+/** Where the chat marks the launch and start_param the redirect was taken for, so one launch is not redirected twice. */
 export const STARTED_KEY = 'rais.started';
 
 /** Where a message the chat could not send before the details form waits for the chat, in sessionStorage only. */

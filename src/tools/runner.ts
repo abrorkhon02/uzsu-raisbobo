@@ -20,7 +20,7 @@ import { INVITEE_REGISTER_SCAN, attendeeLabels, resolveInvitees, type InviteeRes
 import { applyInvitees, findMeeting, mayManage, MeetingError, shortMeetingId, startProblem, titleProblem, type EventSnapshot, type Meetings } from '../calendar/meetings';
 import type { Mailbox } from '../mail/config';
 import type { MailClient } from '../mail/types';
-import { formOfEntry, formsOf, shownPerson, type ShownPerson } from '../details/people';
+import { formsOf, knownPeople, type KnownPerson } from '../details/people';
 import { chatRoster, groupsNamedIn, NAMED_CHAT_PROBLEMS, resolveNamedChat, type NamedChatContext } from '../membership/namedChat';
 import { MEMORY_DAYS, MEMORY_MS, type ChatMemory, type RecalledMessage } from '../memory/chatMemory';
 import type { MemoryAsker } from '../memory/memoryAccess';
@@ -340,8 +340,13 @@ function inviteeRefusal(failed: { problems: readonly string[]; addressesOnly: bo
 }
 
 /** The register's name where another is shown: mention_people and update_person find a person by the register's only. */
-function registerNameField(person: ShownPerson): { register_name?: string } {
+function registerNameField(person: KnownPerson): { register_name?: string } {
   return person.registerName === null || person.registerName === person.name ? {} : { register_name: person.registerName };
+}
+
+/** The role shown, and the register's where the person typed another; null there when the register holds none. */
+function roleFields(person: KnownPerson): { role: string | null; register_role?: string | null } {
+  return { role: person.role, ...(person.role === person.registerRole ? {} : { register_role: person.registerRole }) };
 }
 
 /** Whether the card needs labels: only when one differs from its email, so a card of addresses alone keeps its old payload. */
@@ -1216,14 +1221,14 @@ export class ToolRunner {
   private async findPeople(input: ToolInput<'find_people'>, context: ExecToolContext): Promise<ToolOutcome> {
     const { store } = this.options;
     const privateChat = context.chat.type === 'private';
-    const entry = (person: ShownPerson) => ({
+    const entry = (person: KnownPerson) => ({
       name: person.name,
       ...registerNameField(person),
       mention: mentionToken(person),
       telegram_username: person.telegramUsername === null ? null : `@${person.telegramUsername}`,
       country: person.country,
       team: person.team,
-      role: person.role,
+      ...roleFields(person),
       email: person.email === null ? null : privateChat ? person.email : 'private chat only',
     });
     if (input.chat !== undefined) {
@@ -1254,13 +1259,15 @@ export class ToolRunner {
     const placed = (form: MemberDetails): boolean => role !== undefined && holds(form.position, role);
     const typedIds = [...forms.values()].filter((form) => named(form) || placed(form)).map((form) => form.telegramId);
     const listed = new Set(found.map((person) => person.id));
-    const typed = (typedIds.length === 0 ? [] : await store.findRegisterPeople({ ...within, telegramIds: typedIds, limit: typedIds.length })).filter((person) => {
-      const form = formOfEntry(person, forms);
-      if (form === undefined || listed.has(person.id)) return false;
-      const nameFits = query === undefined || named(form) || holds(person.name, query) || holds(person.telegramUsername, normalizeUsername(query));
-      return nameFits && (role === undefined || placed(form) || holds(person.role, role));
+    const typed = typedIds.length === 0 ? [] : await store.findRegisterPeople({ ...within, telegramIds: typedIds, limit: typedIds.length });
+    const people = knownPeople([...found, ...typed.filter((person) => !listed.has(person.id))], forms).filter((person) => {
+      if (person.entry === null) return false;
+      if (listed.has(person.entry.id)) return true;
+      if (person.form === null) return false;
+      const nameFits = query === undefined || named(person.form) || holds(person.registerName, query) || holds(person.telegramUsername, normalizeUsername(query));
+      return nameFits && (role === undefined || placed(person.form) || holds(person.registerRole, role));
     });
-    return ok({ people: [...found, ...typed].slice(0, MAX_PEOPLE_RESULTS).map((person) => entry(shownPerson(person, formOfEntry(person, forms)))) });
+    return ok({ people: people.slice(0, MAX_PEOPLE_RESULTS).map(entry) });
   }
 
   /**
@@ -1282,7 +1289,7 @@ export class ToolRunner {
         JSON.stringify({
           chat: title,
           members_known: known,
-          people: people.map((person) => ({ name: person.name, ...registerNameField(person), mention: mentionToken(person), team: person.team, role: person.role })).sort((a, b) => a.name.localeCompare(b.name)),
+          people: people.map((person) => ({ name: person.name, ...registerNameField(person), mention: mentionToken(person), team: person.team, ...roleFields(person) })).sort((a, b) => a.name.localeCompare(b.name)),
           ...(notInRegister > 0 ? { not_in_register: notInRegister } : {}),
         }),
       );
@@ -1554,8 +1561,9 @@ export class ToolRunner {
   }
 
   /**
-   * list_missing_details, execs only, checked against Telegram now: who in the groups the asker is in has not submitted
-   * the details form. Names only; members without a register entry are only counted.
+   * list_missing_details, execs only, checked against Telegram now: who has not submitted the details form, in the group
+   * named, else in the group asked from, else, in a private chat, in every group the asker is in. Names only; members
+   * without a register entry are only counted.
    */
   private async missingDetails(input: ToolInput<'list_missing_details'>, context: ExecToolContext): Promise<ToolOutcome> {
     const { store, actions } = this.options;
@@ -1565,11 +1573,13 @@ export class ToolRunner {
     const named = this.namedChatContext(context, askerId);
     const memberships = await store.listGroupMemberships();
     let chatIds: number[];
-    if (input.chat === undefined) {
-      const stored = memberships.filter((row) => row.telegramId === askerId && row.status === 'member').map((row) => row.chatId);
-      const own = [...new Set([...(named.privateChat ? [] : [named.chatId]), ...stored])];
-      // A stored row can be stale: another group counts only while Telegram says the asker is in it now.
-      const now = await Promise.all(own.map(async (id) => (!named.privateChat && id === named.chatId) || (await named.memberNow?.(id)) === 'allowed'));
+    if (input.chat === undefined && !named.privateChat) {
+      // The answer is read by the whole group, so it tells nothing of another one.
+      chatIds = [named.chatId];
+    } else if (input.chat === undefined) {
+      const own = [...new Set(memberships.filter((row) => row.telegramId === askerId && row.status === 'member').map((row) => row.chatId))];
+      // A stored row can be stale: a group counts only while Telegram says the asker is in it now.
+      const now = await Promise.all(own.map(async (id) => (await named.memberNow?.(id)) === 'allowed'));
       chatIds = own.filter((_, index) => now[index]);
     } else {
       const found = await resolveNamedChat(input.chat, named, store, { partial: true });

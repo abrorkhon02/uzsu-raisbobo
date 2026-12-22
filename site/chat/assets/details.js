@@ -3,7 +3,7 @@
 // Typed values go into the bodies of the calls only: never into a URL, storage or the console.
 
 import { applyTheme, caller, centered, el, icon } from './common.js?v=9cde3a8e56ab';
-import { DRAFT_KEY, sessionStore } from './handoff.js?v=0de5617373a2';
+import { DRAFT_KEY, sessionStore } from './handoff.js?v=3732c1d73aec';
 import { mount } from './markdown.js?v=0efc8466e400';
 
 const FIELDS = ['name', 'email', 'position'];
@@ -30,6 +30,9 @@ export function problemOf(key, raw) {
 
 const isDetails = (body) => body !== null && typeof body === 'object' && FIELDS.every((key) => typeof body[key] === 'string') && typeof body.saved === 'boolean';
 
+/** The API's own refusal carries its JSON. A 403 without it comes from in front of the API, so it is a failed call. */
+const refused = (status, body) => status === 403 && typeof body?.state === 'string';
+
 /**
  * The form's state and its two server calls. `api` has get() and save(values), each resolving to { status, body }
  * (status 0 for a network failure). `refused` counts the submits that marked a field and `saves` the later edits kept,
@@ -50,7 +53,7 @@ export function createDetails({ api, draftWaiting = () => false }) {
   const load = async () => {
     set({ phase: 'loading' });
     const { status, body } = await api.get();
-    if (status === 403) return set({ phase: 'blocked' });
+    if (refused(status, body)) return set({ phase: 'blocked' });
     if (status !== 200 || !isDetails(body)) return set({ phase: 'failed' });
     return set({ phase: 'form', edit: body.saved, values: { name: body.name, email: body.email, position: body.position } });
   };
@@ -77,7 +80,7 @@ export function createDetails({ api, draftWaiting = () => false }) {
     if (Object.keys(errors).length > 0) return set({ errors, failed: false, refused: state.refused + 1 });
     set({ errors: {}, saving: true, failed: false });
     const { status, body } = await api.save(values);
-    if (status === 403) return set({ phase: 'blocked', saving: false });
+    if (refused(status, body)) return set({ phase: 'blocked', saving: false });
     if (status === 422 && Array.isArray(body?.fields)) {
       const named = FIELDS.filter((key) => body.fields.includes(key));
       if (named.length > 0) {

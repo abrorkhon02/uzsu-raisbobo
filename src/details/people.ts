@@ -1,14 +1,23 @@
 import type { MemberDetails, RegisterPerson, Store } from '../store/types';
+import { nameWords } from '../text';
 
 /**
- * How a person is shown and invited: what they typed into the details form first, then what the register holds. Never
- * read it to decide access, a role, a team or a Linear link: a typed value is a claim, and those follow the register alone.
+ * A person as Rais shows and invites them: what they typed into the details form first, then what the register holds.
+ * Never read it to decide access, a role, a team or a Linear link: a typed value is a claim, and those follow the
+ * register alone.
  */
-export interface ShownPerson extends Pick<RegisterPerson, 'name' | 'email' | 'role' | 'country' | 'team' | 'telegramUsername' | 'telegramId'> {
-  /** The register's name for this person; null without a register entry. */
+export interface KnownPerson extends Pick<RegisterPerson, 'name' | 'email' | 'role' | 'country' | 'team' | 'telegramUsername' | 'telegramId'> {
+  /** The register's name and role for this person; null without a register entry. */
   registerName: string | null;
+  registerRole: string | null;
   /** The register's address, which an earlier invitation may have gone to; null when it may be another person's. */
   registerEmail: string | null;
+  /** The register entry that is surely this person's; null when there is none, or when only a username ties it to the account. */
+  entry: RegisterPerson | null;
+  /** The form this person submitted. */
+  form: MemberDetails | null;
+  /** The Telegram account this person speaks for: one person at most per account. */
+  account: number | null;
 }
 
 /** Submitted forms by Telegram id. */
@@ -19,13 +28,24 @@ export async function formsOf(store: Pick<Store, 'listMemberDetails'>, telegramI
   return new Map(forms.map((form) => [form.telegramId, form]));
 }
 
-/** The form of the person a register entry names; none while only a username ties the entry to the account that typed it. */
-export function formOfEntry(entry: RegisterPerson, forms: Forms): MemberDetails | undefined {
-  return entry.telegramId === null || entry.telegramIdByUsername ? undefined : forms.get(entry.telegramId);
+/**
+ * Everyone the given entries and forms tell of, each once: an entry with the form of its account, an entry alone, and a
+ * form alone. An entry tied to its account by username alone may be someone else's, so once that account submitted a
+ * form the two are two people: the entry as the register holds it, and the account as it typed itself.
+ */
+export function knownPeople(entries: readonly RegisterPerson[], forms: Forms): KnownPerson[] {
+  const withEntry = new Set<number>();
+  const people = entries.flatMap((entry) => {
+    const form = entry.telegramId === null ? undefined : forms.get(entry.telegramId);
+    if (form === undefined) return [ofEntry(entry, null, entry.telegramId)];
+    withEntry.add(form.telegramId);
+    if (!entry.telegramIdByUsername) return [ofEntry(entry, form, form.telegramId)];
+    return [ofEntry(entry, null, null), { ...ofEntry(entry, form, form.telegramId), registerEmail: null, entry: null }];
+  });
+  return [...people, ...[...forms.values()].filter((form) => !withEntry.has(form.telegramId)).map(ofForm)];
 }
 
-/** A person by register entry and form. The caller decides that both are the same person. */
-export function shownPerson(entry: RegisterPerson, form: MemberDetails | null | undefined): ShownPerson {
+function ofEntry(entry: RegisterPerson, form: MemberDetails | null, account: number | null): KnownPerson {
   return {
     name: form?.fullName ?? entry.name,
     email: form?.email ?? entry.email,
@@ -35,13 +55,49 @@ export function shownPerson(entry: RegisterPerson, form: MemberDetails | null | 
     telegramUsername: entry.telegramUsername,
     telegramId: entry.telegramId,
     registerName: entry.name,
-    registerEmail: form && entry.telegramIdByUsername ? null : entry.email,
+    registerRole: entry.role,
+    registerEmail: entry.email,
+    entry,
+    form,
+    account,
   };
 }
 
-/** The person behind a Telegram account, from the form they submitted and the entry of their id; null when there is neither. */
-export function shownAccount(entry: RegisterPerson | null | undefined, form: MemberDetails | null | undefined): ShownPerson | null {
-  if (entry) return shownPerson(entry, form);
-  if (!form) return null;
-  return { name: form.fullName, email: form.email, role: form.position, country: null, team: null, telegramUsername: null, telegramId: form.telegramId, registerName: null, registerEmail: null };
+function ofForm(form: MemberDetails): KnownPerson {
+  return {
+    name: form.fullName,
+    email: form.email,
+    role: form.position,
+    country: null,
+    team: null,
+    telegramUsername: null,
+    telegramId: form.telegramId,
+    registerName: null,
+    registerRole: null,
+    registerEmail: null,
+    entry: null,
+    form,
+    account: form.telegramId,
+  };
+}
+
+/** The people an address belongs to, typed or in the register. */
+export function holdersOf(email: string, people: readonly KnownPerson[]): KnownPerson[] {
+  const wanted = email.toLowerCase();
+  return people.filter((person) => [person.email, person.registerEmail].some((held) => held?.toLowerCase() === wanted));
+}
+
+/** The names to show for several people, in order: equal ones carry the register's name or the @username, never an email. */
+export function tellApart(people: readonly KnownPerson[]): string[] {
+  const plain = people.map((person) => nameWords(person.name).join(' '));
+  return people.map((person, index) => {
+    const mark = plain.filter((name) => name === plain[index]).length > 1 ? markOf(person) : null;
+    return mark === null ? person.name : `${person.name} (${mark})`;
+  });
+}
+
+function markOf(person: KnownPerson): string | null {
+  if (person.registerName === null) return 'not in the register';
+  if (person.registerName !== person.name) return `registered as ${person.registerName}`;
+  return person.telegramUsername === null ? null : `@${person.telegramUsername}`;
 }

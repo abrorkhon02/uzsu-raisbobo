@@ -4,9 +4,9 @@
 
 import { applyTheme, caller, centered, el, icon } from './common.js?v=9cde3a8e56ab';
 import { hostOf, link, mount as mountTree, readBlocks, textOf } from './markdown.js?v=0efc8466e400';
-import { DRAFT_KEY, MAX_MESSAGE_ID, MAX_QUOTE_CHARS, MAX_TEXT_CHARS, MIN_MESSAGE_ID, PAGE_ID, STARTED_KEY, markFromChat, sessionStore, takeFollowUp } from './handoff.js?v=0de5617373a2';
+import { DRAFT_KEY, MAX_MESSAGE_ID, MAX_QUOTE_CHARS, MAX_TEXT_CHARS, MIN_MESSAGE_ID, PAGE_ID, STARTED_KEY, markFromChat, sessionStore, takeFollowUp } from './handoff.js?v=3732c1d73aec';
 
-export { DRAFT_KEY, FOLLOWUP_KEY, FROM_CHAT_KEY, MAX_QUOTE_CHARS, STARTED_KEY, markFromChat, takeFollowUp } from './handoff.js?v=0de5617373a2';
+export { DRAFT_KEY, FOLLOWUP_KEY, FROM_CHAT_KEY, MAX_QUOTE_CHARS, STARTED_KEY, markFromChat, takeFollowUp } from './handoff.js?v=3732c1d73aec';
 export { icon } from './common.js?v=9cde3a8e56ab';
 
 export const AVATAR_SRC = '/app/assets/rais-avatar.png?v=5aefdc30220a';
@@ -119,6 +119,7 @@ export function createChat({ api, newId, now }) {
     failed: null,
     limit: false,
     draft: null,
+    draftPage: null,
     selected: null,
     copied: null,
     posted: {},
@@ -132,6 +133,8 @@ export function createChat({ api, newId, now }) {
     form: null,
   };
   const listeners = new Set();
+  /** The reply bar each sent reply was taken from, for a send the details form hands back. */
+  const bars = new WeakMap();
   const set = (patch, anchor = 'keep') => {
     state = { ...state, ...patch, anchor };
     for (const listener of listeners) listener(state);
@@ -160,7 +163,7 @@ export function createChat({ api, newId, now }) {
     const note = limit ? { kind: 'info', text: LIMIT_NOTE } : state.note !== null && state.note.text === LIMIT_NOTE ? null : state.note;
     const selected = rows.some((row) => row.id === state.selected) ? state.selected : null;
     const menu = state.menu !== null && rows.some((row) => row.id === state.menu) ? state.menu : null;
-    return set({ phase: 'ready', rows, hasMore: body.rows.length >= PAGE_SIZE, limit, note, selected, menu, highlight: null, reply: null }, 'end');
+    return set({ phase: 'ready', rows, hasMore: body.rows.length >= PAGE_SIZE, limit, note, selected, menu, highlight: null, reply: state.reply?.kept === true ? state.reply : null }, 'end');
   };
 
   const loadOlder = async () => {
@@ -176,10 +179,12 @@ export function createChat({ api, newId, now }) {
 
   const dispatch = async (clientId, text, pageId, reply, localId = `l-${clientId}`) => {
     const { status, body } = await api.send(text, clientId, pageId, reply);
-    // The details form comes first: nothing was kept, so the bubble goes and the text is handed on to the composer
-    // the person finds after the form.
+    // The details form comes first: nothing was kept, so the bubble goes and the message is handed on to the composer
+    // the person finds after the form, with its quoted reply and answer page. A reply picked meanwhile wins.
     if (status === 409 && body !== null && typeof body === 'object' && body.state === 'details') {
-      return set({ rows: state.rows.filter((row) => row.id !== localId), pending: null, form: { text } });
+      const bar = bars.get(reply);
+      const kept = state.reply ?? (bar === undefined ? null : { ...bar, kept: true });
+      return set({ rows: state.rows.filter((row) => row.id !== localId), pending: null, form: { text }, reply: kept, draftPage: pageId ?? null });
     }
     if (status === 403) {
       if (pageId === undefined) return set({ phase: 'blocked', pending: null });
@@ -209,10 +214,14 @@ export function createChat({ api, newId, now }) {
     const text = typeof raw === 'string' ? raw.trim() : '';
     if (text === '' || state.phase !== 'ready' || state.pending !== null || state.limit) return;
     const clientId = newId();
-    const draftReply = state.reply === null ? undefined : { messageId: state.reply.messageId, ...(state.reply.quote === '' ? {} : { quote: state.reply.quote }) };
+    // Only the composer (no pageId) takes what it holds; an answer page names its page and a suggestion passes null.
+    const own = pageId !== undefined;
+    const bar = own ? null : state.reply;
+    const draftReply = bar === null ? undefined : { messageId: bar.messageId, ...(bar.quote === '' ? {} : { quote: bar.quote }) };
+    if (draftReply !== undefined) bars.set(draftReply, bar);
     const local = { id: `l-${clientId}`, role: 'user', at: now().toISOString(), markdown: text, local: true, ...(draftReply === undefined ? {} : { reply: draftReply }) };
     const rows = state.rows.filter((row) => state.failed === null || row.id !== state.failed.localId);
-    const followUp = typeof pageId === 'string' ? pageId : undefined;
+    const followUp = (own ? pageId : state.draftPage) ?? undefined;
     set({
       rows: [...rows, local],
       pending: { clientId, text, ...(followUp === undefined ? {} : { pageId: followUp }), ...(draftReply === undefined ? {} : { reply: draftReply }) },
@@ -221,7 +230,8 @@ export function createChat({ api, newId, now }) {
       selected: null,
       sheet: null,
       note: null,
-      reply: null,
+      reply: own ? state.reply : null,
+      draftPage: own ? state.draftPage : null,
       menu: null,
       highlight: null,
     }, 'end');
@@ -259,6 +269,12 @@ export function createChat({ api, newId, now }) {
   };
 
   const cancelReply = () => state.reply !== null && set({ reply: null });
+
+  /** Puts back the quoted reply and the answer page of a message kept while the details form was open. */
+  const keep = ({ reply, pageId }) => set({ reply: reply === null ? null : { ...reply, kept: true }, draftPage: pageId });
+
+  /** The answer page belongs to the kept text: an emptied field has no follow-up left. */
+  const dropPage = () => state.draftPage !== null && set({ draftPage: null });
 
   const toggleMenu = (id) => {
     const row = rowOf(id);
@@ -334,6 +350,8 @@ export function createChat({ api, newId, now }) {
     startReply,
     startQuote,
     cancelReply,
+    keep,
+    dropPage,
     toggleMenu,
     closeMenu,
     jumpTo,
@@ -721,17 +739,18 @@ export function startTarget(webApp, hash) {
 }
 
 /**
- * The launch redirect for this Mini App session: the start_param page once, never again after Back to /app or
- * after the same start_param was already followed. Null when there is no page, that page was already started,
- * or storage is absent or refuses (so the reader cannot be sent in a loop).
+ * The launch redirect: the start_param page once per launch, never again after Back to /app within it. A new tap on
+ * the link is a new launch with its own auth_date, also in a browser tab that keeps its storage. Null when there is
+ * no page, this launch already started it, or storage is absent or refuses (so the reader cannot be sent in a loop).
  */
 export function launchTarget(webApp, hash, storage) {
   const target = startTarget(webApp, hash);
   if (target === null || storage === undefined) return null;
-  const param = webApp.initDataUnsafe.start_param;
+  const { start_param: param, auth_date: at } = webApp.initDataUnsafe;
+  const launch = `${param}@${at}`;
   try {
-    if (storage.getItem(STARTED_KEY) === param) return null;
-    storage.setItem(STARTED_KEY, param);
+    if (storage.getItem(STARTED_KEY) === launch) return null;
+    storage.setItem(STARTED_KEY, launch);
   } catch {
     return null;
   }
@@ -768,22 +787,22 @@ export async function deliverFollowUp(chat, entry, field) {
   return null;
 }
 
-/** Keeps the composer's text while the details form is open; false when storage is absent or refuses it. */
-function keepDraft(storage, text) {
+/** Keeps the composer's message while the details form is open: its text, quoted reply and answer page. */
+function keepDraft(storage, draft) {
   try {
-    storage?.setItem(DRAFT_KEY, text);
-    return storage !== undefined;
+    storage?.setItem(DRAFT_KEY, JSON.stringify(draft));
   } catch {
-    return false;
+    // Storage refuses: the message stays in this page only.
   }
 }
 
-/** Reads and clears the kept text; null when there is none or storage refuses. */
+/** Reads and clears the kept message; null when there is none, it is not one, or storage refuses. */
 function takeDraft(storage) {
   try {
-    const text = storage?.getItem(DRAFT_KEY) ?? null;
+    const raw = storage?.getItem(DRAFT_KEY) ?? null;
     storage?.removeItem(DRAFT_KEY);
-    return text === '' ? null : text;
+    const draft = raw === null ? null : JSON.parse(raw);
+    return typeof draft?.text === 'string' && draft.text !== '' ? draft : null;
   } catch {
     return null;
   }
@@ -1524,7 +1543,7 @@ function boot() {
       formAsked = state.form;
       // The unsent text goes ahead of anything typed since; storage carries it over to the chat loaded after the form.
       text.value = text.value.trim() === '' ? state.form.text : `${state.form.text}\n${text.value}`;
-      keepDraft(storage, text.value);
+      keepDraft(storage, { text: text.value, reply: chat.state.reply, pageId: chat.state.draftPage });
       autosize();
       syncSend();
       location.assign(`${DETAILS_PATH}${location.hash}`);
@@ -1584,6 +1603,7 @@ function boot() {
     submit();
   });
   text.addEventListener('input', () => {
+    if (text.value.trim() === '') chat.dropPage();
     autosize();
     syncSend();
   });
@@ -1675,7 +1695,7 @@ function boot() {
     else if (action === 'retry') void chat.retry();
     else if (action === 'retry-targets') void chat.retryTargets();
     else if (action === 'reload') void loadChat();
-    else if (action === 'suggest') void chat.send(SUGGESTIONS[Number(id)] ?? '');
+    else if (action === 'suggest') void chat.send(SUGGESTIONS[Number(id)] ?? '', null);
   };
   root.addEventListener('click', (event) => {
     const origin = event.target instanceof Element ? event.target : null;
@@ -1753,7 +1773,8 @@ function boot() {
 
   const kept = takeDraft(storage);
   if (kept !== null) {
-    text.value = kept;
+    text.value = kept.text;
+    chat.keep(kept);
     autosize();
     syncSend();
   }

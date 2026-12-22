@@ -1112,7 +1112,7 @@ export const MAX_ROSTER_RESULTS = 100;
 export const PEOPLE_TOOLS: Anthropic.Tool[] = [
   {
     name: 'find_people',
-    description: `Look up people in the UzSU people register by name, Telegram username, team, role or country. Returns up to ${MAX_PEOPLE_RESULTS} entries with name, Telegram username, country, team and role. Name, role and email are what the person typed about themselves when they did, else the register's; where the names differ, register_name is the one mention_people and update_person know. The email is included only in a private chat. Each entry with a Telegram username or id carries a mention token for display; it does not ping (use mention_people for that). Give at least one filter. For who is in a Telegram group ("Star Chamber members", "who is in this chat"), give chat alone: it lists the members Rais knows of, up to ${MAX_ROSTER_RESULTS}, for a group the person is in. Name the group found, from its chat field, in the answer. Never say that a group's members cannot be read without trying it.`,
+    description: `Look up people in the UzSU people register by name, Telegram username, team, role or country. Returns up to ${MAX_PEOPLE_RESULTS} entries with name, Telegram username, country, team and role. Name, role and email are what the person typed about themselves when they did, else the register's; where the names differ, register_name is the one mention_people and update_person know, and where the roles differ, register_role is the register's (null for none): say then that the person gave the other role themselves. The email is included only in a private chat. Each entry with a Telegram username or id carries a mention token for display; it does not ping (use mention_people for that). Give at least one filter. For who is in a Telegram group ("Star Chamber members", "who is in this chat"), give chat alone: it lists the members Rais knows of, up to ${MAX_ROSTER_RESULTS}, for a group the person is in. Name the group found, from its chat field, in the answer. Never say that a group's members cannot be read without trying it.`,
     input_schema: {
       type: 'object',
       properties: {
@@ -1329,7 +1329,7 @@ export const OWN_DETAILS_TOOLS: Anthropic.Tool[] = [
 export const MISSING_DETAILS_TOOLS: Anthropic.Tool[] = [
   {
     name: 'list_missing_details',
-    description: `Names of the current members of a group who have not submitted their details form; names only. chat is "this" or the title of a group the person asking is in; leave it out for every group they are in. Only people Rais has seen join or write count.`,
+    description: `Names of the current members of a group who have not submitted their details form; names only. chat is "this" or the title of a group the person asking is in; leave it out for the group asked from, or, in a private chat, for every group they are in. Only people Rais has seen join or write count.`,
     input_schema: { type: 'object', properties: { chat: { type: 'string', maxLength: 100, description: '"this" or a group title.' } } },
   },
 ];

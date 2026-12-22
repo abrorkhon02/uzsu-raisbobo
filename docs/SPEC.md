@@ -1460,14 +1460,31 @@ once whoever still waits.
 **Tools.** `open_my_details` (every tier) sends "Here are your details." with a
 "Your details" button to the asker, where they asked. `list_missing_details`
 (execs, checked against Telegram at the call) names the members without a
-submitted form of the group named, or of every group the asker is in now; names
-only, members without a register entry are counted. Neither tool is offered
-while the rule is off.
+submitted form of the group named; without one, of the group it was asked in, or,
+in a private chat, of every group the asker is in now. Names only, members
+without a register entry are counted. Neither tool is offered while the rule is
+off.
 
 **Invitations and people lookup.** Meeting invitees, `find_people` and chat
 rosters show and invite a person by what they typed, before what the register
-holds. A typed name only adds a candidate and never outranks a register name,
-and a role holder found by name alone is taken from the register.
+holds. All of them read one list of known people (`src/details/people.ts`): an
+entry with the form of its account, an entry alone, and a form alone. An entry
+tied to an account by username alone and the form of that account are two people.
+
+A typed name only adds a candidate and never outranks a register name. A name
+that only typed names match is settled only when nobody else known could carry
+it: a form without a register entry, the form of an account tied to an entry by
+username alone and an entry without an email all make it ambiguous, by the name
+in the form when there is one, else by the register's, whole or in part. A
+Telegram profile name that holds every word asked for counts beside the form. A
+role holder found by name alone is taken from the register. A refusal for an
+ambiguous name puts the register's name or the @username beside equal names,
+never an email.
+
+Where the typed position differs from the register's role, a lookup gives both
+(`register_role`, null when the register holds none), as it does for the name.
+Removing a person from a meeting names everyone the removed address belongs to,
+in groups too.
 
 **Post to existing members.** `npm run details:post -- <group chat id> [--send]`
 posts "Add your details so meeting invites reach you." with the button into one

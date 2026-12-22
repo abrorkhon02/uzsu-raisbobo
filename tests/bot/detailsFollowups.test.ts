@@ -586,6 +586,20 @@ describe('list_missing_details', () => {
     expect((JSON.parse(shown) as { groups: { missing: string[] }[] }).groups.map((group) => group.missing)).toEqual([['Timur Rashidov', 'Zarina Aliyeva']]);
   });
 
+  it.each<[string, (said: string) => Update, string[][]]>([
+    ['in a group for that group alone', (said) => groupText(TG.amina, OTHER_TEAM, `${BOT_MENTION} ${said}`), [['Timur Rashidov']]],
+    ['in a private chat for every group of the asker', (said) => privateText(TG.amina, said), [['Timur Rashidov', 'Zarina Aliyeva'], ['Timur Rashidov']]],
+  ])('answers %s when none is named', async (_name, update, missing) => {
+    const h = await known();
+    await team(h);
+    await seen(h, OTHER_TEAM, TG.amina.id);
+    h.tg.setStatus(OTHER_TEAM, TG.amina.id, 'member');
+
+    const shown = await ask(h, update('who has no details?'));
+
+    expect((JSON.parse(shown) as { groups: { missing: string[] }[] }).groups.map((group) => group.missing)).toEqual(missing);
+  });
+
   it.each<[string, boolean]>([
     ['was never seen in', false],
     ['has since left', true],
