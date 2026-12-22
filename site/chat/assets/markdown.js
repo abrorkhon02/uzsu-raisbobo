@@ -25,9 +25,9 @@ const PAGE_HREF = /^\/a\/[A-Za-z0-9_-]{8,64}$/;
 const ICON_HREF = /^#i-[a-z-]{1,24}$/;
 const TOKEN = /^[A-Za-z0-9_-]{1,64}$/;
 
-/** Only an address written with its scheme in full: the link rule judges those, and a URL parser reads others too. */
+/** Only an address written with `https://`: a URL parser reads other spellings too, which the link rule never judged. */
 function safeHref(raw) {
-  if (/[\s\p{Cc}]/u.test(raw) || !/^https:\/\/[^\\/]/i.test(raw)) return null;
+  if (/[\s\p{Cc}]/u.test(raw) || !raw.startsWith('https://')) return null;
   let url;
   try {
     url = new URL(raw);
@@ -50,138 +50,76 @@ export function link(href, children) {
   return { tag: 'a', attrs: { href, rel: 'noopener noreferrer' }, children };
 }
 
-/** The name of the site an address opens, as a reader knows it. */
-export function siteOf(href) {
-  return hostOf(href).replace(/^www\./, '');
-}
-
-/** What a link shows: its label, or the site when there is no label but the address. */
-function linkNode(href, label) {
-  const shown = textOf(label).trim();
-  return link(href, shown === '' || /^https?:\/\/\S+$/i.test(shown) ? [siteOf(href)] : label);
-}
-
 export function textOf(nodes) {
   return nodes.map((node) => (typeof node === 'string' ? node : textOf(node.children ?? []))).join('');
 }
 
 // Inline Markdown
 
-// `readCode`, `labelEnd` and `bareEnd` are the page's half of the link rule: src/format/markdownReader.ts reads the same
-// links before the text is sent, so a change here is made there too.
-
-/** What a bare address never holds. */
-const BARE_STOP = /[\s<>"`\\|[\]«»“”„…]/;
-/** Punctuation after a bare address that is not part of it. */
-const BARE_TAIL = /[.,;:!?'*_]/;
-
-const escapeAt = (src, at) => src[at] === '\\' && at + 1 < src.length && ESCAPABLE.includes(src[at + 1]);
-
-/** The end of the code span that opens at the backtick `at`, or null. */
-function readCode(src, at) {
-  const inner = src.slice(at + 1, at + SCAN_WINDOW);
-  const length = inner.indexOf('`');
-  return length > 0 && !/[\n\r]/.test(inner.slice(0, length)) ? at + length + 2 : null;
+/** The index of the closing marker for an emphasis run, or -1. */
+function findClosing(src, from, marker, wordBoundary) {
+  const window = src.slice(from, from + SCAN_WINDOW);
+  let at = window.indexOf(marker);
+  while (at !== -1) {
+    const before = window[at - 1];
+    const after = window[at + marker.length];
+    const touchesSame = after === marker[0];
+    const boundaryOk = !wordBoundary || after === undefined || !/[\p{L}\p{N}_]/u.test(after);
+    if (at > 0 && !/\s/.test(before) && boundaryOk && (marker.length === 2 || (!touchesSame && before !== marker))) {
+      let end = at;
+      if (marker.length === 2) while (window[end + 2] === marker[0]) end += 1;
+      return from + end;
+    }
+    at = window.indexOf(marker, at + 1);
+  }
+  return -1;
 }
 
-/** The index of the bracket that closes the label opened at `at`, or null: brackets nest, escapes and code spans are skipped. */
-function labelEnd(src, at) {
+/** `[text](url)` at src[start], or null when it is not a complete link. */
+function readLink(src, start) {
   let depth = 1;
-  for (let k = at + 1; k < src.length && k < at + SCAN_WINDOW; k += 1) {
-    const char = src[k];
-    if (char === '\n' || char === '\r') return null;
-    if (escapeAt(src, k)) k += 1;
-    else if (char === '`') k = (readCode(src, k) ?? k + 1) - 1;
-    else if (char === '[') depth += 1;
-    else if (char === ']') {
+  let close = -1;
+  for (let k = start + 1; k < src.length && k < start + SCAN_WINDOW; k += 1) {
+    if (src[k] === '\n') return null;
+    if (src[k] === '[') depth += 1;
+    else if (src[k] === ']') {
       depth -= 1;
-      if (depth === 0) return k;
+      if (depth === 0) {
+        close = k;
+        break;
+      }
     }
   }
-  return null;
-}
-
-/** The end of the bare web address at `at`, without the punctuation after it; null when it is too long to read. */
-function bareEnd(src, at) {
-  let end = at;
-  let open = 0;
-  let closed = 0;
-  while (end < src.length && !BARE_STOP.test(src[end])) {
-    if (src[end] === '(') open += 1;
-    else if (src[end] === ')') closed += 1;
-    end += 1;
-    if (end - at >= SCAN_WINDOW) return null;
-  }
-  for (;;) {
-    if (src[end - 1] === ')' && open < closed) closed -= 1;
-    else if (!BARE_TAIL.test(src[end - 1])) return end;
-    end -= 1;
-  }
-}
-
-/** `[text](url)` at src[start], or null when it is not a complete link to an https address. */
-function readLink(src, start) {
-  const close = labelEnd(src, start);
-  if (close === null || src[close + 1] !== '(') return null;
+  if (close === -1 || src[close + 1] !== '(') return null;
   let parens = 1;
-  for (let k = close + 2; k < src.length && k < close + 2 + SCAN_WINDOW; k += 1) {
+  for (let k = close + 2; k < src.length && k < close + SCAN_WINDOW; k += 1) {
     const c = src[k];
     if (/\s/.test(c)) return null;
     if (c === '(') parens += 1;
     else if (c === ')') {
       parens -= 1;
-      if (parens === 0) {
-        const href = safeHref(src.slice(close + 2, k));
-        return href === null ? null : { kind: 'link', text: src.slice(start + 1, close), href, end: k + 1 };
-      }
+      if (parens === 0) return { text: src.slice(start + 1, close), url: src.slice(close + 2, k), end: k + 1 };
     }
   }
   return null;
 }
 
-/** The escape, code span, link or bare https address at src[at], or null. Emphasis and table cells never cut one. */
-function readAtom(src, at, links) {
-  const ch = src[at];
-  if (escapeAt(src, at)) return { kind: 'text', text: src[at + 1], end: at + 2 };
-  if (ch === '`') {
-    const end = readCode(src, at);
-    return end === null ? null : { kind: 'code', text: src.slice(at + 1, end - 1), end };
-  }
-  if (!links) return null;
-  if (ch === '[') return readLink(src, at);
-  if (ch === 'h' && src.startsWith('https://', at) && (at === 0 || !/[\p{L}\p{N}]/u.test(src[at - 1]))) {
-    const end = bareEnd(src, at);
-    const href = end === null ? null : safeHref(src.slice(at, end));
-    return href === null ? null : { kind: 'link', text: '', href, end };
-  }
-  return null;
+/** The bare https URL at src[start] with trailing punctuation left out, or null. */
+function readBareUrl(src, start) {
+  const match = /^https:\/\/[^\s<>"]+/.exec(src.slice(start, start + SCAN_WINDOW));
+  if (match === null) return null;
+  let url = match[0];
+  const count = (char) => url.split(char).length - 1;
+  while (/[.,;:!?'*_\]]$/.test(url) || (url.endsWith(')') && count('(') < count(')'))) url = url.slice(0, -1);
+  return url.length > 'https://'.length && safeHref(url) !== null ? url : null;
 }
 
-/** The index of the closing marker for an emphasis run, or -1. `atomAt` gives the atom at an index, which is stepped over. */
-function findClosing(src, from, marker, wordBoundary, atomAt) {
-  let at = from;
-  while (at < src.length && at < from + SCAN_WINDOW) {
-    const atom = atomAt(at);
-    if (atom !== null) {
-      at = atom.end;
-      continue;
-    }
-    if (src.startsWith(marker, at)) {
-      const before = src[at - 1];
-      const after = src[at + marker.length];
-      const boundaryOk = !wordBoundary || after === undefined || !/[\p{L}\p{N}_]/u.test(after);
-      if (at > from && !/\s/.test(before) && boundaryOk && (marker.length === 2 || (after !== marker && before !== marker))) {
-        let end = at;
-        if (marker.length === 2) while (src[end + 2] === marker[0]) end += 1;
-        return end;
-      }
-    }
-    at += 1;
-  }
-  return -1;
-}
+/** A link as the link rule writes it. */
+const WRITTEN_LINK = /\[[^[\]\n]*\]\(https:[^\s()]*\)/g;
 
 export function parseInline(src, links = true, depth = 0) {
+  // Emphasis never closes inside a link, whatever its address holds.
+  const outsideLinks = src.replace(WRITTEN_LINK, (whole) => `${'['.padEnd(whole.length - 1, 'x')})`);
   const out = [];
   let buf = '';
   const flush = () => {
@@ -189,11 +127,6 @@ export function parseInline(src, links = true, depth = 0) {
     buf = '';
   };
   const nest = depth < MAX_INLINE_DEPTH;
-  const atoms = new Map();
-  const atomAt = (at) => {
-    if (!atoms.has(at)) atoms.set(at, readAtom(src, at, links));
-    return atoms.get(at);
-  };
   let i = 0;
   while (i < src.length) {
     const ch = src[i];
@@ -203,22 +136,40 @@ export function parseInline(src, links = true, depth = 0) {
       i += 1;
       continue;
     }
-    const atom = atomAt(i);
-    if (atom !== null) {
-      if (atom.kind === 'text') buf += atom.text;
-      else {
-        flush();
-        out.push(atom.kind === 'code' ? { tag: 'code', children: [atom.text] } : linkNode(atom.href, parseInline(atom.text, false, depth + 1)));
-      }
-      i = atom.end;
+    if (ch === '\\' && i + 1 < src.length && ESCAPABLE.includes(src[i + 1])) {
+      buf += src[i + 1];
+      i += 2;
       continue;
+    }
+    if (ch === '`') {
+      const end = src.slice(i + 1, i + SCAN_WINDOW).indexOf('`');
+      if (end > 0 && !src.slice(i + 1, i + 1 + end).includes('\n')) {
+        flush();
+        out.push({ tag: 'code', children: [src.slice(i + 1, i + 1 + end)] });
+        i += end + 2;
+        continue;
+      }
+    }
+    if (ch === '[' && links && nest) {
+      const found = readLink(src, i);
+      if (found !== null) {
+        const href = safeHref(found.url);
+        if (href === null) {
+          buf += src.slice(i, found.end);
+        } else {
+          flush();
+          out.push(link(href, found.text === '' ? [href] : parseInline(found.text, false, depth + 1)));
+        }
+        i = found.end;
+        continue;
+      }
     }
     if ((ch === '*' || ch === '_') && nest) {
       const marker = src.startsWith(ch + ch, i) ? ch + ch : ch;
       const opensWord = ch === '*' || i === 0 || !/[\p{L}\p{N}_]/u.test(src[i - 1]);
       const next = src[i + marker.length];
       if (opensWord && next !== undefined && !/\s/.test(next) && next !== ch) {
-        const close = findClosing(src, i + marker.length, marker, ch === '_', atomAt);
+        const close = findClosing(outsideLinks, i + marker.length, marker, ch === '_');
         if (close !== -1) {
           flush();
           const children = parseInline(src.slice(i + marker.length, close), links, depth + 1);
@@ -228,8 +179,17 @@ export function parseInline(src, links = true, depth = 0) {
         }
       }
     }
-    // A line of a list item joined to the one before it: a space to the reader, a line end to links and code.
-    buf += ch === '\r' ? ' ' : ch;
+    // An address after `](` is the target of a link that is not shown as one, never a bare address.
+    if (ch === 'h' && links && src.startsWith('https://', i) && src.slice(i - 2, i) !== '](' && (i === 0 || !/[\p{L}\p{N}]/u.test(src[i - 1]))) {
+      const url = readBareUrl(src, i);
+      if (url !== null) {
+        flush();
+        out.push(link(url, [url]));
+        i += url.length;
+        continue;
+      }
+    }
+    buf += ch;
     i += 1;
   }
   flush();
@@ -258,11 +218,7 @@ function splitRow(line) {
   const cells = [];
   let cell = '';
   for (let k = 0; k < row.length; k += 1) {
-    const atom = row[k] === '\\' ? null : readAtom(row, k, true);
-    if (atom !== null) {
-      cell += row.slice(k, atom.end).replaceAll('\\|', '|');
-      k = atom.end - 1;
-    } else if (row[k] === '\\' && row[k + 1] === '|') {
+    if (row[k] === '\\' && row[k + 1] === '|') {
       cell += '|';
       k += 1;
     } else if (row[k] === '|') {
@@ -347,7 +303,7 @@ export function readBlocks(markdown) {
       const header = splitRow(line);
       const rows = [];
       i += 2;
-      while (i < lines.length && !isBlank(lines[i]) && lines[i].includes('|') && !FENCE_OPEN.test(lines[i])) {
+      while (i < lines.length && !isBlank(lines[i]) && lines[i].includes('|')) {
         rows.push(splitRow(lines[i]));
         i += 1;
       }
@@ -366,7 +322,7 @@ export function readBlocks(markdown) {
           if (ahead < lines.length && isItem(lines[ahead])) i = ahead;
           else break;
         } else if (/^\s+\S/.test(current) && !FENCE_OPEN.test(current)) {
-          entries[entries.length - 1].text += `\r${current.trim()}`;
+          entries[entries.length - 1].text += ` ${current.trim()}`;
           i += 1;
         } else break;
       }

@@ -214,8 +214,9 @@ describe('links in an answer after a web search', () => {
     const result = await answerTurn(h.app.answerDeps, { userId: TG.amina.id, senderName: 'Amina', text: 'weather in Berlin?' });
 
     if (result.kind !== 'answered' || result.answer === null) throw new Error('expected an answer');
-    expect(result.answer.markdown).toBe(answer);
-    expect((await h.rawStore.getChatMessage(TG.amina.id, result.answer.id))?.text).toBe(answer);
+    const shown = `Berlin is cloudy, 4 °C ([WMO](${wmo}), [Weather25](${weather25})). More ([worldweather.wmo.int](${wmo})).`;
+    expect(result.answer.markdown).toBe(shown);
+    expect((await h.rawStore.getChatMessage(TG.amina.id, result.answer.id))?.text).toBe(shown);
   });
 
   it('does not carry a returned address into a later turn that searched nothing', async () => {

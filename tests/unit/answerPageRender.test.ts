@@ -41,7 +41,7 @@ describe('answer page parse: untrusted text', () => {
     expect(tree).toEqual([card('Links', { tag: 'p', children: ['[a](https://example.com/\u0001x) end'] })]);
   });
 
-  it('makes an https link and a bare https address, named by its site, into anchors with rel noopener noreferrer', () => {
+  it('makes an https link and a bare https address into anchors with rel noopener noreferrer', () => {
     const tree = parse('## Link\n\n[Docs](https://example.com/x) and https://a.org/p');
     expect(tree).toEqual([
       card('Link', {
@@ -49,7 +49,7 @@ describe('answer page parse: untrusted text', () => {
         children: [
           { tag: 'a', attrs: { href: 'https://example.com/x', rel: 'noopener noreferrer' }, children: ['Docs'] },
           ' and ',
-          { tag: 'a', attrs: { href: 'https://a.org/p', rel: 'noopener noreferrer' }, children: ['a.org'] },
+          { tag: 'a', attrs: { href: 'https://a.org/p', rel: 'noopener noreferrer' }, children: ['https://a.org/p'] },
         ],
       }),
     ]);

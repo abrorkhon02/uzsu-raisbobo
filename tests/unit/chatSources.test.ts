@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { filterMarkdownLinks, turnLinkSet, unaskedPolicy } from '../../src/format/links';
 import type { FakeElement } from '../helpers/fakeDom';
 import { openPage, type Page } from '../helpers/miniApp';
 
@@ -53,17 +54,17 @@ describe('web sources in a chat bubble', () => {
     ]);
   });
 
-  it('names a bare address in parentheses by its site', async () => {
-    const page = await open(`Cloudy (${W25}) all day.`);
+  it('names a bare address in parentheses, as the link rule writes it, by its site', async () => {
+    const page = await open(filterMarkdownLinks(`Cloudy (${W25}) all day.`, { ...unaskedPolicy(), turnUrls: turnLinkSet([W25]) }));
 
     expect(words(page)).toEqual(['Cloudy all day.']);
     expect(row(page)).toEqual([['weather25.com', W25]]);
   });
 
   it('leaves a link that is part of a sentence, or shares its parentheses with words, where it is', async () => {
-    const page = await open(`See [WMO](${WMO}) today (source: [Weather25](${W25})).`);
+    const page = await open(`See [WMO](${WMO}) today ([Weather25](${W25}) and **radio**).`);
 
-    expect(words(page)).toEqual(['See WMO today (source: Weather25).']);
+    expect(words(page)).toEqual(['See WMO today (Weather25 and radio).']);
     expect(linksIn(within(page, 'p'))).toEqual([
       ['WMO', WMO],
       ['Weather25', W25],

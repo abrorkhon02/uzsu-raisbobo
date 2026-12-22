@@ -471,6 +471,18 @@ to a person (cards, reminders, mail summaries, alerts).
   it already sits in); a surrounding formatting tag is closed and reopened around the code
   span. An email split by a tag or inside a spoiler is made inert instead, and the plain
   text fallback makes every email inert.
+- Web chat and answer pages: `filterMarkdownLinks` applies the same rule to Markdown and
+  writes every link itself, in one form, `[label](https address)`; the pages show no other
+  link. An allowed Markdown link and a bare allowed https address (named by its site, such
+  as `weather25.com`) are written this way, with spaces, quotes, brackets, parentheses,
+  pipes and backslashes in the address percent-encoded. A refused link and an `http` link
+  keep only their label. An address in a label that names another site than the link opens
+  is made inert, with `(.)`, `(:)` and `(@)`. Everything else passes the plain rule and
+  keeps neither `](` nor `://`. In code nothing is a link and every address is inert.
+- Web sources in a chat bubble: a group in parentheses that holds only links leaves the
+  sentence and its links join the source row under the answer, after the knowledge sources,
+  each address once. The page works this out from the stored text. A link that is part of a
+  sentence stays there, and on the answer page every link stays in the text.
 
 ### Live status while answering
 

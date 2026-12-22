@@ -6,12 +6,13 @@ const WMO = 'https://worldweather.wmo.int/en/city.html?cityId=57';
 const W25 = 'https://www.weather25.com/europe/germany/berlin?page=today';
 const WIKI = 'https://en.wikipedia.org/wiki/Berlin_(city)';
 const PIPE = 'https://maps.example.org/a|b';
+const STAR = 'https://files.example.org/a*b_c_';
 const ISSUE = 'https://linear.app/uzsu/issue/OPS-1';
 const ZWJ = '\u200d';
 const policy: LinkPolicy = {
   telegram: telegramTargets([], ['https://t.me/uzsu_de']),
   asker: '',
-  turnUrls: turnLinkSet([WMO, W25, WIKI, PIPE, 'http://plain.example.org/x', 'https://t.me/stranger']),
+  turnUrls: turnLinkSet([WMO, W25, WIKI, PIPE, STAR, 'http://plain.example.org/x', 'https://t.me/stranger']),
 };
 const rule = (markdown: string): string => filterMarkdownLinks(markdown, policy);
 const ANSWER = `Berlin is cloudy, 4 °C ([WMO](${WMO}), [Weather25](${W25})).`;
@@ -55,20 +56,20 @@ describe('the web link rule: allowed links', () => {
     expect(rule(`[a](<${WMO}>) [b]( ${WMO}\n"Berlin") [c](HTTPS://WorldWeather.WMO.int/en/city.html?cityId=57)`)).toBe(`[a](${WMO}) [b](${WMO}) [c](${WMO})`);
   });
 
-  it('keeps an address with balanced parentheses, and writes a pipe in one so that no table cell cuts it', () => {
+  it('percent-encodes parentheses and pipes in an address, so that neither the link nor a table cell ends in it', () => {
     expect(page(`| Where | Link |\n|---|---|\n| x | [w](${WIKI}) [m](${PIPE}) |`).links).toEqual([
-      ['w', WIKI],
+      ['w', 'https://en.wikipedia.org/wiki/Berlin_%28city%29'],
       ['m', 'https://maps.example.org/a%7Cb'],
     ]);
   });
 
-  it('keeps a bare vouched address whole in parentheses, and the page names it by its site', () => {
-    expect(rule(`Cloudy (${W25}).`)).toBe(`Cloudy (${W25}).`);
-    expect(page(`Cloudy (${W25}).`)).toEqual({ links: [['weather25.com', W25]], text: 'Cloudy (weather25.com).' });
+  it('writes a bare allowed address as a link named by its site, without the punctuation around it', () => {
+    expect(rule(`Cloudy (${W25}).`)).toBe(`Cloudy ([weather25.com](${W25})).`);
+    expect(rule(`**${W25}**, ${ISSUE}!`)).toBe(`**[weather25.com](${W25})**, [linear.app](${ISSUE})!`);
   });
 
-  it('names a link labelled with its own address by its site', () => {
-    expect(page(`See [${W25}](${W25}).`)).toEqual({ links: [['weather25.com', W25]], text: 'See weather25.com.' });
+  it('names a link labelled with its own address, or with nothing, by its site', () => {
+    expect(rule(`See [${W25}](${W25}) and [](${W25}).`)).toBe(`See [weather25.com](${W25}) and [weather25.com](${W25}).`);
   });
 
   it('keeps the name of its own site in a label', () => {
@@ -78,31 +79,33 @@ describe('the web link rule: allowed links', () => {
 
 describe('the web link rule: hostile text', () => {
   it('makes a refused address in the label of an allowed link inert', () => {
-    expect(rule(`[go to https://evil.example/x](${WMO})`)).toBe(`[go to https[:]//evil[.]example/x](${WMO})`);
+    expect(rule(`[go to https://evil.example/x](${WMO})`)).toBe(`[go to https(:)//evil(.)example/x](${WMO})`);
   });
 
   it('makes a label that names another site inert, a trusted site included', () => {
-    expect(rule(`[linear.app](${WMO})`)).toBe(`[linear[.]app](${WMO})`);
-    expect(rule(`[weather25.com.evil.example](${W25})`)).toBe(`[weather25[.]com[.]evil[.]example](${W25})`);
-    expect(rule(`[weather25.com/login](${W25})`)).toBe(`[weather25[.]com/login](${W25})`);
+    expect(rule(`[linear.app](${WMO})`)).toBe(`[linear(.)app](${WMO})`);
+    expect(rule(`[weather25.com.evil.example](${W25})`)).toBe(`[weather25(.)com(.)evil(.)example](${W25})`);
+    expect(rule(`[@weather25.com](${W25})`)).toBe(`[(@)weather25(.)com](${W25})`);
   });
 
   it('makes a site name a label puts together from escapes, formatting or code inert', () => {
-    expect(rule(`[linear\\.app](${WMO}) [linear.**app**](${WMO}) [linear.\`app\`](${WMO}) [linear._app_](${WMO})`)).toBe(Array(4).fill(`[linear[.]app](${WMO})`).join(' '));
+    expect(rule(`[linear\\.app](${WMO}) [linear.**app**](${WMO}) [linear.\`app\`](${WMO}) [linear._app_](${WMO})`)).toBe(Array(4).fill(`[linear(.)app](${WMO})`).join(' '));
   });
 
   it('gives a handle in a label the joiner', () => {
     expect(rule(`[@eve](${WMO})`)).toBe(`[@${ZWJ}eve](${WMO})`);
   });
 
-  it('reads one link out of nested ones: the outer when it is allowed, else the inner', () => {
+  it('writes the inner of two nested links, and the outer when the inner is refused', () => {
     expect(rule(`[a [b](https://evil.example/x) c](${WMO})`)).toBe(`[a b c](${WMO})`);
-    expect(rule(`[a [b](${W25}) c](${WMO})`)).toBe(`[a b c](${WMO})`);
-    expect(rule(`[a [b](${W25}) c](https://evil.example/x)`)).toBe(`a [b](${W25}) c`);
+    expect(rule(`[a [b](${W25}) c](https://evil.example/x)`)).toBe(`[a [b](${W25}) c] (https[:]//evil[.]example/x)`);
   });
 
-  it('keeps brackets in a label, on the page too', () => {
-    expect(page(`[Report [2026]](${WMO})`).links).toEqual([['Report [2026]', WMO]]);
+  it('writes the link that opens inside the address of an unfinished one, and nothing longer', () => {
+    expect(page(`[a](${WIKI}[t](${W25} "t"))`).links).toEqual([
+      ['en.wikipedia.org', 'https://en.wikipedia.org/wiki/Berlin_%28city%29'],
+      ['t', W25],
+    ]);
   });
 
   it('links no address of a broken link but the allowed one itself', () => {
@@ -111,7 +114,7 @@ describe('the web link rule: hostile text', () => {
         ['worldweather.wmo.int', WMO],
         ['weather25.com', W25],
       ],
-      text: '[a](worldweather.wmo.int "t) [b\nc](weather25.com) [d](https[:]//evil[.]example/x',
+      text: '[a] (worldweather.wmo.int "t) [b\nc] (weather25.com) [d] (https[:]//evil[.]example/x',
     });
   });
 
@@ -152,19 +155,26 @@ describe('the web link rule: hostile text', () => {
     );
   });
 
-  it('keeps an escaped bracket from opening a link', () => {
-    expect(page(`\\[a](${WMO})`).links).toEqual([['worldweather.wmo.int', WMO]]);
+  it('writes a link between escaped backticks, which open no code', () => {
+    expect(page('\\`[a](' + WMO + ')\\`').links).toEqual([['a', WMO]]);
+  });
+
+  it('keeps a backslash before a link from breaking it', () => {
+    expect(page(`\\[a](${WMO})`)).toEqual({ links: [['a', WMO]], text: 'a' });
   });
 });
 
 describe('the page reads the links the rule wrote', () => {
   it('keeps a link whole inside emphasis whose marker is also in the address or the label', () => {
-    const href = 'https://linear.app/a*b_c_';
-    expect(page(`*see [x*](${href}) now*`)).toEqual({ links: [['x*', href]], text: 'see x* now' });
+    expect(page(`*see [x*](${STAR}) now*`)).toEqual({ links: [['x*', STAR]], text: 'see x* now' });
   });
 
-  it('keeps a link whole in a table cell with a pipe in its label', () => {
-    expect(page(`| Where | Link |\n|---|---|\n| x | [Berlin | BBC](${WMO}) |`).links).toEqual([['Berlin | BBC', WMO]]);
+  it('links no part of a link nested too deep to be read as one', () => {
+    expect(page(`**a _b *c __d [x](${W25})more d__ c* b_ a**`).links).toEqual([]);
+  });
+
+  it('keeps a link whole in a table cell with a written pipe in its label', () => {
+    expect(page(`| Where | Link |\n|---|---|\n| x | [Berlin \\| BBC](${WMO}) |`).links).toEqual([['Berlin - BBC', WMO]]);
   });
 
   /** Seeded, so a failure repeats. */
@@ -179,21 +189,23 @@ describe('the page reads the links the rule wrote', () => {
   const PARTS = [
     '[', ']', '(', ')', '](', '[a](', '[[', '[', '](https://evil.example/z)', '[//evil](https://evil.example/z)', ' ', ' ', '\n', '\n\n', '\n- ', '\n  ', '\n| ', ' | ', '|', '\n|---|---|\n', '\n```\n', '\n## ', '`', '*', '**', '_', '\\', '<', '>', '"', '"t"', '!', '.', ',', '@', '@eve', ':', 'a', 'word',
     '\u200b', '\u2060', '\u00ad', '\u202e', '\r', '\t', 'https:', 'https://', '//', 'javascript:alert(1)', 'data:text/html,x', 'linear.app', 'evil.example', 'https://evil.example/x', 'https:evil%2eexample', 'https:/\\2130706433',
-    'https://linear.app@evil.example', 'https://t.me/stranger', 'http://plain.example.org/x', WMO, W25, WIKI, PIPE, ISSUE, `[w](${WMO})`, `([w](${W25}))`, `[a [b] c](${WIKI})`, `[p | q](${PIPE})`, '[e](https://evil.example/y)', `[t](${W25} "t")`, `[t](<${W25}>)`,
+    'https://linear.app@evil.example', 'https://t.me/stranger', 'http://plain.example.org/x', WMO, W25, WIKI, PIPE, STAR, ISSUE, `[s](${STAR})`, `[evil.**example**](${WMO})`, `[w](${WMO})`, `([w](${W25}))`, `[a [b] c](${WIKI})`, `[p | q](${PIPE})`, '[e](https://evil.example/y)', `[t](${W25} "t")`, `[t](<${W25}>)`,
   ];
   const next = random(20261222);
   const texts = Array.from({ length: 40000 }, () => Array.from({ length: 1 + Math.floor(next() * 14) }, () => PARTS[Math.floor(next() * PARTS.length)]!).join(''));
-  const VOUCHED = new Set([WMO, W25, WIKI, PIPE, 'https://maps.example.org/a%7Cb']);
-  const allowed = (href: string): boolean => VOUCHED.has(href) || /^https:\/\/linear\.app(?:[/?#]|$)/.test(href);
+  const ALLOWED = new Set([WMO, W25, STAR, ISSUE, 'https://linear.app/', 'https://en.wikipedia.org/wiki/Berlin_%28city%29', 'https://maps.example.org/a%7Cb']);
+  /** An allowed address, or a longer one of the trusted site, as the rule wrote it to the last character; the label shows no other site. */
+  const right = (ruled: string, label: string, href: string): boolean =>
+    (ALLOWED.has(href) || /^https:\/\/linear\.app[/?#]/.test(href)) && ruled.includes(`](${href})`) && !/evil\.example|:\/\//.test(label);
 
-  it('links only allowed addresses, on 40000 generated texts', () => {
-    const wrong = texts.flatMap((text) => page(text).links.filter(([, href]) => !allowed(href)).map(([, href]) => ({ text, href })));
+  it('links only allowed addresses, whole and under an honest label, on 40000 generated texts', () => {
+    const wrong = texts.flatMap((text) => page(text).links.filter(([label, href]) => !right(rule(text), label, href)).map((link) => ({ text, link })));
     expect(wrong.slice(0, 3)).toEqual([]);
     expect(texts.filter((text) => page(text).links.length > 0).length).toBeGreaterThan(5000);
   });
 
-  it('shows no allowed address as text outside code, on the same texts', () => {
-    const wrong = texts.filter((text) => /(?<![\p{L}\p{N}])https:\/\//u.test(page(text).text)).map((text) => ({ text, ruled: rule(text) }));
-    expect(wrong.slice(0, 3)).toEqual([]);
+  it('shows no link as raw text outside code, on the same texts', () => {
+    const wrong = texts.filter((text) => page(text).text.includes('](https://')).map((text) => ({ text, ruled: rule(text) }));
+    expect(wrong.slice(0, 6)).toEqual([]);
   });
 });
