@@ -7,7 +7,7 @@ import { text, tool } from '../helpers/fakeModel';
 import { GROUP_ID, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
 import type { MemoryStore } from '../helpers/memoryStore';
 import { privateText } from '../helpers/telegram';
-import { MEMBERS, AMINA, BEK, MEMBER, TRIP, BOAT, BEKS, GONE, UNKNOWN, PAGE_ID, DAY, MAIN_ROW, TRIP_ROW, BOAT_ROW, REFUSED, REMOVED, BUSY, failLookups, register, start, outcome, call, ask, type Answered, answered, started, textsIn, raw, uploaded, speak, heard, exchange, seed, remove, conversations, conversation, page, given, slow } from '../helpers/webConversations';
+import { MEMBERS, AMINA, BEK, MEMBER, TRIP, BOAT, BEKS, GONE, UNKNOWN, PAGE_ID, DAY, MAIN_ROW, TRIP_ROW, BOAT_ROW, REFUSED, REMOVED, BUSY, failLookups, register, start, outcome, call, ask, type Answered, answered, started, textsIn, raw, uploaded, speak, heard, exchange, seed, remove, conversations, conversation, page, given, slow, open, long } from '../helpers/webConversations';
 
 // The separate conversations of the web chat, over its HTTP routes: which one a call reaches, how one is started, what a
 // thread reads, and two of them at once.
@@ -725,6 +725,153 @@ describe('a thread from a full answer', () => {
     expect(answered(await ask(s, 'who at night?', { pageId: PAGE_ID }))).not.toHaveProperty('conversation');
     expect(await textsIn(s, null)).toEqual(['who at night?', 'Nilufar.']);
     expect(await conversations(s.h)).toBe(0);
+  });
+});
+
+describe('an answer drawn from a page of a group', () => {
+  /** A server with a page Bek posted to the members group, which Amina is in. */
+  async function posted(): Promise<Started> {
+    const s = await start({ pages: true });
+    for (const id of [AMINA, BEK]) s.h.tg.setStatus(MEMBERS, id, 'member');
+    await s.h.rawStore.createAnswerPage(page(s.h, { chatId: MEMBERS, askerId: BEK, posted: true, requiredTier: 'member' }));
+    return s;
+  }
+  let sends = 0;
+  const asks = async (s: Started, question: string, body: object, answer: ReturnType<typeof text>): Promise<Answered> => {
+    s.h.model.script(answer);
+    return answered(await ask(s, question, { clientId: `client-drawn-${(sends += 1)}`, ...body }));
+  };
+  const toGroup = (s: Started): unknown[] => s.h.tg.calls.filter((made) => made.method === 'sendMessage' && made.payload['chat_id'] === GROUP_ID);
+  const post = (s: Started, { answer, conversation }: Answered): Promise<Raw> =>
+    call(s, 'post', { ...(conversation === undefined ? {} : { conversation: conversation.id }), answerId: answer!.id, targetChatId: GROUP_ID });
+
+  /** The ways to an answer with a page of its own, each from the posted page. */
+  const WAYS: [string, (s: Started) => Promise<Answered>, [number, unknown]][] = [
+    ['a follow-up in the main chat', (s) => asks(s, 'who at night?', { pageId: PAGE_ID }, long('Nilufar.')), REFUSED as [number, unknown]],
+    ['a thread', (s) => asks(s, 'who at night?', { new: 'thread', pageId: PAGE_ID }, long('Nilufar.')), REMOVED as [number, unknown]],
+    [
+      'a follow-up on the page of a follow-up',
+      async (s) => asks(s, 'since when?', { pageId: (await asks(s, 'who at night?', { pageId: PAGE_ID }, long('Nilufar.'))).answer!.pageId }, long('Since May.')),
+      REFUSED as [number, unknown],
+    ],
+    [
+      'a thread from an answer of a thread',
+      async (s) => {
+        const { answer, conversation } = await asks(s, 'who at night?', { new: 'thread', pageId: PAGE_ID }, text('Nilufar.'));
+        return asks(s, 'since when?', { new: 'thread', conversation: conversation!.id, messageId: answer!.id }, long('Since May.'));
+      },
+      REMOVED as [number, unknown],
+    ],
+  ];
+
+  it.each(WAYS)('by %s opens, is followed up on and starts a thread only while its reader is in that group', async (_name, draw) => {
+    const s = await posted();
+    const { pageId } = (await draw(s)).answer!;
+    expect((await open(s, pageId!)).status).toBe(200);
+    const asked = s.h.model.requests.length;
+
+    s.h.tg.setStatus(MEMBERS, AMINA, 'left');
+    expect(outcome(await open(s, pageId!))).toEqual(REFUSED);
+    expect(outcome(await ask(s, 'and then?', { pageId, clientId: 'client-0008' }))).toEqual(REFUSED);
+    expect(outcome(await ask(s, 'and then?', { new: 'thread', pageId, clientId: 'client-0009' }))).toEqual(REFUSED);
+    expect(s.h.model.requests).toHaveLength(asked);
+  });
+
+  it.each(WAYS)('by %s is posted to another group only while its poster is in that group', async (_name, draw, closed) => {
+    const s = await posted();
+    const drawn = await draw(s);
+    s.h.tg.setStatus(MEMBERS, AMINA, 'left');
+    expect(outcome(await post(s, drawn))).toEqual(closed);
+    expect(toGroup(s)).toEqual([]);
+
+    s.h.tg.setStatus(MEMBERS, AMINA, 'member');
+    expect((await post(s, drawn)).status).toBe(200);
+    expect(toGroup(s)).toHaveLength(1);
+  });
+
+  it('without a page of its own is posted and starts a thread only while the person is in that group', async () => {
+    const s = await posted();
+    const drawn = await asks(s, 'who at night?', { pageId: PAGE_ID }, text('Nilufar.'));
+    expect(drawn.answer).not.toHaveProperty('pageId');
+    s.h.tg.setStatus(MEMBERS, AMINA, 'left');
+    expect(outcome(await post(s, drawn))).toEqual(REFUSED);
+    expect(outcome(await ask(s, 'since when?', { new: 'thread', messageId: drawn.answer!.id, clientId: 'client-0009' }))).toEqual(REFUSED);
+    expect(toGroup(s)).toEqual([]);
+
+    s.h.tg.setStatus(MEMBERS, AMINA, 'member');
+    expect((await post(s, drawn)).status).toBe(200);
+    expect((await asks(s, 'since when?', { new: 'thread', messageId: drawn.answer!.id }, text('Since May.'))).answer?.markdown).toBe('Since May.');
+  });
+
+  it('is neither refused nor let through while Telegram does not say whether the person is in that group', async () => {
+    const s = await posted();
+    const drawn = await asks(s, 'who at night?', { pageId: PAGE_ID }, text('Nilufar.'));
+    failLookups(s.h, MEMBERS);
+    expect(outcome(await post(s, drawn))).toEqual(BUSY);
+    expect(outcome(await ask(s, 'since when?', { new: 'thread', messageId: drawn.answer!.id, clientId: 'client-0009' }))).toEqual(BUSY);
+    expect(toGroup(s)).toEqual([]);
+  });
+
+  it('is not posted when its poster leaves that group while it is on its way', async () => {
+    const s = await posted();
+    const drawn = await asks(s, 'who at night?', { pageId: PAGE_ID }, long('Nilufar.'));
+    // The copy for the target group is stored once the call itself has let the answer through.
+    s.h.onStore('createAnswerPage', () => s.h.tg.setStatus(MEMBERS, AMINA, 'left'));
+    expect(outcome(await post(s, drawn))).toEqual(REFUSED);
+    expect(toGroup(s)).toEqual([]);
+  });
+
+  it('leaves a thread under a page of the person’s own as it was, whatever group they leave', async () => {
+    const s = await posted();
+    await s.h.rawStore.createAnswerPage(page(s.h, { id: 'Own_1234Efgh5678Ijkl_-' }));
+    const { answer, conversation } = await asks(s, 'who at night?', { new: 'thread', pageId: 'Own_1234Efgh5678Ijkl_-' }, long('Nilufar.'));
+    s.h.tg.setStatus(MEMBERS, AMINA, 'left');
+    expect((await open(s, answer!.pageId!)).status).toBe(200);
+    expect(await textsIn(s, conversation!.id)).toHaveLength(2);
+  });
+});
+
+describe('what one call asks Telegram', () => {
+  /** Who was looked up where, from now on. */
+  const lookups = (s: Started): (() => string[]) => {
+    const from = s.h.tg.calls.length;
+    return () => s.h.tg.calls.slice(from).filter((made) => made.method === 'getChatMember').map(({ payload }) => `${payload['chat_id'] === MEMBERS ? 'members' : 'superheroes'} ${payload['user_id']}`);
+  };
+
+  /** A thread from a posted page and a chain of threads under it, `depth` in all, each from the short answer above; the last one. */
+  async function chain(s: Started, depth: number): Promise<string> {
+    for (const id of [AMINA, BEK]) s.h.tg.setStatus(MEMBERS, id, 'member');
+    await s.h.rawStore.createAnswerPage(page(s.h, { chatId: MEMBERS, askerId: BEK, posted: true, requiredTier: 'member' }));
+    let last: Answered | undefined;
+    for (let level = 0; level < depth; level += 1) {
+      s.h.model.script(text(`Level ${level}.`));
+      const from: object = last === undefined ? { pageId: PAGE_ID } : { conversation: last.conversation!.id, messageId: last.answer!.id };
+      last = answered(await ask(s, `question ${level}`, { new: 'thread', clientId: `client-level-${level}`, ...from }));
+    }
+    return last!.conversation!.id;
+  }
+
+  it('to show a thread four levels deep is each group once', async () => {
+    const s = await start();
+    const id = await chain(s, 4);
+    const asked = lookups(s);
+    expect(await textsIn(s, id)).toEqual(['question 3', 'Level 3.']);
+    expect(asked().sort()).toEqual([`members ${AMINA}`, `superheroes ${AMINA}`]);
+  });
+
+  it('to answer in a thread is as much four levels deep as at the first', async () => {
+    const counts: number[] = [];
+    for (const depth of [1, 4]) {
+      const s = await start();
+      const id = await chain(s, depth);
+      const asked = lookups(s);
+      s.h.model.script(text('Since May.'));
+      answered(await ask(s, 'since when?', { conversation: id, clientId: 'client-last' }));
+      counts.push(asked().filter((who) => who === `members ${AMINA}`).length);
+      await s.close();
+    }
+    // Once for the call, once as the turn begins and once before the answer is stored.
+    expect(counts).toEqual([3, 3]);
   });
 });
 

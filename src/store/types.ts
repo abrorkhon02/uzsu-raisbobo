@@ -842,7 +842,7 @@ export type AnswerPage = PageOrigin & {
   markdown: string;
   /** The conversation whose answer it holds; absent for the main chat and groups. Set by writes, left out by reads. */
   conversationId?: string;
-  /** Set by a read for a reader: the newest last message date of that reader's own standing threads that started from the page. */
+  /** Set by a read for a reader: the newest last message date of that reader's own standing threads that started from the page, and of those from short answers under them. */
   threadAt?: Date;
   createdAt: Date;
 };

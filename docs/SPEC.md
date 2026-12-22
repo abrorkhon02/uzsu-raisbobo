@@ -670,7 +670,8 @@ than 180 days, claimed once per Berlin day under the `memory-purge:<date>`
 job-run key and checked every hour (and at startup), so a restart or a failed run
 is retried the same day. A separate conversation goes as a whole, 180 days after
 its last message, with its title, messages and pages; until then none of its
-messages is too old to be read by its person.
+messages is too old to be read by its person. A thread needs the answer it
+started from, so a conversation stays as long as any thread under it, at any depth.
 
 ## Answer pages and the Mini App chat
 
@@ -686,7 +687,12 @@ Telegram messages runs on the page Markdown before it is stored.
 The Telegram initData signature must be valid. The reader must be the person
 who asked, and still a member of the chat the answer came from, so a page from a
 group opens for its asker only, like a private chat page, except a page made by the Mini App's Post to chat, which opens for any current member of the target group holding at least its rank.
-The reader must hold at least the access rank the answer was given under. Every
+The reader must hold at least the access rank the answer was given under. An
+answer drawn from the page of a group, by a follow-up or a thread at any distance,
+stays bound to that group (`origin_chat_id` on its page and its row): its page
+opens, and it is followed up on, starts a thread or is posted, only for a current
+member of that group. While the page's conversation is deleted the page is missing
+everywhere, and back after the undo. Every
 refusal is the same 403 `{"state":"not_available"}`.
 
 **Ranks.** Every bot answer row stores its rank: member, officer (answered on
@@ -700,7 +706,8 @@ Rais for an update." Anyone else gets the common 403. Tombstones are kept 180
 days. Chat history rows keep only the summary and the page id, never the
 details. A page is stored as long as a thread of anybody that started from it
 stands, or its delete can be undone. Past its 30 days it opens only for a person
-with a standing thread of their own from it, and only while the page's access
+with a standing thread of their own from it, until 180 days after the last
+message of that thread or of one under its short answers, and only while the page's access
 rule still lets them in; a page
 drawn from other chats keeps its 30 days whatever thread it has. A page of a
 separate conversation that neither a message nor a thread names is deleted an
@@ -787,7 +794,11 @@ routes take them. Code: `src/web/conversations.ts`.
   page by its own access rule, a short answer as its own history shows it. So a
   group's reader may start a private thread from a posted page. When the answer is
   proven gone or closed, the person gets 410 `{ state: "removed" }`; while Telegram
-  cannot be asked, the 503 `busy`.
+  cannot be asked, the 503 `busy`. A thread under threads is checked at every level,
+  all of them on one set of lookups per check.
+- A thread is stored only while the answer, the page and the conversation it starts
+  from stand. A delete or a removal at the same moment either refuses the thread or
+  takes it along.
 - A thread under a chat summary, or under an answer in such a thread, is itself drawn
   from that summary: its answers are kept on summary pages, `history` shows them as
   pages and marks the thread with `summary: true` in `conversation`, a later
@@ -812,13 +823,14 @@ except the list, which takes the known one:
 | `conversations` | none | the newest 200 by last message: `{ conversations: [{ id, kind, title, at, unread, parent?, pageId?, messageId? }] }`. A thread whose answer closed is listed and says so when opened. |
 | `rename` | `conversation`, `title` | `{ conversation, title }`. 1 to 60 characters on one line, control characters left out; anything else is a 400. |
 | `delete` | `conversation` | `{ state: "deleted" }`. Every thread under it goes with it. |
-| `restore` | `conversation` | `{ state: "restored" }` within 10 minutes of the delete: exactly what that delete took. Later, or while the chat above it is deleted, the common 403. |
+| `restore` | `conversation` | `{ state: "restored" }` within 10 minutes of the delete: exactly what that delete took. Later, while the chat above it is deleted, or when it holds no message (its first question was withdrawn), the common 403. |
 | `remove` | `message`, `conversation?` | `{ removed: [ids] }`. An answer, or a question with its answers. |
 
 - A deleted conversation is out of every read at once. A sweep every minute removes
   it for good, with its messages and pages, once the 10 minutes are over.
 - A removal is final. It takes the page of the answer, every quote of it and every
-  thread started from it, and works in the main chat too. A send still running for
+  thread started from it, and works in the main chat too. A reply stored after it
+  keeps the id of the answer it names and no quote. A send still running for
   a removed question stores nothing and gets the common 403, and so does a retry of
   a send whose question or answer was removed.
 - Telegram is never changed: a message removed from the main chat stays in the
@@ -829,7 +841,8 @@ except the list, which takes the known one:
 **Post to chat.** The poster picks a group they are in now. Only a plain
 member's member-rank answer may go to a members group. Officer or exec answers,
 and pages that need officer access, go only to exec groups. Tier, membership and
-group are rechecked before every Telegram send attempt. The limit is 10 posts
+group are rechecked before every Telegram send attempt, and so is membership of the
+group whose page the answer was drawn from. The posted copy belongs to its new group alone. The limit is 10 posts
 per 10 minutes per person.
 
 **Logs.** Logs carry ids, status and counts, never answer text, initData or
@@ -1538,7 +1551,7 @@ A person asks Rais, in their private chat on Telegram, about a file posted in a 
 - Group and web chat: nothing is forwarded, Rais says that this works in the private chat.
 - A file that cannot be had gets one fixed line and no summary: message deleted, forwarding forbidden, Rais no longer in the group, Telegram failure (a forward is never repeated after a 429), over the size or page limit, unreadable type.
 - Recent files: per private conversation up to 5 files (opened from a group, or sent or forwarded by the person) stay in process memory for one hour, for at most 500 conversations. A later message uses them without a reply and without a second forward.
-- A page made from such an answer stores the source chat (`answer_pages.source_chat_ids`, additive and nullable) and opens only for a reader who may read that chat, including the page of a follow-up and a page made by Post to chat. Posting such a page needs the same access.
+- A page made from such an answer stores the source chat (`answer_pages.source_chat_ids`, additive and nullable) and opens only for a reader who may read that chat, including the page of a follow-up and a page made by Post to chat. Posting such a page needs the same access. The group whose page an answer was drawn from is not a source chat: it is kept apart in `origin_chat_id` (see "Answer pages and the Mini App chat").
 - A follow-up typed while an answer is made from a file that `open_chat_file` or `read_google_file` brought in is an ordinary turn: it is not framed against that answer, and its own answer is always sent.
 - Logs carry ids, kind, size and outcome, never a name, caption or content.
 
@@ -1550,7 +1563,7 @@ Limits:
 - A copy of the file that the person forwards to Rais again counts as their own file, with no source chat.
 - A later ordinary turn sees Rais's earlier answer in the recent messages of the private chat, also when it was drawn from a group's file, as it does after a forwarded file.
 - Web search stays offered after a group's file is opened, as it is with a forwarded file.
-- After a rollback to code without this feature, pages made from group files open without the check of the source chat.
+- After a rollback to code without this feature, pages made from group files open without the check of the source chat. For `origin_chat_id` and for separate conversations `docs/DEPLOY.md` has the steps to take first.
 - A reply to the copy Rais forwarded is answered only while the file is in the recent list. After one hour or a restart the source chat of the copy is not known, the forward origin does not reliably name it, and Rais asks to find the file again. This applies to any message a bot forwarded into the private chat.
 
 ## Code questions
@@ -1672,7 +1685,8 @@ Prisma models (message content only in `ChatMessage` and `SavedFact`, see
   the discussion memory, 180 days; `SavedFact` (table `saved_facts`): the facts
   execs saved from conversations, kept until deleted. Both are described under
   "Discussion memory". `ChatMessage.conversationId` is null in the main chat and
-  in every group row.
+  in every group row. `ChatMessage.originChatId` and `AnswerPage.originChatId` name
+  the group whose page an answer was drawn from, null for every other row.
 - `Conversation` (table `conversations`): a private conversation besides the
   main chat, which has no row here. Id, Telegram user id, kind (`chat`, or
   `thread` when started from an answer), title, the answer page, message and

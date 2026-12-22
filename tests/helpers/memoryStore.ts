@@ -1915,7 +1915,11 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     const page = this.answerPages.get(id);
     if (page === undefined || this.isDeleted(page.conversationId)) return Promise.resolve(null);
     const { conversationId: _conversationId, ...shown } = structuredClone(page);
-    const dates = [...this.conversations.values()].filter((row) => row.userId === readerId && row.originPageId === id && row.deletedAt === null).map((row) => row.lastMessageAt.getTime());
+    const own = [...this.conversations.values()].filter((row) => row.userId === readerId && row.deletedAt === null);
+    const threads = own.filter((row) => row.originPageId === id);
+    // As the database: the threads from short answers under them count too.
+    for (const above of threads) threads.push(...own.filter((row) => row.originPageId === null && row.parentConversationId === above.id));
+    const dates = threads.map((row) => row.lastMessageAt.getTime());
     return Promise.resolve({ ...shown, ...(dates.length === 0 ? {} : { threadAt: new Date(Math.max(...dates)) }) });
   }
 

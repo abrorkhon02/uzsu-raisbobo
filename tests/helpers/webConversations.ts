@@ -3,7 +3,7 @@ import { afterAll, afterEach, expect } from 'vitest';
 import type { AccessRegister } from '../../src/accessRegister';
 import type { Transcriber } from '../../src/model/transcribe';
 import type { AnswerPage, Conversation, ConversationId } from '../../src/store/types';
-import type { Raw } from './answerPageWeb';
+import { send, type Raw } from './answerPageWeb';
 import { post, signed, startChatServer, type ChatServerOptions, type Started } from './chatWeb';
 import { text } from './fakeModel';
 import { GROUP_ID, testPrisma, TG, usingPrisma, type Harness } from './harness';
@@ -67,6 +67,13 @@ export const outcome = (res: Raw): [number, unknown] => [res.status, JSON.parse(
 export const call = ({ h, port }: Started, action: string, body: object, userId = AMINA): Promise<Raw> => post(port, action, { initData: signed(h, userId), ...body });
 
 export const ask = (started: Started, question: string, body: object = {}, userId = AMINA): Promise<Raw> => call(started, 'send', { text: question, clientId: 'client-0001', ...body }, userId);
+
+/** Opens an answer page as its reader does; the server serves pages when started with `pages`. */
+export const open = ({ h, port }: Started, pageId: string, userId = AMINA): Promise<Raw> =>
+  send(port, 'POST', `/api/answers/${pageId}`, JSON.stringify({ initData: signed(h, userId) }), { 'content-type': 'application/json' });
+
+/** A model answer long enough for a page of its own. */
+export const long = (words: string): ReturnType<typeof text> => text(`${words}\n---details---\n${Array.from({ length: 24 }, (_, i) => `- Note ${i}: padding that keeps the details long`).join('\n')}`);
 
 export interface Answered {
   question: { id: number };
