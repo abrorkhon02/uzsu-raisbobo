@@ -161,3 +161,12 @@ body{margin:0;background:var(--bg);color:var(--text);font:400 17px/27px var(--sa
 .rb.sk .c3{height:176px;margin-top:var(--s4)}
 @keyframes pulse{from{opacity:.55}to{opacity:1}}
 @media (prefers-reduced-motion:reduce){.rb.sk .b{animation:none}}
+
+/* Wider windows: the column stops at 960 px and running text at 720 px, centred in it; tables and code take it whole. The
+   composer is as wide as the column. */
+@media (min-width:560px){
+  .rb{padding-inline:max(24px,50% - 480px)}
+  .rb.sk{padding-inline:max(24px,50% - 360px)}
+  .rb:not(.center,.sk)>:is(h1,.by,.src,.gone),.rb :is(.rais,.card)>:not(.tbl,pre){max-width:720px;margin-inline:auto}
+  .composer{padding-inline:max(20px,50% - 484px,612px - 100%)}
+}
