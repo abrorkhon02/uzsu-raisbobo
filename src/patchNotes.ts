@@ -315,6 +315,16 @@ export const PATCH_NOTES: readonly PatchNote[] = [
     title: 'Chat summaries as pages',
     items: ['Ask Rais in private to sum up a group chat and he puts the whole summary on a page you can read, ask about and come back to for 30 days. Only you can open it.'],
   },
+  {
+    id: '2026-12-22-11',
+    version: '0.28',
+    date: '2026-12-22',
+    title: 'iPhone photos and shorter long messages',
+    items: [
+      'Send Rais photos straight from an iPhone, in the Rais chat or in Telegram. The HEIC format works now.',
+      'A long message of yours now shows its first lines in the Rais chat. Tap Show more to see all of it.',
+    ],
+  },
 ];
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] as const;

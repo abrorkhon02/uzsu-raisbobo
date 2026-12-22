@@ -129,7 +129,7 @@ export const lines = {
     '📄 I could not count the pages of that PDF, so I cannot read it. Send a plainer one.',
   ],
   fileUnsupported: [
-    'I read photos, images (JPEG, PNG, GIF, WebP), PDFs, spreadsheets, documents, slides and text files. That file is none of these.',
+    'I read photos, images (JPEG, PNG, GIF, WebP, HEIC), PDFs, spreadsheets, documents, slides and text files. That file is none of these.',
   ],
   fileTooBig: [
     `📄 That file is over ${MAX_TEXT_FILE_BYTES / (1024 * 1024)} MB. Send a smaller one.`,

@@ -238,12 +238,12 @@ describe('chat files: files read into text', () => {
     expect(Object.fromEntries(onPage.TEXT_FORMATS)).toEqual(Object.fromEntries(serverRead));
   });
 
-  it('offers exactly the endings the server reads in the file picker', async () => {
+  it('offers HEIC and exactly the endings the server reads into text in the file picker', async () => {
     const page = await open();
 
     const endings = page.byId('pick-file').getAttribute('accept')!.split(',').filter((entry) => entry.startsWith('.'));
 
-    expect(endings.sort()).toEqual(serverRead.map(([ending]) => `.${ending}`).sort());
+    expect(endings.sort()).toEqual(['.heic', '.heif', ...serverRead.map(([ending]) => `.${ending}`)].sort());
   });
 
   const LINES: Record<string, string> = {
@@ -300,13 +300,120 @@ describe('chat files: files read into text', () => {
     ['.env.txt', 'text/plain', 'Key files are never read'],
     ['photos.zip', 'application/zip', 'Can’t open archives'],
     ['setup.exe', '', 'Can’t read this kind of file'],
-    ['clip.heic', 'image/heic', 'Can’t read this kind of file'],
+    ['clip.avif', 'image/avif', 'Can’t read this kind of file'],
   ])('refuses %s of type "%s" without sending it', async (name, type, line) => {
     const page = await open();
 
     await choose(page, chosen(name, type));
 
     expect([chips(page), FakeXhr.sent.length]).toEqual([[[name, line]], 0]);
+  });
+});
+
+describe('chat files: HEIC photos', () => {
+  const heic = (name = 'IMG_1.HEIC', type = 'image/heic', size = 3 * MB): Chosen => ({ name, type, size });
+  /** Whether this browser draws HEIC; called once per photo it is asked about, with what decides it. */
+  function browser(decode: () => Promise<void>): void {
+    vi.stubGlobal('Image', class {
+      src = '';
+      decode = decode;
+    });
+  }
+  const pictures = (page: Page) => page.byId('tray').querySelectorAll('img').map((node) => node.getAttribute('src'));
+
+  it.each([
+    ['with its type', heic()],
+    ['without a type, as many browsers give it', heic('IMG_1.HEIC', '')],
+    ['with the longer ending', heic('IMG_1.heif', 'image/heif')],
+  ])('go up %s and stay a tile where the browser cannot draw them', async (_name, file) => {
+    browser(() => Promise.reject(new Error('cannot be decoded')));
+    const page = await open();
+
+    await choose(page, file);
+
+    expect([chips(page), FakeXhr.sent.length, pictures(page), released]).toEqual([[[file.name, 'HEIC · 3 MB']], 1, [], ['blob:test/1']]);
+  });
+
+  it('are shown as a picture where the browser draws them', async () => {
+    browser(() => Promise.resolve());
+    const page = await open();
+
+    await choose(page, heic());
+
+    expect([chips(page), pictures(page), released]).toEqual([[['IMG_1.HEIC', 'HEIC · 3 MB']], ['blob:test/1'], []]);
+  });
+
+  it('are shown in the bubble of a question that was sent before the browser had drawn them', async () => {
+    let drawn = (): void => undefined;
+    browser(() => new Promise((resolve) => (drawn = resolve)));
+    const page = await open({ send: [new Promise(() => undefined)] });
+    const shots = () => lastMine(page).querySelectorAll('img').map((node) => node.getAttribute('src'));
+    await choose(page, heic());
+    await took(0);
+    await submit(page, 'What is it?');
+    const before = [tiles(lastMine(page)), shots()];
+
+    drawn();
+    await flush();
+
+    expect([before, tiles(lastMine(page)), shots(), released]).toEqual([[[['IMG_1.HEIC', 'HEIC · 3 MB']], []], [], ['blob:test/1'], []]);
+  });
+
+  it('do not come back when they were removed before the browser had drawn them', async () => {
+    let drawn = (): void => undefined;
+    browser(() => new Promise((resolve) => (drawn = resolve)));
+    const page = await open();
+    await choose(page, heic());
+    await press(page, 'Cancel upload of IMG_1.HEIC');
+
+    drawn();
+    await flush();
+
+    expect([chips(page), released]).toEqual([[], ['blob:test/1']]);
+  });
+
+  it('let go of the picture when the server refused them before the browser had drawn them', async () => {
+    let drawn = (): void => undefined;
+    browser(() => new Promise((resolve) => (drawn = resolve)));
+    const page = await open();
+    await choose(page, heic());
+    await answer(0, 422, { state: 'file_refused', reason: 'type', bytes: 1 });
+
+    drawn();
+    await flush();
+
+    expect([chips(page), pictures(page), released]).toEqual([[['IMG_1.HEIC', 'Can’t read this kind of file']], [], ['blob:test/1']]);
+  });
+
+  it('may have exactly 20 MB, and one of a byte more stays on the device', async () => {
+    browser(() => Promise.reject(new Error('cannot be decoded')));
+    const page = await open();
+
+    await choose(page, heic('a.heic', 'image/heic', 20 * MB));
+    await press(page, 'Cancel upload of a.heic');
+    await choose(page, heic('b.heic', 'image/heic', 20 * MB + 1));
+
+    expect([FakeXhr.sent.length, chips(page)]).toEqual([1, [['b.heic', '20.1 MB · limit 20 MB']]]);
+  });
+
+  it('are taken when they are pasted or dropped', async () => {
+    browser(() => Promise.reject(new Error('cannot be decoded')));
+    const page = await open();
+
+    fire(page.byId('text'), 'paste', { clipboardData: { files: [heic('a.heic')], getData: () => '' } } as never);
+    await flush();
+    fire(list(page), 'drop', { dataTransfer: { types: ['Files'], files: [heic('b.heic')] } } as never);
+    await flush();
+
+    expect(chips(page)).toEqual([['a.heic', 'HEIC · 3 MB'], ['b.heic', 'HEIC · 3 MB']]);
+  });
+
+  it('are offered by the file picker and not by the photo picker or the camera, where the phone converts them', async () => {
+    const page = await open();
+
+    const offers = ['pick-file', 'pick-photo', 'pick-camera'].map((id) => page.byId(id).getAttribute('accept')!.includes('heic'));
+
+    expect(offers).toEqual([true, false, false]);
   });
 });
 

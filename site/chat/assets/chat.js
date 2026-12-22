@@ -5,9 +5,9 @@
 import { applyTheme, caller, centered, el, icon } from './common.js?v=591fdc922a10';
 import { hostOf, link, mount as mountTree, parseInline, readBlocks, takeSources, textOf } from './markdown.js?v=363430f8be31';
 import { DRAFT_KEY, MAX_MESSAGE_ID, MAX_QUOTE_CHARS, MAX_TEXT_CHARS, MIN_MESSAGE_ID, PAGE_ID, STARTED_KEY, markFromChat, sessionStore, takeFollowUp } from './handoff.js?v=3732c1d73aec';
-import { bubbleFiles, fileRecord, goesAlong, paintProgress, refusalLine, refusalOf, splitStored, uploadLine, uploadRequest } from './files.js?v=fd2420573105';
+import { bubbleFiles, fileRecord, goesAlong, HEIC, paintProgress, refusalLine, refusalOf, splitStored, uploadLine, uploadRequest } from './files.js?v=52c59550b398';
 import { longTexts } from './fold.js?v=ca1d6df7c2f4';
-import { attachMenu, trayDrawing } from './attach.js?v=d2de9ee2c1af';
+import { attachMenu, trayDrawing } from './attach.js?v=91f564fd8068';
 import { asksElsewhere, byAge, mergeRows, printed, watchChanges } from './sync.js?v=13618a238380';
 import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRequest, voiceRow } from './voice.js?v=be37fe3af920';
 
@@ -457,6 +457,25 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     settle(file, status, body);
   };
 
+  /** Shows a chosen picture. A HEIC photo stays a tile unless this browser turns out to draw it, which only Apple's do. */
+  const preview = async (file, blob) => {
+    const url = urls.createObjectURL(blob);
+    if (file.format === HEIC) {
+      try {
+        const image = new globalThis.Image();
+        image.src = url;
+        await image.decode();
+      } catch {
+        return urls.revokeObjectURL(url);
+      }
+      // It may have been removed or refused meanwhile.
+      if (!goesAlong(file) || !allFiles(state).includes(file)) return urls.revokeObjectURL(url);
+    }
+    file.url = url;
+    pictures.add(url);
+    if (file.format === HEIC) set({ tray: [...state.tray], rows: [...state.rows] });
+  };
+
   /** The question whose files still go up, as the composer's message it was; null when none waits. */
   const unsent = () => (state.pending?.uploading === true ? { text: state.pending.text, reply: bars.get(state.pending.reply) ?? null, pageId: null } : null);
 
@@ -473,10 +492,7 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
       const held = [...tray.filter(goesAlong), ...sentFiles(), ...(state.failed === null ? [] : filesOn(state.failed.localId))];
       const refusal = refusalOf(file, held);
       if (refusal === null) {
-        if (file.kind === 'image') {
-          file.url = urls.createObjectURL(blob);
-          pictures.add(file.url);
-        }
+        if (file.kind === 'image') void preview(file, blob);
         started.push(file);
       } else Object.assign(file, { status: 'error', error: refusalLine(refusal, file.size), blob: null });
       tray.push(file);

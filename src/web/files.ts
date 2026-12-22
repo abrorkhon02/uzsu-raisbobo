@@ -2,7 +2,7 @@ import type { Readable } from 'node:stream';
 import type { AnswerTurnDeps } from '../bot/answerTurn';
 import { checkFile, claimOf, fileLabel, maxFileBytes, uploadedFile, type CheckedFile, type FileRefusal, type UploadedFile } from '../bot/attachments';
 import { BURST_MAX_FILES } from '../bot/bursts';
-import { refusedByName } from '../files';
+import { MAX_JPEG_BYTES, refusedByName } from '../files';
 import { imageTypeOf, MAX_IMAGE_BYTES, MAX_PDF_BYTES, MAX_TURN_BYTES } from '../model/files';
 import { readBody } from './rawBody';
 
@@ -14,7 +14,7 @@ export const WAITING_MAX_BYTES = 80 * 1024 * 1024;
 interface Waiting {
   userId: number;
   fileId: string;
-  /** Size of the file as it was sent, which counts towards the person's limit; 0 until `reserve`. */
+  /** Size of the file as it was sent, or as the model gets it when a picture grew; counts towards the person's limit; 0 until `reserve`. */
   bytes: number;
   /** The memory it takes, which counts towards everyone's cap: all of the file until it is read, then what is kept of it. */
   room: number;
@@ -54,14 +54,14 @@ export class WaitingFiles {
     return entry;
   }
 
-  /** Takes room for the file about to arrive; why there is none, or null once it is taken. */
+  /** Takes room for the file about to arrive, in place of what the upload had before; why there is none, or null once it is taken. */
   reserve(upload: Waiting, bytes: number): FileRefusal | 'busy' | null {
     this.prune();
     let everyone = bytes;
     let own = bytes;
     let count = 1;
     for (const entry of this.entries.values()) {
-      if (entry.bytes === 0) continue;
+      if (entry === upload || entry.bytes === 0) continue;
       everyone += entry.room;
       if (entry.userId !== upload.userId) continue;
       own += entry.bytes;
@@ -75,9 +75,10 @@ export class WaitingFiles {
     return null;
   }
 
-  /** Puts the arrived file in the room taken for it, gives back what it does not need and starts its wait. */
-  fill(upload: Waiting, file: UploadedFile): void {
+  /** Puts the arrived file, `sent` bytes as it came, in the room taken for it, gives back what it does not need and starts its wait. */
+  fill(upload: Waiting, file: UploadedFile, sent: number): void {
     upload.file = file;
+    upload.bytes = file.kind === 'image' ? Math.max(sent, file.bytes.byteLength) : sent;
     // A character of a string takes up to two bytes.
     upload.room = file.kind === 'text' ? file.text.length * 2 : file.bytes.byteLength;
     upload.until = this.now() + WAIT_MS;
@@ -168,13 +169,13 @@ interface FileFacts {
   kind: CheckedFile['kind'];
   bytes: number;
   pages?: number;
-  /** What a file read into text is, such as XLSX. */
+  /** What a file read into text is, such as XLSX, or what a picture was made from. */
   format?: string;
 }
 
 /** What an upload came to. */
 export type UploadOutcome =
-  | { kind: 'ok'; body: FileFacts & { fileId: string; name: string }; file: FileFacts & { characters?: number } }
+  | { kind: 'ok'; body: FileFacts & { fileId: string; name: string }; file: FileFacts & { characters?: number; pixels?: number } }
   | { kind: 'refused' }
   | { kind: 'details' }
   | { kind: 'limited' }
@@ -237,18 +238,28 @@ async function admitUpload(deps: UploadDeps, userId: number, input: UploadInput,
   if (signal.aborted) return { kind: 'files_gone' };
   if (bytes === null) return { kind: 'bad_request', status: 400 };
   if ('reason' in bytes) return { kind: 'file_refused', refusal: bytes };
-  const checked = await checkFile(claimOf(bytes, sentName), bytes, tier === 'exec' ? 'exec' : 'member', { person: userId, logger: deps.logger, signal });
+  const claim = claimOf(bytes, sentName);
+  // The JPEG of a small HEIC photo may be larger than the photo, and only the bytes tell that it is one.
+  const noRoomToGrow = claim.kind === 'heic' ? deps.waiting.reserve(upload, Math.max(length, MAX_JPEG_BYTES)) : null;
+  if (noRoomToGrow === 'busy') return { kind: 'busy' };
+  if (noRoomToGrow !== null) return { kind: 'file_refused', refusal: noRoomToGrow };
+  const checked = await checkFile(claim, bytes, tier === 'exec' ? 'exec' : 'member', { person: userId, logger: deps.logger, signal });
   if (signal.aborted) return { kind: 'files_gone' };
   if ('reason' in checked) return { kind: 'file_refused', refusal: checked };
   const name = fileLabel(sentName);
-  deps.waiting.fill(upload, uploadedFile(checked, name, bytes));
+  deps.waiting.fill(upload, uploadedFile(checked, name, bytes), length);
   const file: FileFacts = {
     kind: checked.kind,
     bytes: length,
     ...(checked.kind === 'pdf' && checked.pages > 0 ? { pages: checked.pages } : {}),
     ...(checked.kind === 'text' ? { format: checked.format } : {}),
+    ...(checked.kind === 'image' && checked.source !== undefined ? { format: checked.source.format } : {}),
   };
-  const logged = checked.kind === 'text' ? { ...file, characters: checked.text.length } : file;
+  const logged = {
+    ...file,
+    ...(checked.kind === 'text' ? { characters: checked.text.length } : {}),
+    ...(checked.kind === 'image' && checked.source !== undefined ? { pixels: checked.source.pixels } : {}),
+  };
   return { kind: 'ok', body: { fileId: upload.fileId, name, ...file }, file: logged };
 }
 
