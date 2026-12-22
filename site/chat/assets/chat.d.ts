@@ -94,7 +94,7 @@ export interface ChatReplyDraft {
 }
 
 export interface ChatState {
-  phase: 'loading' | 'ready' | 'blocked' | 'failed';
+  phase: 'loading' | 'ready' | 'blocked' | 'removed' | 'failed';
   rows: ChatRow[];
   hasMore: boolean;
   olderBusy: boolean;
@@ -162,6 +162,8 @@ export interface ChatController {
   load(): Promise<void>;
   /** Merges in what changed elsewhere; false when the check failed. */
   sync(): Promise<boolean>;
+  /** A line above the composer that passes by itself. */
+  notify(text: string): void;
   loadOlder(): Promise<void>;
   send(text: string, pageId?: string | null): Promise<void>;
   holdSend(): void;
@@ -219,7 +221,7 @@ export interface Screen {
 export const AVATAR_SRC: string;
 /** The longest quote a reply carries, after trimming. */
 export const MAX_QUOTE_CHARS: number;
-export function createChat(deps: { api: ChatApi; newId: () => string; now: () => Date; urls?: { createObjectURL(blob: Blob): string; revokeObjectURL(url: string): void }; fits?: (text: string) => boolean; blank?: () => boolean; held?: () => boolean }): ChatController;
+export function createChat(deps: { api: ChatApi; newId: () => string; now: () => Date; urls?: { createObjectURL(blob: Blob): string; revokeObjectURL(url: string): void }; fits?: (text: string) => boolean; blank?: () => boolean; held?: () => boolean; fileKey?: () => number }): ChatController;
 export function view(state: ChatState, ctx: ViewContext): Screen;
 export function formatStamp(iso: string, ctx: ViewContext): string;
 export function titleOf(markdown: string): string;

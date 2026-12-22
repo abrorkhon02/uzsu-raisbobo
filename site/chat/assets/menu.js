@@ -1,9 +1,9 @@
 // How the reader moves between conversations: the title at the top, the menu at the side, the two actions of a chat or
 // a thread, and the one Undo after a delete. It draws what the store holds; showing a conversation is chat.js's work.
 
-import { icon } from './common.js';
-import { isUsed, titleFor, whenLabel } from './conversations.js';
-import { mount } from './markdown.js';
+import { icon } from './common.js?v=591fdc922a10';
+import { isUsed, titleFor, whenLabel } from './conversations.js?v=bd3c77483202';
+import { mount } from './markdown.js?v=363430f8be31';
 
 const SEARCH_ABOVE = 8;
 const HOLD_MS = 450;
@@ -281,6 +281,7 @@ export function navigation({ root, store, webApp, avatar, ctx, reduced, current,
     popslot.replaceChildren();
     if (renaming?.where === 'menu') renaming = null;
     menubtn.setAttribute('aria-expanded', 'false');
+    stage.inert = composer.inert = false;
     draw();
     if (refocus) focus(menubtn);
     syncBack();
@@ -402,8 +403,9 @@ export function navigation({ root, store, webApp, avatar, ctx, reduced, current,
     if (open) drawDrawer();
     drawToast();
     // While the menu is open the rest of the page takes neither taps nor focus.
-    for (const node of [menubtn, who, chattl, newchat, renok, stage]) node.inert = open;
-    if (open) composer.inert = true;
+    for (const node of [menubtn, who, chattl, newchat, renok]) node.inert = open;
+    // The list and the composer belong to the chat, which closes them for its own sheet; `closeMenu` gives them back.
+    if (open) stage.inert = composer.inert = true;
   }
 
   const leaveForAnother = () => {

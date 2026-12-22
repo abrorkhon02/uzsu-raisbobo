@@ -41,6 +41,31 @@ html[data-scheme="dark"] .ui{--bg:#121212;--ground:#000000;--text:#ededed;--surf
 .ib:active{background:var(--box);transform:scale(.97)}
 .ib.posted{color:var(--accent);cursor:default}
 @media (hover:hover) and (pointer:fine){.ib:hover{background:var(--box)}}
+.hdr button{pointer-events:auto}
+.hdr .nav-l{grid-row:1;grid-column:1}
+.hdr .nav-r{grid-row:1;grid-column:3}
+.hdr>.who,.hdr>.title{grid-row:1}
+.hdr .who[hidden],.hdr .title[hidden],.hdr .ib[hidden]{display:none}
+.ib.lg{width:44px;height:44px;border-radius:50%}
+.ib.lg::after{inset:0}
+.hdr .ib .nd{position:absolute;right:8px;top:9px;box-shadow:0 0 0 2px var(--ground)}
+.nd{display:inline-block;flex:none;width:8px;height:8px;border-radius:50%;background:var(--accent)}
+/* The lock screen of a reader without access keeps the plain header. */
+.ui.blocked .hdr .ib{display:none}
+
+/* Header of a separate chat: its title in the pill that carries "Rais" in the main chat */
+.title{grid-column:2;display:grid;grid-template-columns:minmax(0,1fr);justify-items:center;min-width:0;pointer-events:none}
+.title>*{pointer-events:auto}
+.hdr .who.chattl{grid-column:1;grid-template-columns:minmax(0,1fr);align-content:center;min-width:0;max-width:100%;height:44px;padding:0;border:0;background:none;color:inherit;cursor:pointer}
+.chattl .nm{min-width:0;max-width:100%;height:32px;margin-top:0;border-radius:16px}
+.who.chattl .nm{gap:2px;margin-top:0;height:32px;border-radius:16px;padding:0 8px 0 14px}
+.chattl .nm span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.chattl .nm svg{flex:none}
+.hdr .who.chattl:active{transform:scale(.97)}
+.hdr .who.chattl.plain{cursor:default;transform:none}
+.who.chattl.plain .nm{padding:0 14px}
+.hdr .rin{align-self:center;width:100%;height:36px;margin-top:4px}
+
 /* Copy icon: copy and check stacked, cross-fading in place on copy and on reset */
 .icw{position:relative;display:grid;place-items:center;width:20px;height:20px}
 .icw svg{grid-area:1/1}
@@ -488,6 +513,70 @@ p.note{position:absolute;z-index:6;left:0;right:0;bottom:100%;margin-inline:auto
 .spin{flex:none;width:18px;height:18px;border-radius:50%;border:2px solid currentColor;border-right-color:transparent;animation:spin .7s linear infinite}
 @keyframes spin{to{transform:rotate(360deg)}}
 
+/* Menu: the drawer with the main chat first, then chats, then threads */
+.navscrim{cursor:default}
+.scrim[hidden],.drawer[hidden]{display:none}
+.drawer{position:absolute;top:0;bottom:0;left:0;z-index:5;width:min(312px,86%);display:flex;flex-direction:column;overflow:hidden;padding:var(--s3) var(--s3) var(--safe);background:var(--ground);box-shadow:0 0 32px rgba(0,0,0,.35);font-family:var(--sans)}
+.search{flex:none;display:flex;align-items:center;gap:var(--s2);height:44px;margin-bottom:var(--s2);padding:0 14px;border-radius:22px;background:var(--surface);box-shadow:inset 0 0 0 1px var(--edge);color:var(--muted)}
+.search input{flex:1;min-width:0;height:100%;padding:0;border:0;background:none;color:var(--text);font:400 17px/24px var(--sans);outline:0}
+.search input::placeholder{color:var(--muted);opacity:1}
+.ui .search input{font-size:17px}
+.ui .search input:focus-visible{outline:0}
+.search:focus-within{box-shadow:inset 0 0 0 2px var(--accent)}
+.search input::-webkit-search-cancel-button{display:none}
+.search .sx{position:relative;display:grid;place-items:center;flex:none;width:28px;height:28px;margin-right:-6px;padding:0;border:0;border-radius:50%;background:none;color:var(--muted);cursor:pointer}
+.search .sx::after{content:"";position:absolute;inset:-8px}
+.mainrow{display:flex;align-items:center;gap:10px;flex:none;width:100%;height:48px;padding:0 var(--s3);border:0;border-radius:16px;background:none;text-align:left;cursor:pointer}
+.ui .mainrow{color:var(--text);font:500 17px/24px var(--sans)}
+.mainrow.on{background:var(--surface)}
+.dlist{flex:1;min-height:0;overflow-x:hidden;overflow-y:auto;padding-bottom:var(--s3);scrollbar-width:none;overscroll-behavior:contain}
+.dlist::-webkit-scrollbar{display:none}
+.dlist .dg{position:sticky;top:0;z-index:2;margin:0;padding:var(--s4) var(--s3) var(--s1);background:var(--ground);color:var(--muted);font:600 13px/18px var(--sans)}
+.dlist ul{list-style:none;margin:0;padding:0}
+.trow{position:relative;border-radius:16px}
+.trow.on,.trow.held{background:var(--surface)}
+.trow .row{display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-items:center;column-gap:8px;width:100%;height:44px;padding:0 var(--s3);border:0;border-radius:16px;background:none;text-align:left;cursor:pointer;-webkit-touch-callout:none;user-select:none;-webkit-user-select:none}
+.ui .trow .row{color:var(--text);font:400 17px/44px var(--sans)}
+.trow .rt{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.trow.th .row{grid-template-columns:auto minmax(0,1fr) auto auto}
+.trow .row>svg{color:var(--muted)}
+.trow .nd{grid-column:2}
+.trow .rm2{grid-column:3;justify-self:end;color:var(--muted);font:400 13px/18px var(--sans);font-variant-numeric:tabular-nums;white-space:nowrap}
+.trow.th .nd{grid-column:3}
+.trow.th .rm2{grid-column:4}
+.trow.new .rt{font-weight:700}
+.rowx{position:absolute;right:2px;top:4px;display:grid;place-items:center;width:40px;height:36px;padding:0;border:0;border-radius:12px;background:var(--surface);cursor:pointer;opacity:0;pointer-events:none}
+.ui .rowx{color:var(--text)}
+.rowx::after{content:"";position:absolute;inset:-4px 0}
+.trow:focus-within .rowx{opacity:1;pointer-events:auto}
+.trow:focus-within .rm2{visibility:hidden}
+@media (hover:hover) and (pointer:fine){.trow:hover,.mainrow:hover{background:var(--surface)}.trow:hover .rowx{opacity:1;pointer-events:auto}.trow:hover .rm2{visibility:hidden}}
+.none{margin:0;padding:var(--s6) var(--s3);color:var(--muted);text-align:center;font:400 15px/22px var(--sans)}
+.rin{display:block;min-width:0;height:36px;padding:0 var(--s3);border:0;border-radius:12px;background:var(--ground);box-shadow:inset 0 0 0 2px var(--accent)}
+.ui .rin{color:var(--text);font:400 17px/24px var(--sans);outline:0}
+.ren{display:flex;align-items:center;gap:2px;height:44px;padding:0 4px}
+.ren .rin{flex:1}
+
+.drawer :focus-visible{outline-offset:-2px}
+
+/* The two actions of a chat or a thread, above every screen */
+.navpop{position:absolute;inset:0;z-index:7;pointer-events:none}
+.navpop>*{pointer-events:auto}
+.navpop .moremenu{right:auto;bottom:auto;width:204px}
+.moremenu button.del,.moremenu button.del svg{color:var(--danger)}
+
+/* Undo after a delete: one place above the composer, stays until dismissed */
+.toastw{position:absolute;left:0;right:0;z-index:6;display:flex;justify-content:center;padding:0 var(--s3);pointer-events:none}
+.toast{display:flex;align-items:center;justify-content:center;gap:4px;max-width:100%;min-height:48px;padding:2px 2px 2px 16px;border-radius:24px;background:var(--raise);box-shadow:0 0 0 1px var(--edge),0 6px 16px -8px rgba(0,0,0,.45);color:var(--text);font:500 15px/20px var(--sans);pointer-events:auto}
+.toast svg{flex:none;color:var(--accent)}
+.toast span{margin-right:8px;white-space:nowrap}
+.toast button{position:relative;flex:none;height:44px;border:0;border-radius:22px;background:none;cursor:pointer}
+.ui .toast .undo{padding:0 12px;color:var(--ink);font:600 15px/20px var(--sans)}
+.toast .tx2{display:grid;place-items:center;width:44px;padding:0;color:var(--muted)}
+.toast .tx2 svg{color:var(--muted)}
+#root.toasted .msgs{padding-bottom:64px}
+#root.toasted .dlist{padding-bottom:168px}
+
 @media (prefers-reduced-motion:reduce){
   .rdot{animation:none}
   .play{transition:none}
@@ -533,5 +622,6 @@ p.note{position:absolute;z-index:6;left:0;right:0;bottom:100%;margin-inline:auto
   .go:active{transform:none}
   .icw.swap svg:first-child,.icw.swapback svg:last-child{animation:icOut .1s linear both}
   .icw.swap svg:last-child,.icw.swapback svg:first-child{animation:icIn .1s linear both}
+  .hdr .who.chattl:active{transform:none}
   .ib:active,.ab:active,.qp:active,.sug:active,.act:active,.primary:active,.qblock:active,.sh-x:active,.moremenu button:active,.ai a.open:active,.gr:not(.sk):active{transform:none}
 }

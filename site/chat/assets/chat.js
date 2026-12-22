@@ -2,16 +2,16 @@
 // that turns the state into plain node trees, and the browser glue. Answer and history text is only ever put on the
 // page through the shared Markdown module's mount (createElement and textContent), never through an HTML parser.
 
-import { applyTheme, caller, centered, el, icon } from './common.js?v=591fdc922a10';
+import { applyTheme, centered, el, icon } from './common.js?v=591fdc922a10';
 import { hostOf, link, mount as mountTree, parseInline, readBlocks, takeSources, textOf } from './markdown.js?v=363430f8be31';
 import { DRAFT_KEY, MAX_MESSAGE_ID, MAX_QUOTE_CHARS, MAX_TEXT_CHARS, MIN_MESSAGE_ID, PAGE_ID, STARTED_KEY, markFromChat, sessionStore, takeFollowUp } from './handoff.js?v=3732c1d73aec';
-import { bubbleFiles, fileRecord, goesAlong, HEIC, paintProgress, refusalLine, refusalOf, splitStored, uploadLine } from './files.js?v=52c59550b398';
+import { bubbleFiles, fileRecord, goesAlong, HEIC, paintProgress, refusalLine, refusalOf, splitStored, uploadLine } from './files.js?v=fd1ecf348cf0';
 import { longTexts } from './fold.js?v=ca1d6df7c2f4';
-import { attachMenu, trayDrawing } from './attach.js?v=91f564fd8068';
-import { chatCalls, conversationStore } from './conversations.js?v=000000000000';
-import { navigation } from './menu.js?v=000000000000';
+import { attachMenu, trayDrawing } from './attach.js?v=258a4d31968f';
+import { chatCalls, conversationStore } from './conversations.js?v=bd3c77483202';
+import { navigation } from './menu.js?v=e46dade15818';
 import { asksElsewhere, byAge, mergeRows, printed, watchChanges } from './sync.js?v=13618a238380';
-import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=be37fe3af920';
+import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=781510889d8b';
 
 export { DRAFT_KEY, FOLLOWUP_KEY, FROM_CHAT_KEY, MAX_QUOTE_CHARS, STARTED_KEY, markFromChat, takeFollowUp } from './handoff.js?v=3732c1d73aec';
 export { icon } from './common.js?v=591fdc922a10';
@@ -1538,7 +1538,7 @@ function boot() {
     const selection = document.getSelection();
     return selection !== null && !selection.isCollapsed && msgs.contains(selection.anchorNode);
   };
-  const calls = chatCalls(webApp?.initData ?? '');
+  const calls = chatCalls(webApp?.initData ?? '', (item) => store.sole(item));
   const store = conversationStore(calls);
   /** The conversation on screen, and the chat that holds it. */
   let entry = store.main;
@@ -1549,7 +1549,7 @@ function boot() {
   const watch = watchChanges(() => chat.sync(), () => hidden() || Date.now() >= signedUntil);
   const ctx = () => ({ now: new Date().toISOString(), locale: navigator.language, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone });
   /** The images a mounted tree may load: the avatar and the pictures the chat holds. */
-  const sources = () => [AVATAR_SRC, ...allFiles(chat.state).flatMap((file) => (file.url === undefined ? [] : [file.url]))];
+  const sources = () => [AVATAR_SRC, ...(chat === null ? [] : allFiles(chat.state)).flatMap((file) => (file.url === undefined ? [] : [file.url]))];
   const build = (nodes) => {
     const allowed = sources();
     return nodes.map((node) => mountTree(document, node, allowed));
@@ -2319,6 +2319,7 @@ function boot() {
     const inView = background && !before.atEnd ? rowPlaces().filter(({ bottom }) => bottom > msgs.scrollTop) : [];
     root.classList.toggle('thinking', screen.thinking);
     root.classList.toggle('gate', screen.gate);
+    root.classList.toggle('blocked', state.phase === 'blocked');
     composer.hidden = screen.gate;
 
     clearSelPop();
@@ -2545,6 +2546,12 @@ function boot() {
       stamp(item, state);
       if (item === entry) render(state);
       menu?.draw();
+      // A chat the server no longer opens, one deleted elsewhere, closes; the main chat shows its own refusal.
+      if (state.phase === 'blocked' && !item.main && !item.removed && item === entry) {
+        item.removed = true;
+        store.forget(item);
+        void show(store.main);
+      }
     });
     made.onUpload((type, value) => {
       if (item !== entry) return;
@@ -2801,7 +2808,7 @@ function boot() {
     else if (action === 'post') void chat.post();
     else if (action === 'retry') void chat.retry();
     else if (action === 'retry-targets') void chat.retryTargets();
-    else if (action === 'reload') void loadChat();
+    else if (action === 'reload') void (entry.main ? loadChat() : chat.load());
     else if (action === 'suggest') void chat.send(SUGGESTIONS[Number(id)] ?? '', null);
   };
   root.addEventListener('click', (event) => {
