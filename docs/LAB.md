@@ -58,7 +58,8 @@ The scheduled brief, mail watch and alerts, application alerts, ideas digest, me
 - The lab refuses to start when the environment, `.env` or `prisma/.env` holds a setting of the real bot, or when the database is on another machine or has no word "lab" in its name.
 - It connects to its own ports only, and to the model and speech services only when their keys are given. Its servers listen on 127.0.0.1.
 - `limitUsd` ends model calls before the spend can pass it, 20 at most. It counts per UTC day and settings file: the day's spend is kept next to that file (`<name>.spend.json`), a restart goes on counting, and `--fresh-budget` starts the day anew.
-- Speech is not counted in dollars; it is capped at 20 recordings per run.
+- Speech is not counted in dollars; it is capped at 20 recordings per UTC day and settings file, those of scripted runs included. The count is kept in the same file as the spend, so a restart goes on counting, and `--fresh-budget` starts it anew.
+- One lab at a time runs on a database: a second start on it is refused. A start that is refused (another lab, a spend file that cannot be read, a taken port) leaves the data as it was.
 - The database is emptied at a start only when it was empty at the first one or carries the mark the lab wrote then (a comment on the database).
 
 ## Driver

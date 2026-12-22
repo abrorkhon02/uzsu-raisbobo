@@ -1,6 +1,12 @@
 import { PrismaClient } from '@prisma/client';
+import { spawn, type ChildProcess } from 'node:child_process';
+import { once } from 'node:events';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer, type AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { openEmptyDatabase } from '../../lab/database';
+import { claimDatabase, migrate } from '../../lab/database';
 
 // A database of its own on the test server, dropped afterwards: the lab empties what it opens.
 
@@ -19,9 +25,14 @@ async function on<T>(url: string, work: (prisma: PrismaClient) => Promise<T>): P
 }
 
 /** Starts the lab's database as a start of the lab does, which also empties the environment. */
-async function opened(): Promise<void> {
+async function opened(migrateTo?: (databaseUrl: string) => Promise<void>): Promise<void> {
   try {
-    await (await openEmptyDatabase(address)).$disconnect();
+    const database = await claimDatabase(address, migrateTo);
+    try {
+      await database.empty();
+    } finally {
+      await database.release();
+    }
   } finally {
     Object.assign(process.env, environment);
   }
@@ -58,5 +69,101 @@ describe('the database a start of the lab empties', () => {
     await expect(opened()).rejects.toThrow(/^the database is not empty and not marked as a lab database; drop it or name an empty one$/);
     expect(await rows('kept')).toBe(1);
     expect(await rows("pg_tables WHERE schemaname = 'public'")).toBe(1);
+  });
+
+  it('is one a first start was cut off on before it finished', async () => {
+    const cutOff = async (databaseUrl: string) => {
+      await migrate(databaseUrl);
+      throw new Error('cut off');
+    };
+    await expect(opened(cutOff)).rejects.toThrow('cut off');
+    await own(ADD_USAGE);
+    await opened();
+    expect(await rows('usage_records')).toBe(0);
+  });
+});
+
+const ROOT = path.resolve(__dirname, '../..');
+
+interface Start {
+  child: ChildProcess;
+  /** Whether the lab came up; false when it ended first. */
+  ready: boolean;
+  err: () => string;
+}
+
+describe('a start of the lab that is refused', () => {
+  let folder: string;
+  let children: ChildProcess[];
+  beforeEach(() => {
+    folder = mkdtempSync(path.join(tmpdir(), 'rais-lab-db-test-'));
+    children = [];
+  });
+  afterEach(async () => {
+    await Promise.all(children.map((child) => stop(child)));
+    rmSync(folder, { recursive: true, force: true });
+  });
+
+  async function stop(child: ChildProcess): Promise<void> {
+    if (child.exitCode !== null || child.signalCode !== null) return;
+    const ended = once(child, 'exit');
+    child.kill('SIGKILL');
+    await ended;
+  }
+
+  /** Starts the lab as a tester does, on the database of this file, and waits until it is up or gone. */
+  async function start(name: string, ports: { labPort?: number } = {}): Promise<Start> {
+    const file = path.join(folder, `${name}.json`);
+    writeFileSync(file, JSON.stringify({ databaseUrl: address, labPort: 0, appPort: 0, telegramPort: 0, limitUsd: 1, ...ports }));
+    const child = spawn(process.execPath, ['--require', path.join(ROOT, 'lab/preload.cjs'), path.join(ROOT, 'lab/start.cjs'), '--scripted', '--settings', file], {
+      cwd: folder,
+      env: { PATH: process.env.PATH, HOME: folder },
+    });
+    children.push(child);
+    let out = '';
+    let err = '';
+    child.stderr.on('data', (chunk: Buffer) => (err += chunk.toString()));
+    const ready = await new Promise<boolean>((resolve) => {
+      child.stdout.on('data', (chunk: Buffer) => {
+        out += chunk.toString();
+        if (/^lab ready: /m.test(out)) resolve(true);
+      });
+      child.once('close', () => resolve(false));
+    });
+    return { child, ready, err: () => err };
+  }
+
+  const marker = () => rows("usage_records WHERE model = 'm'");
+
+  it('leaves the data of the lab that is running on the same database', { timeout: 90_000 }, async () => {
+    const first = await start('first');
+    expect(first.ready, first.err()).toBe(true);
+    await own(ADD_USAGE);
+    const second = await start('second');
+    expect({ ready: second.ready, err: second.err() }).toEqual({ ready: false, err: 'lab not started: another lab is running on this database\n' });
+    expect(await marker()).toBe(1);
+  });
+
+  it('leaves the data when the spend file is damaged', { timeout: 60_000 }, async () => {
+    await opened();
+    await own(ADD_USAGE);
+    writeFileSync(path.join(folder, 'damaged.spend.json'), '{"day":');
+    const refused = await start('damaged');
+    expect({ ready: refused.ready, err: refused.err() }).toEqual({ ready: false, err: 'lab not started: the spend file next to the settings cannot be read; start with --fresh-budget\n' });
+    expect(await marker()).toBe(1);
+  });
+
+  it('leaves the data when a port is taken', { timeout: 60_000 }, async () => {
+    await opened();
+    await own(ADD_USAGE);
+    const other = createServer();
+    await new Promise<void>((resolve) => other.listen(0, '127.0.0.1', resolve));
+    try {
+      const refused = await start('taken', { labPort: (other.address() as AddressInfo).port });
+      expect({ ready: refused.ready, err: refused.err() }).toEqual({ ready: false, err: 'lab not started: Error EADDRINUSE\n' });
+      expect(await marker()).toBe(1);
+    } finally {
+      await new Promise((resolve) => other.close(resolve));
+    }
   });
 });

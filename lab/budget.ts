@@ -2,7 +2,8 @@ import { readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { z } from 'zod';
 import type { ModelClient } from '../src/model/client';
 import { maxRequestCostMicroUsd } from '../src/model/spend';
-import { priceFor, usageCost } from '../src/model/cost';
+import { usageCost } from '../src/model/cost';
+import { MAX_PDF_PAGES, type AttachedFile } from '../src/model/files';
 import { SttError, type Transcriber } from '../src/model/transcribe';
 import type Anthropic from '@anthropic-ai/sdk';
 import { LabRefused } from './settings';
@@ -14,31 +15,45 @@ export class LabLimitReached extends Error {
   }
 }
 
-const storedSchema = z.strictObject({ day: z.string(), microUsd: z.number().int().nonnegative() });
+const storedSchema = z.strictObject({
+  day: z.string(),
+  microUsd: z.number().int().nonnegative(),
+  recordings: z.number().int().nonnegative().default(0),
+});
 
-/** The spend of one day across runs. `run` is everything the running process has spent. */
+/** The spend and the recordings of one day across runs. `run` is everything the running process has spent. */
 export interface DayBook {
   /** What the day has cost: earlier runs and this one. */
   total: (run: number) => number;
   keep: (dayTotal: number) => void;
+  /** Counts one more recording of the day, before it is sent; false when the day already has `limit` of them. */
+  takeRecording: (limit: number) => boolean;
 }
 
 const utcDay = (): string => new Date().toISOString().slice(0, 10);
 
-/** Keeps the day's spend (UTC) in a file, so that a restart goes on counting. `fresh` starts the day at zero. */
+/** Keeps the day's spend and recordings (UTC) in a file, so that a restart goes on counting. `fresh` starts the day at zero. */
 export function dayBook(file: string, options: { fresh?: boolean; today?: () => string } = {}): DayBook {
   const today = options.today ?? utcDay;
-  const keep = (day: string, microUsd: number): void => {
-    writeFileSync(`${file}.partial`, JSON.stringify({ day, microUsd }));
-    renameSync(`${file}.partial`, file);
-  };
   let day = today();
   let earlier = 0;
-  if (options.fresh === true) keep(day, 0);
+  let spent = { day, microUsd: 0 };
+  let heard = { day, recordings: 0 };
+  const write = (): void => {
+    const now = today();
+    const stored = { day: now, microUsd: spent.day === now ? spent.microUsd : 0, recordings: heard.day === now ? heard.recordings : 0 };
+    writeFileSync(`${file}.partial`, JSON.stringify(stored));
+    renameSync(`${file}.partial`, file);
+  };
+  if (options.fresh === true) write();
   else {
     try {
       const stored = storedSchema.parse(JSON.parse(readFileSync(file, 'utf8')));
-      if (stored.day === day) earlier = stored.microUsd;
+      if (stored.day === day) {
+        earlier = stored.microUsd;
+        spent = { day, microUsd: stored.microUsd };
+        heard = { day, recordings: stored.recordings };
+      }
     } catch (error) {
       // No file is a first run; a file that cannot be read must not count as nothing spent.
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw new LabRefused('the spend file next to the settings cannot be read; start with --fresh-budget');
@@ -52,35 +67,41 @@ export function dayBook(file: string, options: { fresh?: boolean; today?: () => 
       }
       return earlier + run;
     },
-    keep: (dayTotal) => keep(day, dayTotal),
+    keep: (dayTotal) => {
+      spent = { day, microUsd: dayTotal };
+      write();
+    },
+    takeRecording: (limit) => {
+      const now = today();
+      if (heard.day !== now) heard = { day: now, recordings: 0 };
+      if (heard.recordings >= limit) return false;
+      heard.recordings += 1;
+      write();
+      return true;
+    },
   };
 }
 
 export interface LimitedModel extends ModelClient {
-  /** What has been spent: the day's total with a day book, else the run's. */
-  spentMicroUsd: () => Promise<number>;
+  /** The day's total of what has been spent. */
+  spentMicroUsd: () => number;
 }
 
 /**
- * Stops model calls at the limit. A call is made only when what usage_records holds since the start (and, with a day
- * book, what earlier runs of the day spent), plus the most every call in flight and this one can cost, stays within
- * it. Responses are also counted here, so a call whose usage never reached the table still counts.
+ * Stops model calls at the limit. A call is made only when what this run has been answered, what earlier runs of the day
+ * spent, and the most every call in flight and this one can cost stay within it.
  */
-export function limitedModel(inner: ModelClient, options: { limitUsd: number; recordedMicroUsd: () => Promise<number>; book?: DayBook }): LimitedModel {
+export function limitedModel(inner: ModelClient, options: { limitUsd: number; book: DayBook }): LimitedModel {
   const limit = Math.round(options.limitUsd * 1_000_000);
+  const { book } = options;
   let held = 0;
   let answered = 0;
-  const book: DayBook = options.book ?? { total: (run) => run, keep: () => undefined };
   return {
-    spentMicroUsd: async () => {
-      const recorded = await options.recordedMicroUsd();
-      return book.total(Math.max(recorded, answered));
-    },
+    spentMicroUsd: () => book.total(answered),
     async createMessage(params) {
-      const most = maxRequestCostMicroUsd(params) + fileAllowance(params);
-      const recorded = await options.recordedMicroUsd();
+      const most = maxRequestCostMicroUsd(params, heldFiles(params));
       // Checked and held in one step, so of two calls at the same moment the first one gets what is left.
-      const spent = book.total(Math.max(recorded, answered));
+      const spent = book.total(answered);
       if (spent + held + most > limit) throw new LabLimitReached();
       held += most;
       try {
@@ -95,25 +116,26 @@ export function limitedModel(inner: ModelClient, options: { limitUsd: number; re
         throw error;
       } finally {
         held -= most;
-        book.keep(book.total(Math.max(recorded, answered)) + held);
+        book.keep(book.total(answered) + held);
       }
     },
   };
 }
 
-/** maxRequestCostMicroUsd leaves file contents out; each file counts here as a full 100,000 tokens at the long-prompt price. */
-function fileAllowance(params: Anthropic.MessageCreateParamsNonStreaming): number {
+/** The longest file the app takes: a PDF of the most pages any tier may send. */
+const LONGEST_FILE: AttachedFile = { kind: 'pdf', data: '', pages: Math.max(...Object.values(MAX_PDF_PAGES)) };
+
+/**
+ * Each file of a request, whatever it is, is held as the longest one. That is above the long-prompt threshold, so a
+ * request with a file is priced at the long-prompt rate as a whole.
+ */
+function heldFiles(params: Anthropic.MessageCreateParamsNonStreaming): AttachedFile[] {
   const files = JSON.stringify(params.messages).match(/"type":"(image|document)"/g)?.length ?? 0;
-  return Math.ceil((files * 100_000 * priceFor(params.model, Number.POSITIVE_INFINITY).cacheWrite1h) / 1000);
+  return Array<AttachedFile>(files).fill(LONGEST_FILE);
 }
 
-/** Lets at most `limit` recordings of the run through to the speech service; the ones after that are refused unheard. */
-export function limitedTranscriber(inner: Transcriber, limit: number): Transcriber {
-  let sent = 0;
-  const transcribe = (...[audio]: Parameters<Transcriber>): ReturnType<Transcriber> => {
-    if (sent >= limit) return Promise.reject(new SttError(429));
-    sent += 1;
-    return inner(audio);
-  };
+/** Lets at most `limit` recordings of the day through to the transcriber; the ones after that are refused unheard. */
+export function limitedTranscriber(inner: Transcriber, limit: number, book: DayBook): Transcriber {
+  const transcribe = (...[audio]: Parameters<Transcriber>): ReturnType<Transcriber> => (book.takeRecording(limit) ? inner(audio) : Promise.reject(new SttError(429)));
   return Object.defineProperty(transcribe, 'keytermCount', { get: () => inner.keytermCount });
 }

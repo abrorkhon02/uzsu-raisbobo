@@ -26,6 +26,8 @@ export interface LabPageOptions {
   token: string;
   telegram: LabTelegram;
   cost: () => Promise<LabCost>;
+  /** Every request waits for this: the pages show nothing of a world that is still being made. */
+  ready?: Promise<unknown>;
 }
 
 /** A sign-in as Telegram makes it for a Mini App, signed with the lab's own bot token. */
@@ -201,6 +203,7 @@ export async function startLabPage(options: LabPageOptions): Promise<LabPage> {
     const json = (body: unknown): void => send(200, 'application/json; charset=utf-8', JSON.stringify(body));
     const redirect = (location: string): void => void response.writeHead(302, { location, 'cache-control': 'no-store' }).end();
     if (!localHost(request.headers.host)) return send(403, 'text/plain', 'Not the lab\n');
+    await options.ready;
     const url = new URL(request.url ?? '/', 'http://127.0.0.1');
     const ask = (name: string): string | null => url.searchParams.get(name);
 

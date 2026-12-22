@@ -14,8 +14,8 @@ const PASSED_ON = ['set-cookie', 'content-type', 'cache-control', 'referrer-poli
 
 export interface FrontOptions {
   port: number;
-  /** The port of the app's own server. */
-  appPort: number;
+  /** The port of the app's own server. A promise holds every request back until the app behind it is ready. */
+  appPort: number | Promise<number>;
   /** The front page of the lab, as the tester's browser reaches it. */
   labAddress: string;
 }
@@ -64,6 +64,12 @@ export async function startFront(options: FrontOptions): Promise<Front> {
       response.writeHead(403, { 'content-type': 'text/plain' }).end('Not the lab\n');
       return;
     }
+    void Promise.resolve(options.appPort).then((appPort) => pass(request, response, appPort));
+  });
+
+  const pass = (request: IncomingMessage, response: ServerResponse, appPort: number): void => {
+    // Somebody may have given up while waiting.
+    if (response.destroyed) return;
     if (request.url === STAND_IN) {
       response.writeHead(200, { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-store' }).end(script);
       return;
@@ -74,14 +80,14 @@ export async function startFront(options: FrontOptions): Promise<Front> {
     };
     // The answer to HEAD and to a cached page has to match what this server rewrites, so neither is passed on.
     const { 'if-none-match': _, 'accept-encoding': __, ...headers } = request.headers;
-    const outgoing = forward({ host: '127.0.0.1', port: options.appPort, method: request.method, path: request.url, headers }, (reply) => {
+    const outgoing = forward({ host: '127.0.0.1', port: appPort, method: request.method, path: request.url, headers }, (reply) => {
       reply.on('error', failed);
       answer(reply, response).catch(failed);
     });
     outgoing.on('error', failed);
     response.on('close', () => outgoing.destroy());
     request.pipe(outgoing);
-  });
+  };
   server.requestTimeout = 0;
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject);

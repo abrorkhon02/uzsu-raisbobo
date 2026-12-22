@@ -265,10 +265,16 @@ describe('the limits of a run', () => {
   const params: Parameters<ModelClient['createMessage']>[0] = { model: 'claude-haiku-5-5', max_tokens: 1000, messages: [{ role: 'user', content: 'Hello' }] };
   const REFUSED = 'the spending limit of this lab run is reached';
 
+  const book = (spentEarlier = 0) => {
+    const file = path.join(folder, 'limits.spend.json');
+    writeFileSync(file, JSON.stringify({ day: '2026-12-22', microUsd: spentEarlier, recordings: 0 }));
+    return dayBook(file, { today: () => '2026-12-22' });
+  };
+
   it('allows a call that can reach the limit exactly and refuses one that can pass it', async () => {
     let calls = 0;
     const inner: ModelClient = { createMessage: () => Promise.resolve(((calls += 1), text('Hi'))) };
-    const at = (spent: number) => limitedModel(inner, { limitUsd: 0.01, recordedMicroUsd: () => Promise.resolve(spent) }).createMessage(params);
+    const at = (spent: number) => limitedModel(inner, { limitUsd: 0.01, book: book(spent) }).createMessage(params);
     await expect(at(9282)).rejects.toThrow(REFUSED);
     expect(calls).toBe(0);
     await at(9281);
@@ -278,7 +284,7 @@ describe('the limits of a run', () => {
   it('counts a call still in flight at the most it can cost', async () => {
     const waiting: (() => void)[] = [];
     const inner: ModelClient = { createMessage: () => new Promise((resolve) => waiting.push(() => resolve(text('Hi')))) };
-    const model = limitedModel(inner, { limitUsd: 0.001437, recordedMicroUsd: () => Promise.resolve(0) });
+    const model = limitedModel(inner, { limitUsd: 0.001437, book: book() });
     const first = model.createMessage(params);
     await expect(model.createMessage(params)).rejects.toThrow(REFUSED);
     expect(waiting).toHaveLength(1);
@@ -288,15 +294,15 @@ describe('the limits of a run', () => {
 
   it('counts a call that was cut off as spent in full', async () => {
     const inner: ModelClient = { createMessage: () => Promise.reject(new Error('connection lost')) };
-    const model = limitedModel(inner, { limitUsd: 0.001437, recordedMicroUsd: () => Promise.resolve(0) });
+    const model = limitedModel(inner, { limitUsd: 0.001437, book: book() });
     await expect(model.createMessage(params)).rejects.toThrow('connection lost');
-    expect(await model.spentMicroUsd()).toBe(719);
+    expect(model.spentMicroUsd()).toBe(719);
     await expect(model.createMessage(params)).rejects.toThrow(REFUSED);
   });
 
   it('sends no more recordings to the speech service than allowed', async () => {
     let heard = 0;
-    const transcribe = limitedTranscriber(() => Promise.resolve({ text: String((heard += 1)), seconds: 1 }), 2);
+    const transcribe = limitedTranscriber(() => Promise.resolve({ text: String((heard += 1)), seconds: 1 }), 2, book());
     const audio = { bytes: new Uint8Array(1), mediaType: 'audio/ogg' } as unknown as Parameters<typeof transcribe>[0];
     expect([(await transcribe(audio)).text, (await transcribe(audio)).text]).toEqual(['1', '2']);
     await expect(transcribe(audio)).rejects.toMatchObject({ status: 429 });
@@ -309,35 +315,46 @@ describe('files and the day’s spend', () => {
   const params: Parameters<ModelClient['createMessage']>[0] = { model: 'claude-haiku-5-5', max_tokens: 1000, messages: [{ role: 'user', content: 'Hello' }] };
   const REFUSED = 'the spending limit of this lab run is reached';
   const answering: ModelClient = { createMessage: () => Promise.resolve(text('Hi', { input_tokens: 100, output_tokens: 100 })) };
-  const nothingRecorded = () => Promise.resolve(0);
-  const limited = (limitUsd: number, options: { fresh?: boolean; today?: () => string } = {}, inner: ModelClient = answering) =>
-    limitedModel(inner, { limitUsd, recordedMicroUsd: nothingRecorded, book: dayBook(path.join(folder, 'settings.spend.json'), { today: () => '2026-12-22', ...options }) });
+  const day = (options: { fresh?: boolean; today?: () => string } = {}) => dayBook(path.join(folder, 'settings.spend.json'), { today: () => '2026-12-22', ...options });
+  const limited = (limitUsd: number, options: { fresh?: boolean; today?: () => string } = {}, inner: ModelClient = answering) => limitedModel(inner, { limitUsd, book: day(options) });
+  /** A transcriber behind a cap of two recordings a day; `heard` counts what got through. */
+  let heard = 0;
+  beforeEach(() => {
+    heard = 0;
+  });
+  const capped = (options: { fresh?: boolean; today?: () => string } = {}) => limitedTranscriber(() => Promise.resolve({ text: String((heard += 1)), seconds: 1 }), 2, day(options));
+  const audio = { bytes: new Uint8Array(1), mediaType: 'audio/ogg' } as unknown as Parameters<ReturnType<typeof capped>>[0];
 
-  it('counts a finished call that was never recorded', async () => {
-    const model = limitedModel(answering, { limitUsd: 0.000778, recordedMicroUsd: nothingRecorded });
+  it('counts a finished call at what it cost', async () => {
+    const model = limited(0.000778);
     await model.createMessage(params);
-    expect(await model.spentMicroUsd()).toBe(60);
+    expect(model.spentMicroUsd()).toBe(60);
     await expect(model.createMessage(params)).rejects.toThrow(REFUSED);
   });
 
-  it('counts each file as 100,000 tokens at the long-prompt price', async () => {
+  it('holds each file as the longest PDF the app takes, at the long-prompt price', async () => {
     const withFile: typeof params = { ...params, messages: [{ role: 'user', content: [{ type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'AAAA' } }] }] };
-    const at = (spent: number) => limitedModel(answering, { limitUsd: 0.11, recordedMicroUsd: () => Promise.resolve(spent) }).createMessage(withFile);
-    await expect(at(9267)).rejects.toThrow(REFUSED);
-    await expect(at(9266)).resolves.toBeDefined();
+    // 30 pages of 6,000 tokens, 1,000 of overhead and 166 bytes of request at $1 a million, and 1,000 output tokens at $2.50.
+    const most = 183_666;
+    const at = (spent: number) => {
+      writeFileSync(path.join(folder, 'settings.spend.json'), JSON.stringify({ day: '2026-12-22', microUsd: spent, recordings: 0 }));
+      return limited(0.2).createMessage(withFile);
+    };
+    await expect(at(200_000 - most + 1)).rejects.toThrow(REFUSED);
+    await expect(at(200_000 - most)).resolves.toBeDefined();
   });
 
   it('goes on counting after a restart', async () => {
     await limited(1).createMessage(params);
     const restarted = limited(0.000778);
-    expect(await restarted.spentMicroUsd()).toBe(60);
+    expect(restarted.spentMicroUsd()).toBe(60);
     await expect(restarted.createMessage(params)).rejects.toThrow(REFUSED);
   });
 
   it('starts anew with a fresh budget, for the runs after it too', async () => {
     await limited(1).createMessage(params);
-    expect(await limited(1, { fresh: true }).spentMicroUsd()).toBe(0);
-    expect(await limited(1).spentMicroUsd()).toBe(0);
+    expect(limited(1, { fresh: true }).spentMicroUsd()).toBe(0);
+    expect(limited(1).spentMicroUsd()).toBe(0);
   });
 
   it('starts anew on the next day, in a new run and in one that is still up', async () => {
@@ -345,8 +362,41 @@ describe('files and the day’s spend', () => {
     const running = limited(1, { today: () => day });
     await running.createMessage(params);
     day = '2026-12-23';
-    expect(await running.spentMicroUsd()).toBe(0);
-    expect(await limited(1, { today: () => day }).spentMicroUsd()).toBe(0);
+    expect(running.spentMicroUsd()).toBe(0);
+    expect(limited(1, { today: () => day }).spentMicroUsd()).toBe(0);
+  });
+
+  it('goes on counting recordings after a restart', async () => {
+    await capped()(audio);
+    const restarted = capped();
+    await restarted(audio);
+    await expect(restarted(audio)).rejects.toMatchObject({ status: 429 });
+    expect(heard).toBe(2);
+  });
+
+  it('counts recordings from zero on the next day, in a run that is still up', async () => {
+    let date = '2026-12-22';
+    const running = capped({ today: () => date });
+    await running(audio);
+    await running(audio);
+    date = '2026-12-23';
+    await running(audio);
+    await running(audio);
+    await expect(running(audio)).rejects.toMatchObject({ status: 429 });
+    expect(heard).toBe(4);
+  });
+
+  it('counts recordings from zero with a fresh budget', async () => {
+    await capped()(audio);
+    await capped()(audio);
+    await capped({ fresh: true })(audio);
+    expect(heard).toBe(3);
+  });
+
+  it('keeps the day’s spend when it counts a recording', async () => {
+    await limited(1).createMessage(params);
+    await capped()(audio);
+    expect(limited(1).spentMicroUsd()).toBe(60);
   });
 
   it('has counted a call that was still in flight when the run was killed', async () => {
@@ -354,7 +404,7 @@ describe('files and the day’s spend', () => {
     const called = new Promise<void>((resolve) => (asked = resolve));
     void limited(1, {}, { createMessage: () => (asked(), new Promise(() => undefined)) }).createMessage(params);
     await called;
-    expect(await limited(1).spentMicroUsd()).toBe(719);
+    expect(limited(1).spentMicroUsd()).toBe(719);
   });
 
   it('refuses a spend file it cannot read', () => {
@@ -401,7 +451,7 @@ describe('the lab as it starts', () => {
         let answered = 0;
         const spent = [];
         for (let run = 0; run < 2; run += 1) {
-          const lab = await startLab(settings(spendFile), labLogger(), { inner, openStore: async () => ({ store: new MemoryStore(), close: async () => {} }) });
+          const lab = await startLab(settings(spendFile), labLogger(), { inner, claimStore: async () => ({ open: async () => new MemoryStore(), close: async () => {} }) });
           // A reply also shows that the bot is polling; a lab stopped before that ends the process.
           const before = lab.telegram.messages.length;
           const id = person('anora').id;
@@ -422,5 +472,74 @@ describe('the lab as it starts', () => {
     expect(said).toMatchObject({ answered: 2, asked: 0, spent: [0.25, 0.25] });
     expect(said.tokens).toHaveLength(2);
     for (const token of said.tokens) expect(token).toMatch(/^910000:[A-Za-z0-9_-]{32}$/);
+  });
+
+  /** Runs `body` in a process of its own, with the lab's scripted model and a store in memory; it prints one JSON line. */
+  const scripted = (body: string) => {
+    const labFile = (name: string) => JSON.stringify(path.join(ROOT, name));
+    return guarded(`const http = require('node:http');
+      const net = require('node:net');
+      const diagnostics = require('node:diagnostics_channel');
+      const { allowLocalPort } = require(${labFile('lab/network.ts')});
+      const { startLab } = require(${labFile('lab/lab.ts')});
+      const { MemoryStore } = require(${labFile('tests/helpers/memoryStore.ts')});
+      const { labLogger } = require(${labFile('lab/log.ts')});
+      const { lab: person } = require(${labFile('lab/world/people.ts')});
+      const spendFile = ${JSON.stringify(path.join(folder, 'scripted.spend.json'))};
+      const settings = { databaseUrl: 'postgresql://lab@127.0.0.1:1/rais_lab', labPort: 0, appPort: 0, telegramPort: 0, limitUsd: 1, scripted: true, anthropicKey: null, speechKey: null, spendFile, freshBudget: false };
+      const write = process.stdout.write.bind(process.stdout);
+      process.stdout.write = () => true;
+      const start = (open) => startLab(settings, labLogger(), { claimStore: async () => ({ open, close: async () => {} }) });
+      (async () => { ${body} })().then((said) => { write(JSON.stringify(said) + '\\n'); process.exit(); });`);
+  };
+
+  it('refuses the voice message after the twentieth of the day', async () => {
+    const said = await scripted(`
+      require('node:fs').writeFileSync(spendFile, JSON.stringify({ day: new Date().toISOString().slice(0, 10), microUsd: 0, recordings: 19 }));
+      const lab = await start(async () => new MemoryStore());
+      const id = person('anora').id;
+      const replies = [];
+      for (let at = 0; at < 2; at += 1) {
+        const before = lab.telegram.messages.length;
+        lab.telegram.say(id, id, '', { file: { kind: 'voice', name: 'voice.ogg', type: 'audio/ogg', bytes: new Uint8Array(4000) } });
+        let reply;
+        while (!(reply = lab.telegram.messages.slice(before).find((m) => m.from.bot && /leadership call|could not listen/.test(m.text)))) await new Promise((next) => setImmediate(next));
+        replies.push(reply.text);
+      }
+      await lab.stop();
+      return replies;`);
+    expect(said).toEqual([
+      expect.stringContaining('The next leadership call is tomorrow at 19:00.'),
+      '⚠️ I could not listen to that voice message. Send it again, or type it.',
+    ]);
+  });
+
+  it('takes its ports before it opens the store, and answers no page until the world is ready', async () => {
+    const said = await scripted(`
+      const seen = [];
+      const answers = [];
+      const lab = await start(async () => {
+        const ports = process._getActiveHandles().filter((handle) => handle instanceof net.Server).map((server) => server.address().port);
+        for (const port of ports) {
+          allowLocalPort(port);
+          const received = new Promise((done) => {
+            const look = ({ response }) => { diagnostics.unsubscribe('http.server.request.start', look); setImmediate(() => done(response.headersSent)); };
+            diagnostics.subscribe('http.server.request.start', look);
+          });
+          answers.push(new Promise((done) => http.get({ host: '127.0.0.1', port, path: '/lab/web-app.js', agent: false }, (reply) => { reply.resume(); done(reply.statusCode); })));
+          seen.push(await received);
+        }
+        return new MemoryStore();
+      });
+      const statuses = await Promise.all(answers);
+      // A reply also shows that the bot is polling; a lab stopped before that ends the process.
+      const before = lab.telegram.messages.length;
+      const id = person('anora').id;
+      lab.telegram.say(id, id, 'What is on my plate?');
+      while (!lab.telegram.messages.slice(before).some((m) => m.from.bot && /leadership call/.test(m.text))) await new Promise((next) => setImmediate(next));
+      await lab.stop();
+      return { answeredEarly: seen.sort(), statuses: statuses.sort() };`);
+    // The stand-in for Telegram refuses a stranger at once. The front page and the app's front wait, then answer.
+    expect(said).toEqual({ answeredEarly: [false, false, true], statuses: [200, 401, 404] });
   });
 });

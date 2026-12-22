@@ -19,7 +19,7 @@ import { randomPick } from '../src/text';
 import { startWebServer } from '../src/web/server';
 import { FakeGoogle, testSettings } from '../tests/helpers/fakeGoogle';
 import { dayBook, limitedModel, limitedTranscriber } from './budget';
-import { openEmptyDatabase } from './database';
+import { claimDatabase } from './database';
 import { startFront } from './front';
 import { labModelClient } from './model';
 import { allowLocalPort, networkGuarded } from './network';
@@ -33,7 +33,7 @@ import { LAB_REPOS, labCode, labGitHub, labMail, LabNotion } from './world/servi
 import { labLinear } from './world/tasks';
 
 const LAB_BOT = { id: 910000, name: 'Rais Lab', username: 'rais_lab_bot' };
-const RECORDINGS_PER_RUN = 20;
+const RECORDINGS_PER_DAY = 20;
 const SWEEP_MS = 60_000;
 /** The real bot reads Notion every two hours; a tester who changed a page looks for it right away. */
 const KNOWLEDGE_MS = 60_000;
@@ -46,8 +46,9 @@ export interface Lab {
   stop: () => Promise<void>;
 }
 
-interface LabStore {
-  store: Store;
+interface ClaimedStore {
+  /** Empties the store and hands it out. Only once nothing can refuse the start any more. */
+  open: () => Promise<Store>;
   close: () => Promise<void>;
 }
 
@@ -55,12 +56,13 @@ interface LabStore {
 export interface LabParts {
   /** The model below the spending limit; used when the settings hold a model key. */
   inner?: ModelClient;
-  openStore?: () => Promise<LabStore>;
+  /** Takes the store for this run, or refuses; nothing in it is changed before `open`. */
+  claimStore?: () => Promise<ClaimedStore>;
 }
 
-async function openLabStore(databaseUrl: string): Promise<LabStore> {
-  const prisma = await openEmptyDatabase(databaseUrl);
-  return { store: new PrismaStore(prisma), close: () => prisma.$disconnect() };
+async function claimLabStore(databaseUrl: string): Promise<ClaimedStore> {
+  const database = await claimDatabase(databaseUrl);
+  return { open: async () => new PrismaStore(await database.empty()), close: database.release };
 }
 
 /** The real app and web server around the invented world. The process has to run under lab/preload.cjs. */
@@ -69,28 +71,38 @@ export async function startLab(settings: LabSettings, logger: Logger, parts: Lab
   const now = new Date();
   // Invented at every start, and good for the lab's own Telegram only.
   const token = `910000:${randomBytes(24).toString('base64url')}`;
-  const { store, close: closeStore } = await (parts.openStore ?? (() => openLabStore(settings.databaseUrl)))();
-  const recordedMicroUsd = async (): Promise<number> => (await store.costSince(now, 'exec')) + (await store.costSince(now, 'member'));
-  const paid =
-    settings.anthropicKey === null
-      ? null
-      : limitedModel(parts.inner ?? labModelClient(settings.anthropicKey), {
-          limitUsd: settings.limitUsd,
-          recordedMicroUsd,
-          book: dayBook(settings.spendFile, { fresh: settings.freshBudget }),
-        });
+  // Everything that can refuse the start comes first: the database of another lab or of somebody else, a spend file that
+  // cannot be read, a port that is taken. The database is emptied only after all of it.
+  const claimed = await (parts.claimStore ?? (() => claimLabStore(settings.databaseUrl)))();
+  const book = dayBook(settings.spendFile, { fresh: settings.freshBudget });
+  const paid = settings.anthropicKey === null ? null : limitedModel(parts.inner ?? labModelClient(settings.anthropicKey), { limitUsd: settings.limitUsd, book });
   const model: ModelClient = paid ?? scriptedModel;
   const transcriber: Transcriber =
     settings.speechKey === null ? scriptedTranscriber : elevenLabsTranscriber(settings.speechKey, { keyterms: buildKeyterms(LAB_PEOPLE.map((person) => person.name)), logger });
 
   const telegram = new LabTelegram({ token, bot: LAB_BOT, accounts: LAB_PEOPLE, groups: LAB_GROUPS });
   const telegramPort = await telegram.listen(settings.telegramPort);
+  const appHost = `127.0.0.1:${settings.appPort}`;
+  // The pages take their ports now and answer once the world is ready.
+  let serveApp!: (port: number) => void;
+  const ready = new Promise<number>((resolve) => (serveApp = resolve));
+  const page = await startLabPage({
+    port: settings.labPort,
+    appAddress: `http://${appHost}`,
+    token,
+    telegram,
+    // A scripted run books invented usage; it costs nothing.
+    cost: () => Promise.resolve({ spentUsd: paid === null ? 0 : paid.spentMicroUsd() / 1_000_000, limitUsd: settings.limitUsd, scripted: settings.scripted }),
+    ready,
+  });
+  const front = await startFront({ port: settings.appPort, appPort: ready, labAddress: `http://127.0.0.1:${page.port}` });
+  const store = await claimed.open();
+
   const linear = labLinear(now);
   const google = new FakeGoogle();
   const notionSources = (['DE', 'UK'] as const).map((workspace) => ({ workspace, notion: new LabNotion(workspace, now) }));
   const knowledgeIndex = new KnowledgeIndex(notionSources.map((source) => source.workspace));
   const mail = labMail(now);
-  const appHost = `127.0.0.1:${settings.appPort}`;
   const calendar = testSettings({ port: settings.appPort, key: randomBytes(32), publicOrigin: `http://${appHost}`, adminTelegramId: lab('anora').id, accountEmail: 'rais@lab.example' });
   await seedWorld({ store, telegram, linear, google, calendar, logger, now });
 
@@ -124,7 +136,7 @@ export async function startLab(settings: LabSettings, logger: Logger, parts: Lab
     code: { source: labCode(now), repos: [...LAB_REPOS] },
     brief,
     register,
-    transcribe: limitedTranscriber(transcriber, RECORDINGS_PER_RUN),
+    transcribe: limitedTranscriber(transcriber, RECORDINGS_PER_DAY, book),
     fetchFile: telegram.fetchFile,
     mailboxes,
     mailClientFor: () => mail,
@@ -165,16 +177,6 @@ export async function startLab(settings: LabSettings, logger: Logger, parts: Lab
   );
   if (web === null) throw new LabRefused('the app has no server');
   allowLocalPort(web.port);
-  const page = await startLabPage({
-    port: settings.labPort,
-    appAddress: `http://${appHost}`,
-    token,
-    telegram,
-    // A scripted run books invented usage; it costs nothing.
-    cost: async () => ({ spentUsd: paid === null ? 0 : (await paid.spentMicroUsd()) / 1_000_000, limitUsd: settings.limitUsd, scripted: settings.scripted }),
-  });
-  const front = await startFront({ port: settings.appPort, appPort: web.port, labAddress: `http://127.0.0.1:${page.port}` });
-
   const timers = [
     scheduleEvery(logger, 'sweep', SWEEP_MS, () => app.sweep(), { runNow: true }),
     scheduleEvery(logger, 'knowledge_sync', KNOWLEDGE_MS, readNotion),
@@ -189,6 +191,7 @@ export async function startLab(settings: LabSettings, logger: Logger, parts: Lab
     logError(logger, error, 'polling_failed');
     process.exit(1);
   });
+  serveApp(web.port);
 
   return {
     address: `http://127.0.0.1:${page.port}`,
@@ -200,7 +203,7 @@ export async function startLab(settings: LabSettings, logger: Logger, parts: Lab
       await app.shutdown();
       await Promise.allSettled([polling, roles]);
       await telegram.close();
-      await closeStore();
+      await claimed.close();
     },
   };
 }
