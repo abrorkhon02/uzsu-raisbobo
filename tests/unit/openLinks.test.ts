@@ -117,6 +117,81 @@ describe('a web address in an answer', () => {
   });
 });
 
+const range = (from: number, to: number): string[] => Array.from({ length: to - from + 1 }, (_, i) => String.fromCodePoint(from + i));
+// U+2028 to U+202E are line and direction marks, which are taken out of a text before it is judged.
+const GENERAL_PUNCTUATION = [...range(0x2010, 0x2027), ...range(0x2030, 0x205e)];
+/** Where Telegram surely ends an address too, so it needs no tag: the character and its form in Telegram HTML. */
+const SURE_ENDS: Array<[separator: string, html: string]> = [[' ', ' '], ['\n', '\n'], ['\u00A0', '\u00A0'], ['\u202F', '\u202F'], ['<', '&lt;'], ['>', '&gt;'], ['"', '"'], ['«', '«'], ['»', '»']];
+
+describe('what stands right after an address in an answer', () => {
+  // Each tail with its form when it stands alone, the same in Telegram and in the Mini App.
+  const TAILS: Array<[tail: string, alone: string]> = [
+    ['@victim', '@\u200Dvictim'],
+    ['t.me/evilchat', 't[.]me/evilchat'],
+    ['tg://resolve?domain=x', 'tg[:]//resolve?domain=x'],
+    ['user:pw@evil.example/x', 'user[:]pw[@]evil[.]example/x'],
+    ['javascript:alert(1)', 'javascript:alert(1)'],
+  ];
+
+  it.each(TAILS)('comes out as it does alone: %s', (tail, alone) => {
+    expect([inTelegram(tail), inApp(tail)]).toEqual([alone, alone]);
+
+    for (const separator of [...GENERAL_PUNCTUATION, ',', ';', '|']) {
+      expect(inTelegram(`https://shop.de/a${separator}${tail}`)).toBe(`<a href="https://shop.de/a">https://shop.de/a</a>${separator}${alone}`);
+      expect(inApp(`https://shop.de/a${separator}${tail}`)).toBe(`[shop.de](https://shop.de/a)${separator}${alone}`);
+    }
+    for (const [separator, html] of SURE_ENDS) {
+      expect(inTelegram(`https://shop.de/a${separator}${tail}`)).toBe(`https://shop.de/a${html}${alone}`);
+      expect(inApp(`https://shop.de/a${separator}${tail}`)).toBe(`[shop.de](https://shop.de/a)${separator}${alone}`);
+    }
+  });
+
+  // Plain text shows `javascript:` raw in any case, so that tail proves nothing here.
+  it.each(TAILS.filter(([tail]) => !tail.startsWith('javascript:')))('comes out as it does alone in the plain text of an answer: %s', (tail, alone) => {
+    for (const separator of [...GENERAL_PUNCTUATION, ',', ';']) {
+      expect(filterPlainLinks(`https://shop.de/a${separator}${tail}`, answer)).toBe(`https://shop.de/a${separator}${alone}`);
+    }
+  });
+
+  it.each(TAILS)('comes out as it does alone after a trusted address in a text nobody asked for: %s', (tail, alone) => {
+    for (const separator of GENERAL_PUNCTUATION) {
+      expect(filterLinks(toTelegramHtml(`https://linear.app/a${separator}${tail}`), unaskedPolicy(telegram))).toBe(`https://linear.app/a${separator}${alone}`);
+      expect(filterMarkdownLinks(`https://linear.app/a${separator}${tail}`, unaskedPolicy(telegram))).toBe(`[linear.app](https://linear.app/a)${separator}${alone}`);
+    }
+  });
+
+  it.each([
+    ['a file name', 'https://shop.de/a,b.html', '[shop.de](https://shop.de/a,b.html)'],
+    ['a map position', 'https://www.google.com/maps/@52.5,13.4,15z', '[google.com](https://www.google.com/maps/@52.5,13.4,15z)'],
+  ])('belongs to the address after a comma when it is %s', (_what, text, markdown) => {
+    expect(inTelegram(text)).toBe(text);
+    expect(inApp(text)).toBe(markdown);
+  });
+
+  it('is no address when a user name before an @ holds the comma', () => {
+    expect(inTelegram('https://shop.de,x@evil.example/a')).toBe('https[:]//shop[.]de,x[@]evil[.]example/a');
+    expect(inApp('https://shop.de,x@evil.example/a')).toBe('https[:]//shop[.]de,x[@]evil[.]example/a');
+  });
+
+  it('is percent-encoded where it is part of the target of a written link', () => {
+    expect(inTelegram('[x](https://shop.de/a”@victim)')).toBe(
+      '<a href="https://shop.de/a%E2%80%9D@victim">x</a> (<a href="https://shop.de/a%E2%80%9D@victim">https://shop.de/a%E2%80%9D@victim</a>)',
+    );
+  });
+});
+
+describe('the length of an address in an answer', () => {
+  const ofLength = (length: number): string => `https://shop.de/${'a'.repeat(length - 16)}`;
+
+  it('is a link up to 2000 characters', () => {
+    expect(inTelegram(ofLength(2000))).toBe(`https://shop.de/${'a'.repeat(1984)}`);
+  });
+
+  it('makes it text, never a shorter address, from 2001 characters', () => {
+    expect(inTelegram(ofLength(2001))).toBe(`https[:]//shop[.]de/${'a'.repeat(1985)}`);
+  });
+});
+
 describe('code in an answer', () => {
   it('keeps no form of a labelled link, so a page that ends the code earlier shows no label for another site', () => {
     expect(inApp('| `a | [linear.app](https://evil.example/a)` |')).toBe('| `a | [linear.app] (https://evil.example/a)` |');

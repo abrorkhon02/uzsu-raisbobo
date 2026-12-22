@@ -2,12 +2,16 @@
 // any other. Everything is decided from the parsed address at the moment of the tap, never from a mark in the text.
 // Nothing here loads anything from a site, and no address is logged.
 
-// The same sites as `knownSite` in src/format/links.ts, and t.me: the only t.me links that rule writes open our own chats.
-const KNOWN_HOSTS = ['linear.app', 'meet.google.com', 't.me'];
+// The same sites as `KNOWN_SITES` in src/format/links.ts.
+const KNOWN_HOSTS = ['linear.app', 'meet.google.com'];
 const KNOWN_DOMAINS = ['notion.so', 'notion.com', 'notion.site', 'studentsunion.uz'];
-const GOOGLE_HOSTS = ['google.com', 'www.google.com', 'docs.google.com', 'drive.google.com', 'calendar.google.com', 'mail.google.com', 'maps.google.com'];
+const GOOGLE_HOSTS = ['google.com', 'www.google.com', 'docs.google.com', 'drive.google.com', 'calendar.google.com', 'mail.google.com', 'maps.google.com', 'meet.google.com'];
 /** Paths of Google's own site that lead on to any other site, and those written so that they may hide one. */
-const GOOGLE_REDIRECT = /^\/+(?:(?:url|amp)(?:\/|$)|[^/]*%)/i;
+const GOOGLE_REDIRECT = /^\/+(?:(?:url|amp|linkredirect|aclk|local_url)(?:\/|$)|[^/]*%)/i;
+export const KNOWN_SITES = { hosts: KNOWN_HOSTS, domains: KNOWN_DOMAINS, googleHosts: GOOGLE_HOSTS, googleRedirect: GOOGLE_REDIRECT };
+// Besides them a message of a group, which opens for the group's members only. The page cannot tell our own chats from
+// others, so every other t.me address asks: a bot, a channel, an invite, a Mini App.
+const GROUP_MESSAGE = /^\/c\/\d+\/\d+(?:\/\d+)?$/;
 
 const TITLE = 'Open this link?';
 const NOTICE = "Rais hasn't checked this site.";
@@ -31,6 +35,7 @@ export function webAddress(raw) {
 export function knownSite(url) {
   if (url.protocol !== 'https:' || url.port !== '') return false;
   const host = url.hostname;
+  if (host === 't.me') return GROUP_MESSAGE.test(url.pathname) && url.search === '' && url.hash === '';
   if (GOOGLE_HOSTS.includes(host)) return !GOOGLE_REDIRECT.test(url.pathname);
   return KNOWN_HOSTS.includes(host) || KNOWN_DOMAINS.some((domain) => host === domain || host.endsWith(`.${domain}`));
 }

@@ -232,17 +232,25 @@ function parsedCandidate(candidate: string): { url: URL; scheme: string | undefi
 }
 
 /** Sites a link opens without a question, besides the trusted ones. `site/chat/assets/links.js` holds the same list for the pages. */
-const GOOGLE_HOSTS = ['google.com', 'www.google.com', 'docs.google.com', 'drive.google.com', 'calendar.google.com', 'mail.google.com', 'maps.google.com'];
+const GOOGLE_HOSTS = ['google.com', 'www.google.com', 'docs.google.com', 'drive.google.com', 'calendar.google.com', 'mail.google.com', 'maps.google.com', 'meet.google.com'];
 /** Paths of Google's own site that lead on to any other site, and those written so that they may hide one. */
-const GOOGLE_REDIRECT = /^\/+(?:(?:url|amp)(?:\/|$)|[^/]*%)/i;
+const GOOGLE_REDIRECT = /^\/+(?:(?:url|amp|linkredirect|aclk|local_url)(?:\/|$)|[^/]*%)/i;
+/** What `knownSite` goes by, whole: the pages must hold the same. */
+export const KNOWN_SITES = { hosts: TRUSTED_HOSTS, domains: TRUSTED_DOMAINS, googleHosts: GOOGLE_HOSTS, googleRedirect: GOOGLE_REDIRECT };
 
 const isTrustedHost = (host: string): boolean => TRUSTED_HOSTS.includes(host) || TRUSTED_DOMAINS.some((domain) => host === domain || host.endsWith(`.${domain}`));
 
 /** Whether an address opens a site everyone knows: UzSU's own, Linear, Notion and Google, over https on the usual port. */
 export function knownSite(url: URL): boolean {
   if (url.protocol !== 'https:' || url.port !== '') return false;
-  return isTrustedHost(url.hostname) || (GOOGLE_HOSTS.includes(url.hostname) && !GOOGLE_REDIRECT.test(url.pathname));
+  if (GOOGLE_HOSTS.includes(url.hostname)) return !GOOGLE_REDIRECT.test(url.pathname);
+  return isTrustedHost(url.hostname);
 }
+
+// General punctuation: dashes, curly quotes, the ellipsis, bullets, angle quotes. Telegram's detector is believed to end an
+// address at most of them, so the rule does too, and judges what follows on its own.
+const PUNCTUATION_CHARS = String.raw`\u2010-\u205E`;
+const PUNCTUATION = new RegExp(`[${PUNCTUATION_CHARS}]`, 'u');
 
 const OPEN_URL = /^https?:\/\/((?:[\p{L}\p{N}\p{M}_-]+\.)*[\p{L}\p{N}\p{M}_-]+)\.?(?::\d{1,5})?(?:[/?#][^\s<>"\\]*)?$/iu;
 
@@ -259,7 +267,8 @@ function openAddress(text: string): OpenAddress | null {
   const url = new URL(text);
   const read = url.hostname.replace(/\.$/, '');
   if (url.username !== '' || url.password !== '' || isTelegramHost(read)) return null;
-  if (read === host) return { url, written: text };
+  // Written out raw, an address would end for Telegram at such a character, and what follows would stand there unjudged.
+  if (read === host) return { url, written: PUNCTUATION.test(text) ? url.href : text };
   return domainToUnicode(read) === host.normalize('NFC') ? { url, written: url.href } : null;
 }
 
@@ -323,7 +332,9 @@ const DOT = /[.。．｡]/;
 const DELIMITER = /[\s\p{Z}<>"'`()[\]{}|\\^«»,;!]/u;
 // Characters that end a URL's path for Telegram: a trusted link is judged up to
 // one of these, so text glued after it with a comma or a quote is judged too.
-const URL_END = /[\s\p{Z}<>"\\«»]/u;
+const URL_END = new RegExp(String.raw`[\s\p{Z}<>"\\«»${PUNCTUATION_CHARS}]`, 'u');
+// The same if Telegram reads on past general punctuation: how far an address may run at the most.
+const LONGEST_URL_END = /[\s\p{Z}<>"\\«»]/u;
 // A host label character as Telegram reads it: letters, digits, marks, and any
 // character from U+00C0 on. A wider set only makes more text inert.
 const LABEL_CHAR = String.raw`(?:[\p{L}\p{N}\p{M}_\-]|[^\x00-\xBF])`;
@@ -388,16 +399,19 @@ function candidateRange(piece: string): [number, number] {
   return [start, end];
 }
 
-/** The pieces of a text between delimiters, with their offsets. */
+/**
+ * The pieces of a text between delimiters, with their offsets. General punctuation starts a new piece and belongs to it: an
+ * address ends there, so what follows is judged on its own, and a host Telegram may read with one in it is still found.
+ */
 function pieces(text: string): { at: number; text: string }[] {
   const found: { at: number; text: string }[] = [];
   let at = -1;
   for (let i = 0; i <= text.length; i += 1) {
+    const starts = i < text.length && PUNCTUATION.test(text[i]!);
     const ends = i === text.length || DELIMITER.test(text[i]!);
-    if (ends) {
-      if (at >= 0) found.push({ at, text: text.slice(at, i) });
-      at = -1;
-    } else if (at < 0) at = i;
+    if ((starts || ends) && at >= 0) found.push({ at, text: text.slice(at, i) });
+    if (ends) at = -1;
+    else if (starts || at < 0) at = i;
   }
   return found;
 }
@@ -408,32 +422,46 @@ function askerHandles(asker: string): Set<string> {
   return new Set([...visible!.matchAll(/@([A-Za-z0-9_]+)/g)].map((match) => match[1]!.toLowerCase()));
 }
 
-/** Where a URL starting at `from` ends for Telegram, without the punctuation after it; never before `atLeast`. */
-/** Where a URL starting at `from` runs to before any trailing punctuation is cut. */
-function rawUrlEnd(text: string, from: number): number {
-  let end = from;
-  while (end < text.length && !URL_END.test(text[end]!)) end += 1;
-  return end;
+/**
+ * Where a URL that starts at a place in the text ends: at the next character of `ends`. Places are asked in rising order; the
+ * last end is remembered, so a long run of glued addresses is scanned once and not once for each.
+ */
+function urlEnds(text: string, ends: RegExp): (from: number) => number {
+  let end = -1;
+  return (from) => {
+    if (from < end) return end;
+    end = from;
+    while (end < text.length && !ends.test(text[end]!)) end += 1;
+    return end;
+  };
 }
 
 /** What may follow a vouched bare address and still be cut off: only punctuation that ends a sentence. */
 const SENTENCE_TAIL = /^[.,;:!?]*$/;
 
-function urlEnd(text: string, from: number, atLeast: number): number {
-  let end = rawUrlEnd(text, from);
-  while (end > atLeast && !/[\p{L}\p{N}/]/u.test(text[end - 1]!)) end -= 1;
-  return end;
+// Where an address in an answer ends: at a space, a quote, general punctuation, a pipe, a backtick or a backslash.
+const OPEN_END_CHARS = String.raw`\s\p{Z}<>"\x60\\|«»${PUNCTUATION_CHARS}`;
+// After a comma or a semicolon something else starts anew, with no space between them too: another scheme, a Telegram
+// address, a handle or a user name. Any other text there may belong to the address ("/a,b.html").
+const NEXT_ADDRESS = String.raw`[,;](?:[a-z][a-z0-9+.\-]*:\/\/|(?:javascript|data):|(?:[a-z0-9_\-]+\.)*(?:t\.me|telegram\.(?:me|dog))(?![\p{L}\p{N}_\-])|[^\/?#@,;${OPEN_END_CHARS}]*@)`;
+/** The longest address an answer links; a longer one is refused, never cut. */
+const MAX_ADDRESS_CHARS = 2000;
+const ADDRESS_RUN = new RegExp(`(?:(?!${NEXT_ADDRESS})[^${OPEN_END_CHARS}]){1,${MAX_ADDRESS_CHARS + 1}}`, 'iuy');
+const USER_NAME = new RegExp(String.raw`(?:https?:\/\/)?[^\/?#${OPEN_END_CHARS}]{0,${MAX_ADDRESS_CHARS}}@`, 'iuy');
+
+/** What a sticky pattern matches at a place in the text; empty when nothing. */
+function matchAt(pattern: RegExp, text: string, at: number): string {
+  pattern.lastIndex = at;
+  return pattern.exec(text)?.[0] ?? '';
 }
 
-// Where an address in an answer ends: at a space, a quote, a pipe, a backtick or a backslash.
-const OPEN_END = /[\s\p{Z}<>"`\\|«»“”„…]/u;
-// Another address after a comma or a semicolon starts anew, with no space between them too.
-const NEXT_ADDRESS = String.raw`[,;]https?:\/\/`;
-const NEXT_ADDRESS_HERE = new RegExp(NEXT_ADDRESS, 'iy');
-const nextAddressAt = (text: string, at: number): boolean => {
-  NEXT_ADDRESS_HERE.lastIndex = at;
-  return NEXT_ADDRESS_HERE.test(text);
-};
+// The punctuation `withoutTail` cuts, up to where Telegram stops reading at the latest.
+const TAIL_ONLY = /[.,;:!?'*_)\]]*(?:$|(?=[\s\p{Z}<>"\\«»]))/uy;
+/** Whether Telegram ends an address here too, however far it reads: only punctuation stands before the next sure end. */
+function endsForTelegram(text: string, at: number): boolean {
+  TAIL_ONLY.lastIndex = at;
+  return TAIL_ONLY.test(text);
+}
 
 /** An address found in a text, with its range. */
 interface FoundAddress extends OpenAddress {
@@ -442,21 +470,19 @@ interface FoundAddress extends OpenAddress {
 }
 
 /**
- * The address that starts at `from`: as far as it runs, or, when that is none, up to `end`, where the piece it stands in
- * ends. Never a part of an address with a user name, nor one cut short by a backslash or a backtick.
+ * The address that starts at `from`. A host stands whole in its piece, which ends at `end`; only an address with a path, a
+ * query or a fragment runs on past it. The host is judged first, so a refused one costs no look at what follows. Never a
+ * part of an address with a user name, nor one cut short by a backslash, a backtick or its length.
  */
 function addressFrom(text: string, from: number, end: number, prefix: string): FoundAddress | null {
-  let stop = from;
-  while (stop < text.length && !OPEN_END.test(text[stop]!) && !nextAddressAt(text, stop)) stop += 1;
-  if (/[`\\]/.test(text[stop] ?? '')) return null;
-  const whole = text.slice(from, stop);
-  const userinfo = /^(?:https?:\/\/)?[^/?#]*@/i.test(whole);
-  for (const raw of userinfo ? [] : [whole, text.slice(from, Math.min(end, stop))]) {
-    const address = withoutTail(raw);
-    const found = openAddress(prefix + address);
-    if (found !== null) return { ...found, from, to: from + address.length };
-  }
-  return null;
+  const host = /^(?:https?:\/\/)?[^/?#]*/i.exec(text.slice(from, end))![0];
+  const past = from + host.length < end;
+  if (openAddress(prefix + (past ? host : withoutTail(host))) === null || matchAt(USER_NAME, text, from) !== '') return null;
+  const whole = past ? matchAt(ADDRESS_RUN, text, from) : host;
+  if (whole.length > MAX_ADDRESS_CHARS || /[`\\]/.test(text[from + whole.length] ?? '')) return null;
+  const address = withoutTail(whole);
+  const found = openAddress(prefix + address);
+  return found === null ? null : { ...found, from, to: from + address.length };
 }
 
 /** The address with its scheme that stands in a piece of an answer, or null. */
@@ -477,10 +503,10 @@ const BARE_ENDING =
 function bareAddress(text: string, piece: { at: number; text: string }): FoundAddress | null {
   const [start] = candidateRange(piece.text);
   if (/[@/.\\]/.test(piece.text.slice(0, start)) || text[piece.at - 1] === '@') return null;
+  const ending = /^[^/?#:]*\.([^./?#:]+)\.?(?:[:/?#]|$)/.exec(withoutTail(piece.text.slice(start)))?.[1];
+  if (ending === undefined || !(BARE_ENDING.test(ending) || (/^www\./i.test(piece.text.slice(start)) && /^\p{L}{2,}$/u.test(ending)))) return null;
   const found = addressFrom(text, piece.at + start, piece.at + piece.text.length, 'https://');
   if (found === null) return null;
-  const ending = /^[^/?#:]*\.([^./?#:]+)\.?(?:[:/?#]|$)/.exec(text.slice(found.from, found.to))?.[1];
-  if (ending === undefined || !(BARE_ENDING.test(ending) || (/^www\./i.test(piece.text.slice(start)) && /^\p{L}{2,}$/u.test(ending)))) return null;
   // Written without the scheme that was not there; a host outside ASCII is written whole, in its xn-- form.
   return found.written === found.url.href && found.written !== `https://${text.slice(found.from, found.to)}` ? found : { ...found, written: text.slice(found.from, found.to) };
 }
@@ -503,6 +529,8 @@ const EMAIL_BEFORE = /^[ \n()[\]{}<>"'`«»]$/;
  */
 function plainEmail(text: string, piece: { at: number; text: string }): number | null {
   if (piece.at > 0 && !EMAIL_BEFORE.test(text[piece.at - 1]!)) return null;
+  // Telegram may read on past general punctuation.
+  if (PUNCTUATION.test(text[piece.at + piece.text.length] ?? '')) return null;
   const address = piece.text.replace(/\.+$/, '');
   return EMAIL.test(address) ? piece.at + address.length : null;
 }
@@ -535,6 +563,8 @@ function defangVisible(
   const chars = text.split('');
   const result = chars.slice();
   const judged = open === undefined ? text : chars.map((char, at) => (open.settled(at) ? ' ' : char)).join('');
+  const urlEnd = urlEnds(text, URL_END);
+  const longestEnd = urlEnds(text, LONGEST_URL_END);
   // The end of the last address linked: the pieces inside it are part of it.
   let covered = 0;
   // `reach` lets the handle run past `to`: an @ right before a trusted link still names a handle.
@@ -568,15 +598,15 @@ function defangVisible(
           result[found.from] = found.written;
         }
         // Telegram links an address with a scheme by itself, unless it reads on past its end, and a bare one over http.
-        const run = withoutTail(judged.slice(found.from, rawUrlEnd(judged, found.from)));
-        if (schemed === null || run.length !== found.to - found.from) linkHost?.(found.from, found.to, found.url.href);
+        if (schemed === null || !endsForTelegram(judged, found.to)) linkHost?.(found.from, found.to, found.url.href);
         continue;
       }
     }
     const [start, stop] = candidateRange(piece.text);
-    const candidateEnd = urlEnd(text, piece.at + start, piece.at + stop);
+    let candidateEnd = urlEnd(piece.at + start);
+    while (candidateEnd > piece.at + stop && !/[\p{L}\p{N}/]/u.test(text[candidateEnd - 1]!)) candidateEnd -= 1;
     const candidate = text.slice(piece.at + start, candidateEnd);
-    const cutTail = text.slice(candidateEnd, rawUrlEnd(text, piece.at + start));
+    const cutTail = text.slice(candidateEnd, longestEnd(piece.at + start));
     // Telegram reads an @ right before a host as a mention, so the rest is plain text, not one trusted link.
     if (chars[piece.at + start - 1] !== '@' && trustedUrl(candidate, policy, false, cutTail)) {
       defangMentions(piece.at, piece.at + start, end);
@@ -876,7 +906,7 @@ const markdownToken = (scheme: string, stop = ''): RegExp => new RegExp(
   [
     '^[^\\S\\n]*```[^\\n]*(?:\\n(?![^\\S\\n]*```[^\\S\\n]*$)[^\\n]*)*(?:\\n[^\\S\\n]*```[^\\S\\n]*$)?|(?<!\\\\)`[^`\\n]+`',
     '\\[([^[\\]\\n]*)\\]\\(\\s{0,9}<?((?:[^\\s()<>]|\\([^\\s()<>]*\\))*)>?(?:\\s{1,9}"[^"\\n]*")?\\s{0,9}\\)',
-    `(?<![\\p{L}\\p{N}@])(${scheme}:\\/\\/(?:${stop}[^\\s<>"\`\\\\|«»“”„…])+)`,
+    `(?<![\\p{L}\\p{N}@])(${scheme}:\\/\\/(?:${stop}[^${OPEN_END_CHARS}])+)`,
   ].join('|'),
   'gimu',
 );
@@ -998,8 +1028,9 @@ export function filterMarkdownLinks(markdown: string, policy: LinkPolicy): strin
   for (const { 0: whole, 1: label, 2: target, 3: bare, index } of text.matchAll(token)) {
     // An address cut short by a backtick or a backslash is another address than the one written.
     if (bare !== undefined && /[`\\]/.test(text[index + whole.length] ?? '')) continue;
+    if (open && bare !== undefined && matchAt(USER_NAME, text, index) !== '') continue;
     // The same end as in Telegram's form (`addressFrom`).
-    const cut = open && bare !== undefined ? addressFrom(text, index, index + bare.search(new RegExp(`${DELIMITER.source}|$`, 'u')), '') : null;
+    const cut = open && bare !== undefined ? addressFrom(text, index, index + pieces(bare)[0]!.text.length, '') : null;
     const address = bare === undefined ? target : cut === null ? withoutTail(bare) : text.slice(cut.from, cut.to);
     // The address stands as written. A link written in code loses its form: a page that ends the code earlier shows no label for it.
     const code = open ? whole.replace(/\]\((?=\s*<?https?:)/gi, '] (') : withoutAddresses(whole, closed);

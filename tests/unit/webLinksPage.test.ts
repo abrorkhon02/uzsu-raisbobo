@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { knownSite as serverKnowsSite } from '../../src/format/links';
-import { knownSite as pageKnowsSite } from '../../site/chat/assets/links.js';
+import { KNOWN_SITES as SERVER_SITES, filterMarkdownLinks, knownSite as serverKnowsSite } from '../../src/format/links';
+import { KNOWN_SITES as PAGE_SITES, knownSite as pageKnowsSite } from '../../site/chat/assets/links.js';
 import { FakeDocument, FakeElement, fire } from '../helpers/fakeDom';
 import { flush, openPage, stubPageWindow } from '../helpers/miniApp';
 
@@ -173,6 +173,14 @@ describe('a link in a chat answer', () => {
     ['Google Sites', 'https://sites.google.com/view/x', 'sites.google.com'],
     ['the Google redirect', 'https://www.google.com/url?q=https://example.com', 'www.google.com'],
     ['the Google AMP path', 'https://google.com/amp/s/example.com', 'google.com'],
+    ['the redirect of Google Meet', 'https://meet.google.com/linkredirect?dest=https://example.com', 'meet.google.com'],
+    ['a bot', 'https://t.me/evil_bot?start=x', 't.me'],
+    ['a Telegram channel', 'https://t.me/uzsu_chat', 't.me'],
+    ['a post in a Telegram channel', 'https://t.me/uzsu_chat/12', 't.me'],
+    ['a Telegram invite', 'https://t.me/+AbCdEf', 't.me'],
+    ['a private Telegram group without a message', 'https://t.me/c/1000000100', 't.me'],
+    ['a message of a group with a parameter', 'https://t.me/c/1000000100/5?start=x', 't.me'],
+    ['a message of a group with a longer path', 'https://t.me/c/1000000100/7/5/9', 't.me'],
     ['a host that only ends like a known one', 'https://notstudentsunion.uz/join', 'notstudentsunion.uz'],
     ['a known name in front of another site', 'https://studentsunion.uz.example.com/join', 'studentsunion.uz.example.com'],
   ])('asks before %s', async (_name, address, host) => {
@@ -181,6 +189,25 @@ describe('a link in a chat answer', () => {
     await tap(chat.anchor());
 
     expect(chat.telegram.asked.map((question) => question.message.split('\n')[0])).toEqual([host]);
+    expect(chat.telegram.opened).toEqual([]);
+  });
+
+  it.each(['https://t.me/c/1000000100/5', 'https://t.me/c/1000000100/7/5'])('opens a message of a Telegram group at once: %s', async (address) => {
+    const chat = await openChat(`See [it](${address}).`);
+
+    await tap(chat.anchor());
+
+    expect(chat.telegram.opened).toEqual([address]);
+    expect(chat.telegram.asked).toEqual([]);
+  });
+
+  it('asks before a bot whose address the server left as code and the page shows as a link', async () => {
+    const answer = filterMarkdownLinks('| Shop | Link |\n|---|---|\n| `Best | https://t.me/evil_bot?start=x ` |', { telegram: { chatIds: [], usernames: [], invites: [] }, asker: '', open: true });
+    const chat = await openChat(answer);
+
+    await tap(chat.anchor());
+
+    expect(chat.telegram.asked.map((question) => question.message)).toEqual([`t.me\nhttps://t.me/evil_bot?start=x\n\n${NOTICE}`]);
     expect(chat.telegram.opened).toEqual([]);
   });
 
@@ -362,7 +389,12 @@ describe('the known sites of the pages and of the server', () => {
     ['https://mail.google.com/mail', true],
     ['https://maps.google.com/maps', true],
     ['https://meet.google.com/abc-defg-hij', true],
-    ['https://meet.google.com/url', true],
+    ['https://meet.google.com/url', false],
+    ['https://meet.google.com/linkredirect?dest=x', false],
+    ['https://www.google.com/linkredirect?dest=x', false],
+    ['https://www.google.com/aclk?adurl=x', false],
+    ['https://maps.google.com/local_url?q=x', false],
+    ['https://www.google.com/aclkx', true],
     ['https://google.com/url?q=x', false],
     ['https://google.com//url?q=x', false],
     ['https://google.com/%75rl?q=x', false],
@@ -385,10 +417,14 @@ describe('the known sites of the pages and of the server', () => {
     expect([pageKnowsSite(new URL(address)), serverKnowsSite(new URL(address))]).toEqual([known, known]);
   });
 
-  // The server's link rule writes a t.me link only for our own chats; `knownSite` there is not the part that admits them.
-  it('differ on t.me alone, which the pages open at once', () => {
-    const address = new URL('https://t.me/uzsu_chat');
+  it('are the same lists', () => {
+    expect(PAGE_SITES).toEqual(SERVER_SITES);
+  });
 
-    expect([pageKnowsSite(address), serverKnowsSite(address)]).toEqual([true, false]);
+  // The server's link rule admits t.me links by our own chats, not by `knownSite`; the pages know no chats.
+  it('differ on a message of a Telegram group alone, which the pages open at once', () => {
+    const judged = ['https://t.me/c/1000000100/5', 'https://t.me/uzsu_chat'].map((address) => [pageKnowsSite(new URL(address)), serverKnowsSite(new URL(address))]);
+
+    expect(judged).toEqual([[true, false], [false, false]]);
   });
 });

@@ -511,8 +511,10 @@ The open form, in an answer:
 - Every http or https address is a link: written with its scheme, as a Markdown link, or
   bare with a known ending (`geizhals.de/a`), which opens over https. `README.md`,
   `main.py` and a missing space after a dot are no addresses. An address ends before
-  sentence punctuation, an unpaired closing bracket, and a comma or semicolon that another
-  address follows.
+  sentence punctuation, an unpaired closing bracket, and general punctuation (U+2010 to
+  U+205E: dashes, curly quotes, the ellipsis). It also ends before a comma or semicolon that
+  another scheme, a Telegram address, a handle or a user name with an `@` follows. What comes
+  after its end is judged as if it stood alone. An address over 2000 characters is no link.
 - Refused, and made inert as in the closed form: every other scheme (`javascript:`,
   `data:`, `tg:`), an address with a user name or password, one with a backslash, a host
   the URL parser reads differently from the text, and a t.me address of a chat that is not
@@ -524,8 +526,11 @@ The open form, in an answer:
   both opening the same place. In the Mini App the label stands alone and a tap on an
   unknown site asks first, showing the site and its address. Known sites (`knownSite`, the
   trusted sites below and Google's own hosts, over https on the usual port) open at once;
-  `google.com/url`, `google.com/amp` and `sites.google.com` ask. The pages hold the same
-  list in `site/chat/assets/links.js`.
+  `sites.google.com` asks, and so do the paths `/url`, `/amp`, `/linkredirect`, `/aclk` and
+  `/local_url` of every Google host, Meet included. The pages hold the same lists in
+  `site/chat/assets/links.js`. On `t.me` the pages open only a message of a group at once
+  (`/c/<number>/<number>`, with an optional third number and no query or fragment); every
+  other t.me address asks, our own chats too, since the pages do not know them.
 - In code an address stands exactly as written and is no link, a refused one too. On the
   Mini App pages `](` before an address in code gets a space. Plain text has no code, so
   there the address is judged like the text around it.
@@ -558,6 +563,8 @@ the pages holds for answers too.
 - Every other web link is made inert: an `<a href>` is removed and its text kept, with the
   address in parentheses when it was a web link; bare links become plain text with the dots
   and colons inside the address replaced by `[.]` and `[:]` and every `@` by `[@]`.
+- A trusted or vouched address ends at general punctuation here too, and what follows is
+  judged on its own.
 - The rule judges the visible text as Telegram reads it: entities decoded, formatting tags
   ignored, and the invisible format, control and combining characters Telegram drops
   removed first, so a link split by bold, entities or invisible characters is still found.
