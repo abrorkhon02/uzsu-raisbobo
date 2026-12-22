@@ -18,8 +18,9 @@ export const byAge = (one, two) => (one.at === two.at ? one.id - two.id : one.at
  */
 function refreshed(row, next, last) {
   const result = { ...row };
-  if (next.closed === true || (last !== undefined && last !== next.markdown)) result.markdown = next.markdown;
-  for (const key of ['pageId', 'sources', 'reaction', 'card', 'reply', 'summary', 'closed']) {
+  // A row shown whole and one shown in part are different texts of the same answer.
+  if (next.closed === true || next.whole !== row.whole || (last !== undefined && last !== next.markdown)) result.markdown = next.markdown;
+  for (const key of ['pageId', 'sources', 'reaction', 'card', 'reply', 'summary', 'closed', 'whole']) {
     if (next[key] === undefined) delete result[key];
     else result[key] = next[key];
   }

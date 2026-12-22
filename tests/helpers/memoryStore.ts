@@ -1972,6 +1972,11 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     return Promise.resolve({ ...shown, ...(dates.length === 0 ? {} : { threadAt: new Date(Math.max(...dates)) }) });
   }
 
+  async listAnswerPages(ids: readonly string[], readerId?: number): Promise<AnswerPage[]> {
+    const pages = await Promise.all([...new Set(ids)].map((id) => this.getAnswerPage(id, readerId)));
+    return pages.filter((page) => page !== null);
+  }
+
   listSummaryPages(ids: readonly string[]): Promise<AnswerPage[]> {
     return Promise.resolve([...this.answerPages.values()].filter((page) => page.kind === 'summary' && ids.includes(page.id) && !this.isDeleted(page.conversationId)).map((page) => structuredClone(page)));
   }

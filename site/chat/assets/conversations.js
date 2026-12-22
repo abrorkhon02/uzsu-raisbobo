@@ -16,7 +16,11 @@ const LOOKED_THROUGH = 3;
 
 let serial = 0;
 
-/** A conversation as the page holds it. `id` stays null for the main chat and for a chat the server has not stored yet. */
+/**
+ * A conversation as the page holds it. `id` stays null for the main chat and for a chat the server has not stored yet.
+ * One nothing was sent in is unsent; from its first send on (`start`: the client id and what that send names) it is
+ * `sending` until the page has the outcome, and may have its id already; then it is stored. `move` alone sets the id.
+ */
 function entryOf(fields) {
   serial += 1;
   return { key: `c${serial}`, id: null, main: false, kind: 'chat', title: '', at: '', unread: false, removed: false, chat: null, draft: '', scroll: null, restored: null, asked: null, waiting: null, answered: 0, ...fields };
@@ -24,9 +28,25 @@ function entryOf(fields) {
 
 const isConversation = (value) => value !== null && typeof value === 'object' && typeof value.id === 'string' && value.id !== '' && (value.kind === 'chat' || value.kind === 'thread') && typeof value.title === 'string';
 
+/** Whether the first send of this entry still waits here for its answer or a retry. */
+function sending({ start, chat, removed, restoring }) {
+  if (start === undefined || removed || restoring === true) return false;
+  const { pending, failed } = chat?.state ?? {};
+  return pending?.clientId === start.clientId || failed?.clientId === start.clientId;
+}
+
+/**
+ * Makes an entry the conversation `id`, or with null one not stored: its first send came to nothing, which leaves no
+ * conversation. The start keeps the id it had, since a retry comes back to the same one.
+ */
+function move(entry, id) {
+  if (id === null && entry.start !== undefined) entry.start.id = entry.id ?? entry.start.id;
+  entry.id = id;
+}
+
 /** Takes what the server says about a conversation onto its entry. */
 function learn(entry, told) {
-  entry.id = told.id;
+  move(entry, told.id);
   entry.kind = told.kind;
   entry.title = told.title;
   if (typeof told.at === 'string') entry.at = told.at;
@@ -34,6 +54,9 @@ function learn(entry, told) {
   if (told.origin !== undefined) entry.sources = told.sources;
   for (const key of ['parent', 'pageId', 'messageId', 'origin', 'summary', 'messages']) if (told[key] !== undefined) entry[key] = told[key];
 }
+
+/** Whether a listed conversation is the one the first send of this entry started. */
+const startedAs = ({ id, start }, told) => id === null && start !== undefined && (start.clientId === told.startedBy || start.id === told.id);
 
 /** The first words of a question, cut at a word, which names a chat until the server has named it. */
 export function cutTitle(text) {
@@ -101,18 +124,36 @@ export function chatCalls(initData, told = () => {}) {
             ...(entry.messageId === undefined ? {} : { messageId: entry.messageId }),
             ...(entry.parent === undefined ? {} : { conversation: entry.parent }),
           };
-    const first = () => (unborn() ? starts() : own());
     /** The answer page a question follows; a stored conversation takes none. */
     const page = (pageId) => (pageId === undefined || entry.id !== null ? {} : { pageId });
-    const hears = async (request) => {
+    /** Whether this is the send that started the conversation, which it names the same way however often it is repeated. */
+    const opens = (clientId) => entry.start?.clientId === clientId;
+    const first = (clientId, pageId) => {
+      if (unborn() && !opens(clientId)) entry.start = { clientId, names: { ...starts(), ...page(pageId) } };
+      return opens(clientId) ? entry.start.names : { ...own(), ...page(pageId) };
+    };
+    /**
+     * Takes from a reply where the conversation stands: named, it is stored. While the first send is under way, its own
+     * reply without a conversation, and a refused read by id, say that it came to nothing; `unstored` then answers the read.
+     */
+    const hears = async (request, { opening = false, unstored } = {}) => {
       const reply = await request;
       const conversation = reply.body?.conversation;
-      // A rename made while this call ran is the newer title.
-      if (isConversation(conversation) && !entry.main && (entry.id === null || entry.id === conversation.id)) {
-        learn(entry, entry.renamed === true ? { ...conversation, title: entry.title } : conversation);
-        told(entry);
+      if (isConversation(conversation)) {
+        // A rename made while this call ran is the newer title.
+        if (!entry.main && (entry.id === null || entry.id === conversation.id)) {
+          learn(entry, entry.renamed === true ? { ...conversation, title: entry.title } : conversation);
+          told(entry);
+        }
+      } else if ((opening || (reply.status === 403 && entry.id !== null)) && sending(entry)) {
+        move(entry, null);
+        if (unstored !== undefined) return unstored();
       }
       return reply;
+    };
+    const sends = (clientId, pageId, fields) => {
+      const names = first(clientId, pageId);
+      return hears(call('/api/chat/send', { ...names, ...fields, clientId }), { opening: opens(clientId) });
     };
     const nothing = (body) => Promise.resolve({ status: 200, body });
     /** The conversations already looked through, each as it stood then. */
@@ -139,18 +180,19 @@ export function chatCalls(initData, told = () => {}) {
     };
     const empty = () => nothing({ rows: [], mark: 'new', answering: false, ...seed() });
     return {
-      history: (before) => (unborn() ? empty() : hears(call('/api/chat/history', { ...own(), ...(before === undefined ? {} : { before }) }))),
-      news: (from) => (unborn() ? empty() : hears(within(CHECK_LIMIT_MS, '/api/chat/history', { ...own(), from }))),
+      history: (before) => (unborn() ? empty() : hears(call('/api/chat/history', { ...own(), ...(before === undefined ? {} : { before }) }), { unstored: empty })),
+      news: (from) => (unborn() ? empty() : hears(within(CHECK_LIMIT_MS, '/api/chat/history', { ...own(), from }), { unstored: empty })),
       changes: async () => {
         await adopt();
-        return unborn() ? nothing({ mark: 'new' }) : within(CHECK_LIMIT_MS, '/api/chat/changes', own());
+        const unstored = () => nothing({ mark: 'new' });
+        return unborn() ? unstored() : hears(within(CHECK_LIMIT_MS, '/api/chat/changes', own()), { unstored });
       },
-      send: (text, clientId, pageId, reply, files) => hears(call('/api/chat/send', { ...first(), text, clientId, ...page(pageId), ...(reply === undefined ? {} : { reply }), ...(files === undefined ? {} : { files }) })),
-      sendVoice: (clientId, pageId, reply) => hears(call('/api/chat/send', { ...first(), voice: true, clientId, ...page(pageId), ...(reply === undefined ? {} : { reply }) })),
+      send: (text, clientId, pageId, reply, files) => sends(clientId, pageId, { text, ...(reply === undefined ? {} : { reply }), ...(files === undefined ? {} : { files }) }),
+      sendVoice: (clientId, pageId, reply) => sends(clientId, pageId, { voice: true, ...(reply === undefined ? {} : { reply }) }),
       // Uploads wait for an unload, so one that gets no answer ends as a network failure.
       unload: (fileId) => within(UNLOAD_LIMIT_MS, '/api/chat/unload', { ...own(), ...(fileId === undefined ? {} : { fileId }) }),
       upload: (blob, fileId, sendName, onProgress) => upload(blob, fileId, sendName, onProgress, entry.id),
-      voice: (blob, clientId, type) => voice(blob, clientId, type, entry.id),
+      voice: (blob, clientId, type) => voice(blob, clientId, type, opens(clientId) ? null : entry.id),
       targets: () => call('/api/chat/targets', {}),
       post: (answerId, targetChatId) => call('/api/chat/post', { ...own(), answerId, targetChatId }),
       react: (messageId, emoji) => call('/api/chat/react', { ...own(), messageId, emoji }),
@@ -184,6 +226,11 @@ export function conversationStore(calls) {
       .sort((one, two) => (one.at < two.at ? 1 : one.at > two.at ? -1 : 0));
   };
 
+  /** Drops every other entry of the conversation `id`. */
+  const sole = (entry, id = entry.id) => {
+    entries = entries.filter((item) => item === entry || item.id !== id);
+  };
+
   /** Reads the list. Entries the server no longer has go, unless `keep` says the page still shows or waits on one. */
   const refresh = async (keep = () => false) => {
     const before = new Set(entries.flatMap((entry) => (entry.id === null ? [] : [entry.id])));
@@ -192,19 +239,24 @@ export function conversationStore(calls) {
     const listedIds = new Set();
     for (const told of body.conversations.filter(isConversation)) {
       listedIds.add(told.id);
-      let entry = byId(told.id);
+      // The chat whose first question started this one takes its id, before the reply to that question brings it.
+      const starter = entries.find((item) => startedAs(item, told));
+      let entry = starter ?? byId(told.id);
       if (entry === undefined) {
         entry = entryOf({});
         entries.push(entry);
       }
+      if (starter !== undefined) sole(starter, told.id);
       if (entry.removed) continue;
       const { title, at } = entry;
       learn(entry, told);
       if (entry.renamed === true) entry.title = title;
       // A question sent here since the read began is newer than what was read.
       if (at > entry.at) entry.at = at;
-      entry.unread = told.unread === true && !keep(entry);
+      // Nothing is new to its reader where a question of theirs runs here.
+      entry.unread = told.unread === true && entry.chat?.state.pending == null && !keep(entry);
     }
+    for (const entry of entries) if (before.has(entry.id) && !listedIds.has(entry.id) && sending(entry)) move(entry, null);
     entries = entries.filter((entry) => entry.removed || entry.restoring === true || entry.id === null || listedIds.has(entry.id) || !before.has(entry.id) || keep(entry) || entry.chat?.state.pending != null);
     return true;
   };
@@ -237,9 +289,7 @@ export function conversationStore(calls) {
       entries = entries.filter((item) => item !== entry);
     },
     /** Drops the second entry of a conversation, which a read of the list makes when the reply that named it was lost. */
-    sole(entry) {
-      entries = entries.filter((item) => item === entry || item.id !== entry.id);
-    },
+    sole: (entry) => sole(entry),
     async rename(entry, raw) {
       const title = raw.replace(/\s+/g, ' ').trim().slice(0, 60);
       if (entry.id === null || title === '' || title === entry.title) return true;
@@ -295,7 +345,13 @@ export function conversationStore(calls) {
             if (status !== 200 || !Array.isArray(body?.conversations)) return !deleted;
             return body.conversations.some((item) => item.id === entry.id);
           };
-          const kept = await back();
+          let kept = await back();
+          // Deleted while its first question ran, a chat holds nothing to restore: the question here becomes that of a new one.
+          if (!kept && (await entry.chat?.renew(entry.start?.clientId)) === true) {
+            delete entry.start;
+            move(entry, null);
+            kept = true;
+          }
           restoring(false);
           if (!kept) mark(true);
           return kept;

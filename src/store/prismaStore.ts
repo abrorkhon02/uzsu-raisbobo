@@ -1734,17 +1734,21 @@ export class PrismaStore extends PrismaReminderStore implements Store {
   }
 
   async getAnswerPage(id: string, readerId?: number): Promise<AnswerPage | null> {
+    return (await this.listAnswerPages([id], readerId))[0] ?? null;
+  }
+
+  async listAnswerPages(ids: readonly string[], readerId?: number): Promise<AnswerPage[]> {
+    if (ids.length === 0) return [];
     const reader = readerId === undefined ? null : BigInt(readerId);
     // A thread from a short answer opens only while the thread above it does, so its messages keep the page too.
     const rows = await this.prisma.$queryRaw<(AnswerPageRow & { thread_at: Date | null })[]>`
       WITH RECURSIVE "threads" AS (
-        SELECT c."id", c."last_message_at" FROM "conversations" c WHERE c."user_id" = ${reader}::bigint AND c."origin_page_id" = ${id} AND c."deleted_at" IS NULL
-        UNION SELECT c."id", c."last_message_at" FROM "threads" t JOIN "conversations" c ON c."parent_conversation_id" = t."id"
+        SELECT c."id", c."last_message_at", c."origin_page_id" AS "page_id" FROM "conversations" c WHERE c."user_id" = ${reader}::bigint AND c."origin_page_id" = ANY(${[...ids]}::varchar[]) AND c."deleted_at" IS NULL
+        UNION SELECT c."id", c."last_message_at", t."page_id" FROM "threads" t JOIN "conversations" c ON c."parent_conversation_id" = t."id"
           WHERE c."user_id" = ${reader}::bigint AND c."origin_page_id" IS NULL AND c."deleted_at" IS NULL)
-      SELECT ${ANSWER_PAGE_COLUMNS}, (SELECT max("last_message_at") FROM "threads") AS "thread_at"
-      FROM "answer_pages" p WHERE "id" = ${id} AND NOT ${WENT_WITH_CONVERSATION}`;
-    const row = rows[0];
-    return row === undefined ? null : { ...toAnswerPage(row), ...(row.thread_at === null ? {} : { threadAt: row.thread_at }) };
+      SELECT ${ANSWER_PAGE_COLUMNS}, (SELECT max(t."last_message_at") FROM "threads" t WHERE t."page_id" = p."id") AS "thread_at"
+      FROM "answer_pages" p WHERE "id" = ANY(${[...ids]}::varchar[]) AND NOT ${WENT_WITH_CONVERSATION}`;
+    return rows.map((row) => ({ ...toAnswerPage(row), ...(row.thread_at === null ? {} : { threadAt: row.thread_at }) }));
   }
 
   async listSummaryPages(ids: readonly string[]): Promise<AnswerPage[]> {
