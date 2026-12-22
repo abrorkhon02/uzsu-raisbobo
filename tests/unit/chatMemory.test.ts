@@ -303,6 +303,17 @@ describe('nothing older than 180 days (invariant 3)', () => {
     expect((await memory.recall(exec(AMINA), EXEC_GROUP, { query: 'deadline', from })).map((r) => r.text)).toEqual(['deadline moved, recent']);
   });
 
+  it('reads a message by its ref at exactly 180 days old, and not a millisecond older', async () => {
+    const { store, memory } = setup({ statuses: { [`${EXEC_GROUP}:${AMINA}`]: 'member' } });
+    const kept = message(EXEC_GROUP, BEK, 'kept', MEMORY_MS);
+    const old = message(EXEC_GROUP, BEK, 'old', MEMORY_MS + 1);
+    await seed(store, kept, old);
+
+    const rows = await memory.readableAll(exec(AMINA), EXEC_GROUP, [kept, old], { fresh: true });
+
+    expect(rows.map((row) => row?.text ?? null)).toEqual(['kept', null]);
+  });
+
   it('keeps a from and to range inside the 180 days', async () => {
     const { store, memory } = setup({ statuses: { [`${EXEC_GROUP}:${AMINA}`]: 'member' } });
     await seed(store, message(EXEC_GROUP, BEK, 'event a', 10 * DAY), message(EXEC_GROUP, BEK, 'event b', 2 * DAY), message(EXEC_GROUP, BEK, 'event expired', MEMORY_MS + 10 * DAY));

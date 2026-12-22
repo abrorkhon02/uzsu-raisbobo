@@ -9,6 +9,7 @@ import type { Access } from '../access';
 import { logError, type Logger } from '../logger';
 import { isPageId, PAGE_DAYS } from '../pages/answerPages';
 import { verifyInitData } from '../pages/initData';
+import type { SourceReads } from '../memory/memoryAccess';
 import { mayOpenPage, openAnswerPage, type PageGate } from '../pages/pageAccess';
 import type { Store } from '../store/types';
 import { createChatApi, LIMIT_BODY, type ChatAction, type ChatApi, type ChatDeps, type ChatOutcome } from './chat';
@@ -45,6 +46,8 @@ type Route = 'home' | 'privacy' | 'start' | 'callback' | 'page' | 'pageApi' | 'p
 export interface PagesDeps {
   store: Pick<Store, 'getAnswerPage' | 'getAnswerPageTombstone'>;
   access: Access;
+  /** The check of the chats a page was drawn from; without it no such page opens. */
+  reads?: SourceReads;
   botToken: string;
   /** The clock for sign-in age and the rate limit; defaults to the system clock. */
   now?: () => Date;
@@ -182,8 +185,8 @@ function jsonReply(status: number, body: unknown): Reply {
 }
 
 /** The removal notice for a reader who passes the removed page's gate; the common 403 for anyone else. */
-async function removedReply(access: Access, userId: number, gate: PageGate, removedAt: Date): Promise<Reply> {
-  if (!(await mayOpenPage(access, userId, gate))) return jsonReply(403, NOT_AVAILABLE_BODY);
+async function removedReply({ access, reads }: PagesDeps, userId: number, gate: PageGate, removedAt: Date): Promise<Reply> {
+  if (!(await mayOpenPage(access, userId, gate, reads))) return jsonReply(403, NOT_AVAILABLE_BODY);
   return jsonReply(410, { state: 'removed', removedAt: removedAt.toISOString() });
 }
 
@@ -204,19 +207,19 @@ async function pageApiReply(id: string, request: IncomingMessage, pages: PagesDe
   // A purged page, or one past PAGE_DAYS that the purge has not reached yet, is removed. Only a reader who passes the
   // page's own gate learns that; anyone else gets the common refusal.
   const tombstone = await pages.store.getAnswerPageTombstone(id);
-  if (tombstone !== null) return removedReply(pages.access, user.userId, tombstone, tombstone.deletedAt);
-  const opening = await openAnswerPage(pages.store, pages.access, user.userId, id, now);
+  if (tombstone !== null) return removedReply(pages, user.userId, tombstone, tombstone.deletedAt);
+  const opening = await openAnswerPage(pages.store, pages.access, user.userId, id, now, pages.reads);
   if (opening.kind === 'missing') {
     // The purge can land between the two lookups above: the tombstone is read once more before refusing.
     const late = await pages.store.getAnswerPageTombstone(id);
-    if (late !== null) return removedReply(pages.access, user.userId, late, late.deletedAt);
+    if (late !== null) return removedReply(pages, user.userId, late, late.deletedAt);
     return jsonReply(403, NOT_AVAILABLE_BODY);
   }
   if (opening.kind === 'refused') return jsonReply(403, NOT_AVAILABLE_BODY);
   const page = opening.page;
   const removedAt = new Date(page.createdAt.getTime() + PAGE_DAYS * DAY_MS);
   if (opening.kind === 'expired') {
-    return opening.gate === 'passed' ? jsonReply(410, { state: 'removed', removedAt: removedAt.toISOString() }) : removedReply(pages.access, user.userId, page, removedAt);
+    return opening.gate === 'passed' ? jsonReply(410, { state: 'removed', removedAt: removedAt.toISOString() }) : removedReply(pages, user.userId, page, removedAt);
   }
   return jsonReply(200, {
     question: page.question,

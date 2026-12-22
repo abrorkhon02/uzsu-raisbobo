@@ -602,3 +602,44 @@ describe('chatContext', () => {
     await expect(reply(2, 'a', 1, {}, { tier: 'owner' as unknown as 'exec' })).rejects.toThrow(/chat_messages_tier_check/);
   });
 });
+
+describe('searchChatMessages with filesOnly', () => {
+  it('finds without a word every message that ends in the marker of a file, newest first', async () => {
+    const texts = [
+      '[photo]',
+      'Our poster\n[image: poster.png]',
+      'Ops transcript 21.12\nsecond line\n[PDF: ops [final].pdf]',
+      '[file: members.xlsx]',
+      'plain words',
+      'see [photo] above',
+      'glued to the words [PDF: ops.pdf]',
+      '[PDF: ops.pdf]\nand more words',
+      '[file: broken\nname.pdf]',
+      '[voice]',
+    ];
+    for (const [index, text] of texts.entries()) await store.recordChatMessage(msg(index + 1, text));
+
+    expect(ids(await store.searchChatMessages(query({ filesOnly: true })))).toEqual([4, 3, 2, 1]);
+  });
+
+  it('finds with a word only the files whose message has it', async () => {
+    await store.recordChatMessage(msg(1, 'Ops transcript\n[PDF: ops.pdf]'));
+    await store.recordChatMessage(msg(2, 'Budget\n[PDF: budget.pdf]'));
+    await store.recordChatMessage(msg(3, 'The transcript is late'));
+
+    expect(ids(await store.searchChatMessages(query({ filesOnly: true, terms: ['transcript'] })))).toEqual([1]);
+  });
+
+  it('leaves out an answer of the bot that ends like a marker', async () => {
+    await store.recordChatMessage(msg(1, 'Ops transcript\n[PDF: ops.pdf]'));
+    await store.recordChatMessage(msg(2, 'It is\n[PDF: ops.pdf]', { senderId: null, answer: { replyTo: 1, askerId: 5_123_456_789, tier: 'exec', rank: 'exec', card: false } }));
+
+    expect(ids(await store.searchChatMessages(query({ filesOnly: true })))).toEqual([1]);
+  });
+
+  it('stays inside the chats of the query', async () => {
+    await store.recordChatMessage(msg(1, '[PDF: ops.pdf]', { chatId: OTHER_CHAT }));
+
+    expect(await store.searchChatMessages(query({ filesOnly: true }))).toEqual([]);
+  });
+});
