@@ -1,10 +1,18 @@
 import { describe, expect, it } from 'vitest';
+import { SAVE_FOR_EXECS_BUTTON } from '../../src/copy';
 import { LinearError } from '../../src/linear/types';
 import type { Started } from '../helpers/chatWeb';
-import { text, tool, type Call } from '../helpers/fakeModel';
+import { text, tool, tools, type Call } from '../helpers/fakeModel';
+import { FakeNotion, knowledgePage, notionPage } from '../helpers/fakeNotion';
+import { ACCOUNT_EMAIL, ADMIN_ID, FakeGoogle, FULL_SCOPE, testSettings } from '../helpers/fakeGoogle';
+import { encryptForUser } from '../../src/calendar/crypto';
+import { KnowledgeIndex } from '../../src/knowledge/index';
+import { NotionError, NotionPartialWriteError } from '../../src/notion/types';
+import type { ChatServerOptions } from '../helpers/chatWeb';
+import type { PendingKind } from '../../src/store/types';
 import { GROUP_ID, MINUTE, TG } from '../helpers/harness';
 import { privateText } from '../helpers/telegram';
-import { AMINA, answered, ask, BEK, BOAT, call, failLookups, MEMBER, outcome, REFUSED, register, seed, start, started, TRIP } from '../helpers/webConversations';
+import { AMINA, answered, ask, BEK, BOAT, call, exchange, failLookups, MAIN_ROW, MEMBER, MEMBERS, outcome, REFUSED, register, seed, start, started, TRIP } from '../helpers/webConversations';
 
 // The cards the Mini App lists, and Do all: several cards confirmed or skipped in one call, over the HTTP routes the page calls.
 
@@ -171,6 +179,7 @@ describe('the cards of a conversation', () => {
     await card(s, DUE);
     s.h.tg.setStatus(GROUP_ID, AMINA, 'left');
     s.h.tg.setStatus(-1001000000400, AMINA, 'member');
+    s.h.now.value = new Date(s.h.now.value.getTime() + 30_001);
 
     expect((await shown(s)).cards).toBeUndefined();
   });
@@ -178,9 +187,77 @@ describe('the cards of a conversation', () => {
   it('answer busy when Telegram cannot say who may see them', async () => {
     const s = await start();
     await card(s, DUE);
+    s.h.now.value = new Date(s.h.now.value.getTime() + 30_001);
+    failLookups(s.h, GROUP_ID);
+    // The tier of the call is still remembered; who may see the cards is asked again and not answered.
+    expect(outcome(await call(s, 'changes', {}))).toEqual([200, { cardsUnknown: true, mark: expect.any(String) as string }]);
+
+    let lookups = 0;
+    s.h.tg.onCall = (method) => {
+      // The first lookup is the tier of the call, those after it ask who may see the cards.
+      if (method === 'getChatMember' && (lookups += 1) > 1) s.h.tg.failNext('getChatMember', 500, 'Internal Server Error', GROUP_ID);
+    };
+
+    expect((await call(s, 'history', {})).status).toBe(503);
+  });
+
+  it('are shown on an answer of 30 seconds ago and on none older', async () => {
+    const s = await start();
+    const { id } = await card(s, DUE);
+    const asked = s.h.now.value.getTime();
     failLookups(s.h, GROUP_ID);
 
+    s.h.now.value = new Date(asked + 30_000);
+    expect((await shown(s)).cards?.map((listed) => listed.id)).toEqual([id]);
+    s.h.now.value = new Date(asked + 30_001);
+    expect(await shown(s)).toEqual({ cardsUnknown: true, mark: expect.any(String) as string });
+  });
+
+  it('are left out without waiting when Telegram limits the lookup, the running work still shown', async () => {
+    const s = await start();
+    await card(s, DUE);
+    let arrive!: () => void;
+    let release!: () => void;
+    const arrived = new Promise<void>((resolve) => (arrive = resolve));
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    s.h.model.script(tools({ name: 'list_teams', input: {} }, { name: 'list_people', input: {} }, { name: 'get_issue', input: { identifier: 'OPS-12' } }), () => (arrive(), gate.then(() => text('All is well.'))));
+    const sent = ask(s, 'how is it going?', { clientId: 'client-slow' });
+    await arrived;
+    s.h.now.value = new Date(s.h.now.value.getTime() + 30_001);
+    s.h.tg.rateLimitNext('getChatMember', 5);
+
+    const state = await shown(s);
+
+    expect(state).toEqual({ answering: true, work: expect.objectContaining({ startedAt: '2026-11-08T12:00:00.000Z' }) as object, cardsUnknown: true, mark: expect.any(String) as string });
+    expect(s.h.sleeps).toEqual([]);
+    release();
+    answered(await sent);
+  });
+
+  it('answer busy without waiting when Telegram limits the lookup of the tier itself', async () => {
+    const s = await start();
+    await shown(s);
+    s.h.now.value = new Date(s.h.now.value.getTime() + 60_001);
+    s.h.tg.rateLimitNext('getChatMember', 5);
+
     expect((await call(s, 'changes', {})).status).toBe(503);
+    expect(s.h.sleeps).toEqual([]);
+  });
+
+  it.each([
+    ['an exec', AMINA],
+    ['an officer', MEMBER],
+  ])('posted at a higher rank are not shown to %s who dropped to member', async (_, userId) => {
+    const s = await start();
+    s.h.tg.setStatus(GROUP_ID, userId, 'member');
+    const { kind } = await card(s, { name: 'propose_idea', input: { title: 'A regatta', summary: 'Boats on the river in June.' } }, {}, userId);
+    expect(kind).toBe('send_idea');
+    s.h.tg.setStatus(GROUP_ID, userId, 'left');
+    s.h.tg.setStatus(MEMBERS, userId, 'member');
+    s.h.now.value = new Date(s.h.now.value.getTime() + 30_001);
+
+    expect((await shown(s, {}, userId)).cards).toBeUndefined();
+    expect((JSON.parse((await call(s, 'history', {}, userId)).body) as { cards?: Card[] }).cards).toBeUndefined();
   });
 });
 
@@ -509,5 +586,471 @@ describe('Do all beside another press', () => {
     expect(await all).toEqual([200, { cards: [{ id: due.id, state: 'done' }, { id: state.id, state: 'failed', again: true }] }]);
     expect((await s.h.rawStore.getPending(state.id))?.state).toBe('pending');
     expect(updates(s)).toEqual([DUE_MOVED]);
+  });
+});
+
+describe('a lookup that fails while a card is confirmed', () => {
+  it.each([
+    [1, 'the tier of the call', [503, { state: 'busy' }], 'pending'],
+    [2, 'the tier of the press', [200, { cards: [{ id: 'CARD', state: 'failed', again: true }] }], 'pending'],
+    [3, 'the role of the press', [200, { cards: [{ id: 'CARD', state: 'failed', again: true }] }], 'pending'],
+    [4, 'the role of the run', [200, { cards: [{ id: 'CARD', state: 'failed' }] }], 'cancelled'],
+    [5, 'the check before the change', [200, { cards: [{ id: 'CARD', state: 'failed' }] }], 'cancelled'],
+    [6, 'the check at the change', [200, { cards: [{ id: 'CARD', state: 'failed' }] }], 'cancelled'],
+  ])('lookup %i, %s, is never answered as a refusal and changes nothing', async (nth, _, expected, left) => {
+    const s = await start();
+    const { id } = await card(s, DUE);
+    let calls = 0;
+    s.h.tg.onCall = (method) => {
+      if (method === 'getChatMember' && (calls += 1) === nth) s.h.tg.failNext('getChatMember', 500, 'Internal Server Error', GROUP_ID);
+    };
+
+    expect(await confirm(s, { cards: [id] })).toEqual(JSON.parse(JSON.stringify(expected).replace('CARD', id)));
+
+    expect((await s.h.rawStore.getPending(id))?.state).toBe(left);
+    expect(updates(s)).toEqual([]);
+  });
+});
+
+describe('a card whose source message could not be looked up', () => {
+  const FORGET: Call = { name: 'forget_message', input: { ref: `${AMINA}:${MAIN_ROW}` } };
+  const kept = async ({ h }: Started): Promise<boolean> => (await h.rawStore.getChatMessage(AMINA, null, MAIN_ROW)) !== null;
+
+  async function forget(): Promise<[Started, Card]> {
+    const s = await start();
+    await seed(s.h);
+    return [s, await card(s, FORGET)];
+  }
+
+  async function waitsThenForgets(s: Started, id: string): Promise<void> {
+    expect(await confirm(s, { own: id })).toEqual([200, { cards: [{ id, state: 'failed', again: true }] }]);
+    expect((await shown(s)).cards?.map((listed) => [listed.id, listed.state])).toEqual([[id, 'waiting']]);
+    expect(await kept(s)).toBe(true);
+
+    expect(await confirm(s, { own: id })).toEqual([200, { cards: [{ id, state: 'done' }] }]);
+    expect(await kept(s)).toBe(false);
+  }
+
+  it('waits when Telegram did not answer for the source', async () => {
+    const [s, { id }] = await forget();
+    let claimed = false;
+    let calls = 0;
+    s.h.onStore('claimPending', () => void (claimed = true));
+    s.h.tg.onCall = (method) => {
+      // The first lookup after the claim is the run's own check of the asker, the second the one of the source.
+      if (claimed && method === 'getChatMember' && (calls += 1) === 2) s.h.tg.failNext('getChatMember', 500, 'Internal Server Error', GROUP_ID);
+    };
+
+    await waitsThenForgets(s, id);
+  });
+
+  it('waits when the store did not give the source', async () => {
+    const [s, { id }] = await forget();
+    s.h.failStore('getChatMessage');
+
+    await waitsThenForgets(s, id);
+  });
+
+  it('keeps its buttons in Telegram and runs on the next press', async () => {
+    const [s, { id }] = await forget();
+    const [posted] = s.h.tg.cardsIn(AMINA);
+    s.h.failStore('getChatMessage');
+
+    await s.h.press(TG.amina, posted!, '✅ Do it');
+
+    expect((await s.h.rawStore.getPending(id))?.state).toBe('pending');
+    expect(s.h.tg.message(AMINA, posted!.messageId).buttons.map((button) => button.text)).toEqual(['✅ Do it', 'Cancel']);
+    await s.h.press(TG.amina, posted!, '✅ Do it');
+    expect(await kept(s)).toBe(false);
+  });
+
+  it('keeps a save card and its choices until the source can be read', async () => {
+    const s = await start();
+    const { id } = await card(s, { name: 'save_to_knowledge', input: { text: 'The regatta starts at noon.' } });
+    const [posted] = s.h.tg.cardsIn(AMINA);
+    s.h.failStore('getChatMessage');
+
+    await s.h.press(TG.amina, posted!, SAVE_FOR_EXECS_BUTTON);
+
+    expect((await s.h.rawStore.getPending(id))?.state).toBe('pending');
+    expect(s.h.tg.message(AMINA, posted!.messageId).buttons).toHaveLength(3);
+    await s.h.press(TG.amina, posted!, SAVE_FOR_EXECS_BUTTON);
+    expect((await s.h.rawStore.searchSavedFacts({ terms: ['regatta'], membersOnly: false, limit: 5, match: 'all' })).map((fact) => fact.text)).toEqual(['The regatta starts at noon.']);
+  });
+});
+
+const NOTION_PAGES = [knowledgePage({ id: 'page-de', title: 'Spring event', text: 'The spring event is on 20 March.' }), knowledgePage({ id: 'row-de', title: 'Poster', text: 'Poster row.' })];
+
+/** The server with a German Notion workspace: a page to append to and a row with a status. */
+async function notionWorld(): Promise<{ s: Started; notion: FakeNotion; index: KnowledgeIndex }> {
+  const notion = new FakeNotion();
+  notion.pages = [notionPage('page-de', '2026-11-01T10:00:00.000Z', 'Spring event'), notionPage('row-de', '2026-11-01T10:00:00.000Z', 'Poster')];
+  notion.properties.set('row-de', [{ name: 'Status', type: 'status', current: 'Doing', options: ['Doing', 'Done'] }]);
+  const index = new KnowledgeIndex(['DE', 'UK']);
+  index.load(NOTION_PAGES);
+  const s = await start({ notion: true, knowledgeIndex: index, notionSources: [{ workspace: 'DE', notion }] });
+  for (const page of NOTION_PAGES) await s.h.rawStore.upsertKnowledgePage(page);
+  return { s, notion, index };
+}
+
+/** The server with a connected Google calendar. */
+async function calendarWorld(): Promise<{ s: Started; google: FakeGoogle }> {
+  const google = new FakeGoogle();
+  const settings = testSettings();
+  const calendar: ChatServerOptions['calendar'] = { settings, fetch: google.fetch, sleep: () => Promise.resolve() };
+  const s = await start({ calendar });
+  await s.h.rawStore.saveCalendarAccount({
+    telegramUserId: ADMIN_ID,
+    googleEmail: ACCOUNT_EMAIL,
+    refreshTokenEnc: encryptForUser(settings.key, ADMIN_ID, 'refresh-seeded'),
+    scopes: FULL_SCOPE,
+    connectedAt: s.h.now.value,
+    updatedAt: s.h.now.value,
+  });
+  return { s, google };
+}
+
+const MEETING: Call = { name: 'create_meeting', input: { title: 'Planning', start: '2026-11-09T10:00:00+01:00' } };
+const APPEND: Call = { name: 'notion_append', input: { page: 'page-de', text: 'Bring kites.' } };
+const STATUS: Call = { name: 'notion_update_property', input: { page: 'row-de', property: 'Status', value: 'Done' } };
+const THREE_DATES: Call = { name: 'linear_batch', input: { steps: ['OPS-12', 'OPS-13', 'OPS-14'].map((identifier) => ({ action: 'update', identifier, due_date: '2026-11-30' })) } };
+
+/** Fails the `nth` change of an issue with this error. */
+function failUpdate({ h }: Started, nth: number, error: LinearError): void {
+  let calls = 0;
+  const updateIssue = h.linear.updateIssue.bind(h.linear);
+  h.linear.updateIssue = (issueId, update, authorize) => {
+    if ((calls += 1) === nth) h.linear.failOn.updateIssue = error;
+    return updateIssue(issueId, update, authorize);
+  };
+}
+
+/** A card of the given call, and the call of `confirm` that presses it. */
+type Arranged = [Started, string, 'own' | 'cards'];
+
+const pressed = async (s: Started, wanted: Call, how: 'own' | 'cards' = 'cards'): Promise<Arranged> => [s, (await card(s, wanted)).id, how];
+
+/** Creates a meeting and asks to cancel it: the card that cancels. */
+async function cancelling(): Promise<{ s: Started; google: FakeGoogle; cancel: Arranged }> {
+  const { s, google } = await calendarWorld();
+  const [, made] = await pressed(s, MEETING);
+  await confirm(s, { cards: [made] });
+  return { s, google, cancel: await pressed(s, { name: 'cancel_meeting', input: { meeting: 'Planning' } }, 'own') };
+}
+
+describe('the answer of a pressed card', () => {
+  const rows: [string, string, () => Promise<Arranged>][] = [
+    ['done', 'a change that was made', async () => pressed(await start(), DUE)],
+    ['done', 'a list whose changes were all made', async () => pressed(await start(), THREE_DATES)],
+    [
+      'partly',
+      'a list with one change Linear refused',
+      async () => {
+        const s = await start();
+        const arranged = await pressed(s, THREE_DATES);
+        failUpdate(s, 2, new LinearError('no', 'INVALID_INPUT'));
+        return arranged;
+      },
+    ],
+    [
+      'partly',
+      'a Notion text written in part',
+      async () => {
+        const { s, notion } = await notionWorld();
+        notion.partialErrors.set('page-de', new NotionPartialWriteError('the second part failed', null, 500));
+        return pressed(s, APPEND);
+      },
+    ],
+    [
+      'partly',
+      'an invite that added the person to the team and not to the project',
+      async () => {
+        const s = await start({ register: { ...register, groups: register.groups.map((group) => (group.kind === 'exec' ? { ...group, linearTeams: ['OPS'] } : group)) } });
+        s.h.linear.projects.push({ id: 'project-gala', name: 'Gala', teamIds: ['team-ops'] } as never);
+        s.h.linear.members['team-ops'] = [];
+        s.h.model.script(tool('linear_invite', { person: 'bek@uzsu.example', team: 'OPS', project: 'Gala' }), text('The card is ready.'));
+        await s.h.send(privateText(TG.amina, 'add bek@uzsu.example to OPS and Gala'));
+        s.h.linear.failOn.addProjectMember = new LinearError('no', 'INVALID_INPUT');
+        const listed = (await shown(s)).cards;
+        if (listed === undefined) throw new Error(JSON.stringify(s.h.model.toolResults(s.h.model.requests.length - 1)));
+        return [s, listed[0]!.id, 'own'];
+      },
+    ],
+    [
+      'unconfirmed',
+      'a change whose answer Linear lost',
+      async () => {
+        const s = await start();
+        const arranged = await pressed(s, DUE);
+        s.h.linear.failOn.updateIssue = new LinearError('lost', 'TIMEOUT', { mayHaveWritten: true });
+        return arranged;
+      },
+    ],
+    [
+      'unconfirmed',
+      'a poll Telegram did not answer for',
+      async () => {
+        const s = await start();
+        const arranged = await pressed(s, POLL, 'own');
+        s.h.tg.failNext('sendPoll', 500, 'Internal Server Error');
+        return arranged;
+      },
+    ],
+    [
+      'unconfirmed',
+      'a Notion write that ended in a server error',
+      async () => {
+        const { s, notion } = await notionWorld();
+        notion.writeErrors.set('page-de', new NotionError('Notion answered HTTP 502', 502));
+        return pressed(s, APPEND);
+      },
+    ],
+    [
+      'unconfirmed',
+      'a meeting whose answer Google lost',
+      async () => {
+        const { s, google } = await calendarWorld();
+        google.loseNextInsertAnswer = true;
+        return pressed(s, MEETING);
+      },
+    ],
+    [
+      'unconfirmed',
+      'a card interrupted by a stop of the server',
+      async () => {
+        const s = await start();
+        const arranged = await pressed(s, DUE);
+        await s.h.rawStore.claimPending(arranged[1], s.h.now.value);
+        await s.h.rawStore.interruptPending(arranged[1], s.h.now.value);
+        return arranged;
+      },
+    ],
+    [
+      'unconfirmed',
+      'a failed card that no longer says why',
+      async () => {
+        const s = await start();
+        const arranged = await pressed(s, DUE);
+        await s.h.rawStore.claimPending(arranged[1], s.h.now.value);
+        await s.h.rawStore.finishPending(arranged[1], 'failed', s.h.now.value);
+        return arranged;
+      },
+    ],
+    [
+      'failed',
+      'a change Linear refused',
+      async () => {
+        const s = await start();
+        const arranged = await pressed(s, DUE);
+        s.h.linear.failOn.updateIssue = new LinearError('no', 'INVALID_INPUT');
+        return arranged;
+      },
+    ],
+    [
+      'changed',
+      'a card that expired',
+      async () => {
+        const s = await start();
+        const arranged = await pressed(s, DUE);
+        s.h.now.value = new Date(s.h.now.value.getTime() + 10 * MINUTE);
+        return arranged;
+      },
+    ],
+    [
+      'changed',
+      'a message to forget that is already gone',
+      async () => {
+        const s = await start();
+        await seed(s.h);
+        const arranged = await pressed(s, { name: 'forget_message', input: { ref: `${AMINA}:${MAIN_ROW}` } }, 'own');
+        await s.h.rawStore.deleteChatMessage(AMINA, null, MAIN_ROW);
+        return arranged;
+      },
+    ],
+    [
+      'changed',
+      'a Notion field that holds another value now',
+      async () => {
+        const { s, notion } = await notionWorld();
+        const arranged = await pressed(s, STATUS);
+        notion.properties.set('row-de', [{ name: 'Status', type: 'status', current: 'Done', options: ['Doing', 'Done'] }]);
+        return arranged;
+      },
+    ],
+    [
+      'changed',
+      'a Notion page that left the knowledge index',
+      async () => {
+        const { s, index } = await notionWorld();
+        const arranged = await pressed(s, APPEND);
+        index.load([]);
+        return arranged;
+      },
+    ],
+    [
+      'changed',
+      'a poll that was closed meanwhile',
+      async () => {
+        const s = await start();
+        const [, poll] = await pressed(s, POLL);
+        await confirm(s, { own: poll });
+        const arranged = await pressed(s, { name: 'close_poll', input: {} }, 'own');
+        s.h.tg.failNext('stopPoll', 400, 'Bad Request: poll has already been closed');
+        return arranged;
+      },
+    ],
+    [
+      'changed',
+      'a meeting another card changed',
+      async () => {
+        const { s, cancel } = await cancelling();
+        const [meeting] = await s.h.rawStore.listCalendarMeetings({ endsAfter: new Date(0) });
+        await s.h.rawStore.claimCalendarMeeting(meeting!.id, meeting!.revision);
+        return cancel;
+      },
+    ],
+    [
+      'changed',
+      'a meeting that is gone from the calendar',
+      async () => {
+        const { s, cancel } = await cancelling();
+        const [meeting] = await s.h.rawStore.listCalendarMeetings({ endsAfter: new Date(0) });
+        await s.h.rawStore.cancelCalendarMeeting(meeting!.id, s.h.now.value);
+        return cancel;
+      },
+    ],
+    [
+      'refused',
+      'a card whose asker lost the right before the change',
+      async () => {
+        const s = await start();
+        s.h.tg.setStatus(MEMBERS, AMINA, 'member');
+        const arranged = await pressed(s, DUE);
+        const getIssue = s.h.linear.getIssue.bind(s.h.linear);
+        s.h.linear.getIssue = (issueId) => {
+          s.h.tg.setStatus(GROUP_ID, AMINA, 'left');
+          return getIssue(issueId);
+        };
+        return arranged;
+      },
+    ],
+  ];
+
+  it.each(rows)('is %s for %s, the second time too', async (state, _, arrange) => {
+    const [s, id, how] = await arrange();
+    const body = how === 'own' ? { own: id } : { cards: [id] };
+    const answer = [200, { cards: [{ id, state }] }];
+
+    expect(await confirm(s, body)).toEqual(answer);
+    expect(await confirm(s, body)).toEqual(answer);
+  });
+
+  it('is running while the press that claimed the card is still at work', async () => {
+    const s = await start();
+    const { id } = await card(s, DUE);
+    const claim = s.h.rawStore.claimPending.bind(s.h.rawStore);
+    let taken!: () => void;
+    let release!: () => void;
+    const claimed = new Promise<void>((resolve) => (taken = resolve));
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    s.h.rawStore.claimPending = async (cardId, now) => {
+      const won = await claim(cardId, now);
+      taken();
+      await gate;
+      return won;
+    };
+    const press = s.h.press(TG.amina, s.h.tg.cardsIn(AMINA)[0]!, '✅ Do it');
+    await claimed;
+
+    expect(await confirm(s, { cards: [id] })).toEqual([200, { cards: [{ id, state: 'running' }] }]);
+
+    release();
+    await press;
+    await s.h.app.idle();
+    expect(await confirm(s, { cards: [id] })).toEqual([200, { cards: [{ id, state: 'done' }] }]);
+  });
+});
+
+const ASKER = { askerName: 'Amina' };
+const ISSUE = { issueId: 'issue-OPS-12', identifier: 'OPS-12', title: 'Book the hall' };
+const NEW_ISSUE = { teamId: 'team-ops', teamName: 'Operations', title: 'Buy kites', description: null, assigneeId: null, assigneeName: null, dueDate: null };
+const TARGET = { workspace: 'DE', targetId: 'page-de', targetTitle: 'Spring event', targetUrl: 'https://www.notion.so/page-de' };
+const DUE_STEP = { action: 'update', ...ISSUE, dueDate: '2026-11-30' };
+const AT = { startAt: '2026-11-09T09:00:00.000Z', durationMin: 60 };
+const MEETING_REF = { meetingId: 'meeting-1', title: 'Planning', ...AT, revision: 0, addInvitees: [], removeInvitees: [] };
+
+/** A waiting card with this payload as the chat stores it: its row in the chat and its pending action. */
+async function stored({ h }: Started, payload: { kind: PendingKind } & Record<string, unknown>, at: { userId?: number; chatId?: number } = {}): Promise<string> {
+  const { userId = AMINA, chatId = userId } = at;
+  const row = MAIN_ROW + 100 + 2 * (inserted += 1);
+  await exchange(h, null, row, 'card', userId, { card: true, ...(userId === AMINA ? {} : { rank: 'officer' as const }) });
+  const id = `99999999-9999-4999-8999-${String(inserted).padStart(12, '0')}`;
+  const createdAt = h.now.value;
+  await h.rawStore.createPending({ id, telegramUserId: userId, chatId, kind: payload.kind, payload, createdAt, expiresAt: new Date(createdAt.getTime() + 10 * MINUTE) });
+  await h.rawStore.setCardMessage(id, row + 1);
+  return id;
+}
+let inserted = 0;
+
+describe('which cards Do all may run', () => {
+  const kinds: [string, boolean, { kind: PendingKind } & Record<string, unknown>][] = [
+    ['set_due_date', true, { kind: 'set_due_date', ...ASKER, ...ISSUE, dueDate: '2026-11-30' }],
+    ['set_state', true, { kind: 'set_state', ...ASKER, ...ISSUE, stateId: 'ops-done', stateName: 'Done' }],
+    ['assign', true, { kind: 'assign', ...ASKER, ...ISSUE, assigneeId: 'lu-bek', assigneeName: 'Bek' }],
+    ['update_issue', true, { kind: 'update_issue', ...ASKER, ...ISSUE, newTitle: 'Book the big hall' }],
+    ['create_issue', true, { kind: 'create_issue', ...ASKER, ...NEW_ISSUE }],
+    ['update_person', true, { kind: 'update_person', ...ASKER, personId: null, personName: 'Olim', changes: [{ field: 'name', before: null, after: 'Olim' }] }],
+    ['notion_create_page', true, { kind: 'notion_create_page', ...ASKER, ...TARGET, title: 'Kites', text: '' }],
+    ['notion_append', true, { kind: 'notion_append', ...ASKER, ...TARGET, text: 'Bring kites.' }],
+    ['notion_update_property', true, { kind: 'notion_update_property', ...ASKER, ...TARGET, property: 'Status', propertyType: 'status', value: 'Done', before: 'Doing', after: 'Done' }],
+    ['chat_reminder', true, { kind: 'chat_reminder', ...ASKER, text: 'Pack the kites', dueAt: '2026-11-09T09:00:00.000Z', repeat: 'none' }],
+    ['linear_batch without a comment', true, { kind: 'linear_batch', ...ASKER, steps: [DUE_STEP, { action: 'create', ...NEW_ISSUE }] }],
+    ['meeting_create without invitees', true, { kind: 'meeting_create', ...ASKER, title: 'Planning', description: null, ...AT, invitees: [] }],
+    ['linear_batch with a comment', false, { kind: 'linear_batch', ...ASKER, steps: [DUE_STEP, { action: 'comment', ...ISSUE, body: 'Tea is ordered.' }] }],
+    ['meeting_create with an invitee', false, { kind: 'meeting_create', ...ASKER, title: 'Planning', description: null, ...AT, invitees: ['anna@example.com'] }],
+    ['add_comment', false, { kind: 'add_comment', ...ASKER, ...ISSUE, body: 'The kites are packed.' }],
+    ['linear_invite', false, { kind: 'linear_invite', ...ASKER, email: 'newcomer@example.test', userId: null, personLabel: 'Newcomer', workspace: null, teamId: 'team-ops', teamName: 'Operations', projectId: null, projectName: null, role: 'member' }],
+    ['save_fact', false, { kind: 'save_fact', ...ASKER, text: 'The regatta starts at noon.', sourceChatId: AMINA, sourceChatTitle: null, sourceConversationId: null, sourceMessageId: MAIN_ROW, sourceRevision: 0, sourceDate: '2026-11-08T11:00:00.000Z' }],
+    ['forget_message', false, { kind: 'forget_message', ...ASKER, chatId: AMINA, conversationId: null, messageId: MAIN_ROW, chatTitle: null, senderName: 'Amina', sentAt: '2026-11-08T11:00:00.000Z' }],
+    ['create_poll', false, { kind: 'create_poll', ...ASKER, question: 'Kites or boats?', options: ['Kites', 'Boats'], anonymous: false, multiple: false }],
+    ['close_poll', false, { kind: 'close_poll', ...ASKER, pollId: 'poll-1', question: 'Kites or boats?' }],
+    ['pin_message', false, { kind: 'pin_message', ...ASKER, messageId: 5, pollQuestion: null }],
+    ['unpin_message', false, { kind: 'unpin_message', ...ASKER, messageId: 5, pollQuestion: null }],
+    ['send_idea', false, { kind: 'send_idea', title: 'A regatta', summary: 'Boats on the river.', tier: 'exec' }],
+    ['meeting_update', false, { kind: 'meeting_update', ...ASKER, ...MEETING_REF, newTitle: 'Plans' }],
+    ['meeting_cancel', false, { kind: 'meeting_cancel', ...ASKER, meetingId: 'meeting-1', title: 'Planning', ...AT, revision: 0, invitees: [] }],
+  ];
+
+  it.each(kinds)('%s: %s', async (_, doAll, payload) => {
+    const s = await start();
+    const id = await stored(s, payload);
+
+    expect((await shown(s)).cards?.map((listed) => [listed.id, listed.kind, listed.doAll])).toEqual([[id, payload.kind, doAll]]);
+    if (doAll) return;
+    expect(await confirm(s, { cards: [id] })).toEqual([200, { cards: [{ id, state: 'refused' }] }]);
+    expect((await s.h.rawStore.getPending(id))?.state).toBe('pending');
+  });
+
+  it('none of a group chat', async () => {
+    const s = await start();
+    const id = await stored(s, { kind: 'set_due_date', ...ASKER, ...ISSUE, dueDate: '2026-11-30' }, { chatId: GROUP_ID });
+
+    expect(await confirm(s, { cards: [id] })).toEqual([200, { cards: [{ id, state: 'refused' }] }]);
+    expect(await confirm(s, { skip: [id] })).toEqual([200, { cards: [{ id, state: 'refused' }] }]);
+    expect((await s.h.rawStore.getPending(id))?.state).toBe('pending');
+    expect(updates(s)).toEqual([]);
+  });
+
+  it('a list of 10 changes for an officer and not one of 11', async () => {
+    const s = await start();
+    s.h.tg.setStatus(GROUP_ID, MEMBER, 'member');
+    await s.h.rawStore.insertRegisterPerson({ name: 'Olim', telegramId: MEMBER, linearId: 'lu-bek', source: 'card', now: s.h.now.value });
+    const list = (count: number) => ({ kind: 'linear_batch' as const, askerName: 'Olim', steps: Array.from({ length: count }, (_, index) => ({ action: 'create', ...NEW_ISSUE, title: `Kite ${index + 1}` })) });
+    const ten = await stored(s, list(10), { userId: MEMBER });
+    const eleven = await stored(s, list(11), { userId: MEMBER });
+
+    expect((await shown(s, {}, MEMBER)).cards?.map((listed) => listed.id)).toEqual([ten]);
+    expect(await confirm(s, { cards: [eleven, ten] }, MEMBER)).toEqual([200, { cards: [{ id: eleven, state: 'refused' }, { id: ten, state: 'done' }] }]);
+    expect(s.h.linear.mutations.filter(({ method }) => method === 'createIssue')).toHaveLength(10);
   });
 });

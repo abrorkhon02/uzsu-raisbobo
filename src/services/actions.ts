@@ -241,7 +241,8 @@ export interface CardQuestion {
 /** The toast for a press, and the work that follows once the press is answered: for "Do it", with how the card ended. */
 export interface PressResult {
   toast?: string;
-  after?: () => Promise<CardEnd | void>;
+  /** `again`: the run started nothing and gave the card back, which waits for another press. */
+  after?: () => Promise<CardEnd | 'again' | void>;
   /** The press did nothing because Telegram could not be asked whether the person may press the card. */
   unproven?: true;
 }
@@ -592,9 +593,10 @@ export class ActionService {
    * card's source message must also still be one the asker may recall from
    * the card's chat, and a forget card's message one the asker may make the
    * bot forget from there; otherwise it ends as cancelled and the card says
-   * so. Every check here asks Telegram past the membership cache.
+   * so. A source that could not be looked up cancels nothing: the card waits
+   * again. Every check here asks Telegram past the membership cache.
    */
-  private async run(row: PendingAction, payload: ActionPayload): Promise<CardEnd> {
+  private async run(row: PendingAction, payload: ActionPayload): Promise<CardEnd | 'again'> {
     const { store, clock, logger } = this.options;
     const lookups: LookupLog = { failed: false };
     const role = await this.role(row.telegramUserId, row.chatId, row.kind, true, lookups);
@@ -605,8 +607,14 @@ export class ActionService {
       await this.editCard(row, payload, 'cancelled');
       return end;
     }
+    const source = await this.sourceReadable(row, payload);
+    if (source === 'unchecked') {
+      await store.releasePending(row.id);
+      logger.info({ event: 'action_waiting_source_unchecked', kind: payload.kind }, 'source not looked up, action waits again');
+      return 'again';
+    }
     // The asker is still an exec here, so the card may say it was cancelled.
-    if (!(await this.sourceReadable(row, payload))) {
+    if (source === 'unreadable') {
       const end = cardEnd({ state: 'cancelled' });
       await this.quietly('pending_finish_failed', () => store.finishPending(row.id, 'cancelled', clock()));
       await this.editCard(row, payload, 'cancelled');
@@ -1013,28 +1021,33 @@ export class ActionService {
   }
 
   /**
-   * True unless the action is a save whose source message the asker can no
+   * `unreadable` when the action is a save whose source message the asker can no
    * longer recall from the card's chat (its chat out of scope, an exec-tier
    * answer without exec rows, gone or aged out), or a forget whose message
    * the asker may no longer make the bot forget from there. Both ask Telegram
-   * past the cache.
+   * past the cache. `unchecked` when that could not be answered:
+   * a membership lookup or a read failed.
    */
-  private async sourceReadable(row: PendingAction, payload: ActionPayload): Promise<boolean> {
-    if (payload.kind !== 'save_fact' && payload.kind !== 'forget_message') return true;
+  private async sourceReadable(row: PendingAction, payload: ActionPayload): Promise<'readable' | 'unreadable' | 'unchecked'> {
+    if (payload.kind !== 'save_fact' && payload.kind !== 'forget_message') return 'readable';
     const memory = this.options.memory;
-    if (!memory) return false;
+    if (!memory) return 'unreadable';
     const asker = { id: row.telegramUserId, tier: 'exec' as const };
+    const lookups: LookupLog = { failed: false };
+    const opts = { fresh: true, log: lookups };
     try {
       const [sourceChat, sourceMessage] = payload.kind === 'forget_message' ? [payload.chatId, payload.messageId] : [payload.sourceChatId, payload.sourceMessageId];
       // Waits for the source's queued writes, but never long: a stalled edit must not hold the card.
       await Promise.race([memory.settled(sourceChat, sourceMessage), new Promise((resolve) => setTimeout(resolve, SOURCE_WAIT_MS).unref?.())]);
-      if (payload.kind === 'forget_message') {
-        return (await memory.forgettable(asker, row.chatId, payload.conversationId, payload.chatId, payload.messageId, { fresh: true })) !== null;
-      }
-      return (await memory.readable(asker, row.chatId, payload.sourceConversationId, payload.sourceChatId, payload.sourceMessageId, { fresh: true })) !== null;
+      const source =
+        payload.kind === 'forget_message'
+          ? await memory.forgettable(asker, row.chatId, payload.conversationId, payload.chatId, payload.messageId, opts)
+          : await memory.readable(asker, row.chatId, payload.sourceConversationId, payload.sourceChatId, payload.sourceMessageId, opts);
+      if (source !== null) return 'readable';
+      return lookups.failed ? 'unchecked' : 'unreadable';
     } catch (error) {
       logError(this.options.logger, error, payload.kind === 'forget_message' ? 'forget_check_failed' : 'save_source_check_failed');
-      return false;
+      return 'unchecked';
     }
   }
 

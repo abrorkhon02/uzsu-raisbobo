@@ -158,7 +158,7 @@ export class Access {
   }
 
   /** The person when `execStatusIn` allows them in this chat, otherwise null; a failed lookup denies. */
-  async execIn(userId: number, chatId: number, options: { fresh?: boolean } = {}): Promise<Person | null> {
+  async execIn(userId: number, chatId: number, options: { fresh?: boolean; log?: LookupLog } = {}): Promise<Person | null> {
     if ((await this.execStatusIn(userId, chatId, options)) !== 'allowed') return null;
     return this.execPerson(userId) ?? null;
   }
@@ -168,9 +168,9 @@ export class Access {
    * `fresh`, every membership is asked of Telegram again, past the cached
    * answers, and the new answers replace them in the cache.
    */
-  async status(userId: number, options: { fresh?: boolean } = {}): Promise<AccessStatus> {
+  async status(userId: number, options: { fresh?: boolean; log?: LookupLog } = {}): Promise<AccessStatus> {
     if (!this.execPerson(userId)) return 'denied';
-    return this.membershipStatus(this.execGroups, userId, options.fresh === true);
+    return this.membershipStatus(this.execGroups, userId, options.fresh === true, undefined, options.log);
   }
 
   /**
@@ -179,7 +179,7 @@ export class Access {
    * members group or a chat the register does not know, otherwise the answer
    * of `status`, where `unknown` is a failed lookup.
    */
-  async execStatusIn(userId: number, chatId: number, options: { fresh?: boolean } = {}): Promise<AccessStatus> {
+  async execStatusIn(userId: number, chatId: number, options: { fresh?: boolean; log?: LookupLog } = {}): Promise<AccessStatus> {
     if (chatId <= 0 && this.group(chatId)?.kind !== 'exec') return 'denied';
     return this.status(userId, options);
   }

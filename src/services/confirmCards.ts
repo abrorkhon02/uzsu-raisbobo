@@ -28,7 +28,7 @@ type Press = 'do' | 'own' | 'no';
 export interface ConfirmedCard {
   id: string;
   state: CardEnd | 'running' | 'skipped';
-  /** On a failed card that was never started, because the server is stopping or a check failed: it still waits and can be pressed again. */
+  /** On a failed card that was never started, because the server is stopping or a check or a source lookup failed: it still waits and can be pressed again. */
   again?: true;
 }
 
@@ -79,7 +79,7 @@ async function pressCard({ actions, store, lock, logger, stopping }: ConfirmDeps
       if (payload === null || (press === 'do' && !runsWithOthers(payload)) || (press === 'own' && asksWhichYes(payload))) return { state: 'refused' };
       const { after, unproven: unchecked } = await actions.press({ fromId: userId, chatId: row.chatId, messageId: row.cardMessageId, choice: press === 'no' ? 'no' : 'do', id });
       const end = after === undefined ? undefined : await lock.run(`action:${id}`, after);
-      if (end) return { state: end };
+      if (end) return end === 'again' ? { state: 'failed', again: true } : { state: end };
       unproven = unchecked === true;
     }
     // A press beside this call may still be at work on it.

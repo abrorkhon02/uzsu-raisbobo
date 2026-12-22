@@ -611,7 +611,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
    * instead of a conversation; one that is not running answers empty.
    */
   const changes = async (userId: number, body: Record<string, unknown>): Promise<ChatOutcome> => {
-    const tier = await answer.access.provenTier(userId);
+    const tier = await answer.access.provenTier(userId, { retry: false });
     if (tier === null) return { kind: 'busy' };
     if (tier.kind === 'none') return { kind: 'refused' };
     const { clientId } = body;

@@ -709,7 +709,7 @@ export class ChatMemory {
     if (!message || !rankReadable(message, scope)) return null;
     const own = message.senderId !== null && message.senderId === asker.id;
     if (asker.tier === 'member' && !own) return null;
-    const options = { fresh: opts.fresh };
+    const options = { fresh: opts.fresh, ...(opts.log === undefined ? {} : { log: opts.log }) };
     const facts: ForgetFacts = own
       ? { askerId: asker.id, message, chatKind: undefined, execInChat: false, memberOfChat: false }
       : {
