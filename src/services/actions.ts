@@ -1357,7 +1357,7 @@ export class ActionService {
   private async editCard(
     row: PendingAction,
     payload: ActionPayload,
-    state: CardState,
+    state: Exclude<CardState, 'pending'>,
     created?: CreatedIssue,
     note?: CardNote,
     results?: readonly IssuesItemResult[],
@@ -1365,16 +1365,6 @@ export class ActionService {
   ): Promise<void> {
     if (row.cardMessageId === null) return;
     const today = berlinDate(this.options.clock());
-    if (state === 'pending') {
-      try {
-        const card = this.shownCard(payload, state, today, created, note);
-        const shown = await editHtmlMessage(this.options.api, this.options.logger, row.chatId, row.cardMessageId, card.html, card.plain);
-        await this.options.memory?.recordEdit(row.chatId, null, row.cardMessageId, inviteMemoryText(payload, shown));
-      } catch (error) {
-        logError(this.options.logger, error, 'card_edit_failed');
-      }
-      return;
-    }
     const card = this.shownResult(payload, state, today, created, note, results, targets);
     const links = cardResultLinks(payload, state, created, results);
     const replyMarkup = links.length === 0 ? undefined : { reply_markup: resultKeyboard(links) };

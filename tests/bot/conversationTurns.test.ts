@@ -1,10 +1,10 @@
 import { afterAll, afterEach, describe, expect, it } from 'vitest';
 import type { AccessRegister } from '../../src/accessRegister';
-import { answerTurn } from '../../src/bot/answerTurn';
+import { answerTurn, SILENT_STATUS } from '../../src/bot/answerTurn';
 import { DO_IT_BUTTON, forgetStatus, SAVE_FOR_EXECS_BUTTON, saveStatus } from '../../src/copy';
 import { OLDER_MESSAGES, RECENT_MESSAGES } from '../../src/memory/chatMemory';
 import type { ConversationId } from '../../src/store/types';
-import { FORGET_NOT_FOUND } from '../../src/tools/runner';
+import { FORGET_NOT_FOUND, newTurnPings } from '../../src/tools/runner';
 import { post, signed, startChatServer, type Started } from '../helpers/chatWeb';
 import { text, tool } from '../helpers/fakeModel';
 import { createHarness, GROUP_ID, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
@@ -119,13 +119,57 @@ describe('what the model is given', () => {
   });
 });
 
+describe("a member's turn in a conversation", () => {
+  const MEMBER = TG.member.id;
+  const BOAT = '55555555-5555-4555-8555-555555555555';
+
+  async function memberSeeded() {
+    const h = await createHarness({ register });
+    h.tg.setStatus(MEMBERS, MEMBER, 'member');
+    await h.rawStore.createConversation({ id: BOAT, userId: MEMBER, kind: 'chat', title: 'Boat hire', originPageId: null, originMessageId: null, parentConversationId: null, createdAt: h.now.value });
+    for (const [conversationId, id, word] of [[null, MAIN_ROW, 'main'], [BOAT, TRIP_ROW, 'boat']] as const) {
+      const date = new Date(h.now.value.getTime() - 30 * 60_000);
+      await h.rawStore.recordChatMessage({ chatId: MEMBER, conversationId, threadId: null, messageId: id, senderId: MEMBER, senderName: 'Member', chatTitle: null, date, text: `ferry ${word} question` });
+    }
+    return h;
+  }
+
+  it('reads and stores that conversation only', async () => {
+    const h = await memberSeeded();
+    h.model.script(tool('search_chat_memory', { query: 'ferry' }), text('The noon ferry.'));
+    const result = await answerTurn(h.app.answerDeps, { userId: MEMBER, conversationId: BOAT, senderName: 'Member', text: 'which ferry question did we settle?' });
+    if (result.kind !== 'answered') throw new Error(result.kind);
+    expect(result.rank).not.toBe('exec');
+    const sent = JSON.stringify(h.model.requests);
+    expect(sent).toContain('ferry boat question');
+    expect(sent).not.toContain('ferry main question');
+    const stored = async (conversationId: ConversationId) => (await h.app.answerDeps.memory.dmHistory(MEMBER, conversationId, 'officer')).map((row) => row.text);
+    expect(await stored(BOAT)).toEqual(['ferry boat question', 'which ferry question did we settle?', 'The noon ferry.']);
+    expect(await stored(null)).toEqual(['ferry main question']);
+  });
+
+  it('leaves that conversation out of a Telegram turn of the same member', async () => {
+    const h = await memberSeeded();
+    h.model.script(tool('search_chat_memory', { query: 'ferry' }), text('The noon ferry.'));
+    await h.send(privateText(TG.member, 'which ferry question did we settle?'));
+    const sent = JSON.stringify(h.model.requests);
+    expect(sent).toContain('ferry main question');
+    expect(sent).not.toContain('ferry boat question');
+  });
+});
+
 describe('the rows a turn stores', () => {
   it('are in the conversation the question was asked in, the reaction on the question too', async () => {
     const h = await harness();
-    h.model.script(text('The noon ferry.'));
-    const result = await ask(h, TRIP, 'when do we leave?');
-    if (result.kind !== 'answered') throw new Error(result.kind);
-    expect(await textsOf(h, TRIP)).toEqual(['ferry trip question', 'ferry trip answer', 'when do we leave?', 'The noon ferry.']);
+    h.model.script(text('---react:🙏---\nThe noon ferry.'));
+    await ask(h, TRIP, 'when do we leave?');
+    const rows = await h.app.answerDeps.memory.dmHistory(AMINA, TRIP, 'exec');
+    expect(rows.map((row) => [row.text, row.reaction ?? null])).toEqual([
+      ['ferry trip question', null],
+      ['ferry trip answer', null],
+      ['when do we leave?', '🙏'],
+      ['The noon ferry.', null],
+    ]);
     expect(await textsOf(h, null)).toEqual(['ferry main question', 'ferry main answer']);
   });
 
@@ -193,6 +237,106 @@ describe('a card about a private message', () => {
   });
 });
 
+/**
+ * A question of a conversation that replies to one stored message. The web chat has no such turn yet, so the assistant is
+ * asked as answerTurn asks it, with the reply a Telegram turn would carry.
+ */
+async function askReplying(h: Harness, conversationId: ConversationId, repliedTo: number, question: string): Promise<void> {
+  const person = await h.app.answerDeps.access.allowedPerson(AMINA);
+  const stored: Promise<void>[] = [];
+  await h.app.answerDeps.assistant.answer({
+    text: question,
+    deep: false,
+    live: SILENT_STATUS,
+    context: {
+      tier: 'exec',
+      asker: person!,
+      placement: { chatId: AMINA },
+      conversationId,
+      chat: { id: AMINA, type: 'private' },
+      turn: {
+        messageId: 940_000,
+        date: h.now.value,
+        chatTitle: null,
+        replyTo: { messageId: repliedTo, date: new Date(h.now.value.getTime() - 31 * 60_000) },
+        stored,
+        cards: { posted: 0 },
+        pings: newTurnPings(),
+        askerText: question,
+      },
+    },
+  });
+  await Promise.all(stored);
+}
+
+describe('a reply to a message, in a turn of a conversation', () => {
+  const kept = async (h: Harness) => [(await h.rawStore.getChatMessage(AMINA, TRIP, TRIP_ROW))?.text ?? null, (await h.rawStore.getChatMessage(AMINA, null, MAIN_ROW))?.text ?? null];
+
+  it('forgets the replied message of that conversation at once', async () => {
+    const h = await harness();
+    h.model.script(tool('forget_message', {}), text('Forgotten.'));
+    await askReplying(h, TRIP, TRIP_ROW, 'forget that');
+    expect(h.tg.cardsIn(AMINA)).toEqual([]);
+    expect(await kept(h)).toEqual([null, 'ferry main question']);
+  });
+
+  it('does not forget a replied message of the main chat', async () => {
+    const h = await harness();
+    h.model.script(tool('forget_message', {}), text('Not possible.'));
+    await askReplying(h, TRIP, MAIN_ROW, 'forget that');
+    expect(JSON.stringify(h.model.requests)).toContain(FORGET_NOT_FOUND);
+    expect(await kept(h)).toEqual(['ferry trip question', 'ferry main question']);
+  });
+
+  it('saves the replied message in the revision the card was posted for', async () => {
+    const h = await harness();
+    // Edited once, so the card has to carry the revision it read: 0 is what a message not stored yet would get.
+    await h.rawStore.editChatMessage(AMINA, TRIP, TRIP_ROW, 'ferry trip question, edited');
+    h.model.script(tool('save_to_knowledge', { text: 'The ferry leaves at noon.' }), text('Card posted.'));
+    await askReplying(h, TRIP, TRIP_ROW, 'save that');
+    const card = h.tg.cardsIn(AMINA).at(-1)!;
+    await h.press(TG.amina, card, SAVE_FOR_EXECS_BUTTON);
+    expect(h.tg.message(AMINA, card.messageId).text).toContain(saveStatus.exec);
+    const facts = await h.rawStore.searchSavedFacts({ terms: ['ferry'], match: 'all', membersOnly: false, limit: 5 });
+    expect(facts.map((fact) => [fact.text, fact.sourceMessageId])).toEqual([['The ferry leaves at noon.', TRIP_ROW]]);
+  });
+});
+
+describe('a card stored before conversations existed', () => {
+  /** Cards of this harness are stored without the field that names the conversation. */
+  function storeWithout(h: Harness, field: 'conversationId' | 'sourceConversationId'): void {
+    const create = h.rawStore.createPending.bind(h.rawStore);
+    h.rawStore.createPending = (action) => {
+      const payload = { ...(action.payload as Record<string, unknown>) };
+      delete payload[field];
+      return create({ ...action, payload });
+    };
+  }
+
+  it('forgets its message of the main chat on the press', async () => {
+    const h = await harness();
+    storeWithout(h, 'conversationId');
+    h.model.script(tool('forget_message', { ref: `${AMINA}:${MAIN_ROW}` }), text('Card posted.'));
+    await ask(h, null, 'forget that');
+    const card = h.tg.cardsIn(AMINA).at(-1)!;
+    await h.press(TG.amina, card, DO_IT_BUTTON);
+    expect(h.tg.message(AMINA, card.messageId).text).toContain(forgetStatus.done);
+    expect(await h.rawStore.getChatMessage(AMINA, null, MAIN_ROW)).toBeNull();
+  });
+
+  it('saves from its message of the main chat on the press', async () => {
+    const h = await harness();
+    storeWithout(h, 'sourceConversationId');
+    h.model.script(tool('save_to_knowledge', { text: 'The ferry leaves at noon.', ref: `${AMINA}:${MAIN_ROW}` }), text('Card posted.'));
+    await ask(h, null, 'save that');
+    const card = h.tg.cardsIn(AMINA).at(-1)!;
+    await h.press(TG.amina, card, SAVE_FOR_EXECS_BUTTON);
+    expect(h.tg.message(AMINA, card.messageId).text).toContain(saveStatus.exec);
+    const facts = await h.rawStore.searchSavedFacts({ terms: ['ferry'], match: 'all', membersOnly: false, limit: 5 });
+    expect(facts.map((fact) => fact.sourceMessageId)).toEqual([MAIN_ROW]);
+  });
+});
+
 describe('the web chat as it is today', () => {
   let server: Started | null = null;
   afterEach(async () => {
@@ -216,13 +360,15 @@ describe('the web chat as it is today', () => {
     expect(await shown({ from })).toEqual(['ferry main question', 'ferry main answer']);
   });
 
-  it('keeps its mark when only a conversation changes', async () => {
+  it('keeps its mark, on opening and on checking for changes, when only a conversation changes', async () => {
     const { h, call } = await start();
-    const before = (await call('changes')).body;
+    const marks = async () => [(JSON.parse((await call('history')).body) as { mark: string }).mark, (JSON.parse((await call('changes')).body) as { mark: string }).mark];
+    const before = await marks();
     await put(h, TRIP, 930_000, 'a new trip row');
-    expect((await call('changes')).body).toBe(before);
+    expect(await marks()).toEqual(before);
     await put(h, null, 930_001, 'a new main row');
-    expect((await call('changes')).body).not.toBe(before);
+    const after = await marks();
+    expect([after[0] === before[0], after[1] === before[1]]).toEqual([false, false]);
   });
 
   it('neither reacts to nor posts an answer of a conversation, and does both for one of the main chat', async () => {

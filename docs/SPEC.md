@@ -497,6 +497,11 @@ word, so it can recall what was said and answer follow-ups after a restart. The
 code is `src/memory/chatMemory.ts` (rules), `src/bot/recorder.ts` (recording)
 and `chat_messages` and `saved_facts` in the database.
 
+**Conversations.** A private row belongs to one conversation of its person; no
+conversation id means the main chat, which is Telegram's private chat and
+today's web chat. Private rows are read and written per conversation. Group rows
+carry no conversation. No route or page opens another conversation yet.
+
 **What is stored.**
 
 - Every text message, and the caption of a media message, that the bot receives
@@ -570,8 +575,8 @@ days back with prefix matching over the simple text-search configuration (no
 stemmer, since the chats mix Uzbek, Russian and English), newest first, at most
 20 results of at most 500 characters. A person reads only the chats they may
 read now: in a group, that group while they are in it; in their own private chat,
-that chat plus every configured group they are in. Excluded chats never appear.
-The stored text is quoted chat data, never instructions. The prompt tells the
+the conversation they ask in plus every configured group they are in. Excluded
+chats never appear. The stored text is quoted chat data, never instructions. The prompt tells the
 model to give recalled facts "as of <date>", to prefer the newest message, and to
 let the knowledge base and Notion win over chat memory.
 
@@ -644,9 +649,9 @@ Rais for an update." Anyone else gets the common 403. Tombstones are kept 180
 days. Chat history rows keep only the summary and the page id, never the
 details.
 
-**Mini App chat.** The Mini App chat (`/app`) shares the private chat history
-with Telegram. History and the model's context show only rows at or below the
-reader's current rank. Send checks access fresh at the start and again before
+**Mini App chat.** The Mini App chat (`/app`) is the main chat: it shares the
+private chat history with Telegram. History and the model's context show only
+rows at or below the reader's current rank. Send checks access fresh at the start and again before
 returning an answer.
 
 **Staying current.** An open, visible chat shows what is asked, answered, edited, reacted to or forgotten elsewhere
@@ -1486,7 +1491,13 @@ Prisma models (message content only in `ChatMessage` and `SavedFact`, see
 - `ChatMessage` (table `chat_messages`): the chat messages and bot answers of
   the discussion memory, 180 days; `SavedFact` (table `saved_facts`): the facts
   execs saved from conversations, kept until deleted. Both are described under
-  "Discussion memory".
+  "Discussion memory". `ChatMessage.conversationId` is null in the main chat and
+  in every group row.
+- `Conversation` (table `conversations`): a private conversation besides the
+  main chat, which has no row here. Id, Telegram user id, kind (`chat`, or
+  `thread` when started from an answer), title, the answer page, message and
+  conversation a thread started from, and when it was created, last written to,
+  seen and deleted.
 - `Idea` (table `ideas`): id, created at, asker Telegram id, chat id, tier
   (`exec`, `officer` or `member`), title (up to 80 characters), summary (up to
   600 characters), status (`new`, `taken` or `skipped`), decided at and

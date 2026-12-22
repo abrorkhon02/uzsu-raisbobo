@@ -406,10 +406,10 @@ describe('the member tier window', () => {
     const row = h.tg.messagesTo(MEMBERS)[0]!;
     expect(await store.getChatMessage(MEMBERS, null, row.messageId!)).not.toBeNull();
     expect((await store.getChatMessage(MEMBERS, null, row.messageId!))!.answerTier).toBe('member');
-    const query = { chatId: MEMBERS, threadId: null, since: new Date(0), excludeMessageId: null, limit: 10 };
-    const withoutExecRows = await store.chatContext({ ...query, conversationId: null, includeExecRows: false });
+    const query = { chatId: MEMBERS, conversationId: null, threadId: null, since: new Date(0), excludeMessageId: null, limit: 10 };
+    const withoutExecRows = await store.chatContext({ ...query, includeExecRows: false });
     expect(withoutExecRows.map((entry) => entry.text)).toEqual(['ok', `${BOT_MENTION} as a member`]);
-    expect((await store.chatContext({ ...query, conversationId: null, includeExecRows: true })).map((entry) => entry.text)).toEqual(['ok', `${BOT_MENTION} as a member`]);
+    expect((await store.chatContext({ ...query, includeExecRows: true })).map((entry) => entry.text)).toEqual(['ok', `${BOT_MENTION} as a member`]);
   });
 });
 
