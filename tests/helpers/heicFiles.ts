@@ -103,6 +103,69 @@ export const CROPPED_HEIC_48_MP = unpack(
   'dkXS+LQEQgIhARyOcokH8CTSUum7ZhAAA=',
 );
 
+// The photos below are made with ffmpeg and put into their boxes by hand, each to reach one limit of the reader.
+
+/** 1984 x 1984 pixels of noise, one tile of 64 repeated: 2 MB are too few for it at the two best qualities. */
+export const NOISY_HEIC = unpack(
+  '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',
+);
+
+/** Four by four red tiles of 2048 x 1364: a row of them takes 33,521,664 bytes, the last size under 32 MB. Decoded whole it takes more memory than allowed. */
+export const ROW_WITHIN_LIMIT_HEIC = unpack(
+  'H4sIAAAAAAACE52TwWsTQRyF3+xskt3NZpNAgxFRYrEiWA9VkB5EWi2i4KFIQQULKdmkGeimSxoLEZSIUC8eCqIIlVJ7EEWwaj15qv+AeCu99ebVmxWr0d8mKiPTKbgMj3nfN2Qns7sA8pVGM6yWRQkAAlEZ' +
+    '6Mz516DcmEDnOlj1p+rdOUJRauCfywtFI4hmDMAPMTUd/dwIkI0IA8y9AFwY3dYHcA9caqbUYlKLSy0hNUtqttQcqSWl5kotJTVPammpZaSWlRrYjBC1SnQWZHKiVikb3ZOZrAsfEjSA6mxpQIZcBU0VjKlg' +
+    'XAUTKmipoK2CjgomVdBVwZQKeiqYVsGMCmb/QJYTYT0E8FyEpWkAzeps6SzjhF5FT+LdZ2y3t7aANF8Cw54h5rJ227TorBejxMMHj+wnYOg/w5gs5lEw8eL0tTerFw5fbr01iUbhF5bBYI2w9/U599whAD1i' +
+    'Jix3Pgl6KWNjMivQHxgF4Isw+P1xZcEYh2HcNsApTIoYRZwiQWFR2BQORZLCpUhReBRpigxFlgIYFPVypXuPfl8Ek2DIwIg2H0McCViw4SAJFynQO56hM+W9gT/RAOP87365c4StmB9fv5zLF29+Wmyuj1+P' +
+    'Ruv7+K2Fb32nhseGj27468bjExe/hNGhqcbVoeU7+Uu52uaOK9jK/QOrrR01OG6s3dXpX3fZaO2yoLCkX2Cc1Hr3vFYfL2h1cU2rP2g3zxZ01niqs+a2zibu6axzRWe9ZzrbM6+z+7S2t6izxzZ1dnCXp/yf' +
+    'Y//oTwNdm4szBwAA',
+);
+
+/** The same with tiles two lines higher, the next size there is: a row takes 33,570,816 bytes. */
+export const ROW_OVER_LIMIT_HEIC = unpack(
+  'H4sIAAAAAAACE52TT2gTQRyF3+xsks1ms9lAgxVRYmlBsB6qID2ItFrEgwcRkXqopGSTZqCbLmksRFAiQr14CIiiVErtQRTBKt481aug9FZ6682reLFiNfrbRGVkOgWX4THv+4b9M7sLoLdcb4SVkigCQCDK' +
+    'Q505/xqU6pPoHAcr/nStO0coinX8c7ihqAfRjAH4IaZnotONAdmIMMDcC8CB0W0DAHfBpWZKLSa1uNQSUrOklpSaLbWU1ByppaXmSi0jNU9qWamBzQpRLUd7QSYnquWS0d2ZqZrwIUEDqMwVh2TIVdBUwZgK' +
+    'xlUwoYKWCiZV0FbBlAo6KphWQVcFMyroqWD2D2Q5EdZCAM9EWJwB0KjMFU8zTuhl9CbefMJ2e2sLyPAlMOwZYQ5rt02L9noxSty/9yD5GAyDpxiTRQt5E89Pfn73vv/hFWPNI0rBWs1lMFhj7G1t3jnTD6BH' +
+    'zIalzi9BH2Xskszy9ADjAHwRBr9/riwY4zCMmwY4hUkRo4hTJCgsiiSFTZGicCjSFC5FhsKjyFIAw6JWKnevMeiLYAoMHgxwmIghjgQsJGEjBQdp0Dfu0Z7yvsCfrINx/vd+uX2IrZhrr17M9xauf1xsrE9c' +
+    'jUbz+8SNhW8DJ0Yvjh7e8NeNR8fOfQmjTVONyyPLt3ov5KqbO65gK3cPvG7uqMFxbfW2Tv+6ykZzlwX5Jf0C47jWO2e1+mheqwurWv1Be/NsQWeNJzprbuts4o7O2uM66z7V2Z6Wzu7T2r6Czh7Z1NnhXd7y' +
+    'f479538CIymc2TMHAAA=',
+);
+
+/** A picture of 64 x 64 cut out of one grey tile of 8192 x 6096, 49,938,432 pixels. */
+export const TILE_WITHIN_LIMIT_HEIC = unpack(
+  'H4sIAAAAAAACE+3WTWgTQRQH8P/MxmaLUS9qY08VBRdpxRyE4kEXG68eFIoKVut+NCPZZFyXQEUkoqCeRfGgGKvUg6KCn4iBCIIiHgQRUXtQLyLmEGgrAQuR3aRCPAo+McywH7Nv2Pdj3s4uCyDpBuMy4wgL' +
+    'ADzhppp9VvScYBTNtjJjZ/1WH1JYAX5ri6UIvKjHAPSLbD5KlwZ4FGEAKwFIgLeubgDGHgCDQuTc6M5wZJnIuQ5v5RnzhY22IAcyBSsVdp8J6UsAk0JaeQCFTMEaYloYuh2le1TD3Fy9DizRSmDoMVmCNRox' +
+    'HdBw6Xl4RPns+e7LYFi7hbH2gQqDjr1bzw2L1S9qyyvFMFoEEicmwBBPsyf+3f0mgKXikHSaJegD0POqPQazta8Q0psvJgdjGjg/Fk6pV/iOO19EW3hjYGDhPI2Dnj0aRMX7lcbYZbCb3aV9mwd+PMi9uzNS' +
+    'Pjz77e2tkfLuewfeXB++uDH4+vratj87Tc6+l49r+rguP0ST/fsb3z5xOlWdvk+jAWs+ntmQpcI08N6TdBg0bR2lhodFQm7hKUJsR4UQaxCux+90VtcROmvRTjoruZ7OGuijs4ZMOitPaF0h/Ep9orPYKjrq' +
+    'OB31hYziR+moz3S/AJvoKLJZxch+2WJTVNICm0yqUkld/WTSBTJphkqKk63yeJpMukomPSWTXpJJ1Q6sHt37VO/A56QkJf0jSU+SSUYHSoMdKKkVoSQlKUlJSlKSkpSkJCUpSUlKUpKSlPQfSZ75E5qmA+oJ' +
+    'KgAA',
+);
+
+/** The same cut out of 8192 x 6104, 50,003,968 pixels: only the tile is over the limit, the photo says 64 x 64. */
+export const TILE_OVER_LIMIT_HEIC = unpack(
+  'H4sIAAAAAAACE+3WTWgTQRQH8P/MxmaLUS9qY08VBRtt1RyE4kGDydmDQhEP1bofzUg2GdYlUBFZUdCeRfGgGKvUg6KCn4iBCIIi3kT8PKgXEXMIaCVgIbKbVIhHwScuM8zuzr5h58e8nV0GQNL2JmXeEgYA' +
+    'OMJOt9vMdyxvHO2yMm8W3E4bUhgefiuLpfCcsMUADIlCKRwuB/AwwgBWAZAA79xdBVIbAIwIUbTDJ4OeZaJoW7wzzoQrTHQFOZAvG+mg+VhIVwKYEdIoASjny0aWaUHoRjjc/Qbm5ppNYIlWAUNfhiVYqxXT' +
+    'AQ3nnwRnVE+d6b0AhrXbGOvuqDHo2GOdHhWrnzaW1/wg6gOJY9NgiOfYQ/fWvgyApeKAtNopGADQ96o7hkznWCGkM59MDsY0cH4kmFK/cC17PommcCbAwIJ5prKOOe6Fyfs1TGrdILvWW9m7dfjH3eLrm2PV' +
+    'g7NfXl4fq+6+vf/FldFzm73Pzy9v/7PLzOwb+aChT+rybTjZv1/5jumpdP3rHRoNWPP+5KYCFaaB9x+nw6Bp6yk13PMJuYUnCLGdNUKsRbgev9NZPYforEW76KzkRjpreIDOymborBKhdZHwL/WBzmKr6Kij' +
+    'dNQnMoofpqM+0m0BttBRZLOKkW3ZYu+opAUmmVSnknqGyKSzZNI3KilOtsrjOTLpEpn0iEx6RibVI5g9uu+pGcH3pCQl/SNJT5JJgxGURiIoqRWhJCUpSUlKUpKSlKQkJSlJSUpSkpKU9B9J0atT/k8xSeTO' +
+    '2yoAAA==',
+);
+
 /** A copy with some bytes replaced in the first box of a kind, `at` bytes after its name. */
 function changed(heic: Buffer, box: string, at: number, bytes: Buffer): Buffer {
   const copy = Buffer.from(heic);

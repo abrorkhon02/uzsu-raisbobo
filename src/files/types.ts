@@ -37,6 +37,8 @@ export interface FileInput {
 export const MAX_TEXT_CHARS = 100_000;
 /** Most bytes one file may have after unpacking, counted while they come out. */
 export const MAX_UNPACKED_BYTES = 50 * 1024 * 1024;
+/** Most bytes of the JPEG a HEIC photo becomes, so that the photos of one question still fit a request. */
+export const MAX_JPEG_BYTES = 2 * 1024 * 1024;
 /** Most entries of one ZIP package. */
 export const MAX_ENTRIES = 2_000;
 

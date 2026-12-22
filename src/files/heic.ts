@@ -1,7 +1,8 @@
 import { readFileSync } from 'node:fs';
 import libheif, { type Libheif } from 'libheif-js/libheif-wasm/libheif.js';
 import { encodeJpeg, type Pixels } from './jpeg';
-import { Refusal } from './types';
+import { scaledDown, turned, type Lines, type Picture, type Turn } from './pixels';
+import { MAX_JPEG_BYTES, Refusal } from './types';
 
 // Turns the main picture of a HEIC file into a JPEG. Runs in the worker only. The file is decoded by libheif, compiled to
 // WebAssembly: a flaw in it can reach the memory of the module and nothing else.
@@ -12,10 +13,7 @@ const MAX_PIXELS = 50_000_000;
 const MAX_MODULE_BYTES = 256 * 1024 * 1024;
 /** Most bytes of one row of tiles, which is held outside the module; a row of a 48 megapixel photo of an iPhone has 12 MB. */
 const MAX_ROW_BYTES = 32 * 1024 * 1024;
-/** Longest side of the JPEG: the model takes no more, a longer one is scaled down before it is seen. */
-const MAX_SIDE = 2576;
-/** Most bytes of the JPEG, so that the photos of one question still fit a request; the first quality that keeps to it is taken. */
-const MAX_JPEG_BYTES = 2 * 1024 * 1024;
+/** Qualities of the JPEG, tried in this order; the first that keeps to MAX_JPEG_BYTES is taken. */
 const QUALITIES = [85, 70, 50, 30];
 
 // Numbers of the C interface of libheif (heif_error.h, heif_image.h).
@@ -63,27 +61,6 @@ function startDecoder(): Decoder {
   });
   if (memory === undefined) throw new Error('the module did not start');
   return { heif, memory, isStarved: () => starved };
-}
-
-/** Some lines of a picture, three bytes a pixel, each line `stride` bytes after the one before. */
-interface Lines {
-  plane: Uint8Array;
-  stride: number;
-  count: number;
-}
-
-/** A turn or a mirroring a file asks for. */
-type Turn = { ccw: number } | { mirror: 'vertical' | 'horizontal' };
-
-/** A decoded picture. Its lines come from the top in parts, each valid until the next is asked for. */
-interface Picture {
-  width: number;
-  height: number;
-  /** What is still to be done to it, in this order. */
-  turns: readonly Turn[];
-  /** What the file said before any cropping. */
-  pixels: number;
-  parts: Iterable<Lines>;
 }
 
 /** The main picture, checked against the limits; decoded while its lines are read. */
@@ -206,86 +183,6 @@ function tilingOf({ heif, memory }: Decoder, handle: number, at: number, error: 
   const view = new DataView(memory.buffer, at, TILING_BYTES);
   const field = (index: number): number => view.getUint32(index * 4, true);
   return { columns: field(1), rows: field(2), tileWidth: field(3), tileHeight: field(4), width: field(5), height: field(6) };
-}
-
-/** The picture after one turn. */
-function turned({ width, height, rgb }: Pixels, turn: Turn): Pixels {
-  if ('ccw' in turn && turn.ccw === 0) return { width, height, rgb };
-  const isSideways = 'ccw' in turn && turn.ccw !== 180;
-  const size = isSideways ? { width: height, height: width } : { width, height };
-  // Where the first pixel comes from, and how far apart the sources of two neighbours in a line and in a column are.
-  const last = width * height - 1;
-  let [first, across, down]: [number, number, number] = [last, -1, -width];
-  if ('mirror' in turn) [first, across, down] = turn.mirror === 'vertical' ? [last - width + 1, 1, -width] : [width - 1, -1, width];
-  else if (turn.ccw === 90) [first, across, down] = [width - 1, width, -1];
-  else if (turn.ccw === 270) [first, across, down] = [last - width + 1, -width, 1];
-  const out = new Uint8Array(rgb.length);
-  let to = 0;
-  for (let y = 0; y < size.height; y += 1) {
-    let from = (first + y * down) * 3;
-    for (let x = 0; x < size.width; x += 1) {
-      out[to] = rgb[from]!;
-      out[to + 1] = rgb[from + 1]!;
-      out[to + 2] = rgb[from + 2]!;
-      to += 3;
-      from += across * 3;
-    }
-  }
-  return { ...size, rgb: out };
-}
-
-/** For each of `from` places in a line, the first of the `to` places it falls on and how much of it falls there; the rest falls on the next. */
-function spread(from: number, to: number): { place: Uint32Array; share: Float32Array } {
-  const place = new Uint32Array(from);
-  const share = new Float32Array(from);
-  for (let at = 0; at < from; at += 1) {
-    const start = (at * to) / from;
-    place[at] = Math.floor(start);
-    share[at] = Math.min(1, ((place[at]! + 1 - start) * from) / to);
-  }
-  return { place, share };
-}
-
-/** The picture with its longest side at most MAX_SIDE; every pixel is the mean of the area it covers. */
-function scaledDown({ width, height, parts }: Picture): Pixels {
-  const factor = Math.min(1, MAX_SIDE / Math.max(width, height));
-  const size = { width: Math.max(1, Math.round(width * factor)), height: Math.max(1, Math.round(height * factor)) };
-  const across = spread(width, size.width);
-  const down = spread(height, size.height);
-  const rgb = new Uint8Array(size.width * size.height * 3);
-  const area = (width / size.width) * (height / size.height);
-  // One place more than the picture has: the last pixel may leave a rounding error there.
-  const lineLength = (size.width + 1) * 3;
-  let current = new Float32Array(lineLength);
-  let next = new Float32Array(lineLength);
-  const line = new Float32Array(lineLength);
-  let y = 0;
-  const add = (plane: Uint8Array, start: number): void => {
-    line.fill(0);
-    for (let x = 0; x < width; x += 1) {
-      const from = start + x * 3;
-      const to = across.place[x]! * 3;
-      const share = across.share[x]!;
-      for (let channel = 0; channel < 3; channel += 1) {
-        const value = plane[from + channel]!;
-        line[to + channel]! += value * share;
-        line[to + 3 + channel]! += value * (1 - share);
-      }
-    }
-    const share = down.share[y]!;
-    for (let at = 0; at < lineLength; at += 1) {
-      current[at]! += line[at]! * share;
-      next[at]! += line[at]! * (1 - share);
-    }
-    const row = down.place[y]!;
-    y += 1;
-    if (y < height && down.place[y] === row) return;
-    for (let at = 0; at < size.width * 3; at += 1) rgb[row * size.width * 3 + at] = Math.min(255, Math.round(current[at]! / area));
-    [current, next] = [next, current];
-    next.fill(0);
-  };
-  for (const { plane, stride, count } of parts) for (let at = 0; at < count; at += 1) add(plane, at * stride);
-  return { ...size, rgb };
 }
 
 /** The main picture of a HEIC file as a JPEG without any of its metadata, and the pixels it had. */

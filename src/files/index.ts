@@ -1,6 +1,7 @@
 import path from 'node:path';
 import { Worker } from 'node:worker_threads';
 import { errorSummary, type Logger } from '../logger';
+import { isHeic } from './heicMark';
 import { MAX_UNPACKED_BYTES, type FileInput, type FileText } from './types';
 
 // Turns a file someone sent into plain text, and a HEIC photo into a JPEG. The file is untrusted, so it is read in a worker thread that can be stopped;
@@ -8,10 +9,12 @@ import { MAX_UNPACKED_BYTES, type FileInput, type FileText } from './types';
 
 export { isHeic } from './heicMark';
 export { endingOf, HEIC_ENDINGS, readFormatOf, refusedByName } from './names';
-export type { FileInput, FileRefusal, FileText } from './types';
+export { MAX_JPEG_BYTES, type FileInput, type FileRefusal, type FileText } from './types';
 
-/** Longest time one file may take, the start of the worker included. */
+/** Longest time one file may take, the start of the worker included, from when its own reading starts. */
 const READ_TIMEOUT_MS = 10_000;
+/** The same for a HEIC photo: on the server 12 megapixels take 3.6 s, 24 take 7.7 s and 48 take 13.5 s. */
+const HEIC_TIMEOUT_MS = 30_000;
 /** Heap of the worker, 256 MB in all: the young part counts one and a half times. The memory of the HEIC decoder is limited in heic.ts. Going over it ends the worker, not the bot. */
 const HEAP_LIMITS = { maxOldGenerationSizeMb: 208, maxYoungGenerationSizeMb: 32 } as const;
 /** What may wait behind the file being read; anything more is turned away. */
@@ -107,7 +110,7 @@ function takeNext(): Read | undefined {
 
 /** Reads one file in a worker of its own. Settles once the worker is gone, so the next file starts only when its memory is free. */
 async function runWorker(input: FileInput, options: ReadOptions): Promise<FileText> {
-  const { logger, signal, timeoutMs = READ_TIMEOUT_MS, heapLimits = HEAP_LIMITS } = options;
+  const { logger, signal, timeoutMs, heapLimits = HEAP_LIMITS } = options;
   const failed = (error: unknown): FileText => {
     logger?.error({ err: errorSummary(error) }, 'file worker failed');
     return { ok: false, reason: 'broken' };
@@ -116,6 +119,7 @@ async function runWorker(input: FileInput, options: ReadOptions): Promise<FileTe
   let timer: NodeJS.Timeout | undefined;
   let giveUp = (): void => undefined;
   try {
+    const limit = timeoutMs ?? (isHeic(input.bytes) ? HEIC_TIMEOUT_MS : READ_TIMEOUT_MS);
     const bytes = new Uint8Array(input.bytes);
     const started = new Worker(WORKER, {
       workerData: { bytes, name: input.name } satisfies FileInput,
@@ -130,7 +134,7 @@ async function runWorker(input: FileInput, options: ReadOptions): Promise<FileTe
     worker = started;
     return await new Promise<FileText>((resolve) => {
       giveUp = () => resolve({ ok: false, reason: 'timeout' });
-      timer = setTimeout(giveUp, timeoutMs);
+      timer = setTimeout(giveUp, limit);
       signal?.addEventListener('abort', giveUp);
       started.once('message', resolve);
       started.once('error', (error) => {

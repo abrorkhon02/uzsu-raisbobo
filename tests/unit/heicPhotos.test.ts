@@ -1,15 +1,21 @@
 import { describe, expect, it } from 'vitest';
 import { readFileText, type FileText } from '../../src/files';
+import { encodeJpeg } from '../../src/files/jpeg';
 import {
   claimingSize,
   CROPPED_HEIC_48_MP,
   damagedAfterFiller,
   HEIC_48_MP,
   mirroredHeic,
+  NOISY_HEIC,
   PLACED_HEIC,
+  ROW_OVER_LIMIT_HEIC,
+  ROW_WITHIN_LIMIT_HEIC,
   shownIn,
   SMALL_HEIC,
   TEN_BIT_HEIC,
+  TILE_OVER_LIMIT_HEIC,
+  TILE_WITHIN_LIMIT_HEIC,
   TILED_HEIC,
   turnedHeic,
 } from '../helpers/heicFiles';
@@ -58,6 +64,22 @@ describe('a HEIC photo', () => {
     expect(shownIn('jpeg' in result ? result.jpeg : new Uint8Array())).toEqual({ width: 1932, height: 2576, quarters: ['blue', 'red', 'white', 'green'] });
   }, SLOW);
 
+  it('of noise is saved at the first quality that keeps it within 2 MB', async () => {
+    const jpeg = await jpegOf(NOISY_HEIC);
+
+    // The first step of the first table: 5 at quality 85, 10 at 70, 16 at 50 and 27 at 30.
+    expect(jpeg[25]).toBe(16);
+    expect(jpeg.length).toBeLessThanOrEqual(2_097_152);
+  });
+
+  it('is put together from tiles when a row of them just keeps to 32 MB', async () => {
+    expect(await read(ROW_WITHIN_LIMIT_HEIC)).toMatchObject({ ok: true, pixels: 44_695_552 });
+  });
+
+  it('may have a tile of just under 50 megapixels that it shows a corner of', async () => {
+    expect(await read(TILE_WITHIN_LIMIT_HEIC)).toMatchObject({ ok: true, pixels: 4096 });
+  });
+
   it('loses its phone, its program and its place', async () => {
     expect(PLACED_HEIC.toString('latin1')).toMatch(/Exif[^]*Invented Phone[^]*xmpmeta/);
 
@@ -87,7 +109,15 @@ describe('a HEIC photo that is not converted', () => {
 
   it('is refused for its pixels when the header claims one line over 50 megapixels, not for the small picture that is in it', async () => {
     expect(await read(claimingSize(SMALL_HEIC, 10_000, 5001))).toEqual({ ok: false, reason: 'too_big', pixels: 50_010_000 });
-    expect(await read(claimingSize(SMALL_HEIC, 10_000, 5000))).not.toMatchObject({ reason: 'too_big' });
+    expect(await read(claimingSize(SMALL_HEIC, 10_000, 5000))).toEqual({ ok: false, reason: 'broken' });
+  });
+
+  it('is too big when a row of its tiles is over 32 MB, as it is then decoded whole', async () => {
+    expect(await read(ROW_OVER_LIMIT_HEIC)).toEqual({ ok: false, reason: 'too_big' });
+  });
+
+  it('is too big when a tile has over 50 megapixels, whatever the photo says of itself', async () => {
+    expect(await read(TILE_OVER_LIMIT_HEIC)).toEqual({ ok: false, reason: 'too_big' });
   });
 
   it('is too big when decoding it takes more memory than allowed, and the next one is read', async () => {
@@ -101,3 +131,38 @@ describe('a HEIC photo that is not converted', () => {
     expect(await read(damagedAfterFiller())).toEqual({ ok: false, reason: 'broken' });
   }, SLOW);
 });
+
+describe('the JPEG', () => {
+  it('has the colours of a picture of slopes and noise in every pixel, up to an edge inside a block', () => {
+    const [width, height] = [61, 45];
+    const rgb = slopesWithNoise(width, height);
+
+    const shown = decodeJpeg(encodeJpeg({ width, height, rgb }, 100));
+
+    expect([shown.width, shown.height]).toEqual([61, 45]);
+    const wrong: string[] = [];
+    for (let y = 0; y < height; y += 1) {
+      for (let x = 0; x < width; x += 1) {
+        const given = [...rgb.subarray((y * width + x) * 3, (y * width + x) * 3 + 3)];
+        const got = shown.at(x, y);
+        if (got.some((value, channel) => Math.abs(value - given[channel]!) > 3)) wrong.push(`${x},${y}: ${given.join()} became ${got.join()}`);
+      }
+    }
+    expect(wrong).toEqual([]);
+  });
+});
+
+/** Red rises to the right, green downwards, blue to the left, each with up to 40 of noise from a fixed seed. */
+function slopesWithNoise(width: number, height: number): Uint8Array {
+  let seed = 1;
+  const noise = (): number => {
+    seed = (seed * 48_271) % 2_147_483_647;
+    return seed % 41;
+  };
+  return Uint8Array.from({ length: width * height * 3 }, (_, at) => {
+    const x = Math.floor(at / 3) % width;
+    const y = Math.floor(at / 3 / width);
+    const slope = [x / width, y / height, 1 - x / width][at % 3]!;
+    return Math.round(20 + slope * 170) + noise();
+  });
+}

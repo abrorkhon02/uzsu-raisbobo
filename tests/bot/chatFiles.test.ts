@@ -426,6 +426,33 @@ describe('files waiting in memory', () => {
     expect(outcome(await upload(started, MEMBER, Buffer.from('x')))).toEqual([422, { state: 'file_refused', reason: 'size', limit: 20971520, bytes: 20971521 }]);
   });
 
+  it('needs 2 MB of a person’s 20 for a small HEIC photo, as its JPEG may grow to that, and keeps only what the photo takes', async () => {
+    const started = await start();
+    await uploaded(started, MEMBER, padded(pdf(1), 18 * MB));
+    await uploaded(started, MEMBER, paddedHeic(SMALL_HEIC, MB));
+
+    // Its JPEG is smaller than the photo of 1 MB, so 1 MB of the 20 is left.
+    expect((await upload(started, MEMBER, padded(pdf(1), MB))).status).toBe(200);
+  });
+
+  it('refuses a small HEIC photo when one byte of the 2 MB for its JPEG is missing', async () => {
+    const started = await start();
+    await uploaded(started, MEMBER, padded(pdf(1), 18 * MB + 1));
+
+    expect(outcome(await upload(started, MEMBER, SMALL_HEIC))).toEqual([422, { state: 'file_refused', reason: 'size', limit: 20971520, bytes: 20971521 }]);
+  });
+
+  it('answers busy to a small HEIC photo when everyone’s 80 MB have less than 2 MB left', async () => {
+    const started = await start();
+    for (const userId of CROWD.slice(1)) await uploaded(started, userId, FULL);
+    await uploaded(started, CROWD[0]!, padded(pdf(1), 18 * MB));
+    await uploaded(started, MEMBER, SMALL_HEIC);
+
+    // The JPEG that is kept leaves less than 2 MB.
+    expect(outcome(await upload(started, MEMBER, SMALL_HEIC))).toEqual([503, { state: 'busy' }]);
+    expect((await upload(started, MEMBER, PNG)).status).toBe(200);
+  });
+
   it('answers busy once everyone together holds 80 MB, and takes files again when those are gone', async () => {
     const started = await start();
     for (const userId of CROWD) await uploaded(started, userId, padded(pdf(1), 20 * MB));

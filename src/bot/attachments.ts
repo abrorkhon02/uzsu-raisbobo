@@ -7,6 +7,7 @@ import {
   imageTypeOf,
   isImageType,
   looksLikePdf,
+  MAX_HEIC_BYTES,
   MAX_IMAGE_BYTES,
   MAX_PDF_BYTES,
   MAX_PDF_PAGES,
@@ -397,7 +398,7 @@ export type CheckedFile =
   | { kind: 'text'; format: string; text: string; truncated: boolean };
 
 /** The size limit of one file of a kind, as it was sent. */
-export const maxFileBytes = (kind: FileClaim['kind']): number => ({ image: MAX_IMAGE_BYTES, heic: MAX_TEXT_FILE_BYTES, pdf: MAX_PDF_BYTES, text: MAX_TEXT_FILE_BYTES })[kind];
+export const maxFileBytes = (kind: FileClaim['kind']): number => ({ image: MAX_IMAGE_BYTES, heic: MAX_HEIC_BYTES, pdf: MAX_PDF_BYTES, text: MAX_TEXT_FILE_BYTES })[kind];
 
 /**
  * What a file without a declared kind is taken for, by its first bytes. A PDF may have other bytes before its mark, but

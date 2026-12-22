@@ -534,8 +534,8 @@ Status: idea approved, design not drawn, nothing built. Open: whether members ma
 
 ### D-071 2026-12-22 HEIC photos are converted by libheif in WebAssembly
 
-Decision: a HEIC photo is turned into a JPEG on the server by libheif-js 1.23.7, in the file worker. The library is under LGPL-3.0 and is loaded unmodified as its own module, so it can be replaced. Limits: 20 MB a file, 50 megapixels, 256 MB of memory for the module, a longest side of 2576 pixels and a JPEG of up to 2 MB. A photo in tiles is decoded tile by tile.
-Why: HEIC is part of D-062, and the model does not take it. A flaw in the decoder reaches the memory of the module and nothing else. Decoding by tiles keeps a 48 megapixel photo of an iPhone within the memory of a small server.
+Decision: a HEIC photo is turned into a JPEG on the server by libheif-js 1.23.7, in the file worker. The library is under LGPL-3.0 and is loaded unmodified as its own module, so it can be replaced. Limits: 20 MB a file, 50 megapixels, 256 MB of memory for the module, a longest side of 2576 pixels, a JPEG of up to 2 MB and 30 seconds a photo, where any other file has 10. A photo in tiles is decoded tile by tile. The JPEG encoder is our own (`src/files/jpeg.ts`), because it is small and needs no native package on the server.
+Why: HEIC is part of D-062, and the model does not take it. A flaw in the decoder reaches the memory of the module and nothing else. Decoding by tiles keeps a 48 megapixel photo of an iPhone within the memory of a small server. Measured there, 12 megapixels take 3.6 s, 24 take 7.7 s and 48 (20 MB) take 13.5 s, so 10 seconds would refuse every photo of 48 megapixels.
 Limit: a 48 megapixel photo that is cropped in the file has to be decoded whole and is refused as too big. The colour profile is dropped, so wide gamut colours look slightly paler.
 Status: built in Telegram and in the web chat, not live yet.
 Overrules: none.
