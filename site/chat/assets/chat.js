@@ -8,7 +8,7 @@ import { link, mount as mountTree, parseInline, readBlocks, takeSources, textOf 
 import { DRAFT_KEY, MAX_MESSAGE_ID, MAX_QUOTE_CHARS, MAX_TEXT_CHARS, MIN_MESSAGE_ID, PAGE_ID, STARTED_KEY, sessionStore, takeFollowUp } from './handoff.js?v=3732c1d73aec';
 import { bubbleFiles, fileRecord, goesAlong, HEIC, paintProgress, refusalLine, refusalOf, splitStored, uploadLine } from './files.js?v=54dca3ed000a';
 import { keyedList } from './list.js?v=a593b608618c';
-import { listMotion } from './motion.js?v=9565a497c97e';
+import { listMotion } from './motion.js?v=9143817615a9';
 import { longTexts } from './fold.js?v=2e1d17eb7968';
 import { attachMenu, trayDrawing } from './attach.js?v=7c655e803d25';
 import { chatCalls, conversationStore } from './conversations.js?v=f1bed7d9679b';
@@ -1904,8 +1904,8 @@ function boot() {
     if (!head.hasAttribute('tabindex')) head.setAttribute('tabindex', '-1');
     head.focus({ preventScroll: true });
   };
-  /** The field as last measured: its text, the height of that and its own, and the least height seen. */
-  let sized = { value: '', content: 0, height: 0, least: Infinity };
+  /** The field as last measured: its text, the height of that and its own, and the height it has when empty. */
+  let sized = { value: '', content: 0, height: 0, least: 0 };
   /** Fits the field to its text. One read for each input; the height is written only when it changes. */
   const autosize = ({ instant = false } = {}) => {
     const { value } = text;
@@ -1931,7 +1931,7 @@ function boot() {
       text.style.transition = '';
     }
     if (!instant && (collapse || height !== sized.height)) text.style.height = `${height}px`;
-    sized = { value, content, height, least: Math.min(sized.least, content) };
+    sized = { value, content, height, least: value === '' ? content : sized.least };
   };
   const syncSend = () => {
     // The button always holds its place; `on` morphs it in, and without it CSS takes it out of reach.
@@ -1992,7 +1992,7 @@ function boot() {
     reduced,
     clear: CLEAR,
     resized: () => {
-      if (stuck) msgs.scrollTop = msgs.scrollHeight;
+      if (stuck) msgs.scrollTop = motion.height();
       syncLatest();
     },
     settled: () => {
@@ -2017,7 +2017,7 @@ function boot() {
     !(!entry.main && entry.id === null && recorder.active());
   /** The jump button shows once the newest message is more than a screen below, and takes over from the arrow beside the question. */
   const syncLatest = () => {
-    const far = follow === null && msgs.scrollHeight - msgs.scrollTop - msgs.clientHeight > msgs.clientHeight;
+    const far = follow === null && motion.height() - msgs.scrollTop - msgs.clientHeight > msgs.clientHeight;
     latest.classList.toggle('on', far);
     latest.classList.toggle('unread', far && unread);
     msgs.classList.toggle('far', far);
@@ -2136,7 +2136,7 @@ function boot() {
       let front = units[0];
       for (const unit of units) if (unit.delay <= at - began) front = unit;
       const bottom = front.el.getBoundingClientRect().bottom - msgs.getBoundingClientRect().top + msgs.scrollTop;
-      const target = Math.min(msgs.scrollHeight, bottom + FOLLOW_ROOM_PX) - msgs.clientHeight;
+      const target = Math.min(motion.height(), bottom + FOLLOW_ROOM_PX) - msgs.clientHeight;
       if (target > msgs.scrollTop) msgs.scrollTop += Math.max(1, (target - msgs.scrollTop) / 4);
       follow.frame = globalThis.requestAnimationFrame(step);
     };
@@ -2201,13 +2201,14 @@ function boot() {
     await followThread(waiting);
   };
 
-  const nearEnd = () => msgs.scrollHeight - msgs.scrollTop - msgs.clientHeight < 80;
+  const nearEnd = () => motion.height() - msgs.scrollTop - msgs.clientHeight < 80;
   let stuck = true;
   /** Brings the arrows, the fade above the composer and the unread mark in line with where the list now stands. */
   const syncEnd = () => {
     stuck = nearEnd();
     if (stuck) unread = false;
-    msgs.classList.toggle('up', !stuck);
+    // On its way down the list counts as being there, so the arrow does not come up beside a new question.
+    msgs.classList.toggle('up', !stuck && scrollAnim === 0);
     lastScrollTop = msgs.scrollTop;
     syncLatest();
   };
@@ -2441,7 +2442,7 @@ function boot() {
   const scrollToEnd = () => {
     window.cancelAnimationFrame(scrollAnim);
     scrollAnim = 0;
-    const end = msgs.scrollHeight - msgs.clientHeight;
+    const end = motion.height() - msgs.clientHeight;
     if (end <= msgs.scrollTop) {
       settleScroll();
       return;
@@ -2457,7 +2458,7 @@ function boot() {
     const step = (at) => {
       const t = Math.min(1, (at - began) / 280);
       // What came in on the way moves the end.
-      msgs.scrollTop = start + (msgs.scrollHeight - msgs.clientHeight - start) * ease(t);
+      msgs.scrollTop = start + (motion.height() - msgs.clientHeight - start) * ease(t);
       if (t < 1) scrollAnim = globalThis.requestAnimationFrame(step);
       else {
         scrollAnim = 0;
@@ -2475,7 +2476,7 @@ function boot() {
     const foot = 16;
     const free = msgs.clientHeight - CLEAR - foot;
     const dest = rect.height > free ? top - CLEAR : top - CLEAR - (free - rect.height) / 2;
-    const end = Math.max(0, msgs.scrollHeight - msgs.clientHeight);
+    const end = Math.max(0, motion.height() - msgs.clientHeight);
     msgs.scrollTo({ top: Math.max(0, Math.min(dest, end)), behavior: reduced() ? 'auto' : 'smooth' });
   };
 
@@ -2560,15 +2561,15 @@ function boot() {
       const pinned = !under || first.style.marginTop !== '';
       const end = msgs.lastElementChild;
       if (pinned) end.style.marginBottom = `${msgs.clientHeight}px`;
-      const height = msgs.scrollHeight;
+      const height = motion.height();
       const chip = list.put(`rxs:${listId(String(row.id))}`, reaction === undefined ? null : chipRow(row, reaction), bubble);
       chip?.querySelector('.rx').classList.add('pop');
       // The action row sits under the chip and stays where the finger is.
-      const want = under ? top + (msgs.scrollHeight - height) : top;
+      const want = under ? top + (motion.height() - height) : top;
       // A chip that goes at the end of the list leaves too little to scroll for the place to hold: what the place needs of
       // that room stays.
       if (pinned) {
-        const room = msgs.clientHeight - (msgs.scrollHeight - msgs.clientHeight - want);
+        const room = msgs.clientHeight - (motion.height() - msgs.clientHeight - want);
         end.style.marginBottom = room > 0 && want > 0 ? `${room}px` : '';
         // With nothing left to scroll, the action row is held from above.
         if (want < 0) first.style.marginTop = `${(Number.parseFloat(first.style.marginTop) || 0) - want}px`;
@@ -2634,7 +2635,7 @@ function boot() {
     const key = focusKey();
     const hadModalFocus = layer.contains(document.activeElement);
     // A list that is still walking down an answer counts as being at its end.
-    const before = { top: msgs.scrollTop, height: msgs.scrollHeight, atEnd: follow !== null || nearEnd() };
+    const before = { top: msgs.scrollTop, height: motion.height(), atEnd: follow !== null || nearEnd() };
     // Older messages come in above the reader, in a thread under its answer: the first message in view keeps its place,
     // also with a part of the answer over it. With no message in view the lines of the answer do.
     const older = state.anchor === 'top';
@@ -2696,8 +2697,8 @@ function boot() {
       window.cancelAnimationFrame(scrollAnim);
       scrollAnim = 0;
     }
-    // What the scroll place gives the list stays, so nothing that hangs on it blinks.
-    msgs.className = [screen.msgs.className, ...['up', 'far'].filter((name) => msgs.classList.contains(name))].join(' ');
+    // What the scroll place gives the list stays, so nothing that hangs on it blinks; a list that goes to its end leaves it.
+    msgs.className = [screen.msgs.className, ...['up', 'far'].filter((name) => state.anchor !== 'end' && msgs.classList.contains(name))].join(' ');
     if (screen.msgs.busy) msgs.setAttribute('aria-busy', 'true');
     else msgs.removeAttribute('aria-busy');
     for (const node of pins) {
@@ -2707,6 +2708,9 @@ function boot() {
     pins.clear();
     list.sync(screen.msgs.nodes, listId);
     threads.paint(state);
+    // What is open on a row that was drawn anew does not enter a second time.
+    for (const node of msgs.querySelectorAll('.pick.still')) if (!node.classList.contains('on')) node.classList.remove('still');
+    if (background) for (const node of msgs.querySelectorAll('.moremenu, .pick.on')) node.classList.add('still');
     if (selPop !== null && (!selPop.node.isConnected || !selecting())) clearSelPop();
     player.paint();
     // Before anything reads a height or sets the scroll: a long message is never drawn in full first.
@@ -2756,13 +2760,13 @@ function boot() {
       const after = new Map(rowPlaces().map(({ id, top }) => [id, top]));
       const stays = inView.find(({ id }) => after.has(id));
       if (stays !== undefined) before.top += after.get(stays.id) - stays.top;
-    } else if (older && !inThread) before.top += msgs.scrollHeight - before.height;
+    } else if (older && !inThread) before.top += motion.height() - before.height;
 
     // A live answer never pulls a reader who scrolled up, and a long one is walked down rather than jumped to.
     const holdForAnswer = liveAnswers.size > 0 && !before.atEnd;
-    const walk = reveal !== null && before.atEnd && msgs.scrollHeight - msgs.clientHeight > before.top + 1;
+    const walk = reveal !== null && before.atEnd && motion.height() - msgs.clientHeight > before.top + 1;
     if (holdForAnswer || walk) msgs.scrollTop = before.top;
-    else if (state.anchor === 'end' || (state.anchor === 'keep' && before.atEnd)) msgs.scrollTop = msgs.scrollHeight;
+    else if (state.anchor === 'end' || (state.anchor === 'keep' && before.atEnd)) msgs.scrollTop = motion.height();
     else msgs.scrollTop = before.top;
     threads.place(state);
     if (holdForAnswer) unread = true;
@@ -2884,10 +2888,10 @@ function boot() {
   };
   /** The lines under the answers follow the list; a reader at the very end stays there. */
   const redrawLines = () => {
-    const atEnd = msgs.scrollHeight - msgs.scrollTop - msgs.clientHeight < 2;
+    const atEnd = motion.height() - msgs.scrollTop - msgs.clientHeight < 2;
     threads.lines(chat.state);
     if (follow !== null) return;
-    if (atEnd) msgs.scrollTop = msgs.scrollHeight;
+    if (atEnd) msgs.scrollTop = motion.height();
     syncEnd();
   };
   /**
@@ -3178,7 +3182,7 @@ function boot() {
       if (!submitFrom(chat, text)) return;
       autosize({ instant: true });
       syncSend();
-      if (stuck) msgs.scrollTop = msgs.scrollHeight;
+      if (stuck) msgs.scrollTop = motion.height();
     } finally {
       motion.end();
       trayslot.style.transition = '';
@@ -3207,7 +3211,7 @@ function boot() {
   msgs.addEventListener('scroll', () => {
     const top = msgs.scrollTop;
     // The reader going up ends the reveal. A clamp after a resize also lowers the position, but lands on the end.
-    if (top < lastScrollTop - 2 && msgs.scrollHeight - top - msgs.clientHeight > 2) finishReveal();
+    if (top < lastScrollTop - 2 && motion.height() - top - msgs.clientHeight > 2) finishReveal();
     lastScrollTop = top;
     fadeStamps();
     threads.head();
@@ -3233,7 +3237,7 @@ function boot() {
       const now = { thread: msgs.classList.contains('inthread'), size: `${msgs.clientWidth}x${msgs.clientHeight} ${root.classList.contains('toasted')}` };
       const switched = now.thread !== box.thread && now.size === box.size;
       box = now;
-      if (stuck && !switched) msgs.scrollTop = msgs.scrollHeight;
+      if (stuck && !switched) msgs.scrollTop = motion.height();
       syncLatest();
     }).observe(msgs);
   }

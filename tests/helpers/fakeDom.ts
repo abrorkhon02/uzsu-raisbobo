@@ -87,11 +87,11 @@ export class FakeNode {
   }
   insertBefore<T extends FakeNode>(child: T, ref: FakeNode | null): T {
     if (ref === null) return this.appendChild(child);
-    const at = this.childNodes.indexOf(ref);
-    if (at < 0) return this.appendChild(child);
+    if (!this.childNodes.includes(ref)) return this.appendChild(child);
     if (child.parentNode !== null) child.parentNode.removeChild(child);
     child.parentNode = this as unknown as FakeElement;
-    this.childNodes.splice(at, 0, child);
+    // Read once the child is out: one that stood before `ref` has moved it up by one.
+    this.childNodes.splice(this.childNodes.indexOf(ref), 0, child);
     return child;
   }
   removeChild<T extends FakeNode>(child: T): T {

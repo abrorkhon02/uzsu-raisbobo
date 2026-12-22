@@ -1,0 +1,347 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { FakeElement, fire } from '../helpers/fakeDom';
+import { flush, openPage, type Page, type Reply } from '../helpers/miniApp';
+
+// The message list keeps its nodes from draw to draw and moves the rows in view. The real page runs over a small layout:
+// a message is 100 px high, the view 300 px, and a row that is moved down stretches the list as it does in a browser.
+
+interface Row {
+  id: number;
+  role: 'user' | 'rais';
+  at: string;
+  markdown: string;
+}
+
+const at = (second: number): string => new Date(Date.UTC(2026, 2, 10, 9, 0, second)).toISOString();
+const q = (id: number, markdown: string): Row => ({ id, role: 'user', at: at(id), markdown });
+const a = (id: number, markdown: string): Row => ({ id, role: 'rais', at: at(id), markdown });
+const ok = (body: unknown = {}): Reply => ({ status: 200, body });
+
+const VIEW = 300;
+const HEIGHTS: Record<string, number> = { me: 100, ai: 100, mrow: 100, acts: 40, ts: 20 };
+const isList = (node: FakeElement | null): boolean => node?.id === 'msgs';
+const heightOf = (node: FakeElement): number => HEIGHTS[node.className.split(' ')[0] ?? ''] ?? 0;
+const topOf = (node: FakeElement): number => {
+  const siblings = node.parentElement?.children ?? [];
+  return siblings.slice(0, siblings.indexOf(node)).reduce((sum, one) => sum + heightOf(one), 0);
+};
+
+interface Move {
+  node: FakeElement;
+  frames: Array<Record<string, unknown>>;
+  running: boolean;
+}
+/** Every animation a script has started since the page opened. */
+let moves: Move[] = [];
+const slides = () => moves.filter(({ frames }) => frames.some((frame) => 'transform' in frame));
+const startOf = ({ frames }: Move): number => Number(/translateY\((-?[\d.]+)px\)/.exec(String(frames[0]?.transform))?.[1] ?? 0);
+
+function layout(node: FakeElement): number | undefined {
+  if (!isList(node)) return isList(node.parentElement) ? heightOf(node) : undefined;
+  const low = slides()
+    .filter((move) => move.running && move.node.parentElement === node && move.node.style.getPropertyValue('transform') !== 'none')
+    .map((move) => topOf(move.node) + heightOf(move.node) + startOf(move));
+  return Math.max(node.children.reduce((sum, one) => sum + heightOf(one), 0), ...low);
+}
+
+const ADDED = ['offsetTop', 'offsetLeft', 'animate', 'getBoundingClientRect'] as const;
+const kept = new Map(ADDED.map((name) => [name, Object.getOwnPropertyDescriptor(FakeElement.prototype, name)]));
+
+function addLayout(): void {
+  const rect = function (this: FakeElement) {
+    const row = isList(this.parentElement) ? this : this.parentElement;
+    const list = row?.parentElement ?? null;
+    if (row === null || list === null || !isList(list)) return { top: 0, left: 0, right: 0, bottom: 0, width: 0, height: 0 };
+    const top = topOf(row) - list.scrollTop;
+    return { top, left: 0, right: 0, bottom: top + heightOf(row), width: 0, height: heightOf(row) };
+  };
+  const animate = function (this: FakeElement, frames: Move['frames']) {
+    const move: Move = { node: this, frames, running: true };
+    moves.push(move);
+    return { effect: { getComputedTiming: () => ({ progress: 0 }) }, onfinish: null, finished: Promise.resolve(), cancel: () => void (move.running = false) };
+  };
+  Object.defineProperties(FakeElement.prototype, {
+    offsetTop: { configurable: true, get: function (this: FakeElement) { return topOf(this); } },
+    offsetLeft: { configurable: true, value: 0 },
+    animate: { configurable: true, value: animate },
+    getBoundingClientRect: { configurable: true, value: rect },
+  });
+}
+
+/** The page over a server whose rows a test may change, with the list at its end. */
+async function open(rows: Row[], { reduced = false, other = [] as Row[] } = {}) {
+  const server = { rows, send: (): Reply | Promise<Reply> => new Promise(() => undefined) };
+  const page = await openPage('index.html', {
+    layout,
+    serve: {
+      '/api/chat/changes': () => ok({ mark: JSON.stringify(server.rows) }),
+      '/api/chat/history': (body) => {
+        if (body.conversation === 'c1') return ok({ rows: other, mark: 'c1', conversation: SEPARATE });
+        return ok({ rows: body.before === undefined ? server.rows : [], mark: JSON.stringify(server.rows) });
+      },
+      '/api/chat/conversations': () => ok({ conversations: [SEPARATE] }),
+      '/api/chat/send': () => server.send(),
+    },
+  });
+  if (reduced) vi.stubGlobal('matchMedia', (query: string) => ({ matches: query.includes('reduced-motion'), addEventListener() {}, removeEventListener() {} }));
+  const msgs = page.byId('msgs');
+  msgs.clientHeight = VIEW;
+  scrollTo(page, 100_000);
+  moves = [];
+  return { page, server, msgs };
+}
+const SEPARATE = { id: 'c1', kind: 'chat', title: 'Budget', at: '2026-03-10T09:30:00.000Z' };
+
+function scrollTo(page: Page, top: number): void {
+  page.byId('msgs').scrollTop = top;
+  fire(page.byId('msgs'), 'scroll');
+}
+/** Lets the page's next check for news run. */
+const news = async (): Promise<void> => {
+  await vi.advanceTimersByTimeAsync(4000);
+  await flush();
+};
+const send = async (page: Page, value: string): Promise<void> => {
+  await page.type(page.byId('text'), value);
+  await page.click(page.byId('go'));
+};
+const bubble = (page: Page, id: number): FakeElement => page.find(`.me[data-id="${id}"], .ai[data-id="${id}"]`, page.byId('msgs'));
+const texts = (page: Page): string[] => page.byId('msgs').querySelectorAll('.me, .ai').map((node) => node.querySelector('p')?.textContent ?? '');
+
+const FOUR = [q(1, 'One?'), a(2, 'First.'), q(3, 'Two?'), a(4, 'Second.')];
+const EIGHT = [...FOUR, q(5, 'Three?'), a(6, 'Third.'), q(7, 'Four?'), a(8, 'Fourth.')];
+
+beforeEach(() => {
+  vi.stubEnv('TZ', 'UTC');
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date('2026-03-10T09:01:00.000Z'));
+  moves = [];
+  addLayout();
+});
+
+afterEach(() => {
+  for (const [name, descriptor] of kept) {
+    if (descriptor === undefined) Reflect.deleteProperty(FakeElement.prototype, name);
+    else Object.defineProperty(FakeElement.prototype, name, descriptor);
+  }
+  vi.useRealTimers();
+  vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
+});
+
+describe('the message list: its nodes', () => {
+  it('keeps the nodes of the rows that did not change when news arrives', async () => {
+    const { page, server } = await open(FOUR);
+    const before = [1, 2, 3].map((id) => bubble(page, id));
+
+    server.rows = [...FOUR, q(5, 'Three?')];
+    await news();
+
+    expect(texts(page)).toEqual(['One?', 'First.', 'Two?', 'Second.', 'Three?']);
+    expect([1, 2, 3].map((id, k) => bubble(page, id) === before[k])).toEqual([true, true, true]);
+  });
+
+  it('leaves the focus on a link in an answer when news arrives', async () => {
+    const rows = [q(1, 'One?'), a(2, 'See [the rules](https://example.org/rules).'), q(3, 'Two?'), a(4, 'Second.')];
+    const { page, server, msgs } = await open(rows);
+    page.find('a', bubble(page, 2)).focus();
+
+    server.rows = [...rows, q(5, 'Three?')];
+    await news();
+
+    expect(texts(page)).toHaveLength(5);
+    expect(page.doc.activeElement.textContent).toBe('the rules');
+    expect(msgs.contains(page.doc.activeElement)).toBe(true);
+  });
+
+  it('keeps the node of a sent question when the server gives it an id', async () => {
+    const { page, server, msgs } = await open(FOUR);
+    let answer: (reply: Reply) => void = () => undefined;
+    server.send = () => new Promise((resolve) => (answer = resolve));
+    await send(page, 'Three?');
+    const sent = msgs.querySelectorAll('.me').at(-1);
+
+    answer(ok({ question: { id: 20, at: at(20) }, answer: { id: 21, at: at(21), markdown: 'Third.' } }));
+    await flush();
+
+    expect(sent?.querySelector('p')?.textContent).toBe('Three?');
+    expect(bubble(page, 20) === sent).toBe(true);
+  });
+
+  it('writes a changed text into the row that is there', async () => {
+    const { page, server } = await open(FOUR);
+    const row = bubble(page, 2);
+
+    server.rows = FOUR.map((one) => (one.id === 2 ? a(2, 'First, corrected.') : one));
+    await news();
+
+    expect(texts(page)).toEqual(['One?', 'First, corrected.', 'Two?', 'Second.']);
+    expect(bubble(page, 2) === row).toBe(true);
+  });
+
+  it('takes the attributes off a row that no longer has them', async () => {
+    const { page, server } = await open(FOUR);
+    const row = bubble(page, 2);
+    expect(row.getAttribute('data-action')).toBe('select');
+
+    // The newest answer has its actions under it and opens none on a tap.
+    server.rows = FOUR.slice(0, 2);
+    await news();
+
+    expect(bubble(page, 2) === row).toBe(true);
+    expect(row.getAttribute('data-action')).toBeNull();
+  });
+
+  it('takes a removed row out and keeps the others', async () => {
+    const { page, server } = await open(FOUR);
+    const last = bubble(page, 4);
+
+    server.rows = FOUR.filter(({ id }) => id !== 2);
+    await news();
+
+    expect(texts(page)).toEqual(['One?', 'Two?', 'Second.']);
+    expect(bubble(page, 4) === last).toBe(true);
+  });
+
+  it('follows a new order of the rows with the same nodes', async () => {
+    const { page, server } = await open(EIGHT);
+    const moved = bubble(page, 2);
+
+    server.rows = [1, 3, 4, 2, 5, 6, 7, 8].map((id) => EIGHT[id - 1] as Row);
+    await news();
+
+    expect(texts(page)).toEqual(['One?', 'Two?', 'Second.', 'First.', 'Three?', 'Third.', 'Four?', 'Fourth.']);
+    expect(bubble(page, 2) === moved).toBe(true);
+  });
+
+  it('shows only the rows of the conversation it was switched to, on nodes of its own', async () => {
+    const { page } = await open(FOUR, { other: [q(1, 'How much is left?'), a(2, 'Forty euros.')] });
+    await page.click(page.byId('menubtn'));
+    await page.click(page.find('[data-nav="open"]', page.byId('drawer')));
+    expect(texts(page)).toEqual(['How much is left?', 'Forty euros.']);
+    const other = bubble(page, 1);
+
+    // The main chat is read already, so it is drawn at once over what the other one had, under the same ids.
+    await page.click(page.byId('menubtn'));
+    await page.click(page.find('[data-nav="main"]', page.byId('drawer')));
+
+    expect(texts(page)).toEqual(['One?', 'First.', 'Two?', 'Second.']);
+    expect(bubble(page, 1) === other).toBe(false);
+  });
+});
+
+describe('the message list: its movement', () => {
+  it('brings the rows in view up from where they were when a question is sent', async () => {
+    const { page } = await open(EIGHT);
+    // The question and the thinking bubble take 200 px, and the 40 px of actions under the answer go.
+    await send(page, 'Five?');
+
+    expect(slides().filter(({ node }) => node === bubble(page, 8)).map(startOf)).toEqual([160]);
+  });
+
+  it('keeps the arrow beside a sent question away while the rows are on their way', async () => {
+    const { page, msgs } = await open(EIGHT);
+    page.byId('pill').getBoundingClientRect = () => ({ top: 380, left: 0, right: 0, bottom: 440, width: 0, height: 60 });
+    await send(page, 'Five?');
+    // The rows are 1020 px high; the question, on its way from the field, reaches 140 px below them.
+    expect(msgs.scrollHeight).toBe(1160);
+
+    fire(msgs, 'scroll');
+
+    expect(msgs.classList.contains('up')).toBe(false);
+  });
+
+  it('keeps the arrow away while the list goes to its end', async () => {
+    const { page, msgs } = await open(EIGHT);
+    scrollTo(page, 0);
+    expect(msgs.classList.contains('up')).toBe(true);
+
+    await page.click(page.find('.latest'));
+    await vi.advanceTimersByTimeAsync(32);
+    fire(msgs, 'scroll');
+
+    expect(msgs.scrollTop).toBeLessThan(560);
+    expect(msgs.classList.contains('up')).toBe(false);
+  });
+
+  it('is at its end from a send on, also when it was still scrolling there', async () => {
+    const { page, msgs } = await open(EIGHT);
+    scrollTo(page, 0);
+    await page.type(page.byId('text'), 'Five?');
+    await page.click(page.find('.latest'));
+    await vi.advanceTimersByTimeAsync(32);
+    expect(msgs.scrollTop).toBeLessThan(560);
+
+    await page.click(page.byId('go'));
+    const places = [msgs.scrollTop];
+    for (const ms of [16, 400]) {
+      await vi.advanceTimersByTimeAsync(ms);
+      places.push(msgs.scrollTop);
+    }
+
+    expect(places).toEqual([720, 720, 720]);
+  });
+
+  it('moves no row under reduced motion', async () => {
+    const { page } = await open(EIGHT, { reduced: true });
+
+    await send(page, 'Five?');
+
+    expect(texts(page).slice(-2, -1)).toEqual(['Five?']);
+    expect(slides().map(startOf)).toEqual([]);
+  });
+
+  it('moves nothing when news arrives while the reader is further up', async () => {
+    const { page, server, msgs } = await open(EIGHT);
+    scrollTo(page, 120);
+
+    server.rows = EIGHT.filter(({ id }) => id !== 3);
+    await news();
+
+    expect(texts(page)).toEqual(['One?', 'First.', 'Second.', 'Three?', 'Third.', 'Four?', 'Fourth.']);
+    expect(msgs.scrollTop).toBe(120);
+    expect(slides().map(startOf)).toEqual([]);
+  });
+});
+
+describe('the message list: what is open on a row', () => {
+  it('does not bring an open toolbar in again with news', async () => {
+    const { page, server } = await open(FOUR);
+    await page.click(bubble(page, 2));
+    const toolbar = () => page.find('.pick', bubble(page, 2));
+    expect([toolbar().classList.contains('on'), toolbar().classList.contains('still')]).toEqual([true, false]);
+
+    server.rows = [...FOUR, q(5, 'Three?')];
+    await news();
+
+    expect([toolbar().classList.contains('on'), toolbar().classList.contains('still')]).toEqual([true, true]);
+  });
+
+  it('brings the toolbar in on the next tap after that', async () => {
+    const { page, server } = await open(FOUR);
+    await page.click(bubble(page, 2));
+    server.rows = [...FOUR, q(5, 'Three?')];
+    await news();
+
+    await page.click(bubble(page, 2));
+    await page.click(bubble(page, 2));
+
+    const toolbar = page.find('.pick', bubble(page, 2));
+    expect([toolbar.classList.contains('on'), toolbar.classList.contains('still')]).toEqual([true, false]);
+  });
+});
+
+describe('the message field', () => {
+  it('is low again after a long first text is sent', async () => {
+    const { page } = await open(FOUR);
+    const field = page.byId('text');
+    // As in a browser, the content is never read lower than the field stands.
+    field.measure = () => Math.max(field.value === '' ? 40 : 120, Number.parseFloat(field.style.height) || 0);
+    await page.type(field, 'A long question');
+    expect(field.style.height).toBe('120px');
+
+    await page.click(page.byId('go'));
+
+    expect(field.style.height).toBe('40px');
+  });
+});

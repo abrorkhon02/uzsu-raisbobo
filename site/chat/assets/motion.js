@@ -128,6 +128,14 @@ export function listMotion({ msgs, stage, field, reduced }) {
       open = null;
       if (change.moves) play(change);
     },
+    /** The height of the list's content. A row on its way from below the end stretches what the browser reports, so it is read with every row in its place. */
+    height() {
+      const nodes = [...moves.values()].map(({ node }) => node);
+      for (const node of nodes) node.style.setProperty('transform', 'none', 'important');
+      const height = msgs.scrollHeight;
+      for (const node of nodes) node.style.removeProperty('transform');
+      return height;
+    },
     /** How far the row of `node` still is from its place, in pixels down. */
     shift(node) {
       for (const [row, move] of moves) if (row === node || move.node === node) return away(row).y;

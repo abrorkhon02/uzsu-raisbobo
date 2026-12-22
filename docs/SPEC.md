@@ -914,6 +914,14 @@ in place until a reload; the whole text stays in the page (`site/chat/assets/fol
 answer goes as a question is sent from the chat, or while one asked elsewhere waits for its answer, and returns if the
 send fails.
 
+**The list on the page.** The message list keeps the node of each row by its kind and message id and changes only what
+differs, so focus, a selection and an open text survive a draw; a sent question keeps its node when the server gives it
+an id (`site/chat/assets/list.js`). A change is applied at once, with its final scroll place. The rows in view then move
+there from where they stood, by transform alone, in 240 ms, and a further change takes over from where they are
+(`site/chat/assets/motion.js`). News while the reader is further up moves nothing, a row more than a screen away does not
+travel, and reduced motion leaves only fades. A row on its way can stretch the scroll height, so the page takes the
+height of the list from `motion.height()`. The arrow beside the newest question stays away while the list goes to its end.
+
 **Staying current.** An open, visible chat shows what is asked, answered, edited, reacted to or forgotten elsewhere
 within about five seconds. `POST /api/chat/changes { initData }` returns an opaque `mark` of the newest state and
 `answering: true` while a turn of the main chat runs, from Telegram or the web; the page then shows the thinking
