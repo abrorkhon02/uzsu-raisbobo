@@ -1,4 +1,4 @@
-import { TIER_RANK } from '../access';
+import { MembershipUnknown, TIER_RANK } from '../access';
 import type { Question, MemberQuestion, Reply } from '../assistant';
 import { CODE_WITHHELD_NOTICE, withholdAnswer } from '../code/agent';
 import { parseAnswer, type AnswerTier } from '../format/answer';
@@ -176,6 +176,8 @@ export type AnswerTurnResult =
   | { kind: 'details'; rank: AnswerRank }
   /** The member's daily cap is used up: nothing was stored or asked, and there is no question. */
   | { kind: 'limit'; rank: AnswerRank }
+  /** Telegram could not say whether the person is in a group they picked: nothing was stored, asked or counted, and the send may be repeated. */
+  | { kind: 'busy'; rank: AnswerRank }
   /**
    * The turn could not finish: the request slot could not be claimed (nothing stored or asked, the cap not opened) or a
    * step failed on the way. `rank` is the rank the turn was admitted in, so a caller refuses whoever no longer holds it.
@@ -294,6 +296,9 @@ async function runTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: Path,
   const refusal = pagesRefusal(files.flatMap((file) => (file.kind === 'pdf' ? [file.pages] : [])), path.tier);
   if (refusal !== null) return { kind: 'file_refused', rank, refusal };
   const asked = text === '' && files.length > 0 ? FILE_QUESTION : text;
+  // Before a slot is taken and anything is stored: a read that fails fails the send, and its retry reads again.
+  const picks = await readPicks(deps, userId, rank, input.picks ?? []);
+  if (picks === 'busy') return { kind: 'busy', rank };
   // A member takes the day's request slot first, as the private chat does, and the model call carries it on. A slot the send
   // already holds is reused, never taken twice. The web chat shows its own limit, so the claim leaves Telegram's one-time
   // over-cap notice alone. Over the cap, or with the cap closed to this member, nothing is stored and no id is given out; a
@@ -305,8 +310,6 @@ async function runTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: Path,
     if (claimed !== 'counted') return { kind: 'limit', rank };
     slot = claimed;
   }
-  // Before anything is stored: a read that fails fails the send, and its retry reads again.
-  const picks = await readPicks(deps, userId, rank, input.picks ?? []);
   const questionId = await store.allocateChatMessageId(userId);
   input.onRow?.(questionId);
   const askedAt = clock();
@@ -425,10 +428,16 @@ async function runTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: Path,
   return { kind: 'answered', question: askedQuestion, ...dropped, answer: { id: answerId, at: answeredAt, ...shown, ...ofSummary }, rank, ...summary, ...(reply.kind === 'fixed' ? { unanswered: true as const } : {}) };
 }
 
-/** The picks of a question as this rank may name them now; the log says how many of which kind, never which. */
-async function readPicks({ mentions, logger }: AnswerTurnDeps, userId: number, rank: AnswerRank, picks: readonly MentionPick[]): Promise<ReadPicks> {
+/** The picks of a question as this rank may name them now, `busy` when Telegram cannot tell; the log says how many of which kind, never which. */
+async function readPicks({ mentions, logger }: AnswerTurnDeps, userId: number, rank: AnswerRank, picks: readonly MentionPick[]): Promise<ReadPicks | 'busy'> {
   if (picks.length === 0) return { kept: [], shown: [], dropped: [] };
-  const read = await mentions.read({ userId, rank }, picks);
+  let read: ReadPicks;
+  try {
+    read = await mentions.read({ userId, rank }, picks);
+  } catch (error) {
+    if (error instanceof MembershipUnknown) return 'busy';
+    throw error;
+  }
   logger.info({ event: 'mentions_read', kinds: read.kept.map((pick) => ('id' in pick ? pick.kind : 'search')), dropped: read.dropped.length }, 'mentions read');
   return read;
 }

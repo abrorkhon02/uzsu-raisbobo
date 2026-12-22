@@ -620,7 +620,7 @@ Overrules: none.
 
 ### D-086 2026-12-22 "@" selects anything in the Mini App chat
 
-Decision: one sign, "@", selects people, pages, runbooks, teams and groups, or a search for typed words. The server decides the list per person, by the rights of the tools that read the same things. A pick carries kind and id only, never a name, and is judged fresh at sending; one that does not stand is left out without saying why. An "@" pick never pings anyone. "/" lists what the person may ask Rais to do.
+Decision: one sign, "@", selects people, pages, runbooks, teams and groups, or a search for typed words. The server decides the list per person, by the rights of the tools that read the same things. A pick carries kind and id only, never a name, and is judged fresh at sending; one that does not stand is left out without saying why. A group Telegram cannot be asked about is not one the person is not in: the list or the question answers busy. An "@" pick never pings anyone. "/" lists what the person may ask Rais to do.
 Why: owner, 2026-12-22, "@" for every kind of thing with a suggestion list, instead of "#", and a search still possible when nothing is found.
 Status: server built, not released; the page is not built.
 Overrules: none.

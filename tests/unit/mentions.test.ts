@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { MentionPick } from '../../src/store/types';
+import { skillsOf } from '../../src/mentions/skills';
 import { AT, BOOK_CLUB, DE_LEADS, DE_MEMBERS, EXEC, MEMBER, MentionRig, OFFICER, UK_LEADS } from '../helpers/mentions';
 
 /** One thing of every kind, each with "Alpha" in its name; the published page and runbook are open to members. */
@@ -74,11 +75,21 @@ describe('who may name what', () => {
     expect(await rig.names(EXEC, 'alpha')).toEqual(['Alpha leads']);
   });
 
-  it('leaves out a group whose membership cannot be checked', async () => {
+  it('gives no list, not one without the group, when a fitting group cannot be checked', async () => {
     const rig = new MentionRig();
     await rig.group(DE_LEADS, 'Alpha leads', EXEC.userId);
-    rig.down.add(DE_LEADS);
-    expect(await rig.names(EXEC, 'alpha')).toEqual([]);
+    await rig.group(BOOK_CLUB, 'Alpha readers', EXEC.userId);
+    rig.down.add(BOOK_CLUB);
+    await expect(rig.mentions.list(EXEC, 'alpha')).rejects.toThrow('Telegram could not say who is in a group');
+    expect(await rig.names(EXEC, 'leads')).toEqual(['Alpha leads']);
+  });
+
+  it('leaves out a group the bot was removed from', async () => {
+    const rig = new MentionRig();
+    await rig.group(DE_LEADS, 'Alpha leads', EXEC.userId);
+    await rig.group(BOOK_CLUB, 'Alpha readers', EXEC.userId);
+    rig.removed.add(BOOK_CLUB);
+    expect(await rig.names(EXEC, 'alpha')).toEqual(['Alpha leads']);
   });
 
   it('lists someone known by their form alone only while they are in a team group', async () => {
@@ -91,7 +102,114 @@ describe('who may name what', () => {
   });
 });
 
+describe('asking Telegram while someone types', () => {
+  /** An exec last seen in this many groups, "Club 1" and on. */
+  async function clubs(count: number): Promise<{ rig: MentionRig; ids: number[] }> {
+    const rig = new MentionRig();
+    const ids = Array.from({ length: count }, (_, index) => -2001 - index);
+    for (const [index, id] of ids.entries()) await rig.group(id, `Club ${index + 1}`, EXEC.userId);
+    return { rig, ids };
+  }
+
+  it('asks once a minute about each of 25 groups the bot was removed from, over 60 lists', async () => {
+    const { rig, ids } = await clubs(25);
+    for (const id of ids) rig.removed.add(id);
+    for (let second = 0; second < 60; second += 1) {
+      rig.now = new Date(AT.getTime() + second * 1000);
+      expect(await rig.names(EXEC, second % 2 === 0 ? '' : 'club')).toEqual([]);
+    }
+    expect(rig.asked).toHaveLength(25);
+    rig.now = new Date(AT.getTime() + 60_000);
+    await rig.names(EXEC, 'club');
+    expect(rig.asked).toHaveLength(50);
+  });
+
+  it('asks once for lists read at the same time', async () => {
+    const { rig } = await clubs(1);
+    expect(await Promise.all(['c', 'cl', 'clu'].map((typed) => rig.names(EXEC, typed)))).toEqual([['Club 1'], ['Club 1'], ['Club 1']]);
+    expect(rig.asked).toEqual([-2001]);
+  });
+
+  it.each([
+    ['a word', 'club'],
+    ['a bare "@"', ''],
+  ])('asks about five groups at the same time for %s', async (_, typed) => {
+    const { rig } = await clubs(12);
+    rig.inside.clear();
+    expect(await rig.names(EXEC, typed)).toEqual([]);
+    expect([rig.asked.length, rig.most]).toEqual([12, 5]);
+  });
+
+  it('asks again on sending about a group the bot was removed from a moment ago', async () => {
+    const { rig } = await clubs(1);
+    rig.removed.add(-2001);
+    expect(await rig.names(EXEC, 'club')).toEqual([]);
+    rig.removed.clear();
+    expect((await rig.mentions.read(EXEC, [{ kind: 'group', id: '-2001' }])).kept).toEqual([{ kind: 'group', id: '-2001' }]);
+  });
+});
+
+describe('the "/" list and a group that cannot be checked', () => {
+  /** An exec of the Global IT team, whose only way to the summary of the InfoCom group is to be in it. */
+  const rigOf = (): MentionRig =>
+    new MentionRig({
+      groups: [{ key: 'infocom', chatId: DE_LEADS, country: 'DE', kind: 'exec', branch: 'DE', team: 'infocom' }],
+      globalRoles: [{ telegramId: EXEC.userId, team: 'it', level: 'executive' }],
+    });
+  const skills = async (rig: MentionRig): Promise<string[]> => (await skillsOf(rig, EXEC.userId, new Set(['summarize_chat', 'whats_new']))).map((skill) => skill.id);
+
+  it('offers the summary to someone in the group and not to someone outside it', async () => {
+    const rig = rigOf();
+    expect(await skills(rig)).toEqual(['news']);
+    rig.now = new Date(AT.getTime() + 60_000);
+    rig.inside.add(`${DE_LEADS}:${EXEC.userId}`);
+    expect(await skills(rig)).toEqual(['summary', 'news']);
+  });
+
+  it('gives no list, not one without the summary, when Telegram does not answer', async () => {
+    const rig = rigOf();
+    rig.down.add(DE_LEADS);
+    await expect(skills(rig)).rejects.toThrow('Telegram could not say who is in a group');
+  });
+});
+
 describe('finding by name', () => {
+  it.each([
+    ['room', 'Room booking', 'Roman Popov'],
+    ['y', 'Yusuf Tosh', 'Ibrohim Aliev'],
+    ['q', 'Qodir Umarov', 'Kamola Saidova'],
+    ['kh', 'Khurshid Umarov', 'Hasan Aliev'],
+  ])('puts a match as typed first: %s finds %s before %s', async (typed, first, second) => {
+    const rig = new MentionRig();
+    for (const name of [second, first]) await rig.person(name);
+    expect(await rig.names(EXEC, typed)).toEqual([first, second]);
+  });
+
+  it('takes double letters for one from five letters on, and not in four', async () => {
+    const rig = new MentionRig();
+    await rig.person('Muhammad Umarov');
+    await rig.person('Anna Popova');
+    // A typing mistake away, so it comes after the one that fits by sound.
+    await rig.person('Aziz Muhamed');
+    expect(await rig.names(EXEC, 'muhamad')).toEqual(['Muhammad Umarov', 'Aziz Muhamed']);
+    expect(await rig.names(EXEC, 'ana')).toEqual([]);
+  });
+
+  it('forgives no mistake in a word with a digit', async () => {
+    const rig = new MentionRig();
+    rig.page('budget', 'Budget 2026');
+    expect(await rig.names(EXEC, '2025')).toEqual([]);
+    expect(await rig.names(EXEC, 'budgit 2026')).toEqual(['Budget 2026']);
+  });
+
+  it.each(['O\u00B4tkir', 'O\u02B9tkir'])('finds a name whatever its apostrophe is, typed as %s', async (typed) => {
+    const rig = new MentionRig();
+    await rig.person('O\u02BBtkir Aliev');
+    await rig.person('Zafar O\u00B4tkirov');
+    await rig.person('Zuhra O\u02B9tkirova');
+    expect(await rig.names(EXEC, typed)).toEqual(['O\u02BBtkir Aliev', 'Zafar O\u00B4tkirov', 'Zuhra O\u02B9tkirova']);
+  });
+
   it.each(['Хур', 'Khu', 'khurhsid'])('finds Xurshid typed as %s', async (typed) => {
     const rig = new MentionRig();
     await rig.person('Xurshid Tosheva');
@@ -172,6 +290,38 @@ describe('finding by name', () => {
   });
 });
 
+describe('rows that would look the same', () => {
+  it('tells groups of one title apart by their country, and leaves the others without', async () => {
+    const rig = new MentionRig();
+    await rig.group(DE_LEADS, 'Leads', EXEC.userId);
+    await rig.group(UK_LEADS, 'Leads', EXEC.userId);
+    await rig.group(DE_MEMBERS, 'Leads of tomorrow', EXEC.userId);
+    expect((await rig.mentions.list(EXEC, 'leads'))!.rows).toEqual([
+      { kind: 'group', id: '-1001', name: 'Leads', second: 'DE' },
+      { kind: 'group', id: '-1002', name: 'Leads', second: 'UK' },
+      { kind: 'group', id: '-1003', name: 'Leads of tomorrow' },
+    ]);
+  });
+
+  it('tells namesakes without a role and team apart by their username, and shows nobody else’s', async () => {
+    const rig = new MentionRig();
+    await rig.person('Aziz Karimov', { telegramUsername: 'aziz_one' });
+    // The register holds a name once; namesakes come from what people typed into the details form.
+    for (const [telegramId, entry, username, position] of [[702, 'Aziz K', 'aziz_two', ''], [703, 'A Karimov', 'aziz_lead', 'Lead']] as const) {
+      await rig.person(entry, { telegramId, telegramUsername: username });
+      await rig.store.saveMemberDetails({ telegramId, fullName: 'Aziz Karimov', email: `${username}@example.org`, position, now: AT });
+    }
+    await rig.person('Aziza Saidova', { telegramUsername: 'aziza_s' });
+    const rows = (await rig.mentions.list(EXEC, 'aziz', 'person'))!.rows;
+    expect(rows.map((row) => [row.name, row.second]).sort()).toEqual([
+      ['Aziz Karimov', '@aziz_one'],
+      ['Aziz Karimov', '@aziz_two'],
+      ['Aziz Karimov', 'Lead'],
+      ['Aziza Saidova', undefined],
+    ]);
+  });
+});
+
 describe('the size and shape of a list', () => {
   it('shows eight rows of nine, the matching kind counted in', async () => {
     const rig = new MentionRig();
@@ -199,6 +349,18 @@ describe('the size and shape of a list', () => {
     rig.inside.clear();
     rig.now = new Date(AT.getTime() + 60_000);
     expect((await rig.mentions.list(EXEC, ''))!.kinds).toEqual([]);
+  });
+
+  it('gives no bare "@" list when no group is certain and one cannot be checked, and one as soon as a group is certain', async () => {
+    const rig = new MentionRig();
+    await rig.group(DE_LEADS, 'Leads', EXEC.userId);
+    await rig.group(BOOK_CLUB, 'Readers', EXEC.userId);
+    rig.inside.delete(`${BOOK_CLUB}:${EXEC.userId}`);
+    rig.down.add(DE_LEADS);
+    await expect(rig.mentions.list(EXEC, '')).rejects.toThrow('Telegram could not say who is in a group');
+    rig.now = new Date(AT.getTime() + 60_000);
+    rig.inside.add(`${BOOK_CLUB}:${EXEC.userId}`);
+    expect((await rig.mentions.list(EXEC, ''))!.kinds).toEqual(['group']);
   });
 
   it('starts a bare "@" with the last three different things picked that may still be named', async () => {
@@ -273,7 +435,7 @@ describe('picks as a question is sent', () => {
   it('looks up a foreign id with the same reads as an unknown one', async () => {
     const { rig, person } = await everyKind();
     const reads: string[] = [];
-    for (const name of ['findRegisterPeople', 'findRegisterPersonByContact', 'listMemberDetails', 'listGroupMemberships', 'chatTitles'] as const) {
+    for (const name of ['findRegisterPeople', 'findRegisterPersonByContact', 'listMemberDetails', 'listGroupMemberships', 'listMembershipsOf', 'chatTitles'] as const) {
       const real = rig.store[name].bind(rig.store) as (...args: unknown[]) => unknown;
       Object.assign(rig.store, { [name]: (...args: unknown[]) => (reads.push(name), real(...args)) });
     }
@@ -289,7 +451,7 @@ describe('picks as a question is sent', () => {
     await rig.group(BOOK_CLUB, 'Readers', OFFICER.userId);
     const foreignGroup = await readsOf(EXEC, { kind: 'group', id: String(BOOK_CLUB) });
     expect(foreignGroup).toEqual(await readsOf(EXEC, { kind: 'group', id: '-9' }));
-    expect(foreignGroup).toEqual(['chatTitles', 'findRegisterPersonByContact', 'listGroupMemberships']);
+    expect(foreignGroup).toEqual(['chatTitles', 'findRegisterPersonByContact', 'listMembershipsOf']);
   });
 
   it('drops a search among a kind the member may not name and keeps one without a kind', async () => {
@@ -305,6 +467,26 @@ describe('picks as a question is sent', () => {
     rig.now = new Date(AT.getTime() + 30_000);
     expect(await rig.names(EXEC, 'leads')).toEqual(['Leads']);
     expect(await rig.mentions.read(EXEC, [{ kind: 'group', id: String(DE_LEADS) }])).toEqual({ kept: [], shown: [], dropped: [0] });
+  });
+
+  it('fails when Telegram cannot say whether the person is in a picked group, and drops one the bot was removed from', async () => {
+    const rig = new MentionRig();
+    await rig.group(DE_LEADS, 'Leads', EXEC.userId);
+    const pick: MentionPick = { kind: 'group', id: String(DE_LEADS) };
+    rig.down.add(DE_LEADS);
+    await expect(rig.mentions.read(EXEC, [pick])).rejects.toThrow('Telegram could not say who is in a group');
+    rig.down.clear();
+    rig.removed.add(DE_LEADS);
+    expect(await rig.mentions.read(EXEC, [pick])).toEqual({ kept: [], shown: [], dropped: [0] });
+  });
+
+  it('names 30 people of a team to the model and no 31st', async () => {
+    const rig = new MentionRig();
+    for (let i = 1; i <= 30; i += 1) await rig.person(`Full ${i}`, { team: 'Events' });
+    for (let i = 1; i <= 31; i += 1) await rig.person(`Over ${i}`, { team: 'Finance' });
+    const read = await rig.mentions.read(EXEC, [{ kind: 'team', id: 'events' }, { kind: 'team', id: 'finance' }]);
+    expect((linesOf(read.block) as { people: string[] }[]).map(({ people }) => people.length)).toEqual([30, 30]);
+    expect(read.shown).toMatchObject([{ second: '30 people' }, { second: '31 people' }]);
   });
 
   it('keeps a name that gives orders over several lines as one quoted line of data', async () => {
@@ -340,6 +522,13 @@ describe('picks in the history', () => {
       [],
       [{ kind: 'page', id: 'closed', gone: true }, { kind: 'page', id: 'never', gone: true }],
     ]);
+  });
+
+  it('leaves out a group that cannot be checked, which is not gone, and keeps the picks beside it', async () => {
+    const rig = new MentionRig();
+    await rig.group(DE_LEADS, 'Leads', EXEC.userId);
+    rig.down.add(DE_LEADS);
+    expect(await rig.mentions.shown(EXEC, [[{ kind: 'group', id: String(DE_LEADS) }, { search: 'letters' }]])).toEqual([[{ search: 'letters' }]]);
   });
 
   it('hides a person from someone who is no longer an exec', async () => {

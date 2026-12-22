@@ -23,6 +23,38 @@ async function question(messageId: number, mentions: MentionPick[] | undefined, 
   await store.recordChatMessage({ chatId: userId, conversationId: options.conversationId ?? null, messageId, threadId: null, senderId: userId, senderName: 'Asker', chatTitle: null, date: at(messageId), text: `question ${messageId}`, ...(mentions === undefined ? {} : { mentions }) });
 }
 
+describe('the groups of a person', () => {
+  const CLUB = -100501;
+  const CREW = -100502;
+  const said = (chatId: number, messageId: number, minute: number, chatTitle: string | null): Promise<unknown> =>
+    store.recordChatMessage({ chatId, conversationId: null, messageId, threadId: null, senderId: OTHER, senderName: 'Someone', chatTitle, date: at(minute), text: 'hello' });
+
+  it('have the newest title stored for each, whatever order the messages came in', async () => {
+    await said(CLUB, 1, 1, 'Old club');
+    await said(CLUB, 5, 9, 'New club');
+    await said(CLUB, 6, 9, 'Newest club');
+    await said(CLUB, 7, 4, 'Older club');
+    await said(CLUB, 8, 12, null);
+    await said(CREW, 1, 2, 'Crew');
+    await said(-100503, 1, 2, null);
+    expect([...(await store.chatTitles([CLUB, CREW, CLUB, -100503, -100504]))].sort()).toEqual([
+      [CLUB, 'Newest club'],
+      [CREW, 'Crew'],
+    ]);
+  });
+
+  it('are read for this person alone, left ones included', async () => {
+    const event = { source: 'import' as const, at: at(1), allowNewPerson: false };
+    await store.recordGroupMembership({ ...event, chatId: CREW, telegramId: ASKER, status: 'left' });
+    await store.recordGroupMembership({ ...event, chatId: CLUB, telegramId: ASKER, status: 'member' });
+    await store.recordGroupMembership({ ...event, chatId: CLUB, telegramId: OTHER, status: 'member' });
+    expect((await store.listMembershipsOf(ASKER)).map((row) => [row.chatId, row.telegramId, row.status])).toEqual([
+      [CREW, ASKER, 'left'],
+      [CLUB, ASKER, 'member'],
+    ]);
+  });
+});
+
 describe('what a question names with "@"', () => {
   it('comes back with the question, and not at all on one that named nothing', async () => {
     await question(1, [page('a'), { kind: 'person', search: 'malika' }]);

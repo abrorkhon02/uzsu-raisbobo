@@ -1,4 +1,4 @@
-import { TIER_RANK, type LookupLog, type Tier } from '../access';
+import { MembershipUnknown, TIER_RANK, type LookupLog, type Tier } from '../access';
 import { answerTurn, drawnFrom, openFollowUp, privateTurnKey, type AnswerTurnDeps, type AnswerTurnResult, type ConversationStart, type FollowUpContext, type SlotClaim } from '../bot/answerTurn';
 import { keepAnswer } from '../bot/keepAnswer';
 import type { AnswerDelivery } from '../bot/answerDelivery';
@@ -295,13 +295,13 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     // Deleted first so the entry moves to the newest position, which the pruning relies on.
     replays.delete(key);
     replays.set(key, entry);
-    // A turn that failed, was refused or waits for the details form is not replayed, but the slot it took stays with the key.
+    // A turn that failed, was refused, could not be decided or waits for the details form is not replayed, but the slot it took stays with the key.
     const release = (): void => {
       if (replays.get(key) === entry) entry.sent = undefined;
     };
     sent.then(
       (outcome) => {
-        if (outcome.kind === 'refused' || outcome.kind === 'details' || outcome.kind === 'failed' || outcome.kind === 'file_refused') release();
+        if (outcome.kind === 'refused' || outcome.kind === 'details' || outcome.kind === 'failed' || outcome.kind === 'busy' || outcome.kind === 'file_refused') release();
         entry.answered = outcome.kind === 'answered' && outcome.unanswered !== true;
         // The conversation now stands: what is left of the send belongs to it.
         if (start !== undefined && outcome.kind === 'answered') held.moveTo(conversationId);
@@ -459,6 +459,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     // The refusal above is decided first: a turn that failed is a server error only for a caller who still holds its rank.
     if (result.kind === 'failed') throw result.error;
     if (result.kind === 'details') return { kind: 'details' };
+    if (result.kind === 'busy') return { kind: 'busy' };
     if (result.kind === 'file_refused') return { kind: 'file_refused', refusal: result.refusal };
     // Over the daily cap: nothing was stored, so there is no question to show, only the limit.
     if (result.kind === 'limit') return { kind: 'ok', body: LIMIT_BODY };
@@ -634,11 +635,12 @@ export function createChatApi(deps: ChatDeps): ChatApi {
    */
   const fieldList = async (userId: number, read: (rank: Exclude<Tier['kind'], 'none'>) => Promise<ChatOutcome>): Promise<ChatOutcome> => {
     try {
-      const tier = await answer.access.provenTier(userId);
+      const tier = await answer.access.provenTier(userId, { retry: false });
       if (tier === null) return { kind: 'busy' };
       return tier.kind === 'none' ? { kind: 'refused' } : await read(tier.kind);
     } catch (error) {
-      logError(answer.logger, error, 'chat_list_failed');
+      // A lookup that failed is in the log already.
+      if (!(error instanceof MembershipUnknown)) logError(answer.logger, error, 'chat_list_failed');
       return { kind: 'busy' };
     }
   };

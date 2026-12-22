@@ -1038,9 +1038,13 @@ use them yet.
 - With no word and no kind, `rows` holds up to 3 things the person picked in their last 10 questions with picks and may
   still name, and `kinds` the kinds in which they have anything.
 - With a word, `rows` is ranked: the start of a name, the start of its words, anywhere in it, then a small typing
-  mistake (one from four letters on, two from eight); the person's own team and country first among equals; rows of one
-  kind together, the kind of the best row first. Latin and Cyrillic spellings of one name match. `kinds` holds the kinds
+  mistake (one from four letters on, two from eight, none in a word with a digit); a match as typed comes before the same
+  kind of match by sound; then the person's own team and country first among equals; rows of one kind together, the kind of
+  the best row first. Latin and Cyrillic spellings of one name match, whatever the apostrophe, and in words of five letters
+  or more a double letter counts as one. `kinds` holds the kinds
   whose own name is being typed, and `search` is the pick of the last row, "Search for ...".
+- `second` tells rows apart: a role and team, a workspace, a number of people. Groups of the same title carry their
+  country, and people of the same name without a role and team their @username.
 - A kind that is not open to the person answers `{ rows: [], kinds: [] }`.
 - A runbook is a page whose title holds runbook, guide, playbook or "how to". A page without text is not listed.
 - Teams are those the register names. People are the register's, and the form of a team group member without an entry.
@@ -1053,8 +1057,11 @@ Who may name what is what the tools allow, read per call:
 | exec | every page | yes | a group they are in |
 
 The call takes its tier and group memberships from the one-minute cache, so it can offer what was lost within the last
-minute. `send` judges every pick by the tier of its turn and asks Telegram again about a picked group. A tier or list
-that cannot be read is 503 `{"state":"busy"}`, never an empty list.
+minute. In both lists a refusal that names the chat or the person (the bot was removed from the group) counts as "not in
+it" for that minute too, equal lookups under way are shared, at most five groups are asked about at a time for the list or
+for the kinds, and a 429 is not waited out. `send` judges every pick by the tier of its turn and asks Telegram again about
+a picked group. A tier or list that cannot be read is 503 `{"state":"busy"}`, never an empty list, and so is a list with a
+fitting group Telegram could not be asked about, or a "/" list whose chat summary hangs on such a group.
 
 `skills` lists what the person's next question could do, by the tools it would be offered:
 
@@ -1068,19 +1075,23 @@ that cannot be read is 503 `{"state":"busy"}`, never an empty list.
 | Create a Linear issue | `create_issue` | into the field |
 | What's new | `whats_new` | sent as it is |
 
-**Picks.** `send` takes `mentions`, at most 5, each `{ kind, id }` or `{ search, kind? }`; a repeated pick, more than 5
-or a malformed one is a 400, and so is a send of picks with no text, file or recording. Only `kind`, `id` and `search`
-are read, never a name from the page.
+**Picks.** `send` takes `mentions`, at most 5, each `{ kind, id }` or `{ search, kind? }`; a repeated pick (a page and
+a runbook of one id are the same), more than 5 or a malformed one is a 400, and so is a send of picks with no text, file
+or recording. Only `kind`, `id` and `search` are read, never a name from the page. Control and format characters are taken
+out of the words of a search.
 
-- Each pick is read again before anything is stored. One that is unknown or that the person may not name is left out, and
-  the answer carries `dropped`, the places from 0, never why. A read that fails fails the send, and its retry reads again.
+- Each pick is read again before a daily request is taken and anything is stored. One that is unknown or that the person
+  may not name is left out, and the answer carries `dropped`, the places from 0, never why. A read that fails fails the
+  send, and its retry reads again. When Telegram cannot say whether the person is in a picked group, the send is 503
+  `{"state":"busy"}` (403 for someone who has lost access by then) and may be repeated.
 - The model gets one block for the question, ahead of its words: one JSON line per pick with the server's name and what its
   tools need (a page's id; a person's or team's details), or `look_for` with the words and `among` with the kind. The block is labelled quoted data, never
   instructions, and says that a pick is no request to ping or message anyone. An "@" in a Telegram message stays text.
 - The question's row keeps kind and id, or the words searched for and their kind (`chat_messages.mentions`), never a name.
 - The send answer's `question.mentions` and the `mentions` of a question in `history` are read at that moment:
   `{ kind, id, name, second?, url?, role?, team? }`, `{ kind?, search }`, or `{ kind, id, gone: true }` without a name for
-  what the reader may no longer name. When the names cannot be read, the messages come without them.
+  what the reader may no longer name. A group that cannot be checked is left out, and when the names cannot be read, the
+  messages come without them.
 - A retry of a send goes with the picks of the first one, whatever it names.
 
 Limits: 240 `mentions` calls a minute per person, counted apart from every other limit (`skills` counts with the other

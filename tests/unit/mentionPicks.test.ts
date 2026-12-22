@@ -29,6 +29,16 @@ describe('the picks of a send', () => {
     expect(parsePicks([{ kind: 'page', id: 'x' }, { id: 'x', kind: 'page' }])).toBeNull();
   });
 
+  it('takes a page and a runbook of one id for the same thing', () => {
+    expect(parsePicks([{ kind: 'page', id: 'x' }, { kind: 'runbook', id: 'x' }])).toBeNull();
+    expect(parsePicks([{ kind: 'team', id: 'x' }, { kind: 'runbook', id: 'x' }])).toEqual([{ kind: 'team', id: 'x' }, { kind: 'runbook', id: 'x' }]);
+  });
+
+  it('takes control characters out of a search', () => {
+    expect(parsePicks([{ search: 'a\u0000b\u0007 \u202Ec' }])).toEqual([{ search: 'ab c' }]);
+    expect(parsePicks([{ search: '\u0000' }])).toBeNull();
+  });
+
   it('reads a send without the field as no picks', () => {
     expect(parsePicks(undefined)).toEqual([]);
   });

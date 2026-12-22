@@ -32,14 +32,28 @@ export class MentionRig {
   /** Who Telegram says is in a group now, as "<chat>:<user>"; a chat in `down` cannot be asked. */
   readonly inside = new Set<string>();
   readonly down = new Set<number>();
+  /** The chats the bot was removed from. */
+  readonly removed = new Set<number>();
+  /** Every chat Telegram was asked about, in order, and the most asked about at the same time. */
+  readonly asked: number[] = [];
+  most = 0;
+  private open = 0;
   now = AT;
   private readonly pages: KnowledgePage[] = [];
   readonly access: Access;
   readonly mentions: Mentions;
 
   constructor(register: Partial<AccessRegister> = {}) {
-    const getChatMember = (chatId: number, userId: number): Promise<{ status: string }> =>
-      this.down.has(chatId) ? Promise.reject(new Error('Telegram is down')) : Promise.resolve({ status: this.inside.has(`${chatId}:${userId}`) ? 'member' : 'left' });
+    const getChatMember = async (chatId: number, userId: number): Promise<{ status: string }> => {
+      this.asked.push(chatId);
+      this.open += 1;
+      this.most = Math.max(this.most, this.open);
+      await Promise.resolve();
+      this.open -= 1;
+      if (this.down.has(chatId)) throw new Error('Telegram is down');
+      if (this.removed.has(chatId)) throw Object.assign(new Error('Call to getChatMember failed'), { error_code: 403, description: 'Forbidden: bot was kicked from the supergroup chat' });
+      return { status: this.inside.has(`${chatId}:${userId}`) ? 'member' : 'left' };
+    };
     this.access = new Access({
       api: { getChatMember } as unknown as Api,
       people: new People([]),

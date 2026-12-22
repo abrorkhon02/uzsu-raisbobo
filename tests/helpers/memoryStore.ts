@@ -1476,6 +1476,11 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     return Promise.resolve(rows);
   }
 
+  listMembershipsOf(telegramId: number): Promise<GroupMembership[]> {
+    const rows = [...this.groupMemberships.values()].filter((row) => row.telegramId === telegramId).sort((a, b) => a.chatId - b.chatId);
+    return Promise.resolve(rows.map((row) => ({ ...row })));
+  }
+
   recentMentions(userId: number, questions: number): Promise<MentionPick[]> {
     const named = [...this.chatMessages.values()]
       .filter((row) => row.chatId === userId && row.senderId === userId && row.mentions !== undefined && !this.isDeleted(row.conversationId))

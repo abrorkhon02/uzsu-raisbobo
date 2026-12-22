@@ -1,17 +1,18 @@
-import type { Access } from '../access';
+import { MembershipUnknown, type Access, type LookupLog } from '../access';
 import { INVITEE_REGISTER_SCAN } from '../calendar/invitees';
 import { findablePeople, type KnownPerson } from '../details/people';
 import { pageLink, type KnowledgeIndex } from '../knowledge/index';
 import type { AnswerRank, KnowledgePage, MentionKind, MentionPick, RegisterCountry, Store } from '../store/types';
 import { singleLine, truncate } from '../text';
-import { bestFit, foldedName } from './match';
+import { bestFit, foldedName, startsOne } from './match';
 import { searchWords } from './picks';
 
 // The "@" list of the web chat, and what a question's picks stand for. This is the one owner of who may name what: the
 // rules of the tools that read the same things. Pages follow the knowledge index, which holds them in memory and is
 // rebuilt by every sync. People, teams and groups are for execs, as find_people is, and are read from the register at
 // each call, since several processes write it; a group also needs the person to be in it, by the minute's membership
-// answer while they type and look back, and asked of Telegram again when they send.
+// answer while they type and look back, and asked of Telegram again when they send. A group Telegram cannot be asked about
+// is never taken for one the person is not in: the list or the question fails with `MembershipUnknown`.
 
 /** The most rows one list shows, matching kinds included. */
 export const MAX_ROWS = 8;
@@ -20,6 +21,8 @@ const MAX_LIKELY = 3;
 /** The newest questions with picks a bare "@" takes them from. */
 const LIKELY_QUESTIONS = 10;
 const MAX_NAME_CHARS = 160;
+/** Groups one read asks Telegram about at the same time. */
+const GROUPS_AT_ONCE = 5;
 /** Names of a team's people given with the question; find_people finds the others. */
 const MAX_TEAM_NAMES = 30;
 const RUNBOOK_TITLE = /\b(?:run[ -]?books?|guides?|play[ -]?books?|how[ -]to)\b/i;
@@ -48,7 +51,7 @@ export interface MentionRow {
   kind: MentionKind;
   id: string;
   name: string;
-  /** Tells two of one name apart: a role and team, a workspace, a number of people. */
+  /** Tells two of one name apart: a role and team or a username, a workspace, a number of people, a country. */
   second?: string;
 }
 
@@ -88,8 +91,8 @@ interface Entry {
 }
 
 export interface MentionOptions {
-  store: Pick<Store, 'findRegisterPeople' | 'findRegisterPersonByContact' | 'listMemberDetails' | 'listGroupMemberships' | 'chatTitles' | 'recentMentions'>;
-  access: Pick<Access, 'inGroup' | 'group' | 'register'>;
+  store: Pick<Store, 'findRegisterPeople' | 'findRegisterPersonByContact' | 'listMemberDetails' | 'listGroupMemberships' | 'listMembershipsOf' | 'chatTitles' | 'recentMentions'>;
+  access: Pick<Access, 'inGroup' | 'inGroupLately' | 'group' | 'register'>;
   knowledge?: KnowledgeIndex;
 }
 
@@ -108,6 +111,33 @@ function once<T>(work: () => Promise<T>): () => Promise<T> {
   return () => (running ??= work());
 }
 
+/** Goes through `items` a few at a time, starting no more once `done` says so of a result or one fails. */
+async function untilDone<T, R>(items: readonly T[], atOnce: number, work: (item: T, index: number) => Promise<R>, done: (result: R) => boolean): Promise<void> {
+  let next = 0;
+  let stopped = false;
+  const lane = async (): Promise<void> => {
+    while (!stopped && next < items.length) {
+      const index = next;
+      next += 1;
+      try {
+        if (done(await work(items[index]!, index))) stopped = true;
+      } catch (error) {
+        stopped = true;
+        throw error;
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(atOnce, items.length) }, lane));
+}
+
+/** The names that occur more than once. */
+function repeated(names: readonly string[]): ReadonlySet<string> {
+  const seen = new Set<string>();
+  const again = new Set<string>();
+  for (const name of names) (seen.has(name) ? again : seen).add(name);
+  return again;
+}
+
 /** Everything one person may name, read at most once for one call. */
 class Readable {
   constructor(
@@ -117,7 +147,7 @@ class Readable {
     private readonly fresh: boolean,
   ) {}
 
-  private readonly memberships = once(() => this.options.store.listGroupMemberships());
+  private readonly memberships = once(() => this.options.store.listMembershipsOf(this.reader.userId));
 
   private readonly people = once(() => {
     const { store, access } = this.options;
@@ -127,7 +157,7 @@ class Readable {
   /** The team and country of the person asking: the register's, else the one country of all the UzSU groups they are in. */
   private readonly own = once(async (): Promise<Own> => {
     const [entry, rows] = await Promise.all([this.options.store.findRegisterPersonByContact({ telegramId: this.reader.userId }), this.memberships()]);
-    const countries = new Set(rows.filter((row) => row.telegramId === this.reader.userId && row.status === 'member').flatMap((row) => this.options.access.group(row.chatId)?.country ?? []));
+    const countries = new Set(rows.filter((row) => row.status === 'member').flatMap((row) => this.options.access.group(row.chatId)?.country ?? []));
     return { team: entry?.team ? foldedName(entry.team) : null, country: entry?.country ?? (countries.size === 1 ? [...countries][0]! : null) };
   });
 
@@ -155,7 +185,9 @@ class Readable {
 
   private readonly persons = once(async (): Promise<Entry[]> => {
     const own = await this.own();
-    return (await this.people()).map((person) => personEntry(person, own));
+    const people = await this.people();
+    const shared = repeated(people.map((person) => shortName(person.name)));
+    return people.map((person) => personEntry(person, own, shared));
   });
 
   private readonly teams = once(async (): Promise<Entry[]> => {
@@ -182,9 +214,11 @@ class Readable {
   private readonly storedGroups = once(async (): Promise<Entry[]> => {
     const { store, access } = this.options;
     const [own, rows] = await Promise.all([this.own(), this.memberships()]);
-    const titles = await store.chatTitles([...new Set(rows.filter((row) => row.telegramId === this.reader.userId && row.status === 'member').map((row) => row.chatId))]);
+    const titles = await store.chatTitles(rows.filter((row) => row.status === 'member').map((row) => row.chatId));
+    const shared = repeated([...titles.values()].map(shortName));
+    const country = (chatId: number, title: string): string | undefined => (shared.has(shortName(title)) ? access.group(chatId)?.country : undefined);
     return [...titles].map(([chatId, title]) => ({
-      row: { kind: 'group', id: String(chatId), name: shortName(title) },
+      row: { kind: 'group', id: String(chatId), name: shortName(title), ...filled({ second: country(chatId, title) }) },
       card: {},
       names: [title],
       ownTeam: false,
@@ -193,17 +227,27 @@ class Readable {
     }));
   });
 
-  /** The answers of this call, by chat. A lookup that fails shows nothing. */
-  private readonly asked = new Map<string, Promise<boolean>>();
-  private inGroup({ row }: Entry): Promise<boolean> {
-    const answer = this.asked.get(row.id) ?? this.options.access.inGroup(this.reader.userId, Number(row.id), { fresh: this.fresh });
+  /** The answers of this call, by chat: null for a group Telegram could not be asked about. */
+  private readonly asked = new Map<string, Promise<boolean | null>>();
+  private inGroup({ row }: Entry): Promise<boolean | null> {
+    const answer = this.asked.get(row.id) ?? this.askAbout(Number(row.id));
     this.asked.set(row.id, answer);
     return answer;
   }
 
+  private async askAbout(chatId: number): Promise<boolean | null> {
+    const { access } = this.options;
+    const { userId } = this.reader;
+    const log: LookupLog = { failed: false };
+    const present = await (this.fresh ? access.inGroup(userId, chatId, { fresh: true, log }) : access.inGroupLately(userId, chatId, log));
+    return log.failed ? null : present;
+  }
+
   private async groups(fits: (entry: Entry) => boolean): Promise<Entry[]> {
     const stored = (await this.storedGroups()).filter(fits);
-    const present = await Promise.all(stored.map((entry) => this.inGroup(entry)));
+    const present: (boolean | null)[] = [];
+    await untilDone(stored, GROUPS_AT_ONCE, async (entry, index) => (present[index] = await this.inGroup(entry)), (answer) => answer === null);
+    if (present.includes(null)) throw new MembershipUnknown();
     return stored.filter((_, index) => present[index]);
   }
 
@@ -211,8 +255,20 @@ class Readable {
   async holds(kind: MentionKind): Promise<boolean> {
     if (kind !== 'group') return (await this.all([kind], () => true)).length > 0;
     if (!this.open(kind)) return false;
-    for (const entry of await this.storedGroups()) if (await this.inGroup(entry)) return true;
-    return false;
+    let found = false;
+    let unknown = false;
+    await untilDone(
+      await this.storedGroups(),
+      GROUPS_AT_ONCE,
+      (entry) => this.inGroup(entry),
+      (answer) => {
+        found ||= answer === true;
+        unknown ||= answer === null;
+        return found;
+      },
+    );
+    if (!found && unknown) throw new MembershipUnknown();
+    return found;
   }
 
   /** Whether this rank may name things of the kind at all. */
@@ -243,11 +299,13 @@ class Readable {
   }
 }
 
-function personEntry(person: KnownPerson, own: Own): Entry {
+/** `shared` holds the names more than one person goes by: there, one without a role and team is told by the username. */
+function personEntry(person: KnownPerson, own: Own, shared: ReadonlySet<string>): Entry {
   const name = shortName(person.name);
   const role = person.role ? shortName(person.role) : null;
   const team = person.team ? shortName(person.team) : null;
-  const second = [role, team].filter((part) => part !== null).join(' · ');
+  const username = shared.has(name) && person.telegramUsername ? `@${person.telegramUsername}` : '';
+  const second = [role, team].filter((part) => part !== null).join(' · ') || username;
   return {
     // A person without an entry of their own has only the account their form came from.
     row: { kind: 'person', id: person.entry?.id ?? `form-${person.account}`, name, ...(second === '' ? {} : { second }) },
@@ -315,7 +373,7 @@ export class Mentions {
       const [rows, kinds] = await Promise.all([this.likely(readable, person.userId), filledKinds(readable, open)]);
       return { rows, kinds };
     }
-    const named = query === undefined || kind !== undefined ? [] : open.filter((one) => bestFit(query, KIND_WORDS[one]) === 0);
+    const named = query === undefined || kind !== undefined ? [] : open.filter((one) => startsOne(query, KIND_WORDS[one]));
     const [entries, kinds] = await Promise.all([
       readable.all(kind === undefined ? open : [kind], (entry) => query === undefined || bestFit(query, entry.names) !== null),
       filledKinds(readable, named),
@@ -368,15 +426,21 @@ export class Mentions {
     return lines.length === 0 ? result : { ...result, block: blockOf(lines, kinds, searches) };
   }
 
-  /** Stored picks as one reader sees them now, a list for each question in the order given. */
+  /** Stored picks as one reader sees them now, a list for each question in the order given; a group that cannot be checked is left out. */
   async shown(person: Reader, stored: readonly (readonly MentionPick[])[]): Promise<ShownPick[][]> {
     const readable = new Readable(this.options, person, false);
-    const show = async (pick: MentionPick): Promise<ShownPick> => {
-      if ('search' in pick) return pick;
-      const entry = await readable.one(pick);
-      return entry === null ? { ...pick, gone: true } : { ...entry.row, ...entry.card };
+    const show = async (pick: MentionPick): Promise<ShownPick[]> => {
+      if ('search' in pick) return [pick];
+      try {
+        const entry = await readable.one(pick);
+        if (entry === null) return [{ ...pick, gone: true as const }];
+        return [{ ...entry.row, ...entry.card }];
+      } catch (error) {
+        if (error instanceof MembershipUnknown) return [];
+        throw error;
+      }
     };
-    return Promise.all(stored.map((picks) => Promise.all(picks.map(show))));
+    return Promise.all(stored.map(async (picks) => (await Promise.all(picks.map(show))).flat()));
   }
 }
 

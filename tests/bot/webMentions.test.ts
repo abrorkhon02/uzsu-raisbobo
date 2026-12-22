@@ -70,6 +70,15 @@ async function rowsOf(server: Started, userId: number, conversation?: string): P
 const picksOf = async (server: Started, userId: number, conversation?: string): Promise<unknown[]> => (await rowsOf(server, userId, conversation)).filter((row) => row.role === 'user').map((row) => row.mentions);
 const storedPicks = async ({ h }: Started, userId: number): Promise<MentionPick[]> => h.rawStore.recentMentions(userId, 10);
 
+const CLUB = -1001000000555;
+const CLUB_PICK: MentionPick = { kind: 'group', id: String(CLUB) };
+/** "Beta readers", a group no access list knows, with this person in it. */
+async function club({ h }: Started, userId: number): Promise<void> {
+  await h.rawStore.recordChatMessage({ chatId: CLUB, conversationId: null, messageId: 1, threadId: null, senderId: 900, senderName: 'Someone', chatTitle: 'Beta readers', date: h.now.value, text: 'hello' });
+  await h.rawStore.recordGroupMembership({ chatId: CLUB, telegramId: userId, status: 'member', source: 'import', at: h.now.value, allowNewPerson: false });
+  h.tg.setStatus(CLUB, userId, 'member');
+}
+
 /** Bek stops being an exec and is a plain member from now on; no cached answer is cleared. */
 function demote({ h }: Started): void {
   h.tg.setStatus(GROUP_ID, BEK, 'left');
@@ -131,9 +140,25 @@ describe('the "@" list call', () => {
     expect(outcome(await call(server, action, { query: 'alpha' }))).toEqual(BUSY);
   });
 
+  it('says busy at once when Telegram asks to wait about a fitting group', async () => {
+    const server = await world();
+    await club(server, AMINA);
+    expect((await call(server, 'mentions', { query: 'alpha' })).status).toBe(200);
+    server.h.tg.rateLimitNext('getChatMember', 7);
+    expect(outcome(await call(server, 'mentions', { query: 'beta' }))).toEqual(BUSY);
+    expect(server.h.sleeps).toEqual([]);
+  });
+
+  it.each(['mentions', 'skills'])('says busy at once on %s when Telegram asks to wait about the person', async (action) => {
+    const server = await world();
+    server.h.tg.rateLimitNext('getChatMember', 7);
+    expect(outcome(await call(server, action, { query: 'alpha' }))).toEqual(BUSY);
+    expect(server.h.sleeps).toEqual([]);
+  });
+
   it('says busy, not nothing, when the register cannot be read', async () => {
     const server = await world();
-    server.h.failStore('listGroupMemberships');
+    server.h.failStore('listMembershipsOf');
     expect(outcome(await call(server, 'mentions', { query: 'alpha' }))).toEqual(BUSY);
   });
 
@@ -162,7 +187,7 @@ describe('the "@" list call', () => {
       'failed',
       503,
       (server: World) => {
-        server.h.failStore('listGroupMemberships');
+        server.h.failStore('listMembershipsOf');
         return call(server, 'mentions', { query: 'karimova' });
       },
     ],
@@ -280,17 +305,14 @@ describe('a question with picks', () => {
   });
 
   it('asks Telegram again about a picked group, past the answer of the minute', async () => {
-    const CLUB = -1001000000555;
     const server = await world();
     const { h } = server;
     h.model.script(text('Nobody.'));
-    await h.rawStore.recordChatMessage({ chatId: CLUB, conversationId: null, messageId: 1, threadId: null, senderId: 900, senderName: 'Someone', chatTitle: 'Beta readers', date: h.now.value, text: 'hello' });
-    await h.rawStore.recordGroupMembership({ chatId: CLUB, telegramId: AMINA, status: 'member', source: 'import', at: h.now.value, allowNewPerson: false });
-    h.tg.setStatus(CLUB, AMINA, 'member');
+    await club(server, AMINA);
     expect(outcome(await call(server, 'mentions', { query: 'beta' }))).toMatchObject([200, { rows: [{ kind: 'group', id: String(CLUB) }] }]);
     h.tg.setStatus(CLUB, AMINA, 'left');
 
-    expect(answered(await ask(server, 'who is in it?', { mentions: [{ kind: 'group', id: String(CLUB) }] }))).toMatchObject({ dropped: [0] });
+    expect(answered(await ask(server, 'who is in it?', { mentions: [CLUB_PICK] }))).toMatchObject({ dropped: [0] });
     expect(JSON.stringify(h.model.requests)).not.toContain('Beta readers');
   });
 
@@ -318,9 +340,32 @@ describe('a question with picks', () => {
     server.h.failStore('findRegisterPersonByContact');
     expect((await ask(server, 'when is it?', { mentions: [OPEN] }, MEMBER)).status).toBe(500);
     expect(await rowsOf(server, MEMBER)).toEqual([]);
+    expect(await server.h.rawStore.memberRequestsUsed(MEMBER, '2026-11-08')).toBe(0);
 
     expect(answered(await ask(server, 'when is it?', { mentions: [OPEN] }, MEMBER))).toMatchObject({ question: { mentions: [OPEN_SHOWN] } });
     expect(await server.h.rawStore.memberRequestsUsed(MEMBER, '2026-11-08')).toBe(1);
+  });
+
+  it('says busy and stores nothing when Telegram cannot say who is in a picked group, and the retry goes through', async () => {
+    const server = await world();
+    await club(server, AMINA);
+    server.h.model.script(text('Two people.'));
+    server.h.tg.failNext('getChatMember', 500, 'Internal Server Error', CLUB);
+
+    expect(outcome(await ask(server, 'who is in it?', { mentions: [CLUB_PICK] }))).toEqual(BUSY);
+    expect(await rowsOf(server, AMINA)).toEqual([]);
+    expect(server.h.model.requests).toHaveLength(0);
+
+    expect(answered(await ask(server, 'who is in it?', { mentions: [CLUB_PICK] }))).toMatchObject({ question: { mentions: [{ kind: 'group', id: String(CLUB), name: 'Beta readers' }] } });
+  });
+
+  it('refuses, instead of saying busy, someone who lost access while the group could not be checked', async () => {
+    const server = await world();
+    const { tg } = server.h;
+    await club(server, BEK);
+    tg.failNext('getChatMember', 500, 'Internal Server Error', CLUB);
+    server.h.onStore('chatTitles', () => tg.setStatus(GROUP_ID, BEK, 'left'));
+    expect(outcome(await ask(server, 'who is in it?', { mentions: [CLUB_PICK] }, BEK))).toEqual(REFUSED);
   });
 
   it('keeps the first picks when the send is retried with others', async () => {

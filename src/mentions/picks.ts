@@ -1,3 +1,4 @@
+import { singleLine } from '../text';
 import { MENTION_KINDS, type MentionKind, type MentionPick } from '../store/types';
 
 /** Things one message may name with "@". */
@@ -9,10 +10,10 @@ const PICK_ID = /^[\p{L}\p{N}:-]{1,80}$/u;
 
 export const isMentionKind = (value: unknown): value is MentionKind => MENTION_KINDS.some((kind) => kind === value);
 
-/** The words of a search as they are looked up and stored, undefined when there are none, too many, or half a character. */
+/** The words of a search as they are looked up and stored, without control or format characters; undefined when there are none, too many, or half a character. */
 export function searchWords(value: unknown): string | undefined {
   if (typeof value !== 'string') return undefined;
-  const words = value.replace(/\s+/g, ' ').trim();
+  const words = singleLine(value);
   const wellFormed = (words as string & { isWellFormed(): boolean }).isWellFormed();
   return words === '' || words.length > MAX_QUERY_CHARS || !wellFormed ? undefined : words;
 }
@@ -28,8 +29,8 @@ function parsePick(value: unknown): MentionPick | null {
   return kind === undefined || typeof id !== 'string' || !PICK_ID.test(id) ? null : { kind, id };
 }
 
-/** One text per pick, the same for equal ones. */
-const pickKey = (pick: MentionPick): string => JSON.stringify('id' in pick ? [pick.kind, pick.id] : [pick.kind ?? null, null, pick.search]);
+/** One text per pick, the same for equal ones; a runbook is a page. */
+const pickKey = (pick: MentionPick): string => JSON.stringify('id' in pick ? [pick.kind === 'runbook' ? 'page' : pick.kind, pick.id] : [pick.kind ?? null, null, pick.search]);
 
 /** The picks of a send, none when the field is missing; null when it is malformed. Anything but kind, id and search, a name included, is left unread. */
 export function parsePicks(value: unknown): MentionPick[] | null {

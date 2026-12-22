@@ -1893,10 +1893,15 @@ export class PrismaStore extends PrismaReminderStore implements Store {
   }
 
   async listGroupMemberships(chatId?: number): Promise<GroupMembership[]> {
-    const rows = await this.prisma.groupMembership.findMany({
-      where: chatId === undefined ? {} : { chatId: BigInt(chatId) },
-      orderBy: [{ chatId: 'asc' }, { telegramId: 'asc' }],
-    });
+    return this.membershipRows(chatId === undefined ? {} : { chatId: BigInt(chatId) });
+  }
+
+  async listMembershipsOf(telegramId: number): Promise<GroupMembership[]> {
+    return this.membershipRows({ telegramId: BigInt(telegramId) });
+  }
+
+  private async membershipRows(where: { chatId?: bigint; telegramId?: bigint }): Promise<GroupMembership[]> {
+    const rows = await this.prisma.groupMembership.findMany({ where, orderBy: [{ chatId: 'asc' }, { telegramId: 'asc' }] });
     return rows.map((row) => ({
       chatId: Number(row.chatId),
       telegramId: Number(row.telegramId),
@@ -1919,11 +1924,15 @@ export class PrismaStore extends PrismaReminderStore implements Store {
 
   async chatTitles(chatIds: readonly number[]): Promise<Map<number, string>> {
     if (chatIds.length === 0) return new Map();
+    // One step back from the end of the (chat_id, sent_at) index per chat, never a read of all its messages.
     const rows = await this.prisma.$queryRaw<{ chat_id: bigint; chat_title: string }[]>`
-      SELECT DISTINCT ON ("chat_id") "chat_id", "chat_title"
-      FROM "chat_messages"
-      WHERE "chat_id" = ANY(${chatIds.map((id) => BigInt(id))}::bigint[]) AND "chat_title" IS NOT NULL AND "chat_title" <> ''
-      ORDER BY "chat_id", "sent_at" DESC, "message_id" DESC`;
+      SELECT c."chat_id", t."chat_title"
+      FROM unnest(${chatIds.map((id) => BigInt(id))}::bigint[]) AS c("chat_id")
+      CROSS JOIN LATERAL (
+        SELECT m."chat_title" FROM "chat_messages" m
+        WHERE m."chat_id" = c."chat_id" AND m."chat_title" IS NOT NULL AND m."chat_title" <> ''
+        ORDER BY m."sent_at" DESC, m."message_id" DESC LIMIT 1
+      ) t`;
     return new Map(rows.map((row) => [Number(row.chat_id), row.chat_title]));
   }
 

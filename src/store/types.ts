@@ -1278,6 +1278,8 @@ export interface Store extends ReminderStore {
   recordGroupMembership(event: GroupMembershipEvent): Promise<GroupMembershipResult>;
   /** Membership rows, all or of one chat. */
   listGroupMemberships(chatId?: number): Promise<GroupMembership[]>;
+  /** The membership rows of one person, in every chat. */
+  listMembershipsOf(telegramId: number): Promise<GroupMembership[]>;
   /** What the person's own private chat questions named with "@", from the newest `questions` that named anything, newest first; deleted conversations are left out. */
   recentMentions(userId: number, questions: number): Promise<MentionPick[]>;
   /** Latest stored chat title of each given chat id that has messages stored; absent when none. */

@@ -1,4 +1,4 @@
-import type { Access } from '../access';
+import { MembershipUnknown, type Access, type LookupLog } from '../access';
 import type { Store } from '../store/types';
 import { canSummariseGroup, loadSummaryRoles } from '../summaries/chatSummaries';
 import type { ToolName } from '../tools/definitions';
@@ -19,7 +19,7 @@ const SKILLS: readonly { tool: ToolName; skill: Skill }[] = [
 
 export interface SkillOptions {
   store: Pick<Store, 'findRegisterPersonByContact' | 'listStructureRoles'>;
-  access: Pick<Access, 'register' | 'inGroup'>;
+  access: Pick<Access, 'register' | 'inGroupLately'>;
 }
 
 /** The "/" list of one person: the skills whose tool their question would be given now; `offered` holds the names of those tools. */
@@ -28,13 +28,15 @@ export async function skillsOf(options: SkillOptions, userId: number, offered: R
   return SKILLS.filter(({ tool }) => (tool === 'summarize_chat' ? summary : offered.has(tool))).map(({ skill }) => skill);
 }
 
-/** Everyone is given summarize_chat, which then refuses by scope: whether any group is open to this person. */
+/** Everyone is given summarize_chat, which then refuses by scope: whether any group is open to this person. Throws when only a group that could not be checked might be. */
 async function maySummarise({ store, access }: SkillOptions, userId: number): Promise<boolean> {
   const roles = await loadSummaryRoles(store, access.register, userId);
   const excluded = access.register.memory?.exclude ?? [];
+  const log: LookupLog = { failed: false };
   for (const group of access.register.groups) {
     if (excluded.includes(group.chatId)) continue;
-    if (await canSummariseGroup(roles, group, userId, (chatId, id) => access.inGroup(id, chatId))) return true;
+    if (await canSummariseGroup(roles, group, userId, (chatId, id) => access.inGroupLately(id, chatId, log))) return true;
   }
+  if (log.failed) throw new MembershipUnknown();
   return false;
 }
