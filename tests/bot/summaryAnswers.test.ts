@@ -699,6 +699,36 @@ describe('a summary asked in a group', () => {
     await expectNoTrace(h);
   });
 
+  it('binds the page of a follow-up to the group the summary was asked in, so it closes when the asker leaves that group', async () => {
+    const w = await world();
+    const { h, port } = w;
+    const sent = await askedInOps(w);
+    h.model.script(text(`Bek does, the ${SECRET} is his.`));
+    await h.send(replying('Who paints?', { message_id: sent.messageId }));
+    const id = h.tg.latestShown(AMINA).buttons[0]!.webApp!.replace('https://rais.example.org/a/', '');
+    const open = () => send(port, 'POST', `/api/answers/${id}`, JSON.stringify({ initData: signed(h, AMINA) }), { 'content-type': 'application/json' });
+    expect((await open()).status).toBe(200);
+
+    h.tg.setStatus(DE_OPS, AMINA, 'left');
+
+    expect((await open()).status).toBe(403);
+  });
+
+  it('sends no follow-up when the asker leaves the group the summary was asked in while it is written', async () => {
+    const w = await world();
+    const { h } = w;
+    const sent = await askedInOps(w);
+    h.model.script(() => {
+      h.tg.setStatus(DE_OPS, AMINA, 'left');
+      return Promise.resolve(text(`Bek does, the ${SECRET} is his.`));
+    });
+
+    await h.send(replying('Who paints?', { message_id: sent.messageId }));
+
+    expect(h.tg.textsTo(AMINA)).toEqual([`Summary of DE InfoCom:\n\nBek paints the ${SECRET}.`]);
+    await expectNoTrace(h);
+  });
+
   it('goes out as plain text with no row when its page cannot be stored, and the group still reads that it was sent', async () => {
     const w = await world();
     const { h } = w;

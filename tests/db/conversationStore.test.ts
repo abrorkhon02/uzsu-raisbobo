@@ -225,6 +225,26 @@ describe('a question of the main chat that is being removed', () => {
     expect(await replied).toBe(true);
     expect(await prisma.$queryRaw`SELECT "message_id", "quote_text", "quote_rank" FROM "chat_messages"`).toEqual([{ message_id: -3, quote_text: null, quote_rank: null }]);
   });
+
+  it('leaves no quote in a reply that arrives after the removal has cleared the quotes and before it ends', async () => {
+    await put(null, -1, 'when?');
+    await answer(null, -2, -1, 'At noon.', PAGE);
+    await page(null);
+    const reply = { chatId: AMINA, conversationId: null, threadId: null, messageId: -3, senderId: AMINA, senderName: 'Amina', chatTitle: null, date: NOW, text: 'sure?', reply: { messageId: -2, quote: 'At noon.' }, quoteRank: 'exec' as const };
+    let removed: Promise<number[] | null> | undefined;
+    let replied: Promise<boolean> | undefined;
+    await prisma.$transaction(async (tx) => {
+      // The removal has deleted the answer and cleared its quotes, and stops at the note it leaves of the page.
+      await tx.$executeRaw`LOCK TABLE "answer_page_tombstones" IN EXCLUSIVE MODE`;
+      removed = store.removeChatMessage(AMINA, null, -1, NOW);
+      await waiting(1);
+      replied = store.recordChatMessage(reply);
+      await Promise.race([replied, waiting(2)]);
+    });
+    expect((await removed)?.sort()).toEqual([-1, -2]);
+    expect(await replied).toBe(true);
+    expect(await prisma.$queryRaw`SELECT "message_id", "quote_text", "quote_rank" FROM "chat_messages"`).toEqual([{ message_id: -3, quote_text: null, quote_rank: null }]);
+  });
 });
 
 describe('a call for another person', () => {

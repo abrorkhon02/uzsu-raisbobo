@@ -406,6 +406,11 @@ describe('the quote of a reply', () => {
     expect(await stored(conversationId, 9, quoted)).toEqual(reply);
   });
 
+  it('is left out when the answer is only in the main chat of another person', async () => {
+    await store.recordChatMessage(said(BEK, null, 30, 'budget of Bek main'));
+    expect(await stored(null, 9, 30)).toEqual({ messageId: 30 });
+  });
+
   it('that starts a thread is of the conversation it was asked from', async () => {
     const id = randomUUID();
     const first = (messageId: number, quoted: number) => said(AMINA, id, messageId, 'sure?', { reply: { messageId: quoted, quote: 'budget' }, quoteRank: 'exec' });

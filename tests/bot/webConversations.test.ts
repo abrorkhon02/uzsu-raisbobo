@@ -789,6 +789,26 @@ describe('an answer drawn from a page of a group', () => {
     expect(toGroup(s)).toHaveLength(1);
   });
 
+  it('stays open to an officer of an executive group, who follows up on its pages without reading that group’s messages', async () => {
+    const s = await start({ pages: true });
+    s.h.tg.setStatus(GROUP_ID, MEMBER, 'member');
+    await s.h.rawStore.createAnswerPage(page(s.h, { chatId: GROUP_ID, askerId: BEK, posted: true, requiredTier: 'officer' }));
+    s.h.model.script(long('Nilufar.'));
+
+    const { answer } = answered(await ask(s, 'who at night?', { pageId: PAGE_ID }, MEMBER));
+
+    expect((await open(s, answer!.pageId!, MEMBER)).status).toBe(200);
+  });
+
+  it('stays closed once its group is no longer configured, though Telegram still has its reader in it', async () => {
+    const s = await start({ pages: true });
+    const dropped = -1001000000999;
+    s.h.tg.setStatus(dropped, AMINA, 'member');
+    await s.h.rawStore.createAnswerPage(page(s.h, { originChatId: dropped }));
+
+    expect(outcome(await open(s, PAGE_ID))).toEqual(REFUSED);
+  });
+
   it('without a page of its own is posted and starts a thread only while the person is in that group', async () => {
     const s = await posted();
     const drawn = await asks(s, 'who at night?', { pageId: PAGE_ID }, text('Nilufar.'));
@@ -835,7 +855,7 @@ describe('what one call asks Telegram', () => {
   /** Who was looked up where, from now on. */
   const lookups = (s: Started): (() => string[]) => {
     const from = s.h.tg.calls.length;
-    return () => s.h.tg.calls.slice(from).filter((made) => made.method === 'getChatMember').map(({ payload }) => `${payload['chat_id'] === MEMBERS ? 'members' : 'superheroes'} ${payload['user_id']}`);
+    return () => s.h.tg.calls.slice(from).filter((made) => made.method === 'getChatMember').map(({ payload }) => `${payload['chat_id'] === MEMBERS ? 'members' : 'superheroes'} ${String(payload['user_id'])}`);
   };
 
   /** A thread from a posted page and a chain of threads under it, `depth` in all, each from the short answer above; the last one. */
