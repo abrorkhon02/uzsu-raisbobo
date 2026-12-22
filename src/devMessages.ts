@@ -1,5 +1,6 @@
 import type { MiddlewareFn } from 'grammy';
 import type { Message, UserFromGetMe } from 'grammy/types';
+import { isForwarded } from './bot/attachments';
 import type { BotContext } from './bot/context';
 import { keepOutOfMemory } from './bot/recorder';
 import type { Clock } from './clock';
@@ -11,7 +12,7 @@ export const DEV_MESSAGE_READ_DAYS = 30;
 
 export const devCopy = {
   stored: 'Passed on.',
-  empty: 'Write it after /dev.',
+  empty: 'Send /dev and your text in one message.',
   failed: 'That could not be passed on. Try again.',
   unsupported: 'That kind of message cannot be passed on.',
 } as const;
@@ -64,6 +65,8 @@ export function devMessagesComposer(options: DevMessagesComposerOptions): Middle
   return async (ctx, next) => {
     const message = ctx.message ?? ctx.editedMessage;
     if (message === undefined || message.chat.type !== 'private' || message.from?.id !== ownerId || message.from.is_bot) return next();
+    // Someone else's words are never the owner's instruction, even when they start with /dev.
+    if (isForwarded(message)) return next();
     const meant = forSession(message, ctx.me);
     if (meant === null) return next();
     const { written, command, replied, repliedText, answersSession } = meant;
