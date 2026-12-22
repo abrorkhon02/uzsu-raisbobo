@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import type { Readable } from 'node:stream';
 import type { AnswerTurnDeps } from '../bot/answerTurn';
-import { checkFile, claimOf, maxFileBytes, promptLabel, type FileRefusal, type UploadedFile } from '../bot/attachments';
+import { checkFile, claimOf, maxFileBytes, promptLabel, type CheckedFile, type FileRefusal, type UploadedFile } from '../bot/attachments';
 import { BURST_MAX_FILES } from '../bot/bursts';
 import { MAX_IMAGE_BYTES, MAX_PDF_BYTES, MAX_TURN_BYTES } from '../model/files';
 
@@ -15,6 +15,8 @@ interface Waiting {
   bytes: number;
   /** Null while the file is still arriving: its room is taken before its first byte is read. */
   file: UploadedFile | null;
+  /** Aborted when the file is given up while it is still arriving. */
+  arrival: AbortController;
   /** From when the file is gone. */
   until: number;
   /** Turns using the file now; its bytes count until the last one ends, whatever happened to the file meanwhile. */
@@ -24,7 +26,8 @@ interface Waiting {
 /** The files of one send, kept in memory until `release`; `answered` ends their wait. */
 export interface HeldFiles {
   files: readonly UploadedFile[];
-  release: (answered: boolean) => void;
+  /** Ends this use of the files; whether all of them still wait for a question afterwards. */
+  release: (answered: boolean) => boolean;
 }
 
 /** Uploaded files waiting for their question: in memory only, each bound to the person who sent it, within a cap per person and one for everyone. */
@@ -33,8 +36,8 @@ export class WaitingFiles {
 
   constructor(private readonly now: () => number) {}
 
-  /** Takes room for a file about to arrive: its id, or why there is none. */
-  reserve(userId: number, bytes: number): { fileId: string } | FileRefusal | 'busy' {
+  /** Takes room for a file about to arrive: its id and the signal that it is no longer wanted, or why there is none. */
+  reserve(userId: number, bytes: number): { fileId: string; signal: AbortSignal } | FileRefusal | 'busy' {
     this.prune();
     let everyone = bytes;
     let own = bytes;
@@ -49,8 +52,9 @@ export class WaitingFiles {
     if (own > MAX_TURN_BYTES) return { reason: 'size', limit: MAX_TURN_BYTES, bytes: own };
     if (everyone > WAITING_MAX_BYTES) return 'busy';
     const fileId = randomBytes(16).toString('base64url');
-    this.entries.set(fileId, { userId, bytes, file: null, until: Infinity, holds: 0 });
-    return { fileId };
+    const arrival = new AbortController();
+    this.entries.set(fileId, { userId, bytes, file: null, arrival, until: Infinity, holds: 0 });
+    return { fileId, signal: arrival.signal };
   }
 
   /** Puts the arrived file in the room taken for it and starts its wait. */
@@ -83,6 +87,7 @@ export class WaitingFiles {
           if (answered) entry.until = 0;
         }
         this.prune();
+        return held.every((entry) => entry.until > this.now());
       },
     };
   }
@@ -93,6 +98,15 @@ export class WaitingFiles {
     if (entry === undefined || entry.userId !== userId || entry.file === null) return;
     entry.until = 0;
     this.prune();
+  }
+
+  /** Ends the wait of all the person's files that no turn is using, those still arriving included. */
+  removeAll(userId: number): void {
+    for (const [fileId, entry] of this.entries) {
+      if (entry.userId !== userId || entry.holds > 0) continue;
+      this.entries.delete(fileId);
+      entry.arrival.abort();
+    }
   }
 
   /** Gives back room whose file never arrived or was refused. */
@@ -115,14 +129,24 @@ export interface UploadInput {
   body: Readable;
 }
 
-/** What an upload came to; `log` is all a log line may say about the file. */
+/** What an uploaded file is, and all a log line may say about it. */
+interface FileFacts {
+  kind: CheckedFile['kind'];
+  bytes: number;
+  pages?: number;
+}
+
+/** What an upload came to. */
 export type UploadOutcome =
-  | { kind: 'ok'; body: { fileId: string; kind: 'image' | 'pdf'; name: string; bytes: number; pages?: number }; log: { kind: 'image' | 'pdf'; bytes: number; pages?: number } }
+  /** `undelivered` drops the file again: without this answer nobody knows its id. */
+  | { kind: 'ok'; body: FileFacts & { fileId: string; name: string }; file: FileFacts; undelivered: () => void }
   | { kind: 'refused' }
   | { kind: 'details' }
   | { kind: 'limited' }
   | { kind: 'busy' }
   | { kind: 'file_refused'; refusal: FileRefusal }
+  /** The person gave up their waiting files while this one was arriving. */
+  | { kind: 'files_gone' }
   /** The request is malformed, or broke off before the whole file arrived. */
   | { kind: 'bad_request'; status: 400 | 411 | 415 };
 
@@ -153,22 +177,19 @@ export async function uploadCall(deps: UploadDeps, userId: number, input: Upload
   const room = deps.waiting.reserve(userId, length);
   if (room === 'busy') return { kind: 'busy' };
   if ('reason' in room) return { kind: 'file_refused', refusal: room };
-  const { fileId } = room;
+  const { fileId, signal } = room;
   let filled = false;
   try {
-    const bytes = await readFile(input.body, length);
+    const bytes = await readFile(input.body, length, signal);
+    if (signal.aborted) return { kind: 'files_gone' };
     if (bytes === null) return { kind: 'bad_request', status: 400 };
     if ('reason' in bytes) return { kind: 'file_refused', refusal: bytes };
-    const claim = claimOf(bytes);
-    const checked = checkFile(claim, bytes, tier === 'exec' ? 'exec' : 'member');
+    const checked = checkFile(claimOf(bytes), bytes, tier === 'exec' ? 'exec' : 'member');
     if ('reason' in checked) return { kind: 'file_refused', refusal: checked };
-    // checkFile refuses a file without a claim; this narrows the type for the rest.
-    if (claim === null) throw new Error('unknown file passed the check');
-    const { pages } = checked;
-    deps.waiting.fill(fileId, claim.kind === 'image' ? { ...claim, name, bytes } : { ...claim, name, bytes, pages });
+    deps.waiting.fill(fileId, { ...checked, name, bytes });
     filled = true;
-    const log = { kind: claim.kind, bytes: length, ...(pages === 0 ? {} : { pages }) };
-    return { kind: 'ok', body: { fileId, name, ...log }, log };
+    const file: FileFacts = { kind: checked.kind, bytes: length, ...(checked.kind === 'image' || checked.pages === 0 ? {} : { pages: checked.pages }) };
+    return { kind: 'ok', body: { fileId, name, ...file }, file, undelivered: () => deps.waiting.remove(userId, fileId) };
   } finally {
     if (!filled) deps.waiting.cancel(fileId);
   }
@@ -187,31 +208,39 @@ function decodedName(header: string | undefined): string | null {
 const IMAGE_HEAD_BYTES = 12;
 
 /**
- * Reads exactly `length` bytes into one buffer, so no second copy is made. Null when the body breaks off or runs past
- * its declared length; the size refusal as soon as the first bytes show an image and the length is over an image's
- * limit. The stream itself is left open: destroying it would close the connection before the answer.
+ * Reads exactly `length` bytes into one buffer, so no second copy is made. Null when the body breaks off or the signal
+ * aborts; the size refusal as soon as the first bytes show an image and the length is over an image's limit. Node's
+ * HTTP parser never hands over more than the declared length. The stream itself is left open: destroying it would close
+ * the connection before the answer. Every listener goes at the end, since each keeps the buffer in memory while the
+ * rest of a refused body is still arriving.
  */
-function readFile(body: Readable, length: number): Promise<Buffer | FileRefusal | null> {
+function readFile(body: Readable, length: number, signal: AbortSignal): Promise<Buffer | FileRefusal | null> {
   return new Promise((resolve) => {
     if (body.destroyed) return resolve(null);
     const bytes = Buffer.allocUnsafeSlow(length);
     let size = 0;
     const settle = (result: Buffer | FileRefusal | null): void => {
       body.off('data', take);
+      body.off('end', ended);
+      body.off('error', broken);
+      body.off('close', broken);
+      signal.removeEventListener('abort', broken);
       resolve(result);
     };
+    const ended = (): void => settle(size === length ? bytes : null);
+    const broken = (): void => settle(null);
     const take = (chunk: Buffer): void => {
       const before = size;
       size += chunk.length;
-      if (size > length) return settle(null);
       chunk.copy(bytes, before);
       if (length > MAX_IMAGE_BYTES && before < IMAGE_HEAD_BYTES && size >= IMAGE_HEAD_BYTES && claimOf(bytes.subarray(0, IMAGE_HEAD_BYTES))?.kind === 'image') {
         settle({ reason: 'size', limit: maxFileBytes('image'), bytes: length });
       }
     };
     body.on('data', take);
-    body.once('end', () => settle(size === length ? bytes : null));
-    body.once('error', () => settle(null));
-    body.once('close', () => settle(null));
+    body.on('end', ended);
+    body.on('error', broken);
+    body.on('close', broken);
+    signal.addEventListener('abort', broken);
   });
 }

@@ -53,18 +53,28 @@ export function fileBlock(file: AttachedFile): Anthropic.ImageBlockParam | Anthr
  * object streams (/ObjStm) hides page objects, so no count is trusted there.
  * Otherwise the larger of the largest /Count of a /Type /Pages object and the
  * number of /Type /Page objects, so neither a stale page tree nor a short tally
- * understates the PDF.
+ * understates the PDF. Counting stops past `limit`: a result over it means only that the PDF has more pages than that.
+ * A /Count that is not a safe integer is no count, so the answer is 0.
  */
-export function countPdfPages(bytes: Uint8Array): number {
+export function countPdfPages(bytes: Uint8Array, limit: number): number {
   const text = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('latin1');
   if (/\/ObjStm/.test(text)) return 0;
   let counted = 0;
-  for (const object of text.split(/\bendobj\b/)) {
+  let from = 0;
+  for (const end of text.matchAll(/\bendobj\b|$/g)) {
+    const object = text.slice(from, end.index);
+    from = end.index + end[0].length;
     if (!/\/Type\s*\/Pages(?![A-Za-z])/.test(object)) continue;
     const count = /\/Count\s+(\d+)/.exec(object);
-    if (count !== null) counted = Math.max(counted, Number(count[1]));
+    if (count === null) continue;
+    const pages = Number(count[1]);
+    if (!Number.isSafeInteger(pages)) return 0;
+    counted = Math.max(counted, pages);
+    if (counted > limit) return counted;
   }
-  const tally = text.match(/\/Type\s*\/Page(?![A-Za-z])/g)?.length ?? 0;
+  const page = /\/Type\s*\/Page(?![A-Za-z])/g;
+  let tally = 0;
+  while (tally <= limit && page.test(text)) tally += 1;
   return Math.max(counted, tally);
 }
 

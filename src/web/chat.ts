@@ -254,9 +254,20 @@ export function createChatApi(deps: ChatDeps): ChatApi {
                 ...(answerRow.sources.length === 0 ? {} : { sources: answerRow.sources }),
               },
         ...(result.notice === undefined ? {} : { notice: result.notice }),
-        ...(result.unanswered === true && fileIds.length > 0 ? { filesKept: true } : {}),
+        // Held once more and let go: a replay is asked later than its turn, when the files may be gone.
+        ...(result.unanswered === true && fileIds.length > 0 && waiting.hold(userId, fileIds)?.release(false) === true ? { filesKept: true } : {}),
       },
     };
+  };
+
+  /** Ends the wait of one of the user's files, or without an id of all of them that no turn is using. */
+  const unload = async (userId: number, body: Record<string, unknown>): Promise<ChatOutcome> => {
+    const { fileId } = body;
+    if (fileId !== undefined && typeof fileId !== 'string') return { kind: 'bad_request' };
+    if ((await answer.access.tier(userId, { fresh: true })).kind === 'none') return { kind: 'refused' };
+    if (fileId === undefined) waiting.removeAll(userId);
+    else waiting.remove(userId, fileId);
+    return { kind: 'ok', body: { state: 'unloaded' } };
   };
 
   const history = async (userId: number, body: Record<string, unknown>): Promise<ChatOutcome> => {
@@ -426,11 +437,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
   return {
     upload: (userId, input) => uploadCall({ access: answer.access, details: answer.details, waiting, mayUpload: () => mayUpload(userId, now().getTime()) }, userId, input),
     async handle(action, userId, body) {
-      if (action === 'unload') {
-        if (typeof body.fileId !== 'string') return { kind: 'bad_request' };
-        waiting.remove(userId, body.fileId);
-        return { kind: 'ok', body: { state: 'unloaded' } };
-      }
+      if (action === 'unload') return unload(userId, body);
       if (action === 'send') return send(userId, body);
       if (action === 'history') return history(userId, body);
       if (action === 'post') return post(userId, body);

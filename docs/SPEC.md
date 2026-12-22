@@ -676,7 +676,9 @@ ones included), the declared length and the room in memory.
 
 | Status | Body | When |
 |---|---|---|
-| 422 | `{ state: "file_refused", reason, limit?, bytes?, pages? }` | `type`, `size`, `pages`, `pages_unknown`, `empty`, or `count` for a sixth waiting file. `size` with a limit of 20 MB and more `bytes` than the file has means the person's waiting files together |
+| 422 | `{ state: "file_refused", reason, limit?, bytes?, pages? }` | `type`, `size`, `pages`, `pages_unknown`, `empty`, or `count` for a sixth waiting file. `size` with a limit of 20 MB and more `bytes` than the file has means the person's waiting files together. `pages` over the limit is where the count stopped; the file may have more |
+| 413 | nginx's HTML page, not JSON | a file over 21 MB, refused before it reaches the bot; from 20 to 21 MB the bot answers the 422 |
+| 410 | `{ state: "files_gone" }` | the person gave up their files (`unload` without an id) while this one was arriving |
 | 429 | `{ state: "rate_limited", notice: "limit" }` | over 30 uploads; without `notice`, over the client's request limit |
 | 503 | `{ state: "busy" }` | no room for everyone's files |
 | 409, 403 | as for a send | the details form comes first; no access |
@@ -684,16 +686,23 @@ ones included), the declared length and the room in memory.
 
 Uploaded files wait in process memory only, bound to the person: five files and
 20 MB each, 80 MB for everyone, ten minutes, uploads still arriving included. A
-restart loses them. `POST /api/chat/unload { initData, fileId }` removes one
-early and answers `{ state: "unloaded" }`, also for an unknown id.
+restart loses them. An upload that takes longer than five minutes is cut off,
+and a file is dropped when the connection closes before its answer was written.
+`POST /api/chat/unload { initData, fileId }` removes one early and answers
+`{ state: "unloaded" }`, also for an unknown id. Without `fileId` it removes all
+of the person's files that no question is using and ends the uploads still
+arriving, for a page that never got an id or lost it. Without access it answers
+the common 403.
 
 A send names its files in `files`, a list of ids. The text may then be empty, and
 the model is asked "What is this?". An id that is unknown, expired or another
 person's answers 410 `{ state: "files_gone" }` before anything is stored, counted
 or asked. PDFs that together have too many pages answer the 422 above. `files`
 with `pageId` is a 400. The files are dropped once the question is answered.
-After a failed turn, a daily limit or a fixed line in place of an answer (then
-the body carries `filesKept: true`) they stay until their ten minutes end. A
+After a failed turn, a daily limit or a fixed line in place of an answer they
+stay until their ten minutes end. With a fixed line the body carries
+`filesKept: true` when all of them are still waiting. Asking again after
+`filesKept` needs a new client id, because the old one replays the fixed line. A
 replay of a client id needs no files. A turn with files runs under the same tool
 limits as in the private chat, and the model is told that it sees one frame of a GIF.
 

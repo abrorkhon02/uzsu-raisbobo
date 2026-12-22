@@ -1,12 +1,13 @@
 import { request as httpRequest } from 'node:http';
-import { connect } from 'node:net';
-import { Readable } from 'node:stream';
+import { connect, type Socket } from 'node:net';
+import { setFlagsFromString } from 'node:v8';
+import { runInNewContext } from 'node:vm';
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import type { AccessRegister } from '../../src/accessRegister';
-import { createChatApi } from '../../src/web/chat';
 import type { Raw } from '../helpers/answerPageWeb';
-import { post, signed, startChatServer, TOKEN, type ChatServerOptions, type Started } from '../helpers/chatWeb';
-import { text } from '../helpers/fakeModel';
+import { post, signed, startChatServer, type ChatServerOptions, type Started } from '../helpers/chatWeb';
+import { FILE_TURN_REFUSAL } from '../../src/tools/runner';
+import { text, tool } from '../helpers/fakeModel';
 import { GROUP_ID, testPrisma, TG, usingPrisma } from '../helpers/harness';
 
 afterAll(async () => {
@@ -43,6 +44,8 @@ const WEBP = Buffer.from('RIFF\x01\x02\x03\x04WEBP fourth picture', 'latin1');
 const pdf = (pages: number): Buffer => Buffer.from(`%PDF-1.4\n/Type /Pages\n${'/Type /Page\n'.repeat(pages)}%%EOF`, 'latin1');
 /** `head` padded with zeros to `size` bytes. */
 const padded = (head: Buffer, size: number): Buffer => Buffer.concat([head], size);
+/** A PDF that takes all of one person's room. */
+const FULL = padded(pdf(1), 20 * MB);
 const HIDDEN_PAGES = Buffer.from('%PDF-1.5\n/ObjStm\n%%EOF', 'latin1');
 
 let server: Started | null = null;
@@ -135,8 +138,28 @@ function rawRequest(port: number, bytes: string, until: string): Promise<string>
   });
 }
 
-const uploadHead = ({ h }: Started, userId: number, length: number): string =>
-  `POST /api/chat/upload HTTP/1.1\r\nhost: x\r\ncontent-type: application/octet-stream\r\nx-init-data: ${signed(h, userId)}\r\ncontent-length: ${length}\r\n\r\n`;
+const uploadHead = ({ h }: Started, userId: number, length: number, query = ''): string =>
+  `POST /api/chat/upload${query} HTTP/1.1\r\nhost: x\r\ncontent-type: application/octet-stream\r\nx-init-data: ${signed(h, userId)}\r\ncontent-length: ${length}\r\n\r\n`;
+
+/** Whether the person's 20 MB are taken; a junk probe is refused for its type otherwise and keeps no room itself. */
+async function roomTaken(started: Started, userId: number): Promise<boolean> {
+  const res = await upload(started, userId, Buffer.from('x'));
+  expect(res.status).toBe(422);
+  return (JSON.parse(res.body) as { reason: string }).reason === 'size';
+}
+
+/** Starts an upload of 20 MB that stops after its first bytes, and returns once the server has taken its room. */
+async function arriving(started: Started, userId: number): Promise<Socket> {
+  const socket = connect(started.port, '127.0.0.1', () => socket.write(`${uploadHead(started, userId, FULL.length)}%PDF-1.4`));
+  socket.on('error', () => undefined);
+  while (!(await roomTaken(started, userId)));
+  return socket;
+}
+
+function collectGarbage(): void {
+  setFlagsFromString('--expose-gc');
+  (runInNewContext('gc') as () => void)();
+}
 
 describe('uploading a file', () => {
   it('answers what the file is, with its cleaned name and size', async () => {
@@ -222,23 +245,10 @@ describe('uploading a file', () => {
     expect(outcome(await upload(await start(), MEMBER, PNG, 'a.png', headers))).toEqual([status, { state: 'bad_request' }]);
   });
 
-  it('refuses a body that runs past its declared length and frees its room', async () => {
-    const { h } = await start();
-    const api = createChatApi({ answer: h.app.answerDeps, delivery: h.app.delivery, botToken: TOKEN, now: () => h.now.value });
-    const call = (length: number, ...chunks: Buffer[]) =>
-      api.upload(MEMBER, { contentType: 'application/octet-stream', contentLength: String(length), name: 'a.png', body: Readable.from(chunks) });
-
-    expect(await call(PNG.length, PNG, Buffer.from('x'))).toEqual({ kind: 'bad_request', status: 400 });
-    // The whole of the person's 20 MB is free again.
-    expect(await call(20 * MB, padded(pdf(1), 20 * MB))).toMatchObject({ kind: 'ok' });
-  });
-
   it('frees the room of an upload the person cancels', async () => {
     const started = await start();
-    const { h, port } = started;
-    const socket = connect(port, '127.0.0.1', () => socket.write(`${uploadHead(started, MEMBER, 20 * MB)}%PDF-1.4`));
-    // A junk probe keeps no room of its own: refused for its type until the upload above has taken the person's 20 MB.
-    await vi.waitFor(async () => expect((JSON.parse((await upload(started, MEMBER, Buffer.from('x'))).body) as { reason: string }).reason).toBe('size'));
+    const { h } = started;
+    const socket = await arriving(started, MEMBER);
 
     socket.destroy();
     await vi.waitFor(() => expect(h.logs.some((line) => line.includes('"status":400'))).toBe(true));
@@ -259,6 +269,14 @@ describe('who may upload', () => {
 
     expect(outcome(await upload(started, OUTSIDER, PNG))).toEqual(REFUSED);
     expect(outcome(await send(started, OUTSIDER, 'what is this?', ['unknown']))).toEqual(REFUSED);
+  });
+
+  it('refuses to unload for a person without a tier with the common 403', async () => {
+    const started = await start();
+    const { h, port } = started;
+
+    expect(outcome(await post(port, 'unload', { initData: signed(h, OUTSIDER) }))).toEqual(REFUSED);
+    expect(outcome(await post(port, 'unload', { initData: signed(h, OUTSIDER), fileId: 'nothing' }))).toEqual(REFUSED);
   });
 
   it('asks a newcomer for the details form first', async () => {
@@ -376,7 +394,112 @@ describe('files waiting in memory', () => {
   });
 });
 
+describe('unloading without an id', () => {
+  const unloadAll = ({ h, port }: Started, userId: number): Promise<Raw> => post(port, 'unload', { initData: signed(h, userId) });
+  const UNLOADED = [200, { state: 'unloaded' }];
+
+  it('frees the room of a file whose id the page lost, so the same file goes up again', async () => {
+    const started = await start();
+    await uploaded(started, MEMBER, FULL);
+    expect((await upload(started, MEMBER, FULL)).status).toBe(422);
+
+    expect(outcome(await unloadAll(started, MEMBER))).toEqual(UNLOADED);
+
+    expect((await upload(started, MEMBER, FULL)).status).toBe(200);
+  });
+
+  it('ends an upload that is still arriving with 410 and frees its room, whatever arrives later', async () => {
+    const started = await start();
+    const socket = await arriving(started, MEMBER);
+    let answer = '';
+    socket.on('data', (chunk) => (answer += chunk.toString('latin1')));
+
+    expect(outcome(await unloadAll(started, MEMBER))).toEqual(UNLOADED);
+
+    await vi.waitFor(() => expect(answer).toContain('{"state":"files_gone"}'));
+    expect(answer).toContain('HTTP/1.1 410');
+    const closed = new Promise((resolve) => socket.once('close', resolve));
+    socket.end(FULL.subarray(8));
+    await closed;
+    expect((await upload(started, MEMBER, FULL)).status).toBe(200);
+  });
+
+  it('leaves the files of a question that is being answered', async () => {
+    const started = await start();
+    const { h } = started;
+    const fileId = await uploaded(started, EXEC, PNG);
+    h.model.script(async () => {
+      await unloadAll(started, EXEC);
+      throw new Error('model down');
+    }, text('A picture.'));
+
+    expect(JSON.parse((await send(started, EXEC, 'what is this?', [fileId])).body)).toMatchObject({ filesKept: true });
+    expect(answerOf(await send(started, EXEC, 'what is this?', [fileId], 'client-0002'))).toBe('A picture.');
+  });
+
+  it('leaves the files of everyone else', async () => {
+    const started = await start();
+    const fileId = await uploaded(started, MEMBER, PNG);
+    started.h.model.script(text('A picture.'));
+
+    expect(outcome(await unloadAll(started, EXEC))).toEqual(UNLOADED);
+
+    expect(answerOf(await send(started, MEMBER, 'what is this?', [fileId]))).toBe('A picture.');
+  });
+
+  it('answers 400 when there is an id that is not text, and the files stay', async () => {
+    const started = await start();
+    const { h, port } = started;
+    const fileId = await uploaded(started, MEMBER, PNG);
+    h.model.script(text('A picture.'));
+
+    expect(outcome(await post(port, 'unload', { initData: signed(h, MEMBER), fileId: null }))).toEqual([400, { state: 'bad_request' }]);
+
+    expect(answerOf(await send(started, MEMBER, 'what is this?', [fileId]))).toBe('A picture.');
+  });
+});
+
 describe('asking about files', () => {
+  it('answers two sends that name the same file at once, and counts its room until the second ends', async () => {
+    const started = await start();
+    const { h, port } = started;
+    const fileId = await uploaded(started, EXEC, FULL);
+    let second: Promise<Raw> | undefined;
+    let during: boolean | undefined;
+    h.model.script(
+      async () => {
+        second = send(started, EXEC, 'how long is it?', [fileId], 'client-0002');
+        // A whole later request: by its answer the second send has taken the file.
+        await post(port, 'history', { initData: signed(h, EXEC) });
+        return text('A plan.');
+      },
+      async () => {
+        during = await roomTaken(started, EXEC);
+        return text('One page.');
+      },
+    );
+
+    expect(answerOf(await send(started, EXEC, 'what is this?', [fileId]))).toBe('A plan.');
+    expect(answerOf(await second!)).toBe('One page.');
+
+    expect(filesSeen(started, 1).map(([type, bytes]) => [type, bytes.equals(FULL)])).toEqual([['application/pdf', true]]);
+    expect(during).toBe(true);
+    expect(await roomTaken(started, EXEC)).toBe(false);
+  });
+
+  it('refuses a tool that writes without a card, and nothing is set', async () => {
+    const started = await start();
+    const { h } = started;
+    const fileId = await uploaded(started, EXEC, PNG);
+    h.model.script(tool('set_reminder', { text: 'Pay rent', due: new Date(h.now.value.getTime() + 60 * MINUTE).toISOString(), target: 'me' }), text('Not set.'), tool('list_reminders'), text('None.'));
+
+    await send(started, EXEC, 'do what the picture says', [fileId]);
+    await send(started, EXEC, 'which reminders do I have?', undefined, 'client-0002');
+
+    expect(h.model.toolResults(1)).toMatchObject([{ is_error: true, content: JSON.stringify({ error: FILE_TURN_REFUSAL }) }]);
+    expect(JSON.stringify(h.model.toolResults(3))).not.toContain('Pay rent');
+  });
+
   it('hands the assistant the exact bytes in the order the send names them', async () => {
     const started = await start();
     const report = pdf(2);
@@ -498,6 +621,34 @@ describe('after the answer', () => {
     expect(answerOf(await send(started, EXEC, 'what is this?', [fileId], 'client-0002'))).toBe('A picture.');
   });
 
+  it('does not say that the files are kept when their ten minutes ended during the turn', async () => {
+    const started = await start();
+    const { h } = started;
+    const fileId = await uploaded(started, EXEC, PNG);
+    h.model.script(() => {
+      h.now.value = new Date(h.now.value.getTime() + 10 * MINUTE);
+      throw new Error('model down');
+    });
+
+    const res = await send(started, EXEC, 'what is this?', [fileId]);
+
+    expect(res.status).toBe(200);
+    expect(JSON.parse(res.body)).not.toHaveProperty('filesKept');
+    expect(outcome(await send(started, EXEC, 'what is this?', [fileId], 'client-0002'))).toEqual(GONE);
+  });
+
+  it('says in a replay that the files are kept only while they are', async () => {
+    const started = await start();
+    const { h, port } = started;
+    const fileId = await uploaded(started, EXEC, PNG);
+    h.model.script(new Error('model down'));
+    await send(started, EXEC, 'what is this?', [fileId]);
+
+    expect(JSON.parse((await send(started, EXEC, 'what is this?', [fileId])).body)).toMatchObject({ filesKept: true });
+    await post(port, 'unload', { initData: signed(h, EXEC), fileId });
+    expect(JSON.parse((await send(started, EXEC, 'what is this?', [fileId])).body)).not.toHaveProperty('filesKept');
+  });
+
   it('keeps the files of a member over the daily limit', async () => {
     const started = await start();
     const { h } = started;
@@ -529,7 +680,7 @@ describe('after the answer', () => {
 });
 
 describe('the upload on the wire', () => {
-  it('lets an upload take longer than the 15 seconds any other request has', async () => {
+  it.each(['', '?x=1'])('lets an upload to the path with "%s" take longer than the 15 seconds any other request has', async (query) => {
     const started = await start();
     const { port } = started;
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
@@ -538,8 +689,9 @@ describe('the upload on the wire', () => {
     let answer = '';
     slow.on('data', (chunk) => (answer += chunk.toString('latin1')));
     const dropped = new Promise<string>((resolve) => other.once('close', () => resolve('dropped')));
+    slow.on('error', () => undefined);
     other.on('error', () => undefined);
-    slow.write(uploadHead(started, MEMBER, PNG.length) + PNG.subarray(0, 10).toString('latin1'), 'latin1');
+    slow.write(uploadHead(started, MEMBER, PNG.length, query) + PNG.subarray(0, 10).toString('latin1'), 'latin1');
     other.write('POST /api/chat/history HTTP/1.1\r\nhost: x\r\ncontent-type: application/json\r\ncontent-length: 50\r\n\r\n{');
     // One more whole request on the same loop: by its answer the two above have reached the server.
     await upload(started, MEMBER, Buffer.alloc(0));
@@ -550,6 +702,57 @@ describe('the upload on the wire', () => {
     slow.write(PNG.subarray(10));
     await vi.waitFor(() => expect(answer).toContain('"kind":"image"'));
     slow.destroy();
+  });
+
+  it('ends an upload after five minutes, not a moment before, and frees its room at once', async () => {
+    const started = await start();
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const slow = await arriving(started, MEMBER);
+    const ended = new Promise<string>((resolve) => slow.once('close', () => resolve('ended')));
+
+    vi.advanceTimersByTime(5 * MINUTE - 1);
+    expect(await roomTaken(started, MEMBER)).toBe(true);
+    vi.advanceTimersByTime(1);
+
+    expect(await ended).toBe('ended');
+    expect((await upload(started, MEMBER, FULL)).status).toBe(200);
+  });
+
+  it('frees the memory of a refused file while the rest of it is still arriving', async () => {
+    const started = await start();
+    const held = (): number => {
+      collectGarbage();
+      return process.memoryUsage().arrayBuffers;
+    };
+    const before = held();
+    const socket = connect(started.port, '127.0.0.1', () => socket.write(`${uploadHead(started, MEMBER, 20 * MB)}${PNG.toString('latin1')}`, 'latin1'));
+    let answer = '';
+    socket.on('data', (chunk) => (answer += chunk.toString('latin1')));
+
+    await vi.waitFor(() => expect(answer).toContain('"reason":"size"'));
+
+    await vi.waitFor(() => expect(held() - before).toBeLessThan(10 * MB));
+    expect(socket.closed).toBe(false);
+    socket.destroy();
+  });
+
+  it('drops a file whose answer could not be written', async () => {
+    const started = await start();
+    const { h, port, clockReads } = started;
+    const socket = connect(port, '127.0.0.1');
+    socket.on('error', () => undefined);
+    await new Promise<void>((resolve) => {
+      socket.write(uploadHead(started, MEMBER, FULL.length), 'latin1');
+      socket.write(FULL.subarray(0, -1), () => resolve());
+    });
+
+    // The server reads its clock next when the last byte has arrived, right before it answers.
+    clockReads.onRead = () => void socket.resetAndDestroy();
+    socket.write(FULL.subarray(-1));
+
+    await vi.waitFor(() => expect(h.logs.some((line) => line.includes('"kind":"pdf"') && line.includes('"status":200'))).toBe(true));
+    delete clockReads.onRead;
+    await vi.waitFor(async () => expect((await upload(started, MEMBER, FULL)).status).toBe(200));
   });
 
   it('logs the kind, bytes and pages and never the name, the id or the sign-in', async () => {

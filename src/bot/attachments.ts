@@ -300,8 +300,12 @@ export interface FileRefusal {
   reason: 'type' | 'size' | 'pages' | 'pages_unknown' | 'empty' | 'count';
   limit?: number;
   bytes?: number;
+  /** Pages counted until the limit was passed; the file may have more. */
   pages?: number;
 }
+
+/** A file that passed the check: what it was taken for, and a PDF's pages, 0 when the count cannot be trusted. */
+export type CheckedFile = { kind: 'image'; mediaType: ImageType } | { kind: 'pdf'; pages: number };
 
 /** The size limit of one file of a kind. */
 export const maxFileBytes = (kind: FileClaim['kind']): number => (kind === 'image' ? MAX_IMAGE_BYTES : MAX_PDF_BYTES);
@@ -321,22 +325,22 @@ export function pagesRefusal(counts: readonly number[], tier: 'exec' | 'member')
   return pages > limit ? { reason: 'pages', limit, pages } : null;
 }
 
-/** The one check of a whole file, sent in Telegram or uploaded in the web chat: `pages` is 0 for an image and for a PDF whose count cannot be trusted. */
-export function checkFile(claim: FileClaim | null, bytes: Uint8Array, tier: 'exec' | 'member'): { pages: number } | FileRefusal {
+/** The one check of a whole file, sent in Telegram or uploaded in the web chat. */
+export function checkFile(claim: FileClaim | null, bytes: Uint8Array, tier: 'exec' | 'member'): CheckedFile | FileRefusal {
   const size = bytes.byteLength;
   if (size === 0) return { reason: 'empty' };
   if (claim === null) return { reason: 'type' };
   const limit = maxFileBytes(claim.kind);
   if (size > limit) return { reason: 'size', limit, bytes: size };
-  if (claim.kind === 'image') return { pages: 0 };
+  if (claim.kind === 'image') return { kind: 'image', mediaType: claim.mediaType };
   if (!looksLikePdf(bytes)) return { reason: 'type' };
-  const pages = countPdfPages(bytes);
+  const pages = countPdfPages(bytes, MAX_PDF_PAGES[tier]);
   const refused = pagesRefusal([pages], tier);
-  return refused === null ? { pages } : { ...refused, bytes: size };
+  return refused === null ? { kind: 'pdf', pages } : { ...refused, bytes: size };
 }
 
-/** A file uploaded in the web chat, checked. `name` is cleaned and cut, '' when the page sent none; `pages` is 0 when unknown. */
-export type UploadedFile = { name: string; bytes: Buffer } & ({ kind: 'image'; mediaType: ImageType } | { kind: 'pdf'; pages: number });
+/** A file uploaded in the web chat, checked. `name` is cleaned and cut, '' when the page sent none. */
+export type UploadedFile = { name: string; bytes: Buffer } & CheckedFile;
 
 /** An uploaded file as the model takes it: a second copy, a third larger, so it is made only for the model call. */
 export function attachUpload(file: UploadedFile): AttachedFile {
@@ -389,9 +393,9 @@ export async function prepareFile(candidate: Exclude<Candidate, Still>, tier: 'e
     }
   }
   const data = Buffer.from(bytes).toString('base64');
-  if (candidate.kind === 'image') {
+  if (checked.kind === 'image') {
     logger.info({ event: 'file_read', kind: 'image', bytes: size }, 'file read');
-    return { file: { kind: 'image', mediaType: candidate.mediaType, data }, bytes: size };
+    return { file: { kind: 'image', mediaType: checked.mediaType, data }, bytes: size };
   }
   logger.info({ event: 'file_read', kind: 'pdf', bytes: size, pages: checked.pages }, 'file read');
   return { file: { kind: 'pdf', data, pages: checked.pages }, bytes: size };

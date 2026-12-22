@@ -361,7 +361,7 @@ server {
 }
 ```
 
-The answer pages, the Mini App chat and the details form post their Telegram sign-in to `/api/answers/`, `/api/chat/` and `/api/details/`; nothing else accepts a POST. `/api/chat/send` waits for the model, so it alone gets 120 seconds. `/api/chat/upload` takes one file of up to 20 MB, so it alone gets a larger body limit; unbuffered, the bot refuses a file on its headers before the file has arrived and nginx writes no copy to disk. The 60 seconds are the longest pause between two reads, for a phone on a slow connection; the bot ends an upload after five minutes in all. The bot keys its request limit on `X-Real-IP`, which nginx sets from the connecting address and overwrites whatever the client sent.
+The answer pages, the Mini App chat and the details form post their Telegram sign-in to `/api/answers/`, `/api/chat/` and `/api/details/`; nothing else accepts a POST. `/api/chat/send` waits for the model, so it alone gets 120 seconds. `/api/chat/upload` takes one file of up to 20 MB, so it alone gets a larger body limit; unbuffered, the bot refuses a file on its headers before the file has arrived and nginx writes no copy to disk. The 60 seconds are the longest pause between two reads, for a phone on a slow connection; the bot ends an upload after five minutes in all. Waiting files hold at most 80 MB; when all of it is asked about at once, the base64 copies and request bodies for the model bring the estimated peak to 400 to 500 MB (not measured), which the server must have free. The bot keys its request limit on `X-Real-IP`, which nginx sets from the connecting address and overwrites whatever the client sent.
 
 ### Mini App registration
 
