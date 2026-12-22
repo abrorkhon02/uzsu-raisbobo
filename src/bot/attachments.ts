@@ -3,6 +3,7 @@ import type { Message } from 'grammy/types';
 import { line, pdfTooLongLine } from '../copy';
 import {
   countPdfPages,
+  imageTypeOf,
   isImageType,
   looksLikePdf,
   MAX_IMAGE_BYTES,
@@ -16,7 +17,7 @@ import { logError, type Logger } from '../logger';
 import { truncate, type Pick as PickLine } from '../text';
 
 /** The parts of a message that can carry a file. */
-type FileBearer = Partial<Pick<Message, 'photo' | 'document' | 'animation' | 'video'>>;
+type FileBearer = Partial<Pick<Message, 'photo' | 'document' | 'animation' | 'video' | 'sticker'>>;
 
 /** Whether a MIME type is a video: a video message or a video sent as a file. */
 function isVideoType(mime: string | undefined): mime is string {
@@ -33,24 +34,56 @@ export function isUploadedVideo(message: Partial<Pick<Message, 'video' | 'docume
   return message.video !== undefined || isVideoType(message.document?.mime_type);
 }
 
+/** The still picture of a GIF or a sticker, before it is downloaded. */
+interface Picture {
+  fileId: string;
+  size: number | undefined;
+}
+
+/** A GIF or a sticker: what Telegram says about it and the still picture, when there is one. */
+export type Still = ({ kind: 'gif' } | { kind: 'sticker'; emoji: string | undefined }) & {
+  picture: Picture | undefined;
+  replied?: true;
+};
+
 /** A file a message carries, before it is downloaded. `size` is Telegram's own figure, when it gives one. */
 export type Candidate = (
   | { kind: 'image'; fileId: string; size: number | undefined; mediaType: ImageType }
   | { kind: 'pdf'; fileId: string; size: number | undefined }
+  | Still
   | { kind: 'unsupported' }
 ) & {
   /** The file is in the message this one replies to, not in the message itself. */
   replied?: true;
 };
 
+export function isStill(candidate: Candidate): candidate is Still {
+  return candidate.kind === 'gif' || candidate.kind === 'sticker';
+}
+
+function pictureOf(file: { file_id: string; file_size?: number } | undefined): Picture | undefined {
+  return file === undefined ? undefined : { fileId: file.file_id, size: file.file_size };
+}
+
+/** A sticker's emoji; an empty one counts as none. */
+function stickerEmoji(sticker: { emoji?: string }): string | undefined {
+  return sticker.emoji?.trim() || undefined;
+}
+
 /**
- * The file of a message: the largest photo size within the image limit (the
+ * The file of a message: a GIF's or sticker's still picture, the largest photo size within the image limit (the
  * smallest one when none fits, so the limit refuses it), an image or PDF
- * document, or an unsupported document. Null for a message with no file.
+ * document, or an unsupported document. Null for a message with none of these.
  */
 export function candidateOf(message: FileBearer): Candidate | null {
-  // Telegram sends an animation with a document field too; it is not a file for the model.
-  if (message.animation !== undefined) return null;
+  // Telegram sends an animation with a document field too: the animation decides.
+  if (message.animation !== undefined) return { kind: 'gif', picture: pictureOf(message.animation.thumbnail) };
+  const sticker = message.sticker;
+  if (sticker !== undefined) {
+    // An animated or video sticker is not an image the model reads; its thumbnail is.
+    const moving = sticker.is_animated || sticker.is_video;
+    return { kind: 'sticker', emoji: stickerEmoji(sticker), picture: pictureOf(moving ? sticker.thumbnail : sticker) };
+  }
   const photo = message.photo;
   if (photo !== undefined && photo.length > 0) {
     const bySize = [...photo].sort((a, b) => a.width * a.height - b.width * b.height);
@@ -67,9 +100,9 @@ export function candidateOf(message: FileBearer): Candidate | null {
   return { kind: 'unsupported' };
 }
 
-/** Whether a message carries a photo or a document, so its caption is the question. */
+/** Whether a message carries a photo, a document, a GIF or a sticker, so its caption (none for a sticker) is the question. */
 export function carriesFile(message: FileBearer): boolean {
-  if (message.animation !== undefined) return false;
+  if (message.animation !== undefined || message.sticker !== undefined) return true;
   return (message.photo !== undefined && message.photo.length > 0) || (message.document !== undefined && !isUploadedVideo(message));
 }
 
@@ -87,7 +120,7 @@ export function requestCandidate(message: Message): Candidate | null {
 
 /**
  * What chat memory keeps of a message: its text or caption plus a marker for a
- * recording, a photo, an image or a PDF, never the file. Undefined when there is nothing to keep.
+ * recording, a photo, an image, a PDF, a GIF or a sticker, never the file. Undefined when there is nothing to keep.
  */
 export function memoryText(message: Message): string | undefined {
   if (message.text !== undefined) return message.text;
@@ -122,6 +155,11 @@ export const VOICE_MARKER = '[voice message]';
 function markerOf(message: Message): string | undefined {
   if (message.voice !== undefined || message.audio !== undefined || message.video_note !== undefined || isUploadedVideo(message)) {
     return VOICE_MARKER;
+  }
+  if (message.animation !== undefined) return '[GIF]';
+  if (message.sticker !== undefined) {
+    const emoji = stickerEmoji(message.sticker);
+    return emoji === undefined ? '[sticker]' : `[sticker ${emoji}]`;
   }
   if (message.photo !== undefined && message.photo.length > 0) return '[photo]';
   const document = message.document;
@@ -204,13 +242,22 @@ function tooBigLine(kind: 'image' | 'pdf', bytes: number, deps: Pick<PrepareDeps
 /** The refusal a file earns before any download: an unsupported kind, or a declared size over its limit; null when it may be downloaded. */
 export function precheck(candidate: Candidate, deps: Pick<PrepareDeps, 'logger' | 'pick'>): Refusal | null {
   if (candidate.kind === 'unsupported') return { line: line('fileUnsupported', deps.pick) };
+  // A GIF or sticker never refuses a turn: a picture that cannot be used is left out.
+  if (isStill(candidate)) return null;
   const limit = candidate.kind === 'image' ? MAX_IMAGE_BYTES : MAX_PDF_BYTES;
   return candidate.size !== undefined && candidate.size > limit ? tooBigLine(candidate.kind, candidate.size, deps) : null;
 }
 
 /** Bytes the files of a turn declare: Telegram's size when it gives one, zero otherwise. */
 export function declaredBytes(candidates: readonly Candidate[]): number {
-  return candidates.reduce((sum, candidate) => sum + ('size' in candidate ? (candidate.size ?? 0) : 0), 0);
+  return candidates.reduce((sum, candidate) => {
+    if (isStill(candidate)) {
+      const size = candidate.picture?.size ?? 0;
+      // A picture over the image limit is never downloaded, so it takes no room.
+      return sum + (size > MAX_IMAGE_BYTES ? 0 : size);
+    }
+    return sum + ('size' in candidate ? (candidate.size ?? 0) : 0);
+  }, 0);
 }
 
 /** The refusal line when the bytes of one turn's files, declared or real, add up past the turn's limit; null otherwise. */
@@ -221,31 +268,41 @@ export function totalBytesRefusal(total: number, deps: Pick<PrepareDeps, 'logger
 }
 
 /**
+ * A file's bytes, fetched only while every size Telegram reports and the length
+ * itself stay within the limit: `over` is the size that broke it. A failed
+ * download is logged.
+ */
+async function downloadWithin(fileId: string, limit: number, deps: PrepareDeps): Promise<{ bytes: Uint8Array } | { over: number } | { failed: true }> {
+  let bytes: Uint8Array;
+  try {
+    const info = await deps.api.getFile(fileId);
+    if (info.file_size !== undefined && info.file_size > limit) return { over: info.file_size };
+    if (info.file_path === undefined) throw new Error('getFile returned no path');
+    bytes = await deps.fetchFile(info.file_path, limit);
+  } catch (error) {
+    if (error instanceof DownloadTooLarge) return { over: limit + 1 };
+    logError(deps.logger, error, 'file_download_failed');
+    return { failed: true };
+  }
+  return bytes.byteLength > limit ? { over: bytes.byteLength } : { bytes };
+}
+
+/**
  * Checks the limits, downloads the file and checks them again on the real
  * bytes. Logs carry the kind, size and pages only, never a name or a caption.
  */
-export async function prepareFile(candidate: Candidate, tier: 'exec' | 'member', deps: PrepareDeps): Promise<Prepared> {
+export async function prepareFile(candidate: Exclude<Candidate, Still>, tier: 'exec' | 'member', deps: PrepareDeps): Promise<Prepared> {
   const { logger, pick } = deps;
   const refused = precheck(candidate, deps);
   if (refused !== null) return refused;
   // The precheck refuses an unsupported file; this narrows the type for the rest.
   if (candidate.kind === 'unsupported') throw new Error('unsupported file reached download');
   const limit = candidate.kind === 'image' ? MAX_IMAGE_BYTES : MAX_PDF_BYTES;
-  const tooBig = (bytes: number): Prepared => tooBigLine(candidate.kind, bytes, deps);
 
-  let bytes: Uint8Array;
-  try {
-    const info = await deps.api.getFile(candidate.fileId);
-    if (info.file_size !== undefined && info.file_size > limit) return tooBig(info.file_size);
-    if (info.file_path === undefined) throw new Error('getFile returned no path');
-    bytes = await deps.fetchFile(info.file_path, limit);
-  } catch (error) {
-    if (error instanceof DownloadTooLarge) return tooBig(limit + 1);
-    logError(logger, error, 'file_download_failed');
-    return { line: line('fileFailed', pick) };
-  }
-  if (bytes.byteLength > limit) return tooBig(bytes.byteLength);
-  if (bytes.byteLength === 0) return { line: line('fileFailed', pick) };
+  const download = await downloadWithin(candidate.fileId, limit, deps);
+  if ('over' in download) return tooBigLine(candidate.kind, download.over, deps);
+  if ('failed' in download || download.bytes.byteLength === 0) return { line: line('fileFailed', pick) };
+  const { bytes } = download;
 
   if (candidate.kind === 'image') {
     logger.info({ event: 'file_read', kind: 'image', bytes: bytes.byteLength }, 'file read');
@@ -264,4 +321,42 @@ export async function prepareFile(candidate: Candidate, tier: 'exec' | 'member',
   }
   logger.info({ event: 'file_read', kind: 'pdf', bytes: bytes.byteLength, pages }, 'file read');
   return { file: { kind: 'pdf', data: Buffer.from(bytes).toString('base64'), pages }, bytes: bytes.byteLength };
+}
+
+/**
+ * The still picture of a GIF or sticker, under the image limit, its type read
+ * from the bytes. Null when there is none that can be used: the turn goes on
+ * without it.
+ */
+export async function prepareStill(still: Still, deps: PrepareDeps): Promise<{ file: AttachedFile; bytes: number } | null> {
+  const { logger } = deps;
+  const { kind, picture } = still;
+  if (picture === undefined) return null;
+  const refused = (reason: 'size' | 'format', bytes: number): null => {
+    logger.info({ event: 'file_refused', kind, reason, bytes }, 'file refused');
+    return null;
+  };
+  if (picture.size !== undefined && picture.size > MAX_IMAGE_BYTES) return refused('size', picture.size);
+
+  const download = await downloadWithin(picture.fileId, MAX_IMAGE_BYTES, deps);
+  if ('over' in download) return refused('size', download.over);
+  if ('failed' in download) return null;
+  const { bytes } = download;
+  // A wrong media type makes the model API refuse the whole turn.
+  const mediaType = imageTypeOf(bytes);
+  if (mediaType === null) return refused('format', bytes.byteLength);
+  logger.info({ event: 'file_read', kind, bytes: bytes.byteLength }, 'file read');
+  return { file: { kind: 'image', mediaType, data: Buffer.from(bytes).toString('base64') }, bytes: bytes.byteLength };
+}
+
+/** What the model is told about a GIF or sticker: `seen` when its picture is attached. */
+export function stillNote(still: Still, seen: boolean): string {
+  const source = still.replied === true ? 'Replied-to or forwarded message: ' : '';
+  if (still.kind === 'gif') {
+    return source + (seen
+      ? 'A GIF was sent. The attached image is one still frame of it; the movement was not seen, so say nothing about what moves or happens in it.'
+      : 'A GIF was sent. No picture of it is available, so what it shows is unknown.');
+  }
+  const sticker = still.emoji === undefined ? 'A sticker' : `A sticker ${still.emoji}`;
+  return source + (seen ? `${sticker} was sent. The attached image is a still picture of it.` : `${sticker} was sent.`);
 }

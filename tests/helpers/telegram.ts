@@ -658,8 +658,49 @@ export function documentMessage(
   };
 }
 
+function thumbnailOf(file: { id: string; size: number }) {
+  return { file_id: file.id, file_unique_id: file.id, file_size: file.size, width: 320, height: 240 };
+}
+
+/** A sticker, static unless `kind` says it is animated or a video; a moving one has its own file and a thumbnail. */
+export function stickerMessage(
+  from: User,
+  chat: UserMessage['chat'],
+  file: { id: string; size: number; emoji?: string; kind?: 'animated' | 'video'; thumbnail?: { id: string; size: number } },
+  extra: Extra = {},
+): Update {
+  return {
+    update_id: updateId++,
+    message: {
+      message_id: messageId++,
+      date: 0,
+      chat,
+      from,
+      sticker: {
+        file_id: file.id,
+        file_unique_id: file.id,
+        file_size: file.size,
+        width: 512,
+        height: 512,
+        type: 'regular',
+        is_animated: file.kind === 'animated',
+        is_video: file.kind === 'video',
+        ...(file.emoji === undefined ? {} : { emoji: file.emoji }),
+        ...(file.thumbnail === undefined ? {} : { thumbnail: thumbnailOf(file.thumbnail) }),
+      },
+      ...extra,
+    },
+  };
+}
+
 /** A GIF as Telegram sends it: an animation next to a `video/mp4` document of the same file. */
-export function animationMessage(from: User, chat: UserMessage['chat'], file: { id: string; size: number }, caption?: string, extra: Extra = {}): Update {
+export function animationMessage(
+  from: User,
+  chat: UserMessage['chat'],
+  file: { id: string; size: number; thumbnail?: { id: string; size: number } },
+  caption?: string,
+  extra: Extra = {},
+): Update {
   const entities = caption === undefined ? [] : entitiesOf(caption);
   return {
     update_id: updateId++,
@@ -668,7 +709,16 @@ export function animationMessage(from: User, chat: UserMessage['chat'], file: { 
       date: 0,
       chat,
       from,
-      animation: { file_id: file.id, file_unique_id: file.id, width: 320, height: 240, duration: 3, mime_type: 'video/mp4', file_size: file.size },
+      animation: {
+        file_id: file.id,
+        file_unique_id: file.id,
+        width: 320,
+        height: 240,
+        duration: 3,
+        mime_type: 'video/mp4',
+        file_size: file.size,
+        ...(file.thumbnail === undefined ? {} : { thumbnail: thumbnailOf(file.thumbnail) }),
+      },
       document: { file_id: file.id, file_unique_id: file.id, mime_type: 'video/mp4', file_size: file.size },
       ...(caption === undefined ? {} : { caption }),
       ...(entities.length > 0 ? { caption_entities: entities } : {}),

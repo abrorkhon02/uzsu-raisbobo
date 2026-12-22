@@ -234,6 +234,13 @@ export const PATCH_NOTES: readonly PatchNote[] = [
     id: '2026-12-22-1',
     version: '0.18',
     date: '2026-12-22',
+    title: 'GIFs and stickers',
+    items: ['Rais now looks at the GIFs and stickers you send him, as a still picture.'],
+  },
+  {
+    id: '2026-12-22-2',
+    version: '0.19',
+    date: '2026-12-22',
     title: 'Use a Meet link you already have',
     items: [
       'Reply to a posted Google Meet link and ask Rais to put it in the calendar: the invitation leads to that room, not a new one.',
