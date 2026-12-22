@@ -20,6 +20,13 @@ export function chatNotFound(error: unknown): boolean {
 /** Telegram's per-user refusals: this user is not in the chat or is no user. */
 const USER_NOT_IN_CHAT = /user not found|USER_NOT_PARTICIPANT|PARTICIPANT_ID_INVALID|member not found/i;
 
+/** Telegram's refusals of the bot itself: it does not know the chat, is no longer in it, or the chat moved to a new id. */
+function botNotInChat(error: unknown): boolean {
+  const record = error as { error_code?: unknown; description?: unknown } | null;
+  if (record?.error_code === 403) return true;
+  return chatNotFound(error) || (record?.error_code === 400 && typeof record.description === 'string' && /group chat was upgraded/i.test(record.description));
+}
+
 function userNotInChat(error: unknown): boolean {
   const record = error as { error_code?: unknown; description?: unknown } | null;
   return record?.error_code === 400 && typeof record.description === 'string' && USER_NOT_IN_CHAT.test(record.description);
@@ -101,6 +108,7 @@ export class Access {
         evicted += 1;
       }
     }
+    for (const [key, until] of this.refused) if (until <= now) this.refused.delete(key);
     return evicted;
   }
 
@@ -346,7 +354,7 @@ export class Access {
         (answer.status === 'restricted' && (answer as { is_member?: boolean }).is_member === true);
     } catch (error) {
       this.cache.delete(key);
-      if (chatNotFound(error) || userNotInChat(error)) this.refused.set(key, now + MEMBERSHIP_TTL_MS);
+      if (botNotInChat(error) || userNotInChat(error)) this.refused.set(key, now + MEMBERSHIP_TTL_MS);
       else this.refused.delete(key);
       if (chatNotFound(error)) {
         const last = this.unreachableLogged.get(chatId);
@@ -360,6 +368,7 @@ export class Access {
       }
       return 'unknown';
     }
+    this.refused.delete(key);
     this.cache.set(key, { member, until: now + MEMBERSHIP_TTL_MS });
     return member ? 'allowed' : 'denied';
   }

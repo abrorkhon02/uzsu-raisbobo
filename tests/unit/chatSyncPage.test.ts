@@ -28,6 +28,8 @@ function chatServer(rows: Row[]) {
     answering: false,
     /** Set to answer every check with this. */
     broken: null as Reply | null,
+    /** What the read of the news answers instead of the rows. */
+    unread: null as Reply | null,
     /** The most rows one catch-up gives. */
     cap: 1000,
     send: (): Reply | Promise<Reply> => ({ status: 500, body: null }),
@@ -42,6 +44,7 @@ function chatServer(rows: Row[]) {
       const before = body.before as { at: string; id: number } | undefined;
       const from = body.from as { at: string; id: number } | undefined;
       if (before !== undefined) return ok({ rows: server.rows.filter((row) => key(row) < key(before)).slice(-50) });
+      if (from !== undefined && server.unread !== null) return server.unread;
       const all = from === undefined ? server.rows.slice(-50) : server.rows.filter((row) => key(row) >= key(from));
       return ok({ ...state(), ...(all.length > server.cap ? { more: true } : {}), rows: all.slice(-server.cap) });
     },
@@ -229,6 +232,36 @@ describe('an open chat: when it checks', () => {
 
     expect([checked, count(page, CHANGES)]).toEqual([14, 14]);
     expect(messages(page)).toEqual(['Who approves leave?', 'Your line manager.']);
+  });
+
+  it('waits longer after a read of the news that failed, and shows the news once it works', async () => {
+    const server = chatServer(START());
+    const page = await open(server);
+    server.unread = { status: 503, body: { state: 'busy' } };
+    server.rows.push(q(3, 'Asked meanwhile'));
+
+    await pass(11_000);
+    const tries = count(page, CHANGES);
+    const during = messages(page);
+    server.unread = null;
+    await pass(1000);
+
+    expect([tries, during]).toEqual([1, ['Who approves leave?', 'Your line manager.']]);
+    expect(messages(page)).toEqual(['Who approves leave?', 'Your line manager.', 'Asked meanwhile']);
+  });
+
+  it('locks a page whose read of the news is refused', async () => {
+    const server = chatServer(START());
+    const page = await open(server);
+    server.unread = { status: 403, body: { state: 'not_available' } };
+    server.rows.push(q(3, 'Asked meanwhile'));
+
+    await pass(4000);
+    const checked = count(page, CHANGES);
+    await pass(5 * 60_000);
+
+    expect(messages(page)).toEqual([]);
+    expect(count(page, CHANGES)).toBe(checked);
   });
 
   it('locks a page whose reader lost access', async () => {

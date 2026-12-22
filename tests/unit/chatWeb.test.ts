@@ -1685,9 +1685,11 @@ describe('chat changes', () => {
   it.each([
     ['the bot is not in an exec group', 'Bad Request: chat not found'],
     ['Telegram does not find the member in an exec group', 'Bad Request: PARTICIPANT_ID_INVALID'],
-  ])('keeps a member current while %s, and does not ask that group again within the minute', async (_name, description) => {
+    ['an exec group moved to a new id', 'Bad Request: group chat was upgraded to a supergroup chat'],
+    ['the bot was removed from an exec group', 'Forbidden: bot was kicked from the supergroup chat', 403],
+  ])('keeps a member current while %s, and does not ask that group again within the minute', async (_name, description, code = 400) => {
     const { h, port } = await start();
-    h.tg.failNext('getChatMember', 400, description, GROUP_ID);
+    h.tg.failNext('getChatMember', code, description, GROUP_ID);
 
     const first = await post(port, 'changes', { initData: signed(h, MEMBER.id) });
     const asked = h.tg.callsOf('getChatMember').length;
@@ -1696,6 +1698,18 @@ describe('chat changes', () => {
 
     expect([first.status, second.status]).toEqual([200, 200]);
     expect(h.tg.callsOf('getChatMember')).toHaveLength(asked);
+  });
+
+  it('lets a check through once an opening read has found the membership Telegram refused a moment before', async () => {
+    const { h, port } = await start();
+    const initData = signed(h, MEMBER.id);
+    h.tg.failNext('getChatMember', 400, 'Bad Request: PARTICIPANT_ID_INVALID', MEMBERS);
+
+    const refused = await post(port, 'changes', { initData });
+    const opened = await post(port, 'history', { initData });
+    const check = await post(port, 'changes', { initData });
+
+    expect([refused.status, opened.status, check.status]).toEqual([403, 200, 200]);
   });
 
   it('answers a reader who left every group with the common 403, on the check and on its history read', async () => {
