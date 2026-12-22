@@ -354,6 +354,35 @@ describe('chat files: room on the server', () => {
   });
 });
 
+describe('chat files: an unload that gets no answer', () => {
+  it('lets the next upload start after five seconds, and after five more for the second try', async () => {
+    const page = await open({ unload: [UNLOADED, new Promise<Reply>(() => undefined)] });
+    await choose(page, png('a.png'));
+    await took(0);
+    await press(page, 'Remove a.png');
+    await choose(page, png('b.png'));
+
+    await vi.advanceTimersByTimeAsync(4999);
+    expect(unloaded(page)).toEqual([undefined, 'id-0']);
+    await vi.advanceTimersByTimeAsync(1);
+    expect([unloaded(page), FakeXhr.sent.length]).toEqual([[undefined, 'id-0', 'id-0'], 1]);
+    await vi.advanceTimersByTimeAsync(5000);
+
+    expect(FakeXhr.sent).toHaveLength(2);
+  });
+});
+
+describe('chat files: a webview without randomUUID', () => {
+  it('names an upload with a version 4 UUID built from random bytes', async () => {
+    vi.stubGlobal('crypto', { getRandomValues: (bytes: Uint8Array) => bytes.fill(0xff) });
+    const page = await open();
+
+    await choose(page, png());
+
+    expect(FakeXhr.sent[0]!.headers['x-file-id']).toBe('ffffffff-ffff-4fff-bfff-ffffffffffff');
+  });
+});
+
 describe('chat files: a question that waits for its files', () => {
   const draft = (page: Page) => (page.storage.has('rais.draft') ? (JSON.parse(page.storage.get('rais.draft')!) as unknown) : null);
   const waits = async (value: string, files: Chosen[], options: Parameters<typeof open>[0] = {}) => {
@@ -363,7 +392,7 @@ describe('chat files: a question that waits for its files', () => {
     return page;
   };
 
-  it('is kept as the draft with its reply, and a chat opened anew has it in the field', async () => {
+  it('is kept as the draft with its reply, and a reload of the chat has it in the field', async () => {
     const page = await open({ send: [new Promise<Reply>(() => undefined)] });
     await page.click(page.find('[data-action="reply"]', list(page)));
     await choose(page, png());
@@ -408,6 +437,16 @@ describe('chat files: a question that waits for its files', () => {
     await answer(0, 409, { state: 'details' });
 
     expect([page.navigations, draft(page), sends(page)]).toEqual([['/app/details#tgWebAppData=TEST'], { text: 'Compare these', reply: null, pageId: null }, []]);
+  });
+
+  it('keeps its text beside the typed one when the upload of a later file answers 409', async () => {
+    const page = await waits('Compare these', [png('a.png')]);
+    await choose(page, png('b.png'));
+    await page.type(page.byId('text'), 'And one more');
+
+    await answer(1, 409, { state: 'details' });
+
+    expect([page.navigations, draft(page)]).toEqual([['/app/details#tgWebAppData=TEST'], { text: 'Compare these\nAnd one more', reply: null, pageId: null }]);
   });
 
   // 4000 characters are the most a question holds, the line break between the two texts included.
@@ -514,14 +553,18 @@ describe('chat files: focus on a question that waits for its files', () => {
   });
 
   it('goes to the newest question left when today’s limit locks the field', async () => {
-    const page = await open({ send: [ok({ notice: 'limit' })] });
+    const newer = [
+      { id: 3, role: 'user', at: '2026-03-10T09:20:00.000Z', markdown: 'What about sick days?' },
+      { id: 4, role: 'rais', at: '2026-03-10T09:20:30.000Z', markdown: 'Tell your line manager.' },
+    ];
+    const page = await open({ rows: [...ROWS, ...newer], send: [ok({ notice: 'limit' })] });
     await choose(page, png('a.png'), png('b.png'));
     await submit(page, 'Look');
     await took(1);
 
     await cancel(page, 'a.png');
 
-    expect([page.byId('text').disabled, page.doc.activeElement === lastMine(page), words(lastMine(page))]).toEqual([true, true, 'Who approves leave?']);
+    expect([page.byId('text').disabled, page.doc.activeElement === lastMine(page), words(lastMine(page))]).toEqual([true, true, 'What about sick days?']);
   });
 });
 

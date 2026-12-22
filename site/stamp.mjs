@@ -26,6 +26,7 @@ const HANDOFF = 'chat/assets/handoff.js';
 const AVATAR = 'chat/assets/rais-avatar.png';
 const CHAT_JS = 'chat/assets/chat.js';
 const FILES_JS = 'chat/assets/files.js';
+const ATTACH_JS = 'chat/assets/attach.js';
 const CHAT_CSS = 'chat/assets/chat.css';
 const COMMON = 'chat/assets/common.js';
 const DETAILS_JS = 'chat/assets/details.js';
@@ -43,7 +44,8 @@ const leaves = {
   'common.js': hash(read(COMMON)),
 };
 const filesJs = stamped(read(FILES_JS), leaves);
-const chatJs = stamped(read(CHAT_JS), { ...leaves, 'files.js': hash(filesJs) });
+const attachJs = stamped(read(ATTACH_JS), { 'files.js': hash(filesJs) });
+const chatJs = stamped(read(CHAT_JS), { ...leaves, 'files.js': hash(filesJs), 'attach.js': hash(attachJs) });
 const detailsJs = stamped(read(DETAILS_JS), leaves);
 const pageJs = stamped(read(PAGE_JS), leaves);
 const shell = stamped(read(SHELL), { 'chat.js': hash(chatJs), 'chat.css': hash(read(CHAT_CSS)), 'rais-avatar.png': leaves['rais-avatar.png'] });
@@ -57,7 +59,7 @@ const detailsShell = stamped(read(DETAILS_SHELL), {
   'rais-avatar.png': leaves['rais-avatar.png'],
 });
 
-const next = new Map([[FILES_JS, filesJs], [CHAT_JS, chatJs], [DETAILS_JS, detailsJs], [PAGE_JS, pageJs], [SHELL, shell], [DETAILS_SHELL, detailsShell], [PAGE_SHELL, pageShell]]);
+const next = new Map([[FILES_JS, filesJs], [ATTACH_JS, attachJs], [CHAT_JS, chatJs], [DETAILS_JS, detailsJs], [PAGE_JS, pageJs], [SHELL, shell], [DETAILS_SHELL, detailsShell], [PAGE_SHELL, pageShell]]);
 const stale = [...next].filter(([name, text]) => read(name) !== text).map(([name]) => name);
 
 if (process.argv.includes('--check')) {

@@ -66,8 +66,8 @@ export interface ChatState {
   hasMore: boolean;
   olderBusy: boolean;
   olderFailed: boolean;
-  /** The send under way; with files it names its bubble, and `uploading` while the question waits for them. */
-  pending: { clientId: string; text: string; pageId?: string; reply?: ChatReplyRef; localId: string; files?: ChatFile[]; uploading?: boolean } | null;
+  /** The send under way; `localId` names its bubble, which holds its files, and `uploading` while the question waits for them. */
+  pending: { clientId: string; text: string; pageId?: string; reply?: ChatReplyRef; localId: string; uploading?: boolean } | null;
   /** The files of the composer: going up, waiting for their question, or refused. */
   tray: ChatFile[];
   /** With `withTray` its files are in the tray, and a retry takes them along. */

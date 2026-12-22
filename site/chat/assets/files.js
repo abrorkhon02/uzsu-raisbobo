@@ -1,7 +1,7 @@
 // Files in the chat: the limits the page knows before asking the server, the record of one chosen file, the tray chip
 // and bubble tiles it is drawn as, and the one upload request. Names reach the page through the mount, as text only.
 
-import { el, icon } from './common.js?v=9cde3a8e56ab';
+import { el, icon } from './common.js?v=591fdc922a10';
 
 /** The server's limits (src/model/files.ts, BURST_MAX_FILES), checked here first so a refused file is never sent. */
 export const MAX_FILES = 5;
@@ -38,6 +38,16 @@ export function sizeText(bytes, up = false) {
   return `${(up ? Math.ceil(tenths) : Math.round(tenths)) / 10} MB`;
 }
 
+/** A version 4 UUID, which the server asks for; older webviews have no `randomUUID`. */
+function uuid() {
+  if (typeof globalThis.crypto.randomUUID === 'function') return globalThis.crypto.randomUUID();
+  const bytes = globalThis.crypto.getRandomValues(new Uint8Array(16));
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
 /** The record of one chosen file; `status` is up, ready, error or gone, and only the chat changes it. */
 export function fileRecord(file, key, pasted) {
   const kind = kindOf(file);
@@ -45,7 +55,7 @@ export function fileRecord(file, key, pasted) {
   return {
     key,
     // The page names the file for the server, so it can give up an upload whose answer never came.
-    fileId: globalThis.crypto.randomUUID(),
+    fileId: uuid(),
     // A pasted picture is stored as a photo without a name.
     name: unnamed ? 'Pasted image' : file.name || 'File',
     sendName: unnamed ? '' : file.name,

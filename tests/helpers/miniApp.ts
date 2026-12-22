@@ -115,11 +115,14 @@ export async function openPage(shell: Shell, options: OpenOptions = {}) {
   vi.stubGlobal('requestAnimationFrame', (run: (at: number) => void) => setTimeout(() => run(Date.now()), 16));
   vi.stubGlobal('cancelAnimationFrame', (frame: ReturnType<typeof setTimeout>) => clearTimeout(frame));
   vi.stubGlobal('navigator', { language: 'en-US' });
-  vi.stubGlobal('fetch', (url: string, init: { body: string }) => {
+  vi.stubGlobal('fetch', (url: string, init: { body: string; signal?: AbortSignal }) => {
     requests.push({ path: url, body: JSON.parse(init.body) as unknown });
     const queue = queues.get(url) ?? [];
     const next = (queue.length > 1 ? queue.shift() : queue[0]) ?? { status: 500, body: null };
-    return Promise.resolve(next).then((reply) => ({ status: reply.status, json: () => Promise.resolve(reply.body) }));
+    const answered = Promise.resolve(next).then((reply) => ({ status: reply.status, json: () => Promise.resolve(reply.body) }));
+    // As the real fetch does, a call whose signal aborts before its answer rejects.
+    const aborted = new Promise<never>((_, reject) => init.signal?.addEventListener('abort', () => reject(new Error('aborted'))));
+    return Promise.race([answered, aborted]);
   });
 
   vi.resetModules();

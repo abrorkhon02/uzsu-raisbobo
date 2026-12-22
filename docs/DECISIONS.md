@@ -448,5 +448,5 @@ Overrules: none.
 Decision: a person adds up to five images (PNG, JPEG, GIF, WebP) or PDFs to a question in the web chat, under the limits of the private chat. A file is uploaded before the question and waits in memory for ten minutes at most; nothing is written to disk or to the database. History shows the kind and name of a file, never the file.
 Why: owner, 2026-12-22, "We need to allow accepting the PNG files, JPEG, PDF, and also GIF files". Two calls, because the page shows the progress of an upload and can cancel it before the question is sent. Memory only, because the private chat keeps no files either; the caps (20 MB a person, 80 MB for everyone) follow from one process on a server with 1.6 GB free.
 Follows from it: a restart or ten minutes of waiting loses an upload, and the page is told so. nginx needs its own location for the upload before the release.
-Status: the server part is built, not deployed; the page is not built.
+Status: built, not deployed.
 Overrules: none; completes the web chat part of D-056.

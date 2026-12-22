@@ -2,19 +2,21 @@
 // that turns the state into plain node trees, and the browser glue. Answer and history text is only ever put on the
 // page through the shared Markdown module's mount (createElement and textContent), never through an HTML parser.
 
-import { applyTheme, caller, centered, el, icon } from './common.js?v=9cde3a8e56ab';
+import { applyTheme, caller, centered, el, icon } from './common.js?v=591fdc922a10';
 import { hostOf, link, mount as mountTree, readBlocks, textOf } from './markdown.js?v=0efc8466e400';
 import { DRAFT_KEY, MAX_MESSAGE_ID, MAX_QUOTE_CHARS, MAX_TEXT_CHARS, MIN_MESSAGE_ID, PAGE_ID, STARTED_KEY, markFromChat, sessionStore, takeFollowUp } from './handoff.js?v=3732c1d73aec';
-import { bubbleFiles, fileRecord, goesAlong, paintProgress, refusalLine, refusalOf, splitStored, trayItem, uploadLine, uploadRequest } from './files.js?v=e8e7af5ff164';
+import { bubbleFiles, fileRecord, goesAlong, paintProgress, refusalLine, refusalOf, splitStored, uploadLine, uploadRequest } from './files.js?v=7fd7ba2e7456';
+import { attachMenu, trayDrawing } from './attach.js?v=36e4b50612da';
 
 export { DRAFT_KEY, FOLLOWUP_KEY, FROM_CHAT_KEY, MAX_QUOTE_CHARS, STARTED_KEY, markFromChat, takeFollowUp } from './handoff.js?v=3732c1d73aec';
-export { icon } from './common.js?v=9cde3a8e56ab';
+export { icon } from './common.js?v=591fdc922a10';
 
 export const AVATAR_SRC = '/app/assets/rais-avatar.png?v=5aefdc30220a';
 /** The details form, a page of its own, and the start parameter that asks for it. */
 const DETAILS_PATH = '/app/details';
 const DETAILS_PARAM = 'details';
 const PAGE_SIZE = 50;
+const UNLOAD_LIMIT_MS = 5000;
 const SUGGESTIONS = ['Remind my team about Friday', 'Who approves leave requests?', 'Draft the weekly report'];
 const GAP_MS = 6 * 60 * 60 * 1000;
 
@@ -130,6 +132,9 @@ export function quoteOf(text) {
   return clean.slice(0, end).trimEnd();
 }
 
+/** Every file the chat holds: those of the tray and those on a question's row. */
+const allFiles = ({ tray, rows }) => [...tray, ...rows.flatMap((row) => row.files ?? [])];
+
 /**
  * The chat's state and its server calls. `api` has history(before), send(text, clientId, pageId, reply, fileIds),
  * targets(), post(answerId, chatId), react(messageId, emoji) and unload(fileId), each resolving to { status, body }
@@ -173,7 +178,7 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
   const pictures = new Set();
   const releasePictures = () => {
     if (pictures.size === 0) return;
-    const shown = new Set([...state.tray, ...state.rows.flatMap((row) => row.files ?? [])].map((file) => file.url));
+    const shown = new Set(allFiles(state).map((file) => file.url));
     for (const url of pictures) {
       if (shown.has(url)) continue;
       pictures.delete(url);
@@ -190,6 +195,9 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     releasePictures();
   };
   const rowOf = (id) => state.rows.find((row) => String(row.id) === String(id));
+  const filesOn = (id) => rowOf(id)?.files ?? [];
+  /** The files of the question that waits for its answer. */
+  const sentFiles = () => (state.pending === null ? [] : filesOn(state.pending.localId));
   const newestRais = () => {
     for (let at = state.rows.length - 1; at >= 0; at -= 1) {
       if (state.rows[at].role === 'rais') return state.rows[at];
@@ -256,17 +264,14 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     file.call.abort();
     void giveUp(file.fileId);
   };
-  const uploadRuns = () => [...state.tray, ...state.rows.flatMap((row) => row.files ?? [])].some((file) => file.status === 'up');
-
-  /** Gives the question that waits for its answer other files, on its bubble too. */
-  const setSent = (files) => set({ pending: { ...state.pending, files }, rows: state.rows.map((row) => (row.id === state.pending.localId ? { ...row, files } : row)) });
+  const uploadRuns = () => allFiles(state).some((file) => file.status === 'up');
 
   /**
    * Takes a question that was not sent out of the thread: its text and quoted reply return to the composer, `back` to
    * the tray. A text the composer has no room for stays as a failed message, whose retry takes the tray's files along.
    */
   const withdraw = ({ back = [], ...patch } = {}) => {
-    const { clientId, text, pageId, reply, localId } = state.pending;
+    const { text, pageId, reply, localId } = state.pending;
     const tray = [...back, ...state.tray];
     if (patch.form === undefined && text !== '' && !fits(text)) {
       const rows = state.rows.map((row) => (row.id === localId ? { ...row, files: [] } : row));
@@ -285,13 +290,13 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
   };
 
   const filesGone = () => {
-    state.pending.files.forEach(drop);
+    sentFiles().forEach(drop);
     withdraw({ note: { kind: 'info', text: FILES_GONE_NOTE } });
   };
 
   /** Takes what an upload came to. */
   const settle = (file, status, body) => {
-    const waiting = state.pending?.files?.includes(file) === true;
+    const waiting = sentFiles().includes(file);
     file.blob = null;
     if (status === 200 && body !== null && typeof body === 'object' && typeof body.fileId === 'string') {
       Object.assign(file, { status: 'ready', progress: 1 });
@@ -308,8 +313,8 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     if (status === 409 && body !== null && typeof body === 'object' && body.state === 'details') {
       file.status = 'gone';
       const tray = state.tray.filter((item) => item !== file);
-      // The form comes first: a waiting question goes with it, else the composer's text stays as typed.
-      if (waiting) return withdraw({ draft: null, form: { text: state.pending.text } });
+      // The form comes first: a waiting question goes with it, whichever file was refused, else the composer's text stays as typed.
+      if (state.pending?.uploading === true) return withdraw({ draft: null, form: { text: state.pending.text }, tray });
       return set({ tray, form: { text: '' } });
     }
     // The person cleared their uploads, from here or from another view of the chat.
@@ -319,7 +324,7 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
       return set({ tray: state.tray.filter((item) => item !== file) });
     }
     Object.assign(file, { status: 'error', error: uploadLine(status, body, file.size), url: undefined });
-    if (waiting) return withdraw({ back: state.pending.files });
+    if (waiting) return withdraw({ back: sentFiles() });
     return set({ tray: [...state.tray] });
   };
 
@@ -350,7 +355,7 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
       serial += 1;
       const file = fileRecord(blob, `f${serial}`, pasted);
       // The server counts every file of the person that still waits for an answer.
-      const held = [...tray.filter(goesAlong), ...(state.pending?.files ?? []), ...(state.failed === null ? [] : (rowOf(state.failed.localId)?.files ?? []))];
+      const held = [...tray.filter(goesAlong), ...sentFiles(), ...(state.failed === null ? [] : filesOn(state.failed.localId))];
       const refusal = refusalOf(file, held);
       if (refusal === null) {
         if (file.kind === 'image') {
@@ -377,21 +382,22 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
 
   /** Cancels an upload, in the tray or on a bubble; the only file of a question without text takes the question with it. */
   const cancelFile = (key) => {
-    const file = state.pending?.files?.find((item) => item.key === key);
+    const sent = sentFiles();
+    const file = sent.find((item) => item.key === key);
     if (file === undefined) return removeFile(key);
-    const files = state.pending.files.filter((item) => item !== file);
+    const files = sent.filter((item) => item !== file);
     drop(file);
     if (files.length === 0 && state.pending.text === '') return withdraw();
-    setSent(files);
+    set({ rows: state.rows.map((row) => (row.id === state.pending.localId ? { ...row, files } : row)) });
   };
 
   const dispatch = async (clientId, text, pageId, reply, localId = `l-${clientId}`) => {
-    let files = state.pending?.files ?? [];
+    let files = sentFiles();
     if (state.pending?.uploading === true) {
       await Promise.all(files.map((file) => file.done));
       // Withdrawn while it waited: cancelled, refused or handed on to the details form.
       if (state.pending?.clientId !== clientId) return;
-      files = state.pending.files;
+      files = sentFiles();
       set({ pending: { ...state.pending, uploading: false }, rows: [...state.rows] }, 'end');
     }
     const fileIds = files.map((file) => file.fileId);
@@ -452,9 +458,9 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     if (draftReply !== undefined) bars.set(draftReply, bar);
     const local = { id: `l-${clientId}`, role: 'user', at: now().toISOString(), markdown: text, local: true, ...(files.length > 0 ? { files } : {}), ...(draftReply === undefined ? {} : { reply: draftReply }) };
     // The files of a failed message this one replaces return to the tray, so they can still be sent.
-    const returned = state.failed === null ? [] : (rowOf(state.failed.localId)?.files ?? []);
+    const returned = state.failed === null ? [] : filesOn(state.failed.localId);
     const stay = own ? state.tray : state.tray.filter((file) => file.status !== 'error' && !files.includes(file));
-    const waits = files.length > 0 ? { files, uploading: files.some((file) => file.status === 'up') } : {};
+    const waits = files.length > 0 ? { uploading: files.some((file) => file.status === 'up') } : {};
     const rows = state.rows.filter((row) => state.failed === null || row.id !== state.failed.localId);
     const followUp = (own ? pageId : state.draftPage) ?? undefined;
     set({
@@ -479,8 +485,8 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     const failed = state.failed;
     if (failed === null || state.pending !== null) return;
     const reply = failed.reply;
-    const files = failed.withTray === true ? state.tray.filter(goesAlong) : (rowOf(failed.localId)?.files ?? []);
-    const waits = files.length > 0 ? { files, uploading: files.some((file) => file.status === 'up') } : {};
+    const files = failed.withTray === true ? state.tray.filter(goesAlong) : filesOn(failed.localId);
+    const waits = files.length > 0 ? { uploading: files.some((file) => file.status === 'up') } : {};
     const rows = state.rows.map((row) => (row.id === failed.localId && files.length > 0 ? { ...row, files } : row));
     set({ failed: null, rows, tray: state.tray.filter((file) => !files.includes(file)), pending: { localId: failed.localId, clientId: failed.clientId, text: failed.text, ...(failed.pageId === undefined ? {} : { pageId: failed.pageId }), ...(reply === undefined ? {} : { reply }), ...waits }, menu: null, picker: null }, 'end');
     await dispatch(failed.clientId, failed.text, failed.pageId, reply, failed.localId);
@@ -1095,7 +1101,14 @@ function makeApi(initData) {
   return {
     history: (before) => call('/api/chat/history', before === undefined ? {} : { before }),
     send: (text, clientId, pageId, reply, files) => call('/api/chat/send', { text, clientId, ...(pageId === undefined ? {} : { pageId }), ...(reply === undefined ? {} : { reply }), ...(files === undefined ? {} : { files }) }),
-    unload: (fileId) => call('/api/chat/unload', fileId === undefined ? {} : { fileId }),
+    // Uploads wait for an unload, so one that gets no answer ends as a network failure.
+    unload: async (fileId) => {
+      const limit = new globalThis.AbortController();
+      const timer = window.setTimeout(() => limit.abort(), UNLOAD_LIMIT_MS);
+      const reply = await call('/api/chat/unload', fileId === undefined ? {} : { fileId }, limit.signal);
+      window.clearTimeout(timer);
+      return reply;
+    },
     upload: uploadRequest(initData),
     targets: () => call('/api/chat/targets', {}),
     post: (answerId, targetChatId) => call('/api/chat/post', { answerId, targetChatId }),
@@ -1265,7 +1278,7 @@ function boot() {
   const chat = createChat({ api: makeApi(webApp?.initData ?? ''), newId, now: () => new Date(), fits: (value) => joined(text, value) !== null });
   const ctx = () => ({ now: new Date().toISOString(), locale: navigator.language, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone });
   /** The images a mounted tree may load: the avatar and the pictures the chat holds. */
-  const sources = () => [AVATAR_SRC, ...[...chat.state.tray, ...chat.state.rows.flatMap((row) => row.files ?? [])].flatMap((file) => (file.url === undefined ? [] : [file.url]))];
+  const sources = () => [AVATAR_SRC, ...allFiles(chat.state).flatMap((file) => (file.url === undefined ? [] : [file.url]))];
   const build = (nodes) => {
     const allowed = sources();
     return nodes.map((node) => mountTree(document, node, allowed));
@@ -1405,84 +1418,18 @@ function boot() {
     go.classList.toggle('on', (text.value.trim() !== '' || hasFiles(chat.state)) && canSend(chat.state));
   };
 
-  // The tray: chips are kept from one draw to the next, so only a new one enters.
-  let trayTimer = 0;
-  const drawnAs = new WeakMap();
+  const drawTray = trayDrawing({ tray, trayslot, add, build, reduced, focusField });
+  const plusMenu = attachMenu({
+    add,
+    attach,
+    reduced,
+    opening: () => {
+      chat.closeMenu();
+      chat.closePicker();
+    },
+  });
   const paintAll = () => {
-    for (const file of [...chat.state.tray, ...chat.state.rows.flatMap((row) => row.files ?? [])]) if (file.status === 'up') paintProgress(root, file);
-  };
-  const syncTray = (state) => {
-    const active = document.activeElement;
-    const heldAt = tray.contains(active) ? [...tray.children].findIndex((node) => node.contains(active)) : -1;
-    const heldKey = heldAt < 0 ? null : tray.children[heldAt].dataset.id;
-    window.clearTimeout(trayTimer);
-    if (state.tray.length === 0) {
-      trayslot.classList.remove('on');
-      // The chips stay while the tray closes over them.
-      if (reduced()) tray.replaceChildren();
-      else trayTimer = window.setTimeout(() => tray.replaceChildren(), 160);
-      if (heldKey !== null) {
-        if (add.disabled) focusField();
-        else add.focus({ preventScroll: true });
-      }
-      return;
-    }
-    // A chip changes its width when its upload ends: a tray that stood at its end stays there, with the newest chip whole.
-    const atEnd = tray.scrollWidth - tray.clientWidth - tray.scrollLeft <= 2;
-    const old = new Map([...tray.children].map((node) => [node.dataset.id, node]));
-    let added = false;
-    const nodes = state.tray.map((file) => {
-      const drawn = `${file.status} ${file.pages ?? ''}`;
-      const kept = old.get(file.key);
-      if (kept !== undefined && drawnAs.get(kept) === drawn) {
-        kept.classList.remove('enter');
-        return kept;
-      }
-      const [node] = build([trayItem(file)]);
-      drawnAs.set(node, drawn);
-      if (kept === undefined) {
-        node.classList.add('enter');
-        added = true;
-      }
-      return node;
-    });
-    for (const node of [...tray.children]) if (!nodes.includes(node)) node.remove();
-    nodes.forEach((node, at) => {
-      if (tray.children[at] !== node) tray.insertBefore(node, tray.children[at] ?? null);
-    });
-    trayslot.classList.add('on');
-    if (added || atEnd) tray.scrollLeft = tray.scrollWidth;
-    if (heldKey !== null && !tray.contains(document.activeElement)) {
-      const next = nodes.find((node) => node.dataset.id === heldKey) ?? nodes[Math.min(heldAt, nodes.length - 1)];
-      (next.querySelector('button') ?? add).focus({ preventScroll: true });
-    }
-  };
-
-  // The menu of the plus button.
-  let attachTimer = 0;
-  const attachOpen = () => add.getAttribute('aria-expanded') === 'true';
-  const attachItems = () => [...attach.querySelectorAll('button')].filter((node) => !node.hidden);
-  const closeAttach = () => {
-    if (!attachOpen()) return;
-    add.setAttribute('aria-expanded', 'false');
-    add.classList.remove('on');
-    attach.classList.add('leaving');
-    attach.inert = true;
-    attachTimer = window.setTimeout(() => {
-      attach.hidden = true;
-      attach.classList.remove('leaving');
-    }, reduced() ? 120 : 100);
-  };
-  const openAttach = () => {
-    window.clearTimeout(attachTimer);
-    chat.closeMenu();
-    chat.closePicker();
-    attach.classList.remove('leaving');
-    attach.inert = false;
-    attach.hidden = false;
-    add.setAttribute('aria-expanded', 'true');
-    add.classList.add('on');
-    attachItems()[0]?.focus({ preventScroll: true });
+    for (const file of allFiles(chat.state)) if (file.status === 'up') paintProgress(root, file);
   };
   /** Whether files may be added now: the plus is there and the field takes text. */
   const takesFiles = () => chat.state.phase === 'ready' && !chat.state.limit && chat.state.draftPage === null && chat.state.sheet === null;
@@ -2020,7 +1967,7 @@ function boot() {
     const changed = was === null ? [] : Object.keys(state).filter((key) => key !== 'anchor' && state[key] !== was[key]);
     // The tray is its own: drawing the list again for it would end a running reveal.
     if (changed.includes('tray') && changed.every((key) => ['tray', 'note'].includes(key))) {
-      syncTray(state);
+      drawTray(state.tray);
       syncNote(state, view(state, ctx()));
       syncSend();
       paintAll();
@@ -2130,8 +2077,8 @@ function boot() {
     syncReply(state, screen);
     add.hidden = state.draftPage !== null;
     add.disabled = screen.composer.locked;
-    if (add.hidden || add.disabled || screen.gate) closeAttach();
-    syncTray(state);
+    if (add.hidden || add.disabled || screen.gate) plusMenu.close();
+    drawTray(state.tray);
     paintAll();
 
     // A live answer never pulls a reader who scrolled up, and a long one is walked down rather than jumped to.
@@ -2156,7 +2103,7 @@ function boot() {
       placePicker(panel);
     }
 
-    // A question waiting for its files is kept, so closing the app before it is sent does not lose its text.
+    // A question waiting for its files is kept, so a reload before it is sent does not lose its text.
     const waiting = state.pending?.uploading === true ? state.pending.clientId : null;
     if (waiting !== waitKept) {
       waitKept = waiting;
@@ -2325,10 +2272,10 @@ function boot() {
     const { action, id } = target.dataset;
     if (action === 'select') chat.select(id);
     else if (action === 'attach') {
-      if (attachOpen()) closeAttach();
-      else openAttach();
+      if (plusMenu.isOpen()) plusMenu.close();
+      else plusMenu.open();
     } else if (action === 'attach-photo' || action === 'attach-file' || action === 'attach-camera') {
-      closeAttach();
+      plusMenu.close();
       add.focus({ preventScroll: true });
       pickers[action.slice('attach-'.length)].click();
     } else if (action === 'file-remove') chat.removeFile(id);
@@ -2418,8 +2365,8 @@ function boot() {
     }
     if (origin.closest('.pick, .acts, .moremenu, .popmenu') !== null && origin.closest('button') === null) return;
     const target = origin.closest('[data-action]');
-    if (attachOpen() && origin.closest('.popmenu') === null && target?.dataset.action !== 'attach') {
-      closeAttach();
+    if (plusMenu.isOpen() && origin.closest('.popmenu') === null && target?.dataset.action !== 'attach') {
+      plusMenu.close();
       // As with the other menus: a tap on a bubble only closes this one.
       if (target?.dataset.action === 'select') return;
     }
@@ -2442,25 +2389,7 @@ function boot() {
     }
   });
   document.addEventListener('keydown', (event) => {
-    if (attachOpen() && event.key === 'Escape') {
-      closeAttach();
-      add.focus({ preventScroll: true });
-      return;
-    }
-    // Tab leaves the menu for what follows the plus; the arrows, Home and End move in it.
-    if (attachOpen() && event.key === 'Tab') {
-      if (attach.contains(document.activeElement)) add.focus({ preventScroll: true });
-      closeAttach();
-    }
-    if (attachOpen() && ['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key) && (attach.contains(event.target) || event.target === add)) {
-      const items = attachItems();
-      const at = items.indexOf(event.target);
-      const step = event.key === 'ArrowDown' ? 1 : -1;
-      const next = event.key === 'Home' || (at < 0 && step === 1) ? 0 : event.key === 'End' || at < 0 ? items.length - 1 : (at + step + items.length) % items.length;
-      event.preventDefault();
-      items[next].focus({ preventScroll: true });
-      return;
-    }
+    if (plusMenu.key(event)) return;
     if (event.key === 'Escape') {
       if (chat.state.sheet !== null) {
         chat.closeSheet();
@@ -2541,9 +2470,6 @@ function boot() {
   globalThis.addEventListener?.('pageshow', (event) => {
     if (event.persisted === true) takeDraft(storage);
   });
-
-  // Camera asks the device for a new picture, which only one held in the hand can give.
-  attach.querySelector('[data-action="attach-camera"]').hidden = globalThis.matchMedia?.('(pointer:coarse)').matches !== true;
 
   void loadChat();
   chat.freeRoom();
