@@ -44,9 +44,9 @@ export function applyTheme(webApp) {
  * is 0 for a network failure and the body null when it is not JSON.
  */
 export function caller(initData) {
-  return async (path, fields) => {
+  return async (path, fields, signal) => {
     try {
-      const response = await fetch(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ initData, ...fields }) });
+      const response = await fetch(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ initData, ...fields }), signal });
       let body = null;
       try {
         body = await response.json();

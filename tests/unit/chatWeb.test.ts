@@ -1421,14 +1421,14 @@ describe('chat shell', () => {
     expect(res.status).toBe(404);
   });
 
-  it('serves the shell with the page CSP and no-store', async () => {
+  it('serves the shell with the page CSP, blob pictures allowed, and no-store', async () => {
     const { port } = await start({ siteDir: siteDir(true) });
 
     const res = await send(port, 'GET', '/app', null);
 
     expect(res.status).toBe(200);
     expect(res.body).toBe('<!doctype html><title>Rais</title>');
-    expect(res.headers['content-security-policy']).toBe(PAGE_CSP);
+    expect(res.headers['content-security-policy']).toBe(PAGE_CSP.replace("img-src 'self' data:", "img-src 'self' data: blob:"));
     expect(res.headers['cache-control']).toBe('no-store');
   });
 

@@ -29,6 +29,8 @@ export interface OpenOptions {
   authDate?: string;
   /** A mouse rather than a finger. */
   finePointer?: boolean;
+  /** A finger: the device can take a new picture. */
+  coarsePointer?: boolean;
   /** The height Telegram reports. */
   telegramHeight?: number;
   /** The visual viewport: its height and pinch zoom scale. */
@@ -107,17 +109,20 @@ export async function openPage(shell: Shell, options: OpenOptions = {}) {
   vi.stubGlobal('Element', FakeElement);
   vi.stubGlobal('HTMLElement', FakeElement);
   vi.stubGlobal('HTMLAnchorElement', FakeElement);
-  vi.stubGlobal('matchMedia', (query: string) => ({ matches: query.includes('pointer:fine') && options.finePointer === true, addEventListener() {}, removeEventListener() {} }));
+  vi.stubGlobal('matchMedia', (query: string) => ({ matches: (query.includes('pointer:fine') && options.finePointer === true) || (query.includes('pointer:coarse') && options.coarsePointer === true), addEventListener() {}, removeEventListener() {} }));
   vi.stubGlobal('getComputedStyle', () => ({ maxHeight: '144px', scrollPaddingTop: '0px' }));
   vi.stubGlobal('performance', { now: () => Date.now() });
   vi.stubGlobal('requestAnimationFrame', (run: (at: number) => void) => setTimeout(() => run(Date.now()), 16));
   vi.stubGlobal('cancelAnimationFrame', (frame: ReturnType<typeof setTimeout>) => clearTimeout(frame));
   vi.stubGlobal('navigator', { language: 'en-US' });
-  vi.stubGlobal('fetch', (url: string, init: { body: string }) => {
+  vi.stubGlobal('fetch', (url: string, init: { body: string; signal?: AbortSignal }) => {
     requests.push({ path: url, body: JSON.parse(init.body) as unknown });
     const queue = queues.get(url) ?? [];
     const next = (queue.length > 1 ? queue.shift() : queue[0]) ?? { status: 500, body: null };
-    return Promise.resolve(next).then((reply) => ({ status: reply.status, json: () => Promise.resolve(reply.body) }));
+    const answered = Promise.resolve(next).then((reply) => ({ status: reply.status, json: () => Promise.resolve(reply.body) }));
+    // As the real fetch does, a call whose signal aborts before its answer rejects.
+    const aborted = new Promise<never>((_, reject) => init.signal?.addEventListener('abort', () => reject(new Error('aborted'))));
+    return Promise.race([answered, aborted]);
   });
 
   vi.resetModules();

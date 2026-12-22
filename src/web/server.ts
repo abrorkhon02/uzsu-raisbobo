@@ -11,8 +11,9 @@ import { isPageId, PAGE_DAYS } from '../pages/answerPages';
 import { verifyInitData } from '../pages/initData';
 import { mayOpenPage, openAnswerPage, type PageGate } from '../pages/pageAccess';
 import type { Store } from '../store/types';
-import { createChatApi, type ChatAction, type ChatApi, type ChatDeps } from './chat';
+import { createChatApi, type ChatAction, type ChatApi, type ChatDeps, type ChatOutcome } from './chat';
 import { detailsCall, type DetailsAction } from './details';
+import type { UploadOutcome } from './files';
 import { homePage, type HomePage } from './home';
 import { PAGES, privacyPage } from './pages';
 
@@ -51,6 +52,9 @@ export interface PagesDeps {
 /** The answer page shell: allows Telegram's script and framing, and nothing else beyond its own origin. */
 export const PAGE_CSP =
   "default-src 'none'; script-src 'self' https://telegram.org; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors https://web.telegram.org https://*.telegram.org";
+
+/** The chat page's policy: the page's, plus the blob URLs under which it shows the pictures a person chose. */
+const CHAT_CSP = PAGE_CSP.replace("img-src 'self' data:", "img-src 'self' data: blob:");
 
 const PAGE_API_MAX_BODY_BYTES = 16 * 1024;
 const RATE_LIMIT_PER_MINUTE = 60;
@@ -221,12 +225,12 @@ async function pageApiReply(id: string, request: IncomingMessage, pages: PagesDe
   });
 }
 
-const CHAT_ACTIONS: ReadonlySet<string> = new Set<ChatAction>(['send', 'history', 'targets', 'post', 'react']);
+const CHAT_ACTIONS: ReadonlySet<string> = new Set<ChatAction | 'upload'>(['send', 'history', 'targets', 'post', 'react', 'unload', 'upload']);
 
 /** The chat action of a /api/chat/<action> URL, or null for any other path. */
-function matchChat(pathname: string): ChatAction | null {
+function matchChat(pathname: string): ChatAction | 'upload' | null {
   const match = /^\/api\/chat\/([a-z]+)$/.exec(pathname);
-  return match !== null && CHAT_ACTIONS.has(match[1]!) ? (match[1] as ChatAction) : null;
+  return match !== null && CHAT_ACTIONS.has(match[1]!) ? (match[1] as ChatAction | 'upload') : null;
 }
 
 const DETAILS_ACTIONS: ReadonlySet<string> = new Set<DetailsAction>(['get', 'save']);
@@ -242,6 +246,8 @@ interface CallReply {
   reply: Reply;
   userId?: number;
   count?: number;
+  /** An uploaded file: what it is and why it was refused, never its name or id. */
+  file?: { kind?: string; bytes?: number; pages?: number; state?: string; reason?: string };
 }
 
 /**
@@ -271,13 +277,49 @@ async function chatApiReply(action: ChatAction, request: IncomingMessage, chat: 
   const call = await signedCall(request, chat, limiter);
   if ('reply' in call) return call;
   const { userId } = call;
-  const outcome = await api.handle(action, userId, call.fields);
-  if (outcome.kind === 'refused') return { reply: jsonReply(403, NOT_AVAILABLE_BODY), userId };
-  if (outcome.kind === 'details') return { reply: jsonReply(409, { state: 'details' }), userId };
-  if (outcome.kind === 'limited') return { reply: jsonReply(429, { state: 'rate_limited', notice: 'limit' }), userId };
-  if (outcome.kind === 'bad_request') return { reply: jsonReply(400, { state: 'bad_request' }), userId };
-  if (outcome.kind === 'partial') return { reply: jsonReply(200, { state: 'partial' }), userId, count: outcome.count };
-  return { reply: jsonReply(200, outcome.body), userId, ...(outcome.count === undefined ? {} : { count: outcome.count }) };
+  return outcomeReply(await api.handle(action, userId, call.fields), userId);
+}
+
+/** The one mapping from what a chat call or an upload came to, to its answer. */
+function outcomeReply(outcome: ChatOutcome | UploadOutcome, userId: number): CallReply {
+  switch (outcome.kind) {
+    case 'ok': {
+      const reply = jsonReply(200, outcome.body);
+      if ('file' in outcome) return { reply, userId, file: outcome.file };
+      return { reply, userId, ...(outcome.count === undefined ? {} : { count: outcome.count }) };
+    }
+    case 'partial':
+      return { reply: jsonReply(200, { state: 'partial' }), userId, count: outcome.count };
+    case 'bad_request':
+      return { reply: jsonReply('status' in outcome ? outcome.status : 400, { state: 'bad_request' }), userId };
+    case 'refused':
+      return { reply: jsonReply(403, NOT_AVAILABLE_BODY), userId };
+    case 'details':
+      return { reply: jsonReply(409, { state: 'details' }), userId };
+    case 'files_gone':
+      return { reply: jsonReply(410, { state: 'files_gone' }), userId };
+    case 'file_refused': {
+      const body = { state: 'file_refused', ...outcome.refusal };
+      return { reply: jsonReply(422, body), userId, file: body };
+    }
+    case 'limited':
+      return { reply: jsonReply(429, { state: 'rate_limited', notice: 'limit' }), userId };
+    case 'busy':
+      return { reply: jsonReply(503, { state: 'busy' }), userId };
+  }
+}
+
+/** One file upload: the sign-in comes in a header, since the body is the file, and everything is decided before the body is read. */
+async function uploadReply(request: IncomingMessage, chat: ChatDeps, api: ChatApi, limiter: RateLimiter): Promise<CallReply> {
+  const now = chat.now ?? (() => new Date());
+  if (!limiter.allow(clientKey(request), now().getTime())) return { reply: jsonReply(429, { state: 'rate_limited' }) };
+  const { headers } = request;
+  const header = (name: string): string | undefined => (typeof headers[name] === 'string' ? headers[name] : undefined);
+  const user = verifyInitData(header('x-init-data') ?? '', chat.botToken, now());
+  if (user === null) return { reply: jsonReply(403, NOT_AVAILABLE_BODY) };
+  const { userId } = user;
+  const input = { contentType: headers['content-type'], contentLength: headers['content-length'], fileId: header('x-file-id'), name: header('x-file-name'), body: request };
+  return outcomeReply(await api.upload(userId, input), userId);
 }
 
 /** One details form call. */
@@ -336,7 +378,8 @@ async function chatShellReply(match: NonNullable<ReturnType<typeof matchChatShel
   if (match.route === 'chatShell') {
     const shell = await siteFile(path.join(dir, match.file));
     if (shell === null) return { status: 404, body: PAGES.notFound() };
-    return { status: 200, body: shell, headers: { 'content-security-policy': PAGE_CSP, 'cache-control': 'no-store' } };
+    const policy = match.file === 'index.html' ? CHAT_CSP : PAGE_CSP;
+    return { status: 200, body: shell, headers: { 'content-security-policy': policy, 'cache-control': 'no-store' } };
   }
   const name = CHAT_ASSET_NAME.exec(match.name);
   const type = name === null ? undefined : CHAT_ASSET_TYPES[name[1]!];
@@ -349,6 +392,17 @@ async function chatShellReply(match: NonNullable<ReturnType<typeof matchChatShel
     contentType: type,
     headers: { 'content-security-policy': PAGE_CSP, 'cache-control': 'public, max-age=31536000, immutable' },
   };
+}
+
+/**
+ * Answers an upload whose body is still arriving. The answer goes out whole at once, and the rest of the body is thrown
+ * away until the sender stops: closing the connection with unread bytes resets it, and nginx could lose the answer.
+ */
+function answerEarly(request: IncomingMessage, response: ServerResponse, body: string | Buffer): void {
+  response.setHeader('content-length', Buffer.byteLength(body));
+  response.write(body);
+  request.once('close', () => response.end());
+  request.resume();
 }
 
 /** The route of an answer page URL and its id, or for an asset its file name. */
@@ -433,7 +487,7 @@ export function createWebHandler(
   const handle = async (request: IncomingMessage, response: ServerResponse): Promise<void> => {
     let route: Route | undefined;
     let pageId: string | undefined;
-    let chatCall: { action: ChatAction | DetailsAction; userId?: number; count?: number } | undefined;
+    let chatCall: ({ action: ChatAction | 'upload' | DetailsAction } & Omit<CallReply, 'reply'>) | undefined;
     let reply: Reply;
     try {
       const url = new URL(request.url ?? '/', 'http://localhost');
@@ -452,7 +506,11 @@ export function createWebHandler(
         else if (request.method !== 'POST') reply = { ...jsonReply(405, { state: 'method_not_allowed' }), headers: { allow: 'POST', 'cache-control': 'no-store' } };
         else {
           const { reply: answered, ...logged } =
-            chatAction !== null ? await chatApiReply(chatAction, request, options.chat, chatApi, limiter) : await detailsApiReply(detailsAction!, request, options.chat, limiter);
+            chatAction === 'upload'
+              ? await uploadReply(request, options.chat, chatApi, limiter)
+              : chatAction !== null
+                ? await chatApiReply(chatAction, request, options.chat, chatApi, limiter)
+                : await detailsApiReply(detailsAction!, request, options.chat, limiter);
           reply = answered;
           chatCall = { action, ...logged };
         }
@@ -492,9 +550,11 @@ export function createWebHandler(
     if (route === 'start' || route === 'callback') response.setHeader('cache-control', 'no-store');
     for (const [name, value] of Object.entries(reply.headers ?? {})) response.setHeader(name, value);
     response.setHeader('content-type', reply.contentType ?? 'text/html; charset=utf-8');
-    response.end(reply.body);
+    if (chatCall?.action === 'upload' && !request.complete && !request.destroyed) answerEarly(request, response, reply.body);
+    else response.end(reply.body);
     if (route === 'chatApi' && chatCall !== undefined) {
-      logger.info({ event: 'chat_request', ...chatCall, status: reply.status }, 'chat request');
+      const { file, ...call } = chatCall;
+      logger.info({ event: 'chat_request', ...call, ...file, status: reply.status }, 'chat request');
     } else if (route === 'detailsApi' && chatCall !== undefined) {
       logger.info({ event: 'details_request', ...chatCall, status: reply.status }, 'details request');
     } else if (route === 'page' || route === 'pageApi') {
@@ -509,6 +569,25 @@ export function createWebHandler(
       if (!response.writableEnded) response.destroy();
     });
   };
+}
+
+/** How long an upload may take: 20 MB over a slow phone connection. */
+const UPLOAD_TIMEOUT_MS = 5 * 60_000;
+const BODY_TIMEOUT_MS = 15_000;
+
+function bodyTimeOf(request: IncomingMessage): number {
+  const url = request.url ?? '/';
+  const base = 'http://localhost';
+  return URL.canParse(url, base) && matchChat(new URL(url, base).pathname) === 'upload' ? UPLOAD_TIMEOUT_MS : BODY_TIMEOUT_MS;
+}
+
+/** Ends a request whose body has not arrived within `ms`. */
+function limitBodyTime(request: IncomingMessage, ms: number): void {
+  const timer = setTimeout(() => {
+    if (!request.complete) request.destroy();
+  }, ms);
+  timer.unref();
+  request.once('close', () => clearTimeout(timer));
 }
 
 export interface WebServer {
@@ -526,8 +605,13 @@ export async function startWebServer(options: WebOptions & { port: number }): Pr
     logError(options.logger, error, 'home_page_unavailable');
     home = null;
   }
-  const server: Server = createServer(createWebHandler(options, home));
-  server.requestTimeout = 15_000;
+  const handler = createWebHandler(options, home);
+  const server: Server = createServer((request, response) => {
+    limitBodyTime(request, bodyTimeOf(request));
+    handler(request, response);
+  });
+  // Node has one limit for all requests and checks it only every 30 seconds; limitBodyTime ends each request at its own.
+  server.requestTimeout = 0;
   server.headersTimeout = 10_000;
   server.on('clientError', (_error, socket) => {
     if (socket.writable) socket.end('HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n');

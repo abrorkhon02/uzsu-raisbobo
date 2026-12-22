@@ -72,7 +72,10 @@ describe('chat and the details form', () => {
 
     const again = await openPage('index.html', launch);
     expect(again.navigations).toEqual([]);
-    expect(again.requests).toEqual([{ path: '/api/chat/history', body: { initData: 'query_id=TEST' } }]);
+    expect(again.requests).toEqual([
+      { path: '/api/chat/history', body: { initData: 'query_id=TEST' } },
+      { path: '/api/chat/unload', body: { initData: 'query_id=TEST' } },
+    ]);
   });
 
   it('opens the form again when the group link is opened again in the same browser tab', async () => {

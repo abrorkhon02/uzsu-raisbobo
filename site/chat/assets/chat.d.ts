@@ -19,6 +19,27 @@ export interface ChatRow {
   /** A confirmation card: no reaction is offered on it. */
   card?: boolean;
   local?: boolean;
+  /** The id a question of this visit had on the page before the server gave it its own. */
+  localId?: string;
+  /** The files of a question; a stored one has their names only. */
+  files?: ChatFile[];
+}
+
+/** A chosen file, or the name a stored question kept of one. */
+export interface ChatFile {
+  kind: 'image' | 'pdf' | 'other';
+  name: string;
+  format: string;
+  status: 'up' | 'ready' | 'error' | 'gone' | 'stored';
+  key?: string;
+  size?: number;
+  pages?: number;
+  progress?: number;
+  /** The id the page gave a chosen file, under which it goes up. */
+  fileId?: string;
+  /** The object URL of a chosen picture, while the chat holds it. */
+  url?: string;
+  error?: string;
 }
 
 export interface ChatSheet {
@@ -45,8 +66,12 @@ export interface ChatState {
   hasMore: boolean;
   olderBusy: boolean;
   olderFailed: boolean;
-  pending: { clientId: string; text: string; pageId?: string; reply?: ChatReplyRef } | null;
-  failed: { clientId: string; text: string; localId: string; pageId?: string; reply?: ChatReplyRef } | null;
+  /** The send under way; `localId` names its bubble, which holds its files, and `uploading` while the question waits for them. */
+  pending: { clientId: string; text: string; pageId?: string; reply?: ChatReplyRef; localId: string; uploading?: boolean } | null;
+  /** The files of the composer: going up, waiting for their question, or refused. */
+  tray: ChatFile[];
+  /** With `withTray` its files are in the tray, and a retry takes them along. */
+  failed: { clientId: string; text: string; localId: string; withTray?: boolean; pageId?: string; reply?: ChatReplyRef } | null;
   limit: boolean;
   draft: { text: string } | null;
   /** The answer page the composer's kept follow-up belongs to. */
@@ -78,7 +103,9 @@ export interface ChatReply {
 
 export interface ChatApi {
   history(before?: { at: string; id: number | string }): Promise<ChatReply>;
-  send(text: string, clientId: string, pageId?: string, reply?: ChatReplyRef): Promise<ChatReply>;
+  send(text: string, clientId: string, pageId?: string, reply?: ChatReplyRef, fileIds?: string[]): Promise<ChatReply>;
+  unload(fileId?: string): Promise<ChatReply>;
+  upload(blob: Blob, fileId: string, name: string, onProgress: (part: number) => void): { done: Promise<ChatReply>; abort(): void };
   targets(): Promise<ChatReply>;
   post(answerId: number | string, targetChatId: number): Promise<ChatReply>;
   react(messageId: number, emoji: string | null): Promise<ChatReply>;
@@ -91,6 +118,12 @@ export interface ChatController {
   loadOlder(): Promise<void>;
   send(text: string, pageId?: string | null): Promise<void>;
   retry(): Promise<void>;
+  freeRoom(): void;
+  addFiles(chosen: Blob[], options?: { pasted?: boolean }): void;
+  removeFile(key: string): void;
+  cancelFile(key: string): void;
+  unsent(): { text: string; reply: ChatReplyDraft | null; pageId: null } | null;
+  onUpload(listener: (type: 'start' | 'progress' | 'done', value?: unknown) => void): () => void;
   select(id: number | string): void;
   startReply(id: number | string, text?: string): void;
   startQuote(id: number | string, text: string): void;
@@ -134,7 +167,7 @@ export interface Screen {
 export const AVATAR_SRC: string;
 /** The longest quote a reply carries, after trimming. */
 export const MAX_QUOTE_CHARS: number;
-export function createChat(deps: { api: ChatApi; newId: () => string; now: () => Date }): ChatController;
+export function createChat(deps: { api: ChatApi; newId: () => string; now: () => Date; urls?: { createObjectURL(blob: Blob): string; revokeObjectURL(url: string): void }; fits?: (text: string) => boolean }): ChatController;
 export function view(state: ChatState, ctx: ViewContext): Screen;
 export function formatStamp(iso: string, ctx: ViewContext): string;
 export function titleOf(markdown: string): string;

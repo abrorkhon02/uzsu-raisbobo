@@ -48,16 +48,34 @@ function assetsNamedBy(source: string): string[] {
   return [...source.matchAll(/\/app\/assets\/([A-Za-z0-9._-]+?)(?:\?v=[0-9a-f]{12})?["'`)\s]/g)].map((match) => match[1]!);
 }
 
+const CHAT_CSP =
+  "default-src 'none'; script-src 'self' https://telegram.org; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; frame-ancestors https://web.telegram.org https://*.telegram.org";
+
 describe('chat shell assets', () => {
-  it('serves the shell under the page policy with every script a file and no inline script', async () => {
+  it('serves the shell under the chat policy with every script a file and no inline script', async () => {
     const res = await send(await start(), 'GET', '/app', null);
 
     expect(res.status).toBe(200);
-    expect(res.headers['content-security-policy']).toBe(PAGE_CSP);
+    expect(res.headers['content-security-policy']).toBe(CHAT_CSP);
     expect(res.headers['cache-control']).toBe('no-store');
     expect(res.body.match(/<script\b[^>]*>/g)).toEqual(['<script src="https://telegram.org/js/telegram-web-app.js">', expect.stringMatching(/^<script type="module" src="\/app\/assets\/chat\.js\?v=[0-9a-f]{12}">$/)]);
     expect(res.body).not.toMatch(/<script(?![^>]*\ssrc=)[^>]*>/);
     expect(res.body).not.toMatch(/\son[a-z]+=/);
+  });
+
+  it('lets only the chat page show blob pictures: the details page and the assets keep the page policy', async () => {
+    const port = await start();
+
+    const chat = await send(port, 'GET', '/app', null);
+    const details = await send(port, 'GET', '/app/details', null);
+    const script = await send(port, 'GET', '/app/assets/files.js', null);
+
+    expect([chat, details, script].map((res) => [res.status, /img-src[^;]*/.exec(String(res.headers['content-security-policy']))?.[0]])).toEqual([
+      [200, "img-src 'self' data: blob:"],
+      [200, "img-src 'self' data:"],
+      [200, "img-src 'self' data:"],
+    ]);
+    expect(PAGE_CSP).toContain("img-src 'self' data:;");
   });
 
   it('serves every file the shell, the script and the stylesheet name, each with its type and the page policy', async () => {
@@ -72,7 +90,7 @@ describe('chat shell assets', () => {
     ]);
 
     expect([...named].sort()).toEqual(['chat.css', 'chat.js', 'details.css', 'details.js', 'rais-avatar.png']);
-    for (const [file, type] of [['chat.css', 'text/css; charset=utf-8'], ['chat.js', 'text/javascript; charset=utf-8'], ['rais-avatar.png', 'image/png'], ['markdown.js', 'text/javascript; charset=utf-8'], ['handoff.js', 'text/javascript; charset=utf-8'], ['common.js', 'text/javascript; charset=utf-8'], ['details.css', 'text/css; charset=utf-8'], ['details.js', 'text/javascript; charset=utf-8']] as const) {
+    for (const [file, type] of [['chat.css', 'text/css; charset=utf-8'], ['chat.js', 'text/javascript; charset=utf-8'], ['rais-avatar.png', 'image/png'], ['files.js', 'text/javascript; charset=utf-8'], ['markdown.js', 'text/javascript; charset=utf-8'], ['handoff.js', 'text/javascript; charset=utf-8'], ['common.js', 'text/javascript; charset=utf-8'], ['details.css', 'text/css; charset=utf-8'], ['details.js', 'text/javascript; charset=utf-8']] as const) {
       const res = await send(port, 'GET', `/app/assets/${file}`, null);
       expect([file, res.status, res.headers['content-type'], res.headers['content-security-policy']]).toEqual([file, 200, type, PAGE_CSP]);
       expect(res.body).toBe(readFileSync(path.join(CHAT_ASSETS, file), 'utf8'));

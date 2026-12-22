@@ -268,6 +268,13 @@ export const PATCH_NOTES: readonly PatchNote[] = [
       'Now and then Rais puts one on your message too.',
     ],
   },
+  {
+    id: '2026-12-22-5',
+    version: '0.22',
+    date: '2026-12-22',
+    title: 'Files in the chat',
+    items: ['You can now add photos, PDFs and GIFs to a question in the Rais chat, up to five at once.'],
+  },
 ];
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] as const;
