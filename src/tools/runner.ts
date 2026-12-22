@@ -113,6 +113,8 @@ export interface ToolOutcome {
   codeFixed?: true;
   /** A file the tool opened: it joins the files of the turn. */
   file?: AttachedFile;
+  /** What the tool changed at once, without a card, as words that follow "Already done: "; no text a person wrote is in it. */
+  changed?: string;
   /** A fixed line that ends the turn as the whole reply, bypassing the model's wording of the refusal. */
   fixedReply?: string;
 }
@@ -384,8 +386,20 @@ const MEET_LINK_NOT_SEEN = 'That Meet link is not in any message here that can b
 const EVENT_UNREADABLE = 'Google did not answer clearly about that meeting. Try again in a moment. Nothing was changed.';
 /** Said on the card and in the result of a meeting created with nobody invited. */
 const NO_ONE_INVITED = 'No one is invited.';
-/** Words that name the United Kingdom, in any case. */
-const NAMES_THE_UK = /\b(?:uk|u\.k\.|united kingdom|britain|england)(?![\w])/i;
+/** Said with the code-built lines on steps a batch card leaves off, which code puts in front of the answer. */
+const STEPS_NOTE_ADDED =
+  'The lines in not_on_card are added in front of your answer by the bot. Do not mention them: write nothing about steps that are not on the card, did not fit or were not done, how many they are, or how many steps a card holds. Something you did not put in the call yourself still gets its own "Not done:" line.';
+/** Words that name the United Kingdom or London in English, German, Russian and Uzbek, with their case endings. */
+const NAMES_THE_UK = new RegExp(
+  `(?<![\\p{L}\\p{N}_])(?:${[
+    'u\\.k\\.',
+    '(?:uk|united kingdom|(?:buyuk )?britaniya|angliya|birlashgan qirollik|london)(?:-?(?:da|dagi|dan|ga|ning|ni))?',
+    '(?:great )?britain|england',
+    'gro(?:ß|ss)britanniens?|vereinigte[ns]? königreichs?|englands|londons',
+    '(?:велико)?британи(?:я|и|ю|ей)|англи(?:я|и|ю|ей)|соедин[её]нн\\p{L}+ королевств\\p{L}*|лондон(?:а|е|у|ом)?',
+  ].join('|')})(?![\\p{L}\\p{N}_])`,
+  'iu',
+);
 /** What the answer does with the sentence naming the people of a leadership group. */
 const GROUP_NOTE_RULE = 'Say "group_note" to the person as written, so they know who is invited; name nobody else as part of that group.';
 /** What a result says about the waiting cards the posted card took the place of, which earlier messages still show as waiting. */
@@ -1350,7 +1364,7 @@ export class ToolRunner {
     const askAccess = context.placement.chatId < 0 ? { fresh: false, inChat: true } : { fresh: false };
     if (replied !== null && target.chatId === replied.chatId && target.messageId === replied.messageId) {
       if ((await memory.forget(asker, askedIn, target.chatId, target.messageId, askAccess)) !== 'forgotten') throw new ToolInputError(FORGET_NOT_FOUND);
-      return ok({ status: 'forgotten' });
+      return { ...ok({ status: 'forgotten' }), changed: 'the message was deleted from my memory' };
     }
     if (context.tier === 'member') throw new ToolInputError(FORGET_BY_REPLY);
     const message = await memory.forgettable(asker, askedIn, target.chatId, target.messageId);
@@ -1705,7 +1719,7 @@ export class ToolRunner {
       const by = context.tier === 'exec' && target.chatId === chatId && chatId < 0 ? null : askerId;
       if (by === null && !(await this.options.actions.execNow(askerId, chatId))) throw new ToolInputError('You can no longer do this from this chat. Nothing was canceled.');
       if (!(await store.cancelChatReminder(target.id, by))) throw new ToolInputError('That reminder is no longer active. Nothing was canceled.');
-      return ok({ status: 'canceled', id: shortReminderId(target), text: target.text });
+      return { ...ok({ status: 'canceled', id: shortReminderId(target), text: target.text }), changed: `the reminder for ${cardDateTime(target.dueAt)} was cancelled` };
     }
 
     const reminder = input as ToolInput<'set_reminder'>;
@@ -1745,7 +1759,7 @@ export class ToolRunner {
       throw new ToolInputError(`This person already has ${cap} active private reminders. Cancel one first. Nothing was set.`);
     }
     const saved = await store.createChatReminder({ chatId: askerId, threadId: null, createdBy: askerId, createdByTier: context.tier, text: reminder.text, dueAt: due, repeat, createdAt: now });
-    return ok({
+    const result = ok({
       status: 'set',
       id: shortReminderId(saved),
       due: berlinDateTime(due),
@@ -1754,6 +1768,7 @@ export class ToolRunner {
       arrives: chatId < 0 ? 'as a private message from you' : 'here, in this chat',
       ...(chatId < 0 ? { note: 'It comes by private message: the person must have started Rais in private. Say so.' } : {}),
     });
+    return { ...result, changed: `your private reminder for ${cardDateTime(due)} is set` };
   }
 
   /** Why a private chat sets no reminder for a team, with the groups an exec can ask in: those Telegram says they are in now. */
@@ -2493,11 +2508,12 @@ export class ToolRunner {
         asked.push({ name: person.name, topic: target.topicName, threadId: target.threadId, messageId, issues: message.issues.map((issue) => issue.identifier) });
       }
     }
-    return ok({
+    const result = ok({
       asked,
       skipped,
       ...(truncated > 0 ? { truncated: `${truncated} more issues matched and were not asked (at most ${MAX_STATUS_ROUND_ISSUES} per round).` } : {}),
     });
+    return asked.length === 0 ? result : { ...result, changed: `the status round was sent, ${asked.length} ${asked.length === 1 ? 'message' : 'messages'}` };
   }
 
   private sendAsk(chatId: number, html: string, threadId: number): Promise<number> {
@@ -2594,7 +2610,7 @@ export class ToolRunner {
     if (cards) {
       cards.notes = [...(cards.notes ?? []), ...notes];
       if (left > 0) cards.stepsLeft = [...(cards.stepsLeft ?? []), left];
-      return ok({ ...result, note: 'The reply already starts with these lines; write nothing about them.' });
+      return ok({ ...result, note: STEPS_NOTE_ADDED });
     }
     return ok({ ...result, note: 'Tell the person these lines as they are.' });
   }

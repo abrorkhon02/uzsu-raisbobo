@@ -176,6 +176,31 @@ describe('exec reads of members, projects and views', () => {
   });
 });
 
+describe('what the model is told about keeping things', () => {
+  const systemOf = (h: Harness): string => JSON.stringify(h.model.requests[0]!.system);
+
+  it.each([
+    ['an exec', () => privateText(TG.amina, 'please')],
+    ['an officer', () => groupText(OFFICER, GROUP_ID, `${BOT_MENTION} please`)],
+    ['a member', () => privateText(TG.member, 'please')],
+  ] as const)('forbids saying that something is noted when no tool saved it: %s', async (_, asks) => {
+    const { h } = await setup();
+    h.model.script(text('Nothing is tracked yet.'));
+    await h.send(asks());
+
+    expect(systemOf(h)).toContain('never say that something is noted, saved, remembered, added or tracked, in any language, unless a tool did it in this turn');
+    expect(systemOf(h)).toContain('say plainly that nothing is tracked yet');
+  });
+
+  it('tells an exec turn to put clear action items on one card at once', async () => {
+    const { h } = await setup();
+    h.model.script(text('Nothing is tracked yet.'));
+    await h.send(privateText(TG.amina, 'please'));
+
+    expect(systemOf(h)).toContain('call linear_batch at once with one create step per item, never offer to do it or ask whether to');
+  });
+});
+
 describe('officer reads of members, projects and views are scoped to their teams', () => {
   it('shows an own team and answers another team as not theirs', async () => {
     const { h } = await setup();

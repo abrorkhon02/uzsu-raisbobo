@@ -1184,7 +1184,15 @@ describe('invitees by name', () => {
   it.each([
     ['the words name the UK', 'set up a call with the uk people', 'Planning', '9 Nov 2026, 10:00 Berlin (09:00 UK)'],
     ['the title names the UK', 'set up a call', 'UK plans', '9 Nov 2026, 10:00 Berlin (09:00 UK)'],
+    ['the words name London', 'set up a call for the London trip', 'Planning', '9 Nov 2026, 10:00 Berlin (09:00 UK)'],
+    ['German words name the UK', 'ein Treffen mit dem Team in Großbritannien', 'Planning', '9 Nov 2026, 10:00 Berlin (09:00 UK)'],
+    ['German words name the United Kingdom', 'ein Treffen mit dem Vereinigten Königreich', 'Planning', '9 Nov 2026, 10:00 Berlin (09:00 UK)'],
+    ['Russian words name the UK', 'созвон с командой из Великобритании', 'Planning', '9 Nov 2026, 10:00 Berlin (09:00 UK)'],
+    ['Russian words name London', 'созвон с ребятами в Лондоне', 'Planning', '9 Nov 2026, 10:00 Berlin (09:00 UK)'],
+    ['Uzbek words name the UK', 'Buyuk Britaniyadagi jamoa bilan uchrashuv', 'Planning', '9 Nov 2026, 10:00 Berlin (09:00 UK)'],
+    ['an Uzbek ending follows UK', 'UKdagi jamoa bilan uchrashuv', 'Planning', '9 Nov 2026, 10:00 Berlin (09:00 UK)'],
     ['nothing names the UK', 'set up a call about Ukraine', 'Planning', '9 Nov 2026, 10:00 Berlin ·'],
+    ['Russian words name the English language', 'созвон про урок английского', 'Planning', '9 Nov 2026, 10:00 Berlin ·'],
   ])('shows the UK time beside Berlin when %s, with no register entry of the UK', async (_case, words, title, shown) => {
     const r = await rig();
     r.h.model.script(tool('create_meeting', { title, start: START }), text('On it.'));

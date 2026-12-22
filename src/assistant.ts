@@ -6,7 +6,7 @@ import { berlinClockLabel, berlinDate, berlinDateTime, type Clock } from './cloc
 import { DEFAULT_MODEL, EXEC_MAX_TOKENS } from './config';
 import { line, memberCappedLine } from './copy';
 import { logError, type Logger } from './logger';
-import { transcript, type ChatMemory, type ContextLine, type RecalledMessage, type WindowKey, OWN_MARK } from './memory/chatMemory';
+import { indentLaterLines, transcript, type ChatMemory, type ContextLine, type RecalledMessage, type WindowKey, OWN_MARK } from './memory/chatMemory';
 import { ContextBrief } from './memory/contextBrief';
 import type { MailAccess, MailChat } from './mail/access';
 import type { ModelClient } from './model/client';
@@ -278,7 +278,7 @@ async function markStatusAnswered(facts: TurnFacts | undefined): Promise<void> {
   await mark();
 }
 
-const recallLine = (hit: RecalledMessage, markOwn: boolean): string => `[${berlinDateTime(hit.date)} ${hit.chatTitle ?? (hit.chatId > 0 ? 'private chat' : 'group')}, ${hit.senderName}${markOwn && hit.own ? OWN_MARK : ''}] ${hit.text}`;
+const recallLine = (hit: RecalledMessage, markOwn: boolean): string => `[${berlinDateTime(hit.date)} ${hit.chatTitle === null ? (hit.chatId > 0 ? 'private chat' : 'group') : JSON.stringify(hit.chatTitle)}, ${hit.senderName}${markOwn && hit.own ? OWN_MARK : ''}] ${indentLaterLines(hit.text)}`;
 
 export class Assistant {
   private readonly limiter = new RateLimiter();
@@ -555,10 +555,18 @@ export class Assistant {
     const withNotes = (reply: string): string => leadWithNotes(turn.context.turn?.cards?.notes ?? [], turn.context.turn?.cards?.stepsLeft ?? [], reply);
     // At most one answer of a turn goes back to the model, whatever the reasons.
     let sentBack = false;
-    // The answer that went back for naming a card: it goes out when the turn brings no other one.
-    let firstAnswer: { text: string; used: readonly string[] | undefined; reaction: Reaction | undefined } | undefined;
+    // What the turn's tools changed at once, without a card, each as a code-built phrase.
+    const changed: string[] = [];
+    // The answer that went back for naming a card: it goes out when the turn brings no other one. `changed` counts the
+    // changes it knew of.
+    let firstAnswer: { text: string; used: readonly string[] | undefined; reaction: Reaction | undefined; changed: number } | undefined;
     const noOther = (line: string): Reply => {
       if (firstAnswer === undefined) return finish(line, false);
+      if (changed.length > firstAnswer.changed) {
+        // Written before the change, so it may deny what is now real.
+        logger.info({ event: 'first_answer_outdated', changes: changed.length }, 'a change was made after the answer that was sent back');
+        return finish([...changed.map((what) => `Already done: ${what}.`), line].join('\n'), false);
+      }
       logger.info({ event: 'first_answer_kept' }, 'no other answer after one was sent back');
       ({ used, reaction } = firstAnswer);
       return finish(withNotes(firstAnswer.text), true);
@@ -667,7 +675,7 @@ export class Assistant {
             } else rounds += 1;
             const guardRefusalCounts = turn.context.turn?.cards?.linearPosted === true;
             const held = turn.files.length;
-            const results = await this.runTools(calls, turn, sources, historyCalls, searchedInTurn, refusedLinear, turnUrls);
+            const results = await this.runTools(calls, turn, sources, historyCalls, searchedInTurn, refusedLinear, turnUrls, changed);
             if (results === null) return lost();
             if (!Array.isArray(results)) {
               if ('summary' in results) return results.summary;
@@ -726,7 +734,7 @@ export class Assistant {
       const noCard = cardsPosted === 0 && !cardWaits && namesOwnCard(text);
       if (!sentBack && !lastCall && (unchecked || noCard)) {
         sentBack = true;
-        if (noCard) firstAnswer = { text, used, reaction };
+        if (noCard) firstAnswer = { text, used, reaction, changed: changed.length };
         logger.info({ event: 'answer_sent_back', unchecked, no_card: noCard }, 'answer sent back to the model once');
         messages.push({ role: 'assistant', content: response.content }, { role: 'user', content: [...(unchecked ? [CHECK_FIRST] : []), ...(noCard ? [NO_CARD_POSTED] : [])].join('\n\n') });
         continue;
@@ -846,6 +854,7 @@ export class Assistant {
     searched: boolean,
     refusedLinear: ReadonlySet<number>,
     turnUrls: Set<string>,
+    changed: string[],
   ): Promise<Anthropic.ToolResultBlockParam[] | { final: string; record?: false } | { summary: SummaryReply | SummaryLine } | { code: string; fixed?: true } | null> {
     const results: Anthropic.ToolResultBlockParam[] = [];
     const fileTurn: FileTurn = !searched && turn.context.turn?.onlyRepliedFiles === true ? 'replied' : 'other';
@@ -898,6 +907,7 @@ export class Assistant {
       if ('summary' in outcome) return { summary: outcome.summary };
       if (outcome.fixedReply !== undefined) return { final: outcome.fixedReply, record: false };
       if (outcome.file !== undefined) turn.files.push(outcome.file);
+      if (outcome.changed !== undefined) changed.push(outcome.changed);
       if (!outcome.isError) sources.note(call.name, outcome.content, call.input);
       // Only the structured addresses a tool opted in; never anything read from its text.
       if (!outcome.isError) for (const url of outcome.links ?? []) addTurnUrl(turnUrls, url);
@@ -1187,19 +1197,13 @@ function saysStepsLeft(line: string, count: number): boolean {
   return new RegExp(`${number}\\s+(?:\\p{L}+\\s+){0,2}?(?:${STEP_WORD}|${REST_WORD})(?!\\p{L})|(?<!\\p{L})${REST_WORD}\\s+${number}`, 'iu').test(line);
 }
 
-/** Words for steps a card had no room for, in the languages Rais answers in. */
-const NO_ROOM = /(?:did|do|does)(?: not|n't|n’t) fit|pass(?:t|en|te|ten) nicht|sig[‘’ʻ']?ma(?:di|ydi)|не (?:по)?мест|не вошл|не влез/iu;
-const NAMES_STEPS = new RegExp(`(?<!\\p{L})${STEP_WORD}`, 'iu');
-
 /**
- * The reply without the lines that tell the code-built note about steps past the card's limit a second time: a line
- * that counts them, or says they did not fit. A "Not done:" line with any other reason always stays.
+ * The reply without the lines that count the steps past the card's limit a second time. No other line is dropped by what
+ * it means: that the note is there already is told to the model in the tool result. A "Not done:" line always stays.
  */
 function withoutStepsLeft(stepsLeft: readonly number[], reply: string): string {
   if (stepsLeft.length === 0) return reply;
-  const noRoom = (line: string): boolean => NO_ROOM.test(line) && (CARD_WORD.test(line) || NAMES_STEPS.test(line));
-  const counts = (line: string): boolean => !isNotDone(line) && CARD_WORD.test(line) && stepsLeft.some((count) => saysStepsLeft(line, count));
-  const repeats = (line: string): boolean => !line.includes('?') && (noRoom(line) || counts(line));
+  const repeats = (line: string): boolean => !line.includes('?') && !isNotDone(line) && CARD_WORD.test(line) && stepsLeft.some((count) => saysStepsLeft(line, count));
   return reply
     .split('\n')
     .filter((line) => !repeats(line))

@@ -149,6 +149,13 @@ describe('sources kept with an answer', () => {
     expect(await reloaded(h, port, TG.member.id)).toMatchObject({ markdown: 'Sign in at the portal.', sources: [{ title: 'Member guide', url: GUIDE }] });
   });
 
+  it('are those of the first answer when it goes out because the second one is empty', async () => {
+    const { h, port } = await start();
+    h.model.script(readBoth, text('Confirm the card at the portal.\n---sources: page-fees---'), text('---sources: page-open---'));
+
+    expect(live((await ask(port, signed(h, TG.member.id), 'what does it cost?')).body)).toMatchObject({ markdown: 'Confirm the card at the portal.', sources: [{ title: 'Fees', url: FEES }] });
+  });
+
   it('disappear for a member once the page is closed to members, and only that page', async () => {
     const { h, port } = await start();
     h.model.script(readBoth, text('It is free.\n---sources: page-open, page-fees---'));

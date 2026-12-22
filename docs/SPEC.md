@@ -174,12 +174,12 @@ person gets no tier.
   issue) is left off the card and named in the reply as "Not done: step N (...):
   reason". These lines lead the reply and are never cut by the cap on an answer's details.
   An officer's tool description and prompt state the officer's own limit and name no group of people.
-  When code names the steps past the limit, the answer's own lines that count them or say they did not fit are
-  dropped, a "Not done:" line included.
+  The tool result tells the model that the bot adds these lines and that the answer says nothing about them. Code never
+  drops a line of the answer for saying that something does not fit.
   Steps past the tier's limit are named as "N more steps are not on this
   card; send them in your next message." A line of the model's own answer that names that
   number of steps as left and the card again is dropped, so the note stands once; a line that only holds the number
-  ("OPS-3 is not on the card") and any "Not done:" line with another reason than the card's room stay. What the model may call to put a step right (`hints`) is
+  ("OPS-3 is not on the card") and any "Not done:" line stay. What the model may call to put a step right (`hints`) is
   in the tool result only, never in the reply. An invite is never a step; it keeps its own
   `linear_invite` card.
 - The card shows everything each step writes: a create step's description and a
@@ -506,13 +506,20 @@ Naming it means the quoted button "Do it", or "card", "Karte", "карточка
 one sentence. The note says that no card was posted in this turn, asks for the fitting tool when the person asked
 for something that needs a card, and asks for the same answer again when it is not about a card of Rais (a residence
 card, or how the cards work). The second answer goes out as it is. When it is empty or its call fails, the first
-answer goes out.
+answer goes out with its own sources and reaction. When a tool changed something without a card after the first answer
+(a private reminder set or cancelled, a message forgotten, a status round sent), the first answer is out of date and
+never goes out: the fixed line does, led by one line per change made in the turn ("Already done: your private reminder
+for 13 Nov 2026, 09:00 Berlin is set.").
 
 An answer written without any lookup that states something live, or says it was checked, goes back the same way
 (`src/model/unchecked.ts`). Both reasons share one note. A turn sends back at most one answer, so this adds at most one
 model call to a turn, on top of the limits under Models and cost, plus the tool rounds that call may ask for within the
 same limits. An answer of the last call of a turn past its tool rounds is not sent back. Whether a card waits is read
 from the stored state of the card, never from the text of a message.
+
+Every tier's prompt forbids saying that something is noted, saved, remembered, added or tracked unless a tool did it in
+the turn; without one the answer says that nothing is tracked yet. The exec prompt takes clear action items for named
+people as a request for one `linear_batch` card, posted at once and not offered first.
 
 ### Links in answers
 
@@ -636,6 +643,8 @@ the answers it sent are stored, so the next turn's window holds them.
    newest of them within 60,000 characters), from every participant and the
    bot, word for word, oldest first, each as
    `[<Berlin time> <sender>] <text>` (card rows marked `[card, <state>]`).
+   Every later line of a message is indented by two spaces, here, in the brief's input and in recalled messages, so
+   no text can write a line that reads as another message. A chat title in a recalled line stands in quotes.
    The state of a card is read from its action at that moment: `waiting`,
    `running`, `done`, `cancelled` (also a replaced card), `expired`, `failed`,
    `interrupted`, or `closed` once the action row is purged a day after it ended.
@@ -967,7 +976,7 @@ chat is in.
   (not `toConfirm`, not `head-of-office`, not `officer`) role that grants it: a Global
   executive for their team in any branch; a same-branch `branch-leadership` role whose
   role text names secretary-general or deputy; a same-branch role of the target team; or
-  current membership of the target group, read through the membership cache. An asker with no role is not
+  current membership of the target group, asked of Telegram anew, past the membership cache. An asker with no role is not
   looked up for the decision itself. The check runs again with fresh roles and membership right before delivery.
 - Material and model call: the newest 30 stored messages of the target chat and up to 50
   saved facts of that chat, with emails and phone numbers redacted from the message text,
@@ -1444,7 +1453,11 @@ left exactly one waiting card of the same kind that sets the same part (a due da
 for something new ("create", "new", "forgot") rule this out.
 A pronoun or a negation ("make it Friday", "infocom not events") is a correction for (b) only while no word of the new
 card's title stands in the message, so "new task: order badges, put it in UK OPS" is a request of its own. Words that
-ask for one more thing ("also", "another") are never a correction. When in doubt both cards stay. The list of waiting cards is kept in memory: after a restart older
+ask for one more thing ("also", "another") are never a correction. When in doubt both cards stay.
+A message that takes something back carries the asker's newest card in the request, with what the correction is applied
+to by its state (`newestCardBlock`). Waiting, cancelled, expired or failed: the tool of the card is called again.
+Done: the thing exists, so that thing is changed and no second one is created. Running or interrupted: it is looked up
+first. The list of waiting cards is kept in memory: after a restart older
 cards stay pressable until they expire. Every Linear write of a single card (the change,
 the comment, the create and each log comment) asks for the asker's role fresh right
 before each send attempt, the retry after a rate limit included, and the role must
@@ -2524,7 +2537,8 @@ change leaves the location and the description untouched. The link of an existin
 `src/clock.ts` owns the form; meetings, chat reminders, saved facts and forgotten messages use it). A meeting shows the
 UK time beside it, "22 Dec 2026, 18:27 Berlin (17:27 UK)", when the asker is of the UK (their country, as above), the chat
 is a UK group, someone invited is of the UK by their register or details form address, or the asker's words, the title or
-a leadership group among the invitees name the UK ("uk", "United Kingdom", "Britain", "England"). In the hour after a Berlin
+a leadership group among the invitees name the UK or London in English, German, Russian or Uzbek ("uk", "Britain",
+"Großbritannien", "Великобритания", "Buyuk Britaniya", "London", case endings included). In the hour after a Berlin
 midnight the note reads "(23:30 UK, the day before)". The card of a meeting whose guests may not be named there does not
 take the UK time from its guests.
 

@@ -30,7 +30,7 @@ async function nextHistory(who = TG.amina): Promise<string> {
 const HALL = 'Book the hall for the winter meetup (https://linear.app/example/issue/OPS-12) OPS-12';
 const question = chatLine('Amina', 'move OPS-12 to the 30th');
 /** The pending card as the context holds it on its own line. */
-const pendingLine = chatLine('RaisBobo (bot)', `[card, waiting] Move due date to 30 Nov\n\n${HALL}`);
+const pendingLine = chatLine('RaisBobo (bot)', `[card, waiting] Move due date to 30 Nov\n  \n  ${HALL}`);
 /** A resolved card shows only its one-line result. */
 const resolvedLine = (state: string, result: string): string => chatLine('RaisBobo (bot)', `[card, ${state}] ${result}`);
 

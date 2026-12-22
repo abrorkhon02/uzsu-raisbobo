@@ -86,6 +86,48 @@ describe('an answer that names a card when none was posted', () => {
     expect(h.tg.textsTo(TG.amina.id)).toEqual(['The hall is free on Friday from 9 to 12.\n\nConfirm the card.']);
   });
 
+  it.each([
+    ['fails', new Error('boom'), '⚠️ That did not work, and it is my fault. Try again in a bit.'],
+    ['is cut off', { ...text('Your rem'), stop_reason: 'max_tokens' as const }, '✂️ I ran out of room. Ask a narrower question.'],
+  ])('never goes out once the second pass set a reminder, when the call after it %s', async (_, next, line) => {
+    h.model.script(text('Nothing is set. Confirm the card.'), tool('set_reminder', { text: 'Receipts', due: DUE, target: 'me' }), next);
+
+    await h.send(privateText(TG.amina, asked));
+
+    expect((await h.rawStore.listActiveChatReminders({ createdBy: TG.amina.id })).map((row) => row.text)).toEqual(['Receipts']);
+    expect(h.tg.textsTo(TG.amina.id)).toEqual([`Already done: your private reminder for 13 Nov 2026, 09:00 Berlin is set.\n${line}`]);
+  });
+
+  it('never goes out once the second pass cancelled a reminder', async () => {
+    await h.rawStore.createChatReminder({ chatId: TG.amina.id, threadId: null, createdBy: TG.amina.id, createdByTier: 'exec', text: 'Receipts', dueAt: new Date(DUE), repeat: 'none', createdAt: h.now.value });
+    h.model.script(text('Your reminder stands. Confirm the card.'), tool('cancel_reminder', { reminder: 'Receipts' }), new Error('boom'));
+
+    await h.send(privateText(TG.amina, asked));
+
+    expect(await h.rawStore.listActiveChatReminders({ createdBy: TG.amina.id })).toEqual([]);
+    expect(h.tg.textsTo(TG.amina.id)).toEqual(['Already done: the reminder for 13 Nov 2026, 09:00 Berlin was cancelled.\n⚠️ That did not work, and it is my fault. Try again in a bit.']);
+  });
+
+  it('goes out itself when the change was made before it and the second call fails', async () => {
+    h.model.script(tool('set_reminder', { text: 'Receipts', due: DUE, target: 'me' }), text('The reminder is set.\n\nConfirm the card.'), new Error('boom'));
+
+    await h.send(privateText(TG.amina, asked));
+
+    expect(h.tg.textsTo(TG.amina.id)).toEqual(['The reminder is set.\n\nConfirm the card.']);
+  });
+
+  it('goes out with its own reaction when the second answer is empty but for another one', async () => {
+    const server = await startChatServer({ register: REGISTER });
+    server.h.model.script(text('---react:🎉---\nThe hall is ours. Confirm the card.'), text('---react:🙏---'));
+    try {
+      const { body } = await ask(server.port, signed(server.h, TG.amina.id), 'the hall is ours!');
+
+      expect(JSON.parse(body)).toMatchObject({ question: { reaction: '🎉' }, answer: { markdown: 'The hall is ours. Confirm the card.' } });
+    } finally {
+      await server.close();
+    }
+  });
+
   it('goes back with one note for both reasons when it also says that something was checked', async () => {
     h.model.script(text('I checked, the hall is free. Press "Do it".'), text('I checked again. Press "Do it".'));
 

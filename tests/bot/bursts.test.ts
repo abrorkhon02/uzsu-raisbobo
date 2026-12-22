@@ -685,7 +685,7 @@ describe('a burst that carries untrusted words', () => {
     await h.deliver(dated(h, voiceMessage(TG.amina, chat, { id: 'fv', duration: 9, size: OGG.length }, 'from the board', fromBek)));
     await quiet(h);
     await h.send(privateText(TG.amina, 'and now?'));
-    expect(contextOf(h.model.requests.at(-1)!).recent.join('\n')).toContain(`[forwarded from Bek] [voice message] ${SAID}\nfrom the board`);
+    expect(contextOf(h.model.requests.at(-1)!).recent.join('\n')).toContain(`[forwarded from Bek] [voice message] ${SAID}\n  from the board`);
   });
 
   it('strips line separators and direction overrides from a forwarded sender name', async () => {

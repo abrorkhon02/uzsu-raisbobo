@@ -140,7 +140,48 @@ describe('a card that corrects a waiting one', () => {
     expect(namedCard(h)).toEqual([]);
     h.model.script(text('ok'));
     await h.send(privateText(TG.amina, 'no, infocom not events'));
-    expect(namedCard(h)).toEqual([expect.stringContaining('They pressed it, so the change is made.')]);
+    expect(namedCard(h)).toEqual([expect.stringContaining('They pressed it, so the change is made and the thing exists.')]);
+  });
+
+  const AGAIN = 'Apply the correction by calling its tool again. Do not ask which one they mean.';
+  const LOOK = 'Look up with the fitting tool whether the thing exists before anything else';
+  it.each([
+    ['pending', async () => {}, 'It is still waiting for their press.', AGAIN],
+    ['cancelled', async (h: Harness, id: string) => h.rawStore.cancelPending(id, h.now.value), 'It was cancelled, so nothing was changed.', AGAIN],
+    ['expired', async (h: Harness, id: string) => h.rawStore.expirePending(id, new Date(h.now.value.getTime() + 3_600_000)), 'It expired without a press, so nothing was changed.', AGAIN],
+    ['failed', async (h: Harness, id: string) => (await h.rawStore.claimPending(id, h.now.value)) && h.rawStore.finishPending(id, 'failed', h.now.value), 'They pressed it and it failed, so the change was not made.', AGAIN],
+    ['done', async (h: Harness, id: string) => (await h.rawStore.claimPending(id, h.now.value)) && h.rawStore.finishPending(id, 'done', h.now.value), 'so the change is made and the thing exists.', 'Apply the correction to that existing thing with the tool that changes it: never create a second one.'],
+    ['running', async (h: Harness, id: string) => h.rawStore.claimPending(id, h.now.value), 'the result is not known yet.', LOOK],
+    ['interrupted', async (h: Harness, id: string) => (await h.rawStore.claimPending(id, h.now.value)) && h.rawStore.interruptPending(id, h.now.value), 'it is not known whether the change was made.', LOOK],
+  ] as const)('tells the model what to apply a correction to when the newest card is %s', async (state, bring, became, apply) => {
+    const h = await createHarness();
+    const card = await propose(h, 'create a task: order badges', 'create_issue', { team: 'OPS', title: 'Order badges' });
+    const id = card.buttons[0]!.data!.split(':').find((part) => part.length > 20)!;
+    await bring(h, id);
+    expect((await h.rawStore.getPending(id))!.state).toBe(state);
+    h.model.script(text('ok'));
+
+    await h.send(privateText(TG.amina, 'no, order lanyards'));
+
+    const [block] = namedCard(h);
+    expect(block).toContain(became);
+    expect(block).toContain(apply);
+    expect(block!.includes('by calling its tool again')).toBe(apply === AGAIN);
+  });
+
+  it('shows the model no address of a guest in the replaced card and in the newest card', async () => {
+    const h = await withCalendar();
+    const meeting = (title: string) => ({ title, start: '2026-11-20T10:00:00+01:00', invitees: ['guest@example.org'] });
+    await propose(h, 'schedule Planning with guest@example.org', 'create_meeting', meeting('Planning'));
+    await propose(h, 'no, call it Sync', 'create_meeting', meeting('Sync'));
+
+    const [named] = namedCard(h);
+    expect(named).toContain('Planning');
+    expect(named).toContain('Invitees: [email]');
+    expect(named).not.toContain('guest@example.org');
+    const [{ replaced }] = toolResults(h) as [{ replaced: string[] }];
+    expect(replaced[0]).toContain('Invitees: [email]');
+    expect(replaced[0]).not.toContain('guest@example.org');
   });
 
   it('keeps two unrelated cards alive', async () => {
