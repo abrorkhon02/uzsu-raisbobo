@@ -96,7 +96,7 @@ export function tellApart(people: readonly KnownPerson[]): string[] {
 }
 
 /** The name with what tells the person from a namesake: no register entry, the register's name or the @username. */
-export function markedName(person: KnownPerson): string {
+function markedName(person: KnownPerson): string {
   const mark = markOf(person);
   return mark === null ? person.name : `${person.name} (${mark})`;
 }
