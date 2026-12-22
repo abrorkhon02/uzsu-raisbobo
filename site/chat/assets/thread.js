@@ -3,7 +3,7 @@
 // answer and the motion between the two views. chat.js holds the conversations; nothing of an answer is stored.
 
 import { centered, el, icon } from './common.js?v=4c3843422647';
-import { cutTitle } from './conversations.js?v=35de46480076';
+import { cutTitle } from './conversations.js?v=437be837e3cd';
 import { cards, sourceRow } from './markdown.js?v=00a5a3f0bd25';
 
 const CURVE = 'cubic-bezier(.2,.8,.2,1)';
@@ -144,18 +144,17 @@ export function threadViews({ root, msgs, stage, composer, store, avatar, ctx, b
   };
 
   /** Opens the full answer of a row: its thread, or the view of one that does not exist before its first message. */
-  const openAnswer = (row) => {
-    const here = current();
+  const openAnswer = (row, { at = 'top', from = current() } = {}) => {
     const known = of(row);
-    if (known !== undefined) return open(known, { from: here, at: 'top' });
+    if (known !== undefined) return open(known, { from, at });
     const entry = store.fresh(new Date().toISOString());
     Object.assign(entry, {
       kind: 'thread',
       pageId: row.pageId,
       ...(typeof row.id === 'number' ? { messageId: row.id } : {}),
-      ...(here.id === null ? {} : { parent: here.id }),
+      ...(from.id === null ? {} : { parent: from.id }),
     });
-    return open(entry, { from: here, at: 'top' });
+    return open(entry, { from, at });
   };
 
   /** Back to where the thread on screen was opened from, to the place the reader left there. */

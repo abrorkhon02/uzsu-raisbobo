@@ -1129,3 +1129,59 @@ describe('chat files: a new chat left unused', () => {
     expect(FakeXhr.sent.map((request) => request.aborted)).toEqual([true]);
   });
 });
+
+describe('chat files: a new chat whose first question is under way', () => {
+  const born = (): Reply => answered({ conversation: { id: 'c1', kind: 'chat', title: 'Who has the keys?' } });
+  /** A new chat whose first question waits for the reply that names it. */
+  async function asked(): Promise<{ page: Page; reply: (value: Reply) => Promise<void> }> {
+    let release: (value: Reply) => void = () => {};
+    const page = await open({ send: [new Promise<Reply>((resolve) => (release = resolve))] });
+    await page.click(page.byId('newchat'));
+    await submit(page, 'Who has the keys?');
+    return {
+      page,
+      reply: async (value) => {
+        release(value);
+        await flush();
+      },
+    };
+  }
+  const dropped = (page: Page) => fire(list(page), 'drop', { dataTransfer: { types: ['Files'], files: [pdf()] }, preventDefault: () => {} } as never);
+  const pasted = (page: Page) => fire(page.byId('text'), 'paste', { clipboardData: { files: [png()], getData: () => '' }, preventDefault: () => {} } as never);
+
+  it('has its plus disabled until the chat has its id', async () => {
+    const { page, reply } = await asked();
+    const during = page.byId('add').disabled;
+
+    await reply(born());
+
+    expect([during, page.byId('add').disabled]).toEqual([true, false]);
+  });
+
+  it.each([
+    ['dropped', dropped],
+    ['pasted', pasted],
+    ['chosen in a picker', (page: Page) => void choose(page, pdf())],
+  ])('takes no file %s until the chat has its id', async (_name, add) => {
+    const { page, reply } = await asked();
+    add(page);
+    await flush();
+    const during = [chips(page).length, FakeXhr.sent.length];
+
+    await reply(born());
+    add(page);
+    await flush();
+
+    expect([during, chips(page).length, FakeXhr.sent.length]).toEqual([[0, 0], 1, 1]);
+  });
+
+  it('takes no file while that first question stands unsent', async () => {
+    const { page, reply } = await asked();
+
+    await reply({ status: 500, body: null });
+    dropped(page);
+    await flush();
+
+    expect([page.byId('add').disabled, chips(page).length]).toEqual([true, 0]);
+  });
+});

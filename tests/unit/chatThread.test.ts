@@ -51,9 +51,17 @@ function world(conversations: Told[] = [], rows: Record<string, Row[]> = {}) {
     history: (body: Record<string, unknown>): Reply => {
       const id = (body.conversation as string | undefined) ?? 'main';
       const conversation = server.conversations.find((item) => item.id === id);
-      return ok({ rows: server.rows[id] ?? [], mark: server.mark, answering: false, ...(conversation === undefined ? {} : { conversation }) });
+      // A read of the newest rows is what marks a conversation seen.
+      if (conversation !== undefined && body.before === undefined) conversation.unread = false;
+      const before = body.before as { id: number } | undefined;
+      // As the server does it: `from` reads that row and what follows, `before` what came ahead of one.
+      const from = body.from as { id: number } | undefined;
+      const stored = (server.rows[id] ?? []).filter((item) => (before === undefined || item.id < before.id) && (from === undefined || item.id >= from.id));
+      return ok({ rows: stored, mark: server.mark, answering: false, ...(conversation === undefined ? {} : { conversation }) });
     },
     send: (body: Record<string, unknown>): Reply => {
+      // A page starts a thread; a stored conversation takes none.
+      if (body.new === undefined && body.conversation !== undefined && body.pageId !== undefined) return { status: 400, body: { state: 'bad_request' } };
       let id = (body.conversation as string | undefined) ?? 'main';
       let conversation: Told | undefined;
       if (body.new === 'thread') {
@@ -64,6 +72,8 @@ function world(conversations: Told[] = [], rows: Record<string, Row[]> = {}) {
       const stored = (server.rows[id] ??= []);
       const next = 500 + stored.length;
       stored.push(row(next, 'user', body.text as string), row(next + 1, 'rais', 'Noted.'));
+      // A send leaves its own answer unread until the history is read.
+      for (const item of server.conversations) if (item.id === id) Object.assign(item, { unread: true, messages: stored.length });
       return ok({ question: { id: next, at: stored.at(-2)!.at }, answer: { id: next + 1, at: stored.at(-1)!.at, markdown: 'Noted.' }, ...(conversation === undefined ? {} : { conversation }) });
     },
   };
@@ -223,6 +233,26 @@ describe('a thread as a view in its chat', () => {
     await goBack(page);
     expect(shown(page)).toEqual(['Venue?', 'Hall B is booked.', 'Who has the keys?', 'Rustam has them.']);
     expect(lineLabels(page)).toEqual(['Thread, 2 messages']);
+  });
+
+  it('shows what a thread held before when the server takes a question into it', async () => {
+    const server = world([venue]);
+    // The list is still on its way, so the page does not know the answer has a thread.
+    server.serve['/api/chat/conversations'] = () => new Promise<Reply>(() => {});
+    server.send = (body) => {
+      server.rows.t1!.push(row(501, 'user', body.text as string), row(502, 'rais', 'Noted.'));
+      return ok({
+        question: { id: 501, at: server.rows.t1!.at(-2)!.at },
+        answer: { id: 502, at: server.rows.t1!.at(-1)!.at, markdown: 'Noted.' },
+        conversation: { id: 't1', kind: 'thread', title: 'Seats', joined: true },
+      });
+    };
+    const page = await open(server);
+    await page.click(fullAnswer(page, 2));
+
+    await ask(page, 'Is there a projector?');
+
+    expect(shown(page)).toEqual(['How many seats?', 'One hundred and twenty.', 'Is there a projector?', 'Noted.']);
   });
 
   it('goes back to the place the reader left in the chat', async () => {
@@ -439,6 +469,18 @@ describe('a thread as a view in its chat', () => {
     expect(lines(page)[0]!.querySelector('.nd')).toBeNull();
     expect(lines(page)[0]!.className).toBe('tline');
     expect(page.byId('menubtn').getAttribute('aria-label')).toBe('Open history');
+  });
+
+  it('reads the thread on screen at once after its answer, so it is not left marked as new', async () => {
+    const page = await open(world([venue]));
+    await openLine(page);
+
+    await ask(page, 'Is there a projector?');
+    await goBack(page);
+    await wait(400);
+    await page.click(page.byId('menubtn'));
+
+    expect(lineLabels(page)).toEqual(['Thread, 4 messages']);
   });
 
   it('keeps what is typed with the view it was typed in', async () => {
@@ -703,5 +745,89 @@ describe('a delete kept for the next opening', () => {
     await more(page, 3, 'delete');
 
     expect(kept()).toBe('[{"message":1},{"message":3}]');
+  });
+});
+
+describe('a follow-up from an answer page', () => {
+  const followUp = (pageId: string, text = 'Why Hall B?') => new Map([['rais.followup', JSON.stringify({ pageId, text })]]);
+  const sends = (page: Page) => bodies(page, SEND).map(({ clientId: _, initData: __, ...body }) => body);
+
+  it('starts the thread of that page under its answer in the main chat and is sent there', async () => {
+    const page = await open(world(), { storage: followUp(PAGE) });
+
+    expect(sends(page)).toEqual([{ new: 'thread', pageId: PAGE, messageId: 2, text: 'Why Hall B?' }]);
+    expect(heading(page)).toBe('Venue meeting');
+    expect(shown(page)).toEqual(['Why Hall B?', 'Noted.']);
+    expect(way(page)?.getAttribute('aria-label')).toBe('Thread, back to Rais');
+    expect(page.byId('text').value).toBe('');
+  });
+
+  it('goes into the thread the page already has, without naming the page again', async () => {
+    const page = await open(world([venue]), { storage: followUp(PAGE) });
+
+    expect(sends(page)).toEqual([{ conversation: 't1', text: 'Why Hall B?' }]);
+    expect(shown(page)).toEqual(['How many seats?', 'One hundred and twenty.', 'Why Hall B?', 'Noted.']);
+  });
+
+  it('starts a thread of its own for a page the main chat does not hold', async () => {
+    const page = await open(world(), { storage: followUp(OTHER, 'How much was lunch?') });
+
+    expect(sends(page)).toEqual([{ new: 'thread', pageId: OTHER, text: 'How much was lunch?' }]);
+    expect(heading(page)).toBe('Catering cost');
+    expect(shown(page)).toEqual(['How much was lunch?', 'Noted.']);
+  });
+
+  it('is sent once the thread is read, after a load of the thread that failed', async () => {
+    const server = world([venue]);
+    const history = server.history;
+    let failures = 1;
+    server.history = (body) => (body.conversation === 't1' && failures-- > 0 ? { status: 500, body: null } : history(body));
+    const page = await open(server, { storage: followUp(PAGE) });
+    expect(sends(page)).toEqual([]);
+
+    await page.click(page.find('[data-action="reload"]', msgs(page)));
+
+    expect(sends(page)).toEqual([{ conversation: 't1', text: 'Why Hall B?' }]);
+    expect(shown(page)).toEqual(['How many seats?', 'One hundred and twenty.', 'Why Hall B?', 'Noted.']);
+  });
+
+  it('comes back to the composer of the main chat when its thread refuses it and closes', async () => {
+    const server = world([venue]);
+    const history = server.history;
+    let refused = false;
+    server.send = () => {
+      refused = true;
+      return { status: 403, body: { state: 'not_available' } };
+    };
+    server.history = (body) => (refused && body.conversation === 't1' ? { status: 403, body: { state: 'not_available' } } : history(body));
+    const page = await open(server, { storage: followUp(PAGE) });
+
+    expect(shown(page)).toEqual(['Venue?', 'Hall B is booked.', 'Who has the keys?', 'Rustam has them.']);
+    expect(page.byId('text').value).toBe('Why Hall B?');
+  });
+
+  it('comes back to the composer of the main chat when its thread was removed', async () => {
+    const server = world([venue]);
+    server.send = () => ({ status: 410, body: { state: 'removed' } });
+    const page = await open(server, { storage: followUp(PAGE) });
+
+    await goBack(page);
+    await wait(400);
+
+    expect(page.byId('text').value).toBe('Why Hall B?');
+  });
+
+  it('waits in the composer of the thread when today’s limit is reached', async () => {
+    const server = world([venue]);
+    const history = server.history;
+    server.history = (body) => {
+      const reply = history(body);
+      return { status: reply.status, body: { ...(reply.body as object), limit: true } };
+    };
+    const page = await open(server, { storage: followUp(PAGE) });
+
+    expect(sends(page)).toEqual([]);
+    expect(heading(page)).toBe('Venue meeting');
+    expect(page.byId('text').value).toBe('Why Hall B?');
   });
 });

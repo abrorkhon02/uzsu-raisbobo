@@ -28,7 +28,7 @@ const sent = (page: Page): unknown[] =>
       return rest;
     });
 
-/** A follow-up from an answer page that the form stopped, and the chat opened after the form. */
+/** A follow-up from an answer page that the form stopped, and its thread opened after the form. */
 async function refusedFollowUp() {
   const storage = new Map([['rais.followup', JSON.stringify({ pageId: PAGE, text: 'What does the second point mean?' })]]);
   await openPage('index.html', { storage, replies: { '/api/chat/history': [HISTORY], '/api/chat/send': [DETAILS_FIRST] } });
@@ -120,25 +120,26 @@ describe('chat and the details form', () => {
 
     await back.click(back.byId('go'));
 
-    expect(sent(back)).toEqual([{ text: 'What does the second point mean?', pageId: PAGE }]);
+    expect(sent(back)).toEqual([{ new: 'thread', text: 'What does the second point mean?', pageId: PAGE }]);
     expect([...storage.keys()]).toEqual([]);
   });
 
   it('leaves the kept follow-up to the composer when a suggestion is tapped', async () => {
     const { back } = await refusedFollowUp();
 
+    await back.click(back.byId('chattl').querySelector('.way')!);
     await back.click(back.find('[data-action="suggest"]'));
 
     expect(sent(back)).toEqual([{ text: 'Remind my team about Friday' }]);
   });
 
-  it('forgets the answer page once the kept follow-up is erased', async () => {
+  it('keeps asking about the answer page of its thread after the kept follow-up is erased', async () => {
     const { back } = await refusedFollowUp();
 
     await back.type(back.byId('text'), '');
     await back.type(back.byId('text'), 'Who is the treasurer?');
     await back.click(back.byId('go'));
 
-    expect(sent(back)).toEqual([{ text: 'Who is the treasurer?' }]);
+    expect(sent(back)).toEqual([{ new: 'thread', text: 'Who is the treasurer?', pageId: PAGE }]);
   });
 });

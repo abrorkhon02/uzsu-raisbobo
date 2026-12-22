@@ -8,9 +8,9 @@ import { DRAFT_KEY, MAX_MESSAGE_ID, MAX_QUOTE_CHARS, MAX_TEXT_CHARS, MIN_MESSAGE
 import { bubbleFiles, fileRecord, goesAlong, HEIC, paintProgress, refusalLine, refusalOf, splitStored, uploadLine } from './files.js?v=a51a1658e522';
 import { longTexts } from './fold.js?v=5fe9abe2e44e';
 import { attachMenu, trayDrawing } from './attach.js?v=109283f3cbbb';
-import { chatCalls, conversationStore } from './conversations.js?v=5b674ae8c21e';
-import { threadViews } from './thread.js?v=ac0549db6796';
-import { DELETE_FAILED, navigation } from './menu.js?v=271d87eb0d9b';
+import { chatCalls, conversationStore } from './conversations.js?v=437be837e3cd';
+import { threadViews } from './thread.js?v=944a1e1fe058';
+import { DELETE_FAILED, navigation } from './menu.js?v=c3a6fd0f7867';
 import { asksElsewhere, byAge, mergeRows, printed, watchChanges } from './sync.js?v=13618a238380';
 import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=967311102858';
 
@@ -624,7 +624,11 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     if (body.filesKept === true) patch.tray = [...files, ...state.tray];
     // Likewise the words of a recording: they go to an empty field, to be sent as a typed question.
     if (body.wordsKept === true && voice?.words !== undefined && state.draftPage === null && blank()) patch.draft = { text: voice.words };
-    return set(patch, 'end');
+    // The server put the question into a thread this page already had: what was said there before is read too.
+    const joined = body.conversation?.joined === true;
+    if (joined) patch.hasMore = true;
+    set(patch, 'end');
+    if (joined) await loadOlder();
   };
 
   /**
@@ -1876,8 +1880,18 @@ function boot() {
   const paintAll = () => {
     for (const file of allFiles(chat.state)) if (file.status === 'up') paintProgress(root, file);
   };
-  /** Whether files may be added now: the plus is there and the field takes text. */
-  const takesFiles = () => !threads.isThread(entry) && chat.state.phase === 'ready' && !chat.state.limit && chat.state.draftPage === null && chat.state.sheet === null;
+  /** A new conversation whose first question is under way or unsent: what is added now would wait under the main chat. */
+  const unnamed = () => !entry.main && entry.id === null && (chat.state.pending !== null || chat.state.failed !== null || chat.state.sealing);
+  /** Whether files may be added now: the plus is there, the field takes text and the conversation can hold them. */
+  const takesFiles = () =>
+    !threads.isThread(entry) &&
+    chat.state.phase === 'ready' &&
+    !chat.state.limit &&
+    chat.state.draftPage === null &&
+    chat.state.sheet === null &&
+    !unnamed() &&
+    // A recording in a new conversation becomes its first question.
+    !(!entry.main && entry.id === null && recorder.active());
   /** The jump button shows once the newest message is more than a screen below, and takes over from the arrow beside the question. */
   const syncLatest = () => {
     const far = follow === null && msgs.scrollHeight - msgs.scrollTop - msgs.clientHeight > msgs.clientHeight;
@@ -2005,16 +2019,60 @@ function boot() {
     follow = { frame: globalThis.requestAnimationFrame(step) };
   };
 
-  const loadChat = async () => {
-    await store.main.chat.load();
-    watch.start();
-    if (followUp === null) return;
-    const waiting = await deliverFollowUp(store.main.chat, followUp, text);
-    followUp = waiting;
-    if (waiting === null && chat.state.limit) {
+  /** Puts words a thread could not take back into the composer of the main chat. */
+  const giveBack = (words) => {
+    const field = entry === store.main ? text : { value: store.main.draft };
+    restoreDraft(field, { text: words });
+    if (field !== text) store.main.draft = field.value;
+    else {
       autosize();
       syncSend();
     }
+  };
+  /** Sends the follow-up waiting on a thread, once its chat can take it. */
+  const deliver = async (item) => {
+    const waiting = item.followUp;
+    const { state } = item.chat;
+    if (waiting === undefined || state.phase !== 'ready' || state.pending !== null || state.sealing) return;
+    delete item.followUp;
+    if (!state.limit) item.asks = waiting.text;
+    const field = item === entry ? text : { value: item.draft };
+    await deliverFollowUp(item.chat, waiting, field);
+    if (field !== text) item.draft = field.value;
+    else {
+      autosize();
+      syncSend();
+    }
+  };
+  /** Follows a question from an answer page until its thread has taken it, and gives it back when the thread closes. */
+  const settleFollowUp = (item, state) => {
+    const words = item.followUp?.text ?? item.asks;
+    if (words === undefined) return;
+    if (state.phase === 'blocked' || state.phase === 'removed') {
+      delete item.followUp;
+      delete item.asks;
+      giveBack(words);
+    } else if (state.phase !== 'ready') return;
+    else if (item.followUp !== undefined) globalThis.queueMicrotask(() => void deliver(item));
+    else if (state.pending === null && state.failed === null && !state.sealing) delete item.asks;
+  };
+  /** A follow-up from the page of a full answer goes to the thread of that page. */
+  const followThread = async (waiting) => {
+    // The list says whether the page has a thread already.
+    await store.refresh((item) => item === entry);
+    const row = store.main.chat.state.rows.find((item) => item.role === 'rais' && item.pageId === waiting.pageId) ?? { role: 'rais', pageId: waiting.pageId };
+    void threads.openAnswer(row, { at: 'end', from: store.main });
+    const thread = entry;
+    thread.followUp = waiting;
+    await deliver(thread);
+  };
+  const loadChat = async () => {
+    await store.main.chat.load();
+    watch.start();
+    if (followUp === null || store.main.chat.state.phase !== 'ready') return;
+    const waiting = followUp;
+    followUp = null;
+    await followThread(waiting);
   };
 
   const nearEnd = () => msgs.scrollHeight - msgs.scrollTop - msgs.clientHeight < 80;
@@ -2545,7 +2603,8 @@ function boot() {
     add.hidden = state.draftPage !== null || inThread;
     text.placeholder = inThread ? FOLLOW_UP : asked.placeholder;
     text.setAttribute('aria-label', inThread ? FOLLOW_UP : asked.label);
-    add.disabled = screen.composer.locked;
+    add.disabled = screen.composer.locked || unnamed();
+    mic.disabled = unnamed();
     if (add.hidden || add.disabled || screen.gate) plusMenu.close();
     drawTray(state.tray);
     paintAll();
@@ -2678,7 +2737,11 @@ function boot() {
     if (state.answered <= item.answered) return;
     item.answered = state.answered;
     item.at = new Date().toISOString();
-    if (item === entry) return;
+    if (item === entry) {
+      // The read of the history is what marks a conversation seen, so the answer on screen is read at once.
+      if (!item.main) watch.check();
+      return;
+    }
     item.unread = true;
     refreshList();
   };
@@ -2705,6 +2768,7 @@ function boot() {
     item.chat = made;
     made.subscribe((state) => {
       if (item.kind === 'thread') follows(item, state);
+      settleFollowUp(item, state);
       keepWaiting(item);
       stamp(item, state);
       if (item === entry) render(state);
@@ -2843,7 +2907,7 @@ function boot() {
   composer.addEventListener('change', (event) => {
     const input = event.target;
     if (!Object.values(pickers).includes(input)) return;
-    chat.addFiles([...input.files]);
+    if (takesFiles()) chat.addFiles([...input.files]);
     input.value = '';
   });
   document.addEventListener('paste', (event) => {

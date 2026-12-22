@@ -100,6 +100,8 @@ export function chatCalls(initData, told = () => {}) {
             ...(entry.parent === undefined ? {} : { conversation: entry.parent }),
           };
     const first = () => (unborn() ? starts() : own());
+    /** The answer page a question follows; a stored conversation takes none. */
+    const page = (pageId) => (pageId === undefined || entry.id !== null ? {} : { pageId });
     const hears = async (request) => {
       const reply = await request;
       const conversation = reply.body?.conversation;
@@ -116,8 +118,8 @@ export function chatCalls(initData, told = () => {}) {
       history: (before) => (unborn() ? empty() : hears(call('/api/chat/history', { ...own(), ...(before === undefined ? {} : { before }) }))),
       news: (from) => (unborn() ? empty() : hears(within(CHECK_LIMIT_MS, '/api/chat/history', { ...own(), from }))),
       changes: () => (unborn() ? nothing({ mark: 'new' }) : within(CHECK_LIMIT_MS, '/api/chat/changes', own())),
-      send: (text, clientId, pageId, reply, files) => hears(call('/api/chat/send', { ...first(), text, clientId, ...(pageId === undefined ? {} : { pageId }), ...(reply === undefined ? {} : { reply }), ...(files === undefined ? {} : { files }) })),
-      sendVoice: (clientId, pageId, reply) => hears(call('/api/chat/send', { ...first(), voice: true, clientId, ...(pageId === undefined ? {} : { pageId }), ...(reply === undefined ? {} : { reply }) })),
+      send: (text, clientId, pageId, reply, files) => hears(call('/api/chat/send', { ...first(), text, clientId, ...page(pageId), ...(reply === undefined ? {} : { reply }), ...(files === undefined ? {} : { files }) })),
+      sendVoice: (clientId, pageId, reply) => hears(call('/api/chat/send', { ...first(), voice: true, clientId, ...page(pageId), ...(reply === undefined ? {} : { reply }) })),
       // Uploads wait for an unload, so one that gets no answer ends as a network failure.
       unload: (fileId) => within(UNLOAD_LIMIT_MS, '/api/chat/unload', { ...own(), ...(fileId === undefined ? {} : { fileId }) }),
       upload: (blob, fileId, sendName, onProgress) => upload(blob, fileId, sendName, onProgress, entry.id),

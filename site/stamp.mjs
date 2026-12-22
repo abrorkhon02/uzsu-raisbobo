@@ -4,13 +4,26 @@
 // `--check` writes nothing and exits 1 when a stamp is stale.
 
 import { createHash } from 'node:crypto';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 const read = (name) => readFileSync(path.join(root, name), 'utf8');
 const hash = (data) => createHash('sha256').update(data).digest('hex').slice(0, 12);
+
+/** Every stamp in the js, html and css under chat/ and answer-page/ that is not the hash of the file it names. */
+function wrongStamps() {
+  const files = ['chat', 'answer-page'].flatMap((dir) => readdirSync(path.join(root, dir), { recursive: true }).map((name) => path.join(dir, name)));
+  const byName = new Map(files.map((name) => [path.basename(name), name]));
+  return files
+    .filter((name) => /\.(js|html|css)$/.test(name))
+    .flatMap((name) =>
+      [...read(name).matchAll(/([\w-]+\.\w+)\?v=([0-9a-f]{12})/g)]
+        .filter(([, target, version]) => !byName.has(target) || hash(readFileSync(path.join(root, byName.get(target)))) !== version)
+        .map(([, target]) => `${name.split(path.sep).join('/')} -> ${target}`),
+    );
+}
 
 /** The text with every `<target>?v=<12 hex>` rewritten to the given versions. */
 function stamped(text, versions) {
@@ -56,7 +69,7 @@ const voiceJs = stamped(read(VOICE_JS), leaves);
 const foldJs = stamped(read(FOLD_JS), leaves);
 const conversationsJs = stamped(read(CONVERSATIONS_JS), { ...leaves, 'files.js': hash(filesJs), 'voice.js': hash(voiceJs) });
 const menuJs = stamped(read(MENU_JS), { ...leaves, 'conversations.js': hash(conversationsJs) });
-const threadJs = stamped(read(THREAD_JS), { ...leaves });
+const threadJs = stamped(read(THREAD_JS), { ...leaves, 'conversations.js': hash(conversationsJs) });
 const chatJs = stamped(read(CHAT_JS), { ...leaves, 'files.js': hash(filesJs), 'attach.js': hash(attachJs), 'voice.js': hash(voiceJs), 'fold.js': hash(foldJs), 'conversations.js': hash(conversationsJs), 'menu.js': hash(menuJs), 'thread.js': hash(threadJs) });
 const detailsJs = stamped(read(DETAILS_JS), leaves);
 const pageJs = stamped(read(PAGE_JS), leaves);
@@ -77,8 +90,14 @@ const stale = [...next].filter(([name, text]) => read(name) !== text).map(([name
 if (process.argv.includes('--check')) {
   if (stale.length > 0) {
     process.stderr.write(`Stale version stamps in ${stale.join(', ')}. Run node site/stamp.mjs.\n`);
-    process.exit(1);
+    process.exitCode = 1;
   }
 } else {
   for (const name of stale) writeFileSync(path.join(root, name), next.get(name));
+}
+
+const wrong = wrongStamps();
+if (wrong.length > 0) {
+  process.stderr.write(`Wrong version stamps: ${wrong.join(', ')}. Each needs the hash of its file, set in site/stamp.mjs.\n`);
+  process.exitCode = 1;
 }

@@ -865,3 +865,34 @@ describe('voice messages: an upload that fails', () => {
     expect([uploads, chat.state.rows[0]!.markdown]).toEqual([2, 'heard 2']);
   });
 });
+
+describe('voice in a new chat that has no id yet', () => {
+  const newChat = (page: Page) => page.click(page.byId('newchat'));
+  const dropped = async (page: Page) => {
+    fire(list(page), 'drop', { dataTransfer: { types: ['Files'], files: [{ name: 'a.png', type: 'image/png', size: 1000 }] }, preventDefault: () => {} } as never);
+    await flush();
+  };
+
+  it('has the microphone disabled, and starts no recording, while the first question is under way', async () => {
+    const page = await open({ send: [new Promise<Reply>(() => {})] });
+    await newChat(page);
+    await submit(page, 'Where is the ladder?');
+
+    await page.click(page.byId('mic'));
+
+    expect([page.byId('mic').disabled, asked, recording(page)]).toEqual([true, 0, false]);
+  });
+
+  it('takes no dropped file while it records, and takes one after the recording is cancelled', async () => {
+    const page = await open();
+    await newChat(page);
+    await record(page);
+    await dropped(page);
+    const during = chips(page).length;
+
+    await page.click(page.find('[data-action="voice-cancel"]'));
+    await dropped(page);
+
+    expect([during, chips(page).length]).toEqual([0, 1]);
+  });
+});
