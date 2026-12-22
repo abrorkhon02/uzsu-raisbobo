@@ -403,7 +403,7 @@ async function modelAnswer(
     page:
       deps.pages === undefined
         ? null
-        : { markdown: reply.text, links: policy, chatId: input.userId, askerId: input.userId, threadId: null, posted: false, question: input.text || FILE_QUESTION, ...(input.followUp?.sourceChatIds === undefined ? {} : { sourceChatIds: input.followUp.sourceChatIds }) },
+        : { markdown: reply.text, links: policy, chatId: input.userId, askerId: input.userId, threadId: null, ...(input.conversationId === null ? {} : { conversationId: input.conversationId }), posted: false, question: input.text || FILE_QUESTION, ...(input.followUp?.sourceChatIds === undefined ? {} : { sourceChatIds: input.followUp.sourceChatIds }) },
   });
   if (kept.page !== null) return { shown: { markdown: kept.page.summary, pageId: kept.page.id, sources }, kept };
   const full = parseAnswer(filtered, tier, Infinity);

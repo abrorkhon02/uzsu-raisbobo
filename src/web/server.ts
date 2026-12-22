@@ -7,7 +7,7 @@ import { SCOPE_EVENTS, SCOPE_MEET_SETTINGS } from '../calendar/google';
 import type { CalendarService, CallbackOutcome } from '../calendar/service';
 import type { Access } from '../access';
 import { logError, type Logger } from '../logger';
-import { isPageId, PAGE_DAYS } from '../pages/answerPages';
+import { isPageId, pageEnd } from '../pages/answerPages';
 import { verifyInitData } from '../pages/initData';
 import type { SourceReads } from '../memory/memoryAccess';
 import { mayOpenPage, openAnswerPage, type PageGate } from '../pages/pageAccess';
@@ -67,7 +67,6 @@ const CHANGES_LIMIT_PER_MINUTE = 120;
 const RATE_WINDOW_MS = 60_000;
 const LOOPBACK = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
 const NOT_AVAILABLE_BODY = JSON.stringify({ state: 'not_available' });
-const DAY_MS = 24 * 60 * 60 * 1000;
 
 const ROUTES: Readonly<Record<string, Route>> = {
   '/': 'home',
@@ -208,7 +207,7 @@ async function pageApiReply(id: string, request: IncomingMessage, pages: PagesDe
   if (typeof initData !== 'string') return jsonReply(403, NOT_AVAILABLE_BODY);
   const user = verifyInitData(initData, pages.botToken, now());
   if (user === null) return jsonReply(403, NOT_AVAILABLE_BODY);
-  // A purged page, or one past PAGE_DAYS that the purge has not reached yet, is removed. Only a reader who passes the
+  // A purged page, or one past its end that the purge has not reached yet, is removed. Only a reader who passes the
   // page's own gate learns that; anyone else gets the common refusal.
   const tombstone = await pages.store.getAnswerPageTombstone(id);
   if (tombstone !== null) return removedReply(pages, user.userId, tombstone, tombstone.deletedAt);
@@ -221,7 +220,7 @@ async function pageApiReply(id: string, request: IncomingMessage, pages: PagesDe
   }
   if (opening.kind === 'refused') return jsonReply(403, NOT_AVAILABLE_BODY);
   const page = opening.page;
-  const removedAt = new Date(page.createdAt.getTime() + PAGE_DAYS * DAY_MS);
+  const removedAt = pageEnd(page);
   if (opening.kind === 'expired') {
     return opening.gate === 'passed' ? jsonReply(410, { state: 'removed', removedAt: removedAt.toISOString() }) : removedReply(pages, user.userId, page, removedAt);
   }
@@ -238,7 +237,7 @@ type RawAction = 'upload' | 'voice';
 
 const isRaw = (action: string | null | undefined): action is RawAction => action === 'upload' || action === 'voice';
 
-const CHAT_ACTIONS: ReadonlySet<string> = new Set<ChatAction | RawAction>(['send', 'history', 'changes', 'targets', 'post', 'react', 'unload', 'upload', 'voice']);
+const CHAT_ACTIONS: ReadonlySet<string> = new Set<ChatAction | RawAction>(['send', 'history', 'changes', 'targets', 'post', 'react', 'unload', 'conversations', 'rename', 'delete', 'restore', 'remove', 'upload', 'voice']);
 
 /** The chat action of a /api/chat/<action> URL, or null for any other path. */
 function matchChat(pathname: string): ChatAction | RawAction | null {

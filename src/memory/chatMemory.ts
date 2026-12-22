@@ -6,10 +6,10 @@ import { isReaction, type Reaction } from '../format/reactions';
 import { tokenize } from '../knowledge/index';
 import { logError, type Logger } from '../logger';
 import { normalizeName, type People } from '../people';
-import type { AnswerRank, ChatContextRow, ChatMessageRecord, ChatRowCursor, ConversationId, NewConversation, SavedFact, Store } from '../store/types';
+import type { AnswerRank, ChatContextRow, ChatMessageRecord, ChatRowCursor, ConversationId, NewConversation, PurgedConversations, SavedFact, Store } from '../store/types';
 import { STATUS_ASK_RETENTION_DAYS } from '../statusRoundRules';
 import { truncate } from '../text';
-import { FILE_MARKER_PATTERN, MEMORY_DAYS, MEMORY_MS, OLDER_MESSAGES, RECENT_MAX_CHARS, RECENT_MESSAGES, WINDOW_DAYS, WINDOW_MAX_CHARS, WINDOW_MS } from './constants';
+import { FILE_MARKER_PATTERN, MEMORY_DAYS, MEMORY_MS, OLDER_MESSAGES, RECENT_MAX_CHARS, RECENT_MESSAGES, UNDO_MS, WINDOW_DAYS, WINDOW_MAX_CHARS, WINDOW_MS } from './constants';
 import { MemoryAccess, type AccessCheck, type MemoryAsker, type ReadScope } from './memoryAccess';
 
 export { MEMORY_DAYS, MEMORY_MS, OLDER_MESSAGES, RECENT_MAX_CHARS, RECENT_MESSAGES, WINDOW_DAYS, WINDOW_MAX_CHARS, WINDOW_MS };
@@ -432,7 +432,7 @@ export class ChatMemory {
 
   /**
    * One page of one conversation of the user's private chat with the bot, oldest first: every stored row of it outside a topic,
-   * whether it came through Telegram or the web chat, kept for MEMORY_DAYS. The page holds the newest `limit` rows
+   * whether it came through Telegram or the web chat, for as long as it is kept. The page holds the newest `limit` rows
    * after `before` in the newest-first order (the oldest row of the previous page), or the newest rows without it.
    * The rows are scoped by the user's own tier as the access cache holds it now (a route that must be current reads
    * the tier fresh first, which refreshes the cache), never by the tier the caller passes: `upTo` can only narrow it.
@@ -440,7 +440,7 @@ export class ChatMemory {
    * before ranks by the tier they were stored under. No tier or an excluded chat gives nothing. A failed read throws.
    */
   async dmHistory(userId: number, conversationId: ConversationId, upTo: Exclude<Tier['kind'], 'none'>, before?: ChatRowCursor, limit = DM_HISTORY_PAGE): Promise<ChatContextRow[]> {
-    return this.dmRows(userId, conversationId, upTo, new Date(this.options.clock().getTime() - MEMORY_MS), limit, before);
+    return this.dmRows(userId, conversationId, upTo, this.keptSince(conversationId), limit, before);
   }
 
   /**
@@ -448,11 +448,16 @@ export class ChatMemory {
    * holds, read again in one go. `more` says that the newest DM_CATCH_UP_ROWS rows did not reach that far.
    */
   async dmHistoryFrom(userId: number, conversationId: ConversationId, upTo: Exclude<Tier['kind'], 'none'>, from: ChatRowCursor): Promise<{ rows: ChatContextRow[]; more: boolean }> {
-    const since = new Date(Math.max(from.date.getTime(), this.options.clock().getTime() - MEMORY_MS));
+    const since = new Date(Math.max(from.date.getTime(), this.keptSince(conversationId).getTime()));
     const rows = await this.dmRows(userId, conversationId, upTo, since, DM_CATCH_UP_ROWS + 1);
     const more = rows.length > DM_CATCH_UP_ROWS;
     const newest = more ? rows.slice(1) : rows;
     return { rows: newest.filter((row) => row.date.getTime() !== from.date.getTime() || row.messageId >= from.messageId), more };
+  }
+
+  /** The oldest date its person still reads: MEMORY_DAYS back in the main chat, everything in a conversation, which is kept or goes as a whole. */
+  private keptSince(conversationId: ConversationId): Date {
+    return new Date(conversationId === null ? this.options.clock().getTime() - MEMORY_MS : 0);
   }
 
   private async dmRows(
@@ -486,8 +491,8 @@ export class ChatMemory {
    * `dmHistory` read may. A failed read throws.
    */
   async dmMark(userId: number, conversationId: ConversationId, tier: Exclude<Tier['kind'], 'none'>): Promise<string> {
-    const { store, clock } = this.options;
-    const rows = this.policy.excluded(userId) ? '' : await store.chatMark(userId, conversationId, new Date(clock().getTime() - MEMORY_MS));
+    const { store } = this.options;
+    const rows = this.policy.excluded(userId) ? '' : await store.chatMark(userId, conversationId, this.keptSince(conversationId));
     return createHash('sha256').update(`${tier}:${rows}`).digest('base64url').slice(0, 22);
   }
 
@@ -710,7 +715,24 @@ export class ChatMemory {
   }
 
   /**
-   * The daily purge: deletes every message older than MEMORY_DAYS, once per
+   * The minute's sweep: removes for good what was deleted UNDO_MS ago or longer. Never throws; logs counts only.
+   */
+  async sweepDeleted(): Promise<PurgedConversations | null> {
+    const { store, logger, clock } = this.options;
+    const now = clock();
+    try {
+      const purged = await store.purgeConversations({ deletedUpTo: new Date(now.getTime() - UNDO_MS), now });
+      if (purged.conversations > 0) logger.info({ event: 'conversations_swept', ...purged }, 'deleted conversations removed');
+      return purged;
+    } catch (error) {
+      logError(logger, error, 'conversation_sweep_failed');
+      return null;
+    }
+  }
+
+  /**
+   * The daily purge: deletes every message of the main chat and of groups older than MEMORY_DAYS, and every conversation
+   * whose last message is MEMORY_DAYS old, with its messages and pages, once per
    * Berlin day under the JobRun key `memory-purge:<date>`. A failed run is
    * retried by a later tick of the same day. Returns the count deleted, or
    * null when this tick did not run it. Never throws.
@@ -728,13 +750,14 @@ export class ChatMemory {
     try {
       const before = new Date(now.getTime() - MEMORY_MS);
       const count = await store.purgeChatMessages(before);
+      const { conversations, messages, pages } = await store.purgeConversations({ deletedUpTo: new Date(now.getTime() - UNDO_MS), idleUpTo: before, now });
       // Polls and their votes follow the same retention as the messages.
       const polls = await store.purgePolls(before);
       const reminders = await store.purgeChatReminders(before);
       const ideas = await store.purgeIdeas(before);
       const statusAsks = await store.purgeStatusAsks(new Date(now.getTime() - STATUS_ASK_RETENTION_DAYS * 24 * 60 * 60 * 1000));
       await store.finishJobRun(key, now);
-      logger.info({ event: 'memory_purged', count, polls, reminders, ideas, statusAsks }, 'chat memory purged');
+      logger.info({ event: 'memory_purged', count, conversations, conversationMessages: messages, conversationPages: pages, polls, reminders, ideas, statusAsks }, 'chat memory purged');
       return count;
     } catch (error) {
       await store.failJobRun(key).catch((failError: unknown) => logError(logger, failError, 'memory_purge_failed'));

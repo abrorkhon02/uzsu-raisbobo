@@ -8,9 +8,11 @@ import { DETAILS_MARKER } from '../format/html';
 import { unaskedPolicy, withBotUsername } from '../format/links';
 import { isReaction } from '../format/reactions';
 import { logError } from '../logger';
-import { isPageId, pageExpired, pageLink } from '../pages/answerPages';
+import { isPageId, pageEnd, pageExpired, pageLink } from '../pages/answerPages';
 import type { AnswerPage, ChatReplyRef, ChatRowCursor, Conversation, ConversationId } from '../store/types';
-import { Conversations, conversationTitle, holds, isMessageId, parseConversation, type NewConversationTarget, type OpenConversation } from './conversations';
+import { conversationTitle } from '../conversationTitle';
+import { conversationCalls, conversationName, type ConversationAction } from './conversationCalls';
+import { Conversations, holds, isMessageId, parseConversation, type NewConversationTarget, type OpenConversation } from './conversations';
 import { uploadCall, WaitingFiles, type HeldFiles, type UploadInput, type UploadOutcome } from './files';
 import { HeldVoices, voiceCall, type VoiceInput, type VoiceOutcome } from './voice';
 
@@ -25,7 +27,7 @@ export interface ChatDeps {
   now?: () => Date;
 }
 
-export type ChatAction = 'send' | 'history' | 'changes' | 'targets' | 'post' | 'react' | 'unload';
+export type ChatAction = 'send' | 'history' | 'changes' | 'targets' | 'post' | 'react' | 'unload' | ConversationAction;
 
 /** The result of one chat call: a body to send, a refusal that answers the one 403 body, the details form that comes first, a request over a limit, a reader whose access could not be checked, a thread whose answer no longer opens, files or a transcript no longer waiting, files refused, or a malformed request. */
 export type ChatOutcome = { kind: 'ok'; body: unknown; count?: number } | { kind: 'partial'; count: number } | { kind: 'refused' } | { kind: 'details' } | { kind: 'limited' } | { kind: 'busy' } | { kind: 'removed' } | { kind: 'files_gone' } | { kind: 'voice_gone' } | { kind: 'file_refused'; refusal: FileRefusal } | { kind: 'bad_request' };
@@ -77,6 +79,8 @@ interface ReplayEntry {
   voice: boolean;
   /** Set once the turn ended with an answer. */
   answered?: boolean;
+  /** Set once its question or its answer was removed: neither comes back, from the running turn or a retry. */
+  removed?: true;
 }
 
 /** One turn to start: its question, and what the replay entry keeps of the send. */
@@ -136,19 +140,6 @@ function parseFiles(value: unknown): string[] | null {
   return new Set(value).size === value.length ? value : null;
 }
 
-/** A separate conversation as its history names it; a thread with the answer it opens with and where that is. */
-function header(row: Conversation, origin: FollowUpContext | undefined): Record<string, unknown> {
-  return {
-    id: row.id,
-    kind: row.kind,
-    title: row.title,
-    ...(row.parentConversationId === null ? {} : { parent: row.parentConversationId }),
-    ...(row.originPageId === null ? {} : { pageId: row.originPageId }),
-    ...(row.originMessageId === null ? {} : { messageId: row.originMessageId }),
-    ...(origin === undefined ? {} : { origin: origin.markdown }),
-  };
-}
-
 /** Counts one call by a person; false once `limit` of them fall within the last LIMIT_WINDOW_MS. */
 function perPerson(limit: number): (userId: number, at: number) => boolean {
   const calls = new Map<number, number[]>();
@@ -200,6 +191,18 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     }
     origins.set(`${userId}:${messageId}`, { at, clientId });
   };
+
+  const calls = conversationCalls({
+    answer,
+    conversations,
+    now,
+    removed: (userId, messageIds) => {
+      for (const messageId of messageIds) {
+        const entry = replays.get(`${userId}:${origins.get(`${userId}:${messageId}`)?.clientId}`);
+        if (entry !== undefined) entry.removed = true;
+      }
+    },
+  });
 
   const prune = (at: number): void => {
     for (const [key, entry] of replays) {
@@ -269,6 +272,10 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     return { text: heard.transcript, claim: current?.claim ?? heard.claim, held };
   };
 
+  /** Seen up to the last message date `row` was read with. A mark that fails costs neither the answer nor the history. */
+  const markSeen = (userId: number, row: Conversation): Promise<void> =>
+    answer.store.seeConversation(userId, row.id, row.lastMessageAt).catch((error: unknown) => logError(answer.logger, error, 'conversation_not_seen'));
+
   const send = async (userId: number, body: Record<string, unknown>): Promise<ChatOutcome> => {
     const { clientId, pageId } = body;
     const voice = body.voice === true;
@@ -306,6 +313,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     const current = standing(key, at);
     // A retry repeats the send it retries: in another conversation, naming another page, or none where one was named, or typing what was spoken, is a different request.
     if (current !== undefined && (current.conversationId !== conversationId || current.pageId !== followedPage || current.voice !== voice || !sameReply(current.reply, reply))) return { kind: 'bad_request' };
+    if (current?.removed === true) return { kind: 'refused' };
     const found = askedBy(userId, starts ? null : conversationId, clientId, current, typed, fileIds, voice);
     const asked = found instanceof Promise ? await found : found;
     if ('kind' in asked) return asked;
@@ -321,7 +329,8 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     }
     if (result.kind === 'refused') return refusal();
     // Deleted since its turn decided, or since the send this one repeats: the answer went with the conversation.
-    if (result.kind === 'answered' && (await conversations.find(userId, conversationId ?? undefined)) === null) return { kind: 'refused' };
+    const standsIn = result.kind === 'answered' ? await conversations.find(userId, conversationId ?? undefined) : undefined;
+    if (standsIn === null || replays.get(key)?.removed === true) return { kind: 'refused' };
     // Access lost during the turn or since it ran keeps the result back, new or replayed. The tier, and for a summary the scope
     // over every chat it discloses, are read together and judged once both have settled. A new follow-up answered by its turn
     // was decided there once (page, then rank, closed by the expiry check) and is delivered as decided; nothing kept after
@@ -344,6 +353,8 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     // Over the daily cap: nothing was stored, so there is no question to show, only the limit.
     if (result.kind === 'limit') return { kind: 'ok', body: LIMIT_BODY };
     const answerRow = result.answer;
+    // The answer goes back to the person who asked for it, so it is not news to them in the list.
+    if (standsIn?.row !== undefined) await markSeen(userId, standsIn.row);
     return {
       kind: 'ok',
       body: {
@@ -413,16 +424,12 @@ export function createChatApi(deps: ChatDeps): ChatApi {
         return false;
       });
     // Seen up to the last message date read before the rows: a row is stored before it moves the conversation's date, so a
-    // message that arrives during the read stays new. A mark that fails costs no history.
+    // message that arrives during the read stays new.
     const row = before === undefined ? target.row : undefined;
-    const seen = async (): Promise<void> => {
-      if (row === undefined) return;
-      await answer.store.seeConversation(userId, row.id, row.lastMessageAt).catch((error: unknown) => logError(answer.logger, error, 'conversation_not_seen'));
-    };
     const [limit, details] = await Promise.all([
       tier.kind !== 'exec' && answer.assistant.memberCapReached(userId),
       before === undefined && owes(),
-      seen(),
+      row !== undefined && markSeen(userId, row),
     ]);
     return {
       kind: 'ok',
@@ -431,7 +438,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
         ...(limit ? { limit: true } : {}),
         ...(details ? { details: true } : {}),
         ...state,
-        ...(row === undefined ? {} : { conversation: header(row, target.origin) }),
+        ...(row === undefined ? {} : { conversation: { ...conversationName(row), ...(target.origin === undefined ? {} : { origin: target.origin.markdown }) } }),
         ...(more ? { more: true } : {}),
         rows: rows.map((row) => ({
           id: row.messageId,
@@ -521,7 +528,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     let page: AnswerPage | null = null;
     if (row.pageId !== undefined) {
       page = await store.getAnswerPage(row.pageId);
-      if (page === null || page.chatId !== userId || page.askerId !== userId || pageExpired(page.createdAt, now())) return { kind: 'refused' };
+      if (page === null || page.chatId !== userId || page.askerId !== userId || pageExpired(page, now())) return { kind: 'refused' };
       if (TIER_RANK[page.requiredTier] > TIER_RANK[rank]) rank = page.requiredTier;
       if (!(await answer.memory.readsAll(userId, rank, page.sourceChatIds ?? []))) return { kind: 'refused' };
     }
@@ -564,7 +571,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     // The delivery deletes the group page only when the message carrying its button is known not to have gone out; a send
     // with an unknown outcome keeps it until the 30-day purge.
     const result = await deps.delivery.deliver({
-      audience: { kind: 'post', posterId: userId, targetId: target.chatId, rank, sourceCreatedAt: page?.createdAt ?? null, ...(sourceChats.length === 0 ? {} : { sourceChats }) },
+      audience: { kind: 'post', posterId: userId, targetId: target.chatId, rank, sourceEndsAt: page === null ? null : pageEnd(page), ...(sourceChats.length === 0 ? {} : { sourceChats }) },
       payload: {
         kind: 'answer',
         tier: answerTier,
@@ -608,7 +615,8 @@ export function createChatApi(deps: ChatDeps): ChatApi {
       if (action === 'changes') return changes(userId, body);
       if (action === 'post') return post(userId, body);
       if (action === 'react') return react(userId, body);
-      return targets(userId);
+      if (action === 'targets') return targets(userId);
+      return calls[action](userId, body);
     },
   };
 }

@@ -502,9 +502,14 @@ model Conversation {
   lastMessageAt        DateTime      @map("last_message_at") @db.Timestamptz(3)
   seenAt               DateTime?     @map("seen_at") @db.Timestamptz(3)
   deletedAt            DateTime?     @map("deleted_at") @db.Timestamptz(3)
+  // The conversation whose delete took this one, its own id included; null on a deleted one that no undo brings back.
+  deletedWith          String?       @map("deleted_with") @db.Uuid
+  // The person chose the title; otherwise it holds words of the first question and goes with it.
+  titleChosen          Boolean       @default(false) @map("title_chosen")
   messages             ChatMessage[]
 
   @@unique([id, userId])
+  @@index([userId, lastMessageAt])
   @@map("conversations")
 }
 
@@ -812,9 +817,13 @@ model AnswerPage {
   posted       Boolean          @default(false)
   // The chats whose content the answer was drawn from; null for every other page. The page opens only for a reader of them all.
   sourceChatIds BigInt[]        @map("source_chat_ids")
+  // The conversation whose answer the page holds; null for the main chat and groups. No foreign key: a page a thread
+  // started from outlives the conversation it was made in.
+  conversationId String?        @map("conversation_id") @db.Uuid
   createdAt    DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
 
   @@index([createdAt])
+  @@index([conversationId])
   @@map("answer_pages")
 }
 

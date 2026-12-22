@@ -30,6 +30,8 @@ export interface KeepPage {
   chatId: number;
   askerId: number;
   threadId: number | null;
+  /** The conversation the answer is given in; absent for the main chat and groups. */
+  conversationId?: string;
   /** True only for the page Post to chat makes: it opens for the target group, not only its asker. */
   posted: boolean;
   question: string;
@@ -111,6 +113,7 @@ async function storePage(deps: KeepDeps, page: KeepPage, tier: AnswerTier, rank:
       chatId: page.chatId,
       askerId: page.askerId,
       threadId: page.threadId,
+      ...(page.conversationId === undefined ? {} : { conversationId: page.conversationId }),
       requiredTier: rank,
       posted: page.posted,
       question: truncate(page.question, PAGE_QUESTION_CHARS),

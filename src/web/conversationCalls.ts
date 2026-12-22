@@ -1,0 +1,102 @@
+import type { AnswerTurnDeps } from '../bot/answerTurn';
+import { chosenTitle } from '../conversationTitle';
+import { UNDO_MS } from '../memory/constants';
+import type { Conversation } from '../store/types';
+import type { ChatOutcome } from './chat';
+import { isMessageId, parseConversation, type Conversations } from './conversations';
+
+/** The most conversations one list holds. */
+export const LIST_MAX = 200;
+
+export interface ConversationCallDeps {
+  answer: Pick<AnswerTurnDeps, 'store' | 'access'>;
+  conversations: Conversations;
+  now: () => Date;
+  /** Told the ids of messages just removed, so nothing still held in memory shows them. */
+  removed: (userId: number, messageIds: readonly number[]) => void;
+}
+
+export type ConversationAction = 'conversations' | 'rename' | 'delete' | 'restore' | 'remove';
+
+/** What names a conversation to its page; on a thread also the answer it started from and where that is. */
+export function conversationName(row: Conversation): Record<string, unknown> {
+  return {
+    id: row.id,
+    kind: row.kind,
+    title: row.title,
+    ...(row.parentConversationId === null ? {} : { parent: row.parentConversationId }),
+    ...(row.originPageId === null ? {} : { pageId: row.originPageId }),
+    ...(row.originMessageId === null ? {} : { messageId: row.originMessageId }),
+  };
+}
+
+/**
+ * The calls that keep a person's conversations: the list, a new title, delete and its undo, and the removal of one
+ * message. Each acts on the signed-in person's own rows only and answers every other id with the one refusal. None
+ * waits for a running turn (see the locks in the store): the turn finds its conversation or its question gone and
+ * stores nothing.
+ */
+export function conversationCalls({ answer, conversations, now, removed }: ConversationCallDeps): Record<ConversationAction, (userId: number, body: Record<string, unknown>) => Promise<ChatOutcome>> {
+  const { store, access } = answer;
+
+  /** The separate conversation a call names, whatever became of the answer it started from, for a person with a tier. */
+  const named = async (userId: number, body: Record<string, unknown>): Promise<string | ChatOutcome> => {
+    const tier = await access.provenTier(userId, { fresh: true });
+    if (tier === null) return { kind: 'busy' };
+    if (tier.kind === 'none') return { kind: 'refused' };
+    return (await conversations.find(userId, body.conversation))?.id ?? { kind: 'refused' };
+  };
+
+  return {
+    // The tier may come from the cache, as for the checks of an open chat: a list asks Telegram nothing of its own.
+    async conversations(userId) {
+      const tier = await access.provenTier(userId);
+      if (tier === null) return { kind: 'busy' };
+      if (tier.kind === 'none') return { kind: 'refused' };
+      const rows = await store.listConversations(userId, LIST_MAX);
+      return {
+        kind: 'ok',
+        count: rows.length,
+        body: { conversations: rows.map((row) => ({ ...conversationName(row), at: row.lastMessageAt.toISOString(), unread: row.seenAt === null || row.seenAt < row.lastMessageAt })) },
+      };
+    },
+
+    async rename(userId, body) {
+      const title = chosenTitle(body.title);
+      if (title === null) return { kind: 'bad_request' };
+      const id = await named(userId, body);
+      if (typeof id !== 'string') return id;
+      return (await store.renameConversation(userId, id, title)) ? { kind: 'ok', body: { conversation: id, title } } : { kind: 'refused' };
+    },
+
+    async delete(userId, body) {
+      const id = await named(userId, body);
+      if (typeof id !== 'string') return id;
+      return (await store.deleteConversation(userId, id, now())) ? { kind: 'ok', body: { state: 'deleted' } } : { kind: 'refused' };
+    },
+
+    async restore(userId, body) {
+      const tier = await access.provenTier(userId, { fresh: true });
+      if (tier === null) return { kind: 'busy' };
+      const id = parseConversation(body.conversation);
+      if (tier.kind === 'none' || typeof id !== 'string') return { kind: 'refused' };
+      return (await store.restoreConversation(userId, id, new Date(now().getTime() - UNDO_MS))) ? { kind: 'ok', body: { state: 'restored' } } : { kind: 'refused' };
+    },
+
+    async remove(userId, body) {
+      const { message } = body;
+      if (!isMessageId(message)) return { kind: 'bad_request' };
+      const tier = await access.provenTier(userId, { fresh: true });
+      if (tier === null) return { kind: 'busy' };
+      if (tier.kind === 'none') return { kind: 'refused' };
+      const target = await conversations.open(userId, body.conversation);
+      if ('kind' in target) return target;
+      const own = (await conversations.ownQuestion(userId, target.id, message)) !== null;
+      if (!own && (await conversations.shownAnswer(userId, target.id, tier.kind, message)) === null) return { kind: 'refused' };
+      const ids = await store.removeChatMessage(userId, target.id, message, now());
+      if (ids === null) return { kind: 'refused' };
+      removed(userId, ids);
+      return { kind: 'ok', count: ids.length, body: { removed: ids } };
+    },
+  };
+}

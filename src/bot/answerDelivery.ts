@@ -7,7 +7,6 @@ import { htmlToPlain } from '../format/html';
 import { inertAddresses } from '../format/links';
 import { logError, type Logger } from '../logger';
 import type { SourceReads } from '../memory/memoryAccess';
-import { pageExpired } from '../pages/answerPages';
 import type { AnswerRank, Store } from '../store/types';
 import { groupSummaryDecision, loadSummaryRoles } from '../summaries/chatSummaries';
 import { splitMessage, TELEGRAM_MAX_TEXT, truncate, type Sleep } from '../text';
@@ -20,8 +19,8 @@ export type PrivateAudience = { kind: 'private'; userId: number; rank: AnswerRan
  * there at that rank or higher.
  */
 export type OriginAudience = { kind: 'origin'; askerId: number; chatId: number; rank: AnswerRank };
-/** A group a poster sends one of their own answers into; `sourceCreatedAt` is the age of the answer's page, if it has one. */
-export type PostAudience = { kind: 'post'; posterId: number; targetId: number; rank: AnswerRank; sourceCreatedAt: Date | null; sourceChats?: readonly number[] };
+/** A group a poster sends one of their own answers into; `sourceEndsAt` is the end of the answer's page, if it has one. */
+export type PostAudience = { kind: 'post'; posterId: number; targetId: number; rank: AnswerRank; sourceEndsAt: Date | null; sourceChats?: readonly number[] };
 /** A summary of `targetIds` asked in `originId`; it goes to the origin when private or about the origin alone, else to the asker privately. */
 export type SummaryAudience = { kind: 'summary'; askerId: number; originId: number; targetIds: readonly number[]; rank: AnswerRank };
 
@@ -296,7 +295,7 @@ export class AnswerDelivery {
         return (now) => standing(now) && scope();
       }
       case 'post': {
-        const { posterId, targetId, rank, sourceCreatedAt } = audience;
+        const { posterId, targetId, rank, sourceEndsAt } = audience;
         const [tier, inTarget, readable] = await Promise.all([
           access.tier(posterId, { fresh: true, conclusive: true, lookups }),
           access.inGroup(posterId, targetId, { fresh: true, lookups }),
@@ -307,7 +306,7 @@ export class AnswerDelivery {
           if (target === undefined || !inTarget || !readable || tier.kind === 'none' || !holds(tier.kind)) return false;
           // Only a plain member's member answer goes into a members group; everything else only into exec groups.
           if (target.kind !== (rank !== 'member' || tier.kind !== 'member' ? 'exec' : 'members')) return false;
-          return sourceCreatedAt === null || !pageExpired(sourceCreatedAt, now);
+          return sourceEndsAt === null || now <= sourceEndsAt;
         };
       }
     }

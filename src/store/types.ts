@@ -194,6 +194,25 @@ export interface Conversation {
 
 export type NewConversation = Omit<Conversation, 'lastMessageAt' | 'seenAt'>;
 
+/** How long a page of a conversation is given for its answer's row to be stored; without one nobody can reach it. */
+export const PAGE_ROW_MS = 60 * 60 * 1000;
+
+/** Which conversations a purge takes for good, whoever they belong to. */
+export interface ConversationPurge {
+  /** Those deleted at or before this date. */
+  deletedUpTo: Date;
+  /** Of those not deleted, the ones last written to at or before this date; none without it. */
+  idleUpTo?: Date;
+  now: Date;
+}
+
+/** What a conversation purge removed. */
+export interface PurgedConversations {
+  conversations: number;
+  messages: number;
+  pages: number;
+}
+
 /**
  * One stored chat message: a text or caption RaisBobo received, or one of
  * its own answers, kept word for word until the daily purge.
@@ -807,6 +826,10 @@ export interface AnswerPage {
   markdown: string;
   /** The chats whose files the answer was drawn from, when there are any: the page opens only while its reader may read them all. */
   sourceChatIds?: readonly number[];
+  /** The conversation whose answer it holds; absent for the main chat and groups. Set by writes, left out by reads. */
+  conversationId?: string;
+  /** Set by reads: the newest last message date of the asker's standing threads that started from the page. */
+  threadAt?: Date;
   createdAt: Date;
 }
 
@@ -1049,7 +1072,7 @@ export interface Store extends ReminderStore {
   /**
    * Stores a conversation, its last message dated at its start, and with `first` its first message in the same
    * transaction. One that stands already under this id stays as it is and takes the message. False, with nothing
-   * stored, when the id is a deleted conversation or another person's.
+   * stored, when the id is a deleted conversation or another person's, or a thread's parent is deleted.
    */
   createConversation(conversation: NewConversation, first?: ChatMessageRecord): Promise<boolean>;
   /** Removes the person's conversation for good when it holds no message. A deleted one stays, so its id starts nothing again. */
@@ -1060,9 +1083,28 @@ export interface Store extends ReminderStore {
   touchConversation(userId: number, id: string, at: Date): Promise<boolean>;
   /** Moves the date up to which the person has seen the conversation forward to `upTo`, never back. */
   seeConversation(userId: number, id: string, upTo: Date): Promise<void>;
+  /** The person's conversations that are not deleted, newest last message first, at most `limit`. */
+  listConversations(userId: number, limit: number): Promise<Conversation[]>;
+  /** Gives the person's conversation a title they chose, which no removal of a question changes. False when there is none. */
+  renameConversation(userId: number, id: string, title: string): Promise<boolean>;
+  /** Deletes the person's conversation and every thread under it, in one transaction, for `restoreConversation` to undo. False when there is none. */
+  deleteConversation(userId: number, id: string, now: Date): Promise<boolean>;
+  /** Brings back exactly what the delete of this conversation took, when that was after `deletedAfter`. False when there is no such delete. */
+  restoreConversation(userId: number, id: string, deletedAfter: Date): Promise<boolean>;
+  /**
+   * Removes conversations for good, with their messages and the pages of their answers. A page a remaining thread
+   * started from stays, and so do confirmation cards, which are messages of the main chat.
+   */
+  purgeConversations(purge: ConversationPurge): Promise<PurgedConversations>;
+  /**
+   * Removes an answer, or a question with its answers, of the person's private chat for good, with the pages of those
+   * answers, the quotes of them and the threads that started from them; those no undo brings back. Confirmation cards
+   * stay. The ids of the messages removed, null for a card and for a message that is not in the conversation.
+   */
+  removeChatMessage(userId: number, conversationId: ConversationId, messageId: number, now: Date): Promise<number[] | null>;
   /**
    * Stores a new chat message; a message already stored (same chat and message id) is left as it is. True when inserted.
-   * False, with nothing stored, for a deleted conversation. Rejects a conversation that is not one of the private chat's
+   * False, with nothing stored, for a deleted conversation and for an answer to a web chat question that is gone. Rejects a conversation that is not one of the private chat's
    * person, and any conversation on a group row.
    */
   recordChatMessage(message: ChatMessageRecord): Promise<boolean>;
@@ -1074,7 +1116,7 @@ export interface Store extends ReminderStore {
   editChatMessage(chatId: number, conversationId: ConversationId, messageId: number, text: string): Promise<boolean>;
   /** The stored message, with `answerTier` when it is one of the bot's own answers. */
   getChatMessage(chatId: number, conversationId: ConversationId, messageId: number): Promise<ChatMessageRecord | null>;
-  /** True when a row was deleted. */
+  /** True when a row was deleted. A conversation whose first question it was takes its title from the next one, unless the person chose it. */
   deleteChatMessage(chatId: number, conversationId: ConversationId, messageId: number): Promise<boolean>;
   /** Sets the one reaction of a stored message, or removes it with null; the revision stays. True when the row exists. */
   setChatReaction(chatId: number, conversationId: ConversationId, messageId: number, reaction: string | null): Promise<boolean>;
@@ -1095,7 +1137,7 @@ export interface Store extends ReminderStore {
    * or edited, or its reaction changes.
    */
   chatMark(chatId: number, conversationId: ConversationId, since: Date): Promise<string>;
-  /** Deletes every message dated before `before`; returns the count. */
+  /** Deletes every message of the main chats and of groups dated before `before`; returns the count. A conversation's go with it. */
   purgeChatMessages(before: Date): Promise<number>;
   /**
    * The next message id of the chat for a message that does not come through Telegram, in one atomic step: the first
@@ -1318,8 +1360,10 @@ export interface Store extends ReminderStore {
   /** The record of a deleted page, or null when the id was never deleted or its record is gone. */
   getAnswerPageTombstone(id: string): Promise<AnswerPageTombstone | null>;
   /**
-   * The page purge, in one transaction: deletes the pages created before `pagesBefore`, writes one tombstone per
-   * deleted page at `now` with the page's gate, and deletes the tombstones older than `tombstonesBefore`.
+   * The page purge, in one transaction: deletes the pages created before `pagesBefore` but those a thread started from,
+   * unless they were drawn from other chats, and the pages of a conversation that after PAGE_ROW_MS neither a message
+   * nor a thread points to. It writes one tombstone per
+   * deleted page at `now` with the page's gate and deletes the tombstones older than `tombstonesBefore`.
    */
   purgeAnswerPages(pagesBefore: Date, tombstonesBefore: Date, now: Date): Promise<AnswerPagePurge>;
 }

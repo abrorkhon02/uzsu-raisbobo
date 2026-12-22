@@ -5,16 +5,12 @@ import { MEMORY_MS } from '../memory/constants';
 import { isPageId, pageExpired } from '../pages/answerPages';
 import { openAnswerPage } from '../pages/pageAccess';
 import type { AnswerPage, AnswerRank, ChatContextRow, ChatMessageRecord, Conversation, ConversationId } from '../store/types';
-import { singleLine, splitMessage } from '../text';
 
 /** Message ids are stored as 32-bit integers; the visibility read looks one id past the answer. */
 const MIN_MESSAGE_ID = -2147483648;
 const MAX_MESSAGE_ID = 2147483646;
 /** One spelling per conversation, as the database gives it: a second one would be a second lock and replay key. */
 const CONVERSATION_ID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/;
-export const MAX_TITLE_CHARS = 60;
-/** The title of a conversation that starts with a file and no words. */
-const FILE_TITLE = 'Question about a file';
 
 export const isMessageId = (value: unknown): value is number => typeof value === 'number' && Number.isInteger(value) && value >= MIN_MESSAGE_ID && value <= MAX_MESSAGE_ID;
 
@@ -25,15 +21,6 @@ export const holds = (now: Tier['kind'], rank: AnswerRank): boolean => TIER_RANK
 export function parseConversation(value: unknown): ConversationId | undefined {
   if (value === undefined) return null;
   return typeof value === 'string' && CONVERSATION_ID.test(value) ? value : undefined;
-}
-
-/** The title of a new conversation: the first words of its question, at most MAX_TITLE_CHARS, cut inside a word only when the first one is longer. */
-export function conversationTitle(question: string): string {
-  const line = singleLine(question);
-  if (line === '') return FILE_TITLE;
-  if (line.length <= MAX_TITLE_CHARS) return line;
-  const end = line.lastIndexOf(' ', MAX_TITLE_CHARS);
-  return end > 0 ? line.slice(0, end) : splitMessage(line, MAX_TITLE_CHARS)[0]!;
 }
 
 /** Why a conversation does not open: not the person's own, the answer its thread started from no longer opens, or a lookup that failed. */
@@ -136,7 +123,7 @@ export class Conversations {
       requiredTier: page.requiredTier,
       ...(page.sourceChatIds === undefined ? {} : { sourceChatIds: page.sourceChatIds }),
       stillOpen: async () => (await this.openPage(userId, pageId)) !== null,
-      expired: () => pageExpired(page.createdAt, this.now()),
+      expired: () => pageExpired(page, this.now()),
     };
   }
 
@@ -151,6 +138,12 @@ export class Conversations {
     const [row] = await memory.dmHistory(userId, conversationId, kind, { date: record.date, messageId: messageId + 1 }, 1);
     if (row === undefined || row.messageId !== messageId || !row.bot || row.card) return null;
     return { record, row, answerTier: record.answerTier, rank: record.answerRank ?? (record.answerTier === 'exec' ? 'exec' : 'officer') };
+  }
+
+  /** One of the user's own messages in a conversation; null for anything else. */
+  async ownQuestion(userId: number, conversationId: ConversationId, messageId: number): Promise<ChatMessageRecord | null> {
+    const record = await this.answer.store.getChatMessage(userId, conversationId, messageId);
+    return record !== null && record.threadId === null && record.answerTier === undefined && record.senderId === userId ? record : null;
   }
 
   /** `shownAnswer` for the tier the person holds on a fresh read, which must be the answer's own at least. */
@@ -190,7 +183,8 @@ export class Conversations {
       requiredTier: rank,
       ...(sourceChatIds === undefined ? {} : { sourceChatIds }),
       stillOpen: async () => (await this.origin(userId, thread)) !== null,
-      expired: () => this.now().getTime() - record.date.getTime() > MEMORY_MS || parent.origin?.expired() === true,
+      // A message of the main chat goes by its own age, one of a conversation with the conversation.
+      expired: () => (parent.id === null && this.now().getTime() - record.date.getTime() > MEMORY_MS) || parent.origin?.expired() === true,
     };
   }
 }
