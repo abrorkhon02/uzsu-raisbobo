@@ -516,7 +516,7 @@ Overrules: the hand-over of page follow-ups to the main chat, once built.
 
 Decision: besides the main chat a person can start separate chats in the Mini App, each a completely new conversation with its own context. A thread is only the follow-up to one of Rais's answers. The main chat stays the private Telegram chat and is listed first as RaisBobo with his profile photo; the photo at the top of the menu stays. Separate chats are kept for 180 days after the last message, like threads, and count toward the same daily limits.
 Why: owner, 2026-12-22, people may want to concentrate on something else there, as in ChatGPT or Claude.
-Status: approved, the extended design is in work, nothing built.
+Status: design approved (owner, 2026-12-22, "Yes, it's great. BUT, START ASAP"), being built at once instead of from 25 December.
 Overrules: the round-5 board where the top right button opens an empty thread and the menu says "Main chat".
 
 ### D-069 2026-12-22 Files sent in the Mini App are kept
@@ -530,4 +530,39 @@ Overrules: the rule that the bytes stay in memory only until the question is ans
 
 Decision: a person picks a role in the newcomers form, checked against the groups they are in; leadership roles are never picked. The menu of the Mini App lists the few Notion pages that matter for that role, each opens as a full page, and a page can start a thread.
 Why: owner, 2026-12-22, people should see the most important pages without having to ask for them.
-Status: idea approved, design not drawn, nothing built. Open: whether members may read listed pages that are not public, and who keeps the list of pages per role. It follows separate chats and threads.
+Status: idea approved, design in work, nothing built. Members may read the pages listed for their role inside Rais even when a page is not public, and only the listed ones (owner, 2026-12-22, "Yes"); this is an exception to the rule that members read published pages only. Leadership keeps the list (owner, 2026-12-22). It follows separate chats and threads.
+
+### D-072 2026-12-22 The Mini App is the default way in
+
+Decision: with the release of threads, opening the bot leads to the Mini App, and everyone gets one message with a button to it. Forwarding messages and files to Rais in Telegram stays. A private answer without buttons or sources carries an "Open chat" button; answers in groups do not. Telegram offers no way to open a Mini App by itself when a chat is tapped, so the start message and the menu button lead there.
+Why: owner, 2026-12-22, people should use the app version by default, while forwarding has to keep working. Leaving groups out is a technical ruling.
+Status: approved, not built.
+Overrules: none.
+
+### D-073 2026-12-22 The details form takes over the Germany member form
+
+Decision: the form is the first screen of the Mini App while details are missing, and the reminders alternate per person. It also asks what the Germany Google form asked: university and program for people studying or graduated, city, phone, date of birth, and optionally workplace and LinkedIn. The home address is not asked. The new fields live only in the server table, never in Notion, a log, a model prompt or an answer to somebody else, and are visible only to the Secretary-General and the team executives.
+Why: owner, 2026-12-22, "we will still have all the information"; "we don't need their home address. Ask for the city"; date of birth "Yes, add that".
+Status: fields approved, design in work, nothing built. The answers of the Google form are imported once the owner sends the sheet.
+Overrules: the short list of fields in D-047 and D-055, once built.
+
+### D-074 2026-12-22 Rais congratulates people on their birthday
+
+Decision: on the day Rais sends the person one private message. The team's group hears of it only when the person switched that on in the form, off by default, with the first name and never the age or the year. Group posts start after beta (D-063), private ones with the form.
+Why: owner's idea, 2026-12-22. The switch and the hidden year are a ruling, since not everyone wants the day announced.
+Status: not built.
+Overrules: none.
+
+### D-075 2026-12-22 The Mini App shows Rais at work, with a slash list and topics
+
+Decision: while Rais works, the app shows a moving mark with his playful verbs and, for a request with several steps, the list of steps. The composer opens a list of actions on a slash and a search for topics on a hash sign, both also in the plus menu. The server decides what is listed, and a choice never widens access.
+Why: owner, 2026-12-22.
+Status: idea approved, designs in work, nothing built.
+Overrules: none.
+
+### D-076 2026-12-22 A changed group id is reported, not moved
+
+Decision: when a basic group becomes a supergroup, Rais tells the owner both ids once and moves nothing by himself.
+Why: technical ruling. Few such groups are left, and moving access and memory automatically is a large change for a rare event.
+Status: built, goes live with the small fixes of 2026-12-22. Steps by hand are in DEPLOY, event `group_id_changed`.
+Overrules: none.
