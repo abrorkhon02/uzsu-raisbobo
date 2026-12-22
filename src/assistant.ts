@@ -490,6 +490,7 @@ export class Assistant {
     let rounds = 0;
     let failedTools = 0;
     let freeGuardRoundUsed = false;
+    let freeOpenRoundUsed = false;
     for (;;) {
       if (!(await turn.stillServed())) return lost();
       // Usage of this pool that could not be stored blocks further calls until it is written.
@@ -573,11 +574,12 @@ export class Assistant {
           if (calls.length > 0) {
             const refusedLinear = this.refusedLinearWrites(calls, turn);
             const freeRound = refusedLinear.size > 0 && !freeGuardRoundUsed;
+            // A member's round that opens a file is not counted, once per turn; past the last round it is let through to try.
+            const mayOpen = !freeRound && !freeOpenRoundUsed && turn.context.tier === 'member' && calls.slice(0, turn.maxCallsPerRound).some((call) => call.name === 'open_chat_file');
+            const pastLast = rounds >= turn.maxRounds;
             if (freeRound) freeGuardRoundUsed = true;
-            else {
-              if (rounds >= turn.maxRounds) return finish(this.tooManySteps(turn.maxRounds), false);
-              rounds += 1;
-            }
+            else if (pastLast && !mayOpen) return finish(this.tooManySteps(turn.maxRounds), false);
+            else rounds += 1;
             const guardRefusalCounts = turn.context.turn?.cards?.linearPosted === true;
             const held = turn.files.length;
             const results = await this.runTools(calls, turn, sources, historyCalls, searchedInTurn, refusedLinear, turnUrls);
@@ -589,9 +591,17 @@ export class Assistant {
               // The code answer goes out like any answer, with no sources and no link the turn vouched for, and under its output guard.
               return { kind: 'model', text: results.code, sources: [], turnUrls: new Set<string>(), code: true, ...(results.fixed ? { fixed: true as const } : {}) };
             }
+            if (mayOpen && (pastLast || turn.files.length > held)) {
+              freeOpenRoundUsed = true;
+              rounds -= 1;
+            }
             failedTools += results.filter((result, index) => result.is_error === true && (!refusedLinear.has(index) || guardRefusalCounts)).length;
             messages.push({ role: 'assistant', content: response.content });
             messages.push({ role: 'user', content: [...results, ...turn.files.slice(held).map(fileBlock)] });
+            if (search.offered === true && groupFileOpen(turn)) {
+              search.offered = false;
+              dropSearchTies(messages);
+            }
             continue;
           }
           break;
@@ -650,7 +660,9 @@ export class Assistant {
    * stops once concurrent calls and uncounted searches (`unrecorded`, a store
    * failure) use the day up. The first call of a turn decides for the whole
    * turn: Sonnet 5.6 refuses a conversation whose tools changed after it
-   * started thinking. A turn may therefore pass the daily cap by at most
+   * started thinking. The one exception is a turn that opens the file of a
+   * group: the search goes, and `dropSearchTies` takes that thinking out of
+   * the conversation. A turn may therefore pass the daily cap by at most
    * WEB_SEARCH_MAX_USES searches per remaining model call. A store that cannot
    * be read at the first call offers no search.
    */
@@ -658,7 +670,8 @@ export class Assistant {
     // A follow-up carries an answer page's internal text, which must never reach an outbound request: it is offered the
     // in-app reads only, and no web search.
     if (turn.context.turn?.followUpContext !== undefined) return { tools: turn.tools, held: 0 };
-    if (!turn.webSearch) return { tools: turn.tools, held: 0 };
+    // Nor may the content of a group's file.
+    if (!turn.webSearch || groupFileOpen(turn)) return { tools: turn.tools, held: 0 };
     if (search.offered === false) return { tools: turn.tools, held: 0 };
     const fixed = search.offered === true;
     search.offered = fixed;
@@ -1038,6 +1051,26 @@ export class Assistant {
 }
 
 /** A block of the model's own web search: the search call or its results. */
+/** Whether the turn holds the file of a group. */
+function groupFileOpen(turn: Turn): boolean {
+  return (turn.context.turn?.chatFiles?.sourceChats().length ?? 0) > 0;
+}
+
+/**
+ * Takes out of a conversation what the API refuses once the search tool is gone: thinking, which is tied to the tools it
+ * was made under, and a search asked for beside another tool call, which has not run yet. Finished searches stay.
+ */
+function dropSearchTies(messages: Anthropic.MessageParam[]): void {
+  const blocks = messages.flatMap(({ content }) => (typeof content === 'string' ? [] : content));
+  const finished = new Set(blocks.flatMap((block) => (block.type === 'web_search_tool_result' ? [block.tool_use_id] : [])));
+  const kept = messages.flatMap((message) => {
+    if (message.role !== 'assistant' || typeof message.content === 'string') return [message];
+    const content = message.content.filter((block) => block.type !== 'thinking' && block.type !== 'redacted_thinking' && (block.type !== 'server_tool_use' || finished.has(block.id)));
+    return content.length === 0 ? [] : [{ ...message, content }];
+  });
+  messages.splice(0, messages.length, ...kept);
+}
+
 function isSearchBlock(block: Anthropic.ContentBlock): boolean {
   return block.type === 'server_tool_use' || block.type === 'web_search_tool_result';
 }

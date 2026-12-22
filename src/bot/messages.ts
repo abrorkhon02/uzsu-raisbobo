@@ -6,8 +6,8 @@ import { MAX_MESSAGE_CHARS, type Assistant, type Reply, type SummaryReply } from
 import { sendBrief } from '../brief/send';
 import type { BriefProvider } from '../brief/types';
 import { berlinDate, type Clock } from '../clock';
-import { assistantHelp, line, pdfTooLongLine, whatsNewPageFor } from '../copy';
-import { FILE_QUESTION, fitTexts, MAX_PDF_PAGES, MAX_TURN_BYTES, type AttachedFile } from '../model/files';
+import { assistantHelp, line, whatsNewPageFor } from '../copy';
+import { FILE_QUESTION, MAX_TURN_BYTES, type AttachedFile } from '../model/files';
 import { CODE_WITHHELD_NOTICE, withholdAnswer } from '../code/agent';
 import { sendHtmlPart } from '../format/deliver';
 import { askerLinkSet, withBotUsername, type LinkPolicy, type TelegramTargets } from '../format/links';
@@ -35,6 +35,7 @@ import { askAssistant, SILENT_STATUS } from './answerTurn';
 import type { AnswerDelivery, DeliveryPlacement, DeliveryRequest, DeliveryResult, OriginAudience, PrivateAudience } from './answerDelivery';
 import { keepAnswer, type KeepDeps, type KeepRow } from './keepAnswer';
 import { ChatFiles, type ChatTurnFiles } from './chatFiles';
+import { fitLoaded, fitTurn, type TurnLimit } from './fitFiles';
 import { candidateOf, isForwardedCopy, carriesFile, cutNotes, declaredBytes, isStill, leftOutLine, precheck, prepareFile, prepareStill, requestCandidate, stillNote, totalBytesRefusal, VOICE_MARKER, memoryText, forwardLabel, isForwarded, isUploadedVideo, type Candidate, type FileFetcher } from './attachments';
 import { carriesVoice, hearVoice, requestVoice, voiceOf, type VoiceCandidate, type VoiceGate } from './voice';
 import { BURST_MAX_FILES, BurstCollector, type Burst, type BurstPart } from './bursts';
@@ -438,8 +439,6 @@ export function messageComposer(options: MessageHandlerOptions): { composer: Com
     if (!trustedForFollowUp(turn)) turn.prior = undefined;
     // An answer given under a higher rank is never shown to a follow-up at a lower one.
     if (turn.prior !== undefined && TIER_RANK[turn.prior.rank] > TIER_RANK[turn.asker.rank]) turn.prior = undefined;
-    // Nor one drawn from the file of a chat the asker may no longer read.
-    if (turn.prior?.sourceChats !== undefined && !(await turn.files?.inherit(turn.prior.sourceChats))) turn.prior = undefined;
     if (!turn.followUp) turn.exchanges.delete(turn.key);
     const person = tier.kind === 'exec' && execChat ? tier.person : null;
     return withStoredAnswers(turn, async () => {
@@ -752,12 +751,10 @@ interface Exchange {
   question: string;
   answer: string;
   at: number;
-  /** Everything the model saw in the turn was typed by the asker or written by the bot. */
+  /** Everything the model saw in the turn was typed by the asker or written by the bot: no forward, and no file or outside text a tool brought in. */
   trusted: boolean;
   /** The rank the answer was given under; a follow-up at a lower rank never sees it. */
   rank: AnswerRank;
-  /** The chats whose files the answer was drawn from. */
-  sourceChats?: readonly number[];
 }
 
 /** The follow-ups of one conversation that wait for the running turn. */
@@ -1245,9 +1242,9 @@ async function readFiles(turn: Turn, tier: 'exec' | 'member'): Promise<{ files: 
   }
   // Over the turn's limit, replied-to or forwarded files are dropped first, in arrival order, until the rest fits.
   // Drops over the total size, then over the page total.
-  const overLimit = [0, 0];
-  const countDrop = (limit: number): void => void (overLimit[limit]! += 1);
-  const kept = fitTurn(usable, (candidate) => [declaredBytes([candidate])], [MAX_TURN_BYTES], countDrop);
+  const overLimit: Record<TurnLimit, number> = { turn_total: 0, turn_pages: 0 };
+  const countDrop = (limit: TurnLimit): void => void (overLimit[limit] += 1);
+  const kept = fitTurn(usable, (candidate) => [declaredBytes([candidate])], [MAX_TURN_BYTES], () => countDrop('turn_total'));
   const tooMany = totalBytesRefusal(declaredBytes(kept), deps);
   if (tooMany !== null) {
     await sender(turn, false)(tooMany.line);
@@ -1260,63 +1257,30 @@ async function readFiles(turn: Turn, tier: 'exec' | 'member'): Promise<{ files: 
       return { file: picture?.file, bytes: picture?.bytes ?? 0, note: stillNote(candidate, picture !== null) };
     }),
   );
-  const loaded: { file: AttachedFile | undefined; note?: string; bytes: number; pages: number; replied: boolean }[] = [];
+  const loaded: { candidate: Candidate; file: AttachedFile | undefined; note?: string; bytes: number; replied: boolean }[] = [];
   for (const [index, result] of prepared.entries()) {
-    if ('file' in result) {
-      const pages = result.file?.kind === 'pdf' ? result.file.pages : 0;
-      loaded.push({ ...result, pages, replied: kept[index]!.replied === true });
-    }
-    else if (kept[index]!.replied !== true) {
+    const candidate = kept[index]!;
+    if ('file' in result) loaded.push({ ...result, candidate, replied: candidate.replied === true });
+    else if (candidate.replied !== true) {
       await sender(turn, false)(result.line);
       return null;
     }
   }
   // The declared sizes can be missing or wrong: the files that came in must fit one turn too, by the same rule, and a
   // replied-to or forwarded PDF is also dropped before it can push the asker's own PDFs over the page limit.
-  const fitted = fitTurn(loaded, (entry) => [entry.bytes, entry.pages], [MAX_TURN_BYTES, MAX_PDF_PAGES[tier]], countDrop);
-  for (const [limit, reason] of ['turn_total', 'turn_pages'].entries()) {
-    if (overLimit[limit]! > 0) options.logger.info({ event: 'file_refused', reason, count: overLimit[limit] }, 'file refused');
+  const result = fitLoaded(loaded, tier, countDrop, deps);
+  for (const [reason, count] of Object.entries(overLimit)) {
+    if (count > 0) options.logger.info({ event: 'file_refused', reason, count }, 'file refused');
   }
-  const heavy = totalBytesRefusal(fitted.reduce((sum, entry) => sum + entry.bytes, 0), deps);
-  if (heavy !== null) {
-    await sender(turn, false)(heavy.line);
+  if ('line' in result) {
+    await sender(turn, false)(result.line);
     return null;
   }
-  const pages = fitted.reduce((sum, entry) => sum + entry.pages, 0);
-  if (pages > MAX_PDF_PAGES[tier]) {
-    options.logger.info({ event: 'file_refused', kind: 'pdf', reason: 'pages', pages }, 'file refused');
-    await sender(turn, false)(pdfTooLongLine(MAX_PDF_PAGES[tier]));
-    return null;
-  }
-  const readable = fitTexts(fitted).filter((entry) => entry !== null);
+  const readable = result.fitted;
+  turn.files?.attach(readable.flatMap((entry) => (entry.file === undefined ? [] : [entry.candidate])));
   const files = readable.flatMap((entry) => (entry.file === undefined ? [] : [entry.file]));
   const notes = [...readable.flatMap((entry) => (entry.note === undefined ? [] : [entry.note])), ...cutNotes(files)];
   return { files, leftOut: turn.candidates.length - readable.length, notes };
-}
-
-/**
- * The files of one turn that fit its limits, in arrival order: every file of the asker's own, then replied-to or
- * forwarded ones while every total stays within its limit. The asker's own files are never dropped here: when they
- * alone are over a limit the caller refuses the turn. `onDrop` gets the position of the limit a dropped file is over.
- */
-function fitTurn<T extends { replied?: boolean }>(
-  items: readonly T[],
-  measure: (item: T) => number[],
-  limits: readonly number[],
-  onDrop: (limit: number) => void,
-): T[] {
-  const totals = limits.map((_, at) => items.reduce((sum, item) => sum + (item.replied === true ? 0 : measure(item)[at]!), 0));
-  return items.filter((item) => {
-    if (item.replied !== true) return true;
-    const sizes = measure(item);
-    const over = sizes.findIndex((size, at) => totals[at]! + size > limits[at]!);
-    if (over !== -1) {
-      onDrop(over);
-      return false;
-    }
-    sizes.forEach((size, at) => (totals[at]! += size));
-    return true;
-  });
 }
 
 /** The outcome of the request slot a recording's turn claimed before its download, for the answer to carry on. */
@@ -1532,7 +1496,7 @@ function rememberExchange(turn: Turn, question: string, answer: Reply | null): v
   turn.exchanges.delete(turn.key);
   const kept = truncate(turn.answered.join('\n'), EXCHANGE_ANSWER_CHARS);
   const screened = answer.code === true && withholdAnswer(kept) ? CODE_WITHHELD_NOTICE : kept;
-  turn.exchanges.set(turn.key, { question: truncate(question, EXCHANGE_QUESTION_CHARS), answer: screened, at: now, trusted: trustedForFollowUp(turn), rank: turn.asker.rank, ...sourced(turn) });
+  turn.exchanges.set(turn.key, { question: truncate(question, EXCHANGE_QUESTION_CHARS), answer: screened, at: now, trusted: trustedForFollowUp(turn) && turn.facts.untrusted !== true, rank: turn.asker.rank });
 }
 
 /** Drops the exchanges kept too long, then the oldest while the map is at its cap, so a new entry always fits. */

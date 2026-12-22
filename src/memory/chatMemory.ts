@@ -21,6 +21,9 @@ export const RECALL_LIMIT = 20;
 /** The longest text of one recalled message, in characters. */
 export const RECALL_TEXT_MAX = 500;
 const FILE_MARKER = new RegExp(FILE_MARKER_PATTERN);
+
+/** Whether the file of a stored message can be opened: Telegram holds the message (a web chat message has a negative id) and it carries a marker. */
+export const carriesFile = (row: { messageId: number; text: string }): boolean => row.messageId > 0 && FILE_MARKER.test(row.text);
 /** The most saved facts one knowledge search returns. */
 export const SAVED_FACT_LIMIT = 5;
 /** The most rows one context read fetches: both parts of the window. */
@@ -538,7 +541,7 @@ export class ChatMemory {
         chatTitle: row.chatTitle,
         senderName: senderLabel({ bot: row.bot === true, person: row.bot === true ? undefined : this.personOf(row.senderId), senderName: row.senderName }),
         text: truncate(row.text, RECALL_TEXT_MAX),
-        ...(row.bot !== true && FILE_MARKER.test(row.text) ? { file: true as const } : {}),
+        ...(row.bot !== true && carriesFile(row) ? { file: true as const } : {}),
       }));
   }
 
@@ -549,12 +552,20 @@ export class ChatMemory {
    * than MEMORY_DAYS. Null otherwise, and for a message that is not stored.
    */
   async readable(asker: MemoryAsker, askedIn: number, chatId: number, messageId: number, opts: AccessCheck = { fresh: false }): Promise<ChatMessageRecord | null> {
+    return (await this.readableAll(asker, askedIn, [{ chatId, messageId }], opts))[0] ?? null;
+  }
+
+  /** `readable` for several messages, in their order, on one check of the asker's scope. */
+  async readableAll(asker: MemoryAsker, askedIn: number, messages: readonly { chatId: number; messageId: number }[], opts: AccessCheck): Promise<(ChatMessageRecord | null)[]> {
     const scope = await this.policy.scope(asker, askedIn, opts);
-    if (!scope.chats.includes(chatId)) return null;
-    const row = await this.options.store.getChatMessage(chatId, messageId);
-    if (!row || !rankReadable(row, scope)) return null;
-    if (row.date < new Date(this.options.clock().getTime() - MEMORY_MS)) return null;
-    return row;
+    const floor = new Date(this.options.clock().getTime() - MEMORY_MS);
+    return Promise.all(
+      messages.map(async ({ chatId, messageId }) => {
+        if (!scope.chats.includes(chatId)) return null;
+        const row = await this.options.store.getChatMessage(chatId, messageId);
+        return row && rankReadable(row, scope) && row.date >= floor ? row : null;
+      }),
+    );
   }
 
   /**
