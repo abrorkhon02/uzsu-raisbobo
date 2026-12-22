@@ -14,7 +14,7 @@ export const WAITING_MAX_BYTES = 80 * 1024 * 1024;
 interface Waiting {
   userId: number;
   fileId: string;
-  /** Size of the file as it was sent, which counts towards the person's limit; 0 until `reserve`. */
+  /** Size of the file as it was sent, or as the model gets it when a picture grew; counts towards the person's limit; 0 until `reserve`. */
   bytes: number;
   /** The memory it takes, which counts towards everyone's cap: all of the file until it is read, then what is kept of it. */
   room: number;
@@ -78,6 +78,7 @@ export class WaitingFiles {
   /** Puts the arrived file in the room taken for it, gives back what it does not need and starts its wait. */
   fill(upload: Waiting, file: UploadedFile): void {
     upload.file = file;
+    if (file.kind === 'image') upload.bytes = Math.max(upload.bytes, file.bytes.byteLength);
     // A character of a string takes up to two bytes.
     upload.room = file.kind === 'text' ? file.text.length * 2 : file.bytes.byteLength;
     upload.until = this.now() + WAIT_MS;
@@ -168,13 +169,13 @@ interface FileFacts {
   kind: CheckedFile['kind'];
   bytes: number;
   pages?: number;
-  /** What a file read into text is, such as XLSX. */
+  /** What a file read into text is, such as XLSX, or what a picture was made from. */
   format?: string;
 }
 
 /** What an upload came to. */
 export type UploadOutcome =
-  | { kind: 'ok'; body: FileFacts & { fileId: string; name: string }; file: FileFacts & { characters?: number } }
+  | { kind: 'ok'; body: FileFacts & { fileId: string; name: string }; file: FileFacts & { characters?: number; pixels?: number } }
   | { kind: 'refused' }
   | { kind: 'details' }
   | { kind: 'limited' }
@@ -247,8 +248,13 @@ async function admitUpload(deps: UploadDeps, userId: number, input: UploadInput,
     bytes: length,
     ...(checked.kind === 'pdf' && checked.pages > 0 ? { pages: checked.pages } : {}),
     ...(checked.kind === 'text' ? { format: checked.format } : {}),
+    ...(checked.kind === 'image' && checked.source !== undefined ? { format: checked.source.format } : {}),
   };
-  const logged = checked.kind === 'text' ? { ...file, characters: checked.text.length } : file;
+  const logged = {
+    ...file,
+    ...(checked.kind === 'text' ? { characters: checked.text.length } : {}),
+    ...(checked.kind === 'image' && checked.source !== undefined ? { pixels: checked.source.pixels } : {}),
+  };
   return { kind: 'ok', body: { fileId: upload.fileId, name, ...file }, file: logged };
 }
 

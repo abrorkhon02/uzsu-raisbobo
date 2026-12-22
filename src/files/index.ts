@@ -3,15 +3,16 @@ import { Worker } from 'node:worker_threads';
 import { errorSummary, type Logger } from '../logger';
 import { MAX_UNPACKED_BYTES, type FileInput, type FileText } from './types';
 
-// Turns a file someone sent into plain text. The file is untrusted, so it is read in a worker thread that can be stopped;
+// Turns a file someone sent into plain text, and a HEIC photo into a JPEG. The file is untrusted, so it is read in a worker thread that can be stopped;
 // this thread only copies the bytes. Nothing is stored. This file alone owns the queue, the giving up and the life of a worker.
 
-export { endingOf, readFormatOf, refusedByName } from './names';
+export { isHeic } from './heicMark';
+export { endingOf, HEIC_ENDINGS, readFormatOf, refusedByName } from './names';
 export type { FileInput, FileRefusal, FileText } from './types';
 
 /** Longest time one file may take, the start of the worker included. */
 const READ_TIMEOUT_MS = 10_000;
-/** Heap of the worker, 256 MB in all: the young part counts one and a half times. Going over it ends the worker, not the bot. */
+/** Heap of the worker, 256 MB in all: the young part counts one and a half times. The memory of the HEIC decoder is limited in heic.ts. Going over it ends the worker, not the bot. */
 const HEAP_LIMITS = { maxOldGenerationSizeMb: 208, maxYoungGenerationSizeMb: 32 } as const;
 /** What may wait behind the file being read; anything more is turned away. */
 const MAX_WAITING_PER_PERSON = 5;
@@ -50,7 +51,7 @@ interface Read {
 const waiting = new Map<number, Read[]>();
 let isReading = false;
 
-/** The text of a file or the reason it was not read. Never rejects. Files are read one at a time, one of each person in turn. */
+/** The text of a file, the JPEG of a HEIC photo, or the reason it was not read. Never rejects. Files are read one at a time, one of each person in turn. */
 export function readFileText(input: FileInput, options: ReadOptions): Promise<FileText> {
   const { person, signal } = options;
   if (signal?.aborted === true) return Promise.resolve({ ok: false, reason: 'timeout' });

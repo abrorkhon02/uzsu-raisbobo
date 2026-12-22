@@ -8,7 +8,7 @@ import { docx, openDocument, paragraph, pptx, shape, xlsx } from '../helpers/off
 async function textOf(name: string, content: string | Uint8Array): Promise<string> {
   const result = await readFileText({ bytes: Buffer.from(content), name }, { person: 1 });
   expect(result).toMatchObject({ ok: true, truncated: false });
-  return result.ok ? result.text : '';
+  return 'text' in result ? result.text : '';
 }
 
 const latin1 = (text: string): Buffer => Buffer.from(text, 'latin1');
@@ -405,7 +405,7 @@ describe('the length limit', () => {
   ])('keeps a text of %d characters whole', async (length, last) => {
     const result = await readFileText({ bytes: Buffer.from(lines(last)), name: 'a.txt' }, { person: 1 });
     expect(result).toEqual({ ok: true, format: 'TXT', text: lines(last), truncated: false });
-    expect(result.ok && result.text.length).toBe(length);
+    expect('text' in result && result.text.length).toBe(length);
   });
 
   it('cuts a text of 100,001 characters at the last line end that fits', async () => {
