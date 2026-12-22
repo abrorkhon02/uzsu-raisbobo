@@ -2,7 +2,7 @@
 
 Repository: abrorkhon02/uzsu-raisbobo (Rais, a Telegram bot: grammy, TypeScript, Prisma, vitest). Read CLAUDE.md, then docs/SPEC.md and docs/DECISIONS.md only where the stage touches them.
 
-- Start: `git fetch origin && git switch -c <work branch of the stage> origin/main`. Commit identity: `git config user.name abrorkhon02 && git config user.email 98744547+abrorkhon02@users.noreply.github.com`; keep the identity already configured when there is one.
+- Start: `git fetch origin && git switch -c <work branch of the stage> origin/main`. Commit identity: `git config user.name abrorkhon02 && git config user.email 70336619+abrorkhon02@users.noreply.github.com`; keep the identity already configured when there is one.
 - Keep the change inside the stage. No new dependency, service or environment variable unless the stage names it.
 - Never: merge, deploy, contact a server, Telegram, Google, Linear or another live service, print secrets, push to main, force-push, send phone or push notifications, start sub-agents. No tool or AI attribution anywhere, and no em dashes in code, commits or documents.
 - Text written in the repository states facts in an objective voice. Comments only for what the code cannot show.
