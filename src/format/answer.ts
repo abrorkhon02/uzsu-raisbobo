@@ -109,6 +109,9 @@ export function parseAnswer(text: string, tier: AnswerTier, cap: number = MAX_DE
   return { summary, details: rest.length === 0 ? null : capDetails(rest, cap) };
 }
 
+/** An answer in one text: its summary, then its details. */
+export const wholeText = ({ summary, details }: AnswerParts): string => (details === null ? summary : `${summary}\n\n${details}`);
+
 /** A page the answer drew on. */
 export interface AnswerSource {
   title: string;
@@ -119,6 +122,8 @@ export interface AnswerSource {
   workspace?: string;
   /** A web search result; listed only under a text that shows no link (`listedSources`). */
   web?: true;
+  /** Where the answer cites it, as offsets in the answer's text (`citations.ts`); absent without a mark. */
+  marks?: readonly number[];
 }
 
 export const MAX_SOURCES = 3;

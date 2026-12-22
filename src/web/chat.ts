@@ -7,7 +7,8 @@ import { BURST_MAX_FILES } from '../bot/bursts';
 import { DETAILS_MARKER, toPlainText } from '../format/html';
 import { unaskedPolicy, withBotUsername, type LinkPolicy } from '../format/links';
 import { isReaction } from '../format/reactions';
-import { shownSources } from '../format/sources';
+import { movedMarks, placedMarks } from '../format/citations';
+import { shownSources, type ShownSources } from '../format/sources';
 import { logError } from '../logger';
 import { isPageId, pageEnd, pageExpired, pageLink } from '../pages/answerPages';
 import { inOriginGroup, newDecision, type Decision } from '../pages/pageAccess';
@@ -427,7 +428,11 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     // it is taken back. A replay is a new read of a delivered answer, so it is judged against the page again here, and
     // refused without a write.
     const decided = followUp !== undefined && replayed === undefined && result.kind === 'answered';
-    let sources = result.kind === 'answered' ? (result.answer?.sources ?? []) : [];
+    let sources: ShownSources = {};
+    if (result.kind === 'answered' && result.answer !== null && result.answer.sources.length > 0) {
+      const { sources: listed, marks } = result.answer;
+      sources = { sources: listed, ...(marks === undefined ? {} : { marks }) };
+    }
     if (!decided) {
       // A replayed follow-up's page is judged first, so the rank read below is the last read and no lower one follows it.
       const pageOpen = followUp === undefined || replayed === undefined ? true : await followUp.stillOpen();
@@ -461,7 +466,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
                 ...(answerRow.pageId === undefined ? {} : { pageId: answerRow.pageId }),
                 ...(answerRow.ofSummary === true ? { summary: true } : {}),
                 ...(answerRow.unsaved === true ? { unsaved: true } : {}),
-                ...(sources.length === 0 ? {} : { sources }),
+                ...sources,
               },
         ...(result.notice === undefined ? {} : { notice: result.notice }),
         ...(start === undefined || conversationId === null ? {} : { conversation: { id: conversationId, kind: start.kind, title: start.title, ...('joined' in target ? { joined: true as const } : {}) } }),
@@ -496,15 +501,15 @@ export function createChatApi(deps: ChatDeps): ChatApi {
   });
 
   /** Stored sources judged for this reader and against the text above them, as every read returns them. */
-  const sourcesFor = (stored: readonly StoredSource[], reader: Exclude<Tier['kind'], 'none'>, text: string): { title: string; url: string }[] =>
-    shownSources(stored, { tier: reader === 'exec' ? 'exec' : 'member', memberPage: answer.memberPage }, text);
+  const sourcesFor = (stored: readonly StoredSource[], reader: Exclude<Tier['kind'], 'none'>, text: string): ShownSources =>
+    shownSources(stored, { tier: reader === 'exec' ? 'exec' : 'member', memberPage: answer.memberPage }, text, 'marks');
 
   /** The sources of the rows of one read, by message id; an answer bound to a group lists them only for someone in that group now. */
-  const rowSources = async (userId: number, rows: readonly ChatContextRow[], reader: Exclude<Tier['kind'], 'none'>, { access }: Decision): Promise<Map<number, { title: string; url: string }[]>> => {
+  const rowSources = async (userId: number, rows: readonly ChatContextRow[], reader: Exclude<Tier['kind'], 'none'>, { access }: Decision): Promise<Map<number, ShownSources>> => {
     const listed = await Promise.all(
       rows.map(async (row) => {
         const sources = sourcesFor(row.sources ?? [], reader, row.text);
-        const open = sources.length > 0 && (await inOriginGroup(access, userId, row.originChatId).catch(() => false));
+        const open = sources.sources !== undefined && (await inOriginGroup(access, userId, row.originChatId).catch(() => false));
         return open ? [[row.messageId, sources] as const] : [];
       }),
     );
@@ -512,13 +517,13 @@ export function createChatApi(deps: ChatDeps): ChatApi {
   };
 
   /** The sources of one stored answer as a read of its conversation lists them now; a failed read costs the sources, never the answer. */
-  const sourcesNow = async (userId: number, conversationId: ConversationId, reader: Exclude<Tier['kind'], 'none'>, messageId: number): Promise<{ title: string; url: string }[]> => {
+  const sourcesNow = async (userId: number, conversationId: ConversationId, reader: Exclude<Tier['kind'], 'none'>, messageId: number): Promise<ShownSources> => {
     try {
       const shown = await conversations.shownAnswer(userId, conversationId, reader, messageId);
-      return shown === null ? [] : ((await rowSources(userId, [shown.row], reader, newDecision(answer))).get(messageId) ?? []);
+      return shown === null ? {} : ((await rowSources(userId, [shown.row], reader, newDecision(answer))).get(messageId) ?? {});
     } catch (error) {
       logError(answer.logger, error, 'replay_sources_failed');
-      return [];
+      return {};
     }
   };
 
@@ -545,7 +550,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
         answer.logger.warn({ event: 'history_details_failed', err: { name: (error as Error).name } }, 'details check failed');
         return false;
       });
-    const originSources = target.origin === undefined ? [] : sourcesFor(target.origin.sources ?? [], tier.kind, target.origin.markdown);
+    const originSources = target.origin === undefined ? {} : sourcesFor(target.origin.sources ?? [], tier.kind, target.origin.markdown);
     // Seen up to the last message date read before the rows: a row is stored before it moves the conversation's date, so a
     // message that arrives during the read stays new.
     const row = before === undefined ? target.row : undefined;
@@ -563,7 +568,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
         ...(limit ? { limit: true } : {}),
         ...(details ? { details: true } : {}),
         ...state,
-        ...(row === undefined ? {} : { conversation: { ...conversationName(row), ...(target.origin === undefined ? {} : { origin: target.origin.markdown }), ...(originSources.length === 0 ? {} : { sources: originSources }), ...(target.origin?.kind === 'summary' ? { summary: true } : {}) } }),
+        ...(row === undefined ? {} : { conversation: { ...conversationName(row), ...(target.origin === undefined ? {} : { origin: target.origin.markdown }), ...originSources, ...(target.origin?.kind === 'summary' ? { summary: true } : {}) } }),
         ...(more ? { more: true } : {}),
         rows: rows.map((row) => ({
           id: row.messageId,
@@ -573,7 +578,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
           ...(row.pageId === undefined ? {} : { pageId: row.pageId }),
           ...(row.reply === undefined ? {} : { reply: row.reply }),
           ...(row.reaction === undefined ? {} : { reaction: row.reaction }),
-          ...(sources.has(row.messageId) ? { sources: sources.get(row.messageId) } : {}),
+          ...sources.get(row.messageId),
           ...(row.card ? { card: true } : {}),
           ...summaryFields(summaries.get(row.messageId)),
           clientId: origins.get(`${userId}:${row.messageId}`)?.clientId,
@@ -701,7 +706,8 @@ export function createChatApi(deps: ChatDeps): ChatApi {
                 threadId: null,
                 posted: true,
                 question: page.question,
-                sources,
+                // The marks of the asker's page go along into the text of the group's.
+                sources: placedMarks(movedMarks(sources.map(({ pageMarks, ...source }) => ({ ...source, marks: pageMarks ?? [] })), page.markdown, text), text, links, answerTier).map(({ marks, ...source }) => ({ ...source, ...(marks === undefined ? {} : { pageMarks: marks }) })),
                 ...(page.sourceChatIds === undefined ? {} : { sourceChatIds: page.sourceChatIds }),
                 link: (id) => pageLink({ origin: pages.origin, shortName: pages.shortName, botUsername, id, isPrivate: false }),
               }

@@ -299,6 +299,10 @@ export interface StoredSource {
   title: string;
   url: string;
   pageId?: string;
+  /** Where the text of its row cites it, as UTF-16 offsets, rising; absent without a mark, as in every row of a Telegram message. */
+  marks?: readonly number[];
+  /** The same for the text of the answer's page. */
+  pageMarks?: readonly number[];
 }
 
 /** One stored message of a chat context read: a person's message or one of the bot's rows. */
