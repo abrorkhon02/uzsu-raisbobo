@@ -53,6 +53,8 @@ export interface FollowUpContext {
   markdown: string;
   /** The page's own tier: the follow-up answer's rank is at least this. */
   requiredTier: PageTier;
+  /** The chats the page was drawn from: a page made of the follow-up's answer carries them on. */
+  sourceChatIds?: readonly number[];
   /** Whether the page still exists, has not expired and still opens for the asker, read fresh at admission. */
   stillOpen: () => Promise<boolean>;
   /** Whether the page has expired by now: a clock read with no I/O, so it can close a decision after its last fresh read. */
@@ -347,7 +349,7 @@ async function modelAnswer(
     page:
       deps.pages === undefined
         ? null
-        : { markdown: reply.text, links: policy, chatId: input.userId, askerId: input.userId, threadId: null, posted: false, question: input.text || FILE_QUESTION },
+        : { markdown: reply.text, links: policy, chatId: input.userId, askerId: input.userId, threadId: null, posted: false, question: input.text || FILE_QUESTION, ...(input.followUp?.sourceChatIds === undefined ? {} : { sourceChatIds: input.followUp.sourceChatIds }) },
   });
   if (kept.page !== null) return { shown: { markdown: kept.page.summary, pageId: kept.page.id, sources }, kept };
   const full = parseAnswer(filtered, tier, Infinity);

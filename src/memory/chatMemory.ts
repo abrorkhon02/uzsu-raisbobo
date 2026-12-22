@@ -8,7 +8,7 @@ import { normalizeName, type People } from '../people';
 import type { AnswerRank, ChatContextRow, ChatMessageRecord, ChatRowCursor, SavedFact, Store } from '../store/types';
 import { STATUS_ASK_RETENTION_DAYS } from '../statusRoundRules';
 import { truncate } from '../text';
-import { MEMORY_DAYS, MEMORY_MS, OLDER_MESSAGES, RECENT_MAX_CHARS, RECENT_MESSAGES, WINDOW_DAYS, WINDOW_MAX_CHARS, WINDOW_MS } from './constants';
+import { FILE_MARKER_PATTERN, MEMORY_DAYS, MEMORY_MS, OLDER_MESSAGES, RECENT_MAX_CHARS, RECENT_MESSAGES, WINDOW_DAYS, WINDOW_MAX_CHARS, WINDOW_MS } from './constants';
 import { MemoryAccess, type AccessCheck, type MemoryAsker, type ReadScope } from './memoryAccess';
 
 export { MEMORY_DAYS, MEMORY_MS, OLDER_MESSAGES, RECENT_MAX_CHARS, RECENT_MESSAGES, WINDOW_DAYS, WINDOW_MAX_CHARS, WINDOW_MS };
@@ -20,6 +20,7 @@ export { MEMORY_DAYS, MEMORY_MS, OLDER_MESSAGES, RECENT_MAX_CHARS, RECENT_MESSAG
 export const RECALL_LIMIT = 20;
 /** The longest text of one recalled message, in characters. */
 export const RECALL_TEXT_MAX = 500;
+const FILE_MARKER = new RegExp(FILE_MARKER_PATTERN);
 /** The most saved facts one knowledge search returns. */
 export const SAVED_FACT_LIMIT = 5;
 /** The most rows one context read fetches: both parts of the window. */
@@ -50,10 +51,14 @@ export interface RecalledMessage {
   senderName: string;
   /** The stored text, cut to RECALL_TEXT_MAX characters. */
   text: string;
+  /** The message carries a photo, an image or a document that can be opened. */
+  file?: true;
 }
 
 export interface RecallQuery {
   query: string;
+  /** Only messages that carry a file; an empty query then matches every one of them. */
+  filesOnly?: boolean;
   /** Earliest date to search; never earlier than MEMORY_DAYS ago. */
   from?: Date;
   /** Latest date to search. */
@@ -462,6 +467,11 @@ export class ChatMemory {
     return this.policy.excluded(chatId);
   }
 
+  /** `MemoryAccess.readsAll`: whether an answer that drew from these chats may be shown to this person now. */
+  readsAll(personId: number, rank: AnswerRank, chatIds: readonly number[]): Promise<boolean> {
+    return this.policy.readsAll(personId, rank, chatIds);
+  }
+
   /**
    * The chats the asker may recall from, asked in `askedIn`: MemoryAccess.readableChats. Left, kicked and failed
    * membership checks count as not a member; excluded chats never count.
@@ -483,7 +493,8 @@ export class ChatMemory {
   async recall(asker: MemoryAsker, askedIn: number, query: RecallQuery): Promise<RecalledMessage[]> {
     const terms = [...new Set(tokenize(query.query))].slice(0, MAX_TERMS);
     const named = this.namedPeople(query.query);
-    if (terms.length === 0 && named.length === 0) return [];
+    const everyFile = query.filesOnly === true && query.query.trim() === '';
+    if (terms.length === 0 && named.length === 0 && !everyFile) return [];
     const { chats, execRows, officerRows } = await this.policy.scope(asker, askedIn, { fresh: false, ...(query.inChat === true ? { inChat: true } : {}) });
     if (chats.length === 0) return [];
     const floor = new Date(this.options.clock().getTime() - MEMORY_MS);
@@ -497,11 +508,12 @@ export class ChatMemory {
       limit: RECALL_LIMIT + (query.exclude?.size ?? 0),
       includeExecRows: execRows,
       includeOfficerRows: officerRows,
+      ...(query.filesOnly === true ? { filesOnly: true } : {}),
       ...(query.to === undefined ? {} : { until: query.to }),
     };
     const kept = (found: ChatMessageRecord[]): ChatMessageRecord[] =>
       query.exclude === undefined ? found : found.filter((row) => !query.exclude!.has(`${row.chatId}:${row.messageId}`));
-    let rows = terms.length === 0 ? [] : kept(await this.options.store.searchChatMessages({ ...base, match: 'all' }));
+    let rows = terms.length === 0 && !everyFile ? [] : kept(await this.options.store.searchChatMessages({ ...base, match: 'all' }));
     if (terms.length > 1 && (rows.length === 0 || (query.fill === true && rows.length < RECALL_LIMIT))) {
       const seen = new Set(rows.map((row) => `${row.chatId}:${row.messageId}`));
       const more = kept(await this.options.store.searchChatMessages({ ...base, match: 'any' })).filter((row) => !seen.has(`${row.chatId}:${row.messageId}`));
@@ -526,6 +538,7 @@ export class ChatMemory {
         chatTitle: row.chatTitle,
         senderName: senderLabel({ bot: row.bot === true, person: row.bot === true ? undefined : this.personOf(row.senderId), senderName: row.senderName }),
         text: truncate(row.text, RECALL_TEXT_MAX),
+        ...(row.bot !== true && FILE_MARKER.test(row.text) ? { file: true as const } : {}),
       }));
   }
 

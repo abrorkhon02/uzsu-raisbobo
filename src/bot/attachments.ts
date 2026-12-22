@@ -62,6 +62,8 @@ export type Candidate = (
   replied?: true;
   /** The replied mark stands for a message the sender forwarded, not for one they reply to. */
   forwarded?: true;
+  /** The message the file came in and the name it is listed by; `copy` when that message is a forward a bot sent. */
+  origin?: { messageId: number; name: string; copy?: true };
 };
 
 export function isStill(candidate: Candidate): candidate is Still {
@@ -89,7 +91,19 @@ function documentRefusal(document: { file_name?: string; mime_type?: string }): 
  * smallest one when none fits, so the limit refuses it), an image or PDF
  * document, any other document to be read into text, or one its name refuses. Null for a message with none of these.
  */
-export function candidateOf(message: FileBearer): Candidate | null {
+export function candidateOf(message: Message): Candidate | null {
+  const file = fileOf(message);
+  if (file === null) return null;
+  const name = message.document === undefined ? 'photo' : fileLabel(message.document.file_name ?? 'file');
+  return { ...file, origin: { messageId: message.message_id, name, ...(isForwardedCopy(message) ? { copy: true } : {}) } };
+}
+
+/** Whether a message is a forward a bot sent: in a private chat, a copy of a group's message that Rais made for the person. */
+export function isForwardedCopy(message: Message): boolean {
+  return message.from?.is_bot === true && isForwarded(message);
+}
+
+function fileOf(message: FileBearer): Candidate | null {
   // Telegram sends an animation with a document field too: the animation decides.
   if (message.animation !== undefined) return { kind: 'gif', picture: pictureOf(message.animation.thumbnail) };
   const sticker = message.sticker;
@@ -301,6 +315,11 @@ export function precheck(candidate: Candidate, deps: Pick<PrepareDeps, 'logger' 
   // A GIF or sticker never refuses a turn: a picture that cannot be used is left out.
   if (isStill(candidate)) return null;
   return candidate.size !== undefined && candidate.size > maxFileBytes(candidate.kind) ? tooBigLine(candidate.kind, candidate.size, deps) : null;
+}
+
+/** The size of a file as it came, from what the model gets of it: the characters of a text. */
+export function attachedBytes(file: AttachedFile): number {
+  return file.kind === 'text' ? file.text.length : Math.floor((file.data.length * 3) / 4);
 }
 
 /** Bytes the files of a turn declare: Telegram's size when it gives one, zero otherwise. */

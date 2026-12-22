@@ -34,7 +34,8 @@ import type { GroupAnswers } from './answers';
 import { askAssistant, SILENT_STATUS } from './answerTurn';
 import type { AnswerDelivery, DeliveryPlacement, DeliveryRequest, DeliveryResult, OriginAudience, PrivateAudience } from './answerDelivery';
 import { keepAnswer, type KeepDeps, type KeepRow } from './keepAnswer';
-import { candidateOf, carriesFile, cutNotes, declaredBytes, isStill, leftOutLine, precheck, prepareFile, prepareStill, requestCandidate, stillNote, totalBytesRefusal, VOICE_MARKER, memoryText, forwardLabel, isForwarded, isUploadedVideo, type Candidate, type FileFetcher } from './attachments';
+import { ChatFiles, type ChatTurnFiles } from './chatFiles';
+import { candidateOf, isForwardedCopy, carriesFile, cutNotes, declaredBytes, isStill, leftOutLine, precheck, prepareFile, prepareStill, requestCandidate, stillNote, totalBytesRefusal, VOICE_MARKER, memoryText, forwardLabel, isForwarded, isUploadedVideo, type Candidate, type FileFetcher } from './attachments';
 import { carriesVoice, hearVoice, requestVoice, voiceOf, type VoiceCandidate, type VoiceGate } from './voice';
 import { BURST_MAX_FILES, BurstCollector, type Burst, type BurstPart } from './bursts';
 import type { BotContext } from './context';
@@ -235,6 +236,8 @@ export function messageComposer(options: MessageHandlerOptions): { composer: Com
   const bursts = new BurstCollector({ background: options.background, flush: (burst) => answerBurst(burst), now: () => options.clock().getTime(), busy: (key) => options.lock.busy(key) });
   /** The last answered exchange of each conversation, for a follow-up that arrives while the next turn runs. */
   const exchanges = new Map<string, Exchange>();
+  /** The files of each private conversation that can be opened again. */
+  const chatFiles = new ChatFiles(options);
   /** The follow-up turn of each conversation that waits for the running turn, and takes the follow-ups that pile up behind it. */
   const queued = new Map<string, QueuedFollowUp>();
   composer.on('message', async (ctx) => {
@@ -378,7 +381,9 @@ export function messageComposer(options: MessageHandlerOptions): { composer: Com
     const asker = { id: from.id, tier: execPath ? ('exec' as const) : ('member' as const), rank: execPath ? ('exec' as const) : tier.kind === 'officer' ? ('officer' as const) : ('member' as const) };
     // The turn ends only once its own question, every answer and every card it posted are stored.
     const stored = [messageRecorded(ctx), ...launch.alsoStored];
-    const facts = { ...turnFacts(message), ...(launch.siblingIds.length > 0 ? { siblingIds: launch.siblingIds } : {}), stored, cards: { posted: 0 }, pings: newTurnPings(), inviteEligible: launch.inviteEligible };
+    const facts: TurnFacts = { ...turnFacts(message), ...(launch.siblingIds.length > 0 ? { siblingIds: launch.siblingIds } : {}), stored, cards: { posted: 0 }, pings: newTurnPings(), inviteEligible: launch.inviteEligible };
+    const files = isPrivate ? chatFiles.turn({ api: ctx.api, key, personId: from.id, rank: asker.rank }, candidates) : undefined;
+    if (files !== undefined) facts.chatFiles = files;
     const replied = message.reply_to_message;
     // The asker's words, what they forwarded and what they replied to; a reply to Rais itself holds no link a person gave.
     noteMeetLinks(facts, [text, ...forwarded, ...(replied === undefined || replied.from?.id === ctx.me.id ? [] : [replied.text ?? replied.caption ?? ''])]);
@@ -399,6 +404,7 @@ export function messageComposer(options: MessageHandlerOptions): { composer: Com
       facts,
       stored,
       candidates,
+      files,
       voices,
       forwarded,
       followUp: launch.followUp,
@@ -432,11 +438,15 @@ export function messageComposer(options: MessageHandlerOptions): { composer: Com
     if (!trustedForFollowUp(turn)) turn.prior = undefined;
     // An answer given under a higher rank is never shown to a follow-up at a lower one.
     if (turn.prior !== undefined && TIER_RANK[turn.prior.rank] > TIER_RANK[turn.asker.rank]) turn.prior = undefined;
+    // Nor one drawn from the file of a chat the asker may no longer read.
+    if (turn.prior?.sourceChats !== undefined && !(await turn.files?.inherit(turn.prior.sourceChats))) turn.prior = undefined;
     if (!turn.followUp) turn.exchanges.delete(turn.key);
     const person = tier.kind === 'exec' && execChat ? tier.person : null;
     return withStoredAnswers(turn, async () => {
       const fixed = fixedCommand(turn, person);
       if (fixed !== null) return htmlSender(turn)(await fixed());
+      const refusedCopy = await refusedCopyLine(turn);
+      if (refusedCopy !== null) return sender(turn, false)(refusedCopy);
       // The details form comes before any download, transcription, quota or model call. What is held runs again in the
       // order written, as ordinary turns admitted afresh.
       const admitted = await options.details.admit<Launch>({
@@ -746,6 +756,8 @@ interface Exchange {
   trusted: boolean;
   /** The rank the answer was given under; a follow-up at a lower rank never sees it. */
   rank: AnswerRank;
+  /** The chats whose files the answer was drawn from. */
+  sourceChats?: readonly number[];
 }
 
 /** The follow-ups of one conversation that wait for the running turn. */
@@ -778,6 +790,8 @@ interface Turn {
   stored: Promise<void>[];
   /** The files the question carries or replies to, before they are downloaded; one for a single message, several for an album. */
   candidates: Candidate[];
+  /** The files the turn may open besides; undefined in a group. */
+  files: ChatTurnFiles | undefined;
   /** The recordings the question carries or replies to, before they are downloaded. */
   voices: VoiceItem[];
   /** The forwarded texts of the burst, labelled as data. */
@@ -792,6 +806,16 @@ interface Turn {
   answered: string[];
   /** The status ask reply context of the turn, read when the turn is answered; null when it does not reply to an ask. */
   statusReply: (audience: () => Promise<StatusAudience>) => Promise<StatusReply>;
+}
+
+/** The line that refuses a turn replying to a forwarded copy of a chat's file the asker may not read now, or null. */
+async function refusedCopyLine(turn: Turn): Promise<string | null> {
+  if (turn.files === undefined) return null;
+  const replied = turn.ctx.message?.reply_to_message;
+  return turn.files.admitCopies([
+    ...(replied !== undefined && isForwardedCopy(replied as Message) ? [replied.message_id] : []),
+    ...turn.candidates.flatMap(({ origin }) => (origin?.copy === true ? [origin.messageId] : [])),
+  ]);
 }
 
 /** Resolves a reply to a status ask, or to a later Rais message in its topic, into the turn's status context. */
@@ -910,6 +934,12 @@ function audienceOf(turn: Turn): PrivateAudience | OriginAudience {
   return turn.isPrivate ? { kind: 'private', userId: asker.id, rank: asker.rank } : { kind: 'origin', askerId: asker.id, chatId: chat.id, rank: asker.rank };
 }
 
+/** The chats whose files the turn holds, for what is kept or shown of its answer. */
+function sourced(turn: Turn): { sourceChats?: readonly number[] } {
+  const chats = turn.files?.sourceChats() ?? [];
+  return chats.length === 0 ? {} : { sourceChats: chats };
+}
+
 function placementOf(turn: Turn): DeliveryPlacement {
   const { threadId, replyTo } = turn.placement;
   return { ...(threadId === undefined ? {} : { threadId }), ...(replyTo === undefined ? {} : { replyTo }) };
@@ -1015,13 +1045,14 @@ function replySender(turn: Turn, tier: 'exec' | 'member'): (reply: Reply | null)
               threadId: placement.threadId ?? null,
               posted: false,
               question: turn.text,
+              sourceChatIds: turn.files?.sourceChats() ?? [],
               link: (id) => pageLink({ origin: pages.origin, shortName: pages.shortName, botUsername: ctx.me.username, id, isPrivate: turn.isPrivate }),
             }
           : null,
       row: keepRow(turn),
     });
     const result = await options.delivery.deliver({
-      audience: audienceOf(turn),
+      audience: { ...audienceOf(turn), ...sourced(turn) },
       payload: {
         kind: 'answer',
         text: reply.text,
@@ -1044,6 +1075,8 @@ function replySender(turn: Turn, tier: 'exec' | 'member'): (reply: Reply | null)
       turn.answered.push(text);
     }
     rethrow(result);
+    // Access to a file's chat ended while the answer was made: the asker hears that, and nothing of the file.
+    if (result.state === 'refused' && sourced(turn).sourceChats !== undefined) await sender(turn, false)(line('chatFileNoAccess', options.pick));
     // A fixed line of a code question, or a withheld code answer, is not the model's answer.
     return result.state === 'complete' && reply.fixed !== true && !(reply.code === true && withholdAnswer(reply.text));
   };
@@ -1499,7 +1532,7 @@ function rememberExchange(turn: Turn, question: string, answer: Reply | null): v
   turn.exchanges.delete(turn.key);
   const kept = truncate(turn.answered.join('\n'), EXCHANGE_ANSWER_CHARS);
   const screened = answer.code === true && withholdAnswer(kept) ? CODE_WITHHELD_NOTICE : kept;
-  turn.exchanges.set(turn.key, { question: truncate(question, EXCHANGE_QUESTION_CHARS), answer: screened, at: now, trusted: trustedForFollowUp(turn), rank: turn.asker.rank });
+  turn.exchanges.set(turn.key, { question: truncate(question, EXCHANGE_QUESTION_CHARS), answer: screened, at: now, trusted: trustedForFollowUp(turn), rank: turn.asker.rank, ...sourced(turn) });
 }
 
 /** Drops the exchanges kept too long, then the oldest while the map is at its cap, so a new entry always fits. */

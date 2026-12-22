@@ -5,6 +5,7 @@ import { normalizeName } from '../../src/people';
 import { fieldsAllowed, normalizeEmail, normalizeUsername } from '../../src/register/fields';
 import { planRegisterSync, type RegisterSyncPerson } from '../../src/register/sync';
 import { tokenize } from '../../src/knowledge/index';
+import { FILE_MARKER_PATTERN } from '../../src/memory/constants';
 import type { MailWatchState } from '../../src/mail/types';
 import type { BatchResult } from '../../src/services/batchPages';
 import { FIRST_ALLOCATED_CHAT_MESSAGE_ID, REMINDER_CLAIM_LEASE_MS } from '../../src/store/types';
@@ -795,7 +796,8 @@ export class MemoryStore extends MemoryReminderStore implements Store {
         const answer = this.chatAnswers.get(`${m.chatId}:${m.messageId}`);
         return !answer || this.chatMessages.has(`${m.chatId}:${answer.replyTo}`);
       })
-      .filter((m) => (query.senderIds === undefined ? textMatches(m.text, query.terms, query.match) : m.senderId !== null && query.senderIds.includes(m.senderId) && m.text !== ''))
+      .filter((m) => query.filesOnly !== true || (!this.chatAnswers.has(`${m.chatId}:${m.messageId}`) && new RegExp(FILE_MARKER_PATTERN).test(m.text)))
+      .filter((m) => (query.senderIds === undefined ? (query.filesOnly === true && query.terms.length === 0) || textMatches(m.text, query.terms, query.match) : m.senderId !== null && query.senderIds.includes(m.senderId) && m.text !== ''))
       .sort((a, b) => b.date.getTime() - a.date.getTime() || b.messageId - a.messageId)
       .slice(0, Math.max(0, query.limit))
       .map((m) => ({ ...withoutQuote(m), bot: this.chatAnswers.has(`${m.chatId}:${m.messageId}`) }));

@@ -91,6 +91,7 @@ export const GUIDE_LINES: Record<Exclude<ToolName, 'propose_idea' | 'open_my_det
   search_mail: { group: 'mail', ability: 'Search the mailboxes you may read', example: 'Find the latest mail from the university about the room booking.' },
   get_mail: { group: 'mail', ability: 'Read one mail in full', example: 'Open that mail and tell me what they ask for.' },
   search_chat_memory: { group: 'memory', ability: `Recall the chats I am in, up to ${MEMORY_DAYS} days back`, example: 'What did we decide on the venue?' },
+  open_chat_file: { group: 'memory', ability: 'Open a photo or document posted in a chat you may read, in our private chat', example: 'Find the budget PDF from the events chat and summarise it.' },
   ask_chat_history: { group: 'memory', ability: 'Catch up on this chat before answering', example: 'What was asked here yesterday?' },
   summarize_chat: { group: 'memory', ability: 'Summarise another UzSU chat you may read', example: 'What happened in DE Infocom lately?' },
   forget_message: { group: 'memory', ability: 'Forget a message of yours, the one you reply to', example: 'Forget this.' },
