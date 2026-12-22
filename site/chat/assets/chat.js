@@ -144,10 +144,10 @@ const allFiles = ({ tray, rows }) => [...tray, ...rows.flatMap((row) => row.file
 /**
  * The chat's state and its server calls. `api` has history(before), send(text, clientId, pageId, reply, fileIds),
  * targets(), post(answerId, chatId), react(messageId, emoji) and unload(fileId), each resolving to { status, body }
- * (status 0 for a network failure), and upload(blob, fileId, name, onProgress), which gives { done, abort }. `urls`
- * voice(blob, clientId, type) and sendVoice(clientId, pageId, reply) serve a recording. `urls`
- * makes and releases the object URLs of chosen pictures and recordings. `fits(text)` tells whether the composer can take a text back
- * next to what was typed since, `blank()` whether its field is empty.
+ * (status 0 for a network failure), and upload(blob, fileId, name, onProgress), which gives { done, abort }. voice(blob,
+ * clientId, type) and sendVoice(clientId, pageId, reply) serve a recording. `urls` makes and releases the object URLs of
+ * chosen pictures and recordings. `fits(text)` tells whether the composer can take a text back next to what was typed
+ * since, `blank()` whether its field is empty.
  */
 export function createChat({ api, newId, now, urls = globalThis.URL, fits = () => true, blank = () => true }) {
   let state = {
@@ -2415,8 +2415,7 @@ function boot() {
       pickers[action.slice('attach-'.length)].click();
     } else if (action === 'mic') {
       if (!chat.detailsFirst()) await recorder.start();
-    }
-    else if (action === 'voice-cancel') recorder.cancel();
+    } else if (action === 'voice-cancel') recorder.cancel();
     else if (action === 'voice-send') await recorder.send();
     else if (action === 'voice-play' || action === 'voice-seek') player.toggle(id);
     else if (action === 'file-remove') chat.removeFile(id);
