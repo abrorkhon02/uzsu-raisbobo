@@ -1,6 +1,6 @@
 import type { Readable } from 'node:stream';
 import type { Tier } from '../access';
-import type { AnswerTurnDeps, SlotClaim } from '../bot/answerTurn';
+import { takeSlot, type AnswerTurnDeps, type SlotClaim } from '../bot/answerTurn';
 import { claimVoiceSlot, hearAudio, memberVoiceGate, precheckVoice, type VoiceAsker, type VoiceRefusal } from '../bot/voice';
 import { MAX_VOICE_SECONDS } from '../model/transcribe';
 import { readBody } from './rawBody';
@@ -86,15 +86,15 @@ export class HeldVoices {
   /**
    * Runs `hear` for a message, once: a second call for the same message gets what the first one came to, also while it
    * is still running, unless its body broke off. Nothing runs while the person has another recording in work or
-   * VOICES_AT_ONCE are.
+   * VOICES_AT_ONCE are. A message heard anew keeps `sent`, the claim its send already holds.
    */
-  async hear(userId: number, clientId: string, hear: (claim: SlotClaim) => Promise<VoiceOutcome | null>): Promise<VoiceOutcome> {
+  async hear(userId: number, clientId: string, sent: SlotClaim | undefined, hear: (claim: SlotClaim) => Promise<VoiceOutcome | null>): Promise<VoiceOutcome> {
     const key = `${userId}:${clientId}`;
     for (;;) {
       this.prune();
       const entry = this.entries.get(key);
       if (entry?.final !== undefined) return entry.final;
-      if (entry?.running === undefined) return this.run(userId, key, entry ?? { claim: { counted: false }, final: undefined, running: undefined, until: Infinity }, hear);
+      if (entry?.running === undefined) return this.run(userId, key, entry ?? { claim: sent ?? { counted: false }, final: undefined, running: undefined, until: Infinity }, hear);
       const outcome = await entry.running;
       if (outcome !== null) return outcome;
     }
@@ -133,6 +133,8 @@ export interface VoiceCallDeps {
   /** Counts this call; false once the person is over the limit. */
   mayCall: () => boolean;
   isClientId: (value: string) => boolean;
+  /** The request slot a send of this client id already holds. */
+  sentClaim: (clientId: string) => SlotClaim | undefined;
 }
 
 /**
@@ -157,7 +159,7 @@ export async function voiceCall(deps: VoiceCallDeps, userId: number, input: Voic
   if (type === undefined || clientId === undefined || !deps.isClientId(clientId) || !/^\d+$/.test(contentLength)) return { kind: 'bad_request', status: 400 };
   const length = Number(contentLength);
 
-  return deps.voices.hear(userId, clientId, async (claim) => {
+  return deps.voices.hear(userId, clientId, deps.sentClaim(clientId), async (claim) => {
     const refused = (refusal: VoiceRefusal): VoiceOutcome => ({ kind: 'voice_refused', reason: REASONS[refusal], bytes: length });
     const declared = { bytes: length, maxBytes: MAX_WEB_VOICE_BYTES, seconds: MAX_VOICE_SECONDS };
     const { gate: early } = askerOf(answer, userId, kind, claim);
@@ -183,12 +185,7 @@ export async function voiceCall(deps: VoiceCallDeps, userId: number, input: Voic
 /** The pool and the caps of a tier. The slot already in `claim` is not taken again, and Telegram's one-time over-cap notice stays unused. */
 function askerOf(answer: VoiceCallDeps['answer'], userId: number, tier: Exclude<Tier['kind'], 'none'>, claim: SlotClaim): VoiceAsker {
   if (tier === 'exec') return { pool: 'exec', userId };
-  const gate = memberVoiceGate(answer, userId, async () => {
-    if (claim.counted) return 'counted';
-    const outcome = await answer.assistant.claimMemberRequest(userId, { quiet: true });
-    if (outcome === 'counted') claim.counted = true;
-    return outcome;
-  });
+  const gate = memberVoiceGate(answer, userId, () => takeSlot(answer.assistant, userId, claim));
   return { pool: 'member', userId, gate };
 }
 

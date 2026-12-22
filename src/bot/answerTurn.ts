@@ -45,6 +45,14 @@ export interface SlotClaim {
   counted: boolean;
 }
 
+/** Takes a member's request slot of the day, leaving the chat's over-cap notice unused, unless `claim` already holds it. */
+export async function takeSlot(assistant: Pick<AnswerTurnDeps['assistant'], 'claimMemberRequest'>, userId: number, claim: SlotClaim | undefined): Promise<MemberRequestOutcome | 'failed'> {
+  if (claim?.counted === true) return 'counted';
+  const outcome = await assistant.claimMemberRequest(userId, { quiet: true });
+  if (outcome === 'counted' && claim !== undefined) claim.counted = true;
+  return outcome;
+}
+
 /** The earlier answer page a follow-up question continues: quoted to the model as context and the floor of the answer's rank. */
 export interface FollowUpContext {
   /** The page's question. */
@@ -186,14 +194,10 @@ async function runTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: Path,
   // store failure is a failed turn, never a free one.
   let slot: MemberRequestOutcome | undefined;
   if (path.tier === 'member') {
-    if (input.claim?.counted === true) slot = 'counted';
-    else {
-      const claimed = await deps.assistant.claimMemberRequest(userId, { quiet: true });
-      if (claimed === 'failed') return { kind: 'failed', rank, error: new Error('member request slot could not be claimed') };
-      if (claimed !== 'counted') return { kind: 'limit', rank };
-      if (input.claim !== undefined) input.claim.counted = true;
-      slot = claimed;
-    }
+    const claimed = await takeSlot(deps.assistant, userId, input.claim);
+    if (claimed === 'failed') return { kind: 'failed', rank, error: new Error('member request slot could not be claimed') };
+    if (claimed !== 'counted') return { kind: 'limit', rank };
+    slot = claimed;
   }
   const questionId = await store.allocateChatMessageId(userId);
   const askedAt = clock();

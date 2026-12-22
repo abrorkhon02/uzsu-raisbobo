@@ -32,7 +32,7 @@ const register = (dailyRequests = 2): AccessRegister => ({
 const EXEC = TG.bek.id;
 const MEMBER = TG.stranger.id;
 /** Plain members with no other role in the tests. */
-const CROWD = [9101, 9102, 9103, 9104];
+const CROWD = [9101, 9102, 9103, 9104, 9105, 9106, 9107, 9108];
 const OUTSIDER = 9199;
 
 const MB = 1024 * 1024;
@@ -211,6 +211,15 @@ describe('sending a recording', () => {
     expect(ear.heard).toEqual([]);
   });
 
+  it('refuses first bytes of another type in a recording under 12 bytes', async () => {
+    const ear = stt();
+
+    const res = await speak(await start(ear.transcribe), MEMBER, Buffer.from('OggS short'));
+
+    expect(outcome(res)).toEqual([400, { state: 'bad_request' }]);
+    expect(ear.heard).toEqual([]);
+  });
+
   it('refuses wrong first bytes while the rest is still on its way', async () => {
     const started = await start(stt().transcribe);
 
@@ -377,12 +386,15 @@ describe('a transcript waiting for its send', () => {
     expect(outcome(await send(started, MEMBER))).toEqual(GONE);
   });
 
-  it('is not asked for a person who lost access after it was heard', async () => {
+  it('is neither stored nor asked for a person who lost access after it was heard', async () => {
     const started = await start(stt().transcribe);
     await speak(started, MEMBER);
     started.h.tg.setStatus(MEMBERS, MEMBER, 'left');
+    const before = started.h.storeCalls.length;
 
     expect(outcome(await send(started, MEMBER))).toEqual(REFUSED);
+    // A question row written and taken back again would leave no other trace than the message id it used up.
+    expect(started.h.storeCalls.slice(before)).not.toContain('allocateChatMessageId');
     expect(started.h.model.requests).toHaveLength(0);
   });
 
@@ -406,6 +418,37 @@ describe('a transcript waiting for its send', () => {
 
     expect(outcome(await send(started, MEMBER))).toEqual(outcome(first));
     expect(started.h.model.requests).toHaveLength(1);
+  });
+
+  it('hands the words of a spoken question the model did not answer back to the page, also on a replay', async () => {
+    const started = await start(stt().transcribe);
+    started.h.model.script(new Error('overloaded'));
+    await speak(started, MEMBER);
+
+    const first = await send(started, MEMBER);
+    const replay = await send(started, MEMBER);
+
+    expect(JSON.parse(first.body)).toMatchObject({ wordsKept: true });
+    expect(JSON.parse(replay.body)).toMatchObject({ wordsKept: true });
+    expect(started.h.model.requests).toHaveLength(1);
+  });
+
+  it('hands no words back for a spoken question that was answered', async () => {
+    const started = await start(stt().transcribe);
+    started.h.model.script(text('In the cellar.'));
+    await speak(started, MEMBER);
+
+    expect(JSON.parse((await send(started, MEMBER)).body)).not.toHaveProperty('wordsKept');
+  });
+
+  it('hands no words back for a typed question the model did not answer', async () => {
+    const started = await start();
+    started.h.model.script(new Error('overloaded'));
+
+    const res = await post(started.port, 'send', { initData: signed(started.h, MEMBER), clientId: 'client-0001', text: 'where is the ladder?' });
+
+    expect(res.status).toBe(200);
+    expect(JSON.parse(res.body)).not.toHaveProperty('wordsKept');
   });
 
   it('refuses a typed retry of a spoken send', async () => {
@@ -478,6 +521,31 @@ describe('the daily caps of a member', () => {
     await send(started, MEMBER);
 
     expect(await started.h.store.memberRequestsUsed(MEMBER, DAY)).toBe(1);
+  });
+
+  it('count one request when the recording of a failed send is sent again after its transcript is gone', async () => {
+    const started = await start(stt().transcribe, { register: register(1) });
+    started.h.model.script(text('In the cellar.'));
+    await speak(started, MEMBER);
+    pass(started, 6 * MINUTE);
+    started.h.failStore('allocateChatMessageId');
+    expect((await send(started, MEMBER)).status).toBe(500);
+    pass(started, 5 * MINUTE);
+
+    expect(outcome(await speak(started, MEMBER))).toEqual(HEARD);
+    expect(answerOf(await send(started, MEMBER))).toBe('In the cellar.');
+
+    expect(await started.h.store.memberRequestsUsed(MEMBER, DAY)).toBe(1);
+  });
+
+  it('refuse a capped recording before its body is sent, and take no request for it', async () => {
+    const started = await start(stt().transcribe);
+    for (let n = 0; n < 10; n += 1) await started.h.store.takeMemberVoice(MEMBER, DAY, 10);
+
+    const answer = await rawRequest(started.port, voiceHead(started, MEMBER, 1000), 'voice_refused');
+
+    expect(answer).toContain('{"state":"voice_refused","reason":"capped"}');
+    expect(await started.h.store.memberRequestsUsed(MEMBER, DAY)).toBe(0);
   });
 
   it('answer the limit of a send, before any of the body is sent, once the requests are used up', async () => {
@@ -558,6 +626,16 @@ describe('the cost of a recording', () => {
     expect(outcome(await speak(await start(stt({ text: SAID, seconds: 300 }).transcribe), MEMBER))).toEqual(HEARD);
   });
 
+  it('is paid once for a recording without speech that is sent again', async () => {
+    const ear = stt({ text: ' \n', seconds: 3 });
+    const started = await start(ear.transcribe);
+
+    expect(outcome(await speak(started, MEMBER))).toEqual(notHeard('empty'));
+    expect(outcome(await speak(started, MEMBER))).toEqual(notHeard('empty'));
+
+    expect(ear.heard).toHaveLength(1);
+  });
+
   it('is booked for a recording of 301 seconds, which is then refused, also when it is sent again', async () => {
     const ear = stt({ text: SAID, seconds: 301 });
     const started = await start(ear.transcribe);
@@ -567,6 +645,16 @@ describe('the cost of a recording', () => {
 
     expect(await booked(started)).toEqual([['member', MEMBER, 16723]]);
     expect(outcome(await send(started, MEMBER))).toEqual(GONE);
+  });
+
+  it('leaves no budget reserved after a recording was heard', async () => {
+    const started = await start(stt().transcribe);
+    const usage = { at: started.h.now.value, pool: 'member' as const, telegramUserId: MEMBER, model: 'claude-haiku-5-5', inputTokens: 0, outputTokens: 0, cacheWriteTokens: 0, cacheReadTokens: 0 };
+    // Room for one reservation of 300 seconds (16,667) beside the 667 booked for the first recording, not for two.
+    await started.h.store.recordUsage({ ...usage, costMicroUsd: 30_000_000 - 20_000 });
+
+    expect(outcome(await speak(started, MEMBER))).toEqual(HEARD);
+    expect(outcome(await speak(started, MEMBER, WEBM, as('client-0002')))).toEqual(HEARD);
   });
 
   it('is not spent when 300 seconds no longer fit the budget, though 12 would', async () => {
@@ -594,16 +682,16 @@ describe('recordings at the same time', () => {
     expect(outcome(await speak(started, MEMBER, WEBM, as('client-0002')))).toEqual(HEARD);
   });
 
-  it('are four for everyone', async () => {
+  it('are eight for everyone', async () => {
     const ear = slowStt();
     const started = await start(ear.transcribe);
-    const four = CROWD.map((userId) => speak(started, userId));
-    await vi.waitFor(() => expect(ear.heard).toHaveLength(4));
+    const eight = CROWD.map((userId) => speak(started, userId));
+    await vi.waitFor(() => expect(ear.heard).toHaveLength(8));
 
     expect(outcome(await speak(started, MEMBER))).toEqual(BUSY);
 
     ear.finish();
-    expect((await Promise.all(four)).map(outcome)).toEqual([HEARD, HEARD, HEARD, HEARD]);
+    expect((await Promise.all(eight)).map(outcome)).toEqual([HEARD, HEARD, HEARD, HEARD, HEARD, HEARD, HEARD, HEARD]);
   });
 
   it('make room when a page leaves while its recording arrives, and that costs no request', async () => {
@@ -635,7 +723,8 @@ describe('what stays of a recording', () => {
 
     for (const userId of CROWD) expect(outcome(await speak(started, userId, audio))).toEqual(HEARD);
 
-    expect(inMemory() - before).toBeLessThan(6 * MB);
+    // The buffer of the last answered request can outlive its answer for a moment.
+    await vi.waitFor(() => expect(inMemory() - before).toBeLessThan(6 * MB));
   });
 
   it('in the logs is its size, length and refusal, never the words, the sign-in or the client id', async () => {
