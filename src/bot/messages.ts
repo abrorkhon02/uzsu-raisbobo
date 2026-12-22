@@ -813,7 +813,7 @@ async function refusedCopyLine(turn: Turn): Promise<string | null> {
   if (turn.files === undefined) return null;
   const replied = turn.ctx.message?.reply_to_message;
   return turn.files.admitCopies([
-    ...(replied !== undefined && isForwardedCopy(replied as Message) ? [replied.message_id] : []),
+    ...(replied !== undefined && isForwardedCopy(replied) ? [replied.message_id] : []),
     ...turn.candidates.flatMap(({ origin }) => (origin?.copy === true ? [origin.messageId] : [])),
   ]);
 }

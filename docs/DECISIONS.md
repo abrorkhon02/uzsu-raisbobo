@@ -496,3 +496,11 @@ Decision: the meeting recorder of D-005 is served by a bot of our own on a separ
 Why: owner, 2026-12-22, a spending cap on a rented bot is "not nearly enough", "we need our own version of that bot and I would rather rent out another VPS4 w 6$ a month for that".
 Status: approved, not started. The start date and the order of the server are open. Audio and transcript are kept for 30 days as in D-005.
 Overrules: none.
+
+### D-066 2026-12-22 Rais opens a file posted in a group
+
+Decision: in the private chat Rais opens a photo, PDF or document posted in a group the person may read. The message is forwarded silently to the person and read like a file they forward themselves, and the file can be used again for one hour. Access is the discussion memory rule, checked again on every use. The limits are in SPEC, "Files posted in a group". A short answer keeps no source chat; a page does.
+Cost: one more model call that carries the file each time someone asks for it (about 0.06 to 0.18 USD for a 20-page PDF on Sonnet 5.5, estimated from the SPEC figures, not measured), inside the existing per-person and monthly limits. No new service or storage; one nullable column.
+Why: owner, 2026-12-22, a transcript posted in The Star Chamber could be found but not opened, and the summary that followed was of the chat instead of the file.
+Status: built, not released.
+Overrules: none.

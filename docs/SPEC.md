@@ -1291,6 +1291,27 @@ Any other document that is no video is read into text by `readFileText` (`src/fi
 - The spend guard prices an image at a fixed 6,000-token bound and a PDF at 6,000 tokens a page (100 pages when unknown), not by base64 size, and a file read into text at one token a character, which is above what ordinary text takes but is no bound for every script.
 - Cost estimate (Anthropic docs, approximate): an image is about width x height / 750 tokens, at most roughly 1,600 after scaling; a PDF page is about 1,500 to 3,000 text tokens plus about 1,600 for its image. At Sonnet 5.5 input of $2 per million tokens one image is about $0.003 and one 20-page PDF about $0.06 to $0.18; at Haiku 5.5 ($0.10) a 5-page PDF is under $0.002.
 
+## Files posted in a group
+
+A person asks Rais, in their private chat on Telegram, about a file posted in a group. Rais finds the message with `search_chat_memory` (`files_only` lists only messages that carry a file; a result marked `file: true` can be opened) and opens it with `open_chat_file` (input `ref`). The message is forwarded silently to the person and read by the same path as a file they forward themselves: same types, sizes, page limits, reader worker, spending limits, data framing and limits on write actions from the moment the file is opened. Code: `src/bot/chatFiles.ts`. `summarize_chat` covers the conversation only, never a file.
+
+- A ref is accepted only when a chat search of this turn returned it, or when it is in the list of recent files, and the stored row carries a file marker. When several files match, the prompt tells the model to open none and ask which one. Of an album only the named message is opened.
+- Access is the discussion memory rule (`src/memory/memoryAccess.ts`) on fresh evidence: before the forward, before every later use of the file, before every model call of the turn and before every part of the answer is delivered. A chat excluded from memory is refused. A refusal is one fixed line that says nothing about the file.
+- Group and web chat: nothing is forwarded, Rais says that this works in the private chat.
+- A file that cannot be had gets one fixed line and no summary: message deleted, forwarding forbidden, Rais no longer in the group, Telegram failure (a forward is never repeated after a 429), over the size or page limit, unreadable type.
+- Recent files: per private conversation up to 5 files (opened from a group, or sent or forwarded by the person) stay in process memory for one hour, for at most 500 conversations. A later message uses them without a reply and without a second forward.
+- A page made from such an answer stores the source chat (`answer_pages.source_chat_ids`, additive and nullable) and opens only for a reader who may read that chat, including the page of a follow-up and a page made by Post to chat. Posting such a page needs the same access.
+- A follow-up typed while the answer is made is framed against that answer only while the asker may still read the source chat, and carries the source chat on.
+- Logs carry ids, kind, size and outcome, never a name, caption or content.
+
+Limits:
+
+- The person's own answer stays in their private chat memory, so they can still read and recall it after losing access to the group.
+- A short answer (no page) keeps no source chat. Post to chat shows it to the target group on the person's own choice; the rank rule still applies.
+- Posting a page shows its summary to the whole target group, including members who cannot read the source chat; the full page stays closed to them.
+- A copy of the file that the person forwards to Rais again counts as their own file, with no source chat.
+- A reply to the copy Rais forwarded is answered only while the file is in the recent list. After one hour or a restart the source chat of the copy is not known, the forward origin does not reliably name it, and Rais asks to find the file again. This applies to any message a bot forwarded into the private chat.
+
 ## Code questions
 
 Every tier gets `ask_code` (inputs `question`, at most 500 characters, and optional `repo`, a short name such as `uzsu-verifier-app` or `rais`) when `CODE_REPOS` is set; without it the tool is not offered. The tool answers questions about how the UzSU products (Verify/Portal, ORZU, the ORZU landing page, Rais) work or behave, from their GitHub code, read-only, in plain words only. Code: `src/code/` (sub-agent and spend) and `src/github/code.ts` (client, denylist, credential signals).

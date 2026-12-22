@@ -185,7 +185,7 @@ export class ChatTurnFiles implements TurnFiles {
       try {
         // Never repeated after a 429: the access check above would be stale by then.
         const signal = withoutRetry(new AbortController().signal) as unknown as Parameters<Api['forwardMessage']>[4];
-        copy = (await input.api.forwardMessage(input.personId, source!.chatId, source!.messageId, { disable_notification: true }, signal)) as Message;
+        copy = await input.api.forwardMessage(input.personId, source!.chatId, source!.messageId, { disable_notification: true }, signal);
       } catch (error) {
         const why = forwardRefusal(error);
         if (why === 'fileBusy') logError(deps.logger, error, 'chat_file_forward_failed');
@@ -198,7 +198,7 @@ export class ChatTurnFiles implements TurnFiles {
         ref,
         name: origin.name,
         at: deps.clock().getTime(),
-        candidate: rest as Openable,
+        candidate: rest,
         ...(source!.chatId === input.personId ? {} : { source: { ...source!, copyId: copy.message_id } }),
       };
       this.files.keep(input.key, file);

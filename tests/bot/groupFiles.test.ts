@@ -1,7 +1,8 @@
-import { afterAll, afterEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import type Anthropic from '@anthropic-ai/sdk';
 import type { Message, Update } from 'grammy/types';
 import type { AccessRegister } from '../../src/accessRegister';
+import { BURST_QUIET_MS } from '../../src/bot/bursts';
 import { text, tool, tools } from '../helpers/fakeModel';
 import { createHarness, GROUP_ID, HOUR, testPrisma, TG, usingPrisma, type Harness, type HarnessOptions } from '../helpers/harness';
 import { TOKEN, ask, post as webPost, signed } from '../helpers/chatWeb';
@@ -105,7 +106,7 @@ const afterLeaving = (h: Harness, answer: Anthropic.Message) => (): Anthropic.Me
 
 const errorOf = (h: Harness, index: number): { is_error: boolean; content: string } => {
   const result = h.model.toolResults(index).at(-1)!;
-  return { is_error: result.is_error === true, content: String(result.content) };
+  return { is_error: result.is_error === true, content: result.content as string };
 };
 
 /** What the model hears for a refused tool call. */
@@ -202,7 +203,7 @@ describe('a file posted in a group', () => {
     expect(forwards(h)).toEqual([]);
   });
 
-  it('is offered with every other match, so the person can choose, and nothing is forwarded', async () => {
+  it('comes back from the search with every other match, each with chat, sender and date, for the person to choose', async () => {
     const h = await harness();
     const first = await postTranscript(h);
     const second = await postPdf(h, 'ops-draft.pdf', pdf('draft'), 'Ops team meeting transcript, draft');
@@ -274,7 +275,7 @@ describe('who may open a file of a group', () => {
     h.model.script(search('ops meeting transcript'), open(ref), text('Here it is.'));
     await h.send(privateText(TG.amina, FIND));
     h.tg.setStatus(STAR, TG.amina.id, 'left');
-    h.model.script(open(ref));
+    h.model.script(open(ref), text('An invented summary.'));
 
     await h.send(privateText(TG.amina, 'summarise it'));
 
@@ -310,6 +311,7 @@ describe('who may open a file of a group', () => {
 
     const { messages } = JSON.parse(errorOf(h, 1).content) as { messages: { ref: string }[] };
     expect(messages.map((each) => each.ref)).toEqual([own]);
+    expect(fileBlocks(h, 2)).toEqual([block(pdf('plan'))]);
     expect(h.tg.lastTextTo(TG.member.id)).toBe('The plan.');
   });
 });
@@ -462,6 +464,66 @@ describe('a reply to the copy Rais forwarded', () => {
     await h.send(replyToCopy(h, copyId(h), 'who books the hall?'));
 
     expect(h.tg.lastTextTo(TG.amina.id)).toBe(NO_ACCESS);
+  });
+});
+
+describe('a follow-up typed while the answer from a file of a group is made', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  const dated = (h: Harness, update: Update): Update => ({ ...update, message: { ...update.message!, date: Math.floor(h.now.value.getTime() / 1000) } });
+
+  /** The first answer is out and the follow-up typed during it still waits; `after` answers it. */
+  async function queued(...after: Parameters<Harness['model']['script']>): Promise<Harness> {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const h = await harness();
+    const ref = await postTranscript(h);
+    let release: () => void = () => undefined;
+    const slow = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    h.model.script(
+      search('ops meeting transcript'),
+      open(ref),
+      async () => {
+        await slow;
+        return text('Odil books the hall.');
+      },
+      ...after,
+    );
+    await h.deliver(dated(h, privateText(TG.amina, FIND)));
+    await vi.advanceTimersByTimeAsync(BURST_QUIET_MS);
+    await vi.waitFor(() => expect(h.model.requests).toHaveLength(3));
+    await h.deliver(dated(h, privateText(TG.amina, 'and who sends the invites?')));
+    release();
+    await vi.waitFor(() => expect(h.tg.textsTo(TG.amina.id)).toEqual(['Odil books the hall.']));
+    return h;
+  }
+
+  it('is an ordinary turn, not a follow-up of that answer, once the person left the group', async () => {
+    const h = await queued(text('I cannot tell.'));
+    h.tg.setStatus(STAR, TG.amina.id, 'left');
+
+    await vi.advanceTimersByTimeAsync(BURST_QUIET_MS);
+    await h.app.idle();
+
+    expect(asked(h, 3)).not.toContain('Earlier in this conversation');
+    expect(h.tg.lastTextTo(TG.amina.id)).toBe('I cannot tell.');
+  });
+
+  it('follows that answer, and its own is withheld when the person leaves the group while it is made', async () => {
+    let h: Harness | null = null;
+    h = await queued(() => {
+      h!.tg.setStatus(STAR, TG.amina.id, 'left');
+      return text('Umid does.');
+    });
+
+    await vi.advanceTimersByTimeAsync(BURST_QUIET_MS);
+    await h.app.idle();
+
+    expect(asked(h, 3)).toContain('you answered "Odil books the hall."');
+    expect(h.tg.textsTo(TG.amina.id)).toEqual(['Odil books the hall.', NO_ACCESS]);
   });
 });
 

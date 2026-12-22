@@ -168,7 +168,7 @@ export class TelegramStub {
 
   /** Telegram holds this message of a person, so forwardMessage can copy it. */
   holdMessage(message: { chat: { id: number }; message_id: number }): void {
-    this.held.set(`${message.chat.id}:${message.message_id}`, structuredClone(message) as Record<string, unknown>);
+    this.held.set(`${message.chat.id}:${message.message_id}`, structuredClone(message));
   }
 
   /** Why Telegram refuses to forward this message, or null. */
