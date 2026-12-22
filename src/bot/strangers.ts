@@ -76,13 +76,12 @@ export class Strangers {
   /**
    * Whether Rais knows of this person, whatever Telegram says now: listed in
    * people.json or as an exec, in the register of people by Telegram id, or
-   * last seen as a member of a registered group.
+   * last seen as a member of a group Rais keeps members of.
    */
   private async onRecord(userId: number): Promise<boolean> {
     const { access, people, store } = this.deps;
     if (people.byTelegramId(userId) !== undefined || access.register.exec.includes(userId)) return true;
     if ((await store.findRegisterPersonByContact({ telegramId: userId })) !== null) return true;
-    const registered = new Set(access.register.groups.map((group) => group.chatId));
-    return (await store.listGroupMemberships()).some((row) => row.telegramId === userId && row.status !== 'left' && registered.has(row.chatId));
+    return (await store.listGroupMemberships()).some((row) => row.telegramId === userId && row.status !== 'left');
   }
 }

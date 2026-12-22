@@ -152,7 +152,6 @@ describe('a stranger whom a record or a slow call concerns', () => {
 
   it.each([
     ['who left a registered group', MEMBERS, 'left' as const],
-    ['seen in a chat outside the register', -1001000000999, 'member' as const],
   ])('is greeted: %s', async (_name, chatId, status) => {
     const h = await harness();
     await h.rawStore.recordGroupMembership({ chatId, telegramId: stranger.id, status, source: 'message', at: h.now.value, allowNewPerson: false });
@@ -160,6 +159,15 @@ describe('a stranger whom a record or a slow call concerns', () => {
     await h.send(privateText(stranger, 'hi'));
 
     expect(sent(h, stranger.id)).toEqual([[HELLO, BUTTON]]);
+  });
+
+  it('is not sent to somebody last seen in a chat outside the register, such as the door', async () => {
+    const h = await harness();
+    await h.rawStore.recordGroupMembership({ chatId: -1001000000999, telegramId: stranger.id, status: 'member', source: 'message', at: h.now.value, allowNewPerson: false });
+
+    await h.send(privateText(stranger, 'hi'));
+
+    expect(sent(h, stranger.id)).toEqual([]);
   });
 
   it('is not waited for after a 429 on the greeting', async () => {
