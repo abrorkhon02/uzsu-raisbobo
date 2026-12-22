@@ -852,9 +852,24 @@ export class PrismaStore extends PrismaReminderStore implements Store {
     await this.prisma.scheduledDeletion.deleteMany({ where: { messageId } });
   }
 
-  async createConversation(conversation: NewConversation): Promise<Conversation> {
-    const { userId, ...rest } = conversation;
-    return toConversation(await this.prisma.conversation.create({ data: { ...rest, userId: BigInt(userId), lastMessageAt: conversation.createdAt } }));
+  createConversation(conversation: NewConversation, first?: ChatMessageRecord): Promise<boolean> {
+    const { id, userId, kind, title, originPageId, originMessageId, parentConversationId, createdAt } = conversation;
+    return this.prisma.$transaction(async (tx) => {
+      const live = await tx.$executeRaw`
+        INSERT INTO "conversations" ("id", "user_id", "kind", "title", "origin_page_id", "origin_message_id", "parent_conversation_id", "created_at", "last_message_at")
+        VALUES (${id}::uuid, ${BigInt(userId)}, ${kind}, ${title}, ${originPageId}, ${originMessageId}, ${parentConversationId}::uuid, ${createdAt}, ${createdAt})
+        ON CONFLICT ("id") DO UPDATE SET "last_message_at" = GREATEST("conversations"."last_message_at", EXCLUDED."last_message_at")
+          WHERE "conversations"."user_id" = EXCLUDED."user_id" AND "conversations"."deleted_at" IS NULL`;
+      if (live === 0) return false;
+      if (first !== undefined) await insertChatMessage(tx, first);
+      return true;
+    });
+  }
+
+  async discardEmptyConversation(userId: number, id: string): Promise<void> {
+    await this.prisma.$executeRaw`
+      DELETE FROM "conversations" WHERE "id" = ${id}::uuid AND "user_id" = ${BigInt(userId)}
+        AND NOT EXISTS (SELECT 1 FROM "chat_messages" WHERE "conversation_id" = ${id}::uuid)`;
   }
 
   async getConversation(userId: number, id: string): Promise<Conversation | null> {
@@ -869,18 +884,13 @@ export class PrismaStore extends PrismaReminderStore implements Store {
     return touched > 0;
   }
 
+  async seeConversation(userId: number, id: string, upTo: Date): Promise<void> {
+    await this.prisma.$executeRaw`
+      UPDATE "conversations" SET "seen_at" = GREATEST("seen_at", ${upTo}) WHERE "id" = ${id}::uuid AND "user_id" = ${BigInt(userId)}`;
+  }
+
   async recordChatMessage(message: ChatMessageRecord): Promise<boolean> {
-    const written = await this.prisma.$executeRaw`
-      INSERT INTO "chat_messages" ("chat_id", "message_id", "thread_id", "sender_id", "sender_name", "chat_title", "sent_at", "text",
-        "reply_to", "asker_id", "tier", "card", "answer_rank", "page_id", "quoted_message_id", "quote_text", "quote_rank", "conversation_id")
-      VALUES (${BigInt(message.chatId)}, ${message.messageId}, ${message.threadId}, ${message.senderId === null ? null : BigInt(message.senderId)},
-        ${message.senderName}, ${message.chatTitle}, ${message.date}, ${message.text},
-        ${message.answer?.replyTo ?? null}, ${message.answer ? BigInt(message.answer.askerId) : null}, ${message.answer?.tier ?? null},
-        ${message.answer?.card ?? false}, ${message.answer?.rank ?? null}, ${message.answer?.pageId ?? null},
-        ${message.reply?.messageId ?? null}, ${message.reply?.quote ?? null}, ${message.reply?.quote === undefined ? null : (message.quoteRank ?? null)},
-        ${message.conversationId}::uuid)
-      ON CONFLICT ("chat_id", "message_id") DO NOTHING`;
-    return written > 0;
+    return (await insertChatMessage(this.prisma, message)) > 0;
   }
 
   async editChatMessage(chatId: number, conversationId: ConversationId, messageId: number, text: string): Promise<boolean> {
@@ -2076,6 +2086,20 @@ function conversationIs(conversationId: ConversationId, alias = Prisma.empty): P
 /** The condition every read or change of the rows of one chat carries. */
 function inConversation(chatId: number, conversationId: ConversationId, alias = Prisma.empty): Prisma.Sql {
   return conversationIs(rowConversation(chatId, conversationId), alias);
+}
+
+/** Inserts a chat message unless its id is taken; the count of rows written. */
+function insertChatMessage(db: Prisma.TransactionClient, message: ChatMessageRecord): Promise<number> {
+  return db.$executeRaw`
+    INSERT INTO "chat_messages" ("chat_id", "message_id", "thread_id", "sender_id", "sender_name", "chat_title", "sent_at", "text",
+      "reply_to", "asker_id", "tier", "card", "answer_rank", "page_id", "quoted_message_id", "quote_text", "quote_rank", "conversation_id")
+    VALUES (${BigInt(message.chatId)}, ${message.messageId}, ${message.threadId}, ${message.senderId === null ? null : BigInt(message.senderId)},
+      ${message.senderName}, ${message.chatTitle}, ${message.date}, ${message.text},
+      ${message.answer?.replyTo ?? null}, ${message.answer ? BigInt(message.answer.askerId) : null}, ${message.answer?.tier ?? null},
+      ${message.answer?.card ?? false}, ${message.answer?.rank ?? null}, ${message.answer?.pageId ?? null},
+      ${message.reply?.messageId ?? null}, ${message.reply?.quote ?? null}, ${message.reply?.quote === undefined ? null : (message.quoteRank ?? null)},
+      ${message.conversationId}::uuid)
+    ON CONFLICT ("chat_id", "message_id") DO NOTHING`;
 }
 
 function toConversation(row: PrismaConversation): Conversation {

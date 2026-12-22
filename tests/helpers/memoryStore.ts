@@ -691,10 +691,18 @@ export class MemoryStore extends MemoryReminderStore implements Store {
   /** The conversations table; `deletedAt` as the column. */
   readonly conversations = new Map<string, Conversation & { deletedAt: Date | null }>();
 
-  createConversation(conversation: NewConversation): Promise<Conversation> {
-    const row = { ...conversation, lastMessageAt: conversation.createdAt, seenAt: null };
-    this.conversations.set(row.id, { ...row, deletedAt: null });
-    return Promise.resolve(row);
+  async createConversation(conversation: NewConversation, first?: ChatMessageRecord): Promise<boolean> {
+    const standing = this.conversations.get(conversation.id);
+    if (standing === undefined) this.conversations.set(conversation.id, { ...conversation, lastMessageAt: conversation.createdAt, seenAt: null, deletedAt: null });
+    else if (!(await this.touchConversation(conversation.userId, conversation.id, conversation.createdAt))) return false;
+    if (first !== undefined) await this.recordChatMessage(first);
+    return true;
+  }
+
+  discardEmptyConversation(userId: number, id: string): Promise<void> {
+    const holds = [...this.chatMessages.values()].some((message) => message.conversationId === id);
+    if (!holds && this.conversations.get(id)?.userId === userId) this.conversations.delete(id);
+    return Promise.resolve();
   }
 
   private liveConversation(userId: number, id: string): (Conversation & { deletedAt: Date | null }) | null {
@@ -703,6 +711,8 @@ export class MemoryStore extends MemoryReminderStore implements Store {
   }
 
   getConversation(userId: number, id: string): Promise<Conversation | null> {
+    // As the uuid column: an id of another form is an error, not an unknown one.
+    if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id)) return Promise.reject(new Error('invalid input syntax for type uuid'));
     const row = this.liveConversation(userId, id);
     if (row === null) return Promise.resolve(null);
     const { deletedAt: _deletedAt, ...conversation } = row;
@@ -714,6 +724,12 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     if (row === null) return Promise.resolve(false);
     if (at > row.lastMessageAt) row.lastMessageAt = at;
     return Promise.resolve(true);
+  }
+
+  seeConversation(userId: number, id: string, upTo: Date): Promise<void> {
+    const row = this.conversations.get(id);
+    if (row?.userId === userId && (row.seenAt === null || upTo > row.seenAt)) row.seenAt = upTo;
+    return Promise.resolve();
   }
 
   /** The stored row of a chat and message id, only when it is in the conversation asked from. */

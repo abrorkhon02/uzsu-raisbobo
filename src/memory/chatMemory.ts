@@ -6,7 +6,7 @@ import { isReaction, type Reaction } from '../format/reactions';
 import { tokenize } from '../knowledge/index';
 import { logError, type Logger } from '../logger';
 import { normalizeName, type People } from '../people';
-import type { AnswerRank, ChatContextRow, ChatMessageRecord, ChatRowCursor, ConversationId, SavedFact, Store } from '../store/types';
+import type { AnswerRank, ChatContextRow, ChatMessageRecord, ChatRowCursor, ConversationId, NewConversation, SavedFact, Store } from '../store/types';
 import { STATUS_ASK_RETENTION_DAYS } from '../statusRoundRules';
 import { truncate } from '../text';
 import { FILE_MARKER_PATTERN, MEMORY_DAYS, MEMORY_MS, OLDER_MESSAGES, RECENT_MAX_CHARS, RECENT_MESSAGES, WINDOW_DAYS, WINDOW_MAX_CHARS, WINDOW_MS } from './constants';
@@ -311,7 +311,19 @@ export class ChatMemory {
   private async insert(message: ChatMessageRecord): Promise<void> {
     if (message.text.trim() === '') return;
     if (!(await this.policy.storable(message.chatId))) return;
-    await this.options.store.recordChatMessage(message);
+    const { store } = this.options;
+    await store.recordChatMessage(message);
+    if (message.conversationId !== null) await store.touchConversation(message.chatId, message.conversationId, message.date);
+  }
+
+  /**
+   * Stores a conversation together with the question it starts with, so none is ever there without a message. False,
+   * with nothing stored, when the person's private chat may not be stored now or the conversation is deleted. Unlike
+   * `record` a failure throws: without its question there is no conversation to answer in.
+   */
+  async startConversation(conversation: NewConversation, question: ChatMessageRecord): Promise<boolean> {
+    if (!(await this.policy.storable(question.chatId))) return false;
+    return this.options.store.createConversation(conversation, question);
   }
 
   /**

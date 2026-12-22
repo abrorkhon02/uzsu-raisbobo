@@ -325,6 +325,8 @@ function outcomeReply(outcome: ChatOutcome | UploadOutcome | VoiceOutcome, userI
       return { reply: jsonReply('status' in outcome ? outcome.status : 400, { state: 'bad_request' }), userId };
     case 'refused':
       return { reply: jsonReply(403, NOT_AVAILABLE_BODY), userId };
+    case 'removed':
+      return { reply: jsonReply(410, { state: 'removed' }), userId };
     case 'details':
       return { reply: jsonReply(409, { state: 'details' }), userId };
     case 'files_gone':
@@ -357,7 +359,7 @@ async function rawReply(action: RawAction, request: IncomingMessage, chat: ChatD
   const user = verifyInitData(header('x-init-data') ?? '', chat.botToken, now());
   if (user === null) return { reply: jsonReply(403, NOT_AVAILABLE_BODY) };
   const { userId } = user;
-  const sent = { contentType: headers['content-type'], contentLength: headers['content-length'], body: request };
+  const sent = { contentType: headers['content-type'], contentLength: headers['content-length'], conversation: header('x-conversation'), body: request };
   const outcome =
     action === 'upload'
       ? await api.upload(userId, { ...sent, fileId: header('x-file-id'), name: header('x-file-name') })

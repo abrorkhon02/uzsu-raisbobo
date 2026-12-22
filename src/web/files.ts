@@ -4,6 +4,8 @@ import { checkFile, claimOf, fileLabel, maxFileBytes, uploadedFile, type Checked
 import { BURST_MAX_FILES } from '../bot/bursts';
 import { refusedByName } from '../files';
 import { imageTypeOf, MAX_IMAGE_BYTES, MAX_PDF_BYTES, MAX_TURN_BYTES } from '../model/files';
+import type { ConversationId } from '../store/types';
+import type { Closed } from './conversations';
 import { readBody } from './rawBody';
 
 /** How long an uploaded file waits for its question. */
@@ -14,6 +16,8 @@ export const WAITING_MAX_BYTES = 80 * 1024 * 1024;
 interface Waiting {
   userId: number;
   fileId: string;
+  /** The conversation it was sent for: only a question of that one takes it. Null for the main chat and for a conversation not started yet. */
+  conversationId: ConversationId;
   /** Size of the file as it was sent, which counts towards the person's limit; 0 until `reserve`. */
   bytes: number;
   /** The memory it takes, which counts towards everyone's cap: all of the file until it is read, then what is kept of it. */
@@ -33,6 +37,8 @@ export interface HeldFiles {
   files: readonly UploadedFile[];
   /** Ends this use of the files. */
   release: (answered: boolean) => void;
+  /** Leaves the files to a conversation the send has started, so they can be sent again there. */
+  moveTo: (conversationId: ConversationId) => void;
 }
 
 /** The page names each file, so an id says nothing about whose it is: only the person and the id together find a file. */
@@ -45,11 +51,11 @@ export class WaitingFiles {
   constructor(private readonly now: () => number) {}
 
   /** Registers an upload under the id its page gave it, so it can be given up from now on; null when the person already uses that id. */
-  open(userId: number, fileId: string): Waiting | null {
+  open(userId: number, fileId: string, conversationId: ConversationId): Waiting | null {
     this.prune();
     const key = keyOf(userId, fileId);
     if (this.entries.has(key)) return null;
-    const entry: Waiting = { userId, fileId, bytes: 0, room: 0, file: null, arrival: new AbortController(), until: Infinity, holds: 0 };
+    const entry: Waiting = { userId, fileId, conversationId, bytes: 0, room: 0, file: null, arrival: new AbortController(), until: Infinity, holds: 0 };
     this.entries.set(key, entry);
     return entry;
   }
@@ -85,14 +91,14 @@ export class WaitingFiles {
     setTimeout(() => this.prune(), WAIT_MS + 1000).unref();
   }
 
-  /** The person's files of these ids, in that order, held until released; null when any is unknown, gone or another person's. */
-  hold(userId: number, fileIds: readonly string[]): HeldFiles | null {
+  /** The person's files of these ids, in that order, held until released; null when any is unknown, gone, another person's or sent for another conversation. */
+  hold(userId: number, conversationId: ConversationId, fileIds: readonly string[]): HeldFiles | null {
     this.prune();
     const held: Waiting[] = [];
     const files: UploadedFile[] = [];
     for (const fileId of fileIds) {
       const entry = this.entries.get(keyOf(userId, fileId));
-      if (entry === undefined || entry.file === null || entry.until <= this.now()) return null;
+      if (entry === undefined || entry.file === null || entry.until <= this.now() || entry.conversationId !== conversationId) return null;
       held.push(entry);
       files.push(entry.file);
     }
@@ -105,6 +111,9 @@ export class WaitingFiles {
           if (answered) entry.until = 0;
         }
         this.prune();
+      },
+      moveTo: (started) => {
+        for (const entry of held) entry.conversationId = started;
       },
     };
   }
@@ -123,9 +132,9 @@ export class WaitingFiles {
     if (entry !== undefined) this.giveUp(entry);
   }
 
-  /** Gives up all the person's files. */
-  removeAll(userId: number): void {
-    for (const entry of this.entries.values()) if (entry.userId === userId) this.giveUp(entry);
+  /** Gives up all the person's files sent for one conversation. */
+  removeAll(userId: number, conversationId: ConversationId): void {
+    for (const entry of this.entries.values()) if (entry.userId === userId && entry.conversationId === conversationId) this.giveUp(entry);
   }
 
   /** Gives back the room of an upload whose file never arrived or was refused. */
@@ -160,6 +169,8 @@ export interface UploadInput {
   fileId: string | undefined;
   /** The file name, percent-encoded. */
   name: string | undefined;
+  /** The conversation the file is for; absent for the main chat and for a conversation not started yet. */
+  conversation?: string | undefined;
   body: Readable;
 }
 
@@ -175,10 +186,9 @@ interface FileFacts {
 /** What an upload came to. */
 export type UploadOutcome =
   | { kind: 'ok'; body: FileFacts & { fileId: string; name: string }; file: FileFacts & { characters?: number } }
-  | { kind: 'refused' }
+  | Closed
   | { kind: 'details' }
   | { kind: 'limited' }
-  | { kind: 'busy' }
   | { kind: 'file_refused'; refusal: FileRefusal }
   /** The person gave the file up while it was arriving. */
   | { kind: 'files_gone' }
@@ -187,6 +197,8 @@ export type UploadOutcome =
 
 export interface UploadDeps extends Pick<AnswerTurnDeps, 'access' | 'details' | 'logger'> {
   waiting: WaitingFiles;
+  /** The conversation the file is for; `closed` tells why the person may not write in it, or null when they may. */
+  conversation: { id: ConversationId; closed: () => Promise<Closed | null> };
   /** Counts this upload; false once the person is over the limit. */
   mayUpload: () => boolean;
 }
@@ -195,14 +207,14 @@ const FILE_ID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 
 /**
  * One file for a later question, from a user already verified from initData. Everything the headers can decide is
- * decided before the body is read: a fresh tier, the details form, the person's upload limit, a name that is
+ * decided before the body is read: a fresh tier, the conversation, the details form, the person's upload limit, a name that is
  * never read, the declared length and the room in memory. Images and PDFs are told by their bytes only; the name says
  * which kind of text any other file is.
  */
 export async function uploadCall(deps: UploadDeps, userId: number, input: UploadInput): Promise<UploadOutcome> {
   const { waiting } = deps;
   // Registered before the first await: a page that gives the file up must find it, however far the checks have come.
-  const upload = input.fileId !== undefined && FILE_ID.test(input.fileId) ? waiting.open(userId, input.fileId) : null;
+  const upload = input.fileId !== undefined && FILE_ID.test(input.fileId) ? waiting.open(userId, input.fileId, deps.conversation.id) : null;
   try {
     return await admitUpload(deps, userId, input, upload);
   } finally {
@@ -213,6 +225,8 @@ export async function uploadCall(deps: UploadDeps, userId: number, input: Upload
 async function admitUpload(deps: UploadDeps, userId: number, input: UploadInput, upload: Waiting | null): Promise<UploadOutcome> {
   const tier = (await deps.access.tier(userId, { fresh: true })).kind;
   if (tier === 'none') return { kind: 'refused' };
+  const closed = await deps.conversation.closed();
+  if (closed !== null) return closed;
   if (await deps.details.owes(userId)) return { kind: 'details' };
   if (!deps.mayUpload()) return { kind: 'limited' };
 

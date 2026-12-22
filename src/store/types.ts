@@ -188,6 +188,7 @@ export interface Conversation {
   parentConversationId: ConversationId;
   createdAt: Date;
   lastMessageAt: Date;
+  /** The `lastMessageAt` its person has read up to; null before the first read. An older one than `lastMessageAt` means unread messages. */
   seenAt: Date | null;
 }
 
@@ -1045,12 +1046,20 @@ export interface Store extends ReminderStore {
   findDeletion(messageId: number): Promise<DueDeletion | null>;
   dueDeletions(now: Date): Promise<DueDeletion[]>;
   removeDeletion(messageId: number): Promise<void>;
-  /** Stores a new conversation, its last message dated at its start. */
-  createConversation(conversation: NewConversation): Promise<Conversation>;
+  /**
+   * Stores a conversation, its last message dated at its start, and with `first` its first message in the same
+   * transaction. One that stands already under this id stays as it is and takes the message. False, with nothing
+   * stored, when the id is a deleted conversation or another person's.
+   */
+  createConversation(conversation: NewConversation, first?: ChatMessageRecord): Promise<boolean>;
+  /** Removes the person's conversation for good when it holds no message. */
+  discardEmptyConversation(userId: number, id: string): Promise<void>;
   /** The person's conversation; null for one that is unknown, deleted or another person's. `id` is a UUID. */
   getConversation(userId: number, id: string): Promise<Conversation | null>;
   /** Moves the last message date of the person's conversation forward to `at`, never back. True when the conversation exists and is not deleted. */
   touchConversation(userId: number, id: string, at: Date): Promise<boolean>;
+  /** Moves the date up to which the person has seen the conversation forward to `upTo`, never back. */
+  seeConversation(userId: number, id: string, upTo: Date): Promise<void>;
   /**
    * Stores a new chat message; a message already stored (same chat and message id) is left as it is. True when inserted.
    * Rejects a conversation that is not one of the private chat's person, and any conversation on a group row.

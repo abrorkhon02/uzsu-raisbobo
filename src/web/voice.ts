@@ -3,6 +3,8 @@ import type { Tier } from '../access';
 import { takeSlot, type AnswerTurnDeps, type SlotClaim } from '../bot/answerTurn';
 import { claimVoiceSlot, hearAudio, memberVoiceGate, precheckVoice, type VoiceAsker, type VoiceRefusal } from '../bot/voice';
 import { MAX_VOICE_SECONDS } from '../model/transcribe';
+import type { ConversationId } from '../store/types';
+import type { Closed } from './conversations';
 import { readBody } from './rawBody';
 
 /** How long a transcript, and the request slot taken for it, wait for the send of the same client id. */
@@ -43,6 +45,8 @@ export interface VoiceInput {
   clientId: string | undefined;
   /** The type the page recorded in; parameters such as the codec are ignored. */
   type: string | undefined;
+  /** The conversation the recording is for; absent for the main chat and for a conversation not started yet. */
+  conversation?: string | undefined;
   body: Readable;
 }
 
@@ -52,13 +56,14 @@ export type VoiceOutcome =
   | { kind: 'voice_refused'; reason: WebVoiceRefusal; bytes: number }
   /** The member's daily requests are used up. */
   | { kind: 'limit' }
-  | { kind: 'refused' }
+  | Closed
   | { kind: 'details' }
   | { kind: 'limited' }
-  | { kind: 'busy' }
   | { kind: 'bad_request'; status: 400 | 411 | 415 };
 
 interface Entry {
+  /** The conversation it was spoken for: only a send in that one asks with it. */
+  conversationId: ConversationId;
   /** The day's request slot of the message, taken for the transcription and carried on by the send. */
   claim: SlotClaim;
   /** What was heard, or a refusal another try would only pay for again; undefined until then. */
@@ -76,25 +81,27 @@ export class HeldVoices {
 
   constructor(private readonly now: () => number) {}
 
-  /** The transcript the person's message waits with and the request slot it holds; null when there is none, it is gone or it is another person's. */
-  heard(userId: number, clientId: string): { transcript: string; claim: SlotClaim } | null {
+  /** The transcript the person's message waits with and the request slot it holds; null when there is none, it is gone, it is another person's or was spoken for another conversation. */
+  heard(userId: number, conversationId: ConversationId, clientId: string): { transcript: string; claim: SlotClaim } | null {
     this.prune();
     const entry = this.entries.get(`${userId}:${clientId}`);
-    return entry?.final?.kind === 'ok' ? { transcript: entry.final.body.transcript, claim: entry.claim } : null;
+    return entry?.final?.kind === 'ok' && entry.conversationId === conversationId ? { transcript: entry.final.body.transcript, claim: entry.claim } : null;
   }
 
   /**
    * Runs `hear` for a message, once: a second call for the same message gets what the first one came to, also while it
    * is still running, unless its body broke off. Nothing runs while the person has another recording in work or
-   * VOICES_AT_ONCE are. A message heard anew keeps `sent`, the claim its send already holds.
+   * VOICES_AT_ONCE are. A message heard anew keeps `sent`, the claim its send already holds. The same message for
+   * another conversation is a different request.
    */
-  async hear(userId: number, clientId: string, sent: SlotClaim | undefined, hear: (claim: SlotClaim) => Promise<VoiceOutcome | null>): Promise<VoiceOutcome> {
+  async hear(userId: number, conversationId: ConversationId, clientId: string, sent: SlotClaim | undefined, hear: (claim: SlotClaim) => Promise<VoiceOutcome | null>): Promise<VoiceOutcome> {
     const key = `${userId}:${clientId}`;
     for (;;) {
       this.prune();
       const entry = this.entries.get(key);
+      if (entry !== undefined && entry.conversationId !== conversationId) return { kind: 'bad_request', status: 400 };
       if (entry?.final !== undefined) return entry.final;
-      if (entry?.running === undefined) return this.run(userId, key, entry ?? { claim: sent ?? { counted: false }, final: undefined, running: undefined, until: Infinity }, hear);
+      if (entry?.running === undefined) return this.run(userId, key, entry ?? { conversationId, claim: sent ?? { counted: false }, final: undefined, running: undefined, until: Infinity }, hear);
       const outcome = await entry.running;
       if (outcome !== null) return outcome;
     }
@@ -130,6 +137,8 @@ export class HeldVoices {
 export interface VoiceCallDeps {
   answer: Pick<AnswerTurnDeps, 'access' | 'details' | 'assistant' | 'store' | 'clock' | 'logger' | 'spend' | 'transcribe'>;
   voices: HeldVoices;
+  /** The conversation the recording is for; `closed` tells why the person may not write in it, or null when they may. */
+  conversation: { id: ConversationId; closed: () => Promise<Closed | null> };
   /** Counts this call; false once the person is over the limit. */
   mayCall: () => boolean;
   isClientId: (value: string) => boolean;
@@ -148,6 +157,8 @@ export async function voiceCall(deps: VoiceCallDeps, userId: number, input: Voic
   const { answer } = deps;
   const { kind } = await answer.access.tier(userId, { fresh: true });
   if (kind === 'none') return { kind: 'refused' };
+  const closed = await deps.conversation.closed();
+  if (closed !== null) return closed;
   if (await answer.details.owes(userId)) return { kind: 'details' };
   if (!deps.mayCall()) return { kind: 'limited' };
 
@@ -159,7 +170,7 @@ export async function voiceCall(deps: VoiceCallDeps, userId: number, input: Voic
   if (type === undefined || clientId === undefined || !deps.isClientId(clientId) || !/^\d+$/.test(contentLength)) return { kind: 'bad_request', status: 400 };
   const length = Number(contentLength);
 
-  return deps.voices.hear(userId, clientId, deps.sentClaim(clientId), async (claim) => {
+  return deps.voices.hear(userId, deps.conversation.id, clientId, deps.sentClaim(clientId), async (claim) => {
     const refused = (refusal: VoiceRefusal): VoiceOutcome => ({ kind: 'voice_refused', reason: REASONS[refusal], bytes: length });
     const declared = { bytes: length, maxBytes: MAX_WEB_VOICE_BYTES, seconds: MAX_VOICE_SECONDS };
     const { gate: early } = askerOf(answer, userId, kind, claim);
