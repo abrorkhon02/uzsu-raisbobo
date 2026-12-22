@@ -7,10 +7,12 @@ import { linkOf, openLink, webAddress } from './links.js?v=52288b8c5115';
 import { link, mount as mountTree, parseInline, readBlocks, takeSources, textOf } from './markdown.js?v=8bae4ea4b20c';
 import { DRAFT_KEY, MAX_MESSAGE_ID, MAX_QUOTE_CHARS, MAX_TEXT_CHARS, MIN_MESSAGE_ID, PAGE_ID, STARTED_KEY, sessionStore, takeFollowUp } from './handoff.js?v=3732c1d73aec';
 import { bubbleFiles, fileRecord, goesAlong, HEIC, paintProgress, refusalLine, refusalOf, splitStored, uploadLine } from './files.js?v=54dca3ed000a';
-import { longTexts } from './fold.js?v=5fe9abe2e44e';
+import { keyedList } from './list.js?v=a593b608618c';
+import { listMotion } from './motion.js?v=9565a497c97e';
+import { longTexts } from './fold.js?v=2e1d17eb7968';
 import { attachMenu, trayDrawing } from './attach.js?v=7c655e803d25';
 import { chatCalls, conversationStore } from './conversations.js?v=f1bed7d9679b';
-import { threadViews } from './thread.js?v=6bae0c670bbb';
+import { threadViews } from './thread.js?v=378509192e3d';
 import { announcer, backSteps, pageHold } from './layers.js?v=0c31afa6e647';
 import { DELETE_FAILED, navigation } from './menu.js?v=777bfb020475';
 import { asksElsewhere, byAge, mergeRows, printed, watchChanges } from './sync.js?v=614a4d6f7f8a';
@@ -1076,13 +1078,22 @@ export function swapSheet(layer, nodes) {
 
 // View
 
-function dayKey(date, timeZone) {
-  if (Number.isNaN(date.getTime())) return '';
-  try {
-    return new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(date);
-  } catch {
-    return new Intl.DateTimeFormat('en-CA', { year: 'numeric', month: '2-digit', day: '2-digit' }).format(date);
+/** One formatter for each time zone: making one costs far more than using it, and every draw asks for every row. */
+const dayFormats = new Map();
+function dayFormat(timeZone) {
+  const parts = { year: 'numeric', month: '2-digit', day: '2-digit' };
+  if (!dayFormats.has(timeZone)) {
+    try {
+      dayFormats.set(timeZone, new Intl.DateTimeFormat('en-CA', { timeZone, ...parts }));
+    } catch {
+      dayFormats.set(timeZone, new Intl.DateTimeFormat('en-CA', parts));
+    }
   }
+  return dayFormats.get(timeZone);
+}
+
+function dayKey(date, timeZone) {
+  return Number.isNaN(date.getTime()) ? '' : dayFormat(timeZone).format(date);
 }
 
 /** "Today 9:12 AM", "Yesterday 5:47 PM", or the date; empty for an invalid time. */
@@ -1754,6 +1765,12 @@ function boot() {
     return nodes.map((node) => mountTree(document, node, allowed));
   };
   const reduced = () => globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true;
+  const list = keyedList({ msgs, build });
+  const motion = listMotion({ msgs, stage, field: pill, reduced });
+  /** The id a question sent here went out under, which it keeps in the list once the server has given it another. */
+  const listId = (id) => String(chat.state.rows.find((row) => String(row.id) === id)?.localId ?? id);
+  /** Rows a chip holds in place by a margin, until the next full draw. */
+  const pins = new Set();
   /** The header height and the line where the top mask reaches full opacity. */
   const HEADER = 72;
   const CLEAR = HEADER + 12;
@@ -1887,18 +1904,34 @@ function boot() {
     if (!head.hasAttribute('tabindex')) head.setAttribute('tabindex', '-1');
     head.focus({ preventScroll: true });
   };
-  const autosize = () => {
-    const limit = Number.parseFloat(globalThis.getComputedStyle(text).maxHeight);
-    const cap = Number.isFinite(limit) ? limit : 144;
-    const previous = text.offsetHeight;
-    // Measure the content height at 0 px, then put the field back where it was so the new height eases there.
-    text.style.transition = 'none';
-    text.style.height = '0px';
-    const content = text.scrollHeight;
-    text.style.height = `${previous}px`;
-    void text.offsetHeight;
-    text.style.transition = '';
-    text.style.height = `${Math.min(content, cap)}px`;
+  /** The field as last measured: its text, the height of that and its own, and the least height seen. */
+  let sized = { value: '', content: 0, height: 0, least: Infinity };
+  /** Fits the field to its text. One read for each input; the height is written only when it changes. */
+  const autosize = ({ instant = false } = {}) => {
+    const { value } = text;
+    let content = text.scrollHeight;
+    // The field is never read lower than it stands, so after a cut it is measured at 0 px.
+    const collapse = content <= sized.height && sized.height > sized.least && !value.startsWith(sized.value);
+    if (collapse) {
+      text.style.transition = 'none';
+      text.style.height = '0px';
+      content = text.scrollHeight;
+    }
+    let { height } = sized;
+    if (content !== sized.content) {
+      const limit = Number.parseFloat(globalThis.getComputedStyle(text).maxHeight);
+      height = Math.min(content, Number.isFinite(limit) ? limit : 144);
+    }
+    if (instant) text.style.transition = 'none';
+    // Back to where it was, so the new height eases there.
+    else if (collapse) text.style.height = `${sized.height}px`;
+    if (instant && (collapse || height !== sized.height)) text.style.height = `${height}px`;
+    if (instant || collapse) {
+      void text.offsetHeight;
+      text.style.transition = '';
+    }
+    if (!instant && (collapse || height !== sized.height)) text.style.height = `${height}px`;
+    sized = { value, content, height, least: Math.min(sized.least, content) };
   };
   const syncSend = () => {
     // The button always holds its place; `on` morphs it in, and without it CSS takes it out of reach.
@@ -2191,7 +2224,7 @@ function boot() {
   const fadeStamps = () => {
     const box = msgs.getBoundingClientRect();
     for (const node of msgs.querySelectorAll('.ts')) {
-      const top = node.getBoundingClientRect().top - box.top;
+      const top = node.getBoundingClientRect().top - motion.shift(node) - box.top;
       const fade = Math.max(0, Math.min(1, (top - HEADER) / (CLEAR - HEADER)));
       node.style.opacity = fade < 1 ? String(fade) : '';
     }
@@ -2419,12 +2452,12 @@ function boot() {
       return;
     }
     const start = msgs.scrollTop;
-    const delta = end - start;
     const began = globalThis.performance?.now?.() ?? Date.now();
     const ease = bezierEase(0.2, 0.8, 0.2, 1);
     const step = (at) => {
       const t = Math.min(1, (at - began) / 280);
-      msgs.scrollTop = start + delta * ease(t);
+      // What came in on the way moves the end.
+      msgs.scrollTop = start + (msgs.scrollHeight - msgs.clientHeight - start) * ease(t);
       if (t < 1) scrollAnim = globalThis.requestAnimationFrame(step);
       else {
         scrollAnim = 0;
@@ -2438,7 +2471,7 @@ function boot() {
   const jumpToRow = (target) => {
     const box = msgs.getBoundingClientRect();
     const rect = target.getBoundingClientRect();
-    const top = rect.top - box.top + msgs.scrollTop;
+    const top = rect.top - motion.shift(target) - box.top + msgs.scrollTop;
     const foot = 16;
     const free = msgs.clientHeight - CLEAR - foot;
     const dest = rect.height > free ? top - CLEAR : top - CLEAR - (free - rect.height) / 2;
@@ -2478,21 +2511,23 @@ function boot() {
   };
   const syncPicker = (was, state) => {
     const picker = state.picker;
-    const same = picker !== null && was.picker?.id === picker.id;
+    let panel = openPanel();
+    const same = panel !== null && picker !== null && panel.parentElement.querySelector(`[data-action="react"][data-id="${String(picker.id)}"]`) !== null;
     if (!same) dismissPicker();
     for (const trigger of msgs.querySelectorAll('[data-action="react"]')) trigger.setAttribute('aria-expanded', String(picker !== null && trigger.dataset.id === String(picker.id)));
     if (picker === null) return;
     const row = state.rows.find((item) => item.id === picker.id);
-    let panel = openPanel();
     if (!same) {
       const trigger = msgs.querySelector(`[data-action="react"][data-id="${String(picker.id)}"]`);
       if (row === undefined || trigger === null) return;
       [panel] = build([reactPicker(row, state)]);
       trigger.parentElement.appendChild(panel);
       if (trigger.parentElement.classList.contains('pick')) trigger.parentElement.classList.add('open');
-    } else if (panel !== null) {
+      // Its row was drawn anew under an open picker.
+      if (was?.picker?.id === picker.id) panel.classList.add('still');
+    } else {
       // The plus adds or takes the second rows in place, so it keeps its focus; a reaction only moves the pressed state.
-      if (was.picker.more !== picker.more) {
+      if (picker.more !== (panel.querySelector('.plus').getAttribute('aria-expanded') === 'true')) {
         for (const node of panel.querySelectorAll('.xtra')) node.remove();
         if (picker.more) for (const node of build(reactionButtons(row, state, QUICK_REACTIONS))) panel.appendChild(node);
         panel.querySelector('.plus').setAttribute('aria-expanded', String(picker.more));
@@ -2503,7 +2538,7 @@ function boot() {
       }
       panel.classList.add('still');
     }
-    if (panel !== null) placePicker(panel);
+    placePicker(panel);
   };
   /** Draws the chip of each answer whose reaction changed, without drawing the list again. */
   const syncChips = (was, state) => {
@@ -2518,6 +2553,7 @@ function boot() {
       // A short thread stands at its end by its first child's auto margin. An older answer keeps its place under the
       // reader's hand, so that margin is pinned until the next full draw and what follows the answer gives way.
       const first = msgs.firstElementChild;
+      for (const node of [first, msgs.lastElementChild]) pins.add(node);
       if (!under && first !== null) first.style.marginTop = globalThis.getComputedStyle(first).marginTop;
       // A pinned thread is measured with a full view of room at its end, so free space never hides what a chip takes and
       // the room an earlier change left there is not counted.
@@ -2525,13 +2561,8 @@ function boot() {
       const end = msgs.lastElementChild;
       if (pinned) end.style.marginBottom = `${msgs.clientHeight}px`;
       const height = msgs.scrollHeight;
-      msgs.querySelector(`.rxs[data-id="${String(row.id)}"]`)?.remove();
-      if (reaction !== undefined) {
-        const [chip] = build([chipRow(row, reaction)]);
-        chip.querySelector('.rx').classList.add('pop');
-        const siblings = [...msgs.children];
-        msgs.insertBefore(chip, siblings[siblings.indexOf(bubble) + 1] ?? null);
-      }
+      const chip = list.put(`rxs:${listId(String(row.id))}`, reaction === undefined ? null : chipRow(row, reaction), bubble);
+      chip?.querySelector('.rx').classList.add('pop');
       // The action row sits under the chip and stays where the finger is.
       const want = under ? top + (msgs.scrollHeight - height) : top;
       // A chip that goes at the end of the list leaves too little to scroll for the place to hold: what the place needs of
@@ -2551,9 +2582,13 @@ function boot() {
     const origin = msgs.getBoundingClientRect().top - msgs.scrollTop;
     return [...msgs.querySelectorAll('.me[data-id], .ai[data-id]')].map((node) => {
       const { top, bottom } = node.getBoundingClientRect();
-      return { id: node.dataset.id, top: top - origin, bottom: bottom - origin };
+      const shift = motion.shift(node);
+      return { id: node.dataset.id, top: top - origin - shift, bottom: bottom - origin - shift };
     });
   };
+
+  /** The screen of the chat; the open picker is no part of the list, `syncPicker` puts it there. */
+  const viewOf = (state) => view({ ...state, picker: null }, ctx(), { thread: threads.isThread(entry), started: (row) => threads.of(row) !== undefined });
 
   const render = (state) => {
     const was = drawn;
@@ -2561,11 +2596,10 @@ function boot() {
     // A copy confirmation only swaps icons: drawing the list again would replay the entry of a floating toolbar.
     const onlyCopied = drawn !== null && Object.keys(state).every((key) => key === 'copied' || key === 'anchor' || state[key] === drawn[key]);
     // Closing the More menu only takes the menu away: a redraw would drop the control that focus or a tap is heading to.
-    const closedMenu = drawn !== null && drawn.menu !== null && state.menu === null && Object.keys(state).every((key) => key === 'menu' || key === 'anchor' || state[key] === drawn[key]) ? drawn.menu : null;
+    const closedMenu = drawn?.phase === 'ready' && drawn.menu !== null && state.menu === null && Object.keys(state).every((key) => key === 'menu' || key === 'anchor' || state[key] === drawn[key]) ? drawn.menu : null;
     drawn = state;
     if (closedMenu !== null) {
-      msgs.querySelector('.moremenu')?.remove();
-      msgs.querySelector(`[data-action="more"][data-id="${String(closedMenu)}"]`)?.setAttribute('aria-expanded', 'false');
+      list.sync(viewOf(state).msgs.nodes, listId);
       return;
     }
     if (onlyCopied) {
@@ -2584,17 +2618,19 @@ function boot() {
     }
     if ((changed.includes('picker') || changed.includes('reactions')) && changed.every((key) => ['picker', 'reactions', 'note'].includes(key))) {
       // The chips go first: the picker then records where the list stands, so their scroll does not close it.
+      motion.begin();
       syncChips(was, state);
       syncPicker(was, state);
       syncNote(state, view(state, ctx()));
       syncEnd();
       fadeStamps();
+      motion.end({ moves: true });
       return;
     }
     // News from elsewhere draws the list again around the reader, so what was already open does not enter a second time.
     const background = (changed.includes('rows') || changed.includes('answering')) && changed.every((key) => ['rows', 'failed', 'reactions', 'answered', 'answering', 'details', 'hasMore'].includes(key));
     const inThread = threads.isThread(entry);
-    const screen = view(state, ctx(), { thread: inThread, started: (row) => threads.of(row) !== undefined });
+    const screen = viewOf(state);
     const key = focusKey();
     const hadModalFocus = layer.contains(document.activeElement);
     // A list that is still walking down an answer counts as being at its end.
@@ -2604,12 +2640,12 @@ function boot() {
     const older = state.anchor === 'top';
     // Rows above the reader may come or go with news from elsewhere: the first one in view that stays keeps its place.
     const inView = older || (background && !before.atEnd) ? rowPlaces().filter(({ top, bottom }) => bottom > msgs.scrollTop && (!older || top < msgs.scrollTop + msgs.clientHeight)) : [];
+    motion.begin();
     root.classList.toggle('thinking', screen.thinking);
     root.classList.toggle('gate', screen.gate);
     root.classList.toggle('blocked', state.phase === 'blocked');
     composer.hidden = screen.gate;
 
-    clearSelPop();
     const animated = new Set();
     const liveAnswers = new Set();
     // A reaction that arrives on a row already on screen pops; one read with the history just shows.
@@ -2654,14 +2690,24 @@ function boot() {
       prevRows = [];
     }
 
-    // A re-render shows everything at once: the reveal belongs to the nodes that are about to be replaced.
+    // A draw shows a running reveal in full.
     finishReveal();
-    msgs.className = screen.msgs.className;
+    if (state.anchor === 'end') {
+      window.cancelAnimationFrame(scrollAnim);
+      scrollAnim = 0;
+    }
+    // What the scroll place gives the list stays, so nothing that hangs on it blinks.
+    msgs.className = [screen.msgs.className, ...['up', 'far'].filter((name) => msgs.classList.contains(name))].join(' ');
     if (screen.msgs.busy) msgs.setAttribute('aria-busy', 'true');
     else msgs.removeAttribute('aria-busy');
-    msgs.replaceChildren(...build(screen.msgs.nodes));
+    for (const node of pins) {
+      node.style.marginBottom = '';
+      if (!folds.holds(node)) node.style.marginTop = '';
+    }
+    pins.clear();
+    list.sync(screen.msgs.nodes, listId);
     threads.paint(state);
-    if (background) for (const node of msgs.querySelectorAll('.moremenu, .pick.on')) node.classList.add('still');
+    if (selPop !== null && (!selPop.node.isConnected || !selecting())) clearSelPop();
     player.paint();
     // Before anything reads a height or sets the scroll: a long message is never drawn in full first.
     folds.fit();
@@ -2729,11 +2775,10 @@ function boot() {
     } else syncEnd();
     threads.head();
     fadeStamps();
-    const panel = openPanel();
-    if (panel !== null) {
-      if (was?.picker?.id === state.picker?.id) panel.classList.add('still');
-      placePicker(panel);
-    }
+    syncPicker(was, state);
+    if (selPop !== null) placeSelPop(selPop.node, selPop.range, selPop.bubble);
+    // Not for older messages coming in above, nor for news while the reader is further up.
+    motion.end({ moves: was?.phase === 'ready' && state.phase === 'ready' && !older && (before.atEnd || !background), sent: state.anchor === 'end' && state.rows.some((row) => row.local === true && animated.has(String(row.id))) });
 
     if (state.draft !== null && state.draft !== restored) {
       restored = state.draft;
@@ -2996,6 +3041,8 @@ function boot() {
     seen = new Set();
     prevRows = [];
     prevCopied = null;
+    list.clear();
+    pins.clear();
     announced = chat.state.answered;
     restored = next.restored;
     replyKey = undefined;
@@ -3124,9 +3171,18 @@ function boot() {
   });
 
   const submit = () => {
-    if (!submitFrom(chat, text)) return;
-    autosize();
-    syncSend();
+    // The field, the tray and the list change as one, so what is seen moves once.
+    motion.begin();
+    trayslot.style.transition = 'none';
+    try {
+      if (!submitFrom(chat, text)) return;
+      autosize({ instant: true });
+      syncSend();
+      if (stuck) msgs.scrollTop = msgs.scrollHeight;
+    } finally {
+      motion.end();
+      trayslot.style.transition = '';
+    }
     text.focus({ preventScroll: true });
   };
   composer.addEventListener('submit', (event) => {
@@ -3144,6 +3200,10 @@ function boot() {
       submit();
     }
   });
+  // An entry plays once: a node that is moved or styled anew later must not play it again.
+  msgs.addEventListener('animationend', (event) => event.target.classList.remove('enter'));
+  // WebKit shows a pressed control only on a page that listens for touches.
+  document.addEventListener('touchstart', () => {}, { passive: true });
   msgs.addEventListener('scroll', () => {
     const top = msgs.scrollTop;
     // The reader going up ends the reveal. A clamp after a resize also lowers the position, but lands on the end.

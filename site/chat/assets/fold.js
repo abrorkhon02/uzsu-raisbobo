@@ -32,6 +32,8 @@ export function longTexts({ msgs, build, rows, reduced, clear, resized, settled 
   let frame = 0;
   /** The first child whose margin an opening froze. */
   let pinned = null;
+  /** The texts whose size is followed. */
+  const watched = new WeakSet();
 
   const texts = () => [
     ...[...msgs.querySelectorAll('.me[data-id]')].flatMap((message) => [...message.children].filter((node) => node.tagName === 'P').map((text) => ({ text, action: 'fold', id: message.dataset.id }))),
@@ -118,6 +120,8 @@ export function longTexts({ msgs, build, rows, reduced, clear, resized, settled 
         changed = true;
         return;
       }
+      // A question sent here has a new id once it is stored.
+      button?.setAttribute('data-id', id);
       if (button === null) {
         [button] = build([el('button', { class: 'fold', type: 'button', 'data-action': action, 'data-id': id }, MORE)]);
         const siblings = [...text.parentElement.children];
@@ -156,12 +160,18 @@ export function longTexts({ msgs, build, rows, reduced, clear, resized, settled 
       const first = msgs.firstElementChild;
       if (pinned !== null && first !== null && first !== pinned && pinned.style.marginTop) {
         first.style.marginTop = pinned.style.marginTop;
+        pinned.style.marginTop = '';
         pinned = first;
       }
       apply();
-      observer?.disconnect();
-      for (const { text } of texts()) observer?.observe(text);
+      for (const { text } of texts()) {
+        if (watched.has(text)) continue;
+        watched.add(text);
+        observer?.observe(text);
+      }
     },
+    /** Whether an open text keeps the margin of `node`. */
+    holds: (node) => node === pinned,
     toggle,
   };
 }

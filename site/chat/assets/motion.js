@@ -1,0 +1,137 @@
+// The movement of the message list. A change is applied at once, with its final scroll place; what stays in view then
+// travels there from where it was, by transform alone, so nothing is laid out again on the way.
+
+const CURVE = 'cubic-bezier(.2,.8,.2,1)';
+const GLIDE_MS = 240;
+const SEND_MS = 280;
+const GONE_MS = 100;
+const CALM_MS = 120;
+const THINK = { delay: 120, duration: 200 };
+/** What leaves the list and is seen going. */
+const LEAVING = '.acts, .think';
+
+/** `msgs` is the list in `stage`; a question sent from here starts at `field`. */
+export function listMotion({ msgs, stage, field, reduced }) {
+  /** The moves under way, by row: { node, run, y, scale }. */
+  const moves = new Map();
+  let depth = 0;
+  let open = null;
+
+  /** The newest question is in a row with its arrow; the row comes and goes, the bubble stays. */
+  const rowOf = (node) => (node.classList.contains('mrow') ? (node.querySelector('.me') ?? node) : node);
+  const place = (node) => node.offsetTop - msgs.scrollTop;
+  /** How far a row is from its place right now. */
+  const away = (row) => {
+    const move = moves.get(row);
+    if (move === undefined) return { y: 0, scale: 1 };
+    const left = 1 - (move.run.effect?.getComputedTiming().progress ?? 1);
+    return { y: move.y * left, scale: 1 - (1 - move.scale) * left };
+  };
+  const start = (row, node, { y, scale = 1 }, timing) => {
+    moves.get(row)?.run.cancel();
+    const run = node.animate([{ transform: `translateY(${y}px) scale(${scale})` }, { transform: 'translateY(0) scale(1)' }], { easing: CURVE, fill: 'backwards', ...timing });
+    const move = { node, run, y, scale };
+    moves.set(row, move);
+    run.onfinish = () => moves.get(row) === move && moves.delete(row);
+  };
+  const fade = (node, timing) => node.animate([{ opacity: 0 }, { opacity: 1 }], { easing: 'linear', fill: 'backwards', ...timing });
+
+  /** The rows near the view, from the last one up. */
+  const near = () => {
+    const found = new Map();
+    const room = msgs.clientHeight;
+    for (const node of [...msgs.children].reverse()) {
+      const top = place(node);
+      if (top > 2 * room) continue;
+      if (top + node.offsetHeight < -room) break;
+      const row = rowOf(node);
+      found.set(row, { node, top, height: node.offsetHeight, left: node.offsetLeft, ...away(row) });
+    }
+    return found;
+  };
+
+  /** Lets a node that has left the list fade where it was, moving on with its neighbours. */
+  const leave = ({ node, top, left, y }, shift) => {
+    for (const inner of [node, ...node.querySelectorAll('[data-id]')]) inner.removeAttribute('data-id');
+    node.inert = true;
+    node.setAttribute('aria-hidden', 'true');
+    Object.assign(node.style, { position: 'absolute', margin: '0', left: `${left}px`, top: `${msgs.offsetTop + top + y}px`, pointerEvents: 'none' });
+    stage.appendChild(node);
+    if (!reduced()) node.animate([{ transform: 'none' }, { transform: `translateY(${shift}px)` }], { duration: GLIDE_MS, easing: CURVE });
+    node.animate([{ opacity: 1 }, { opacity: 0 }], { duration: reduced() ? CALM_MS : GONE_MS, easing: 'linear', fill: 'forwards' }).onfinish = () => node.remove();
+  };
+
+  const play = ({ before, sent }) => {
+    const after = near();
+    const calm = reduced();
+    const room = msgs.clientHeight;
+    const seen = ({ top, height }) => top < room && top + height > 0;
+    const thought = [...before.values()].find(({ node }) => node.classList.contains('think') && node.parentNode === null);
+    const shifts = new Map();
+    let answer = null;
+    for (const [row, now] of after) {
+      const was = before.get(row);
+      if (was !== undefined) {
+        shifts.set(row, now.top - was.top);
+        // One that keeps its place keeps the move it is in.
+        if (calm || (was.top === now.top && was.node === now.node)) continue;
+        const y = was.top + was.y - now.top;
+        if ((seen(was) || seen(now)) && Math.abs(y) >= 1 && Math.abs(y) <= room) start(row, now.node, { y, scale: was.scale }, { duration: GLIDE_MS });
+        else {
+          moves.get(row)?.run.cancel();
+          moves.delete(row);
+        }
+        continue;
+      }
+      if (!seen(now)) continue;
+      const { node } = now;
+      if (node.classList.contains('think')) {
+        if (calm) fade(node, { duration: CALM_MS });
+        else {
+          start(row, node, { y: 8, scale: 0.96 }, THINK);
+          fade(node, THINK);
+        }
+      } else if (node.classList.contains('acts')) fade(node, { duration: calm ? CALM_MS : 160 });
+      else if (row.classList.contains('enter') && row.classList.contains('ai')) {
+        answer = now;
+        const y = thought === undefined ? 8 : thought.top + thought.y - now.top;
+        if (!calm && Math.abs(y) >= 1 && Math.abs(y) <= room) start(row, node, { y }, { duration: GLIDE_MS });
+      } else if (!calm && row.classList.contains('enter') && row.classList.contains('me')) {
+        const y = sent ? field.getBoundingClientRect().bottom - msgs.getBoundingClientRect().top - now.top - now.height : 12;
+        start(row, node, sent ? { y, scale: 0.96 } : { y }, { duration: sent ? SEND_MS : GLIDE_MS });
+      }
+    }
+    // From the last one up, so the row a leaving node stood under is the next one still there.
+    const all = [...before];
+    all.forEach(([row, was], at) => {
+      if (row.parentNode !== null || !was.node.matches(LEAVING) || !seen(was)) return;
+      const above = all.slice(at + 1).find(([other]) => shifts.has(other));
+      const shift = was === thought && answer !== null ? answer.top - was.top : (shifts.get(above?.[0]) ?? 0);
+      leave(was, shift);
+    });
+  };
+
+  return {
+    /** Before a change of the list or of the room it has. Changes nest: the outermost one moves. */
+    begin() {
+      if (depth === 0) open = typeof msgs.animate === 'function' ? { before: near(), sent: false, moves: false } : null;
+      depth += 1;
+    },
+    /** After it, once the list stands where it will. `moves` says that this change is to be seen, `sent` that a question left the field. */
+    end({ moves: seen = false, sent = false } = {}) {
+      depth -= 1;
+      if (open === null) return;
+      open.moves ||= seen;
+      open.sent ||= sent;
+      if (depth > 0) return;
+      const change = open;
+      open = null;
+      if (change.moves) play(change);
+    },
+    /** How far the row of `node` still is from its place, in pixels down. */
+    shift(node) {
+      for (const [row, move] of moves) if (row === node || move.node === node) return away(row).y;
+      return 0;
+    },
+  };
+}

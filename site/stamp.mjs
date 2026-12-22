@@ -46,6 +46,8 @@ const SYNC_JS = 'chat/assets/sync.js';
 const FOLD_JS = 'chat/assets/fold.js';
 const CONVERSATIONS_JS = 'chat/assets/conversations.js';
 const MENU_JS = 'chat/assets/menu.js';
+const LIST_JS = 'chat/assets/list.js';
+const MOTION_JS = 'chat/assets/motion.js';
 const LAYERS_JS = 'chat/assets/layers.js';
 const THREAD_JS = 'chat/assets/thread.js';
 const CHAT_CSS = 'chat/assets/chat.css';
@@ -68,6 +70,8 @@ const leaves = {
   'common.js': hash(read(COMMON)),
   'sync.js': hash(read(SYNC_JS)),
   'layers.js': hash(read(LAYERS_JS)),
+  'list.js': hash(read(LIST_JS)),
+  'motion.js': hash(read(MOTION_JS)),
 };
 const filesJs = stamped(read(FILES_JS), leaves);
 const attachJs = stamped(read(ATTACH_JS), { 'files.js': hash(filesJs) });

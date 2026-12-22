@@ -366,6 +366,7 @@ export function threadViews({ root, msgs, stage, composer, store, avatar, ctx, b
     root.querySelector('.hdr')?.classList.toggle('thdr', isThread(entry));
     lines(state);
     if (!isThread(entry) || state.phase === 'blocked' || state.phase === 'removed') {
+      msgs.querySelector('.ans')?.remove();
       toldLoading = null;
       return;
     }
@@ -381,8 +382,12 @@ export function threadViews({ root, msgs, stage, composer, store, avatar, ctx, b
     // While the thread's messages are read, or the server is too busy for them, the answer stands alone.
     if (state.phase === 'loading' || (state.phase === 'failed' && state.busy)) msgs.replaceChildren();
     if (state.phase !== 'failed' || state.busy) msgs.className = 'msgs';
-    if (node !== undefined) msgs.insertBefore(node, msgs.firstElementChild);
-    else if (entry.source?.state === 'failed' && entry.id === null && state.rows.length === 0) {
+    // The list keeps its nodes, so an answer that was read anew takes the place of the one before it.
+    const old = [...msgs.children].find((item) => item.classList.contains('ans'));
+    if (old !== undefined && old !== node) old.remove();
+    if (node !== undefined) {
+      if (msgs.firstElementChild !== node) msgs.insertBefore(node, msgs.firstElementChild);
+    } else if (entry.source?.state === 'failed' && entry.id === null && state.rows.length === 0) {
       msgs.className = 'msgs center';
       msgs.replaceChildren(...build(centered(icon('alert', 28), 'Couldn’t load this answer', [el('button', { class: 'act', type: 'button', 'data-action': 'thread-retry' }, icon('retry', 18), 'Try again')])));
     }
