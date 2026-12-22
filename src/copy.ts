@@ -24,6 +24,10 @@ export const DETAILS_TITLE = 'Details:';
 export const OPEN_FULL_ANSWER_BUTTON = 'Open full answer';
 export const OPEN_IN_ADMIN = 'Open in admin';
 
+/** The private line to the owner when a registered group got a new Telegram id. */
+export const groupIdChanged = (name: string, key: string, newId: number): string =>
+  `The Telegram id of the group "${name}" (${key}) changed to ${newId}. The access register needs the new one.`;
+
 /** First line of every comment the bot writes in Linear for an add_comment action. */
 export const commentPrefix = (name: string): string => `RaisBobo, for ${name}:`;
 

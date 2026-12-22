@@ -423,6 +423,15 @@ describe('chat screen: reply and quote', () => {
     expect(iconsIn([bar])).toEqual(['#i-reply', '#i-close']);
   });
 
+  it('keeps a space between list items, nested items, line breaks and table cells in the quote of a reply', async () => {
+    const markdown = ['- Review **open** items', '  - in the tracker', '- Send the weekly note', '', 'Room A', 'Room B', '', '| Day | Time |', '| --- | --- |', '| Monday | 10:00 |'].join('\n');
+    const { chat } = await ready([{ id: 2, role: 'rais', at: '2026-03-10T09:12:30.000Z', markdown }]);
+
+    chat.startReply(2);
+
+    expect(chat.state.reply?.quote).toBe('Review open items in the tracker Send the weekly note Room A Room B Day Time Monday 10:00');
+  });
+
   it('trims a quote and cuts it at 500 characters', () => {
     const exact = 'a'.repeat(500);
     expect(MAX_QUOTE_CHARS).toBe(500);

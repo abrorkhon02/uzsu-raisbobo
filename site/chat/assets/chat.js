@@ -122,9 +122,23 @@ export function titleOf(markdown) {
   return text.length > 80 ? `${text.slice(0, 79)}…` : text;
 }
 
+/** Elements drawn apart from their neighbours: their words never run into each other. */
+const APART = new Set(['br', 'ul', 'ol', 'li', 'table', 'thead', 'tbody', 'tr', 'th', 'td']);
+
+/** The text of a rendered tree, with a space around every element drawn apart. */
+function spacedText(nodes) {
+  return nodes
+    .map((node) => {
+      if (typeof node === 'string') return node;
+      const text = spacedText(node.children ?? []);
+      return APART.has(node.tag) ? ` ${text} ` : text;
+    })
+    .join('');
+}
+
 /** The plain text of an answer, collapsed to single spaces, for the reply bar and quote. */
 export function plainTextOf(markdown) {
-  const parts = readBlocks(markdown).map((block) => (block.opener === undefined ? textOf(block.node.children ?? []) : block.opener));
+  const parts = readBlocks(markdown).map((block) => (block.opener === undefined ? spacedText([block.node]) : block.opener));
   return parts.join(' ').replace(/\s+/g, ' ').trim();
 }
 
