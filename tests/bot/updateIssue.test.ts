@@ -90,7 +90,7 @@ describe('update_issue', () => {
 
     const history = await nextHistory();
     expect(history).toContain(chatLine('Amina', 'move OPS-12 to in progress and set the due date to the 30th'));
-    expect(history).toMatch(/\[2026-11-08 13:00 RaisBobo \(bot\)\] \[card, done\] OPS-12 moved to In Progress\.\nDue date of OPS-12 moved to 30 Nov\./);
+    expect(history).toMatch(/\[2026-11-08 13:00 RaisBobo \(bot\)\] \[card, done\] OPS-12 moved to In Progress\.\n {2}Due date of OPS-12 moved to 30 Nov\./);
     expect(history).not.toContain('Card is waiting.');
   });
 

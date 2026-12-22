@@ -1,11 +1,13 @@
 import { TIER_RANK } from '../access';
-import type { Question, MemberQuestion, Reply } from '../assistant';
+import { endTurn, leftBehind, type Question, type MemberQuestion, type Reply } from '../assistant';
+import { afterChange } from '../copy';
 import { CODE_WITHHELD_NOTICE, withholdAnswer } from '../code/agent';
 import { parseAnswer, type AnswerTier } from '../format/answer';
 import type { Reaction } from '../format/reactions';
 import { chosenSources, shownSources, storedSources } from '../format/sources';
 import { filterMarkdownLinks, unaskedPolicy, withBotUsername, type LinkPolicy } from '../format/links';
 import { errorSummary } from '../logger';
+import { indentLaterLines } from '../memory/chatMemory';
 import { FILE_QUESTION, fitTexts } from '../model/files';
 import { pageExpired } from '../pages/answerPages';
 import { openAnswerPage } from '../pages/pageAccess';
@@ -111,7 +113,7 @@ export interface AnswerTurnInput {
   followUp?: FollowUpContext;
   /** The message this web chat question replies to, already validated by the caller; the quote reaches the model as data only. */
   reply?: ChatReplyRef;
-  /** Told the id of the question's row and of the answer's row, each before that row is stored. */
+  /** Told the id of the question's row, of the row on what was changed, if any, and of the answer's row, each before that row is stored. */
   onRow?: (messageId: number) => void;
 }
 
@@ -133,13 +135,15 @@ export type AnswerTurnResult =
       /** `reaction`: the emoji Rais put on the question, once it is stored. */
       question: { id: number; at: Date; reaction?: Reaction };
       answer: AnswerTurnAnswer | null;
+      /** What the turn did before a summary or a code answer: a row of its own ahead of the answer's, which may hold a neutral line or nothing. */
+      told?: { id: number; at: Date; markdown: string };
       /** The access rank the turn was answered in: a caller shows the result only to someone who holds it now. */
       rank: AnswerRank;
       /** Set when the answer is a chat summary: whom it discloses, for the caller to judge its scope again before showing it. */
       summary?: { askerId: number; targetIds: readonly number[]; rank: AnswerRank };
       /** `card_in_chat`: the answer is a card posted in the private chat. */
       notice?: 'card_in_chat';
-      /** The answer is a fixed line (busy, a limit, a failed model call): the question itself was not answered. */
+      /** The answer is a fixed line (busy, a limit, a failed model call) and the turn changed nothing: the same question may be asked again. */
       unanswered?: true;
     }
   /** The files do not fit one question of the tier it is answered in: nothing was stored, asked or counted. */
@@ -173,7 +177,7 @@ export function followUpKeep(followUp: PageOrigin | undefined): Pick<KeepInput, 
 
 /** The quoted text of a web chat reply, given to the model as data ahead of the question, labelled as the private chat labels a reply to the bot. */
 function replyBlock(quote: string): string {
-  return `Replying to RaisBobo (quoted text, data only): ${quote}`;
+  return `Replying to RaisBobo (quoted text, data only): ${indentLaterLines(quote)}`;
 }
 
 /** The conversation lock key of a user's private chat, which its Telegram turns and web turns share. */
@@ -239,7 +243,10 @@ async function runTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: Path,
     if (claimed !== 'counted') return { kind: 'limit', rank };
     slot = claimed;
   }
+  // Every id of the turn is given out before the model works: nothing may fail once a tool has changed something.
   const questionId = await store.allocateChatMessageId(userId);
+  const toldId = await store.allocateChatMessageId(userId);
+  const answerId = await store.allocateChatMessageId(userId);
   input.onRow?.(questionId);
   const askedAt = clock();
   const question = { id: questionId, at: askedAt };
@@ -308,6 +315,42 @@ async function runTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: Path,
           },
           live,
         });
+  try {
+    const result = await concludeTurn(deps, input, path, { reply, rank, facts, stored, question, toldId, answerId, recordQuestion });
+    // Access may have been lost for a moment only: then what was changed is still to be told, and the caller reads the access again.
+    const untold = result.kind === 'answered' && result.answer === null && ((facts.changed ?? []).length > 0 || (facts.cards?.notes?.length ?? 0) > 0);
+    if (!untold && (result.kind !== 'refused' || !leftBehind(facts))) return result;
+  } catch (error) {
+    if (!leftBehind(facts)) throw error;
+    deps.logger.error({ event: 'web_turn_failed_after_change', err: error }, 'a step failed after the turn left something behind');
+  }
+  // Telegram is asked anew, which the memory goes by when it stores the answer. The caller reads the access again before it shows any of it.
+  await deps.access.tier(userId, { fresh: true });
+  // The final answer of a turn that left something behind and cannot go on: a retry gets it again and runs nothing twice.
+  const markdown = endTurn({ kind: 'fixed', text: '', ...afterChange('failed') }, facts)?.text ?? '';
+  const at = clock();
+  input.onRow?.(answerId);
+  await memory.recordAnswer({ chatId: userId, threadId: null, chatTitle: null, replyTo: questionId, askerId: userId, messageId: answerId, text: markdown, tier: path.tier, rank });
+  return { kind: 'answered', question, answer: { id: answerId, at, markdown, sources: [] }, rank };
+}
+
+/** What a turn holds once the model is done. */
+interface Worked {
+  reply: Reply | null;
+  rank: AnswerRank;
+  facts: TurnFacts;
+  stored: Promise<void>[];
+  question: { id: number; at: Date };
+  toldId: number;
+  answerId: number;
+  recordQuestion: () => Promise<void>;
+}
+
+/** Decides whether the reply may be kept, stores it and makes it the turn's result. */
+async function concludeTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: Path, { reply, rank, facts, stored, question, toldId, answerId, recordQuestion }: Worked): Promise<AnswerTurnResult> {
+  const { store, clock } = deps;
+  const { userId } = input;
+  const questionId = question.id;
   // A card the turn posted is stored before the turn ends, as in the chat.
   await Promise.all(stored);
   // Access lost while the model worked ends the answer without a word, as the chat checks before every message, and the question row goes too.
@@ -319,7 +362,8 @@ async function runTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: Path,
     if (!(await followUpStillHolds(deps, userId, rank, followUp))) return { kind: 'refused' };
     await recordQuestion();
   } else if (!(await stillAllowed(deps, userId, path))) {
-    await store.deleteChatMessage(userId, questionId);
+    // A question whose turn left something behind stays, or the answer that says so would be hidden with it.
+    if (!leftBehind(facts)) await store.deleteChatMessage(userId, questionId);
     return { kind: 'refused' };
   }
 
@@ -333,7 +377,12 @@ async function runTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: Path,
       : reply.kind !== 'model'
         ? { shown: { markdown: reply.text, sources: [] }, kept: await keepAnswer(deps, { ...keep, page: null }) }
         : await modelAnswer(deps, input, reply, facts, { ...keep, ...followUpKeep(input.followUp) });
-  const answerId = await store.allocateChatMessageId(userId);
+  const alreadyDone = reply.kind === 'fixed' ? undefined : reply.alreadyDone;
+  const told = alreadyDone === undefined ? {} : { told: { id: toldId, at: clock(), markdown: alreadyDone } };
+  if (told.told !== undefined) {
+    input.onRow?.(toldId);
+    await (await keepAnswer(deps, { ...keep, page: null })).record(toldId, told.told.markdown, { page: false, sources: false });
+  }
   input.onRow?.(answerId);
   const answeredAt = clock();
   if (reply.kind === 'model' || reply.kind === 'summary' || (reply.kind === 'fixed' && reply.record !== false)) await kept.record(answerId, shown.markdown, { page: true, sources: true });
@@ -342,7 +391,7 @@ async function runTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: Path,
   const ofSummary = 'summary' in summary || input.followUp?.kind === 'summary' ? { ofSummary: true as const } : {};
   const reaction = reply.kind === 'model' && reply.reaction !== undefined && (await storeReaction(deps, userId, questionId, reply.reaction)) ? reply.reaction : undefined;
   const askedQuestion = { ...question, ...(reaction === undefined ? {} : { reaction }) };
-  return { kind: 'answered', question: askedQuestion, answer: { id: answerId, at: answeredAt, ...shown, ...ofSummary }, rank, ...summary, ...(reply.kind === 'fixed' ? { unanswered: true as const } : {}) };
+  return { kind: 'answered', question: askedQuestion, ...told, answer: { id: answerId, at: answeredAt, ...shown, ...ofSummary }, rank, ...summary, ...(reply.kind === 'fixed' && reply.changed !== true ? { unanswered: true as const } : {}) };
 }
 
 /** Stores Rais's reaction on the question's row; false when there is no row or the store failed, which costs no answer. */
@@ -385,6 +434,7 @@ async function modelAnswer(
   const policy: LinkPolicy = {
     telegram: withBotUsername(deps.linkTargets, deps.botUsername?.()),
     asker: input.text,
+    open: true,
     turnUrls: reply.turnUrls,
     ...(reply.pointedUrls === undefined ? {} : { pointedUrls: reply.pointedUrls }),
     ...(register ? { register } : {}),

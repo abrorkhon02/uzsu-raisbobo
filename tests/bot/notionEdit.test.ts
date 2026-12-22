@@ -209,7 +209,7 @@ describe('notion_append', () => {
 
     h.model.script(text('ok'));
     await h.send(privateText(TG.amina, 'is it on the page now?'));
-    expect(contextOf(h.model.requests.at(-1)!).recent.join('\n')).toContain(`${chatLine('RaisBobo (bot)', '[card, done] Added text to Notion page "Spring event".')}\nThe text added: Bring water.`);
+    expect(contextOf(h.model.requests.at(-1)!).recent.join('\n')).toContain(`${chatLine('RaisBobo (bot)', '[card, done] Added text to Notion page "Spring event".')}\n  The text added: Bring water.`);
   });
 
   it('appends to a UK page with the UK client only', async () => {

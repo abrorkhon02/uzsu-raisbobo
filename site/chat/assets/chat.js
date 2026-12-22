@@ -3,13 +3,14 @@
 // page through the shared Markdown module's mount (createElement and textContent), never through an HTML parser.
 
 import { applyTheme, caller, centered, el, icon } from './common.js?v=591fdc922a10';
-import { link, mount as mountTree, parseInline, readBlocks, takeSources, textOf } from './markdown.js?v=363430f8be31';
+import { linkOf, openLink, webAddress } from './links.js?v=52288b8c5115';
+import { link, mount as mountTree, parseInline, readBlocks, takeSources, textOf } from './markdown.js?v=32ec3d2d40aa';
 import { DRAFT_KEY, MAX_MESSAGE_ID, MAX_QUOTE_CHARS, MAX_TEXT_CHARS, MIN_MESSAGE_ID, PAGE_ID, STARTED_KEY, markFromChat, sessionStore, takeFollowUp } from './handoff.js?v=3732c1d73aec';
 import { bubbleFiles, fileRecord, goesAlong, HEIC, paintProgress, refusalLine, refusalOf, splitStored, uploadLine, uploadRequest } from './files.js?v=52c59550b398';
 import { longTexts } from './fold.js?v=4561ce9a8f6f';
 import { attachMenu, trayDrawing } from './attach.js?v=91f564fd8068';
 import { asksElsewhere, byAge, mergeRows, printed, watchChanges } from './sync.js?v=13618a238380';
-import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRequest, voiceRow } from './voice.js?v=be37fe3af920';
+import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRequest, voiceRow } from './voice.js?v=6b85a81af4a4';
 
 export { DRAFT_KEY, FOLLOWUP_KEY, FROM_CHAT_KEY, MAX_QUOTE_CHARS, STARTED_KEY, markFromChat, takeFollowUp } from './handoff.js?v=3732c1d73aec';
 export { icon } from './common.js?v=591fdc922a10';
@@ -79,7 +80,7 @@ function rowFrom(value) {
   const row = { id: value.id, role: value.role, at: value.at, markdown: value.markdown };
   if (typeof value.pageId === 'string' && PAGE_ID.test(value.pageId)) row.pageId = value.pageId;
   if (Array.isArray(value.sources)) {
-    const sources = value.sources.filter((source) => source !== null && typeof source === 'object' && typeof source.url === 'string' && isHttps(source.url));
+    const sources = value.sources.filter((source) => source !== null && typeof source === 'object' && typeof source.url === 'string' && webAddress(source.url) !== null);
     if (sources.length > 0) row.sources = sources.map((source) => ({ title: typeof source.title === 'string' ? source.title : '', url: source.url }));
   }
   if (REACTIONS.has(value.reaction)) row.reaction = value.reaction;
@@ -111,16 +112,6 @@ function rowFrom(value) {
     else if (idOk && typeof quote === 'string' && quote !== '' && quote === quote.trim() && quote.length <= MAX_QUOTE_CHARS) row.reply = { messageId, quote };
   }
   return row;
-}
-
-function isHttps(href) {
-  if (/[\s\p{Cc}]/u.test(href)) return false;
-  try {
-    const url = new URL(href);
-    return url.protocol === 'https:' && url.username === '' && url.password === '' && url.hostname !== '';
-  } catch {
-    return false;
-  }
 }
 
 /** The first line of an answer, shortened: the subtitle of the target sheet. */
@@ -585,11 +576,13 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     if (!ok) return fail();
     const reaction = REACTIONS.has(body.question.reaction) ? { reaction: body.question.reaction } : {};
     const answered = isRow({ ...body.answer, role: 'rais' });
+    // What the turn did before its answer is a row of its own above it, as in the history.
+    const replies = [body.told, body.answer].map((row) => ({ ...row, role: 'rais' })).filter(isRow);
     // A check may have read this send already, after a lost reply or on a retry: its rows never show twice.
     const known = answered && state.rows.some((row) => row.id === body.answer.id);
-    const stored = new Set([body.question.id, ...(answered ? [body.answer.id] : [])]);
+    const stored = new Set([body.question.id, ...replies.map((row) => row.id)]);
     const rows = state.rows.filter((row) => !stored.has(row.id)).map((row) => (row.id === localId ? { id: body.question.id, localId, role: 'user', at: body.question.at, markdown: voice?.words ?? text, ...(voice === undefined ? {} : { voice }), ...(row.files?.length > 0 ? { files: row.files } : {}), ...(row.reply === undefined ? {} : { reply: row.reply }), ...reaction } : row));
-    if (answered) rows.push(rowFrom({ ...body.answer, role: 'rais' }));
+    rows.push(...replies.map(rowFrom));
     // A question from elsewhere may have come in between: the rows stand in the history's order.
     rows.sort(byAge);
     // `answered` counts the sends whose result added a Rais row; the screen announces on each increase.
@@ -2712,15 +2705,14 @@ function boot() {
       finishReveal();
       syncEnd();
     }
-    const anchor = origin.closest('a[href]');
+    const anchor = origin.closest('a[href], a[data-url]');
     if (anchor instanceof globalThis.HTMLAnchorElement) {
       event.preventDefault();
       const href = anchor.getAttribute('href') ?? '';
       if (href.startsWith('/a/')) {
         markFromChat(storage, href);
         location.assign(href);
-      } else if (typeof webApp?.openLink === 'function') webApp.openLink(anchor.href);
-      else window.open(anchor.href, '_blank', 'noopener,noreferrer');
+      } else void openLink(webApp, linkOf(event));
       return;
     }
     if (origin.closest('.pick, .acts, .moremenu, .popmenu') !== null && origin.closest('button') === null) return;
@@ -2749,6 +2741,12 @@ function boot() {
     }
   });
   document.addEventListener('keydown', (event) => {
+    const address = linkOf(event);
+    if (address !== null) {
+      event.preventDefault();
+      void openLink(webApp, address);
+      return;
+    }
     if (plusMenu.key(event)) return;
     if ((event.key === 'ArrowLeft' || event.key === 'ArrowRight') && ['voice-play', 'voice-seek'].includes(event.target?.dataset?.action)) {
       event.preventDefault();

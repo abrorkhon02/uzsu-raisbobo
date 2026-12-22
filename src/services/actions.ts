@@ -446,11 +446,11 @@ export class ActionService {
    * The newest card the asker was sent in this conversation within the time a card lives, as its title and fields, with
    * what became of it; null without one.
    */
-  async newestCard(telegramUserId: number, placement: Placement): Promise<{ card: string; state: PendingState } | null> {
+  async newestCard(telegramUserId: number, placement: Placement): Promise<{ kind: PendingKind; card: string; state: PendingState } | null> {
     const last = this.waiting.get(conversationKey(telegramUserId, placement))?.at(-1);
     if (last === undefined || last.postedAt.getTime() <= this.options.clock().getTime() - PENDING_TTL_MS) return null;
     const row = await this.options.store.getPending(last.id);
-    return row === null ? null : { card: this.cardWords(last.payload), state: row.state };
+    return row === null ? null : { kind: row.kind, card: this.cardWords(last.payload), state: row.state };
   }
 
   /** A card's title and fields as the asker was shown them, with no address a group or the memory may not hold. */

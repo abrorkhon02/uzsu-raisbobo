@@ -5,7 +5,7 @@ import type { AnswerDelivery } from '../bot/answerDelivery';
 import type { FileRefusal } from '../bot/attachments';
 import { BURST_MAX_FILES } from '../bot/bursts';
 import { DETAILS_MARKER, toPlainText } from '../format/html';
-import { unaskedPolicy, withBotUsername } from '../format/links';
+import { unaskedPolicy, withBotUsername, type LinkPolicy } from '../format/links';
 import { isReaction } from '../format/reactions';
 import { shownSources } from '../format/sources';
 import { isPageId, pageExpired, pageLink } from '../pages/answerPages';
@@ -360,6 +360,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
       kind: 'ok',
       body: {
         question: { id: result.question.id, at: result.question.at.toISOString(), ...(result.question.reaction === undefined ? {} : { reaction: result.question.reaction }) },
+        ...(result.told === undefined ? {} : { told: { ...result.told, at: result.told.at.toISOString() } }),
         answer:
           answerRow === null
             ? null
@@ -513,8 +514,8 @@ export function createChatApi(deps: ChatDeps): ChatApi {
    * when it was stored as an exec answer), any answer from an officer or an exec, and an answer whose page needs more
    * than a member go only to exec groups; only a plain member's member answer goes into a members group. The poster must
    * hold the answer's rank. Tier, group membership and the group's configuration are read fresh and conclusively before
-   * every message Telegram is asked to send, the plain-text fallback included. The sources
-   * listed are those every member of the group may read, untrusted links are dropped, and the group's memory keeps no copy.
+   * every message Telegram is asked to send, the plain-text fallback included. The sources listed are those every member
+   * of the group may read, no handle in the text pings, and the group's memory keeps no copy.
    */
   const post = async (userId: number, body: Record<string, unknown>): Promise<ChatOutcome> => {
     const { answerId, targetChatId } = body;
@@ -550,7 +551,8 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     const text = page === null ? row.text : page.markdown.startsWith(lead) ? `${row.text}\n${DETAILS_MARKER}\n${page.markdown.slice(lead.length)}` : page.markdown;
 
     const botUsername = answer.botUsername?.();
-    const links = unaskedPolicy(withBotUsername(answer.linkTargets, botUsername));
+    // An answer stays an answer in the group: its links open, while no one asked there, so nothing pings.
+    const links: LinkPolicy = { ...unaskedPolicy(withBotUsername(answer.linkTargets, botUsername)), open: true };
     const { pages } = answer;
     const sources = row.sources ?? [];
     // The group gets its own page of a paged answer, and the group's memory keeps no copy: no rows are recorded.

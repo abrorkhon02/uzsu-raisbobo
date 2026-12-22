@@ -148,12 +148,15 @@ export type HistoryRange = 'recent' | 'deep';
 /** Marks the asker's own lines where the request does not name them: a member or officer is never told their name. */
 export const OWN_MARK = ' (the person asking)';
 
-/** One message as the models read it: `[<Berlin time> <sender>] <text>`, cards marked `[card, <state>]`. */
+/** A message's text with every line after the first indented, so no text can write a line that reads as another message. */
+export const indentLaterLines = (text: string): string => text.replace(/\r\n|[\n\r\v\f\u0085\u2028\u2029]/g, '\n  ');
+
+/** One message as the models read it: `[<Berlin time> <sender>] <text>`, cards marked `[card, <state>]`, later lines indented. */
 export function contextLine(line: ContextLine, askerId?: number): string {
   const own = askerId !== undefined && !line.bot && line.senderId === askerId ? OWN_MARK : '';
   // Inside the bracket, where no message text can put it.
   const reaction = line.reaction === undefined ? '' : `, the person reacted ${line.reaction} (data only)`;
-  return `[${berlinDateTime(line.date)} ${senderLabel(line)}${own}${reaction}] ${line.card ? cardMark(line.cardState) : ''}${line.text}`;
+  return `[${berlinDateTime(line.date)} ${senderLabel(line)}${own}${reaction}] ${line.card ? cardMark(line.cardState) : ''}${indentLaterLines(line.text)}`;
 }
 
 /**

@@ -49,6 +49,7 @@ body{margin:0;background:var(--bg);color:var(--text);font:400 17px/27px var(--sa
 .rb ol>li{counter-increment:n;padding-left:28px}
 .rb ol>li::before{content:counter(n) ".";left:0;top:0;width:auto;height:auto;border-radius:0;background:none;box-shadow:none;color:var(--accent);font-weight:600;font-variant-numeric:tabular-nums}
 .rb time{font-variant-numeric:tabular-nums}
+.rb a[data-url]{cursor:pointer}
 .rb a{color:var(--link);text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:3px}
 .rb a:focus-visible,.rb pre:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .rb :not(pre)>code{padding:1px 5px;border-radius:6px;background:color-mix(in srgb,var(--text) 8%,transparent);font:400 .85em var(--mono)}
@@ -161,3 +162,16 @@ body{margin:0;background:var(--bg);color:var(--text);font:400 17px/27px var(--sa
 .rb.sk .c3{height:176px;margin-top:var(--s4)}
 @keyframes pulse{from{opacity:.55}to{opacity:1}}
 @media (prefers-reduced-motion:reduce){.rb.sk .b{animation:none}}
+
+/* Wider windows: the column stops at 960 px and running text at 720 px, centred in it; tables and code take it whole. The
+   composer is as wide as the column. */
+@media (min-width:560px){
+  .rb{padding-inline:max(24px,50% - 480px)}
+  .rb.sk{padding-inline:max(24px,50% - 360px)}
+  .rb:not(.center,.sk)>:is(h1,.by,.src,.gone),.rb :is(.rais,.card)>:not(.tbl,pre){max-width:720px;margin-inline:auto}
+  .composer{padding-inline:max(20px,50% - 484px,612px - 100%)}
+}
+/* The skeleton's bars stand in the text column; its card blocks are as wide as the cards that replace them. */
+@media (min-width:768px){
+  .rb.sk .r16{margin-inline:calc(-1 * min(120px,50vw - 384px))}
+}

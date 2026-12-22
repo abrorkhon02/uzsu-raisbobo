@@ -4,9 +4,9 @@ import type { AccessGroup, AccessRegister, MemberLimits } from './accessRegister
 import type { LiveStatus } from './bot/liveStatus';
 import { berlinClockLabel, berlinDate, berlinDateTime, type Clock } from './clock';
 import { DEFAULT_MODEL, EXEC_MAX_TOKENS } from './config';
-import { line, memberCappedLine } from './copy';
+import { afterChange, line, memberCappedLine } from './copy';
 import { logError, type Logger } from './logger';
-import { transcript, type ChatMemory, type ContextLine, type RecalledMessage, type WindowKey, OWN_MARK } from './memory/chatMemory';
+import { indentLaterLines, transcript, type ChatMemory, type ContextLine, type RecalledMessage, type WindowKey, OWN_MARK } from './memory/chatMemory';
 import { ContextBrief } from './memory/contextBrief';
 import type { MailAccess, MailChat } from './mail/access';
 import type { ModelClient } from './model/client';
@@ -25,7 +25,7 @@ import { CHECK_FIRST, claimsUnchecked } from './model/unchecked';
 import { maxRequestCostMicroUsd, type SpendLedger } from './model/spend';
 import { containsEmail } from './notion/write';
 import type { AnswerRank, MemberRequestOutcome, SpendPool, Store } from './store/types';
-import { canSummariseGroup, collectSummaryMaterial, loadSummaryRoles, redact, resolveSummaryTarget, SUMMARY_DENIED, SUMMARY_OWN_CHAT, SUMMARY_MAX_CHARS, SUMMARY_UNREACHABLE, summaryRefusal, type SummaryMaterial, type TargetResolution } from './summaries/chatSummaries';
+import { canSummariseGroup, collectSummaryMaterial, loadSummaryRoles, redact, resolveSummaryTarget, SUMMARY_ASK_THERE, SUMMARY_ASK_THERE_AFTER, SUMMARY_DENIED, SUMMARY_OWN_CHAT, SUMMARY_MAX_CHARS, SUMMARY_UNREACHABLE, summaryRefusal, type SummaryMaterial, type TargetResolution } from './summaries/chatSummaries';
 import { summaryExtent, summaryHeader, summaryPeriod, withoutOwnHeading, type SummaryAbout } from './summaries/summaryPage';
 import { summaryPlacement } from './summaries/scope';
 import { truncate, type Pick } from './text';
@@ -71,10 +71,10 @@ const HOUR_MS = 60 * 60 * 1000;
 export const REACTION_RULE = `You may react to the person's message below with one emoji: begin your answer with a line of its own, ---react:<emoji>---, then the answer. Never send that line alone: an answer always follows it. Use only one of ${REACTIONS.join(' ')}. Do it rarely, only when a person would react (thanks, good news, a joke), never for a plain question, a problem or bad news.`;
 
 /** What goes back to the asker: a fixed line (plain text) or the model's answer with the pages it drew on. */
-/** `record: false` keeps a fixed line out of chat memory. `code: true` marks the answer of `ask_code`, delivered under its output guard; `fixed` says it is a fixed line of the code, not an answer. */
+/** `record: false` keeps a fixed line out of chat memory; `changed: true` says the turn left a change or a card behind, so the same question is not to be asked again. `tells` holds the lines on changes of a model answer, for the case that the answer is refused at delivery. `code: true` marks the answer of `ask_code`, delivered under its output guard; `fixed` says it is a fixed line of the code, not an answer. */
 export type Reply =
-  | { kind: 'fixed'; text: string; record?: false }
-  | { kind: 'model'; text: string; sources: AnswerSource[]; turnUrls: ReadonlySet<string>; pointedUrls?: readonly (readonly string[])[]; reaction?: Reaction; code?: true; fixed?: true }
+  | { kind: 'fixed'; text: string; record?: false; changed?: true }
+  | { kind: 'model'; text: string; sources: AnswerSource[]; turnUrls: ReadonlySet<string>; pointedUrls?: readonly (readonly string[])[]; reaction?: Reaction; code?: true; fixed?: true; changed?: true; alreadyDone?: string; tells?: string }
   | SummaryReply
   | SummaryLine;
 
@@ -92,6 +92,10 @@ interface SummaryOutcome {
   placement: 'here' | 'private';
   /** The line the asking group gets when the private send failed for another reason than a blocked chat. */
   failedText: string;
+  /** The turn left a change or a card behind, so the same question is not to be asked again. */
+  changed?: true;
+  /** What the turn did before this reply ended it: no part of the text, sent and remembered on its own ahead of it. */
+  alreadyDone?: string;
 }
 
 /** A chat summary: its text is never kept in chat memory, and `about` is what its row says instead. */
@@ -105,6 +109,13 @@ export interface SummaryLine extends SummaryOutcome {
   kind: 'summary_line';
 }
 
+/**
+ * How a turn ends, before `endTurn` makes it the reply. A text that asks for the same question again brings the words that
+ * stand in its place once the turn left something behind: `after` for the text, `failedAfter` for `failedText`.
+ * `withheld` says the model's own words stay out, all but its "Not done:" lines, so code tells the changes.
+ */
+type Ending = Reply & { after?: string; failedAfter?: string; withheld?: true };
+
 export interface ModelChoice {
   model: string;
   effort: 'low' | 'medium';
@@ -113,6 +124,9 @@ export interface ModelChoice {
 
 /** What a summary calls a chat no title is known of: its register key stays internal. */
 const UNTITLED_CHAT = 'the chat';
+
+/** What the model answers, alone, to a message that needs no reply. */
+export const NO_CHANGE = '[[no-change]]';
 
 /** Questions per user over a rolling hour, in memory. A question takes one slot, however many model calls it needs. */
 export class RateLimiter {
@@ -228,6 +242,13 @@ export interface MemberQuestion {
   live: LiveStatus;
 }
 
+/** What a turn has left behind so far, read by `endTurn`. */
+export interface TurnLeft {
+  cards?: TurnFacts['cards'];
+  changed?: string[];
+  sourceLost?: boolean;
+}
+
 /** One run of the model loop, as answer() and answerMember() set it up. */
 interface Turn {
   text: string;
@@ -278,7 +299,7 @@ async function markStatusAnswered(facts: TurnFacts | undefined): Promise<void> {
   await mark();
 }
 
-const recallLine = (hit: RecalledMessage, markOwn: boolean): string => `[${berlinDateTime(hit.date)} ${hit.chatTitle ?? (hit.chatId > 0 ? 'private chat' : 'group')}, ${hit.senderName}${markOwn && hit.own ? OWN_MARK : ''}] ${hit.text}`;
+const recallLine = (hit: RecalledMessage, markOwn: boolean): string => `[${berlinDateTime(hit.date)} ${hit.chatTitle === null ? (hit.chatId > 0 ? 'private chat' : 'group') : JSON.stringify(hit.chatTitle)}, ${hit.senderName}${markOwn && hit.own ? OWN_MARK : ''}] ${indentLaterLines(hit.text)}`;
 
 export class Assistant {
   private readonly limiter = new RateLimiter();
@@ -466,27 +487,47 @@ export class Assistant {
     return line(name, this.options.pick);
   }
 
-  /** The model loop shared by both tiers; the turn sets the limits, the prompt, the tools and the access rule. */
+  /** The ending of a turn that brings no answer. */
+  private fixedEnding(name: Parameters<typeof line>[0]): Extract<Ending, { kind: 'fixed' }> {
+    return { kind: 'fixed', text: this.fixed(name), ...afterChange(name) };
+  }
+
+  /** One turn of either tier. Its only exit is `endTurn`, also for a step that throws after the turn left something behind. */
   private async converse(asked: Turn): Promise<Reply | null> {
+    const left: TurnLeft & { changed: string[] } = Object.assign(asked.context.turn ?? {}, { changed: [] as string[] });
+    try {
+      return endTurn(await this.modelLoop(asked, left), left);
+    } catch (error) {
+      if (!leftBehind(left)) throw error;
+      this.options.logger.error({ event: 'turn_failed_after_change', err: error }, 'a step failed after the turn left something behind');
+      return endTurn(this.fixedEnding('failed'), left);
+    }
+  }
+
+  /**
+   * The model loop shared by both tiers; the turn sets the limits, the prompt, the tools and the access rule. What the
+   * turn's tools changed at once, without a card, is noted in `left`, each as a code-built phrase.
+   */
+  private async modelLoop(asked: Turn, left: TurnLeft & { changed: string[] }): Promise<Ending | null> {
+    const { changed } = left;
     const chatFiles = asked.context.turn?.chatFiles;
-    // Set when the asker may no longer read a chat whose file is in the turn; checked wherever their standing is.
-    let sourceLost = false;
     const offered: Turn = {
       ...asked,
       // A file opened mid-turn joins this list.
       files: [...asked.files],
       stillServed: async () => {
         if (!(await asked.stillServed())) return false;
-        sourceLost = chatFiles !== undefined && !(await chatFiles.stillReadable());
-        return !sourceLost;
+        // Checked wherever the asker's standing is.
+        left.sourceLost = chatFiles !== undefined && !(await chatFiles.stillReadable());
+        return !left.sourceLost;
       },
     };
     // A follow-up's tool list is narrowed once, here, so what the model is offered and what dispatch honours are one list.
     const turn = offered.context.turn?.followUpContext === undefined ? offered : { ...offered, tools: offered.tools.filter((tool) => isToolName(tool.name) && FOLLOW_UP_TOOLS.has(tool.name)) };
     const { clock, logger } = this.options;
-    const lost = (): Reply | null => {
+    const lost = (): Ending | null => {
       logger.info({ event: 'access_lost' }, 'access lost while answering');
-      return sourceLost ? { kind: 'fixed', text: this.fixed('chatFileNoAccess'), record: false } : null;
+      return left.sourceLost === true ? { ...this.fixedEnding('chatFileNoAccess'), record: false } : null;
     };
     const [{ blocks: context, cardWaits }, rosters, recentFiles, country, corrected] = await Promise.all([
       this.contextBlocks(turn),
@@ -513,7 +554,7 @@ export class Assistant {
           ...(pages === null ? [] : [{ type: 'text' as const, text: `${PAGES_BLOCK}\n${pages.content}` }]),
           ...(turn.mailNote === undefined ? [] : [{ type: 'text' as const, text: turn.mailNote }]),
           ...(turn.reactions === true ? [{ type: 'text' as const, text: REACTION_RULE }] : []),
-          ...(corrected === null ? [] : [{ type: 'text' as const, text: newestCardBlock(corrected.state, corrected.card) }]),
+          ...(corrected === null ? [] : [{ type: 'text' as const, text: newestCardBlock(corrected) }]),
           { type: 'text', text: turn.messageLabel },
           ...turn.files.map(fileBlock),
           { type: 'text', text: turn.followUpInstruction === undefined ? turn.text : `${turn.text}\n\n${turn.followUpInstruction}` },
@@ -535,12 +576,14 @@ export class Assistant {
     let reaction: Reaction | undefined;
     // The sources the answer's marker names; undefined without a readable marker.
     let used: readonly string[] | undefined;
-    const finish = (reply: string, fromModel: boolean, record?: false): Reply =>
-      fromModel
-        ? { kind: 'model', text: reply, sources: sources.sources(used), turnUrls, pointedUrls: sources.pointed(used), ...(reaction === undefined ? {} : { reaction }) }
-        : record === false
-          ? { kind: 'fixed', text: reply, record: false }
-          : { kind: 'fixed', text: reply };
+    const finish = (reply: string): Ending => ({
+      kind: 'model',
+      text: reply,
+      sources: sources.sources(used),
+      turnUrls,
+      pointedUrls: sources.pointed(used),
+      ...(reaction === undefined ? {} : { reaction }),
+    });
 
     // The question takes its slot of the hourly limit once, right before its first model call.
     let slotTaken = false;
@@ -551,22 +594,25 @@ export class Assistant {
     // Set when the model asks for tools past the round limit: it gets one more call, in which no tool can run, to answer from
     // what it has. A web search that pauses there gets no such call, and the turn ends with the fixed line.
     let lastCall = false;
-    // Steps a linear_batch card left off are named by code, first, so the reply is never silent about them.
-    const withNotes = (reply: string): string => leadWithNotes(turn.context.turn?.cards?.notes ?? [], turn.context.turn?.cards?.stepsLeft ?? [], reply);
     // At most one answer of a turn goes back to the model, whatever the reasons.
     let sentBack = false;
-    // The answer that went back for naming a card: it goes out when the turn brings no other one.
-    let firstAnswer: { text: string; used: readonly string[] | undefined; reaction: Reaction | undefined } | undefined;
-    const noOther = (line: string): Reply => {
-      if (firstAnswer === undefined) return finish(line, false);
+    // The answer that went back for naming a card: it goes out when the turn brings no other one. `changed` counts the
+    // changes it knew of.
+    let firstAnswer: { text: string; used: readonly string[] | undefined; reaction: Reaction | undefined; changed: number } | undefined;
+    const noOther = (name: Parameters<typeof line>[0]): Ending => {
+      // An answer held back was written before a later change, so it may deny what is now real.
+      if (firstAnswer === undefined || changed.length > firstAnswer.changed) {
+        if (changed.length > 0) logger.info({ event: 'changes_told', changes: changed.length, first_answer: firstAnswer !== undefined }, 'the turn ends without an answer after a change');
+        return this.fixedEnding(name);
+      }
       logger.info({ event: 'first_answer_kept' }, 'no other answer after one was sent back');
       ({ used, reaction } = firstAnswer);
-      return finish(withNotes(firstAnswer.text), true);
+      return finish(firstAnswer.text);
     };
     for (;;) {
       if (!(await turn.stillServed())) return lost();
       // Usage of this pool that could not be stored blocks further calls until it is written.
-      if (!(await this.spend.flush(turn.pool))) return noOther(this.fixed('failed'));
+      if (!(await this.spend.flush(turn.pool))) return noOther('failed');
       const { tools, held } = await this.offeredTools(turn, search);
       const releaseSearches = (): void => this.releaseSearches(turn.userId, held);
       const request: Anthropic.MessageCreateParamsNonStreaming = {
@@ -593,17 +639,17 @@ export class Assistant {
       // only a spent pool gets the month's budget line.
       if (reservation === 'held') {
         releaseSearches();
-        return noOther(this.fixed('budgetHeld'));
+        return noOther('budgetHeld');
       }
       if (reservation === 'spent') {
         releaseSearches();
-        return noOther(this.fixed(turn.pool === 'member' ? 'memberBudgetReached' : 'budgetReached'));
+        return noOther(turn.pool === 'member' ? 'memberBudgetReached' : 'budgetReached');
       }
       let response: Anthropic.Message;
       try {
         if (!slotTaken && !this.limiter.take(turn.userId, clock().getTime())) {
           logger.info({ event: 'rate_limited' }, 'rate limited');
-          return noOther(this.fixed('rateLimited'));
+          return noOther('rateLimited');
         }
         slotTaken = true;
         await markStatusAnswered(turn.context.turn);
@@ -613,12 +659,12 @@ export class Assistant {
         } catch (error) {
           logError(logger, error, 'model_call_failed');
           // A 400 on a request that carries a file is the model refusing the file itself (corrupt, protected, too many pages); a 413 means the request is too large for the API.
-          if (firstAnswer === undefined && turn.files.length > 0 && error instanceof Anthropic.APIError && (error.status === 400 || error.status === 413)) return { kind: 'fixed', text: this.fixed('fileRejected'), record: false };
-          return noOther(this.fixed(isBusyError(error) ? 'busy' : 'failed'));
+          if (firstAnswer === undefined && turn.files.length > 0 && error instanceof Anthropic.APIError && (error.status === 400 || error.status === 413)) return { ...this.fixedEnding('fileRejected'), record: false };
+          return noOther(isBusyError(error) ? 'busy' : 'failed');
         }
         await this.countSearches(turn.userId, response, turnUrls, search);
         sources.noteWeb(response.content);
-        if (!(await this.recordUsage(reservation.at, turn.pool, turn.userId, turn.choice.model, response.usage))) return noOther(this.fixed('failed'));
+        if (!(await this.recordUsage(reservation.at, turn.pool, turn.userId, turn.choice.model, response.usage))) return noOther('failed');
       } finally {
         // The usage, once recorded, is counted as unrecorded or stored spend, so the hold can go.
         reservation.release();
@@ -635,11 +681,11 @@ export class Assistant {
       switch (response.stop_reason) {
         case 'refusal':
           logger.info({ event: 'model_refused' }, 'model refused');
-          return noOther(this.fixed('refusal'));
+          return noOther('refusal');
         case 'max_tokens':
         case 'model_context_window_exceeded':
           logger.info({ event: 'model_cut_off', reason: response.stop_reason }, 'model cut off');
-          return noOther(this.fixed('cutOff'));
+          return noOther('cutOff');
         case 'pause_turn':
           if (lastCall || rounds >= turn.maxRounds) return noOther(this.tooManySteps(turn.maxRounds));
           rounds += 1;
@@ -667,14 +713,11 @@ export class Assistant {
             } else rounds += 1;
             const guardRefusalCounts = turn.context.turn?.cards?.linearPosted === true;
             const held = turn.files.length;
-            const results = await this.runTools(calls, turn, sources, historyCalls, searchedInTurn, refusedLinear, turnUrls);
+            const results = await this.runTools(calls, turn, sources, historyCalls, searchedInTurn, refusedLinear, turnUrls, changed);
             if (results === null) return lost();
             if (!Array.isArray(results)) {
-              if ('summary' in results) return results.summary;
-              if ('final' in results) return finish(results.final, false, results.record);
-              logger.info({ event: 'answered', tier: turn.context.tier, model: turn.choice.model, rounds }, 'answered');
-              // The code answer goes out like any answer, with no sources and no link the turn vouched for, and under its output guard.
-              return { kind: 'model', text: results.code, sources: [], turnUrls: new Set<string>(), code: true, ...(results.fixed ? { fixed: true as const } : {}) };
+              if (results.kind === 'model') logger.info({ event: 'answered', tier: turn.context.tier, model: turn.choice.model, rounds }, 'answered');
+              return results;
             }
             if (mayOpen && (pastLast || turn.files.length > held)) {
               freeOpenRoundUsed = true;
@@ -701,38 +744,29 @@ export class Assistant {
       // A short one-paragraph note beside it only restates the card and is withheld; text is sent when a tool failed,
       // the model asks the person something, or the answer carries more than the card (several paragraphs or a long text).
       const cardsPosted = turn.context.turn?.cards?.posted ?? 0;
-      const onlyRestatesCard = restatesCard(text, failedTools);
-      const cardNotes = turn.context.turn?.cards?.notes ?? [];
       if (cardsPosted > 0) {
         const { notDone, rest } = splitNotDone(text);
-        const restWithheld = rest.length === 0 || restatesCard(rest, failedTools);
-        if (notDone.length > 0 && restWithheld) {
-          logger.info({ event: 'answer_not_done', cards: cardsPosted }, 'not-done lines after a posted card');
-          return finish(withNotes(notDone), true);
+        if (rest.length === 0 || restatesCard(rest, failedTools)) {
+          logger.info({ event: 'answer_withheld', cards: cardsPosted, not_done: notDone.length > 0 }, 'the text beside a posted card is withheld');
+          return { ...finish(notDone), withheld: true };
         }
       }
-      if (cardsPosted > 0 && (text.length === 0 || onlyRestatesCard)) {
-        if (cardNotes.length > 0) {
-          logger.info({ event: 'answer_card_notes', cards: cardsPosted, notes: cardNotes.length }, 'card notes after a posted card');
-          return finish(withNotes(''), true);
-        }
-        logger.info({ event: 'answer_withheld', cards: cardsPosted }, 'no text after a posted card');
-        return null;
-      }
-      if (text.length === 0) return cardNotes.length > 0 && firstAnswer === undefined ? finish(withNotes(''), true) : noOther(this.fixed('noAnswer'));
+      if (text.length === 0) return noOther('noAnswer');
+      // The marker of a follow-up with nothing to add says nothing of what the turn did on the way to it.
+      if (leftBehind(left) && turn.followUpInstruction !== undefined && text.split(NO_CHANGE).join('').trim() === '') return noOther('noAnswer');
       // The first response is already the answer, so no tool ran: it is sent back once when it states what only a lookup shows.
       const noLookup = messages.length === 1 && !searchedInTurn && turn.files.length === 0 && turn.context.turn?.followUpContext === undefined;
       const unchecked = noLookup && claimsUnchecked(text, turn.text, rosters.length > 0);
       const noCard = cardsPosted === 0 && !cardWaits && namesOwnCard(text);
       if (!sentBack && !lastCall && (unchecked || noCard)) {
         sentBack = true;
-        if (noCard) firstAnswer = { text, used, reaction };
+        if (noCard) firstAnswer = { text, used, reaction, changed: changed.length };
         logger.info({ event: 'answer_sent_back', unchecked, no_card: noCard }, 'answer sent back to the model once');
         messages.push({ role: 'assistant', content: response.content }, { role: 'user', content: [...(unchecked ? [CHECK_FIRST] : []), ...(noCard ? [NO_CARD_POSTED] : [])].join('\n\n') });
         continue;
       }
       logger.info({ event: 'answered', tier: turn.context.tier, model: turn.choice.model, rounds }, 'answered');
-      return finish(withNotes(text), true);
+      return finish(text);
     }
   }
 
@@ -808,9 +842,9 @@ export class Assistant {
     this.options.logger.info({ event: 'web_search', count }, 'web search used');
   }
 
-  private tooManySteps(rounds: number): string {
+  private tooManySteps(rounds: number): 'tooManySteps' {
     this.options.logger.info({ event: 'tool_rounds_capped', rounds }, 'tool rounds capped');
-    return this.fixed('tooManySteps');
+    return 'tooManySteps';
   }
 
   /**
@@ -846,7 +880,8 @@ export class Assistant {
     searched: boolean,
     refusedLinear: ReadonlySet<number>,
     turnUrls: Set<string>,
-  ): Promise<Anthropic.ToolResultBlockParam[] | { final: string; record?: false } | { summary: SummaryReply | SummaryLine } | { code: string; fixed?: true } | null> {
+    changed: string[],
+  ): Promise<Anthropic.ToolResultBlockParam[] | Ending | null> {
     const results: Anthropic.ToolResultBlockParam[] = [];
     const fileTurn: FileTurn = !searched && turn.context.turn?.onlyRepliedFiles === true ? 'replied' : 'other';
     // Read per call: a file opened by one call limits the calls after it.
@@ -859,7 +894,8 @@ export class Assistant {
       turn.live.step(call.name);
       const outcome = await this.options.tools.run(call.name, call.input, toolContext());
       if (outcome === null) return null;
-      if (outcome.codeAnswer !== undefined) return { code: outcome.codeAnswer, ...(outcome.codeFixed ? { fixed: true as const } : {}) };
+      // The code answer goes out like any answer, with no sources and no link the turn vouched for, and under its output guard.
+      if (outcome.codeAnswer !== undefined) return { kind: 'model', text: outcome.codeAnswer, sources: [], turnUrls: new Set<string>(), code: true, ...(outcome.codeFixed ? { fixed: true as const } : {}), ...(outcome.after === undefined ? {} : { after: outcome.after }) };
       askedCode.set(index, outcome);
     }
     const refusal = calls.some((call, index) => refusedLinear.has(index) && (call.name === 'create_issue' || call.name === 'add_comment'))
@@ -895,9 +931,10 @@ export class Assistant {
             ? await this.askSummary(call.input, turn)
             : await this.options.tools.run(call.name, call.input, toolContext());
       if (outcome === null) return null;
-      if ('summary' in outcome) return { summary: outcome.summary };
-      if (outcome.fixedReply !== undefined) return { final: outcome.fixedReply, record: false };
+      if ('summary' in outcome) return outcome.summary;
+      if (outcome.fixedReply !== undefined) return { kind: 'fixed', text: outcome.fixedReply, record: false, ...(outcome.after === undefined ? {} : { after: outcome.after }) };
       if (outcome.file !== undefined) turn.files.push(outcome.file);
+      if (outcome.changed !== undefined) changed.push(outcome.changed);
       if (!outcome.isError) sources.note(call.name, outcome.content, call.input);
       // Only the structured addresses a tool opted in; never anything read from its text.
       if (!outcome.isError) for (const url of outcome.links ?? []) addTurnUrl(turnUrls, url);
@@ -1024,7 +1061,7 @@ export class Assistant {
    * chats goes privately when asked in a group. No model round ever reads the
    * summary.
    */
-  private async askSummary(input: unknown, turn: Turn): Promise<ToolOutcome | { summary: SummaryReply | SummaryLine } | null> {
+  private async askSummary(input: unknown, turn: Turn): Promise<ToolOutcome | { summary: Extract<Ending, SummaryReply | SummaryLine> } | null> {
     const fail = (error: string) => ({ content: JSON.stringify({ error }), isError: true });
     const parsed = inputSchemas.summarize_chat.safeParse(input ?? {});
     if (!parsed.success) return fail(`invalid input: ${parsed.error.issues.map((issue) => issue.message).join('; ')}`);
@@ -1032,19 +1069,20 @@ export class Assistant {
     const askerId = turn.context.tier === 'exec' ? turn.context.asker.telegramId : turn.context.askerId;
     const isExec = turn.context.tier === 'exec';
     const currentChatId = turn.context.placement.chatId;
-    const failedText = this.fixed('failed');
+    const { text: failedText, after: failedAfter } = this.fixedEnding('failed');
     const rank: AnswerRank = isExec ? 'exec' : turn.context.tier === 'member' && turn.context.officer === true ? 'officer' : 'member';
     // The reply is only typed here; delivery sends it, re-checking the asker's standing and summary scope on every attempt.
-    const concerns = { askerId, originId: currentChatId, rank, failedText };
+    const concerns = { askerId, originId: currentChatId, rank, failedText, failedAfter };
     const outcome = (text: string, elsewhere: boolean, targetIds: readonly number[] = []): { summary: SummaryLine } => ({
       summary: { kind: 'summary_line', text, targetIds, placement: elsewhere ? 'private' : 'here', ...concerns },
     });
+    const failed = (elsewhere: boolean) => ({ summary: { ...outcome(failedText, elsewhere).summary, after: failedAfter } });
     let roles: Awaited<ReturnType<typeof loadSummaryRoles>>;
     try {
       roles = await loadSummaryRoles(store, register, askerId);
     } catch (error) {
       logError(logger, error, 'summary_scope_failed');
-      return outcome(failedText, await this.askInOtherGroup(parsed.data.chat, currentChatId));
+      return failed(await this.askInOtherGroup(parsed.data.chat, currentChatId));
     }
     // Each group is looked up at most once in the call, so a refusal costs the same lookups whatever chat was named.
     const lookups: DecisionLookups = new Map();
@@ -1067,7 +1105,7 @@ export class Assistant {
       resolution = await resolveSummaryTarget(parsed.data.chat, register, store, canSummarise);
     } catch (error) {
       logError(logger, error, 'summary_resolve_failed');
-      return outcome(failedText, await this.askInOtherGroup(parsed.data.chat, currentChatId));
+      return failed(await this.askInOtherGroup(parsed.data.chat, currentChatId));
     }
     if (resolution.kind === 'none') {
       const elsewhere = await this.askInOtherGroup(parsed.data.chat, currentChatId);
@@ -1080,7 +1118,8 @@ export class Assistant {
         logError(logger, error, 'summary_resolve_failed');
         return SUMMARY_DENIED;
       });
-      return outcome(refusal, elsewhere);
+      const made = outcome(refusal, elsewhere);
+      return refusal === SUMMARY_ASK_THERE ? { summary: { ...made.summary, after: SUMMARY_ASK_THERE_AFTER } } : made;
     }
     if (resolution.kind === 'ambiguous') {
       const list = this.summaryFilter(
@@ -1107,14 +1146,14 @@ export class Assistant {
       material = await collectSummaryMaterial(store, target, include, clock(), excludeMessageIds);
     } catch (error) {
       logError(logger, error, 'summary_material_failed');
-      return outcome(failedText, elsewhere);
+      return failed(elsewhere);
     }
     const raw = await this.brief.summarize(material.text, turn.text, { pool: turn.pool, userId: turn.userId });
-    if (raw === null) return outcome(failedText, elsewhere);
+    if (raw === null) return failed(elsewhere);
     const summary = truncate(redact(raw).trim(), SUMMARY_MAX_CHARS);
     const title = redact(target.title ?? (await this.storedTitle(target.chatId)) ?? UNTITLED_CHAT);
     const text = this.summaryText(title, summary, material);
-    if (containsEmail(text)) return outcome(failedText, elsewhere);
+    if (containsEmail(text)) return failed(elsewhere);
     return { summary: { kind: 'summary', text, about: { title, period: summaryPeriod(material.from, material.to) }, targetIds: [target.chatId], placement, ...concerns } };
   }
 
@@ -1175,6 +1214,40 @@ function restatesCard(text: string, failedTools: number): boolean {
   return failedTools === 0 && !text.includes('?') && !text.includes('\n') && text.length <= CARD_NOTE_MAX_CHARS;
 }
 
+/** Whether a turn left something behind, a change or a posted card: asking the same again would make it twice. */
+export const leftBehind = (left: TurnLeft): boolean => (left.changed ?? []).length > 0 || (left.cards?.posted ?? 0) > 0;
+
+/**
+ * The one exit of a turn, for every kind of reply. When the turn left something behind, its reply carries the notes of its
+ * cards and the lines on its changes once, never asks for the same question again, and is marked `changed`. A model
+ * answer tells the changes in its own words, unless they were withheld, and is led by the notes; a fixed line follows the
+ * lines in one text and is then remembered; a summary and a code answer get them beside the text, since a summary is
+ * known by its first line and a code answer may be withheld whole. The notes name steps in words that may come from a
+ * file, so they stay out once that file's chat was lost. Null when nothing is left to say, as after a posted card.
+ */
+export function endTurn(ending: Ending | null, left: TurnLeft): Reply | null {
+  if (ending === null) return null;
+  const { after, failedAfter, withheld, ...reply } = ending;
+  const done = (left.changed ?? []).map((what) => `Already done: ${what}.`);
+  const notes = left.sourceLost === true ? [] : (left.cards?.notes ?? []);
+  const changed = leftBehind(left) ? { changed: true as const } : {};
+  if (reply.kind === 'model' && reply.code !== true) {
+    const text = leadWithNotes(notes, left.cards?.stepsLeft ?? [], withheld === true ? joined([reply.text, ...done]) : reply.text);
+    return text === '' ? null : { ...reply, text, ...changed, ...(done.length === 0 ? {} : { tells: joined(done) }) };
+  }
+  if (!leftBehind(left)) return reply;
+  const told = joined([...notes, ...done]);
+  const rest = after ?? reply.text;
+  if (reply.kind === 'fixed') {
+    const text = joined([told, rest]);
+    return text === '' ? null : { kind: 'fixed', text, ...changed, ...(told === '' && reply.record === false ? { record: false } : {}) };
+  }
+  const beside = { text: rest, ...changed, ...(told === '' ? {} : { alreadyDone: told }) };
+  return reply.kind === 'model' ? { ...reply, ...beside } : { ...reply, ...beside, failedText: failedAfter ?? reply.failedText };
+}
+
+const joined = (parts: readonly string[]): string => parts.filter((part) => part.length > 0).join('\n');
+
 /** "card" in the languages Rais answers in. */
 const CARD_WORD = /(?<!\p{L})(?:cards?|karten?|kart\p{L}*|карт\p{L}*)(?!\p{L})/iu;
 /** What a card holds, and words for what remains, in the same languages. */
@@ -1187,19 +1260,13 @@ function saysStepsLeft(line: string, count: number): boolean {
   return new RegExp(`${number}\\s+(?:\\p{L}+\\s+){0,2}?(?:${STEP_WORD}|${REST_WORD})(?!\\p{L})|(?<!\\p{L})${REST_WORD}\\s+${number}`, 'iu').test(line);
 }
 
-/** Words for steps a card had no room for, in the languages Rais answers in. */
-const NO_ROOM = /(?:did|do|does)(?: not|n't|n’t) fit|pass(?:t|en|te|ten) nicht|sig[‘’ʻ']?ma(?:di|ydi)|не (?:по)?мест|не вошл|не влез/iu;
-const NAMES_STEPS = new RegExp(`(?<!\\p{L})${STEP_WORD}`, 'iu');
-
 /**
- * The reply without the lines that tell the code-built note about steps past the card's limit a second time: a line
- * that counts them, or says they did not fit. A "Not done:" line with any other reason always stays.
+ * The reply without the lines that count the steps past the card's limit a second time. No other line is dropped by what
+ * it means: that the note is there already is told to the model in the tool result. A "Not done:" line always stays.
  */
 function withoutStepsLeft(stepsLeft: readonly number[], reply: string): string {
   if (stepsLeft.length === 0) return reply;
-  const noRoom = (line: string): boolean => NO_ROOM.test(line) && (CARD_WORD.test(line) || NAMES_STEPS.test(line));
-  const counts = (line: string): boolean => !isNotDone(line) && CARD_WORD.test(line) && stepsLeft.some((count) => saysStepsLeft(line, count));
-  const repeats = (line: string): boolean => !line.includes('?') && (noRoom(line) || counts(line));
+  const repeats = (line: string): boolean => !line.includes('?') && !isNotDone(line) && CARD_WORD.test(line) && stepsLeft.some((count) => saysStepsLeft(line, count));
   return reply
     .split('\n')
     .filter((line) => !repeats(line))

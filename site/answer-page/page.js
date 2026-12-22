@@ -2,7 +2,8 @@
 // (the shared Markdown module) and mounted with createElement, createElementNS, setAttribute and
 // createTextNode only: answer text is never handed to an HTML parser, so it cannot become markup.
 
-import { hostOf, link, mount as mountTree, parseInline, readBlocks, textOf } from './markdown.js?v=363430f8be31';
+import { linkOf, openLink, webAddress } from './links.js?v=52288b8c5115';
+import { hostOf, link, mount as mountTree, parseInline, readBlocks, textOf } from './markdown.js?v=32ec3d2d40aa';
 import { FOLLOWUP_KEY, followUpEntry, takeFromChat } from './handoff.js?v=3732c1d73aec';
 
 export { FOLLOWUP_KEY, FROM_CHAT_KEY, followUpEntry, takeFromChat } from './handoff.js?v=3732c1d73aec';
@@ -129,7 +130,7 @@ const FAILED = () =>
 function sourceRow(sources) {
   if (!Array.isArray(sources)) return null;
   const links = sources
-    .filter((source) => typeof source?.url === 'string' && typeof source.title === 'string' && URL.canParse(source.url) && new URL(source.url).protocol === 'https:')
+    .filter((source) => typeof source?.url === 'string' && typeof source.title === 'string' && webAddress(source.url) !== null)
     .map((source) => link(source.url, [source.title]));
   return links.length === 0 ? null : { tag: 'div', attrs: { class: 'src' }, children: links };
 }
@@ -343,13 +344,14 @@ function boot() {
       app.querySelector('.btn')?.addEventListener('click', () => void run());
     }
   };
-  app.addEventListener('click', (event) => {
-    const anchor = event.target instanceof Element ? event.target.closest('a[href]') : null;
-    if (anchor !== null && typeof webApp?.openLink === 'function') {
-      event.preventDefault();
-      webApp.openLink(anchor.href);
-    }
-  });
+  const follow = (event) => {
+    const address = linkOf(event);
+    if (address === null) return;
+    event.preventDefault();
+    void openLink(webApp, address);
+  };
+  app.addEventListener('click', follow);
+  app.addEventListener('keydown', follow);
   void run();
 }
 
