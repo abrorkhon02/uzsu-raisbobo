@@ -6,6 +6,7 @@ import { applyTheme, caller, centered, el, icon } from './common.js?v=591fdc922a
 import { hostOf, link, mount as mountTree, readBlocks, textOf } from './markdown.js?v=0efc8466e400';
 import { DRAFT_KEY, MAX_MESSAGE_ID, MAX_QUOTE_CHARS, MAX_TEXT_CHARS, MIN_MESSAGE_ID, PAGE_ID, STARTED_KEY, markFromChat, sessionStore, takeFollowUp } from './handoff.js?v=3732c1d73aec';
 import { bubbleFiles, fileRecord, goesAlong, paintProgress, refusalLine, refusalOf, splitStored, uploadLine, uploadRequest } from './files.js?v=fd2420573105';
+import { longTexts } from './fold.js?v=ca1d6df7c2f4';
 import { attachMenu, trayDrawing } from './attach.js?v=d2de9ee2c1af';
 import { asksElsewhere, byAge, mergeRows, printed, watchChanges } from './sync.js?v=b467a8257e00';
 import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRequest, voiceRow } from './voice.js?v=be37fe3af920';
@@ -1069,7 +1070,11 @@ function ownWords(row) {
 }
 
 /** The words of a recording, under its bubble. */
-const wordsUnder = (row) => (row.voice === undefined || row.markdown === '' ? [] : [transcriptLine(row.markdown)]);
+const wordsUnder = (row) => {
+  if (row.voice === undefined || row.markdown === '') return [];
+  const line = transcriptLine(row.markdown);
+  return [{ ...line, attrs: { ...line.attrs, 'data-id': String(row.id) } }];
+};
 
 function userBubble(row, state) {
   const selected = state.selected === row.id;
@@ -1106,7 +1111,7 @@ function failedBlock(row, state) {
   const quoted = quote !== undefined && quote !== '' && row.reply !== undefined ? [quoteBlock(row.reply, state)] : [];
   const files = row.files?.length > 0 ? bubbleFiles(row.files) : [];
   const classes = ['me', ...voiceClasses(row), ...(quoted.length > 0 ? ['reply'] : []), ...(files.length > 0 ? ['media'] : [])];
-  const bubble = el('div', { class: classes.join(' ') }, ...quoted, ...files, ...ownWords(row));
+  const bubble = el('div', { class: classes.join(' '), 'data-id': String(row.id) }, ...quoted, ...files, ...ownWords(row));
   return el(
     'div',
     { class: 'mw' },
@@ -1662,6 +1667,23 @@ function boot() {
     hold: () => chat.holdSend(),
     deliver: (recording) => void chat.sendVoice(recording),
   });
+  const folds = longTexts({
+    msgs,
+    build,
+    rows: () => chat.state.rows,
+    reduced,
+    clear: CLEAR,
+    resized: () => {
+      if (stuck) msgs.scrollTop = msgs.scrollHeight;
+      syncLatest();
+    },
+    settled: () => {
+      syncEnd();
+      fadeStamps();
+    },
+  });
+  /** The words of the quote whose jump is under way. */
+  let jumpWords = '';
   const paintAll = () => {
     for (const file of allFiles(chat.state)) if (file.status === 'up') paintProgress(root, file);
   };
@@ -2293,6 +2315,8 @@ function boot() {
     msgs.replaceChildren(...build(screen.msgs.nodes));
     if (background) for (const node of msgs.querySelectorAll('.moremenu, .pick.on')) node.classList.add('still');
     player.paint();
+    // Before anything reads a height or sets the scroll: a long message is never drawn in full first.
+    folds.fit();
     // The mount allowlist has no aria-haspopup, so the More buttons get it here, after the tree is built.
     for (const more of msgs.querySelectorAll('[data-action="more"]')) more.setAttribute('aria-haspopup', 'menu');
     for (const react of msgs.querySelectorAll('[data-action="react"]')) react.setAttribute('aria-haspopup', 'dialog');
@@ -2408,7 +2432,10 @@ function boot() {
       if (hlScrolled !== state.highlight) {
         hlScrolled = state.highlight;
         const targetEl = [...msgs.querySelectorAll('.me[data-id], .ai[data-id]')].find((node) => node.dataset.id === String(state.highlight));
-        if (targetEl instanceof globalThis.HTMLElement) jumpToRow(targetEl);
+        if (targetEl instanceof globalThis.HTMLElement) {
+          folds.reveal(targetEl, jumpWords);
+          jumpToRow(targetEl);
+        }
       }
       if (hlTimer === 0) {
         hlTimer = window.setTimeout(() => {
@@ -2540,6 +2567,10 @@ function boot() {
     } else if (action === 'voice-cancel') recorder.cancel();
     else if (action === 'voice-send') await recorder.send();
     else if (action === 'voice-play' || action === 'voice-seek') player.toggle(id);
+    else if (action === 'fold' || action === 'fold-words') {
+      yieldToReader();
+      folds.toggle(target);
+    }
     else if (action === 'file-remove') chat.removeFile(id);
     else if (action === 'file-cancel') chat.cancelFile(id);
     else if (action === 'copy') {
@@ -2582,6 +2613,7 @@ function boot() {
     } else if (action === 'quote-jump') {
       // A second jump to the same message changes nothing by itself, so the highlight starts over.
       chat.clearHighlight();
+      jumpWords = target.querySelector('.q-t')?.textContent ?? '';
       chat.jumpTo(id);
     }
     else if (action === 'quote-sel' || action === 'reply-sel') {

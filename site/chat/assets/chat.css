@@ -206,6 +206,27 @@ button.rx:active{transform:scale(.94)}
 .rb-t{font:400 15px/22px var(--sans);color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .rb-x{margin-left:auto}
 
+/* A long own message, typed or spoken: nine lines, the last two fading into what is behind them, and the button under them. In
+   em, so larger text keeps nine lines: 27 over 17 in a bubble, 20 over 14 in a transcript. */
+.me p{--lines9:14.2942em;--fade:3.2em;--pt:0px;--pb:0px}
+.tr{--lines9:12.8572em;--fade:2.9em;--pt:0px;--pb:0px}
+.me.media>p{--pt:8px;--pb:6px}
+.me.voice>p{--pt:6px;--pb:2px}
+.cut{max-height:calc(var(--lines9) + var(--pt) + var(--pb));overflow:hidden;-webkit-mask-image:linear-gradient(to bottom,#000 calc(100% - var(--fade) - var(--pb)),transparent calc(100% - var(--pb)));mask-image:linear-gradient(to bottom,#000 calc(100% - var(--fade) - var(--pb)),transparent calc(100% - var(--pb)))}
+.moving{overflow:hidden}
+.msgs.folding{overflow-anchor:none}
+.fold{display:block;min-height:44px;padding:12px 0;border:0;background:none;font:600 15px/20px var(--sans);text-align:left;-webkit-user-select:none;user-select:none;cursor:pointer;transition:transform .12s ease-out}
+.fold:active{transform:scale(.97)}
+.me>.fold{justify-self:start;margin:0 -8px -10px;padding-inline:8px;color:color-mix(in srgb,var(--you-ink) 92%,var(--you))}
+.me.reply>.fold{margin-top:-8px}
+.me.media>.fold{margin:0 0 -4px;padding-inline:14px}
+.me.voice>.fold{margin-inline:0}
+.me>.fold:focus-visible{outline:2px solid #ffffff;outline-offset:-4px;border-radius:12px}
+.msgs>.fold{align-self:flex-end;margin-top:0;padding-inline:12px 0;color:var(--muted);font-size:14px}
+.msgs>.tr+.fold{margin-top:-4px}
+.msgs>.fold+*{margin-top:12px}
+.msgs>.fold+.ts{margin-top:16px}
+
 /* Quote block inside a sent reply bubble: tinted panel, rounded on all sides, no one-sided stripe */
 .me.reply{display:grid;gap:8px;min-width:0}
 .qblock{display:grid;gap:2px;min-width:0;padding:8px 12px;border:0;border-radius:14px;background:rgba(0,0,0,.16);color:#ffffff;font:inherit;text-align:left;cursor:pointer;transition:transform .12s ease-out}
@@ -470,6 +491,7 @@ p.note{position:absolute;z-index:6;left:0;right:0;bottom:100%;margin-inline:auto
 @media (prefers-reduced-motion:reduce){
   .rdot{animation:none}
   .play{transition:none}
+  .fold:active{transform:none}
   .play:active{transform:none}
   .me.enter,.ai.enter{animation:msgFade .12s linear both}
   .ts.enter{animation:msgFade .12s linear backwards}
