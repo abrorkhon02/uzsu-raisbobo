@@ -126,6 +126,23 @@ const batchSizes = (requests: readonly { messages: readonly { content: unknown }
 
 const subjects = (sent: { text: string }[]): string[] => sent.map((entry) => entry.text.split('\n')[2] ?? '');
 
+/** Lets another caller take all that is left of a 1 USD exec pool between the two chunks of a batch; the result gives it back. */
+function holdPoolBetweenChunks(options: MailAlertsOptions): () => void {
+  let hold: Exclude<Awaited<ReturnType<SpendLedger['reserve']>>, string> | undefined;
+  const reserve = options.spend.reserve.bind(options.spend);
+  let calls = 0;
+  options.spend.reserve = async (pool, max) => {
+    calls += 1;
+    if (calls === 2) {
+      const taken = await reserve('exec', 1_000_000 - (await options.store.costSince(new Date(0), 'exec')));
+      if (typeof taken === 'string') throw new Error(`the hold was refused: ${taken}`);
+      hold = taken;
+    }
+    return reserve(pool, max);
+  };
+  return () => hold!.release();
+}
+
 describe('mail alerts', () => {
   it('drops spam, codes and Canva notices: nothing is sent and the cursor moves', async () => {
     const { tick, store, model, sent } = setup({
@@ -532,6 +549,42 @@ describe('mail alerts', () => {
     expect(sent).toHaveLength(3);
     expect(sent[2]!.text).toContain('Subject: S9');
     expect((await store.getMailCursor('INFO_DE'))!.lastUid).toBe(9n);
+  });
+
+  it('keeps the verdicts already paid for when other calls hold the rest of the pool in the middle of a batch, and sorts only the rest later', async () => {
+    const mails: Record<number, MailText> = {};
+    for (let uid = 1; uid <= 9; uid += 1) mails[uid] = mail({ subject: `S${uid}` });
+    const { tick, store, model, sent, options } = setup(mails, { execBudgetUsd: 1 });
+    const release = holdPoolBetweenChunks(options);
+    model.script(text(verdicts({ id: 1, kind: 'application' }, ...[2, 3, 4, 5, 6, 7, 8].map((id) => ({ id, kind: 'drop' })))));
+
+    await tick();
+
+    expect(model.requests).toHaveLength(1);
+    expect(subjects(sent)).toEqual(['Subject: S1']);
+    expect(await store.getMailCursor('INFO_DE')).toEqual({ uidValidity: 5n, lastUid: 8n, failedUids: {}, owedAfter: 0n });
+
+    release();
+    model.script(text(verdicts({ id: 9, kind: 'application' })));
+    await tick();
+    expect(model.requests).toHaveLength(2);
+    expect(subjects(sent)).toEqual(['Subject: S1', 'Subject: S9']);
+  });
+
+  it('logs what a held batch sorted and what still waits, not the batch as covered', async () => {
+    const mails: Record<number, MailText> = {};
+    for (let uid = 1; uid <= 10; uid += 1) mails[uid] = mail({ subject: `S${uid}` });
+    const { tick, model, options, logs } = setup(mails, { execBudgetUsd: 1 });
+    holdPoolBetweenChunks(options);
+    model.script(text(verdicts(...[1, 2, 3, 4, 5, 6, 7, 8].map((id) => ({ id, kind: 'drop' })))));
+
+    await tick();
+
+    const lines = logs.map((line) => JSON.parse(line) as { event?: string });
+    expect(lines.filter((line) => line.event === 'mail_alerts')).toEqual([]);
+    const held = lines.filter((line) => line.event === 'mail_alerts_budget_held');
+    expect(held).toHaveLength(1);
+    expect(held[0]).toMatchObject({ label: 'INFO_DE', covered: 10, classified: 8, waiting: 2 });
   });
 
   it('spends the mail budget by Berlin month: December spend is spent at 23:30 on 31 December and gone at 00:00 on 1 January', async () => {

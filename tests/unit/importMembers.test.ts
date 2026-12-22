@@ -218,6 +218,17 @@ describe('importMembers', () => {
     expect(await store.findRegisterPeople({ limit: 10 })).toHaveLength(1);
   });
 
+  it('counts no update for a renamed profile whose Telegram entry has an email', async () => {
+    const store = await seededStore();
+    await store.insertRegisterPerson({ name: 'Rowan Before', telegramId: 9101, telegramUsername: 'rowan_f', email: 'rowan@example.org', source: 'telegram', now: NOW });
+
+    const preview = await importMembers(options(store, true));
+    await importMembers(options(store, false));
+
+    expect(preview.updatedPeople).toBe(0);
+    expect((await store.findRegisterPersonByContact({ telegramId: 9101 }))!.name).toBe('Rowan Before');
+  });
+
   it('simulates earlier rows of the same run: two rows for one person and name count as one new and one update', async () => {
     const store = await seededStore();
     const entries = [

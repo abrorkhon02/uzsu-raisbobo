@@ -9,7 +9,7 @@ import { formatDayMonth } from '../reminders/dates';
 import { safeUrl } from '../reminders/html';
 import type { ActionLogEntry, PendingAction, Store } from '../store/types';
 import { escapeHtml, singleLine, truncate } from '../text';
-import { parsePayload, type ActionPayload, type CardNote, type CardState, type ExecutionResult, type FoundNote, type IssuesItemResult, type LinearNote, type BatchPayload, type BatchStep, stepPayload } from '../tools/actions';
+import { type ActionPayload, type CardNote, type CardState, type ExecutionResult, type FoundNote, type IssuesItemResult, type LinearNote, type BatchPayload, type BatchStep, stepPayload } from '../tools/actions';
 import type { BatchPage, BatchResult, ShownResult } from './batchPages';
 import { failedIds, foundNote, LinearRejection, writeGate, writeIdsFor, type AskerRole, type WriteGateDeps, type WriteIds } from './linearWrites';
 
@@ -221,8 +221,10 @@ function buttonTarget(step: BatchStep, result?: IssuesItemResult): string {
 }
 
 /** The dependencies of one linear_batch card run. */
-export interface UpdateIssuesDeps extends WriteGateDeps {
+export interface UpdateIssuesDeps extends WriteGateDeps, CancelDeps {
   dispatched: Set<string>;
+  /** The stored row while it is still running with a payload, else null; a failed read marks the card as unsent, so it is asked only before the first step. */
+  currentRun: (id: string) => Promise<PendingAction | null>;
   /** Runs one step's change; `authorize` is asked as the last step before every write to Linear. */
   execute: (linear: LinearClient, payload: ActionPayload, authorize: Authorize) => Promise<ExecutionResult>;
   /** The result pages of a card of several pages, rendered before its row is finished; null for a card of one page. */
@@ -252,19 +254,25 @@ export function withOfficerLock<T>(telegramUserId: number, work: () => Promise<T
   return officerLocks.run(`officer:${telegramUserId}`, work);
 }
 
-/** The store, clock and logger a silent cancel needs. */
+/** What a silent cancel needs. */
 export interface CancelDeps {
   store: Store;
   clock: Clock;
   logger: Logger;
+  /** Notes that this action sent nothing although its row stays running, so recovery does not log it as possibly sent. */
+  markUnsent: (id: string) => void;
 }
 
-/** Ends a card silently as cancelled with no Linear write and no card edit: state, cleared payload and one audit row. */
+/**
+ * Ends a card silently as cancelled with no card edit: state, cleared payload and one audit row. Only for a run that
+ * sent nothing: a row whose end cannot be stored is marked as unsent.
+ */
 export async function dropCancelled(deps: CancelDeps, row: PendingAction, identifier: string | null): Promise<void> {
   try {
     await deps.store.finishPending(row.id, 'cancelled', deps.clock());
   } catch (error) {
     logError(deps.logger, error, 'pending_finish_failed');
+    deps.markUnsent(row.id);
   }
   try {
     await deps.store.clearPayload(row.id);
@@ -336,17 +344,6 @@ async function finishRow(
 
 type IssuesOutcome = 'done' | 'failed' | 'interrupted' | 'cancelled' | 'dropped';
 
-/** The stored row while it is still running with a payload; false otherwise or when it cannot be read. */
-async function stillRunning(deps: Pick<UpdateIssuesDeps, 'store' | 'logger'>, id: string): Promise<boolean> {
-  try {
-    const current = await deps.store.getPending(id);
-    return current?.state === 'running' && parsePayload(current.payload) !== null;
-  } catch (error) {
-    logError(deps.logger, error, 'pending_read_failed');
-    return false;
-  }
-}
-
 /**
  * Runs a confirmed linear_batch card step by step, in order. Each step runs
  * as its own single-change payload (create_issue, update_issue or
@@ -406,7 +403,7 @@ async function applyStepsInOrder(
   role: AskerRole,
 ): Promise<{ outcome: IssuesOutcome; results: IssuesItemResult[] }> {
   const { clock, logger } = deps;
-  if (role === 'officer' && !(await stillRunning(deps, row.id))) {
+  if (role === 'officer' && (await deps.currentRun(row.id)) === null) {
     logger.info({ event: 'action_dropped_not_running', kind: payload.kind }, 'action dropped, no longer running');
     return { outcome: 'dropped', results: [] };
   }

@@ -427,7 +427,7 @@ describe('cancel_meeting', () => {
     const r = await rig();
     const row = await schedule(r, TG.member);
     await ask(r.h, TG.member, 'cancel_meeting', { meeting: 'Planning' });
-    expect(lastCard(r.h, TG.member).text).toBe('Cancel a meeting\n\nPlanning\n2026-11-09 10:00 Berlin time · 60 minutes\nInvitees: anna@example.com');
+    expect(lastCard(r.h, TG.member).text).toBe('Cancel a meeting\n\nPlanning\n2026-11-09 10:00 Berlin time · 60 minutes\nInvitees: a guest outside the register');
     expect(r.google.deletedEvents).toEqual([]);
     await r.h.press(TG.member, lastCard(r.h, TG.member), DO_IT);
 
@@ -1178,19 +1178,46 @@ describe('invitees by name', () => {
     expect(parsed(await ask(r.h, TG.amina, 'create_meeting', asked))).toEqual({ status: 'awaiting_confirmation' });
   });
 
-  it('shows register names on a cancel card in a group and in a member\'s private chat, and the address of anyone not in the register', async () => {
+  it('invites nobody by a name that a person with a card-given email took over by renaming their Telegram profile', async () => {
+    const r = await rig();
+    const rename = (firstName: string) =>
+      r.h.rawStore.recordGroupMembership({ chatId: GROUP_ID, telegramId: 8001, status: 'member', source: 'join', at: r.h.now.value, profile: { firstName }, allowNewPerson: true });
+    await rename('Sardor Example');
+    await ask(r.h, TG.amina, 'update_person', { person: 'Sardor Example', email: 'sardor@example.org' });
+    await r.h.press(TG.amina, lastCard(r.h, TG.amina), DO_IT);
+    await rename('Malika Example');
+
+    const other = await ask(r.h, TG.amina, 'create_meeting', { title: 'Leads', start: START, invitees: ['Malika Example'] });
+    const own = await ask(r.h, TG.amina, 'create_meeting', { title: 'Leads', start: START, invitees: ['Sardor Example'] });
+
+    expect(parsed(other).error).toContain('"Malika Example"');
+    expect(parsed(own)).toEqual({ status: 'awaiting_confirmation' });
+    expect(lastCard(r.h, TG.amina).text).toContain('Invitees: Sardor Example (sardor@example.org)');
+  });
+
+  it('shows register names on a cancel card in a group and in a member\'s private chat, and no address of a guest outside the register', async () => {
     const r = await rig();
     await seedPeople(r.h);
     await askInGroup(r.h, TG.amina, GROUP_ID, 'create_meeting', { title: 'Leads', start: START, invitees: ['Timur', 'outside@example.com'] });
     await r.h.press(TG.amina, r.h.tg.cardsIn(GROUP_ID).at(-1)!, DO_IT);
     await askInGroup(r.h, TG.amina, GROUP_ID, 'cancel_meeting', { meeting: 'Leads' });
-    expect(r.h.tg.cardsIn(GROUP_ID).at(-1)!.text).toBe('Cancel a meeting\n\nLeads\n2026-11-09 10:00 Berlin time · 60 minutes\nInvitees: Timur, outside@example.com');
+    expect(r.h.tg.cardsIn(GROUP_ID).at(-1)!.text).toBe('Cancel a meeting\n\nLeads\n2026-11-09 10:00 Berlin time · 60 minutes\nInvitees: Timur, a guest outside the register');
 
     const row = await schedule(r, TG.member, { title: 'Planning', invitees: ['Lola Nazarova'] });
     await ask(r.h, TG.member, 'cancel_meeting', { meeting: 'Planning' });
     expect(lastCard(r.h, TG.member).text).toBe('Cancel a meeting\n\nPlanning\n2026-11-09 10:00 Berlin time · 60 minutes\nInvitees: Lola');
     await r.h.press(TG.member, lastCard(r.h, TG.member), DO_IT);
     expect(r.google.deletedEvents).toEqual([row.eventId]);
+  });
+
+  it('counts several guests outside the register together, after the names, on a cancel card in a group', async () => {
+    const r = await rig();
+    await seedPeople(r.h);
+    await askInGroup(r.h, TG.amina, GROUP_ID, 'create_meeting', { title: 'Leads', start: START, invitees: ['one@example.com', 'Timur', 'two@example.com'] });
+    await r.h.press(TG.amina, r.h.tg.cardsIn(GROUP_ID).at(-1)!, DO_IT);
+    await askInGroup(r.h, TG.amina, GROUP_ID, 'cancel_meeting', { meeting: 'Leads' });
+
+    expect(r.h.tg.cardsIn(GROUP_ID).at(-1)!.text).toBe('Cancel a meeting\n\nLeads\n2026-11-09 10:00 Berlin time · 60 minutes\nInvitees: Timur, 2 guests outside the register');
   });
 
   it('shows "Name (email)" on a cancel card to leadership in a private chat', async () => {

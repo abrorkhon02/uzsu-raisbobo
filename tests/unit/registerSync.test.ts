@@ -6,6 +6,8 @@ const person = (over: Partial<RegisterSyncPerson> & { id: string }): RegisterSyn
   telegramId: null,
   telegramUsername: null,
   linearId: null,
+  email: null,
+  role: null,
   source: 'card',
   ...over,
 });
@@ -140,6 +142,24 @@ describe('planRegisterSync', () => {
       telegramId: 5001,
       profile: { firstName: 'Renamed', lastName: 'Mine', username: 'new_handle' },
       allowNewPerson: false,
+      existing,
+      usernameHolder: null,
+      nameHolderIds: [],
+    });
+
+    expect(action).toEqual({ action: 'update', targetId: 'mine-1', name: null, username: 'new_handle', clearUsernameId: null });
+  });
+
+  it.each([
+    ['an email', { email: 'mine@example.org' }],
+    ['a role', { role: 'Event lead' }],
+  ])('keeps the name of a Telegram entry that has %s and still follows its username', (_, given) => {
+    const existing = person({ id: 'mine-1', name: 'Mine', telegramId: 5001, telegramUsername: 'old_handle', source: 'telegram', ...given });
+
+    const action = planRegisterSync({
+      telegramId: 5001,
+      profile: { firstName: 'Someone', lastName: 'Else', username: 'new_handle' },
+      allowNewPerson: true,
       existing,
       usernameHolder: null,
       nameHolderIds: [],

@@ -625,7 +625,7 @@ export interface RegisterChange {
   personId: string | null;
   /** The values to write; a null clears the field. */
   after: Partial<RegisterFields>;
-  /** The values the card showed; the change applies only while the entry still holds them. */
+  /** The values the card showed, for an existing entry its name among them; the change applies only while the entry still holds them. */
   before: Partial<RegisterFields>;
   updatedBy: number;
   now: Date;
@@ -798,8 +798,11 @@ export interface Store extends ReminderStore {
   claimPending(id: string, now: Date): Promise<boolean>;
   /** running -> done | failed | cancelled. The payload is cleared by `clearPayload`, in its own step. */
   finishPending(id: string, outcome: 'done' | 'failed' | 'cancelled', now: Date): Promise<void>;
-  /** running -> interrupted, clearing the payload; true when this call changed it. */
-  interruptPending(id: string, now: Date): Promise<boolean>;
+  /**
+   * running -> interrupted, clearing the payload and writing the `audit` rows in the order given, all or nothing; true
+   * when this call changed the action. Otherwise no row is written.
+   */
+  interruptPending(id: string, now: Date, audit?: readonly ActionLogEntry[]): Promise<boolean>;
   /** Running actions claimed at or before `cutoff`, or with no stored claim time. */
   runningClaimedBefore(cutoff: Date): Promise<PendingAction[]>;
   /** Drops the payload of an action, since it can hold comment or issue text. */
@@ -843,8 +846,8 @@ export interface Store extends ReminderStore {
    */
   openWriteId(query: { telegramUserId: number; writeKey: string; since: Date }): Promise<string | null>;
   /**
-   * The step (null for a single card) of every audit row that holds the outcome of a run of this card: done, failed,
-   * unconfirmed or interrupted. A refused press is no outcome of a run.
+   * The step (null for a row about the whole card) of every audit row that holds the outcome of a run of this card:
+   * done, failed, unconfirmed, interrupted or cancelled. A refused press is no outcome of a run.
    */
   loggedSteps(actionId: string): Promise<(number | null)[]>;
   recordUsage(entry: UsageEntry): Promise<void>;

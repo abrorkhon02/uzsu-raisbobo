@@ -17,6 +17,8 @@ export interface RegisterSyncPerson {
   telegramUsername: string | null;
   /** A Linear link: the register entry then decides an officer's Linear scope, so a username alone never claims it. */
   linearId: string | null;
+  email: string | null;
+  role: string | null;
   source: string;
 }
 
@@ -51,6 +53,14 @@ export type RegisterSyncAction =
       clearOwnUsername?: true;
     };
 
+/**
+ * Whether the entry is still only what its Telegram profile says. An email or a role was given to the person the entry
+ * named then, so from there on a profile rename must not turn it into someone else.
+ */
+function followsProfileName(person: RegisterSyncPerson): boolean {
+  return person.source === 'telegram' && person.email === null && person.role === null;
+}
+
 /** Decides what one profile event does to the register, without touching any store. */
 export function planRegisterSync(input: RegisterSyncInput): RegisterSyncAction {
   const { telegramId, profile, allowNewPerson, existing, usernameHolder, nameHolderIds } = input;
@@ -59,7 +69,7 @@ export function planRegisterSync(input: RegisterSyncInput): RegisterSyncAction {
 
   if (existing !== null) {
     const nameTaken = nameHolderIds.some((id) => id !== existing.id);
-    const updateName = existing.source === 'telegram' && name !== null && name !== existing.name && !nameTaken ? name : null;
+    const updateName = followsProfileName(existing) && name !== null && name !== existing.name && !nameTaken ? name : null;
     let updateUsername: string | null = null;
     let clearUsernameId: string | null = null;
     let clearOwnUsername = false;

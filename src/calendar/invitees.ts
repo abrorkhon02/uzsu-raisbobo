@@ -2,7 +2,7 @@ import { formsOf, holdersOf, knownPeople, teamMembersOf, tellApart, type KnownPe
 import type { RegisterCountry, RegisterPerson, Store } from '../store/types';
 import { chatRoster, NAMED_CHAT_PROBLEMS, resolveNamedChat, type NamedChatContext } from '../membership/namedChat';
 import { nameWords } from '../text';
-import { checkEmails } from './meetings';
+import { checkEmails, OUTSIDE_GUEST } from './meetings';
 
 /**
  * Meeting invitees given by name. An entry is an email address, "me", a Telegram @username, a structure group
@@ -313,15 +313,16 @@ function samePerson(a: KnownPerson, b: KnownPerson): boolean {
 
 /**
  * What a card shows for each attendee of an existing meeting, in order: the name of the person whose address the
- * register holds ("Name (email)" when `showEmails`), else of everyone who typed it into the details form, else the
- * address itself.
+ * register holds ("Name (email)" when `showEmails`), else of everyone who typed it into the details form. An address
+ * nobody known has is shown itself when `showEmails`, else as `OUTSIDE_GUEST`.
  */
 export async function attendeeLabels(emails: readonly string[], showEmails: boolean, store: Pick<Store, 'findRegisterPersonByContact' | 'listMemberDetails'>): Promise<string[]> {
   const labels: string[] = [];
   for (const email of emails) {
     const entry = await store.findRegisterPersonByContact({ email });
     const name = entry === null ? (await store.listMemberDetails({ email })).map((form) => form.fullName).join(', ') : (await personOfEntry(entry, store)).name;
-    labels.push(name.trim() === '' ? email : showEmails ? `${name} (${email})` : name);
+    if (name.trim() === '') labels.push(showEmails ? email : OUTSIDE_GUEST);
+    else labels.push(showEmails ? `${name} (${email})` : name);
   }
   return labels;
 }

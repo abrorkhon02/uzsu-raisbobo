@@ -130,6 +130,8 @@ export async function importMembers(options: ImportMembersOptions): Promise<Impo
     telegramId: row.telegramId,
     telegramUsername: row.telegramUsername,
     linearId: row.linearId,
+    email: row.email,
+    role: row.role,
     source: row.source,
   });
   // A private snapshot of the register entries the preview touches, so later rows see what earlier ones did.
@@ -200,6 +202,8 @@ export async function importMembers(options: ImportMembersOptions): Promise<Impo
         telegramId: entry.id,
         telegramUsername: action.username,
         linearId: null,
+        email: null,
+        role: null,
         source: 'telegram',
       });
     } else if (action.action === 'attach') {

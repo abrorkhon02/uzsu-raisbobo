@@ -103,6 +103,15 @@ describe('a message for the development session', () => {
     expect(h.tg.textsTo(OWNER.id)).toEqual(['Passed on.']);
   });
 
+  it.each(['/dev@other_bot ship it', '/start@other_bot'])('ignores a reply to a "Dev: " message that starts with a command for another bot: %s', async (words) => {
+    await h.send(privateText(OWNER, words, repliedTo({ text: 'Dev: ship it now?' })));
+
+    expect(await devRows(h.rawStore)).toEqual([]);
+    expect(h.tg.textsTo(OWNER.id)).toEqual([]);
+    expect(h.model.requests).toHaveLength(0);
+    expect(await memoryTexts()).toEqual([]);
+  });
+
   it('stores a round video note as a video', async () => {
     const update = voiceMessage(OWNER, CHAT, { id: 'round', duration: 3 }, undefined, repliedTo({ text: 'Dev: show me' }), 'video_note');
 
@@ -168,6 +177,15 @@ describe('a message for the development session', () => {
 
   it('asks for the text of a bare /dev and stores nothing', async () => {
     await h.send(privateText(OWNER, '/dev'));
+
+    expect(await devRows(h.rawStore)).toEqual([]);
+    expect(h.tg.textsTo(OWNER.id)).toEqual(['Send /dev and your text in one message.']);
+  });
+
+  it('asks for the text of a bare /dev that replies to a sticker and stores nothing', async () => {
+    const sticker = { file_id: 'st', file_unique_id: 'st', type: 'regular', width: 512, height: 512, is_animated: false, is_video: false };
+
+    await h.send(privateText(OWNER, '/dev', repliedTo({ sticker }, OWNER)));
 
     expect(await devRows(h.rawStore)).toEqual([]);
     expect(h.tg.textsTo(OWNER.id)).toEqual(['Send /dev and your text in one message.']);

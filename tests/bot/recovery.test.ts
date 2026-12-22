@@ -71,6 +71,74 @@ describe('an action left running by a stopped process', () => {
     expect((await h.actionLog()).map((e) => e.outcome)).toEqual(['done']);
   });
 
+  it('stays running when its end cannot be stored, and ends with its audit row at the next sweep', async () => {
+    const { card, id } = await proposeDueDate();
+    await h.store.claimPending(id, h.now.value);
+    h.failStore('interruptPending', 1);
+
+    await h.app.recover();
+    expect(await h.store.getPending(id)).toMatchObject({ state: 'running' });
+    expect(await h.actionLog()).toEqual([]);
+
+    await h.advance(5 * MINUTE);
+    expect(await h.store.getPending(id)).toMatchObject({ state: 'interrupted', payload: {} });
+    expect((await h.actionLog()).map((e) => e.outcome)).toEqual(['unconfirmed']);
+    expect(h.tg.message(TG.amina.id, card.messageId)).toMatchObject({ text: INTERRUPTED, buttons: [] });
+  });
+
+  it.each([
+    ['one change', 'set_due_date', { identifier: 'OPS-12', due_date: '2026-11-30' }],
+    ['a batch', 'linear_batch', { steps: [{ action: 'update', identifier: 'OPS-12', due_date: '2026-11-30' }, { action: 'create', team: 'OPS', title: 'Print posters' }] }],
+  ])('gets no second audit row when its run of %s ended as cancelled but could not store that', async (_, name, input) => {
+    h.model.script(tool(name, input), text('Card is up.'));
+    await h.send(privateText(TG.amina, 'please'));
+    const card = h.tg.cardsIn(TG.amina.id)[0]!;
+    const id = parseCallbackData(card.buttons[0]!.data!)!.id;
+    // Access ends between the press and the run.
+    h.onStore('claimPending', () => h.revoke(TG.amina));
+    h.failStore('finishPending', 1);
+    h.failStore('clearPayload', 1);
+    await h.press(TG.amina, card, '✅ Do it');
+    expect(await h.store.getPending(id)).toMatchObject({ state: 'running' });
+
+    await h.advance(5 * MINUTE);
+
+    expect(await h.store.getPending(id)).toMatchObject({ state: 'interrupted', payload: {} });
+    expect((await h.actionLog()).map((e) => e.outcome)).toEqual(['cancelled']);
+  });
+
+  const ONE_CHANGE = ['set_due_date', { identifier: 'OPS-12', due_date: '2026-11-30' }] as const;
+  const BATCH = ['linear_batch', { steps: [{ action: 'update', identifier: 'OPS-12', due_date: '2026-11-30' }, { action: 'update', identifier: 'OPS-13', due_date: '2026-11-30' }] }] as const;
+  it.each([
+    ['one change', 'before the run', 'claimPending', ONE_CHANGE],
+    ['a batch', 'before the run', 'claimPending', BATCH],
+    ['one change', 'right before the write', 'getPending', ONE_CHANGE],
+    ['a batch', 'right before the write', 'getPending', BATCH],
+  ] as const)('is never logged as possibly sent when access to %s lapsed %s and neither the end nor its audit row could be stored', async (_, __, method, [name, input]) => {
+    h.model.script(tool(name, input), text('Card is up.'));
+    await h.send(privateText(TG.amina, 'please'));
+    const card = h.tg.cardsIn(TG.amina.id)[0]!;
+    const id = parseCallbackData(card.buttons[0]!.data!)!.id;
+    let lapsed = false;
+    h.onStore(method, async () => {
+      if (lapsed || (method === 'getPending' && (await h.rawStore.getPending(id))?.state !== 'running')) return;
+      lapsed = true;
+      h.revoke(TG.amina);
+    });
+    h.failStore('finishPending', 1);
+    h.failStore('logAction', 1);
+    await h.press(TG.amina, card, '✅ Do it');
+    expect(lapsed).toBe(true);
+    expect(await h.rawStore.getPending(id)).toMatchObject({ state: 'running' });
+    expect(await h.actionLog()).toEqual([]);
+
+    await h.advance(5 * MINUTE);
+
+    expect(h.linear.mutations).toEqual([]);
+    expect(await h.rawStore.getPending(id)).toMatchObject({ state: 'interrupted' });
+    expect((await h.actionLog()).map((e) => e.outcome)).toEqual(['interrupted']);
+  });
+
   it('a press on an interrupted card changes nothing', async () => {
     const { card, id } = await proposeDueDate();
     await h.store.claimPending(id, h.now.value);
@@ -149,6 +217,39 @@ describe('an action this process is still running', () => {
     expect(h.linear.mutations).toEqual([]);
     expect(await h.store.getPending(id)).toMatchObject({ state: 'interrupted', payload: {} });
     expect(h.tg.message(TG.amina.id, card.messageId)).toMatchObject({ text: INTERRUPTED, buttons: [] });
+    expect((await h.actionLog()).map((e) => e.outcome)).toEqual(['interrupted']);
+  });
+
+  it.each(['loggedSteps', 'interruptPending'] as const)('is never logged as possibly sent when its claim was too old to start and %s failed once', async (method) => {
+    const { card, id } = await proposeDueDate();
+    const gate = holdBeforeDispatch(id);
+    await h.deliver(callback(TG.amina, card.chatId, card.buttons[0]!.data!, card.messageId));
+    await gate.atCheck;
+    h.now.value = new Date(h.now.value.getTime() + 11 * MINUTE);
+    h.failStore(method, 1);
+    gate.release();
+    await h.app.idle();
+    expect(await h.store.getPending(id)).toMatchObject({ state: 'running' });
+
+    await h.advance(MINUTE);
+
+    expect(h.linear.mutations).toEqual([]);
+    expect(await h.store.getPending(id)).toMatchObject({ state: 'interrupted', payload: {} });
+    expect((await h.actionLog()).map((e) => e.outcome)).toEqual(['interrupted']);
+  });
+
+  it('is never logged as possibly sent when its run ended on a failed read of its row', async () => {
+    const { card, id } = await proposeDueDate();
+    h.onStore('getPending', async () => {
+      if ((await h.rawStore.getPending(id))?.state === 'running') throw new Error('store down');
+    });
+    await h.press(TG.amina, card, '✅ Do it');
+    h.onStore('getPending', null);
+    expect(await h.store.getPending(id)).toMatchObject({ state: 'running' });
+
+    await h.advance(5 * MINUTE);
+
+    expect(h.linear.mutations).toEqual([]);
     expect((await h.actionLog()).map((e) => e.outcome)).toEqual(['interrupted']);
   });
 

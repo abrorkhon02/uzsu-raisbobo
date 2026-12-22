@@ -163,6 +163,19 @@ describe('the mail watch', () => {
     ]);
   });
 
+  it('prunes its slot rows older than 30 days and keeps recent and other job rows', async () => {
+    const { watch, store } = setup({ now: MORNING, clients: new Map([['IT', itClient()]]), mailboxes: [IT] });
+    const daysAgo = (days: number, ms = 0): Date => new Date(MORNING.getTime() - days * 24 * 60 * 60 * 1000 - ms);
+    await store.claimJobRun('mail:2026-10-09@07:IT', daysAgo(30, 1));
+    await store.claimJobRun('mail:2026-10-09@07:HR', daysAgo(30));
+    await store.claimJobRun('mail-alerts:IT:1000', daysAgo(40));
+    await store.claimJobRun('brief:2026-10-01:7001', daysAgo(40));
+
+    await runMailWatchTick({ ...watch, mailboxes: [] });
+
+    expect([...store.jobRuns.keys()].sort()).toEqual(['brief:2026-10-01:7001', 'mail-alerts:IT:1000', 'mail:2026-10-09@07:HR']);
+  });
+
   it('advances the cursor after a successful run and reads from it next time', async () => {
     const client = itClient();
     const { watch, store, model } = setup({ now: MORNING, clients: new Map([['IT', client]]) });

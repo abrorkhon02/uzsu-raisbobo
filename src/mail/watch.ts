@@ -24,6 +24,9 @@ export const MAIL_WATCH_INTERVAL_MS = 5 * 60 * 1000;
 export const DEFAULT_MAIL_WATCH_HOURS: readonly number[] = [7, 18];
 
 const DAY_MS = 24 * 60 * 60 * 1000;
+/** Slot rows older than this are no longer claimed by any run and are pruned, as those of the alerts are. */
+const MAIL_JOB_TTL_MS = 30 * DAY_MS;
+const MAIL_JOB_PREFIX = 'mail:';
 
 export interface MailWatchOptions {
   mailboxes: readonly Mailbox[];
@@ -53,7 +56,7 @@ export function mailWatchSlot(date: string, hour: number): string {
 
 /** The claim key of one mailbox in one slot. */
 export function mailJobKey(date: string, hour: number, label: string): string {
-  return `mail:${mailWatchSlot(date, hour)}:${label}`;
+  return `${MAIL_JOB_PREFIX}${mailWatchSlot(date, hour)}:${label}`;
 }
 
 /**
@@ -69,6 +72,9 @@ export async function runMailWatchTick(options: MailWatchOptions): Promise<boole
   const now = options.clock();
   const date = berlinDate(now);
   const hour = berlinHour(now);
+  await options.store
+    .pruneJobRuns(MAIL_JOB_PREFIX, new Date(now.getTime() - MAIL_JOB_TTL_MS))
+    .catch((error: unknown) => logError(options.logger, error, 'mail_watch_prune_failed'));
   const hours = [...new Set(options.hours ?? DEFAULT_MAIL_WATCH_HOURS)].sort((a, b) => a - b);
   let ran = false;
   for (const slotHour of hours) {

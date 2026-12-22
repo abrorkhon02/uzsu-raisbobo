@@ -168,8 +168,10 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     return this.transition(id, (r) => r.state === 'pending' && r.expiresAt > now, { state: 'running', claimedAt: now });
   }
 
-  interruptPending(id: string, now: Date): Promise<boolean> {
-    return this.transition(id, (r) => r.state === 'running', { state: 'interrupted', resolvedAt: now, payload: {} });
+  async interruptPending(id: string, now: Date, audit: readonly ActionLogEntry[] = []): Promise<boolean> {
+    const ended = await this.transition(id, (r) => r.state === 'running', { state: 'interrupted', resolvedAt: now, payload: {} });
+    if (ended) this.actionLog.push(...audit.map((entry) => ({ ...entry })));
+    return ended;
   }
 
   runningClaimedBefore(cutoff: Date): Promise<PendingAction[]> {
@@ -257,7 +259,7 @@ export class MemoryStore extends MemoryReminderStore implements Store {
   }
 
   loggedSteps(actionId: string): Promise<(number | null)[]> {
-    const rows = this.actionLog.filter((e) => e.actionId === actionId && ['done', 'failed', 'unconfirmed', 'interrupted'].includes(e.outcome));
+    const rows = this.actionLog.filter((e) => e.actionId === actionId && ['done', 'failed', 'unconfirmed', 'interrupted', 'cancelled'].includes(e.outcome));
     return Promise.resolve(rows.map((e) => e.step ?? null));
   }
 
@@ -1154,6 +1156,8 @@ export class MemoryStore extends MemoryReminderStore implements Store {
       telegramId: person.telegramId,
       telegramUsername: person.telegramUsername,
       linearId: person.linearId,
+      email: person.email,
+      role: person.role,
       source: person.source,
     });
     const existingRow = [...this.register.values()].find((p) => p.telegramId === telegramId);
