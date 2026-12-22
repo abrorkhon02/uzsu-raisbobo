@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { MAX_DETAILS_CHARS } from '../../src/format/answer';
 import { guideText, introDetails, offeredToolNames } from '../../src/model/guide';
-import { MEMBER_PROMPT, MEMBER_REMINDER_PROMPT, REMINDER_PROMPT, SYSTEM_PROMPT, memberPreamble, memberSystemBlocks, modelJoke, preamble, systemBlocks } from '../../src/model/prompt';
+import { MEMBER_PROMPT, SYSTEM_PROMPT, memberPreamble, memberSystemBlocks, modelJoke, preamble, systemBlocks } from '../../src/model/prompt';
 
 
 const FULL = { notion: true, mail: ['IT'] };
@@ -167,14 +167,6 @@ describe('the introduction details', () => {
     expect(html).toContain('• Recall the chats I am in, up to 180 days back: <i>"What did we decide on the venue?"</i>');
     expect(html).toContain('• Forget a message of yours, the one you reply to: <i>"Forget this."</i>');
     expect(html).not.toContain('Save a decision or fact');
-  });
-});
-
-describe('prompt rules: reminders in a private chat', () => {
-  it('tells both tiers to say nothing about pressing Start when asked in a private chat', () => {
-    for (const prompt of [REMINDER_PROMPT, MEMBER_REMINDER_PROMPT]) {
-      expect(prompt).toContain('so say nothing about starting or pressing Start; asked in a group, say it will come by private message');
-    }
   });
 });
 

@@ -245,6 +245,8 @@ export interface ChatContextRow {
   bot: boolean;
   /** A confirmation card among the bot's rows. */
   card: boolean;
+  /** What became of that card's action; absent once the action's row is purged, a day after it ended. */
+  cardState?: PendingState;
   /** The answer page one of the bot's rows links to; absent when it links to none. */
   pageId?: string;
   /** The access rank of one of the bot's answers; null on a row written before ranks, absent on a person's row. */

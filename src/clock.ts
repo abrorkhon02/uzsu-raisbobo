@@ -95,6 +95,23 @@ export function berlinDateTime(instant: Date): string {
   return `${p.year}-${two(p.month)}-${two(p.day)} ${two(p.hour)}:${two(p.minute)}`;
 }
 
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] as const;
+
+const londonFormatter = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/London', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+
+/**
+ * An instant as people read it on a card: "22 Dec 2026, 18:27 Berlin". With `uk` the time in the UK stands beside it:
+ * "22 Dec 2026, 18:27 Berlin (17:27 UK)". The two clocks are an hour apart all year; shortly after a Berlin midnight
+ * the UK is still on the day before, and the note says so.
+ */
+export function cardDateTime(instant: Date, uk = false): string {
+  const p = berlinParts(instant);
+  const two = (n: number): string => String(n).padStart(2, '0');
+  const berlin = `${p.day} ${MONTHS[p.month - 1]} ${p.year}, ${two(p.hour)}:${two(p.minute)} Berlin`;
+  if (!uk) return berlin;
+  return `${berlin} (${londonFormatter.format(instant)} UK${p.hour === 0 ? ', the day before' : ''})`;
+}
+
 /** Berlin time of day and UTC offset of an instant, as "HH:MM, UTC+01:00". */
 export function berlinClockLabel(instant: Date): string {
   const p = berlinParts(instant);
