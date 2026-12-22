@@ -368,9 +368,10 @@ bursts alike.
   A follow-up runs as an ordinary turn, and its answer is always sent, when it
   carries a forward, a recording or file that is not the asker's own, a reply or
   quote of anyone other than the asker or Rais, a quote from another chat, a
-  status reply, or when the earlier exchange itself was not trusted. Earlier chat
-  history and tool results are not checked, so at worst one follow-up goes
-  unanswered. A follow-up that replies to a message is its own turn and is never
+  status reply, or when the earlier exchange itself was not trusted. An exchange in
+  which a tool opened a file (`open_chat_file`, `read_google_file`) is not trusted.
+  Earlier chat history and other tool results are not checked, so at worst one
+  follow-up goes unanswered. A follow-up that replies to a message is its own turn and is never
   merged with the follow-ups around it; an ordinary turn that arrives while
   follow-ups wait runs after them, and later follow-ups wait behind it. At most 20 follow-ups wait
   behind one running turn (the oldest are let go), the kept exchange holds the
@@ -812,7 +813,7 @@ access rule), `src/summaries/chatSummaries.ts` (target, roles, material) and
 - Member calls (the member tier): always `claude-haiku-5-5` at effort `low`,
   never the strong model. `max_tokens` is the register's `maxAnswerTokens`
   (default 600, at most 600). At most 2 tool rounds, so up to 3 model calls for
-  one counted request. The member fact sheet is `config/knowledge.members.md`; it is read only
+  one counted request; the first round that opens a file with `open_chat_file` is not counted, which makes it 4. The member fact sheet is `config/knowledge.members.md`; it is read only
   with the access register (the member tier needs it), so without the register
   an invalid or oversized sheet does not stop the start. A daily cap per Telegram id (`dailyRequests`, default 200, 1 to 200) is taken
   before the first call. The daily cap is a fairness limit; the USD 50 monthly pool stays the spend ceiling. The member system prompt (`MEMBER_PROMPT`) tells
@@ -1301,7 +1302,7 @@ A person asks Rais, in their private chat on Telegram, about a file posted in a 
 - A file that cannot be had gets one fixed line and no summary: message deleted, forwarding forbidden, Rais no longer in the group, Telegram failure (a forward is never repeated after a 429), over the size or page limit, unreadable type.
 - Recent files: per private conversation up to 5 files (opened from a group, or sent or forwarded by the person) stay in process memory for one hour, for at most 500 conversations. A later message uses them without a reply and without a second forward.
 - A page made from such an answer stores the source chat (`answer_pages.source_chat_ids`, additive and nullable) and opens only for a reader who may read that chat, including the page of a follow-up and a page made by Post to chat. Posting such a page needs the same access.
-- A follow-up typed while the answer is made is framed against that answer only while the asker may still read the source chat, and carries the source chat on.
+- A follow-up typed while an answer is made from a file that `open_chat_file` or `read_google_file` brought in is an ordinary turn: it is not framed against that answer, and its own answer is always sent.
 - Logs carry ids, kind, size and outcome, never a name, caption or content.
 
 Limits:
@@ -1310,6 +1311,9 @@ Limits:
 - A short answer (no page) keeps no source chat. Post to chat shows it to the target group on the person's own choice; the rank rule still applies.
 - Posting a page shows its summary to the whole target group, including members who cannot read the source chat; the full page stays closed to them.
 - A copy of the file that the person forwards to Rais again counts as their own file, with no source chat.
+- A later ordinary turn sees Rais's earlier answer in the recent messages of the private chat, also when it was drawn from a group's file, as it does after a forwarded file.
+- Web search stays offered after a group's file is opened, as it is with a forwarded file.
+- After a rollback to code without this feature, pages made from group files open without the check of the source chat.
 - A reply to the copy Rais forwarded is answered only while the file is in the recent list. After one hour or a restart the source chat of the copy is not known, the forward origin does not reliably name it, and Rais asks to find the file again. This applies to any message a bot forwarded into the private chat.
 
 ## Code questions

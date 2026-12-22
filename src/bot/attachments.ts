@@ -319,7 +319,7 @@ export function precheck(candidate: Candidate, deps: Pick<PrepareDeps, 'logger' 
 
 /** The size of a file as it came, from what the model gets of it: the characters of a text. */
 export function attachedBytes(file: AttachedFile): number {
-  return file.kind === 'text' ? file.text.length : Math.floor((file.data.length * 3) / 4);
+  return file.kind === 'text' ? file.text.length : Buffer.byteLength(file.data, 'base64');
 }
 
 /** Bytes the files of a turn declare: Telegram's size when it gives one, zero otherwise. */

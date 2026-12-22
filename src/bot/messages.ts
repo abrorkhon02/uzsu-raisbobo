@@ -751,7 +751,7 @@ interface Exchange {
   question: string;
   answer: string;
   at: number;
-  /** Everything the model saw in the turn was typed by the asker or written by the bot: no forward, and no file or outside text a tool brought in. */
+  /** Everything the model saw in the turn was typed by the asker or written by the bot: no forward, and no file a tool opened. */
   trusted: boolean;
   /** The rank the answer was given under; a follow-up at a lower rank never sees it. */
   rank: AnswerRank;
@@ -1496,7 +1496,7 @@ function rememberExchange(turn: Turn, question: string, answer: Reply | null): v
   turn.exchanges.delete(turn.key);
   const kept = truncate(turn.answered.join('\n'), EXCHANGE_ANSWER_CHARS);
   const screened = answer.code === true && withholdAnswer(kept) ? CODE_WITHHELD_NOTICE : kept;
-  turn.exchanges.set(turn.key, { question: truncate(question, EXCHANGE_QUESTION_CHARS), answer: screened, at: now, trusted: trustedForFollowUp(turn) && turn.facts.untrusted !== true, rank: turn.asker.rank });
+  turn.exchanges.set(turn.key, { question: truncate(question, EXCHANGE_QUESTION_CHARS), answer: screened, at: now, trusted: trustedForFollowUp(turn) && turn.facts.fileOpened !== true, rank: turn.asker.rank });
 }
 
 /** Drops the exchanges kept too long, then the oldest while the map is at its cap, so a new entry always fits. */

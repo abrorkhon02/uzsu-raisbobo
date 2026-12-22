@@ -199,6 +199,8 @@ export interface TurnFacts {
   onlyRepliedFiles?: true;
   /** Set once untrusted text (a public Google file, or the answer page a follow-up continues) is in the turn: later tools run as in a file turn. */
   untrusted?: boolean;
+  /** Set once a tool of the turn brought in the content of a file (open_chat_file, read_google_file): the turn's exchange is not trusted by a follow-up. */
+  fileOpened?: true;
   /**
    * The asker's own words in this turn: what they typed and the transcripts of their own voice messages, without the
    * replied-to message, forwards, files or tool results.
@@ -1214,6 +1216,7 @@ export class ToolRunner {
     if (opened.kind === 'attached') return ok({ status: 'already attached' });
     // From here on the turn holds someone else's file: the same limits as for a file a person forwards.
     turn.untrusted = true;
+    turn.fileOpened = true;
     turn.inviteEligible = false;
     closePings(turn.pings);
     return { ...ok({ status: 'opened', name: opened.name, notice: CHAT_FILE_NOTICE, ...(opened.note === undefined ? {} : { note: opened.note }) }), file: opened.file };
@@ -1982,6 +1985,7 @@ export class ToolRunner {
         closePings(context.turn?.pings);
         if (context.turn) {
           context.turn.untrusted = true;
+          context.turn.fileOpened = true;
           context.turn.inviteEligible = false;
         }
         return ok({ result: result.outcome, content: result.text ?? '' });

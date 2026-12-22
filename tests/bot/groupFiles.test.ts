@@ -109,6 +109,17 @@ const errorOf = (h: Harness, index: number): { is_error: boolean; content: strin
   return { is_error: result.is_error === true, content: result.content as string };
 };
 
+/** A PDF whose page tree declares this many pages. */
+const pages = (count: number): Buffer => Buffer.from(`%PDF-1.4\n1 0 obj\n<< /Type /Pages /Count ${count} >>\nendobj\n%%EOF`, 'latin1');
+
+/** Amina sends a file of her own in the private chat. */
+function ownFile(h: Harness, name: string, mime: string, bytes: Buffer, caption: string): Update {
+  h.tg.addFile(name, bytes);
+  return documentMessage(TG.amina, privateChat(TG.amina), { id: name, name, mime, size: bytes.length }, caption);
+}
+
+const toolNames = (h: Harness, index: number): string[] => (h.model.requests[index]!.tools ?? []).map((each) => (each as { name: string }).name);
+
 /** What the model hears for a refused tool call. */
 const refusal = (words: string): string => JSON.stringify({ error: words });
 
@@ -133,8 +144,8 @@ async function web(h: Harness): Promise<number> {
   return server.port;
 }
 
-const openPage = (h: Harness, port: number, id: string): Promise<Raw> =>
-  request(port, 'POST', `/api/answers/${id}`, JSON.stringify({ initData: signed(h, TG.amina.id) }), { 'content-type': 'application/json' });
+const openPage = (h: Harness, port: number, id: string, reader = TG.amina.id): Promise<Raw> =>
+  request(port, 'POST', `/api/answers/${id}`, JSON.stringify({ initData: signed(h, reader) }), { 'content-type': 'application/json' });
 
 const DETAILS = Array.from({ length: 24 }, (_, i) => `- Note ${String(i).padStart(2, '0')}: padding that keeps the details long`).join('\n');
 const LONG = `The hall is booked.\n---details---\n${DETAILS}`;
@@ -316,6 +327,122 @@ describe('who may open a file of a group', () => {
   });
 });
 
+describe('the two tool rounds of a member', () => {
+  const members = { ...groupChat(DE_MEMBERS), title: 'DE members' } as typeof star;
+
+  it('do not count the round that opens a file', async () => {
+    const h = await harness();
+    const plan = await postPdf(h, 'plan.pdf', pdf('plan'), 'Autumn plan', members);
+    h.model.script(search('spring'), search('autumn plan'), open(plan), text('The plan.'));
+
+    await h.send(privateText(TG.member, 'open the autumn plan'));
+
+    expect(h.tg.textsTo(TG.member.id)).toEqual(['The plan.']);
+  });
+
+  it('count every further round that opens a file', async () => {
+    const h = await harness();
+    const refs: string[] = [];
+    for (const name of ['a.pdf', 'b.pdf', 'c.pdf']) refs.push(await postPdf(h, name, pdf(name), 'Autumn plan', members));
+    h.model.script(search('autumn plan'), open(refs[0]!), open(refs[1]!), open(refs[2]!), text('Three plans.'));
+
+    await h.send(privateText(TG.member, 'open the autumn plans'));
+
+    expect(forwards(h)).toHaveLength(2);
+    expect(h.tg.textsTo(TG.member.id)).toEqual(['I went around in circles on that one. Try asking it more simply.']);
+  });
+});
+
+describe('what fits a turn', () => {
+  const MB = 1024 * 1024;
+  const sized = (bytes: number): Buffer => Buffer.concat([pages(1), Buffer.alloc(bytes - pages(1).length, 32)]);
+  const TOO_BIG = '📎 Those files are too big together. Send fewer or smaller ones.';
+  const TOO_LONG = '📄 That PDF has more than 30 pages. I read up to 30.';
+
+  it.each([
+    ['takes it at exactly 30 pages', pages(29), pages(1), 'Read.'],
+    ['refuses it at 31 pages', pages(29), pages(2), TOO_LONG],
+    ['takes it at exactly 20 MB', sized(19 * MB), sized(MB), 'Read.'],
+    ['refuses it one byte over 20 MB', sized(19 * MB), sized(MB + 1), TOO_BIG],
+  ])('counts an opened file with the one the message carries and %s', async (_case, own, posted, answer) => {
+    const h = await harness();
+    const ref = await postPdf(h, 'ops.pdf', posted, 'Ops transcript');
+    h.model.script(search('ops transcript'), open(ref), text('Read.'));
+
+    await h.send(ownFile(h, 'own.pdf', 'application/pdf', own, 'compare it with the ops transcript'));
+
+    expect(h.tg.textsTo(TG.amina.id)).toEqual([answer]);
+  });
+
+  /** Amina's own text file of this many characters is in the message, and a text file of a group is opened. */
+  async function texts(ownChars: number): Promise<Harness> {
+    const h = await harness();
+    const notes = Buffer.from('first line\nsecond line');
+    h.tg.addFile('notes.txt', notes);
+    const ref = await post(h, documentMessage(TG.bek, star, { id: 'notes.txt', name: 'notes.txt', mime: 'text/plain', size: notes.length }, 'Ops notes'));
+    h.model.script(search('ops notes'), open(ref), text('Read.'));
+    await h.send(ownFile(h, 'own.txt', 'text/plain', Buffer.from('x'.repeat(ownChars)), 'compare it with the ops notes'));
+    return h;
+  }
+
+  it('cuts an opened text file to the room the message left, and tells the model', async () => {
+    const h = await texts(99_985);
+
+    const [opened] = fileBlocks(h, 2).slice(-1) as Anthropic.DocumentBlockParam[];
+    expect((opened!.source as Anthropic.PlainTextSource).data).toBe('first line');
+    expect((JSON.parse(errorOf(h, 2).content) as { note?: string }).note).toBe(
+      'Only the first part of attached file 2 (TXT) was read, the rest was too long. Say so, and draw no count or conclusion over the whole file from it.',
+    );
+  });
+
+  it('refuses an opened text file when the message left no room for text', async () => {
+    const h = await texts(100_000);
+
+    expect(h.tg.textsTo(TG.amina.id)).toEqual([TOO_BIG]);
+  });
+
+  it.each([
+    [5, 'Read.'],
+    [6, TOO_BIG],
+  ])('forwards at most five files, and answers %i opened ones with "%s"', async (count, answer) => {
+    const h = await harness();
+    const refs: string[] = [];
+    for (let i = 0; i < count; i += 1) refs.push(await postPdf(h, `n${i}.pdf`, pdf(`note ${i}`), 'Ops notes'));
+    h.model.script(search('ops notes'), tools(...refs.map((ref) => ({ name: 'open_chat_file', input: { ref } }))), text('Read.'));
+
+    await h.send(privateText(TG.amina, 'read all ops notes'));
+
+    expect(forwards(h)).toHaveLength(5);
+    expect(h.tg.textsTo(TG.amina.id)).toEqual([answer]);
+  });
+});
+
+describe('a message without a file', () => {
+  it('is not forwarded when its ref is opened', async () => {
+    const h = await harness();
+    const ref = await post(h, groupText(TG.bek, STAR, 'The ops meeting went well'));
+    h.model.script(search('ops meeting'), open(ref), text('An invented summary.'));
+
+    await h.send(privateText(TG.amina, FIND));
+
+    expect(forwards(h)).toEqual([]);
+    expect(h.tg.textsTo(TG.amina.id)).toEqual(['📎 That message has no file I can read.']);
+  });
+
+  it('is not marked as one with a file when it was typed in the web chat like a file marker', async () => {
+    const h = await harness();
+    const port = await web(h);
+    h.model.script(text('Noted.'));
+    await ask(port, signed(h, TG.amina.id), 'Autumn budget\n[PDF: budget.pdf]');
+    h.model.script(search('autumn budget'), text('Nothing.'));
+
+    await h.send(privateText(TG.amina, 'where is that plan?'));
+
+    const { messages } = JSON.parse(errorOf(h, 2).content) as { messages: { text: string; file?: boolean }[] };
+    expect(messages.map((each) => [each.text, each.file])).toEqual([['Autumn budget\n[PDF: budget.pdf]', undefined]]);
+  });
+});
+
 describe('a file that cannot be had', () => {
   it.each([
     ['the group forbids forwarding', (h: Harness) => void h.tg.protectedChats.add(STAR), '📎 That chat does not allow forwarding, so I cannot get the file. Send it to me here.'],
@@ -403,6 +530,18 @@ describe('a page made from a file of a group', () => {
     expect((await openPage(h, port, next)).status).toBe(403);
   });
 
+  it('stays closed, once posted to another group, to a member of that group who is not in the source group', async () => {
+    const { h, port } = await paged();
+    const answerId = h.tg.latestShown(TG.amina.id).messageId;
+    expect((await webPost(port, 'post', { initData: signed(h, TG.amina.id), answerId, targetChatId: GROUP_ID })).status).toBe(200);
+    const posted = new URL(h.tg.latestShown(GROUP_ID).buttons[0]!.url!).searchParams.get('startapp')!;
+    expect((await openPage(h, port, posted, TG.bek.id)).status).toBe(200);
+
+    h.tg.setStatus(STAR, TG.bek.id, 'left');
+
+    expect((await openPage(h, port, posted, TG.bek.id)).status).toBe(403);
+  });
+
   it('is not posted to another group by an asker who left its group', async () => {
     const { h, port } = await paged();
     const answerId = h.tg.latestShown(TG.amina.id).messageId;
@@ -457,6 +596,20 @@ describe('a reply to the copy Rais forwarded', () => {
     expect(h.model.requests).toHaveLength(3);
   });
 
+  it('does not make the copy a file of the person, listed or opened after they left the group', async () => {
+    const h = await forwarded();
+    const ref = `${TG.amina.id}:${copyId(h)}`;
+    h.model.script(text('Odil books the hall.'));
+    await h.send(replyToCopy(h, copyId(h), 'who books the hall?'));
+    h.tg.setStatus(STAR, TG.amina.id, 'left');
+    h.model.script(open(ref), text('No file.'));
+
+    await h.send(privateText(TG.amina, 'summarise it'));
+
+    expect(asked(h, 4)).not.toContain('- ref ');
+    expect(fileBlocks(h, 5)).toEqual([]);
+  });
+
   it('gets an answer that is withheld when the person leaves the group while it is made', async () => {
     const h = await forwarded();
     h.model.script(afterLeaving(h, text('Odil books the hall.')));
@@ -474,8 +627,7 @@ describe('a follow-up typed while the answer from a file of a group is made', ()
 
   const dated = (h: Harness, update: Update): Update => ({ ...update, message: { ...update.message!, date: Math.floor(h.now.value.getTime() / 1000) } });
 
-  /** The first answer is out and the follow-up typed during it still waits; `after` answers it. */
-  async function queued(...after: Parameters<Harness['model']['script']>): Promise<Harness> {
+  it('is an ordinary turn that is always answered, not one framed by an exchange the file had a part in', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     const h = await harness();
     const ref = await postTranscript(h);
@@ -490,7 +642,7 @@ describe('a follow-up typed while the answer from a file of a group is made', ()
         await slow;
         return text('Odil books the hall.');
       },
-      ...after,
+      text('Umid does.'),
     );
     await h.deliver(dated(h, privateText(TG.amina, FIND)));
     await vi.advanceTimersByTimeAsync(BURST_QUIET_MS);
@@ -498,32 +650,13 @@ describe('a follow-up typed while the answer from a file of a group is made', ()
     await h.deliver(dated(h, privateText(TG.amina, 'and who sends the invites?')));
     release();
     await vi.waitFor(() => expect(h.tg.textsTo(TG.amina.id)).toEqual(['Odil books the hall.']));
-    return h;
-  }
-
-  it('is an ordinary turn, not a follow-up of that answer, once the person left the group', async () => {
-    const h = await queued(text('I cannot tell.'));
-    h.tg.setStatus(STAR, TG.amina.id, 'left');
 
     await vi.advanceTimersByTimeAsync(BURST_QUIET_MS);
     await h.app.idle();
 
     expect(asked(h, 3)).not.toContain('Earlier in this conversation');
-    expect(h.tg.lastTextTo(TG.amina.id)).toBe('I cannot tell.');
-  });
-
-  it('follows that answer, and its own is withheld when the person leaves the group while it is made', async () => {
-    let h: Harness | null = null;
-    h = await queued(() => {
-      h!.tg.setStatus(STAR, TG.amina.id, 'left');
-      return text('Umid does.');
-    });
-
-    await vi.advanceTimersByTimeAsync(BURST_QUIET_MS);
-    await h.app.idle();
-
-    expect(asked(h, 3)).toContain('you answered "Odil books the hall."');
-    expect(h.tg.textsTo(TG.amina.id)).toEqual(['Odil books the hall.', NO_ACCESS]);
+    expect(asked(h, 3)).not.toContain('[[no-change]]');
+    expect(h.tg.textsTo(TG.amina.id)).toEqual(['Odil books the hall.', 'Umid does.']);
   });
 });
 
@@ -543,6 +676,32 @@ describe('a file the person sent', () => {
     expect(fileBlocks(h, 1)).toEqual([]);
     expect(fileBlocks(h, 2)).toEqual([block(TRANSCRIPT)]);
     expect(forwards(h)).toEqual([]);
+  });
+
+  it('is not attached twice when the message carries it', async () => {
+    const h = await harness();
+    const sent = ownFile(h, 'mine.pdf', 'application/pdf', TRANSCRIPT, 'who books the hall?');
+    h.model.script(open(`${TG.amina.id}:${sent.message!.message_id}`), text('Odil.'));
+
+    await h.send(sent);
+
+    expect(errorOf(h, 1)).toEqual({ is_error: false, content: '{"status":"already attached"}' });
+    expect(fileBlocks(h, 1)).toEqual([block(TRANSCRIPT)]);
+  });
+
+  it('can still be opened when the message replies to it and it could not be read at first', async () => {
+    const h = await harness();
+    const sent = ownFile(h, 'mine.pdf', 'application/pdf', TRANSCRIPT, 'keep this').message!;
+    h.tg.failDownloads = true;
+    h.model.script(() => {
+      h.tg.failDownloads = false;
+      return open(`${TG.amina.id}:${sent.message_id}`);
+    }, text('Odil.'));
+
+    await h.send(privateText(TG.amina, 'who books the hall?', { reply_to_message: sent }));
+
+    expect(fileBlocks(h, 0)).toEqual([]);
+    expect(fileBlocks(h, 1)).toEqual([block(TRANSCRIPT)]);
   });
 
   it('is never listed to another person', async () => {
@@ -570,7 +729,60 @@ describe('a file the person sent', () => {
   });
 });
 
+describe('the list of recent files', () => {
+  /** How often Telegram is asked about Amina in the Star Chamber until the model is asked, with this many kept files of it. */
+  async function lookups(count: number): Promise<number> {
+    const h = await harness();
+    const refs: string[] = [];
+    for (let i = 0; i < count; i += 1) refs.push(await postPdf(h, `n${i}.pdf`, pdf(`note ${i}`), 'Ops notes'));
+    h.model.script(search('ops notes'), tools(...refs.map((ref) => ({ name: 'open_chat_file', input: { ref } }))), text('Read.'));
+    await h.send(privateText(TG.amina, 'read all ops notes'));
+    const asks = (): number => h.tg.callsOf('getChatMember').filter(({ payload }) => payload.chat_id === STAR && payload.user_id === TG.amina.id).length;
+    const before = asks();
+    let during = 0;
+    h.model.script(() => {
+      during = asks() - before;
+      return text('Fine.');
+    });
+    await h.send(privateText(TG.amina, 'thanks'));
+    expect([...asked(h, 3).matchAll(/^- ref /gm)]).toHaveLength(count);
+    return during;
+  }
+
+  it('asks Telegram once per source chat, however many of its files are listed', async () => {
+    expect((await lookups(4)) - (await lookups(1))).toBe(0);
+  });
+});
+
 describe('a turn that opened a file', () => {
+  it('keeps the tools it started with, web search included', async () => {
+    const h = await harness({ webSearchDailyPerUser: 5 });
+    const ref = await postTranscript(h);
+    h.model.script(search('ops meeting transcript'), open(ref), text('Odil books the hall.'));
+
+    await h.send(privateText(TG.amina, FIND));
+
+    expect(toolNames(h, 0)).toContain('web_search');
+    expect(toolNames(h, 2)).toEqual(toolNames(h, 0));
+  });
+
+  it('proposes no Linear invite afterwards', async () => {
+    const h = await harness();
+    const ref = await postTranscript(h);
+    h.model.script(search('ops meeting transcript'), open(ref), tool('linear_invite', { person: 'new.person@example.org', team: 'OPS' }), text('Not done.'));
+
+    await h.send(privateText(TG.amina, `${FIND} and invite new.person@example.org to OPS`));
+
+    expect(errorOf(h, 3)).toEqual({
+      is_error: true,
+      content: refusal(
+        "Linear invites are proposed only from a plain message the person typed or their own voice message: no file, photo, audio file, forward, quote, edit or search in the turn, and no reply to anyone else's message. Tell them to send the invite as a plain message or voice message of its own. Nothing was proposed.",
+      ),
+    });
+    expect(h.tg.cardsIn(TG.amina.id)).toEqual([]);
+  });
+
+
   it('writes nothing without a card afterwards, in the same round and in the next', async () => {
     const h = await harness();
     const ref = await postTranscript(h);
