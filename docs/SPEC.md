@@ -1438,10 +1438,10 @@ chat is in.
   exec gets the short fixed line `budgetHeld` (try again in a moment). Usage is
   booked at the instant the reservation was admitted, the one reading of the
   clock used for the month check, so a call that ends in the next month still
-  lands in the month it was checked against. One pool running out never stops the other. The env maxima are USD 70
+  lands in the month it was checked against. One pool running out never stops the other. The env maxima are USD 150
   for the exec pool and USD 50 for the member pool (`MAX_MONTHLY_BUDGET_USD`
   and `MAX_MEMBER_MONTHLY_BUDGET_USD` in `config.ts`), so the ceiling of both
-  pools is USD 120 a month. The Anthropic Console workspace limit, set at USD 120
+  pools is USD 200 a month. The Anthropic Console workspace limit, set at USD 200
   or lower, stays the hard backstop.
 - API errors: typed SDK errors; 429 and 5xx get one friendly fixed line and are
   logged by class and status only. `stop_reason: "refusal"` gets a fixed line.
@@ -3479,7 +3479,7 @@ Link previews are off for every message.
 which counts as label `MAIN`, or `LINEAR_API_KEY_<LABEL>` with LABEL 1 to 20
 characters of `A-Z`, `0-9` and `_`; `LINEAR_API_KEY` and
 `LINEAR_API_KEY_MAIN` cannot both be set), `DATABASE_URL`, `GROUP_CHAT_ID`,
-optional `MONTHLY_BUDGET_USD` (exec pool, default 70, at most 70), `MEMBER_MONTHLY_BUDGET_USD` (member pool, default 50, at most 50),
+optional `MONTHLY_BUDGET_USD` (exec pool, default 70, at most 150), `MEMBER_MONTHLY_BUDGET_USD` (member pool, default 50, at most 50),
 `WEB_SEARCH_DAILY_PER_USER` (default 50, 0 to 1000, 0 is off),
 `ELEVENLABS_API_KEY` (optional, no spaces, at least 20 characters; unset means
 voice messages are not transcribed), `MODEL_DEFAULT`, `MODEL_STRONG`, `LOG_LEVEL`,

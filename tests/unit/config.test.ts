@@ -42,10 +42,10 @@ describe('parseEnv', () => {
     expect(() => parseEnv({ ...VALID, WEB_SEARCH_DAILY_PER_USER: '2.5' })).toThrow(/WEB_SEARCH_DAILY_PER_USER: must be a whole number/);
   });
 
-  it('caps the exec pool at 70 USD and the member pool at 50 USD', () => {
-    expect(parseEnv({ ...VALID, MONTHLY_BUDGET_USD: '70' }).MONTHLY_BUDGET_USD).toBe(70);
+  it('caps the exec pool at 150 USD and the member pool at 50 USD', () => {
+    expect(parseEnv({ ...VALID, MONTHLY_BUDGET_USD: '150' }).MONTHLY_BUDGET_USD).toBe(150);
     expect(parseEnv({ ...VALID, MEMBER_MONTHLY_BUDGET_USD: '50' }).MEMBER_MONTHLY_BUDGET_USD).toBe(50);
-    expect(() => parseEnv({ ...VALID, MONTHLY_BUDGET_USD: '71' })).toThrow(/MONTHLY_BUDGET_USD: must be at most 70/);
+    expect(() => parseEnv({ ...VALID, MONTHLY_BUDGET_USD: '151' })).toThrow(/MONTHLY_BUDGET_USD: must be at most 150/);
     expect(() => parseEnv({ ...VALID, MEMBER_MONTHLY_BUDGET_USD: '51' })).toThrow(/MEMBER_MONTHLY_BUDGET_USD: must be at most 50/);
   });
 
