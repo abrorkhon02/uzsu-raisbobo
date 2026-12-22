@@ -112,14 +112,25 @@ describe('e-mail', () => {
     expect(await textOf('a.eml', mail('text/html; charset=utf-8', HTML))).toBe('Subject: Plan\n\nSeen.');
   });
 
-  it('reads the plain part of an e-mail that has its HTML too, without the hidden text', async () => {
+  it('reads an e-mail sent as plain text and HTML once, without the hidden text', async () => {
     const eml = mail('multipart/alternative; boundary=X', part('plain', 'Seen.'), part('html', HTML), '--X--');
     expect(await textOf('a.eml', eml)).toBe('Subject: Plan\n\nSeen.');
   });
 
   it('reads an HTML part that stands beside a plain part of its own, without its hidden text', async () => {
     const eml = mail('multipart/mixed; boundary=X', part('plain', 'First.'), part('html', HTML), '--X--');
-    expect(await textOf('a.eml', eml)).toBe('Subject: Plan\n\nFirst.\n\nSeen.');
+    expect(await textOf('a.eml', eml)).toBe('Subject: Plan\n\nFirst.\nSeen.');
+  });
+
+  it('reads a message and the list footer behind it once each, in order', async () => {
+    const both = ['--X', 'Content-Type: multipart/alternative; boundary=Y', '', part('plain', 'Anna, Bek').replace('--X', '--Y'), part('html', '<p>Anna, Bek</p>').replace('--X', '--Y'), '--Y--', ''].join('\r\n');
+    const eml = mail('multipart/mixed; boundary=X', both, part('plain', 'Footer.'), '--X--');
+    expect(await textOf('a.eml', eml)).toBe('Subject: Plan\n\nAnna, Bek\nFooter.');
+  });
+
+  it('reads the HTML of a message once when it has a line break before a new line', async () => {
+    const eml = mail('multipart/alternative; boundary=X', part('plain', 'Anna\r\nBek'), part('html', '<p>Anna<br/>\r\nBek</p>'), '--X--');
+    expect(await textOf('a.eml', eml)).toBe('Subject: Plan\n\nAnna\nBek');
   });
 
   it('reads the HTML of every part of an e-mail, without its hidden text', async () => {

@@ -444,7 +444,10 @@ export async function prepareFile(candidate: Exclude<Candidate, Still>, tier: 'e
   const claim: FileClaim = candidate.kind === 'text' ? claimOf(bytes, candidate.name) : candidate;
   const checked = await checkFile(claim, bytes, tier, deps);
   if ('reason' in checked) {
-    if (size === 0) return { line: line('fileFailed', pick) };
+    if (size === 0) {
+      logger.info({ event: 'file_refused', kind: claim.kind, reason: 'empty', bytes: 0 }, 'file refused');
+      return { line: line('fileFailed', pick) };
+    }
     switch (checked.reason) {
       case 'size':
         return tooBigLine(claim.kind, size, deps);

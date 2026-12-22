@@ -239,8 +239,8 @@ describe('uploading a file', () => {
 
     await uploaded(started, MEMBER, Buffer.from('a,b'), 'a.csv');
 
-    const lines = started.h.logs.map((line) => JSON.parse(line) as { msg: string }).filter((line) => line.msg.startsWith('file'));
-    expect(lines).toEqual([expect.objectContaining({ msg: 'file read', event: 'file_read', kind: 'text', format: 'CSV', bytes: 3, characters: 3, truncated: false })]);
+    const lines = started.h.logs.filter((line) => line.includes('"bytes"')).map((line) => JSON.parse(line) as object);
+    expect(lines).toEqual([expect.objectContaining({ event: 'chat_request', kind: 'text', format: 'CSV', bytes: 3, characters: 3, status: 200 })]);
   });
 
   it('writes one log line for a file it refuses', async () => {
@@ -248,8 +248,8 @@ describe('uploading a file', () => {
 
     await upload(started, MEMBER, Buffer.from('\n\n\n'), 'notes.txt');
 
-    const lines = started.h.logs.map((line) => JSON.parse(line) as { msg: string }).filter((line) => line.msg.startsWith('file'));
-    expect(lines).toEqual([expect.objectContaining({ msg: 'file refused', event: 'file_refused', kind: 'text', reason: 'empty', bytes: 3 })]);
+    const lines = started.h.logs.filter((line) => line.includes('"bytes"')).map((line) => JSON.parse(line) as object);
+    expect(lines).toEqual([expect.objectContaining({ event: 'chat_request', state: 'file_refused', reason: 'empty', bytes: 3, status: 422 })]);
   });
 
   it('keeps a text that mentions %PDF- after its first line as text', async () => {

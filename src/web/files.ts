@@ -234,15 +234,9 @@ async function admitUpload(deps: UploadDeps, userId: number, input: UploadInput,
   if (signal.aborted) return { kind: 'files_gone' };
   if (bytes === null) return { kind: 'bad_request', status: 400 };
   if ('reason' in bytes) return { kind: 'file_refused', refusal: bytes };
-  const claim = claimOf(bytes, sentName);
-  const checked = await checkFile(claim, bytes, tier === 'exec' ? 'exec' : 'member', { person: userId, logger: deps.logger, signal });
+  const checked = await checkFile(claimOf(bytes, sentName), bytes, tier === 'exec' ? 'exec' : 'member', { person: userId, logger: deps.logger, signal });
   if (signal.aborted) return { kind: 'files_gone' };
-  if ('reason' in checked) {
-    deps.logger.info({ event: 'file_refused', kind: claim.kind, reason: checked.reason, bytes: bytes.length }, 'file refused');
-    return { kind: 'file_refused', refusal: checked };
-  }
-  const found = checked.kind === 'text' ? { format: checked.format, characters: checked.text.length, truncated: checked.truncated } : {};
-  deps.logger.info({ event: 'file_read', kind: checked.kind, bytes: bytes.length, ...found }, 'file read');
+  if ('reason' in checked) return { kind: 'file_refused', refusal: checked };
   const name = fileLabel(sentName);
   deps.waiting.fill(upload, uploadedFile(checked, name, bytes));
   const file: FileFacts = {
