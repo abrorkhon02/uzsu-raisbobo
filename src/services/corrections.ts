@@ -1,0 +1,138 @@
+import type { PendingKind } from '../store/types';
+import { stepPayload, type ActionPayload } from '../tools/actions';
+
+// Which waiting card a new card corrects. Decided here from the two payloads and the asker's own words, never by the
+// model: a card takes the place of an earlier one when it writes everything the earlier one would, on the same target,
+// or when the asker's message is worded as a correction and the earlier turn left one waiting card of the same kind.
+
+/** One thing a card writes: what it is about, and which parts of it the card sets. */
+interface Write {
+  target: string;
+  parts: readonly string[];
+}
+
+/** A posted card that may still be corrected. */
+export interface PostedCard {
+  id: string;
+  messageId: number;
+  payload: ActionPayload;
+  /** The message the card answers: cards of one turn never replace each other. */
+  questionId: number;
+  postedAt: Date;
+}
+
+/** Two names or titles that differ only in case, spacing or punctuation are the same. */
+const plain = (text: string): string => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+
+const present = (fields: Record<string, unknown>): string[] => Object.entries(fields).flatMap(([name, value]) => (value === undefined ? [] : [name]));
+
+/** What a card writes, with `named` true for a new thing, which only its title identifies. Null when nothing identifies it. */
+function writesOf(payload: ActionPayload): { writes: Write[]; named: boolean } | null {
+  const one = (target: string, parts: readonly string[] = [], named = false): { writes: Write[]; named: boolean } => ({ writes: [{ target, parts }], named });
+  switch (payload.kind) {
+    case 'set_due_date':
+      return one(`issue:${payload.issueId}`, ['dueDate']);
+    case 'set_state':
+      return one(`issue:${payload.issueId}`, ['state']);
+    case 'assign':
+      return one(`issue:${payload.issueId}`, ['assignee']);
+    case 'update_issue': {
+      const { newTitle, stateId, dueDate, assigneeId, priority, addedLabelIds = [], removedLabelIds = [] } = payload;
+      const labels = [...addedLabelIds.map((id) => `+${id}`), ...removedLabelIds.map((id) => `-${id}`)];
+      return one(`issue:${payload.issueId}`, [...present({ title: newTitle, state: stateId, dueDate, assignee: assigneeId, priority }), ...labels]);
+    }
+    case 'linear_batch': {
+      const steps = payload.steps.map((step) => writesOf(stepPayload(payload.askerName, step)));
+      if (steps.some((step) => step === null)) return null;
+      return { writes: steps.flatMap((step) => step!.writes), named: steps.some((step) => step!.named) };
+    }
+    case 'create_issue':
+      return one(`new-issue:${plain(payload.title)}`, [], true);
+    case 'linear_invite':
+      // Two teams of one person are two invites, so the place is part of what is written.
+      return one(`invite:${payload.email.toLowerCase()}`, [`team:${payload.teamId}`, `project:${payload.projectId}`]);
+    case 'save_fact':
+      return one(`fact:${payload.sourceChatId}:${payload.sourceMessageId}`);
+    case 'forget_message':
+      return one(`forget:${payload.chatId}:${payload.messageId}`);
+    case 'update_person':
+      return one(`person:${payload.personId ?? `new:${plain(payload.personName)}`}`, payload.changes.map((change) => change.field));
+    case 'notion_create_page':
+      return one(`new-page:${plain(payload.title)}`, [], true);
+    case 'notion_update_property':
+      return one(`property:${payload.targetId}:${payload.property}`);
+    case 'create_poll':
+      return one(`new-poll:${plain(payload.question)}`, [], true);
+    case 'close_poll':
+      return one(`close:${payload.pollId}`);
+    case 'pin_message':
+      return one(`pin:${payload.messageId}`);
+    case 'unpin_message':
+      return one(`unpin:${payload.messageId}`);
+    case 'chat_reminder':
+      return one(`new-reminder:${plain(payload.text)}`, [], true);
+    case 'send_idea':
+      return one(`new-idea:${plain(payload.title)}`, [], true);
+    case 'meeting_create':
+      return one(`new-meeting:${plain(payload.title)}`, [], true);
+    case 'meeting_update': {
+      const { newTitle, newStartAt, newDurationMin, addInvitees, removeInvitees } = payload;
+      return one(`meeting:${payload.meetingId}`, [
+        ...present({ title: newTitle, start: newStartAt, length: newDurationMin }),
+        ...addInvitees.map((email) => `+${email.toLowerCase()}`),
+        ...removeInvitees.map((email) => `-${email.toLowerCase()}`),
+      ]);
+    }
+    case 'meeting_cancel':
+      return one(`cancel:${payload.meetingId}`);
+    // Two comments, or two texts for one page, are two writes: only the asker's words tell a correction.
+    case 'add_comment':
+    case 'notion_append':
+      return null;
+  }
+}
+
+/** The changes of one issue share a family, whichever tool wrote the card. */
+function familyOf(kind: PendingKind): string {
+  return kind === 'set_due_date' || kind === 'set_state' || kind === 'assign' ? 'update_issue' : kind;
+}
+
+const word = (alternatives: string): string => `(?<![\\p{L}])(?:${alternatives})(?![\\p{L}])`;
+const OPENS_CORRECTION = new RegExp(
+  `^[^\\p{L}]*(?!${word('no (?:problem|worries|rush|thanks|thank you)')})${word("no|nope|not|wait|sorry|oops|actually|correction|wrong|i meant?|nein|falsch|ich meine|нет|не|yo[ʻʼ'‘’`]?q|йўқ|xato")}`,
+  'iu',
+);
+const HOLDS_CORRECTION = new RegExp(
+  word('instead|i meant?|(?:make|change|move|set|put|push|switch|rename|call) (?:it|that|this|them)|stattdessen|lieber|вместо|лучше'),
+  'iu',
+);
+const NEGATION = new RegExp(word('not|nicht|не|emas'), 'iu');
+const ADDS = new RegExp(word("also|another|too|as well|one more|second one|auch|noch|zusätzlich|yana|ham|тоже|ещё|еще|также"), 'iu');
+/** Longest message in which a bare "not" ("infocom not events") reads as a correction. */
+const SHORT_WORDS = 6;
+
+/** Whether the asker's words correct what came before rather than ask for one thing more. */
+export function readsAsCorrection(words: string): boolean {
+  if (ADDS.test(words)) return false;
+  return OPENS_CORRECTION.test(words) || HOLDS_CORRECTION.test(words) || (NEGATION.test(words) && words.trim().split(/\s+/).length <= SHORT_WORDS);
+}
+
+/** Whether `next` writes everything `old` would, on the same targets, so `old` pressed later could only undo it. */
+function covers(next: ActionPayload, old: ActionPayload, words: string): boolean {
+  const before = writesOf(old);
+  const after = writesOf(next);
+  if (before === null || after === null) return false;
+  if (before.named && ADDS.test(words)) return false;
+  return before.writes.every((write) => after.writes.some((other) => other.target === write.target && write.parts.every((part) => other.parts.includes(part))));
+}
+
+/** The waiting cards, oldest first, that a new card of the turn `questionId` takes the place of. */
+export function correctedCards(waiting: readonly PostedCard[], next: ActionPayload, questionId: number, words: string): PostedCard[] {
+  const earlier = waiting.filter((card) => card.questionId !== questionId);
+  const covered = earlier.filter((card) => covers(next, card.payload, words));
+  if (covered.length > 0 || !readsAsCorrection(words)) return covered;
+  // Worded as a correction: it means the last turn with a card, and only when that turn left one card of this kind.
+  const lastTurn = earlier.at(-1)?.questionId;
+  const meant = earlier.filter((card) => card.questionId === lastTurn && familyOf(card.payload.kind) === familyOf(next.kind));
+  return meant.length === 1 ? meant : [];
+}

@@ -7,6 +7,7 @@ import { NotionError, NotionPartialWriteError } from '../../src/notion/types';
 import { memberToolList } from '../../src/tools/definitions';
 import { MEMBER_TOOL_REFUSAL } from '../../src/tools/runner';
 import { FakeNotion, knowledgePage, notionPage } from '../helpers/fakeNotion';
+import { chatLine, contextOf } from '../helpers/context';
 import { text, tool, tools } from '../helpers/fakeModel';
 import { createHarness, GROUP_ID, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
 import { privateText } from '../helpers/telegram';
@@ -183,6 +184,17 @@ describe('notion_append', () => {
       },
     ]);
     expect(uk.writes).toEqual([]);
+  });
+
+  it('tells the next question that the pressed card added the text', async () => {
+    const { h } = await world();
+    await ask(h, 'notion_append', { page: 'page-de', text: 'Bring water.' });
+    await h.press(TG.amina, lastCard(h), DO_IT);
+
+    h.model.script(text('ok'));
+    await h.send(privateText(TG.amina, 'is it on the page now?'));
+    const cards = contextOf(h.model.requests.at(-1)!).recent.filter((line) => line.includes('[card'));
+    expect(cards).toEqual([chatLine('RaisBobo (bot)', '[card, done] Added text to Notion page "Spring event".')]);
   });
 
   it('appends to a UK page with the UK client only', async () => {
@@ -506,7 +518,21 @@ describe('after a write', () => {
     expect(logLines(h, 'notion_write')).toMatchObject([{ kind: 'notion_create_page', pageId: 'created-page', outcome: 'done' }]);
   });
 
-  it('logs a failed refresh only: the card still says done and the stored page stays as it was', async () => {
+  // Not fixed on this branch: the excerpt opens at the first place any word of the query stands, so a line added at the end
+  // of a long page is stored and ranked but never shown. Part B1 owns src/knowledge/index.ts; drop `.fails` when it lands.
+  it.fails('shows a question the line that was just added at the end of a long page', async () => {
+    const { h, uk } = await world();
+    const handbook = `Every UK event has a lead.\n${'Book the room and tell the team. '.repeat(60)}`;
+    uk.texts.set('page-uk', `${handbook}\nThree days before: order water`);
+    await ask(h, 'notion_append', { page: 'page-uk', text: 'Three days before: order water' });
+    await h.press(TG.amina, lastCard(h), DO_IT);
+
+    const found = await ask(h, 'search_knowledge', { query: 'order water before UK event' });
+
+    expect(found.content).toContain('Three days before: order water');
+  });
+
+  it('logs a failed refresh, says done and adds the text to the stored page and the index', async () => {
     const { h, de, index } = await world();
     de.pages = [];
     await ask(h, 'notion_append', { page: 'page-de', text: SECRET });
@@ -519,8 +545,11 @@ describe('after a write', () => {
     expect(h.tg.message(card.chatId, card.messageId).buttons).toEqual([{ text: 'Open page', url: 'https://www.notion.so/page-de' }]);
     const failures = h.logs.map((line) => JSON.parse(line) as Record<string, unknown>).filter((line) => line.msg === 'notion_refresh_failed');
     expect(failures).toMatchObject([{ level: 50, err: { name: 'NotionError', status: 404, code: 'object_not_found' } }]);
-    expect((await h.rawStore.listKnowledgePages()).find((page) => page.id === 'page-de')!.text).toBe('The spring event is on 20 March.');
-    expect(index.page('page-de', 'all')!.text).toBe('The spring event is on 20 March.');
+    // The old edit time stays, so the next sync reads the page again.
+    expect((await h.rawStore.listKnowledgePages()).find((page) => page.id === 'page-de')).toMatchObject({ text: `The spring event is on 20 March.\n${SECRET}`, editedAt: PAGES[0]!.editedAt });
+    const found = await ask(h, 'search_knowledge', { query: SECRET });
+    expect(found.content).toContain(SECRET);
+    expect(index.page('page-de', 'all')!.text).toBe(`The spring event is on 20 March.\n${SECRET}`);
     expect(await h.actionLog()).toEqual([{ telegramUserId: TG.amina.id, kind: 'notion_append', linearIdentifier: null, outcome: 'done' }]);
   });
 

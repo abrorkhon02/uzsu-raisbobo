@@ -111,16 +111,16 @@ export interface ModelChoice {
 /** What a summary calls a chat no title is known of: its register key stays internal. */
 const UNTITLED_CHAT = 'the chat';
 
-/** Model calls per user over a rolling hour, in memory. Each call of a tool loop counts. */
+/** Questions per user over a rolling hour, in memory. A question takes one slot, however many model calls it needs. */
 export class RateLimiter {
   private readonly byUser = new Map<number, number[]>();
 
   constructor(private readonly limit = RATE_LIMIT_PER_HOUR) {}
 
-  /** Counts one request and returns true, or returns false when the user is at the limit; `keep` slots stay free for calls that must follow. */
-  take(userId: number, now: number, keep = 0): boolean {
+  /** Counts one question and returns true, or returns false when the user is at the limit. */
+  take(userId: number, now: number): boolean {
     const recent = (this.byUser.get(userId) ?? []).filter((at) => now - at < HOUR_MS);
-    if (recent.length + keep >= this.limit) {
+    if (recent.length >= this.limit) {
       this.byUser.set(userId, recent);
       return false;
     }
@@ -512,6 +512,8 @@ export class Assistant {
           ? { kind: 'fixed', text: reply, record: false }
           : { kind: 'fixed', text: reply };
 
+    // The question takes its slot of the hourly limit once, right before its first model call.
+    let slotTaken = false;
     let rounds = 0;
     let failedTools = 0;
     let freeGuardRoundUsed = false;
@@ -557,11 +559,11 @@ export class Assistant {
       }
       let response: Anthropic.Message;
       try {
-        // Every model call counts against the hourly limit, tool rounds included.
-        if (!this.limiter.take(turn.userId, clock().getTime())) {
+        if (!slotTaken && !this.limiter.take(turn.userId, clock().getTime())) {
           logger.info({ event: 'rate_limited' }, 'rate limited');
           return finish(this.fixed('rateLimited'), false);
         }
+        slotTaken = true;
         await markStatusAnswered(turn.context.turn);
         turn.live.begin();
         try {
@@ -952,7 +954,6 @@ export class Assistant {
     const lines = await this.options.memory.history(windowKey(turn.context), range, question);
     noteMeetLinks(turn.context.turn, lines.filter((line) => !line.bot).map((line) => line.text));
     if (lines.length === 0) return { content: JSON.stringify({ range, answer: 'No stored messages of this chat in that range.' }), isError: false };
-    if (!this.limiter.take(turn.userId, this.options.clock().getTime(), 1)) return fail('The hourly limit is reached; answer from what you have.');
     const answer = await this.brief.ask(transcript(lines), question, { pool: turn.pool, userId: turn.userId });
     if (answer === null) return fail('The chat history could not be read right now. Answer from what you have.');
     return { content: JSON.stringify({ notice: HISTORY_NOTICE, range, answer }), isError: false };
@@ -962,7 +963,7 @@ export class Assistant {
    * One summarize_chat call, in order: parse, load the asker's roles once,
    * resolve the target chat among the groups the asker may summarise, check
    * reachability and exclusions, compute placement, read and redact the
-   * material for that audience, take the hourly slot, write and redact the
+   * material for that audience, write and redact the
    * summary, then return it as a typed summary reply. Nothing is sent here:
    * delivery re-checks the asker's standing, roles and exclusions on every
    * attempt. In the target chat or the asker's private chat the reply stays
@@ -1043,7 +1044,6 @@ export class Assistant {
       logError(logger, error, 'summary_material_failed');
       return outcome(failedText, elsewhere);
     }
-    if (!this.limiter.take(turn.userId, clock().getTime(), 1)) return outcome(this.fixed('rateLimited'), elsewhere);
     const raw = await this.brief.summarize(material.text, turn.text, { pool: turn.pool, userId: turn.userId });
     if (raw === null) return outcome(failedText, elsewhere);
     const summary = truncate(redact(raw).trim(), SUMMARY_MAX_CHARS);

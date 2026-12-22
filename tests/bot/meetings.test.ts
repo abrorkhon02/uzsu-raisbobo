@@ -5,6 +5,7 @@ import { CALENDAR_API_BASE, MEET_API_BASE } from '../../src/calendar/google';
 import { Meetings } from '../../src/calendar/meetings';
 import { berlinDate, berlinDayStart } from '../../src/clock';
 import { memberToolList, officerToolList, toolList } from '../../src/tools/definitions';
+import { chatLine, contextOf } from '../helpers/context';
 import { text, tool } from '../helpers/fakeModel';
 import { ACCOUNT_EMAIL, ADMIN_ID, FakeGoogle, FULL_SCOPE, testSettings } from '../helpers/fakeGoogle';
 import { createHarness, GROUP_ID, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
@@ -529,6 +530,15 @@ describe('logs and stored data', () => {
     }
     expect(r.h.logs.some((line) => line.includes('meeting_google_refused') || line.includes('meeting_open_access_failed'))).toBe(true);
     expect(JSON.stringify(await upcoming(r.h))).not.toMatch(/@/);
+  });
+
+  it('tells the next question that the pressed card made the meeting', async () => {
+    const r = await rig();
+    await schedule(r, TG.member);
+    r.h.model.script(text('ok'));
+    await r.h.send(privateText(TG.member, 'move it one hour later'));
+    const cards = contextOf(r.h.model.requests.at(-1)!).recent.filter((line) => line.includes('[card'));
+    expect(cards).toEqual([chatLine('RaisBobo (bot)', '[card, done] Meeting scheduled: "Planning".')]);
   });
 
   it('keeps invitee emails out of the stored chat memory', async () => {

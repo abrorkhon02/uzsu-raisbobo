@@ -103,16 +103,4 @@ describe('the last call of a turn past its tool rounds', () => {
     expect(h.model.requests).toHaveLength(7);
     expect(h.tg.textsTo(TG.amina.id)).toEqual([lines.budgetReached[0]]);
   });
-
-  it('is not made when the hourly limit is reached before it', async () => {
-    const h = await harness();
-    h.model.script(...times(23, () => text('ok')));
-    for (let i = 0; i < 23; i += 1) await h.send(privateText(TG.amina, `question ${i}`));
-    h.model.script(...times(7, teams), text('never sent'));
-
-    await h.send(privateText(TG.amina, 'compare all teams'));
-
-    expect(h.model.requests).toHaveLength(30);
-    expect(h.tg.lastTextTo(TG.amina.id)).toBe(lines.rateLimited[0]);
-  });
 });

@@ -222,16 +222,29 @@ describe('rate limit', () => {
     expect(h.model.requests).toHaveLength(31);
   });
 
-  it('counts every model call of a tool loop, and stops the loop mid-way at the limit', async () => {
+  it('counts a question once, however many model calls its tools need', async () => {
+    for (let i = 0; i < 30; i += 1) {
+      h.model.script(tool('list_teams', {}), tool('list_teams', {}), text(`answer ${i}`));
+      await h.send(privateText(TG.amina, `teams? ${i}`));
+      expect(h.tg.lastTextTo(TG.amina.id)).toBe(`answer ${i}`);
+    }
+    expect(h.model.requests).toHaveLength(90);
+
+    await h.send(privateText(TG.amina, 'question 31'));
+
+    expect(h.model.requests).toHaveLength(90);
+    expect(h.tg.lastTextTo(TG.amina.id)).toBe('⏳ 30 questions this hour. Rais needs his tea, back soon.');
+  });
+
+  it('gives the 30th question its look into the chat history', async () => {
     h.model.repeat(text('ok'));
     for (let i = 0; i < 29; i += 1) await h.send(privateText(TG.amina, `question ${i}`));
-    h.model.script(tool('list_teams', {}), text('never sent'));
+    h.model.script(tool('ask_chat_history', { question: 'what did I ask first?', range: 'recent' }), text('Question 0.'), text('You asked question 0.'));
 
-    await h.send(privateText(TG.amina, 'teams?'));
+    await h.send(privateText(TG.amina, 'what did I ask first?'));
 
-    // The tool call was the 30th model call; the follow-up would be the 31st.
-    expect(h.model.requests).toHaveLength(30);
-    expect(h.tg.lastTextTo(TG.amina.id)).toBe(lines.rateLimited[0]);
+    expect(h.model.toolResults(h.model.requests.length - 1)[0]!.content).toContain('"answer":"Question 0."');
+    expect(h.tg.lastTextTo(TG.amina.id)).toBe('You asked question 0.');
   });
 
   it('frees up as the hour rolls on', async () => {
