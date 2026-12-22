@@ -155,7 +155,7 @@ describe('mail stays out of groups and away from people without access', () => {
 
     const result = h.model.toolResults(1)[0]!;
     expect(result.is_error).toBe(true);
-    expect(resultJson(1)).toEqual({ error: 'This tool is not available here.' });
+    expect(resultJson(1)).toEqual({ error: 'no mailbox can be read in this chat' });
   });
 
   it('offers no mail tools to a person who is not a reader', async () => {

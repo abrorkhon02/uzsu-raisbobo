@@ -308,7 +308,7 @@ export interface TeamScope {
 /** Tools that write at once, without a confirmation card. */
 const FILE_TURN_REFUSED: ReadonlySet<string> = new Set(['set_reminder', 'cancel_reminder', 'forget_message', 'status_round']);
 
-/** What the model hears back for a tool its turn did not offer; it names no tool. */
+/** What the model hears back for a tool its turn did not offer and the person may not know about; it names no tool. */
 export const TOOL_NOT_OFFERED = 'This tool is not available here.';
 
 /** What the model hears back for any tool outside FOLLOW_UP_TOOLS in a follow-up. */
@@ -424,6 +424,9 @@ const GROUP_NOTE_RULE = 'Say "group_note" to the person as written, so they know
 /** What a result says about the waiting cards the posted card took the place of, which earlier messages still show as waiting. */
 const REPLACED_CARDS_NOTE =
   'This card took the place of the card in "replaced": that one now reads "Replaced by the card below.", cannot be pressed and is not waiting, whatever the messages above say. Write nothing about it unless the person asks.';
+const MAIL_OFF = 'mail is not configured';
+const NO_MAILBOX = 'no mailbox can be read in this chat';
+const KNOWLEDGE_OFF = 'the knowledge base is not configured';
 const MEETINGS_OFF = 'Meetings are not available: Google Calendar is not connected. Tell the person that leadership can connect it with /calendar. Nothing was done.';
 /** Reminders one list shows. */
 const MAX_LISTED_REMINDERS = 30;
@@ -660,6 +663,16 @@ export class ToolRunner {
     }
   }
 
+  /** The kind of the newest card that still waits for the asker's press in this conversation; null without one or when it cannot be read. */
+  async openCardKind(context: ToolContext): Promise<PendingKind | null> {
+    try {
+      return await this.options.actions.openCardKind(context.tier === 'exec' ? context.asker.telegramId : context.askerId, context.placement, context.conversationId);
+    } catch (error) {
+      logError(this.options.logger, error, 'open_card_failed');
+      return null;
+    }
+  }
+
   /** The asker's country (`registeredCountry`), whose pages come first for them, read once per turn; null when the register cannot be read. */
   askerCountry(context: ToolContext): Promise<'DE' | 'UK' | null> {
     if (context.turn === undefined) return this.readCountry(context);
@@ -674,6 +687,23 @@ export class ToolRunner {
       logError(this.options.logger, error, 'asker_country_failed');
       return null;
     }
+  }
+
+  /**
+   * Why a tool of this person's tier is missing from their turn, in the words the model gets; null for a tool the person
+   * may not know about, and for one whose absence has no reason of its own.
+   */
+  whyNotOffered(name: ToolName, context: ToolContext): string | null {
+    if (context.turn?.followUpContext !== undefined) return null;
+    const officer = context.tier === 'member' && context.officer === true;
+    if (context.tier === 'member' && !(officer ? OFFICER_TOOLS : MEMBER_TOOLS).has(name)) return null;
+    if (officer && OFFICER_LINEAR_TOOLS.has(name)) return OFFICER_UNLINKED;
+    if (CALENDAR_TOOL_NAMES.has(name)) return MEETINGS_OFF;
+    if (name === 'search_mail' || name === 'get_mail') return this.options.mail ? NO_MAILBOX : MAIL_OFF;
+    if (name === 'open_my_details' || name === 'list_missing_details') return DETAILS_OFF;
+    if (name === 'propose_idea') return IDEA_OFF_REFUSAL;
+    if (name === 'get_knowledge_page') return KNOWLEDGE_OFF;
+    return null;
   }
 
   private async dispatch(name: string, input: unknown, context: ToolContext): Promise<ToolOutcome> {
@@ -697,7 +727,7 @@ export class ToolRunner {
     }
     if (context.offers?.(name) === false) {
       this.options.logger.warn({ event: 'tool_not_offered', tool: name }, 'a tool that was not offered is refused');
-      return fail(TOOL_NOT_OFFERED);
+      return fail(this.whyNotOffered(name, context) ?? TOOL_NOT_OFFERED);
     }
     // A file is untrusted input: a turn that carries one never writes without a card the asker presses.
     const fileTurn = context.fileTurn !== undefined || context.turn?.untrusted === true;
@@ -2890,14 +2920,14 @@ export class ToolRunner {
    */
   private async mailboxFor(label: string, context: ExecToolContext): Promise<MailClient> {
     const mail = this.options.mail;
-    if (!mail) throw new ToolInputError('mail is not configured');
+    if (!mail) throw new ToolInputError(MAIL_OFF);
     const allowed = await mail.access.mailboxesFor(context.asker.telegramId, context.chat);
     const mailbox = allowed.find((candidate) => candidate.label === label);
     if (!mailbox) {
       const labels = allowed.map((candidate) => candidate.label).join(', ');
       throw new ToolInputError(
         labels.length === 0
-          ? 'no mailbox can be read in this chat'
+          ? NO_MAILBOX
           : `mailbox "${truncate(label, MAX_MAILBOX_LABEL_CHARS)}" is not available; use one of ${labels}`,
       );
     }
@@ -2937,7 +2967,7 @@ export class ToolRunner {
 
   private knowledge(): KnowledgeIndex {
     const index = this.options.knowledge;
-    if (!index) throw new ToolInputError('the knowledge base is not configured');
+    if (!index) throw new ToolInputError(KNOWLEDGE_OFF);
     return index;
   }
 

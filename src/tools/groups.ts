@@ -1,4 +1,5 @@
 import type Anthropic from '@anthropic-ai/sdk';
+import type { PendingKind } from '../store/types';
 import type { ToolName } from './definitions';
 
 // Which tools stand in every request and which wait in a named group. A group's
@@ -127,6 +128,37 @@ export function groupsNamedIn(question: string): ToolGroup[] {
   return TOOL_GROUPS.filter((group) => GROUP_WORDS[group]?.test(question) === true);
 }
 
+/** The group that made a card, so that a word on the card finds the tools that can change it. */
+export const CARD_GROUPS: Readonly<Record<PendingKind, ToolGroup>> = {
+  set_due_date: 'linear_changes',
+  set_state: 'linear_changes',
+  assign: 'linear_changes',
+  add_comment: 'linear_changes',
+  create_issue: 'linear_changes',
+  linear_invite: 'linear_changes',
+  update_issue: 'linear_changes',
+  update_issues: 'linear_changes',
+  linear_batch: 'linear_changes',
+  save_fact: 'memory',
+  forget_message: 'memory',
+  update_person: 'details',
+  notion_create_page: 'notion_edit',
+  notion_append: 'notion_edit',
+  notion_update_property: 'notion_edit',
+  create_poll: 'polls',
+  close_poll: 'polls',
+  pin_message: 'polls',
+  unpin_message: 'polls',
+  chat_reminder: 'reminders',
+  send_idea: 'ideas',
+  meeting_create: 'meetings',
+  meeting_update: 'meetings',
+  meeting_cancel: 'meetings',
+};
+
+/** The tools of a group, offered or not. */
+const toolsIn = (group: unknown): ToolName[] => (Object.keys(TOOL_PLACES) as ToolName[]).filter((name) => (TOOL_PLACES[name] as { group?: ToolGroup }).group === group);
+
 /** The groups of an offered list, each with its offered tools; a group with nothing to give is absent. */
 function groupsOf(tools: readonly { name: string }[], rules: GroupRules): Map<ToolGroup, { names: string[]; does: string[] }> {
   const groups = new Map<ToolGroup, { names: string[]; does: string[] }>();
@@ -185,10 +217,14 @@ export class TurnGroups {
   private readonly loaded = new Set<ToolGroup>();
   private loads = 0;
 
-  /** `tools` is the list this turn offers, already narrowed: nothing outside it is ever named here. */
+  /**
+   * `tools` is the list this turn offers, already narrowed: nothing outside it is ever named here. `whyNot` gives the
+   * reason a tool is missing when this person may hear it, and null otherwise.
+   */
   constructor(
     tools: readonly Anthropic.Tool[],
     private readonly rules: GroupRules,
+    private readonly whyNot: (tool: ToolName) => string | null = () => null,
   ) {
     this.groups = groupsOf(tools, rules);
   }
@@ -211,6 +247,8 @@ export class TurnGroups {
     this.loads += 1;
     const asked = (call.input as { group?: unknown } | null)?.group;
     const group = [...this.groups.keys()].find((name) => name === asked);
+    const reason = group === undefined ? toolsIn(asked).map(this.whyNot).find((why) => why !== null) : undefined;
+    if (reason !== undefined && reason !== null) return fail(reason);
     if (group === undefined) return fail(`There is no such group. The groups are: ${[...this.groups.keys()].join(', ')}.`);
     if (this.loaded.has(group)) return { result: { type: 'tool_result', tool_use_id: call.id, content: 'These tools are loaded already.' }, rules: [] };
     return this.give(group, call.id);

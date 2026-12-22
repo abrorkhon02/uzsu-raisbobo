@@ -536,7 +536,7 @@ describe('open_my_details', () => {
     expect(offered(h)).not.toContain('open_my_details');
     expect(offered(h)).not.toContain('list_missing_details');
     expect(systemText(h)).not.toContain('open_my_details');
-    expect(JSON.parse(result(h))).toEqual({ error: 'This tool is not available here.' });
+    expect(JSON.parse(result(h))).toEqual({ error: 'The details form is not available just now.' });
     expect(h.tg.textsTo(TG.amina.id)).toEqual(['Not now.']);
   });
 });

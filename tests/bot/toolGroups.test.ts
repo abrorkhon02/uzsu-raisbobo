@@ -76,6 +76,18 @@ describe('tools in groups', () => {
     expect(h.model.toolResults(2)[0]!.content).toBe('{"error":"This tool is not available here."}');
   });
 
+  it('gives the reason of a missing group the person may know about, and none to a person who may not', async () => {
+    h.model.script(tools({ name: 'load_tools', input: { group: 'meetings' } }, { name: 'load_tools', input: { group: 'mail' } }), text('No.'), tools({ name: 'load_tools', input: { group: 'meetings' } }, { name: 'load_tools', input: { group: 'mail' } }), text('No.'));
+
+    await h.send(privateText(TG.amina, 'hello'));
+    await h.send(privateText(TG.member, 'hello'));
+
+    const meetings = 'Meetings are not available: Google Calendar is not connected. Tell the person that leadership can connect it with /calendar. Nothing was done.';
+    const errors = (index: number): string[] => h.model.toolResults(index).map((result) => (JSON.parse(result.content as string) as { error: string }).error);
+    expect(errors(1)).toEqual([meetings, 'mail is not configured']);
+    expect(errors(3)).toEqual([meetings, 'There is no such group. The groups are: reminders, memory, google_files, ideas, about.']);
+  });
+
   it('takes no round of the limit for a load: a member still has both rounds after three', async () => {
     h.model.script(load('reminders'), load('memory'), load('about'), tool('list_reminders'), tool('list_reminders'), text('Nothing set.'));
 

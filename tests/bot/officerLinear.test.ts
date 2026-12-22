@@ -144,7 +144,7 @@ describe('an officer without a Linear link', () => {
 
     expect(toolNames(h, 0)).toEqual(['search_knowledge', 'search_chat_memory', 'open_chat_file', 'ask_chat_history', 'summarize_chat', 'load_tools', 'forget_message', 'set_reminder', 'list_reminders', 'cancel_reminder', 'propose_idea', 'whats_new', 'read_google_file']);
     expect(JSON.stringify(h.model.requests[0]!.system)).toContain('ask leadership to link their Linear account');
-    expect(h.model.toolResults(1)[0]).toMatchObject({ is_error: true, content: '{"error":"This tool is not available here."}' });
+    expect(h.model.toolResults(1)[0]).toMatchObject({ is_error: true, content: '{"error":"This person is not linked to a Linear account in the register, so Linear is not available to them. Tell them to ask leadership to link their Linear account. Nothing was read or changed."}' });
     expect(linear.reads).toEqual([]);
   });
 });

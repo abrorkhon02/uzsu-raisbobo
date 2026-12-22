@@ -335,7 +335,7 @@ describe('the inbox switched off', () => {
     const request = h.model.requests[0]!;
     expect((request.tools as { name: string }[]).map((t) => t.name)).not.toContain('propose_idea');
     expect(JSON.stringify(request.system)).not.toContain(IDEA_PROMPT);
-    expect(JSON.stringify(result)).toContain('This tool is not available here.');
+    expect(JSON.stringify(result)).toContain('Ideas are not collected just now. Say nothing about ideas; answer without proposing one.');
     expect(counted).toBe(0);
     expect(h.tg.cardsIn(OWNER.id)).toEqual([]);
     expect(await ideas()).toEqual([]);
@@ -349,7 +349,7 @@ describe('the inbox switched off', () => {
     const result = await propose(TG.member);
 
     expect(JSON.stringify(h.model.requests[0]!.system)).not.toContain(IDEA_PROMPT);
-    expect(JSON.stringify(result)).toContain('This tool is not available here.');
+    expect(JSON.stringify(result)).toContain('Ideas are not collected just now. Say nothing about ideas; answer without proposing one.');
     expect(h.tg.cardsIn(TG.member.id)).toEqual([]);
   });
 

@@ -31,7 +31,7 @@ import { summaryExtent, summaryHeader, summaryPeriod, withoutOwnHeading, type Su
 import { summaryPlacement } from './summaries/scope';
 import { truncate, type Pick } from './text';
 import { CALENDAR_TOOL_NAMES, FOLLOW_UP_TOOLS, inputSchemas, isToolName, LINEAR_WRITE_TOOLS, mailTools, TOOLS } from './tools/definitions';
-import { groupedTools, groupsNamedIn, LOAD_TOOLS, loadedContent, TurnGroups, type GroupRules } from './tools/groups';
+import { CARD_GROUPS, groupedTools, groupsNamedIn, LOAD_TOOLS, loadedContent, TurnGroups, type GroupRules } from './tools/groups';
 import { closePings, noteMeetLinks, noteRecalledMeetLinks, type ExecToolContext, type FileTurn, type MemberToolContext, type ToolContext, type ToolOutcome, type ToolRunner, type TurnFacts } from './tools/runner';
 
 export const MAX_TOOL_ROUNDS = 6;
@@ -539,17 +539,18 @@ export class Assistant {
       logger.info({ event: 'access_lost' }, 'access lost while answering');
       return left.sourceLost === true ? { ...this.fixedEnding('chatFileNoAccess'), record: false } : null;
     };
-    const [{ blocks: context, cardWaits }, rosters, recentFiles, country, corrected] = await Promise.all([
+    const [{ blocks: context, cardWaits }, rosters, recentFiles, country, corrected, openCard] = await Promise.all([
       this.contextBlocks(turn),
       this.rosters(turn),
       chatFiles?.listing() ?? null,
       this.options.tools.askerCountry(turn.context),
       // Words that take something back mean the newest card this person was sent, so the question carries that card.
       turn.context.turn?.followUpContext === undefined && takesBack(turn.context.turn?.askerText ?? turn.text) ? this.options.tools.newestCard(turn.context) : null,
+      turn.context.turn?.followUpContext === undefined ? this.options.tools.openCardKind(turn.context) : null,
     ]);
     const historyCalls = { count: 0 };
     const pages = await this.pagesFor(turn);
-    const groups = new TurnGroups(turn.tools, turn.groupRules);
+    const groups = new TurnGroups(turn.tools, turn.groupRules, (name) => this.options.tools.whyNotOffered(name, turn.context));
     const groupNote = groups.personalNote();
     const messages: Anthropic.MessageParam[] = [
       {
@@ -574,8 +575,14 @@ export class Assistant {
         ],
       },
     ];
-    // A reply to a status ask is answered with one card of Linear changes, whatever its words are.
-    const named = [...groupsNamedIn(turn.context.turn?.askerText ?? turn.text), ...(turn.context.turn?.statusContext === undefined ? [] : (['status', 'linear_changes'] as const))];
+    const named = [
+      ...groupsNamedIn(turn.context.turn?.askerText ?? turn.text),
+      // A reply to a status ask is answered with one card of Linear changes, whatever its words are.
+      ...(turn.context.turn?.statusContext === undefined ? [] : (['status', 'linear_changes'] as const)),
+      // While a card waits, any message may be a word on it ("add Bek too"), and words that take something back may mean a card already pressed.
+      ...(openCard === null ? [] : [CARD_GROUPS[openCard]]),
+      ...(corrected === null ? [] : [CARD_GROUPS[corrected.kind]]),
+    ];
     messages.push(...groups.preload(named));
     // How many messages stand while nothing was looked up yet; a load of tools is no lookup.
     let beforeLookups = messages.length;

@@ -403,7 +403,7 @@ describe('in-chat access and officers', () => {
     expect((h.model.requests[0]!.tools ?? []).some((entry) => (entry as { type?: string }).type === 'web_search_20250305')).toBe(false);
     expect(JSON.stringify(h.model.requests[0]!.system)).toContain('tell them to ask leadership to link their Linear account');
     const results = h.model.toolResults(1);
-    expect(results[0]).toMatchObject({ is_error: true, content: '{"error":"This tool is not available here."}' });
+    expect(results[0]).toMatchObject({ is_error: true, content: '{"error":"This person is not linked to a Linear account in the register, so Linear is not available to them. Tell them to ask leadership to link their Linear account. Nothing was read or changed."}' });
     expect(results[1]).toMatchObject({ is_error: true, content: JSON.stringify({ error: OFFICER_TOOL_REFUSAL }) });
     expect(h.linear.reads).toEqual([]);
     expect(h.linear.mutations).toEqual([]);

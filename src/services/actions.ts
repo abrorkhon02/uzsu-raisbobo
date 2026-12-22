@@ -456,6 +456,17 @@ export class ActionService {
     return row === null ? null : { kind: row.kind, card: this.cardWords(last.payload), state: row.state };
   }
 
+  /** What the newest card of this conversation that still waits for the asker's press is about; null when none waits. */
+  async openCardKind(telegramUserId: number, placement: Placement, conversationId: ConversationId): Promise<PendingKind | null> {
+    const oldest = this.options.clock().getTime() - PENDING_TTL_MS;
+    const cards = this.waiting.get(conversationKey(telegramUserId, placement, conversationId)) ?? [];
+    for (const card of cards.filter(({ postedAt }) => postedAt.getTime() > oldest).reverse()) {
+      const row = await this.options.store.getPending(card.id);
+      if (row?.state === 'pending') return row.kind;
+    }
+    return null;
+  }
+
   /** A card's title and fields as the asker was shown them, with no address a group or the memory may not hold. */
   private cardWords(payload: ActionPayload): string {
     const { plain } = this.shownCard(payload, 'pending', berlinDate(this.options.clock()));

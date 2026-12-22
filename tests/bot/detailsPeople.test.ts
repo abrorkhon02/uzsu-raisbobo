@@ -700,7 +700,9 @@ describe('what stays on the register, whatever a person typed', () => {
 
     await h.send(groupText(OFFICER, GROUP_ID, `${BOT_MENTION} please`));
 
-    expect(JSON.parse(h.model.toolResults(1)[0]!.content as string)).toEqual({ error: 'This tool is not available here.' });
+    expect(JSON.parse(h.model.toolResults(1)[0]!.content as string)).toEqual({
+      error: 'This person is not linked to a Linear account in the register, so Linear is not available to them. Tell them to ask leadership to link their Linear account. Nothing was read or changed.',
+    });
     expect(linear.reads).toEqual([]);
   });
 
