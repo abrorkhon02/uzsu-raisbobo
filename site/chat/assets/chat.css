@@ -64,7 +64,8 @@ html[data-scheme="dark"] .ui{--bg:#121212;--ground:#000000;--text:#ededed;--surf
 .hdr .who.chattl:active{transform:scale(.97)}
 .hdr .who.chattl.plain{cursor:default;transform:none}
 .who.chattl.plain .nm{padding:0 14px}
-.hdr .rin{align-self:center;width:100%;height:36px;margin-top:4px}
+.hdr #chattl:has(>.rin){align-self:center}
+.hdr .rin{width:100%;height:36px;margin-top:4px}
 
 /* Copy icon: copy and check stacked, cross-fading in place on copy and on reset */
 .icw{position:relative;display:grid;place-items:center;width:20px;height:20px}
