@@ -12,6 +12,13 @@ import { escapeAttribute, escapeText } from './html';
  * (`knownSite`) is followed by the address written out; the Mini App asks before it opens one
  * (`site/chat/assets/links.js`). An address in code stands exactly as written and is no link.
  *
+ * Telegram's own detector is never relied on: every accepted address of an answer is an `<a href>` of its own. It ends at
+ * the first character no web address holds, a long dash included (`addressEnd`). A host has two ordinary labels, no
+ * underscore, and a character after it that reads as a dot, letter or digit refuses it. Past the 100 entities Telegram
+ * keeps in a message a link is its label and address as text (`withinEntityLimit`). Where there is no tag, there and in
+ * plain text, an address is raw only when it stands alone, ends surely and has a host Telegram links (`linksItself`);
+ * otherwise it is inert.
+ *
  * Every other text (cards, reminders, summaries, mail and mail alerts; `unaskedPolicy`) keeps the closed form, which the
  * rest of this comment describes. A link
  * stays clickable only when it points to a trusted site (linear.app; Google Meet:

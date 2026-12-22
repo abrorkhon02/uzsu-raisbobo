@@ -1,7 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
-import { toTelegramHtml } from '../../src/format/html';
+import { toPlainText, toTelegramHtml } from '../../src/format/html';
 import { filterLinks, filterMarkdownLinks, filterPlainLinks, holdsLink, unaskedPolicy, type LinkPolicy } from '../../src/format/links';
 import { summaryMessage } from '../../src/mail/summarise';
+import { visibleLength } from '../../src/text';
+import { liveInTelegram } from '../helpers/liveInTelegram';
+import { sendAnswer } from '../helpers/sendAnswer';
 
 // The link rule of an answer to a person: every http or https address is a link. Each case is the model's own text and
 // what stands for it in Telegram (HTML) and in the Mini App (markdown).
@@ -304,6 +307,139 @@ describe('the length of an address in an answer', () => {
     const address = `https[:]//shop[.]de/${'a'.repeat(1885)}`;
     expect(inTelegram(ofLength(1901))).toBe(address);
     expect(inApp(ofLength(1901))).toBe(address);
+  });
+});
+
+/** What was written, the text, its Telegram form, its plain form (the fallback of a refused message), its Mini App form. */
+type Forms = [what: string, text: string, telegram: string, plain: string, app: string];
+
+const inPlain = (text: string): string => filterPlainLinks(toPlainText(text), answer);
+const same = (what: string, text: string, shown: string): Forms => [what, text, shown, shown, shown];
+
+const GLUED: Forms[] = [
+  same('a host of one label', 'Siehe https://intranet/@victim', 'Siehe https[:]//intranet/[@]victim'),
+  [
+    'an address right after one in brackets',
+    '(https://a.de/x)https://b.de/@victim',
+    `(${anchor('https://a.de/x')})${anchor('https://b.de/@victim')}`,
+    '(https[:]//a[.]de/x)https[:]//b[.]de/[@]victim',
+    '([a.de](https://a.de/x))[b.de](https://b.de/@victim)',
+  ],
+  [
+    'an address right after a written link',
+    '[x](https://a.de/)https://b.de/@victim',
+    `${anchor('https://a.de/', 'x')} (${anchor('https://a.de/')})${anchor('https://b.de/@victim')}`,
+    'x (https[:]//a[.]de/)https[:]//b[.]de/[@]victim',
+    '[x](https://a.de/) [b.de](https://b.de/@victim)',
+  ],
+  same('a host that reads as t.me through a dot of another script', 'https://evilchat.t\u3002me/', 'https[:]//evilchat[.]t[.]me/'),
+  same('a bare host that reads as t.me through a dot of another script', 'www.t\u3002me/evilchat', 'www[.]t[.]me/evilchat'),
+  [
+    'an address before a long dash',
+    'https://shop.de/a\u2014it helps',
+    `${anchor('https://shop.de/a')}\u2014it helps`,
+    'https[:]//shop[.]de/a\u2014it helps',
+    '[shop.de](https://shop.de/a)\u2014it helps',
+  ],
+  [
+    'an address before an Uzbek ending after an apostrophe',
+    'https://shop.de/a\u2019dan',
+    `${anchor('https://shop.de/a')}\u2019dan`,
+    'https[:]//shop[.]de/a\u2019dan',
+    '[shop.de](https://shop.de/a)\u2019dan',
+  ],
+  // The underscore is no part of the link, which opens our own chat; plain text has no tag to keep it out, so it is text.
+  [
+    'our own chat before an underscore',
+    'https://t.me/rais_test_bot_',
+    `${anchor('https://t.me/rais_test_bot')}_`,
+    'https[:]//t[.]me/rais_test_bot_',
+    '[t.me](https://t.me/rais_test_bot)_',
+  ],
+];
+
+describe('an address in an answer that is glued to what follows it', () => {
+  it.each(GLUED)('is written this way in each form: %s', (_what, text, html, plain, markdown) => {
+    expect(inTelegram(text)).toBe(html);
+    expect(inPlain(text)).toBe(plain);
+    expect(inApp(text)).toBe(markdown);
+  });
+
+  it('stays as strict in a text nobody asked for', () => {
+    const text = '(https://linear.app/a)evil.com\u2013https://linear.app/@victim';
+    const shown = '(https://linear.app/a)evil[.]com\u2013https[:]//linear[.]app/[@]victim';
+    const closed = unaskedPolicy(telegram);
+
+    expect(filterLinks(toTelegramHtml(text), closed)).toBe(shown);
+    expect(filterPlainLinks(text, closed)).toBe(shown);
+    // The Mini App writes each trusted address as a link of its own, which pings nobody.
+    expect(filterMarkdownLinks(text, closed)).toBe('([linear.app](https://linear.app/a))evil[.]com\u2013[linear.app](https://linear.app/@victim)');
+  });
+});
+
+describe('an answer with more links than Telegram keeps in one message', () => {
+  const COUNT = 130;
+  const LINE = '(https://a.de/x)https://b.de/@victim';
+  const text = Array<string>(COUNT).fill(LINE).join('\n');
+  const linked = `(${anchor('https://a.de/x')})${anchor('https://b.de/@victim')}`;
+  const inert = '(https[:]//a[.]de/x)https[:]//b[.]de/[@]victim';
+  const lines = (line: string, count: number): string[] => Array<string>(count).fill(line);
+
+  it('links the first hundred entities of each message and writes the rest as text', async () => {
+    const sent: string[] = [];
+    const api = { sendMessage: (_chat: number | string, html: string) => Promise.resolve({ message_id: sent.push(html) }) };
+
+    // All of it as the summary, which no cap on the details cuts.
+    await sendAnswer(api as never, { tier: 'exec', links: answer }, `${text}\n---details---`);
+
+    expect(sent).toEqual([[...lines(linked, 50), ...lines(inert, 47)].join('\n'), lines(inert, 13).join('\n'), lines(linked, 20).join('\n')]);
+    expect(sent.map((html) => visibleLength(html) <= 4096)).toEqual([true, true, true]);
+  });
+
+  it('is inert as a whole in plain text and linked as a whole in the app', () => {
+    expect(inPlain(text)).toBe(lines(inert, COUNT).join('\n'));
+    expect(inApp(text)).toBe(lines('([a.de](https://a.de/x))[b.de](https://b.de/@victim)', COUNT).join('\n'));
+  });
+});
+
+/** A small seeded generator (mulberry32), so a failing text comes back on every run. */
+function random(seed: number): () => number {
+  let state = seed;
+  return () => {
+    state = (state + 0x6d2b79f5) | 0;
+    let mixed = Math.imul(state ^ (state >>> 15), 1 | state);
+    mixed = (mixed + Math.imul(mixed ^ (mixed >>> 7), 61 | mixed)) ^ mixed;
+    return ((mixed ^ (mixed >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+const PARTS = [
+  '@victim', 't.me/evilchat', 'https://t.me/evilchat', 'tg://resolve?domain=x', 'https://t.me/rais_test_bot', 'telegram.me/evilchat',
+  'https://shop.de/a', 'shop.de', 'https://linear.app/a', 'https://intranet/', 'user:pw@evil.example', 'https://evil.t\u3002me/', 'www.', 'https://',
+];
+const GLUE = [
+  '', '', '', ' ', '\n', '(', ')', '[', ']', '{', '}', ',', ';', '.', ':', '!', '?q=', '#', '/', '@', '_', '*', '**', '`', '\\', '"', "'",
+  '<', '>', '|', '](', '[x](', '-', '\u2013', '\u2014', '\u2019', '\u3002', '\u2024', '\u00B7', '\u200B', '\u00AB', '\u{1F517}',
+];
+
+describe('a mixture of addresses, handles and punctuation', () => {
+  it('leaves nothing for Telegram to act on outside a link or code', () => {
+    const next = random(20261222);
+    const any = (from: readonly string[]): string => from[Math.floor(next() * from.length)]!;
+    const found: Array<[text: string, html: string]> = [];
+    for (let round = 0; round < 3000; round += 1) {
+      let text = '';
+      for (let part = 2 + Math.floor(next() * 4); part > 0; part -= 1) text += any(GLUE) + any(PARTS);
+      const html = inTelegram(text + any(GLUE));
+      if (liveInTelegram(html, ['https://t.me/rais_test_bot']).length > 0) found.push([text, html]);
+    }
+    expect(found.slice(0, 5)).toEqual([]);
+  });
+
+  it('is searched by a check that sees a live handle, chat and scheme', () => {
+    const html = `${anchor('https://shop.de/a')} @victim <b>t.me/evilchat</b> tg://resolve?domain=x ${anchor('https://t.me/otherchat', 'x')} <code>@inert</code> @\u200Dquiet`;
+
+    expect(liveInTelegram(html)).toEqual(['https://t.me/otherchat', '@victim', 't.me/evilchat', 'tg://resolve?domain=x']);
   });
 });
 
