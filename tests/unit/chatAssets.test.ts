@@ -49,7 +49,7 @@ function assetsNamedBy(source: string): string[] {
 }
 
 const CHAT_CSP =
-  "default-src 'none'; script-src 'self' https://telegram.org; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; frame-ancestors https://web.telegram.org https://*.telegram.org";
+  "default-src 'none'; script-src 'self' https://telegram.org; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src blob:; connect-src 'self'; frame-ancestors https://web.telegram.org https://*.telegram.org";
 
 describe('chat shell assets', () => {
   it('serves the shell under the chat policy with every script a file and no inline script', async () => {

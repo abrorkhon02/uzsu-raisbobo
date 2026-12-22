@@ -10,7 +10,7 @@ import type { Person } from '../people';
 import { safeUrl } from '../reminders/html';
 import type { AnswerRank, ChatReplyRef, MemberRequestOutcome, PageTier } from '../store/types';
 import { closePings, newTurnPings, type TurnFacts } from '../tools/runner';
-import { attachUpload, cutNotes, leftOutLine, pagesRefusal, uploadMarker, uploadNotes, type FileRefusal, type UploadedFile } from './attachments';
+import { attachUpload, cutNotes, leftOutLine, pagesRefusal, uploadMarker, uploadNotes, VOICE_MARKER, type FileRefusal, type UploadedFile } from './attachments';
 import { keepAnswer, type KeepInput, type KeptAnswer } from './keepAnswer';
 import type { LiveStatusHandle } from './liveStatus';
 import type { MessageHandlerOptions } from './messages';
@@ -32,7 +32,7 @@ export async function askAssistant(deps: Pick<MessageHandlerOptions, 'assistant'
   }
 }
 
-export type AnswerTurnDeps = Pick<MessageHandlerOptions, 'access' | 'details' | 'assistant' | 'lock' | 'logger' | 'store' | 'memory' | 'clock' | 'linkTargets' | 'memberVisible' | 'pages'> & {
+export type AnswerTurnDeps = Pick<MessageHandlerOptions, 'access' | 'details' | 'assistant' | 'lock' | 'logger' | 'store' | 'memory' | 'clock' | 'linkTargets' | 'memberVisible' | 'pages' | 'spend' | 'transcribe'> & {
   /** The bot's own username, once known: t.me links to it stay clickable, as in the chat. */
   botUsername?: () => string | undefined;
 };
@@ -62,8 +62,10 @@ export interface FollowUpContext {
 export interface AnswerTurnInput {
   userId: number;
   senderName: string;
-  /** The typed text; may be empty when there are files. */
+  /** The person's own words: the typed text, which may be empty when there are files, or with `voice` the transcript of their recording. */
   text: string;
+  /** `text` was spoken: it is stored behind the marker of a voice message, as in the private chat, and is otherwise treated as typed. */
+  voice?: true;
   /** The files of the question, in order, already checked one by one; never together with a follow-up. */
   files?: readonly UploadedFile[];
   live?: LiveStatusHandle;
@@ -206,7 +208,7 @@ async function runTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: Path,
       senderName,
       chatTitle: null,
       date: askedAt,
-      text: [...files.map(uploadMarker), ...(text === '' ? [] : [text])].join('\n'),
+      text: [...files.map(uploadMarker), ...(text === '' ? [] : [input.voice === true ? `${VOICE_MARKER} ${text}` : text])].join('\n'),
       ...(input.reply === undefined ? {} : { reply: input.reply }),
       // The quote's rank is the asker's own at send time, never the client's word: history hides it from anyone below.
       ...(input.reply?.quote === undefined ? {} : { quoteRank: pathRank(path) }),

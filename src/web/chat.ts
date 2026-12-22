@@ -11,6 +11,7 @@ import { isPageId, pageExpired, pageLink } from '../pages/answerPages';
 import { openAnswerPage } from '../pages/pageAccess';
 import type { AnswerPage, AnswerRank, ChatReplyRef, ChatRowCursor } from '../store/types';
 import { uploadCall, WaitingFiles, type HeldFiles, type UploadInput, type UploadOutcome } from './files';
+import { HeldVoices, voiceCall, type VoiceInput, type VoiceOutcome } from './voice';
 
 /** What the web chat routes need; without it they answer 404. */
 export interface ChatDeps {
@@ -25,15 +26,19 @@ export interface ChatDeps {
 
 export type ChatAction = 'send' | 'history' | 'targets' | 'post' | 'react' | 'unload';
 
-/** The result of one chat call: a body to send, a refusal that answers the one 403 body, the details form that comes first, a request over a limit, files that are no longer waiting, files refused, or a malformed request. */
-export type ChatOutcome = { kind: 'ok'; body: unknown; count?: number } | { kind: 'partial'; count: number } | { kind: 'refused' } | { kind: 'details' } | { kind: 'limited' } | { kind: 'files_gone' } | { kind: 'file_refused'; refusal: FileRefusal } | { kind: 'bad_request' };
+/** The result of one chat call: a body to send, a refusal that answers the one 403 body, the details form that comes first, a request over a limit, files or a transcript no longer waiting, files refused, or a malformed request. */
+export type ChatOutcome = { kind: 'ok'; body: unknown; count?: number } | { kind: 'partial'; count: number } | { kind: 'refused' } | { kind: 'details' } | { kind: 'limited' } | { kind: 'files_gone' } | { kind: 'voice_gone' } | { kind: 'file_refused'; refusal: FileRefusal } | { kind: 'bad_request' };
 
 export interface ChatApi {
   handle(action: ChatAction, userId: number, body: Record<string, unknown>): Promise<ChatOutcome>;
   /** Takes one file for a later send of the same person. */
   upload(userId: number, input: UploadInput): Promise<UploadOutcome>;
+  /** Transcribes one recording for a later send of the same person and client id. */
+  voice(userId: number, input: VoiceInput): Promise<VoiceOutcome>;
 }
 
+/** What a member over the daily request cap gets: nothing was stored, only the limit to show. */
+export const LIMIT_BODY = { answer: null, notice: 'limit' } as const;
 export const MAX_TEXT_CHARS = 4000;
 /** The longest quote a web chat reply carries, measured after trimming. */
 export const MAX_QUOTE_CHARS = 500;
@@ -49,6 +54,8 @@ export const POST_LIMIT = 10;
 export const REACT_LIMIT = 60;
 /** Files one person may upload within LIMIT_WINDOW_MS, refused ones included. */
 export const UPLOAD_LIMIT = 30;
+/** Recordings one person may send within LIMIT_WINDOW_MS, refused and repeated ones included. */
+export const VOICE_LIMIT = 30;
 const LIMIT_WINDOW_MS = 10 * 60 * 1000;
 
 interface ReplayEntry {
@@ -61,6 +68,8 @@ interface ReplayEntry {
   pageId: string | undefined;
   /** The reply the send carries; a retry must carry the same one. */
   reply: ChatReplyRef | undefined;
+  /** Whether the send asks with the transcript of its recording; a retry must too. */
+  voice: boolean;
 }
 
 /** Whether a text holds no lone surrogate: String.prototype.isWellFormed (Node 20+), outside the ES2023 lib compiled against. */
@@ -119,6 +128,7 @@ function perPerson(limit: number): (userId: number, at: number) => boolean {
  * its retries. A send that names a page it follows up on checks the page's own access rule fresh on every call, replays
  * included, and hands the page's question and Markdown to the model as context; the stored question stays the typed text.
  * Uploaded files wait in memory for the send that names them and leave when it is answered; a replay needs none.
+ * A spoken send carries no text: its question is the transcript held under its client id, with the request slot taken for it.
  */
 export function createChatApi(deps: ChatDeps): ChatApi {
   const { answer } = deps;
@@ -127,7 +137,9 @@ export function createChatApi(deps: ChatDeps): ChatApi {
   const mayPost = perPerson(POST_LIMIT);
   const mayReact = perPerson(REACT_LIMIT);
   const mayUpload = perPerson(UPLOAD_LIMIT);
+  const mayVoice = perPerson(VOICE_LIMIT);
   const waiting = new WaitingFiles(() => now().getTime());
+  const voices = new HeldVoices(() => now().getTime());
 
   const prune = (at: number): void => {
     for (const [key, entry] of replays) {
@@ -156,9 +168,10 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     followUp: FollowUpContext | undefined,
     reply: ChatReplyRef | undefined,
     held: HeldFiles,
+    voice: boolean,
   ): Promise<AnswerTurnResult> => {
-    const sent = answerTurn(answer, { userId, senderName: '', text, claim, files: held.files, ...(followUp === undefined ? {} : { followUp }), ...(reply === undefined ? {} : { reply }) });
-    const entry: ReplayEntry = { at: now().getTime(), claim, sent, pageId, reply };
+    const sent = answerTurn(answer, { userId, senderName: '', text, claim, files: held.files, ...(voice ? { voice: true as const } : {}), ...(followUp === undefined ? {} : { followUp }), ...(reply === undefined ? {} : { reply }) });
+    const entry: ReplayEntry = { at: now().getTime(), claim, sent, pageId, reply, voice };
     // Deleted first so the entry moves to the newest position, which the pruning relies on.
     replays.delete(key);
     replays.set(key, entry);
@@ -180,15 +193,18 @@ export function createChatApi(deps: ChatDeps): ChatApi {
   };
 
   const send = async (userId: number, body: Record<string, unknown>): Promise<ChatOutcome> => {
-    const { text, clientId, pageId } = body;
+    const { clientId, pageId } = body;
+    const voice = body.voice === true;
+    if (body.voice !== undefined && (!voice || body.text !== undefined || body.files !== undefined)) return { kind: 'bad_request' };
+    const text = voice ? '' : body.text;
     if (typeof text !== 'string' || typeof clientId !== 'string' || !CLIENT_ID.test(clientId)) return { kind: 'bad_request' };
     if (pageId !== undefined && (typeof pageId !== 'string' || !isPageId(pageId))) return { kind: 'bad_request' };
     const reply = parseReply(body.reply);
     if (reply === null) return { kind: 'bad_request' };
     const fileIds = parseFiles(body.files);
     if (fileIds === null || (fileIds.length > 0 && pageId !== undefined)) return { kind: 'bad_request' };
-    const question = text.trim();
-    if ((question.length === 0 && fileIds.length === 0) || question.length > MAX_TEXT_CHARS) return { kind: 'bad_request' };
+    const typed = text.trim();
+    if ((typed.length === 0 && fileIds.length === 0 && !voice) || typed.length > MAX_TEXT_CHARS) return { kind: 'bad_request' };
     // A follow-up names the answer page it continues: the page's own access rule decides, fresh on every send, replays included.
     let followUp: FollowUpContext | undefined;
     if (pageId !== undefined) {
@@ -201,16 +217,18 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     prune(at);
     const earlier = replays.get(key);
     const current = earlier !== undefined && at - earlier.at < REPLAY_MS ? earlier : undefined;
-    // A retry repeats the send it retries: naming another page, or none where one was named, is a different request.
-    if (current !== undefined && (current.pageId !== pageId || !sameReply(current.reply, reply))) return { kind: 'bad_request' };
+    // A retry repeats the send it retries: naming another page, or none where one was named, or typing what was spoken, is a different request.
+    if (current !== undefined && (current.pageId !== pageId || current.voice !== voice || !sameReply(current.reply, reply))) return { kind: 'bad_request' };
     const replayed = current?.sent;
     // A replay is checked at entry like a new send, before it waits on the turn it repeats.
     if (replayed !== undefined && (await answer.access.tier(userId, { fresh: true })).kind === 'none') return { kind: 'refused' };
     const held = replayed === undefined ? waiting.hold(userId, fileIds) : null;
     if (replayed === undefined && held === null) return (await answer.access.tier(userId, { fresh: true })).kind === 'none' ? { kind: 'refused' } : { kind: 'files_gone' };
+    const heard = replayed === undefined && voice ? voices.heard(userId, clientId) : null;
+    if (replayed === undefined && voice && heard === null) return (await answer.access.tier(userId, { fresh: true })).kind === 'none' ? { kind: 'refused' } : { kind: 'voice_gone' };
     let result: AnswerTurnResult;
     try {
-      result = await (replayed ?? runSend(key, userId, question, current?.claim ?? { counted: false }, pageId, followUp, reply, held!));
+      result = await (replayed ?? runSend(key, userId, heard?.transcript ?? typed, current?.claim ?? heard?.claim ?? { counted: false }, pageId, followUp, reply, held!, voice));
     } catch (error) {
       // A caller who lost access gets the refusal, not the server error of the turn that failed on the way.
       if ((await answer.access.tier(userId, { fresh: true })).kind === 'none') return { kind: 'refused' };
@@ -237,7 +255,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     if (result.kind === 'details') return { kind: 'details' };
     if (result.kind === 'file_refused') return { kind: 'file_refused', refusal: result.refusal };
     // Over the daily cap: nothing was stored, so there is no question to show, only the limit.
-    if (result.kind === 'limit') return { kind: 'ok', body: { answer: null, notice: 'limit' } };
+    if (result.kind === 'limit') return { kind: 'ok', body: LIMIT_BODY };
     const answerRow = result.answer;
     return {
       kind: 'ok',
@@ -437,6 +455,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
 
   return {
     upload: (userId, input) => uploadCall({ access: answer.access, details: answer.details, logger: answer.logger, waiting, mayUpload: () => mayUpload(userId, now().getTime()) }, userId, input),
+    voice: (userId, input) => voiceCall({ answer, voices, mayCall: () => mayVoice(userId, now().getTime()), isClientId: (value) => CLIENT_ID.test(value) }, userId, input),
     async handle(action, userId, body) {
       if (action === 'unload') return unload(userId, body);
       if (action === 'send') return send(userId, body);

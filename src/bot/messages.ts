@@ -24,7 +24,7 @@ import { normalizeThreadId } from '../statusRoundRules';
 import { resolveStatusReply, type StatusAudience, type StatusReply } from '../statusRound';
 import type { AnswerRank, MemberRequestOutcome, Store } from '../store/types';
 import type { SpendLedger } from '../model/spend';
-import { MEMBER_VOICE_PER_DAY, type Transcriber } from '../model/transcribe';
+import type { Transcriber } from '../model/transcribe';
 import { SUMMARY_PRIVATELY, SUMMARY_SEND_FAILED } from '../summaries/chatSummaries';
 import { truncate, type Pick, type Sleep, safeFirstName } from '../text';
 import { closePings, newTurnPings, noteMeetLinks, type TurnFacts } from '../tools/runner';
@@ -35,7 +35,7 @@ import { askAssistant, SILENT_STATUS } from './answerTurn';
 import type { AnswerDelivery, DeliveryPlacement, DeliveryRequest, DeliveryResult, OriginAudience, PrivateAudience } from './answerDelivery';
 import { keepAnswer, type KeepDeps, type KeepRow } from './keepAnswer';
 import { candidateOf, carriesFile, cutNotes, declaredBytes, isStill, leftOutLine, precheck, prepareFile, prepareStill, requestCandidate, stillNote, totalBytesRefusal, VOICE_MARKER, memoryText, forwardLabel, isForwarded, isUploadedVideo, type Candidate, type FileFetcher } from './attachments';
-import { carriesVoice, hearVoice, requestVoice, voiceOf, type VoiceCandidate, type VoiceGate } from './voice';
+import { carriesVoice, hearVoice, memberVoiceGate, requestVoice, voiceOf, type VoiceCandidate, type VoiceGate } from './voice';
 import { BURST_MAX_FILES, BurstCollector, type Burst, type BurstPart } from './bursts';
 import type { BotContext } from './context';
 import { messageRecorded } from './recorder';
@@ -1291,18 +1291,13 @@ interface SlotClaim {
   outcome?: MemberRequestOutcome | 'failed';
 }
 
-/** A member's daily voice cap, over the store, and the claim of the daily request slot, kept in `claim`. */
+/** A member's voice gate, whose claim of the daily request slot is kept in `claim`. */
 function voiceGate(options: MessageHandlerOptions, userId: number, claim: SlotClaim): VoiceGate {
-  const day = (): string => berlinDate(options.clock());
-  return {
-    // One request slot per turn, however many recordings it carries.
-    claimRequest: async () => {
-      claim.outcome ??= await options.assistant.claimMemberRequest(userId);
-      return claim.outcome;
-    },
-    capped: async () => (await options.store.memberVoiceUsed(userId, day())) >= MEMBER_VOICE_PER_DAY,
-    take: () => options.store.takeMemberVoice(userId, day(), MEMBER_VOICE_PER_DAY),
-  };
+  // One request slot per turn, however many recordings it carries.
+  return memberVoiceGate(options, userId, async () => {
+    claim.outcome ??= await options.assistant.claimMemberRequest(userId);
+    return claim.outcome;
+  });
 }
 
 /** Whether a turn has nothing to answer: no words, no file, no recording and nothing forwarded. */

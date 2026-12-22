@@ -2,6 +2,7 @@ import { createHmac } from 'node:crypto';
 import type { AccessRegister } from '../../src/accessRegister';
 import { AnswerDelivery } from '../../src/bot/answerDelivery';
 import { startWebServer } from '../../src/web/server';
+import type { Transcriber } from '../../src/model/transcribe';
 import { send, type Raw } from './answerPageWeb';
 import { createHarness, type Harness } from './harness';
 
@@ -21,6 +22,8 @@ export interface Started {
 export interface ChatServerOptions {
   register: AccessRegister;
   webSearchDailyPerUser?: number;
+  /** Absent, nobody can be heard. */
+  transcribe?: Transcriber;
   chat?: boolean;
   pages?: boolean;
   /** With `pages`: nobody submitted the details form. */
@@ -36,6 +39,7 @@ export async function startChatServer(options: ChatServerOptions): Promise<Start
   const h = await createHarness({
     register: options.register,
     ...(options.webSearchDailyPerUser === undefined ? {} : { webSearchDailyPerUser: options.webSearchDailyPerUser }),
+    ...(options.transcribe === undefined ? {} : { transcribe: options.transcribe }),
     ...(options.pages === true ? { pages: PAGES } : {}),
     ...(options.newcomers === undefined ? {} : { newcomers: options.newcomers }),
   });

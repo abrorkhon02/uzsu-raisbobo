@@ -1428,7 +1428,7 @@ describe('chat shell', () => {
 
     expect(res.status).toBe(200);
     expect(res.body).toBe('<!doctype html><title>Rais</title>');
-    expect(res.headers['content-security-policy']).toBe(PAGE_CSP.replace("img-src 'self' data:", "img-src 'self' data: blob:"));
+    expect(res.headers['content-security-policy']).toBe(PAGE_CSP.replace("img-src 'self' data:", "img-src 'self' data: blob:; media-src blob:"));
     expect(res.headers['cache-control']).toBe('no-store');
   });
 
