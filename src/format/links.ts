@@ -1,7 +1,19 @@
+import { domainToUnicode } from 'node:url';
 import { escapeAttribute, escapeText } from './html';
 
 /**
- * The one owner of the link rule for model text sent to Telegram. A link
+ * The one owner of the link rule for model text, in two forms; the caller says which.
+ *
+ * An answer to a person (`LinkPolicy.open`): every http or https address is a link, written with its scheme, as a
+ * Markdown link or as a bare host (`openAddress`, `bareAddress`). What stays inert text: every other scheme except the
+ * mentions below, an address with a user name or password, a host the URL parser and the text read differently, and a
+ * t.me address of a chat that is not ours. A host in letters outside ASCII is written in its xn-- form. A label that
+ * names another site than its address is replaced by the address. In Telegram the label of a site that is not known
+ * (`knownSite`) is followed by the address written out; the Mini App asks before it opens one
+ * (`site/chat/assets/links.js`). Code keeps the closed form.
+ *
+ * Every other text (cards, reminders, summaries, mail and mail alerts; `unaskedPolicy`) keeps the closed form, which the
+ * rest of this comment describes. A link
  * stays clickable only when it points to a trusted site (linear.app; Google Meet:
  * meet.google.com; Notion: notion.so, notion.com, notion.site and their subdomains;
  * studentsunion.uz and its subdomains) or to one of our own Telegram chats. Every other link, in an
@@ -49,6 +61,8 @@ export interface LinkPolicy {
   telegram: TelegramTargets;
   /** What the asker wrote for this turn, for its @handles; empty when no one asked (a card, a reminder, a mail summary). */
   asker: string;
+  /** Set only for an answer to a person: every http or https address in it is a link. Absent, only trusted and vouched ones are. */
+  open?: true;
   /**
    * The exact web addresses the turn vouches for, as `turnLinkSet` normalizes them: web search results, the asker's typed links
    * and structured tool links. A link whose normalized address is in the set stays clickable; absent outside an answer or a card result.
@@ -217,6 +231,38 @@ function parsedCandidate(candidate: string): { url: URL; scheme: string | undefi
   return { url, scheme, host, port, rest };
 }
 
+/** Sites a link opens without a question, besides the trusted ones. `site/chat/assets/links.js` holds the same list for the pages. */
+const GOOGLE_HOSTS = ['google.com', 'www.google.com', 'docs.google.com', 'drive.google.com', 'calendar.google.com', 'mail.google.com', 'maps.google.com'];
+/** Paths of Google's own site that lead on to any other site. */
+const GOOGLE_REDIRECT = /^\/(?:url|amp)(?:\/|$)/i;
+
+const isTrustedHost = (host: string): boolean => TRUSTED_HOSTS.includes(host) || TRUSTED_DOMAINS.some((domain) => host === domain || host.endsWith(`.${domain}`));
+
+/** Whether an address opens a site everyone knows: UzSU's own, Linear, Notion and Google, over https on the usual port. */
+export function knownSite(url: URL): boolean {
+  if (url.protocol !== 'https:' || url.port !== '') return false;
+  return isTrustedHost(url.hostname) || (GOOGLE_HOSTS.includes(url.hostname) && !GOOGLE_REDIRECT.test(url.pathname));
+}
+
+const OPEN_URL = /^https?:\/\/((?:[\p{L}\p{N}\p{M}_-]+\.)*[\p{L}\p{N}\p{M}_-]+)\.?(?::\d{1,5})?(?:[/?#][^\s<>"\\]*)?$/iu;
+
+/** A web address as an answer links it: `written` is what stands in the text, the address itself or, for a host outside ASCII, its xn-- form. */
+interface OpenAddress {
+  url: URL;
+  written: string;
+}
+
+/** The address of a text written with http or https, or null when an answer does not link it. */
+function openAddress(text: string): OpenAddress | null {
+  const host = OPEN_URL.exec(text)?.[1]?.toLowerCase();
+  if (host === undefined || /[\p{Cc}\p{Cf}]/u.test(text) || !URL.canParse(text)) return null;
+  const url = new URL(text);
+  const read = url.hostname.replace(/\.$/, '');
+  if (url.username !== '' || url.password !== '' || isTelegramHost(read)) return null;
+  if (read === host) return { url, written: text };
+  return domainToUnicode(read) === host.normalize('NFC') ? { url, written: url.href } : null;
+}
+
 /** The site a host names: the host without a leading www. */
 const siteOf = (host: string): string => host.toLowerCase().replace(/^www\./, '');
 
@@ -230,8 +276,7 @@ function trustedUrl(candidate: string, policy: LinkPolicy, hrefOnly: boolean, cu
   // address is vouched only when what was cut after it is sentence punctuation Telegram never links, so the address
   // Telegram opens is the vouched one and not a longer path such as a trailing hyphen or underscore.
   if (scheme !== undefined && !isTelegramHost(host) && SENTENCE_TAIL.test(cutTail) && policy.turnUrls?.has(url.href)) return true;
-  if (TRUSTED_HOSTS.includes(host)) return true;
-  if (TRUSTED_DOMAINS.some((domain) => host === domain || host.endsWith(`.${domain}`))) return true;
+  if (isTrustedHost(host)) return true;
   return host === TELEGRAM_HOST && port === undefined && trustedTelegramPath(rest, policy.telegram);
 }
 
@@ -249,7 +294,7 @@ export function siteAddress(host: string, tiers: readonly Iterable<string>[]): s
 }
 
 /** Whether a text the link rule has passed still holds a link: every other address is inert in it. */
-export const holdsLink = (filtered: string): boolean => filtered.includes('https://');
+export const holdsLink = (filtered: string): boolean => /https?:\/\//.test(filtered);
 
 /** The vouched address a bare host opens (`siteAddress`); null for any other text, for the trusted sites and for Telegram. */
 function vouchedAddress(candidate: string, policy: LinkPolicy): string | null {
@@ -262,11 +307,11 @@ function vouchedAddress(candidate: string, policy: LinkPolicy): string | null {
 }
 
 /** The host of a piece of text that holds nothing else than a vouched site's name and the punctuation around it. */
-function vouchedHost(text: string, piece: { at: number; text: string }, policy: LinkPolicy): { from: number; to: number; url: string } | null {
+function vouchedHost(text: string, piece: { at: number; text: string }, policy: LinkPolicy): FoundAddress | null {
   const [start, stop] = candidateRange(piece.text);
   if (!/^[*_~]*$/.test(piece.text.slice(0, start)) || !/^[*_~.:?]*$/.test(piece.text.slice(stop)) || text[piece.at - 1] === '@') return null;
   const url = vouchedAddress(piece.text.slice(start, stop), policy);
-  return url === null ? null : { from: piece.at + start, to: piece.at + stop, url };
+  return url === null ? null : { from: piece.at + start, to: piece.at + stop, url: new URL(url), written: piece.text.slice(start, stop) };
 }
 
 const DOT = /[.。．｡]/;
@@ -377,6 +422,59 @@ function urlEnd(text: string, from: number, atLeast: number): number {
   return end;
 }
 
+// Where an address in an answer ends: at a space, a quote, a pipe, a backtick or a backslash.
+const OPEN_END = /[\s\p{Z}<>"`\\|«»“”„…]/u;
+
+/** An address found in a text, with its range. */
+interface FoundAddress extends OpenAddress {
+  from: number;
+  to: number;
+}
+
+/**
+ * The address that starts at `from`: as far as it runs, or, when that is none, up to `end`, where the piece it stands in
+ * ends. Never a part of an address with a user name, nor one cut short by a backslash or a backtick.
+ */
+function addressFrom(text: string, from: number, end: number, prefix: string): FoundAddress | null {
+  let stop = from;
+  while (stop < text.length && !OPEN_END.test(text[stop]!)) stop += 1;
+  if (/[`\\]/.test(text[stop] ?? '')) return null;
+  const whole = text.slice(from, stop);
+  const userinfo = /^(?:https?:\/\/)?[^/?#]*@/i.test(whole);
+  for (const raw of userinfo ? [] : [whole, text.slice(from, Math.min(end, stop))]) {
+    const address = withoutTail(raw);
+    const found = openAddress(prefix + address);
+    if (found !== null) return { ...found, from, to: from + address.length };
+  }
+  return null;
+}
+
+/** The address with its scheme that stands in a piece of an answer, or null. */
+function schemeAddress(text: string, piece: { at: number; text: string }): FoundAddress | null {
+  const match = /(?<![\p{L}\p{N}])https?:\/\//iu.exec(piece.text);
+  if (match === null) return null;
+  const before = piece.text.slice(0, match.index);
+  if (before.includes('@') || linkLike(before)) return null;
+  return addressFrom(text, piece.at + match.index, piece.at + piece.text.length, '');
+}
+
+// The last label of a host written without a scheme. Every country has two letters; those that are also a file name's
+// ending (main.py, README.md) are left out, and longer ones are named, so a file or a missing space is no link.
+const BARE_ENDING =
+  /^(?:(?!(?:md|py|rb|rs|sh)$)[a-z]{2}|com|net|org|edu|gov|mil|int|info|biz|app|dev|xyz|page|site|website|online|shop|store|blog|cloud|tech|news|media|agency|academy|university|education|school|jobs|careers|travel|events|design|studio|digital|world|global|live|life|club|community|foundation|berlin|hamburg|koeln|cologne|bayern|ruhr|saarland|wien|london|scot|wales|museum|health|care|bank|finance|games|music|video|wiki|space|today|tools|software|systems|services|solutions|group|team|work|works|xn--[a-z0-9-]+)$/;
+
+/** The address without a scheme that a piece of an answer names ("geizhals.de/a"), opened over https, or null. */
+function bareAddress(text: string, piece: { at: number; text: string }): FoundAddress | null {
+  const [start] = candidateRange(piece.text);
+  if (/[@/.\\]/.test(piece.text.slice(0, start)) || text[piece.at - 1] === '@') return null;
+  const found = addressFrom(text, piece.at + start, piece.at + piece.text.length, 'https://');
+  if (found === null) return null;
+  const ending = /^[^/?#:]*\.([^./?#:]+)\.?(?:[:/?#]|$)/.exec(text.slice(found.from, found.to))?.[1];
+  if (ending === undefined || !(BARE_ENDING.test(ending) || (/^www\./i.test(piece.text.slice(start)) && /^\p{L}{2,}$/u.test(ending)))) return null;
+  // Written without the scheme that was not there; a host outside ASCII is written whole, in its xn-- form.
+  return found.written === found.url.href && found.written !== `https://${text.slice(found.from, found.to)}` ? found : { ...found, written: text.slice(found.from, found.to) };
+}
+
 // An email address as Telegram's detector accepts one (tdlib `is_email_address`),
 // with the last character before the @ a word character so the @ cannot start a
 // mention. Telegram reads any wider text around an @ and a host as a web link
@@ -410,7 +508,10 @@ function inertChar(char: string, inside: boolean): string {
  * The visible text with every link and @handle the rule refuses made inert.
  * `keepAddress` is asked about each plain email address by its range; an
  * address it keeps stays as written, any other is made inert like a link.
- * `linkHost` is asked the same way about each bare host of a vouched address.
+ * `linkHost` is asked the same way about each bare host of a vouched address,
+ * and in an answer about every bare address. `open` is there for an answer: the
+ * text of a link already written (`settled`) is left alone and ends every
+ * address beside it, and code keeps the closed rule.
  */
 function defangVisible(
   text: string,
@@ -418,10 +519,14 @@ function defangVisible(
   handles: Set<string>,
   keepAddress?: (from: number, to: number) => boolean,
   linkHost?: (from: number, to: number, url: string) => boolean,
+  open?: { settled: (at: number) => boolean; code: (at: number) => boolean },
 ): string[] {
   // Indexed by UTF-16 unit, like `text`; a replaced unit holds its new text.
   const chars = text.split('');
   const result = chars.slice();
+  const judged = open === undefined ? text : chars.map((char, at) => (open.settled(at) ? ' ' : char)).join('');
+  // The end of the last address linked: the pieces inside it are part of it.
+  let covered = 0;
   // `reach` lets the handle run past `to`: an @ right before a trusted link still names a handle.
   const defangMentions = (from: number, to: number, reach = to): void => {
     for (let i = from; i < to; i += 1) {
@@ -431,14 +536,32 @@ function defangVisible(
       result[i] = `@${ZERO_WIDTH_JOINER}`;
     }
   };
-  for (const piece of pieces(text)) {
+  for (const piece of pieces(judged)) {
     const end = piece.at + piece.text.length;
+    if (piece.at < covered) continue;
     if (!linkLike(piece.text)) {
-      defangMentions(piece.at, end);
+      // A handle may run on into the text of a link beside it.
+      defangMentions(piece.at, end, open === undefined ? end : text.length);
       continue;
     }
     const address = keepAddress === undefined ? null : plainEmail(text, piece);
     if (address !== null && keepAddress!(piece.at, address)) continue;
+    if (open !== undefined && !open.code(piece.at)) {
+      const schemed = schemeAddress(judged, piece);
+      const named = schemed === null ? vouchedHost(judged, piece, policy) : null;
+      const found = schemed ?? named ?? bareAddress(judged, piece);
+      if (found !== null) {
+        covered = found.to;
+        defangMentions(piece.at, found.from, text.length);
+        if (found.written !== text.slice(found.from, found.to)) {
+          result.fill('', found.from, found.to);
+          result[found.from] = found.written;
+        }
+        // Telegram links an address with a scheme by itself, and a bare one over http when it gets no link here.
+        if (schemed === null) linkHost?.(found.from, found.to, found.url.href);
+        continue;
+      }
+    }
     const [start, stop] = candidateRange(piece.text);
     const candidateEnd = urlEnd(text, piece.at + start, piece.at + stop);
     const candidate = text.slice(piece.at + start, candidateEnd);
@@ -450,7 +573,7 @@ function defangVisible(
       continue;
     }
     const host = linkHost === undefined ? null : vouchedHost(text, piece, policy);
-    if (host !== null && linkHost!(host.from, host.to, host.url)) continue;
+    if (host !== null && linkHost!(host.from, host.to, host.url.href)) continue;
     // Dots and colons are made inert only inside the address, so a sentence's closing dot stays as written.
     for (let i = piece.at; i < end; i += 1) result[i] = inertChar(chars[i]!, i >= piece.at + start && i < piece.at + stop);
   }
@@ -474,7 +597,37 @@ const ANCHOR_OPEN = /^<a\s[^>]*?href\s*=\s*"([^"]*)"[^>]*>$/i;
 type HostForm = 'anchor' | 'asWritten' | 'inert';
 
 /** A generated tag is one the code span of an address added: an empty pair it leaves is dropped. */
-type Token = { kind: 'tag'; html: string; generated?: boolean } | { kind: 'text'; text: string };
+type Token = { kind: 'tag'; html: string; generated?: boolean } | { kind: 'text'; text: string; settled?: boolean };
+const isAnchorOpen = (token: Token | undefined): token is Token & { kind: 'tag' } => token?.kind === 'tag' && /^<a[\s>]/i.test(token.html);
+const isAnchorClose = (token: Token | undefined): boolean => token?.kind === 'tag' && /^<\/a\s*>$/i.test(token.html);
+const hrefOf = (html: string): string => decodeEntities(ANCHOR_OPEN.exec(html)?.[1] ?? '').trim();
+
+/**
+ * The link an answer shows for the `<a>` at tokens[at], and the index after what it replaces; null when the address is
+ * not one an answer links. The label is kept when it names no other site; the address follows it unless the site is
+ * known or the text already shows it, so a second pass changes nothing.
+ */
+function openAnchor(tokens: readonly Token[], at: number): { tokens: Token[]; next: number } | null {
+  const token = tokens[at];
+  const address = isAnchorOpen(token) ? openAddress(hrefOf(token.html)) : null;
+  if (address === null) return null;
+  let close = at + 1;
+  while (close < tokens.length && !isAnchorClose(tokens[close])) close += 1;
+  const inside = tokens.slice(at + 1, close);
+  const label = normalized(inside.map((part) => (part.kind === 'text' ? part.text : ''))).join('').trim();
+  const { url, written } = address;
+  const tag: Token = { kind: 'tag', html: `<a href="${escapeAttribute(written)}">` };
+  const closing: Token = { kind: 'tag', html: '</a>' };
+  const shown: Token[] = [tag, { kind: 'text', text: written, settled: true }, closing];
+  const same = (openAddress(label) ?? openAddress(`https://${label}`))?.url.href === url.href;
+  if (!same && (label === '' || labelMisleads(label, url))) return { tokens: shown, next: close + 1 };
+  const kept: Token[] = [tag, ...inside.map((part): Token => (part.kind === 'text' ? { ...part, settled: true } : part)), closing];
+  const [gap, following, text] = tokens.slice(close + 1, close + 4);
+  const follows = gap?.kind === 'text' && gap.text === ' (' && isAnchorOpen(following) && hrefOf(following.html) === written && text?.kind === 'text' && text.text === written;
+  if (same || knownSite(url) || follows) return { tokens: kept, next: close + 1 };
+  return { tokens: [...kept, { kind: 'text', text: ' (' }, ...shown, { kind: 'text', text: ')' }], next: close + 1 };
+}
+
 /** A range of the visible text that generated tags go around; `splits` closes the formatting around it first. */
 interface Wrap {
   from: number;
@@ -562,7 +715,9 @@ function balanced(tokens: readonly Token[]): boolean {
  * was a web link; bare links and @handles in the text are made inert in place.
  * With `codeSpans`, a plain email address is shown in a code span (kept in one
  * it already sits in), else it is made inert too. `hosts` says how a bare host
- * of a vouched address is shown. Everything else, tags and text, is kept.
+ * of a vouched address is shown. In an answer (`LinkPolicy.open`) every web
+ * address is a link instead (`openAnchor`, `schemeAddress`, `bareAddress`).
+ * Everything else, tags and text, is kept.
  */
 function applyLinkRule(html: string, policy: LinkPolicy, codeSpans: boolean, hosts: HostForm): string {
   const handles = askerHandles(policy.asker);
@@ -579,9 +734,17 @@ function applyLinkRule(html: string, policy: LinkPolicy, codeSpans: boolean, hos
   // Refused anchors: their tags go, the address follows the text as plain text.
   const open: (string | null)[] = [];
   const kept: Token[] = [];
-  for (const token of tokens) {
-    if (token.kind === 'tag' && /^<a[\s>]/i.test(token.html)) {
-      const href = decodeEntities(ANCHOR_OPEN.exec(token.html)?.[1] ?? '').trim();
+  let next = 0;
+  for (const [index, token] of tokens.entries()) {
+    if (index < next) continue;
+    const linked = policy.open === true ? openAnchor(tokens, index) : null;
+    if (linked !== null) {
+      kept.push(...linked.tokens);
+      next = linked.next;
+      continue;
+    }
+    if (isAnchorOpen(token)) {
+      const href = hrefOf(token.html);
       const mention = MENTION_HREF.exec(href);
       const trusted = mention === null ? trustedUrl(href, policy, true) : policy.register?.ids.has(Number(mention[1])) === true;
       if (trusted) {
@@ -590,7 +753,7 @@ function applyLinkRule(html: string, policy: LinkPolicy, codeSpans: boolean, hos
       } else open.push(/^https?:\/\//i.test(href) ? href : '');
       continue;
     }
-    if (token.kind === 'tag' && /^<\/a\s*>$/i.test(token.html)) {
+    if (isAnchorClose(token)) {
       const refused = open.pop();
       if (refused === null || refused === undefined) kept.push(token);
       else if (refused.length > 0) kept.push({ kind: 'text', text: ` (${refused})` });
@@ -643,13 +806,19 @@ function applyLinkRule(html: string, policy: LinkPolicy, codeSpans: boolean, hos
     const anchor = around.find((tag) => tag.name === 'a');
     // The label of a kept link may name the site it opens, and no other.
     if (anchor !== undefined) {
-      const href = decodeEntities(ANCHOR_OPEN.exec(anchor.html)?.[1] ?? '').trim();
+      const href = hrefOf(anchor.html);
       return URL.canParse(href) && siteOf(new URL(href).hostname) === siteOf(new URL(url).hostname);
     }
     if (hosts === 'anchor') entry.wraps.push({ from, to, open: `<a href="${escapeAttribute(url)}">`, close: '</a>', splits: false });
     return true;
   };
-  const shown = defangVisible(visible, policy, handles, codeSpans ? keepAddress : undefined, hosts === 'inert' ? undefined : linkHost);
+  // The unit's text token: a link written above is settled, and one in a code tag is code.
+  const units = policy.open === true ? texts.flatMap((entry) => Array<number>(entry.text.length).fill(entry.index)) : [];
+  const openText = {
+    settled: (at: number): boolean => (kept[units[at]!] as { settled?: boolean }).settled === true,
+    code: (at: number): boolean => opened.get(units[at]!)!.some((tag) => CODE.has(tag.name)),
+  };
+  const shown = defangVisible(visible, policy, handles, codeSpans ? keepAddress : undefined, hosts === 'inert' ? undefined : linkHost, policy.open === true ? openText : undefined);
   const rebuilt = new Map<number, Token[]>();
   for (const entry of texts) {
     const around = opened.get(entry.index)!.filter((tag) => AROUND_CODE.has(tag.name));
@@ -682,26 +851,31 @@ export function filterPlainLinks(text: string, policy: LinkPolicy): string {
 
 /** Whether one web address, written with its scheme as a link target, stays clickable under the policy: the decision the rule makes for an `<a href>`. */
 export function linkAllowed(url: string, policy: LinkPolicy): boolean {
-  return trustedUrl(url.trim(), policy, true);
+  return (policy.open === true && openAddress(url.trim()) !== null) || trustedUrl(url.trim(), policy, true);
 }
 
 /**
  * What the markdown rule reads as one unit, first match first: a fenced block or a code span; a link whose label holds
  * no bracket or line break and whose target holds no space or unbalanced parenthesis; a bare https address.
  */
-const MARKDOWN_TOKEN = new RegExp(
+const markdownToken = (scheme: string): RegExp => new RegExp(
   [
     '^[^\\S\\n]*```[^\\n]*(?:\\n(?![^\\S\\n]*```[^\\S\\n]*$)[^\\n]*)*(?:\\n[^\\S\\n]*```[^\\S\\n]*$)?|(?<!\\\\)`[^`\\n]+`',
     '\\[([^[\\]\\n]*)\\]\\(\\s{0,9}<?((?:[^\\s()<>]|\\([^\\s()<>]*\\))*)>?(?:\\s{1,9}"[^"\\n]*")?\\s{0,9}\\)',
-    '(?<![\\p{L}\\p{N}@])(https:\\/\\/[^\\s<>"`\\\\|«»“”„…]+)',
+    `(?<![\\p{L}\\p{N}@])(${scheme}:\\/\\/[^\\s<>"\`\\\\|«»“”„…]+)`,
   ].join('|'),
   'gimu',
 );
+const MARKDOWN_TOKEN = markdownToken('https');
+/** The same for an answer, where an http address is a link too. */
+const OPEN_MARKDOWN_TOKEN = markdownToken('https?');
 /** The pages read a label or a target only up to 2000 characters. */
 const MAX_LINK_CHARS = 1900;
 
-/** The address a markdown target opens, or null when it is refused or not https, the one scheme the pages link. */
-function httpsTarget(target: string, policy: LinkPolicy): URL | null {
+/** The address a markdown target opens, or null when it is refused or, outside an answer, not https. */
+function webTarget(target: string, policy: LinkPolicy): URL | null {
+  const open = policy.open === true ? openAddress(target.trim()) : null;
+  if (open !== null) return open.url;
   if (!linkAllowed(target, policy)) return null;
   const url = new URL(target.trim());
   return url.protocol === 'https:' ? url : null;
@@ -724,30 +898,35 @@ function withoutTail(address: string): string {
 /** Dots of other scripts and symbols that read as a dot between two letters. */
 const DOT_LOOKALIKE = /[\u00B7\u0701\u0702\u2024\u2027\u22C5\u30FB\uA4F8\uA60E\u{10A50}]|\u{1D16D}/gu;
 
-/**
- * The label of a written link, without the brackets, backticks, backslashes and pipes that could end the link or a
- * table cell early. The site the link opens is the label instead when there is no other, or when the given one holds an
- * @ or an address that names another site, a trusted one too; formatting never hides such an address.
- */
-function markdownLabel(raw: string, url: URL): string {
+/** Whether a label names another site than the one its link opens, a trusted one too, or holds an @; formatting never hides one. */
+function labelMisleads(label: string, url: URL): boolean {
   const site = siteOf(url.hostname);
-  const clean = raw.replace(/[`\\[\]]/g, '').replaceAll('|', '-').trim();
-  const written = clean.normalize('NFKC').replace(DOT_LOOKALIKE, '.');
+  const written = label.normalize('NFKC').replace(DOT_LOOKALIKE, '.');
   const seen = written.replace(/[*_~]/g, '');
   const namesSite = (piece: string): boolean => {
     const [start, stop] = candidateRange(piece);
     const named = parsedCandidate(piece.slice(start, stop));
     return named !== null && named.scheme === undefined && siteOf(named.host) === site;
   };
+  const misleads = (text: string): boolean => pieces(text).some((piece) => linkLike(piece.text) && !namesSite(piece.text));
   // The page shows a marker that closes nothing, so the label is judged with its markers too.
-  const misleads = (label: string): boolean => pieces(label).some((piece) => linkLike(piece.text) && !namesSite(piece.text));
-  if (seen === '' || seen.includes('@') || misleads(seen) || misleads(written)) return site;
+  return seen === '' || seen.includes('@') || misleads(seen) || misleads(written);
+}
+
+/**
+ * The label of a written link, without the brackets, backticks, backslashes and pipes that could end the link or a
+ * table cell early. The site the link opens is the label instead when there is no other, or when the given one holds an
+ * @ or an address that names another site, a trusted one too; formatting never hides such an address.
+ */
+function markdownLabel(raw: string, url: URL): string {
+  const clean = raw.replace(/[`\\[\]]/g, '').replaceAll('|', '-').trim();
+  if (labelMisleads(clean, url)) return siteOf(url.hostname);
   return clean;
 }
 
 /** The one form a link is written in, `[label](https target)`, or null when it is refused or too long for the pages. */
 function markdownLink(label: string, target: string, policy: LinkPolicy): string | null {
-  const url = httpsTarget(target, policy);
+  const url = webTarget(target, policy);
   if (url === null) return null;
   const href = url.href.replace(/[\s"'`()[\]<>|\\]/g, (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`);
   const written = `[${markdownLabel(label, url)}](${href})`;
@@ -766,18 +945,22 @@ const MARKDOWN_UNWRAP_ROUNDS = 8;
  * address. A refused link keeps
  * only its label. All other text passes the plain rule (`filterPlainLinks`) and holds neither `](` nor `://` after it,
  * so nothing in it can be read as a link, however a page reads markdown; in code `](` stays, as code. Invisible
- * characters are removed first.
+ * characters are removed first. In an answer (`LinkPolicy.open`) every http or https address is allowed, a bare one of any
+ * site is written as a link, and code and what is left follow the closed rule.
  */
 export function filterMarkdownLinks(markdown: string, policy: LinkPolicy): string {
+  const open = policy.open === true;
+  const closed: LinkPolicy = { ...policy, open: undefined };
+  const token = open ? OPEN_MARKDOWN_TOKEN : MARKDOWN_TOKEN;
   let text = normalized([markdown])[0]!;
   for (let round = 0; round < MARKDOWN_UNWRAP_ROUNDS; round += 1) {
-    const next = text.replace(MARKDOWN_TOKEN, (whole: string, label: string | undefined, target: string) =>
-      label === undefined || httpsTarget(target, policy) !== null ? whole : label,
+    const next = text.replace(token, (whole: string, label: string | undefined, target: string) =>
+      label === undefined || webTarget(target, policy) !== null ? whole : label,
     );
     if (next === text) break;
     text = next;
   }
-  const plain = (from: number, to: number): string => withoutAddresses(text.slice(from, to), policy).replaceAll('](', '] (');
+  const plain = (from: number, to: number): string => withoutAddresses(text.slice(from, to), closed).replaceAll('](', '] (');
   let out = '';
   let last = 0;
   let afterLink = false;
@@ -789,19 +972,22 @@ export function filterMarkdownLinks(markdown: string, policy: LinkPolicy): strin
     afterLink = isLink;
     last = to;
   };
-  // The bare hosts of vouched addresses in text that holds no link and no code.
+  // The bare hosts of vouched addresses, and in an answer every bare address, in text that holds no link and no code.
   const linkHosts = (to: number): void => {
     for (const piece of pieces(text.slice(last, to)).map((found) => ({ ...found, at: found.at + last }))) {
-      const host = vouchedHost(text, piece, policy);
-      const written = host === null ? null : markdownLink(text.slice(host.from, host.to), host.url, policy);
+      if (piece.at < last) continue;
+      const host = vouchedHost(text, piece, policy) ?? (open ? bareAddress(text.slice(0, to), piece) : null);
+      const written = host === null ? null : markdownLink(text.slice(host.from, host.to), host.url.href, policy);
       if (written !== null) put(host!.from, host!.to, written, true);
     }
   };
-  for (const { 0: whole, 1: label, 2: target, 3: bare, index } of text.matchAll(MARKDOWN_TOKEN)) {
+  for (const { 0: whole, 1: label, 2: target, 3: bare, index } of text.matchAll(token)) {
     // An address cut short by a backtick or a backslash is another address than the one written.
     if (bare !== undefined && /[`\\]/.test(text[index + whole.length] ?? '')) continue;
-    const address = bare === undefined ? target : withoutTail(bare);
-    const written = address === undefined ? withoutAddresses(whole, policy) : markdownLink(label ?? '', address, policy);
+    // Two addresses with only a comma between them are read as two.
+    const cut = open && bare !== undefined ? addressFrom(text, index, index + bare.search(new RegExp(`${DELIMITER.source}|$`, 'u')), '') : null;
+    const address = bare === undefined ? target : cut === null ? withoutTail(bare) : text.slice(cut.from, cut.to);
+    const written = address === undefined ? withoutAddresses(whole, closed) : markdownLink(label ?? '', address, policy);
     if (written === null) continue;
     linkHosts(index);
     put(index, index + (bare === undefined ? whole.length : address!.length), written, address !== undefined);

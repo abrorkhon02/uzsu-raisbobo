@@ -3,7 +3,8 @@
 // page through the shared Markdown module's mount (createElement and textContent), never through an HTML parser.
 
 import { applyTheme, caller, centered, el, icon } from './common.js?v=591fdc922a10';
-import { link, mount as mountTree, parseInline, readBlocks, takeSources, textOf } from './markdown.js?v=363430f8be31';
+import { linkOf, openLink, webAddress } from './links.js?v=1f6028d24f83';
+import { link, mount as mountTree, parseInline, readBlocks, takeSources, textOf } from './markdown.js?v=e73c334d3378';
 import { DRAFT_KEY, MAX_MESSAGE_ID, MAX_QUOTE_CHARS, MAX_TEXT_CHARS, MIN_MESSAGE_ID, PAGE_ID, STARTED_KEY, markFromChat, sessionStore, takeFollowUp } from './handoff.js?v=3732c1d73aec';
 import { bubbleFiles, fileRecord, goesAlong, HEIC, paintProgress, refusalLine, refusalOf, splitStored, uploadLine, uploadRequest } from './files.js?v=52c59550b398';
 import { longTexts } from './fold.js?v=4561ce9a8f6f';
@@ -78,7 +79,7 @@ function rowFrom(value) {
   const row = { id: value.id, role: value.role, at: value.at, markdown: value.markdown };
   if (typeof value.pageId === 'string' && PAGE_ID.test(value.pageId)) row.pageId = value.pageId;
   if (Array.isArray(value.sources)) {
-    const sources = value.sources.filter((source) => source !== null && typeof source === 'object' && typeof source.url === 'string' && isHttps(source.url));
+    const sources = value.sources.filter((source) => source !== null && typeof source === 'object' && typeof source.url === 'string' && webAddress(source.url) !== null);
     if (sources.length > 0) row.sources = sources.map((source) => ({ title: typeof source.title === 'string' ? source.title : '', url: source.url }));
   }
   if (REACTIONS.has(value.reaction)) row.reaction = value.reaction;
@@ -110,16 +111,6 @@ function rowFrom(value) {
     else if (idOk && typeof quote === 'string' && quote !== '' && quote === quote.trim() && quote.length <= MAX_QUOTE_CHARS) row.reply = { messageId, quote };
   }
   return row;
-}
-
-function isHttps(href) {
-  if (/[\s\p{Cc}]/u.test(href)) return false;
-  try {
-    const url = new URL(href);
-    return url.protocol === 'https:' && url.username === '' && url.password === '' && url.hostname !== '';
-  } catch {
-    return false;
-  }
 }
 
 /** The first line of an answer, shortened: the subtitle of the target sheet. */
@@ -2710,15 +2701,14 @@ function boot() {
       finishReveal();
       syncEnd();
     }
-    const anchor = origin.closest('a[href]');
+    const anchor = origin.closest('a[href], a[data-url]');
     if (anchor instanceof globalThis.HTMLAnchorElement) {
       event.preventDefault();
       const href = anchor.getAttribute('href') ?? '';
       if (href.startsWith('/a/')) {
         markFromChat(storage, href);
         location.assign(href);
-      } else if (typeof webApp?.openLink === 'function') webApp.openLink(anchor.href);
-      else window.open(anchor.href, '_blank', 'noopener,noreferrer');
+      } else void openLink(webApp, linkOf(event));
       return;
     }
     if (origin.closest('.pick, .acts, .moremenu, .popmenu') !== null && origin.closest('button') === null) return;
@@ -2747,6 +2737,12 @@ function boot() {
     }
   });
   document.addEventListener('keydown', (event) => {
+    const address = linkOf(event);
+    if (address !== null) {
+      event.preventDefault();
+      void openLink(webApp, address);
+      return;
+    }
     if (plusMenu.key(event)) return;
     if ((event.key === 'ArrowLeft' || event.key === 'ArrowRight') && ['voice-play', 'voice-seek'].includes(event.target?.dataset?.action)) {
       event.preventDefault();

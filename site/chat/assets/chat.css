@@ -87,6 +87,7 @@ html[data-scheme="dark"] .ui{--bg:#121212;--ground:#000000;--text:#ededed;--surf
 .ai :is(ul,ol)+:is(ul,ol){margin-top:var(--s3)}
 .ai ul li::marker{color:var(--muted)}
 .ai ol li::marker{font-weight:600}
+.ai a[data-url]{cursor:pointer}
 .ai a{color:var(--ink);text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:3px}
 .ai code{font:400 15px/22px ui-monospace,SFMono-Regular,Menlo,monospace}
 .ai pre{margin:var(--s3) 0 0;padding:10px 14px;overflow-x:auto;border-radius:14px;background:color-mix(in srgb,var(--text) 6%,var(--surface));overscroll-behavior-x:contain}
