@@ -121,6 +121,10 @@ export interface ChatState {
   reactions: Record<string, string | null>;
   /** The answer whose reaction picker is open, and whether its further rows show. */
   picker: { id: number; more: boolean } | null;
+  /** The reader still owes the details form, which then comes before a recording. */
+  details: boolean;
+  /** A recording is being finished: no other question may start before it is sent. */
+  sealing: boolean;
 }
 
 export interface ChatReply {
@@ -146,6 +150,8 @@ export interface ChatController {
   load(): Promise<void>;
   loadOlder(): Promise<void>;
   send(text: string, pageId?: string | null): Promise<void>;
+  holdSend(): void;
+  detailsFirst(): boolean;
   sendVoice(recording: ChatRecording): Promise<void>;
   voiceNote(line: string): void;
   clearVoiceNote(): void;
@@ -199,7 +205,7 @@ export interface Screen {
 export const AVATAR_SRC: string;
 /** The longest quote a reply carries, after trimming. */
 export const MAX_QUOTE_CHARS: number;
-export function createChat(deps: { api: ChatApi; newId: () => string; now: () => Date; urls?: { createObjectURL(blob: Blob): string; revokeObjectURL(url: string): void }; fits?: (text: string) => boolean }): ChatController;
+export function createChat(deps: { api: ChatApi; newId: () => string; now: () => Date; urls?: { createObjectURL(blob: Blob): string; revokeObjectURL(url: string): void }; fits?: (text: string) => boolean; blank?: () => boolean }): ChatController;
 export function view(state: ChatState, ctx: ViewContext): Screen;
 export function formatStamp(iso: string, ctx: ViewContext): string;
 export function titleOf(markdown: string): string;

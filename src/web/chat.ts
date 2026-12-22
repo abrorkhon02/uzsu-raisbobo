@@ -331,11 +331,14 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     const rows = await answer.memory.dmHistory(userId, tier.kind, before);
     // A member or officer who has used today's cap opens the chat locked, as a send over it would leave it; an exec has no cap.
     const limit = tier.kind !== 'exec' && (await answer.assistant.memberCapReached(userId));
+    // The page opens the form before it asks for the microphone, so no recording is made that the form would lose.
+    const details = await answer.details.owes(userId);
     return {
       kind: 'ok',
       count: rows.length,
       body: {
         ...(limit ? { limit: true } : {}),
+        ...(details ? { details: true } : {}),
         rows: rows.map((row) => ({
           id: row.messageId,
           role: row.bot ? 'rais' : 'user',

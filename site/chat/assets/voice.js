@@ -180,7 +180,7 @@ const MIC_LINES = new Map([
  * the composer takes a question at all, `empty()` whether it holds neither text nor a file, `ready()` whether a send
  * would go out now.
  */
-export function voiceComposer({ nodes: { pill, mic, rec, time, wave, send }, reduced, open, empty, ready, opening, refused, announce, deliver }) {
+export function voiceComposer({ nodes: { pill, mic, rec, time, wave, send }, reduced, open, empty, ready, opening, refused, announce, hold, deliver }) {
   const type = voiceType();
   let asking = false;
   let recording = null;
@@ -262,8 +262,8 @@ export function voiceComposer({ nodes: { pill, mic, rec, time, wave, send }, red
     if (recording.elapsed() < MIN_VOICE_MS) return cancel();
     const taken = recording;
     close();
-    const result = await taken.finish();
-    if (result.blob.size > 0) deliver(result);
+    hold();
+    deliver(await taken.finish());
   };
 
   return { start, cancel, send: finish, sync, active: () => recording !== null };

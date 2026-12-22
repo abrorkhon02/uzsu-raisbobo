@@ -7,7 +7,7 @@ import { hostOf, link, mount as mountTree, readBlocks, textOf } from './markdown
 import { DRAFT_KEY, MAX_MESSAGE_ID, MAX_QUOTE_CHARS, MAX_TEXT_CHARS, MIN_MESSAGE_ID, PAGE_ID, STARTED_KEY, markFromChat, sessionStore, takeFollowUp } from './handoff.js?v=3732c1d73aec';
 import { bubbleFiles, fileRecord, goesAlong, paintProgress, refusalLine, refusalOf, splitStored, uploadLine, uploadRequest } from './files.js?v=fd2420573105';
 import { attachMenu, trayDrawing } from './attach.js?v=d2de9ee2c1af';
-import { FINAL_REFUSALS, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRequest, voiceRow } from './voice.js?v=60ccb19b6bd5';
+import { FINAL_REFUSALS, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRequest, voiceRow } from './voice.js?v=3c3a60b6aa18';
 
 export { DRAFT_KEY, FOLLOWUP_KEY, FROM_CHAT_KEY, MAX_QUOTE_CHARS, STARTED_KEY, markFromChat, takeFollowUp } from './handoff.js?v=3732c1d73aec';
 export { icon } from './common.js?v=591fdc922a10';
@@ -147,9 +147,9 @@ const allFiles = ({ tray, rows }) => [...tray, ...rows.flatMap((row) => row.file
  * (status 0 for a network failure), and upload(blob, fileId, name, onProgress), which gives { done, abort }. `urls`
  * voice(blob, clientId, type) and sendVoice(clientId, pageId, reply) serve a recording. `urls`
  * makes and releases the object URLs of chosen pictures and recordings. `fits(text)` tells whether the composer can take a text back
- * next to what was typed since.
+ * next to what was typed since, `blank()` whether its field is empty.
  */
-export function createChat({ api, newId, now, urls = globalThis.URL, fits = () => true }) {
+export function createChat({ api, newId, now, urls = globalThis.URL, fits = () => true, blank = () => true }) {
   let state = {
     phase: 'loading',
     rows: [],
@@ -175,6 +175,8 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     reactions: {},
     picker: null,
     tray: [],
+    details: false,
+    sealing: false,
   };
   const listeners = new Set();
   const uploadListeners = new Set();
@@ -228,7 +230,7 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     const note = limit ? { kind: 'info', text: LIMIT_NOTE } : state.note !== null && state.note.text === LIMIT_NOTE ? null : state.note;
     const selected = rows.some((row) => row.id === state.selected) ? state.selected : null;
     const menu = state.menu !== null && rows.some((row) => row.id === state.menu) ? state.menu : null;
-    return set({ phase: 'ready', rows, hasMore: body.rows.length >= PAGE_SIZE, limit, note, selected, menu, highlight: null, reply: state.reply?.kept === true ? state.reply : null, reactions: {}, picker: null }, 'end');
+    return set({ phase: 'ready', details: body.details === true, rows, hasMore: body.rows.length >= PAGE_SIZE, limit, note, selected, menu, highlight: null, reply: state.reply?.kept === true ? state.reply : null, reactions: {}, picker: null }, 'end');
   };
 
   const loadOlder = async () => {
@@ -478,6 +480,8 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     if (body.notice === 'card_in_chat') Object.assign(patch, { note: { kind: 'info', text: CARD_NOTE } });
     // A fixed line in place of an answer: the files still wait, so they return to the tray to be sent again.
     if (body.filesKept === true) patch.tray = [...files, ...state.tray];
+    // Likewise the words of a recording: they go to an empty field, to be sent as a typed question.
+    if (body.wordsKept === true && voice?.words !== undefined && state.draftPage === null && blank()) patch.draft = { text: voice.words };
     return set(patch, 'end');
   };
 
@@ -486,7 +490,7 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     // Only the composer (no pageId) takes what it holds; an answer page names its page and a suggestion passes null.
     const own = pageId !== undefined;
     const files = own || state.draftPage !== null ? [] : state.tray.filter(goesAlong);
-    if ((text === '' && files.length === 0) || state.phase !== 'ready' || state.pending !== null || state.limit) return;
+    if ((text === '' && files.length === 0) || !canSend(state)) return;
     const clientId = newId();
     const bar = own ? null : state.reply;
     const draftReply = bar === null ? undefined : { messageId: bar.messageId, ...(bar.quote === '' ? {} : { quote: bar.quote }) };
@@ -524,9 +528,20 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
   const voiceNote = (line) => set({ tray: [...state.tray.filter((file) => file.voice !== true), voiceChip('Microphone', line)] });
   const clearVoiceNote = () => state.tray.some((file) => file.voice === true) && set({ tray: state.tray.filter((file) => file.voice !== true) });
 
+  /** Takes the place of the one send while a recording is being finished; sendVoice gives it back. */
+  const holdSend = () => set({ sealing: true });
+
+  /** Whether the details form comes before a recording; it then opens, as on a send that asks for it. */
+  const detailsFirst = () => {
+    if (state.details) set({ form: { text: '' } });
+    return state.details;
+  };
+
   /** Sends a recording: its bubble shows at once, the words follow once Rais has heard it. */
   const sendVoice = async ({ blob, type, seconds, bars: shape }) => {
+    set({ sealing: false });
     if (!canSend(state)) return;
+    if (blob.size === 0) return voiceNote('Nothing recorded');
     const clientId = newId();
     const bar = state.reply;
     const draftReply = bar === null ? undefined : { messageId: bar.messageId, ...(bar.quote === '' ? {} : { quote: bar.quote }) };
@@ -556,7 +571,7 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
 
   const retry = async () => {
     const failed = state.failed;
-    if (failed === null || state.pending !== null) return;
+    if (failed === null || state.pending !== null || state.sealing) return;
     const reply = failed.reply;
     const files = failed.withTray === true ? state.tray.filter(goesAlong) : filesOn(failed.localId);
     const waits = files.length > 0 ? { uploading: files.some((file) => file.status === 'up') } : {};
@@ -721,6 +736,8 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     loadOlder,
     send,
     sendVoice,
+    holdSend,
+    detailsFirst,
     voiceNote,
     clearVoiceNote,
     retry,
@@ -763,7 +780,7 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
 }
 
 /** Whether the chat takes a question now: loaded, under the limit and not waiting for an answer. */
-const canSend = (state) => state.phase === 'ready' && !state.limit && state.pending === null;
+const canSend = (state) => state.phase === 'ready' && !state.limit && state.pending === null && !state.sealing;
 
 /** Whether the composer holds files that would go with a question, which then needs no text. */
 const hasFiles = (state) => state.draftPage === null && state.tray?.some(goesAlong) === true;
@@ -1370,7 +1387,7 @@ function boot() {
   }
   applyTheme(webApp);
 
-  const chat = createChat({ api: makeApi(webApp?.initData ?? ''), newId, now: () => new Date(), fits: (value) => joined(text, value) !== null });
+  const chat = createChat({ api: makeApi(webApp?.initData ?? ''), newId, now: () => new Date(), fits: (value) => joined(text, value) !== null, blank: () => text.value.trim() === '' });
   const ctx = () => ({ now: new Date().toISOString(), locale: navigator.language, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone });
   /** The images a mounted tree may load: the avatar and the pictures the chat holds. */
   const sources = () => [AVATAR_SRC, ...allFiles(chat.state).flatMap((file) => (file.url === undefined ? [] : [file.url]))];
@@ -1542,6 +1559,7 @@ function boot() {
     announce: (line) => {
       announce.textContent = line;
     },
+    hold: () => chat.holdSend(),
     deliver: (recording) => void chat.sendVoice(recording),
   });
   const paintAll = () => {
@@ -2395,7 +2413,9 @@ function boot() {
       plusMenu.close();
       add.focus({ preventScroll: true });
       pickers[action.slice('attach-'.length)].click();
-    } else if (action === 'mic') await recorder.start();
+    } else if (action === 'mic') {
+      if (!chat.detailsFirst()) await recorder.start();
+    }
     else if (action === 'voice-cancel') recorder.cancel();
     else if (action === 'voice-send') await recorder.send();
     else if (action === 'voice-play' || action === 'voice-seek') player.toggle(id);

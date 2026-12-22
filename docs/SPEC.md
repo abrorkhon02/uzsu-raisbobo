@@ -742,6 +742,27 @@ file checked writes one log line, read or refused. Logs
 carry kind, format, bytes, characters, pages, state and reason, never a name, a file id or the
 sign-in header.
 
+**Voice messages.** While the field is empty and no file waits, the composer
+shows a microphone, only where the browser records `audio/webm` with Opus,
+`audio/mp4` or `audio/ogg` with Opus. A tap asks for the microphone and puts a
+recording pill (cancel, clock, live level bars, send) in the composer's place. A
+refused, missing or failing microphone shows one line where refusals of files
+stand. Recording stops by itself at 295 seconds, when the page is hidden or left,
+when the system ends the track and when it keeps it muted for more than a second,
+and keeps what it has; stopping releases the microphone. Cancel, Escape and a
+send under one second drop the recording. From the tap on send until the
+recording is finished no other question starts, a typed one stays in the field,
+and an empty recording shows a line. The site is `site/chat/assets/voice.js`; the
+calls are under "Web chat" in "Voice messages".
+
+A sent recording is a bubble with a player (one plays at a time, the arrow keys
+move by two seconds) and, once heard, a `Transcript` line under it. A refusal
+shows one line; after `off`, `too_big`, `too_long`, `capped`, `budget` or `empty`
+the bubble goes, after `failed` it stays with Retry under the same client id. On
+`voice_gone` the page sends the recording again once. A stored voice message has
+no audio: its bubble says `Voice message`, shows its caption and the transcript,
+and copy takes the words. A forwarded recording stays plain text.
+
 ## Cross-chat summaries
 
 Every tier (exec, member, linked and unlinked officer) has one tool, `summarize_chat`
@@ -1352,7 +1373,7 @@ The length is never taken from the page. 300 seconds are reserved for every reco
 
 The transcript is held in process memory for ten minutes, under the person and the client id together, and a restart loses it. The same client id sent again gets the held transcript without a second transcription, also while the first is still running; `too_long` and `empty` are held and repeated in the same way. After any other refusal the recording is transcribed again, and each transcription counts towards the ten voice messages a day. A member's request slot is claimed once for the recording and its send, in either order: a recording sent again under the client id of a send that may still be retried uses the slot that send holds.
 
-`POST /api/chat/send` takes `voice: true` instead of text, and the question is the held transcript, never text from the page. `voice: true` together with `text` or `files` is a 400; a reply, a quote or a `pageId` is allowed. Without a held transcript (none, expired or another person's) it answers 409 `{ state: "voice_gone" }` before anything is stored or asked, and the page sends the recording again. The stored question is `[voice message] <transcript>`, so history, search and memory treat it like a Telegram voice message, and the transcript counts as the person's own words: the turn keeps the tools of a typed question. A spoken send whose turn ends without a model answer returns `wordsKept: true`, also on a replay, and the page puts the transcript into the empty field to be sent as text; the server does not ask again under another id.
+`POST /api/chat/send` takes `voice: true` instead of text, and the question is the held transcript, never text from the page. `voice: true` together with `text` or `files` is a 400; a reply, a quote or a `pageId` is allowed. Without a held transcript (none, expired or another person's) it answers 409 `{ state: "voice_gone" }` before anything is stored or asked, and the page sends the recording again. The stored question is `[voice message] <transcript>`, so history, search and memory treat it like a Telegram voice message, and the transcript counts as the person's own words: the turn keeps the tools of a typed question. A spoken send whose turn ends without a model answer returns `wordsKept: true`, also on a replay, and the page puts the transcript into the empty field to be sent as text; the server does not ask again under another id. `/api/chat/history` adds `details: true` for a person who still owes the details form, and the page then opens the form on a tap of the microphone, without asking for it or recording.
 
 ## Prompt injection
 

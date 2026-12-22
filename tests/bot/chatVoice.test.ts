@@ -271,6 +271,19 @@ describe('who may send a recording', () => {
     expect(outcome(await speak(await start(stt().transcribe, { pages: true, newcomers: true }), MEMBER))).toEqual([409, { state: 'details' }]);
   });
 
+  it('tells a newcomer in the history that the details form is still owed, and nobody else', async () => {
+    const history = async (options: Partial<ChatServerOptions>): Promise<[number, unknown]> => {
+      const started = await start(stt().transcribe, options);
+      const res = await post(started.port, 'history', { initData: signed(started.h, MEMBER) });
+      await started.close();
+      server = null;
+      return outcome(res);
+    };
+
+    expect(await history({ pages: true, newcomers: true })).toEqual([200, { details: true, rows: [] }]);
+    expect(await history({ pages: true })).toEqual([200, { rows: [] }]);
+  });
+
   it('takes 30 recordings of a person in ten minutes and refuses the next', async () => {
     const started = await start();
     for (let n = 0; n < 30; n += 1) expect((await speak(started, MEMBER)).status).toBe(422);
