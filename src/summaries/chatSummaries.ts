@@ -13,7 +13,9 @@ import type { Store } from '../store/types';
 import { summaryScope, type AskerRole, type SummaryBranch, type SummaryTarget, type SummaryTeam } from './scope';
 
 /** The newest stored messages handed to the summary model. */
-export const SUMMARY_MESSAGE_LIMIT = 30;
+export const SUMMARY_MESSAGE_LIMIT = 200;
+/** The most characters of messages a summary reads, about 20,000 tokens: long posts leave out older ones. */
+export const SUMMARY_MATERIAL_CHARS = 60_000;
 /** The most saved facts of the target chat handed to the summary model. */
 export const SUMMARY_FACT_LIMIT = 50;
 /** The longest summary text delivered, leaving room for the first line and link defanging under Telegram's limit. */
@@ -246,7 +248,7 @@ export function redact(text: string): string {
 
 export interface SummaryMaterial {
   messages: number;
-  /** Older stored messages were left out: the chat holds more than SUMMARY_MESSAGE_LIMIT. */
+  /** Older stored messages were left out: the chat holds more than a summary reads. */
   partial: boolean;
   facts: number;
   /** When its oldest and newest messages were sent; absent without messages. */
@@ -283,7 +285,7 @@ function materialSender(row: { bot?: boolean; senderId: number | null; senderNam
 }
 
 /**
- * The material of one summary: the last 30 stored messages of the chat and
+ * The material of one summary: the last 200 stored messages of the chat and
  * the saved facts of that chat. Exec-only rows and facts are included only
  * when the caller determined the delivery may carry them, and the bot's
  * officer-rank answers only for a requester of at least officer rank, with emails and
@@ -320,7 +322,10 @@ export async function collectSummaryMaterial(
     }),
   ]);
   const readable = rows.filter((row) => !excluded.has(row.messageId) && row.text.trim() !== '');
-  const messages = readable.slice(0, SUMMARY_MESSAGE_LIMIT).reverse();
+  let room = SUMMARY_MATERIAL_CHARS;
+  const newest = readable.slice(0, SUMMARY_MESSAGE_LIMIT);
+  const over = newest.findIndex((row) => (room -= row.text.length) < 0);
+  const messages = (over === -1 ? newest : newest.slice(0, Math.max(1, over))).reverse();
   const senderIds = new Set(messages.flatMap((row) => (row.bot === true || row.senderId === null ? [] : [row.senderId])));
   const names = await registerNames(store, [...senderIds], logger);
   const lines = messages.map((row) => `[${berlinDateTime(row.date)} ${materialSender(row, names, people)}] ${indentLaterLines(redact(row.text))}`);

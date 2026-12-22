@@ -529,19 +529,33 @@ describe('how much of a chat a summary read', () => {
   async function summaryOf(count: number): Promise<string> {
     const h = await createHarness({ register: register() });
     await aminaInfocomExec(h);
-    const start = h.now.value.getTime() - 60 * 60_000;
+    const start = h.now.value.getTime() - 300 * 60_000;
     for (let i = 1; i <= count; i += 1) await seedMessage(h, DE_INFOCOM, `message ${i}`, { date: new Date(start + i * 60_000) });
     h.model.script(tool('summarize_chat', { chat: 'DE Infocom' }), text('The poster is ready.'));
     await h.send(privateText(TG.amina, 'what happened in DE Infocom today?'));
     return h.tg.textsTo(TG.amina.id).at(-1)!;
   }
 
-  it('is not mentioned when all 30 messages of the chat were read', async () => {
-    expect(await summaryOf(30)).toBe('Summary of the chat:\n\nThe poster is ready.');
+  it('is not mentioned when all 200 messages of the chat were read', async () => {
+    expect(await summaryOf(200)).toBe('Summary of the chat:\n\nThe poster is ready.');
+  });
+
+  it('leaves out older messages once the newer ones fill 60,000 characters', async () => {
+    const h = await createHarness({ register: register() });
+    await aminaInfocomExec(h);
+    const start = h.now.value.getTime() - 60 * 60_000;
+    for (let i = 1; i <= 21; i += 1) await seedMessage(h, DE_INFOCOM, `post ${i} `.padEnd(3000, 'x'), { date: new Date(start + i * 60_000) });
+    h.model.script(tool('summarize_chat', { chat: 'DE Infocom' }), text('The poster is ready.'));
+
+    await h.send(privateText(TG.amina, 'what happened in DE Infocom today?'));
+
+    expect(summaryInput(h)).toContain('post 2 ');
+    expect(summaryInput(h)).not.toContain('post 1 ');
+    expect(h.tg.textsTo(TG.amina.id).at(-1)).toBe('Summary of the chat:\nOnly the newest 20 messages, since 8 Nov, 12:02.\n\nThe poster is ready.');
   });
 
   it('is said under the title once an older message was left out', async () => {
-    expect(await summaryOf(31)).toBe('Summary of the chat:\nOnly the newest 30 messages, since 8 Nov, 12:02.\n\nThe poster is ready.');
+    expect(await summaryOf(201)).toBe('Summary of the chat:\nOnly the newest 200 messages, since 8 Nov, 08:02.\n\nThe poster is ready.');
   });
 });
 
@@ -1065,11 +1079,11 @@ describe('summaries of other chats: material and redaction', () => {
     expect(delivered).not.toContain('DELIVERED-WITH-EXEC');
   });
 
-  it('includes only the last 30 messages, the target chat saved facts, and exec rows only for an exec', async () => {
+  it('includes only the last 200 messages, the target chat saved facts, and exec rows only for an exec', async () => {
     const h = await createHarness({ register: register() });
     await aminaInfocomExec(h);
-    for (let i = 1; i <= 32; i += 1) {
-      await seedMessage(h, DE_INFOCOM, `message number ${i}`, { date: new Date(h.now.value.getTime() - (100 - i) * 60_000) });
+    for (let i = 1; i <= 202; i += 1) {
+      await seedMessage(h, DE_INFOCOM, `message number ${i}`, { date: new Date(h.now.value.getTime() - (300 - i) * 60_000) });
     }
     await seedExecAnswer(h, DE_INFOCOM, 'Exec question', 'Exec tier bot answer');
     await seedFact(h, DE_INFOCOM, 'members visible fact');
@@ -1079,7 +1093,7 @@ describe('summaries of other chats: material and redaction', () => {
     h.model.script(tool('summarize_chat', { chat: 'DE Infocom' }), text('Exec summary.'));
     await askGroup(h, TG.amina, DE_OPS, 'what happened in DE Infocom?');
     const execInput = summaryInput(h);
-    expect(execInput).toContain('message number 32');
+    expect(execInput).toContain('message number 202');
     expect(execInput).toContain('message number 5');
     expect(execInput).not.toContain('message number 4\n');
     expect(execInput).not.toContain('message number 1\n');
@@ -1087,7 +1101,7 @@ describe('summaries of other chats: material and redaction', () => {
     expect(execInput).toContain('members visible fact');
     expect(execInput).toContain('exec only fact');
     expect(execInput).not.toContain('other chat fact');
-    expect(h.tg.textsTo(TG.amina.id)).toEqual(['Summary of the chat:\nOnly the newest 30 messages, since 8 Nov, 11:25.\n\nExec summary.']);
+    expect(h.tg.textsTo(TG.amina.id)).toEqual(['Summary of the chat:\nOnly the newest 200 messages, since 8 Nov, 08:05.\n\nExec summary.']);
 
     const officer = await createHarness({ register: register() });
     await addPerson(officer, 'Member', TG.member.id, 'plain_member');
@@ -1304,26 +1318,26 @@ describe('the date a partial summary names', () => {
     const h = await createHarness({ register: register() });
     await aminaInfocomExec(h);
     h.now.value = new Date(now);
-    for (let i = 0; i <= 30; i += 1) await seedMessage(h, DE_INFOCOM, `message ${i}`, { date: new Date(new Date(first).getTime() + i * 60_000) });
+    for (let i = 0; i <= 200; i += 1) await seedMessage(h, DE_INFOCOM, `message ${i}`, { date: new Date(new Date(first).getTime() + i * 60_000) });
     h.model.script(tool('summarize_chat', { chat: 'DE Infocom' }), text(body));
     await h.send(privateText(TG.amina, 'what happened in DE Infocom today?'));
     return h.tg.textsTo(TG.amina.id).at(-1)!.split('\n')[1]!;
   }
 
   it.each([
-    ['The poster is ready and the hall is booked.', 'Only the newest 30 messages, since 22 Dec, 16:54.'],
-    ['Das Plakat ist fertig und der Raum ist gebucht.', 'Nur die neuesten 30 Nachrichten, seit 22. Dez., 16:54.'],
-    ['Плакат готов, зал забронирован.', 'Только последние 30 сообщений, с 22 дек., 16:54.'],
-    ['Plakat tayyor va zal band qilindi, uchrashuv ertaga bo‘ladi.', 'Faqat oxirgi 30 ta xabar, 22-dekabr, 16:54 dan beri.'],
+    ['The poster is ready and the hall is booked.', 'Only the newest 200 messages, since 22 Dec, 16:54.'],
+    ['Das Plakat ist fertig und der Raum ist gebucht.', 'Nur die neuesten 200 Nachrichten, seit 22. Dez., 16:54.'],
+    ['Плакат готов, зал забронирован.', 'Только последние 200 сообщений, с 22 дек., 16:54.'],
+    ['Plakat tayyor va zal band qilindi, uchrashuv ertaga bo‘ladi.', 'Faqat oxirgi 200 ta xabar, 22-dekabr, 16:54 dan beri.'],
   ])('reads as people write it: %s', async (body, expected) => {
-    // The first of 31 messages is left out, so the oldest one read was sent at 15:54 UTC.
-    expect(await summaryOf(body, '2026-12-22T18:00:00Z', '2026-12-22T15:53:00Z')).toBe(expected);
+    // The first of 201 messages is left out, so the oldest one read was sent at 15:54 UTC.
+    expect(await summaryOf(body, '2026-12-22T22:00:00Z', '2026-12-22T15:53:00Z')).toBe(expected);
   });
 
   it.each([
-    ['The poster is ready and the hall is booked.', 'Only the newest 30 messages, since 30 Dec 2026, 16:54.'],
-    ['Das Plakat ist fertig und der Raum ist gebucht.', 'Nur die neuesten 30 Nachrichten, seit 30. Dez. 2026, 16:54.'],
-    ['Plakat tayyor va zal band qilindi, uchrashuv ertaga bo‘ladi.', 'Faqat oxirgi 30 ta xabar, 2026-yil 30-dekabr, 16:54 dan beri.'],
+    ['The poster is ready and the hall is booked.', 'Only the newest 200 messages, since 30 Dec 2026, 16:54.'],
+    ['Das Plakat ist fertig und der Raum ist gebucht.', 'Nur die neuesten 200 Nachrichten, seit 30. Dez. 2026, 16:54.'],
+    ['Plakat tayyor va zal band qilindi, uchrashuv ertaga bo‘ladi.', 'Faqat oxirgi 200 ta xabar, 2026-yil 30-dekabr, 16:54 dan beri.'],
   ])('adds the year when it is not this one: %s', async (body, expected) => {
     expect(await summaryOf(body, '2027-01-02T10:00:00Z', '2026-12-30T15:53:00Z')).toBe(expected);
   });

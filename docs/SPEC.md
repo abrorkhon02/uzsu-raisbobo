@@ -1230,7 +1230,7 @@ chat is in.
   role text names secretary-general or deputy; a same-branch role of the target team; or
   current membership of the target group, asked of Telegram anew, past the membership cache. An asker with no role is not
   looked up for the decision itself. The check runs again with fresh roles and membership right before delivery.
-- Material and model call: the newest 30 stored messages of the target chat and up to 50
+- Material and model call: the newest 200 stored messages of the target chat, up to 60,000 characters, and up to 50
   saved facts of that chat, with emails and phone numbers redacted from the message text,
   sender names, title and facts. A sender is written in the form of the chat context (register name,
   plus `, Telegram name "<display>"` when it differs; anyone else `unregistered "<display>"`,
@@ -1265,7 +1265,7 @@ chat is in.
   the membership cache, each group once per call) and the name is matched against their own groups only, so the number
   of lookups does not tell whether a chat exists. In the group itself a refused
   `summarize_chat` call sends the model to `ask_chat_history`, which answers everyone served there by its own rule.
-- How much was read: when older stored messages were left out, the line under the header says so (`Only the newest 30
+- How much was read: when older stored messages were left out, the line under the header says so (`Only the newest 200
   messages, since <date>.`, in the language of the summary). The date is Berlin time as
   people read it (`22 Dec, 16:54`, `22. Dez., 16:54`, `22 дек., 16:54`, `22-dekabr, 16:54`),
   with the year only when it is not the current one. Hits of `search_chat_memory` are never given as a summary
