@@ -108,24 +108,23 @@ answer the recheck is the exec rule in the chat of the question (`execIn`), so
 an exec who asked in a group is rechecked against that group's kind, not only
 against the exec list.
 
-The Goose features follow the same exec rule when the register is on. A button
+The Goose features follow the same exec rule when the register is on, except for
+the private morning message. A button
 press is accepted only from an exec in the chat the button sits in (a failed
 lookup included) and anyone else gets an empty answer before any Linear read;
 `/pause`, `/resume`, `/tasks` and the other commands, in the group and in
 private chat, work only for an exec, and a non-exec private message goes on to
-the question path. The scheduled runs read nobody who is not an exec in the
-reminders chat: the roster of the daily reminder run and of the new-task
-notices keeps only people the exec rule passes in the reminders group right now,
-checked before any Linear read and before any stored state is created. The
-rule answers allowed, denied or lookup failed. A person it denies is left out
-of that run only and counted as `withheld` in the run summary. A person whose
-lookup fails is left out of that run too and counted as a failure, so the
-day's reminder run is marked failed and tried again (the new-task notices
-check again at the next poll). The exec tier is register-wide (membership in
-any exec group), so the scheduled reminders in Superheroes include execs of
-other exec groups; this is the owner's design. The private pings that follow a group post and a new-task
-notice are withheld when the person is not an exec right now or when the
-lookup fails.
+the question path. The daily reminder run writes in private to anyone who may use
+RaisBobo at all right now (`useStatus`, asked past the cache, before any stored
+state is created), because a person reads only their own tasks there. A post in
+the group, and the roster of the new-task notices, keep the exec rule in the
+reminders group right now. Each rule answers allowed, denied or lookup failed. A
+person it denies is left out of that run only and counted as `withheld` in the run
+summary. A person whose lookup fails is left out of that run too and counted as a
+failure, so the day's reminder run is marked failed and tried again (the new-task
+notices check again at the next poll). The exec tier is register-wide (membership
+in any exec group), so the posts in Superheroes include execs of other exec
+groups; this is the owner's design.
 
 ### Officers
 
@@ -1563,8 +1562,8 @@ else a `tg://user?id=` Markdown link.
   `poll_non_voters` before any lookup. In a turn where untrusted content returned, the
   grant set is closed and every grant already made is dropped, so no later call or
   final text can ping anyone.
-- These are separate from the private pings that follow a reminder, a new-task notice or
-  a group post (see "Honks and pings").
+- These are separate from the reminders and new-task notices (see "Reminders, notices
+  and boards").
 
 ## Photos, PDFs and other files
 
@@ -1710,7 +1709,10 @@ Prisma models (message content only in `ChatMessage` and `SavedFact`, see
   until then). One table for every scheduled job; the key names the job:
   `brief:<date>:<telegram id>` (one per brief recipient; a finished legacy
   `brief:<date>` row from before per-recipient briefs is still honoured),
-  `knowledge:<workspace>:<date>`, `mail:<date>@<HH>:<LABEL>` or `reminders:<date>`. A key is
+  `knowledge:<workspace>:<date>`, `mail:<date>@<HH>:<LABEL>`, `reminders:<date>` (the day's run),
+  `reminders:<date>:<person id>` (one person's message of that day),
+  `reminders-started:<mode>` (the first start in a mode, kept for good) or
+  `reminder-intro:<person id>` (the explaining line was sent, kept for good). A key is
   absent, `running`, `failed` or `finished`, and only four transitions exist:
   an insert makes it `running`; one conditional update moves `failed` back to
   `running` (the same-day retry, true for exactly one caller); one update moves
@@ -2737,27 +2739,45 @@ with a reason code (`no_database_url` or `no_routes_file`), or
 RaisBobo replaces the Deadline Goose. The behaviour is the Goose's, ported one
 to one; only the speaker changed: the Goose's honk is a psst. `🪿 HONK.` became
 `👴 PSST.`, `🪿 Honk.` became `👴 Psst.` and `Nothing open. 🪿` became
-`Nothing open. 👴`. All other wording is the Goose's. The features are off
-unless `config/departments.json` exists. Startup logs `reminders_off` when it
-does not. Everything below uses Telegram HTML parse mode with link previews
+`Nothing open. 👴`. All other wording of the group posts is the Goose's. The
+morning message goes to each person in private; the group is the way back for
+people who cannot be reached there.
+
+`REMINDERS_MODE` decides who is served. `off` (the default): the features do not
+exist, nothing is read and nothing is sent, and startup logs `reminders_off`.
+`owner`: only the register's `owner`, only in private, no group posts, boards or
+group commands; without an `owner` in `config/access.json` the start is refused.
+`all`: everyone, with boards, group commands and group posts when
+`config/departments.json` exists; without that file nothing is posted in the group.
+
+Everything below uses Telegram HTML parse mode with link previews
 off, every interpolated value escaped. RaisBobo's own answers are formatted by their own
 converter (see "Answer format").
 
 ### People and departments
 
-- A person is an entry of `config/people.json`. The Telegram id comes from the
-  file, so nobody presses Start first, and a button press is matched by
-  Telegram id only. The mention is a `tg://user?id=` link with the first name.
+- The daily run takes its people from the people register: everyone with a Telegram
+  id and an active Linear user, matched by Linear id first and by email second. A
+  person of `config/people.json` whom the register does not hold is added. Two people
+  who match one Linear user with the same strength, and a Telegram id known only
+  through a username, are left out and counted as `unproven`.
+- The new-task notices, the buttons and the commands know the people of
+  `config/people.json`. A button press is matched by Telegram id only. The mention
+  in the group is a `tg://user?id=` link with the first name.
 - `config/departments.json` has `chatId` (it must equal `GROUP_CHAT_ID`) and
   departments `{ key, name, emoji, topicId, members }`. `members` are Linear
-  emails. A member is in one department only. A person with no department is
-  skipped and counted.
+  emails. A member is in one department only. A person with no department
+  has no way back in the group.
 - Stored per person, keyed by lower-case Linear email: the pause, the seeding
   marker, reminder claims, mutes, snoozes, seen issues. No Telegram id and no
   Linear user id is stored.
-- Linear is read as the union of all configured workspaces, matched by the
-  person's Linear email. If any workspace fails, that person's read fails and
-  nothing is sent for them, so a partial answer is never taken for a complete one.
+- The daily run makes one read of the due tasks and one of the users per workspace.
+  When a workspace fails, only the people with an account there wait (`waiting`); they
+  are tried again after 10 minutes and the others get their message. When its users
+  were never read since the start, the Linear id in the register tells the home
+  workspace, and people without one wait too. The notices, buttons and commands read
+  the union of all workspaces by the person's Linear email, and there a failing
+  workspace fails that person's read.
 
 ### Daily reminder run
 
@@ -2765,20 +2785,37 @@ converter (see "Answer format").
   runs once per Berlin day at or after `REMINDER_HOUR` (default 9). The day's
   `job_runs` row `reminders:<date>` is the guard: claimed once, retried only
   after a failed run, finished for good. A run with failures is not retried for
-  10 minutes. Missed days are not back-filled.
-- With the access register, the run skips every person who fails the exec rule in
-  the reminders chat: no Linear read, no stored state, counted as `withheld`.
+  10 minutes. Missed days are not back-filled. The first start ever in a mode, when
+  it falls after the reminder hour, marks the day as done without sending, because
+  the previous bot has already written to people.
+- In `all` mode the recipients of the morning brief get no separate message: the
+  brief takes its place. In `owner` mode the owner gets both.
 - Eligible tasks: assigned to the person, with a due date, not completed,
   canceled, trashed or archived, not in the `DONE_STATE_NAME` state (default
   `In Review`, by name, ignoring case) and not muted. Kinds: `BEFORE` (3 days
   ahead), `DUE` (today), `OVERDUE` (the day after the due date, then every third
   day while the task stays open). Days are Berlin calendar days.
-- One message per task in the topic of the person's department, silent, with a
-  mention, the task link, the team and the due date, and four buttons. The
-  dedup key is person, issue, kind and due date; for `OVERDUE` and `SNOOZE` the
-  day of sending takes the place of the due date. The claim is written before
-  sending and released when the send fails. A 403 releases the claim and is not
-  a failure.
+- One private message per person and day, with sound. One task: its line, link, team
+  and date, with the four buttons and `Open in Linear`. Several tasks: the sections
+  `Today`, `In 3 days`, `Late` and `Back from yesterday`, at most 15 tasks, then
+  `and N more in Linear`, without buttons. The first message a person ever gets ends
+  with one line that says why it comes and that `/pause` stops it.
+- Claim, then send. The person's day (`reminders:<date>:<person id>`) is claimed
+  first, then each task by person, issue, kind and due date; for `OVERDUE` and
+  `SNOOZE` the day of sending takes the place of the due date. A crash between claim
+  and send loses that person's message of the day and never sends two. A task whose
+  claim cannot be written is left out, counted as a failure and keeps its snooze,
+  while the others go out; when no task could be claimed the person is tried again.
+- A refused send releases the claims and is tried again. A connection that broke
+  while the message may already be out (`uncertain`) keeps them and is never repeated.
+- A person who has not started the bot, or blocked it (403 or `chat not found`), gets
+  one silent post per task in the topic of their department, with a mention, the task
+  link, the team, the due date, the same buttons and `Open Rais`, which opens the
+  private chat. Without a department they get nothing and count as `unreached`. A
+  403 of the group itself is not a failure and closes the person's day.
+- The run summary is logged in counts only: `people` (with something due, allowed and
+  not paused), `sent`, `posted`, `unreached`, `uncertain`, `duplicates`, `paused`,
+  `withheld`, `waiting`, `unproven`, `failures`.
 - A paused person is skipped, and a snooze that falls into a pause is deleted.
 
 ### Buttons
@@ -2802,8 +2839,9 @@ Linear id). Each press edits the message to one line and removes the keyboard.
   already has its regular reminder that day.
 - Stop mutes the task for good (`STOPPED`).
 - A `DONE` mute ends when the task is open again (not closed, not in the done
-  state) with a different due date, including gaining or losing a date. A
-  `STOPPED` mute is never touched.
+  state) with a different due date, including gaining or losing a date. The daily
+  run and the 5 minute poll of the new-task notices both check it, so a task reopened
+  without a date is reminded again once it gets one. A `STOPPED` mute is never touched.
 
 ### New-task notices
 
@@ -2812,8 +2850,11 @@ silently (seeding, also for a person added later). While paused nothing is
 announced and nothing is forgotten. Tasks that left the person are forgotten,
 so a returning task is new again. Tasks already in the done state or closed are
 marked seen silently. Between 22:00 and 08:00 Berlin the notices are held and
-go out at the first poll after 08:00. With the access register, a person who fails the exec rule in the reminders chat is skipped and counted as `withheld`. Sending is claim-then-send, a 403 is not
-retried, any other failure releases the claim. The message has the same four
+go out at the first poll after 08:00. With the access register, a person who fails the exec rule in the reminders chat is skipped and counted as `withheld`. Sending is claim-then-send. The notice goes
+to the person in private, or, when they cannot be reached there, to the topic of
+their department with `Open Rais` added; without a department it counts as
+`unreached`. A 403 of the group is not retried and a send that may have arrived is
+not repeated; any other failure releases the claim. The message has the same four
 buttons.
 
 ### Boards
@@ -2832,9 +2873,9 @@ pinned" counts as pinned). The query is one read per poll over all workspaces:
 state type `unstarted` or `started`, trashed and archived excluded. Tasks with
 no assignee, or with an assignee in no department, are counted and ignored.
 
-### Honks and pings
+### Honks
 
-- Every reminder, snooze and notice in a topic is a row. A press marks it
+- Every reminder, snooze and notice posted in a topic is a row; private messages are not. A press marks it
   handled and removes it 24 hours later. A newer message about the same person
   and task deletes the older live one at once. At each poll a live message
   whose task left the person's open work (closed, in the done state, trashed,
@@ -2844,14 +2885,8 @@ no assignee, or with an assignee in no department, are counted and ignored.
   loses its buttons, a closed one becomes `✅ {link} · closed in Linear`, a
   replaced one `↪️ {link} · see the newer reminder`. A transient error keeps the
   row and retries at the next poll. Gone rows are purged after 7 days.
-- Each group post is followed by a private ping with sound:
-  `👴 Psst. You have a {reminder|new task} in {Department}: {link}` with the
-  button `Open in group`. A person who never opened the private chat is refused
-  by Telegram (403); that is logged by code only and never affects the group
-  post. The ping is deleted when the message is handled, replaced or closed, and
-  at the end of its Berlin day (cleanup at startup and every 5 minutes). A ping
-  older than 48 hours is only dropped from the table. No ping goes with pause,
-  resume or board posts.
+- The separate private ping after a group post is gone. The `pings` table stays and is
+  no longer written.
 
 ### Commands
 
@@ -3189,8 +3224,9 @@ and `GITHUB_REPOS` (both or neither, at most 20 repositories), `HEALTH_URLS`
 (at most 10 https URLs), `HEALTH_FILES` (at most 10 `<absolute path>@<max age
 in hours>` entries), `VERIFY_DATABASE_URL` and `VERIFY_ADMIN_BASE_URL`
 (optional, application alerts), `APPLICATION_BASELINE_LIMIT` (default 1000,
-1 to 100000), `DONE_STATE_NAME` (default `In Review`, 1 to 64
-characters) and `REMINDER_HOUR` (default 9). Stop alert (outside the schema,
+1 to 100000), `REMINDERS_MODE` (`off`, `owner` or `all`,
+default `off`; `owner` needs an `owner` in `config/access.json`), `DONE_STATE_NAME`
+(default `In Review`, 1 to 64 characters) and `REMINDER_HOUR` (default 9). Stop alert (outside the schema,
 read from the environment): `ALERT_TELEGRAM_ID` (default the register's
 `owner`), `HEARTBEAT_FILE` (default `~/.raisbobo/heartbeat`) and
 `HEALTH_ALERT_STATE_FILE` (default `~/.raisbobo/health-alert-state`). Door: `MEMBER_GROUP_CHAT_ID` (unset turns the door off),

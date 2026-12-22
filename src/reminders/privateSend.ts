@@ -1,4 +1,4 @@
-import { GrammyError, HttpError, InlineKeyboard, type Api } from 'grammy';
+import { GrammyError, HttpError, type Api, type InlineKeyboard } from 'grammy';
 import type { Clock } from '../clock';
 import { logError, type Logger } from '../logger';
 import type { Store } from '../store/types';

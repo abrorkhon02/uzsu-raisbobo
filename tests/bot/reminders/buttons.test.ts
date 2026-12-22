@@ -98,7 +98,7 @@ describe('Got it', () => {
     await press(h, TG.bek, message, `g:${qid('i1')}`);
     expect(h.tg.answers.at(-1)).toEqual({ text: 'Only Amina can do this.', alert: false });
     expect(h.tg.callsOf('editMessageText')).toEqual([]);
-    expect(h.tg.message(message.chatId, message.messageId).buttons).toHaveLength(5);
+    expect(h.tg.message(message.chatId, message.messageId).buttons).toHaveLength(6);
   });
 });
 
@@ -127,7 +127,7 @@ describe('Tomorrow', () => {
     expect(ops()).toEqual(['👴 Psst. Snoozed from yesterday:\nAmina\nOPS-1 Book the hall\nTeam: Operations · Due: 31 Oct']);
     const sent = h.tg.messagesIn(GROUP.chatId, GROUP.opsTopic)[0]!;
     expect(sent.payload.disable_notification).toBe(true);
-    expect(h.tg.message(GROUP.chatId, sent.messageId!).buttons).toHaveLength(5);
+    expect(h.tg.message(GROUP.chatId, sent.messageId!).buttons).toHaveLength(6);
     expect(await snoozes()).toEqual([]);
 
     h.tg.reset();

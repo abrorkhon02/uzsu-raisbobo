@@ -43,7 +43,7 @@ const REGISTER_LIMIT = 5000;
  * changed). A task still in the done state, closed, or back with the same
  * date stays muted; Stop mutes are never touched.
  */
-async function liftDoneMutes(store: Store, personId: string, issues: LinearIssue[], doneStateName: string): Promise<void> {
+export async function liftDoneMutes(store: Store, personId: string, issues: LinearIssue[], doneStateName: string): Promise<void> {
   const byId = new Map(issues.map((issue) => [issue.id, issue]));
   for (const mute of await store.listMutes(personId)) {
     if (mute.reason !== 'DONE') continue;
@@ -109,6 +109,16 @@ export interface ReminderServiceOptions {
 }
 
 type Delivery = 'done' | 'retry';
+
+/** What claiming one person's tasks came to. */
+interface Claimed {
+  claims: string[];
+  tasks: DueTask[];
+  /** Slots an earlier run already holds. */
+  taken: number;
+  /** Ids of the issues whose claim could not be written. */
+  failed: Set<string>;
+}
 
 /**
  * The daily reminder run: one private message per person with every open task
@@ -293,9 +303,10 @@ export class ReminderService {
       summary.duplicates += 1;
       return;
     }
+    const claimed = await this.claimTasks({ person, entry }, tasks, today, summary);
     let delivery: Delivery;
     try {
-      delivery = await this.deliver({ person, entry }, tasks, today, fresh, summary);
+      delivery = await this.deliver({ person, entry }, claimed, today, fresh, summary);
     } catch (error) {
       await store.failJobRun(key);
       throw error;
@@ -304,7 +315,8 @@ export class ReminderService {
       await store.failJobRun(key);
       return;
     }
-    for (const task of tasks) if (task.kind === 'SNOOZE') await store.deleteSnooze(person.id, task.issue.id);
+    // A snoozed task that could not be claimed was not in the message, so its snooze stays for the next day.
+    for (const { kind, issue } of tasks) if (kind === 'SNOOZE' && !claimed.failed.has(issue.id)) await store.deleteSnooze(person.id, issue.id);
     await store.finishJobRun(key, this.options.clock());
   }
 
@@ -314,27 +326,36 @@ export class ReminderService {
     return this.options.store.claimReminder({ id: randomUUID(), ...snapshotOf(task.issue), kind: task.kind, dueDate: slot, personId: member.person.id, chatId });
   }
 
-  private async deliver(member: Member, all: DueTask[], today: string, fresh: boolean, summary: RunSummary): Promise<Delivery> {
+  /** A task whose claim cannot be written is left out and counted; the person's other tasks still go out. */
+  private async claimTasks(member: Member, all: DueTask[], today: string, summary: RunSummary): Promise<Claimed> {
+    const claimed: Claimed = { claims: [], tasks: [], taken: 0, failed: new Set() };
+    for (const task of all) {
+      try {
+        const claim = await this.claimTask(member, task, today, member.entry.telegramId);
+        if (claim === null) {
+          claimed.taken += 1;
+          continue;
+        }
+        claimed.claims.push(claim.id);
+        claimed.tasks.push(task);
+      } catch (error) {
+        logError(this.options.logger, error, 'reminder_claim_failed');
+        summary.failures += 1;
+        claimed.failed.add(task.issue.id);
+      }
+    }
+    return claimed;
+  }
+
+  private async deliver(member: Member, { claims, tasks, taken }: Claimed, today: string, fresh: boolean, summary: RunSummary): Promise<Delivery> {
     const { store, logger, clock, departments } = this.options;
     const { person, entry } = member;
-    const claims: string[] = [];
-    const tasks: DueTask[] = [];
     const release = async (): Promise<void> => {
       for (const id of claims) await store.releaseReminder(id);
     };
-    try {
-      for (const task of all) {
-        const claim = await this.claimTask(member, task, today, entry.telegramId);
-        if (claim === null) continue;
-        claims.push(claim.id);
-        tasks.push(task);
-      }
-    } catch (error) {
-      await release();
-      throw error;
-    }
+    if (tasks.length === 0 && taken === 0) return 'retry';
     // Slots taken under a fresh day claim are what a crash left behind: a message may be out, so no second one goes.
-    if (tasks.length === 0 || (fresh && tasks.length < all.length)) {
+    if (tasks.length === 0 || (fresh && taken > 0)) {
       await release();
       summary.duplicates += 1;
       return 'done';

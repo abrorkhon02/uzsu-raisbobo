@@ -101,7 +101,7 @@ describe('the Superheroes group', () => {
   });
 });
 
-describe('without config/departments.json', () => {
+describe('with REMINDERS_MODE off', () => {
   it('leaves the reminder features off: no composer, /help is the assistant help without a model call', async () => {
     const plain = await createPlainHarness();
     expect(plain.app.reminders).toBeNull();

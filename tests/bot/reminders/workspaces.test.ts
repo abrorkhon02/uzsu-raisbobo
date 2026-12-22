@@ -63,11 +63,11 @@ describe('reminders over two workspaces', () => {
     expect(buttons.sort()).toEqual(['d:DESIGN:1', 'd:MAIN:1']);
   });
 
-  it('fail the person\'s run, and send nothing for them, when one workspace cannot be read', async () => {
+  it('keep a person of a workspace that cannot be read waiting, and send nothing for them', async () => {
     inMain('1');
     inDesign('1');
-    design.failNext('listAssignedOpenIssues');
-    expect(await h.app.reminders.run()).toMatchObject({ failures: 1 });
+    design.failNext('listDueIssues');
+    expect(await h.app.reminders.run()).toMatchObject({ waiting: 1, posted: 0, failures: 1 });
     expect(ops()).toEqual([]);
   });
 });

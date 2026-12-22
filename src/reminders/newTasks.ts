@@ -15,6 +15,7 @@ import { reminderKeyboard } from './keyboards';
 import { endExpiredPause, isPaused, mentionOf } from './pauses';
 import { groupKeyboard, sendPrivately } from './privateSend';
 import type { ExecGate, Member } from './members';
+import { liftDoneMutes } from './reminders';
 import { loadRoster } from './roster';
 import type { IssueSnapshot } from './types';
 
@@ -109,6 +110,8 @@ export class NewTaskService {
     const { store, linear, clock, doneStateName } = this.options;
     const { person } = member;
     const mine = await listAssigned(linear, person.email);
+    // The daily run reads only tasks with a due date, so a task reopened without one is noticed here.
+    await liftDoneMutes(store, person.id, mine, doneStateName);
 
     if (!person.seededAt) {
       // A person Linear does not know has no tasks to record yet. Seeding them now would announce

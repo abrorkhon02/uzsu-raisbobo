@@ -115,7 +115,7 @@ describe('the first poll', () => {
 });
 
 describe('a new assignment', () => {
-  it('is posted in the department topic with the mention, the task, its team, its due date, the task buttons and an Open in Linear button, silently', async () => {
+  it('is posted in the department topic with the mention, the task, its team, its due date, the task buttons, Open in Linear and Open Rais, silently', async () => {
     await seeded();
     assign({ id: 'new1', identifier: 'OPS-9', title: 'Order the banners', dueDate: '2026-11-03', url: 'https://linear.app/example/issue/OPS-9' });
 
@@ -132,6 +132,7 @@ describe('a new assignment', () => {
       { text: '💤 Tomorrow', data: `z:${qid('new1')}` },
       { text: '🔕 Stop for this task', data: `m:${qid('new1')}` },
       { text: 'Open in Linear', url: 'https://linear.app/example/issue/OPS-9' },
+      { text: 'Open Rais', url: 'https://t.me/raisbobo_test_bot' },
     ]);
   });
 
@@ -237,7 +238,7 @@ describe('a new assignment', () => {
     expect(ops()).toEqual([]);
   });
 
-  it('announces nothing for an assignee who is in no department or not in people.json', async () => {
+  it('reaches nobody for an assignee without the bot and without a department, or not in people.json, and counts the first', async () => {
     const partial = await createHarness({
       departments: { ...DEPARTMENTS_CONFIG, departments: DEPARTMENTS_CONFIG.departments.filter((d) => d.key === 'finance') },
     });
@@ -248,9 +249,8 @@ describe('a new assignment', () => {
 
     const summary = await partial.app.newTasks.run();
 
-    expect(summary).toMatchObject({ people: 1, noDepartment: 2, posted: 0 });
+    expect(summary).toMatchObject({ people: 3, unreached: 1, announced: 0, posted: 0, failures: 0 });
     expect(partial.tg.callsOf('sendMessage')).toEqual([]);
-    expect(partial.linear.callsOf('listAssignedOpenIssues').map(([id]) => id)).not.toContain(LINEAR_IDS.amina);
   });
 
   it('tries again at the next poll when the message could not be sent', async () => {
@@ -263,13 +263,13 @@ describe('a new assignment', () => {
     expect(ops()).toHaveLength(1);
   });
 
-  it('does not ask again every poll when the bot may not post (403)', async () => {
+  it('does not ask again every poll when the bot may not post in the group (403)', async () => {
     await seeded();
     assign({ id: 'new1', identifier: 'OPS-9' });
-    h.tg.failNext('sendMessage', 403, 'Forbidden: bot was kicked from the supergroup chat');
+    h.tg.failNext('sendMessage', 403, 'Forbidden: bot was kicked from the supergroup chat', GROUP.chatId);
     await h.app.newTasks.run();
     await h.app.newTasks.run();
-    expect(h.tg.calls.filter((c) => c.method === 'sendMessage')).toHaveLength(1);
+    expect(h.tg.calls.filter((c) => c.method === 'sendMessage' && c.payload.chat_id === GROUP.chatId)).toHaveLength(1);
   });
 
   it('skips a person whose tasks cannot be read and goes on with the others', async () => {
