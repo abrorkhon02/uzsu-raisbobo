@@ -559,6 +559,201 @@ describe('how much of a chat a summary read', () => {
   });
 });
 
+describe('a summary of asked days', () => {
+  const days = (h: Harness) => h.tg.textsTo(TG.amina.id).at(-1);
+
+  /** Today is 23 Dec 2026, 13:00 Berlin, and Amina may summarise DE Infocom. */
+  async function onDecember23(): Promise<Harness> {
+    const h = await createHarness({ register: register() });
+    await aminaInfocomExec(h);
+    h.now.value = new Date('2026-12-23T12:00:00Z');
+    return h;
+  }
+
+  async function ask(h: Harness, input: { from?: string; to?: string }, reply = 'The poster is ready.'): Promise<void> {
+    h.model.script(tool('summarize_chat', { chat: 'DE Infocom', ...input }), text(reply));
+    await h.send(privateText(TG.amina, 'what happened in DE Infocom?'));
+  }
+
+  const toolResult = (h: Harness): string => JSON.stringify(h.model.requests.at(-1)!.messages.at(-1)!.content);
+
+  const said = (h: Harness, body: string, date: string) => seedMessage(h, DE_INFOCOM, body, { date: new Date(date) });
+
+  it('reads both asked days whole, by Berlin midnight, and names them under the header', async () => {
+    const h = await onDecember23();
+    await said(h, 'late on the 19th', '2026-12-19T22:59:59Z');
+    await said(h, 'first minute of the 20th', '2026-12-19T23:00:00Z');
+    await said(h, 'last minute of the 22nd', '2026-12-22T22:59:59Z');
+    await said(h, 'first minute of the 23rd', '2026-12-22T23:00:00Z');
+
+    await ask(h, { from: '2026-12-20', to: '2026-12-22' });
+
+    expect(summaryInput(h)).toContain('first minute of the 20th');
+    expect(summaryInput(h)).toContain('last minute of the 22nd');
+    expect(summaryInput(h)).not.toContain('late on the 19th');
+    expect(summaryInput(h)).not.toContain('first minute of the 23rd');
+    expect(days(h)).toBe('Summary of the chat:\nDays: 20 to 22 Dec\n\nThe poster is ready.');
+  });
+
+  it('reads up to now with only a first day', async () => {
+    const h = await onDecember23();
+    await said(h, 'old news', '2026-12-19T12:00:00Z');
+    await said(h, 'said today', '2026-12-23T09:00:00Z');
+
+    await ask(h, { from: '2026-12-20' });
+
+    expect(summaryInput(h)).toContain('said today');
+    expect(summaryInput(h)).not.toContain('old news');
+    expect(days(h)).toBe('Summary of the chat:\nDays: 20 to 23 Dec\n\nThe poster is ready.');
+  });
+
+  it('reads from the oldest kept day with only a last day', async () => {
+    const h = await onDecember23();
+    await said(h, 'old news', '2026-07-01T12:00:00Z');
+    await said(h, 'said today', '2026-12-23T09:00:00Z');
+
+    await ask(h, { to: '2026-12-22' });
+
+    expect(summaryInput(h)).toContain('old news');
+    expect(summaryInput(h)).not.toContain('said today');
+    expect(days(h)).toBe('Summary of the chat:\nDays: 26 Jun to 22 Dec\n\nThe poster is ready.');
+  });
+
+  it('cuts an earlier first day to the 180 days kept', async () => {
+    const h = await onDecember23();
+    await said(h, 'one second too old', '2026-06-26T11:59:59Z');
+    await said(h, 'just kept', '2026-06-26T12:00:00Z');
+
+    await ask(h, { from: '2026-01-01' });
+
+    expect(summaryInput(h)).toContain('just kept');
+    expect(summaryInput(h)).not.toContain('one second too old');
+    expect(days(h)).toBe('Summary of the chat:\nDays: 26 Jun to 23 Dec\n\nThe poster is ready.');
+  });
+
+  it('reads saved facts of the asked days only, however many newer ones there are', async () => {
+    const h = await onDecember23();
+    await said(h, 'talk', '2026-12-21T09:00:00Z');
+    const fact = async (body: string, date: string) => {
+      const now = h.now.value;
+      h.now.value = new Date(date);
+      await seedFact(h, DE_INFOCOM, body);
+      h.now.value = now;
+    };
+    await fact('fact before the days', '2026-12-19T12:00:00Z');
+    await fact('fact of the days', '2026-12-21T12:00:00Z');
+    for (let i = 0; i < 50; i += 1) await fact(`newer fact ${i}`, '2026-12-23T09:00:00Z');
+
+    await ask(h, { from: '2026-12-20', to: '2026-12-22' });
+
+    expect(summaryInput(h)).toContain('fact of the days');
+    expect(summaryInput(h)).not.toContain('fact before the days');
+    expect(summaryInput(h)).not.toContain('newer fact');
+  });
+
+  it('reads the newest 200 messages of the days and says that older ones were left out', async () => {
+    const h = await onDecember23();
+    const start = Date.parse('2026-12-21T09:00:00Z');
+    for (let i = 1; i <= 201; i += 1) await said(h, `message ${i}`, new Date(start + i * 60_000).toISOString());
+    await said(h, 'said after the days', '2026-12-23T09:00:00Z');
+
+    await ask(h, { from: '2026-12-21', to: '2026-12-21' });
+
+    expect(summaryInput(h)).toContain('message 2\n');
+    expect(summaryInput(h)).not.toContain('message 1\n');
+    expect(days(h)).toBe('Summary of the chat:\nDays: 21 Dec\nOnly the newest 200 messages, since 21 Dec, 10:02.\n\nThe poster is ready.');
+  });
+
+  it.each([
+    ['The poster is ready and the hall is booked.', 'Days: 30 Nov to 2 Dec'],
+    ['Das Plakat ist fertig und der Raum ist gebucht.', 'Tage: 30. Nov. bis 2. Dez.'],
+    ['Плакат готов, зал забронирован.', 'Дни: с 30 нояб. по 2 дек.'],
+    ['Plakat tayyor va zal band qilindi, uchrashuv ertaga bo‘ladi.', 'Kunlar: 30-noyabrdan 2-dekabrgacha'],
+  ])('names the days in the language of the summary: %s', async (body, expected) => {
+    const h = await onDecember23();
+    await said(h, 'talk', '2026-12-01T09:00:00Z');
+
+    await ask(h, { from: '2026-11-30', to: '2026-12-02' }, body);
+
+    expect(days(h)!.split('\n')[1]).toBe(expected);
+  });
+
+  it.each([
+    ['2026-12-20', '2026-12-22', 'The poster is ready and the hall is booked.', 'Days: 20 to 22 Dec 2026'],
+    ['2026-12-20', '2026-12-22', 'Das Plakat ist fertig und der Raum ist gebucht.', 'Tage: 20. bis 22. Dez. 2026'],
+    ['2026-12-20', '2026-12-22', 'Plakat tayyor va zal band qilindi, uchrashuv ertaga bo‘ladi.', 'Kunlar: 2026-yil 20-dekabrdan 22-dekabrgacha'],
+    ['2026-12-30', '2027-01-02', 'The poster is ready and the hall is booked.', 'Days: 30 Dec 2026 to 2 Jan 2027'],
+  ])('adds the year to days outside this one: %s to %s, %s', async (from, to, body, expected) => {
+    const h = await onDecember23();
+    h.now.value = new Date('2027-01-02T12:00:00Z');
+    await said(h, 'talk', `${from}T09:00:00Z`);
+
+    await ask(h, { from, to }, body);
+
+    expect(days(h)!.split('\n')[1]).toBe(expected);
+  });
+
+  it('answers days without a message with a fixed line naming the newest one, without a summary call', async () => {
+    const h = await onDecember23();
+    await said(h, 'talk', '2026-12-18T09:00:00Z');
+
+    h.model.script(tool('summarize_chat', { chat: 'DE Infocom', from: '2026-12-20', to: '2026-12-22' }));
+    await h.send(privateText(TG.amina, 'what happened in DE Infocom?'));
+
+    expect(days(h)).toBe('No messages in the chat on these days. The newest is from 18 Dec.');
+    expect(summaryRequests(h)).toHaveLength(0);
+  });
+
+  it('names no newest message when the chat holds none', async () => {
+    const h = await onDecember23();
+
+    h.model.script(tool('summarize_chat', { chat: 'DE Infocom', from: '2026-12-20' }));
+    await h.send(privateText(TG.amina, 'what happened in DE Infocom?'));
+
+    expect(days(h)).toBe('No messages in the chat on these days.');
+  });
+
+  it.each([
+    [{ from: '2026-12-24' }, 'from is in the future: today is 2026-12-23.'],
+    [{ from: '2026-12-22', to: '2026-12-21' }, 'from must not be after to.'],
+    [{ to: '2026-06-25' }, 'Messages are kept for 180 days: the oldest day that can be read is 2026-06-26.'],
+  ])('returns a tool error to correct for %j', async (input, error) => {
+    const h = await onDecember23();
+    await said(h, 'talk', '2026-12-21T09:00:00Z');
+
+    await ask(h, input, 'Which days do you mean?');
+
+    expect(toolResult(h)).toContain(error);
+    expect(summaryRequests(h)).toHaveLength(0);
+  });
+
+  it.each([
+    { from: '2026-12-23' },
+    { from: '2026-12-21', to: '2026-12-21' },
+    { to: '2026-06-26' },
+  ])('refuses no days at the edge: %j', async (input) => {
+    const h = await onDecember23();
+    await said(h, 'kept edge', '2026-06-26T12:00:00Z');
+    await said(h, 'talk', '2026-12-21T09:00:00Z');
+    await said(h, 'talk today', '2026-12-23T09:00:00Z');
+
+    await ask(h, input);
+
+    expect(summaryRequests(h)).toHaveLength(1);
+  });
+
+  it('tells a refused asker nothing about the days', async () => {
+    const h = await createHarness({ register: register() });
+    await seedMessage(h, DE_INFOCOM, 'talk');
+    h.model.script(tool('summarize_chat', { chat: 'DE Infocom', from: '2027-01-01', to: '2026-01-01' }));
+
+    await h.send(privateText(TG.amina, 'what happened in DE Infocom?'));
+
+    expect(days(h)).toBe(SUMMARY_DENIED);
+    expect(h.model.requests).toHaveLength(1);
+  });
+});
+
 describe('a summary the model could not finish', () => {
   async function summaryOf(...answer: Parameters<typeof message>): Promise<string> {
     const h = await createHarness({ register: register() });

@@ -3,10 +3,10 @@
 // removing emails and phone numbers. Access decisions stay in scope.ts.
 
 import type { AccessGroup, AccessRegister } from '../accessRegister';
-import { berlinDate, berlinDateTime } from '../clock';
+import { addDays, berlinDate, berlinDateTime, berlinDayStart, type IsoDate } from '../clock';
 import { logError, type Logger } from '../logger';
 import { indentLaterLines, senderLabel } from '../memory/chatMemory';
-import { MEMORY_MS } from '../memory/constants';
+import { MEMORY_DAYS, MEMORY_MS } from '../memory/constants';
 import { redactEmails } from '../notion/write';
 import type { People } from '../people';
 import type { Store } from '../store/types';
@@ -18,6 +18,8 @@ export const SUMMARY_MESSAGE_LIMIT = 200;
 export const SUMMARY_MATERIAL_CHARS = 60_000;
 /** The most saved facts of the target chat handed to the summary model. */
 export const SUMMARY_FACT_LIMIT = 50;
+/** The saved facts of one chat read to find those of asked days, so newer ones do not crowd them out. */
+const SUMMARY_FACT_SCAN = 1000;
 /** The longest summary text delivered, leaving room for the first line and link defanging under Telegram's limit. */
 export const SUMMARY_MAX_CHARS = 3800;
 
@@ -37,6 +39,38 @@ export const SUMMARY_PRIVATELY = 'I replied to you privately.';
 export const SUMMARY_SEND_FAILED = 'Start a private chat with me first, then ask again.';
 /** The same line without the invitation to ask again, for a turn that changed something first. */
 export const SUMMARY_SEND_FAILED_AFTER = 'I can write to you only once you start a private chat with me.';
+
+/** The fixed line for asked days that hold no message; `newest` is absent when the chat holds none at all. */
+export function summaryNoMessages(title: string, newest: string | undefined): string {
+  return `No messages in ${title} on these days.${newest === undefined ? '' : ` The newest is from ${newest}.`}`;
+}
+
+/** The days a summary reads: the Berlin days it names, both included, and the instants they span. */
+export interface SummaryRange {
+  first: IsoDate;
+  last: IsoDate;
+  since: Date;
+  until: Date;
+}
+
+/**
+ * The asked days, cut to what is kept and to today. An `error` is for the model to correct the call with. Call it only
+ * for an asker who may summarise the chat.
+ */
+export function summaryRange(from: IsoDate | undefined, to: IsoDate | undefined, now: Date): { range?: SummaryRange } | { error: string } {
+  if (from === undefined && to === undefined) return {};
+  const today = berlinDate(now);
+  const kept = new Date(now.getTime() - MEMORY_MS);
+  const oldest = berlinDate(kept);
+  if (from !== undefined && from > today) return { error: `from is in the future: today is ${today}.` };
+  if (from !== undefined && to !== undefined && from > to) return { error: 'from must not be after to.' };
+  if (to !== undefined && to < oldest) return { error: `Messages are kept for ${MEMORY_DAYS} days: the oldest day that can be read is ${oldest}.` };
+  const first = from !== undefined && from > oldest ? from : oldest;
+  const last = to !== undefined && to < today ? to : today;
+  const start = berlinDayStart(first);
+  // The last day is included up to its last millisecond, Berlin time.
+  return { range: { first, last, since: start > kept ? start : kept, until: new Date(berlinDayStart(addDays(last, 1)).getTime() - 1) } };
+}
 
 /** The target chat a request named, with its key and stored title when known. */
 export interface ResolvedSummaryTarget extends SummaryTarget {
@@ -254,6 +288,8 @@ export interface SummaryMaterial {
   /** When its oldest and newest messages were sent; absent without messages. */
   from?: Date;
   to?: Date;
+  /** When the asked days hold no message: when the chat's newest one was sent; absent when it holds none. */
+  newestOutside?: Date;
   text: string;
 }
 
@@ -286,7 +322,7 @@ function materialSender(row: { bot?: boolean; senderId: number | null; senderNam
 
 /**
  * The material of one summary: the last 200 stored messages of the chat and
- * the saved facts of that chat. Exec-only rows and facts are included only
+ * the saved facts of that chat, or of the asked days of both. Exec-only rows and facts are included only
  * when the caller determined the delivery may carry them, and the bot's
  * officer-rank answers only for a requester of at least officer rank, with emails and
  * phone numbers redacted from message text, sender names, the title and facts.
@@ -298,30 +334,37 @@ export async function collectSummaryMaterial(
   now: Date,
   { people, logger }: { people: People; logger: Logger },
   excludeMessageIds: readonly number[] = [],
+  range?: SummaryRange,
 ): Promise<SummaryMaterial> {
-  const since = new Date(now.getTime() - MEMORY_MS);
   const excluded = new Set(excludeMessageIds);
-  const [rows, facts] = await Promise.all([
-    store.searchChatMessages({
+  const newestRows = async (span: { since: Date; until?: Date }) => {
+    const rows = await store.searchChatMessages({
       chatIds: [target.chatId],
       conversationId: null,
       terms: [],
       match: 'all',
-      since,
+      ...span,
       // One more than is read tells whether older ones were left out.
       limit: SUMMARY_MESSAGE_LIMIT + excluded.size + 1,
       includeExecRows: include.exec,
       includeOfficerRows: include.officer,
-    }),
+    });
+    return rows.filter((row) => !excluded.has(row.messageId) && row.text.trim() !== '');
+  };
+  const kept = new Date(now.getTime() - MEMORY_MS);
+  const [readable, found] = await Promise.all([
+    newestRows(range === undefined ? { since: kept } : { since: range.since, until: range.until }),
     store.searchSavedFacts({
       terms: [],
       match: 'all',
       membersOnly: !include.exec,
-      limit: SUMMARY_FACT_LIMIT,
+      limit: range === undefined ? SUMMARY_FACT_LIMIT : SUMMARY_FACT_SCAN,
       sourceChatId: target.chatId,
     }),
   ]);
-  const readable = rows.filter((row) => !excluded.has(row.messageId) && row.text.trim() !== '');
+  const facts =
+    range === undefined ? found : found.filter((fact) => fact.sourceDate >= range.since && fact.sourceDate <= range.until).slice(0, SUMMARY_FACT_LIMIT);
+  const newestOutside = range === undefined || readable.length > 0 ? undefined : (await newestRows({ since: kept }))[0]?.date;
   let room = SUMMARY_MATERIAL_CHARS;
   const newest = readable.slice(0, SUMMARY_MESSAGE_LIMIT);
   const over = newest.findIndex((row) => (room -= row.text.length) < 0);
@@ -336,5 +379,5 @@ export async function collectSummaryMaterial(
     factLines.length === 0 ? 'Saved facts: none' : `Saved facts of this chat:\n${factLines.join('\n')}`,
   ];
   const [first, last] = [messages[0], messages.at(-1)];
-  return { messages: messages.length, partial: readable.length > messages.length, facts: facts.length, ...(first === undefined || last === undefined ? {} : { from: first.date, to: last.date }), text: blocks.join('\n\n') };
+  return { messages: messages.length, partial: readable.length > messages.length, facts: facts.length, ...(first === undefined || last === undefined ? {} : { from: first.date, to: last.date }), ...(newestOutside === undefined ? {} : { newestOutside }), text: blocks.join('\n\n') };
 }

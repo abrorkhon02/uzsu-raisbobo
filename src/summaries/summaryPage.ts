@@ -78,6 +78,20 @@ export function summaryExtent(messages: number, since: string, language: Languag
   }
 }
 
+/** The line under the header of a summary of asked days; `days` comes from `spokenDays` in the same language. */
+export function summaryDays(days: string, language: Language): string {
+  switch (language) {
+    case 'de':
+      return `Tage: ${days}`;
+    case 'ru':
+      return `Дни: ${days}`;
+    case 'uz':
+      return `Kunlar: ${days}`;
+    case 'en':
+      return `Days: ${days}`;
+  }
+}
+
 const SUMMARY_WORD = /(?<!\p{L})(?:summary|zusammenfassung|сводка|резюме|итоги|xulosa(?:si)?)(?!\p{L})/iu;
 const HEADING_WORDS = 5;
 

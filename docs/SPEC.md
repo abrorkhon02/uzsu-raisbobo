@@ -1204,7 +1204,7 @@ and copy takes the words. A forwarded recording stays plain text.
 ## Cross-chat summaries
 
 Every tier (exec, member, linked and unlinked officer) has one tool, `summarize_chat`
-(input `chat`, 1 to 100 characters). It summarises another configured UzSU group chat
+(input `chat`, 1 to 100 characters, and the optional days `from` and `to`). It summarises another configured UzSU group chat
 from its stored messages and saved facts. The code is `src/summaries/scope.ts` (the one
 access rule), `src/summaries/summaryAccess.ts` (its fresh evidence, for delivery and for
 summary pages), `src/summaries/chatSummaries.ts` (target, roles, material) and
@@ -1265,6 +1265,18 @@ chat is in.
   the membership cache, each group once per call) and the name is matched against their own groups only, so the number
   of lookups does not tell whether a chat exists. In the group itself a refused
   `summarize_chat` call sends the model to `ask_chat_history`, which answers everyone served there by its own rule.
+- Asked days: `from` and `to` are Berlin calendar days written `YYYY-MM-DD`, both included, and
+  either may stand alone. The model turns words such as "since Saturday" or "last week" into days
+  from today's date. The days are judged only after the asker is allowed the chat, so a refusal
+  says nothing about them. A future `from`, `from` after `to`, and a `to` older than the 180 days
+  kept are tool errors the model can correct; an older `from` is cut to the oldest day kept, and a
+  later `to` to today. Within the days the newest 200 messages and the 60,000 character limit
+  apply as above, and only saved facts whose source date lies in them are read (the 50 newest of
+  those, out of the chat's 1,000 newest facts). A line under the header names the days read, in the
+  language of the summary (`Days: 20 to 22 Dec`, `Tage: 20. bis 22. Dez.`, `Дни: с 20 по 22 дек.`,
+  `Kunlar: 20-dekabrdan 22-dekabrgacha`), with the year when it is not the current one. When the
+  days hold no message, no model call is made and the fixed line is `No messages in <chat> on these
+  days. The newest is from <date>.`, without the second sentence when the chat holds none.
 - How much was read: when older stored messages were left out, the line under the header says so (`Only the newest 200
   messages, since <date>.`, in the language of the summary). The date is Berlin time as
   people read it (`22 Dec, 16:54`, `22. Dez., 16:54`, `22 дек., 16:54`, `22-dekabr, 16:54`),
