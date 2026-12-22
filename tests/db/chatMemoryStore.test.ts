@@ -490,11 +490,11 @@ describe('chatContext', () => {
     ]);
   });
 
-  it('keeps the exchange columns out of every read path', async () => {
+  it('names what an answer replied to only when the answer itself is read', async () => {
     await question(1, 'q');
     await reply(2, 'a', 1);
 
-    expect(await store.getChatMessage(CHAT, null, 2)).toEqual({ ...msg(2, 'a', BOT), answerTier: 'exec', answerRank: 'exec' });
+    expect(await store.getChatMessage(CHAT, null, 2)).toEqual({ ...msg(2, 'a', BOT), answerTier: 'exec', answerRank: 'exec', answerReplyTo: 1 });
     expect((await store.searchChatMessages(query({ terms: ['a'] }))).map((row) => row.answer)).toEqual([undefined]);
   });
 
