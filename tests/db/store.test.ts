@@ -617,6 +617,31 @@ describe('PrismaStore usage and action log', () => {
   });
 });
 
+describe('PrismaStore writes of unknown outcome', () => {
+  const FIRST = '0b8f6a52-52a1-4f0e-8b43-0f3f3a0f7a01';
+  const KEY = 'a'.repeat(64);
+  const row = (outcome: 'done' | 'failed' | 'unconfirmed' | 'interrupted', at = T0) => ({ at, telegramUserId: BIG_USER, kind: 'create_issue' as const, linearIdentifier: null, outcome, writeId: FIRST, writeKey: KEY });
+  const query = { telegramUserId: BIG_USER, writeKey: KEY, since: T0 };
+
+  it('counts an unconfirmed change like a done one, and a failed or interrupted one not', async () => {
+    for (const outcome of ['done', 'unconfirmed', 'failed', 'interrupted'] as const) await store.logAction(row(outcome));
+
+    expect(await store.countChanges({ telegramUserId: BIG_USER, since: T0, kinds: ['create_issue'] })).toBe(2);
+  });
+
+  it('gives back the id of an open write until a row says it is done', async () => {
+    await store.logAction(row('unconfirmed'));
+    await store.logAction(row('failed'));
+    expect(await store.openWriteId(query)).toBe(FIRST);
+    expect(await store.openWriteId({ ...query, telegramUserId: BIG_USER + 1 })).toBeNull();
+    expect(await store.openWriteId({ ...query, writeKey: 'b'.repeat(64) })).toBeNull();
+    expect(await store.openWriteId({ ...query, since: new Date(T0.getTime() + 1) })).toBeNull();
+
+    await store.logAction(row('done'));
+    expect(await store.openWriteId(query)).toBeNull();
+  });
+});
+
 describe('PrismaStore history purge', () => {
   it('deletes action log and usage rows before the cut-off and keeps the rest', async () => {
     const cut = new Date('2024-11-08T12:00:00.000Z');

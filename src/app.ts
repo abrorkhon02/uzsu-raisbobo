@@ -415,7 +415,7 @@ export function createApp(options: AppOptions): App {
         doneStateName: options.reminders.doneStateName,
         reminderHour: options.reminders.reminderHour,
         // Without config/access.json the reminders keep their people.json rules.
-        ...(register.on ? { execGate: (userId: number, chatId: number) => access.execStatusIn(userId, chatId) } : {}),
+        ...(register.on ? { execGate: (userId: number, chatId: number, options?: { fresh?: boolean }) => access.execStatusIn(userId, chatId, options) } : {}),
       })
     : null;
 

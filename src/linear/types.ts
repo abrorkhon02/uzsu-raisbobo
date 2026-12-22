@@ -101,6 +101,8 @@ export interface IssueUpdate {
 }
 
 export interface NewIssue {
+  /** A UUID v4 of the caller's, made before the first attempt; a create repeated with it makes no second issue. */
+  id?: string;
   teamId: string;
   title: string;
   description?: string;
@@ -186,7 +188,7 @@ export interface WorkspaceInvite {
   authorize?: Authorize;
 }
 
-/** Whether the asker may still write to Linear, asked right before a mutation is sent. */
+/** Whether the asker may still write to Linear, asked right before a mutation is sent; it may throw to say why not. */
 export type Authorize = () => Promise<boolean>;
 
 /**
@@ -272,9 +274,13 @@ export interface LinearClient {
    * No invite is sent when the address already has a pending invite or a user.
    */
   inviteToWorkspace(invite: WorkspaceInvite): Promise<InviteOutcome>;
-  /** Issue mutations: with `authorize`, a fresh exec check runs right before every send attempt. */
+  /** Issue mutations: `authorize` is asked right before every send attempt; false, or an error it throws, stops the send. */
   updateIssue(issueId: string, update: IssueUpdate, authorize?: Authorize): Promise<void>;
-  addComment(issueId: string, body: string, authorize?: Authorize): Promise<void>;
+  /**
+   * With `id` (a UUID v4 made before the first attempt) a failed send is followed by one lookup of that id: when Linear
+   * holds the comment the call succeeds, so a repeat after a lost answer adds nothing twice. The same for `issue.id`.
+   */
+  addComment(issueId: string, body: string, authorize?: Authorize, id?: string): Promise<void>;
   createIssue(issue: NewIssue, authorize?: Authorize): Promise<CreatedIssue>;
 }
 

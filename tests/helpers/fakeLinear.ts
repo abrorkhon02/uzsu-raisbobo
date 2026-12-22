@@ -146,7 +146,19 @@ export class FakeLinear implements LinearClient {
   readonly views: LinearView[];
   readonly inactive: string[];
   readonly pendingInvites: string[];
+  /** The id every create and comment was sent with, in order; `mutations` leaves them out. */
+  readonly sentIds: string[] = [];
+  /** What Linear holds under an id a caller made: a second create or comment with it adds nothing, as the client promises. */
+  private readonly landed = new Map<string, CreatedIssue | null>();
+  /** While set, the next create or comment lands and its answer is lost. */
+  loseNextAnswer = false;
   private nextNumber = 100;
+
+  private lose(): void {
+    if (!this.loseNextAnswer) return;
+    this.loseNextAnswer = false;
+    throw new LinearError('Linear could not be reached', 'NETWORK', { mayHaveWritten: true });
+  }
 
   constructor(options: FakeLinearOptions = {}) {
     this.teams = options.teams ?? [...TEAMS];
@@ -350,21 +362,31 @@ export class FakeLinear implements LinearClient {
     }
   }
 
-  async addComment(issueId: string, body: string, authorize?: Authorize): Promise<void> {
+  async addComment(issueId: string, body: string, authorize?: Authorize, id?: string): Promise<void> {
     if (authorize !== undefined && !(await authorize())) throw new LinearError('the asker is no longer an exec', 'ACCESS_LAPSED');
+    if (id !== undefined) this.sentIds.push(id);
+    if (id !== undefined && this.landed.has(id)) return;
     this.mutations.push({ method: 'addComment', args: [issueId, body] });
     this.check();
     await this.gate;
+    if (id !== undefined) this.landed.set(id, null);
+    this.lose();
   }
 
-  async createIssue(input: NewIssue, authorize?: Authorize): Promise<CreatedIssue> {
+  async createIssue({ id, ...input }: NewIssue, authorize?: Authorize): Promise<CreatedIssue> {
     if (authorize !== undefined && !(await authorize())) throw new LinearError('the asker is no longer an exec', 'ACCESS_LAPSED');
+    if (id !== undefined) this.sentIds.push(id);
+    const earlier = id === undefined ? undefined : this.landed.get(id);
+    if (earlier) return earlier;
     this.mutations.push({ method: 'createIssue', args: [input] });
     this.check();
     await this.gate;
     const team = this.teams.find((t) => t.id === input.teamId)!;
     this.nextNumber += 1;
     const identifier = `${team.key}-${this.nextNumber}`;
-    return { id: `issue-${identifier}`, identifier, url: `https://linear.app/example/issue/${identifier}` };
+    const created = { id: `issue-${identifier}`, identifier, url: `https://linear.app/example/issue/${identifier}` };
+    if (id !== undefined) this.landed.set(id, created);
+    this.lose();
+    return created;
   }
 }

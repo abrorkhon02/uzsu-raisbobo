@@ -328,9 +328,9 @@ export class WorkspaceLinearClient implements LinearClient {
     await target.workspace.client.updateIssue(target.rawId, scoped, authorize);
   }
 
-  async addComment(issueId: string, body: string, authorize?: Authorize): Promise<void> {
+  async addComment(issueId: string, body: string, authorize?: Authorize, id?: string): Promise<void> {
     const target = this.decode(issueId);
-    await target.workspace.client.addComment(target.rawId, body, authorize);
+    await target.workspace.client.addComment(target.rawId, body, authorize, id);
   }
 
   async createIssue(issue: NewIssue, authorize?: Authorize): Promise<CreatedIssue> {

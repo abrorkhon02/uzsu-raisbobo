@@ -32,6 +32,9 @@ const issueRef = {
   url: z.string().optional(),
 };
 
+/** The id a new issue or comment is sent to Linear with, made when the card is proposed; absent on a card stored before ids were made. */
+const writeId = z.uuid().optional();
+
 const labelIdList = z.array(z.string().min(1)).min(1).max(MAX_LABELS);
 const labelNameList = z.array(z.string().min(1).max(MAX_LABEL_NAME_CHARS)).min(1).max(MAX_LABELS);
 
@@ -117,13 +120,14 @@ const createIssueFields = {
   priority: z.number().int().min(0).max(4).optional(),
   labelIds: labelIdList.optional(),
   labelNames: labelNameList.optional(),
+  writeId,
 };
 
 /** One step of a linear_batch card: a new issue, a change to an existing issue, or a comment on one. */
 const batchStepSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('create'), ...createIssueFields }).superRefine(checkLabels),
   z.object({ action: z.literal('update'), ...issueRef, ...issueChangeFields }).superRefine(checkLabels),
-  z.object({ action: z.literal('comment'), ...issueRef, body: z.string().min(1) }),
+  z.object({ action: z.literal('comment'), ...issueRef, body: z.string().min(1), writeId }),
 ]);
 
 export const payloadSchema = z.discriminatedUnion('kind', [
@@ -149,7 +153,7 @@ export const payloadSchema = z.discriminatedUnion('kind', [
     askerName: z.string(),
     steps: z.array(batchStepSchema).min(1).max(MAX_BATCH_CARD_STEPS),
   }),
-  z.object({ kind: z.literal('add_comment'), askerName: z.string(), ...issueRef, body: z.string().min(1) }),
+  z.object({ kind: z.literal('add_comment'), askerName: z.string(), ...issueRef, body: z.string().min(1), writeId }),
   z.object({ kind: z.literal('create_issue'), askerName: z.string(), ...createIssueFields }).superRefine(checkLabels),
   z.object({
     kind: z.literal('linear_invite'),
@@ -950,7 +954,7 @@ function shownMemberName(name: string): string {
 /** The result lines of one invite target, `person` already escaped. */
 function inviteTargetLines(person: string, target: InviteTargetResult): string[] {
   const place = escapeHtml(`${target.target} ${shown(target.name)}`);
-  const line = target.outcome === 'added' ? `Added ${person} to ${place}.` : target.outcome === 'already' ? `${person} is already in ${place}.` : `Could not add ${person} to ${place}.`;
+  const line = target.outcome === 'added' ? `Added ${person} to ${place}.` : target.outcome === 'already' ? `${person} is already in ${place}.` : target.outcome === 'unconfirmed' ? updateIssuesStatus.unknown(`${person} in ${place}`) : `Could not add ${person} to ${place}.`;
   if (target.dropped === undefined || target.dropped.length === 0) return [line];
   return [line, `Also no longer in ${place}: ${escapeHtml(target.dropped.map((name) => shownMemberName(shown(name))).join(', '))}.`];
 }
@@ -1112,7 +1116,8 @@ export type InviteNote = 'no_admin' | 'already' | 'pending' | 'existing';
 export interface InviteTargetResult {
   target: 'team' | 'project';
   name: string;
-  outcome: 'added' | 'already' | 'failed';
+  /** `unconfirmed`: the add was sent and Linear's answer was lost, so it may have landed. */
+  outcome: 'added' | 'already' | 'failed' | 'unconfirmed';
   /** Project members missing from the read-back after the write, by name. */
   dropped?: string[];
 }
@@ -1310,12 +1315,13 @@ async function runInvite(linear: LinearClient, payload: Extract<ActionPayload, {
         break;
       }
       // Only a failure the mutation path marked counts: a read before any send never wrote anything.
-      if (error instanceof LinearError && error.mayHaveWritten) mayHaveWritten = true;
+      const unconfirmed = error instanceof LinearError && error.mayHaveWritten;
+      if (unconfirmed) mayHaveWritten = true;
       firstError ??= error;
-      targets.push({ target: attempt.target, name: attempt.name, outcome: 'failed' });
+      targets.push({ target: attempt.target, name: attempt.name, outcome: unconfirmed ? 'unconfirmed' : 'failed' });
     }
   }
-  if (targets.length > 0 && targets.every((target) => target.outcome === 'failed')) throw new InviteTargetsFailed(targets, firstError);
+  if (targets.length > 0 && targets.every((target) => target.outcome === 'failed' || target.outcome === 'unconfirmed')) throw new InviteTargetsFailed(targets, firstError);
   if (targets.length > 0 && targets.every((target) => target.outcome === 'already')) return { identifier: null, note: 'already', targets };
   return { identifier: null, targets };
 }
@@ -1343,10 +1349,11 @@ export async function executeAction(linear: LinearClient, payload: ActionPayload
         ...(payload.priority === undefined ? {} : { priority: payload.priority }),
       }, authorize);
     case 'add_comment':
-      await linear.addComment(payload.issueId, payload.body, authorize);
+      await linear.addComment(payload.issueId, payload.body, authorize, payload.writeId);
       return { identifier: payload.identifier };
     case 'create_issue': {
       const created = await linear.createIssue({
+        ...(payload.writeId === undefined ? {} : { id: payload.writeId }),
         teamId: payload.teamId,
         title: payload.title,
         ...(payload.labelIds && payload.labelIds.length > 0 ? { labelIds: payload.labelIds } : {}),

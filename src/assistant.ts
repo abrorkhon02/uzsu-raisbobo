@@ -13,6 +13,7 @@ import type { ModelClient } from './model/client';
 import { usageCost, webSearchRequests } from './model/cost';
 import { fileBlock, type AttachedFile } from './model/files';
 import { SourceCollector, type AnswerSource } from './format/answer';
+import { DETAILS_MARKER } from './format/html';
 import { normalizeTurnUrl } from './format/links';
 import { BRIEF_BLOCK, currentMessageLabel, HISTORY_NOTICE, memberMessageLabel, memberPreamble, preamble, NOT_DONE_PREFIX, RECALL_BLOCK, RECENT_BLOCK, ROSTER_BLOCK } from './model/prompt';
 import { CHECK_FIRST, claimsUnchecked } from './model/unchecked';
@@ -579,7 +580,7 @@ export class Assistant {
       const onlyRestatesCard = restatesCard(text, failedTools);
       // Steps a linear_batch card left off are named by code, first, so the reply is never silent about them.
       const cardNotes = turn.context.turn?.cards?.notes ?? [];
-      const withNotes = (reply: string): string => [...cardNotes, ...(reply.length === 0 ? [] : [reply])].join('\n');
+      const withNotes = (reply: string): string => leadWithNotes(cardNotes, reply);
       if (cardsPosted > 0) {
         const { notDone, rest } = splitNotDone(text);
         const restWithheld = rest.length === 0 || restatesCard(rest, failedTools);
@@ -1004,6 +1005,17 @@ function isSearchBlock(block: Anthropic.ContentBlock): boolean {
 /** A short one-paragraph note with no question and no failed tool: it only restates the posted card. */
 function restatesCard(text: string, failedTools: number): boolean {
   return failedTools === 0 && !text.includes('?') && !text.includes('\n') && text.length <= CARD_NOTE_MAX_CHARS;
+}
+
+/**
+ * The reply led by code-built notes, which all belong to its summary: the marker line after them keeps the tier's cap
+ * on the details from cutting one off. A reply that marks its own details keeps its mark.
+ */
+function leadWithNotes(notes: readonly string[], reply: string): string {
+  if (notes.length === 0) return reply;
+  const lead = notes.join('\n');
+  if (reply.split('\n').some((line) => line.trim() === DETAILS_MARKER)) return `${lead}\n${reply}`;
+  return `${lead}\n${DETAILS_MARKER}${reply.length === 0 ? '' : `\n${reply}`}`;
 }
 
 /** "Not done:" with its bold or underscore closing marker before the colon. */

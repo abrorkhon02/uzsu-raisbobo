@@ -166,7 +166,7 @@ describe('linear_batch', () => {
     ]);
     const shown = h.tg.message(TG.amina.id, card.messageId);
     expect(shown.text).toBe(
-      `UZSP-112 moved to Done.\nUZSP-91: ⚠️ Linear did not confirm. Check the issue before retrying.\n${updateIssuesStatus.notChanged} UZSP-92`,
+      `UZSP-91: ⚠️ Linear did not confirm. Check the issue before retrying.\nUZSP-112 moved to Done.\n${updateIssuesStatus.notChanged} UZSP-92`,
     );
     expect(shown.buttons).toEqual([
       { text: 'Open UZSP-112', url: 'https://linear.app/example/issue/UZSP-112' },
@@ -542,7 +542,7 @@ describe('linear_batch for an officer', () => {
       { method: 'addComment', args: ['issue-OPS-12', 'Log: Olim asked to update deadline from 2026-11-20 to 2026-11-30. Done.'] },
     ]);
     const shown = target.tg.message(GROUP_ID, card.messageId);
-    expect(shown.text).toBe(`Due date of OPS-12 moved to 30 Nov.\nOPS-13: ${linearStatus.rejected.limit}`);
+    expect(shown.text).toBe(`OPS-13: ${linearStatus.rejected.limit}\nDue date of OPS-12 moved to 30 Nov.`);
     expect(shown.buttons).toEqual([{ text: 'Open OPS-12', url: 'https://linear.app/example/issue/OPS-12' }]);
 
     await askOfficer(target, {
@@ -581,7 +581,7 @@ describe('linear_batch for an officer', () => {
       { method: 'addComment', args: ['issue-OPS-12', 'Log: Olim asked to update deadline from 2026-11-20 to 2026-11-30. Done.'] },
     ]);
     expect(target.tg.message(GROUP_ID, card.messageId).text).toBe(
-      `Due date of OPS-12 moved to 30 Nov.\nIT-7: ${linearStatus.rejected.team}`,
+      `IT-7: ${linearStatus.rejected.team}\nDue date of OPS-12 moved to 30 Nov.`,
     );
     expect(target.tg.message(GROUP_ID, card.messageId).buttons).toEqual([
       { text: 'Open OPS-12', url: 'https://linear.app/example/issue/OPS-12' },

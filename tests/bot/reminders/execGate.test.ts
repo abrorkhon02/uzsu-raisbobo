@@ -429,3 +429,21 @@ describe('without the register (fallback, as before config/access.json)', () => 
     expect((await h.store.findPersonByEmail('dilnoza@example.org'))?.pausedUntil).not.toBeNull();
   });
 });
+
+describe('the Done button asks the exec rule again right before the write', () => {
+  it('changes nothing in Linear when the presser leaves the exec group while the task is read', async () => {
+    const h = await registered();
+    assign(h, { id: 'a1', identifier: 'OPS-1', title: 'Pay the invoice', dueDate: TODAY }, LINEAR_IDS.amina);
+    const read = h.linear.listTeamStates.bind(h.linear);
+    h.linear.listTeamStates = (teamId) => {
+      h.tg.setStatus(GROUP.chatId, TG.amina.id, 'left');
+      return read(teamId);
+    };
+
+    await h.send(callback(TG.amina, GROUP.chatId, `d:${qid('a1')}`, 77));
+
+    expect(h.linear.calls.map((call) => call.method)).toContain('listTeamStates');
+    expect(h.linear.writes).toEqual([]);
+    expect(h.tg.answers.at(-1)!.text).toBeUndefined();
+  });
+});

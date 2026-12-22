@@ -441,6 +441,7 @@ Every schema change is its own folder under `prisma/migrations`, and a migration
 - `20261218120000_people_sync`: `group_memberships` (one row per Telegram person and known group: chat id, Telegram id, status `member` or `left`, first and last seen, left time and source `join`, `leave`, `message` or `import`), `structure_roles` (the roles extracted from each workspace's Structure page, matched to a register person when the name is unique) and the `telegram` value in the `source` CHECK of `register_people`. Additive; the tables are empty after the deploy. Run `npx prisma migrate deploy` before the start. Rollback: an older build runs fine on the new schema, but reverting the `source` CHECK fails once any `telegram` row exists; delete or change those rows first.
 - `20261218130000_status_round`: `forum_topics` (one row per chat and topic: chat id, thread id, name up to 128 characters, update time; the General topic is thread 1) and `status_asks` (one row per status ask Rais posted: chat id, message id, topic, the person asked, the issue identifiers asked about, who asked, ask time and the time the person answered). Additive; both tables are empty after the deploy. Run `npx prisma migrate deploy` before the start. Topic names are learned from group messages from then on, so a team topic is found only after it has had a message. Rollback: an older build runs fine on the new schema.
 - `20261221200000_dev_messages`: `dev_messages`, the messages the owner sent with `/dev` or as a reply to a "Dev: " message (text, replied-to text, file id and kind, read time). Additive; the table is empty after the deploy. Run `npx prisma migrate deploy` before the start. The development session reads unread rows and sets `read_at`; the sweep deletes rows read more than 30 days ago. Rollback: an older build runs fine on the new schema.
+- `20261222010000_linear_write_audit`: the `unconfirmed` outcome, and `action_id`, `step`, `write_id` and `write_key` (all nullable, `write_key` indexed) on `action_log`. Additive; the previous build runs on it, but does not count `unconfirmed` rows toward an officer's daily limit.
 
 Only `chat_messages` (the discussion memory, 180 days) and `dev_messages` (the owner's `/dev` messages) hold message text; no other table holds a message. `polls` and `poll_answers` hold poll texts and the votes of named polls for the same 180 days. `chat_reminders` holds the text of each reminder a person asked for.
 
@@ -746,7 +747,7 @@ GROUP BY model;
 **Recent outcomes of confirmation cards:**
 
 ```sql
-SELECT at, kind, linear_identifier, outcome FROM action_log ORDER BY at DESC LIMIT 20;
+SELECT at, kind, action_id, step, linear_identifier, outcome FROM action_log ORDER BY at DESC LIMIT 20;
 ```
 
 **Raise the budget for the rest of the month.** Set `MONTHLY_BUDGET_USD` (exec pool) or `MEMBER_MONTHLY_BUDGET_USD` (member pool) in `.env`, whichever ran out, raise the Anthropic workspace limit to match, and `pm2 restart uzsu-raisbobo`.

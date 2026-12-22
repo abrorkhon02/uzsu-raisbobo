@@ -2,7 +2,7 @@ import { Composer } from 'grammy';
 import type { Clock } from '../clock';
 import type { BotContext } from '../bot/context';
 import { KeyedLock } from '../keyedLock';
-import type { LinearClient, LinearIssue } from '../linear/types';
+import { LinearError, type LinearClient, type LinearIssue } from '../linear/types';
 import { logError, type Logger } from '../logger';
 import type { People } from '../people';
 import type { Store } from '../store/types';
@@ -150,15 +150,21 @@ export function actionsComposer(options: ActionOptions): Composer<BotContext> {
         await ctx.answerCallbackQuery({ text: copy.toast.noDoneState(issue.team.name, doneStateName), show_alert: true });
         return;
       }
+      // With the access register, the client asks the exec rule again, past the cache, right before each send and retry.
+      const authorize = execGate ? async (): Promise<boolean> => (await execGate(owner.entry.telegramId, where.chatId, { fresh: true })) === 'allowed' : undefined;
       try {
-        await linear.updateIssue(issue.id, { stateId: target.id });
+        await linear.updateIssue(issue.id, { stateId: target.id }, authorize);
       } catch (error) {
+        if (error instanceof LinearError && error.code === 'ACCESS_LAPSED') {
+          await ctx.answerCallbackQuery();
+          return;
+        }
         logError(logger, error, 'done_update_failed');
         await ctx.answerCallbackQuery({ text: copy.toast.linearFailed });
         return;
       }
       try {
-        await linear.addComment(issue.id, copy.doneComment(owner.entry.name));
+        await linear.addComment(issue.id, copy.doneComment(owner.entry.name), authorize);
       } catch (error) {
         // The task has moved; the missing comment is logged, not undone.
         logError(logger, error, 'done_comment_failed');

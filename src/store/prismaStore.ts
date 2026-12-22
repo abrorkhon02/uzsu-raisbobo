@@ -324,6 +324,10 @@ export class PrismaStore extends PrismaReminderStore implements Store {
         kind: entry.kind,
         linearIdentifier: entry.linearIdentifier,
         outcome: entry.outcome,
+        actionId: entry.actionId ?? null,
+        step: entry.step ?? null,
+        writeId: entry.writeId ?? null,
+        writeKey: entry.writeKey ?? null,
       },
     });
   }
@@ -332,7 +336,7 @@ export class PrismaStore extends PrismaReminderStore implements Store {
     const telegramUserId = BigInt(query.telegramUserId);
     const kinds = [...query.kinds];
     const [done, running] = await Promise.all([
-      this.prisma.actionLog.count({ where: { telegramUserId, kind: { in: kinds }, outcome: 'done', at: { gte: query.since } } }),
+      this.prisma.actionLog.count({ where: { telegramUserId, kind: { in: kinds }, outcome: { in: ['done', 'unconfirmed'] }, at: { gte: query.since } } }),
       query.countRunning === false
         ? Promise.resolve(0)
         : this.prisma.pendingAction.count({
@@ -340,6 +344,16 @@ export class PrismaStore extends PrismaReminderStore implements Store {
           }),
     ]);
     return done + running;
+  }
+
+  async openWriteId(query: { telegramUserId: number; writeKey: string; since: Date }): Promise<string | null> {
+    const rows = await this.prisma.actionLog.findMany({
+      where: { telegramUserId: BigInt(query.telegramUserId), writeKey: query.writeKey, writeId: { not: null }, at: { gte: query.since }, outcome: { in: ['done', 'unconfirmed', 'interrupted'] } },
+      orderBy: { id: 'desc' },
+      select: { writeId: true, outcome: true },
+    });
+    const landed = new Set(rows.filter((row) => row.outcome === 'done').map((row) => row.writeId));
+    return rows.find((row) => !landed.has(row.writeId))?.writeId ?? null;
   }
 
   async recordUsage(entry: UsageEntry): Promise<void> {

@@ -165,7 +165,7 @@ describe('linear_batch for an exec', () => {
     expect(createdTitles(h)).toEqual(['Homework for Ana', 'Homework for Bek']);
     const shown = h.tg.message(TG.amina.id, card.messageId);
     expect(shown.text).toBe(
-      'Created OPS-101: Homework for Ana.\nHomework for Bek: ⚠️ Linear did not confirm. Check the issue before retrying.\nNot changed: Homework for Cem',
+      'Homework for Bek: ⚠️ Linear did not confirm. Check the issue before retrying.\nCreated OPS-101: Homework for Ana.\nNot changed: Homework for Cem',
     );
     expect(shown.buttons).toEqual([{ text: 'Open OPS-101', url: 'https://linear.app/example/issue/OPS-101' }]);
     const id = parseCallbackData(card.buttons[0]!.data!)!.id;
@@ -572,7 +572,7 @@ describe('linear_batch step whose answer was lost', () => {
 
     expect(createdTitles(h)).toEqual(['First', 'Second']);
     expect(h.tg.message(TG.amina.id, card.messageId).text).toBe(
-      ['Created OPS-101: First.', 'Second: not confirmed, it may already be in Linear. Check before asking again.', 'Not changed: Third'].join('\n'),
+      ['Second: not confirmed, it may already be in Linear. Check before asking again.', 'Created OPS-101: First.', 'Not changed: Third'].join('\n'),
     );
     const sentBefore = h.linear.mutations.length;
 
@@ -596,7 +596,7 @@ describe('linear_batch step whose answer was lost', () => {
     await h.press(TG.amina, card, DO_IT);
 
     expect(h.tg.message(TG.amina.id, card.messageId).text).toBe(
-      ['Created OPS-101: First.', 'Second: ⚠️ Linear did not confirm. Check the issue before retrying.', 'Not changed: Third'].join('\n'),
+      ['Second: ⚠️ Linear did not confirm. Check the issue before retrying.', 'Created OPS-101: First.', 'Not changed: Third'].join('\n'),
     );
   });
 });
@@ -631,7 +631,7 @@ describe('linear_batch result pages stored with the finished row', () => {
     expect(shown.buttons.map((button) => button.text)).toEqual(['Open OPS-101', 'Open OPS-102', 'Open OPS-103', 'Open OPS-104', 'Open OPS-105']);
   });
 
-  it('names a not-confirmed step of a later page under the first page when the combined result write fails', async () => {
+  it('names a not-confirmed step of a later page first on the first page when the combined result write fails', async () => {
     h.model.script(tool('linear_batch', { steps: tasks(30, DETAIL) }), text('Card is waiting.'));
     await h.send(privateText(TG.amina, 'Thirty tasks.'));
     const card = h.tg.cardsIn(TG.amina.id)[0]!;
@@ -649,7 +649,7 @@ describe('linear_batch result pages stored with the finished row', () => {
     const lines = shown.text.split('\n');
     expect(lines[0]).toBe('Page 1 of 2');
     expect(lines.filter((line) => line.startsWith('Created ')).length).toBe(25);
-    expect(lines.at(-1)).toBe('Task 28: not confirmed, it may already be in Linear. Check before asking again.');
+    expect(lines[1]).toBe('Task 28: not confirmed, it may already be in Linear. Check before asking again.');
     expect(shown.text.length).toBeLessThanOrEqual(4096);
   });
 

@@ -10,7 +10,7 @@ import type { ChatMemory } from '../memory/chatMemory';
 import type { PendingAction, Store } from '../store/types';
 import { TELEGRAM_MAX_TEXT, visibleLength } from '../text';
 import { MAX_MEMBER_BATCH_CARD_STEPS } from '../tools/definitions';
-import { batchUnconfirmedLines } from './updateIssues';
+import { batchProblemLines } from './updateIssues';
 import {
   parsePayload,
   cardPlain,
@@ -37,6 +37,8 @@ export interface BatchPage {
   pages: number;
   from: number;
   to: number;
+  /** On the first page of a result: the lines of the steps of later pages that did not succeed, and how many more do not fit. */
+  elsewhere?: { unknown: readonly string[]; failed: readonly string[]; more: number };
 }
 
 /** The page `index` of a card of `stepCount` steps whose pages start at the step numbers `starts`; the index is clamped to the pages there are. */
@@ -206,40 +208,33 @@ export class BatchPages {
     const today = berlinDate(this.deps.clock());
     const pages = starts.map((_, index) => {
       const page = batchPageAt(payload.steps.length, starts, index);
-      return { ...this.deps.shownResult(payload, state, today, undefined, undefined, results, page), links: cardResultLinks(payload, state, undefined, results, page) };
+      const shown = index === 0 ? this.firstResultPage(payload, state, today, results, page) : this.deps.shownResult(payload, state, today, undefined, undefined, results, page);
+      return { ...shown, links: cardResultLinks(payload, state, undefined, results, page) };
     });
     return { kind: 'batch_result', pages, steps: payload.steps.length };
   }
 
   /**
-   * Shows the first page of a finished long card. When the pages could not be
-   * kept (`kept` false) there are no page buttons, so every step from the second
-   * page on that did not succeed is listed under the page, the not-confirmed ones
-   * first, as many as stay inside Telegram's limit and a count for the rest.
+   * The first page of a result, led by every step that did not succeed on any page, the not-confirmed ones first, so
+   * nobody has to turn a page to learn of one. As many as stay inside Telegram's limit are listed and a line counts the
+   * rest, which CARD_MARGIN leaves room for.
    */
-  async showFinished(row: PendingAction, payload: BatchPayload, results: readonly IssuesItemResult[], shown: ShownResult): Promise<void> {
-    const first = shown.result.pages[0];
-    const starts = this.startsOf(payload);
-    if (shown.kept || first === undefined || starts === null || starts.length < 2) {
-      await this.showResultPage(row, shown.result.pages, 0, shown.kept);
-      return;
+  private firstResultPage(payload: BatchPayload, state: CardState, today: string, results: readonly IssuesItemResult[], page: BatchPage): { html: string; plain: string } {
+    const { unknown, failed } = batchProblemLines(payload, results, page.to, payload.steps.length);
+    const total = unknown.length + failed.length;
+    const listing = (count: number): { html: string; plain: string } =>
+      this.deps.shownResult(payload, state, today, undefined, undefined, results, {
+        ...page,
+        elsewhere: { unknown: unknown.slice(0, count), failed: failed.slice(0, Math.max(0, count - unknown.length)), more: total - count },
+      });
+    let count = total;
+    let shown = listing(count);
+    // The plain text arrives already cut at the limit, so only one below it is known to be whole.
+    while (count > 0 && (visibleLength(shown.html) > TELEGRAM_MAX_TEXT || shown.plain.length >= TELEGRAM_MAX_TEXT)) {
+      count -= 1;
+      shown = listing(count);
     }
-    const lines = batchUnconfirmedLines(payload, results, starts[1] ?? payload.steps.length);
-    const wanted = [...lines.unknown, ...lines.failed];
-    const links = this.deps.linkPolicy();
-    const withLines = (count: number): { html: string; plain: string } => {
-      const listed = wanted.slice(0, count);
-      if (count < wanted.length) listed.push(updateIssuesStatus.moreNotDone(wanted.length - count));
-      if (listed.length === 0) return first;
-      const extra = listed.join('\n');
-      return { html: `${first.html}\n\n${filterLinks(extra, links)}`, plain: `${first.plain}\n\n${filterPlainLinks(htmlToPlain(extra), links)}` };
-    };
-    const fits = (card: { html: string; plain: string }): boolean => visibleLength(card.html) <= TELEGRAM_MAX_TEXT && card.plain.length <= TELEGRAM_MAX_TEXT;
-    let count = wanted.length;
-    while (count > 0 && !fits(withLines(count))) count -= 1;
-    // Even the count line alone may not fit next to a full first page: the page is then shown as it is.
-    const card = fits(withLines(count)) ? withLines(count) : first;
-    await this.showResultPage(row, [{ ...card, links: first.links }, ...shown.result.pages.slice(1)], 0, false);
+    return shown;
   }
 
   /** Shows one page of a resolved long card, with the page buttons when the pages are kept for them. */

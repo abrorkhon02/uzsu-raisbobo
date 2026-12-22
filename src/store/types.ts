@@ -50,7 +50,8 @@ export type PendingKind = 'set_due_date' | 'set_state' | 'assign' | 'add_comment
  */
 export type PendingState = 'pending' | 'running' | 'done' | 'failed' | 'cancelled' | 'expired' | 'interrupted';
 
-export type ActionOutcome = 'done' | 'failed' | 'cancelled' | 'expired' | 'refused' | 'interrupted';
+/** `unconfirmed`: a write was sent and its answer was lost, so it may have landed. */
+export type ActionOutcome = 'done' | 'failed' | 'cancelled' | 'expired' | 'refused' | 'interrupted' | 'unconfirmed';
 
 export interface PendingAction {
   id: string;
@@ -78,6 +79,13 @@ export interface ActionLogEntry {
   kind: PendingKind;
   linearIdentifier: string | null;
   outcome: ActionOutcome;
+  /** The pending action (card) the row is about. */
+  actionId?: string;
+  /** The step of a linear_batch card, counted from 1 as the card shows it. */
+  step?: number;
+  /** The id a new Linear issue or comment was sent with, and the hash of its content. */
+  writeId?: string;
+  writeKey?: string;
 }
 
 /** The two monthly spend pools: member answers draw from `member`, every other model call from `exec`. */
@@ -790,11 +798,16 @@ export interface Store extends ReminderStore {
   logAction(entry: ActionLogEntry): Promise<void>;
   /**
    * The changes of one asker counted against a daily cap: action log rows of
-   * these kinds with outcome done at or after `since`, plus actions of these
+   * these kinds with outcome done or unconfirmed at or after `since`, plus actions of these
    * kinds still running, except `excludeId`. With `countRunning` false the
    * running rows are left out.
    */
   countChanges(query: { telegramUserId: number; since: Date; kinds: readonly PendingKind[]; excludeId?: string; countRunning?: boolean }): Promise<number>;
+  /**
+   * The id of this person's latest new issue or comment with this content whose outcome is still open: logged
+   * unconfirmed or interrupted at or after `since`, and never logged done. Null when there is none.
+   */
+  openWriteId(query: { telegramUserId: number; writeKey: string; since: Date }): Promise<string | null>;
   recordUsage(entry: UsageEntry): Promise<void>;
   /** Sum of `costMicroUsd` of the usage of one pool recorded at or after `since`. */
   costSince(since: Date, pool: SpendPool): Promise<number>;

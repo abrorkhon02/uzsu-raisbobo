@@ -169,6 +169,8 @@ export interface Harness {
   press(who: (typeof TG)[keyof typeof TG], card: ShownMessage, label: string): Promise<void>;
   /** The action log as the store holds it. */
   actionLog(): Promise<Omit<ActionLogEntry, 'at'>[]>;
+  /** The card id, step, sent id and outcome of every audit row, in order. */
+  auditIds(): Promise<{ actionId: string | null; step: number | null; writeId: string | null; outcome: string }[]>;
 }
 
 export interface HarnessOptions {
@@ -323,7 +325,7 @@ export async function createHarness(options: HarnessOptions = {}): Promise<Harne
     await send(callback(who, card.chatId, data, card.messageId, undefined, card.buttons));
   };
   const actionLog = async (): Promise<Omit<ActionLogEntry, 'at'>[]> => {
-    if (store instanceof MemoryStore) return store.actionLog.map(({ at: _at, ...rest }) => rest);
+    if (store instanceof MemoryStore) return store.actionLog.map(({ telegramUserId, kind, linearIdentifier, outcome }) => ({ telegramUserId, kind, linearIdentifier, outcome }));
     const rows = await testPrisma().actionLog.findMany({ orderBy: { id: 'asc' } });
     return rows.map((r) => ({
       telegramUserId: Number(r.telegramUserId),
@@ -331,6 +333,10 @@ export async function createHarness(options: HarnessOptions = {}): Promise<Harne
       linearIdentifier: r.linearIdentifier,
       outcome: r.outcome,
     }));
+  };
+  const auditIds = async (): Promise<{ actionId: string | null; step: number | null; writeId: string | null; outcome: string }[]> => {
+    if (store instanceof MemoryStore) return store.actionLog.map((e) => ({ actionId: e.actionId ?? null, step: e.step ?? null, writeId: e.writeId ?? null, outcome: e.outcome }));
+    return testPrisma().actionLog.findMany({ orderBy: { id: 'asc' }, select: { actionId: true, step: true, writeId: true, outcome: true } });
   };
   const revoke = (who: (typeof TG)[keyof typeof TG]): void => {
     tg.setStatus(GROUP_ID, who.id, 'left');
@@ -359,5 +365,6 @@ export async function createHarness(options: HarnessOptions = {}): Promise<Harne
     advance,
     press,
     actionLog,
+    auditIds,
   };
 }

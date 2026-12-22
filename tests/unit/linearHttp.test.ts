@@ -214,7 +214,7 @@ describe('HttpLinearClient', () => {
     await linear.addComment('uuid-1', 'RaisBobo, for Amina:\n\nhi');
 
     expect(sent[0]!.variables).toEqual({ input: { teamId: 't1', title: 'New', dueDate: '2026-12-01' } });
-    expect(sent[1]!.variables).toEqual({ issueId: 'uuid-1', body: 'RaisBobo, for Amina:\n\nhi' });
+    expect(sent[1]!.variables).toEqual({ input: { issueId: 'uuid-1', body: 'RaisBobo, for Amina:\n\nhi' } });
   });
 
   it('lists a team\'s labels with the team filter, pages with the cursor and skips group labels', async () => {
@@ -288,6 +288,54 @@ describe('HttpLinearClient', () => {
     expect(error.mayHaveWritten).toBe(false);
     expect(calls).toBe(2);
     expect(sent).toHaveLength(1);
+  });
+
+  it('passes on the reason of a check that refuses the retry of a rate-limited write, and sends no second request', async () => {
+    const { linear, sent } = client([new Response('', { status: 429, headers: { 'retry-after': '1' } }), json({ data: { issueUpdate: { success: true } } })]);
+    const refusal = new Error('left the team');
+    let calls = 0;
+
+    const error = await linear
+      .updateIssue('uuid-1', { stateId: 's2' }, () => (++calls === 1 ? Promise.resolve(true) : Promise.reject(refusal)))
+      .catch((e: unknown) => e);
+
+    expect(error).toBe(refusal);
+    expect(sent).toHaveLength(1);
+  });
+
+  const ID = '7f3c1b52-4a0e-4d7e-9a53-0c6f2e8b1d11';
+
+  it('sends a create under the given id and, when the answer is lost, finds the issue by that id', async () => {
+    const { linear, sent } = client([new Error('socket hang up'), json({ data: { issue: { ...ISSUE, id: ID } } })]);
+
+    expect(await linear.createIssue({ id: ID, teamId: 't1', title: 'New' })).toEqual({ id: ID, identifier: 'OPS-12', url: 'https://linear.app/x/issue/OPS-12' });
+
+    expect(sent.map((s) => s.variables)).toEqual([{ input: { id: ID, teamId: 't1', title: 'New' } }, { id: ID }]);
+  });
+
+  it('answers a create Linear refuses for an id it already holds with the issue that has the id', async () => {
+    const { linear } = client([json({ errors: [{ message: 'conflict on insert', extensions: { code: 'INPUT_ERROR' } }] }), json({ data: { issue: { ...ISSUE, id: ID } } })]);
+
+    expect((await linear.createIssue({ id: ID, teamId: 't1', title: 'New' })).identifier).toBe('OPS-12');
+  });
+
+  it('keeps a lost create unconfirmed when its id is not found, and never sends it again', async () => {
+    const { linear, sent } = client([new Error('socket hang up'), json({ data: { issue: null } })]);
+
+    const error = (await linear.createIssue({ id: ID, teamId: 't1', title: 'New' }).catch((e: unknown) => e)) as LinearError;
+
+    expect(error.code).toBe('NETWORK');
+    expect(error.mayHaveWritten).toBe(true);
+    expect(sent.filter((s) => s.query.includes('issueCreate'))).toHaveLength(1);
+  });
+
+  it('sends a comment under the given id, and a lost answer succeeds only when that id is found', async () => {
+    const found = client([new Error('socket hang up'), json({ data: { comment: { id: ID } } })]);
+    await found.linear.addComment('uuid-1', 'hi', undefined, ID);
+    expect(found.sent.map((s) => s.variables)).toEqual([{ input: { id: ID, issueId: 'uuid-1', body: 'hi' } }, { id: ID }]);
+
+    const missing = client([new Error('socket hang up'), json({ data: { comment: null } })]);
+    await expect(missing.linear.addComment('uuid-1', 'hi', undefined, ID)).rejects.toMatchObject({ code: 'NETWORK', mayHaveWritten: true });
   });
 
   it('marks an issue create answered without a success flag as possibly written', async () => {

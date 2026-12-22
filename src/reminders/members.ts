@@ -10,9 +10,10 @@ import type { PersonRecord } from './types';
  * anyone else, and `unknown` when a membership lookup failed. Interactive
  * callers treat anything but `allowed` as no access; the scheduled rosters
  * count `unknown` as a failure so the run is tried again. Present only while
- * config/access.json exists; without it the people.json rules stand.
+ * config/access.json exists; without it the people.json rules stand. `fresh`
+ * asks Telegram past the membership cache.
  */
-export type ExecGate = (userId: number, chatId: number) => Promise<AccessStatus>;
+export type ExecGate = (userId: number, chatId: number, options?: { fresh?: boolean }) => Promise<AccessStatus>;
 
 /** A person of config/people.json with their stored reminder state. */
 export interface Member {
