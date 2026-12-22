@@ -29,6 +29,8 @@ export interface OpenOptions {
   authDate?: string;
   /** A mouse rather than a finger. */
   finePointer?: boolean;
+  /** A finger: the device can take a new picture. */
+  coarsePointer?: boolean;
   /** The height Telegram reports. */
   telegramHeight?: number;
   /** The visual viewport: its height and pinch zoom scale. */
@@ -107,7 +109,7 @@ export async function openPage(shell: Shell, options: OpenOptions = {}) {
   vi.stubGlobal('Element', FakeElement);
   vi.stubGlobal('HTMLElement', FakeElement);
   vi.stubGlobal('HTMLAnchorElement', FakeElement);
-  vi.stubGlobal('matchMedia', (query: string) => ({ matches: query.includes('pointer:fine') && options.finePointer === true, addEventListener() {}, removeEventListener() {} }));
+  vi.stubGlobal('matchMedia', (query: string) => ({ matches: (query.includes('pointer:fine') && options.finePointer === true) || (query.includes('pointer:coarse') && options.coarsePointer === true), addEventListener() {}, removeEventListener() {} }));
   vi.stubGlobal('getComputedStyle', () => ({ maxHeight: '144px', scrollPaddingTop: '0px' }));
   vi.stubGlobal('performance', { now: () => Date.now() });
   vi.stubGlobal('requestAnimationFrame', (run: (at: number) => void) => setTimeout(() => run(Date.now()), 16));

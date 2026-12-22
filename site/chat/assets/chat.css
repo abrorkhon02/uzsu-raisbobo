@@ -268,7 +268,7 @@ div.qblock{cursor:inherit}
 
 /* Composer: one rounded pill pinned to the bottom */
 .composer{position:relative;flex:none;display:grid;grid-template-columns:minmax(0,1fr);gap:var(--s2);padding:var(--s2) calc(var(--pad) - 4px) calc(var(--s2) + var(--safe));background:var(--ground);font-family:var(--sans)}
-.pill{display:flex;align-items:flex-end;gap:2px;min-height:52px;padding:6px;border-radius:26px;background:var(--surface);box-shadow:inset 0 0 0 1px var(--edge)}
+.pill{position:relative;display:flex;align-items:flex-end;gap:2px;min-height:52px;padding:6px;border-radius:26px;background:var(--surface);box-shadow:inset 0 0 0 1px var(--edge)}
 .pill:focus-within{box-shadow:inset 0 0 0 1.5px var(--accent)}
 .pill textarea{flex:1;min-width:0;display:block;resize:none;margin:0;padding:8px 14px;border:0;border-radius:0;background:none;color:var(--text);font:400 17px/24px var(--sans);caret-color:var(--accent);outline:0;max-height:144px;max-height:clamp(64px,35dvh,144px);transition:height .16s ease-out;-webkit-mask-image:linear-gradient(to bottom,transparent 0,#000 6px);mask-image:linear-gradient(to bottom,transparent 0,#000 6px)}
 .ui .pill textarea:focus-visible{outline:0}
@@ -318,6 +318,62 @@ p.note{position:absolute;z-index:6;left:0;right:0;bottom:100%;margin-inline:auto
 /* Scrim and sheet */
 .vp.ui.gate{--ground:var(--bg)}
 .composer[hidden]{display:none}
+.pb:not([hidden])~textarea{padding-inline:4px}
+.pb{position:relative;display:grid;place-items:center;flex:none;width:40px;height:40px;padding:0;border:0;border-radius:50%;background:none;color:var(--muted);cursor:pointer;transition:transform .12s ease-out}
+.pb[hidden]{display:none}
+.pb::after{content:"";position:absolute;inset:-2px}
+.pb.on{background:var(--box);color:var(--text)}
+.pb:active{transform:scale(.97)}
+.pb:disabled{color:color-mix(in srgb,var(--text) 40%,var(--ground));cursor:default;transform:none}
+.popmenu{position:absolute;left:0;bottom:calc(100% + 6px);z-index:7;width:212px;padding:6px;border-radius:20px;background:var(--raise);box-shadow:0 0 0 1px var(--edge),0 12px 28px -10px rgba(0,0,0,.5);transform-origin:24px 100%;animation:popIn .16s cubic-bezier(.2,.8,.2,1) both}
+.popmenu[hidden],.popmenu button[hidden]{display:none}
+.popmenu.leaving{animation:popOut .1s ease-in both}
+@keyframes popOut{to{opacity:0;transform:translateY(4px) scale(.95)}}
+.popmenu button{display:flex;align-items:center;gap:12px;width:100%;height:48px;padding:0 14px;border:0;border-radius:14px;background:none;color:var(--text);font:500 16px/22px var(--sans);text-align:left;cursor:pointer}
+.popmenu button svg{flex:none;color:var(--muted)}
+.popmenu button:active{background:var(--box)}
+@media (hover:hover) and (pointer:fine){.popmenu button:hover,.pb:hover:not(:disabled){background:var(--box)}}
+.trayslot{display:grid;grid-template-rows:0fr;grid-template-columns:minmax(0,1fr);margin-bottom:calc(-1 * var(--s2));transition:grid-template-rows .16s ease-out,margin-bottom .16s ease-out}
+.trayslot.on{grid-template-rows:1fr;margin-bottom:0}
+.traybox{min-height:0;min-width:0;overflow:hidden}
+.tray{display:flex;gap:var(--s3);overflow-x:auto;padding:12px 16px 4px 4px;overscroll-behavior:contain}
+.pend{position:relative;flex:none;display:flex;align-items:center;gap:var(--s3);height:56px;max-width:264px;padding:8px 16px 8px 8px;border-radius:14px;background:var(--surface);color:var(--text)}
+.pend.pic{padding-left:6px}
+.pend.enter{animation:chipIn .16s ease-out both}
+@keyframes chipIn{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+.file-t{display:grid;min-width:0}
+.file-n,.file-m{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.file-n{font:500 15px/22px var(--sans)}
+.file-m{font:400 13px/18px var(--sans);color:var(--muted);font-variant-numeric:tabular-nums}
+.tile{position:relative;display:grid;place-items:center;flex:none;width:40px;height:40px;padding:0;border:0;border-radius:12px;background:var(--accent);color:var(--on-accent)}
+.tile.err{background:var(--danger);color:var(--on-danger)}
+.err .file-m{color:var(--danger)}
+.thumbw,.ringw{position:relative;display:grid;place-items:center;flex:none;min-width:40px;height:44px}
+.thumbw{width:44px}
+.thumb{width:44px;height:44px;border-radius:10px;object-fit:cover;box-shadow:inset 0 0 0 1px rgba(0,0,0,.1)}
+.thumbw>.tile.up{position:absolute;left:2px;top:2px}
+.tile.up{background:var(--ground);color:var(--accent);cursor:pointer}
+.tile.up::after{content:"";position:absolute;inset:-2px}
+.tile .ring{position:absolute;inset:0;transform:rotate(-90deg)}
+.tile .rt{stroke:color-mix(in srgb,var(--text) 18%,var(--ground))}
+.tile .rv{stroke:var(--accent)}
+.tile .tx{display:grid;place-items:center}
+.rm{position:absolute;top:-8px;right:-6px;display:grid;place-items:center;width:22px;height:22px;padding:0;border:0;border-radius:50%;background:var(--text);color:var(--ground);cursor:pointer}
+.rm::after{content:"";position:absolute;inset:-4px -8px -18px -14px}
+.me.media{display:grid;grid-template-columns:minmax(0,auto);gap:4px;min-width:0;padding:6px}
+.me.media>p{padding:8px 14px 6px}
+.fchip{display:flex;align-items:center;gap:var(--s3);min-width:0;max-width:100%;padding:var(--s2) var(--s4) var(--s2) var(--s2)}
+.me .file-m{color:var(--you-ink)}
+.me .tile{background:var(--me-tile);color:var(--me-tile-ink)}
+.me .tile.up{background:#fff}
+.me .tile .rt{stroke:var(--me-track)}
+.me .tile .rv{stroke:var(--me-arc)}
+.photo{position:relative;display:block;overflow:hidden;width:220px;max-width:100%;aspect-ratio:4/3;border-radius:18px;line-height:0}
+.shot{display:block;width:100%;height:100%;object-fit:cover}
+.photo::after{content:"";position:absolute;inset:0;border-radius:inherit;box-shadow:inset 0 0 0 1px rgba(0,0,0,.1);pointer-events:none}
+.photo>.tile.up{position:absolute;z-index:1;left:calc(50% - 20px);top:calc(50% - 20px)}
+.photos{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px;width:220px;max-width:100%}
+.photos>.photo{width:100%;aspect-ratio:1;border-radius:12px}
 .scrim{position:absolute;inset:0;z-index:4;background:rgba(0,0,0,.5)}
 .scrim.entering{animation:scrimIn .24s ease-out both}
 .scrim.leaving{animation:scrimOut .16s ease-in both}
@@ -396,6 +452,11 @@ p.note{position:absolute;z-index:6;left:0;right:0;bottom:100%;margin-inline:auto
   .sheet.entering,.sheet.leaving{transform:none}
   .scrim.entering,.scrim.leaving{opacity:1}
   .pill textarea{transition:none}
+  .popmenu,.pend.enter{animation:popFade .12s linear both}
+  .popmenu.leaving{animation:popFade .12s linear reverse both}
+  .trayslot{transition:none}
+  .pb{transition:none}
+  .pb:active{transform:none}
   .go{transition:opacity .12s linear,visibility 0s linear .12s;transform:none}
   .go.on{transition:opacity .12s linear,visibility 0s;transform:none}
   .go:active{transform:none}

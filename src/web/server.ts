@@ -53,6 +53,9 @@ export interface PagesDeps {
 export const PAGE_CSP =
   "default-src 'none'; script-src 'self' https://telegram.org; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors https://web.telegram.org https://*.telegram.org";
 
+/** The chat page's policy: the page's, plus the blob URLs under which it shows the pictures a person chose. */
+const CHAT_CSP = PAGE_CSP.replace("img-src 'self' data:", "img-src 'self' data: blob:");
+
 const PAGE_API_MAX_BODY_BYTES = 16 * 1024;
 const RATE_LIMIT_PER_MINUTE = 60;
 const RATE_WINDOW_MS = 60_000;
@@ -377,7 +380,8 @@ async function chatShellReply(match: NonNullable<ReturnType<typeof matchChatShel
   if (match.route === 'chatShell') {
     const shell = await siteFile(path.join(dir, match.file));
     if (shell === null) return { status: 404, body: PAGES.notFound() };
-    return { status: 200, body: shell, headers: { 'content-security-policy': PAGE_CSP, 'cache-control': 'no-store' } };
+    const policy = match.file === 'index.html' ? CHAT_CSP : PAGE_CSP;
+    return { status: 200, body: shell, headers: { 'content-security-policy': policy, 'cache-control': 'no-store' } };
   }
   const name = CHAT_ASSET_NAME.exec(match.name);
   const type = name === null ? undefined : CHAT_ASSET_TYPES[name[1]!];
