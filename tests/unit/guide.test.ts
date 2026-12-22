@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { MAX_DETAILS_CHARS } from '../../src/format/answer';
 import { guideText, introDetails, offeredToolNames } from '../../src/model/guide';
-import { MEMBER_PROMPT, MEMBER_REMINDER_PROMPT, REMINDER_PROMPT, SYSTEM_PROMPT, memberPreamble, memberSystemBlocks, modelJoke, preamble, systemBlocks } from '../../src/model/prompt';
+import { MEMBER_PROMPT, SYSTEM_PROMPT, memberPreamble, memberSystemBlocks, modelJoke, preamble, systemBlocks } from '../../src/model/prompt';
 
 
 const FULL = { notion: true, mail: ['IT'] };
@@ -170,20 +170,12 @@ describe('the introduction details', () => {
   });
 });
 
-describe('prompt rules: reminders in a private chat', () => {
-  it('tells both tiers to say nothing about pressing Start when asked in a private chat', () => {
-    for (const prompt of [REMINDER_PROMPT, MEMBER_REMINDER_PROMPT]) {
-      expect(prompt).toContain('so say nothing about starting or pressing Start; asked in a group, say it will come by private message');
-    }
-  });
-});
-
 describe('prompt rules: date and model joke', () => {
   it('tells both prompts to say today and never the date', () => {
     for (const prompt of [SYSTEM_PROMPT, MEMBER_PROMPT]) {
       expect(prompt).toContain('Dates: say "today", never today\'s date, unless the person asks for a date or a deadline needs one.');
-      expect(prompt).toContain('never name the real one: answer with exactly these four short paragraphs');
-      expect(prompt).toContain('"That\'s a secret." then "Actually, it\'s <name>..." then "haha, jk..." then "||(am I?)||"');
+      expect(prompt).toContain('never name the real one: answer with exactly this one line and nothing else');
+      expect(prompt).toContain('"<name>... jk, that\'s a secret."');
     }
   });
 

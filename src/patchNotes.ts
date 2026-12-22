@@ -325,6 +325,30 @@ export const PATCH_NOTES: readonly PatchNote[] = [
       'A long message of yours now shows its first lines in the Rais chat. Tap Show more to see all of it.',
     ],
   },
+  {
+    id: '2026-12-22-12',
+    version: '0.29',
+    date: '2026-12-22',
+    title: 'Answers that keep their sources',
+    items: [
+      'The pages an answer rests on stay under it when you come back to the Rais chat, and are listed on the full answer too. Web answers have a link you can open.',
+      'Rais no longer gives up when a question takes many steps. He answers with what he found and says what is missing.',
+      'A chat summary comes in the language you ask in.',
+    ],
+  },
+  {
+    id: '2026-12-22-13',
+    version: '0.30',
+    date: '2026-12-22',
+    title: 'Corrections and better search',
+    items: [
+      'Correct yourself and Rais replaces the waiting card with the corrected one. He also remembers which cards were done or cancelled.',
+      'Forward a few messages and then type your question. Rais waits for it and answers once.',
+      'Rais finds more in the UzSU pages, also when you use other words than the page does.',
+      'Cards show dates like 22 Dec 2026, 18:27 Berlin, with UK time beside it for people in the UK. Task cards name the owner.',
+      'Invited to a meeting? Ask Rais when it is and who can cancel it.',
+    ],
+  },
 ];
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] as const;

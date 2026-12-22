@@ -1004,6 +1004,20 @@ describe('summaries of other chats: material and redaction', () => {
   });
 });
 
+describe('summaries of other chats: language', () => {
+  it('gives the summary call the request in a block of its own, whose language the summary follows', async () => {
+    const h = await createHarness({ register: register() });
+    await aminaInfocomExec(h);
+    await seedMessage(h, DE_INFOCOM, 'Plakat bahorgi uchrashuvga tayyor.');
+    h.model.script(tool('summarize_chat', { chat: 'DE Infocom' }), text('The poster is ready.'));
+
+    await askGroup(h, TG.amina, DE_INFOCOM, 'what happened in DE Infocom lately?');
+
+    expect(summaryInput(h)).toMatch(/<\/chat_material>\n\n<request>\nwhat happened in DE Infocom lately\?\n<\/request>$/);
+    expect(summaryRequests(h)[0]!.system).toContain('Write in the language of the request in the request block');
+  });
+});
+
 describe('summaries of other chats: the asking turn is left out of the material', () => {
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
@@ -1035,7 +1049,9 @@ describe('summaries of other chats: the asking turn is left out of the material'
     await h.app.idle();
 
     expect(summaryRequests(h)).toHaveLength(1);
-    const input = summaryInput(h);
+    // The asking message stands in the request block, for its language, and nowhere in the material.
+    const [input, request] = summaryInput(h).split('</chat_material>') as [string, string];
+    expect(request).toContain('ALBUM-ASKING-CAPTION');
     expect(input).toContain('the infocom plan');
     expect(input).not.toContain('ALBUM-SIBLING-ONE');
     expect(input).not.toContain('ALBUM-SIBLING-TWO');

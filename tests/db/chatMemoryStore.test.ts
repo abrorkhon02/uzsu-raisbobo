@@ -490,6 +490,21 @@ describe('chatContext', () => {
     ]);
   });
 
+  it('reads the present state of the action behind a card, and none once the action is gone', async () => {
+    const id = '7a1d1c52-3f0e-4a53-9d55-0c8f6c1b2a10';
+    await question(1, 'pin this');
+    await reply(2, 'Pin this message', 1, {}, { card: true });
+    await store.createPending({ id, telegramUserId: ASKER, chatId: CHAT, kind: 'pin_message', payload: { kind: 'pin_message' }, createdAt: at(2), expiresAt: at(12) });
+    await store.setCardMessage(id, 2);
+    const cards = async () => (await context()).filter((row) => row.card).map((row) => row.cardState);
+
+    expect(await cards()).toEqual(['pending']);
+    await store.claimPending(id, at(3));
+    expect(await cards()).toEqual(['running']);
+    await prisma.pendingAction.deleteMany();
+    expect(await cards()).toEqual([undefined]);
+  });
+
   it('names what an answer replied to only when the answer itself is read', async () => {
     await question(1, 'q');
     await reply(2, 'a', 1);

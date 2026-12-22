@@ -321,9 +321,9 @@ describe('update_person card', () => {
     await addCard(h, { name: 'Malika', team: 'Events' });
     await ask(h, 'update_person', { person: 'Malika', team: 'InfoCom' });
     const first = h.tg.cardsIn(TG.amina.id).at(-1)!;
-    await ask(h, 'update_person', { person: 'Malika', team: 'Board' });
-    const second = h.tg.cardsIn(TG.amina.id).at(-1)!;
-    await h.press(TG.amina, second, '✅ Do it');
+    h.model.script(tool('update_person', { person: 'Malika', team: 'Board' }), text(''));
+    await h.send(privateText(TG.bek, 'Malika is on the board'));
+    await h.press(TG.bek, h.tg.cardsIn(TG.bek.id).at(-1)!, '✅ Do it');
 
     await h.press(TG.amina, first, '✅ Do it');
 

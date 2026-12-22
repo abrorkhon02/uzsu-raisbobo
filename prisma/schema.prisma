@@ -465,6 +465,9 @@ model ChatMessage {
   quotedMessageId Int?               @map("quoted_message_id")
   quoteText       String?            @map("quote_text")
   quoteRank       String?            @map("quote_rank") @db.VarChar(8)
+  // Only on the bot's own answers: the sources it lists, [{title, url, pageId}]. Kept apart from `text`, which is all model
+  // history reads; a history read shows an entry only to a reader who may read its page then.
+  sources         Json?
   // One emoji of the server's list: on the bot's rows the person's reaction, on a person's row Rais's.
   reaction        String?            @db.VarChar(16)
   // The conversation of the private chat the row belongs to; null for the main chat (Telegram) and for every group row.

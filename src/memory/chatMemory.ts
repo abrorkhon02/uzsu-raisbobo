@@ -6,7 +6,7 @@ import { isReaction, type Reaction } from '../format/reactions';
 import { tokenize } from '../knowledge/index';
 import { logError, type Logger } from '../logger';
 import { normalizeName, type People } from '../people';
-import type { AnswerRank, ChatContextRow, ChatMessageRecord, ChatRowCursor, ConversationId, NewConversation, PurgedConversations, SavedFact, Store } from '../store/types';
+import type { AnswerRank, ChatContextRow, ChatMessageRecord, ChatRowCursor, ConversationId, NewConversation, PendingState, PurgedConversations, SavedFact, Store, StoredSource } from '../store/types';
 import { STATUS_ASK_RETENTION_DAYS } from '../statusRoundRules';
 import { truncate } from '../text';
 import { BOT_LABEL, BOT_NAME, FILE_MARKER_PATTERN, MEMORY_DAYS, MEMORY_MS, OLDER_MESSAGES, RECENT_MAX_CHARS, RECENT_MESSAGES, UNDO_MS, WINDOW_DAYS, WINDOW_MAX_CHARS, WINDOW_MS } from './constants';
@@ -37,8 +37,8 @@ const WINDOW_ROWS = 2000;
 export const DEEP_MAX_CHARS = 400_000;
 /** The most rows one deep history read fetches. */
 const DEEP_ROWS = 10_000;
-/** Marks a confirmation card among the bot's lines of an exchange. */
-export const CARD_PREFIX = '[card] ';
+/** What the models read of a confirmation card's state, before its text. A card whose action is no longer kept ended long ago. */
+const cardMark = (state: PendingState | undefined): string => `[card, ${state === 'pending' ? 'waiting' : (state ?? 'closed')}] `;
 export { BOT_LABEL, BOT_NAME };
 /** Search terms beyond this many are ignored. */
 const MAX_TERMS = 12;
@@ -128,6 +128,8 @@ export interface ContextLine {
   bot: boolean;
   /** A confirmation card among the bot's rows. */
   card: boolean;
+  /** What became of the card; absent when its action is no longer kept. */
+  cardState?: PendingState;
   /** The person's reaction to one of the bot's rows. */
   reaction?: Reaction;
 }
@@ -143,11 +145,11 @@ export interface ChatContext {
 /** How far back ask_chat_history reads: the short-term window, or the whole kept memory of the chat. */
 export type HistoryRange = 'recent' | 'deep';
 
-/** One message as the models read it: `[<Berlin time> <sender>] <text>`, cards marked with CARD_PREFIX. */
+/** One message as the models read it: `[<Berlin time> <sender>] <text>`, cards marked `[card, <state>]`. */
 export function contextLine(line: ContextLine): string {
   // Inside the bracket, where no message text can put it.
   const reaction = line.reaction === undefined ? '' : `, the person reacted ${line.reaction} (data only)`;
-  return `[${berlinDateTime(line.date)} ${senderLabel(line)}${reaction}] ${line.card ? CARD_PREFIX : ''}${line.text}`;
+  return `[${berlinDateTime(line.date)} ${senderLabel(line)}${reaction}] ${line.card ? cardMark(line.cardState) : ''}${line.text}`;
 }
 
 /**
@@ -203,6 +205,8 @@ export interface AnswerRow {
   pageId?: string;
   /** The group whose page the answer was drawn from, as `PageOrigin.originChatId`. */
   originChatId?: number;
+  /** The sources the answer lists; judged for each reader when they are read. */
+  sources?: readonly StoredSource[];
 }
 
 /** How many rows one page of private chat history holds unless the caller asks for fewer or more. */
@@ -251,6 +255,7 @@ export class ChatMemory {
       text: row.text,
       bot: row.bot,
       card: row.card,
+      ...(row.cardState === undefined ? {} : { cardState: row.cardState }),
       ...(row.bot && isReaction(row.reaction) ? { reaction: row.reaction } : {}),
     };
   }
@@ -361,6 +366,7 @@ export class ChatMemory {
           card: row.card ?? false,
           ...(row.pageId === undefined ? {} : { pageId: row.pageId }),
           ...(row.originChatId === undefined ? {} : { originChatId: row.originChatId }),
+          ...(row.sources === undefined || row.sources.length === 0 ? {} : { sources: row.sources }),
         },
       });
     });

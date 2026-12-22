@@ -17,7 +17,7 @@ afterAll(async () => {
   if (usingPrisma()) await testPrisma().$disconnect();
 });
 
-const POLL_CARD = 'Post a poll\n\nLunch?\n1. Pizza\n2. Sushi\nMembers can add options';
+const POLL_CARD = 'Post a poll\n\nLunch?\n1. Pizza\n2. Sushi';
 const DUE_CARD = 'Move due date to 30 Nov\n\nBook the hall for the winter meetup OPS-12';
 const sentTexts = (): string[] => h.tg.textsTo(TG.amina.id);
 

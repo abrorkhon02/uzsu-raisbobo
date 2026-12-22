@@ -7,10 +7,11 @@ import { BURST_MAX_FILES } from '../bot/bursts';
 import { DETAILS_MARKER, toPlainText } from '../format/html';
 import { unaskedPolicy, withBotUsername } from '../format/links';
 import { isReaction } from '../format/reactions';
+import { shownSources } from '../format/sources';
 import { logError } from '../logger';
 import { isPageId, pageEnd, pageExpired, pageLink } from '../pages/answerPages';
-import { inOriginGroup, newDecision } from '../pages/pageAccess';
-import type { AnswerPage, ChatReplyRef, ChatRowCursor, Conversation, ConversationId, PageOrigin } from '../store/types';
+import { inOriginGroup, newDecision, type Decision } from '../pages/pageAccess';
+import type { AnswerPage, ChatContextRow, ChatReplyRef, ChatRowCursor, Conversation, ConversationId, PageOrigin, StoredSource } from '../store/types';
 import { summaryRowParts, type SummaryRowPart } from '../summaries/summaryRows';
 import { conversationTitle } from '../conversationTitle';
 import { conversationCalls, conversationName, type ConversationAction } from './conversationCalls';
@@ -490,6 +491,22 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     mark: await answer.memory.dmMark(userId, conversationId, tier),
   });
 
+  /** Stored sources judged for this reader and against the text above them, as every read returns them. */
+  const sourcesFor = (stored: readonly StoredSource[], reader: Exclude<Tier['kind'], 'none'>, text: string): { title: string; url: string }[] =>
+    shownSources(stored, { tier: reader === 'exec' ? 'exec' : 'member', memberVisible: answer.memberVisible }, text);
+
+  /** The sources of the rows of one read, by message id; an answer bound to a group lists them only for someone in that group now. */
+  const rowSources = async (userId: number, rows: readonly ChatContextRow[], reader: Exclude<Tier['kind'], 'none'>, { access }: Decision): Promise<Map<number, { title: string; url: string }[]>> => {
+    const listed = await Promise.all(
+      rows.map(async (row) => {
+        const sources = sourcesFor(row.sources ?? [], reader, row.text);
+        const open = sources.length > 0 && (await inOriginGroup(access, userId, row.originChatId).catch(() => false));
+        return open ? [[row.messageId, sources] as const] : [];
+      }),
+    );
+    return new Map(listed.flat());
+  };
+
   const history = async (userId: number, body: Record<string, unknown>): Promise<ChatOutcome> => {
     const before = parseCursor(body.before);
     const from = parseCursor(body.from);
@@ -513,13 +530,15 @@ export function createChatApi(deps: ChatDeps): ChatApi {
         answer.logger.warn({ event: 'history_details_failed', err: { name: (error as Error).name } }, 'details check failed');
         return false;
       });
+    const originSources = target.origin === undefined ? [] : sourcesFor(target.origin.sources ?? [], tier.kind, target.origin.markdown);
     // Seen up to the last message date read before the rows: a row is stored before it moves the conversation's date, so a
     // message that arrives during the read stays new.
     const row = before === undefined ? target.row : undefined;
-    const [limit, details, summaries] = await Promise.all([
+    const [limit, details, summaries, sources] = await Promise.all([
       tier.kind !== 'exec' && answer.assistant.memberCapReached(userId),
       before === undefined && owes(),
       summaryRowParts(answer, userId, rows, now),
+      rowSources(userId, rows, tier.kind, decision),
       row !== undefined && markSeen(userId, row),
     ]);
     return {
@@ -529,7 +548,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
         ...(limit ? { limit: true } : {}),
         ...(details ? { details: true } : {}),
         ...state,
-        ...(row === undefined ? {} : { conversation: { ...conversationName(row), ...(target.origin === undefined ? {} : { origin: target.origin.markdown }), ...(target.origin?.kind === 'summary' ? { summary: true } : {}) } }),
+        ...(row === undefined ? {} : { conversation: { ...conversationName(row), ...(target.origin === undefined ? {} : { origin: target.origin.markdown }), ...(originSources.length === 0 ? {} : { sources: originSources }), ...(target.origin?.kind === 'summary' ? { summary: true } : {}) } }),
         ...(more ? { more: true } : {}),
         rows: rows.map((row) => ({
           id: row.messageId,
@@ -539,6 +558,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
           ...(row.pageId === undefined ? {} : { pageId: row.pageId }),
           ...(row.reply === undefined ? {} : { reply: row.reply }),
           ...(row.reaction === undefined ? {} : { reaction: row.reaction }),
+          ...(sources.has(row.messageId) ? { sources: sources.get(row.messageId) } : {}),
           ...(row.card ? { card: true } : {}),
           ...summaryFields(summaries.get(row.messageId)),
           clientId: origins.get(`${userId}:${row.messageId}`)?.clientId,

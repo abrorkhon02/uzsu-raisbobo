@@ -2,7 +2,7 @@
 // (the shared Markdown module) and mounted with createElement, createElementNS, setAttribute and
 // createTextNode only: answer text is never handed to an HTML parser, so it cannot become markup.
 
-import { cards, mount as mountTree } from './markdown.js?v=908ae5c2221c';
+import { cards, mount as mountTree, sourceRow } from './markdown.js?v=00a5a3f0bd25';
 import { FOLLOWUP_KEY, followUpEntry, takeFromChat } from './handoff.js?v=3732c1d73aec';
 
 export { FOLLOWUP_KEY, FROM_CHAT_KEY, followUpEntry, takeFromChat } from './handoff.js?v=3732c1d73aec';
@@ -67,6 +67,8 @@ export function answerTree(answer, locale, timeZone) {
     { tag: 'p', attrs: { class: 'by' }, children: [{ tag: 'time', attrs: { datetime: answer.createdAt }, children: [formatDate(answer.createdAt, locale, timeZone, false)] }] },
     ...parse(answer.markdown),
   ];
+  const sources = sourceRow(answer.sources);
+  if (sources !== null) tree.push(sources);
   const keptUntil = formatDate(answer.removeAt, locale, timeZone, true);
   if (keptUntil !== '') {
     tree.push({

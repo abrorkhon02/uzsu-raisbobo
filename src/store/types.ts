@@ -279,6 +279,15 @@ export interface ChatAnswerOf {
   pageId?: string;
   /** The group whose page the answer was drawn from, as `PageOrigin.originChatId`. */
   originChatId?: number;
+  /** The sources the answer lists; never empty. */
+  sources?: readonly StoredSource[];
+}
+
+/** One source kept with an answer's row. With a `pageId` it is a Notion page, shown only to a reader who may read that page now. */
+export interface StoredSource {
+  title: string;
+  url: string;
+  pageId?: string;
 }
 
 /** One stored message of a chat context read: a person's message or one of the bot's rows. */
@@ -292,10 +301,16 @@ export interface ChatContextRow {
   bot: boolean;
   /** A confirmation card among the bot's rows. */
   card: boolean;
+  /** What became of that card's action; absent once the action's row is purged, a day after it ended. */
+  cardState?: PendingState;
   /** The answer page one of the bot's rows links to; absent when it links to none. */
   pageId?: string;
   /** The access rank of one of the bot's answers; null on a row written before ranks, absent on a person's row. */
   rank?: AnswerRank | null;
+  /** The sources stored with one of the bot's answers, not yet judged for the reader (`shownSources`); absent without any. */
+  sources?: readonly StoredSource[];
+  /** On one of the bot's answers the group it is bound to, as `PageOrigin.originChatId`; absent without one. */
+  originChatId?: number;
   /** On a person's question row sent as a reply in the web chat; the quote is left out for a reader below its rank. */
   reply?: ChatReplyRef;
   /** On one of the bot's rows the person's reaction, on a person's row Rais's; absent without one. */
@@ -1141,6 +1156,8 @@ export interface Store extends ReminderStore {
   editChatMessage(chatId: number, conversationId: ConversationId, messageId: number, text: string): Promise<boolean>;
   /** The stored message, with `answerTier` when it is one of the bot's own answers. */
   getChatMessage(chatId: number, conversationId: ConversationId, messageId: number): Promise<ChatMessageRecord | null>;
+  /** The sources stored with the answer that was shown on this page in this chat, whichever conversation it stands in, not yet judged for a reader; none when its row is gone. */
+  answerPageSources(chatId: number, pageId: string): Promise<StoredSource[]>;
   /** True when a row was deleted. A conversation whose first question it was takes its title from the next one, unless the person chose it. */
   deleteChatMessage(chatId: number, conversationId: ConversationId, messageId: number): Promise<boolean>;
   /** Sets the one reaction of a stored message, or removes it with null; the revision stays. True when the row exists. */

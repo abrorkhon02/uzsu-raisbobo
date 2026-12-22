@@ -85,6 +85,7 @@ import type {
   Store,
   SpendPool,
   StructureRole,
+  StoredSource,
   StructureRoleInput,
   UsageEntry,
 } from '../../src/store/types';
@@ -92,6 +93,12 @@ import type {
 /** A row as searches and single reads return it: the quote comes back through chatContext only. */
 function withoutQuote({ reply: _reply, quoteRank: _rank, ...row }: ChatMessageRecord): ChatMessageRecord {
   return row;
+}
+
+/** The state of the action a card row belongs to, while the action is kept. */
+function cardStateOf(actions: Iterable<PendingAction>, message: { chatId: number; messageId: number }): { cardState?: PendingAction['state'] } {
+  for (const action of actions) if (action.chatId === message.chatId && action.cardMessageId === message.messageId) return { cardState: action.state };
+  return {};
 }
 
 /** In-memory Store with the same rules as the database. */
@@ -949,6 +956,11 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     return Promise.resolve(true);
   }
 
+  answerPageSources(chatId: number, pageId: string): Promise<StoredSource[]> {
+    const entry = [...this.chatAnswers].find(([key, answer]) => key.startsWith(`${chatId}:`) && answer.pageId === pageId);
+    return Promise.resolve((entry?.[1].sources ?? []).map((source) => ({ ...source })));
+  }
+
   deleteChatMessage(chatId: number, conversationId: ConversationId, messageId: number): Promise<boolean> {
     if (this.chatRow(chatId, conversationId, messageId) === undefined) return Promise.resolve(false);
     return Promise.resolve(this.retitled(rowConversation(chatId, conversationId), () => this.dropRow(`${chatId}:${messageId}`)));
@@ -980,8 +992,11 @@ export class MemoryStore extends MemoryReminderStore implements Store {
         text: message.text,
         bot: answer !== undefined,
         card: answer?.card ?? false,
+        ...(answer?.card === true ? cardStateOf(this.pending.values(), message) : {}),
         ...(answer?.pageId === undefined ? {} : { pageId: answer.pageId }),
         ...(answer === undefined ? {} : { rank: answer.rank }),
+        ...(answer?.originChatId === undefined ? {} : { originChatId: answer.originChatId }),
+        ...(answer?.sources === undefined || answer.sources.length === 0 ? {} : { sources: answer.sources.map((source) => ({ ...source })) }),
         ...(message.reply === undefined ? {} : { reply: { messageId: message.reply.messageId, ...(quote === undefined ? {} : { quote }) } }),
         ...(reaction === undefined ? {} : { reaction }),
       });

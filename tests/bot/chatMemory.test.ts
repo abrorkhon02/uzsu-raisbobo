@@ -217,7 +217,7 @@ describe('save_to_knowledge (invariant 5)', () => {
     expect(results(h)).toEqual([{ content: { status: 'awaiting_confirmation' }, isError: false }]);
     const card = h.tg.cardsIn(TG.amina.id).at(-1)!;
     expect(card.text).toContain('Save to the knowledge base');
-    expect(card.text).toContain('From Superheroes, 2026-11-05 11:00');
+    expect(card.text).toContain('From Superheroes, 5 Nov 2026, 11:00 Berlin');
     expect(card.text).toContain('The gala budget is 900 EUR.');
     expect(card.text.trim().endsWith(SAVE_QUESTION)).toBe(true);
     expect(card.buttons.map((b) => b.text)).toEqual([SAVE_FOR_EXECS_BUTTON, SAVE_FOR_MEMBERS_BUTTON, CANCEL_BUTTON]);
@@ -249,7 +249,7 @@ describe('save_to_knowledge (invariant 5)', () => {
     h.model.script(tool('search_knowledge', { query: 'gala' }), text('One fact.'));
     await h.send(privateText(TG.member, 'what about the gala?'));
     const member = results(h)[0]!.content as { saved_facts: { kind: string; text: string; date: string }[] };
-    expect(member.saved_facts).toEqual([{ kind: 'saved_fact', date: '2026-11-05 11:00', source: 'Superheroes, 2026-11-05 11:00', text: 'Gala tickets cost 20 EUR.' }]);
+    expect(member.saved_facts).toEqual([{ kind: 'saved_fact', date: '2026-11-05 11:00', source: 'Superheroes, 5 Nov 2026, 11:00 Berlin', text: 'Gala tickets cost 20 EUR.' }]);
 
     h.model.script(tool('search_knowledge', { query: 'gala' }), text('Two facts.'));
     await h.send(privateText(TG.amina, 'what about the gala?'));
@@ -620,7 +620,7 @@ describe('forget_message by ref for an exec (invariant 4)', () => {
     expect(results(h)).toEqual([{ content: { status: 'awaiting_confirmation' }, isError: false }]);
     const card = h.tg.cardsIn(TG.amina.id).at(-1)!;
     expect(card.text).toContain('Forget a stored message');
-    expect(card.text).toContain('From Superheroes, 2026-11-05 11:00');
+    expect(card.text).toContain('From Superheroes, 5 Nov 2026, 11:00 Berlin');
     expect(card.text).toContain('Sent by Bek');
     expect(card.text).not.toContain('900 EUR');
     expect(card.buttons.map((b) => b.text)).toEqual([DO_IT_BUTTON, CANCEL_BUTTON]);

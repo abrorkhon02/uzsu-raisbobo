@@ -121,6 +121,8 @@ export interface AppOptions {
   clock?: Clock;
   /** Random source for the model joke of each preamble; Math.random when absent. */
   random?: () => number;
+  /** The Bot API address; the lab points it at its own stand-in. Absent means Telegram. */
+  apiRoot?: string;
   /** Set in tests so the bot never calls getMe. */
   botInfo?: UserFromGetMe;
   /** Delay function for Telegram 429 waits; tests pass one that does not wait. */
@@ -207,7 +209,10 @@ export function createApp(options: AppOptions): App {
   const clock = options.clock ?? systemClock;
   const pick = options.pick ?? randomPick;
   const logger = options.logger;
-  const config: BotConfig<BotContext> = options.botInfo ? { botInfo: options.botInfo } : {};
+  const config: BotConfig<BotContext> = {
+    ...(options.botInfo ? { botInfo: options.botInfo } : {}),
+    ...(options.apiRoot === undefined ? {} : { client: { apiRoot: options.apiRoot } }),
+  };
   const bot = new Bot<BotContext>(options.token, config);
   if (options.transport) bot.api.config.use(options.transport);
   bot.api.config.use(

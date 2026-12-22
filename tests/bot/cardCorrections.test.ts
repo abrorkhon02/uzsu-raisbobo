@@ -1,0 +1,276 @@
+import { afterAll, describe, expect, it } from 'vitest';
+import type { AccessRegister } from '../../src/accessRegister';
+import { ask as askWeb, post, signed, startChatServer } from '../helpers/chatWeb';
+import { encryptForUser } from '../../src/calendar/crypto';
+import { ACCOUNT_EMAIL, ADMIN_ID, FakeGoogle, FULL_SCOPE, testSettings } from '../helpers/fakeGoogle';
+import { FakeLinear, USERS } from '../helpers/fakeLinear';
+import { text, tool, tools } from '../helpers/fakeModel';
+import { createHarness, GROUP_ID, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
+import { BOT_MENTION, callback, groupText, privateText, topicText } from '../helpers/telegram';
+
+afterAll(async () => {
+  if (usingPrisma()) await testPrisma().$disconnect();
+});
+
+const DO_IT = '✅ Do it';
+const REPLACED = 'Replaced by the card below.';
+
+/** Amina writes `words` in her private chat and the model proposes one card; the card as it was posted. */
+async function propose(h: Harness, words: string, name: string, input: unknown) {
+  h.model.script(tool(name, input), text(''));
+  await h.send(privateText(TG.amina, words));
+  return h.tg.cardsIn(TG.amina.id).at(-1)!;
+}
+/** What stands in Amina's private chat, and whether each message still has buttons. */
+const shown = (h: Harness) => h.tg.cardsIn(TG.amina.id).map((card) => ({ text: card.text.split('\n')[0], buttons: card.buttons.length }));
+const teamOf = async (h: Harness, name: string) => (await h.rawStore.findRegisterPeople({ limit: 50 })).filter((person) => person.name === name).map((person) => person.team);
+
+/** A bot whose calendar is connected, so meeting cards can be posted. */
+async function withCalendar(): Promise<Harness> {
+  const google = new FakeGoogle();
+  const settings = testSettings();
+  const h = await createHarness({ calendar: { settings, fetch: google.fetch, sleep: () => Promise.resolve() } });
+  await h.rawStore.saveCalendarAccount({
+    telegramUserId: ADMIN_ID,
+    googleEmail: ACCOUNT_EMAIL,
+    refreshTokenEnc: encryptForUser(settings.key, ADMIN_ID, 'refresh-seeded'),
+    scopes: FULL_SCOPE,
+    connectedAt: h.now.value,
+    updatedAt: h.now.value,
+  });
+  return h;
+}
+
+describe('a card that corrects a waiting one', () => {
+  it('replaces the register card, refuses a press on it and lets the corrected card run', async () => {
+    const h = await createHarness();
+    const old = await propose(h, 'add Zilola Karimova, uk, team events, role volunteer', 'update_person', { name: 'Zilola Karimova', country: 'UK', team: 'Events', role: 'Volunteer' });
+    const corrected = await propose(h, 'no, infocom not events', 'update_person', { name: 'Zilola Karimova', country: 'UK', team: 'InfoCom', role: 'Volunteer' });
+    expect(shown(h)).toEqual([
+      { text: REPLACED, buttons: 0 },
+      { text: 'Add to the people register', buttons: 2 },
+    ]);
+
+    await h.press(TG.amina, old, DO_IT);
+    expect(h.tg.toasts).toEqual(['Already handled.']);
+    expect(await teamOf(h, 'Zilola Karimova')).toEqual([]);
+
+    await h.press(TG.amina, corrected, DO_IT);
+    expect(await teamOf(h, 'Zilola Karimova')).toEqual(['InfoCom']);
+  });
+
+  it('replaces a card for another target when the next message is worded as a correction', async () => {
+    const h = await createHarness();
+    await propose(h, 'move OPS-12 to the 30th', 'set_due_date', { identifier: 'OPS-12', due_date: '2026-11-30' });
+    await propose(h, 'no, I meant OPS-13', 'set_due_date', { identifier: 'OPS-13', due_date: '2026-11-30' });
+    expect(shown(h).map((card) => card.buttons > 0)).toEqual([false, true]);
+  });
+
+  it('reads the correction of an officer, who is on the member tier', async () => {
+    const linearClient = new FakeLinear({
+      users: [...USERS, { id: 'lu-olim', name: 'Olim Linear', email: 'olim@uzsu.example' }],
+      members: { 'team-ops': ['lu-amina', 'lu-olim'] },
+    });
+    const register: AccessRegister = {
+      on: true,
+      groups: [{ key: 'superheroes', chatId: GROUP_ID, country: 'DE', kind: 'exec' }],
+      exec: [TG.amina.id],
+      brief: [],
+      mail: new Map(),
+      owner: TG.amina.id,
+      members: { dailyRequests: 200, maxAnswerTokens: 400 },
+    };
+    const h = await createHarness({ register, linearClient });
+    await h.rawStore.insertRegisterPerson({ name: 'Olim', telegramId: TG.member.id, linearId: 'lu-olim', source: 'card', now: h.now.value });
+    const move = async (words: string, identifier: string) => {
+      h.model.script(tool('set_due_date', { identifier, due_date: '2026-11-30' }), text(''));
+      await h.send(groupText(TG.member, GROUP_ID, `${BOT_MENTION} ${words}`));
+    };
+    await move('move OPS-12 to the 30th', 'OPS-12');
+    await move('no, I meant OPS-13', 'OPS-13');
+    expect(h.tg.cardsIn(GROUP_ID).map((card) => card.buttons.length > 0)).toEqual([false, true]);
+  });
+
+  it('keeps two unrelated cards alive', async () => {
+    const h = await createHarness();
+    await propose(h, 'add Zilola Karimova to events', 'update_person', { name: 'Zilola Karimova', team: 'Events' });
+    await propose(h, 'add Aziz Karimov to events', 'update_person', { name: 'Aziz Karimov', team: 'Events' });
+    expect(shown(h).map((card) => card.buttons)).toEqual([2, 2]);
+  });
+
+  type Call = readonly [name: string, input: object];
+  const event = (title: string, startAt: string): Call => ['create_meeting', { title, start: `${startAt}:00+01:00`, invitees: [] }];
+  const task = (title: string): Call => ['create_issue', { title, team: 'OPS' }];
+  const comment = (body: string): Call => ['add_comment', { identifier: 'OPS-12', text: body }];
+
+  it.each<[string, Call, string, Call]>([
+    ['a pronoun inside a new task', task('Book the hall'), 'new task: order badges, put it in UK OPS', task('Order badges')],
+    ['two pronouns inside a new task', task('Buy flyers'), 'create a task: print the flyers, assign it to me and set it to high', task('Print the flyers')],
+    ['a name given inside a new request', event('Call with Olim', '2026-11-20T19:00'), 'schedule a call with Bek on Friday and call it Budget', event('Budget', '2026-11-20T18:00')],
+    ['a negation in a short new request', task('Book the hall'), 'не забудь создать задачу купить чай', task('Купить чай')],
+    ['a negation in a request titled in another language', task('Book the hall'), 'не забудь создать задачу купить чай', task('Buy tea')],
+    ['one more day of the same meeting', event('Board call', '2026-11-19T19:00'), 'make it Friday too', event('Board call', '2026-11-20T19:00')],
+    ['a second comment on one task', comment('Hall is booked'), 'comment on OPS-12 that the caterer is not coming', comment('Caterer is not coming')],
+    ['another part of the same issue', ['set_state', { identifier: 'OPS-12', state: 'done' }], 'set it to the 30th', ['set_due_date', { identifier: 'OPS-12', due_date: '2026-11-30' }]],
+    ['a forgotten task after "sorry"', task('Book the hall'), 'sorry, forgot: create a task to order badges', task('Order badges')],
+    ['a new task after a "no" to something else', task('Book the hall'), 'no, that one is fine. now create a task to order badges', task('Order badges')],
+    ['another part of another issue after "sorry"', ['set_due_date', { identifier: 'OPS-12', due_date: '2026-11-30' }], 'sorry, and close OPS-13', ['set_state', { identifier: 'OPS-13', state: 'done' }]],
+  ])('keeps both cards alive: %s', async (_case, first, words, second) => {
+    const h = await withCalendar();
+    await propose(h, 'add buy flyers to events', ...first);
+    await propose(h, words, ...second);
+    expect(shown(h).map((card) => card.buttons > 1)).toEqual([true, true]);
+  });
+
+  it.each<[string, Call, string, Call]>([
+    ['another time', event('Board call', '2026-11-20T19:00'), 'no, 20:00', event('Board call', '2026-11-20T20:00')],
+    ['another day', event('Board call', '2026-11-19T19:00'), 'make it Friday', event('Board call', '2026-11-20T19:00')],
+    ['a new wording of a comment', comment('The hall is booked for us'), 'make it shorter', comment('Hall booked')],
+    ['another title', task('Order badges'), 'no, order banners', task('Order banners')],
+    ['another team', task('Buy flyers'), 'sorry, I meant events not infocom', task('Buy flyers for events')],
+  ])('replaces the card of a new thing: %s', async (_case, first, words, second) => {
+    const h = await withCalendar();
+    await propose(h, 'the first request', ...first);
+    await propose(h, words, ...second);
+    expect(shown(h).map((card) => card.buttons > 1)).toEqual([false, true]);
+  });
+
+  /** Amina asks in the group for a reminder there, which needs a card; whether each card so far still has buttons. */
+  async function remind(h: Harness, words: string, due: string): Promise<boolean[]> {
+    h.model.script(tool('set_reminder', { text: 'Rent', due, target: 'here' }), text(''));
+    await h.send(groupText(TG.amina, GROUP_ID, `${BOT_MENTION} ${words}`));
+    return h.tg.cardsIn(GROUP_ID).map((card) => card.buttons.length > 0);
+  }
+
+  it('keeps two reminders with one text alive, and a correction replaces only the last of them', async () => {
+    const h = await createHarness();
+    await remind(h, 'remind us about rent on Monday', '2026-11-23T10:00:00+01:00');
+    expect(await remind(h, 'remind us about rent on Thursday', '2026-11-26T10:00:00+01:00')).toEqual([true, true]);
+    expect(await remind(h, 'no, Friday', '2026-11-27T10:00:00+01:00')).toEqual([true, false, true]);
+  });
+
+  it('keeps a card alive when the next one changes another part of the same issue', async () => {
+    const h = await createHarness();
+    await propose(h, 'move OPS-12 to the 30th', 'set_due_date', { identifier: 'OPS-12', due_date: '2026-11-30' });
+    await propose(h, 'assign OPS-12 to Bek', 'assign', { identifier: 'OPS-12', person: 'Bek' });
+    expect(shown(h).map((card) => card.buttons > 1)).toEqual([true, true]);
+  });
+
+  it('keeps both cards of one message alive', async () => {
+    const h = await createHarness();
+    h.model.script(
+      tools(
+        { name: 'update_person', input: { name: 'Zilola Karimova', team: 'Events' } },
+        { name: 'update_person', input: { name: 'Zilola Karimova', team: 'InfoCom' } },
+      ),
+      text(''),
+    );
+    await h.send(privateText(TG.amina, 'no, put her in both'));
+    expect(shown(h).map((card) => card.buttons)).toEqual([2, 2]);
+  });
+
+  it('leaves the card of another person and of another topic alone', async () => {
+    const h = await createHarness();
+    const add = (team: string) => h.model.script(tool('update_person', { name: 'Zilola Karimova', team }), text(''));
+    add('Events');
+    await h.send(topicText(TG.amina, GROUP_ID, 7, `${BOT_MENTION} add Zilola Karimova to events`));
+    add('InfoCom');
+    await h.send(topicText(TG.bek, GROUP_ID, 7, `${BOT_MENTION} no, infocom not events`));
+    add('Culture');
+    await h.send(topicText(TG.amina, GROUP_ID, 8, `${BOT_MENTION} no, culture not events`));
+    expect(h.tg.cardsIn(GROUP_ID).map((card) => card.buttons.length)).toEqual([2, 2, 2]);
+  });
+
+  /** Amina presses the first card at the moment Telegram gets the first `method` call that follows the correction. */
+  async function pressDuring(method: string) {
+    const h = await createHarness();
+    const old = await propose(h, 'add Zilola Karimova to events', 'update_person', { name: 'Zilola Karimova', team: 'Events' });
+    let pressed: Promise<void> | undefined;
+    h.tg.onCall = (called) => {
+      if (called !== method || pressed !== undefined) return undefined;
+      pressed = h.deliver(callback(TG.amina, old.chatId, old.buttons.find((button) => button.text === DO_IT)!.data!, old.messageId, undefined, old.buttons));
+      return pressed;
+    };
+    await propose(h, 'no, infocom not events', 'update_person', { name: 'Zilola Karimova', team: 'InfoCom' });
+    expect(pressed).toBeDefined();
+    await pressed;
+    await h.app.idle();
+    return h;
+  }
+
+  it('refuses a press that lands while the card is being replaced, before its buttons are gone', async () => {
+    const h = await pressDuring('editMessageText');
+    expect(h.tg.toasts).toEqual(['Already handled.']);
+    expect(await teamOf(h, 'Zilola Karimova')).toEqual([]);
+    expect(shown(h)).toEqual([
+      { text: REPLACED, buttons: 0 },
+      { text: 'Add to the people register', buttons: 2 },
+    ]);
+  });
+
+  it('lets a press that lands before the replacement run, and never calls that card replaced', async () => {
+    const h = await pressDuring('sendMessage');
+    expect(await teamOf(h, 'Zilola Karimova')).toEqual(['Events']);
+    expect(shown(h)[0]!.text).not.toBe(REPLACED);
+    expect(shown(h)[1]!.buttons).toBe(2);
+  });
+
+  it('replaces a card posted from Telegram when the correction is written in the web chat', async () => {
+    const register: AccessRegister = {
+      on: true,
+      groups: [{ key: 'superheroes', chatId: GROUP_ID, country: 'DE', kind: 'exec' }],
+      exec: [TG.amina.id],
+      brief: [],
+      mail: new Map(),
+      owner: TG.amina.id,
+      members: { dailyRequests: 5, maxAnswerTokens: 400 },
+    };
+    const server = await startChatServer({ register });
+    try {
+      const { h } = server;
+      await propose(h, 'add Zilola Karimova to events', 'update_person', { name: 'Zilola Karimova', team: 'Events' });
+      h.model.script(tool('update_person', { name: 'Zilola Karimova', team: 'InfoCom' }), text(''));
+      expect((await askWeb(server.port, signed(h, TG.amina.id), 'no, infocom not events')).status).toBe(200);
+      expect(shown(h)).toEqual([
+        { text: REPLACED, buttons: 0 },
+        { text: 'Add to the people register', buttons: 2 },
+      ]);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('leaves a card asked for in another chat alone and replaces it from its own chat', async () => {
+    const register: AccessRegister = {
+      on: true,
+      groups: [{ key: 'superheroes', chatId: GROUP_ID, country: 'DE', kind: 'exec' }],
+      exec: [TG.amina.id],
+      brief: [],
+      mail: new Map(),
+      owner: TG.amina.id,
+      members: { dailyRequests: 5, maxAnswerTokens: 400 },
+    };
+    const server = await startChatServer({ register });
+    const { h, port } = server;
+    /** Asks in the Mini App for a card that puts Zilola in this team; the conversation it was asked in. */
+    const asks = async (words: string, team: string, clientId: string, where: object): Promise<string | undefined> => {
+      h.model.script(tool('update_person', { name: 'Zilola Karimova', team }), text(''));
+      const res = await post(port, 'send', { initData: signed(h, TG.amina.id), text: words, clientId, ...where });
+      expect([res.status, res.body]).toEqual([200, expect.any(String)]);
+      return (JSON.parse(res.body) as { conversation?: { id: string } }).conversation?.id;
+    };
+    const buttons = () => shown(h).map((card) => card.buttons);
+    try {
+      const first = await asks('add Zilola Karimova to events', 'Events', 'client-0001', { new: 'chat' });
+      await asks('no, infocom not events', 'InfoCom', 'client-0002', { new: 'chat' });
+      expect(buttons()).toEqual([2, 2]);
+      await asks('no, infocom not events', 'InfoCom', 'client-0003', {});
+      expect(buttons()).toEqual([2, 2, 2]);
+
+      await asks('no, finance not events', 'Finance', 'client-0004', { conversation: first });
+      expect(buttons()).toEqual([0, 2, 2, 2]);
+    } finally {
+      await server.close();
+    }
+  });
+});

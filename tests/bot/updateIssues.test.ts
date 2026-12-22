@@ -96,7 +96,7 @@ describe('linear_batch', () => {
     h.model.script(text('ok'));
     await h.send(privateText(TG.amina, 'and now?'));
     const history = contextOf(h.model.requests.at(-1)!).recent.join('\n');
-    expect(history).toContain('[card] UZSP-112 moved to Done.\nDue date of UZSP-91 moved to 22 Nov.\nDue date of UZSP-92 moved to 22 Nov.');
+    expect(history).toContain('[card, done] UZSP-112 moved to Done.\nDue date of UZSP-91 moved to 22 Nov.\nDue date of UZSP-92 moved to 22 Nov.');
   });
 
   it('refuses every Linear write when one model response holds several, and the follow-up linear_batch card posts', async () => {
@@ -469,7 +469,7 @@ describe('linear_batch for an officer', () => {
 
     const cards = target.tg.cardsIn(GROUP_ID);
     expect(cards).toHaveLength(1);
-    expect(cards[0]!.text).toBe('1 Linear change\n\n1. OPS-12: move to Done');
+    expect(cards[0]!.text).toBe('1 Linear change\n\n1. OPS-12 (assigned to Amina): move to Done');
     expect(JSON.parse(target.model.toolResults(1)[0]!.content as string)).toMatchObject({
       status: 'awaiting_confirmation',
       not_on_card: ['Not done: step 2 (IT-7): no issue IT-7 in Linear'],
@@ -659,10 +659,10 @@ describe('linear_batch for an officer', () => {
     });
 
     const card = target.tg.cardsIn(GROUP_ID)[0]!;
-    expect(card.html).toContain('</a>: move to A &amp; &lt;b&gt;B&lt;/b&gt;');
-    expect(card.html).toContain('</a>: assign to A &lt;B&gt; &amp; Co');
-    expect(card.text).toContain('OPS-12: move to A & <b>B</b>');
-    expect(card.text).toContain('OPS-13: assign to A <B> & Co');
+    expect(card.html).toContain('</a> (assigned to Amina): move to A &amp; &lt;b&gt;B&lt;/b&gt;');
+    expect(card.html).toContain('</a> (assigned to Bek): assign to A &lt;B&gt; &amp; Co');
+    expect(card.text).toContain('OPS-12 (assigned to Amina): move to A & <b>B</b>');
+    expect(card.text).toContain('OPS-13 (assigned to Bek): assign to A <B> & Co');
   });
 
   it('stops the remaining items when an officer audit row cannot be written, keeping the result already obtained', async () => {
@@ -840,7 +840,7 @@ describe('linear_batch for an officer', () => {
 
     const cards = target.tg.cardsIn(GROUP_ID);
     expect(cards).toHaveLength(1);
-    expect(cards[0]!.text).toBe('1 Linear change\n\n1. OPS-12: move due date to 30 Nov');
+    expect(cards[0]!.text).toBe('1 Linear change\n\n1. OPS-12 (assigned to Amina): move due date to 30 Nov');
     expect(JSON.parse(target.model.toolResults(3)[0]!.content as string)).toMatchObject({ not_on_card: ['Not done: step 2 (IT-7): no issue IT-7 in Linear'] });
     expect(JSON.stringify(target.tg.messagesTo(GROUP_ID))).not.toContain('Renew the domain');
     expect(JSON.stringify(target.model.toolResults(3))).not.toContain('Renew the domain');

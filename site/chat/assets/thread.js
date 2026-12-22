@@ -4,7 +4,7 @@
 
 import { centered, el, icon } from './common.js?v=4c3843422647';
 import { cutTitle } from './conversations.js?v=35de46480076';
-import { cards } from './markdown.js?v=908ae5c2221c';
+import { cards, sourceRow } from './markdown.js?v=00a5a3f0bd25';
 
 const CURVE = 'cubic-bezier(.2,.8,.2,1)';
 const IN_MS = 320;
@@ -140,7 +140,7 @@ export function threadViews({ root, msgs, stage, composer, store, avatar, ctx, b
   /** An answer without a page, as a thread not stored yet shows it: from its row, under the question it answered. */
   const fromRow = (row, rows) => {
     const asked = rows.slice(0, rows.indexOf(row)).reverse().find((item) => item.role === 'user');
-    return { origin: row.markdown, heading: asked === undefined ? '' : cutTitle(asked.markdown) };
+    return { origin: row.markdown, sources: row.sources, heading: asked === undefined ? '' : cutTitle(asked.markdown) };
   };
 
   /** Opens the full answer of a row: its thread, or the view of one that does not exist before its first message. */
@@ -181,7 +181,7 @@ export function threadViews({ root, msgs, stage, composer, store, avatar, ctx, b
     entry.source = { state: 'loading' };
     const { status, body } = await answer(entry.pageId);
     if (status === 200 && typeof body?.markdown === 'string' && typeof body.question === 'string') {
-      entry.source = { state: 'ready', question: body.question, createdAt: body.createdAt, markdown: body.markdown };
+      entry.source = { state: 'ready', question: body.question, createdAt: body.createdAt, markdown: body.markdown, sources: body.sources };
       entry.heading = body.question;
     } else if (status === 410 || status === 403) {
       entry.source = { state: 'gone' };
@@ -221,11 +221,12 @@ export function threadViews({ root, msgs, stage, composer, store, avatar, ctx, b
     // The history names the answer a stored thread follows; the page adds its heading and date.
     const markdown = entry.origin ?? page.markdown;
     if (markdown === undefined) return entry.pageId === undefined && entry.id !== null && entry.chat.state.phase === 'loading' ? null : undefined;
-    const print = `${page.state}\n${markdown}`;
+    const sources = sourceRow(page.sources ?? entry.sources);
+    const print = JSON.stringify([page.state, markdown, sources]);
     if (entry.block?.print !== print) {
       const paged = entry.pageId !== undefined;
       const head = page.state === 'ready' ? [el('h1', null, page.question), el('p', { class: 'by' }, el('time', { datetime: page.createdAt }, day(page.createdAt, ctx())))] : [];
-      const [node] = build([el('div', { class: paged ? 'ans' : 'ans short' }, ...head, ...cards(markdown, avatar))]);
+      const [node] = build([el('div', { class: paged ? 'ans' : 'ans short' }, ...head, ...cards(markdown, avatar), ...(sources === null ? [] : [sources]))]);
       entry.block = { print, node };
     }
     return entry.block.node;

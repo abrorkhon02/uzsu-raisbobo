@@ -4,7 +4,6 @@ import type { AccessRegister } from '../../src/accessRegister';
 import { allowedUpdates } from '../../src/app';
 import { createHarness, GROUP_ID, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
 import { createHarness as createDoor, GROUP_ID as MEMBER_CHAT } from '../helpers/doorHarness';
-import { CARD_PREFIX } from '../../src/memory/chatMemory';
 import { chatLine, contextOf, isAnswering } from '../helpers/context';
 import { message, text, tool } from '../helpers/fakeModel';
 import { BOT_MENTION, edited, groupText, privateText, topicText } from '../helpers/telegram';
@@ -535,7 +534,7 @@ describe('the order of the writes of one message', () => {
     const recent = contextOf(h.model.requests[2]!).recent;
     expect(recent[0]).toBe(chatLine('Amina', 'save that the gala is on the 5th'));
     const rest = recent.slice(1).join('\n');
-    expect(rest).toContain(`${chatLine('RaisBobo (bot)', CARD_PREFIX)}`.slice(0, -0));
+    expect(rest).toContain(chatLine('RaisBobo (bot)', '[card, waiting] '));
     expect(rest).toContain('The gala is on the 5th.');
   });
 });

@@ -189,6 +189,7 @@ export class Conversations {
       ...(origin?.kind === 'summary' ? { kind: origin.kind, sourceChatIds: origin.sourceChatIds } : origin?.sourceChatIds === undefined ? {} : { sourceChatIds: origin.sourceChatIds }),
       ...(originChatId === undefined ? {} : { originChatId }),
       markdown: row.text,
+      ...(row.sources === undefined ? {} : { sources: row.sources }),
       requiredTier: rank,
       stillOpen: async () => typeof (await this.origin(userId, thread)) === 'object',
       // A message of the main chat goes by its own age, one of a conversation with the conversation.

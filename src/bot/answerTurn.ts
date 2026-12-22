@@ -1,17 +1,17 @@
 import { TIER_RANK } from '../access';
 import type { Question, MemberQuestion, Reply } from '../assistant';
 import { CODE_WITHHELD_NOTICE, withholdAnswer } from '../code/agent';
-import { MAX_SOURCES, parseAnswer, type AnswerSource, type AnswerTier } from '../format/answer';
+import { parseAnswer, type AnswerTier } from '../format/answer';
 import type { Reaction } from '../format/reactions';
-import { filterMarkdownLinks, linkAllowed, unaskedPolicy, withBotUsername, type LinkPolicy } from '../format/links';
+import { chosenSources, shownSources, storedSources } from '../format/sources';
+import { filterMarkdownLinks, unaskedPolicy, withBotUsername, type LinkPolicy } from '../format/links';
 import { errorSummary, logError } from '../logger';
 import { RECENT_MAX_CHARS, RECENT_MESSAGES } from '../memory/constants';
 import { FILE_QUESTION, fitTexts } from '../model/files';
 import { pageExpired } from '../pages/answerPages';
 import { newDecision, openAnswerPage, originGroupOf, type Decision } from '../pages/pageAccess';
 import type { Person } from '../people';
-import { safeUrl } from '../reminders/html';
-import type { AnswerRank, ChatMessageRecord, ChatReplyRef, ConversationId, MemberRequestOutcome, NewConversation, PageOrigin, PageTier } from '../store/types';
+import type { AnswerRank, ChatMessageRecord, ChatReplyRef, ConversationId, MemberRequestOutcome, NewConversation, PageOrigin, PageTier, StoredSource } from '../store/types';
 import { closePings, newTurnPings, type TurnFacts } from '../tools/runner';
 import { attachUpload, cutNotes, leftOutLine, pagesRefusal, uploadMarker, uploadNotes, VOICE_MARKER, type FileRefusal, type UploadedFile } from './attachments';
 import { keepAnswer, type KeepInput, type KeepSummary, type KeptAnswer } from './keepAnswer';
@@ -71,6 +71,8 @@ export type FollowUpContext = PageOrigin & {
   ownQuestion?: boolean;
   /** The full earlier answer. */
   markdown: string;
+  /** The sources stored with a short answer, not yet judged for a reader; those of a page are read with the page. */
+  sources?: readonly StoredSource[];
   /** The earlier answer's own tier: the follow-up answer's rank is at least this. */
   requiredTier: PageTier;
   /** Whether the earlier answer still exists, has not expired and still opens for the asker, read fresh at admission. */
@@ -403,7 +405,7 @@ async function runTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: Path,
   const answerId = await store.allocateChatMessageId(userId);
   input.onRow?.(answerId);
   const answeredAt = clock();
-  if (reply.kind === 'model' || reply.kind === 'summary' || (reply.kind === 'fixed' && reply.record !== false)) await kept.record(answerId, shown.markdown, true);
+  if (reply.kind === 'model' || reply.kind === 'summary' || (reply.kind === 'fixed' && reply.record !== false)) await kept.record(answerId, shown.markdown, { page: true, sources: true });
   // Only a reply that discloses a chat's content or keys carries provenance; the fixed denial lines are ordinary replies.
   const summary = (reply.kind === 'summary' || reply.kind === 'summary_line') && reply.targetIds.length > 0 ? { summary: { askerId: reply.askerId, targetIds: reply.targetIds, rank: reply.rank } } : {};
   const ofSummary = 'summary' in summary || input.followUp?.kind === 'summary' ? { ofSummary: true as const } : {};
@@ -484,6 +486,7 @@ async function modelAnswer(
     telegram: withBotUsername(deps.linkTargets, deps.botUsername?.()),
     asker: input.text,
     turnUrls: reply.turnUrls,
+    ...(reply.pointedUrls === undefined ? {} : { pointedUrls: reply.pointedUrls }),
     ...(register ? { register } : {}),
   };
   const filtered = filterMarkdownLinks(reply.text, policy);
@@ -492,17 +495,23 @@ async function modelAnswer(
     const markdown = withholdAnswer(reply.text) || withholdAnswer(filtered) ? CODE_WITHHELD_NOTICE : filtered;
     return { shown: { markdown, sources: [] }, kept: await keepAnswer(deps, { ...keep, page: null }) };
   }
-  const sources = shownSources(deps, reply.sources, policy, tier);
+  // An answer drawn from a chat summary lists no sources, like the summary.
+  const chosen = keep.summary === undefined ? chosenSources(reply.sources, policy) : [];
+  const under = (markdown: string): Pick<AnswerTurnAnswer, 'markdown' | 'sources'> => ({
+    markdown,
+    sources: shownSources(storedSources(chosen), { tier, memberVisible: deps.memberVisible }, markdown),
+  });
   const kept = await keepAnswer(deps, {
     ...keep,
+    sources: chosen,
     page:
       deps.pages === undefined
         ? null
         : { markdown: reply.text, links: policy, chatId: input.userId, askerId: input.userId, threadId: null, ...(input.conversationId === null ? {} : { conversationId: input.conversationId }), posted: false, question: input.text || FILE_QUESTION, ...(input.followUp?.sourceChatIds === undefined ? {} : { sourceChatIds: input.followUp.sourceChatIds }) },
   });
-  if (kept.page !== null) return { shown: { markdown: kept.page.summary, pageId: kept.page.id, sources }, kept };
+  if (kept.page !== null) return { shown: { ...under(kept.page.summary), pageId: kept.page.id }, kept };
   const full = parseAnswer(filtered, tier, Infinity);
-  return { shown: { markdown: full.details === null ? full.summary : `${full.summary}\n\n${full.details}`, sources }, kept };
+  return { shown: under(full.details === null ? full.summary : `${full.summary}\n\n${full.details}`), kept };
 }
 
 /** A chat summary as the web chat shows it: the first part of its page, or the whole text when it could get no page. */
@@ -520,13 +529,4 @@ async function summaryAnswer(
     page: deps.pages === undefined ? null : { markdown: reply.text, links, chatId: input.userId, askerId: input.userId, threadId: null, ...(input.conversationId === null ? {} : { conversationId: input.conversationId }), posted: false, question: input.text },
   });
   return { shown: kept.page === null ? { markdown: reply.text, sources: [] } : { markdown: kept.page.summary, pageId: kept.page.id, sources: [] }, kept };
-}
-
-/** The sources a web answer lists: https links the link rule keeps, for a member only pages members may still read, at most MAX_SOURCES. */
-function shownSources(deps: AnswerTurnDeps, sources: readonly AnswerSource[], policy: LinkPolicy, tier: AnswerTier): { title: string; url: string }[] {
-  return sources
-    .filter((source) => tier !== 'member' || deps.memberVisible === undefined || source.pageId === undefined || deps.memberVisible(source.pageId))
-    .filter((source) => safeUrl(source.url) !== null && linkAllowed(source.url, policy))
-    .slice(0, MAX_SOURCES)
-    .map((source) => ({ title: source.title, url: source.url }));
 }

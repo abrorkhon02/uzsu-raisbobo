@@ -10,6 +10,7 @@ interface Row {
   at: string;
   markdown: string;
   pageId?: string;
+  sources?: Array<{ title: string; url: string }>;
 }
 
 interface Told {
@@ -123,6 +124,9 @@ const shown = (page: Page): string[] =>
 const heading = (page: Page): string | null => msgs(page).querySelector('.ans')?.querySelector('h1')?.textContent ?? null;
 const answerText = (page: Page): string | null =>
   msgs(page).querySelector('.ans')?.querySelectorAll('p').find((node) => node.className !== 'by')?.textContent ?? null;
+/** The label and address of each source listed inside this element. */
+const sourcesIn = (element: FakeElement | null) =>
+  (element?.querySelector('.src')?.querySelectorAll('a') ?? []).map((node) => [node.textContent, node.getAttribute('href')]);
 const way = (page: Page): FakeElement | null => page.byId('chattl').querySelector('.way');
 const lines = (page: Page): FakeElement[] => msgs(page).querySelectorAll('.tline');
 const lineLabels = (page: Page): Array<string | null> => lines(page).map((line) => line.getAttribute('aria-label'));
@@ -370,6 +374,51 @@ describe('a thread as a view in its chat', () => {
     await ask(page, 'Until when?');
     expect(bodies(page, SEND)).toMatchObject([{ new: 'thread', messageId: 4, text: 'Until when?' }]);
     expect(bodies(page, SEND)[0]).not.toHaveProperty('pageId');
+  });
+
+  it('lists the sources under the full answer and under the answers of its thread', async () => {
+    const server = world([venue], { t1: [row(21, 'user', 'How many seats?'), row(22, 'rais', 'One hundred and twenty.', { sources: [{ title: 'Seat plan', url: 'https://example.org/seats' }] })] });
+    server.pages[PAGE] = ok({ ...(server.pages[PAGE]!.body as object), sources: [{ title: 'Venue list', url: 'https://example.org/venues' }] });
+    const page = await open(server);
+    await openLine(page);
+
+    expect(sourcesIn(msgs(page).querySelector('.ans'))).toEqual([['Venue list', 'https://example.org/venues']]);
+    expect(sourcesIn(page.find('.ai[data-id="22"]', msgs(page)))).toEqual([['Seat plan', 'https://example.org/seats']]);
+  });
+
+  describe('on a short answer with sources', () => {
+    const source = { title: 'Key list', url: 'https://example.org/keys' };
+    const LISTED = [['Key list', 'https://example.org/keys']];
+    const told: Told & { origin?: string; sources?: Array<typeof source> } = { id: 't2', kind: 'thread', title: 'Keys', at: '2026-03-10T11:00:00.000Z', messageId: 4, messages: 2 };
+    const answer = (extra: Partial<Row>) => [row(3, 'user', 'Who has the keys?'), row(4, 'rais', 'Rustam has them.', extra)];
+
+    it('lists them at its top before its first message', async () => {
+      const page = await open(world([], { main: answer({ sources: [source] }) }));
+      await more(page, 4, 'thread-start');
+      expect(sourcesIn(msgs(page).querySelector('.ans'))).toEqual(LISTED);
+    });
+
+    it('lists those its history names, and takes them away when a later history names none', async () => {
+      const server = world([told], { main: answer({}), t2: [row(31, 'user', 'Until when?'), row(32, 'rais', 'Friday.')] });
+      let sources: object = { sources: [source] };
+      const { history } = server;
+      server.history = (body) => {
+        const reply = history(body);
+        const read = reply.body as { conversation?: object };
+        return body.conversation === 't2' ? { ...reply, body: { ...read, conversation: { ...read.conversation, origin: 'Rustam has them.', ...sources } } } : reply;
+      };
+      const page = await open(server);
+      await openLine(page);
+      expect(sourcesIn(msgs(page).querySelector('.ans'))).toEqual(LISTED);
+
+      sources = {};
+      server.mark = 'm2';
+      server.rows.t2!.push(row(33, 'user', 'Thanks.'));
+      await wait(30_000);
+      expect(shown(page)).toEqual(['Until when?', 'Friday.', 'Thanks.']);
+      expect(answerText(page)).toBe('Rustam has them.');
+      expect(sourcesIn(msgs(page).querySelector('.ans'))).toEqual([]);
+    });
   });
 
   it('marks the line and the menu when a thread was answered, until it is opened', async () => {

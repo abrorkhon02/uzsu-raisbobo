@@ -22,7 +22,7 @@ export function parse(markdown: string): PageNode[];
 
 /** The tree of the answer screen: the title, the date, the cards and the footer saying how long the answer is kept. */
 export function answerTree(
-  answer: { question: string; createdAt: string; removeAt: string; markdown: string },
+  answer: { question: string; createdAt: string; removeAt: string; markdown: string; sources?: Array<{ title: string; url: string }> },
   locale: string | undefined,
   timeZone?: string,
 ): PageNode[];

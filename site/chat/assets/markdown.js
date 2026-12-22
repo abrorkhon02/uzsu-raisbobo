@@ -503,6 +503,15 @@ function checkAttribute(tag, name, value, srcs) {
   if (name === 'data-action' && !TOKEN.test(value)) throw new Error('mount: data-action must be a plain token');
 }
 
+/** The sources under a full answer, on its page and in its thread, as the chat's source row shows them: `title` is the label the server made. */
+export function sourceRow(sources) {
+  if (!Array.isArray(sources)) return null;
+  const links = sources
+    .filter((source) => typeof source?.url === 'string' && typeof source.title === 'string' && URL.canParse(source.url) && new URL(source.url).protocol === 'https:')
+    .map((source) => link(source.url, [source.title]));
+  return links.length === 0 ? null : { tag: 'div', attrs: { class: 'src' }, children: links };
+}
+
 /**
  * Builds the DOM for a tree with the document's own create calls; a tag or attribute outside the allowlist throws.
  * An img may load only one of `srcs`.

@@ -3,14 +3,14 @@
 // page through the shared Markdown module's mount (createElement and textContent), never through an HTML parser.
 
 import { applyTheme, centered, el, icon } from './common.js?v=4c3843422647';
-import { hostOf, link, mount as mountTree, parseInline, readBlocks, takeSources, textOf } from './markdown.js?v=908ae5c2221c';
+import { link, mount as mountTree, parseInline, readBlocks, takeSources, textOf } from './markdown.js?v=00a5a3f0bd25';
 import { DRAFT_KEY, MAX_MESSAGE_ID, MAX_QUOTE_CHARS, MAX_TEXT_CHARS, MIN_MESSAGE_ID, PAGE_ID, STARTED_KEY, sessionStore, takeFollowUp } from './handoff.js?v=3732c1d73aec';
 import { bubbleFiles, fileRecord, goesAlong, HEIC, paintProgress, refusalLine, refusalOf, splitStored, uploadLine } from './files.js?v=a51a1658e522';
 import { longTexts } from './fold.js?v=5fe9abe2e44e';
 import { attachMenu, trayDrawing } from './attach.js?v=109283f3cbbb';
-import { chatCalls, conversationStore } from './conversations.js?v=37f00af28227';
-import { threadViews } from './thread.js?v=5024b2ae3126';
-import { DELETE_FAILED, navigation } from './menu.js?v=cbf880e3becd';
+import { chatCalls, conversationStore } from './conversations.js?v=5b674ae8c21e';
+import { threadViews } from './thread.js?v=ac0549db6796';
+import { DELETE_FAILED, navigation } from './menu.js?v=271d87eb0d9b';
 import { asksElsewhere, byAge, mergeRows, printed, watchChanges } from './sync.js?v=13618a238380';
 import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=967311102858';
 
@@ -29,7 +29,7 @@ const PAGE_SIZE = 50;
 const DELETE_KEY = 'rais.delete';
 /** How long Telegram's sign-in serves the checks of an open chat: the 24 hours the server accepts, less room for a phone clock that is off. */
 const SIGN_IN_MS = (24 * 60 - 5) * 60 * 1000;
-const SUGGESTIONS = ['Remind my team about Friday', 'Who approves leave requests?', 'Draft the weekly report'];
+const SUGGESTIONS = ['Remind my team about Friday', 'What can you help me with?', 'Draft the weekly report'];
 const GAP_MS = 6 * 60 * 60 * 1000;
 
 const LIMIT_NOTE = 'You’ve reached today’s question limit.';
@@ -1207,10 +1207,10 @@ function userBubble(row, state) {
   return el('div', { class: classes.join(' '), 'data-id': String(row.id), 'data-action': 'select', tabindex: '0' }, ...children);
 }
 
-/** The source row under an answer: the knowledge sources, then the web sources taken from its text, each address once. */
+/** The source row under an answer: its stored sources by the label the server made, then the web sources taken from its text, each address once. */
 function sourceLinks(row, taken) {
   const shown = new Map();
-  for (const source of row.sources ?? []) shown.set(new URL(source.url).href, link(source.url, [source.title === '' ? hostOf(source.url) : source.title]));
+  for (const source of row.sources ?? []) shown.set(new URL(source.url).href, link(source.url, [source.title]));
   for (const node of taken) {
     const address = new URL(node.attrs.href).href;
     if (!shown.has(address)) shown.set(address, link(node.attrs.href, [textOf(node.children)]));

@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { Access } from '../../src/access';
 import type { AccessRegister } from '../../src/accessRegister';
 import { createLogger } from '../../src/logger';
-import { CARD_PREFIX, ChatMemory, DEEP_MAX_CHARS, OLDER_MESSAGES, RECENT_MAX_CHARS, RECENT_MESSAGES, transcript, WINDOW_DAYS, WINDOW_MAX_CHARS, type WindowKey } from '../../src/memory/chatMemory';
+import { ChatMemory, DEEP_MAX_CHARS, OLDER_MESSAGES, RECENT_MAX_CHARS, RECENT_MESSAGES, transcript, WINDOW_DAYS, WINDOW_MAX_CHARS, type WindowKey } from '../../src/memory/chatMemory';
 import { People } from '../../src/people';
 import { MEMORY_TOOLS } from '../../src/tools/definitions';
 import type { Store } from '../../src/store/types';
@@ -151,7 +151,7 @@ describe('the shared short-term window', () => {
     const { recent } = await memory.context(key());
 
     expect(transcript(recent)).toBe(
-      ['[2026-12-15 12:00 Amina, Telegram name "Asker"] move it', `[2026-12-15 12:01 RaisBobo (bot)] ${CARD_PREFIX}Move due date`, '[2026-12-15 12:01 RaisBobo (bot)] Card is up.'].join('\n'),
+      ['[2026-12-15 12:00 Amina, Telegram name "Asker"] move it', '[2026-12-15 12:01 RaisBobo (bot)] [card, closed] Move due date', '[2026-12-15 12:01 RaisBobo (bot)] Card is up.'].join('\n'),
     );
   });
 

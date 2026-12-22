@@ -18,7 +18,7 @@ import { containsEmail, propertyBody, textToBlocks } from '../notion/write';
 import { MEMORY_MS, type ChatMemory } from '../memory/chatMemory';
 import { pollTotalsOf } from './pollSnapshot';
 import { storeFactSink, type FactSink } from '../memory/factSink';
-import { REGISTER_COUNTRIES, type ActionLogEntry, type ActionOutcome, type AnswerRank, type PendingAction, type PendingKind, type RegisterFields, type SavedFactVisibility, type Store } from '../store/types';
+import { REGISTER_COUNTRIES, type ActionLogEntry, type ActionOutcome, type AnswerRank, type ConversationId, type PendingAction, type PendingKind, type RegisterFields, type SavedFactVisibility, type Store } from '../store/types';
 import {
   cardText,
   cardPlain,
@@ -54,6 +54,7 @@ import {
 } from '../tools/actions';
 import { MAX_CHAT_REMINDERS, MAX_MEETING_INVITEES, MAX_MEMBER_MEETINGS_PER_DAY } from '../tools/definitions';
 import { BatchPages, callbackData, notModified, pageCallbackData, pendingKeyboard, withinTier, type BatchPage } from './batchPages';
+import { correctedCards, type PostedCard } from './corrections';
 import { failedIds, foundNote, LinearRejection, withWriteIds, writeGate, writeIdsFor, type AskerRole, type WriteGateDeps, type WriteIds } from './linearWrites';
 import { dropCancelled, runIssues, withOfficerLock, type CancelDeps } from './updateIssues';
 
@@ -216,11 +217,15 @@ export interface PressInput {
 /** The message a card answers, so the stored card belongs to its exchange. */
 export interface CardQuestion {
   messageId: number;
+  /** The conversation the message was written in; null for a group and the main chat. A new card corrects only cards asked for in the same one. */
+  conversationId: ConversationId;
   chatTitle: string | null;
   /** The access rank of the turn's answers: exec on the exec path, officer on the officer path, else member. */
   rank: AnswerRank;
   /** The turn's pending stores; the card's own store joins them, so the turn ends only once the card is stored. */
   stored?: Promise<void>[];
+  /** The asker's own words of the turn: they tell a correction of a waiting card from one more request. */
+  words?: string;
 }
 
 /** The toast for a press, and the work that follows once the press is answered. */
@@ -269,6 +274,11 @@ export class ActionService {
   private readonly dispatched = new Set<string>();
   /** Actions still running in the store whose run ended here before anything was sent; recovery logs none of them as possibly sent. */
   private readonly unsent = new Set<string>();
+  /**
+   * The cards of each asker and conversation that may still be corrected. Kept in memory: after a restart the few
+   * waiting cards simply stay pressable next to a new one.
+   */
+  private readonly waiting = new Map<string, PostedCard[]>();
   private readonly saveFact: FactSink;
   private readonly pages: BatchPages;
 
@@ -403,6 +413,7 @@ export class ActionService {
         question.stored?.push(recorded);
       }
       logger.info({ event: 'action_proposed', kind: payload.kind }, 'action proposed');
+      if (question) await this.replaceCorrected({ id, messageId, payload, questionId: question.messageId, postedAt: now }, telegramUserId, placement, question);
       return true;
     } catch (error) {
       logError(logger, error, 'card_post_failed');
@@ -416,6 +427,41 @@ export class ActionService {
       }
       return false;
     }
+  }
+
+  /**
+   * Ends the asker's waiting cards asked for in this conversation that the card just posted corrects (`correctedCards`), so a
+   * press on one is refused from here on. Never throws: the new card is posted either way.
+   */
+  private async replaceCorrected(posted: PostedCard, telegramUserId: number, placement: Placement, question: CardQuestion): Promise<void> {
+    const { store, clock, logger } = this.options;
+    const oldest = clock().getTime() - PENDING_TTL_MS;
+    for (const [key, cards] of this.waiting) {
+      const live = cards.filter((card) => card.postedAt.getTime() > oldest);
+      if (live.length === 0) this.waiting.delete(key);
+      else this.waiting.set(key, live);
+    }
+    const key = `${placement.chatId}:${placement.threadId ?? 0}:${question.conversationId ?? 'main'}:${telegramUserId}`;
+    const before = this.waiting.get(key) ?? [];
+    const waiting: PostedCard[] = [];
+    try {
+      for (const card of before) if ((await store.getPending(card.id))?.state === 'pending') waiting.push(card);
+      for (const card of correctedCards(waiting, posted.payload, posted.questionId, question.words ?? '')) {
+        const row = await store.getPending(card.id);
+        if (row === null || !(await store.cancelPending(card.id, clock()))) continue;
+        waiting.splice(waiting.indexOf(card), 1);
+        logger.info({ event: 'action_replaced', id: card.id, by: posted.id, kind: card.payload.kind }, 'card replaced by a corrected one');
+        const closed = (async () => {
+          await this.editCard(row, card.payload, 'replaced');
+          await this.log(row.telegramUserId, row, card.payload, 'cancelled');
+        })();
+        if (question.stored) question.stored.push(closed);
+        else await closed;
+      }
+    } catch (error) {
+      logError(logger, error, 'card_replace_failed');
+    }
+    this.waiting.set(key, [...waiting, posted]);
   }
 
   /**
@@ -933,7 +979,7 @@ export class ActionService {
    * in part (a later request of a multi-request write failed) ends the card
    * as partly written with the page link. The page is re-read into the index
    * afterwards, also after a partial write; a failed refresh is logged and
-   * never fails the write. The log carries the kind, the page id and the
+   * never fails the write, and an added text then joins the stored copy. The log carries the kind, the page id and the
    * outcome, never text.
    */
   private async writeNotion(
@@ -981,7 +1027,7 @@ export class ActionService {
     }
     const outcome = partial === null ? 'done' : 'partial';
     logger.info({ event: 'notion_write', kind: payload.kind, pageId, outcome }, `notion write ${outcome}`);
-    await this.refreshNotionPage(payload.workspace, pageId);
+    await this.refreshNotionPage(payload.workspace, pageId, partial === null && payload.kind === 'notion_append' ? payload.text : undefined);
     return partial === null ? { identifier: null, url: pageUrl } : { identifier: null, partial };
   }
 
@@ -1002,8 +1048,12 @@ export class ActionService {
     if (current.current !== payload.before) throw new NotionRejection('field');
   }
 
-  /** Re-reads a written page into the stored knowledge pages and the index, so answers see the change. */
-  private async refreshNotionPage(workspace: 'DE' | 'UK', pageId: string): Promise<void> {
+  /**
+   * Re-reads a written page into the stored knowledge pages and the index, so answers see the change. When Notion does
+   * not give the page back, the text the card `added` joins the stored copy instead; its old edit time stays, so the
+   * next sync reads the page again.
+   */
+  private async refreshNotionPage(workspace: 'DE' | 'UK', pageId: string, added?: string): Promise<void> {
     const { store, clock, logger } = this.options;
     try {
       const notion = this.options.notionSources?.find((source) => source.workspace === workspace)?.notion;
@@ -1023,6 +1073,12 @@ export class ActionService {
       this.options.knowledge?.load(await store.listKnowledgePages());
     } catch (error) {
       logError(logger, error, 'notion_refresh_failed');
+      const known = this.options.knowledge?.page(pageId, 'all');
+      if (added === undefined || !known) return;
+      await this.quietly('notion_copy_failed', async () => {
+        await store.upsertKnowledgePage({ ...known, text: `${known.text}\n${added}` });
+        this.options.knowledge?.load(await store.listKnowledgePages());
+      });
     }
   }
 
@@ -1372,11 +1428,12 @@ export class ActionService {
       const shown = await editHtmlMessage(this.options.api, this.options.logger, row.chatId, row.cardMessageId, card.html, card.plain, replyMarkup);
       await this.options.memory?.recordEdit(row.chatId, null, row.cardMessageId, inviteMemoryText(payload, shown));
     } catch (error) {
+      // Whatever Telegram did with the edit, the conversation the model reads holds the outcome in the card's place.
+      await this.options.memory?.recordEdit(row.chatId, null, row.cardMessageId, inviteMemoryText(payload, card.plain));
       if (notModified(error)) return;
       logError(this.options.logger, error, 'card_edit_failed');
       try {
-        const sentId = await sendHtmlPart(this.options.api, this.options.logger, row.chatId, card.html, replyMarkup ?? {}, card.plain);
-        await this.options.memory?.recordEdit(row.chatId, null, sentId, inviteMemoryText(payload, card.plain));
+        await sendHtmlPart(this.options.api, this.options.logger, row.chatId, card.html, replyMarkup ?? {}, card.plain);
       } catch (sendError) {
         logError(this.options.logger, sendError, 'card_result_send_failed');
       }

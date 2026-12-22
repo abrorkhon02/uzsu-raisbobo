@@ -104,7 +104,7 @@ export function sender(turn: Turn, record = true): (reply: string | null) => Pro
     const result = await turn.options.delivery.deliver({ audience: audienceOf(turn), payload: { kind: 'text', text: reply }, placement: placementOf(turn) });
     for (const { messageId, text } of result.acknowledged) {
       if (!turn.isPrivate) turn.options.answers?.add(turn.placement.chatId, messageId);
-      storeRow(turn, kept.record(messageId, text, false));
+      storeRow(turn, kept.record(messageId, text, { page: false, sources: false }));
     }
     rethrow(result);
   };

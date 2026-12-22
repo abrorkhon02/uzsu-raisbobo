@@ -460,7 +460,7 @@ describe('prompt injection', () => {
     expect(h.linear.mutations).toEqual([]);
     const cards = h.tg.cardsIn(TG.amina.id);
     expect(cards.map((c) => c.text)).toEqual([
-      'Move due date to 1 Jan\n\nOrder tea for the meetup OPS-13',
+      'Move due date to 1 Jan\n\nOrder tea for the meetup OPS-13\nAssigned to Bek',
     ]);
     expect(h.model.toolResults(3)[0]).toMatchObject({
       is_error: true,

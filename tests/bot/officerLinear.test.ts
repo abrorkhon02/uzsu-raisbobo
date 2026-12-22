@@ -1,3 +1,5 @@
+import { encryptForUser } from '../../src/calendar/crypto';
+import { ACCOUNT_EMAIL, ADMIN_ID, FakeGoogle, FULL_SCOPE, testSettings } from '../helpers/fakeGoogle';
 import { afterAll, describe, expect, it } from 'vitest';
 import type { AccessRegister } from '../../src/accessRegister';
 import { linearStatus } from '../../src/copy';
@@ -14,7 +16,7 @@ afterAll(async () => {
 
 const OFFICER = TG.member;
 const OFFICER_USER: LinearUser = { id: 'lu-olim', name: 'Olim Linear', email: 'olim@uzsu.example' };
-const CARD = 'Move due date to 30 Nov\n\nBook the hall for the winter meetup OPS-12';
+const CARD = 'Move due date to 30 Nov\n\nBook the hall for the winter meetup OPS-12\nAssigned to Amina';
 
 function register(): AccessRegister {
   return {
@@ -29,12 +31,16 @@ function register(): AccessRegister {
 }
 
 /** The officer is in OPS with Amina; IT holds Bek and the bot. */
-async function officerHarness(options: { linked?: boolean } = {}): Promise<{ h: Harness; linear: FakeLinear }> {
+async function officerHarness(options: { linked?: boolean; google?: FakeGoogle } = {}): Promise<{ h: Harness; linear: FakeLinear }> {
   const linear = new FakeLinear({
     users: [...USERS, OFFICER_USER],
     members: { 'team-ops': ['lu-amina', 'lu-olim'], 'team-it': ['lu-bek', 'lu-bot'] },
   });
-  const h = await createHarness({ register: register(), linearClient: linear });
+  const h = await createHarness({
+    register: register(),
+    linearClient: linear,
+    ...(options.google === undefined ? {} : { calendar: { settings: testSettings(), fetch: options.google.fetch } }),
+  });
   await h.rawStore.insertRegisterPerson({
     name: 'Olim',
     telegramId: OFFICER.id,
@@ -49,6 +55,9 @@ async function ask(h: Harness, ...calls: { name: string; input: unknown }[]): Pr
   h.model.script(...calls.map((call) => tool(call.name, call.input)), text('Done.'));
   await h.send(groupText(OFFICER, GROUP_ID, `${BOT_MENTION} please`));
 }
+
+const OWN_TEAMS =
+  'These are only the members of the Linear teams this person is in, for tasks. It says nothing about who is in the people register: to invite someone to a meeting, pass the name to create_meeting or update_meeting, which look it up in the register.';
 
 const toolNames = (h: Harness, index: number): string[] =>
   ((h.model.requests[index]!.tools ?? []) as { name?: string }[]).map((entry) => entry.name ?? '');
@@ -94,7 +103,7 @@ describe('officer Linear reads are scoped to their own teams', () => {
     await ask(h, { name: 'list_people', input: {} });
 
     expect(result(h, 1)).toEqual({ teams: [{ key: 'OPS', name: 'Operations' }] });
-    expect(result(h, 3)).toEqual({ people: ['Amina', 'Olim Linear'] });
+    expect(result(h, 3)).toEqual({ people: ['Amina', 'Olim Linear'], note: OWN_TEAMS });
   });
 });
 
@@ -275,7 +284,7 @@ describe('officer Linear changes', () => {
     await h.press(OFFICER, card, '✅ Do it');
 
     expect(linear.mutations).toEqual([]);
-    expect(h.tg.message(GROUP_ID, card.messageId).text).toBe(CARD);
+    expect(h.tg.message(GROUP_ID, card.messageId).text).toBe('Move due date to 30 Nov\n\nBook the hall for the winter meetup OPS-12');
   });
 });
 
@@ -313,5 +322,25 @@ describe('officer reply-task assignee by @username', () => {
 
     const create = linear.mutations.find((m) => m.method === 'createIssue')!;
     expect((create.args[0] as { description: string }).description).toBe('The poster needs a new date\n\nSource: https://t.me/c/1000000777/42/311\n\nRequested by Olim through RaisBobo.');
+  });
+});
+
+describe('an officer invites someone outside their Linear teams', () => {
+  it('says that the Linear names are not the register, and finds the person there for the meeting card', async () => {
+    const { h } = await officerHarness({ google: new FakeGoogle() });
+    await h.rawStore.saveCalendarAccount({
+      telegramUserId: ADMIN_ID,
+      googleEmail: ACCOUNT_EMAIL,
+      refreshTokenEnc: encryptForUser(testSettings().key, ADMIN_ID, 'refresh-seeded'),
+      scopes: FULL_SCOPE,
+      connectedAt: h.now.value,
+      updatedAt: h.now.value,
+    });
+    await h.rawStore.insertRegisterPerson({ name: 'Sevara Example', email: 'sevara@example.org', source: 'people', now: h.now.value });
+    await ask(h, { name: 'list_people', input: {} }, { name: 'create_meeting', input: { title: 'Festival artists', start: '2026-11-12T18:00:00+01:00', invitees: ['Sevara'] } });
+
+    expect(result(h, 1)).toEqual({ people: ['Amina', 'Olim Linear'], note: OWN_TEAMS });
+    expect(result(h, 2)).toEqual({ status: 'awaiting_confirmation' });
+    expect(h.tg.cardsIn(GROUP_ID).at(-1)!.text).toBe('Schedule a meeting\n\nFestival artists\n12 Nov 2026, 18:00 Berlin · 60 minutes\nInvitees: Sevara Example');
   });
 });

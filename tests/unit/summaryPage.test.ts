@@ -36,7 +36,7 @@ async function keep(options: { markdown: string; page?: boolean; storeFails?: bo
       row: { chatId: ASKER, conversationId: null, threadId: null, chatTitle: null, replyTo: 7, askerId: ASKER },
     },
   );
-  await kept.record(8, options.markdown, options.carriesPage ?? true);
+  await kept.record(8, options.markdown, { page: options.carriesPage ?? true, sources: true });
   return { kept, pages, rows, logged: lines.join('') };
 }
 
