@@ -435,3 +435,10 @@ Decision: Rais accepts an existing Google Meet link when scheduling a meeting in
 Why: owner's idea of 21 December, "accept an existing Google Meet link when scheduling a meeting instead of always creating a new one". A second link puts people in two rooms.
 Status: built, not deployed.
 Overrules: none.
+
+### D-058 2026-12-22 Reactions in the web chat
+
+Decision: a person puts one emoji on an answer of Rais in the web chat and takes it off again, and Rais sometimes puts one on the person's message. The emojis are one list of sixteen on the server, the first six as the quick row. A message holds one reaction, and a reaction sends no message to anyone. Rais's reaction comes as a marker line in the answer, so it costs no extra model call.
+Why: decided within D-051. Decided by: Personal Agent stand-in (D-186).
+Status: built, not deployed. The server and the page are built.
+Overrules: none.

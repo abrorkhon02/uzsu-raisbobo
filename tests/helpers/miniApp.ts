@@ -20,8 +20,8 @@ export interface Request {
 }
 
 export interface OpenOptions {
-  /** The replies of each API path in order; the last one repeats, and a path without any answers 500. */
-  replies?: Record<string, Reply[]>;
+  /** The replies of each API path in order; the last one repeats, and a path without any answers 500. A promise holds its call open. */
+  replies?: Record<string, Array<Reply | Promise<Reply>>>;
   /** sessionStorage, shared between the pages of one Mini App session. */
   storage?: Map<string, string>;
   startParam?: string;
@@ -116,8 +116,8 @@ export async function openPage(shell: Shell, options: OpenOptions = {}) {
   vi.stubGlobal('fetch', (url: string, init: { body: string }) => {
     requests.push({ path: url, body: JSON.parse(init.body) as unknown });
     const queue = queues.get(url) ?? [];
-    const reply = (queue.length > 1 ? queue.shift() : queue[0]) ?? { status: 500, body: null };
-    return Promise.resolve({ status: reply.status, json: () => Promise.resolve(reply.body) });
+    const next = (queue.length > 1 ? queue.shift() : queue[0]) ?? { status: 500, body: null };
+    return Promise.resolve(next).then((reply) => ({ status: reply.status, json: () => Promise.resolve(reply.body) }));
   });
 
   vi.resetModules();

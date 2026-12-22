@@ -258,6 +258,16 @@ export const PATCH_NOTES: readonly PatchNote[] = [
       "The room's host decides who gets in.",
     ],
   },
+  {
+    id: '2026-12-22-4',
+    version: '0.21',
+    date: '2026-12-22',
+    title: 'Reactions in the chat',
+    items: [
+      'In the Rais chat you can put an emoji on any answer, and tap it again to take it off.',
+      'Now and then Rais puts one on your message too.',
+    ],
+  },
 ];
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] as const;

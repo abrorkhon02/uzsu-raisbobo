@@ -4,6 +4,7 @@ import { keepAnswer } from '../bot/keepAnswer';
 import type { AnswerDelivery } from '../bot/answerDelivery';
 import { DETAILS_MARKER } from '../format/html';
 import { unaskedPolicy, withBotUsername } from '../format/links';
+import { isReaction } from '../format/reactions';
 import { isPageId, pageExpired, pageLink } from '../pages/answerPages';
 import { openAnswerPage } from '../pages/pageAccess';
 import type { AnswerPage, AnswerRank, ChatReplyRef, ChatRowCursor } from '../store/types';
@@ -19,7 +20,7 @@ export interface ChatDeps {
   now?: () => Date;
 }
 
-export type ChatAction = 'send' | 'history' | 'targets' | 'post';
+export type ChatAction = 'send' | 'history' | 'targets' | 'post' | 'react';
 
 /** The result of one chat call: a body to send, a refusal that answers the one 403 body, the details form that comes first, a request over a limit, or a malformed request. */
 export type ChatOutcome = { kind: 'ok'; body: unknown; count?: number } | { kind: 'partial'; count: number } | { kind: 'refused' } | { kind: 'details' } | { kind: 'limited' } | { kind: 'bad_request' };
@@ -37,9 +38,11 @@ const REPLAY_MAX = 1000;
 /** Message ids are stored as 32-bit integers; the visibility read looks one id past the answer. */
 const MIN_MESSAGE_ID = -2147483648;
 const MAX_MESSAGE_ID = 2147483646;
-/** Posts one person may make into groups within POST_WINDOW_MS. */
+/** Posts one person may make into groups within LIMIT_WINDOW_MS. */
 export const POST_LIMIT = 10;
-const POST_WINDOW_MS = 10 * 60 * 1000;
+/** Reactions one person may set or remove within LIMIT_WINDOW_MS. */
+export const REACT_LIMIT = 60;
+const LIMIT_WINDOW_MS = 10 * 60 * 1000;
 
 interface ReplayEntry {
   at: number;
@@ -77,6 +80,22 @@ function sameReply(one: ChatReplyRef | undefined, two: ChatReplyRef | undefined)
 /** Whether someone holding `now` may see again an answer given at `rank`. */
 const holds = (now: Tier['kind'], rank: AnswerRank): boolean => TIER_RANK[now] >= TIER_RANK[rank];
 
+/** Counts one call by a person; false once `limit` of them fall within the last LIMIT_WINDOW_MS. */
+function perPerson(limit: number): (userId: number, at: number) => boolean {
+  const calls = new Map<number, number[]>();
+  return (userId, at) => {
+    for (const [user, times] of calls) {
+      while (times.length > 0 && at - times[0]! >= LIMIT_WINDOW_MS) times.shift();
+      if (times.length === 0) calls.delete(user);
+    }
+    const times = calls.get(userId) ?? [];
+    if (times.length >= limit) return false;
+    times.push(at);
+    calls.set(userId, times);
+    return true;
+  };
+}
+
 /**
  * The web chat calls behind the HTTP routes, for a user already verified from initData. A send runs one web chat turn;
  * the same client id within ten minutes gets the first turn's result without asking the model again, also while the
@@ -90,20 +109,8 @@ export function createChatApi(deps: ChatDeps): ChatApi {
   const { answer } = deps;
   const now = deps.now ?? (() => new Date());
   const replays = new Map<string, ReplayEntry>();
-  const posts = new Map<number, number[]>();
-
-  /** Counts one post by this user; false once POST_LIMIT posts fall within the last POST_WINDOW_MS. */
-  const mayPost = (userId: number, at: number): boolean => {
-    for (const [user, times] of posts) {
-      while (times.length > 0 && at - times[0]! >= POST_WINDOW_MS) times.shift();
-      if (times.length === 0) posts.delete(user);
-    }
-    const times = posts.get(userId) ?? [];
-    if (times.length >= POST_LIMIT) return false;
-    times.push(at);
-    posts.set(userId, times);
-    return true;
-  };
+  const mayPost = perPerson(POST_LIMIT);
+  const mayReact = perPerson(REACT_LIMIT);
 
   const prune = (at: number): void => {
     for (const [key, entry] of replays) {
@@ -205,7 +212,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     return {
       kind: 'ok',
       body: {
-        question: { id: result.question.id, at: result.question.at.toISOString() },
+        question: { id: result.question.id, at: result.question.at.toISOString(), ...(result.question.reaction === undefined ? {} : { reaction: result.question.reaction }) },
         answer:
           answerRow === null
             ? null
@@ -249,6 +256,8 @@ export function createChatApi(deps: ChatDeps): ChatApi {
           markdown: row.text,
           ...(row.pageId === undefined ? {} : { pageId: row.pageId }),
           ...(row.reply === undefined ? {} : { reply: row.reply }),
+          ...(row.reaction === undefined ? {} : { reaction: row.reaction }),
+          ...(row.card ? { card: true } : {}),
         })),
       },
     };
@@ -273,8 +282,33 @@ export function createChatApi(deps: ChatDeps): ChatApi {
   };
 
   /**
+   * One of the user's own Rais answers as their history shows it to a holder of `kind`, never a card: the stored record
+   * and its history row. Null for anything else.
+   */
+  const shownAnswer = async (userId: number, kind: Exclude<Tier['kind'], 'none'>, messageId: number) => {
+    const record = await answer.store.getChatMessage(userId, messageId);
+    if (record === null || record.threadId !== null || record.answerTier === undefined) return null;
+    const [row] = await answer.memory.dmHistory(userId, kind, { date: record.date, messageId: messageId + 1 }, 1);
+    if (row === undefined || row.messageId !== messageId || !row.bot || row.card) return null;
+    return { record, row, answerTier: record.answerTier };
+  };
+
+  /** Sets or, with a null emoji, removes the user's one reaction on an answer of theirs, at most REACT_LIMIT times in LIMIT_WINDOW_MS. */
+  const react = async (userId: number, body: Record<string, unknown>): Promise<ChatOutcome> => {
+    const { messageId, emoji } = body;
+    if (typeof messageId !== 'number' || !Number.isInteger(messageId) || messageId < MIN_MESSAGE_ID || messageId > MAX_MESSAGE_ID) return { kind: 'bad_request' };
+    if (emoji !== null && !isReaction(emoji)) return { kind: 'bad_request' };
+    if (!mayReact(userId, now().getTime())) return { kind: 'limited' };
+    const tier = await answer.access.tier(userId, { fresh: true, conclusive: true });
+    if (tier.kind === 'none') return { kind: 'refused' };
+    if ((await shownAnswer(userId, tier.kind, messageId)) === null) return { kind: 'refused' };
+    if (!(await answer.store.setChatReaction(userId, messageId, emoji))) return { kind: 'refused' };
+    return { kind: 'ok', body: { messageId, reaction: emoji } };
+  };
+
+  /**
    * Posts one of the user's own visible Rais answers into a listed group the user is in now, at most POST_LIMIT times in
-   * POST_WINDOW_MS. Fail closed: an answer of officer or exec rank (a row stored before ranks counts as officer, or exec
+   * LIMIT_WINDOW_MS. Fail closed: an answer of officer or exec rank (a row stored before ranks counts as officer, or exec
    * when it was stored as an exec answer), any answer from an officer or an exec, and an answer whose page needs more
    * than a member go only to exec groups; only a plain member's member answer goes into a members group. The poster must
    * hold the answer's rank. Tier, group membership and the group's configuration are read fresh and conclusively before
@@ -286,17 +320,15 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     if (typeof answerId !== 'number' || !Number.isInteger(answerId) || answerId < MIN_MESSAGE_ID || answerId > MAX_MESSAGE_ID) return { kind: 'bad_request' };
     if (typeof targetChatId !== 'number' || !Number.isSafeInteger(targetChatId)) return { kind: 'bad_request' };
     if (!mayPost(userId, now().getTime())) return { kind: 'limited' };
-    const { access, store, memory } = answer;
+    const { access, store } = answer;
     const target = access.register.groups.find((group) => group.chatId === targetChatId);
     if (target === undefined) return { kind: 'refused' };
     const tier = await access.tier(userId, { fresh: true, conclusive: true });
     if (tier.kind === 'none') return { kind: 'refused' };
 
-    const record = await store.getChatMessage(userId, answerId);
-    if (record === null || record.threadId !== null || record.answerTier === undefined) return { kind: 'refused' };
-    const [row] = await memory.dmHistory(userId, tier.kind, { date: record.date, messageId: answerId + 1 }, 1);
-    if (row === undefined || row.messageId !== answerId || !row.bot || row.card) return { kind: 'refused' };
-    const answerTier = record.answerTier;
+    const shown = await shownAnswer(userId, tier.kind, answerId);
+    if (shown === null) return { kind: 'refused' };
+    const { record, row, answerTier } = shown;
     let rank: AnswerRank = record.answerRank ?? (answerTier === 'exec' ? 'exec' : 'officer');
 
     let page: AnswerPage | null = null;
@@ -366,6 +398,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
       if (action === 'send') return send(userId, body);
       if (action === 'history') return history(userId, body);
       if (action === 'post') return post(userId, body);
+      if (action === 'react') return react(userId, body);
       return targets(userId);
     },
   };

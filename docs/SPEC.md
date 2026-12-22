@@ -657,6 +657,29 @@ tokens.
 
 **Follow-ups.** An answer page in the `answer` state shows a follow-up composer docked at the bottom, matching the Mini App chat's composer, with the placeholder "Ask a follow-up". Submitting 1 to 4000 trimmed characters stores `{ pageId, text }` in `sessionStorage` under `rais.followup` and opens `/app` with the Telegram launch hash; the question never goes into a URL or a log. The chat reads and removes that entry on boot and sends it as an ordinary message with the page id. The server checks the page fresh on every send, replays included: a missing page, a page past 30 days, or a reader who fails the page's access check gets the common 403. When allowed, the model receives the page's question and Markdown as the earlier answer the follow-up continues, and the stored question row stays the user's text only. The follow-up answer's rank is at least the page's required tier. In Telegram the page shows the WebApp back button: the chat marks the answer page it opens in `sessionStorage` under `rais.fromChat`, and the page returns to the chat through history when this visit carries that mark for its own page id, otherwise it replaces the location with `/app` and the launch hash. The footer under an answer reads "Kept until <date>".
 
+**Reactions.** A message of the Mini App chat holds at most one emoji from one
+server list (`src/format/reactions.ts`): 👍 ❤️ 😂 🎉 🤔 🙏 🔥 👏 😍 😮 😢 👎 👀 💯 ✅ 🤝.
+The first six are the quick row. It is one column, `chat_messages.reaction`: the
+person's reaction on Rais's row, Rais's reaction on the person's row, so purge
+and deletion cover it. A reaction sends no message to anyone.
+
+`POST /api/chat/react` takes `{ initData, messageId, emoji }`, `emoji: null`
+removing it, and answers `{ messageId, reaction }`. It is allowed only on an
+answer of the caller's private chat that is not a card and that the caller's
+history shows at their tier now; every refusal is the common 403. An emoji
+outside the list is a 400. The limit is 60 calls per 10 minutes per person,
+then 429 `{"state":"rate_limited","notice":"limit"}`. History rows carry
+`reaction` when there is one, and `card: true` on a confirmation card, on which
+the page offers no React. A send's answer is never a card.
+
+Rais may begin an answer with a line `---react:<emoji>---`. Only web chat turns
+are told so, to use it rarely (thanks, good news, a joke). The line is removed
+from every model answer before anything reads it, Telegram turns included, and a
+listed emoji on the first line of a web chat answer is stored on the question's
+row and returned by `/api/chat/send` as `question.reaction`. Marker lines inside
+a code fence stay. The model sees a person's reaction in the recent-messages
+window as a label beside the answer, marked as data.
+
 ## Cross-chat summaries
 
 Every tier (exec, member, linked and unlinked officer) has one tool, `summarize_chat`

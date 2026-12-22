@@ -242,6 +242,8 @@ export interface ChatContextRow {
   rank?: AnswerRank | null;
   /** On a person's question row sent as a reply in the web chat; the quote is left out for a reader below its rank. */
   reply?: ChatReplyRef;
+  /** On one of the bot's rows the person's reaction, on a person's row Rais's; absent without one. */
+  reaction?: string;
 }
 
 /** A place in the newest-first order of a chat's messages: by time, then by message id. */
@@ -1014,6 +1016,8 @@ export interface Store extends ReminderStore {
   getChatMessage(chatId: number, messageId: number): Promise<ChatMessageRecord | null>;
   /** True when a row was deleted. */
   deleteChatMessage(chatId: number, messageId: number): Promise<boolean>;
+  /** Sets the one reaction of a stored message, or removes it with null; the revision stays. True when the row exists. */
+  setChatReaction(chatId: number, messageId: number, reaction: string | null): Promise<boolean>;
   /**
    * Messages of the query's chats dated within its range whose text matches its terms, newest first; without
    * `includeExecRows`, none of the bot's rows stored under the exec tier.

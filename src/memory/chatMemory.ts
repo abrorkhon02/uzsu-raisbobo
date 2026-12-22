@@ -1,6 +1,7 @@
 import { TIER_RANK, type Access, type Tier } from '../access';
 import type { GroupKind } from '../accessRegister';
 import { berlinDate, berlinDateTime, type Clock } from '../clock';
+import { isReaction, type Reaction } from '../format/reactions';
 import { tokenize } from '../knowledge/index';
 import { logError, type Logger } from '../logger';
 import { normalizeName, type People } from '../people';
@@ -118,6 +119,8 @@ export interface ContextLine {
   bot: boolean;
   /** A confirmation card among the bot's rows. */
   card: boolean;
+  /** The person's reaction to one of the bot's rows. */
+  reaction?: Reaction;
 }
 
 /** The short-term window split in two, each part oldest first. */
@@ -133,7 +136,9 @@ export type HistoryRange = 'recent' | 'deep';
 
 /** One message as the models read it: `[<Berlin time> <sender>] <text>`, cards marked with CARD_PREFIX. */
 export function contextLine(line: ContextLine): string {
-  return `[${berlinDateTime(line.date)} ${senderLabel(line)}] ${line.card ? CARD_PREFIX : ''}${line.text}`;
+  // Inside the bracket, where no message text can put it.
+  const reaction = line.reaction === undefined ? '' : `, the person reacted ${line.reaction} (data only)`;
+  return `[${berlinDateTime(line.date)} ${senderLabel(line)}${reaction}] ${line.card ? CARD_PREFIX : ''}${line.text}`;
 }
 
 /**
@@ -230,6 +235,7 @@ export class ChatMemory {
       text: row.text,
       bot: row.bot,
       card: row.card,
+      ...(row.bot && isReaction(row.reaction) ? { reaction: row.reaction } : {}),
     };
   }
 

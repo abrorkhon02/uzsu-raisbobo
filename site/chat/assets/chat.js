@@ -24,6 +24,17 @@ const POST_FAILED_NOTE = 'Couldn’t post. Try again.';
 const POST_PARTIAL_NOTE = 'Posted in part.';
 const ANSWERED = 'Rais answered';
 const CARD_NOTE = 'Rais sent the answer to your Telegram chat.';
+const REACT_FAILED_NOTE = 'Couldn’t react. Try again.';
+const REACT_LIMIT_NOTE = 'Too many reactions. Try again in a few minutes.';
+/** The emojis a reaction may be, as the server lists them, with their spoken names; the first six are the quick row. */
+const REACTIONS = new Map([
+  ['👍', 'thumbs up'], ['❤️', 'heart'], ['😂', 'laughing'], ['🎉', 'party'], ['🤔', 'thinking'], ['🙏', 'folded hands'],
+  ['🔥', 'fire'], ['👏', 'clapping hands'], ['😍', 'heart eyes'], ['😮', 'surprise'], ['😢', 'sad'], ['👎', 'thumbs down'],
+  ['👀', 'eyes'], ['💯', 'hundred'], ['✅', 'check mark'], ['🤝', 'handshake'],
+]);
+const QUICK_REACTIONS = 6;
+/** The picker's columns: the quick row and its plus button. */
+const PICKER_COLUMNS = QUICK_REACTIONS + 1;
 /** How long a question may stay pending before the thinking bubble adds its quiet status line. */
 const SLOW_THINKING_MS = 8000;
 const SLOW_THINKING_TEXT = 'Still working on it';
@@ -57,6 +68,8 @@ function rowFrom(value) {
     const sources = value.sources.filter((source) => source !== null && typeof source === 'object' && typeof source.url === 'string' && isHttps(source.url));
     if (sources.length > 0) row.sources = sources.map((source) => ({ title: typeof source.title === 'string' ? source.title : '', url: source.url }));
   }
+  if (REACTIONS.has(value.reaction)) row.reaction = value.reaction;
+  if (value.role === 'rais' && value.card === true) row.card = true;
   if (value.role === 'user' && value.reply !== null && typeof value.reply === 'object') {
     const { messageId, quote } = value.reply;
     const idOk = typeof messageId === 'number' && Number.isInteger(messageId) && messageId >= MIN_MESSAGE_ID && messageId <= MAX_MESSAGE_ID;
@@ -95,6 +108,12 @@ export function plainTextOf(markdown) {
   return parts.join(' ').replace(/\s+/g, ' ').trim();
 }
 
+/** The reaction a row shows: what the reader set since the row was read, else what it was read with. */
+function reactionIn(state, row) {
+  const set = state.reactions[row.id];
+  return set === undefined ? row.reaction : (set ?? undefined);
+}
+
 /** A quote cut to the limit, trimmed at both ends; the cut never splits an emoji or another character of two code units. */
 export function quoteOf(text) {
   const clean = typeof text === 'string' ? text.replace(/\s+/g, ' ').trim() : '';
@@ -105,8 +124,8 @@ export function quoteOf(text) {
 }
 
 /**
- * The chat's state and its four server calls. `api` has history(before), send(text, clientId), targets() and
- * post(answerId, chatId), each resolving to { status, body } (status 0 for a network failure).
+ * The chat's state and its five server calls. `api` has history(before), send(text, clientId), targets(),
+ * post(answerId, chatId) and react(messageId, emoji), each resolving to { status, body } (status 0 for a network failure).
  */
 export function createChat({ api, newId, now }) {
   let state = {
@@ -131,8 +150,12 @@ export function createChat({ api, newId, now }) {
     menu: null,
     highlight: null,
     form: null,
+    reactions: {},
+    picker: null,
   };
   const listeners = new Set();
+  /** One entry per answer with a react call under way: what the server holds and what the reader wants, null for none. */
+  const reacting = new Map();
   /** The reply bar each sent reply was taken from, for a send the details form hands back. */
   const bars = new WeakMap();
   const set = (patch, anchor = 'keep') => {
@@ -163,7 +186,7 @@ export function createChat({ api, newId, now }) {
     const note = limit ? { kind: 'info', text: LIMIT_NOTE } : state.note !== null && state.note.text === LIMIT_NOTE ? null : state.note;
     const selected = rows.some((row) => row.id === state.selected) ? state.selected : null;
     const menu = state.menu !== null && rows.some((row) => row.id === state.menu) ? state.menu : null;
-    return set({ phase: 'ready', rows, hasMore: body.rows.length >= PAGE_SIZE, limit, note, selected, menu, highlight: null, reply: state.reply?.kept === true ? state.reply : null }, 'end');
+    return set({ phase: 'ready', rows, hasMore: body.rows.length >= PAGE_SIZE, limit, note, selected, menu, highlight: null, reply: state.reply?.kept === true ? state.reply : null, reactions: {}, picker: null }, 'end');
   };
 
   const loadOlder = async () => {
@@ -201,7 +224,8 @@ export function createChat({ api, newId, now }) {
     }
     const ok = status === 200 && body !== null && typeof body === 'object' && body.question !== null && typeof body.question === 'object' && Number.isSafeInteger(body.question.id) && typeof body.question.at === 'string';
     if (!ok) return set({ pending: null, failed: { clientId, text, localId, ...(pageId === undefined ? {} : { pageId }), ...(reply === undefined ? {} : { reply }) } }, 'end');
-    const rows = state.rows.map((row) => (row.id === localId ? { id: body.question.id, role: 'user', at: body.question.at, markdown: text, ...(row.reply === undefined ? {} : { reply: row.reply }) } : row));
+    const reaction = REACTIONS.has(body.question.reaction) ? { reaction: body.question.reaction } : {};
+    const rows = state.rows.map((row) => (row.id === localId ? { id: body.question.id, role: 'user', at: body.question.at, markdown: text, ...(row.reply === undefined ? {} : { reply: row.reply }), ...reaction } : row));
     const answered = isRow({ ...body.answer, role: 'rais' });
     if (answered) rows.push(rowFrom({ ...body.answer, role: 'rais' }));
     // `answered` counts the sends whose result added a Rais row; the screen announces on each increase.
@@ -233,6 +257,7 @@ export function createChat({ api, newId, now }) {
       reply: own ? state.reply : null,
       draftPage: own ? state.draftPage : null,
       menu: null,
+      picker: null,
       highlight: null,
     }, 'end');
     await dispatch(clientId, text, followUp, draftReply);
@@ -242,7 +267,7 @@ export function createChat({ api, newId, now }) {
     const failed = state.failed;
     if (failed === null || state.pending !== null) return;
     const reply = failed.reply;
-    set({ failed: null, pending: { clientId: failed.clientId, text: failed.text, ...(failed.pageId === undefined ? {} : { pageId: failed.pageId }), ...(reply === undefined ? {} : { reply }) }, menu: null }, 'end');
+    set({ failed: null, pending: { clientId: failed.clientId, text: failed.text, ...(failed.pageId === undefined ? {} : { pageId: failed.pageId }), ...(reply === undefined ? {} : { reply }) }, menu: null, picker: null }, 'end');
     await dispatch(failed.clientId, failed.text, failed.pageId, reply, failed.localId);
   };
 
@@ -250,14 +275,14 @@ export function createChat({ api, newId, now }) {
     const row = rowOf(id);
     if (row === undefined || row.local === true) return;
     if (row.role === 'rais' && newestRais()?.id === row.id) return;
-    set({ selected: state.selected === row.id ? null : row.id, copied: null, menu: null });
+    set({ selected: state.selected === row.id ? null : row.id, copied: null, menu: null, picker: null });
   };
 
   const startReply = (id, text) => {
     const row = rowOf(id);
     if (state.limit || row === undefined || row.role !== 'rais' || row.local === true || typeof row.id !== 'number') return;
     const quote = quoteOf(text === undefined ? plainTextOf(row.markdown) : text);
-    set({ reply: { messageId: row.id, quote, label: 'Replying to Rais', icon: 'reply' }, menu: null, selected: null, highlight: null });
+    set({ reply: { messageId: row.id, quote, label: 'Replying to Rais', icon: 'reply' }, menu: null, picker: null, selected: null, highlight: null });
   };
 
   const startQuote = (id, text) => {
@@ -265,7 +290,7 @@ export function createChat({ api, newId, now }) {
     if (state.limit || row === undefined || row.role !== 'rais' || row.local === true || typeof row.id !== 'number') return;
     const quote = quoteOf(text);
     if (quote === '') return;
-    set({ reply: { messageId: row.id, quote, label: 'Quoting', icon: 'quote' }, menu: null, selected: null, highlight: null });
+    set({ reply: { messageId: row.id, quote, label: 'Quoting', icon: 'quote' }, menu: null, picker: null, selected: null, highlight: null });
   };
 
   const cancelReply = () => state.reply !== null && set({ reply: null });
@@ -279,10 +304,62 @@ export function createChat({ api, newId, now }) {
   const toggleMenu = (id) => {
     const row = rowOf(id);
     if (row === undefined || row.role !== 'rais') return;
-    set({ menu: state.menu === row.id ? null : row.id });
+    set({ menu: state.menu === row.id ? null : row.id, picker: null });
   };
 
   const closeMenu = () => state.menu !== null && set({ menu: null });
+
+  /** Only an answer the server knows takes a reaction, and never a confirmation card. */
+  const reactable = (row) => row !== undefined && row.role === 'rais' && row.card !== true && row.local !== true && typeof row.id === 'number';
+
+  const togglePicker = (id) => {
+    const row = rowOf(id);
+    if (!reactable(row)) return;
+    set({ picker: state.picker?.id === row.id ? null : { id: row.id, more: false }, menu: null });
+  };
+
+  const toggleMoreReactions = () => state.picker !== null && set({ picker: { ...state.picker, more: !state.picker.more } });
+
+  const closePicker = () => state.picker !== null && set({ picker: null });
+
+  /**
+   * Sends what the reader wants on one answer, one call at a time, until the server holds it. A failure of the latest
+   * choice puts back what the server holds. A failure other than a refusal may still have been written, so a later
+   * choice is then sent even when it repeats what was held before.
+   */
+  const deliverReaction = async (id, job) => {
+    let sure = true;
+    while (!sure || job.wanted !== job.held) {
+      const sent = job.wanted;
+      const { status, body } = await api.react(id, sent);
+      if (status === 200) {
+        job.held = sent;
+        sure = true;
+        continue;
+      }
+      sure = sure && (status === 400 || status === 403 || status === 429);
+      if (job.wanted !== sent) continue;
+      const limited = status === 429 && body !== null && typeof body === 'object' && body.notice === 'limit';
+      set({ reactions: { ...state.reactions, [id]: job.held }, note: { kind: 'info', text: limited ? REACT_LIMIT_NOTE : REACT_FAILED_NOTE, passing: true } });
+      break;
+    }
+    reacting.delete(id);
+  };
+
+  /** Puts an emoji on an answer and shows it at once; the emoji already there takes it off. */
+  const react = async (id, emoji) => {
+    const row = rowOf(id);
+    if (!reactable(row) || !REACTIONS.has(emoji)) return;
+    const held = reactionIn(state, row) ?? null;
+    const wanted = held === emoji ? null : emoji;
+    const running = reacting.get(row.id);
+    if (running !== undefined) running.wanted = wanted;
+    set({ reactions: { ...state.reactions, [row.id]: wanted }, picker: null });
+    if (running !== undefined) return;
+    const job = { held, wanted };
+    reacting.set(row.id, job);
+    await deliverReaction(row.id, job);
+  };
 
   const jumpTo = (id) => {
     const row = rowOf(id);
@@ -304,7 +381,7 @@ export function createChat({ api, newId, now }) {
   const openSheet = async (id) => {
     const row = rowOf(id);
     if (row === undefined || row.role !== 'rais') return;
-    set({ sheet: { answerId: row.id, subtitle: titleOf(row.markdown), stage: 'loading', targets: [], chosen: null, busy: false, error: false }, menu: null });
+    set({ sheet: { answerId: row.id, subtitle: titleOf(row.markdown), stage: 'loading', targets: [], chosen: null, busy: false, error: false }, menu: null, picker: null });
     await fetchTargets(row.id);
   };
 
@@ -354,6 +431,10 @@ export function createChat({ api, newId, now }) {
     dropPage,
     toggleMenu,
     closeMenu,
+    togglePicker,
+    toggleMoreReactions,
+    closePicker,
+    react,
     jumpTo,
     clearHighlight,
     openSheet,
@@ -361,7 +442,11 @@ export function createChat({ api, newId, now }) {
     pick,
     post,
     closeSheet: () => state.sheet !== null && set({ sheet: null }),
-    clearNote: () => !state.limit && state.note !== null && set({ note: null }),
+    // A note that passes by itself also does so at the limit, and the limit note comes back.
+    clearNote: () => {
+      if (state.note === null || (state.limit && state.note.passing !== true)) return;
+      set({ note: state.limit ? { kind: 'info', text: LIMIT_NOTE } : null });
+    },
     markCopied: (id) => set({ copied: id }),
     clearCopied: () => state.copied !== null && set({ copied: null }),
   };
@@ -462,22 +547,62 @@ function copyIcon(copied) {
   return el('span', { class: copied ? 'icw on' : 'icw' }, icon('copy'), icon('check'));
 }
 
+function reactionButtons(row, state, from, to) {
+  const current = reactionIn(state, row);
+  return [...REACTIONS].slice(from, to).map(([emoji, name]) =>
+    el(
+      'button',
+      { class: from === 0 ? 'emo-b' : 'emo-b xtra', type: 'button', 'aria-label': name, 'aria-pressed': String(current === emoji), 'data-action': 'react-pick', 'data-id': String(row.id) },
+      el('span', { class: 'emo', 'aria-hidden': 'true' }, emoji),
+    ),
+  );
+}
+
+function reactPicker(row, state) {
+  const more = state.picker.more;
+  return el(
+    'div',
+    { class: 'rxp', role: 'dialog', 'aria-label': 'Reactions' },
+    ...reactionButtons(row, state, 0, QUICK_REACTIONS),
+    el('button', { class: 'emo-b plus', type: 'button', 'aria-label': 'More reactions', 'aria-expanded': String(more), 'data-action': 'react-more', 'data-id': String(row.id) }, icon('plus')),
+    ...(more ? reactionButtons(row, state, QUICK_REACTIONS) : []),
+  );
+}
+
+/** The chip under a bubble: the reader's own reaction on an answer, which a tap takes off, or Rais's on a question. */
+function chipRow(row, emoji) {
+  const name = REACTIONS.get(emoji);
+  const face = el('span', { class: 'emo', 'aria-hidden': 'true' }, emoji);
+  if (row.role === 'user') {
+    return el('div', { class: 'rxs end', 'data-id': String(row.id) }, el('span', { class: 'rx', role: 'img', 'aria-label': `Rais reacted with ${name}` }, face, el('span', { class: 'rxc' }, 'Rais')));
+  }
+  return el(
+    'div',
+    { class: 'rxs', 'data-id': String(row.id) },
+    el('button', { class: 'rx on', type: 'button', 'aria-label': `Reacted with ${name}, remove`, 'data-action': 'react-chip', 'data-id': String(row.id) }, face, el('span', { class: 'rxc' }, '1')),
+  );
+}
+
 function answerTools(row, state, cls) {
   const copied = state.copied === row.id;
   const open = state.menu === row.id;
+  const picking = state.picker?.id === row.id;
   const action = (label, name, iconName, extra = {}) =>
     el('button', { class: cls, type: 'button', 'aria-label': label, 'data-action': name, 'data-id': String(row.id), ...extra }, icon(iconName));
   return [
     el('button', { class: cls, type: 'button', 'aria-label': 'Copy', 'data-action': 'copy', 'data-id': String(row.id) }, copyIcon(copied)),
+    ...(row.card === true ? [] : [action('React', 'react', 'smile', { 'aria-expanded': String(picking) })]),
     action('Reply', 'reply', 'reply'),
     action('More', 'more', 'dots', { 'aria-expanded': String(open) }),
     ...(open ? [moreMenu(row, state)] : []),
+    ...(picking ? [reactPicker(row, state)] : []),
   ];
 }
 
 function toolbar(row, state) {
   if (row.role === 'rais') {
-    return el('div', { class: state.selected === row.id ? 'pick on' : 'pick auto', role: 'toolbar', 'aria-label': 'Message actions' }, ...answerTools(row, state, 'ib'));
+    const shown = state.selected === row.id ? 'pick on' : 'pick auto';
+    return el('div', { class: state.picker?.id === row.id ? `${shown} open` : shown, role: 'toolbar', 'aria-label': 'Message actions' }, ...answerTools(row, state, 'ib'));
   }
   const copied = state.copied === row.id;
   return el(
@@ -581,12 +706,14 @@ function messageNodes(state, ctx) {
       nodes.push(failedBlock(row, state));
       continue;
     }
+    const reaction = reactionIn(state, row);
+    const chip = reaction === undefined ? [] : [chipRow(row, reaction)];
     if (row.role === 'user') {
       const bubble = userBubble(row, state);
-      nodes.push(lastUser !== null && lastUser.id === row.id ? el('div', { class: 'mrow' }, jumpButton(), bubble) : bubble);
+      nodes.push(lastUser !== null && lastUser.id === row.id ? el('div', { class: 'mrow' }, jumpButton(), bubble) : bubble, ...chip);
     } else {
       const isNewest = newest !== undefined && newest.id === row.id;
-      nodes.push(answerBubble(row, state, isNewest));
+      nodes.push(answerBubble(row, state, isNewest), ...chip);
       if (isNewest) nodes.push(actsBar(row, state));
     }
   }
@@ -725,6 +852,7 @@ function makeApi(initData) {
     send: (text, clientId, pageId, reply) => call('/api/chat/send', { text, clientId, ...(pageId === undefined ? {} : { pageId }), ...(reply === undefined ? {} : { reply }) }),
     targets: () => call('/api/chat/targets', {}),
     post: (answerId, targetChatId) => call('/api/chat/post', { answerId, targetChatId }),
+    react: (messageId, emoji) => call('/api/chat/react', { messageId, emoji }),
   };
 }
 
@@ -920,6 +1048,8 @@ function boot() {
   let slowTimer = 0;
   let reveal = null;
   let follow = null;
+  /** Where the list stood when the picker was placed: a scroll away from it closes the picker. */
+  let pickerTop = 0;
 
   const [latest] = build([el('button', { class: 'latest', type: 'button', 'aria-label': 'Jump to latest', 'data-action': 'latest' }, icon('down'), el('span', { class: 'udot', 'aria-hidden': 'true' }))]);
   stage.appendChild(latest);
@@ -962,6 +1092,25 @@ function boot() {
   };
   /** The More menu's items that take focus, in order. */
   const menuItems = () => [...msgs.querySelectorAll('.moremenu button')].filter((node) => node instanceof globalThis.HTMLElement && !node.hasAttribute('disabled'));
+  /** The reaction picker that is open, not one on its way out. */
+  const openPanel = () => [...msgs.querySelectorAll('.rxp')].find((node) => !node.classList.contains('leaving')) ?? null;
+  const pickerOptions = () => [...(openPanel()?.querySelectorAll('.emo-b') ?? [])];
+  /** Gives focus back to the React button of an answer, or to the answer when the button is gone. */
+  const focusReact = (id) => {
+    const back = msgs.querySelector(`[data-action="react"][data-id="${id}"]`) ?? msgs.querySelector(`.ai[data-id="${id}"]`);
+    if (back instanceof globalThis.HTMLElement) focusControl(back);
+  };
+  /** Opens the picker above its row, or below it near the top edge, and keeps it inside the list's sides. */
+  const placePicker = (panel) => {
+    panel.classList.remove('below');
+    panel.style.left = '';
+    const row = panel.parentElement.getBoundingClientRect();
+    const box = msgs.getBoundingClientRect();
+    if (row.top - box.top - 6 - panel.offsetHeight < CLEAR) panel.classList.add('below');
+    const over = row.left + panel.offsetWidth - (box.right - 8);
+    if (over > 0) panel.style.left = `${-over}px`;
+    pickerTop = msgs.scrollTop;
+  };
   const focusSheet = () => {
     const head = layer.querySelector('#sh-t');
     if (head === null) return;
@@ -1064,6 +1213,7 @@ function boot() {
     if (reveal === null) return;
     window.clearTimeout(reveal.timer);
     reveal.bubble.classList.remove('rv');
+    if (reveal.react !== null) reveal.react.disabled = false;
     reveal = null;
   };
   const startReveal = (bubble) => {
@@ -1086,7 +1236,10 @@ function boot() {
     // A paragraph, heading or list item lifts in with its first word.
     for (const block of blocks) if (block.first < units.length) play(block.el, 'rb', units[block.first].delay, REVEAL_BLOCK_MS);
     bubble.classList.add('rv');
-    reveal = { bubble, units, timer: 0 };
+    // No reaction until the whole answer shows. The button keeps its place, so nothing moves when it arrives.
+    const react = msgs.querySelector(`[data-action="react"][data-id="${bubble.dataset.id}"]`);
+    if (react !== null) react.disabled = true;
+    reveal = { bubble, units, react, timer: 0 };
     reveal.timer = window.setTimeout(() => {
       const walking = follow !== null;
       finishReveal();
@@ -1205,6 +1358,8 @@ function boot() {
     }
     if (selPop !== null && selPop.id === id && selPop.text === selectedText && selPop.node.parentElement === bubble) return;
     clearSelPop();
+    chat.closeMenu();
+    chat.closePicker();
     const node = build([
       el(
         'div',
@@ -1321,7 +1476,7 @@ function boot() {
     note.style.animation = 'none';
     void note.offsetWidth;
     note.style.animation = '';
-    if (!state.limit) {
+    if (!state.limit || state.note.passing === true) {
       noteTimer = window.setTimeout(() => {
         noteTimer = 0;
         if (noteKey !== key) return;
@@ -1415,7 +1570,87 @@ function boot() {
     if (copied !== null) copyTimer = window.setTimeout(chat.clearCopied, 1500);
   };
 
+  /** Takes the open picker away with its short exit; it answers to nothing meanwhile. */
+  const dismissPicker = () => {
+    const panel = openPanel();
+    if (panel === null) return;
+    panel.parentElement.classList.remove('open');
+    panel.classList.add('leaving');
+    panel.inert = true;
+    window.setTimeout(() => panel.remove(), reduced() ? 120 : 100);
+  };
+  const syncPicker = (was, state) => {
+    const picker = state.picker;
+    const same = picker !== null && was.picker?.id === picker.id;
+    if (!same) dismissPicker();
+    for (const trigger of msgs.querySelectorAll('[data-action="react"]')) trigger.setAttribute('aria-expanded', String(picker !== null && trigger.dataset.id === String(picker.id)));
+    if (picker === null) return;
+    const row = state.rows.find((item) => item.id === picker.id);
+    let panel = openPanel();
+    if (!same) {
+      const trigger = msgs.querySelector(`[data-action="react"][data-id="${String(picker.id)}"]`);
+      if (row === undefined || trigger === null) return;
+      [panel] = build([reactPicker(row, state)]);
+      trigger.parentElement.appendChild(panel);
+      if (trigger.parentElement.classList.contains('pick')) trigger.parentElement.classList.add('open');
+    } else if (panel !== null) {
+      // The plus adds or takes the second rows in place, so it keeps its focus; a reaction only moves the pressed state.
+      if (was.picker.more !== picker.more) {
+        for (const node of panel.querySelectorAll('.xtra')) node.remove();
+        if (picker.more) for (const node of build(reactionButtons(row, state, QUICK_REACTIONS))) panel.appendChild(node);
+        panel.querySelector('.plus').setAttribute('aria-expanded', String(picker.more));
+      }
+      const current = reactionIn(state, row);
+      for (const node of panel.querySelectorAll('.emo-b')) {
+        if (!node.classList.contains('plus')) node.setAttribute('aria-pressed', String(node.textContent === current));
+      }
+      panel.classList.add('still');
+    }
+    if (panel !== null) placePicker(panel);
+  };
+  /** Draws the chip of each answer whose reaction changed, without drawing the list again. */
+  const syncChips = (was, state) => {
+    const newest = newestRaisRow(state.rows);
+    for (const row of state.rows) {
+      const reaction = reactionIn(state, row);
+      if (reaction === reactionIn(was, row)) continue;
+      const bubble = msgs.querySelector(`.ai[data-id="${String(row.id)}"]`);
+      if (bubble === null) continue;
+      const top = msgs.scrollTop;
+      const under = newest?.id === row.id;
+      // A short thread stands at its end by its first child's auto margin. An older answer keeps its place under the
+      // reader's hand, so that margin is pinned until the next full draw and what follows the answer gives way.
+      const first = msgs.firstElementChild;
+      if (!under && first !== null) first.style.marginTop = globalThis.getComputedStyle(first).marginTop;
+      // A pinned thread is measured with a full view of room at its end, so free space never hides what a chip takes and
+      // the room an earlier change left there is not counted.
+      const pinned = !under || first.style.marginTop !== '';
+      const end = msgs.lastElementChild;
+      if (pinned) end.style.marginBottom = `${msgs.clientHeight}px`;
+      const height = msgs.scrollHeight;
+      msgs.querySelector(`.rxs[data-id="${String(row.id)}"]`)?.remove();
+      if (reaction !== undefined) {
+        const [chip] = build([chipRow(row, reaction)]);
+        chip.querySelector('.rx').classList.add('pop');
+        const siblings = [...msgs.children];
+        msgs.insertBefore(chip, siblings[siblings.indexOf(bubble) + 1] ?? null);
+      }
+      // The newest answer's action row sits under the chip and stays where the finger is.
+      const want = under ? top + (msgs.scrollHeight - height) : top;
+      // A chip that goes at the end of the list leaves too little to scroll for the place to hold: what the place needs of
+      // that room stays.
+      if (pinned) {
+        const room = msgs.clientHeight - (msgs.scrollHeight - msgs.clientHeight - want);
+        end.style.marginBottom = room > 0 && want > 0 ? `${room}px` : '';
+        // With nothing left to scroll, the newest answer's action row is held from above.
+        if (want < 0) first.style.marginTop = `${(Number.parseFloat(first.style.marginTop) || 0) - want}px`;
+      }
+      msgs.scrollTop = want;
+    }
+  };
+
   const render = (state) => {
+    const was = drawn;
     // A copy confirmation only swaps icons: drawing the list again would replay the entry of a floating toolbar.
     const onlyCopied = drawn !== null && Object.keys(state).every((key) => key === 'copied' || key === 'anchor' || state[key] === drawn[key]);
     // Closing the More menu only takes the menu away: a redraw would drop the control that focus or a tap is heading to.
@@ -1430,6 +1665,17 @@ function boot() {
       syncCopied(state);
       return;
     }
+    // A picker or a reaction is patched in place: a redraw would replay the toolbar's entry and end a running reveal.
+    const changed = was === null ? [] : Object.keys(state).filter((key) => key !== 'anchor' && state[key] !== was[key]);
+    if ((changed.includes('picker') || changed.includes('reactions')) && changed.every((key) => ['picker', 'reactions', 'note'].includes(key))) {
+      // The chips go first: the picker then records where the list stands, so their scroll does not close it.
+      syncChips(was, state);
+      syncPicker(was, state);
+      syncNote(state, view(state, ctx()));
+      syncEnd();
+      fadeStamps();
+      return;
+    }
     const screen = view(state, ctx());
     const key = focusKey();
     const hadModalFocus = layer.contains(document.activeElement);
@@ -1442,6 +1688,14 @@ function boot() {
     clearSelPop();
     const animated = new Set();
     const liveAnswers = new Set();
+    // A reaction that arrives on a row already on screen pops; one read with the history just shows.
+    const popping = new Set();
+    if (was?.phase === 'ready' && state.phase === 'ready') {
+      state.rows.forEach((row, at) => {
+        const old = was.rows.find((item) => item.id === row.id) ?? (was.rows[at]?.local === true ? was.rows[at] : undefined);
+        if (old !== undefined && reactionIn(state, row) !== reactionIn(was, old)) popping.add(String(row.id));
+      });
+    }
     if (state.phase === 'loading') {
       baseline = true;
       prevRows = [];
@@ -1484,6 +1738,8 @@ function boot() {
     msgs.replaceChildren(...build(screen.msgs.nodes));
     // The mount allowlist has no aria-haspopup, so the More buttons get it here, after the tree is built.
     for (const more of msgs.querySelectorAll('[data-action="more"]')) more.setAttribute('aria-haspopup', 'menu');
+    for (const react of msgs.querySelectorAll('[data-action="react"]')) react.setAttribute('aria-haspopup', 'dialog');
+    for (const id of popping) msgs.querySelector(`.rxs[data-id="${id}"]`)?.querySelector('.rx')?.classList.add('pop');
     // The newest answer cannot be selected, so it is no Tab stop; the jump to latest still focuses it. The mount allows only tabindex 0.
     for (const node of msgs.querySelectorAll('.ai[data-id]')) if (node.dataset.action === undefined) node.setAttribute('tabindex', '-1');
     if (animated.size > 0) {
@@ -1530,6 +1786,11 @@ function boot() {
       syncLatest();
     } else syncEnd();
     fadeStamps();
+    const panel = openPanel();
+    if (panel !== null) {
+      if (was?.picker?.id === state.picker?.id) panel.classList.add('still');
+      placePicker(panel);
+    }
 
     if (state.draft !== null && state.draft !== restored) {
       restored = state.draft;
@@ -1619,6 +1880,7 @@ function boot() {
     if (top < lastScrollTop - 2 && msgs.scrollHeight - top - msgs.clientHeight > 2) finishReveal();
     lastScrollTop = top;
     fadeStamps();
+    if (chat.state.picker !== null && Math.abs(msgs.scrollTop - pickerTop) > 4) chat.closePicker();
     if (follow !== null) return;
     syncEnd();
     if (selPop !== null && selPop.node.isConnected) placeSelPop(selPop.node, selPop.range, selPop.bubble);
@@ -1633,6 +1895,7 @@ function boot() {
   });
   if (typeof globalThis.ResizeObserver === 'function') {
     new globalThis.ResizeObserver(() => {
+      msgs.firstElementChild?.style.removeProperty('margin-top');
       if (stuck) msgs.scrollTop = msgs.scrollHeight;
       syncLatest();
     }).observe(msgs);
@@ -1644,6 +1907,14 @@ function boot() {
     const active = document.activeElement;
     const onTrigger = active?.dataset?.action === 'more' && active.dataset.id === String(chat.state.menu);
     if (!onTrigger && !(active instanceof Element && active.closest('.moremenu') !== null)) chat.closeMenu();
+  };
+
+  /** Closes the picker once focus is neither in it nor on its React button. */
+  const closePickerLeftBehind = () => {
+    if (chat.state.picker === null) return;
+    const active = document.activeElement;
+    const onTrigger = active?.dataset?.action === 'react' && active.dataset.id === String(chat.state.picker.id);
+    if (!onTrigger && !(active instanceof Element && active.closest('.rxp') !== null)) chat.closePicker();
   };
 
   const act = async (target) => {
@@ -1663,7 +1934,24 @@ function boot() {
       // An opened menu takes focus on its first item, as a menu button does; a menu with only a disabled item leaves it on More.
       if (chat.state.menu !== null) menuItems()[0]?.focus({ preventScroll: true });
     }
-    else if (action === 'reply') {
+    else if (action === 'react') {
+      clearSelPop();
+      document.getSelection()?.removeAllRanges();
+      chat.togglePicker(id);
+      const options = pickerOptions();
+      (options.find((node) => node.getAttribute('aria-pressed') === 'true') ?? options[0])?.focus({ preventScroll: true });
+    } else if (action === 'react-pick') {
+      const inPicker = document.activeElement?.closest?.('.rxp') != null;
+      void chat.react(id, target.textContent);
+      if (inPicker) focusReact(id);
+    } else if (action === 'react-more') chat.toggleMoreReactions();
+    else if (action === 'react-chip') {
+      const onChip = document.activeElement === target;
+      const row = chat.state.rows.find((item) => String(item.id) === id);
+      if (row === undefined) return;
+      void chat.react(id, reactionIn(chat.state, row));
+      if (onChip) focusReact(id);
+    } else if (action === 'reply') {
       chat.startReply(id);
       text.focus();
     } else if (action === 'cancel-reply') {
@@ -1717,6 +2005,11 @@ function boot() {
     }
     if (origin.closest('.pick, .acts, .moremenu') !== null && origin.closest('button') === null) return;
     const target = origin.closest('[data-action]');
+    if (chat.state.picker !== null && origin.closest('.rxp') === null && target?.dataset.action !== 'react') {
+      chat.closePicker();
+      // As with the menu: a tap on a bubble only closes the picker.
+      if (target?.dataset.action === 'select') return;
+    }
     if (chat.state.menu !== null && (target === null || (target.dataset.action !== 'more' && target.closest('.moremenu') === null))) {
       chat.closeMenu();
       // A tap on a bubble only closes the menu; a tap on a control also runs it.
@@ -1744,6 +2037,14 @@ function boot() {
         if (inMenu || document.activeElement === document.body) focusTrigger(id);
         return;
       }
+      if (chat.state.picker !== null) {
+        const id = String(chat.state.picker.id);
+        const active = document.activeElement;
+        const inPicker = active instanceof Element && (active.closest('.rxp') !== null || active.dataset?.action === 'react');
+        chat.closePicker();
+        if (inPicker || document.activeElement === document.body) focusReact(id);
+        return;
+      }
       if (selPop !== null) {
         clearSelPop();
         document.getSelection()?.removeAllRanges();
@@ -1752,7 +2053,28 @@ function boot() {
     }
     // Tab moves focus after this event, so where it went is read once it has landed.
     if (event.key === 'Tab' && chat.state.menu !== null) window.setTimeout(closeMenuLeftBehind, 0);
+    if (event.key === 'Tab' && chat.state.picker !== null) window.setTimeout(closePickerLeftBehind, 0);
     const target = event.target;
+    // The picker moves with the arrow keys, Home and End, as a grid of its columns; an arrow on its React button enters it.
+    if (chat.state.picker !== null && ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key) && target instanceof globalThis.HTMLElement) {
+      const options = pickerOptions();
+      const at = options.indexOf(target);
+      const onTrigger = target.dataset.action === 'react' && target.dataset.id === String(chat.state.picker.id);
+      if (options.length > 0 && (at >= 0 || onTrigger)) {
+        event.preventDefault();
+        const steps = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -PICKER_COLUMNS, ArrowDown: PICKER_COLUMNS };
+        let next = 0;
+        if (event.key === 'End') next = options.length - 1;
+        else if (at >= 0 && event.key !== 'Home') {
+          next = at + steps[event.key];
+          // Sideways wraps around; up and down stop at the edge of the grid.
+          if (Math.abs(steps[event.key]) === 1) next = (next + options.length) % options.length;
+          else if (next < 0 || next >= options.length) next = at;
+        }
+        options[next].focus({ preventScroll: true });
+        return;
+      }
+    }
     // The More menu moves with the arrow keys, Home and End; ArrowDown on an open menu's More button enters it.
     if (chat.state.menu !== null && ['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key) && target instanceof globalThis.HTMLElement) {
       const items = menuItems();

@@ -67,6 +67,7 @@ function fakeApi(replies: { history?: ChatReply[]; send?: ChatReply[]; targets?:
       ),
     targets: () => ((calls.targets += 1), Promise.resolve(next('targets'))),
     post: (answerId, chatId) => (calls.post.push({ answerId, chatId }), Promise.resolve(next('post'))),
+    react: (messageId, emoji) => Promise.resolve(reply(200, { messageId, reaction: emoji })),
   };
   return { api, calls };
 }
@@ -206,6 +207,7 @@ describe('chat screen: history', () => {
       'clearHighlight',
       'clearNote',
       'closeMenu',
+      'closePicker',
       'closeSheet',
       'dropPage',
       'jumpTo',
@@ -216,6 +218,7 @@ describe('chat screen: history', () => {
       'openSheet',
       'pick',
       'post',
+      'react',
       'retry',
       'retryTargets',
       'select',
@@ -225,6 +228,8 @@ describe('chat screen: history', () => {
       'state',
       'subscribe',
       'toggleMenu',
+      'toggleMoreReactions',
+      'togglePicker',
     ]);
   });
 
@@ -288,21 +293,20 @@ describe('chat screen: toolbar', () => {
     return made.chat;
   }
 
-  it('shows Copy, Reply and More under the newest answer without a tap', async () => {
+  it('shows Copy, React, Reply and More under the newest answer without a tap', async () => {
     const chat = await ready();
 
-    expect(labels(view(chat.state, CTX).msgs.nodes)).toEqual(['Copy', 'Reply', 'More', 'Scroll to latest']);
+    expect(labels(view(chat.state, CTX).msgs.nodes)).toEqual(['Copy', 'React', 'Reply', 'More', 'Scroll to latest']);
     expect(withClass(view(chat.state, CTX).msgs.nodes, 'acts')).toHaveLength(1);
   });
 
-  it('offers Copy, Reply and More but no reaction button on an older answer shown on tap', async () => {
+  it('offers Copy, React, Reply and More on an older answer shown on tap', async () => {
     const chat = await withTwo();
 
     chat.select(2);
     const nodes = view(chat.state, CTX).msgs.nodes;
 
-    expect(withClass(nodes, 'pick').filter((node) => node.attrs?.class === 'pick on').map((node) => labels([node]))).toEqual([['Copy', 'Reply', 'More']]);
-    expect(labels(nodes).filter((label) => /react|smile|good|bad/i.test(label ?? ''))).toEqual([]);
+    expect(withClass(nodes, 'pick').filter((node) => node.attrs?.class === 'pick on').map((node) => labels([node]))).toEqual([['Copy', 'React', 'Reply', 'More']]);
   });
 
   it('offers Copy only on the reader’s own selected message', async () => {
