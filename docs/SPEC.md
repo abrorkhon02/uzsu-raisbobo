@@ -660,6 +660,13 @@ closed. The database refuses a summary page that names no chat or is marked as p
 and Post to chat refuses an answer shown on one. A summary asked in the asker's private
 chat, on Telegram or in the Mini App, always makes such a page; see "Cross-chat summaries".
 
+**Summaries in the chat history.** A row whose answer is shown on a summary page holds its neutral line in
+`markdown`. `POST /api/chat/history`, the first read and the `from` catch-up alike, adds `summary: true` with
+either `firstPart`, the first part of the page while it opens for the reader, or `closed: true`. The text is read
+from the page on every read (`src/summaries/summaryRows.ts`). A closed row shows "This answer isn’t available to
+you." without the page link. A page that closes leaves the `mark` of `POST /api/chat/changes` as it is, so an open
+chat takes the text off the screen at its next read of the history.
+
 **Staying current.** An open, visible chat shows what is asked, answered, edited, reacted to or forgotten elsewhere
 within about five seconds. `POST /api/chat/changes { initData }` returns an opaque `mark` of the newest state and
 `answering: true` while a turn of the private chat runs, from Telegram or the web; the page then shows the thinking
@@ -844,7 +851,9 @@ summary pages), `src/summaries/chatSummaries.ts` (target, roles, material) and
   (`I replied to you privately.`; `Start a private chat with me first, then ask again.`
   when the asker never started the bot). An ambiguous match asked in a group goes
   privately. A refusal is one plain line and never names a chat the asker may not read.
-  Lost access at the final check ends the turn silently.
+  Lost access at the final check ends the turn silently. The sending is `src/bot/summarySender.ts`.
+  For a summary asked in a group and sent privately, the page belongs to the group, so it closes with the
+  asker's standing there, and the neutral row is stored in the asker's private chat, where it answers no question.
 - Storage: the text of a summary, or of an answer drawn from one, is stored only in
   `answer_pages.markdown` of a page of kind `summary`. The chat row holds a neutral line
   (`Summary: <title>, <days>`, or `Answer about a chat summary`). When no page can be stored, the

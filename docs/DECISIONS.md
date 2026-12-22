@@ -531,3 +531,10 @@ Overrules: the rule that the bytes stay in memory only until the question is ans
 Decision: a person picks a role in the newcomers form, checked against the groups they are in; leadership roles are never picked. The menu of the Mini App lists the few Notion pages that matter for that role, each opens as a full page, and a page can start a thread.
 Why: owner, 2026-12-22, people should see the most important pages without having to ask for them.
 Status: idea approved, design not drawn, nothing built. Open: whether members may read listed pages that are not public, and who keeps the list of pages per role. It follows separate chats and threads.
+
+### D-077 2026-12-22 A chat summary asked in private is a page kept 30 days
+
+Decision: a chat summary asked in private is a page of kind `summary`, kept 30 days, and its text is stored nowhere else. An answer drawn from such a page is a summary page too. A rollback to older code applies the file rule to summary pages.
+Why: a summary holds other people's messages, so its text stays behind the page's access rule and leaves with the page.
+Status: built.
+Overrules: none.
