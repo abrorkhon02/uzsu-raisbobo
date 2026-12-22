@@ -4,8 +4,6 @@ import type { ConversationId } from '../store/types';
 import type { Pick } from '../text';
 import { STATUS_ROTATE_MS, type LiveStatusHandle, type StepEnd } from './liveStatus';
 
-/** The longest a running answer is shown as work, whatever became of it. */
-export const WORK_SHOWN_MS = 2 * 60 * 1000;
 /** The fewest steps shown as a list; under it only the verb is shown. */
 export const STEPS_SHOWN_FROM = 3;
 
@@ -47,8 +45,8 @@ const listed = (steps: Map<string, WorkStep>): WorkStep[] | undefined => (steps.
 
 /**
  * The answers being made now, by person and conversation, for the Mini App. Fed by the calls that feed the status
- * message in Telegram, with the same verbs. Held in memory only and never logged; an entry leaves with its turn, and is
- * shown for WORK_SHOWN_MS at most.
+ * message in Telegram, with the same verbs. Held in memory only and never logged; an entry is shown for as long as its
+ * turn runs, and leaves with the `stop` that ends every call to the model.
  */
 export class LiveWork {
   private readonly running = new Map<string, Work>();
@@ -60,14 +58,9 @@ export class LiveWork {
 
   /** The running answer of this person in this conversation, null when there is none to show. */
   of(userId: number, conversationId: ConversationId): ShownWork | null {
-    const key = keyOf(userId, conversationId);
-    const work = this.running.get(key);
+    const work = this.running.get(keyOf(userId, conversationId));
     if (work === undefined) return null;
     const now = this.clock().getTime();
-    if (now - work.startedAt >= WORK_SHOWN_MS) {
-      this.running.delete(key);
-      return null;
-    }
     const turns = Math.floor((now - work.since) / STATUS_ROTATE_MS);
     const steps = listed(work.steps);
     return {

@@ -2,8 +2,9 @@ import { describe, expect, it } from 'vitest';
 import type { Started } from '../helpers/chatWeb';
 import { text, tool, tools, type Call, type Step } from '../helpers/fakeModel';
 import { privateText } from '../helpers/telegram';
-import { TG } from '../helpers/harness';
-import { AMINA, answered, ask, BEK, BOAT, call, outcome, REFUSED, seed, start, TRIP } from '../helpers/webConversations';
+import { testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
+import type { MemoryStore } from '../helpers/memoryStore';
+import { AMINA, answered, ask, BEK, BOAT, call, outcome, REFUSED, remove, seed, start, TRIP } from '../helpers/webConversations';
 
 // What the Mini App learns of an answer still being made, over the HTTP routes the page calls.
 
@@ -97,7 +98,7 @@ describe('the work of a running answer', () => {
     expect(await changes(s)).toEqual({ mark: expect.any(String) as string });
   });
 
-  it('is shown for less than two minutes, however long the answer takes', async () => {
+  it('is shown for as long as the answer takes, past two minutes', async () => {
     const s = await start();
     const last = heldStep(text('All is well.'));
     s.h.model.script(last.step);
@@ -105,13 +106,12 @@ describe('the work of a running answer', () => {
     await last.arrived;
     const begun = s.h.now.value.getTime();
 
-    s.h.now.value = new Date(begun + 119_999);
+    s.h.now.value = new Date(begun + 9 * 60_000);
     expect((await changes(s)).work).toMatchObject({ startedAt: '2026-11-08T12:00:00.000Z' });
-    s.h.now.value = new Date(begun + 120_000);
-    expect(await changes(s)).toEqual({ answering: true, mark: expect.any(String) as string });
 
     last.release();
     await sent;
+    expect((await changes(s)).work).toBeUndefined();
   });
 
   it('lists steps from the third on, with the verb alone under it', async () => {
@@ -195,6 +195,84 @@ describe('the work of a running answer', () => {
     const logged = JSON.stringify(s.h.logs);
     expect(logged).toContain('chat_request');
     for (const words of ['regatta', 'Raisonating', 'Read a Linear task', 'startedAt']) expect(logged).not.toContain(words);
+  });
+});
+
+/** Every message row and answer record the store holds, as one text. */
+async function storedRows(h: Harness): Promise<string> {
+  const store = h.rawStore as MemoryStore;
+  const rows = usingPrisma() ? await testPrisma().chatMessage.findMany() : [...store.chatMessages.values(), ...store.chatAnswers.values()];
+  return JSON.stringify(rows, (_key, value: unknown) => (typeof value === 'bigint' ? String(value) : value));
+}
+
+describe('the steps the answer to a send brings', () => {
+  const stepsOf = (body: string): unknown => (JSON.parse(body) as { steps?: unknown }).steps;
+
+  it('are left out under three', async () => {
+    const s = await start();
+    s.h.model.script(tools(LOOK[0]!, LOOK[1]!), text('All is well.'));
+
+    const res = await ask(s, 'how is it going?');
+
+    expect(answered(res).answer?.markdown).toBe('All is well.');
+    expect(Object.keys(JSON.parse(res.body) as object).sort()).toEqual(['answer', 'question']);
+  });
+
+  it('carry the state each of three or more ended in', async () => {
+    const s = await start();
+    s.h.model.script(tools(LOOK[0]!, { name: 'get_issue', input: { identifier: 'OPS-999' } }, { name: 'set_due_date', input: { identifier: 'OPS-12', due_date: '2026-11-30' } }), text('Shall I go on?'));
+
+    const res = await ask(s, 'move it');
+
+    expect(res.status).toBe(200);
+    expect(stepsOf(res.body)).toEqual([
+      { id: '1', text: 'Look up Linear teams', state: 'done' },
+      { id: '2', text: 'Read a Linear task', state: 'failed', note: 'This did not work. The answer goes on without it.' },
+      { id: '3', text: 'Prepare a new due date', state: 'waiting_for_you' },
+    ]);
+  });
+
+  it('come again with a retry of the same send, which runs nothing twice', async () => {
+    const s = await start();
+    s.h.model.script(tools(...LOOK), text('All is well.'));
+    const first = await ask(s, 'how is it going?');
+
+    const retry = await ask(s, 'how is it going?');
+
+    const listed = [
+      { id: '1', text: 'Look up Linear teams', state: 'done' },
+      { id: '2', text: 'Read a Linear task', state: 'done' },
+      { id: '3', text: 'Look up people in Linear', state: 'done' },
+    ];
+    expect([stepsOf(first.body), stepsOf(retry.body)]).toEqual([listed, listed]);
+    expect(s.h.model.requests).toHaveLength(2);
+  });
+
+  it('are not part of a refusal', async () => {
+    const s = await start();
+    await seed(s.h);
+    const last = heldStep(text('All is well.'));
+    s.h.model.script(tools(...LOOK), last.step);
+    const sent = ask(s, 'how is it going?', { conversation: TRIP });
+    await last.arrived;
+    await remove(s.h, TRIP);
+
+    last.release();
+
+    expect(outcome(await sent)).toEqual(REFUSED);
+  });
+
+  it('are kept in no row and no log line', async () => {
+    const s = await start();
+    s.h.model.script(tools(...LOOK), text('All is well.'));
+
+    const res = await ask(s, 'how is it going?');
+
+    expect(stepsOf(res.body)).toHaveLength(3);
+    const kept = [await storedRows(s.h), JSON.stringify(s.h.logs), (await call(s, 'history', {})).body];
+    expect(kept[0]).toContain('All is well.');
+    expect(kept[1]).toContain('chat_request');
+    for (const where of kept) for (const words of ['Read a Linear task', '"steps"']) expect(where).not.toContain(words);
   });
 });
 

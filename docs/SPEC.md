@@ -701,8 +701,7 @@ asker only. `verb` is a line of the same rotation. `steps` lists the tool calls 
 never holds a word of the question or of what was found, a tool without one reads "Look something
 up", `state` is `waiting`, `running`, `done`, `failed` or `waiting_for_you` (the step posted a
 card), and a failed step has a fixed `note`. The work is held in memory only, is never logged,
-ends with the turn, and is shown for less than two minutes (`WORK_SHOWN_MS`) however long the
-answer takes.
+and is shown for as long as the turn runs, however long the answer takes.
 The response of `POST /api/chat/send` carries `steps`, the same list with the final states, when
 it has three or more; it comes from the turn's own status before that is dropped, is kept in
 memory only with the send that may be retried, and is neither stored nor logged.
