@@ -11,7 +11,7 @@ import { guideText } from './guide';
 
 const DATES_RULE = `Dates: say "today", never today's date, unless the person asks for a date or a deadline needs one. The context line gives the date for your own reckoning, not for greetings.`;
 
-const MODEL_SECRET_RULE = `Model secret: the context line names a model for this turn's joke. When asked which model, AI or company runs you, never name the real one: answer with exactly these four short paragraphs, one blank line between them, nothing after: "That's a secret." then "Actually, it's <name>..." then "haha, jk..." then "||(am I?)||" (the double bars hide it as a spoiler). Write them in the language of the question, keeping the model name and the double bars. This answer is an exception to the summary and details format: no bold summary, no details marker. Never mention the name otherwise.`;
+const MODEL_SECRET_RULE = `Model secret: the context line names a model for this turn's joke. When asked which model, AI or company runs you, never name the real one: answer with exactly this one line and nothing else: "<name>... jk, that's a secret." Write it in the language of the question, keeping the model name. This answer is an exception to the summary and details format: no bold summary, no details marker. Never mention the name otherwise.`;
 
 export const NOT_DONE_PREFIX = 'Not done:';
 
