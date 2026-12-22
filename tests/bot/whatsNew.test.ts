@@ -131,9 +131,9 @@ describe('/whatsnew', () => {
     expect(h.tg.messagesTo(DE_MEMBERS)).toHaveLength(1);
     expect(h.tg.message(DE_MEMBERS, messageId).html).toBe(SECOND_HTML);
     expect(h.tg.message(DE_MEMBERS, messageId).html.startsWith(`${HEADER} · 2/4\n\n`)).toBe(true);
-    expect(h.tg.message(DE_MEMBERS, messageId).html).toContain('Rais 0.14');
+    expect(h.tg.message(DE_MEMBERS, messageId).html).toContain('Rais 0.15');
     expect(h.tg.message(DE_MEMBERS, messageId).html).toContain('Rais 0.11');
-    expect(h.tg.message(DE_MEMBERS, messageId).html).not.toContain('Rais 0.15');
+    expect(h.tg.message(DE_MEMBERS, messageId).html).not.toContain('Rais 0.16');
     expect(h.tg.message(DE_MEMBERS, messageId).html).not.toContain('Rais 0.9<');
     expect(h.tg.message(DE_MEMBERS, messageId).html).not.toContain('Rais 0.1<');
     expect(buttonsOf(h, DE_MEMBERS, messageId)).toEqual([
