@@ -510,7 +510,7 @@ The open form, in an answer:
 
 - Every http or https address is a link: written with its scheme, as a Markdown link, or
   bare with a known ending (`geizhals.de/a`), which opens over https. `README.md`,
-  `main.py` and a missing space after a dot are no addresses.
+  `main.py`, `Node.js` and a missing space after a dot are no addresses.
 - An address holds only what a web address may hold: letters and digits of any script,
   ``-._~:/?#@!$&'*+,;=%`` and paired brackets. It ends at the first other character, a long
   dash included, and at the first bracket without its partner; sentence punctuation at its end
@@ -522,12 +522,18 @@ The open form, in an answer:
   message; past that a link is its label and its address, as text, and inert where Telegram
   would link something else.
 - Plain text has no tag, so an address is raw there only when it stands alone (after a space,
-  a line break or the start, opening brackets aside), ends surely for Telegram too and has a
-  host Telegram links. Otherwise it is inert.
+  a line break or the start, opening brackets aside), ends surely for Telegram too and holds
+  no `@`, no colon and no Telegram address after its host. Otherwise it is inert.
+- A message is cut before a label rather than between it and its address. Where the rule
+  makes a piece longer than Telegram's 4096 characters, the piece is cut again, shorter each
+  time, until all fit. Only a label too long for one message is divided; each part then
+  carries the address.
 - A dash (U+2010 to U+2013, never a long one) or an apostrophe (U+2019) between two letters or digits of a
   path, query or fragment belongs to the address and is written percent-encoded, except the
-  apostrophe before `s`, `da`, `dan`, `ga`, `ni` or `ning` (`…/a’s Seite`, `…/a’dan`), before
-  which the address ends. Such a character, a comma or a semicolon ends the address when another scheme, a Telegram address
+  apostrophe before `s`, `da`, `dan`, `ga`, `lar`, `ni` or `ning` (`…/a’s Seite`, `…/a’dan`), before
+  which the address ends. A straight apostrophe belongs to the address too, except before the same
+  Uzbek endings (`…/a'dan`); before `s` it stays (`…/Schindler's_List`). Such a dash or curly
+  apostrophe, a comma or a semicolon ends the address when another scheme, a Telegram address
   or an `@` handle follows it directly, and in a path also when a user name with an `@` does.
 - An address over 1900 characters, percent-encoded as the pages get it, is no link, a trusted
   site's too, in Telegram and in the Mini App alike.

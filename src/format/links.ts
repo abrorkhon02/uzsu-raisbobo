@@ -12,11 +12,11 @@ import { escapeAttribute, escapeText } from './html';
  * (`knownSite`) is followed by the address written out; the Mini App asks before it opens one
  * (`site/chat/assets/links.js`). An address in code stands exactly as written and is no link.
  *
- * Telegram's own detector is never relied on: every accepted address of an answer is an `<a href>` of its own. It ends at
+ * Telegram's own detector does not decide what an address is: every accepted address of an answer is an `<a href>` of its own. It ends at
  * the first character no web address holds, a long dash included (`addressEnd`). A host has two ordinary labels, no
  * underscore, and a character after it that reads as a dot, letter or digit refuses it. Past the 100 entities Telegram
  * keeps in a message a link is its label and address as text (`withinEntityLimit`). Where there is no tag, there and in
- * plain text, an address is raw only when it stands alone, ends surely and has a host Telegram links (`linksItself`);
+ * plain text, an address is raw only when it stands alone, ends surely and holds no handle or Telegram address (`linksItself`);
  * otherwise it is inert.
  *
  * Every other text (cards, reminders, summaries, mail and mail alerts; `unaskedPolicy`) keeps the closed form, which the
@@ -267,13 +267,15 @@ const NO_ADDRESS_CHAR = new RegExp(String.raw`^(?!${ADDRESS_CHAR}|[()[\]{}])`, '
 const MAX_LINK_CHARS = 1900;
 // A host ends at a comma, a semicolon, an apostrophe and an exclamation mark too.
 const HOST_RUN = new RegExp(String.raw`(?:https?:\/\/)?(?:(?![\/?#!',;])${ADDRESS_CHAR}){0,${MAX_LINK_CHARS + 1}}`, 'iuy');
-const PATH_RUN = new RegExp(`(?:(?![,;])${ADDRESS_CHAR}){1,${MAX_LINK_CHARS + 1}}`, 'uy');
+// The endings an Uzbek sentence hangs on a name with an apostrophe, straight or curly: they are no part of the address.
+const UZBEK_ENDING = String.raw`(?:da|dan|ga|lar|ni|ning)(?![\p{L}\p{N}])`;
+const PATH_RUN = new RegExp(`(?:(?![,;]|'${UZBEK_ENDING})${ADDRESS_CHAR}){1,${MAX_LINK_CHARS + 1}}`, 'uy');
 const USER_NAME = new RegExp(String.raw`(?:https?:\/\/)?(?:(?![\/?#@])${ADDRESS_CHAR}){0,${MAX_LINK_CHARS}}@`, 'iuy');
 /**
  * A dash or an apostrophe inside a word, which a page's name may hold ("Uzbekistan–Germany_relations"). Never a long dash,
- * nor the apostrophe before an ending of the sentence's own language ("…/a’s", "…/a’dan").
+ * nor the curly apostrophe before an ending of the sentence's own language ("…/a’s", "…/a’dan").
  */
-const INNER_DASH = /(?<=[\p{L}\p{N}\p{M}])(?:[\u2010-\u2013]|\u2019(?!(?:s|da|dan|ga|ni|ning)(?![\p{L}\p{N}])))(?=[\p{L}\p{N}])/uy;
+const INNER_DASH = new RegExp(String.raw`(?<=[\p{L}\p{N}\p{M}])(?:[\u2010-\u2013]|\u2019(?!s(?![\p{L}\p{N}])|${UZBEK_ENDING}))(?=[\p{L}\p{N}])`, 'uy');
 // What starts anew right after a comma, a semicolon or such a dash, with no space between them too: another scheme, a
 // Telegram address or a handle; in a path also a user name. Any other text there belongs to the address ("/a,b.html").
 const NEXT_START = /[a-z][a-z0-9+.-]*:\/\/|(?:javascript|data):|(?:[a-z0-9_-]+\.)*(?:t\.me|telegram\.(?:me|dog))(?![\p{L}\p{N}_-])|@/iuy;
@@ -567,15 +569,13 @@ interface FoundAddress extends OpenAddress {
 
 const ALONE = /(?<=(?:^|[\s\p{Z}])[([{<]*)/uy;
 /**
- * Whether Telegram is sure to link exactly this address by itself, for plain text, which has no tag for a link: nothing but
- * opening brackets stands between it and the space before it, it ends for Telegram too, and its host is one Telegram links.
- * Telegram leaves out one name that imitates its own, and a bare host with an ending it does not know: such an address holds
- * nothing that would come alive without its link.
+ * Whether an address may stand raw in plain text, which has no tag for a link: nothing but opening brackets stands between it
+ * and the space before it, it ends for Telegram too, and it holds nothing that would come alive on its own. Telegram does not
+ * link every address: it leaves out a name that imitates its own, and a bare host with an ending it does not know.
  */
-function linksItself(text: string, { from, to, url, written }: FoundAddress): boolean {
+function linksItself(text: string, { from, to, url }: FoundAddress): boolean {
   ALONE.lastIndex = from;
   if (!ALONE.test(text) || !endsForTelegram(text, to)) return false;
-  if (WRITTEN_SCHEME.test(written) && url.hostname !== 'teiegram.org') return true;
   return !/[@:]|t\.me|telegram\./i.test((url.pathname + url.search + url.hash).normalize('NFKC'));
 }
 
@@ -605,9 +605,9 @@ function schemeAddress(text: string, piece: Piece, policy: LinkPolicy): FoundAdd
 }
 
 // The last label of a host written without a scheme. Every country has two letters; those that are also a file name's
-// ending (main.py, README.md) are left out, and longer ones are named, so a file or a missing space is no link.
+// ending (main.py, README.md, Node.js) are left out, and longer ones are named, so a file or a missing space is no link.
 const BARE_ENDING =
-  /^(?:(?!(?:md|py|rb|rs|sh)$)[a-z]{2}|com|net|org|edu|gov|mil|int|info|biz|app|dev|xyz|page|site|website|online|shop|store|blog|cloud|tech|news|media|agency|academy|university|education|school|jobs|careers|travel|events|design|studio|digital|world|global|live|life|club|community|foundation|berlin|hamburg|koeln|cologne|bayern|ruhr|saarland|wien|london|scot|wales|museum|health|care|bank|finance|games|music|video|wiki|space|today|tools|software|systems|services|solutions|group|team|work|works|xn--[a-z0-9-]+)$/;
+  /^(?:(?!(?:js|md|py|rb|rs|sh|ts)$)[a-z]{2}|com|net|org|edu|gov|mil|int|info|biz|app|dev|xyz|page|site|website|online|shop|store|blog|cloud|tech|news|media|agency|academy|university|education|school|jobs|careers|travel|events|design|studio|digital|world|global|live|life|club|community|foundation|berlin|hamburg|koeln|cologne|bayern|ruhr|saarland|wien|london|scot|wales|museum|health|care|bank|finance|games|music|video|wiki|space|today|tools|software|systems|services|solutions|group|team|work|works|xn--[a-z0-9-]+)$/;
 
 /** The address without a scheme that a piece of an answer names ("geizhals.de/a"), opened over https, or null. One of our chats only with a policy. */
 function bareAddress(text: string, piece: Piece, policy?: LinkPolicy): FoundAddress | null {
@@ -710,7 +710,7 @@ function defangVisible(
     if (open !== undefined) {
       const named = schemeAddress(judged, piece, policy) ?? vouchedHost(judged, piece, policy) ?? bareAddress(judged, piece, policy);
       const found = named === null || open.inCode(named.from, named.to) ? null : named;
-      // Telegram is never trusted to read the address as it is meant: it is a written link, or in plain text beyond doubt one of its own.
+      // Telegram is not trusted to read the address as it is meant: it is a written link, or raw where reading it otherwise does no harm.
       const href = found !== null && WRITTEN_SCHEME.test(found.written) ? found.written : found?.url.href;
       if (found !== null && (linkHost === undefined || open.untagged(found.from) ? linksItself(text, found) : linkHost(found.from, found.to, href!))) {
         defangMentions(piece.at, found.from, text.length);
@@ -722,7 +722,7 @@ function defangVisible(
     } else {
       // Telegram reads an @ right before a host as a mention, so the rest is plain text, not one trusted link. It may also read
       // on across general punctuation, from the text before the piece too: all of that must be one trusted link as well.
-      if (chars[piece.at + start - 1] !== '@' && trustedFrom(piece.at + start, urlEnd) && trustedFrom(runStart, longestEnd)) {
+      if (chars[piece.at + start - 1] !== '@' && chars[runStart - 1] !== '@' && trustedFrom(piece.at + start, urlEnd) && trustedFrom(runStart, longestEnd)) {
         defangMentions(piece.at, piece.at + start, end);
         defangMentions(piece.at + stop, end);
         continue;
