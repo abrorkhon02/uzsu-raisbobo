@@ -815,7 +815,7 @@ function chipRow(row, emoji) {
   const name = REACTIONS.get(emoji);
   const face = el('span', { class: 'emo', 'aria-hidden': 'true' }, emoji);
   if (row.role === 'user') {
-    return el('div', { class: 'rxs end', 'data-id': String(row.id) }, el('span', { class: 'rx', role: 'img', 'aria-label': `Rais reacted with ${name}` }, face, el('span', { class: 'rxc' }, 'Rais')));
+    return el('div', { class: 'rxs end', 'data-id': String(row.id) }, el('span', { class: 'rx', role: 'img', 'aria-label': `Rais reacted with ${name}` }, face));
   }
   return el(
     'div',

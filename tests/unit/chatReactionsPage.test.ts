@@ -94,7 +94,7 @@ describe('chat reactions: chips', () => {
     const page = await open({ rows });
 
     expect(chips(page)).toEqual(['Rais reacted with heart', 'Reacted with thumbs up, remove']);
-    expect(list(page).querySelectorAll('.rx').map((node) => node.textContent)).toEqual(['❤️Rais', '👍1']);
+    expect(list(page).querySelectorAll('.rx').map((node) => node.textContent)).toEqual(['❤️', '👍1']);
   });
 
   it('shows no chip for an emoji that is not one of the reactions', async () => {

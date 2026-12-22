@@ -170,6 +170,7 @@ button.rx:active{transform:scale(.94)}
 .rx.on{box-shadow:0 0 0 1px var(--accent)}
 @media (hover:hover) and (pointer:fine){button.rx:hover{background:var(--box)}}
 .rx .emo{font-size:14px;line-height:18px}
+.rxs.end .rx{padding:0 8px}
 .rxc{font-variant-numeric:tabular-nums}
 .rx.pop{animation:rxpop .22s cubic-bezier(.34,1.56,.64,1) both}
 @keyframes rxpop{from{opacity:0;transform:scale(.82)}to{opacity:1;transform:scale(1)}}
