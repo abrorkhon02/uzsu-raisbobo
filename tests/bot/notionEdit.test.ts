@@ -518,8 +518,6 @@ describe('after a write', () => {
     expect(logLines(h, 'notion_write')).toMatchObject([{ kind: 'notion_create_page', pageId: 'created-page', outcome: 'done' }]);
   });
 
-  // Not fixed on this branch: the excerpt opens at the first place any word of the query stands, so a line added at the end
-  // of a long page is stored and ranked but never shown. Part B1 owns src/knowledge/index.ts; drop `.fails` when it lands.
   it('shows a question the line that was just added at the end of a long page', async () => {
     const { h, uk } = await world();
     const handbook = `Every UK event has a lead.\n${'Book the room and tell the team. '.repeat(60)}`;
