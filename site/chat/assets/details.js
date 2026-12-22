@@ -10,6 +10,7 @@ const FIELDS = ['name', 'email', 'position'];
 const LABELS = { name: 'Full name', email: 'Email', position: 'Position' };
 const EMPTY = { name: 'Enter your full name', email: 'Enter your email', position: 'Enter your position' };
 const BAD = { name: 'Check your name', email: 'Check this email address', position: 'Check your position' };
+const MAX_CHARS = 64;
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 /** How long "answering" stays before the Mini App closes back to the chat. */
 export const RETURN_MS = 2000;
@@ -25,7 +26,8 @@ export function problemOf(key, raw) {
   if (/\p{Cc}/u.test(value)) return BAD[key];
   if (key === 'email') return value.length <= 254 && EMAIL.test(value) ? '' : BAD.email;
   const length = [...value].length;
-  return length >= 2 && length <= 64 && !value.includes('@') ? '' : BAD[key];
+  if (length > MAX_CHARS) return `At most ${MAX_CHARS} characters`;
+  return length >= 2 && !value.includes('@') ? '' : BAD[key];
 }
 
 const isDetails = (body) => body !== null && typeof body === 'object' && FIELDS.every((key) => typeof body[key] === 'string') && typeof body.saved === 'boolean';
@@ -269,6 +271,8 @@ function boot() {
       (state.phase === 'answering' ? answering : done).querySelector('h1').focus({ preventScroll: true });
       if (state.phase === 'answering') returnTimer = window.setTimeout(closeApp, RETURN_MS);
     }
+    // Disabling the button for the save took the keyboard focus from it.
+    if (state.failed && !before.failed && document.activeElement === document.body) button.focus({ preventScroll: true });
     if (state.saves > before.saves) showToast();
     if (state.refused > before.refused) {
       const marked = FIELDS.filter((key) => key in state.errors);
