@@ -8,15 +8,15 @@ import { link, mount as mountTree, parseInline, readBlocks, takeSources, textOf 
 import { DRAFT_KEY, MAX_MESSAGE_ID, MAX_QUOTE_CHARS, MAX_TEXT_CHARS, MIN_MESSAGE_ID, PAGE_ID, STARTED_KEY, sessionStore, takeFollowUp } from './handoff.js?v=3732c1d73aec';
 import { bubbleFiles, fileRecord, goesAlong, HEIC, paintProgress, refusalLine, refusalOf, splitStored, uploadLine } from './files.js?v=54dca3ed000a';
 import { keyedList } from './list.js?v=a593b608618c';
-import { listMotion } from './motion.js?v=9143817615a9';
+import { listMotion } from './motion.js?v=3692245ce979';
 import { longTexts } from './fold.js?v=2e1d17eb7968';
 import { attachMenu, trayDrawing } from './attach.js?v=7c655e803d25';
-import { chatCalls, conversationStore } from './conversations.js?v=f1bed7d9679b';
-import { threadViews } from './thread.js?v=378509192e3d';
+import { chatCalls, conversationStore } from './conversations.js?v=4135633faaa0';
+import { threadViews } from './thread.js?v=0beae435b5d8';
 import { announcer, backSteps, pageHold } from './layers.js?v=0c31afa6e647';
-import { DELETE_FAILED, navigation } from './menu.js?v=777bfb020475';
+import { DELETE_FAILED, navigation } from './menu.js?v=978fed53fa0e';
 import { asksElsewhere, byAge, mergeRows, printed, watchChanges } from './sync.js?v=614a4d6f7f8a';
-import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=a2c23c4922a9';
+import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=097a5ca4396e';
 
 export { DRAFT_KEY, FOLLOWUP_KEY, FROM_CHAT_KEY, MAX_QUOTE_CHARS, STARTED_KEY, markFromChat, takeFollowUp } from './handoff.js?v=3732c1d73aec';
 export { icon } from './common.js?v=4c3843422647';
@@ -713,6 +713,7 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
       rows: [...rows, local],
       pending: { clientId, localId: local.id, text, ...spoken, ...(followUp === undefined ? {} : { pageId: followUp }), ...(reply === undefined ? {} : { reply }), ...waits },
       tray: [...returned, ...stay],
+      sealing: false,
       failed: null,
       draft: voice === undefined ? null : (typed ?? state.draft),
       selected: null,
@@ -755,9 +756,12 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
 
   /** Sends a recording, null when finishing it failed: its bubble shows at once, the words follow once Rais has heard it. */
   const sendVoice = async (recorded) => {
-    set({ sealing: false });
-    if (!canSend(state)) return;
-    if (recorded === null || recorded.blob.size === 0) return voiceNote('Nothing recorded');
+    // A recording that goes out gives the send back in the change that shows its bubble, so the list is drawn once.
+    if (!canSend({ ...state, sealing: false })) return set({ sealing: false });
+    if (recorded === null || recorded.blob.size === 0) {
+      set({ sealing: false });
+      return voiceNote('Nothing recorded');
+    }
     const { blob, type, seconds, bars: shape } = recorded;
     const clientId = newId();
     const voice = { key: `v-${clientId}`, url: urls.createObjectURL(blob), blob, type, seconds, bars: shape };
@@ -1953,7 +1957,7 @@ function boot() {
   });
   /** The chat a recording was made in, which is where it goes. */
   let recordingFor = null;
-  const player = voicePlayer({ root: msgs, voiceOf: (key) => chat.state.rows.find((row) => row.voice?.key === key)?.voice ?? null, blocked: () => recorder.running() });
+  const player = voicePlayer({ root: msgs, voiceOf: (key) => chat.state.rows.find((row) => row.voice?.key === key)?.voice ?? null, blocked: () => recorder.running(), reduced });
   const recorder = voiceComposer({
     nodes: recNodes,
     reduced,
@@ -2609,6 +2613,13 @@ function boot() {
     }
     // A picker or a reaction is patched in place: a redraw would replay the toolbar's entry and end a running reveal.
     const changed = was === null ? [] : Object.keys(state).filter((key) => key !== 'anchor' && state[key] !== was[key]);
+    // Holding the send for a recording changes what the composer's buttons take, and nothing in the list.
+    if (changed.length === 1 && changed[0] === 'sealing') {
+      syncSend();
+      add.disabled = chat.state.limit || chat.state.phase !== 'ready' || unnamed();
+      mic.disabled = unnamed();
+      return;
+    }
     // The tray is its own: drawing the list again for it would end a running reveal.
     if (changed.includes('tray') && changed.every((key) => ['tray', 'note'].includes(key))) {
       drawTray(state.tray);

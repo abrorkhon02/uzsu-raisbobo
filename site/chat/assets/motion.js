@@ -7,6 +7,10 @@ const SEND_MS = 280;
 const GONE_MS = 100;
 const CALM_MS = 120;
 const THINK = { delay: 120, duration: 200 };
+const GROW_MS = 200;
+const SHRINK_MS = 140;
+/** A transcript waits a moment, so the bubble above it has made room. */
+const LINE = { delay: 60, duration: 160 };
 /** What leaves the list and is seen going. */
 const LEAVING = '.acts, .think';
 
@@ -68,6 +72,7 @@ export function listMotion({ msgs, stage, field, reduced }) {
     const seen = ({ top, height }) => top < room && top + height > 0;
     const thought = [...before.values()].find(({ node }) => node.classList.contains('think') && node.parentNode === null);
     const shifts = new Map();
+    const lines = [];
     let answer = null;
     for (const [row, now] of after) {
       const was = before.get(row);
@@ -85,7 +90,8 @@ export function listMotion({ msgs, stage, field, reduced }) {
       }
       if (!seen(now)) continue;
       const { node } = now;
-      if (node.classList.contains('think')) {
+      if (node.classList.contains('tr')) lines.push([row, node]);
+      else if (node.classList.contains('think')) {
         if (calm) fade(node, { duration: CALM_MS });
         else {
           start(row, node, { y: 8, scale: 0.96 }, THINK);
@@ -100,6 +106,13 @@ export function listMotion({ msgs, stage, field, reduced }) {
         const y = sent ? field.getBoundingClientRect().bottom - msgs.getBoundingClientRect().top - now.top - now.height : 12;
         start(row, node, sent ? { y, scale: 0.96 } : { y }, { duration: sent ? SEND_MS : GLIDE_MS });
       }
+    }
+    // The words of a recording come in under its bubble and travel with it, so the two never cross.
+    for (const [row, node] of lines) {
+      const above = node.previousElementSibling;
+      const y = above === null ? 0 : (moves.get(rowOf(above))?.y ?? 0);
+      if (!calm) start(row, node, { y: y === 0 ? -6 : y }, { duration: GLIDE_MS });
+      fade(node, calm ? { duration: CALM_MS } : LINE);
     }
     // From the last one up, so the row a leaving node stood under is the next one still there.
     const all = [...before];
@@ -140,6 +153,64 @@ export function listMotion({ msgs, stage, field, reduced }) {
     shift(node) {
       for (const [row, move] of moves) if (row === node || move.node === node) return away(row).y;
       return 0;
+    },
+  };
+}
+
+/**
+ * The recording pill, which takes the place of the composer's pill: it grows out of the microphone, and goes by fading
+ * over the composer that is already back. A change under way is taken over from where it stands.
+ */
+export function pillMotion({ rec, wave, send, reduced }) {
+  let runs = [];
+  const moving = () => typeof rec.animate === 'function' && !reduced();
+  const play = (node, frames, timing) => {
+    const run = node.animate(frames, { easing: CURVE, fill: 'backwards', ...timing });
+    runs.push(run);
+    return run;
+  };
+  const settle = () => {
+    for (const run of runs) run.cancel();
+    runs = [];
+    rec.classList.remove('leaving');
+    rec.inert = false;
+    rec.removeAttribute('aria-hidden');
+  };
+  /** What slides in from the microphone's side: all but the bars and the send button. */
+  const rest = () => [...rec.children].filter((node) => node !== wave && node !== send);
+
+  return {
+    grow() {
+      settle();
+      rec.hidden = false;
+      if (!moving()) return;
+      const timing = { duration: GROW_MS };
+      play(send, [{ opacity: 0.5, transform: 'scale(.7)', offset: 0 }], timing);
+      play(wave, [{ opacity: 0, transform: 'scaleX(.2)' }, { opacity: 1, transform: 'scaleX(1)' }], timing);
+      for (const node of rest()) play(node, [{ opacity: 0, transform: 'translateX(24px)' }, { opacity: 1, transform: 'translateX(0)' }], timing);
+    },
+    /** `shrink` for a recording that is dropped; one that is sent only fades, as its bubble rises from the pill. */
+    leave({ shrink }) {
+      if (rec.hidden) return;
+      if (!moving()) {
+        settle();
+        rec.hidden = true;
+        return;
+      }
+      rec.classList.add('leaving');
+      rec.inert = true;
+      rec.setAttribute('aria-hidden', 'true');
+      const ms = shrink ? SHRINK_MS : GONE_MS;
+      // What is in the pill goes first and the pill itself after it, so two texts are never read over each other.
+      const first = { duration: ms / 2, fill: 'forwards' };
+      // One frame each, so they set out from where the growth has them.
+      play(wave, [shrink ? { opacity: 0, transform: 'scaleX(.2)' } : { opacity: 0 }], first);
+      play(send, [{ opacity: 0 }], first);
+      for (const node of rest()) play(node, [shrink ? { opacity: 0, transform: 'translateX(24px)' } : { opacity: 0 }], first);
+      play(rec, [{ opacity: 1 }, { opacity: 1, offset: 0.5 }, { opacity: 0 }], { duration: ms, easing: 'linear', fill: 'forwards' }).onfinish = () => {
+        rec.hidden = true;
+        settle();
+      };
     },
   };
 }

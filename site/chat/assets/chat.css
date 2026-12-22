@@ -358,10 +358,12 @@ p.note{position:absolute;z-index:6;left:0;right:0;bottom:100%;margin-inline:auto
 .pill.rec .go:disabled{opacity:.4;cursor:default;transform:none}
 .rtime{flex:none;display:inline-flex;align-items:center;gap:6px;padding-left:2px;color:var(--text);font:500 15px/20px var(--sans);font-variant-numeric:tabular-nums}
 .rdot{display:block;width:8px;height:8px;border-radius:50%;background:var(--danger);animation:rdot 1s ease-in-out infinite}
-.stopped .rdot{animation:none}
+.stopped .rdot,.starting .rdot{animation:none}
+/* A recording pill on its way out lies over the composer's pill, which is back already. */
+.pill.rec.leaving{position:absolute;z-index:1;left:calc(var(--pad) - 4px);right:calc(var(--pad) - 4px);bottom:calc(var(--s2) + var(--safe));pointer-events:none}
 @keyframes rdot{0%,100%{opacity:.45}50%{opacity:1}}
-.rwave{flex:1;min-width:0;display:flex;align-items:center;justify-content:space-between;gap:2px;height:32px;padding-inline:var(--s2);overflow:hidden}
-.rwave i{flex:0 1 3px;min-width:2px;height:4px;transition:height .1s linear;border-radius:2px;background:color-mix(in srgb,var(--text) 62%,var(--surface))}
+.rwave{flex:1;min-width:0;transform-origin:100% 50%;display:flex;align-items:center;justify-content:space-between;gap:2px;height:32px;padding-inline:var(--s2);overflow:hidden}
+.rwave i{flex:0 1 3px;min-width:2px;height:28px;transform:scaleY(.143);transition:transform .1s linear;border-radius:2px;background:color-mix(in srgb,var(--text) 62%,var(--surface))}
 .me.voice{width:286px;max-width:82%;padding:8px 14px 8px 8px}
 .mrow>.me.voice{max-width:100%}
 .fl .me.voice{max-width:calc(100% - 28px)}
@@ -372,9 +374,12 @@ p.note{position:absolute;z-index:6;left:0;right:0;bottom:100%;margin-inline:auto
 .play{position:relative;padding:0;border:0;cursor:pointer;transition:transform .12s ease-out}
 .play::after{content:"";position:absolute;inset:-2px}
 .play:active{transform:scale(.97)}
+.play>svg{grid-area:1/1;transition:opacity .14s cubic-bezier(.2,.8,.2,1),transform .14s cubic-bezier(.2,.8,.2,1)}
+.play>svg+svg,.play.on>svg{opacity:0;transform:scale(.6)}
+.play.on>svg+svg{opacity:1;transform:none}
 .ui .play:focus-visible,.ui .vw:focus-visible{outline:2px solid #fff;outline-offset:2px}
 .vw{flex:1;min-width:0;display:flex;align-items:center;justify-content:space-between;gap:2px;height:28px;border-radius:4px;cursor:pointer}
-.vw i{flex:0 1 3px;min-width:1px;border-radius:2px;background:var(--you-ink);opacity:.92}
+.vw i{flex:0 1 3px;min-width:1px;border-radius:2px;background:var(--you-ink);opacity:.92;transition:opacity .12s linear}
 .vw i.b1{height:8px}
 .vw i.b2{height:12px}
 .vw i.b3{height:16px}
@@ -599,7 +604,7 @@ p.note{position:absolute;z-index:6;left:0;right:0;bottom:100%;margin-inline:auto
 
 @media (prefers-reduced-motion:reduce){
   .rdot{animation:none}
-  .play{transition:none}
+  .play,.play>svg,.vw i,.rwave i{transition:none}
   .fold:active{transform:none}
   .play:active{transform:none}
   .me.enter,.ai.enter{animation:msgFade .12s linear both}
