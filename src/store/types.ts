@@ -1154,7 +1154,7 @@ export interface Store extends ReminderStore {
    * Every edit adds one to the row's revision. True when a row changed.
    */
   editChatMessage(chatId: number, conversationId: ConversationId, messageId: number, text: string): Promise<boolean>;
-  /** The stored message, with `answerTier` when it is one of the bot's own answers. */
+  /** The stored message, with `answerTier` when it is one of the bot's own answers; null for one of a deleted conversation. */
   getChatMessage(chatId: number, conversationId: ConversationId, messageId: number): Promise<ChatMessageRecord | null>;
   /** The sources stored with the answer that was shown on this page in this chat, whichever conversation it stands in, not yet judged for a reader; none when its row is gone. */
   answerPageSources(chatId: number, pageId: string): Promise<StoredSource[]>;
@@ -1192,7 +1192,7 @@ export interface Store extends ReminderStore {
   /**
    * In one transaction: the card's action running -> done, then the fact,
    * inserted only while its source message is stored with the card's
-   * revision; without the source the action ends cancelled instead and
+   * revision, in a conversation that is not deleted; without the source the action ends cancelled instead and
    * nothing is saved. A card's action saves at most one fact.
    */
   saveFactForAction(save: ActionFactSave): Promise<ActionFactOutcome>;

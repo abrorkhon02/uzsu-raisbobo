@@ -101,7 +101,7 @@ describe('the conversation a call names', () => {
     expect([now[0] === trip, now[1] === boat, now[2] === main]).toEqual([false, true, true]);
   });
 
-  it('is dated by its newest message and seen up to it once its answer or its newest history is read', async () => {
+  it('is dated by its newest message and seen up to it once its newest history is read', async () => {
     const s = await start();
     await seed(s.h);
     s.h.now.value = new Date(s.h.now.value.getTime() + 60_000);
@@ -112,7 +112,9 @@ describe('the conversation a call names', () => {
     });
     answered(await ask(s, 'when?', { conversation: TRIP }));
     const answeredAt = new Date(asked.getTime() + 5_000);
-    expect(await conversation(s.h, TRIP)).toMatchObject({ lastMessageAt: answeredAt, seenAt: answeredAt });
+    expect(await conversation(s.h, TRIP)).toMatchObject({ lastMessageAt: answeredAt, seenAt: null });
+    await call(s, 'history', { conversation: TRIP });
+    expect((await conversation(s.h, TRIP)).seenAt).toEqual(answeredAt);
     const newer = new Date(answeredAt.getTime() + 60_000);
     await s.h.rawStore.touchConversation(AMINA, TRIP, newer);
     await call(s, 'history', { conversation: TRIP, before: { at: newer.toISOString(), id: 0 } });
@@ -937,6 +939,97 @@ describe('what one call asks Telegram', () => {
     }
     // Once for the call, once as the turn begins and once before the answer is stored.
     expect(counts).toEqual([3, 3]);
+  });
+});
+
+describe('a second thread for a page', () => {
+  const from = { new: 'thread', pageId: PAGE_ID };
+  const again = { ...from, clientId: 'client-0002' };
+  const rows = async (s: Started, id: string): Promise<string[]> => textsIn(s, id);
+
+  it('is the thread the person has: the question goes into it under its title', async () => {
+    const s = await start();
+    await s.h.rawStore.createAnswerPage(page(s.h));
+    s.h.model.script(text('Nilufar.'), text('Otabek.'));
+    const first = answered(await ask(s, 'who at night?', from)).conversation!;
+    expect(first).not.toHaveProperty('joined');
+    const second = answered(await ask(s, 'and by day?', again));
+    expect(second.conversation).toEqual({ id: first.id, kind: 'thread', title: 'Who runs the lighthouse?', joined: true });
+    expect(second.answer?.markdown).toBe('Otabek.');
+    expect(await rows(s, first.id)).toEqual(['who at night?', 'Nilufar.', 'and by day?', 'Otabek.']);
+    expect(await conversations(s.h)).toBe(1);
+  });
+
+  it('is answered once when the send that joined is repeated', async () => {
+    const s = await start();
+    await s.h.rawStore.createAnswerPage(page(s.h));
+    s.h.model.script(text('Nilufar.'), text('Otabek.'), text('never asked'));
+    const { id } = await started(s, 'who at night?', from);
+    const sent = answered(await ask(s, 'and by day?', again));
+    expect(answered(await ask(s, 'and by day?', again))).toEqual(sent);
+    expect(await rows(s, id)).toEqual(['who at night?', 'Nilufar.', 'and by day?', 'Otabek.']);
+    expect(s.h.model.requests).toHaveLength(2);
+  });
+
+  it('is refused when the send that joined is repeated after that thread is deleted', async () => {
+    const s = await start();
+    await s.h.rawStore.createAnswerPage(page(s.h));
+    s.h.model.script(text('Nilufar.'), text('Otabek.'), text('never asked'));
+    const { id } = await started(s, 'who at night?', from);
+    answered(await ask(s, 'and by day?', again));
+    expect((await call(s, 'delete', { conversation: id })).status).toBe(200);
+    expect(outcome(await ask(s, 'and by day?', again))).toEqual(REFUSED);
+    expect(s.h.model.requests).toHaveLength(2);
+  });
+
+  it('is a new one once the thread is deleted', async () => {
+    const s = await start();
+    await s.h.rawStore.createAnswerPage(page(s.h));
+    s.h.model.script(text('Nilufar.'), text('Otabek.'));
+    const { id } = await started(s, 'who at night?', from);
+    expect((await call(s, 'delete', { conversation: id })).status).toBe(200);
+    const next = await started(s, 'and by day?', again);
+    expect(next.id).not.toBe(id);
+    expect(next).not.toHaveProperty('joined');
+    expect(await rows(s, next.id)).toEqual(['and by day?', 'Otabek.']);
+  });
+
+  it('is a new one for another page', async () => {
+    const s = await start();
+    const other = 'Zzzz1234Efgh5678Ijkl_-';
+    await s.h.rawStore.createAnswerPage(page(s.h));
+    await s.h.rawStore.createAnswerPage(page(s.h, { id: other }));
+    s.h.model.script(text('Nilufar.'), text('Otabek.'));
+    const { id } = await started(s, 'who at night?', from);
+    const next = await started(s, 'and by day?', { ...again, pageId: other });
+    expect(next.id).not.toBe(id);
+    expect(await rows(s, next.id)).toEqual(['and by day?', 'Otabek.']);
+  });
+
+  it('is their own for another reader of the page', async () => {
+    const s = await start();
+    await s.h.rawStore.createAnswerPage(page(s.h, { chatId: GROUP_ID, posted: true }));
+    s.h.model.script(text('Nilufar.'), text('Otabek.'));
+    const { id } = await started(s, 'who at night?', from);
+    const theirs = await started(s, 'and by day?', again, BEK);
+    expect(theirs.id).not.toBe(id);
+    expect(theirs).not.toHaveProperty('joined');
+    expect(await textsIn(s, theirs.id, BEK)).toEqual(['and by day?', 'Otabek.']);
+    expect(await rows(s, id)).toEqual(['who at night?', 'Nilufar.']);
+  });
+
+  it.each([
+    ['names a message with another page', { messageId: MAIN_ROW + 1 }],
+    ['names a conversation that is not theirs', { conversation: BEKS }],
+  ])('is refused as a first one would be when it %s', async (_name, over) => {
+    const s = await start();
+    await seed(s.h);
+    await s.h.rawStore.createAnswerPage(page(s.h));
+    s.h.model.script(text('Nilufar.'), text('never asked'));
+    const { id } = await started(s, 'who at night?', from);
+    expect(outcome(await ask(s, 'and by day?', { ...again, ...over }))).toEqual(REFUSED);
+    expect(await rows(s, id)).toEqual(['who at night?', 'Nilufar.']);
+    expect(s.h.model.requests).toHaveLength(1);
   });
 });
 

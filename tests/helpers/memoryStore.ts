@@ -939,7 +939,7 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     const row = this.chatRow(chatId, conversationId, messageId);
     const answer = this.chatAnswers.get(key);
     return Promise.resolve(
-      row
+      row && !this.isDeleted(row.conversationId)
         ? {
             ...withoutQuote(row),
             ...(answer === undefined ? {} : { answerTier: answer.tier, answerRank: answer.rank, answerReplyTo: answer.replyTo, ...(answer.pageId === undefined ? {} : { answerPageId: answer.pageId }), ...(answer.originChatId === undefined ? {} : { answerOriginChatId: answer.originChatId }) }),
@@ -1072,7 +1072,7 @@ export class MemoryStore extends MemoryReminderStore implements Store {
       return Promise.reject(new Error('duplicate key value violates unique constraint "saved_facts_action_id_key"'));
     }
     const source = this.chatRow(save.fact.sourceChatId, save.sourceConversationId, save.fact.sourceMessageId);
-    if (!source || (source.revision ?? 0) !== save.sourceRevision || source.date < save.sourceSince) {
+    if (!source || this.isDeleted(source.conversationId) || (source.revision ?? 0) !== save.sourceRevision || source.date < save.sourceSince) {
       Object.assign(action, { state: 'cancelled', resolvedAt: save.now });
       return Promise.resolve('source_gone');
     }

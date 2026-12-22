@@ -59,7 +59,6 @@ export async function takeSlot(assistant: Pick<AnswerTurnDeps['assistant'], 'cla
 }
 
 /**
-/**
  * The earlier answer a follow-up question continues, an answer page or a short answer without one: quoted to the model
  * as context and the floor of the new answer's rank. A page made of the follow-up's answer carries its chats and its group on; after a
  * summary the answer is a summary too, and no quote of it is stored.

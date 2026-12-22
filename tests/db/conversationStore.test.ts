@@ -156,6 +156,28 @@ describe('the undo of a delete', () => {
 });
 
 describe('the undo of a thread’s delete', () => {
+  it('locks the thread before the one under it, as a removal from above does', async () => {
+    const nested = '22222222-2222-4222-8222-222222222222';
+    await put(null, 1, 'when?');
+    await answer(null, 2, 1, 'At noon.');
+    await store.createConversation(thread({ originMessageId: 2 }));
+    await put(THREAD, 3, 'sure?');
+    await answer(THREAD, 4, 3, 'Yes.');
+    await store.createConversation(thread({ id: nested, originMessageId: 4, parentConversationId: THREAD }));
+    await put(nested, 5, 'really?');
+    await store.deleteConversation(AMINA, THREAD, NOW);
+    let restored: Promise<boolean> | undefined;
+    await prisma.$transaction(async (tx) => {
+      // A removal holds the thread and goes on to the nested one, whose id sorts first.
+      await tx.$queryRaw`SELECT 1 FROM "conversations" WHERE "id" = ${THREAD}::uuid FOR UPDATE`;
+      restored = store.restoreConversation(AMINA, THREAD, new Date(0));
+      await waiting(1);
+      await tx.$queryRaw`SELECT 1 FROM "conversations" WHERE "id" = ${nested}::uuid FOR UPDATE NOWAIT`;
+    });
+    expect(await restored).toBe(true);
+    expect((await store.listConversations(AMINA, 5)).map((row) => row.id).sort()).toEqual([TRIP, nested, THREAD]);
+  });
+
   it('brings nothing back while the chat it started in is being deleted', async () => {
     await put(TRIP, 1, 'when?');
     await answer(TRIP, 2, 1, 'At noon.');
@@ -303,6 +325,30 @@ describe('the purge of old conversations', () => {
       expect(await purge()).toEqual({ conversations: 0, messages: 0, pages: 0 });
     });
     expect(await purge()).toEqual({ conversations: 2, messages: 2, pages: 0 });
+  });
+});
+
+describe('the purge of old pages', () => {
+  it('keeps a page a thread is being started on', async () => {
+    await put(null, 1, 'when?');
+    await answer(null, 2, 1, 'At noon.', PAGE);
+    await page(null);
+    let started: Promise<boolean> | undefined;
+    let purged: Promise<unknown> | undefined;
+    const undone = new Error('undone');
+    await prisma
+      .$transaction(async (tx) => {
+        // The start holds the page and then stops at the id of its conversation.
+        await tx.conversation.create({ data: { id: THREAD, userId: BigInt(AMINA), kind: 'chat', title: 'Other', createdAt: NOW, lastMessageAt: NOW } });
+        started = store.createConversation(thread({ originPageId: PAGE, originMessageId: 2 }));
+        await waiting(1);
+        purged = store.purgeAnswerPages(new Date(NOW.getTime() + 60_000), new Date(0), NOW);
+        await waiting(2);
+        throw undone;
+      })
+      .catch((error: unknown) => expect(error).toBe(undone));
+    expect([await started, await purged]).toEqual([true, { pages: 0, tombstones: 0 }]);
+    expect((await store.getAnswerPage(PAGE, AMINA))?.markdown).toBe('At noon.');
   });
 });
 

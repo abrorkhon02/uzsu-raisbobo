@@ -396,7 +396,11 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     prune(at);
     const current = standing(key, at);
     // A retry repeats the send it retries: in another conversation, naming another page, or none where one was named, or typing what was spoken, is a different request.
-    if (current !== undefined && (current.conversationId !== conversationId || current.pageId !== followedPage || current.voice !== voice || !sameReply(current.reply, reply))) return { kind: 'bad_request' };
+    if (current !== undefined && (current.conversationId !== conversationId || current.pageId !== followedPage || current.voice !== voice || !sameReply(current.reply, reply))) {
+      // A send that joined a thread deleted since now names another one; it is refused as any repeat of a deleted one.
+      const gone = current.conversationId !== null && (await answer.store.conversationDeleted(userId, current.conversationId));
+      return { kind: gone ? 'refused' : 'bad_request' };
+    }
     if (current?.removed === true) return { kind: 'refused' };
     const found = askedBy(userId, starts ? null : conversationId, conversationId, clientId, current, typed, fileIds, voice);
     const asked = found instanceof Promise ? await found : found;
@@ -426,6 +430,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     // it is taken back. A replay is a new read of a delivered answer, so it is judged against the page again here, and
     // refused without a write.
     const decided = followUp !== undefined && replayed === undefined && result.kind === 'answered';
+    let sources = result.kind === 'answered' ? (result.answer?.sources ?? []) : [];
     if (!decided) {
       // A replayed follow-up's page is judged first, so the rank read below is the last read and no lower one follows it.
       const pageOpen = followUp === undefined || replayed === undefined ? true : await followUp.stillOpen();
@@ -434,6 +439,8 @@ export function createChatApi(deps: ChatDeps): ChatApi {
         result.kind !== 'answered' || result.summary === undefined ? true : deps.delivery.summaryAllowed({ kind: 'summary', originId: userId, ...result.summary }),
       ]);
       if (!holds(tier.kind, result.rank) || !scoped || !pageOpen || followUp?.expired() === true) return refusal();
+      // Judged for its first reading by the turn; a page may have closed to its reader since.
+      if (replayed !== undefined && result.kind === 'answered' && result.answer !== null && tier.kind !== 'none') sources = await sourcesNow(userId, conversationId, tier.kind, result.answer.id);
     }
     // The refusal above is decided first: a turn that failed is a server error only for a caller who still holds its rank.
     if (result.kind === 'failed') throw result.error;
@@ -442,8 +449,6 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     // Over the daily cap: nothing was stored, so there is no question to show, only the limit.
     if (result.kind === 'limit') return { kind: 'ok', body: LIMIT_BODY };
     const answerRow = result.answer;
-    // The answer goes back to the person who asked for it, so it is not news to them in the list.
-    if (standsIn?.row !== undefined) await markSeen(userId, standsIn.row);
     return {
       kind: 'ok',
       body: {
@@ -457,10 +462,10 @@ export function createChatApi(deps: ChatDeps): ChatApi {
                 markdown: answerRow.markdown,
                 ...(answerRow.pageId === undefined ? {} : { pageId: answerRow.pageId }),
                 ...(answerRow.ofSummary === true ? { summary: true } : {}),
-                ...(answerRow.sources.length === 0 ? {} : { sources: answerRow.sources }),
+                ...(sources.length === 0 ? {} : { sources }),
               },
         ...(result.notice === undefined ? {} : { notice: result.notice }),
-        ...(start === undefined || conversationId === null ? {} : { conversation: { id: conversationId, kind: start.kind, title: start.title } }),
+        ...(start === undefined || conversationId === null ? {} : { conversation: { id: conversationId, kind: start.kind, title: start.title, ...('joined' in target ? { joined: true as const } : {}) } }),
         // Asked now and not at the turn: a replay comes later, when the files may be gone.
         ...(result.unanswered === true && fileIds.length > 0 && waiting.has(userId, fileIds) ? { filesKept: true } : {}),
         // The page offers the transcript as typed text; the server asks nothing again.
@@ -505,6 +510,17 @@ export function createChatApi(deps: ChatDeps): ChatApi {
       }),
     );
     return new Map(listed.flat());
+  };
+
+  /** The sources of one stored answer as a read of its conversation lists them now; a failed read costs the sources, never the answer. */
+  const sourcesNow = async (userId: number, conversationId: ConversationId, reader: Exclude<Tier['kind'], 'none'>, messageId: number): Promise<{ title: string; url: string }[]> => {
+    try {
+      const shown = await conversations.shownAnswer(userId, conversationId, reader, messageId);
+      return shown === null ? [] : ((await rowSources(userId, [shown.row], reader, newDecision(answer))).get(messageId) ?? []);
+    } catch (error) {
+      logError(answer.logger, error, 'replay_sources_failed');
+      return [];
+    }
   };
 
   const history = async (userId: number, body: Record<string, unknown>): Promise<ChatOutcome> => {

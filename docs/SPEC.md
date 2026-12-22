@@ -833,6 +833,11 @@ routes take them. Code: `src/web/conversations.ts`.
   forgotten, the title comes from the next one; with none left it is "New chat"
   until the next question. A title the person chose stays, and so does one taken
   from the question behind a thread's answer.
+  A person has one thread per answer page. A first send of a thread for a page
+  they have a thread of goes into that one, after every check a new thread
+  passes, and its answer carries `joined: true` in `conversation` with that
+  thread's title. Two first sends for one page under way at the same moment can
+  still start two.
   The conversation is stored together with its question. A first send that is refused,
   fails, is over the daily limit or waits for the details form leaves none.
 - The id follows from the person, the client id and what is started, so a retry
@@ -840,7 +845,9 @@ routes take them. Code: `src/web/conversations.ts`.
   the retry gets the common 403.
 - `history` of a conversation adds `conversation: { id, kind, title, parent?,
   pageId?, messageId?, origin? }`, `origin` being the Markdown of the answer a
-  thread started from. Reading the newest page marks the conversation as seen.
+  thread started from. Reading the newest page marks the conversation as seen; a
+  send does not, so an answer that came while its person was elsewhere is shown
+  as new.
 - A question reads the rows of its own conversation, and in a thread also the
   origin answer, never other rows of the chat that answer is in. A thread is a
   follow-up: the same tools, no files (400), a rank at least the origin's.
@@ -902,7 +909,7 @@ per 10 minutes per person.
 **Logs.** Logs carry ids, status and counts, never answer text, initData or
 tokens.
 
-**Follow-ups.** An answer page in the `answer` state shows a follow-up composer docked at the bottom, matching the Mini App chat's composer, with the placeholder "Ask a follow-up". Submitting 1 to 4000 trimmed characters stores `{ pageId, text }` in `sessionStorage` under `rais.followup` and opens `/app` with the Telegram launch hash; the question never goes into a URL or a log. The chat reads and removes that entry on boot and sends it as an ordinary message with the page id. The server checks the page fresh on every send, replays included: a missing page, a page past 30 days, or a reader who fails the page's access check gets the common 403. When allowed, the model receives the page's question and Markdown as the earlier answer the follow-up continues, and the stored question row stays the user's text only. The follow-up answer's rank is at least the page's required tier. In Telegram the page shows the WebApp back button: the chat marks the answer page it opens in `sessionStorage` under `rais.fromChat`, and the page returns to the chat through history when this visit carries that mark for its own page id, otherwise it replaces the location with `/app` and the launch hash. The footer under an answer reads "Kept until <date>".
+**Follow-ups.** An answer page in the `answer` state shows a follow-up composer docked at the bottom, matching the Mini App chat's composer, with the placeholder "Ask a follow-up". Submitting 1 to 4000 trimmed characters stores `{ pageId, text }` in `sessionStorage` under `rais.followup` and opens `/app` with the Telegram launch hash; the question never goes into a URL or a log. The chat reads and removes that entry on boot, opens the thread of that page and sends it there: into the thread the person has, named by `conversation`, else as the first send of a new one with `new: "thread"` and the page id. A group's reader starts their own thread. The server checks the page fresh on every send, replays included: a missing page, a page past 30 days, or a reader who fails the page's access check gets the common 403. When allowed, the model receives the page's question and Markdown as the earlier answer the follow-up continues, and the stored question row stays the user's text only. The follow-up answer's rank is at least the page's required tier. In Telegram the page shows the WebApp back button: the chat marks the answer page it opens in `sessionStorage` under `rais.fromChat`, and the page returns to the chat through history when this visit carries that mark for its own page id, otherwise it replaces the location with `/app` and the launch hash. The footer under an answer reads "Kept until <date>".
 
 **Reactions.** A message of the Mini App chat holds at most one emoji from one
 server list (`src/format/reactions.ts`): 👍 ❤️ 😂 🎉 🤔 🙏 🔥 👏 😍 😮 😢 👎 👀 💯 ✅ 🤝.

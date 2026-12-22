@@ -516,7 +516,7 @@ Overrules: the hand-over of page follow-ups to the main chat, once built.
 
 Decision: besides the main chat a person can start separate chats in the Mini App, each a completely new conversation with its own context. A thread is only the follow-up to one of Rais's answers. The main chat stays the private Telegram chat and is listed first as RaisBobo with his profile photo; the photo at the top of the menu stays. Separate chats are kept for 180 days after the last message, like threads, and count toward the same daily limits.
 Why: owner, 2026-12-22, people may want to concentrate on something else there, as in ChatGPT or Claude.
-Status: design approved (owner, 2026-12-22, "Yes, it's great. BUT, START ASAP"), being built at once instead of from 25 December.
+Status: design approved (owner, 2026-12-22, "Yes, it's great. BUT, START ASAP"); built, not released. Started at once instead of on 25 December.
 Overrules: the round-5 board where the top right button opens an empty thread and the menu says "Main chat".
 
 ### D-069 2026-12-22 Files sent in the Mini App are kept

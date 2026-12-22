@@ -932,7 +932,7 @@ export class PrismaStore extends PrismaReminderStore implements Store {
       if (above.some((row) => row.deleted)) return false;
       // Locked before their messages are read: a question withdrawn meanwhile leaves its conversation empty, which stays deleted.
       const taken = Prisma.sql`"user_id" = ${BigInt(userId)} AND "deleted_with" = ${id}::uuid AND "deleted_at" > ${deletedAfter}`;
-      await tx.$queryRaw`SELECT 1 FROM "conversations" WHERE ${taken} ORDER BY "id" FOR UPDATE`;
+      await downThreads(tx, userId, [id], taken, (level) => tx.$queryRaw`SELECT "id" FROM "conversations" WHERE ${taken} AND "id" = ANY(${level}::uuid[]) ORDER BY "id" FOR UPDATE`);
       const restored = await tx.$executeRaw`
         UPDATE "conversations" SET "deleted_at" = NULL, "deleted_with" = NULL
         WHERE ${taken} AND EXISTS (SELECT 1 FROM "chat_messages" m WHERE m."conversation_id" = "conversations"."id")`;
@@ -1013,7 +1013,9 @@ export class PrismaStore extends PrismaReminderStore implements Store {
 
   async getChatMessage(chatId: number, conversationId: ConversationId, messageId: number): Promise<ChatMessageRecord | null> {
     const rows = await this.prisma.$queryRaw<(ChatMessageRow & { tier: 'exec' | 'member' | null; answer_rank: AnswerRank | null; page_id: string | null; origin_chat_id: bigint | null; reply_to: number | null })[]>`
-      SELECT ${CHAT_MESSAGE_COLUMNS}, "tier", "answer_rank", "page_id", "origin_chat_id", "reply_to" FROM "chat_messages" WHERE "chat_id" = ${BigInt(chatId)} AND "message_id" = ${messageId} AND ${inConversation(chatId, conversationId)}`;
+      SELECT ${CHAT_MESSAGE_COLUMNS}, "tier", "answer_rank", "page_id", "origin_chat_id", "reply_to" FROM "chat_messages" m
+      WHERE "chat_id" = ${BigInt(chatId)} AND "message_id" = ${messageId} AND ${inConversation(chatId, conversationId)}
+        AND NOT EXISTS (SELECT 1 FROM "conversations" d WHERE d."id" = m."conversation_id" AND d."deleted_at" IS NOT NULL)`;
     const row = rows[0];
     if (!row) return null;
     return {
@@ -1147,13 +1149,16 @@ export class PrismaStore extends PrismaReminderStore implements Store {
     return this.prisma.$transaction(async (tx) => {
       const finished = await tx.pendingAction.updateMany({ where: { id: actionId, state: 'running' }, data: { state: 'done', resolvedAt: now } });
       if (finished.count !== 1) return 'not_running';
+      // Held until the commit, so a delete of the source's conversation comes wholly before the save and is seen, or after it.
+      const holder = rowConversation(fact.sourceChatId, sourceConversationId);
+      const stands = holder === null || (await lockConversation(tx, fact.sourceChatId, holder));
       // FOR SHARE holds the source row until the commit, so an edit or a forget racing the save either lands first
       // (and the revision check fails) or waits for the save.
       const inserted = await tx.$executeRaw`
         INSERT INTO "saved_facts" ("id", "action_id", "text", "saved_by", "source_chat_id", "source_message_id", "source_chat_title", "source_date", "saved_at", "visibility")
         SELECT ${randomUUID()}::uuid, ${actionId}::uuid, ${fact.text}, ${BigInt(fact.savedBy)}, ${BigInt(fact.sourceChatId)}, ${fact.sourceMessageId},
           ${fact.sourceChatTitle}, ${fact.sourceDate}, ${fact.savedAt}, ${fact.visibility}
-        WHERE EXISTS (
+        WHERE ${stands} AND EXISTS (
           SELECT 1 FROM "chat_messages"
           WHERE "chat_id" = ${BigInt(fact.sourceChatId)} AND "message_id" = ${fact.sourceMessageId}
             AND ${inConversation(fact.sourceChatId, sourceConversationId)}
@@ -1751,13 +1756,12 @@ export class PrismaStore extends PrismaReminderStore implements Store {
     return this.prisma.$transaction(async (tx) => {
       // The tombstones of this run are written after the old ones are pruned, so a fresh one can never be pruned by the same run.
       const tombstones = await tx.$executeRaw`DELETE FROM "answer_page_tombstones" WHERE "deleted_at" < ${tombstonesBefore}`;
-      const pages = await deletePages(
-        tx,
-        Prisma.sql`(p."created_at" < ${pagesBefore} AND (cardinality(p."source_chat_ids") > 0 OR NOT ${STARTED_A_THREAD}))
+      const due = Prisma.sql`((p."created_at" < ${pagesBefore} AND (cardinality(p."source_chat_ids") > 0 OR NOT ${STARTED_A_THREAD}))
           OR (p."conversation_id" IS NOT NULL AND p."created_at" < ${new Date(now.getTime() - PAGE_ROW_MS)} AND NOT ${STARTED_A_THREAD}
-            AND NOT EXISTS (SELECT 1 FROM "chat_messages" m WHERE m."conversation_id" = p."conversation_id" AND m."page_id" = p."id"))`,
-        now,
-      );
+            AND NOT EXISTS (SELECT 1 FROM "chat_messages" m WHERE m."conversation_id" = p."conversation_id" AND m."page_id" = p."id")))`;
+      // A thread being started holds its page. The delete looks for threads again under the lock, so it sees one stored meanwhile.
+      const held = await tx.$queryRaw<{ id: string }[]>`SELECT p."id" FROM "answer_pages" p WHERE ${due} ORDER BY p."id" FOR UPDATE`;
+      const pages = held.length === 0 ? 0 : await deletePages(tx, Prisma.sql`p."id" = ANY(${held.map((row) => row.id)}::varchar[]) AND ${due}`, now);
       return { pages, tombstones };
     });
   }
@@ -2241,9 +2245,10 @@ async function deletePages(tx: Prisma.TransactionClient, which: Prisma.Sql, now:
 
 // Locks of conversations. A turn holds its turn lock (KeyedLock, in this process) before any row lock; a delete, a
 // restore, a removal and a purge take row locks only, so they never wait for a running turn, whose late rows are refused
-// instead. Row locks go from a conversation to the threads under it, then to messages, then to pages; the purge
-// skips a conversation that is locked and takes it on its next run. In the main chat a removal holds its question, the
-// answers and their pages instead, before it looks for the threads under them.
+// instead. Row locks go from a conversation to the threads under it, level by level and by id within a level
+// (`downThreads`), then to messages, then to pages; the purge skips a conversation that is locked and takes it on its
+// next run. In the main chat a removal holds its question, the answers and their pages instead, before it looks for the
+// threads under them.
 
 /** Holds the person's standing conversation until the commit; false when there is none. */
 async function lockConversation(tx: Prisma.TransactionClient, userId: number, id: string): Promise<boolean> {
@@ -2278,28 +2283,37 @@ async function holdOrigin(tx: Prisma.TransactionClient, { userId, originPageId, 
 }
 
 /**
+ * Walks from these conversations of the person down to the threads under them, started in one of them or from a page of
+ * its answers, as far as `which` holds. `take` locks one level by id and returns the ids it took; everything that locks
+ * conversations with their threads goes this way, so no two of them wait for each other. All ids taken.
+ */
+async function downThreads(tx: Prisma.TransactionClient, userId: number, roots: readonly string[], which: Prisma.Sql, take: (level: string[]) => Promise<{ id: string }[]>): Promise<string[]> {
+  const taken: string[] = [];
+  let level = [...roots];
+  while (level.length > 0) {
+    const ids = (await take(level)).map((row) => row.id);
+    taken.push(...ids);
+    // Read after the lock above: a thread stored just before it is found, and none is stored under a deleted one.
+    const below = await tx.$queryRaw<{ id: string }[]>`
+      SELECT "id" FROM "conversations"
+      WHERE "user_id" = ${BigInt(userId)} AND "id" <> ALL(${taken}::uuid[]) AND ${which}
+        AND ("parent_conversation_id" = ANY(${ids}::uuid[]) OR "origin_page_id" IN (SELECT "id" FROM "answer_pages" WHERE "conversation_id" = ANY(${ids}::uuid[])))`;
+    level = below.map((row) => row.id);
+  }
+  return taken;
+}
+
+/**
  * Deletes these conversations of the person and, level by level, every thread under them: started in one of them or from
  * a page of its answers. `deletedWith` is the delete an undo names; with null nothing brings them back, one deleted
  * before included. The count of conversations taken.
  */
 async function deleteWithThreads(tx: Prisma.TransactionClient, userId: number, roots: readonly string[], deletedWith: string | null, now: Date): Promise<number> {
-  const taken: string[] = [];
-  const open = deletedWith === null ? Prisma.empty : Prisma.sql`AND "deleted_at" IS NULL`;
-  let level = [...roots];
-  while (level.length > 0) {
-    const marked = await tx.$queryRaw<{ id: string }[]>`
-      UPDATE "conversations" SET "deleted_at" = COALESCE("deleted_at", ${now}), "deleted_with" = ${deletedWith}::uuid
-      WHERE "id" IN (SELECT "id" FROM "conversations" WHERE "user_id" = ${BigInt(userId)} AND "id" = ANY(${level}::uuid[]) ${open} ORDER BY "id" FOR UPDATE)
-      RETURNING "id"`;
-    const ids = marked.map((row) => row.id);
-    taken.push(...ids);
-    // Read after the lock above: a thread stored just before it is found, and none is stored under a deleted one.
-    const below = await tx.$queryRaw<{ id: string }[]>`
-      SELECT "id" FROM "conversations"
-      WHERE "user_id" = ${BigInt(userId)} AND "id" <> ALL(${taken}::uuid[]) ${open}
-        AND ("parent_conversation_id" = ANY(${ids}::uuid[]) OR "origin_page_id" IN (SELECT "id" FROM "answer_pages" WHERE "conversation_id" = ANY(${ids}::uuid[])))`;
-    level = below.map((row) => row.id);
-  }
+  const open = deletedWith === null ? Prisma.sql`TRUE` : Prisma.sql`"deleted_at" IS NULL`;
+  const taken = await downThreads(tx, userId, roots, open, (level) => tx.$queryRaw`
+    UPDATE "conversations" SET "deleted_at" = COALESCE("deleted_at", ${now}), "deleted_with" = ${deletedWith}::uuid
+    WHERE "id" IN (SELECT "id" FROM "conversations" WHERE "user_id" = ${BigInt(userId)} AND "id" = ANY(${level}::uuid[]) AND ${open} ORDER BY "id" FOR UPDATE)
+    RETURNING "id"`);
   return taken.length;
 }
 

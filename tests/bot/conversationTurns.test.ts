@@ -1,7 +1,7 @@
 import { afterAll, afterEach, describe, expect, it } from 'vitest';
 import type { AccessRegister } from '../../src/accessRegister';
 import { answerTurn, SILENT_STATUS } from '../../src/bot/answerTurn';
-import { DO_IT_BUTTON, forgetStatus, SAVE_FOR_EXECS_BUTTON, saveStatus } from '../../src/copy';
+import { cardStatus, DO_IT_BUTTON, forgetStatus, SAVE_FOR_EXECS_BUTTON, saveStatus } from '../../src/copy';
 import { OLDER_MESSAGES, RECENT_MESSAGES } from '../../src/memory/chatMemory';
 import type { ConversationId } from '../../src/store/types';
 import { FORGET_NOT_FOUND, newTurnPings } from '../../src/tools/runner';
@@ -225,6 +225,26 @@ describe('a card about a private message', () => {
     expect(h.tg.message(AMINA, card(h).messageId).text).toContain(saveStatus.exec);
     const facts = await h.rawStore.searchSavedFacts({ terms: ['ferry'], match: 'all', membersOnly: false, limit: 5 });
     expect(facts.map((fact) => [fact.text, fact.sourceMessageId])).toEqual([['The ferry leaves at noon.', TRIP_ROW]]);
+  });
+
+  /** Asks in the trip for a save card, presses it after `before`, and gives the card's text and the facts then saved. */
+  async function pressedAfter(before: (h: Harness) => unknown): Promise<{ shown: string; facts: string[] }> {
+    const h = await harness();
+    h.model.script(tool('save_to_knowledge', { text: 'The ferry leaves at noon.', ref: `${AMINA}:${TRIP_ROW}` }), text('Card posted.'));
+    await ask(h, TRIP, 'save that');
+    await before(h);
+    await h.press(TG.amina, card(h), SAVE_FOR_EXECS_BUTTON);
+    const facts = await h.rawStore.searchSavedFacts({ terms: ['ferry'], match: 'all', membersOnly: false, limit: 5 });
+    return { shown: h.tg.message(AMINA, card(h).messageId).text, facts: facts.map((fact) => fact.text) };
+  }
+
+  it.each([
+    ['the conversation of its message is deleted', (h: Harness) => h.rawStore.deleteConversation(AMINA, TRIP, h.now.value)],
+    ['that conversation is deleted during the press', (h: Harness) => h.onStore('saveFactForAction', async () => void (await h.rawStore.deleteConversation(AMINA, TRIP, h.now.value)))],
+  ])('saves nothing and is cancelled once %s', async (_name, before) => {
+    const { shown, facts } = await pressedAfter(before);
+    expect(facts).toEqual([]);
+    expect(shown).toContain(cardStatus.cancelled);
   });
 
   it('is itself a row of the main chat, whatever conversation asked for it', async () => {

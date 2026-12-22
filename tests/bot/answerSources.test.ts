@@ -327,6 +327,25 @@ describe('sources in separate chats and threads', () => {
     expect(closed[0]).not.toHaveProperty('sources');
   });
 
+  it.each([
+    ['the main chat', {}],
+    ['a separate chat', { new: 'chat' }],
+  ])('are judged again for a member when a send to %s is repeated', async (_name, body) => {
+    const { h, port } = await start();
+    h.model.script(readBoth, text('It is free.\n---sources: page-open, page-fees---'));
+    const repeat = async () => (await asks(h, port, TG.member.id, { clientId: 'client-repeat', ...body })).answer;
+    const both = [{ title: 'Member guide', url: GUIDE }, { title: 'Fees', url: FEES }];
+    expect((await repeat()).sources).toEqual(both);
+    expect((await repeat()).sources).toEqual(both);
+
+    publish('page-open');
+    expect((await repeat()).sources).toEqual([{ title: 'Member guide', url: GUIDE }]);
+    publish();
+    const closed = await repeat();
+    expect(closed.markdown).toBe('It is free.');
+    expect(closed).not.toHaveProperty('sources');
+  });
+
   it('come with the short answer a thread follows, and go for a member once the page is closed to members', async () => {
     const { h, port } = await start();
     h.model.script(readGuide, text(GUIDE_ANSWER), text('At any time.'));

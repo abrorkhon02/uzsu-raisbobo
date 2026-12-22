@@ -204,6 +204,13 @@ const NAMED_FROM: [string, ConversationId, boolean][] = [
 const textOf = async (chatId: number, conversationId: ConversationId, messageId: number) => (await store.getChatMessage(chatId, conversationId, messageId))?.text ?? null;
 
 describe('one message named by its id', () => {
+  it('is not found while its conversation is deleted and is back after the undo', async () => {
+    await store.deleteConversation(AMINA, TRIP, NOW);
+    expect(await textOf(AMINA, TRIP, 3)).toBeNull();
+    await store.restoreConversation(AMINA, TRIP, ago(1));
+    expect(await textOf(AMINA, TRIP, 3)).toBe('budget trip question');
+  });
+
   it.each(NAMED_FROM)('from %s: read = %s', async (_from, conversationId, reached) => {
     expect((await memory.readable(exec(AMINA), AMINA, conversationId, AMINA, 3))?.text ?? null).toBe(reached ? 'budget trip question' : null);
   });

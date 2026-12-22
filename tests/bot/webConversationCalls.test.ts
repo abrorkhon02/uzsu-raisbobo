@@ -4,7 +4,8 @@ import { purgeAnswerPages } from '../../src/pages/answerPages';
 import type { ConversationId } from '../../src/store/types';
 import type { Started } from '../helpers/chatWeb';
 import { text, tool } from '../helpers/fakeModel';
-import { GROUP_ID, type Harness } from '../helpers/harness';
+import { GROUP_ID, testPrisma, usingPrisma, type Harness } from '../helpers/harness';
+import type { MemoryStore } from '../helpers/memoryStore';
 import { AMINA, answered, ask, BEK, BEKS, BOAT, BOAT_ROW, call, chat, DAY, exchange, GONE, MAIN_ROW, MEMBER, MEMBERS, outcome, page, PAGE_ID, open, REFUSED, REMOVED, seed, slow, start, textsIn, TRIP, TRIP_ROW, UNKNOWN } from '../helpers/webConversations';
 
 // The calls that keep a person's conversations, over their HTTP routes: the list, a title, delete and its undo, the
@@ -55,7 +56,13 @@ async function list(s: Started, userId = AMINA): Promise<Listed[]> {
 const listed = async (s: Started, userId = AMINA): Promise<string[]> => (await list(s, userId)).map((row) => row.id).sort();
 const titleOf = async (s: Started, id: string): Promise<string | undefined> => (await list(s)).find((row) => row.id === id)?.title;
 
-const stored = async (h: Harness, conversationId: ConversationId, messageId: number, chatId = AMINA): Promise<string | undefined> => (await h.rawStore.getChatMessage(chatId, conversationId, messageId))?.text;
+/** The text of a row as the table holds it, one of a deleted conversation included, which the store itself no longer returns. */
+async function stored(h: Harness, conversationId: ConversationId, messageId: number, chatId = AMINA): Promise<string | undefined> {
+  const row = usingPrisma()
+    ? await testPrisma().chatMessage.findFirst({ where: { chatId: BigInt(chatId), messageId } })
+    : (h.rawStore as MemoryStore).chatMessages.get(`${chatId}:${messageId}`);
+  return row?.conversationId === conversationId ? row.text : undefined;
+}
 
 const purgePages = (h: Harness) => purgeAnswerPages({ store: h.rawStore, logger: h.logger, clock: () => h.now.value });
 
@@ -125,11 +132,13 @@ describe('the list of conversations', () => {
     expect(await unread()).toBe(false);
   });
 
-  it('shows one as read after an answer its person waited for', async () => {
+  it('shows one as new after an answer until its history is read, waited for or not', async () => {
     const s = await start();
     await chat(s.h, TRIP, AMINA, 'Harbour trip');
     s.h.model.script(text('At noon.'));
     answered(await ask(s, 'when?', { conversation: TRIP }));
+    expect((await list(s))[0]!.unread).toBe(true);
+    await call(s, 'history', { conversation: TRIP });
     expect((await list(s))[0]!.unread).toBe(false);
   });
 

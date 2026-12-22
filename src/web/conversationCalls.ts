@@ -4,10 +4,7 @@ import { UNDO_MS } from '../memory/constants';
 import { newDecision } from '../pages/pageAccess';
 import type { Conversation } from '../store/types';
 import type { ChatOutcome } from './chat';
-import { isMessageId, parseConversation, type Conversations } from './conversations';
-
-/** The most conversations one list holds. */
-export const LIST_MAX = 200;
+import { isMessageId, LIST_MAX, parseConversation, type Conversations } from './conversations';
 
 export interface ConversationCallDeps {
   answer: Pick<AnswerTurnDeps, 'store' | 'access' | 'memory'>;

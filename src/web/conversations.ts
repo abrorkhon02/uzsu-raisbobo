@@ -7,6 +7,9 @@ import { isPageId } from '../pages/answerPages';
 import { inOriginGroup, newDecision, type Decision } from '../pages/pageAccess';
 import type { AnswerRank, ChatContextRow, ChatMessageRecord, Conversation, ConversationId } from '../store/types';
 
+/** The most conversations one list holds. */
+export const LIST_MAX = 200;
+
 /** Message ids are stored as 32-bit integers; the visibility read looks one id past the answer. */
 const MIN_MESSAGE_ID = -2147483648;
 const MAX_MESSAGE_ID = 2147483646;
@@ -46,6 +49,8 @@ export interface NewConversationTarget {
   origin?: FollowUpContext;
   /** On a thread: the question its answer replied to, shortened; unset when there is none, and under a summary page. */
   title?: string;
+  /** The thread of this page the person has already: the question goes into it, under the title it has. */
+  joined?: true;
 }
 
 /** One of the bot's own answers as its person's history shows it. */
@@ -94,7 +99,9 @@ export class Conversations {
   /**
    * The conversation a first question starts: a chat, or a thread from an answer named by its page, its message or both.
    * A page must open for the person now, whoever asked for it; an answer named by its message must be their own. The id follows from the person, the client id and what is started,
-   * so a send repeated at any time comes back to the conversation it started.
+   * so a send repeated at any time comes back to the conversation it started. A person has one thread per page: after all
+   * of these checks a first question for a page that has one goes into it. Two first questions under way at once can
+   * still start two.
    */
   async begin(userId: number, clientId: string, body: Record<string, unknown>, decision = this.decide()): Promise<NewConversationTarget | Closed | { kind: 'bad_request' }> {
     const { new: kind, conversation, pageId, messageId } = body;
@@ -127,7 +134,20 @@ export class Conversations {
       const asked = await this.ownQuestion(userId, parent.id, replyTo);
       title = asked === null ? undefined : titleOfStored(asked.text);
     }
-    return { id: idOf(pageId ?? null, messageId ?? null, parent.id), start, origin, ...(title === undefined ? {} : { title }) };
+    const id = idOf(pageId ?? null, messageId ?? null, parent.id);
+    const standing = originPageId === null ? undefined : await this.threadOfPage(userId, originPageId, id);
+    if (standing !== undefined) return { id: standing.id, start, origin, title: standing.title, joined: true };
+    return { id, start, origin, ...(title === undefined ? {} : { title }) };
+  }
+
+  /**
+   * The person's thread of this page for a send whose own id is `ownId` to join. None when that id stands or is deleted:
+   * the send is then a repeat of the one that started it.
+   */
+  private async threadOfPage(userId: number, pageId: string, ownId: string): Promise<Conversation | undefined> {
+    const { store } = this.answer;
+    if ((await store.getConversation(userId, ownId)) !== null || (await store.conversationDeleted(userId, ownId))) return undefined;
+    return (await store.listConversations(userId, LIST_MAX)).find((row) => row.kind === 'thread' && row.originPageId === pageId);
   }
 
   /**
