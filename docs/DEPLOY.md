@@ -557,6 +557,8 @@ Events worth knowing:
 | `model_call_failed` | The Messages API failed; the line carries the error class and status. 429 and 5xx get a friendly retry line. |
 | `membership_check_failed` | `getChatMember` failed; the person was treated as not allowed (fail closed). |
 | `membership_chat_unreachable` | Telegram refused a membership check because the bot is not in this access chat, the chat id is wrong, or the group moved to a new id. A warning with the group key, at most once an hour per chat; the person was treated as not allowed. |
+| `group_id_changed` | A registered group became a supergroup and got a new Telegram id. The owner got a private message with both ids. By hand: replace the old id in `config/access.json` (groups and `memory.exclude`) and `.env`, move the rows of the old id if they are wanted (`chat_messages`, `group_memberships`, `chat_reminders`, `saved_facts`), then restart. A restart before that makes the bot leave the new group. |
+| `group_id_change_notice_failed` | The message about a changed group id did not go out; it is sent with Telegram's second service message, or not at all. Look for `group_id_changed`. |
 | `card_post_failed`, `card_edit_failed` | A confirmation card could not be posted (the action was dropped) or edited. |
 | `pending_finish_failed`, `payload_clear_failed` | After a Linear change the outcome or the payload clearing could not be stored. The card still shows the outcome; a row left running is marked `interrupted` by the sweep after 5 minutes, and rows older than 48 hours are deleted by the sweep (a missed sweep keeps them longer). |
 | `access_lost` | The asker lost access while a question was being answered; the answer stopped with no further model call, typing or reply. |

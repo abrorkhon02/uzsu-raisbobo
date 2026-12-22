@@ -16,7 +16,7 @@ const REGISTER: AccessRegister = {
 
 const OWNER = TG.amina.id;
 const NEW_ID = -1001000000999;
-const LINE = 'The Telegram id of the group "Night Owls" (superheroes) changed to -1001000000999. The access register needs the new one.';
+const LINE = 'The Telegram id of the group "Night Owls" (superheroes) changed from -1001000000777 to -1001000000999. Replace the old id everywhere in config/access.json and .env, the excluded chats included, then restart me. After a restart without it I leave the new group.';
 
 let h: Harness;
 beforeEach(async () => {

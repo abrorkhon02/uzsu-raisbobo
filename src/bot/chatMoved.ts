@@ -47,7 +47,7 @@ export function chatMovedComposer(options: {
       if (first) logger.warn({ event: 'group_id_changed', group: group.key }, 'group id changed, the access register needs the new one');
       else if (!(await store.retryJobRun(key, clock()))) return;
       try {
-        if (ownerId !== null) await ctx.api.sendMessage(ownerId, groupIdChanged(chat.title ?? group.key, group.key, newId));
+        if (ownerId !== null) await ctx.api.sendMessage(ownerId, groupIdChanged(chat.title ?? group.key, group.key, group.chatId, newId));
       } catch (error) {
         await store.failJobRun(key);
         throw error;

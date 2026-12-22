@@ -25,8 +25,8 @@ export const OPEN_FULL_ANSWER_BUTTON = 'Open full answer';
 export const OPEN_IN_ADMIN = 'Open in admin';
 
 /** The private line to the owner when a registered group got a new Telegram id. */
-export const groupIdChanged = (name: string, key: string, newId: number): string =>
-  `The Telegram id of the group "${name}" (${key}) changed to ${newId}. The access register needs the new one.`;
+export const groupIdChanged = (name: string, key: string, oldId: number, newId: number): string =>
+  `The Telegram id of the group "${name}" (${key}) changed from ${oldId} to ${newId}. Replace the old id everywhere in config/access.json and .env, the excluded chats included, then restart me. After a restart without it I leave the new group.`;
 
 /** First line of every comment the bot writes in Linear for an add_comment action. */
 export const commentPrefix = (name: string): string => `RaisBobo, for ${name}:`;
