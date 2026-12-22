@@ -45,6 +45,9 @@ function dotenvNames(file: string): string[] {
     .flatMap((line) => /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*\S/.exec(line)?.[1] ?? []);
 }
 
+/** "lab" as a word of its own: rais_lab and lab-2 count, collab does not. */
+const LAB_NAME = /(^|[^a-z])lab([^a-z]|$)/i;
+
 /** A database on this machine with "lab" in its own name, or a refusal. The address is never part of the message. */
 export function checkDatabase(address: string): string {
   let url: URL;
@@ -54,7 +57,7 @@ export function checkDatabase(address: string): string {
     throw new LabRefused('databaseUrl is not a postgresql:// address');
   }
   if (!/^postgres(ql)?:$/.test(url.protocol)) throw new LabRefused('databaseUrl is not a postgresql:// address');
-  if (!decodeURIComponent(url.pathname.slice(1)).toLowerCase().includes('lab')) throw new LabRefused('the database name must contain "lab"');
+  if (!LAB_NAME.test(decodeURIComponent(url.pathname.slice(1)))) throw new LabRefused('the database name must contain "lab"');
   if (!LOCAL_HOSTS.has(url.hostname) || url.searchParams.has('host') || url.searchParams.has('hostaddr')) {
     throw new LabRefused('the database must be on this machine');
   }
@@ -77,7 +80,7 @@ export function loadSettings({ argv, env, root }: SettingsSource): LabSettings {
     else if (argv[at] === '--settings' && argv[at + 1] !== undefined) file = path.resolve(argv[(at += 1)]!);
     else throw new LabRefused('usage: npm run lab -- [--scripted] [--settings <file>]');
   }
-  const found = realSettings([...Object.keys(env).filter((name) => (env[name] ?? '') !== ''), ...dotenvNames(path.join(root, '.env'))]);
+  const found = realSettings([...Object.keys(env).filter((name) => (env[name] ?? '') !== ''), ...['.env', 'prisma/.env'].flatMap((file) => dotenvNames(path.join(root, file)))]);
   if (found.length > 0) throw new LabRefused(`settings of the real bot are present: ${[...new Set(found)].join(', ')}`);
 
   let raw: unknown;

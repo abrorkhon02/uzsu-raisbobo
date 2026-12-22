@@ -154,11 +154,11 @@ export function labCode(now: Date): CodeSource {
   };
   return {
     tree: (repo, prefix = '', budget) => {
-      spend(budget as never);
+      spend(budget);
       return Promise.resolve({ paths: Object.keys(filesOf(repo)).filter((path) => path.startsWith(prefix)), truncated: false });
     },
     read: (repo, path, fromLine = 1, toLine = 400, budget) => {
-      spend(budget as never);
+      spend(budget);
       const text = filesOf(repo)[path];
       if (text === undefined) return Promise.resolve(null);
       const lines = text.split('\n');
@@ -166,12 +166,12 @@ export function labCode(now: Date): CodeSource {
       return Promise.resolve({ text: lines.slice(fromLine - 1, last).join('\n'), fromLine, toLine: last, totalLines: lines.length, truncated: last < lines.length });
     },
     search: (repo, query, budget) => {
-      spend(budget as never);
+      spend(budget);
       const wanted = query.toLowerCase().split(/\s+/);
       return Promise.resolve({ hits: Object.entries(filesOf(repo)).filter(([path, text]) => wanted.some((word) => `${path} ${text}`.toLowerCase().includes(word))).map(([path]) => ({ path })), fallback: false });
     },
     recent: (_repo, _path, budget) => {
-      spend(budget as never);
+      spend(budget);
       return Promise.resolve([{ sha: 'aaaaaaa1', date: ago(now, 2).toISOString(), message: 'Accept the previous code for slow phones' }]);
     },
   };

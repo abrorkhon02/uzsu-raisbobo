@@ -1,0 +1,170 @@
+import { randomBytes } from 'node:crypto';
+import { allowedUpdates, createApp } from '../src/app';
+import { createBriefBuilder } from '../src/brief/build';
+import { CHAT_REMINDER_TICK_MS, runChatReminderTick } from '../src/chatReminders';
+import { systemClock } from '../src/clock';
+import { syncPrivateMenus } from '../src/commandMenu';
+import { createHealthChecker } from '../src/health/checks';
+import { KnowledgeIndex } from '../src/knowledge/index';
+import { logError, type Logger } from '../src/logger';
+import type { Mailbox } from '../src/mail/config';
+import { anthropicModelClient, type ModelClient } from '../src/model/client';
+import { buildKeyterms, elevenLabsTranscriber, type Transcriber } from '../src/model/transcribe';
+import { syncKnowledge } from '../src/notion/sync';
+import { scheduleEvery } from '../src/scheduler';
+import { PrismaStore } from '../src/store/prismaStore';
+import { runStructureRolesTick } from '../src/structure/roles';
+import { randomPick } from '../src/text';
+import { startWebServer } from '../src/web/server';
+import { FakeGoogle, testSettings } from '../tests/helpers/fakeGoogle';
+import { limitedModel, limitedTranscriber } from './budget';
+import { openEmptyDatabase } from './database';
+import { networkGuarded } from './network';
+import { startLabPage } from './page';
+import { scriptedModel, scriptedTranscriber } from './scripted';
+import { LabRefused, type LabSettings } from './settings';
+import { LabTelegram } from './telegram';
+import { CHATS, lab, LAB_ALLOWLIST, LAB_GROUPS, LAB_PEOPLE, labRegister } from './world/people';
+import { seedWorld } from './world/seed';
+import { LAB_REPOS, labCode, labGitHub, labMail, LabNotion } from './world/services';
+import { labLinear } from './world/tasks';
+
+/** Invented, and good for the lab's own Telegram only. */
+const LAB_TOKEN = '910000:LAB-not-a-telegram-token';
+const LAB_BOT = { id: 910000, name: 'Rais Lab', username: 'rais_lab_bot' };
+const RECORDINGS_PER_RUN = 20;
+const SWEEP_MS = 60_000;
+/** The real bot reads Notion every two hours; a tester who changed a page looks for it right away. */
+const KNOWLEDGE_MS = 60_000;
+
+export interface Lab {
+  /** The front page. */
+  address: string;
+  /** The stand-in for Telegram: what people do there and what the bot sent. */
+  telegram: LabTelegram;
+  stop: () => Promise<void>;
+}
+
+/** The real app and web server around the invented world. The process has to run under lab/preload.cjs. */
+export async function startLab(settings: LabSettings, logger: Logger): Promise<Lab> {
+  if (!networkGuarded()) throw new LabRefused('the network guard is not in place; start with npm run lab');
+  const now = new Date();
+  const prisma = await openEmptyDatabase(settings.databaseUrl);
+  const store = new PrismaStore(prisma);
+  const recordedMicroUsd = async (): Promise<number> => (await store.costSince(now, 'exec')) + (await store.costSince(now, 'member'));
+  const model: ModelClient =
+    settings.anthropicKey === null ? scriptedModel : limitedModel(anthropicModelClient(settings.anthropicKey), { limitUsd: settings.limitUsd, recordedMicroUsd });
+  const transcriber: Transcriber =
+    settings.speechKey === null ? scriptedTranscriber : elevenLabsTranscriber(settings.speechKey, { keyterms: buildKeyterms(LAB_PEOPLE.map((person) => person.name)), logger });
+
+  const telegram = new LabTelegram({ token: LAB_TOKEN, bot: LAB_BOT, accounts: LAB_PEOPLE, groups: LAB_GROUPS });
+  const telegramPort = await telegram.listen(settings.telegramPort);
+  const linear = labLinear(now);
+  const google = new FakeGoogle();
+  const notionSources = (['DE', 'UK'] as const).map((workspace) => ({ workspace, notion: new LabNotion(workspace, now) }));
+  const knowledgeIndex = new KnowledgeIndex(notionSources.map((source) => source.workspace));
+  const mail = labMail(now);
+  const appHost = `127.0.0.1:${settings.appPort}`;
+  const calendar = testSettings({ port: settings.appPort, key: randomBytes(32), publicOrigin: `http://${appHost}`, adminTelegramId: lab('anora').id, accountEmail: 'rais@lab.example' });
+  await seedWorld({ store, telegram, linear, google, calendar, logger, now });
+
+  const register = labRegister();
+  const mailboxes: Mailbox[] = [
+    { label: 'INFO', address: 'info@lab.example', imap: { host: 'mail.lab.example', port: 993, user: 'info@lab.example', passwordEnv: 'MAIL_PASSWORD_INFO' }, readers: [lab('anora').id, lab('jahon').id], confidential: true },
+  ];
+  const brief = createBriefBuilder({
+    linear,
+    github: labGitHub(now),
+    repos: [...LAB_REPOS],
+    health: createHealthChecker({ urls: [], files: [] }),
+    pick: randomPick,
+    mail: { access: { mailboxesFor: (askerId, chat) => app.mailAccess!.mailboxesFor(askerId, chat) }, clientFor: () => mail },
+  });
+  const app = createApp({
+    ideasOwner: lab('anora').id,
+    token: LAB_TOKEN,
+    apiRoot: `http://127.0.0.1:${telegramPort}`,
+    store,
+    logger,
+    groupChatId: CHATS.leadership,
+    people: LAB_ALLOWLIST,
+    knowledge: null,
+    memberKnowledge: null,
+    notion: true,
+    knowledgeIndex,
+    notionSources,
+    model,
+    linear,
+    code: { source: labCode(now), repos: [...LAB_REPOS] },
+    brief,
+    register,
+    transcribe: limitedTranscriber(transcriber, RECORDINGS_PER_RUN),
+    fetchFile: telegram.fetchFile,
+    mailboxes,
+    mailClientFor: () => mail,
+    reminders: {
+      departments: {
+        chatId: CHATS.leadership,
+        departments: [
+          { key: 'operations', name: 'Operations', emoji: '🛠', topicId: 2, members: [lab('bahrom').email, lab('anora').email] },
+          { key: 'it', name: 'IT', emoji: '💻', topicId: 3, members: [lab('jahon').email, lab('sardor').email] },
+        ],
+      },
+      doneStateName: 'In Review',
+      reminderHour: 9,
+    },
+    calendar: { settings: calendar, fetch: google.fetch },
+    pages: { origin: appHost, shortName: 'app' },
+  });
+
+  await store.releaseInterruptedJobRuns();
+  const readNotion = async (): Promise<void> => {
+    for (const { workspace, notion } of notionSources) await syncKnowledge({ workspace, notion, store, clock: systemClock, logger, index: knowledgeIndex });
+    knowledgeIndex.load(await store.listKnowledgePages());
+  };
+  await readNotion();
+  await app.recover();
+  await app.bot.init();
+  void app.reminders?.syncProfile().catch((error: unknown) => logError(logger, error, 'command_sync_failed'));
+  void syncPrivateMenus(app.bot.api, logger, { exec: register.exec, brief: register.brief, reminders: true, ideasOwner: lab('anora').id, calendarAdmin: calendar.adminTelegramId }).catch((error: unknown) => logError(logger, error, 'command_sync_failed'));
+
+  const web = await app.details.servedBy(() =>
+    startWebServer({
+      port: settings.appPort,
+      logger,
+      calendar: app.calendar,
+      pages: { store, access: app.access, reads: app.answerDeps.memory, botToken: LAB_TOKEN },
+      chat: { answer: { ...app.answerDeps, botUsername: () => app.bot.botInfo.username }, delivery: app.delivery, botToken: LAB_TOKEN },
+    }),
+  );
+  if (web === null) throw new LabRefused('appPort is taken');
+  const page = await startLabPage({ port: settings.labPort, appAddress: `http://127.0.0.1:${web.port}`, token: LAB_TOKEN });
+
+  const timers = [
+    scheduleEvery(logger, 'sweep', SWEEP_MS, () => app.sweep(), { runNow: true }),
+    scheduleEvery(logger, 'knowledge_sync', KNOWLEDGE_MS, readNotion),
+    scheduleEvery(logger, 'reminders', 60_000, () => app.reminders!.service.runIfDue(), { runNow: true }),
+    scheduleEvery(logger, 'reminder_poll', 300_000, () => app.reminders!.poll(), { runNow: true }),
+    scheduleEvery(logger, 'chat_reminders', CHAT_REMINDER_TICK_MS, () => runChatReminderTick({ store, api: app.bot.api, logger, clock: systemClock, linkTargets: app.linkTargets }), { runNow: true }),
+  ];
+  const roles = runStructureRolesTick({ store, model, spend: app.spend, clock: systemClock, logger });
+  const polling = app.bot.start({ allowed_updates: [...allowedUpdates()] });
+  // A failed poll ends the lab instead of leaving it up without its bot.
+  polling.catch((error: unknown) => {
+    logError(logger, error, 'polling_failed');
+    process.exit(1);
+  });
+
+  return {
+    address: `http://127.0.0.1:${page.port}`,
+    telegram,
+    stop: async () => {
+      for (const stop of timers) stop();
+      await Promise.all([page.close(), web.close()]);
+      await app.shutdown();
+      await Promise.allSettled([polling, roles]);
+      await telegram.close();
+      await prisma.$disconnect();
+    },
+  };
+}

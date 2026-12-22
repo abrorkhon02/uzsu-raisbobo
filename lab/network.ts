@@ -3,7 +3,7 @@ import net from 'node:net';
 
 // The lab's network guard. fetch, node:http, node:https and every library on top of them open their connections through
 // net.Socket.connect, so the rule sits there: a connection goes to a host on the list or to one of the lab's own ports
-// on this machine, or it is refused before a name is looked up.
+// on this machine, or it is refused before a name is looked up. Servers are held to 127.0.0.1 in the same way.
 
 export const MODEL_HOST = 'api.anthropic.com';
 export const SPEECH_HOST = 'api.elevenlabs.io';
@@ -38,6 +38,12 @@ export function allowLocalPort(port: number): void {
   rules.ports.add(port);
 }
 
+/** Opens what the run's keys are for: nothing without a key, so nothing in a scripted run. */
+export function openOutside(keys: { anthropicKey: string | null; speechKey: string | null }): void {
+  if (keys.anthropicKey !== null) allowHost(MODEL_HOST);
+  if (keys.speechKey !== null) allowHost(SPEECH_HOST);
+}
+
 export function networkGuarded(): boolean {
   return rules.installed;
 }
@@ -69,7 +75,15 @@ export function installNetworkGuard(): void {
       return this;
     }
     return connect.apply(this, args);
-  } as typeof net.Socket.prototype.connect;
+  };
+  // Nothing in the lab is reachable from another machine: a server listens on 127.0.0.1 or not at all.
+  // eslint-disable-next-line @typescript-eslint/unbound-method -- called with its own receiver below
+  const listen = net.Server.prototype.listen as (...args: unknown[]) => net.Server;
+  net.Server.prototype.listen = function (this: net.Server, ...args: unknown[]): net.Server {
+    const target = targetOf(args);
+    if (typeof target.path === 'string' || target.host !== '127.0.0.1') throw new NetworkBlocked();
+    return listen.apply(this, args);
+  } as typeof net.Server.prototype.listen;
   dgram.Socket.prototype.send = () => {
     throw new NetworkBlocked();
   };
