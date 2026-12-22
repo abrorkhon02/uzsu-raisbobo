@@ -248,6 +248,26 @@ export const PATCH_NOTES: readonly PatchNote[] = [
       'Meeting invitations also find people by the name and email they gave in the form.',
     ],
   },
+  {
+    id: '2026-12-22-3',
+    version: '0.20',
+    date: '2026-12-22',
+    title: 'Use a Meet link you already have',
+    items: [
+      'Reply to a posted Google Meet link and ask Rais to put it in the calendar: the invitation leads to that room, not a new one.',
+      "The room's host decides who gets in.",
+    ],
+  },
+  {
+    id: '2026-12-22-4',
+    version: '0.21',
+    date: '2026-12-22',
+    title: 'Reactions in the chat',
+    items: [
+      'In the Rais chat you can put an emoji on any answer, and tap it again to take it off.',
+      'Now and then Rais puts one on your message too.',
+    ],
+  },
 ];
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] as const;

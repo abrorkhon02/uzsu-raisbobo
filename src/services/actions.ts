@@ -728,7 +728,7 @@ export class ActionService {
         let created;
         let activated;
         try {
-          created = await meetings.createEvent({ eventId: meeting.eventId, title: meeting.title, description: payload.description, startAt, endAt: meeting.endAt, invitees: payload.invitees });
+          created = await meetings.createEvent({ eventId: meeting.eventId, title: meeting.title, description: payload.description, startAt, endAt: meeting.endAt, invitees: payload.invitees, ...(payload.meetLink === undefined ? {} : { meetLink: payload.meetLink }) });
           // Activation and cleanup each need the row still pending: whichever conditional update wins decides.
           activated = await store.activateCalendarMeeting(meeting.id, created.meetLink);
         } catch (error) {

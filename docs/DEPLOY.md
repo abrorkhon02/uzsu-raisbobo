@@ -435,6 +435,12 @@ curl -si -X POST -H 'content-type: application/json' -d '{}' https://rais.studen
 
 `npm ci` keeps the dev dependencies, because the build needs TypeScript and `migrate deploy` needs the Prisma CLI.
 
+Rollback past the release that added `meet_link` to meetings (patch note 0.20): the previous build drops the link from an open meeting card and would create a new room on "Do it". Before the rollback, leave the open cards to expire (10 minutes), or expire their rows:
+
+```sql
+UPDATE pending_actions SET state = 'expired', resolved_at = now() WHERE state = 'pending' AND kind = 'meeting_create';
+```
+
 An upgrade that applies a migration stops the running bot before `npx prisma migrate deploy` and starts it again after the migration succeeded (`pm2 restart uzsu-raisbobo`), because a running older build can write rows back that the migration just reset.
 
 Every schema change is its own folder under `prisma/migrations`, and a migration file is never edited once applied. Prisma applies them in folder order:
