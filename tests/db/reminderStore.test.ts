@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import type { NewReminder, PersonRecord } from '../../src/reminders/types';
 import { PrismaStore } from '../../src/store/prismaStore';
+import { describeEmailChange } from '../helpers/emailChange';
 import { testPrisma, truncateAll } from '../helpers/harness';
 
 const prisma = testPrisma();
@@ -352,30 +353,6 @@ describe('honks', () => {
   });
 });
 
-describe('pings', () => {
-  const ping = (over: Partial<Parameters<typeof store.recordPing>[0]> = {}) => ({
-    groupChatId: -1001000000300,
-    groupMessageId: 50,
-    chatId: 7001,
-    messageId: 900,
-    sentAt: new Date('2026-10-28T08:00:00.000Z'),
-    ...over,
-  });
-
-  it('records the ping of a group message, replaces it, hands it out once and lists the old ones', async () => {
-    await store.recordPing(ping());
-    await store.recordPing(ping({ messageId: 901 }));
-    await store.recordPing(ping({ groupMessageId: 51, messageId: 902, sentAt: new Date('2026-10-29T08:00:00.000Z') }));
-
-    expect((await store.listPingsSentBefore(new Date('2026-10-29T00:00:00.000Z'))).map((p) => p.messageId)).toEqual([901]);
-    expect((await store.listPingsSentBefore(new Date('2026-10-30T00:00:00.000Z'))).map((p) => p.messageId)).toEqual([901, 902]);
-    expect(await store.takePing(-1001000000300, 50)).toEqual(ping({ messageId: 901 }));
-    expect(await store.takePing(-1001000000300, 50)).toBeNull();
-    expect(await store.takePing(-1001000000300, 99)).toBeNull();
-    expect(await prisma.ping.count()).toBe(1);
-  });
-});
-
 describe('pauses', () => {
   it('stores the end of a pause and clears it once, optionally only when it is still the expected instant', async () => {
     const owner = await person();
@@ -393,6 +370,8 @@ describe('pauses', () => {
     expect((await store.findPersonByEmail(owner.email))?.pausedUntil).toBeNull();
   });
 });
+
+describeEmailChange(() => Promise.resolve(store));
 
 describe('removing a person', () => {
   it('removes their reminders and mutes with them', async () => {

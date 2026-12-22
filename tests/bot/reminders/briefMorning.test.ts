@@ -5,6 +5,7 @@ import { briefJobKey, runBriefTick } from '../../../src/brief/schedule';
 import { sendBrief } from '../../../src/brief/send';
 import { WorkspaceLinearClient } from '../../../src/linear/workspaces';
 import { parsePeople } from '../../../src/people';
+import { findRecipient } from '../../../src/reminders/directory';
 import { snoozedForToday, unreachedNames } from '../../../src/reminders/morningBrief';
 import { RETRY_DELAY_MS } from '../../../src/reminders/reminders';
 import {
@@ -61,13 +62,13 @@ function briefTick(h: Harness, send?: () => Promise<void>, recipients: readonly 
   const linear = new WorkspaceLinearClient([{ label: WORKSPACE, client: h.linear }], { now: () => h.now.value.getTime() });
   const brief = createBriefBuilder({
     linear,
-    people,
+    reader: async (id) => findRecipient({ store, people, users: await linear.listUsers() }, id),
     github: null,
     repos: [],
     health: { run: () => Promise.resolve([]) },
     clock: () => h.now.value,
     pick: (variants) => variants[0]!,
-    snoozed: (email, now) => snoozedForToday({ store, linear }, email, now),
+    snoozed: (reader, now) => snoozedForToday({ store, linear }, reader, now),
     unreached: { owner: TG.amina.id, names: (now) => unreachedNames(store, people, now) },
   });
   return runBriefTick({

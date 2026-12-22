@@ -11,7 +11,6 @@ import type {
   MuteRecord,
   NewReminder,
   PersonRecord,
-  PingRecord,
   ReminderRecord,
   SnoozeRecord,
 } from './types';
@@ -57,14 +56,9 @@ function toHonk(row: Prisma.HonkGetPayload<object>): HonkRecord {
   };
 }
 
-function toPing(row: Prisma.PingGetPayload<object>): PingRecord {
-  return {
-    groupChatId: Number(row.groupChatId),
-    groupMessageId: row.groupMessageId,
-    chatId: Number(row.chatId),
-    messageId: row.messageId,
-    sentAt: row.sentAt,
-  };
+function laterOf(a: Date | null, b: Date | null): Date | null {
+  if (a === null || b === null) return a ?? b;
+  return a > b ? a : b;
 }
 
 /**
@@ -106,6 +100,47 @@ export abstract class PrismaReminderStore implements ReminderStore {
       data: { pausedUntil: null },
     });
     return result.count > 0;
+  }
+
+  /**
+   * Carries what is stored under one e-mail over to another, inside the caller's transaction. When the new e-mail
+   * already has state, that row stays: it takes the later pause and whatever it does not hold itself.
+   */
+  protected async moveReminderState(tx: Prisma.TransactionClient, fromEmail: string, toEmail: string): Promise<void> {
+    // The lock holds back a claim, mute or snooze being written for either row until the move is through.
+    await tx.$queryRaw`SELECT "id"::text AS "id" FROM "reminder_people" WHERE "email" IN (${fromEmail}, ${toEmail}) ORDER BY "id" FOR UPDATE`;
+    const from = await tx.reminderPerson.findUnique({ where: { email: fromEmail } });
+    if (from === null) return;
+    const to = await tx.reminderPerson.findUnique({ where: { email: toEmail } });
+    if (to === null) {
+      await tx.reminderPerson.update({ where: { id: from.id }, data: { email: toEmail } });
+      return;
+    }
+    await tx.$executeRaw`
+      UPDATE "issue_mutes" AS m SET "person_id" = ${to.id}::uuid
+      WHERE m."person_id" = ${from.id}::uuid
+        AND NOT EXISTS (SELECT 1 FROM "issue_mutes" AS k WHERE k."person_id" = ${to.id}::uuid AND k."issue_id" = m."issue_id")`;
+    await tx.$executeRaw`
+      UPDATE "snoozes" AS m SET "person_id" = ${to.id}::uuid
+      WHERE m."person_id" = ${from.id}::uuid
+        AND NOT EXISTS (SELECT 1 FROM "snoozes" AS k WHERE k."person_id" = ${to.id}::uuid AND k."issue_id" = m."issue_id")`;
+    await tx.$executeRaw`
+      UPDATE "seen_issues" AS m SET "person_id" = ${to.id}::uuid
+      WHERE m."person_id" = ${from.id}::uuid
+        AND NOT EXISTS (SELECT 1 FROM "seen_issues" AS k WHERE k."person_id" = ${to.id}::uuid AND k."issue_id" = m."issue_id")`;
+    await tx.$executeRaw`
+      UPDATE "sent_reminders" AS m SET "person_id" = ${to.id}::uuid
+      WHERE m."person_id" = ${from.id}::uuid
+        AND NOT EXISTS (
+          SELECT 1 FROM "sent_reminders" AS k
+          WHERE k."person_id" = ${to.id}::uuid AND k."issue_id" = m."issue_id" AND k."kind" = m."kind" AND k."due_date" = m."due_date")`;
+    await tx.honk.updateMany({ where: { personId: from.id }, data: { personId: to.id } });
+    await tx.reminderPerson.update({
+      where: { id: to.id },
+      data: { pausedUntil: laterOf(from.pausedUntil, to.pausedUntil), seededAt: to.seededAt ?? from.seededAt },
+    });
+    // What is left under the old row clashed; it goes with the row.
+    await tx.reminderPerson.delete({ where: { id: from.id } });
   }
 
   async recordHonk(honk: Omit<HonkRecord, 'state' | 'removeAfter'>): Promise<void> {
@@ -161,33 +196,6 @@ export abstract class PrismaReminderStore implements ReminderStore {
 
   async purgeGoneHonks(before: Date): Promise<void> {
     await this.prisma.honk.deleteMany({ where: { state: 'gone', postedAt: { lt: before } } });
-  }
-
-  async recordPing(record: PingRecord): Promise<void> {
-    const data = {
-      chatId: BigInt(record.chatId),
-      messageId: record.messageId,
-      sentAt: record.sentAt,
-    };
-    await this.prisma.ping.upsert({
-      where: { groupChatId_groupMessageId: { groupChatId: BigInt(record.groupChatId), groupMessageId: record.groupMessageId } },
-      create: { groupChatId: BigInt(record.groupChatId), groupMessageId: record.groupMessageId, ...data },
-      update: data,
-    });
-  }
-
-  async takePing(groupChatId: number, groupMessageId: number): Promise<PingRecord | null> {
-    const where = { groupChatId: BigInt(groupChatId), groupMessageId };
-    const row = await this.prisma.ping.findUnique({ where: { groupChatId_groupMessageId: where } });
-    if (!row) return null;
-    // Only the caller whose delete removes the row gets the ping.
-    const result = await this.prisma.ping.deleteMany({ where });
-    return result.count > 0 ? toPing(row) : null;
-  }
-
-  async listPingsSentBefore(cutoff: Date): Promise<PingRecord[]> {
-    const rows = await this.prisma.ping.findMany({ where: { sentAt: { lt: cutoff } }, orderBy: { sentAt: 'asc' } });
-    return rows.map(toPing);
   }
 
   async scheduleSnooze(personId: string, issueId: string, sendOn: IsoDate): Promise<void> {

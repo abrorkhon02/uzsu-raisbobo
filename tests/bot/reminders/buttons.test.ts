@@ -141,7 +141,7 @@ describe('Tomorrow', () => {
     await press(h, TG.amina, message, `z:${qid('i1')}`);
     h.tg.reset();
     nextDay();
-    h.tg.failNext('sendMessage', 500, 'Internal Server Error');
+    h.tg.failNext('sendMessage', 400, 'Bad Request: message is too long');
     expect((await h.app.reminders.run()).failures).toBe(1);
     expect(await snoozes()).toEqual([`${qid('i1')}@2026-10-29`]);
     await h.app.reminders.run();

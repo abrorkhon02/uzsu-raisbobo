@@ -8,7 +8,6 @@ import type {
   MuteRecord,
   NewReminder,
   PersonRecord,
-  PingRecord,
   ReminderRecord,
   SnoozeRecord,
 } from '../../src/reminders/types';
@@ -25,8 +24,6 @@ export class MemoryReminderStore implements ReminderStore {
   readonly announced = new Map<string, string>();
   /** Honks by "chat:message". */
   readonly honks = new Map<string, HonkRecord>();
-  /** Pings by "group chat:group message". */
-  readonly pings = new Map<string, PingRecord>();
   /** Snoozes by "person:issue". */
   readonly snoozes = new Map<string, SnoozeRecord>();
 
@@ -60,6 +57,45 @@ export class MemoryReminderStore implements ReminderStore {
     if (expected && person.pausedUntil.getTime() !== expected.getTime()) return Promise.resolve(false);
     person.pausedUntil = null;
     return Promise.resolve(true);
+  }
+
+  /** What PrismaReminderStore.moveReminderState does: a rename, or a join into the row the new e-mail already has. */
+  protected moveReminderState(fromEmail: string, toEmail: string): void {
+    const from = this.reminderPeople.find((p) => p.email === fromEmail);
+    if (!from) return;
+    const to = this.reminderPeople.find((p) => p.email === toEmail);
+    if (!to) {
+      from.email = toEmail;
+      return;
+    }
+    const prefix = `${from.id}:`;
+    for (const [key, mute] of [...this.mutes]) {
+      if (!key.startsWith(prefix)) continue;
+      const target = `${to.id}:${key.slice(prefix.length)}`;
+      if (!this.mutes.has(target)) this.mutes.set(target, mute);
+      this.mutes.delete(key);
+    }
+    for (const [key, snooze] of [...this.snoozes]) {
+      if (snooze.personId !== from.id) continue;
+      const target = `${to.id}:${snooze.issueId}`;
+      if (!this.snoozes.has(target)) this.snoozes.set(target, { ...snooze, personId: to.id });
+      this.snoozes.delete(key);
+    }
+    const seen = this.seenOf(to.id);
+    for (const [issueId, snapshot] of this.seenOf(from.id)) if (!seen.has(issueId)) seen.set(issueId, snapshot);
+    this.seen.delete(from.id);
+    for (const [message, personId] of this.announced) if (personId === from.id) this.announced.set(message, to.id);
+    for (const reminder of this.reminders.filter((r) => r.personId === from.id)) {
+      const taken = this.reminders.some(
+        (r) => r.personId === to.id && r.issueId === reminder.issueId && r.kind === reminder.kind && r.dueDate === reminder.dueDate,
+      );
+      if (taken) this.reminders.splice(this.reminders.indexOf(reminder), 1);
+      else reminder.personId = to.id;
+    }
+    for (const honk of this.honks.values()) if (honk.personId === from.id) honk.personId = to.id;
+    if (from.pausedUntil !== null && (to.pausedUntil === null || from.pausedUntil > to.pausedUntil)) to.pausedUntil = from.pausedUntil;
+    to.seededAt ??= from.seededAt;
+    this.reminderPeople.splice(this.reminderPeople.indexOf(from), 1);
   }
 
   recordHonk(honk: Omit<HonkRecord, 'state' | 'removeAfter'>): Promise<void> {
@@ -103,24 +139,6 @@ export class MemoryReminderStore implements ReminderStore {
   purgeGoneHonks(before: Date): Promise<void> {
     for (const [key, honk] of this.honks) if (honk.state === 'gone' && honk.postedAt < before) this.honks.delete(key);
     return Promise.resolve();
-  }
-
-  recordPing(record: PingRecord): Promise<void> {
-    this.pings.set(`${record.groupChatId}:${record.groupMessageId}`, { ...record });
-    return Promise.resolve();
-  }
-
-  takePing(groupChatId: number, groupMessageId: number): Promise<PingRecord | null> {
-    const key = `${groupChatId}:${groupMessageId}`;
-    const ping = this.pings.get(key) ?? null;
-    this.pings.delete(key);
-    return Promise.resolve(ping);
-  }
-
-  listPingsSentBefore(cutoff: Date): Promise<PingRecord[]> {
-    return Promise.resolve(
-      [...this.pings.values()].filter((p) => p.sentAt < cutoff).sort((a, b) => a.sentAt.getTime() - b.sentAt.getTime()),
-    );
   }
 
   scheduleSnooze(personId: string, issueId: string, sendOn: string): Promise<void> {

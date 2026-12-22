@@ -11,6 +11,7 @@ import type { Mailbox } from '../src/mail/config';
 import type { ModelClient } from '../src/model/client';
 import { buildKeyterms, elevenLabsTranscriber, type Transcriber } from '../src/model/transcribe';
 import { syncKnowledge } from '../src/notion/sync';
+import { findRecipient } from '../src/reminders/directory';
 import { scheduleEvery } from '../src/scheduler';
 import { PrismaStore } from '../src/store/prismaStore';
 import type { Store } from '../src/store/types';
@@ -112,7 +113,7 @@ export async function startLab(settings: LabSettings, logger: Logger, parts: Lab
   ];
   const brief = createBriefBuilder({
     linear,
-    people: LAB_ALLOWLIST,
+    reader: async (id) => findRecipient({ store, people: LAB_ALLOWLIST, users: await linear.listUsers() }, id),
     github: labGitHub(now),
     repos: [...LAB_REPOS],
     health: createHealthChecker({ urls: [], files: [] }),

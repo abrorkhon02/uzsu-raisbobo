@@ -349,9 +349,9 @@ describe('no reminder is sent twice', () => {
 });
 
 describe('delivery failures', () => {
-  it('releases the claim when the message cannot be sent, so the next run sends it', async () => {
+  it('releases the claim when Telegram refuses the message, so the next run sends it', async () => {
     assign({ id: 'i1', dueDate: DUE_TODAY });
-    h.tg.failNext('sendMessage', 500, 'Internal Server Error');
+    h.tg.failNext('sendMessage', 400, 'Bad Request: message is too long');
 
     expect(await h.app.reminders.run()).toMatchObject({ posted: 0, failures: 1 });
     expect(texts()).toEqual([]);
@@ -472,7 +472,7 @@ describe('the daily run and the catch-up', () => {
     h.tg.reset();
     assign({ id: 'a1', identifier: 'OPS-1', dueDate: DUE_TODAY });
     h.linear.setIssue(makeIssue({ id: 'b1', identifier: 'OPS-2', dueDate: DUE_TODAY, assigneeId: LINEAR_IDS.bek }));
-    h.tg.failNext('sendMessage', 500, 'Internal Server Error', GROUP.chatId); // Amina's post fails; Bek's goes out
+    h.tg.failNext('sendMessage', 400, 'Bad Request: message is too long', GROUP.chatId); // Amina's post is refused; Bek's goes out
 
     expect(await h.app.reminders.runIfDue()).toMatchObject({ posted: 1, failures: 1 });
     expect(await status('2026-10-28')).toBe('failed');

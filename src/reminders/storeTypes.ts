@@ -7,7 +7,6 @@ import type {
   MuteRecord,
   NewReminder,
   PersonRecord,
-  PingRecord,
   ReminderRecord,
   SnoozeRecord,
 } from './types';
@@ -63,13 +62,6 @@ export interface ReminderStore {
   markHonkGone(chatId: number, messageId: number): Promise<boolean>;
   /** Forgets gone honks posted before an instant. */
   purgeGoneHonks(before: Date): Promise<void>;
-
-  /** Remembers the private ping that belongs to a group message. */
-  recordPing(record: PingRecord): Promise<void>;
-  /** Removes and returns the ping of a group message; null when there is none (or another caller took it). */
-  takePing(groupChatId: number, groupMessageId: number): Promise<PingRecord | null>;
-  /** The pings sent before an instant, oldest first. */
-  listPingsSentBefore(cutoff: Date): Promise<PingRecord[]>;
 
   /** Schedules a one-off reminder for a Berlin date; a second one for the same issue replaces the first. */
   scheduleSnooze(personId: string, issueId: string, sendOn: IsoDate): Promise<void>;

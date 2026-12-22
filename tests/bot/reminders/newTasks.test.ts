@@ -94,7 +94,8 @@ describe('the first poll', () => {
     // Her Linear account appears together with a task she already has: it is recorded silently, not announced.
     h.linear.addUser({ id: LINEAR_IDS.dilnoza, name: 'Dilnoza Saidova', email: 'dilnoza@example.org' });
     h.linear.setIssue(makeIssue({ id: 'd1', identifier: 'FIN-1', assigneeId: LINEAR_IDS.dilnoza }));
-    h.now.value = new Date(h.now.value.getTime() + 5 * 60 * 1000);
+    // The list of Linear users is read again after ten minutes.
+    h.now.value = new Date(h.now.value.getTime() + 10 * 60 * 1000);
     await h.app.newTasks.run();
     expect(h.tg.textsIn(GROUP.chatId, GROUP.financeTopic)).toEqual([]);
     expect((await h.store.findPersonByEmail('dilnoza@example.org'))!.seededAt).not.toBeNull();
@@ -253,10 +254,10 @@ describe('a new assignment', () => {
     expect(partial.tg.callsOf('sendMessage')).toEqual([]);
   });
 
-  it('tries again at the next poll when the message could not be sent', async () => {
+  it('tries again at the next poll when Telegram refused the message', async () => {
     await seeded();
     assign({ id: 'new1', identifier: 'OPS-9' });
-    h.tg.failNext('sendMessage', 500, 'Internal Server Error');
+    h.tg.failNext('sendMessage', 400, 'Bad Request: message is too long');
     expect(await h.app.newTasks.run()).toMatchObject({ posted: 0, failures: 1 });
     expect(ops()).toEqual([]);
     expect(await h.app.newTasks.run()).toMatchObject({ posted: 1, failures: 0 });

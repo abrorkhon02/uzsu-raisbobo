@@ -293,6 +293,7 @@ export function createApp(options: AppOptions): App {
     memory,
     linkTargets,
     ideasInbox: options.ideasOwner != null,
+    stateKeptFor: options.people.all.map((person) => person.telegramId),
     ...(meetings ? { meetings } : {}),
     ...(options.knowledgeIndex ? { knowledge: options.knowledgeIndex } : {}),
     ...(options.notionSources ? { notionSources: options.notionSources } : {}),
