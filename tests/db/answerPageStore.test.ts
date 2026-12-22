@@ -1,6 +1,6 @@
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { PrismaStore } from '../../src/store/prismaStore';
-import type { AnswerPage } from '../../src/store/types';
+import type { AnswerPage, NewConversation } from '../../src/store/types';
 import { testPrisma, truncateAll } from '../helpers/harness';
 
 const prisma = testPrisma();
@@ -139,5 +139,54 @@ describe('listSummaryPages', () => {
         createdAt: new Date('2026-12-01T10:00:00.000Z'),
       },
     ]);
+  });
+});
+
+describe('listAnswerPages', () => {
+  const READER = 5_123_456_789;
+  const LAST = 'CCCCCCCCCCCCCCCCCCCCCC';
+  const at = (hour: number): Date => new Date(Date.UTC(2026, 11, 2, hour));
+  const conversation = async (id: string, over: Partial<NewConversation> = {}): Promise<void> => {
+    const stored = await store.createConversation({ id, userId: READER, kind: 'thread', title: 'Ladder', originPageId: null, originMessageId: null, parentConversationId: null, createdAt: at(8), ...over });
+    expect(stored).toBe(true);
+  };
+  const listed = async (ids: string[], reader?: number) => (await store.listAnswerPages(ids, reader)).map(({ id, markdown, threadAt }) => [id, markdown, threadAt]).sort();
+
+  it('gives pages of every kind among the ids once each, and nothing for an unknown one', async () => {
+    await store.createAnswerPage(page(GONE_ID, { kind: 'summary', sourceChatIds: [-1001000000777], markdown: 'Bek paints.' }));
+    await store.createAnswerPage(page(KEPT_ID, { markdown: 'In the cellar.' }));
+    await store.createAnswerPage(page(LAST));
+
+    expect(await listed([GONE_ID, KEPT_ID, KEPT_ID, 'DDDDDDDDDDDDDDDDDDDDDD'])).toEqual([
+      [GONE_ID, 'Bek paints.', undefined],
+      [KEPT_ID, 'In the cellar.', undefined],
+    ]);
+    expect(await listed([])).toEqual([]);
+  });
+
+  it('dates each page by the reader’s own threads from it and under those, and by nobody else’s', async () => {
+    for (const id of [GONE_ID, KEPT_ID, LAST]) await store.createAnswerPage(page(id, { markdown: 'In the cellar.' }));
+    const first = '11111111-1111-4111-8111-111111111111';
+    await conversation(first, { originPageId: GONE_ID, createdAt: at(9) });
+    await store.recordChatMessage({ chatId: READER, conversationId: first, threadId: null, messageId: 7, senderId: null, senderName: 'RaisBobo', chatTitle: null, date: at(9), text: 'By the stairs.' });
+    await conversation('22222222-2222-4222-8222-222222222222', { parentConversationId: first, originMessageId: 7, createdAt: at(12) });
+    await conversation('33333333-3333-4333-8333-333333333333', { originPageId: KEPT_ID, createdAt: at(10) });
+    await conversation('44444444-4444-4444-8444-444444444444', { originPageId: LAST, createdAt: at(11), userId: 5_987_654_321 });
+
+    expect(await listed([GONE_ID, KEPT_ID, LAST], READER)).toEqual([
+      [GONE_ID, 'In the cellar.', at(12)],
+      [KEPT_ID, 'In the cellar.', at(10)],
+      [LAST, 'In the cellar.', undefined],
+    ]);
+  });
+
+  it('leaves out a page whose conversation is deleted', async () => {
+    const chat = '11111111-1111-4111-8111-111111111111';
+    await conversation(chat, { kind: 'chat' });
+    await store.createAnswerPage(page(GONE_ID, { chatId: READER, conversationId: chat }));
+    await store.createAnswerPage(page(KEPT_ID, { markdown: 'In the cellar.' }));
+    await store.deleteConversation(READER, chat, at(9));
+
+    expect(await listed([GONE_ID, KEPT_ID], READER)).toEqual([[KEPT_ID, 'In the cellar.', undefined]]);
   });
 });

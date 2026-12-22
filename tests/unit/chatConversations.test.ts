@@ -17,6 +17,7 @@ interface Told {
   title: string;
   at: string;
   unread?: boolean;
+  startedBy?: string;
   parent?: string;
 }
 
@@ -1361,6 +1362,144 @@ describe('Undo of a delete whose reply is lost', () => {
   });
 });
 
+describe('a new chat whose first question is being answered', () => {
+  const forbidden: Reply = { status: 403, body: { state: 'not_available' } };
+  /** A server that lists a new chat from its first question on, and answers when the test does; a chat it does not list is refused. */
+  function thinking() {
+    const server = world();
+    const running = new Map<string, ReturnType<typeof held>>();
+    server.send = (body) => {
+      const id = `n${running.size + 1}`;
+      server.conversations = [chatOf(id, `Titled ${String(body.text)}`, `2026-03-10T12:0${running.size}:00.000Z`, { startedBy: body.clientId as string }), ...server.conversations];
+      const reply = held();
+      running.set(id, reply);
+      return reply.reply;
+    };
+    const stands = (body: Record<string, unknown>): boolean => body.conversation === undefined || server.conversations.some((item) => item.id === body.conversation);
+    const { [HISTORY]: history, '/api/chat/changes': changes } = server.serve;
+    server.serve[HISTORY] = (body) => (stands(body) ? history!(body) : forbidden);
+    server.serve['/api/chat/changes'] = (body) => (stands(body) ? changes!(body) : forbidden);
+    return Object.assign(server, {
+      finish: (id: string, reply: Reply) => running.get(id)!.finish(reply),
+      /** The turn came to nothing, which leaves no chat. */
+      drop: () => void (server.conversations = []),
+      /** The next question is answered at once, in this chat. */
+      answers(id: string) {
+        const chat = chatOf(id, 'Titled Hall', '2026-03-10T12:00:00.000Z');
+        server.send = () => {
+          server.conversations = [chat];
+          return stored(20, 'The blue one.', chat);
+        };
+      },
+    });
+  }
+  const startsWith = async (page: Page, words: string): Promise<void> => {
+    await newChat(page);
+    await ask(page, words);
+  };
+  const readList = async (page: Page): Promise<string[]> => {
+    await openMenu(page);
+    await flush();
+    const titles = rowTitles(page);
+    await closeMenu(page);
+    return titles;
+  };
+
+  it('has one row when the list names it before the reply arrives', async () => {
+    const server = thinking();
+    const page = await open(server);
+    await startsWith(page, 'Hall');
+
+    expect(await readList(page)).toEqual(['Titled Hall']);
+    expect(asked(page)).toEqual(['Hall']);
+
+    await server.finish('n1', stored(20, 'The blue one.', chatOf('n1', 'Titled Hall', '2026-03-10T12:00:00.000Z')));
+    expect(await readList(page)).toEqual(['Titled Hall']);
+    expect(messages(page).at(-1)).toContain('The blue one.');
+  });
+
+  it('keeps its own question when two are answered at once', async () => {
+    const server = thinking();
+    const page = await open(server);
+    await startsWith(page, 'Hall');
+    await startsWith(page, 'Lunch');
+
+    expect(await readList(page)).toEqual(['Titled Lunch', 'Titled Hall']);
+    await goTo(page, 'Titled Hall');
+    const hall = asked(page);
+    await goTo(page, 'Titled Lunch');
+
+    expect([hall, asked(page)]).toEqual([['Hall'], ['Lunch']]);
+  });
+
+  it('stays one chat when the listed one is gone with its failed question, and Retry starts it again', async () => {
+    const server = thinking();
+    const page = await open(server);
+    await startsWith(page, 'Hall');
+    await readList(page);
+
+    server.drop();
+    await server.finish('n1', DOWN);
+    await flush();
+    expect([asked(page), retries(page), await readList(page)]).toEqual([['Hall'], 1, ['Titled Hall']]);
+
+    // The server has no such chat, so the page no longer asks about it.
+    const before = page.requests.length;
+    await vi.advanceTimersByTimeAsync(60_000);
+    await flush();
+    expect(page.requests.slice(before).filter((request) => (request.body as Record<string, unknown> | undefined)?.conversation === 'n1')).toEqual([]);
+    expect([asked(page), retries(page)]).toEqual([['Hall'], 1]);
+
+    server.answers('n1');
+    await page.click(page.find('[data-action="retry"]', page.byId('msgs')));
+
+    const [first, second] = bodies(page, SEND);
+    expect([second!.new, second!.conversation, second!.clientId === first!.clientId]).toEqual(['chat', undefined, true]);
+    expect([messages(page).at(-1)!.includes('The blue one.'), retries(page)]).toEqual([true, 0]);
+  });
+
+  it('is found in the list again after its reply was lost, though the server no longer says who started it', async () => {
+    const server = thinking();
+    const page = await open(server);
+    await startsWith(page, 'Hall');
+    await readList(page);
+
+    delete server.conversations[0]!.startedBy;
+    await server.finish('n1', { status: 0, body: null });
+    await flush();
+
+    expect(await readList(page)).toEqual(['Titled Hall']);
+  });
+
+  it.each([
+    ['has ended', true],
+    ['is about to end', false],
+  ])('keeps its question after a delete and an Undo when the turn %s without a chat to restore', async (_name, ended) => {
+    const server = thinking();
+    const page = await open(server);
+    await startsWith(page, 'Hall');
+    await readList(page);
+    await titleAction(page, 'delete');
+    server.drop();
+    server.restore = () => forbidden;
+    const refuse = () => server.finish('n1', forbidden);
+
+    if (ended) await refuse();
+    await page.click(page.find('[data-nav="undo"]', page.byId('toastw')));
+    if (!ended) await refuse();
+    await flush();
+
+    expect([asked(page), retries(page), await readList(page)]).toEqual([['Hall'], 1, ['Titled Hall']]);
+    server.answers('n2');
+    await page.click(page.find('[data-action="retry"]', page.byId('msgs')));
+
+    const [first, second] = bodies(page, SEND);
+    // The server refuses every repeat of the send whose chat was deleted.
+    expect([second!.new, second!.text, second!.clientId === first!.clientId]).toEqual(['chat', 'Hall', false]);
+    expect(messages(page).at(-1)).toContain('The blue one.');
+  });
+});
+
 describe('a new chat whose first reply is lost', () => {
   const fair = chatOf('n1', 'Plan for the fair', '2026-03-10T12:00:00.000Z');
   const venue = chatOf('c2', 'Venue', '2026-03-10T12:05:00.000Z', { unread: true });
@@ -1403,6 +1542,8 @@ describe('a new chat whose first reply is lost', () => {
     await start(page);
 
     await server.lose(page);
+    // The look through the newest chats takes a few calls of its own.
+    await flush();
 
     expect([header(page), asked(page), retries(page)]).toEqual(['Plan for the fair', ['Help me plan the fair'], 0]);
     expect(messages(page).at(-1)).toContain('Start with the hall.');

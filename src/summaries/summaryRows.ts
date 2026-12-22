@@ -9,9 +9,12 @@ import { firstPart, isSummaryLine } from './summaryPage';
 export interface SummaryRowDeps {
   access: Access;
   memory: Pick<ChatMemory, 'readsOn'>;
-  store: Pick<Store, 'listSummaryPages'>;
+  store: Pick<Store, 'listSummaryPages' | 'listAnswerPages'>;
   logger: Logger;
 }
+
+/** What a row says of its page. */
+export type PagedRow = Pick<ChatContextRow, 'messageId' | 'bot' | 'pageId' | 'text'>;
 
 /** What a reader sees of a summary row: the first part of its page, or nothing of it when the page does not open. */
 export type SummaryRowPart = { state: 'open'; firstPart: string } | { state: 'closed' };
@@ -24,8 +27,31 @@ export type SummaryRowPart = { state: 'open'; firstPart: string } | { state: 'cl
  * closed rows and never an error.
  */
 export async function summaryRowParts(deps: SummaryRowDeps, userId: number, rows: readonly ChatContextRow[], now: () => Date): Promise<Map<number, SummaryRowPart>> {
+  return partsOf(rows, await openSummaryPages(deps, userId, rows, now));
+}
+
+/**
+ * What the history of a thread shows this reader of the rows that have a page: the summary parts as above, and the whole
+ * text of every page that opens, by message id. A row whose page does not open is not in `whole`.
+ */
+export async function threadRowParts(
+  deps: SummaryRowDeps,
+  userId: number,
+  rows: readonly PagedRow[],
+  now: () => Date,
+): Promise<{ summaries: Map<number, SummaryRowPart>; whole: Map<number, string> }> {
+  const { known, open } = await openPages(deps, userId, rows, now, (ids) => deps.store.listAnswerPages(ids, userId));
+  const whole = new Map<number, string>();
+  for (const { messageId, bot, pageId } of rows) {
+    const page = bot && pageId !== undefined ? open.get(pageId) : undefined;
+    if (page !== undefined) whole.set(messageId, page.markdown);
+  }
+  const isSummary = ([, page]: [string, AnswerPage]): boolean => page.kind === 'summary';
+  return { summaries: partsOf(rows, { known: new Set([...known].filter(isSummary).map(([id]) => id)), open: new Map([...open].filter(isSummary)) }), whole };
+}
+
+function partsOf(rows: readonly PagedRow[], { known, open }: { known: ReadonlySet<string>; open: ReadonlyMap<string, AnswerPage> }): Map<number, SummaryRowPart> {
   const parts = new Map<number, SummaryRowPart>();
-  const { known, open } = await openSummaryPages(deps, userId, rows, now);
   for (const { messageId, bot, pageId, text } of rows) {
     if (!bot || pageId === undefined) continue;
     const page = open.get(pageId);
@@ -40,13 +66,25 @@ export async function summaryRowParts(deps: SummaryRowDeps, userId: number, rows
  * failed read of the pages gives none.
  */
 export async function openSummaryPages(deps: SummaryRowDeps, userId: number, rows: readonly ChatContextRow[], now: () => Date): Promise<{ known: ReadonlySet<string>; open: ReadonlyMap<string, AnswerPage> }> {
+  const { known, open } = await openPages(deps, userId, rows, now, (ids) => deps.store.listSummaryPages(ids));
+  return { known: new Set(known.keys()), open };
+}
+
+/** The pages `read` finds for these rows, and those of them that open for this reader now. */
+async function openPages(
+  deps: SummaryRowDeps,
+  userId: number,
+  rows: readonly PagedRow[],
+  now: () => Date,
+  read: (ids: readonly string[]) => Promise<AnswerPage[]>,
+): Promise<{ known: ReadonlyMap<string, AnswerPage>; open: ReadonlyMap<string, AnswerPage> }> {
   const ids = [...new Set(rows.flatMap((row) => (row.bot && row.pageId !== undefined ? [row.pageId] : [])))];
-  if (ids.length === 0) return { known: new Set(), open: new Map() };
+  if (ids.length === 0) return { known: new Map(), open: new Map() };
   let pages: AnswerPage[] = [];
   try {
-    pages = await deps.store.listSummaryPages(ids);
+    pages = await read(ids);
   } catch (error) {
-    deps.logger.warn({ event: 'summary_rows_failed', err: errorSummary(error) }, 'summary pages of a history not read');
+    deps.logger.warn({ event: 'summary_rows_failed', err: errorSummary(error) }, 'pages of a history not read');
   }
   const opens = pageOpener(deps, userId);
   const open = new Map<string, AnswerPage>();
@@ -56,7 +94,7 @@ export async function openSummaryPages(deps: SummaryRowDeps, userId: number, row
       if (!pageExpired(page, now()) && (await opens(page)) && !pageExpired(page, now())) open.set(page.id, page);
     }),
   );
-  return { known: new Set(pages.map((page) => page.id)), open };
+  return { known: new Map(pages.map((page) => [page.id, page])), open };
 }
 
 /** The page rule for one reader and one read, with every lookup shared between the pages. */

@@ -10,11 +10,11 @@ import { DRAFT_KEY, MAX_MESSAGE_ID, MAX_QUOTE_CHARS, MAX_TEXT_CHARS, MIN_MESSAGE
 import { bubbleFiles, fileRecord, goesAlong, HEIC, paintProgress, refusalLine, refusalOf, splitStored, uploadLine } from './files.js?v=54dca3ed000a';
 import { longTexts } from './fold.js?v=5fe9abe2e44e';
 import { attachMenu, trayDrawing } from './attach.js?v=7c655e803d25';
-import { chatCalls, conversationStore } from './conversations.js?v=f1bed7d9679b';
-import { threadViews } from './thread.js?v=edee1ea6cdec';
+import { chatCalls, conversationStore } from './conversations.js?v=ea5610872c30';
+import { threadViews } from './thread.js?v=413477b9c908';
 import { announcer, backSteps, pageHold } from './layers.js?v=0c31afa6e647';
-import { DELETE_FAILED, navigation } from './menu.js?v=2c3c31f92399';
-import { asksElsewhere, byAge, mergeRows, printed, watchChanges } from './sync.js?v=614a4d6f7f8a';
+import { DELETE_FAILED, navigation } from './menu.js?v=d113631d6875';
+import { asksElsewhere, byAge, mergeRows, printed, watchChanges } from './sync.js?v=485be2051388';
 import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=a2c23c4922a9';
 
 export { DRAFT_KEY, FOLLOWUP_KEY, FROM_CHAT_KEY, MAX_QUOTE_CHARS, STARTED_KEY, markFromChat, takeFollowUp } from './handoff.js?v=3566f8853dde';
@@ -110,6 +110,8 @@ function rowFrom(value) {
       delete row.pageId;
     }
   }
+  // In a thread an answer comes with the text of its whole page beside the first part.
+  if (value.role === 'rais' && row.closed !== true && typeof value.whole === 'string') Object.assign(row, { markdown: value.whole, whole: true });
   if (value.role === 'user') {
     const spoken = storedVoice(value.markdown);
     if (spoken !== null) {
@@ -794,6 +796,32 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     await dispatch(failed.clientId, failed.text, failed.pageId, reply, failed.localId);
   };
 
+  /**
+   * Makes the question sent under `clientId` one to send as new, for a conversation the server deleted under it: a retry
+   * under the same id would come back to the deleted one. Resolves once that send has ended, to false when no such
+   * question waits here.
+   */
+  const renew = async (clientId) => {
+    if (clientId === undefined) return false;
+    if (state.pending?.clientId === clientId) {
+      await new Promise((ended) => {
+        const listener = (next) => {
+          if (next.pending?.clientId === clientId) return;
+          listeners.delete(listener);
+          ended();
+        };
+        listeners.add(listener);
+      });
+    }
+    const { failed } = state;
+    if (failed?.clientId !== clientId) return false;
+    const voice = rowOf(failed.localId)?.voice;
+    // A recording is heard again under the new id.
+    if (voice !== undefined) voice.words = undefined;
+    set({ failed: { ...failed, clientId: newId(), lost: undefined } });
+    return true;
+  };
+
   const select = (id) => {
     const row = rowOf(id);
     if (row === undefined || row.local === true || row.closed === true) return;
@@ -1003,6 +1031,7 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     voiceNote,
     clearVoiceNote,
     retry,
+    renew,
     freeRoom,
     addFiles,
     unsent,
@@ -1300,7 +1329,8 @@ function answerBubble(row, state, withRow, options) {
   const blocks = takeSources(readBlocks(row.markdown).map((block) => (block.opener === undefined ? block.node : el('p', null, el('b', null, ...parseInline(block.opener))))), taken);
   const wide = blocks.some((node) => node.tag === 'div' && node.attrs?.class === 'tbl');
   const children = blocks.map((node) => (node.tag === 'div' && node.attrs?.class === 'tbl' ? { ...node, attrs: { ...node.attrs, role: 'region', 'aria-label': 'Table, scrolls sideways' } } : node));
-  if (row.pageId !== undefined) children.push(el('a', { class: 'open', href: `/a/${row.pageId}` }, 'Open full answer', icon('chevron', 16, '2.25')));
+  // Nothing in a thread leads into another one.
+  if (row.pageId !== undefined && options?.thread !== true) children.push(el('a', { class: 'open', href: `/a/${row.pageId}` }, 'Open full answer', icon('chevron', 16, '2.25')));
   const sources = sourceLinks(row, taken);
   if (sources.length > 0) children.push(el('div', { class: 'src' }, ...sources));
   // A closed summary has no actions, so it is neither selected nor given an empty toolbar.
@@ -2879,6 +2909,7 @@ function boot() {
   const refreshList = () =>
     void store.refresh((item) => item === entry).then(() => {
       store.all().forEach(seek);
+      noteOpen();
       menu?.draw();
       redrawLines();
     });

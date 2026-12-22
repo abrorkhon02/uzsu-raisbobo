@@ -79,7 +79,7 @@ export const long = (words: string): ReturnType<typeof text> => text(`${words}\n
 
 export interface Answered {
   question: { id: number };
-  answer: { id: number; markdown: string; pageId?: string } | null;
+  answer: { id: number; markdown: string; whole?: string; pageId?: string } | null;
   notice?: string;
   conversation?: { id: string; kind: string; title: string };
 }

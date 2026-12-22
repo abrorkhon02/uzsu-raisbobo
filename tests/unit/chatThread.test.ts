@@ -10,6 +10,8 @@ interface Row {
   at: string;
   markdown: string;
   pageId?: string;
+  /** In a thread: the text of the whole page. */
+  whole?: string;
   sources?: Array<{ title: string; url: string }>;
 }
 
@@ -19,6 +21,7 @@ interface Told {
   title: string;
   at: string;
   unread?: boolean;
+  startedBy?: string;
   parent?: string;
   pageId?: string;
   messageId?: number;
@@ -416,17 +419,42 @@ describe('a thread as a view in its chat', () => {
     expect(shown(page)).toEqual(['How many seats?', 'One hundred and twenty.']);
   });
 
-  it('gives an answer inside a thread its own thread, which leads back to the one it came from', async () => {
-    const page = await open(world([venue], { t1: [row(21, 'user', 'And the food?'), row(22, 'rais', 'Ask for a quote.', { pageId: OTHER })] }));
+  it('shows an answer inside a thread whole, after a load and as it arrives, with no way into another thread', async () => {
+    const under: Told = { ...venue, id: 't2', title: 'Catering', pageId: OTHER, messageId: 22, parent: 't1' };
+    const server = world([venue, under], { t1: [row(21, 'user', 'And the food?'), row(22, 'rais', 'Ask for a quote.', { pageId: OTHER, whole: 'Ask for a quote.\n\nLunch for 120 is 900 euros.' })] });
+    server.send = () => ok({ question: { id: 30, at: '2026-03-10T12:00:01.000Z' }, answer: { id: 31, at: '2026-03-10T12:00:02.000Z', markdown: 'On Monday.', whole: 'On Monday.\n\nThe caterer calls first.', pageId: 'r'.repeat(22) } });
+    const page = await open(server);
     await openLine(page);
+    const paragraphs = (id: number) => page.find(`.ai[data-id="${id}"]`, msgs(page)).querySelectorAll('p').map((node) => node.textContent);
 
-    await page.click(fullAnswer(page, 22));
+    expect(paragraphs(22)).toEqual(['Ask for a quote.', 'Lunch for 120 is 900 euros.']);
+    await ask(page, 'When?');
 
-    expect(heading(page)).toBe('Catering cost');
-    expect(way(page)?.getAttribute('aria-label')).toBe('Thread, Catering cost, back to Seats');
-    await goBack(page);
-    expect(heading(page)).toBe('Venue meeting');
-    expect(way(page)?.getAttribute('aria-label')).toBe('Thread, Seats, back to Rais');
+    expect(paragraphs(31)).toEqual(['On Monday.', 'The caterer calls first.']);
+    expect([msgs(page).querySelectorAll('.open').length, lines(page).length]).toEqual([0, 0]);
+    await page.click(page.find('[data-action="more"][data-id="31"]', msgs(page)));
+    expect(msgs(page).querySelectorAll('[data-action="delete"]').length).toBe(1);
+    expect(msgs(page).querySelectorAll('[data-action="thread-start"]').length).toBe(0);
+  });
+
+  it('shows the first part alone once the page of an answer inside a thread no longer opens', async () => {
+    const lunch = row(22, 'rais', 'Ask for a quote.', { pageId: OTHER });
+    const server = world([venue], { t1: [row(21, 'user', 'And the food?'), { ...lunch, whole: 'Ask for a quote.\n\nLunch for 120 is 900 euros.' }] });
+    server.send = () => ok({ question: { id: 30, at: '2026-03-10T12:00:01.000Z' }, answer: { id: 31, at: '2026-03-10T12:00:02.000Z', markdown: 'On Monday.', whole: 'On Monday.\n\nThe caterer calls first.', pageId: 'r'.repeat(22) } });
+    const page = await open(server);
+    await openLine(page);
+    // One answer has been read with the history, the other has come with a send only.
+    await ask(page, 'When?');
+    expect(msgs(page).textContent).toContain('900 euros');
+    expect(msgs(page).textContent).toContain('The caterer calls first.');
+
+    server.rows.t1 = [row(21, 'user', 'And the food?'), lunch, row(30, 'user', 'When?'), row(31, 'rais', 'On Monday.', { pageId: 'r'.repeat(22) })];
+    server.mark = 'm2';
+    await wait(60_000);
+
+    expect(shown(page)).toEqual(['And the food?', 'Ask for a quote.', 'When?', 'On Monday.']);
+    expect(msgs(page).textContent).not.toContain('900 euros');
+    expect(msgs(page).textContent).not.toContain('caterer');
   });
 
   it('leads back to the chat a thread was opened from when the thread belongs to another one', async () => {
@@ -662,6 +690,28 @@ describe('a thread as a view in its chat', () => {
   });
 });
 
+describe('a new thread whose first question is being answered', () => {
+  it('has one row when the list names it before the reply arrives', async () => {
+    const server = world();
+    let reply!: (value: Reply) => void;
+    server.serve[SEND] = (body) => {
+      server.conversations = [{ id: 'n1', kind: 'thread', title: 'Lunch', at: '2026-03-10T12:00:00.000Z', pageId: PAGE, messageId: 2, messages: 2, startedBy: body.clientId as string }];
+      return new Promise((resolve) => (reply = resolve));
+    };
+    const page = await open(server);
+    await page.click(fullAnswer(page, 2));
+    await ask(page, 'Who books lunch?');
+
+    await page.click(page.byId('menubtn'));
+    expect(menuTitles(page)).toEqual(['Lunch']);
+
+    reply(ok({ question: { id: 30, at: '2026-03-10T12:00:01.000Z' }, answer: { id: 31, at: '2026-03-10T12:00:02.000Z', markdown: 'Malika books it.' }, conversation: { id: 'n1', kind: 'thread', title: 'Lunch' } }));
+    await flush();
+    expect(menuTitles(page)).toEqual(['Lunch']);
+    expect(shown(page)).toEqual(['Who books lunch?', 'Malika books it.']);
+  });
+});
+
 describe('a new thread whose first reply is lost', () => {
   it('shows its answer in one thread of one row', async () => {
     const server = world();
@@ -674,6 +724,8 @@ describe('a new thread whose first reply is lost', () => {
     await page.click(fullAnswer(page, 2));
 
     await ask(page, 'Who books lunch?');
+    // The look through the newest conversations takes a few calls of its own.
+    await flush();
 
     expect(shown(page)).toEqual(['Who books lunch?', 'Malika books it.']);
     await page.click(page.byId('menubtn'));

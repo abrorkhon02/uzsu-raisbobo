@@ -1024,6 +1024,21 @@ over: two photos with one caption are two questions, and a Telegram turn may sti
 - A thread is stored only while the answer, the page and the conversation it starts
   from stand. A delete or a removal at the same moment either refuses the thread or
   takes it along.
+- A thread shows its answers whole. A bot row of a thread that has a page carries
+  `whole`, the Markdown of that page, beside `markdown`, both in the answer of `send`
+  and in `history`; summary pages are included. `whole` is read from the page on every
+  read, under the rule of opening it (`threadRowParts` in `src/summaries/summaryRows.ts`,
+  all pages of a history in one read). A page that is gone or closed to the reader gives
+  no `whole`: the row then shows the stored first part alone, or the closed line for a
+  summary, and leaves no link to the page. The main chat and a separate chat carry no
+  `whole` and keep the first part with "Open full answer".
+- Nothing inside a thread leads into another thread: no "Open full answer", no thread
+  line under an answer and no "Start thread" in its menu. A thread already under one of
+  its answers opens from the menu.
+- A quote in a reply inside a thread is kept only when the text the thread shows holds
+  it: that of the page, or the stored row once the page is gone. A quote it does not
+  hold is dropped and the reply stays. Outside a thread a quote from a row with a
+  standing page goes along as sent.
 - A thread under a chat summary, or under an answer in such a thread, is itself drawn
   from that summary: its answers are kept on summary pages, `history` shows them as
   pages and marks the thread with `summary: true` in `conversation`, a later
@@ -1048,7 +1063,7 @@ except the list, which takes the known one:
 
 | Call | Body | Answer |
 | --- | --- | --- |
-| `conversations` | none | the newest 200 by last message: `{ conversations: [{ id, kind, title, at, unread, parent?, pageId?, messageId?, messages? }] }`, `messages` being how many a thread holds. A thread whose answer closed is listed and says so when opened. |
+| `conversations` | none | the newest 200 by last message: `{ conversations: [{ id, kind, title, at, unread, parent?, pageId?, messageId?, messages?, startedBy? }] }`, `messages` being how many a thread holds and `startedBy` the client id of the send that started the conversation (see below). A thread whose answer closed is listed and says so when opened. |
 | `rename` | `conversation`, `title` | `{ conversation, title }`. 1 to 60 characters on one line, control characters left out; anything else is a 400. |
 | `delete` | `conversation` | `{ state: "deleted" }`. Every thread under it goes with it. |
 | `restore` | `conversation` | `{ state: "restored" }` within 10 minutes of the delete: exactly what that delete took. Later, while the chat above it is deleted, or when it holds no message (its first question was withdrawn), the common 403. |
@@ -1056,6 +1071,14 @@ except the list, which takes the known one:
 
 - A deleted conversation is out of every read at once. A sweep every minute removes
   it for good, with its messages and pages, once the 10 minutes are over.
+- A new chat or thread is stored with its first question, so the list can name it
+  before the page has the reply. For 10 minutes from that send the list gives
+  `startedBy`, to the person who sent it only, and `unread` is false while the question
+  runs. The page gives the listed id to the chat or thread it already holds under that
+  client id, so the menu shows one row for it (`move` in
+  `site/chat/assets/conversations.js`). When the first send comes to nothing, the entry
+  counts as not stored again and Retry sends the same start. The client id is held in
+  memory, so a restart of the server drops `startedBy`.
 - A removal is final. It takes the page of the answer, every quote of it and every
   thread started from it, and works in the main chat too. A reply stored after it
   keeps the id of the answer it names and no quote. A send still running for
@@ -1069,6 +1092,10 @@ except the list, which takes the known one:
   restore that is refused or lost is settled by the list: the chat stays when it is
   listed. When the list cannot be read either, it stays unless the delete was
   confirmed.
+- Undo of a chat or thread deleted while its first question was answered finds
+  nothing to restore once that question has ended. The page keeps the question with
+  Retry, under a new client id, so it starts a new conversation. An Undo pressed
+  while the send still runs waits for it to end.
 - A thread nothing was asked in yet has no history of its own. When the reader comes
   back to it, its page says whether it still opens; for a short answer the page reads
   the chat the answer is in again, takes the answer as it stands there, and shows the

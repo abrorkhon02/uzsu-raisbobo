@@ -45,8 +45,10 @@ async function seedThreads(h: Harness): Promise<void> {
 
 interface Listed {
   id: string;
+  kind: string;
   title: string;
   unread: boolean;
+  startedBy?: string;
 }
 async function list(s: Started, userId = AMINA): Promise<Listed[]> {
   const res = await call(s, 'conversations', {}, userId);
@@ -140,6 +142,48 @@ describe('the list of conversations', () => {
     expect((await list(s))[0]!.unread).toBe(true);
     await call(s, 'history', { conversation: TRIP });
     expect((await list(s))[0]!.unread).toBe(false);
+  });
+
+  it('names the send that started a chat from its first question on until ten minutes later, to its person alone', async () => {
+    const s = await start();
+    await seed(s.h);
+    const { step, finish } = slow('At noon.');
+    s.h.model.script(step);
+    const asked = ask(s, 'when?', { new: 'chat', clientId: 'client-when' });
+    await vi.waitFor(() => expect(s.h.model.requests).toHaveLength(1));
+    const starts = async () => (await list(s)).map(({ title, unread, startedBy }) => [title, unread, startedBy]);
+
+    expect((await starts())[0]).toEqual(['when?', false, 'client-when']);
+    expect((await list(s, BEK)).map(({ id, startedBy }) => [id, startedBy])).toEqual([[BEKS, undefined]]);
+
+    finish();
+    answered(await asked);
+    pass(s.h, 10 * MINUTE - 1);
+    expect(await starts()).toEqual([['when?', true, 'client-when'], ['Harbour trip', true, undefined], ['Boat hire', true, undefined]]);
+    pass(s.h, 1);
+    expect((await starts())[0]).toEqual(['when?', true, undefined]);
+  });
+
+  it('names the send that started each of two chats asked at once', async () => {
+    const s = await start();
+    const one = slow('At noon.');
+    const two = slow('At noon.');
+    s.h.model.script(one.step, two.step);
+    const asked = [ask(s, 'when?', { new: 'chat', clientId: 'client-when' }), ask(s, 'where?', { new: 'chat', clientId: 'client-where' })];
+    await vi.waitFor(() => expect(s.h.model.requests).toHaveLength(2));
+
+    expect((await list(s)).map(({ title, startedBy }) => [title, startedBy]).sort()).toEqual([['when?', 'client-when'], ['where?', 'client-where']]);
+    one.finish();
+    two.finish();
+    await Promise.all(asked);
+  });
+
+  it('names the send that started a thread once it is answered', async () => {
+    const s = await start();
+    await s.h.rawStore.createAnswerPage(page(s.h));
+    s.h.model.script(text('Nilufar.'));
+    answered(await ask(s, 'who?', { new: 'thread', pageId: PAGE_ID, clientId: 'client-who' }));
+    expect((await list(s)).map(({ kind, startedBy }) => [kind, startedBy])).toEqual([['thread', 'client-who']]);
   });
 
   it('holds the newest 200', async () => {

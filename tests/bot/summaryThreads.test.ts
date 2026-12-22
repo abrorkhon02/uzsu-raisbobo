@@ -491,6 +491,37 @@ describe('the history of a conversation', () => {
   });
 });
 
+describe('an answer in a thread under a summary', () => {
+  it('comes whole with the history, and without a word of it once the summarised chat closes', async () => {
+    const s = await world();
+    await shown(s.h, null, { id: PAGE_ID, kind: undefined, sourceChatIds: undefined, markdown: 'Two keepers in the lighthouse.' }, { text: 'Two keepers.' });
+    await thread(s.h, THREAD, { pageId: PAGE_ID });
+    await shown(s.h, THREAD, { markdown: `${BODY}\n\nLater part.` }, { id: OTHER });
+    expect(await raisRows(s, THREAD)).toMatchObject([{ markdown: LINE, summary: true, whole: `${BODY}\n\nLater part.` }]);
+
+    await leads(s.h);
+
+    const [row] = await raisRows(s, THREAD);
+    expect(row).toMatchObject({ markdown: LINE, summary: true, closed: true });
+    expect(row).not.toHaveProperty('whole');
+    expect(JSON.stringify(row)).not.toContain(SECRET);
+  });
+
+  it('comes whole as it is given', async () => {
+    const s = await world();
+    await shown(s.h, null);
+    await thread(s.h, THREAD, { pageId: SUMMARY_PAGE });
+    const steps = Array.from({ length: 24 }, (_, index) => `- Step ${index + 1}: Bek paints another wall of the hall`).join('\n');
+    s.h.model.script(text(`On Friday.\n---details---\n${steps}`));
+
+    const sent = await asks(s, 'When?', { conversation: THREAD });
+
+    expect(sent.answer).toMatchObject({ summary: true });
+    expect(sent.answer.markdown).not.toContain('Step 24');
+    expect(sent.answer.whole).toContain('- Step 24: Bek paints another wall of the hall');
+  });
+});
+
 describe('Post to chat', () => {
   /** Amina is in the summarised chat too, so that no other rule of a post stands in the way. */
   async function threads(): Promise<Started> {
