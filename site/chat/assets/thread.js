@@ -3,7 +3,7 @@
 // answer and the motion between the two views. chat.js holds the conversations; nothing of an answer is stored.
 
 import { centered, el, icon } from './common.js?v=4c3843422647';
-import { cutTitle } from './conversations.js?v=d76c6421c434';
+import { cutTitle } from './conversations.js?v=b26e2b133401';
 import { byAge } from './sync.js?v=614a4d6f7f8a';
 import { cards, sourceRow } from './markdown.js?v=00a5a3f0bd25';
 
@@ -23,11 +23,12 @@ function day(iso, ctx) {
   return new Intl.DateTimeFormat(ctx.locale, { day: 'numeric', month: 'short', year: 'numeric', timeZone: ctx.timeZone }).format(date);
 }
 
+const LOADING_THREAD = 'Loading thread';
 const skeleton = () => [
   el('div', { class: 'skb a', 'aria-hidden': 'true' }),
   el('div', { class: 'skb u', 'aria-hidden': 'true' }),
   el('div', { class: 'skb a', 'aria-hidden': 'true' }),
-  el('span', { class: 'vh', role: 'status' }, 'Loading thread'),
+  el('span', { class: 'vh' }, LOADING_THREAD),
 ];
 
 /**
@@ -35,7 +36,9 @@ const skeleton = () => [
  * reads an answer page, `stateOf` gives the state of a chat and reads it if it was not, `build` mounts a tree. `avatar`
  * is Rais's picture.
  */
-export function threadViews({ root, msgs, stage, composer, store, avatar, ctx, build, reduced, current, show, redraw, answer, stateOf }) {
+export function threadViews({ root, msgs, stage, composer, store, avatar, ctx, build, reduced, current, show, redraw, answer, stateOf, say }) {
+  /** The thread whose loading was told, so that drawing its skeleton again says nothing. */
+  let toldLoading = null;
   const isThread = (entry) => entry.kind === 'thread';
 
   const startedFrom = (item, row) => (item.messageId !== undefined && item.messageId === row.id) || (item.pageId !== undefined && item.pageId === row.pageId);
@@ -362,9 +365,15 @@ export function threadViews({ root, msgs, stage, composer, store, avatar, ctx, b
     const entry = current();
     root.querySelector('.hdr')?.classList.toggle('thdr', isThread(entry));
     lines(state);
-    if (!isThread(entry) || state.phase === 'blocked' || state.phase === 'removed') return;
+    if (!isThread(entry) || state.phase === 'blocked' || state.phase === 'removed') {
+      toldLoading = null;
+      return;
+    }
     const node = block(entry);
-    if (node === null) {
+    if (node !== null) toldLoading = null;
+    else {
+      if (toldLoading !== entry) say(LOADING_THREAD);
+      toldLoading = entry;
       msgs.className = 'msgs load inthread';
       msgs.replaceChildren(...build(skeleton()));
       return;

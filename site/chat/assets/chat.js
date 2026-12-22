@@ -5,13 +5,13 @@
 import { applyTheme, centered, el, icon } from './common.js?v=4c3843422647';
 import { link, mount as mountTree, parseInline, readBlocks, takeSources, textOf } from './markdown.js?v=00a5a3f0bd25';
 import { DRAFT_KEY, MAX_MESSAGE_ID, MAX_QUOTE_CHARS, MAX_TEXT_CHARS, MIN_MESSAGE_ID, PAGE_ID, STARTED_KEY, sessionStore, takeFollowUp } from './handoff.js?v=3732c1d73aec';
-import { bubbleFiles, fileRecord, goesAlong, HEIC, paintProgress, refusalLine, refusalOf, splitStored, uploadLine } from './files.js?v=a51a1658e522';
+import { bubbleFiles, fileRecord, goesAlong, HEIC, paintProgress, refusalLine, refusalOf, splitStored, uploadLine } from './files.js?v=54dca3ed000a';
 import { longTexts } from './fold.js?v=5fe9abe2e44e';
-import { attachMenu, trayDrawing } from './attach.js?v=a1d3bd677980';
-import { chatCalls, conversationStore } from './conversations.js?v=d76c6421c434';
-import { threadViews } from './thread.js?v=ef0c996c9085';
+import { attachMenu, trayDrawing } from './attach.js?v=7c655e803d25';
+import { chatCalls, conversationStore } from './conversations.js?v=b26e2b133401';
+import { threadViews } from './thread.js?v=3fa3705ea340';
 import { announcer, backSteps, pageHold } from './layers.js?v=0c31afa6e647';
-import { DELETE_FAILED, navigation } from './menu.js?v=95c9119e4184';
+import { DELETE_FAILED, navigation } from './menu.js?v=fa782620f747';
 import { asksElsewhere, byAge, mergeRows, printed, watchChanges } from './sync.js?v=614a4d6f7f8a';
 import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=a9c07502c854';
 
@@ -566,9 +566,9 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
       } else Object.assign(file, { status: 'error', error: refusalLine(refusal, file.size), blob: null });
       tray.push(file);
     }
+    // The start of the uploads is told first: a refusal among the same files is the line that stays.
+    if (started.length > 0) tell('start', started);
     set({ tray, note: state.note?.text === FILES_GONE_NOTE ? null : state.note });
-    if (started.length === 0) return;
-    tell('start', started);
     for (const file of started) file.done = upload(file);
   };
 
@@ -1807,7 +1807,7 @@ function boot() {
     render(chat.state);
     menu?.draw();
   };
-  const threads = threadViews({ root, msgs, stage, composer, store, avatar: AVATAR_SRC, ctx, build, reduced, current: () => entry, show: (next, how) => show(next, how), redraw, answer: calls.answer, stateOf: (item) => {
+  const threads = threadViews({ root, msgs, stage, composer, store, avatar: AVATAR_SRC, ctx, build, reduced, current: () => entry, show: (next, how) => show(next, how), redraw, answer: calls.answer, say, stateOf: (item) => {
     if (item.chat === null) void chatFor(item).load();
     return item.chat.state;
   } });
@@ -1909,7 +1909,7 @@ function boot() {
     recorder.sync();
   };
 
-  const drawTray = trayDrawing({ tray, trayslot, add, build, reduced, focusField });
+  const drawTray = trayDrawing({ tray, trayslot, add, build, reduced, focusField, say });
   const plusMenu = attachMenu({
     add,
     attach,
