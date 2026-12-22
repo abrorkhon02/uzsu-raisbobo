@@ -59,7 +59,7 @@ const CHAT_CSP = PAGE_CSP.replace("img-src 'self' data:", "img-src 'self' data: 
 
 const PAGE_API_MAX_BODY_BYTES = 16 * 1024;
 const RATE_LIMIT_PER_MINUTE = 60;
-/** The open chat's check runs about 15 times a minute in each window, so it is counted on its own and never uses up the limit of the other calls. */
+/** The open chat's check runs about 15 times a minute in each window. It is counted per person, apart from the other calls: people behind one address never lock each other out, and it never uses up the limit for sending. */
 const CHANGES_LIMIT_PER_MINUTE = 120;
 const RATE_WINDOW_MS = 60_000;
 const LOOPBACK = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
@@ -262,11 +262,12 @@ interface CallReply {
 
 /**
  * Admits one Mini App call: the per-client limit, the JSON body, then the user from verified initData only. Every
- * refusal, a bad initData included, answers the one 403 body.
+ * refusal, a bad initData included, answers the one 403 body. With `per` 'person' the limit counts the verified user
+ * and not the client's address.
  */
-async function signedCall(request: IncomingMessage, chat: ChatDeps, limiter: RateLimiter): Promise<{ reply: Reply } | { userId: number; fields: Record<string, unknown> }> {
+async function signedCall(request: IncomingMessage, chat: ChatDeps, limiter: RateLimiter, per: 'client' | 'person' = 'client'): Promise<{ reply: Reply } | { userId: number; fields: Record<string, unknown> }> {
   const now = chat.now ?? (() => new Date());
-  if (!limiter.allow(clientKey(request), now().getTime())) return { reply: jsonReply(429, { state: 'rate_limited' }) };
+  if (per === 'client' && !limiter.allow(clientKey(request), now().getTime())) return { reply: jsonReply(429, { state: 'rate_limited' }) };
   let body: unknown;
   try {
     body = await readJsonBody(request);
@@ -279,12 +280,13 @@ async function signedCall(request: IncomingMessage, chat: ChatDeps, limiter: Rat
   if (typeof fields.initData !== 'string') return { reply: jsonReply(403, NOT_AVAILABLE_BODY) };
   const user = verifyInitData(fields.initData, chat.botToken, now());
   if (user === null) return { reply: jsonReply(403, NOT_AVAILABLE_BODY) };
+  if (per === 'person' && !limiter.allow(String(user.userId), now().getTime())) return { reply: jsonReply(429, { state: 'rate_limited' }) };
   return { userId: user.userId, fields };
 }
 
 /** One web chat call. */
 async function chatApiReply(action: ChatAction, request: IncomingMessage, chat: ChatDeps, api: ChatApi, limiter: RateLimiter): Promise<CallReply> {
-  const call = await signedCall(request, chat, limiter);
+  const call = await signedCall(request, chat, limiter, action === 'changes' ? 'person' : 'client');
   if ('reply' in call) return call;
   const { userId } = call;
   return outcomeReply(await api.handle(action, userId, call.fields), userId);

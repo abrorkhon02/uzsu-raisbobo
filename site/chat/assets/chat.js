@@ -25,8 +25,6 @@ const IDLE_AFTER_MS = 2 * 60 * 1000;
 const MAX_CHECK_MS = 60000;
 /** How long a background call may take before it counts as failed: the server's proxy gives up after 20 s. */
 const CHECK_LIMIT_MS = 20000;
-/** How many older pages one catch-up reads to reach the rows the page already holds. */
-const GAP_READS = 4;
 const SUGGESTIONS = ['Remind my team about Friday', 'Who approves leave requests?', 'Draft the weekly report'];
 const GAP_MS = 6 * 60 * 60 * 1000;
 
@@ -118,43 +116,55 @@ const byAge = (one, two) => (one.at === two.at ? one.id - two.id : one.at < two.
 
 /**
  * A row on the page brought up to date from the history. What only this visit holds stays: the time the row was drawn
- * with, its local id, its recording, its files and, while the text is the same, its sources.
+ * with, its local id, its recording, its files and, while the text is the same, its sources. `last` is the text the
+ * history gave before, undefined for a row it never gave: the server may store a shorter text than the one it answered
+ * with, so the page's text goes only when the stored one changes.
  */
-function refreshed(row, next) {
-  const result = { ...row, markdown: next.markdown };
+function refreshed(row, next, last) {
+  const result = { ...row };
+  if (last !== undefined && last !== next.markdown) {
+    result.markdown = next.markdown;
+    delete result.sources;
+  }
   for (const key of ['pageId', 'reaction', 'card', 'reply']) {
     if (next[key] === undefined) delete result[key];
     else result[key] = next[key];
   }
-  if (next.sources !== undefined) result.sources = next.sources;
-  else if (next.markdown !== row.markdown) delete result.sources;
   if (row.files === undefined && next.files !== undefined) result.files = next.files;
   if (row.voice === undefined && next.voice !== undefined) result.voice = next.voice;
   return result;
 }
 
 /**
- * The page's rows with the newest rows of the history merged in, matched by id. A row the history no longer has is
- * removed when it falls within what was read (`whole`: the history holds nothing older). The page's own unsent rows
- * stay where they are, and a new row never goes below the question that still waits for its files (`pendingId`).
+ * The rows of the page after a read of the history from the page's oldest row on. The history decides which rows there
+ * are and their order, with two exceptions. A row it never held (`readAs` has the text of each it did) is an answer
+ * the server gave but did not store, and stays at its time. The page's own unsettled question (`own`, sent under
+ * `clientId`) stays the bubble it is, and what the history holds of that send is left out, until `settled`: then the
+ * stored question takes the bubble's place.
  */
-function mergeRows(rows, fresh, whole, pendingId) {
-  const coming = new Map(fresh.map((row) => [row.id, row]));
-  const oldest = fresh[0];
-  const merged = rows.flatMap((row) => {
-    if (row.local === true) return [row];
-    const next = coming.get(row.id);
-    if (next !== undefined) {
-      coming.delete(row.id);
-      return [refreshed(row, next)];
-    }
-    return !whole && oldest !== undefined && byAge(row, oldest) < 0 ? [row] : [];
+function mergeRows(rows, { fresh, origin }, { readAs, own, clientId, running, settled }) {
+  const held = new Map(rows.filter((row) => row.local !== true).map((row) => [row.id, row]));
+  const mine = (row) => own !== undefined && origin.get(row.id) === clientId;
+  const asked = fresh.findLast((row) => row.role === 'user' && mine(row));
+  const merged = fresh.flatMap((row) => {
+    if (row === asked) return [settled ? { ...refreshed(own, row), id: row.id, localId: own.id, at: row.at, markdown: row.markdown, local: undefined } : own];
+    if (mine(row) && !settled) return [];
+    const old = held.get(row.id);
+    return [old === undefined ? row : refreshed(old, row, readAs.get(row.id))];
   });
-  for (const row of coming.values()) {
+  const read = new Set(fresh.map((row) => row.id));
+  for (const row of held.values()) {
+    if (read.has(row.id) || readAs.has(row.id)) continue;
     let at = merged.length;
-    while (at > 0 && (merged[at - 1].id === pendingId || (merged[at - 1].local !== true && byAge(merged[at - 1], row) > 0))) at -= 1;
+    while (at > 0 && (merged[at - 1].local === true || byAge(merged[at - 1], row) > 0)) at -= 1;
     merged.splice(at, 0, row);
   }
+  if (own === undefined || asked !== undefined) return merged;
+  // Nothing of the send is stored yet: a running one comes after all that is, a failed one stays below the row it followed.
+  if (running) return [...merged, own];
+  const ids = new Set(merged.map((row) => row.id));
+  const above = rows.slice(0, rows.indexOf(own)).findLast((row) => ids.has(row.id));
+  merged.splice(above === undefined ? 0 : merged.findIndex((row) => row.id === above.id) + 1, 0, own);
   return merged;
 }
 
@@ -207,7 +217,7 @@ export function quoteOf(text) {
 const allFiles = ({ tray, rows }) => [...tray, ...rows.flatMap((row) => row.files ?? [])];
 
 /**
- * The chat's state and its server calls. `api` has history(before), send(text, clientId, pageId, reply, fileIds),
+ * The chat's state and its server calls. `api` has history(before), news(from), changes(limited), send(text, clientId, pageId, reply, fileIds),
  * targets(), post(answerId, chatId), react(messageId, emoji) and unload(fileId), each resolving to { status, body }
  * (status 0 for a network failure), and upload(blob, fileId, name, onProgress), which gives { done, abort }. voice(blob,
  * clientId, type) and sendVoice(clientId, pageId, reply) serve a recording. `urls` makes and releases the object URLs of
@@ -280,12 +290,17 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     return undefined;
   };
 
-  /** The mark of the newest state the rows were read in; null until the first check after a load. */
+  /** The mark of the state the rows were last read in, as the history gave it. */
   let mark = null;
+  /** The text the history last gave for each row on the page; a row without one is known from the reply to a send alone. */
+  let readAs = new Map();
+  /** The send whose stored rows the last read left out, because its bubble still stands for them. */
+  let leftOut = null;
+  const readMark = (body) => (typeof body.mark === 'string' ? body.mark : null);
 
   /**
    * Reads the newest rows and today's limit, when the chat opens or is reloaded. A chat on screen is kept current by
-   * `sync`, which leaves the limit to a send.
+   * `sync`, which lifts the limit and leaves setting it to a send.
    */
   const load = async () => {
     mark = null;
@@ -294,12 +309,15 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     if (status === 403) return set({ phase: 'blocked' });
     if (status !== 200 || body === null || !Array.isArray(body.rows)) return set({ phase: 'failed' });
     const rows = body.rows.filter(isRow).map(rowFrom);
+    mark = readMark(body);
+    leftOut = null;
+    readAs = new Map(rows.map((row) => [row.id, row.markdown]));
     // The limit is set from every read, so a reload of a chat that was locked unlocks it once the day has a free request again.
     const limit = body.limit === true;
     const note = limit ? { kind: 'info', text: LIMIT_NOTE } : state.note !== null && state.note.text === LIMIT_NOTE ? null : state.note;
     const selected = rows.some((row) => row.id === state.selected) ? state.selected : null;
     const menu = state.menu !== null && rows.some((row) => row.id === state.menu) ? state.menu : null;
-    return set({ phase: 'ready', details: body.details === true, rows, hasMore: body.rows.length >= PAGE_SIZE, limit, note, selected, menu, highlight: null, reply: state.reply?.kept === true ? state.reply : null, reactions: {}, picker: null }, 'end');
+    return set({ phase: 'ready', answering: body.answering === true && asksElsewhere(rows, state.pending), details: body.details === true, rows, hasMore: body.rows.length >= PAGE_SIZE, limit, note, selected, menu, highlight: null, reply: state.reply?.kept === true ? state.reply : null, reactions: {}, picker: null }, 'end');
   };
 
   const loadOlder = async () => {
@@ -310,47 +328,45 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     const { status, body } = await api.history({ at: oldest.at, id: oldest.id });
     if (status !== 200 || body === null || !Array.isArray(body.rows)) return set({ olderBusy: false, olderFailed: true });
     const older = body.rows.filter(isRow).map(rowFrom);
+    for (const row of older) readAs.set(row.id, row.markdown);
     return set({ olderBusy: false, olderFailed: false, hasMore: body.rows.length >= PAGE_SIZE, rows: [...older, ...state.rows] }, 'top');
   };
 
-  /** Whether the reader's own question is on its way to Rais; one still waiting for its files is not sent yet. */
-  const sending = () => state.pending !== null && state.pending.uploading !== true;
-
-  /**
-   * The newest rows of the history, with older pages until they reach the newest stored row on the page (`gap` when
-   * they never do); 'blocked' for a lost access, null for a read that failed.
-   */
-  const readNewest = async () => {
-    const first = await api.history(undefined, true);
-    if (first.status === 403) return 'blocked';
-    if (first.status !== 200 || !Array.isArray(first.body?.rows)) return null;
-    const newest = state.rows.findLast((row) => row.local !== true);
-    let fresh = first.body.rows.filter(isRow).map(rowFrom);
-    let whole = first.body.rows.length < PAGE_SIZE;
-    let gap = false;
-    for (let reads = 0; !whole && newest !== undefined && fresh.length > 0 && byAge(fresh[0], newest) > 0; reads += 1) {
-      if (reads === GAP_READS) {
-        gap = true;
-        break;
-      }
-      const older = await api.history({ at: fresh[0].at, id: fresh[0].id }, true);
-      if (older.status === 403) return 'blocked';
-      if (older.status !== 200 || !Array.isArray(older.body?.rows)) return null;
-      fresh = [...older.body.rows.filter(isRow).map(rowFrom), ...fresh];
-      whole = older.body.rows.length < PAGE_SIZE;
-    }
-    return { fresh, whole, gap, details: first.body.details === true };
+  /** Every row of the history from the oldest one on the page; 'blocked' for a lost access, null for a read that failed. */
+  const readNews = async () => {
+    const oldest = state.rows.find((row) => row.local !== true);
+    const { status, body } = await api.news(oldest === undefined ? undefined : { at: oldest.at, id: oldest.id });
+    if (status === 403) return 'blocked';
+    if (status !== 200 || !Array.isArray(body?.rows)) return null;
+    const rows = body.rows.filter(isRow);
+    return {
+      mark: readMark(body),
+      answering: body.answering === true,
+      details: body.details === true,
+      fresh: rows.map(rowFrom),
+      /** The client id of the send each row came from, where the server still knows it. */
+      origin: new Map(rows.map((row) => [row.id, row.clientId])),
+      // A read cut short holds the newest rows only: the older ones leave the page and load again on the way up.
+      hasMore: body.more === true || (oldest === undefined ? rows.length >= PAGE_SIZE : state.hasMore),
+    };
   };
 
-  /** Takes what was read into the chat on screen, and changes nothing when it says nothing new. */
-  const merge = ({ fresh, whole, gap, details }, answering) => {
-    // Older pages that no read reaches would leave a hole above the new rows: they go, and load again on the way up.
-    const held = gap ? state.rows.filter((row) => row.local === true) : state.rows;
-    const rows = mergeRows(held, fresh, whole, state.pending?.localId);
-    // What the history holds replaces a reaction set on this visit, except one that is still on its way.
-    const read = new Set(fresh.map((row) => String(row.id)).filter((id) => !reacting.has(Number(id))));
+  /** Takes what was read into the chat on screen, and draws nothing when it says nothing new. */
+  const merge = (news, reactingThen) => {
+    const { fresh, origin, hasMore, details, answering } = news;
+    const sent = state.pending ?? state.failed;
+    const own = sent === null ? undefined : state.rows.find((row) => row.local === true && row.id === sent.localId);
+    const mine = (row) => origin.get(row.id) === sent.clientId;
+    // A send that failed here but was answered there: its reply was lost on the way.
+    const settled = own !== undefined && state.pending === null && fresh.some((row) => row.role === 'rais' && mine(row));
+    const rows = mergeRows(state.rows, news, { readAs, own, clientId: sent?.clientId, running: state.pending !== null, settled });
+    mark = news.mark;
+    leftOut = own !== undefined && !settled && fresh.some(mine) ? sent : null;
+    readAs = new Map(fresh.map((row) => [row.id, row.markdown]));
+    // What the history holds replaces a reaction set on this visit, except one that was on its way when it was read.
+    const read = new Set(fresh.map((row) => row.id).filter((id) => !reacting.has(id) && !reactingThen.has(id)).map(String));
     const reactions = Object.fromEntries(Object.entries(state.reactions).filter(([id]) => !read.has(id)));
-    const hasMore = gap ? true : whole ? false : state.hasMore;
+    const failed = settled ? null : state.failed;
     const asked = answering && asksElsewhere(rows, state.pending);
     const same =
       rows.length === state.rows.length &&
@@ -361,6 +377,7 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     const still = (id) => (id !== null && ids.has(id) ? id : null);
     set({
       rows,
+      failed,
       reactions,
       hasMore,
       details,
@@ -372,38 +389,42 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     });
   };
 
+  const lock = () => set({ phase: 'blocked', pending: null });
+
   /**
-   * Checks whether the chat changed elsewhere and, only then, reads the history and merges it in. Returns false for a
-   * check that failed. A read is dropped, and repeated by the next check, when the page changed while it ran or `held`
-   * says that drawing now would disturb the reader.
+   * Checks whether the chat changed elsewhere and, only then, reads the history and merges it in, also while the
+   * reader's own question is under way. Returns false for a check that failed. A read is dropped, and repeated by the
+   * next check, when the page changed while it ran or `held` says that drawing now would disturb the reader.
    */
   const sync = async () => {
     if (state.phase !== 'ready') return true;
-    const check = await api.changes();
+    const limited = state.limit;
+    const check = await api.changes(limited);
+    if (state.phase !== 'ready') return true;
     if (check.status === 403) {
-      set({ phase: 'blocked', pending: null });
+      lock();
       return true;
     }
     if (check.status !== 200 || typeof check.body?.mark !== 'string') return false;
-    const next = check.body.mark;
-    const answering = check.body.answering === true;
-    if (state.phase !== 'ready' || sending()) return true;
-    if (next === mark) {
-      const asked = answering && asksElsewhere(state.rows, state.pending);
+    if (held()) return true;
+    // A new day has requests again.
+    if (limited && check.body.limit !== true) set({ limit: false, note: state.note?.text === LIMIT_NOTE ? null : state.note });
+    if (check.body.mark === mark && (leftOut === null || leftOut === (state.pending ?? state.failed))) {
+      const asked = check.body.answering === true && asksElsewhere(state.rows, state.pending);
       if (asked !== state.answering) set({ answering: asked });
       return true;
     }
-    if (held()) return true;
     const { rows, reactions } = state;
-    const newest = await readNewest();
-    if (newest === 'blocked') {
-      set({ phase: 'blocked', pending: null });
+    const reactingThen = new Set(reacting.keys());
+    const news = await readNews();
+    if (state.phase !== 'ready') return true;
+    if (news === 'blocked') {
+      lock();
       return true;
     }
-    if (newest === null) return false;
-    if (state.phase !== 'ready' || state.rows !== rows || state.reactions !== reactions || sending() || held()) return true;
-    mark = next;
-    merge(newest, answering);
+    if (news === null) return false;
+    if (state.rows !== rows || state.reactions !== reactions || state.olderBusy || held()) return true;
+    merge(news, reactingThen);
     return true;
   };
 
@@ -631,6 +652,8 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     const stored = new Set([body.question.id, ...(answered ? [body.answer.id] : [])]);
     const rows = state.rows.filter((row) => !stored.has(row.id)).map((row) => (row.id === localId ? { id: body.question.id, localId, role: 'user', at: body.question.at, markdown: voice?.words ?? text, ...(voice === undefined ? {} : { voice }), ...(row.files?.length > 0 ? { files: row.files } : {}), ...(row.reply === undefined ? {} : { reply: row.reply }), ...reaction } : row));
     if (answered) rows.push(rowFrom({ ...body.answer, role: 'rais' }));
+    // A question from elsewhere may have come in between: the rows stand in the history's order.
+    rows.sort(byAge);
     // `answered` counts the sends whose result added a Rais row; the screen announces on each increase.
     // An answered send says that no details form is owed.
     const patch = { rows, pending: null, details: false, answering: false, answered: state.answered + (answered && !known ? 1 : 0) };
@@ -1377,11 +1400,9 @@ function makeApi(initData) {
     return reply;
   };
   return {
-    history: (before, background) => {
-      const body = before === undefined ? {} : { before };
-      return background === true ? within(CHECK_LIMIT_MS, '/api/chat/history', body) : call('/api/chat/history', body);
-    },
-    changes: () => within(CHECK_LIMIT_MS, '/api/chat/changes', {}),
+    history: (before) => call('/api/chat/history', before === undefined ? {} : { before }),
+    news: (from) => within(CHECK_LIMIT_MS, '/api/chat/history', from === undefined ? {} : { from }),
+    changes: (limited) => within(CHECK_LIMIT_MS, '/api/chat/changes', limited ? { limited: true } : {}),
     send: (text, clientId, pageId, reply, files) => call('/api/chat/send', { text, clientId, ...(pageId === undefined ? {} : { pageId }), ...(reply === undefined ? {} : { reply }), ...(files === undefined ? {} : { files }) }),
     // Uploads wait for an unload, so one that gets no answer ends as a network failure.
     unload: (fileId) => within(UNLOAD_LIMIT_MS, '/api/chat/unload', fileId === undefined ? {} : { fileId }),
@@ -1519,7 +1540,7 @@ function bezierEase(x1, y1, x2, y2) {
 
 /**
  * Keeps an open chat current: a check every few seconds while the page is visible, slower once the reader has been
- * away and after failures. `check` catches up at once, `stop` ends the checks until the next one, `touch` notes that
+ * away and after failures. `start` begins with the next check, `check` catches up at once, `stop` ends the checks until the next one, `touch` notes that
  * the reader or the chat did something.
  */
 function watchChanges(chat, hidden) {
@@ -1554,6 +1575,7 @@ function watchChanges(chat, hidden) {
     schedule(failures === 0 ? usual : Math.min(CHECK_MS * 2 ** failures, MAX_CHECK_MS));
   };
   return {
+    start: () => schedule(CHECK_MS),
     check() {
       failures = 0;
       void run();
@@ -1922,7 +1944,7 @@ function boot() {
 
   const loadChat = async () => {
     await chat.load();
-    watch.check();
+    watch.start();
     if (followUp === null) return;
     const waiting = await deliverFollowUp(chat, followUp, text);
     followUp = waiting;
@@ -2308,6 +2330,16 @@ function boot() {
     }
   };
 
+  /** Where each message stands in the list, from the top of its content. */
+  const rowPlaces = () => {
+    const origin = msgs.getBoundingClientRect().top - msgs.scrollTop;
+    return [...msgs.querySelectorAll('.me[data-id], .ai[data-id]')].map((node) => {
+      const { top, bottom } = node.getBoundingClientRect();
+      return { id: node.dataset.id, top: top - origin, bottom: bottom - origin };
+    });
+  };
+  const placesInView = () => rowPlaces().filter(({ bottom }) => bottom > msgs.scrollTop);
+
   const render = (state) => {
     const was = drawn;
     // A copy confirmation only swaps icons: drawing the list again would replay the entry of a floating toolbar.
@@ -2344,12 +2376,14 @@ function boot() {
       return;
     }
     // News from elsewhere draws the list again around the reader, so what was already open does not enter a second time.
-    const background = (changed.includes('rows') || changed.includes('answering')) && changed.every((key) => ['rows', 'reactions', 'answered', 'answering', 'details', 'hasMore'].includes(key));
+    const background = (changed.includes('rows') || changed.includes('answering')) && changed.every((key) => ['rows', 'failed', 'reactions', 'answered', 'answering', 'details', 'hasMore'].includes(key));
     const screen = view(state, ctx());
     const key = focusKey();
     const hadModalFocus = layer.contains(document.activeElement);
     // A list that is still walking down an answer counts as being at its end.
     const before = { top: msgs.scrollTop, height: msgs.scrollHeight, atEnd: follow !== null || nearEnd() };
+    // Rows above the reader may come or go with news from elsewhere: the first one in view that stays keeps its place.
+    const inView = background && !before.atEnd ? placesInView() : [];
     root.classList.toggle('thinking', screen.thinking);
     root.classList.toggle('gate', screen.gate);
     composer.hidden = screen.gate;
@@ -2360,8 +2394,8 @@ function boot() {
     // A reaction that arrives on a row already on screen pops; one read with the history just shows.
     const popping = new Set();
     if (was?.phase === 'ready' && state.phase === 'ready') {
-      state.rows.forEach((row, at) => {
-        const old = was.rows.find((item) => item.id === row.id) ?? (was.rows[at]?.local === true ? was.rows[at] : undefined);
+      state.rows.forEach((row) => {
+        const old = was.rows.find((item) => item.id === row.id) ?? was.rows.find((item) => item.local === true && item.id === row.localId);
         if (old !== undefined && reactionIn(state, row) !== reactionIn(was, old)) popping.add(String(row.id));
       });
     }
@@ -2384,8 +2418,8 @@ function boot() {
             seen.add(id);
             return;
           }
-          const prev = prevRows[at];
-          if (row.local !== true && prev !== undefined && prev.local === true && prev.role === 'user' && row.role === 'user' && String(prev.id).startsWith('l-')) {
+          // The bubble of a question sent here is already on screen.
+          if (row.localId !== undefined && seen.has(String(row.localId))) {
             seen.add(id);
             return;
           }
@@ -2445,6 +2479,12 @@ function boot() {
     if (add.hidden || add.disabled || screen.gate) plusMenu.close();
     drawTray(state.tray);
     paintAll();
+
+    if (inView.length > 0) {
+      const after = new Map(rowPlaces().map(({ id, top }) => [id, top]));
+      const stays = inView.find(({ id }) => after.has(id));
+      if (stays !== undefined) before.top += after.get(stays.id) - stays.top;
+    }
 
     // A live answer never pulls a reader who scrolled up, and a long one is walked down rather than jumped to.
     const holdForAnswer = liveAnswers.size > 0 && !before.atEnd;

@@ -83,6 +83,8 @@ export interface AnswerTurnInput {
   followUp?: FollowUpContext;
   /** The message this web chat question replies to, already validated by the caller; the quote reaches the model as data only. */
   reply?: ChatReplyRef;
+  /** Told the id of the question's row and of the answer's row, each before that row is stored. */
+  onRow?: (messageId: number) => void;
 }
 
 export interface AnswerTurnAnswer {
@@ -203,6 +205,7 @@ async function runTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: Path,
     slot = claimed;
   }
   const questionId = await store.allocateChatMessageId(userId);
+  input.onRow?.(questionId);
   const askedAt = clock();
   const question = { id: questionId, at: askedAt };
   // A follow-up's question is written only after its decision passes, so a refused or failed follow-up leaves nothing behind.
@@ -292,6 +295,7 @@ async function runTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: Path,
       ? { shown: { markdown: reply.text, sources: [] }, kept: await keepAnswer(deps, { ...keep, page: null }) }
       : await modelAnswer(deps, input, reply, facts, keep);
   const answerId = await store.allocateChatMessageId(userId);
+  input.onRow?.(answerId);
   const answeredAt = clock();
   if (reply.kind === 'model' || (reply.kind === 'fixed' && reply.record !== false)) await kept.record(answerId, shown.markdown, true);
   // Only a reply that discloses a chat's content or keys carries provenance; the fixed denial lines are ordinary replies.

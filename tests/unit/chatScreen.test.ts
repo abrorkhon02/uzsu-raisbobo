@@ -61,6 +61,7 @@ function fakeApi(replies: { history?: ChatReply[]; send?: ChatReply[]; targets?:
   const api: ChatApi = {
     history: (before) => (calls.history.push(before), Promise.resolve(next('history'))),
     changes: () => Promise.resolve(reply(500, null)),
+    news: () => Promise.resolve(reply(500, null)),
     send: (text, clientId, pageId, reply) =>
       (
         calls.send.push({ text, clientId, ...(pageId === undefined ? {} : { pageId }), ...(reply === undefined ? {} : { reply }) }),
@@ -242,6 +243,7 @@ describe('chat screen: history', () => {
       'startReply',
       'state',
       'subscribe',
+      'sync',
       'toggleMenu',
       'toggleMoreReactions',
       'togglePicker',

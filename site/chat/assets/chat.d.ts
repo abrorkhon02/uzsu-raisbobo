@@ -136,8 +136,11 @@ export interface ChatReply {
 
 export interface ChatApi {
   /** A `background` read counts as failed once it takes too long. */
-  history(before?: { at: string; id: number | string }, background?: boolean): Promise<ChatReply>;
-  changes(): Promise<ChatReply>;
+  history(before?: { at: string; id: number | string }): Promise<ChatReply>;
+  /** Every row from the given one on, or the newest page without it. */
+  news(from?: { at: string; id: number | string }): Promise<ChatReply>;
+  /** Whether the chat changed; `limited` also asks whether the daily limit still holds. */
+  changes(limited: boolean): Promise<ChatReply>;
   send(text: string, clientId: string, pageId?: string, reply?: ChatReplyRef, fileIds?: string[]): Promise<ChatReply>;
   voice(blob: Blob, clientId: string, type: string): Promise<ChatReply>;
   sendVoice(clientId: string, pageId?: string, reply?: ChatReplyRef): Promise<ChatReply>;

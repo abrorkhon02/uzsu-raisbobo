@@ -602,3 +602,60 @@ describe('chatContext', () => {
     await expect(reply(2, 'a', 1, {}, { tier: 'owner' as unknown as 'exec' })).rejects.toThrow(/chat_messages_tier_check/);
   });
 });
+
+describe('chatMark', () => {
+  const mark = (since = at(0)) => store.chatMark(CHAT, since);
+
+  it('stays the same while nothing in the chat changes', async () => {
+    await store.recordChatMessage(msg(1, 'one'));
+
+    expect(await mark()).toBe(await mark());
+  });
+
+  it('changes for a new row', async () => {
+    await store.recordChatMessage(msg(1, 'one'));
+    const before = await mark();
+    await store.recordChatMessage(msg(2, 'two'));
+
+    expect(await mark()).not.toBe(before);
+  });
+
+  it('changes when one row goes and another comes', async () => {
+    await store.recordChatMessage(msg(1, 'one'));
+    const before = await mark();
+    await store.deleteChatMessage(CHAT, 1);
+    await store.recordChatMessage(msg(2, 'two'));
+
+    expect(await mark()).not.toBe(before);
+  });
+
+  it('changes for an edited text', async () => {
+    await store.recordChatMessage(msg(1, 'one'));
+    const before = await mark();
+    await store.editChatMessage(CHAT, 1, 'one, edited');
+
+    expect(await mark()).not.toBe(before);
+  });
+
+  it('changes for a reaction, and returns to the old mark when it is taken off', async () => {
+    await store.recordChatMessage(msg(1, 'one'));
+    const before = await mark();
+    await store.setChatReaction(CHAT, 1, '👍');
+    const reacted = await mark();
+    await store.setChatReaction(CHAT, 1, null);
+
+    expect(reacted).not.toBe(before);
+    expect(await mark()).toBe(before);
+  });
+
+  it('ignores other chats, topics and rows before the date, and counts a row on the date', async () => {
+    await store.recordChatMessage(msg(5, 'five'));
+    const before = await mark(at(5));
+    await store.recordChatMessage(msg(4, 'a minute too old'));
+    await store.recordChatMessage(msg(6, 'elsewhere', { chatId: OTHER_CHAT }));
+    await store.recordChatMessage(msg(7, 'in a topic', { threadId: 12 }));
+
+    expect(await mark(at(5))).toBe(before);
+    expect(await mark(at(6))).not.toBe(before);
+  });
+});
