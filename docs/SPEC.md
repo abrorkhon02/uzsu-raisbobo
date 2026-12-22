@@ -26,7 +26,7 @@ vitest, ESLint, PM2 in production. Claude through the official
 `@anthropic-ai/sdk` (Messages API, manual tool loop). No other runtime
 dependencies without a stated reason.
 
-## Access: the register decides who RaisBobo serves, everyone else gets silence
+## Access: the register decides who RaisBobo serves, everyone else gets no answer
 
 Access is decided in code, before any model call, on every update, by one
 module (`src/access.ts`) reading one register (`src/accessRegister.ts`).
@@ -81,8 +81,8 @@ Every update gets one tier, from live membership:
 - **member**: currently a member of any configured group, and not exec. An
   exec who is not in an exec group right now can still be a member through a
   members group. The tier exists only while the register is on.
-- **none**: everyone else. Silence: no reply, no typing indicator, no error;
-  `/start` from a stranger gets nothing either.
+- **none**: everyone else. No answer, no typing indicator, no error. The one
+  exception is the daily greeting in a private chat (see "Chats").
 
 An **officer** is a non-exec in an exec group while the member tier is on; see
 "Officers" below.
@@ -239,7 +239,26 @@ person gets no tier.
 ### Chats
 
 - Private chat: an exec gets the full assistant, a member gets the member
-  tier, anyone else gets silence.
+  tier. Anyone else gets silence, except that a person Rais has on no record,
+  proven to have no access, gets one fixed greeting with a "Join UzSU" link
+  button (`https://studentsunion.uz/join`) at most once in 24 hours
+  (`src/bot/strangers.ts`). On record means: listed in `config/people.json` or
+  in the register's exec list, held in `register_people` by Telegram id, or
+  holding a `group_memberships` row of a configured group whose status is not
+  left or kicked. A person on record is never greeted, whatever Telegram says
+  now, so the members of a group the bot was removed from are not told they are
+  unknown; a record that cannot be read means silence. Proven means fresh
+  membership lookups of every configured group (`Access.provenTier`); a group
+  that refuses the bot or does not find the user counts as no access, and when
+  Telegram cannot be asked there is no greeting. A person checked and not
+  greeted is not checked again for a minute. The check and the greeting run
+  outside the update loop, and their Telegram calls are never retried. Text,
+  commands, files, recordings and forwards all count; bots and service messages
+  do not. `/whatsnew` keeps its own answer. The greeting is off while the member
+  tier is off (`members` absent). No model call is made and nothing is stored:
+  who was checked or greeted, and when, is held in memory for at most 1000
+  people, the oldest dropped first, so a restart forgets it. A failed send is
+  logged and not retried. Groups never get it.
 - A group in `groups`: RaisBobo answers only when the message mentions
   `@<bot username>` or replies to one of its messages (in the members chat
   shared with the door, only to one of its answers; see "Scope and switch"). An exec in an exec group

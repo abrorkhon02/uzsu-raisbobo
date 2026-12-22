@@ -575,6 +575,13 @@ Why: a summary holds other people's messages, so its text stays behind the page'
 Status: built.
 Overrules: none.
 
+### D-078 2026-12-22 People Rais does not know get one greeting
+
+Decision: a person proven to be in no UzSU chat who writes to Rais in private gets a short greeting that says how to get added by their team or how to join, with a "Join UzSU" button to studentsunion.uz/join, at most once in 24 hours. Nobody Rais has on record is greeted: listed in people.json or the exec list, held in the register of people by Telegram id, or recorded as a member of a chat, the door included, and not as having left it. So somebody who left every group but is still in the register gets silence. A lookup that could not be made gives silence, groups stay silent, and no model is called and nothing is stored about the person. A walkthrough demo for such people comes later, with no real actions.
+Why: owner, 2026-12-22, silence left a newcomer with no way to learn who Rais is or how to get in. A group the bot was removed from cannot be asked, so without the record rule its members would be told they are unknown.
+Status: built; the walkthrough demo is deferred.
+Overrules: silence toward people without access in a private chat.
+
 ### D-079 2026-12-22 Real user testing before every visible release
 
 Decision: before every release a person can see, the app is used from start to finish the way its users do, on a private copy with the real server, page and model and an invented world. Each feature has written stories with expected results, and the run is part of the release evidence. All releases so far are tested the same way once, the Mini App first. One run spends at most 3 USD.
