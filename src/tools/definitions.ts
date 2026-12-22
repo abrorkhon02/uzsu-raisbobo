@@ -114,6 +114,8 @@ export const MAX_MEETING_MINUTES = 480;
 export const DEFAULT_MEETING_MINUTES = 60;
 export const MAX_MEETING_TITLE_CHARS = 200;
 export const MAX_MEETING_DESCRIPTION_CHARS = 1000;
+/** The longest meet_link input: a Meet address with its query. */
+export const MAX_MEET_LINK_CHARS = 300;
 export const MAX_MEETING_INVITEES = 20;
 export const MAX_MEETING_DAYS = 180;
 /** Meetings a member (not leadership) may create per Berlin day. */
@@ -492,6 +494,7 @@ export const inputSchemas = {
     duration_minutes: meetingMinutes().optional(),
     description: z.string({ error: 'description must be a string' }).trim().max(MAX_MEETING_DESCRIPTION_CHARS, `description must be at most ${MAX_MEETING_DESCRIPTION_CHARS} characters`).optional(),
     invitees: meetingEmails('invitees').optional(),
+    meet_link: z.string({ error: 'meet_link must be a string' }).trim().max(MAX_MEET_LINK_CHARS, `meet_link must be at most ${MAX_MEET_LINK_CHARS} characters`).optional(),
   }),
   list_meetings: z.object({}),
   update_meeting: z
@@ -1371,14 +1374,14 @@ const INVITEE_ENTRY =
   'Each entry is an email address, a full name from the people register, a Telegram @username, "me" for the person asking, "group:UK leadership" or "group:DE leadership" for that branch\'s leadership and the chairperson, "chat:this" for the members of this group chat, or "chat:<chat title>" for a chat the person is in. Rais finds the emails in the register; a name that matches several people, nobody, or someone without an email refuses the whole list and names the problem, so ask the person.';
 
 /**
- * Meetings in Google Calendar, every tier, offered only while the calendar is on. Rais is the organizer of each one and
- * every meeting gets a Meet link with open access. A write posts a confirmation card; nothing changes in Google until the
+ * Meetings in Google Calendar, every tier, offered only while the calendar is on. Rais is the organizer of each one. A
+ * meeting gets a new Meet link with open access, or carries a room that already exists, whose access stays as it is. A write posts a confirmation card; nothing changes in Google until the
  * person who asked presses "Do it".
  */
 export const MEETING_TOOLS: Anthropic.Tool[] = [
   {
     name: 'create_meeting',
-    description: `Schedule a meeting in the Rais Google Calendar with a Google Meet link that anyone with the link can join. Invitees get Google's own invitation email. Convert the time the person gives to ISO 8601 with the Berlin UTC offset (+01:00 in winter, +02:00 in summer) from today's date in the context line; a time without a day means the next one. Not in the past and at most ${MAX_MEETING_DAYS} days ahead. Duration ${MIN_MEETING_MINUTES} to ${MAX_MEETING_MINUTES} minutes, ${DEFAULT_MEETING_MINUTES} by default. Up to ${MAX_MEETING_INVITEES} invitees, only people the person asked for. When the person asks to invite people, never create the meeting with an empty list: pass the names (find_people or the structure roles give full names), or ask. The card shows the names of people found in the register, not their emails. A member may create ${MAX_MEMBER_MEETINGS_PER_DAY} meetings a day; leadership has no daily limit. Posts a confirmation card (nothing is scheduled until the person who asked presses "Do it").`,
+    description: `Schedule a meeting in the Rais Google Calendar with a new Google Meet link that anyone with the link can join, or with a Meet link that already exists (meet_link). Invitees get Google's own invitation email. Convert the time the person gives to ISO 8601 with the Berlin UTC offset (+01:00 in winter, +02:00 in summer) from today's date in the context line; a time without a day means the next one. Not in the past and at most ${MAX_MEETING_DAYS} days ahead. Duration ${MIN_MEETING_MINUTES} to ${MAX_MEETING_MINUTES} minutes, ${DEFAULT_MEETING_MINUTES} by default. Up to ${MAX_MEETING_INVITEES} invitees, only people the person asked for. When the person asks to invite people, never create the meeting with an empty list: pass the names (find_people or the structure roles give full names), or ask. The card shows the names of people found in the register, not their emails. A member may create ${MAX_MEMBER_MEETINGS_PER_DAY} meetings a day; leadership has no daily limit. Posts a confirmation card (nothing is scheduled until the person who asked presses "Do it").`,
     input_schema: {
       type: 'object',
       properties: {
@@ -1387,6 +1390,7 @@ export const MEETING_TOOLS: Anthropic.Tool[] = [
         duration_minutes: { type: 'integer', minimum: MIN_MEETING_MINUTES, maximum: MAX_MEETING_MINUTES },
         description: { type: 'string', maxLength: MAX_MEETING_DESCRIPTION_CHARS },
         invitees: { type: 'array', maxItems: MAX_MEETING_INVITEES, items: { type: 'string' }, description: `People to invite. ${INVITEE_ENTRY}` },
+        meet_link: { type: 'string', maxLength: MAX_MEET_LINK_CHARS, description: 'A Google Meet link that already exists, when the person asks for this meeting to use it: the one in their message, the message they reply to or an earlier message of this chat. Copy it exactly, never write one yourself. Leave it out for a new room.' },
       },
       required: ['title', 'start'],
     },

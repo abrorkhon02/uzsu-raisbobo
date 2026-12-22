@@ -17,12 +17,12 @@ import { CODE_BUSY_NOTICE, CODE_LIMIT_NOTICE, type CodeAgent } from '../code/age
 import type { DetailsService } from '../details/service';
 import { GoogleError } from '../calendar/google';
 import { INVITEE_REGISTER_SCAN, attendeeLabels, resolveInvitees, type InviteeResolution } from '../calendar/invitees';
-import { applyInvitees, findMeeting, mayManage, MeetingError, shortMeetingId, startProblem, titleProblem, type EventSnapshot, type Meetings } from '../calendar/meetings';
+import { applyInvitees, findMeeting, mayManage, MeetingError, normalMeetLink, shortMeetingId, startProblem, titleProblem, writtenMeetLinks, type EventSnapshot, type Meetings } from '../calendar/meetings';
 import type { Mailbox } from '../mail/config';
 import type { MailClient } from '../mail/types';
 import { formsOf, knownPeople, teamMembersOf, type KnownPerson } from '../details/people';
 import { chatRoster, groupsNamedIn, NAMED_CHAT_PROBLEMS, resolveNamedChat, type NamedChatContext } from '../membership/namedChat';
-import { MEMORY_DAYS, MEMORY_MS, type ChatMemory, type RecalledMessage } from '../memory/chatMemory';
+import { BOT_LABEL, MEMORY_DAYS, MEMORY_MS, type ChatMemory, type RecalledMessage } from '../memory/chatMemory';
 import type { MemoryAsker } from '../memory/memoryAccess';
 import { latestNotes, noteByVersion } from '../patchNotes';
 import type { People, Person } from '../people';
@@ -174,6 +174,11 @@ export interface TurnFacts {
    */
   askerText?: string;
   /**
+   * The Meet links written in the messages of people the turn holds: the asker's own, the one replied to and those of
+   * this chat in the context. The only links create_meeting accepts, besides the ones in `askerText`.
+   */
+  meetLinks?: Set<string>;
+  /**
    * Set once, when the turn is built from the raw messages: every message is plain text the asker typed or their own
    * voice message, with no other attachment, forward, quote or edit, and a reply only to one of the bot's own text
    * messages. Cleared when an own voice message is not heard, or untrusted text (search results, a public file) enters
@@ -200,6 +205,25 @@ export interface TurnPings {
 function sourceLink(context: ToolContext): string | null {
   const reply = context.turn?.replyTo;
   return reply === undefined || reply.fromBot === true ? null : groupMessageUrl(context.chat.id, reply.topicId ?? null, reply.messageId);
+}
+
+/** Records the Meet links people wrote in `texts` as ones this turn may schedule a meeting with. */
+export function noteMeetLinks(turn: TurnFacts | undefined, texts: readonly string[]): void {
+  if (turn === undefined) return;
+  for (const link of texts.flatMap(writtenMeetLinks)) (turn.meetLinks ??= new Set()).add(link);
+}
+
+/** `noteMeetLinks` for recalled messages: a recall spans chats and holds Rais's own messages, and neither counts. */
+export function noteRecalledMeetLinks(turn: TurnFacts | undefined, chatId: number, hits: readonly RecalledMessage[]): void {
+  noteMeetLinks(turn, hits.filter((hit) => hit.chatId === chatId && hit.senderName !== BOT_LABEL).map((hit) => hit.text));
+}
+
+/** A meet_link input as the stored form of a link the turn holds, or a refusal. */
+function existingMeetLink(raw: string, turn: TurnFacts | undefined): string {
+  const link = normalMeetLink(raw);
+  if (link === null) throw new ToolInputError(NOT_A_MEET_LINK);
+  if (turn?.meetLinks?.has(link) !== true && !writtenMeetLinks(turn?.askerText ?? '').includes(link)) throw new ToolInputError(MEET_LINK_NOT_SEEN);
+  return link;
 }
 
 /** A fresh, open grant set for one turn. */
@@ -300,6 +324,8 @@ const MEETING_STORE_FAILED = 'Meetings could not be read or stored just now. Tel
 const MEETING_GOOGLE_FAILED = 'Google Calendar could not be reached just now. Tell the person to try again later. Nothing was done.';
 const TITLE_REFUSED = 'A meeting title cannot hold an email address or a link: titles are listed in other chats. Put invitees in the invitee list, leave addresses and links out of the title and ask again.';
 const INVITEES_ELSEWHERE = 'Invitees of this meeting can be changed only in the chat where it was asked for, or in a private chat with Rais. Ask the person to do it there. Nothing was changed.';
+const NOT_A_MEET_LINK = 'Only a Google Meet link such as https://meet.google.com/abc-defg-hij can be used for a meeting. Nothing was scheduled.';
+const MEET_LINK_NOT_SEEN = 'That Meet link is not in any message here that can be read. Ask the person to paste the link. Nothing was scheduled.';
 const EVENT_UNREADABLE = 'Google did not answer clearly about that meeting. Try again in a moment. Nothing was changed.';
 /** Said on the card and in the result of a meeting created with nobody invited. */
 const NO_ONE_INVITED = 'No one is invited.';
@@ -1133,6 +1159,7 @@ export class ToolRunner {
       ...(input.to === undefined ? {} : { to: new Date(berlinDayStart(addDays(input.to, 1)).getTime() - 1) }),
       ...(context.placement.chatId < 0 ? { inChat: true } : {}),
     });
+    noteRecalledMeetLinks(context.turn, context.chat.id, found);
     return { notice: RECALL_NOTICE, messages: found.map(recalledFields) };
   }
 
@@ -1670,6 +1697,7 @@ export class ToolRunner {
       const problem = startProblem(startAt, now);
       if (problem === 'past') throw new ToolInputError('That time is in the past. Ask the person for a later time. Nothing was scheduled.');
       if (problem === 'far') throw new ToolInputError(`That time is more than ${MAX_MEETING_DAYS} days ahead. Ask for an earlier time. Nothing was scheduled.`);
+      const meetLink = meeting.meet_link === undefined || meeting.meet_link === '' ? undefined : existingMeetLink(meeting.meet_link, context.turn);
       const checked = await this.meetingInvitees(meeting.invitees ?? [], context, askerId, exec);
       if (!checked.ok) throw new ToolInputError(`${inviteeRefusal(checked)} Nothing was scheduled.`);
       if (checked.emails.length > MAX_MEETING_INVITEES) throw new ToolInputError(`A meeting can have at most ${MAX_MEETING_INVITEES} invitees. Nothing was scheduled.`);
@@ -1687,6 +1715,7 @@ export class ToolRunner {
           durationMin: meeting.duration_minutes ?? DEFAULT_MEETING_MINUTES,
           invitees: checked.emails,
           ...(labelsNeeded(checked.emails, checked.labels) ? { inviteeLabels: checked.labels } : {}),
+          ...(meetLink === undefined ? {} : { meetLink }),
         },
         context,
       );
