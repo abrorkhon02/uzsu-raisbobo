@@ -322,7 +322,7 @@ async function runTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: Path,
     if (!untold && (result.kind !== 'refused' || !leftBehind(facts))) return result;
   } catch (error) {
     if (!leftBehind(facts)) throw error;
-    deps.logger.error({ event: 'web_turn_failed_after_change', err: errorSummary(error) }, 'a step failed after the turn left something behind');
+    deps.logger.error({ event: 'web_turn_failed_after_change', err: error }, 'a step failed after the turn left something behind');
   }
   // The final answer of a turn that left something behind and cannot go on: a retry gets it again and runs nothing twice.
   const markdown = endTurn({ kind: 'fixed', text: '', ...afterChange('failed') }, facts)?.text ?? '';

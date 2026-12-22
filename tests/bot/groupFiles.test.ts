@@ -897,3 +897,23 @@ describe('a turn that opened a file', () => {
     expect(h.tg.textsTo(TG.amina.id)).toEqual([answer]);
   });
 });
+
+describe('a long answer from a file of a group whose rest is refused after its first part', () => {
+  it('still tells the reminder set on the way', async () => {
+    const h = await harness();
+    const ref = await postTranscript(h);
+    const lines = (what: string): string => Array.from({ length: 40 }, (_, i) => `${what} ${i}: the hall, the invites and the badges are all on the list.`).join('\n');
+    h.model.script(tool('set_reminder', { text: 'Pay rent', due: '2026-11-09T09:00:00+01:00', target: 'me' }), search('ops meeting transcript'), open(ref), text(`${lines('Point')}\n---details---\n${lines('Detail')}`));
+    h.tg.onCall = (method) => {
+      // The first part of the answer is on its way; she leaves before the next one.
+      if (method === 'sendMessage') h.tg.setStatus(STAR, TG.amina.id, 'left');
+    };
+
+    await h.send(privateText(TG.amina, FIND));
+
+    const sent = h.tg.textsTo(TG.amina.id);
+    expect(sent).toHaveLength(2);
+    expect(sent[0]).toContain('Point 0:');
+    expect(sent[1]).toBe(`Already done: your private reminder for 9 Nov 2026, 09:00 Berlin is set.\n${NO_ACCESS}`);
+  });
+});

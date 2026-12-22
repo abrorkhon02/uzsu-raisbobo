@@ -56,7 +56,8 @@ describe('the private chat keeps its answers', () => {
 });
 
 const QUESTION_ID = FIRST_ALLOCATED_CHAT_MESSAGE_ID;
-const ANSWER_ID = FIRST_ALLOCATED_CHAT_MESSAGE_ID + 1;
+// Between the two, every turn keeps an id for a row on what it did before a summary or a code answer.
+const ANSWER_ID = FIRST_ALLOCATED_CHAT_MESSAGE_ID + 2;
 const PAGES = { origin: 'rais.example.org', shortName: 'rais_app' };
 
 function ask(h: Harness, who: (typeof TG)[keyof typeof TG], question: string, claim?: SlotClaim): ReturnType<typeof answerTurn> {
@@ -148,10 +149,10 @@ describe('a web chat turn', () => {
     const third = await ask(h, TG.member, 'question three');
 
     expect(third).toEqual({ kind: 'limit', rank: 'officer' });
-    expect(await h.rawStore.getChatMessage(TG.member.id, QUESTION_ID + 4)).toBeNull();
-    expect((await h.rawStore.getChatMessage(TG.member.id, QUESTION_ID + 2))?.text).toBe('question two');
+    expect(await h.rawStore.getChatMessage(TG.member.id, QUESTION_ID + 6)).toBeNull();
+    expect((await h.rawStore.getChatMessage(TG.member.id, QUESTION_ID + 3))?.text).toBe('question two');
     // The refused turn took no id: the next one still to be given out follows the answer to the second question.
-    expect(await h.rawStore.allocateChatMessageId(TG.member.id)).toBe(QUESTION_ID + 4);
+    expect(await h.rawStore.allocateChatMessageId(TG.member.id)).toBe(QUESTION_ID + 6);
   });
 
   it('stores no row when another turn takes the last free slot just before this one claims it', async () => {
@@ -167,7 +168,7 @@ describe('a web chat turn', () => {
     const result = await ask(h, TG.member, 'question two');
 
     expect(result).toEqual({ kind: 'limit', rank: 'officer' });
-    expect(await h.rawStore.getChatMessage(TG.member.id, QUESTION_ID + 2)).toBeNull();
+    expect(await h.rawStore.getChatMessage(TG.member.id, QUESTION_ID + 3)).toBeNull();
     expect(h.model.requests).toHaveLength(1);
   });
 

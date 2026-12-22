@@ -647,3 +647,25 @@ describe('an open chat: the reader’s own send', () => {
     ]);
   });
 });
+
+describe('an open chat: a send whose turn did something ahead of its answer', () => {
+  const DONE = 'Already done: your private reminder is set.';
+
+  it('adds the line on what was done as a row of its own above the answer, and two later checks change nothing', async () => {
+    const server = chatServer([a(1, 'Hello.')]);
+    server.send = () => {
+      server.rows.push(q(2, 'remind me and summarise'), a(3, DONE, { at: at(2) }), a(4, 'Summary of the chat.', { at: at(2) }));
+      return ok({ question: { id: 2, at: at(2) }, told: { id: 3, at: at(2), markdown: DONE }, answer: { id: 4, at: at(2), markdown: 'Summary of the chat.' } });
+    };
+    const page = await open(server);
+    await sendText(page, 'remind me and summarise');
+    const shown = ['Hello.', 'remind me and summarise', DONE, 'Summary of the chat.'];
+    expect(messages(page)).toEqual(shown);
+
+    const before = count(page, CHANGES);
+    await pass(8000);
+
+    expect(count(page, CHANGES) - before).toBe(2);
+    expect(messages(page)).toEqual(shown);
+  });
+});

@@ -5,7 +5,7 @@ import type { LiveStatus } from './bot/liveStatus';
 import { berlinClockLabel, berlinDate, berlinDateTime, type Clock } from './clock';
 import { DEFAULT_MODEL, EXEC_MAX_TOKENS } from './config';
 import { afterChange, line, memberCappedLine } from './copy';
-import { errorSummary, logError, type Logger } from './logger';
+import { logError, type Logger } from './logger';
 import { indentLaterLines, transcript, type ChatMemory, type ContextLine, type RecalledMessage, type WindowKey, OWN_MARK } from './memory/chatMemory';
 import { ContextBrief } from './memory/contextBrief';
 import type { MailAccess, MailChat } from './mail/access';
@@ -499,7 +499,7 @@ export class Assistant {
       return endTurn(await this.modelLoop(asked, left), left);
     } catch (error) {
       if (!leftBehind(left)) throw error;
-      this.options.logger.error({ event: 'turn_failed_after_change', err: errorSummary(error) }, 'a step failed after the turn left something behind');
+      this.options.logger.error({ event: 'turn_failed_after_change', err: error }, 'a step failed after the turn left something behind');
       return endTurn(this.fixedEnding('failed'), left);
     }
   }

@@ -81,7 +81,7 @@ describe('chat send', () => {
     const at = h.now.value.toISOString();
     expect(JSON.parse(res.body)).toEqual({
       question: { id: FIRST_ID, at },
-      answer: { id: FIRST_ID + 1, at, markdown: 'Membership costs **20 EUR** a year.' },
+      answer: { id: FIRST_ID + 2, at, markdown: 'Membership costs **20 EUR** a year.' },
     });
     expect(member).toHaveBeenCalledTimes(1);
     expect(exec).not.toHaveBeenCalled();
@@ -557,7 +557,7 @@ describe('chat history', () => {
       { role: 'user', at: webAt, markdown: 'second question' },
       { role: 'rais', at: webAt, markdown: 'Second answer.' },
     ]);
-    expect(rows.slice(2).map((row) => row.id)).toEqual([FIRST_ID, FIRST_ID + 1]);
+    expect(rows.slice(2).map((row) => row.id)).toEqual([FIRST_ID, FIRST_ID + 2]);
   });
 
   it('keeps an answer given in the exec tier from a user who is now a member', async () => {
@@ -1762,5 +1762,66 @@ describe('chat changes', () => {
     await post(port, 'changes', { initData: signed(h, NO_TIER.id) });
 
     expect([worked, logged()]).toEqual([0, 1]);
+  });
+});
+
+describe('a send whose turn set a reminder and then could not end', () => {
+  const DONE = 'Already done: your private reminder for 13 Nov 2026, 09:00 Berlin is set.\n⚠️ The rest did not work, and it is my fault.';
+  const REMINDER = tool('set_reminder', { text: 'Receipts', due: '2026-11-13T09:00:00+01:00', target: 'me' });
+  const sendOnce = ({ h, port }: Started) => post(port, 'send', { initData: signed(h, EXEC.id), text: 'remind me on Friday about receipts', clientId: 'client-0001' });
+  const reminders = async (h: Harness) => (await h.rawStore.listActiveChatReminders({ createdBy: EXEC.id })).map((row) => row.text);
+  const answered = (res: Raw) => [res.status, (JSON.parse(res.body) as { answer?: { markdown: string } }).answer?.markdown];
+  /** Runs `change` as the reminder is being stored, once the sign-in checks of the send are over. */
+  const asTheReminderIsSet = (h: Harness, change: () => void): void => {
+    h.onStore('createChatReminder', () => {
+      h.onStore('createChatReminder', null);
+      // Past the life of the membership answer read at entry, so the next read asks Telegram again.
+      h.now.value = new Date(h.now.value.getTime() + 61_000);
+      change();
+    });
+  };
+
+  it('keeps an answer that says what was done when storing the answer throws, and a retry sets no second reminder', async () => {
+    const started = await start();
+    const { h } = started;
+    h.model.script(REMINDER, () => {
+      // The bot's name is read while the answer is made ready to be stored.
+      vi.spyOn(h.app.bot, 'botInfo', 'get').mockImplementationOnce(() => {
+        throw new Error('boom');
+      });
+      return text('Done.');
+    });
+
+    const first = await sendOnce(started);
+    h.model.script(REMINDER, text('Done.'));
+    const again = await sendOnce(started);
+
+    expect([answered(first), answered(again)]).toEqual([[200, DONE], [200, DONE]]);
+    expect(await reminders(h)).toEqual(['Receipts']);
+  });
+
+  it('says what was done when access is denied once right after the change and granted again', async () => {
+    const started = await start();
+    const { h } = started;
+    h.model.script(REMINDER, text('Done.'));
+    asTheReminderIsSet(h, () => h.tg.scriptStatus(GROUP_ID, EXEC.id, ['left']));
+
+    const first = await sendOnce(started);
+    const again = await sendOnce(started);
+
+    expect([answered(first), answered(again)]).toEqual([[200, DONE], [200, DONE]]);
+    expect(await reminders(h)).toEqual(['Receipts']);
+  });
+
+  it('refuses with no text when access is really lost after the change', async () => {
+    const started = await start();
+    const { h } = started;
+    h.model.script(REMINDER, text('Done.'));
+    asTheReminderIsSet(h, () => h.tg.setStatus(GROUP_ID, EXEC.id, 'left'));
+
+    const res = await sendOnce(started);
+
+    expect([res.status, res.body]).toEqual([403, REFUSED]);
+    expect(await reminders(h)).toEqual(['Receipts']);
   });
 });
