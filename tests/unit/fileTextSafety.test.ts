@@ -95,6 +95,18 @@ describe('macros', () => {
   });
 });
 
+describe('the binary workbook type SheetJS declares for every ending "bin"', () => {
+  const written = { sheets: [{ name: 'A', rows: ONE_CELL }], defaults: '<Default Extension="bin" ContentType="application/vnd.ms-excel.sheet.binary.macroEnabled.main"/>' };
+
+  it('does not keep a workbook without such a part from being read', async () => {
+    expect(await read('list.xlsx', xlsx(written))).toEqual({ ok: true, format: 'XLSX', text: SHEET_WITH_ONE, truncated: false });
+  });
+
+  it('refuses a workbook with a part it applies to', async () => {
+    expect(await read('list.xlsx', xlsx({ ...written, extra: [{ name: 'xl/data.BIN', data: 'x' }] }))).toEqual({ ok: false, reason: 'type' });
+  });
+});
+
 describe('packages built to exhaust the server', () => {
   /** A document whose parts add up to exactly `size` bytes when unpacked. */
   function documentOf(size: number): Buffer {

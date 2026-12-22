@@ -30,20 +30,39 @@ export function hasContentTypes(pack: Package): boolean {
   return pack.has(CONTENT_TYPES);
 }
 
-/** Kind by the declared content types and main part by the package relationships. Any sign of macros refuses the file. */
+/** The content types a package gives its parts. A default for an ending no part relies on says nothing: SheetJS always declares some. */
+async function contentTypes(pack: Package): Promise<Set<string>> {
+  const used = new Set<string>();
+  const defaults: { ending: string; type: string }[] = [];
+  const named = new Set<string>();
+  await readXml(pack, CONTENT_TYPES, {
+    open(tag) {
+      const type = (attribute(tag, 'ContentType') ?? '').toLowerCase();
+      if (tag.name === 'Default') {
+        defaults.push({ ending: (attribute(tag, 'Extension') ?? '').toLowerCase(), type });
+        return;
+      }
+      used.add(type);
+      if (tag.name === 'Override') named.add((attribute(tag, 'PartName') ?? '').toLowerCase().replace(/^\//, ''));
+    },
+  });
+  const relying = pack.names().filter((name) => name !== CONTENT_TYPES.toLowerCase() && !named.has(name));
+  const endings = new Set(relying.map((name) => name.slice(name.lastIndexOf('.') + 1)));
+  for (const { ending, type } of defaults) if (endings.has(ending)) used.add(type);
+  return used;
+}
+
+/** Kind by the content types in use and main part by the package relationships. Any sign of macros refuses the file. */
 export async function officePackage(pack: Package): Promise<OfficePackage> {
   const kinds = new Set<OfficeKind>();
   let macros = pack.names().some((name) => posix.basename(name) === 'vbaproject.bin');
   let binary = false;
-  await readXml(pack, CONTENT_TYPES, {
-    open(tag) {
-      const type = (attribute(tag, 'ContentType') ?? '').toLowerCase();
-      if (type.includes('sheet.binary')) binary = true;
-      else if (type.includes('macro') || type.includes('vbaproject')) macros = true;
-      const kind = MAIN_TYPES.find(([ending]) => type.endsWith(ending))?.[1];
-      if (kind !== undefined) kinds.add(kind);
-    },
-  });
+  for (const type of await contentTypes(pack)) {
+    if (type.includes('sheet.binary')) binary = true;
+    else if (type.includes('macro') || type.includes('vbaproject')) macros = true;
+    const kind = MAIN_TYPES.find(([ending]) => type.endsWith(ending))?.[1];
+    if (kind !== undefined) kinds.add(kind);
+  }
   if (macros) throw new Refusal('macros');
   const [kind, second] = kinds;
   if (binary || kind === undefined) throw new Refusal('type');

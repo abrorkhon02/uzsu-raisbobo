@@ -23,11 +23,11 @@ export function relations(list: readonly Relation[]): string {
   return `${HEAD}<Relationships xmlns="${RELATIONSHIPS}">${items.join('')}</Relationships>`;
 }
 
-function officeParts(mainType: string, main: string): ZipPart[] {
+function officeParts(mainType: string, main: string, defaults = ''): ZipPart[] {
   return [
     {
       name: '[Content_Types].xml',
-      data: `${HEAD}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/><Override PartName="/${main}" ContentType="${mainType}"/></Types>`,
+      data: `${HEAD}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/>${defaults}<Override PartName="/${main}" ContentType="${mainType}"/></Types>`,
     },
     { name: '_rels/.rels', data: relations([{ id: 'rId1', type: 'officeDocument', target: main }]) },
   ];
@@ -51,16 +51,18 @@ export interface WorkbookSpec {
   styles?: string;
   date1904?: boolean;
   mainType?: string;
+  /** More `<Default>` elements of the content types. */
+  defaults?: string;
   extra?: readonly ZipPart[];
 }
 
-export function xlsx({ sheets, strings, styles, date1904 = false, mainType = XLSX_TYPE, extra = [] }: WorkbookSpec): Buffer {
+export function xlsx({ sheets, strings, styles, date1904 = false, mainType = XLSX_TYPE, defaults, extra = [] }: WorkbookSpec): Buffer {
   const list = sheets.map(
     ({ name, state }, i) => `<sheet name="${name}" sheetId="${i + 1}"${state === undefined ? '' : ` state="${state}"`} r:id="rId${i + 1}"/>`,
   );
   const links: Relation[] = sheets.map((_, i) => ({ id: `rId${i + 1}`, type: 'worksheet', target: `worksheets/sheet${i + 1}.xml` }));
   const parts: ZipPart[] = [
-    ...officeParts(mainType, 'xl/workbook.xml'),
+    ...officeParts(mainType, 'xl/workbook.xml', defaults),
     {
       name: 'xl/workbook.xml',
       data: `${HEAD}<workbook ${MAIN_NAMESPACE} xmlns:r="${OFFICE}"><workbookPr${date1904 ? ' date1904="1"' : ''}/><sheets>${list.join('')}</sheets></workbook>`,
