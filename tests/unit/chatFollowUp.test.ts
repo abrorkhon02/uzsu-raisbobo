@@ -112,6 +112,7 @@ describe('chat follow-up send', () => {
     const context = blocks.find((block) => block.startsWith('The earlier answer this question follows up on'));
     expect(context).toContain('Who is on the Bonn team?');
     expect(context).toContain('Summary.\n\n- Aziza\n- Bek');
+    expect(context).toContain('Under an answer you can only look things up.');
     expect(blocks.at(-1)).toBe('Who leads it?');
   });
 
