@@ -1,6 +1,7 @@
 import type { AnswerTurnDeps } from '../bot/answerTurn';
 import { chosenTitle } from '../conversationTitle';
 import { UNDO_MS } from '../memory/constants';
+import { newDecision } from '../pages/pageAccess';
 import type { Conversation } from '../store/types';
 import type { ChatOutcome } from './chat';
 import { isMessageId, parseConversation, type Conversations } from './conversations';
@@ -9,7 +10,7 @@ import { isMessageId, parseConversation, type Conversations } from './conversati
 export const LIST_MAX = 200;
 
 export interface ConversationCallDeps {
-  answer: Pick<AnswerTurnDeps, 'store' | 'access'>;
+  answer: Pick<AnswerTurnDeps, 'store' | 'access' | 'memory'>;
   conversations: Conversations;
   now: () => Date;
   /** Told the ids of messages just removed, so nothing still held in memory shows them. */
@@ -95,10 +96,11 @@ export function conversationCalls({ answer, conversations, now, removed }: Conve
     async remove(userId, body) {
       const { message } = body;
       if (!isMessageId(message)) return { kind: 'bad_request' };
-      const tier = await access.provenTier(userId, { fresh: true });
+      const decision = newDecision(answer);
+      const tier = await decision.access.provenTier(userId, { fresh: true });
       if (tier === null) return { kind: 'busy' };
       if (tier.kind === 'none') return { kind: 'refused' };
-      const target = await conversations.open(userId, body.conversation);
+      const target = await conversations.open(userId, body.conversation, decision);
       if ('kind' in target) return target;
       const own = (await conversations.ownQuestion(userId, target.id, message)) !== null;
       if (!own && (await conversations.shownAnswer(userId, target.id, tier.kind, message)) === null) return { kind: 'refused' };

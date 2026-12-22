@@ -6,7 +6,7 @@ import type { AccessRegister } from '../../src/accessRegister';
 import { createLogger } from '../../src/logger';
 import { ChatMemory, OLDER_MESSAGES, RECENT_MESSAGES, type WindowKey } from '../../src/memory/chatMemory';
 import { People } from '../../src/people';
-import type { ActionFactSave, ChatContextQuery, ChatMessageQuery, ChatMessageRecord, ConversationId, NewConversation, Store } from '../../src/store/types';
+import type { ActionFactSave, AnswerPage, ChatContextQuery, ChatMessageQuery, ChatMessageRecord, ConversationId, NewConversation, Store } from '../../src/store/types';
 import { makeStore, testPrisma, usingPrisma } from '../helpers/harness';
 
 // Which rows of a person's private chat each read and write reaches: those of the conversation it is asked in and no
@@ -327,9 +327,103 @@ describe('saving a fact from a source message', () => {
   });
 });
 
+/** The page of the trip's answer. */
+const tripPage = (over: Partial<AnswerPage> = {}): AnswerPage =>
+  ({ id: 'AbCdEfGhIjKlMnOpQrStUv', chatId: AMINA, askerId: AMINA, threadId: null, requiredTier: 'exec', posted: false, question: 'budget trip question', markdown: 'budget trip answer', conversationId: TRIP, createdAt: ago(496), ...over }) as AnswerPage;
+
+describe('the page of an answer in a conversation', () => {
+  const read = async (): Promise<string | undefined> => (await store.getAnswerPage('AbCdEfGhIjKlMnOpQrStUv', AMINA))?.markdown;
+
+  it('is missing while that conversation is deleted and back after the undo', async () => {
+    await store.createAnswerPage(tripPage());
+    await store.deleteConversation(AMINA, TRIP, NOW);
+    expect(await read()).toBeUndefined();
+    await store.restoreConversation(AMINA, TRIP, ago(1));
+    expect(await read()).toBe('budget trip answer');
+  });
+
+  it('is kept by no thread once that conversation is purged', async () => {
+    await store.createAnswerPage(tripPage());
+    // A thread of a reader who is not the person whose conversation it is.
+    expect(await store.createConversation(started(randomUUID(), BEK, { kind: 'thread', originPageId: 'AbCdEfGhIjKlMnOpQrStUv' }))).toBe(true);
+    await store.deleteConversation(AMINA, TRIP, NOW);
+    expect(await store.purgeConversations({ deletedUpTo: NOW, now: NOW })).toEqual({ conversations: 1, messages: 2, pages: 1 });
+    expect(await store.getAnswerPageTombstone('AbCdEfGhIjKlMnOpQrStUv')).toMatchObject({ askerId: AMINA });
+  });
+
+  it('keeps the group it is bound to, which is that of the answer’s row as well', async () => {
+    await store.createAnswerPage(tripPage({ originChatId: GROUP }));
+    const row = answered(AMINA, TRIP, 9, 3, 'bound answer');
+    await store.recordChatMessage({ ...row, answer: { ...row.answer!, originChatId: GROUP } });
+    expect((await store.getAnswerPage('AbCdEfGhIjKlMnOpQrStUv'))?.originChatId).toBe(-1001000000777);
+    expect((await store.getChatMessage(AMINA, TRIP, 9))?.answerOriginChatId).toBe(-1001000000777);
+    expect(await store.getChatMessage(AMINA, TRIP, 4)).not.toHaveProperty('answerOriginChatId');
+  });
+});
+
+describe('a thread', () => {
+  const PAGE = 'AbCdEfGhIjKlMnOpQrStUv';
+  const begin = (over: Partial<NewConversation>): Promise<boolean> => store.createConversation(started(randomUUID(), AMINA, { kind: 'thread', ...over }));
+
+  it.each([
+    ['whose page is in a deleted conversation', { originPageId: PAGE }],
+    ['whose answer is in a deleted conversation', { originMessageId: 4 }],
+    ['whose parent is a deleted conversation', { originMessageId: 2, parentConversationId: TRIP }],
+  ] as [string, Partial<NewConversation>][])('%s is not started, and is once the delete is undone', async (_name, over) => {
+    await store.createAnswerPage(tripPage());
+    await store.deleteConversation(AMINA, TRIP, NOW);
+    expect(await begin(over)).toBe(false);
+    expect(await store.listConversations(AMINA, 5)).toHaveLength(1);
+    await store.restoreConversation(AMINA, TRIP, ago(1));
+    expect(await begin(over)).toBe(true);
+  });
+
+  it.each([
+    ['whose page is gone', { originPageId: 'Gone_fGhIjKlMnOpQrStUv' }],
+    ['whose answer is gone', { originMessageId: 404 }],
+    ['whose answer is one of another person', { originMessageId: 8 }],
+    ['whose parent is gone', { originMessageId: 4, parentConversationId: '99999999-9999-4999-8999-999999999999' }],
+  ] as [string, Partial<NewConversation>][])('%s is not started', async (_name, over) => {
+    expect(await begin(over)).toBe(false);
+    expect(await store.listConversations(AMINA, 5)).toHaveLength(2);
+  });
+});
+
+describe('the quote of a reply', () => {
+  const stored = async (conversationId: ConversationId, messageId: number, quoted: number): Promise<unknown> => {
+    await store.recordChatMessage(said(AMINA, conversationId, messageId, 'sure?', { reply: { messageId: quoted, quote: 'budget' }, quoteRank: 'exec' }));
+    return (await memory.dmHistory(AMINA, conversationId, 'exec')).find((row) => row.messageId === messageId)?.reply;
+  };
+
+  it.each([
+    ['is stored while the answer stands in its conversation', TRIP, 4, { messageId: 4, quote: 'budget' }],
+    ['is stored while the answer stands in the main chat', null, 2, { messageId: 2, quote: 'budget' }],
+    ['is left out when the answer is gone', TRIP, 404, { messageId: 404 }],
+    ['is left out when the answer is in another conversation', TRIP, 6, { messageId: 6 }],
+    ['is left out when the answer is in the main chat', TRIP, 2, { messageId: 2 }],
+    ['is left out of the main chat when the answer is in a conversation', null, 4, { messageId: 4 }],
+  ] as [string, ConversationId, number, object][])('%s', async (_name, conversationId, quoted, reply) => {
+    expect(await stored(conversationId, 9, quoted)).toEqual(reply);
+  });
+
+  it('is left out when the answer is only in the main chat of another person', async () => {
+    await store.recordChatMessage(said(BEK, null, 30, 'budget of Bek main'));
+    expect(await stored(null, 9, 30)).toEqual({ messageId: 30 });
+  });
+
+  it('that starts a thread is of the conversation it was asked from', async () => {
+    const id = randomUUID();
+    const first = (messageId: number, quoted: number) => said(AMINA, id, messageId, 'sure?', { reply: { messageId: quoted, quote: 'budget' }, quoteRank: 'exec' });
+    await store.createConversation(started(id, AMINA, { kind: 'thread', originMessageId: 4, parentConversationId: TRIP }), first(9, 4));
+    await store.createConversation(started(id, AMINA, { kind: 'thread', originMessageId: 4, parentConversationId: TRIP }), first(10, 6));
+    expect((await memory.dmHistory(AMINA, id, 'exec')).map((row) => row.reply)).toEqual([{ messageId: 4, quote: 'budget' }, { messageId: 6 }]);
+  });
+});
+
 describe('a conversation', () => {
   it('is read back as it was created, by its own person only', async () => {
     const id = randomUUID();
+    await store.createAnswerPage(tripPage());
     const thread = started(id, AMINA, { kind: 'thread', title: 'Boat prices', originPageId: 'AbCdEfGhIjKlMnOpQrStUv', originMessageId: 4, parentConversationId: TRIP });
     const stored = {
       id,

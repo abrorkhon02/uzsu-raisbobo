@@ -457,6 +457,8 @@ model ChatMessage {
   // Only the bot's answers shown on an answer page: the page id. No foreign key: a page is deleted after 30 days and
   // its id stays here, so a history read can still open the link and learn that the page expired.
   pageId     String?                  @map("page_id") @db.VarChar(22)
+  // Only on an answer drawn from a page of a group: that group, as on answer_pages. A short answer has no page to hold it.
+  originChatId BigInt?                @map("origin_chat_id")
   // Only on a person's question row sent as a reply from the web chat: the message it quotes (no foreign key), the
   // quoted text, and the asker's access rank when it was stored. Kept apart from `text`, so the search index and model
   // history read `text` only; a history read returns the quote only to a reader who may see answers of that rank.
@@ -820,8 +822,10 @@ model AnswerPage {
   // The chats whose content the answer was drawn from; null for every other page. The page opens only for a reader of them
   // all, a summary page only for its asker while they may summarise them all.
   sourceChatIds BigInt[]        @map("source_chat_ids")
-  // The conversation whose answer the page holds; null for the main chat and groups. No foreign key: a page a thread
-  // started from outlives the conversation it was made in.
+  // The group whose page the answer was drawn from, at any distance; null for every other page. It opens only for a member of it.
+  originChatId BigInt?          @map("origin_chat_id")
+  // The conversation whose answer the page holds, set also when the answer's row never came to be; null for the main chat
+  // and groups. No foreign key. The page is out of every read while that conversation is deleted, and goes with it.
   conversationId String?        @map("conversation_id") @db.Uuid
   createdAt    DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
 

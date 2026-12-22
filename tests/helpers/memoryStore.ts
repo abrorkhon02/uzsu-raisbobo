@@ -695,12 +695,21 @@ export class MemoryStore extends MemoryReminderStore implements Store {
   readonly conversations = new Map<string, ConversationRow>();
 
   async createConversation(conversation: NewConversation, first?: ChatMessageRecord): Promise<boolean> {
-    if (conversation.parentConversationId !== null && (this.conversations.get(conversation.parentConversationId)?.deletedAt ?? null) !== null) return false;
+    const { userId, parentConversationId, originPageId, originMessageId } = conversation;
+    const page = originPageId === null ? undefined : this.answerPages.get(originPageId);
+    const answer = originMessageId === null ? undefined : this.chatMessages.get(`${userId}:${originMessageId}`);
+    if ((originPageId !== null && page === undefined) || (originMessageId !== null && answer === undefined)) return false;
+    if (parentConversationId !== null && !this.conversations.has(parentConversationId)) return false;
+    if ([parentConversationId, page?.conversationId, answer?.conversationId].some((id) => this.isDeleted(id))) return false;
     const standing = this.conversations.get(conversation.id);
     if (standing === undefined) this.conversations.set(conversation.id, { ...conversation, lastMessageAt: conversation.createdAt, seenAt: null, deletedAt: null, deletedWith: null, titleChosen: false });
     else if (!(await this.touchConversation(conversation.userId, conversation.id, conversation.createdAt))) return false;
-    if (first !== undefined) await this.recordChatMessage(first);
+    if (first !== undefined) await this.recordChatMessage(first, parentConversationId);
     return true;
+  }
+
+  private isDeleted(id: string | null | undefined): boolean {
+    return (this.conversations.get(id ?? '')?.deletedAt ?? null) !== null;
   }
 
   discardEmptyConversation(userId: number, id: string): Promise<void> {
@@ -770,8 +779,9 @@ export class MemoryStore extends MemoryReminderStore implements Store {
   restoreConversation(userId: number, id: string, deletedAfter: Date): Promise<boolean> {
     const root = this.conversations.get(id);
     const above = [root?.parentConversationId, this.answerPages.get(root?.originPageId ?? '')?.conversationId];
-    if (above.some((each) => (this.conversations.get(each ?? '')?.deletedAt ?? null) !== null)) return Promise.resolve(false);
-    const rows = [...this.conversations.values()].filter((row) => row.userId === userId && row.deletedWith === id && row.deletedAt! > deletedAfter);
+    if (above.some((each) => this.isDeleted(each))) return Promise.resolve(false);
+    const holds = (row: ConversationRow): boolean => [...this.chatMessages.values()].some((message) => message.conversationId === row.id);
+    const rows = [...this.conversations.values()].filter((row) => row.userId === userId && row.deletedWith === id && row.deletedAt! > deletedAfter && holds(row));
     for (const row of rows) Object.assign(row, { deletedAt: null, deletedWith: null });
     return Promise.resolve(rows.length > 0);
   }
@@ -800,11 +810,20 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     const written = (id: string): boolean => [...this.chatMessages.values()].some((row) => row.conversationId === id && row.date > idleUpTo!);
     const gone = [...this.conversations.values()].filter((row) => (row.deletedAt === null ? idleUpTo !== undefined && row.lastMessageAt <= idleUpTo && !written(row.id) : row.deletedAt <= deletedUpTo));
     const ids = new Set(gone.map((row) => row.id));
+    const deleted = new Set(gone.filter((row) => row.deletedAt !== null).map((row) => row.id));
+    // As the database: a thread that stays keeps every conversation above it that is not deleted.
+    for (let size = -1; size !== ids.size; ) {
+      size = ids.size;
+      for (const row of this.conversations.values()) {
+        if (ids.has(row.id)) continue;
+        for (const above of [row.parentConversationId, this.answerPages.get(row.originPageId ?? '')?.conversationId]) if (!deleted.has(above ?? '')) ids.delete(above ?? '');
+      }
+    }
     const rows = [...this.chatMessages].filter(([, row]) => row.conversationId !== null && ids.has(row.conversationId)).map(([key]) => key);
     this.keepCards((key) => rows.includes(key));
     for (const key of rows) this.dropRow(key);
     for (const id of ids) this.conversations.delete(id);
-    const pages = this.deletePages((page) => page.conversationId !== undefined && ids.has(page.conversationId) && !this.startedAThread(page), now);
+    const pages = this.deletePages((page) => page.conversationId !== undefined && ids.has(page.conversationId), now);
     return Promise.resolve({ conversations: ids.size, messages: rows.length, pages });
   }
 
@@ -825,7 +844,7 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     const result = removal();
     const after = this.firstQuestion(id);
     const row = this.conversations.get(id);
-    if (row !== undefined && !row.titleChosen && before !== undefined && after?.messageId !== before.messageId) row.title = titleOfStored(after?.text);
+    if (row !== undefined && !row.titleChosen && before !== undefined && after?.messageId !== before.messageId && row.title === titleOfStored(before.text)) row.title = titleOfStored(after?.text);
     return result;
   }
 
@@ -872,7 +891,8 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     return row !== undefined && row.conversationId === rowConversation(chatId, conversationId) ? row : undefined;
   }
 
-  recordChatMessage(message: ChatMessageRecord): Promise<boolean> {
+  /** `repliesIn`: the conversation a quoted message must be in; the first question of a conversation replies in the one it was asked from. */
+  recordChatMessage(message: ChatMessageRecord, repliesIn: ConversationId = message.conversationId): Promise<boolean> {
     const key = `${message.chatId}:${message.messageId}`;
     if (this.chatMessages.has(key)) return Promise.resolve(false);
     // As the foreign key: a row fits only a conversation of the private chat's own person.
@@ -880,7 +900,9 @@ export class MemoryStore extends MemoryReminderStore implements Store {
       return Promise.reject(new Error('chat_messages_conversation_id_chat_id_fkey'));
     }
     if (message.conversationId !== null && this.liveConversation(message.chatId, message.conversationId) === null) return Promise.resolve(false);
-    const { answer, reply, quoteRank, ...row } = message;
+    const { answer, reply: named, quoteRank, ...row } = message;
+    const quoted = named?.quote !== undefined && this.chatMessages.get(`${message.chatId}:${named.messageId}`)?.conversationId === repliesIn;
+    const reply = named === undefined || quoted ? named : { messageId: named.messageId };
     if (answer !== undefined && !answer.card && message.chatId > 0 && answer.replyTo < 0 && !this.chatMessages.has(`${message.chatId}:${answer.replyTo}`)) return Promise.resolve(false);
     // As the table: the rank is kept only with a quote.
     this.chatMessages.set(key, {
@@ -913,7 +935,7 @@ export class MemoryStore extends MemoryReminderStore implements Store {
       row
         ? {
             ...withoutQuote(row),
-            ...(answer === undefined ? {} : { answerTier: answer.tier, answerRank: answer.rank, ...(answer.pageId === undefined ? {} : { answerPageId: answer.pageId }) }),
+            ...(answer === undefined ? {} : { answerTier: answer.tier, answerRank: answer.rank, answerReplyTo: answer.replyTo, ...(answer.pageId === undefined ? {} : { answerPageId: answer.pageId }), ...(answer.originChatId === undefined ? {} : { answerOriginChatId: answer.originChatId }) }),
           }
         : null,
     );
@@ -1899,14 +1921,18 @@ export class MemoryStore extends MemoryReminderStore implements Store {
 
   getAnswerPage(id: string, readerId?: number): Promise<AnswerPage | null> {
     const page = this.answerPages.get(id);
-    if (page === undefined) return Promise.resolve(null);
+    if (page === undefined || this.isDeleted(page.conversationId)) return Promise.resolve(null);
     const { conversationId: _conversationId, ...shown } = structuredClone(page);
-    const dates = [...this.conversations.values()].filter((row) => row.userId === readerId && row.originPageId === id && row.deletedAt === null).map((row) => row.lastMessageAt.getTime());
+    const own = [...this.conversations.values()].filter((row) => row.userId === readerId && row.deletedAt === null);
+    const threads = own.filter((row) => row.originPageId === id);
+    // As the database: the threads from short answers under them count too.
+    for (const above of threads) threads.push(...own.filter((row) => row.originPageId === null && row.parentConversationId === above.id));
+    const dates = threads.map((row) => row.lastMessageAt.getTime());
     return Promise.resolve({ ...shown, ...(dates.length === 0 ? {} : { threadAt: new Date(Math.max(...dates)) }) });
   }
 
   listSummaryPages(ids: readonly string[]): Promise<AnswerPage[]> {
-    return Promise.resolve([...this.answerPages.values()].filter((page) => page.kind === 'summary' && ids.includes(page.id)).map((page) => structuredClone(page)));
+    return Promise.resolve([...this.answerPages.values()].filter((page) => page.kind === 'summary' && ids.includes(page.id) && !this.isDeleted(page.conversationId)).map((page) => structuredClone(page)));
   }
 
   deleteAnswerPage(id: string): Promise<void> {

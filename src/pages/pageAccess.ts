@@ -1,4 +1,4 @@
-import { TIER_RANK, type Access, type LookupLog } from '../access';
+import { TIER_RANK, type Access, type DecisionLookups, type LookupLog } from '../access';
 import type { AnswerPage, PageOrigin, PageTier } from '../store/types';
 import type { SourceReads } from '../memory/memoryAccess';
 import { pageExpired } from './answerPages';
@@ -18,6 +18,26 @@ export interface PageReads extends SourceReads {
   summarisesAll(personId: number, chatIds: readonly number[], log?: LookupLog): Promise<boolean>;
 }
 
+/** The access rule and the source checks on the lookups of ONE decision, whatever number of pages, chats and answers it judges. */
+export interface Decision {
+  access: Access;
+  reads: PageReads;
+}
+
+export function newDecision({ access, memory }: { access: Access; memory: { readsOn(access: Access): PageReads } }): Decision {
+  const view = access.forDecision();
+  return { access: view, reads: memory.readsOn(view) };
+}
+
+/** The group everything drawn from this page stays bound to: that of a group's page, else the one the page is bound to itself. */
+export const originGroupOf = (page: Pick<PageGate, 'chatId' | 'originChatId'>): number | undefined => (page.chatId < 0 ? page.chatId : page.originChatId);
+
+/** Whether this person is, on a fresh lookup, in the configured group an answer is bound to; true for an answer bound to none. */
+export async function inOriginGroup(access: Access, userId: number, originChatId: number | undefined, how: { log?: LookupLog; lookups?: DecisionLookups } = {}): Promise<boolean> {
+  if (originChatId === undefined) return true;
+  return access.group(originChatId) !== undefined && (await access.inGroup(userId, originChatId, { fresh: true, ...how }));
+}
+
 /**
  * Whether this Telegram user may open this page right now, read past the
  * cache. A page from a private chat opens only for the person who asked
@@ -26,7 +46,8 @@ export interface PageReads extends SourceReads {
  * it was posted there with Post to chat, then for any current member of that
  * group holding, under the one access rule, at least its tier. A page drawn from
  * files of chats opens, besides, only while this reader may read all of those
- * chats (`reads`; without it such a page never opens). A summary page opens only for its asker, while they may
+ * chats (`reads`; without it such a page never opens). A page drawn from the page of a group opens, besides, only for a
+ * current member of that group. A summary page opens only for its asker, while they may
  * summarise every chat it names; reading those chats is not enough. Any failure denies.
  */
 export async function mayOpenPage(access: Access, userId: number, page: PageGate, reads?: PageReads): Promise<boolean> {
@@ -37,6 +58,7 @@ export async function mayOpenPage(access: Access, userId: number, page: PageGate
 async function judgePage(access: Access, userId: number, page: PageGate, reads?: PageReads): Promise<'open' | 'closed' | 'unknown'> {
   const log: LookupLog = { failed: false };
   try {
+    if (!(await inOriginGroup(access, userId, page.originChatId, { log }))) return log.failed ? 'unknown' : 'closed';
     if (await (page.kind === 'summary' ? opensSummary(access, userId, page, reads, log) : opens(access, userId, page, reads, log))) return 'open';
     return log.failed ? 'unknown' : 'closed';
   } catch {

@@ -429,6 +429,7 @@ describe('saved facts', () => {
 
 describe('reply columns', () => {
   it('returns a stored quote in the chat context only, never from a search or a single message read', async () => {
+    await store.recordChatMessage(msg(77, 'the quoted answer', { date: at(-20_000) }));
     await store.recordChatMessage(msg(1, 'plain question', { reply: { messageId: 77, quote: 'zebraquote forbidden' }, quoteRank: 'member' }));
 
     expect(await store.searchChatMessages(query({ terms: ['zebraquote'] }))).toEqual([]);
@@ -450,6 +451,7 @@ describe('reply columns', () => {
   });
 
   it('returns a stored quote only to a reader who may see answers of its rank, and keeps the reply id for everyone', async () => {
+    for (const id of [71, 72, 73, 74]) await store.recordChatMessage(msg(id, 'a quoted answer', { date: at(-20_000) }));
     await store.recordChatMessage(msg(1, 'exec reply', { reply: { messageId: 71, quote: 'exec quote' }, quoteRank: 'exec' }));
     await store.recordChatMessage(msg(2, 'officer reply', { reply: { messageId: 72, quote: 'officer quote' }, quoteRank: 'officer' }));
     await store.recordChatMessage(msg(3, 'member reply', { reply: { messageId: 73, quote: 'member quote' }, quoteRank: 'member' }));
@@ -488,11 +490,11 @@ describe('chatContext', () => {
     ]);
   });
 
-  it('keeps the exchange columns out of every read path', async () => {
+  it('names what an answer replied to only when the answer itself is read', async () => {
     await question(1, 'q');
     await reply(2, 'a', 1);
 
-    expect(await store.getChatMessage(CHAT, null, 2)).toEqual({ ...msg(2, 'a', BOT), answerTier: 'exec', answerRank: 'exec' });
+    expect(await store.getChatMessage(CHAT, null, 2)).toEqual({ ...msg(2, 'a', BOT), answerTier: 'exec', answerRank: 'exec', answerReplyTo: 1 });
     expect((await store.searchChatMessages(query({ terms: ['a'] }))).map((row) => row.answer)).toEqual([undefined]);
   });
 

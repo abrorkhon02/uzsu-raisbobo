@@ -5,7 +5,7 @@ import type { ConversationId } from '../../src/store/types';
 import type { Started } from '../helpers/chatWeb';
 import { text, tool } from '../helpers/fakeModel';
 import { GROUP_ID, type Harness } from '../helpers/harness';
-import { AMINA, answered, ask, BEK, BEKS, BOAT, BOAT_ROW, call, chat, DAY, exchange, GONE, MAIN_ROW, MEMBER, MEMBERS, outcome, page, PAGE_ID, REFUSED, REMOVED, seed, slow, start, textsIn, TRIP, TRIP_ROW, UNKNOWN } from '../helpers/webConversations';
+import { AMINA, answered, ask, BEK, BEKS, BOAT, BOAT_ROW, call, chat, DAY, exchange, GONE, MAIN_ROW, MEMBER, MEMBERS, outcome, page, PAGE_ID, open, REFUSED, REMOVED, seed, slow, start, textsIn, TRIP, TRIP_ROW, UNKNOWN } from '../helpers/webConversations';
 
 // The calls that keep a person's conversations, over their HTTP routes: the list, a title, delete and its undo, the
 // removal of one message, and what the purges take. Conversations, rows and pages are seeded as a turn stores them.
@@ -15,6 +15,7 @@ const NESTED = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
 const FROM_PAGE = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
 const THREAD_ROW = 900_011;
 const NESTED_ROW = 900_013;
+const DAY_ROW = 900_015;
 const MINUTE = 60_000;
 
 const ago = (h: Harness, ms: number): Date => new Date(h.now.value.getTime() - ms);
@@ -38,6 +39,7 @@ async function seedThreads(h: Harness): Promise<void> {
   await thread(h, NESTED, 'Lamp oil', { messageId: THREAD_ROW + 1, parent: THREAD });
   await exchange(h, NESTED, NESTED_ROW, 'lamp');
   await thread(h, FROM_PAGE, 'Day keeper', { pageId: PAGE_ID });
+  await exchange(h, FROM_PAGE, DAY_ROW, 'daylight');
 }
 
 interface Listed {
@@ -107,8 +109,8 @@ describe('the list of conversations', () => {
     s.h.tg.setStatus(MEMBERS, AMINA, 'left');
     expect((await call(s, 'history', { conversation: started.id })).status).toBe(410);
     const { body } = await call(s, 'conversations', {});
-    expect(JSON.parse(body)).toMatchObject({ conversations: [{ id: started.id, title: 'who at night?' }] });
-    expect(body).not.toMatch(/lighthouse|keepers|Nilufar|Otabek/);
+    expect(JSON.parse(body)).toMatchObject({ conversations: [{ id: started.id, title: 'Who runs the lighthouse?' }] });
+    expect(body).not.toMatch(/keepers|Nilufar|Otabek/);
   });
 
   it('shows one as unread from a new message until its history is read', async () => {
@@ -287,7 +289,7 @@ describe('a deleted conversation', () => {
     await purgePages(s.h);
     expect(outcome(await call(s, 'restore', { conversation: TRIP }))).toEqual([200, { state: 'restored' }]);
     expect(await textsIn(s, TRIP)).toEqual(['ferry trip question', 'ferry trip answer']);
-    expect(await textsIn(s, FROM_PAGE)).toEqual([]);
+    expect(await textsIn(s, FROM_PAGE)).toEqual(['daylight question', 'daylight answer']);
     expect(await s.h.rawStore.getAnswerPage(PAGE_ID)).toMatchObject({ question: 'Who runs the lighthouse?' });
   });
 
@@ -386,12 +388,37 @@ describe('a deleted conversation', () => {
     expect(await listed(s)).toContain(id);
   });
 
-  it('starts no thread from an answer in it', async () => {
-    const s = await start();
+  it('starts no thread from an answer in it and has no page to open or follow up on, until the undo', async () => {
+    const s = await start({ pages: true });
     await seedThreads(s.h);
+    const uses = async (clientId: string): Promise<[string, number][]> => [
+      ['the page', (await open(s, PAGE_ID)).status],
+      ['a follow-up on it', (await ask(s, 'who?', { pageId: PAGE_ID, clientId: `${clientId}-1` })).status],
+      ['a thread from it', (await ask(s, 'who?', { new: 'thread', pageId: PAGE_ID, clientId: `${clientId}-2` })).status],
+      ['a thread from the answer', (await ask(s, 'who?', { new: 'thread', conversation: TRIP, messageId: TRIP_ROW + 1, clientId: `${clientId}-3` })).status],
+    ];
     await call(s, 'delete', { conversation: TRIP });
-    expect(await s.h.rawStore.createConversation({ id: UNKNOWN, userId: AMINA, kind: 'thread', title: 'Late', originPageId: null, originMessageId: TRIP_ROW + 1, parentConversationId: TRIP, createdAt: s.h.now.value })).toBe(false);
+    expect(await uses('client-gone')).toEqual([['the page', 403], ['a follow-up on it', 403], ['a thread from it', 403], ['a thread from the answer', 403]]);
     expect(await listed(s)).toEqual([BOAT]);
+    expect(s.h.model.requests).toEqual([]);
+
+    await call(s, 'restore', { conversation: TRIP });
+    s.h.model.script(text('Nilufar.'), text('Nilufar.'), text('Nilufar.'));
+    expect(await uses('client-back')).toEqual([['the page', 200], ['a follow-up on it', 200], ['a thread from it', 200], ['a thread from the answer', 200]]);
+  });
+
+  it('that was new and whose first question was withdrawn does not come back empty', async () => {
+    const s = await start();
+    const { step, finish } = slow('never shown');
+    s.h.model.script(step);
+    const asked = ask(s, 'when?', { new: 'chat' });
+    await vi.waitFor(() => expect(s.h.model.requests).toHaveLength(1));
+    const [id] = await listed(s);
+    await call(s, 'delete', { conversation: id });
+    finish();
+    expect(outcome(await asked)).toEqual(REFUSED);
+    expect(outcome(await call(s, 'restore', { conversation: id }))).toEqual(REFUSED);
+    expect(await listed(s)).toEqual([]);
   });
 });
 
@@ -478,6 +505,25 @@ describe('a removed message', () => {
     await call(s, 'remove', { conversation: TRIP, message: TRIP_ROW + 1 });
     expect((await call(s, 'history', { conversation: TRIP })).body).not.toContain('ferry trip answer');
     expect(await textsIn(s, TRIP)).toEqual(['ferry trip question', 'sure?', 'At noon.']);
+  });
+
+  it('is quoted by no reply that waited behind another question while it was removed', async () => {
+    const s = await start();
+    await seed(s.h);
+    const { step, finish } = slow('At noon.');
+    s.h.model.script(step, text('Yes.'));
+    const first = ask(s, 'when?', { conversation: TRIP });
+    await vi.waitFor(() => expect(s.h.model.requests).toHaveLength(1));
+    // The reply has read the answer it quotes and waits for its turn.
+    const read = new Promise<void>((resolve) => s.h.onStore('getChatMessage', () => resolve()));
+    const reply = ask(s, 'sure?', { conversation: TRIP, clientId: 'client-0002', reply: { messageId: TRIP_ROW + 1, quote: 'ferry trip answer' } });
+    await read;
+    await call(s, 'remove', { conversation: TRIP, message: TRIP_ROW + 1 });
+    finish();
+    answered(await first);
+    answered(await reply);
+    expect((await call(s, 'history', { conversation: TRIP })).body).not.toContain('ferry trip answer');
+    expect(await textsIn(s, TRIP)).toEqual(['ferry trip question', 'when?', 'At noon.', 'sure?', 'Yes.']);
   });
 
   it.each([
@@ -791,17 +837,33 @@ describe('what the purges keep and take', () => {
     expect(answered(await ask(s, 'which oil?', { conversation: NESTED })).answer?.markdown).toBe('Whale oil.');
   });
 
-  it('leaves a thread its page when the chat of that page goes by age', async () => {
+  it('leaves a chat while a thread from the page of its answer is in use', async () => {
     const s = await start();
     await seedThreads(s.h);
     pass(s.h, 180 * DAY);
     await s.h.rawStore.touchConversation(AMINA, FROM_PAGE, s.h.now.value);
     await s.h.app.memory.purge();
     await purgePages(s.h);
-    expect(await listed(s)).toEqual([FROM_PAGE]);
+    expect(await listed(s)).toEqual([TRIP, FROM_PAGE].sort());
+    expect(await textsIn(s, TRIP)).toEqual(['ferry trip question', 'ferry trip answer']);
     s.h.model.script(text('Otabek.'));
     expect(answered(await ask(s, 'who by day?', { conversation: FROM_PAGE })).answer?.markdown).toBe('Otabek.');
     expect(JSON.stringify(s.h.model.requests)).toContain('Otabek by day');
+  });
+
+  it('leaves every chat above a thread in use, and takes them with it once it is unused too', async () => {
+    const s = await start();
+    await seedThreads(s.h);
+    pass(s.h, 180 * DAY);
+    await s.h.rawStore.touchConversation(AMINA, NESTED, s.h.now.value);
+    await s.h.app.memory.purge();
+    expect(await listed(s)).toEqual([TRIP, THREAD, NESTED].sort());
+    expect(await textsIn(s, NESTED)).toEqual(['lamp question', 'lamp answer']);
+
+    pass(s.h, 180 * DAY);
+    await s.h.app.memory.purge();
+    expect(await listed(s)).toEqual([]);
+    expect(await stored(s.h, TRIP, TRIP_ROW)).toBeUndefined();
   });
 
   describe('of pages past 30 days', () => {

@@ -8,6 +8,7 @@ import { inertAddresses } from '../format/links';
 import { logError, type Logger } from '../logger';
 import type { SourceReads } from '../memory/memoryAccess';
 import type { AnswerRank, Store } from '../store/types';
+import { inOriginGroup } from '../pages/pageAccess';
 import { summaryEvidence } from '../summaries/summaryAccess';
 import { splitMessage, TELEGRAM_MAX_TEXT, truncate, type Sleep } from '../text';
 import { MAX_RETRY_ATTEMPTS, MAX_RETRY_DELAY_SECONDS, withoutRetry } from './rateLimitRetry';
@@ -19,8 +20,8 @@ export type PrivateAudience = { kind: 'private'; userId: number; rank: AnswerRan
  * there at that rank or higher.
  */
 export type OriginAudience = { kind: 'origin'; askerId: number; chatId: number; rank: AnswerRank };
-/** A group a poster sends one of their own answers into; `sourceEndsAt` is the end of the answer's page, if it has one. */
-export type PostAudience = { kind: 'post'; posterId: number; targetId: number; rank: AnswerRank; sourceEndsAt: Date | null; sourceChats?: readonly number[] };
+/** A group a poster sends one of their own answers into; `sourceEndsAt` is the end of the answer's page, if it has one, `originChatId` the group the answer is bound to. */
+export type PostAudience = { kind: 'post'; posterId: number; targetId: number; rank: AnswerRank; sourceEndsAt: Date | null; sourceChats?: readonly number[]; originChatId?: number };
 /** A summary of `targetIds` asked in `originId`; it goes to the origin when private or about the origin alone, else to the asker privately. */
 export type SummaryAudience = { kind: 'summary'; askerId: number; originId: number; targetIds: readonly number[]; rank: AnswerRank };
 
@@ -295,15 +296,16 @@ export class AnswerDelivery {
         return (now) => standing(now) && scope();
       }
       case 'post': {
-        const { posterId, targetId, rank, sourceEndsAt } = audience;
-        const [tier, inTarget, readable] = await Promise.all([
+        const { posterId, targetId, rank, sourceEndsAt, originChatId } = audience;
+        const [tier, inTarget, readable, inOrigin] = await Promise.all([
           access.tier(posterId, { fresh: true, conclusive: true, lookups }),
           access.inGroup(posterId, targetId, { fresh: true, lookups }),
           this.sourcesReadable(posterId, audience),
+          inOriginGroup(access, posterId, originChatId, { lookups }),
         ]);
         return (now) => {
           const target = access.group(targetId);
-          if (target === undefined || !inTarget || !readable || tier.kind === 'none' || !holds(tier.kind)) return false;
+          if (target === undefined || !inTarget || !readable || !inOrigin || tier.kind === 'none' || !holds(tier.kind)) return false;
           // Only a plain member's member answer goes into a members group; everything else only into exec groups.
           if (target.kind !== (rank !== 'member' || tier.kind !== 'member' ? 'exec' : 'members')) return false;
           return sourceEndsAt === null || now <= sourceEndsAt;

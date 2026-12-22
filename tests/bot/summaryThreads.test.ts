@@ -390,6 +390,17 @@ describe('a summary asked', () => {
     await expectNoTrace(s.h);
   });
 
+  it('gives a thread from its page the first question of the thread as its title', async () => {
+    const s = await world();
+    await shown(s.h, TRIP);
+    s.h.model.script(text('Bek does.'));
+
+    const conversation = await started(s, 'Who paints?', { new: 'thread', pageId: SUMMARY_PAGE });
+
+    expect(conversation).toMatchObject({ kind: 'thread', title: 'Who paints?' });
+    await expectNoTrace(s.h);
+  });
+
   it('in a group leaves its private row in the main chat', async () => {
     const s = await world();
     scriptSummary(s.h);
@@ -578,7 +589,7 @@ describe('the page of a summary in a separate chat', () => {
   };
   const pages = async (h: Harness): Promise<(string | undefined)[]> => (await Promise.all([SUMMARY_PAGE, OTHER_PAGE].map((id) => h.rawStore.getAnswerPage(id)))).map((page) => page?.id);
 
-  it('goes with the deleted chat, and so do those of a reply and of an answer in the thread under it', async () => {
+  it('is missing from the delete of its chat until the undo, and so are those of a reply and of an answer in the thread under it', async () => {
     const s = await world();
     scriptSummary(s.h);
     s.h.model.script(text(`The ${SECRET}.`), text(`His ${SECRET}.`));
@@ -589,11 +600,19 @@ describe('the page of a summary in a separate chat', () => {
 
     expect((await call(s, 'delete', { conversation: TRIP })).status).toBe(200);
     expect(outcome(await call(s, 'history', { conversation: under.conversation!.id }))).toEqual(REFUSED);
+    expect(await kept()).toEqual([false, false, false]);
+    expect(await s.h.rawStore.listSummaryPages([summary, replied, under].map((sent) => sent.answer.pageId!))).toEqual([]);
+
+    expect((await call(s, 'restore', { conversation: TRIP })).status).toBe(200);
     expect(await kept()).toEqual([true, true, true]);
+  });
+
+  it('goes for good with a deleted chat that nothing brought back', async () => {
+    const s = await summaryIn();
+    await call(s, 'delete', { conversation: TRIP });
     pass(s.h, 10 * MINUTE);
     await s.h.app.memory.sweepDeleted();
-
-    expect(await kept()).toEqual([false, false, false]);
+    expect((await Promise.all([SUMMARY_PAGE, OTHER_PAGE].map((id) => s.h.rawStore.getAnswerPageTombstone(id)))).map((gone) => gone?.askerId)).toEqual([AMINA, AMINA]);
   });
 
   it('opens again, with the thread, when the delete is undone', async () => {

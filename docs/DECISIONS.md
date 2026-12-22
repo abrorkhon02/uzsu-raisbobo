@@ -509,7 +509,7 @@ Overrules: none.
 
 Decision: a follow-up to a full answer is asked and answered on that page, as a thread of its own. The main chat shows only that the thread exists, and a menu lists the main chat and all threads so each can be continued. Threads are private to the asker.
 Why: owner's word, 2026-12-22. Today the follow-up lands in the main chat under unrelated messages.
-Status: design approved (owner, 2026-12-22, "amazing, great job"), not built. A thread and its full answer are kept for 180 days after the last message (owner, 2026-12-22, "keep for 180 days"); a full answer without a thread is still deleted after 30 days. A chat summary is the exception: its page ends after 30 days whatever thread hangs on it (D-077).
+Status: design approved (owner, 2026-12-22, "amazing, great job"), built, not released. A thread and its full answer are kept for 180 days after the last message (owner, 2026-12-22, "keep for 180 days"); a full answer without a thread is still deleted after 30 days. A chat summary is the exception: its page ends after 30 days whatever thread hangs on it (D-077).
 Overrules: the hand-over of page follow-ups to the main chat, once built.
 
 ### D-068 2026-12-22 People can open their own separate chats

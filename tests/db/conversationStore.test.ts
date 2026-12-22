@@ -27,6 +27,26 @@ const conversation: NewConversation = {
 const put = (conversationId: ConversationId, messageId: number, text: string) =>
   store.recordChatMessage({ chatId: AMINA, conversationId, threadId: null, messageId, senderId: AMINA, senderName: 'Amina', chatTitle: null, date: NOW, text });
 
+const answer = (conversationId: ConversationId, messageId: number, replyTo: number, text: string, pageId?: string) =>
+  store.recordChatMessage({
+    chatId: AMINA,
+    conversationId,
+    threadId: null,
+    messageId,
+    senderId: null,
+    senderName: 'RaisBobo',
+    chatTitle: null,
+    date: NOW,
+    text,
+    answer: { replyTo, askerId: AMINA, tier: 'exec', rank: 'exec', card: false, ...(pageId === undefined ? {} : { pageId }) },
+  });
+
+const PAGE = 'AbCdEfGhIjKlMnOpQrStUv';
+const page = (conversationId: ConversationId) =>
+  store.createAnswerPage({ id: PAGE, chatId: AMINA, askerId: AMINA, threadId: null, requiredTier: 'exec', posted: false, question: 'when?', markdown: 'At noon.', createdAt: NOW, ...(conversationId === null ? {} : { conversationId }) });
+
+const thread = (over: Partial<NewConversation>): NewConversation => ({ ...conversation, id: THREAD, kind: 'thread', ...over });
+
 /** Until `count` statements of this database wait for a lock. */
 const waiting = (count: number) =>
   vi.waitFor(async () => expect(await prisma.$queryRaw`SELECT 1 FROM pg_stat_activity WHERE "datname" = current_database() AND "wait_event_type" = 'Lock'`).toHaveLength(count));
@@ -79,21 +99,68 @@ describe('a deleted conversation', () => {
     expect(await texts(TRIP)).toEqual([]);
   });
 
-  it('starts no thread that was on its way during the delete', async () => {
+  it.each([
+    ['an answer in it', { originMessageId: 2, parentConversationId: TRIP }],
+    ['an answer in it, asked for in the main chat', { originMessageId: 2 }],
+    ['the page of an answer in it', { originPageId: PAGE }],
+  ] as [string, Partial<NewConversation>][])('starts no thread from %s that was on its way during the delete', async (_name, over) => {
+    await put(TRIP, 1, 'when?');
+    await answer(TRIP, 2, 1, 'At noon.', PAGE);
+    await page(TRIP);
     let started: Promise<boolean> | undefined;
     await prisma.$transaction(async (tx) => {
       await tx.conversation.update({ where: { id: TRIP }, data: { deletedAt: NOW } });
-      started = store.createConversation({ ...conversation, id: THREAD, kind: 'thread', originMessageId: 2, parentConversationId: TRIP });
+      started = store.createConversation(thread(over));
       await Promise.race([started, waiting(1)]);
     });
     expect(await started).toBe(false);
     expect(await store.getConversation(AMINA, THREAD)).toBeNull();
   });
+
+  it('takes a thread with it that was being started before the delete', async () => {
+    await put(TRIP, 1, 'when?');
+    await answer(TRIP, 2, 1, 'At noon.', PAGE);
+    await page(TRIP);
+    let started: Promise<boolean> | undefined;
+    let deleted: Promise<boolean> | undefined;
+    await prisma.$transaction(async (tx) => {
+      // The start holds the conversation and then stops at the page.
+      await tx.$queryRaw`SELECT 1 FROM "answer_pages" WHERE "id" = ${PAGE} FOR UPDATE`;
+      started = store.createConversation(thread({ originPageId: PAGE, originMessageId: 2, parentConversationId: TRIP }));
+      await waiting(1);
+      deleted = store.deleteConversation(AMINA, TRIP, NOW);
+      await Promise.race([deleted, waiting(2)]);
+    });
+    expect([await started, await deleted]).toEqual([true, true]);
+    expect(await store.getConversation(AMINA, THREAD)).toBeNull();
+  });
+});
+
+describe('the undo of a delete', () => {
+  it('brings no conversation back whose only question is being withdrawn', async () => {
+    await put(TRIP, -1, 'when?');
+    await store.deleteConversation(AMINA, TRIP, NOW);
+    let withdrawn: Promise<boolean> | undefined;
+    let restored: Promise<boolean> | undefined;
+    await prisma.$transaction(async (tx) => {
+      // The withdrawal holds the conversation and then stops at the question.
+      await tx.$queryRaw`SELECT 1 FROM "chat_messages" WHERE "message_id" = -1 FOR UPDATE`;
+      withdrawn = store.deleteChatMessage(AMINA, TRIP, -1);
+      await waiting(1);
+      restored = store.restoreConversation(AMINA, TRIP, new Date(0));
+      await Promise.race([restored, waiting(2)]);
+    });
+    expect([await withdrawn, await restored]).toEqual([true, false]);
+    expect(await store.getConversation(AMINA, TRIP)).toBeNull();
+  });
 });
 
 describe('the undo of a thread’s delete', () => {
   it('brings nothing back while the chat it started in is being deleted', async () => {
-    await store.createConversation({ ...conversation, id: THREAD, kind: 'thread', originMessageId: 2, parentConversationId: TRIP });
+    await put(TRIP, 1, 'when?');
+    await answer(TRIP, 2, 1, 'At noon.');
+    expect(await store.createConversation(thread({ originMessageId: 2, parentConversationId: TRIP }))).toBe(true);
+    await put(THREAD, 3, 'sure?');
     await store.deleteConversation(AMINA, THREAD, NOW);
     let restored: Promise<boolean> | undefined;
     await prisma.$transaction(async (tx) => {
@@ -108,10 +175,8 @@ describe('the undo of a thread’s delete', () => {
 
 describe('a question of the main chat that is being removed', () => {
   it('takes no answer that was on its way', async () => {
-    const answer = (messageId: number, text: string) =>
-      store.recordChatMessage({ chatId: AMINA, conversationId: null, threadId: null, messageId, senderId: null, senderName: 'RaisBobo', chatTitle: null, date: NOW, text, answer: { replyTo: -1, askerId: AMINA, tier: 'exec', rank: 'exec', card: false } });
     await put(null, -1, 'when?');
-    await answer(-2, 'At noon.');
+    await answer(null, -2, -1, 'At noon.');
     await store.createConversation({ ...conversation, id: THREAD, kind: 'thread', originMessageId: -2 });
     let removed: Promise<number[] | null> | undefined;
     let late: Promise<boolean> | undefined;
@@ -120,12 +185,65 @@ describe('a question of the main chat that is being removed', () => {
       await tx.$queryRaw`SELECT 1 FROM "conversations" WHERE "id" = ${THREAD}::uuid FOR UPDATE`;
       removed = store.removeChatMessage(AMINA, null, -1, NOW);
       await waiting(1);
-      late = answer(-3, 'At one.');
+      late = answer(null, -3, -1, 'At one.');
       await Promise.race([late, waiting(2)]);
     });
     expect((await removed)?.sort()).toEqual([-1, -2]);
     expect(await late).toBe(false);
     expect(await texts(null)).toEqual([]);
+  });
+
+  /** Runs `meanwhile` while the removal of a question holds its rows and stops at the page of its answer; what the removal took. */
+  async function removing(meanwhile: () => Promise<unknown>): Promise<number[] | undefined> {
+    await put(null, -1, 'when?');
+    await answer(null, -2, -1, 'At noon.', PAGE);
+    await page(null);
+    let removed: Promise<number[] | null> | undefined;
+    await prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT 1 FROM "answer_pages" WHERE "id" = ${PAGE} FOR UPDATE`;
+      removed = store.removeChatMessage(AMINA, null, -1, NOW);
+      await waiting(1);
+      await Promise.race([meanwhile(), waiting(2)]);
+    });
+    return (await removed)?.sort();
+  }
+
+  it.each([
+    ['its answer', { originMessageId: -2 }],
+    ['the page of its answer', { originPageId: PAGE }],
+  ] as [string, Partial<NewConversation>][])('starts no thread from %s', async (_name, over) => {
+    let started: Promise<boolean> | undefined;
+    expect(await removing(() => (started = store.createConversation(thread(over))))).toEqual([-1, -2]);
+    expect(await started).toBe(false);
+    expect(await store.getConversation(AMINA, THREAD)).toBeNull();
+  });
+
+  it('leaves no quote of its answer in a reply that was on its way', async () => {
+    let replied: Promise<boolean> | undefined;
+    const reply = { chatId: AMINA, conversationId: null, threadId: null, messageId: -3, senderId: AMINA, senderName: 'Amina', chatTitle: null, date: NOW, text: 'sure?', reply: { messageId: -2, quote: 'At noon.' }, quoteRank: 'exec' as const };
+    expect(await removing(() => (replied = store.recordChatMessage(reply)))).toEqual([-1, -2]);
+    expect(await replied).toBe(true);
+    expect(await prisma.$queryRaw`SELECT "message_id", "quote_text", "quote_rank" FROM "chat_messages"`).toEqual([{ message_id: -3, quote_text: null, quote_rank: null }]);
+  });
+
+  it('leaves no quote in a reply that arrives after the removal has cleared the quotes and before it ends', async () => {
+    await put(null, -1, 'when?');
+    await answer(null, -2, -1, 'At noon.', PAGE);
+    await page(null);
+    const reply = { chatId: AMINA, conversationId: null, threadId: null, messageId: -3, senderId: AMINA, senderName: 'Amina', chatTitle: null, date: NOW, text: 'sure?', reply: { messageId: -2, quote: 'At noon.' }, quoteRank: 'exec' as const };
+    let removed: Promise<number[] | null> | undefined;
+    let replied: Promise<boolean> | undefined;
+    await prisma.$transaction(async (tx) => {
+      // The removal has deleted the answer and cleared its quotes, and stops at the note it leaves of the page.
+      await tx.$executeRaw`LOCK TABLE "answer_page_tombstones" IN EXCLUSIVE MODE`;
+      removed = store.removeChatMessage(AMINA, null, -1, NOW);
+      await waiting(1);
+      replied = store.recordChatMessage(reply);
+      await Promise.race([replied, waiting(2)]);
+    });
+    expect((await removed)?.sort()).toEqual([-1, -2]);
+    expect(await replied).toBe(true);
+    expect(await prisma.$queryRaw`SELECT "message_id", "quote_text", "quote_rank" FROM "chat_messages"`).toEqual([{ message_id: -3, quote_text: null, quote_rank: null }]);
   });
 });
 
@@ -160,6 +278,32 @@ describe('the purge of old conversations', () => {
     expect(await store.getConversation(AMINA, TRIP)).toMatchObject({ title: 'Harbour trip' });
     expect(await purge()).toEqual({ conversations: 1, messages: 0, pages: 0 });
   });
+
+  it('takes the page of a deleted one while a thread from that page is held', async () => {
+    await put(TRIP, 1, 'when?');
+    await answer(TRIP, 2, 1, 'At noon.', PAGE);
+    await page(TRIP);
+    await store.createConversation(thread({ originPageId: PAGE }));
+    await store.deleteConversation(AMINA, TRIP, NOW);
+    await prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT 1 FROM "conversations" WHERE "id" = ${THREAD}::uuid FOR UPDATE`;
+      expect(await store.purgeConversations({ deletedUpTo: NOW, now: NOW })).toEqual({ conversations: 1, messages: 2, pages: 1 });
+    });
+    expect(await prisma.answerPage.count()).toBe(0);
+  });
+
+  it('leaves an unused one while a thread in it is held', async () => {
+    await put(TRIP, 1, 'when?');
+    await answer(TRIP, 2, 1, 'At noon.');
+    await store.createConversation(thread({ originMessageId: 2, parentConversationId: TRIP }));
+    const later = new Date(NOW.getTime() + 60_000);
+    const purge = () => store.purgeConversations({ deletedUpTo: later, idleUpTo: later, now: later });
+    await prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT 1 FROM "conversations" WHERE "id" = ${THREAD}::uuid FOR UPDATE`;
+      expect(await purge()).toEqual({ conversations: 0, messages: 0, pages: 0 });
+    });
+    expect(await purge()).toEqual({ conversations: 2, messages: 2, pages: 0 });
+  });
 });
 
 describe('the table rules', () => {
@@ -174,6 +318,7 @@ describe('the table rules', () => {
     ['a chat with a parent', { parentConversationId: TRIP }, 'conversations_parent_of_thread'],
     ['a conversation of a group', { userId: -1001000000777 }, 'conversations_user_id_person'],
   ] as [string, Partial<NewConversation>, string][])('refuse %s', async (_name, over, rule) => {
+    await put(null, 4, 'when?');
     await expect(store.createConversation({ ...conversation, id: other, ...over })).rejects.toThrow(rule);
   });
 });

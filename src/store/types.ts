@@ -241,6 +241,10 @@ export interface ChatMessageRecord {
   answerRank?: AnswerRank | null;
   /** Set by `getChatMessage` on the bot's own answers shown on a page: the page id. Writes ignore it. */
   answerPageId?: string;
+  /** Set by `getChatMessage` on the bot's own answers drawn from a page of a group: that group. Writes ignore it. */
+  answerOriginChatId?: number;
+  /** Set by `getChatMessage` on the bot's own answers: the message it replied to, its own id when it answered none. */
+  answerReplyTo?: number;
   /** On a question row sent as a reply in the web chat: the message it replies to and the quoted text. */
   reply?: ChatReplyRef;
   /**
@@ -273,6 +277,8 @@ export interface ChatAnswerOf {
   rank: AnswerRank;
   /** The answer page the answer was shown on, when it was. */
   pageId?: string;
+  /** The group whose page the answer was drawn from, as `PageOrigin.originChatId`. */
+  originChatId?: number;
 }
 
 /** One stored message of a chat context read: a person's message or one of the bot's rows. */
@@ -815,7 +821,13 @@ export type PageTier = AnswerRank;
  * What a page holds and the chats it was drawn from. A page drawn from files of chats opens only while its reader may
  * read them all; a summary page names every chat it summarises and opens only while its asker may summarise them all.
  */
-export type PageOrigin = { kind?: undefined; sourceChatIds?: readonly number[] } | { kind: 'summary'; sourceChatIds: readonly number[] };
+export type PageOrigin = ({ kind?: undefined; sourceChatIds?: readonly number[] } | { kind: 'summary'; sourceChatIds: readonly number[] }) & {
+  /**
+   * The group whose page this was drawn from, by a follow-up or a thread at any distance. It opens only for a current
+   * member of that group, as that page does. Not one of `sourceChatIds`: no message of the group was read for it.
+   */
+  originChatId?: number;
+};
 
 export type AnswerPage = PageOrigin & {
   /** 128 random bits in base64url (22 characters). */
@@ -832,7 +844,7 @@ export type AnswerPage = PageOrigin & {
   markdown: string;
   /** The conversation whose answer it holds; absent for the main chat and groups. Set by writes, left out by reads. */
   conversationId?: string;
-  /** Set by a read for a reader: the newest last message date of that reader's own standing threads that started from the page. */
+  /** Set by a read for a reader: the newest last message date of that reader's own standing threads that started from the page, and of those from short answers under them. */
   threadAt?: Date;
   createdAt: Date;
 };
@@ -1076,7 +1088,8 @@ export interface Store extends ReminderStore {
   /**
    * Stores a conversation, its last message dated at its start, and with `first` its first message in the same
    * transaction. One that stands already under this id stays as it is and takes the message. False, with nothing
-   * stored, when the id is a deleted conversation or another person's, or a thread's parent is deleted.
+   * stored, when the id is a deleted conversation or another person's, or what a thread starts from is gone: its
+   * parent, its page or its answer, or the conversation one of these is in is deleted.
    */
   createConversation(conversation: NewConversation, first?: ChatMessageRecord): Promise<boolean>;
   /** Removes the person's conversation for good when it holds no message. A deleted one stays, so its id starts nothing again. */
@@ -1099,12 +1112,13 @@ export interface Store extends ReminderStore {
   conversationDeleted(userId: number, id: string): Promise<boolean>;
   /**
    * Brings back exactly what the delete of this conversation took, when that was after `deletedAfter`. False when there is
-   * no such delete, or when the conversation the thread started in, or its page belongs to, is deleted by now.
+   * no such delete, or when the conversation the thread started in, or its page belongs to, is deleted by now. One that
+   * holds no message stays deleted.
    */
   restoreConversation(userId: number, id: string, deletedAfter: Date): Promise<boolean>;
   /**
-   * Removes conversations for good, with their messages and the pages of their answers. A page a remaining thread
-   * started from stays, and so do confirmation cards, which are messages of the main chat.
+   * Removes conversations for good, with their messages and the pages of their answers. An idle conversation stays while
+   * a thread under it, at any depth, does, and so do confirmation cards, which are messages of the main chat.
    */
   purgeConversations(purge: ConversationPurge): Promise<PurgedConversations>;
   /**
@@ -1365,7 +1379,7 @@ export interface Store extends ReminderStore {
   pruneCalendarMeetings(before: Date): Promise<number>;
   /** Stores a new answer page; rejects when the id is taken. */
   createAnswerPage(page: AnswerPage): Promise<void>;
-  /** The page; `threadAt` is that of the reader named. */
+  /** The page, null while the conversation it was made in is deleted; `threadAt` is that of the reader named. */
   getAnswerPage(id: string, readerId?: number): Promise<AnswerPage | null>;
   /** The pages of chat summaries among these ids, in no order; other pages and unknown ids are left out. */
   listSummaryPages(ids: readonly string[]): Promise<AnswerPage[]>;
