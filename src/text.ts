@@ -54,6 +54,14 @@ export function truncate(text: string, max: number): string {
   return `${text.slice(0, cut)}…`;
 }
 
+/** Shortens text to `max` characters by an ellipsis in the middle; the last `tail` characters stay. */
+export function truncateMiddle(text: string, max: number, tail: number): string {
+  if (text.length <= max) return text;
+  // An end that would start inside a surrogate pair starts after it.
+  const end = text.length - tail + (isHighSurrogate(text.charCodeAt(text.length - tail - 1)) ? 1 : 0);
+  return truncate(text, max - tail) + text.slice(end);
+}
+
 /** Control (Cc) and format (Cf) characters, bidi overrides and zero-width characters included. */
 const CONTROL_OR_FORMAT = /[\p{Cc}\p{Cf}]/gu;
 /** The same, except the line feed. */

@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fire, type FakeElement } from '../helpers/fakeDom';
 import { flush, openPage, type OpenOptions, type Page, type Reply } from '../helpers/miniApp';
+import { PACKAGE_FORMATS, REFUSED_ENDINGS, TEXT_FORMATS } from '../../src/files/names';
 
 // Files on the chat page: the real shell and module, driven through the pickers, paste and drop. Uploads run on a
 // stand-in XMLHttpRequest, which a test answers when it wants to.
@@ -148,7 +149,7 @@ describe('chat files: the plus menu, paste and drop', () => {
     ['Photo', 'pick-photo', false],
     ['File', 'pick-file', true],
     ['Camera', 'pick-camera', false],
-  ])('opens the picker of %s', async (label, id, takesPdf) => {
+  ])('opens the picker of %s', async (label, id, takesDocuments) => {
     const page = await open({ coarsePointer: true });
     let opened = 0;
     Object.assign(page.byId(id), { click: () => (opened += 1) });
@@ -157,7 +158,7 @@ describe('chat files: the plus menu, paste and drop', () => {
     await page.click(items(page).find((node) => node.textContent.trim() === label)!);
 
     const accepts = page.byId(id).getAttribute('accept')!.split(',');
-    expect([opened, accepts.includes('image/webp'), accepts.includes('application/pdf')]).toEqual([1, true, takesPdf]);
+    expect([opened, accepts.includes('image/webp'), accepts.includes('application/pdf'), accepts.includes('.xlsx')]).toEqual([1, true, takesDocuments, takesDocuments]);
   });
 
   it('moves in the menu with the arrows and closes it on Escape, back on the plus', async () => {
@@ -222,6 +223,90 @@ describe('chat files: the plus menu, paste and drop', () => {
     await flush();
 
     expect([held, chips(page)]).toEqual([['dragover', 'drop'], [['report.pdf', 'PDF · 1 MB']]]);
+  });
+});
+
+describe('chat files: files read into text', () => {
+  const chosen = (name: string, type = ''): Chosen => ({ name, type, size: 240 * 1024 });
+
+  const serverRead = [...TEXT_FORMATS, ...PACKAGE_FORMATS];
+
+  it('knows the endings the server reads, each as the same format', async () => {
+    const module = '../../site/chat/assets/files.js';
+    const onPage = (await import(module)) as { TEXT_FORMATS: Map<string, string> };
+
+    expect(Object.fromEntries(onPage.TEXT_FORMATS)).toEqual(Object.fromEntries(serverRead));
+  });
+
+  it('offers exactly the endings the server reads in the file picker', async () => {
+    const page = await open();
+
+    const endings = page.byId('pick-file').getAttribute('accept')!.split(',').filter((entry) => entry.startsWith('.'));
+
+    expect(endings.sort()).toEqual(serverRead.map(([ending]) => `.${ending}`).sort());
+  });
+
+  const LINES: Record<string, string> = {
+    type: 'Can’t read this kind of file',
+    old_office: 'Old or locked. Save as a PDF',
+    apple: 'Export it as a PDF',
+    macros: 'Has macros. Save as a PDF',
+    secret: 'Key files are never read',
+  };
+  /** Refused by the server as of no readable type; the page has a line of its own for them. */
+  const ARCHIVES = ['zip', 'rar', '7z', 'tar', 'gz', 'tgz', 'bz2', 'xz', 'zst', 'iso', 'dmg', 'jar'];
+
+  it.each([...REFUSED_ENDINGS])('keeps a .%s file on the device, as the server never reads it', async (ending, reason) => {
+    const page = await open();
+
+    await choose(page, chosen(`a.${ending}`));
+
+    expect([chips(page), FakeXhr.sent.length]).toEqual([[[`a.${ending}`, ARCHIVES.includes(ending) ? 'Can’t open archives' : LINES[reason]!]], 0]);
+  });
+
+  it.each([
+    ['a workbook', chosen('members.xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'), 'XLSX · 0.2 MB'],
+    ['a CSV that the browser takes for Excel', chosen('list.csv', 'application/vnd.ms-excel'), 'CSV · 0.2 MB'],
+    ['a document without a type', chosen('PLAN.DOCX'), 'DOCX · 0.2 MB'],
+    ['a page with the short ending', chosen('page.htm', 'text/html'), 'HTML · 0.2 MB'],
+  ])('takes %s by its ending and shows it as a PDF is shown', async (_name, file, line) => {
+    const page = await open();
+
+    await choose(page, file, pdf());
+
+    expect(chips(page)[0]).toEqual([file.name, line]);
+    expect(FakeXhr.sent[0]!.headers['x-file-name']).toBe(file.name);
+    await answer(0, 200, { fileId: 'id-0', kind: 'text', name: file.name, bytes: 1 });
+    await took(1, { kind: 'pdf' });
+    const [icon, pdfIcon] = chipNodes(page).map((node) => node.querySelector('use')!.getAttribute('href'));
+    expect(icon).toBe(pdfIcon);
+  });
+
+  it('shows the format the server found', async () => {
+    const page = await open();
+    await choose(page, chosen('notes.rtf'));
+
+    await answer(0, 200, { fileId: 'id-0', kind: 'text', name: 'notes.rtf', bytes: 1, format: 'TXT' });
+
+    expect(chips(page)).toEqual([['notes.rtf', 'TXT · 0.2 MB']]);
+  });
+
+  it.each([
+    ['report.doc', 'application/msword', 'Old or locked. Save as a PDF'],
+    ['budget.xlsm', '', 'Has macros. Save as a PDF'],
+    ['plan.pages', '', 'Export it as a PDF'],
+    ['talk.key', 'application/vnd.apple.keynote', 'Export it as a PDF'],
+    ['server.key', '', 'Key files are never read'],
+    ['.env.txt', 'text/plain', 'Key files are never read'],
+    ['photos.zip', 'application/zip', 'Can’t open archives'],
+    ['setup.exe', '', 'Can’t read this kind of file'],
+    ['clip.heic', 'image/heic', 'Can’t read this kind of file'],
+  ])('refuses %s of type "%s" without sending it', async (name, type, line) => {
+    const page = await open();
+
+    await choose(page, chosen(name, type));
+
+    expect([chips(page), FakeXhr.sent.length]).toEqual([[[name, line]], 0]);
   });
 });
 
@@ -616,7 +701,7 @@ describe('chat files: limits', () => {
     ['two files of 20 MB together', [pdf('a.pdf', 15 * MB), pdf('b.pdf', 5 * MB)], [], 2],
     ['two files one byte over 20 MB together', [pdf('a.pdf', 15 * MB), pdf('b.pdf', 5 * MB + 1)], ['20.1 MB together · limit 20 MB'], 1],
     ['a sixth file', [1, 2, 3, 4, 5, 6].map((n) => png(`${n}.png`, 1024)), ['Up to 5 files at once'], 5],
-    ['another type', [{ name: 'a.zip', type: 'application/zip', size: 10 }], ['Not an image or PDF'], 0],
+    ['another type', [{ name: 'a.zip', type: 'application/zip', size: 10 }], ['Can’t open archives'], 0],
     ['an empty file', [png('a.png', 0)], ['Empty file'], 0],
   ])('answers %s before uploading what is refused', async (_name, files, expected, uploads) => {
     const page = await open();
@@ -630,8 +715,17 @@ describe('chat files: limits', () => {
   it.each([
     [{ reason: 'pages', limit: 30, pages: 31 }, 'More than 30 pages'],
     [{ reason: 'pages_unknown' }, 'Page count unreadable'],
-    [{ reason: 'type' }, 'Not an image or PDF'],
+    [{ reason: 'type' }, 'Can’t read this kind of file'],
     [{ reason: 'empty' }, 'Empty file'],
+    [{ reason: 'empty', bytes: 3 }, 'No text in it'],
+    [{ reason: 'old_office', bytes: 9 }, 'Old or locked. Save as a PDF'],
+    [{ reason: 'macros', bytes: 9 }, 'Has macros. Save as a PDF'],
+    [{ reason: 'apple', bytes: 9 }, 'Export it as a PDF'],
+    [{ reason: 'secret', bytes: 9 }, 'Key files are never read'],
+    [{ reason: 'broken', bytes: 9 }, 'Damaged. Save it again'],
+    [{ reason: 'too_big', bytes: 9 }, 'Too big once unpacked'],
+    [{ reason: 'timeout', bytes: 9 }, 'Couldn’t read it. Try again'],
+    [{ reason: 'busy', bytes: 9 }, 'Couldn’t read it. Try again'],
     [{ reason: 'count', limit: 5 }, 'Up to 5 files at once'],
     [{ reason: 'size', limit: 20 * MB, bytes: 24 * MB }, '24 MB together · limit 20 MB'],
   ])('shows the server’s refusal %o in the same row, which can be removed', async (refusal, line) => {
@@ -838,6 +932,16 @@ describe('chat files: the sent question', () => {
     const page = await open({ rows: stored(markdown) });
 
     expect([tiles(mine(page)[0]!).map((tile) => tile[0]), words(mine(page)[0]!)]).toEqual([names, text]);
+  });
+
+  it.each([
+    ['[file: members.xlsx]', 'members.xlsx', 'XLSX'],
+    ['[file: page.htm]', 'page.htm', 'HTML'],
+    ['[file: a name cut before its endi…]', 'a name cut before its endi…', 'File'],
+  ])('draws %s as a tile with its format', async (markdown, name, format) => {
+    const page = await open({ rows: stored(markdown) });
+
+    expect(tiles(mine(page)[0]!)).toEqual([[name, format]]);
   });
 
   it('gives a message of files alone no toolbar', async () => {

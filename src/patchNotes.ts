@@ -275,6 +275,16 @@ export const PATCH_NOTES: readonly PatchNote[] = [
     title: 'Files in the chat',
     items: ['You can now add photos, PDFs and GIFs to a question in the Rais chat, up to five at once.'],
   },
+  {
+    id: '2026-12-22-6',
+    version: '0.23',
+    date: '2026-12-22',
+    title: 'Spreadsheets and documents',
+    items: [
+      'Rais now also reads spreadsheets, documents, slides and text files, such as XLSX, CSV, DOCX and PPTX. Send one in Telegram or in the Rais chat and ask about it.',
+      'He reads the text only. For charts, pictures and layout, send a PDF.',
+    ],
+  },
 ];
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] as const;

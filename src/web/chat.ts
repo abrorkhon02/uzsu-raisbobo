@@ -436,7 +436,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
   };
 
   return {
-    upload: (userId, input) => uploadCall({ access: answer.access, details: answer.details, waiting, mayUpload: () => mayUpload(userId, now().getTime()) }, userId, input),
+    upload: (userId, input) => uploadCall({ access: answer.access, details: answer.details, logger: answer.logger, waiting, mayUpload: () => mayUpload(userId, now().getTime()) }, userId, input),
     async handle(action, userId, body) {
       if (action === 'unload') return unload(userId, body);
       if (action === 'send') return send(userId, body);

@@ -1,14 +1,18 @@
 import { request as httpRequest } from 'node:http';
 import { connect, type Socket } from 'node:net';
+import { Readable } from 'node:stream';
 import { setFlagsFromString } from 'node:v8';
 import { runInNewContext } from 'node:vm';
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import type { AccessRegister } from '../../src/accessRegister';
+import { readFileText } from '../../src/files';
+import { uploadCall, WaitingFiles, type UploadOutcome } from '../../src/web/files';
 import type { Raw } from '../helpers/answerPageWeb';
 import { post, signed, startChatServer, type ChatServerOptions, type Started } from '../helpers/chatWeb';
 import { FILE_TURN_REFUSAL } from '../../src/tools/runner';
 import { text, tool } from '../helpers/fakeModel';
 import { GROUP_ID, testPrisma, TG, usingPrisma } from '../helpers/harness';
+import { docx, paragraph, xlsx } from '../helpers/officeFiles';
 
 afterAll(async () => {
   if (usingPrisma()) await testPrisma().$disconnect();
@@ -122,6 +126,13 @@ function filesSeen({ h }: Started, request = 0): [string, Buffer][] {
   );
 }
 
+/** Title and text of every file the model got as text, in order. */
+function textsSeen({ h }: Started, request = 0): [string | null | undefined, string][] {
+  return h.model.requests[request]!.messages.flatMap(({ content }) =>
+    typeof content === 'string' ? [] : content.flatMap((block): [string | null | undefined, string][] => (block.type === 'document' && block.source.type === 'text' ? [[block.title, block.source.data]] : [])),
+  );
+}
+
 const promptOf = ({ h }: Started, request = 0): string => JSON.stringify(h.model.requests[request]!.messages);
 
 const REFUSED: [number, unknown] = [403, { state: 'not_available' }];
@@ -175,10 +186,10 @@ describe('uploading a file', () => {
     expect(outcome(res)).toEqual([200, { fileId: '3f2a9c10-7b1e-4d52-9a60-1c2d3e4f5a6b', kind: 'pdf', name: 'Übersicht 2026.pdf', bytes: 63, pages: 3 }]);
   });
 
-  it('cuts a long name to 60 characters', async () => {
+  it('shortens a long name to 60 characters in the middle', async () => {
     const res = await upload(await start(), MEMBER, PNG, 'n'.repeat(61));
 
-    expect((JSON.parse(res.body) as { name: string }).name).toBe(`${'n'.repeat(59)}…`);
+    expect((JSON.parse(res.body) as { name: string }).name).toBe(`${'n'.repeat(35)}…${'n'.repeat(24)}`);
   });
 
   it('takes the kind from the bytes when the name says otherwise', async () => {
@@ -187,10 +198,76 @@ describe('uploading a file', () => {
     expect(JSON.parse(res.body)).toMatchObject({ kind: 'image', name: 'report.pdf', bytes: 22 });
   });
 
-  it('refuses bytes that are no image or PDF, whatever the name says', async () => {
+  it('refuses bytes that are not what the name of an image says', async () => {
     const res = await upload(await start(), MEMBER, Buffer.from('<html>'), 'photo.png');
 
-    expect(outcome(res)).toEqual([422, { state: 'file_refused', reason: 'type' }]);
+    expect(outcome(res)).toEqual([422, { state: 'file_refused', reason: 'type', bytes: 6 }]);
+  });
+
+  it('refuses a name that is never read before any of the body is sent, also when its ending is past the 60 characters shown', async () => {
+    const started = await start();
+    const head = uploadHead(started, MEMBER, 100).replace('content-length', `x-file-name: ${'n'.repeat(70)}.pem\r\ncontent-length`);
+
+    const answer = await rawRequest(started.port, head, 'file_refused');
+
+    expect(answer).toContain('{"state":"file_refused","reason":"secret"}');
+  });
+
+  it('keeps the ending of a long name in what it answers', async () => {
+    const res = await upload(await start(), MEMBER, Buffer.from('Name,City'), `${'n'.repeat(70)}.csv`);
+
+    expect(JSON.parse(res.body)).toMatchObject({ kind: 'text', format: 'CSV', name: `${'n'.repeat(35)}…${'n'.repeat(20)}.csv`, bytes: 9 });
+  });
+
+  it('keeps a long name ending in .xlsx through the stored question, whose tile says XLSX', async () => {
+    const started = await start();
+    const page = '../../site/chat/assets/files.js';
+    const { splitStored } = (await import(page)) as { splitStored: (markdown: string) => { files: { format: string }[] } };
+    const res = await upload(started, MEMBER, xlsx({ sheets: [{ name: 'A', rows: '<row><c><v>1</v></c></row>' }] }), `${'n'.repeat(70)}.xlsx`);
+    const { fileId, name } = JSON.parse(res.body) as { fileId: string; name: string };
+    started.h.model.script(text('Noted.'));
+
+    await send(started, MEMBER, 'read it', [fileId]);
+
+    const stored = await questions(started, MEMBER);
+    expect(name).toBe(`${'n'.repeat(35)}…${'n'.repeat(19)}.xlsx`);
+    expect(splitStored(stored[0]!).files.map((file) => file.format)).toEqual(['XLSX']);
+  });
+
+  it('writes one log line for a file it reads', async () => {
+    const started = await start();
+
+    await uploaded(started, MEMBER, Buffer.from('a,b'), 'a.csv');
+
+    const lines = started.h.logs.filter((line) => line.includes('"bytes"')).map((line) => JSON.parse(line) as object);
+    expect(lines).toEqual([expect.objectContaining({ event: 'chat_request', kind: 'text', format: 'CSV', bytes: 3, characters: 3, status: 200 })]);
+  });
+
+  it('writes one log line for a file it refuses', async () => {
+    const started = await start();
+
+    await upload(started, MEMBER, Buffer.from('\n\n\n'), 'notes.txt');
+
+    const lines = started.h.logs.filter((line) => line.includes('"bytes"')).map((line) => JSON.parse(line) as object);
+    expect(lines).toEqual([expect.objectContaining({ event: 'chat_request', state: 'file_refused', reason: 'empty', bytes: 3, status: 422 })]);
+  });
+
+  it('keeps a text that mentions %PDF- after its first line as text', async () => {
+    const res = await upload(await start(), MEMBER, Buffer.from('About the format\n%PDF-1.4 starts such a file'), 'notes.txt');
+
+    expect(JSON.parse(res.body)).toMatchObject({ kind: 'text', format: 'TXT' });
+  });
+
+  it('takes a file named .pdf with bytes before its mark as a PDF', async () => {
+    const res = await upload(await start(), MEMBER, Buffer.concat([Buffer.from('junk\n'), pdf(2)]), 'scan.pdf');
+
+    expect(JSON.parse(res.body)).toMatchObject({ kind: 'pdf', pages: 2 });
+  });
+
+  it('names the size of a file that has bytes and no text', async () => {
+    const res = await upload(await start(), MEMBER, Buffer.from('\n\n\n'), 'notes.txt');
+
+    expect(outcome(res)).toEqual([422, { state: 'file_refused', reason: 'empty', bytes: 3 }]);
   });
 
   it('refuses an empty file', async () => {
@@ -398,6 +475,86 @@ describe('files waiting in memory', () => {
     expect(outcome(await post(port, 'unload', { initData: signed(h, EXEC), fileId: 'nothing' }))).toEqual([200, { state: 'unloaded' }]);
     h.model.script(text('A picture.'));
     expect(answerOf(await send(started, MEMBER, 'what is this?', [fileId]))).toBe('A picture.');
+  });
+});
+
+describe('files read into text, waiting in memory', () => {
+  /** A CSV of exactly 20 MB. */
+  const TABLE = Buffer.alloc(20 * MB, 'a,b\n');
+
+  it('count towards the person’s 20 MB with their original size', async () => {
+    const started = await start();
+    await uploaded(started, MEMBER, TABLE, 'a.csv');
+
+    expect(outcome(await upload(started, MEMBER, PNG))).toEqual([422, { state: 'file_refused', reason: 'size', limit: 20971520, bytes: 20971542 }]);
+  });
+
+  it('count towards the 80 MB of everyone with their text only', async () => {
+    const started = await start();
+    for (const userId of CROWD) await uploaded(started, userId, TABLE, 'a.csv');
+
+    expect((await upload(started, MEMBER, FULL)).status).toBe(200);
+  });
+
+  /** Takes minutes to read: every unclosed element is searched for to the end of the file. */
+  const ENDLESS = { bytes: Buffer.from('<div hidden>'.repeat(200_000)), name: 'a.html' };
+
+  /**
+   * An upload of 20 MB, all arrived, that waits in the reader behind a file of another person. `ahead` settles only once
+   * `release` has given that file up.
+   */
+  async function queued(waiting: WaitingFiles, fileId: string): Promise<{ upload: Promise<UploadOutcome>; ahead: Promise<unknown>; release: () => void }> {
+    const { h } = await start();
+    const controller = new AbortController();
+    const ahead = readFileText(ENDLESS, { person: OUTSIDER, signal: controller.signal, timeoutMs: 60_000 });
+    const release = (): void => controller.abort();
+    const body = Readable.from((function* () {
+      for (let sent = 0; sent < 20; sent += 1) yield Buffer.alloc(MB, 'a,b\n');
+    })());
+    const input = { contentType: 'application/octet-stream', contentLength: String(20 * MB), fileId, name: 'big.csv', body };
+    const upload = uploadCall({ ...h.app.answerDeps, waiting, mayUpload: () => true }, MEMBER, input);
+    await new Promise((resolve) => body.once('close', resolve));
+    await new Promise((resolve) => setImmediate(resolve));
+    return { upload, ahead, release };
+  }
+
+  it('end at once when they are given up while they wait to be read, and their room is free', async () => {
+    const waiting = new WaitingFiles(() => 0);
+    const fileId = newFileId();
+    const { upload, ahead, release } = await queued(waiting, fileId);
+    const ended: string[] = [];
+    void ahead.then(() => ended.push('the files ahead'));
+
+    waiting.remove(MEMBER, fileId);
+
+    const result = await upload;
+    ended.push(result.kind);
+    release();
+    await ahead;
+    expect(ended).toEqual(['files_gone', 'the files ahead']);
+    expect(waiting.reserve(waiting.open(MEMBER, newFileId())!, 20 * MB)).toBe(null);
+  });
+
+  it('leave the memory when they are given up while they wait to be read', async () => {
+    const held = (): number => {
+      collectGarbage();
+      return process.memoryUsage().arrayBuffers;
+    };
+    const waiting = new WaitingFiles(() => 0);
+    const fileId = newFileId();
+    const before = held();
+    const { upload, ahead, release } = await queued(waiting, fileId);
+    let isAheadRead = false;
+    void ahead.then(() => (isAheadRead = true));
+
+    waiting.remove(MEMBER, fileId);
+    await upload;
+
+    const after = held();
+    expect(isAheadRead).toBe(false);
+    expect(after - before).toBeLessThan(10 * MB);
+    release();
+    await ahead;
   });
 });
 
@@ -617,6 +774,60 @@ describe('asking about files', () => {
     ]);
   });
 
+  const cell = (value: string): string => `<c t="inlineStr"><is><t>${value}</t></is></c>`;
+
+  it.each<[string, Buffer, string, string]>([
+    ['members.xlsx', xlsx({ sheets: [{ name: 'Members', rows: `<row>${cell('Name')}${cell('City')}</row><row>${cell('Anna')}${cell('Bonn')}</row>` }] }), 'XLSX', '## Sheet: Members (2 rows)\nName,City\nAnna,Bonn'],
+    ['members.csv', Buffer.from('Name,City\nAnna,Bonn\n'), 'CSV', 'Name,City\nAnna,Bonn'],
+    ['plan.docx', docx({ body: paragraph('Spring day in Bonn') }), 'DOCX', 'Spring day in Bonn'],
+  ])('hands the assistant the text of %s', async (name, bytes, format, content) => {
+    const started = await start();
+    const res = await upload(started, MEMBER, bytes, name);
+    const { fileId, ...rest } = JSON.parse(res.body) as { fileId: string };
+    expect(rest).toEqual({ kind: 'text', name, bytes: bytes.length, format });
+    started.h.model.script(text('Anna lives in Bonn.'));
+
+    expect(answerOf(await send(started, MEMBER, 'Who lives in Bonn?', [fileId]))).toBe('Anna lives in Bonn.');
+
+    expect(textsSeen(started)).toEqual([[`${name} (${format})`, content]]);
+  });
+
+  /** `count` lines of ten characters each, the line end included. */
+  const lines = (letter: string, count: number): Buffer => Buffer.from(`${letter.repeat(9)}\n`.repeat(count));
+
+  it('cuts the later of two long files to what is left of 100,000 characters and tells the model', async () => {
+    const started = await start();
+    const files = [await uploaded(started, MEMBER, lines('a', 6000), 'a.txt'), await uploaded(started, MEMBER, lines('b', 6000), 'b.txt')];
+    started.h.model.script(text('Noted.'));
+
+    await send(started, MEMBER, 'Compare them', files);
+
+    expect(textsSeen(started).map(([title, content]) => [title, content.length])).toEqual([['a.txt (TXT)', 59_999], ['b.txt (TXT)', 39_999]]);
+    expect(promptOf(started)).toContain('Only the first part of attached file 2 (TXT) was read');
+    expect(promptOf(started)).not.toContain('Only the first part of attached file 1');
+  });
+
+  it('tells the model of a file left out because the ones before it took all 100,000 characters', async () => {
+    const started = await start();
+    const files = [await uploaded(started, MEMBER, Buffer.concat([lines('a', 9999), Buffer.from('a'.repeat(10))]), 'a.txt'), await uploaded(started, MEMBER, lines('b', 2), 'b.txt')];
+    started.h.model.script(text('Noted.'));
+
+    await send(started, MEMBER, 'Compare them', files);
+
+    expect(textsSeen(started).map(([title, content]) => [title, content.length])).toEqual([['a.txt (TXT)', 100_000]]);
+    expect(promptOf(started)).toContain('1 file was left out of this request');
+  });
+
+  it('stores a file read into text as its name only', async () => {
+    const started = await start();
+    const fileId = await uploaded(started, MEMBER, Buffer.from('Anna,Bonn'), 'members.csv');
+    started.h.model.script(text('A list.'));
+
+    await send(started, MEMBER, 'What is it?', [fileId]);
+
+    expect(await questions(started, MEMBER)).toEqual(['[file: members.csv]\nWhat is it?']);
+  });
+
   it('asks "What is this?" for files without text and stores only their placeholders', async () => {
     const started = await start();
     const fileId = await uploaded(started, MEMBER, pdf(1), 'plan.pdf');
@@ -834,20 +1045,25 @@ describe('the upload on the wire', () => {
     socket.destroy();
   });
 
-  it('logs the kind, bytes and pages and never the name, the id or the sign-in', async () => {
+  it('logs the kind, format, bytes, characters and pages and never the name, the id or the sign-in', async () => {
     const started = await start();
     const { h } = started;
     const fileId = await uploaded(started, MEMBER, pdf(2), 'salaries.pdf');
     h.model.script(text('A plan.'));
     await send(started, MEMBER, 'read it', [fileId]);
-    await upload(started, MEMBER, Buffer.from('<html>'), 'salaries.html');
+    const pageId = await uploaded(started, MEMBER, Buffer.from('<p>Anna</p>'), 'salaries.html');
+    await upload(started, MEMBER, Buffer.from('x'), 'salaries.heic');
+    await upload(started, MEMBER, Buffer.from('x'), 'salaries.pem');
 
     const lines = h.logs.join('');
     expect(lines).toContain('"action":"upload"');
     expect(lines).toContain('"kind":"pdf","bytes":51,"pages":2,"status":200');
-    expect(lines).toContain('"state":"file_refused","reason":"type","status":422');
+    expect(lines).toContain('"kind":"text","bytes":11,"format":"HTML","characters":4,"status":200');
+    expect(lines).toContain('"state":"file_refused","reason":"type","bytes":1,"status":422');
+    expect(lines).toContain('"state":"file_refused","reason":"secret","status":422');
     expect(lines).not.toContain('salaries');
     expect(lines).not.toContain(fileId);
+    expect(lines).not.toContain(pageId);
     expect(lines).not.toContain('auth_date');
   });
 });

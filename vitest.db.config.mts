@@ -8,6 +8,8 @@ export default defineConfig({
     include: ['tests/bot/**/*.test.ts', 'tests/db/**/*.test.ts'],
     environment: 'node',
     setupFiles: ['tests/helpers/no-network.ts'],
+    // Worker threads inherit this and can then load the TypeScript sources.
+    execArgv: ['--require', './tests/helpers/ts-worker.cjs'],
     globalSetup: ['tests/db/global-setup.ts'],
     env: { TEST_STORE: 'prisma' },
     fileParallelism: false,

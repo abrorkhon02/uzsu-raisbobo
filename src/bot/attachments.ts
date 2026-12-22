@@ -1,6 +1,7 @@
 import type { Api } from 'grammy';
 import type { Message } from 'grammy/types';
 import { line, pdfTooLongLine } from '../copy';
+import { endingOf, readFileText, readFormatOf, refusedByName, type FileRefusal as ReadRefusal, type ReadOptions } from '../files';
 import {
   countPdfPages,
   imageTypeOf,
@@ -9,12 +10,13 @@ import {
   MAX_IMAGE_BYTES,
   MAX_PDF_BYTES,
   MAX_PDF_PAGES,
+  MAX_TEXT_FILE_BYTES,
   MAX_TURN_BYTES,
   type AttachedFile,
   type ImageType,
 } from '../model/files';
 import { logError, type Logger } from '../logger';
-import { truncate, type Pick as PickLine } from '../text';
+import { truncate, truncateMiddle, type Pick as PickLine } from '../text';
 
 /** The parts of a message that can carry a file. */
 type FileBearer = Partial<Pick<Message, 'photo' | 'document' | 'animation' | 'video' | 'sticker'>>;
@@ -50,11 +52,16 @@ export type Still = ({ kind: 'gif' } | { kind: 'sticker'; emoji: string | undefi
 export type Candidate = (
   | { kind: 'image'; fileId: string; size: number | undefined; mediaType: ImageType }
   | { kind: 'pdf'; fileId: string; size: number | undefined }
+  /** Any other document: what it is shows once its bytes are here. */
+  | { kind: 'text'; fileId: string; size: number | undefined; name: string }
   | Still
-  | { kind: 'unsupported' }
+  /** A document its name alone refuses, so it is never downloaded. */
+  | { kind: 'unsupported'; reason: ReadRefusal }
 ) & {
   /** The file is in the message this one replies to, not in the message itself. */
   replied?: true;
+  /** The replied mark stands for a message the sender forwarded, not for one they reply to. */
+  forwarded?: true;
 };
 
 export function isStill(candidate: Candidate): candidate is Still {
@@ -70,10 +77,17 @@ function stickerEmoji(sticker: { emoji?: string }): string | undefined {
   return sticker.emoji?.trim() || undefined;
 }
 
+/** Why a document is refused by its name; Telegram's MIME type only tells a Keynote file from a key file. */
+function documentRefusal(document: { file_name?: string; mime_type?: string }): ReadRefusal | null {
+  const name = document.file_name ?? '';
+  const isKeynote = /\.key\s*$/i.test(name) && /keynote/i.test(document.mime_type ?? '');
+  return isKeynote ? 'apple' : refusedByName(name);
+}
+
 /**
  * The file of a message: a GIF's or sticker's still picture, the largest photo size within the image limit (the
  * smallest one when none fits, so the limit refuses it), an image or PDF
- * document, or an unsupported document. Null for a message with none of these.
+ * document, any other document to be read into text, or one its name refuses. Null for a message with none of these.
  */
 export function candidateOf(message: FileBearer): Candidate | null {
   // Telegram sends an animation with a document field too: the animation decides.
@@ -97,7 +111,9 @@ export function candidateOf(message: FileBearer): Candidate | null {
   if (isUploadedVideo(message)) return null;
   if (isImageType(document.mime_type)) return { kind: 'image', fileId: document.file_id, size: document.file_size, mediaType: document.mime_type };
   if (document.mime_type === 'application/pdf') return { kind: 'pdf', fileId: document.file_id, size: document.file_size };
-  return { kind: 'unsupported' };
+  const reason = documentRefusal(document);
+  if (reason !== null) return { kind: 'unsupported', reason };
+  return { kind: 'text', fileId: document.file_id, size: document.file_size, name: document.file_name ?? '' };
 }
 
 /** Whether a message carries a photo, a document, a GIF or a sticker, so its caption (none for a sticker) is the question. */
@@ -120,7 +136,7 @@ export function requestCandidate(message: Message): Candidate | null {
 
 /**
  * What chat memory keeps of a message: its text or caption plus a marker for a
- * recording, a photo, an image, a PDF, a GIF or a sticker, never the file. Undefined when there is nothing to keep.
+ * recording, a photo, an image, a PDF, another document that may be read, a GIF or a sticker, never the file. Undefined when there is nothing to keep.
  */
 export function memoryText(message: Message): string | undefined {
   if (message.text !== undefined) return message.text;
@@ -134,9 +150,22 @@ export function isForwarded(message: Message): boolean {
   return message.forward_origin !== undefined || (message as { forward_from?: unknown }).forward_from !== undefined;
 }
 
-/** Someone else's words as one short line: control characters, line separators and bidi overrides could break out of the labelled line. */
+/** Someone else's words on one line: control characters, line separators and bidi overrides could break out of the labelled line. */
+const labelLine = (text: string): string => text.replace(/[\p{Cc}\p{Zl}\p{Zp}\u202a-\u202e\u2066-\u2069]+/gu, ' ').trim();
+
+/** Most characters of a name that is shown. */
+const MAX_LABEL_CHARS = 60;
+/** What stays of the end of a longer file name: more than the longest ending. */
+const FILE_NAME_TAIL_CHARS = 24;
+
+/** Someone else's words as one short line. */
 export function promptLabel(text: string): string {
-  return truncate(text.replace(/[\p{Cc}\p{Zl}\p{Zp}\u202a-\u202e\u2066-\u2069]+/gu, ' ').trim(), 60);
+  return truncate(labelLine(text), MAX_LABEL_CHARS);
+}
+
+/** A file name as one short line that keeps its ending, which tells what the file is. */
+export function fileLabel(name: string): string {
+  return truncateMiddle(labelLine(name), MAX_LABEL_CHARS, FILE_NAME_TAIL_CHARS);
 }
 
 /** Who a forwarded message came from, as one short line safe to put in a prompt. */
@@ -156,7 +185,8 @@ export function forwardLabel(message: Message): string {
 export const VOICE_MARKER = '[voice message]';
 
 const PHOTO_MARKER = '[photo]';
-const namedMarker = (kind: 'image' | 'pdf', name: string): string => (kind === 'pdf' ? `[PDF: ${name}]` : `[image: ${name}]`);
+const MARKER_LABEL = { image: 'image', pdf: 'PDF', text: 'file' } as const;
+const namedMarker = (kind: keyof typeof MARKER_LABEL, name: string): string => `[${MARKER_LABEL[kind]}: ${name}]`;
 
 function markerOf(message: Message): string | undefined {
   if (message.voice !== undefined || message.audio !== undefined || message.video_note !== undefined || isUploadedVideo(message)) {
@@ -173,7 +203,8 @@ function markerOf(message: Message): string | undefined {
   const name = document.file_name ?? 'file';
   if (document.mime_type === 'application/pdf') return namedMarker('pdf', name);
   if (isImageType(document.mime_type)) return namedMarker('image', name);
-  return undefined;
+  // Only what may have been read leaves a marker. It stays when the file is refused after its download: a file was sent.
+  return documentRefusal(document) === null && readFormatOf(name) !== null ? namedMarker('text', name) : undefined;
 }
 
 /** Downloads a file Telegram holds, by the path getFile gave; refuses to read more than `maxBytes`. */
@@ -229,6 +260,8 @@ export interface PrepareDeps {
   fetchFile: FileFetcher;
   logger: Logger;
   pick: PickLine;
+  /** Who asked: the reader serves people in turn. */
+  person: number;
 }
 
 /** The file ready for the model, or the fixed line to send instead; no model call follows a line. */
@@ -240,14 +273,31 @@ export interface Refusal {
 }
 
 /** The fixed line for a file over its size limit, logged with the kind and size only. */
-function tooBigLine(kind: 'image' | 'pdf', bytes: number, deps: Pick<PrepareDeps, 'logger' | 'pick'>): Refusal {
+function tooBigLine(kind: FileClaim['kind'], bytes: number, deps: Pick<PrepareDeps, 'logger' | 'pick'>): Refusal {
   deps.logger.info({ event: 'file_refused', kind, reason: 'size', bytes }, 'file refused');
-  return { line: line(kind === 'image' ? 'imageTooBig' : 'pdfTooBig', deps.pick) };
+  return { line: line(({ image: 'imageTooBig', pdf: 'pdfTooBig', text: 'fileTooBig' } as const)[kind], deps.pick) };
 }
 
-/** The refusal a file earns before any download: an unsupported kind, or a declared size over its limit; null when it may be downloaded. */
+/** The line for each reason a file is not read into text. */
+const READ_REFUSAL_LINES = {
+  type: 'fileUnsupported',
+  old_office: 'fileOldOffice',
+  apple: 'fileApple',
+  macros: 'fileMacros',
+  secret: 'fileSecret',
+  broken: 'fileBroken',
+  too_big: 'fileUnpacksTooBig',
+  timeout: 'fileBusy',
+  busy: 'fileBusy',
+  empty: 'fileEmpty',
+} as const satisfies Record<ReadRefusal, string>;
+
+/** The refusal a file earns before any download: a name that is never read, or a declared size over its limit; null when it may be downloaded. */
 export function precheck(candidate: Candidate, deps: Pick<PrepareDeps, 'logger' | 'pick'>): Refusal | null {
-  if (candidate.kind === 'unsupported') return { line: line('fileUnsupported', deps.pick) };
+  if (candidate.kind === 'unsupported') {
+    deps.logger.info({ event: 'file_refused', kind: 'text', reason: candidate.reason }, 'file refused');
+    return { line: line(READ_REFUSAL_LINES[candidate.reason], deps.pick) };
+  }
   // A GIF or sticker never refuses a turn: a picture that cannot be used is left out.
   if (isStill(candidate)) return null;
   return candidate.size !== undefined && candidate.size > maxFileBytes(candidate.kind) ? tooBigLine(candidate.kind, candidate.size, deps) : null;
@@ -293,28 +343,35 @@ async function downloadWithin(fileId: string, limit: number, deps: PrepareDeps):
 }
 
 /** What a file is taken for. */
-export type FileClaim = { kind: 'image'; mediaType: ImageType } | { kind: 'pdf' };
+export type FileClaim = { kind: 'image'; mediaType: ImageType } | { kind: 'pdf' } | { kind: 'text'; name: string };
 
 /** Why a file is not accepted, with the figures that decided it. */
 export interface FileRefusal {
-  reason: 'type' | 'size' | 'pages' | 'pages_unknown' | 'empty' | 'count';
+  reason: ReadRefusal | 'size' | 'pages' | 'pages_unknown' | 'count';
   limit?: number;
   bytes?: number;
   /** Pages counted until the limit was passed; the file may have more. */
   pages?: number;
 }
 
-/** A file that passed the check: what it was taken for, and a PDF's pages, 0 when the count cannot be trusted. */
-export type CheckedFile = { kind: 'image'; mediaType: ImageType } | { kind: 'pdf'; pages: number };
+/** A file that passed the check: what it was taken for, a PDF's pages, 0 when the count cannot be trusted, and the text read out of any other file. */
+export type CheckedFile =
+  | { kind: 'image'; mediaType: ImageType }
+  | { kind: 'pdf'; pages: number }
+  | { kind: 'text'; format: string; text: string; truncated: boolean };
 
 /** The size limit of one file of a kind. */
-export const maxFileBytes = (kind: FileClaim['kind']): number => (kind === 'image' ? MAX_IMAGE_BYTES : MAX_PDF_BYTES);
+export const maxFileBytes = (kind: FileClaim['kind']): number => ({ image: MAX_IMAGE_BYTES, pdf: MAX_PDF_BYTES, text: MAX_TEXT_FILE_BYTES })[kind];
 
-/** What the first bytes of a file show it to be; null for a kind the model does not read. */
-export function claimOf(bytes: Uint8Array): FileClaim | null {
+/**
+ * What a file without a declared kind is taken for, by its first bytes. A PDF may have other bytes before its mark, but
+ * only a file named as one: a text that mentions the mark stays a text.
+ */
+export function claimOf(bytes: Uint8Array, name: string): FileClaim {
   const mediaType = imageTypeOf(bytes);
   if (mediaType !== null) return { kind: 'image', mediaType };
-  return looksLikePdf(bytes) ? { kind: 'pdf' } : null;
+  const isPdf = endingOf(name) === 'pdf' ? looksLikePdf(bytes) : Buffer.from(bytes.subarray(0, 5)).toString('latin1') === '%PDF-';
+  return isPdf ? { kind: 'pdf' } : { kind: 'text', name };
 }
 
 /** Whether PDFs of these page counts may be asked about together in a tier; a count of 0 is unknown. */
@@ -325,25 +382,33 @@ export function pagesRefusal(counts: readonly number[], tier: 'exec' | 'member')
   return pages > limit ? { reason: 'pages', limit, pages } : null;
 }
 
-/** The one check of a whole file, sent in Telegram or uploaded in the web chat. */
-export function checkFile(claim: FileClaim | null, bytes: Uint8Array, tier: 'exec' | 'member'): CheckedFile | FileRefusal {
+/** The one check of a whole file, sent in Telegram or uploaded in the web chat. A file claimed as text is read here, as `read` says. */
+export async function checkFile(claim: FileClaim, bytes: Uint8Array, tier: 'exec' | 'member', read: Pick<ReadOptions, 'person' | 'logger' | 'signal'>): Promise<CheckedFile | FileRefusal> {
   const size = bytes.byteLength;
   if (size === 0) return { reason: 'empty' };
-  if (claim === null) return { reason: 'type' };
   const limit = maxFileBytes(claim.kind);
   if (size > limit) return { reason: 'size', limit, bytes: size };
   if (claim.kind === 'image') return { kind: 'image', mediaType: claim.mediaType };
+  if (claim.kind === 'text') {
+    const result = await readFileText({ bytes, name: claim.name }, read);
+    return result.ok ? { kind: 'text', format: result.format, text: result.text, truncated: result.truncated } : { reason: result.reason, bytes: size };
+  }
   if (!looksLikePdf(bytes)) return { reason: 'type' };
   const pages = countPdfPages(bytes, MAX_PDF_PAGES[tier]);
   const refused = pagesRefusal([pages], tier);
   return refused === null ? { kind: 'pdf', pages } : { ...refused, bytes: size };
 }
 
-/** A file uploaded in the web chat, checked. `name` is cleaned and cut, '' when the page sent none. */
-export type UploadedFile = { name: string; bytes: Buffer } & CheckedFile;
+/** A file uploaded in the web chat, checked. `name` is cleaned and cut, '' when the page sent none. Of a file read into text only the text is kept. */
+export type UploadedFile = { name: string } & ((Exclude<CheckedFile, { kind: 'text' }> & { bytes: Buffer }) | Extract<CheckedFile, { kind: 'text' }>);
+
+export function uploadedFile(checked: CheckedFile, name: string, bytes: Buffer): UploadedFile {
+  return checked.kind === 'text' ? { ...checked, name } : { ...checked, name, bytes };
+}
 
 /** An uploaded file as the model takes it: a second copy, a third larger, so it is made only for the model call. */
 export function attachUpload(file: UploadedFile): AttachedFile {
+  if (file.kind === 'text') return { kind: 'text', name: fileLabel(file.name), format: file.format, text: file.text, truncated: file.truncated };
   const data = file.bytes.toString('base64');
   return file.kind === 'image' ? { kind: 'image', mediaType: file.mediaType, data } : { kind: 'pdf', pages: file.pages, data };
 }
@@ -361,7 +426,7 @@ export function uploadNotes(files: readonly UploadedFile[]): string[] {
 
 /**
  * Checks the limits, downloads the file and checks them again on the real
- * bytes. Logs carry the kind, size and pages only, never a name or a caption.
+ * bytes. Logs carry the kind, size, pages, format and characters only, never a name or a caption.
  */
 export async function prepareFile(candidate: Exclude<Candidate, Still>, tier: 'exec' | 'member', deps: PrepareDeps): Promise<Prepared> {
   const { logger, pick } = deps;
@@ -375,22 +440,35 @@ export async function prepareFile(candidate: Exclude<Candidate, Still>, tier: 'e
   if ('failed' in download) return { line: line('fileFailed', pick) };
   const { bytes } = download;
   const size = bytes.byteLength;
-  const checked = checkFile(candidate, bytes, tier);
+  // An image or a PDF sent under another MIME type is taken as what it is.
+  const claim: FileClaim = candidate.kind === 'text' ? claimOf(bytes, candidate.name) : candidate;
+  const checked = await checkFile(claim, bytes, tier, deps);
   if ('reason' in checked) {
+    if (size === 0) {
+      logger.info({ event: 'file_refused', kind: claim.kind, reason: 'empty', bytes: 0 }, 'file refused');
+      return { line: line('fileFailed', pick) };
+    }
     switch (checked.reason) {
-      case 'empty':
-        return { line: line('fileFailed', pick) };
       case 'size':
-        return tooBigLine(candidate.kind, size, deps);
+        return tooBigLine(claim.kind, size, deps);
       case 'pages_unknown':
         logger.info({ event: 'file_refused', kind: 'pdf', reason: 'pages_unknown', bytes: size }, 'file refused');
         return { line: line('pdfPagesUnknown', pick) };
       case 'pages':
         logger.info({ event: 'file_refused', kind: 'pdf', reason: 'pages', bytes: size, pages: checked.pages }, 'file refused');
         return { line: pdfTooLongLine(MAX_PDF_PAGES[tier]) };
+      case 'count':
+        throw new Error('the check of one file counted files');
       default:
-        return { line: line('fileUnsupported', pick) };
+        logger.info({ event: 'file_refused', kind: claim.kind, reason: checked.reason, bytes: size }, 'file refused');
+        return { line: line(READ_REFUSAL_LINES[checked.reason], pick) };
     }
+  }
+  if (checked.kind === 'text') {
+    const { format, text, truncated } = checked;
+    logger.info({ event: 'file_read', kind: 'text', format, bytes: size, characters: text.length, truncated }, 'file read');
+    const name = candidate.kind === 'text' ? fileLabel(candidate.name) : '';
+    return { file: { kind: 'text', name, format, text, truncated }, bytes: size };
   }
   const data = Buffer.from(bytes).toString('base64');
   if (checked.kind === 'image') {
@@ -437,4 +515,19 @@ export function stillNote(still: Still, seen: boolean): string {
   }
   const sticker = still.emoji === undefined ? 'A sticker' : `A sticker ${still.emoji}`;
   return source + (seen ? `${sticker} was sent. The attached image is a still picture of it.` : `${sticker} was sent.`);
+}
+
+/** What the model is told about files of which it has only the first part, one line each. A file is named by its place among the attached ones: its name is free text and stays in the title of its block. */
+export function cutNotes(files: readonly AttachedFile[]): string[] {
+  return files.flatMap((file, at) =>
+    file.kind === 'text' && file.truncated
+      ? [`Only the first part of attached file ${at + 1} (${file.format}) was read, the rest was too long. Say so, and draw no count or conclusion over the whole file from it.`]
+      : [],
+  );
+}
+
+/** What the model is told when files were left out, so it never answers as if it read them all. */
+export function leftOutLine(count: number): string {
+  const [files, them] = count === 1 ? ['file was', 'it'] : ['files were', 'them'];
+  return `${count} ${files} left out of this request (too big, too long or unreadable). Say so if the question is about ${them}.`;
 }

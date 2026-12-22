@@ -28,7 +28,7 @@ const ROLES = [
 /** One row per ability: its label and, per role, the note of what the role gets or null when it gets nothing. */
 const ROWS: ReadonlyArray<readonly [string, readonly [string | null, string | null, string | null]]> = [
   ['Answers from UzSU, the web and chat memory', ['', '', '200 questions a day']],
-  ['Voice, photos and PDFs', ['', '', '10 voice messages a day']],
+  ['Voice, photos, PDFs and documents', ['', '', '10 voice messages a day']],
   ['Private reminders', ['', '', '']],
   ['Linear tasks and changes', ['All teams, on a card', 'Own teams, 20 changes a day', null]],
   ['Linear people, projects and views', ['All teams, invites on a card', 'Own teams, read only', null]],

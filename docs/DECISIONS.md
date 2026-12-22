@@ -464,7 +464,7 @@ Overrules: none.
 
 Decision: the chip of a reaction Rais puts on a person's message in the web chat shows the emoji without his name. The name stays in the label a screen reader reads.
 Why: owner, 2026-12-22, "if rais sends an emoji, no need to show that it was from him, there's no one else there".
-Status: live with its release.
+Status: live since 2026-12-22.
 Overrules: the chip drawn on the board for D-058.
 
 ### D-062 2026-12-22 More file types, read as text
@@ -473,12 +473,26 @@ Decision: Rais also reads TXT, MD, CSV, TSV, LOG and RTF; XLSX, DOCX and PPTX; O
 Safety: the kind is decided from the content, not from the name alone. Only text is taken out; formulas, macros and links never run, and nothing outside the file is loaded. Limits on size and unpacking stop files built to exhaust the server. The file is not stored.
 Limit: charts, pictures and layout inside Office files are not read; a PDF is better for those.
 Why: owner, 2026-12-22, "allow all safe and sanitizable files including txt, sheets, gdocs, xlsx, csv etc", and "approved, go" to the list and the safety rules.
-Status: approved, in build. Voice, audio and video in the web chat are a later step.
+Status: built in Telegram and in the web chat, live with its release. HEIC photos are not built yet and are a separate stage. Voice, audio and video in the web chat are a later step.
 Overrules: the file kinds of D-056 and D-059.
 
-### D-063 2026-12-22 Group rollout after beta, no recorder for now
+### D-063 2026-12-22 Group rollout after beta
 
-Decision: Rais joins the remaining groups after beta testing. The group post that asks existing members to fill in the form is not sent yet. No meeting recorder is rented or built.
+Decision: Rais joins the remaining groups after beta testing. The group post that asks existing members to fill in the form is not sent yet.
 Why: owner, 2026-12-22, "let's get out of beta testing first", "not yet" and "hm, no".
 Status: active.
-Overrules: the meeting recorder step of D-051.
+Overrules: none.
+
+### D-064 2026-12-22 Voice messages in the web chat come next
+
+Decision: voice messages in the web chat are built right after the file types of D-062, by the recording design of the approved board (one tap records, one tap sends, the transcript stands under the message). The last check is the owner's own phone, because access to the microphone inside Telegram is not documented.
+Why: owner, 2026-12-22, "I dont see voice input, why&where is it?" and "ok proceed".
+Status: approved, not started.
+Overrules: the order in the status of D-062, which left voice for later. Audio and video files in the web chat stay a later step.
+
+### D-065 2026-12-22 Rais gets his own meeting bot on a separate server
+
+Decision: the meeting recorder of D-005 is served by a bot of our own on a separate small server of about 6 USD a month. No recording service is rented. Meetings are open to anyone with the link, so nobody admits the bot, and Rais posts nothing when it could not join. The first step is a join test from that server, before anything else is built.
+Why: owner, 2026-12-22, a spending cap on a rented bot is "not nearly enough", "we need our own version of that bot and I would rather rent out another VPS4 w 6$ a month for that".
+Status: approved, not started. The start date and the order of the server are open. Audio and transcript are kept for 30 days as in D-005.
+Overrules: none.

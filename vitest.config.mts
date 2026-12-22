@@ -7,5 +7,7 @@ export default defineConfig({
     include: ['tests/unit/**/*.test.ts', 'tests/bot/**/*.test.ts'],
     environment: 'node',
     setupFiles: ['tests/helpers/no-network.ts'],
+    // Worker threads inherit this and can then load the TypeScript sources.
+    execArgv: ['--require', './tests/helpers/ts-worker.cjs'],
   },
 });

@@ -3,7 +3,7 @@ import { splitHtml } from './format/split';
 import { formatNoteDate, noteByVersion, PATCH_NOTES, type PatchNote } from './patchNotes';
 import { priorityLabel } from './linear/types';
 import { escapeHtml, TELEGRAM_MAX_TEXT, visibleLength, type Pick } from './text';
-import { MAX_IMAGE_BYTES, MAX_PDF_BYTES } from './model/files';
+import { MAX_IMAGE_BYTES, MAX_PDF_BYTES, MAX_TEXT_FILE_BYTES } from './model/files';
 import { MAX_VIDEO_BYTES, MAX_VOICE_BYTES } from './model/transcribe';
 
 // Every fixed word the bot says, in one place. The start lines, the card
@@ -119,7 +119,34 @@ export const lines = {
     '📄 I could not count the pages of that PDF, so I cannot read it. Send a plainer one.',
   ],
   fileUnsupported: [
-    'I read photos, images (JPEG, PNG, GIF, WebP) and PDFs. That file is none of these.',
+    'I read photos, images (JPEG, PNG, GIF, WebP), PDFs, spreadsheets, documents, slides and text files. That file is none of these.',
+  ],
+  fileTooBig: [
+    `📄 That file is over ${MAX_TEXT_FILE_BYTES / (1024 * 1024)} MB. Send a smaller one.`,
+  ],
+  fileOldOffice: [
+    '📄 That file is in an old Office format or has a password. Save it as XLSX, DOCX or PPTX without a password, or as a PDF.',
+  ],
+  fileApple: [
+    '📄 I cannot read Pages, Numbers or Keynote files. Export it as a PDF.',
+  ],
+  fileMacros: [
+    '📄 I do not open files with macros. Save it as XLSX, DOCX or PPTX, or as a PDF.',
+  ],
+  fileSecret: [
+    '🔑 That looks like a file with keys or passwords, and I never read those. Better delete the message.',
+  ],
+  fileBroken: [
+    '📄 That file is damaged, so I cannot read it. Save it again or send it as a PDF.',
+  ],
+  fileUnpacksTooBig: [
+    '📄 That file is too big once it is unpacked. Send a smaller one.',
+  ],
+  fileBusy: [
+    '⏳ I could not read that file just now. Try again in a minute.',
+  ],
+  fileEmpty: [
+    '📄 There is no text in that file.',
   ],
   fileFailed: [
     '⚠️ I could not get that file from Telegram. Send it again.',

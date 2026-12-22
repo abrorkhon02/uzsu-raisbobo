@@ -247,7 +247,7 @@ interface CallReply {
   userId?: number;
   count?: number;
   /** An uploaded file: what it is and why it was refused, never its name or id. */
-  file?: { kind?: string; bytes?: number; pages?: number; state?: string; reason?: string };
+  file?: { kind?: string; bytes?: number; pages?: number; format?: string; characters?: number; state?: string; reason?: string };
 }
 
 /**

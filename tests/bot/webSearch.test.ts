@@ -3,7 +3,7 @@ import { afterAll, describe, expect, it, vi } from 'vitest';
 import { FILE_TURN_REFUSAL } from '../../src/tools/runner';
 import { message, text, tool } from '../helpers/fakeModel';
 import { createHarness, GROUP_ID, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
-import { BOT_MENTION, groupText, privateText } from '../helpers/telegram';
+import { BOT_MENTION, groupChat, groupText, privateText } from '../helpers/telegram';
 
 afterAll(async () => {
   if (usingPrisma()) await testPrisma().$disconnect();
@@ -384,6 +384,22 @@ describe('tools in a turn that received search results', () => {
 
     expect(h.model.toolResults(1)[0]).toMatchObject({ is_error: true, content: JSON.stringify({ error: FILE_TURN_REFUSAL }) });
     expect(await h.rawStore.listActiveChatReminders({ chatId: TG.amina.id })).toHaveLength(0);
+  });
+
+  it('refuses to forget a document that is replied to once the turn has searched', async () => {
+    const h = await harness();
+    h.tg.addFile('d1', 'Hello');
+    const found = searched(['https://example.org/a'], 1, 'tool_use');
+    const [forget] = tool('forget_message', {}).content;
+    h.model.script({ ...found, content: [...found.content, forget!] }, text('Done.'));
+
+    await h.send(
+      groupText(TG.amina, GROUP_ID, `${BOT_MENTION} forget this`, {
+        reply_to_message: { message_id: 1, date: 0, chat: groupChat(GROUP_ID), from: TG.amina, document: { file_id: 'd1', file_unique_id: 'd1', file_name: 'a.txt', mime_type: 'text/plain', file_size: 5 } },
+      }),
+    );
+
+    expect(h.model.toolResults(1)[0]).toMatchObject({ is_error: true, content: JSON.stringify({ error: FILE_TURN_REFUSAL }) });
   });
 
   it('still lets a turn without search results set a reminder', async () => {

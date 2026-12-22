@@ -5,12 +5,12 @@ import { MAX_SOURCES, parseAnswer, type AnswerSource, type AnswerTier } from '..
 import type { Reaction } from '../format/reactions';
 import { filterMarkdownLinks, linkAllowed, withBotUsername, type LinkPolicy } from '../format/links';
 import { errorSummary } from '../logger';
-import { FILE_QUESTION } from '../model/files';
+import { FILE_QUESTION, fitTexts } from '../model/files';
 import type { Person } from '../people';
 import { safeUrl } from '../reminders/html';
 import type { AnswerRank, ChatReplyRef, MemberRequestOutcome, PageTier } from '../store/types';
 import { closePings, newTurnPings, type TurnFacts } from '../tools/runner';
-import { attachUpload, pagesRefusal, uploadMarker, uploadNotes, type FileRefusal, type UploadedFile } from './attachments';
+import { attachUpload, cutNotes, leftOutLine, pagesRefusal, uploadMarker, uploadNotes, type FileRefusal, type UploadedFile } from './attachments';
 import { keepAnswer, type KeepInput, type KeptAnswer } from './keepAnswer';
 import type { LiveStatusHandle } from './liveStatus';
 import type { MessageHandlerOptions } from './messages';
@@ -212,7 +212,15 @@ async function runTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: Path,
       ...(input.reply?.quote === undefined ? {} : { quoteRank: pathRank(path) }),
     });
   if (input.followUp === undefined) await recordQuestion();
-  const contextBlocks = [...(input.reply?.quote === undefined ? [] : [replyBlock(input.reply.quote)]), ...uploadNotes(files)];
+  // The texts of all files share one limit; the model hears of every file it gets only in part or not at all.
+  const attached = fitTexts(files.map((file) => ({ file: attachUpload(file) }))).flatMap((entry) => (entry === null ? [] : [entry.file]));
+  const leftOut = files.length - attached.length;
+  const contextBlocks = [
+    ...(input.reply?.quote === undefined ? [] : [replyBlock(input.reply.quote)]),
+    ...uploadNotes(files),
+    ...cutNotes(attached),
+    ...(leftOut > 0 ? [leftOutLine(leftOut)] : []),
+  ];
   const replyContext = contextBlocks.length === 0 ? undefined : contextBlocks.join('\n');
 
   const stored: Promise<void>[] = [];
@@ -236,7 +244,7 @@ async function runTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: Path,
     path.tier === 'exec'
       ? await askAssistant(deps, {
           tier: 'exec',
-          question: { text: asked, deep: false, reactions: true, files: files.map(attachUpload), ...(replyContext === undefined ? {} : { replyContext }), context: { tier: 'exec', asker: path.person, placement, chat, turn: facts } },
+          question: { text: asked, deep: false, reactions: true, files: attached, ...(replyContext === undefined ? {} : { replyContext }), context: { tier: 'exec', asker: path.person, placement, chat, turn: facts } },
           live,
         })
       : await askAssistant(deps, {
@@ -244,7 +252,7 @@ async function runTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: Path,
           question: {
             text: asked,
             reactions: true,
-            files: files.map(attachUpload),
+            files: attached,
             ...(slot === undefined ? {} : { slot }),
             ...(replyContext === undefined ? {} : { replyContext }),
             context: { tier: 'member', askerId: userId, ...(path.officer ? { officer: true } : {}), placement, chat, turn: facts },

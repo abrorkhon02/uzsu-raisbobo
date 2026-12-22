@@ -16,15 +16,17 @@ export const REQUEST_OVERHEAD_TOKENS = 1000;
 export const WEB_SEARCH_RESULT_TOKENS = 25_000;
 
 /**
- * The most one request can cost, in micro-USD, before it is sent. Input is
- * bounded by the UTF-8 size of the serialised request at one token per byte
- * (no token is shorter than a byte), plus a fixed overhead, every token
- * priced at the dearest input or cache write rate; output is `max_tokens` at
- * the output rate.
+ * The most one request is expected to cost, in micro-USD, before it is sent.
+ * Input without files is bounded by the UTF-8 size of the serialised request
+ * at one token per byte (no token is shorter than a byte), plus a fixed
+ * overhead, every token priced at the dearest input or cache write rate;
+ * output is `max_tokens` at the output rate. Files are priced on their own: a
+ * text file at one token a character, which is above what ordinary text
+ * takes but no bound for every script, since a character can be several bytes.
  * Each allowed search adds WEB_SEARCH_RESULT_TOKENS of input and its fee.
  */
 export function maxRequestCostMicroUsd(params: Anthropic.MessageCreateParamsNonStreaming, files: readonly AttachedFile[] = []): number {
-  // The base64 of a file is priced by the file's pixels and pages, not by its size.
+  // The content of a file is priced by its pixels, pages or characters (fileTokenBound), so it is left out of the byte count.
   const text = JSON.stringify(params, (_key, value: unknown) => (isFileSource(value) ? { ...value, data: '' } : value));
   const searches = maxSearches(params);
   const inputTokens =
@@ -39,9 +41,11 @@ function maxSearches(params: Anthropic.MessageCreateParamsNonStreaming): number 
   return (params.tools ?? []).reduce((sum, tool) => (tool.type === 'web_search_20250305' ? sum + (tool.max_uses ?? 0) : sum), 0);
 }
 
-/** A base64 source of an image or document block. */
-function isFileSource(value: unknown): value is { type: 'base64'; data: string } {
-  return typeof value === 'object' && value !== null && (value as { type?: unknown }).type === 'base64' && typeof (value as { data?: unknown }).data === 'string';
+/** The source of an image or document block: base64, or the text of a file. */
+function isFileSource(value: unknown): value is { type: 'base64' | 'text'; data: string } {
+  if (typeof value !== 'object' || value === null) return false;
+  const { type, data } = value as { type?: unknown; data?: unknown };
+  return (type === 'base64' || type === 'text') && typeof data === 'string';
 }
 
 /** A hold on part of a pool for one model call; release it once the call's usage is recorded or the call failed. */
