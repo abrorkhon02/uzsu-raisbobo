@@ -813,13 +813,23 @@ A new chat has no id until its first answer is there. Until then `changes` takes
 instead of `conversation` (both together are a 400) and answers for the chat that send starts, to its sender only. A
 send that is unknown, has ended or belongs to somebody else answers `{}`.
 
-`changes` and the first page of `history` also carry `cards`: the confirmation cards of this conversation that wait or
+`changes`, and `history` without `before`, also carry `cards`: the confirmation cards of this conversation that wait or
 run, oldest first, to their asker only, and absent when there are none. Each is
 `{ id, messageId, kind, title, lines, state, doAll }`. `messageId` is the `id` of the card's row in the history of the
 main chat, where every card is stored, so the page shows a card once. `title` and `lines` are the text of the chat
 message without markup, a long list of changes whole instead of in pages. `state` is `waiting` or `running`, and
-`doAll` says whether Do all may run the card. A card that appears, starts or ends changes the `mark`. Who may see the
-cards is asked of Telegram afresh; when Telegram cannot say, the call answers 503.
+`doAll` says whether Do all may run the card. A card that appears, starts or ends changes the `mark`. A card shows
+only while the rank its row is stored with is open to the asker, as for every row of the history, and while the asker
+may still press it.
+
+Who may see the cards is asked of Telegram only when there is a card. `history` asks afresh and answers 503
+`{"state":"busy"}` when Telegram cannot say. `changes` takes a membership answer remembered for up to 30 seconds and
+never waits out a rate limit. When it gets no answer, it returns the rest, leaves `cards` out and adds
+`cardsUnknown: true`, so the page keeps the cards it shows.
+
+A group lookup that fails is no refusal: `changes`, and `history` with `from`, answer 503 `{"state":"busy"}` and the
+page keeps what it shows. A group the bot is not in, or a user Telegram does not find in it, is an answer (no access
+through that group), kept for one minute.
 
 **Confirming cards in the app.** `POST /api/chat/confirm` presses cards of the person's private chat
 (`src/services/confirmCards.ts`), in one of two forms.
@@ -829,29 +839,30 @@ cards is asked of Telegram afresh; when Telegram cannot say, the call answers 50
 - `{ initData, own: id }` is "Do it" on exactly one card. Together with `cards` or `skip` it is a 400.
 
 Every card goes through the press of the Telegram button: the same fresh access checks, the same single claim, the same
-edit of the chat message. A card that fails stops no other. Do all leaves out the cards that write to people or into a
-chat, or delete something: Linear comments (a list of changes with a comment in it too), invites, polls, pins, ideas,
-saved facts, forgetting a message, meetings with invitees, and changing or cancelling a meeting. These need `own`. A card
-that saves a fact asks who may read it, so it is confirmed in Telegram only and `own` answers `refused`. Any waiting card
-can be skipped.
+edit of the chat message. A card that fails stops no other. Do all leaves out the kinds with their own yes, which are
+the cards that write to people or into a chat, or delete something: Linear comments (a list of changes with a comment in
+it too), invites, polls, pins, ideas, saved facts, forgetting a message, meetings with invitees, and changing or
+cancelling a meeting. These need `own`; named in `cards`, a waiting one answers `refused`. A card that saves a fact asks
+who may read it, so it is confirmed in Telegram only and `own` answers `refused` too. Any waiting card can be skipped.
 
 The answer is `{ cards: [{ id, state, again? }] }`, first the cards to run and then the skipped ones:
 
-- `done`: the change was made. What fails or lapses afterwards, such as the note on the issue, the audit row, the edit of
-  the chat message or the person's access, does not turn it into anything else.
-- `failed`: it did not work, Linear did not confirm it, or a list of changes stopped part way; the chat message says which.
-  It never runs again. With `again: true` it was not started, because the server is stopping, and still waits.
-- `changed`: the card expired, was replaced or was cancelled, or what it changes is no longer what it showed.
-- `refused`: this call may not press the card, it does not exist, or access ended before the change.
-- `skipped`: cancelled.
+| Outcome of the card | Answer |
+|---|---|
+| Every change was made. What fails or lapses afterwards, such as the note on the issue, the audit row, the edit of the chat message or the person's access, does not alter this. | `done` |
+| Some of the changes of a list or of an invite were made, or a Notion text was written in part. | `partly` |
+| The change was possibly made: Linear, Telegram, Notion or Google did not confirm it, the run was interrupted, the stored card no longer says how it failed, or the card cannot be read back after an error. | `unconfirmed` |
+| Nothing was made: the change did not work, or the card was cancelled because Telegram could not say whether the asker still has access. The card never runs again. | `failed` |
+| The card was not started and still waits: the server is stopping, a check failed, or the source message of a save or forget card could not be looked up. It can be pressed again. | `failed` with `again: true` |
+| The card expired, was replaced or was cancelled, or what it changes is no longer what it showed, such as the source message of a save or forget card that the asker can no longer use. | `changed` |
+| This call may not press the card, it does not exist, or access ended before the change. | `refused` |
+| Another press is still at work on the card. | `running` |
+| A card named in `skip` is cancelled. | `skipped` |
 
-A card that has already ended answers how it ended. Two calls of one person run one after the other, and a card being
-pressed in Telegram is waited for, so two devices run each card once and both learn the result. The log holds the number
-of cards, never what they say.
+A save or forget card whose source could not be looked up also waits again after a press in Telegram. A card that has
+already ended answers how it ended. Two calls of one person run one after the other, and a card being pressed in
+Telegram is waited for, so two devices run each card once. The log holds the number of cards, never what they say.
 
-A group lookup that fails is no refusal: both calls answer 503 `{"state":"busy"}` and the page keeps what it shows.
-A group the bot is not in, or a user Telegram does not find in it, is an answer (no access through that group), kept for
-one minute.
 Only a reader proven to be in no group gets the common 403, which locks the page. A person may check 120 times a
 minute; checks that fail sign-in count per address, 60 a minute, apart from every other limit. Only a failed check is
 logged. A chat locked at the daily limit unlocks on a reload.
