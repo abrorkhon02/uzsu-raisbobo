@@ -16,6 +16,7 @@ import { parseAnswer, SourceCollector, type AnswerSource } from './format/answer
 import { DETAILS_MARKER } from './format/html';
 import { normalizeTurnUrl } from './format/links';
 import { REACTIONS, takeReaction, type Reaction } from './format/reactions';
+import { takeSources } from './format/sources';
 import { BRIEF_BLOCK, currentMessageLabel, HISTORY_NOTICE, memberMessageLabel, memberPreamble, preamble, NOT_DONE_PREFIX, RECALL_BLOCK, RECENT_BLOCK, ROSTER_BLOCK } from './model/prompt';
 import { CHECK_FIRST, claimsUnchecked } from './model/unchecked';
 import { maxRequestCostMicroUsd, type SpendLedger } from './model/spend';
@@ -31,11 +32,18 @@ import { closePings, noteMeetLinks, noteRecalledMeetLinks, type ExecToolContext,
 export const MAX_TOOL_ROUNDS = 6;
 /** Searches one model call may make; lowered to what the asker has left today. */
 export const WEB_SEARCH_MAX_USES = 5;
-/** Tool rounds of one member answer: at most three answering model calls per counted request, besides the context brief. */
+/**
+ * Tool rounds of one member answer: at most four answering model calls per counted request, besides the context brief: one
+ * that asks for each round, one that asks past the limit, and the last call that must answer. The free rounds (one refused Linear
+ * write, one opened file) and one answer sent back to be checked come on top, as before.
+ */
 export const MAX_MEMBER_TOOL_ROUNDS = 2;
 /** Tool calls dispatched per round of a member answer; further calls of the same response get a limit notice. */
 export const MAX_MEMBER_TOOLS_PER_ROUND = 3;
 export const TOOL_LIMIT_NOTICE = 'Tool limit reached for this round; the call was not run.';
+/** Answers every tool call of the response that passed the round limit; none of them is run. */
+export const LAST_CALL_NOTICE =
+  'The call was not run: no more lookups are possible for this answer. Answer the person now from what you already have, in their language, and say plainly what you could not find or do.';
 /** ask_chat_history calls answered per turn; later calls get HISTORY_LIMIT_NOTICE. */
 export const MAX_HISTORY_CALLS = 2;
 export const HISTORY_LIMIT_NOTICE = 'ask_chat_history was already used twice for this answer; the call was not run. Answer from what you have.';
@@ -251,7 +259,8 @@ interface Turn {
 
 /**
  * One question in, one answer out: budget and rate checks, model choice,
- * and the manual tool loop with at most six tool rounds (two for a member).
+ * and the manual tool loop with at most six tool rounds (two for a member),
+ * then at most one more model call, without tools, to answer from what was found.
  */
 /** The longest single-paragraph note beside a posted card that is treated as restating the card. */
 const CARD_NOTE_MAX_CHARS = 280;
@@ -494,9 +503,11 @@ export class Assistant {
     // Set once a web search result has appeared: its text is untrusted input, like a file.
     let searchedInTurn = false;
     let reaction: Reaction | undefined;
+    // The sources the answer's marker names; undefined without a readable marker.
+    let used: readonly string[] | undefined;
     const finish = (reply: string, fromModel: boolean, record?: false): Reply =>
       fromModel
-        ? { kind: 'model', text: reply, sources: sources.sources(), turnUrls, ...(reaction === undefined ? {} : { reaction }) }
+        ? { kind: 'model', text: reply, sources: sources.sources(used), turnUrls, ...(reaction === undefined ? {} : { reaction }) }
         : record === false
           ? { kind: 'fixed', text: reply, record: false }
           : { kind: 'fixed', text: reply };
@@ -505,6 +516,8 @@ export class Assistant {
     let failedTools = 0;
     let freeGuardRoundUsed = false;
     let freeOpenRoundUsed = false;
+    // Set once the round limit is reached: the model gets one more call, in which no tool can run, to answer from what it has.
+    let lastCall = false;
     for (;;) {
       if (!(await turn.stillServed())) return lost();
       // Usage of this pool that could not be stored blocks further calls until it is written.
@@ -517,7 +530,9 @@ export class Assistant {
         // A 1 hour system cache entry, then the default 5 minute automatic cache on the conversation tail.
         cache_control: { type: 'ephemeral' },
         system: turn.system,
+        // The last call keeps the turn's tools, since the model refuses a conversation whose tools changed, and may call none, a web search included.
         ...(tools.length > 0 ? { tools } : {}),
+        ...(tools.length > 0 && lastCall ? { tool_choice: { type: 'none' as const } } : {}),
         messages,
         output_config: { effort: turn.choice.effort },
       };
@@ -556,6 +571,7 @@ export class Assistant {
           return finish(this.fixed(isBusyError(error) ? 'busy' : 'failed'), false);
         }
         await this.countSearches(turn.userId, response, turnUrls, search);
+        sources.noteWeb(response.content);
         if (!(await this.recordUsage(reservation.at, turn.pool, turn.userId, turn.choice.model, response.usage))) return finish(this.fixed('failed'), false);
       } finally {
         // The usage, once recorded, is counted as unrecorded or stored spend, so the hold can go.
@@ -579,21 +595,30 @@ export class Assistant {
           logger.info({ event: 'model_cut_off', reason: response.stop_reason }, 'model cut off');
           return finish(this.fixed('cutOff'), false);
         case 'pause_turn':
-          if (rounds >= turn.maxRounds) return finish(this.tooManySteps(turn.maxRounds), false);
+          if (lastCall || rounds >= turn.maxRounds) return finish(this.tooManySteps(turn.maxRounds), false);
           rounds += 1;
           messages.push({ role: 'assistant', content: response.content });
           continue;
         case 'tool_use': {
           const calls = response.content.filter((block): block is Anthropic.ToolUseBlock => block.type === 'tool_use');
           if (calls.length > 0) {
+            if (lastCall) return finish(this.tooManySteps(turn.maxRounds), false);
             const refusedLinear = this.refusedLinearWrites(calls, turn);
             const freeRound = refusedLinear.size > 0 && !freeGuardRoundUsed;
             // A member's round that opens a file is not counted, once per turn; past the last round it is let through to try.
             const mayOpen = !freeRound && !freeOpenRoundUsed && turn.context.tier === 'member' && calls.slice(0, turn.maxCallsPerRound).some((call) => call.name === 'open_chat_file');
             const pastLast = rounds >= turn.maxRounds;
             if (freeRound) freeGuardRoundUsed = true;
-            else if (pastLast && !mayOpen) return finish(this.tooManySteps(turn.maxRounds), false);
-            else rounds += 1;
+            else if (pastLast && !mayOpen) {
+              lastCall = true;
+              failedTools += calls.length;
+              logger.info({ event: 'last_call', rounds }, 'round limit reached, answering without tools');
+              messages.push(
+                { role: 'assistant', content: response.content },
+                { role: 'user', content: calls.map((call) => ({ type: 'tool_result' as const, tool_use_id: call.id, content: LAST_CALL_NOTICE, is_error: true })) },
+              );
+              continue;
+            } else rounds += 1;
             const guardRefusalCounts = turn.context.turn?.cards?.linearPosted === true;
             const held = turn.files.length;
             const results = await this.runTools(calls, turn, sources, historyCalls, searchedInTurn, refusedLinear, turnUrls);
@@ -622,7 +647,9 @@ export class Assistant {
 
       // The marker goes on every turn, before anything reads the answer; only a web chat turn keeps the reaction.
       const marked = takeReaction(answerText(response.content));
-      const text = marked.text;
+      const sourced = takeSources(marked.text);
+      const text = sourced.text;
+      used = sourced.used;
       reaction = turn.reactions === true ? marked.reaction : undefined;
       // A posted confirmation card is the whole answer: its own text says what will happen and its done line follows the press.
       // A short one-paragraph note beside it only restates the card and is withheld; text is sent when a tool failed,
@@ -1015,7 +1042,7 @@ export class Assistant {
       return outcome(failedText, elsewhere);
     }
     if (!this.limiter.take(turn.userId, clock().getTime(), 1)) return outcome(this.fixed('rateLimited'), elsewhere);
-    const raw = await this.brief.summarize(material.text, { pool: turn.pool, userId: turn.userId });
+    const raw = await this.brief.summarize(material.text, turn.text, { pool: turn.pool, userId: turn.userId });
     if (raw === null) return outcome(failedText, elsewhere);
     const summary = truncate(redact(raw).trim(), SUMMARY_MAX_CHARS);
     const title = redact(target.title ?? (await this.storedTitle(target.chatId)) ?? UNTITLED_CHAT);

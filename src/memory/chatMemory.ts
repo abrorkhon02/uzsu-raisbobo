@@ -6,7 +6,7 @@ import { isReaction, type Reaction } from '../format/reactions';
 import { tokenize } from '../knowledge/index';
 import { logError, type Logger } from '../logger';
 import { normalizeName, type People } from '../people';
-import type { AnswerRank, ChatContextRow, ChatMessageRecord, ChatRowCursor, SavedFact, Store } from '../store/types';
+import type { AnswerRank, ChatContextRow, ChatMessageRecord, ChatRowCursor, SavedFact, Store, StoredSource } from '../store/types';
 import { STATUS_ASK_RETENTION_DAYS } from '../statusRoundRules';
 import { truncate } from '../text';
 import { BOT_LABEL, BOT_NAME, FILE_MARKER_PATTERN, MEMORY_DAYS, MEMORY_MS, OLDER_MESSAGES, RECENT_MAX_CHARS, RECENT_MESSAGES, WINDOW_DAYS, WINDOW_MAX_CHARS, WINDOW_MS } from './constants';
@@ -198,6 +198,8 @@ export interface AnswerRow {
   card?: boolean;
   /** The answer page the answer was shown on, when it was. */
   pageId?: string;
+  /** The sources the answer lists; judged for each reader when they are read. */
+  sources?: readonly StoredSource[];
 }
 
 /** How many rows one page of private chat history holds unless the caller asks for fewer or more. */
@@ -340,6 +342,7 @@ export class ChatMemory {
           rank: row.rank,
           card: row.card ?? false,
           ...(row.pageId === undefined ? {} : { pageId: row.pageId }),
+          ...(row.sources === undefined || row.sources.length === 0 ? {} : { sources: row.sources }),
         },
       });
     });

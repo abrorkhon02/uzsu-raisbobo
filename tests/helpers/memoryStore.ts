@@ -79,6 +79,7 @@ import type {
   Store,
   SpendPool,
   StructureRole,
+  StoredSource,
   StructureRoleInput,
   UsageEntry,
 } from '../../src/store/types';
@@ -730,6 +731,11 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     return Promise.resolve(true);
   }
 
+  answerPageSources(chatId: number, pageId: string): Promise<StoredSource[]> {
+    const entry = [...this.chatAnswers].find(([key, answer]) => key.startsWith(`${chatId}:`) && answer.pageId === pageId);
+    return Promise.resolve((entry?.[1].sources ?? []).map((source) => ({ ...source })));
+  }
+
   deleteChatMessage(chatId: number, messageId: number): Promise<boolean> {
     this.chatReactions.delete(`${chatId}:${messageId}`);
     this.chatAnswers.delete(`${chatId}:${messageId}`);
@@ -763,6 +769,7 @@ export class MemoryStore extends MemoryReminderStore implements Store {
         card: answer?.card ?? false,
         ...(answer?.pageId === undefined ? {} : { pageId: answer.pageId }),
         ...(answer === undefined ? {} : { rank: answer.rank }),
+        ...(answer?.sources === undefined || answer.sources.length === 0 ? {} : { sources: answer.sources.map((source) => ({ ...source })) }),
         ...(message.reply === undefined ? {} : { reply: { messageId: message.reply.messageId, ...(quote === undefined ? {} : { quote }) } }),
         ...(reaction === undefined ? {} : { reaction }),
       });

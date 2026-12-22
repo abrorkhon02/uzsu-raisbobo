@@ -1,3 +1,4 @@
+import type Anthropic from '@anthropic-ai/sdk';
 import { notionPageIdFromLink } from '../notion/link';
 import { safeUrl } from '../reminders/html';
 import { truncate } from '../text';
@@ -115,6 +116,8 @@ export interface AnswerSource {
   pageId?: string;
   /** The page's country, DE or UK; set only when more than one workspace is configured, and then shown before the title. */
   workspace?: string;
+  /** A web search result; listed only under an answer whose text shows no link (`chosenSources`). */
+  web?: true;
 }
 
 export const MAX_SOURCES = 3;
@@ -122,12 +125,15 @@ export const MAX_SOURCES = 3;
 export const MAX_SOURCE_BUTTON_CHARS = 30;
 
 /**
- * The pages the knowledge tools returned during one answer. Pages opened with
- * get_knowledge_page win; the top search hits count only when no page was opened.
+ * The pages the knowledge tools returned during one answer, and its web search results. When the answer names the ones it
+ * used, only those count. Otherwise pages opened with get_knowledge_page win, the top search hits count only when no page
+ * was opened, and a web result counts when the answer cites it.
  */
 export class SourceCollector {
   private readonly opened = new Map<string, AnswerSource>();
   private readonly hits = new Map<string, AnswerSource>();
+  private readonly web = new Map<string, AnswerSource>();
+  private readonly cited = new Map<string, AnswerSource>();
 
   /** `labelled`: the sources carry their workspace, because more than one is configured. */
   constructor(private readonly labelled = false) {}
@@ -164,10 +170,37 @@ export class SourceCollector {
     into.set(url, { title, url, ...(pageId === undefined ? {} : { pageId }), ...(label === undefined ? {} : { workspace: label }) });
   }
 
-  sources(): AnswerSource[] {
-    return [...(this.opened.size > 0 ? this.opened : this.hits).values()].slice(0, MAX_SOURCES);
+  /** Notes the web search results of one model response, and those its text cites. */
+  noteWeb(content: readonly Anthropic.ContentBlock[]): void {
+    const add = (into: Map<string, AnswerSource>, url: string, title: string | null): void => {
+      if (/^https?:\/\//.test(url) && !into.has(url)) into.set(url, { title: title ?? '', url, web: true });
+    };
+    for (const block of content) {
+      if (block.type === 'web_search_tool_result' && Array.isArray(block.content)) for (const result of block.content) add(this.web, result.url, result.title);
+      if (block.type === 'text') for (const citation of block.citations ?? []) if (citation.type === 'web_search_result_location') add(this.cited, citation.url, citation.title);
+    }
+  }
+
+  /**
+   * The sources of the answer, knowledge pages first, each kind at most MAX_SOURCES. `used` holds the page ids and
+   * addresses the answer named; a list that names none of the given sources counts as no list.
+   */
+  sources(used?: readonly string[]): AnswerSource[] {
+    const pages = new Map([...this.opened, ...this.hits]);
+    const web = new Map([...this.web, ...this.cited]);
+    if (used !== undefined) {
+      const wanted = new Set(used.map(sourceKey));
+      const named = [...pages.values(), ...web.values()].filter(({ url, pageId }) => wanted.has(sourceKey(url)) || (pageId !== undefined && wanted.has(sourceKey(pageId))));
+      if (named.length > 0 || used.length === 0) return capped(named.filter((source) => source.web !== true), named.filter((source) => source.web === true));
+    }
+    return capped([...(this.opened.size > 0 ? this.opened : this.hits).values()], [...this.cited.values()]);
   }
 }
+
+const capped = (pages: readonly AnswerSource[], web: readonly AnswerSource[]): AnswerSource[] => [...pages.slice(0, MAX_SOURCES), ...web.slice(0, MAX_SOURCES)];
+
+/** A page id or an address as the model may write it: a page id with or without its dashes, an address with or without its last slash. */
+const sourceKey = (ref: string): string => (/^[0-9a-f-]{32,36}$/i.test(ref) ? ref.replaceAll('-', '').toLowerCase() : ref.replace(/\/$/, ''));
 
 /** One URL button of the sources keyboard. */
 export interface SourceButton {

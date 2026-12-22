@@ -24,7 +24,7 @@ const UNLOAD_LIMIT_MS = 5000;
 const SIGN_IN_MS = (24 * 60 - 5) * 60 * 1000;
 /** How long a background call may take before it counts as failed: the server's proxy gives up after 20 s. */
 const CHECK_LIMIT_MS = 20000;
-const SUGGESTIONS = ['Remind my team about Friday', 'Who approves leave requests?', 'Draft the weekly report'];
+const SUGGESTIONS = ['Remind my team about Friday', 'What can you help me with?', 'Draft the weekly report'];
 const GAP_MS = 6 * 60 * 60 * 1000;
 
 const LIMIT_NOTE = 'You’ve reached today’s question limit.';

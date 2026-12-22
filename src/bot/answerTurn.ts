@@ -1,15 +1,15 @@
 import { TIER_RANK } from '../access';
 import type { Question, MemberQuestion, Reply } from '../assistant';
 import { CODE_WITHHELD_NOTICE, withholdAnswer } from '../code/agent';
-import { MAX_SOURCES, parseAnswer, type AnswerSource, type AnswerTier } from '../format/answer';
+import { parseAnswer, type AnswerTier } from '../format/answer';
 import type { Reaction } from '../format/reactions';
-import { filterMarkdownLinks, linkAllowed, unaskedPolicy, withBotUsername, type LinkPolicy } from '../format/links';
+import { chosenSources, shownSources, storedSources } from '../format/sources';
+import { filterMarkdownLinks, unaskedPolicy, withBotUsername, type LinkPolicy } from '../format/links';
 import { errorSummary } from '../logger';
 import { FILE_QUESTION, fitTexts } from '../model/files';
 import { pageExpired } from '../pages/answerPages';
 import { openAnswerPage } from '../pages/pageAccess';
 import type { Person } from '../people';
-import { safeUrl } from '../reminders/html';
 import type { AnswerRank, ChatReplyRef, MemberRequestOutcome, PageOrigin, PageTier } from '../store/types';
 import { closePings, newTurnPings, type TurnFacts } from '../tools/runner';
 import { attachUpload, cutNotes, leftOutLine, pagesRefusal, uploadMarker, uploadNotes, VOICE_MARKER, type FileRefusal, type UploadedFile } from './attachments';
@@ -394,9 +394,11 @@ async function modelAnswer(
     const markdown = withholdAnswer(reply.text) || withholdAnswer(filtered) ? CODE_WITHHELD_NOTICE : filtered;
     return { shown: { markdown, sources: [] }, kept: await keepAnswer(deps, { ...keep, page: null }) };
   }
-  const sources = shownSources(deps, reply.sources, policy, tier);
+  const chosen = chosenSources(reply.text, reply.sources, policy);
+  const sources = shownSources(storedSources(chosen), tier, deps.memberVisible);
   const kept = await keepAnswer(deps, {
     ...keep,
+    sources: chosen,
     page:
       deps.pages === undefined
         ? null
@@ -422,13 +424,4 @@ async function summaryAnswer(
     page: deps.pages === undefined ? null : { markdown: reply.text, links, chatId: input.userId, askerId: input.userId, threadId: null, posted: false, question: input.text },
   });
   return { shown: kept.page === null ? { markdown: reply.text, sources: [] } : { markdown: kept.page.summary, pageId: kept.page.id, sources: [] }, kept };
-}
-
-/** The sources a web answer lists: https links the link rule keeps, for a member only pages members may still read, at most MAX_SOURCES. */
-function shownSources(deps: AnswerTurnDeps, sources: readonly AnswerSource[], policy: LinkPolicy, tier: AnswerTier): { title: string; url: string }[] {
-  return sources
-    .filter((source) => tier !== 'member' || deps.memberVisible === undefined || source.pageId === undefined || deps.memberVisible(source.pageId))
-    .filter((source) => safeUrl(source.url) !== null && linkAllowed(source.url, policy))
-    .slice(0, MAX_SOURCES)
-    .map((source) => ({ title: source.title, url: source.url }));
 }

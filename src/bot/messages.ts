@@ -11,6 +11,7 @@ import { FILE_QUESTION, MAX_TURN_BYTES, type AttachedFile } from '../model/files
 import { CODE_WITHHELD_NOTICE, withholdAnswer } from '../code/agent';
 import { sendHtmlPart } from '../format/deliver';
 import { askerLinkSet, withBotUsername, type LinkPolicy, type TelegramTargets } from '../format/links';
+import { chosenSources } from '../format/sources';
 import { splitHtml } from '../format/split';
 import { logError, type Logger } from '../logger';
 import type { ChatMemory } from '../memory/chatMemory';
@@ -945,7 +946,8 @@ function replySender(turn: Turn, tier: 'exec' | 'member'): (reply: Reply | null)
       turnUrls: new Set([...reply.turnUrls, ...turn.askerLinks]),
       ...(register ? { register } : {}),
     };
-    if (turn.followed !== undefined) return sendSummaryAnswer(turn, turn.followed, reply.text, links, reply.sources);
+    const sources = chosenSources(reply.text, reply.sources, links);
+    if (turn.followed !== undefined) return sendSummaryAnswer(turn, turn.followed, reply.text, links, sources);
     const { pages } = options;
     // A long answer becomes a page, except a code answer, which is screened and never stored.
     const kept = await keepAnswer(keepDeps(turn), {
@@ -966,13 +968,14 @@ function replySender(turn: Turn, tier: 'exec' | 'member'): (reply: Reply | null)
             }
           : null,
       row: keepRow(turn),
+      sources,
     });
     const result = await options.delivery.deliver({
       audience: { ...audienceOf(turn), ...sourced(turn) },
       payload: {
         kind: 'answer',
         text: reply.text,
-        sources: reply.sources,
+        sources,
         tier,
         ...(options.memberVisible ? { memberVisible: options.memberVisible } : {}),
         // A code answer is judged on the text that goes out and is recorded; the one owner of the rule is `withholdAnswer`.
@@ -985,9 +988,11 @@ function replySender(turn: Turn, tier: 'exec' | 'member'): (reply: Reply | null)
     });
     // The page is linked to the row of the message that carried its button, known once Telegram returned that message.
     const buttonMessage = result.button.state === 'sent' ? result.button.messageId : undefined;
+    // The sources stand under the last message of a complete answer; a withheld one lists none.
+    const last = result.state === 'complete' ? result.acknowledged.at(-1)?.messageId : undefined;
     for (const { messageId, text } of result.acknowledged) {
       if (!turn.isPrivate) options.answers?.add(placement.chatId, messageId);
-      storeRow(turn, kept.record(messageId, text, messageId === buttonMessage));
+      storeRow(turn, kept.record(messageId, text, messageId === buttonMessage, messageId === last));
       turn.answered.push(text);
     }
     rethrow(result);
