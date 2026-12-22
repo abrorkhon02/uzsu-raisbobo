@@ -257,6 +257,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
           ...(row.pageId === undefined ? {} : { pageId: row.pageId }),
           ...(row.reply === undefined ? {} : { reply: row.reply }),
           ...(row.reaction === undefined ? {} : { reaction: row.reaction }),
+          ...(row.card ? { card: true } : {}),
         })),
       },
     };

@@ -16,6 +16,8 @@ export interface ChatRow {
   reply?: ChatReplyRef;
   /** The reader's reaction on a Rais row, Rais's on a question of the reader. */
   reaction?: string;
+  /** A confirmation card: no reaction is offered on it. */
+  card?: boolean;
   local?: boolean;
 }
 

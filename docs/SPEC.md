@@ -648,7 +648,8 @@ answer of the caller's private chat that is not a card and that the caller's
 history shows at their tier now; every refusal is the common 403. An emoji
 outside the list is a 400. The limit is 60 calls per 10 minutes per person,
 then 429 `{"state":"rate_limited","notice":"limit"}`. History rows carry
-`reaction` when there is one.
+`reaction` when there is one, and `card: true` on a confirmation card, on which
+the page offers no React. A send's answer is never a card.
 
 Rais may begin an answer with a line `---react:<emoji>---`. Only web chat turns
 are told so, to use it rarely (thanks, good news, a joke). The line is removed

@@ -261,6 +261,14 @@ describe('chat reactions: where the React button is', () => {
     expect(list(page).querySelector('.think')?.querySelector('button')).toBe(null);
   });
 
+  it('is not offered on a confirmation card, which keeps its other actions', async () => {
+    const page = await open({ rows: ROWS.map((row) => (row.id === 4 ? { ...row, card: true } : row)) });
+    const tools = (id: number) => list(page).querySelectorAll(`[data-id="${id}"]`).map((node) => node.getAttribute('data-action')).filter((action) => ['copy', 'react', 'reply', 'more'].includes(String(action)));
+
+    expect(tools(2)).toEqual(['copy', 'react', 'reply', 'more']);
+    expect(tools(4)).toEqual(['copy', 'reply', 'more']);
+  });
+
   it('is out of reach while the answer is still being revealed, and there once it shows in full', async () => {
     const page = await open({ send: [answered()] });
     await submit(page, 'Tell me more');
@@ -444,7 +452,7 @@ describe('chat reactions: the thread stays put', () => {
     ['the newest answer, scrolled up: the action row holds still', 4, 1000, 1034],
     ['the newest answer, at the bottom: the list stays at the bottom', 4, 1200, 1234],
     ['an older answer, scrolled up: the position holds', 2, 1000, 1000],
-    ['an older answer, at the bottom: the list stays at the bottom', 2, 1200, 1234],
+    ['an older answer, at the bottom: its toolbar holds still and the list does not follow the chip', 2, 1200, 1200],
   ])('%s', async (_name, id, top, after) => {
     const page = await measured(top);
 

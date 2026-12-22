@@ -37,6 +37,7 @@ interface Row {
   role: 'user' | 'rais';
   markdown: string;
   reaction?: string;
+  card?: boolean;
 }
 
 let server: Started | null = null;
@@ -183,6 +184,22 @@ describe('chat react', () => {
     expect(res.status).toBe(403);
     expect(res.body).toBe(REFUSED);
     expect(await reactions(h, port, MEMBER.id)).toEqual([null, null]);
+  });
+
+  it('marks a card row of the history, and no other row', async () => {
+    const { h, port } = await start();
+    const { question } = await turn(h, port, MEMBER.id, 'what is on Friday?', 'The meeting is at 18:00.');
+    const { memory, store } = h.app.answerDeps;
+    const cardId = await store.allocateChatMessageId(MEMBER.id);
+    await memory.recordAnswer({ chatId: MEMBER.id, threadId: null, messageId: cardId, chatTitle: null, text: 'Book the hall?', replyTo: question.id, askerId: MEMBER.id, tier: 'member', rank: 'member', card: true });
+
+    const rows = await history(h, port, MEMBER.id);
+
+    expect(rows.map((row) => [row.markdown, row.card ?? false])).toEqual([
+      ['what is on Friday?', false],
+      ['The meeting is at 18:00.', false],
+      ['Book the hall?', true],
+    ]);
   });
 
   it('refuses a reaction on an answer above the person’s rank now', async () => {

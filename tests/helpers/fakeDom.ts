@@ -57,6 +57,15 @@ export class FakeNode {
     }
     return null;
   }
+
+  get firstElementChild(): FakeElement | null {
+    return this.children[0] ?? null;
+  }
+
+  get lastElementChild(): FakeElement | null {
+    return this.children.at(-1) ?? null;
+  }
+
   get children(): FakeElement[] {
     return this.childNodes.filter((node): node is FakeElement => node.nodeType === 1);
   }

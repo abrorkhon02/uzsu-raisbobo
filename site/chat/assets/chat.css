@@ -134,8 +134,9 @@ html[data-scheme="dark"] .ui{--bg:#121212;--ground:#000000;--text:#ededed;--surf
 @keyframes pickIn{from{opacity:0;transform:translateY(-4px)}to{opacity:1;transform:translateY(0)}}
 @keyframes pickFade{from{opacity:0}to{opacity:1}}
 @media (hover:hover) and (pointer:fine){
-  .ai>.pick.auto{transform:translateY(-4px);transition:opacity .14s ease-out,transform .14s ease-out}
-  .ai:hover>.pick.auto,.ai:focus-within>.pick.auto{visibility:visible;pointer-events:auto;opacity:1;transform:translateY(0)}
+  /* It leaves after a beat, so the pointer can cross from a short bubble into it */
+  .ai>.pick.auto{pointer-events:auto;transform:translateY(-4px);transition:opacity .14s ease-out .25s,transform .14s ease-out .25s,visibility 0s linear .39s}
+  .ai:hover>.pick.auto,.ai:focus-within>.pick.auto{visibility:visible;opacity:1;transform:translateY(0);transition-delay:0s}
 }
 
 .ai>.pick.open,.ai>.pick.auto.open{visibility:visible;pointer-events:auto;opacity:1;transform:none}
@@ -159,7 +160,9 @@ html[data-scheme="dark"] .ui{--bg:#121212;--ground:#000000;--text:#ededed;--surf
 .rxs.end{align-self:flex-end}
 .msgs>.ai+.rxs,.msgs>.me+.rxs,.msgs>.mrow+.rxs{margin-top:6px}
 .msgs>.rxs+*{margin-top:24px}
-.msgs>.rxs+.acts{margin-top:2px}
+.msgs>.rxs+.acts{margin-top:4px}
+/* The newest answer's chip takes its 44 px upward: the action row's buttons start right under it */
+.msgs>.rxs:has(+.acts) button.rx::after{inset:-16px 0 0}
 .rx{position:relative;display:inline-flex;align-items:center;gap:5px;height:28px;padding:0 10px 0 8px;border:0;border-radius:14px;background:var(--raise);box-shadow:0 0 0 1px var(--edge);color:var(--text);font:500 13px/18px var(--sans)}
 button.rx{cursor:pointer;transition:transform .12s ease-out}
 button.rx::after{content:"";position:absolute;inset:-8px 0}
@@ -170,10 +173,11 @@ button.rx:active{transform:scale(.94)}
 .rxc{font-variant-numeric:tabular-nums}
 .rx.pop{animation:rxpop .22s cubic-bezier(.34,1.56,.64,1) both}
 @keyframes rxpop{from{opacity:0;transform:scale(.82)}to{opacity:1;transform:scale(1)}}
-/* With a fine pointer the floating toolbar of a reacted answer stands beside the chip, so it never covers it */
+/* With a fine pointer the floating toolbar of an older answer always stands clear of where a chip goes, so it neither
+   covers one nor shifts when one appears */
 @media (hover:hover) and (pointer:fine){
-  .ai.reacted>.pick{left:64px}
-  .msgs>.ai.reacted:has(>.pick.on)+.rxs{margin-top:6px}
+  .ai>.pick{left:64px}
+  .msgs>.ai:has(>.pick.on)+.rxs{margin-top:6px}
 }
 
 /* More menu: popover growing from the action row */
