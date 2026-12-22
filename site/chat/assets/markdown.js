@@ -368,7 +368,7 @@ function groupEnd(nodes, at) {
 
 /**
  * Takes every group in parentheses made only of links out of a tree, with the space before it: `links` gets them in
- * order. A paragraph or list item left empty goes too; a table cell that would be left empty keeps its links.
+ * order. A paragraph left empty goes too; a list item or table cell that would be left empty keeps its links.
  */
 export function takeSources(nodes, links) {
   const out = [];
@@ -376,7 +376,8 @@ export function takeSources(nodes, links) {
   for (let at = 0; at < rest.length; at += 1) {
     const node = rest[at];
     if (typeof node === 'string') {
-      const end = /\($/.test(node) ? groupEnd(rest, at) : -1;
+      // After a colon or another parenthesis the links are what the sentence is about, and stay in it.
+      const end = /\($/.test(node) && !/[:(]\s*\($/.test(node) ? groupEnd(rest, at) : -1;
       if (end === -1) {
         if (node !== '') out.push(node);
         continue;
@@ -385,7 +386,7 @@ export function takeSources(nodes, links) {
       const before = node.slice(0, -1).trimEnd();
       const after = rest[end].replace(/^\s*\)/, '');
       const starts = before === '' && (out.length === 0 || out[out.length - 1].tag === 'br');
-      const joined = starts ? after.trimStart() : `${before}${before !== '' && node.length - 1 > before.length && /^[\p{L}\p{N}(]/u.test(after) ? ' ' : ''}${after}`;
+      const joined = starts ? after.trimStart() : `${before}${node.length - 1 > before.length && /^[\p{L}\p{N}(]/u.test(after) ? ' ' : ''}${after}`;
       // The joined text is read again: another group may open in it.
       rest[end] = joined;
       at = end - 1;
@@ -394,7 +395,7 @@ export function takeSources(nodes, links) {
       const found = [];
       const children = takeSources(node.children, found);
       if (found.length > 0 && isEmpty(children)) {
-        if (node.tag === 'td' || node.tag === 'th') out.push(node);
+        if (node.tag === 'td' || node.tag === 'th' || node.tag === 'li') out.push(node);
         else links.push(...found);
         continue;
       }

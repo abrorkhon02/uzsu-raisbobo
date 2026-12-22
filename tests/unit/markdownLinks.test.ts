@@ -8,7 +8,6 @@ const WIKI = 'https://en.wikipedia.org/wiki/Berlin_(city)';
 const PIPE = 'https://maps.example.org/a|b';
 const STAR = 'https://files.example.org/a*b_c_';
 const ISSUE = 'https://linear.app/uzsu/issue/OPS-1';
-const ZWJ = '\u200d';
 const policy: LinkPolicy = {
   telegram: telegramTargets([], ['https://t.me/uzsu_de']),
   asker: '',
@@ -68,6 +67,17 @@ describe('the web link rule: allowed links', () => {
     expect(rule(`**${W25}**, ${ISSUE}!`)).toBe(`**[weather25.com](${W25})**, [linear.app](${ISSUE})!`);
   });
 
+  it('links a bare address with square brackets whole, the brackets encoded', () => {
+    expect(rule('See https://linear.app/x?filter=[a]&team=ops.')).toBe('See [linear.app](https://linear.app/x?filter=%5Ba%5D&team=ops).');
+  });
+
+  it('writes a link of 1900 characters and none of 1901', () => {
+    const start = '[a](https://linear.app/';
+    const link = (length: number): string => `${start}${'x'.repeat(length - start.length - 1)})`;
+    expect(rule(link(1900))).toBe(link(1900));
+    expect(page(link(1901)).links).toEqual([]);
+  });
+
   it('names a link labelled with its own address, or with nothing, by its site', () => {
     expect(rule(`See [${W25}](${W25}) and [](${W25}).`)).toBe(`See [weather25.com](${W25}) and [weather25.com](${W25}).`);
   });
@@ -78,22 +88,40 @@ describe('the web link rule: allowed links', () => {
 });
 
 describe('the web link rule: hostile text', () => {
-  it('makes a refused address in the label of an allowed link inert', () => {
-    expect(rule(`[go to https://evil.example/x](${WMO})`)).toBe(`[go to https(:)//evil(.)example/x](${WMO})`);
+  it('replaces a label that holds a refused address by the site of the link', () => {
+    expect(rule(`[go to https://evil.example/x](${WMO})`)).toBe(`[worldweather.wmo.int](${WMO})`);
   });
 
-  it('makes a label that names another site inert, a trusted site included', () => {
-    expect(rule(`[linear.app](${WMO})`)).toBe(`[linear(.)app](${WMO})`);
-    expect(rule(`[weather25.com.evil.example](${W25})`)).toBe(`[weather25(.)com(.)evil(.)example](${W25})`);
-    expect(rule(`[@weather25.com](${W25})`)).toBe(`[(@)weather25(.)com](${W25})`);
+  it('replaces a label that names another site by the site of the link, a trusted site included', () => {
+    expect(rule(`[linear.app](${WMO})`)).toBe(`[worldweather.wmo.int](${WMO})`);
+    expect(rule(`[weather25.com.evil.example](${W25})`)).toBe(`[weather25.com](${W25})`);
   });
 
-  it('makes a site name a label puts together from escapes, formatting or code inert', () => {
-    expect(rule(`[linear\\.app](${WMO}) [linear.**app**](${WMO}) [linear.\`app\`](${WMO}) [linear._app_](${WMO})`)).toBe(Array(4).fill(`[linear(.)app](${WMO})`).join(' '));
+  it('replaces a label that puts another site together from escapes, formatting or code', () => {
+    expect(rule(`[linear\\.app](${WMO}) [linear.**app**](${WMO}) [linear.\`app\`](${WMO}) [linear._app_](${WMO})`)).toBe(Array(4).fill(`[worldweather.wmo.int](${WMO})`).join(' '));
   });
 
-  it('gives a handle in a label the joiner', () => {
-    expect(rule(`[@eve](${WMO})`)).toBe(`[@${ZWJ}eve](${WMO})`);
+  it('replaces a label that names another site with a marker the page shows as text', () => {
+    expect(rule(`[linear_.app](${ISSUE})`)).toBe(`[linear.app](${ISSUE})`);
+  });
+
+  it('keeps the name of the own site in a label with formatting', () => {
+    expect(rule(`[**linear.app** issue](${ISSUE})`)).toBe(`[**linear.app** issue](${ISSUE})`);
+  });
+
+  it('replaces a label that names another site with a look-alike dot', () => {
+    expect(rule(`[linear\u2024app](${WMO})`)).toBe(`[worldweather.wmo.int](${WMO})`);
+    expect(rule(`[linear\ua4f8app](${WMO})`)).toBe(`[worldweather.wmo.int](${WMO})`);
+    expect(rule(`[linear\u{1d16d}app](${WMO})`)).toBe(`[worldweather.wmo.int](${WMO})`);
+  });
+
+  it('replaces a label that holds an @', () => {
+    expect(rule(`[@eve](${WMO}) [@weather25.com](${W25})`)).toBe(`[worldweather.wmo.int](${WMO}) [weather25.com](${W25})`);
+  });
+
+  it('keeps links that touch apart, so that two labels never read as one site', () => {
+    expect(page(`[linear](${WMO})[.app](${WMO})`).text).toBe('linear .app');
+    expect(page(`**[linear](${WMO})**[.app](${WMO})`).text).toBe('linear .app');
   });
 
   it('writes the inner of two nested links, and the outer when the inner is refused', () => {
@@ -101,11 +129,15 @@ describe('the web link rule: hostile text', () => {
     expect(rule(`[a [b](${W25}) c](https://evil.example/x)`)).toBe(`[a [b](${W25}) c] (https[:]//evil[.]example/x)`);
   });
 
-  it('writes the link that opens inside the address of an unfinished one, and nothing longer', () => {
-    expect(page(`[a](${WIKI}[t](${W25} "t"))`).links).toEqual([
-      ['en.wikipedia.org', 'https://en.wikipedia.org/wiki/Berlin_%28city%29'],
-      ['t', W25],
-    ]);
+  it('links nothing in an unfinished link whose address runs into another link', () => {
+    expect(page(`[a](${WIKI}[t](${W25} "t"))`)).toEqual({
+      links: [],
+      text: '[a] (https[:]//en[.]wikipedia[.]org/wiki/Berlin_(city)[t] (https[:]//www.weather25.com/europe/germany/berlin?page=today "t"))',
+    });
+  });
+
+  it('links no address cut short by a backtick or a backslash', () => {
+    expect(page(`${ISSUE}\`x ${ISSUE}\\x`)).toEqual({ links: [], text: 'https[:]//linear.app/uzsu/issue/OPS-1`x https[:]//linear.app/uzsu/issue/OPS-1\\x' });
   });
 
   it('links no address of a broken link but the allowed one itself', () => {
@@ -133,7 +165,10 @@ describe('the web link rule: hostile text', () => {
 
   it('judges an address that unwrapping a refused link joins up', () => {
     expect(rule('https:[//evil](https://evil.example/x).example')).toBe('https[:]//evil[.]example');
-    expect(rule(`${WMO}[1](https://evil.example/x)`)).toBe('https[:]//worldweather[.]wmo[.]int/en/city[.]html?cityId=571');
+  });
+
+  it('judges an address together with the link that touches its end, and links neither', () => {
+    expect(rule(`${WMO}[1](https://evil.example/x)`)).toBe('https[:]//worldweather[.]wmo[.]int/en/city[.]html?cityId=57[1] (https[:]//evil[.]example/x)');
   });
 
   it('refuses a Telegram link the turn vouches for and keeps a configured one', () => {
@@ -161,6 +196,24 @@ describe('the web link rule: hostile text', () => {
 
   it('keeps a backslash before a link from breaking it', () => {
     expect(page(`\\[a](${WMO})`)).toEqual({ links: [['a', WMO]], text: 'a' });
+  });
+});
+
+describe('the web link rule: time', () => {
+  const timed = (markdown: string, asker = ''): number => {
+    const start = performance.now();
+    filterMarkdownLinks(markdown, { ...policy, asker });
+    return performance.now() - start;
+  };
+
+  it('reads ten unfinished links with two runs of 8000 spaces each in under a second', () => {
+    const spaces = ' '.repeat(8000);
+    expect(timed(`[](${spaces}""${spaces}\n`.repeat(10))).toBeLessThan(1000);
+  });
+
+  it('writes 200 links under a question of 4000 characters in under a second', () => {
+    const link = `[${'the city weather service '.repeat(4)}](${WMO})`;
+    expect(timed(Array(200).fill(link).join(' and '), 'what now '.repeat(445).slice(0, 4000))).toBeLessThan(1000);
   });
 });
 

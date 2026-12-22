@@ -2,7 +2,7 @@
 // (the shared Markdown module) and mounted with createElement, createElementNS, setAttribute and
 // createTextNode only: answer text is never handed to an HTML parser, so it cannot become markup.
 
-import { hostOf, mount as mountTree, parseInline, readBlocks, textOf } from './markdown.js?v=5f8ae8c32701';
+import { hostOf, mount as mountTree, parseInline, readBlocks, textOf } from './markdown.js?v=363430f8be31';
 import { FOLLOWUP_KEY, followUpEntry, takeFromChat } from './handoff.js?v=3732c1d73aec';
 
 export { FOLLOWUP_KEY, FROM_CHAT_KEY, followUpEntry, takeFromChat } from './handoff.js?v=3732c1d73aec';

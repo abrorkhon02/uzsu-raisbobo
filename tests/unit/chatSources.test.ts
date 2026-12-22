@@ -72,6 +72,34 @@ describe('web sources in a chat bubble', () => {
     expect(row(page)).toBeNull();
   });
 
+  it('leaves a group after a colon in the sentence', async () => {
+    const page = await open(`Source: ([WMO](${WMO}))`);
+
+    expect(words(page)).toEqual(['Source: (WMO)']);
+    expect(row(page)).toBeNull();
+  });
+
+  it('leaves a group in double parentheses in the sentence', async () => {
+    const page = await open(`Cloudy (([WMO](${WMO}))) today`);
+
+    expect(words(page)).toEqual(['Cloudy ((WMO)) today']);
+    expect(row(page)).toBeNull();
+  });
+
+  it('keeps the space between bold text and the words after a group', async () => {
+    const page = await open(`**Berlin** ([WMO](${WMO})) today\n\n**Bonn** ([WMO](${WMO}))tomorrow`);
+
+    expect(words(page)).toEqual(['Berlin today', 'Bonn tomorrow']);
+    expect(row(page)).toEqual([['WMO', WMO]]);
+  });
+
+  it('keeps a numbered item that holds only links, so the items after it keep their numbers', async () => {
+    const page = await open(`1. Berlin\n2. ([WMO](${WMO}))\n3. Bonn`);
+
+    expect(within(page, 'ol').children.map((item) => item.textContent)).toEqual(['Berlin', '(WMO)', 'Bonn']);
+    expect(row(page)).toBeNull();
+  });
+
   it('takes groups out of list items and drops a paragraph that held nothing else', async () => {
     const page = await open(`- Berlin 4 °C ([WMO](${WMO}))\n- Bonn 6 °C\n\n([Weather25](${W25})).`);
 
@@ -90,9 +118,10 @@ describe('web sources in a chat bubble', () => {
   });
 
   it('reads a link in a bold line as a link', async () => {
-    const page = await open(`**[WMO](${WMO})**`);
+    const page = await open(`**Forecast by [WMO](${WMO})**\n\nCloudy.`);
 
-    expect(linksIn(within(page, 'p'))).toEqual([['WMO', WMO]]);
+    expect(words(page)).toEqual(['Forecast by WMO', 'Cloudy.']);
+    expect(linksIn(within(page, 'b'))).toEqual([['WMO', WMO]]);
   });
 
   it('opens a source outside the Mini App through Telegram', async () => {

@@ -479,13 +479,23 @@ to a person (cards, reminders, mail summaries, alerts).
   link. An allowed Markdown link and a bare allowed https address (named by its site, such
   as `weather25.com`) are written this way, with spaces, quotes, brackets, parentheses,
   pipes and backslashes in the address percent-encoded. A refused link and an `http` link
-  keep only their label. An address in a label that names another site than the link opens
-  is made inert, with `(.)`, `(:)` and `(@)`. Everything else passes the plain rule and
-  keeps neither `](` nor `://`. In code nothing is a link and every address is inert.
+  keep only their label. Everything else passes the plain rule and keeps neither `](` nor
+  `://`. In code nothing is a link and every address is inert.
+- Labels on those pages: a label that holds an `@`, or an address that does not just name
+  the site the link opens, is replaced by that site. Look-alike dots count as dots, and
+  formatting does not hide an address. Links that touch, also with only formatting between
+  them, get a space, so two labels never read as one address.
+- Bare addresses on those pages: square brackets belong to the address. An address cut
+  short by a backtick or a backslash is not linked. An address that runs into a following
+  `[label](address)` is judged together with it, so usually neither is a link. A written
+  link longer than 1900 characters is not linked, because the pages read a label or an
+  address only up to 2000.
 - Web sources in a chat bubble: a group in parentheses that holds only links leaves the
   sentence and its links join the source row under the answer, after the knowledge sources,
-  each address once. The page works this out from the stored text. A link that is part of a
-  sentence stays there, and on the answer page every link stays in the text.
+  each address once. A group after a colon or inside another parenthesis stays in the
+  sentence, and a list item or table cell that holds nothing else keeps its links. The page
+  works this out from the stored text. A link that is part of a sentence stays there, and
+  on the answer page every link stays in the text.
 
 ### Live status while answering
 
