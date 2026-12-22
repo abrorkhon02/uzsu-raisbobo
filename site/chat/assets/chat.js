@@ -7,6 +7,7 @@ import { hostOf, link, mount as mountTree, readBlocks, textOf } from './markdown
 import { DRAFT_KEY, MAX_MESSAGE_ID, MAX_QUOTE_CHARS, MAX_TEXT_CHARS, MIN_MESSAGE_ID, PAGE_ID, STARTED_KEY, markFromChat, sessionStore, takeFollowUp } from './handoff.js?v=3732c1d73aec';
 import { bubbleFiles, fileRecord, goesAlong, paintProgress, refusalLine, refusalOf, splitStored, uploadLine, uploadRequest } from './files.js?v=fd2420573105';
 import { attachMenu, trayDrawing } from './attach.js?v=d2de9ee2c1af';
+import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRequest, voiceRow } from './voice.js?v=be37fe3af920';
 
 export { DRAFT_KEY, FOLLOWUP_KEY, FROM_CHAT_KEY, MAX_QUOTE_CHARS, STARTED_KEY, markFromChat, takeFollowUp } from './handoff.js?v=3732c1d73aec';
 export { icon } from './common.js?v=591fdc922a10';
@@ -75,9 +76,14 @@ function rowFrom(value) {
   if (REACTIONS.has(value.reaction)) row.reaction = value.reaction;
   if (value.role === 'rais' && value.card === true) row.card = true;
   if (value.role === 'user') {
-    // A stored question names its files on lines of their own; they are drawn as tiles, never as brackets.
-    const { files, text } = splitStored(value.markdown);
-    if (files.length > 0) Object.assign(row, { files, markdown: text });
+    const spoken = storedVoice(value.markdown);
+    if (spoken !== null) {
+      Object.assign(row, { voice: { caption: spoken.caption }, markdown: spoken.words });
+    } else {
+      // A stored question names its files on lines of their own; they are drawn as tiles, never as brackets.
+      const { files, text } = splitStored(value.markdown);
+      if (files.length > 0) Object.assign(row, { files, markdown: text });
+    }
   }
   if (value.role === 'user' && value.reply !== null && typeof value.reply === 'object') {
     const { messageId, quote } = value.reply;
@@ -138,11 +144,12 @@ const allFiles = ({ tray, rows }) => [...tray, ...rows.flatMap((row) => row.file
 /**
  * The chat's state and its server calls. `api` has history(before), send(text, clientId, pageId, reply, fileIds),
  * targets(), post(answerId, chatId), react(messageId, emoji) and unload(fileId), each resolving to { status, body }
- * (status 0 for a network failure), and upload(blob, fileId, name, onProgress), which gives { done, abort }. `urls`
- * makes and releases the object URLs of chosen pictures. `fits(text)` tells whether the composer can take a text back
- * next to what was typed since.
+ * (status 0 for a network failure), and upload(blob, fileId, name, onProgress), which gives { done, abort }. voice(blob,
+ * clientId, type) and sendVoice(clientId, pageId, reply) serve a recording. `urls` makes and releases the object URLs of
+ * chosen pictures and recordings. `fits(text)` tells whether the composer can take a text back next to what was typed
+ * since, `blank()` whether its field is empty.
  */
-export function createChat({ api, newId, now, urls = globalThis.URL, fits = () => true }) {
+export function createChat({ api, newId, now, urls = globalThis.URL, fits = () => true, blank = () => true }) {
   let state = {
     phase: 'loading',
     rows: [],
@@ -168,17 +175,19 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     reactions: {},
     picker: null,
     tray: [],
+    details: false,
+    sealing: false,
   };
   const listeners = new Set();
   const uploadListeners = new Set();
   const tell = (type, value) => {
     for (const listener of uploadListeners) listener(type, value);
   };
-  /** The object URLs of chosen pictures, released once neither the tray nor a bubble shows them. */
+  /** The object URLs of chosen pictures and recordings, released once neither the tray nor a bubble shows them. */
   const pictures = new Set();
   const releasePictures = () => {
     if (pictures.size === 0) return;
-    const shown = new Set(allFiles(state).map((file) => file.url));
+    const shown = new Set([...allFiles(state).map((file) => file.url), ...state.rows.map((row) => row.voice?.url)]);
     for (const url of pictures) {
       if (shown.has(url)) continue;
       pictures.delete(url);
@@ -221,7 +230,7 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     const note = limit ? { kind: 'info', text: LIMIT_NOTE } : state.note !== null && state.note.text === LIMIT_NOTE ? null : state.note;
     const selected = rows.some((row) => row.id === state.selected) ? state.selected : null;
     const menu = state.menu !== null && rows.some((row) => row.id === state.menu) ? state.menu : null;
-    return set({ phase: 'ready', rows, hasMore: body.rows.length >= PAGE_SIZE, limit, note, selected, menu, highlight: null, reply: state.reply?.kept === true ? state.reply : null, reactions: {}, picker: null }, 'end');
+    return set({ phase: 'ready', details: body.details === true, rows, hasMore: body.rows.length >= PAGE_SIZE, limit, note, selected, menu, highlight: null, reply: state.reply?.kept === true ? state.reply : null, reactions: {}, picker: null }, 'end');
   };
 
   const loadOlder = async () => {
@@ -402,7 +411,22 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
       set({ pending: { ...state.pending, uploading: false }, rows: [...state.rows] }, 'end');
     }
     const fileIds = files.map((file) => file.fileId);
-    const { status, body } = await api.send(text, clientId, pageId, reply, ...(fileIds.length > 0 ? [fileIds] : []));
+    const voice = state.pending?.voice;
+    /** Keeps the question in the thread as one to retry. */
+    const fail = (patch = {}) => set({ pending: null, failed: { clientId, text, localId, ...(pageId === undefined ? {} : { pageId }), ...(reply === undefined ? {} : { reply }) }, ...patch }, 'end');
+    let status;
+    let body;
+    if (voice === undefined) ({ status, body } = await api.send(text, clientId, pageId, reply, ...(fileIds.length > 0 ? [fileIds] : [])));
+    else {
+      const onHeard = () => set({ rows: state.rows.map((row) => (row.id === localId ? { ...row, markdown: voice.words } : row)) });
+      const result = await hearAndSend(api, voice, { clientId, pageId, reply, onHeard });
+      if ('refusal' in result) {
+        const chip = voiceChip('Voice message', voiceRefusalLine(result.refusal));
+        if (FINAL_REFUSALS.has(result.refusal)) return withdraw({ back: [chip] });
+        return fail({ tray: [chip, ...state.tray.filter((file) => file.voice !== true)] });
+      }
+      ({ status, body } = result);
+    }
     if (files.length > 0 && body !== null && typeof body === 'object') {
       if (status === 410 && body.state === 'files_gone') return filesGone();
       // Refused with all of them together: nothing was stored, and they still wait.
@@ -418,7 +442,7 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     if (status === 409 && body !== null && typeof body === 'object' && body.state === 'details') {
       const bar = bars.get(reply);
       const kept = state.reply ?? (bar === undefined ? null : { ...bar, kept: true });
-      return set({ rows: state.rows.filter((row) => row.id !== localId), pending: null, tray: [...files, ...state.tray], form: { text }, reply: kept, draftPage: pageId ?? null });
+      return set({ rows: state.rows.filter((row) => row.id !== localId), pending: null, tray: [...files, ...state.tray], form: { text: voice?.words ?? text }, reply: kept, draftPage: pageId ?? null });
     }
     if (status === 403) {
       if (pageId === undefined) return set({ phase: 'blocked', pending: null });
@@ -427,6 +451,8 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
       const check = await api.history();
       if (check.status === 403) return set({ phase: 'blocked', pending: null });
       // A fresh client id: the server binds a retry to the page its first send named, and this retry names none.
+      // A recording is heard again under that id.
+      if (voice !== undefined) voice.words = undefined;
       return set({ pending: null, failed: { clientId: newId(), text, localId, ...(reply === undefined ? {} : { reply }) } }, 'end');
     }
     // Over today's limit nothing was kept: the bubble goes, the text returns to the field and the chat locks.
@@ -434,42 +460,49 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
       return withdraw({ back: files, limit: true, note: { kind: 'info', text: LIMIT_NOTE }, reply: state.reply });
     }
     const ok = status === 200 && body !== null && typeof body === 'object' && body.question !== null && typeof body.question === 'object' && Number.isSafeInteger(body.question.id) && typeof body.question.at === 'string';
-    if (!ok) return set({ pending: null, failed: { clientId, text, localId, ...(pageId === undefined ? {} : { pageId }), ...(reply === undefined ? {} : { reply }) } }, 'end');
+    if (!ok) return fail();
     const reaction = REACTIONS.has(body.question.reaction) ? { reaction: body.question.reaction } : {};
-    const rows = state.rows.map((row) => (row.id === localId ? { id: body.question.id, localId, role: 'user', at: body.question.at, markdown: text, ...(row.files?.length > 0 ? { files: row.files } : {}), ...(row.reply === undefined ? {} : { reply: row.reply }), ...reaction } : row));
+    const rows = state.rows.map((row) => (row.id === localId ? { id: body.question.id, localId, role: 'user', at: body.question.at, markdown: voice?.words ?? text, ...(voice === undefined ? {} : { voice }), ...(row.files?.length > 0 ? { files: row.files } : {}), ...(row.reply === undefined ? {} : { reply: row.reply }), ...reaction } : row));
     const answered = isRow({ ...body.answer, role: 'rais' });
     if (answered) rows.push(rowFrom({ ...body.answer, role: 'rais' }));
     // `answered` counts the sends whose result added a Rais row; the screen announces on each increase.
-    const patch = { rows, pending: null, answered: state.answered + (answered ? 1 : 0) };
+    // An answered send says that no details form is owed.
+    const patch = { rows, pending: null, details: false, answered: state.answered + (answered ? 1 : 0) };
     if (body.notice === 'card_in_chat') Object.assign(patch, { note: { kind: 'info', text: CARD_NOTE } });
     // A fixed line in place of an answer: the files still wait, so they return to the tray to be sent again.
     if (body.filesKept === true) patch.tray = [...files, ...state.tray];
+    // Likewise the words of a recording: they go to an empty field, to be sent as a typed question.
+    if (body.wordsKept === true && voice?.words !== undefined && state.draftPage === null && blank()) patch.draft = { text: voice.words };
     return set(patch, 'end');
   };
 
-  const send = async (raw, pageId) => {
-    const text = typeof raw === 'string' ? raw.trim() : '';
-    // Only the composer (no pageId) takes what it holds; an answer page names its page and a suggestion passes null.
+  /**
+   * Starts a turn for typed text, files or a recording, all in one change of state: the question's bubble, what returns
+   * to the tray and what the composer gives up. `pageId` is named by an answer page (its id) or a suggestion (null),
+   * which take nothing the composer holds. Returns the answer page and quoted reply the question goes with.
+   */
+  const startTurn = (clientId, { text = '', files = [], voice, pageId }) => {
     const own = pageId !== undefined;
-    const files = own || state.draftPage !== null ? [] : state.tray.filter(goesAlong);
-    if ((text === '' && files.length === 0) || state.phase !== 'ready' || state.pending !== null || state.limit) return;
-    const clientId = newId();
+    const spoken = voice === undefined ? {} : { voice };
     const bar = own ? null : state.reply;
-    const draftReply = bar === null ? undefined : { messageId: bar.messageId, ...(bar.quote === '' ? {} : { quote: bar.quote }) };
-    if (draftReply !== undefined) bars.set(draftReply, bar);
-    const local = { id: `l-${clientId}`, role: 'user', at: now().toISOString(), markdown: text, local: true, ...(files.length > 0 ? { files } : {}), ...(draftReply === undefined ? {} : { reply: draftReply }) };
+    const reply = bar === null ? undefined : { messageId: bar.messageId, ...(bar.quote === '' ? {} : { quote: bar.quote }) };
+    if (reply !== undefined) bars.set(reply, bar);
+    const local = { id: `l-${clientId}`, role: 'user', at: now().toISOString(), markdown: text, local: true, ...spoken, ...(files.length > 0 ? { files } : {}), ...(reply === undefined ? {} : { reply }) };
     // The files of a failed message this one replaces return to the tray, so they can still be sent.
     const returned = state.failed === null ? [] : filesOn(state.failed.localId);
-    const stay = own ? state.tray : state.tray.filter((file) => file.status !== 'error' && !files.includes(file));
+    // A recording clears only the line about the microphone; typed text clears the refusals and takes its files.
+    let stay = state.tray;
+    if (voice !== undefined) stay = state.tray.filter((file) => file.voice !== true);
+    else if (!own) stay = state.tray.filter((file) => file.status !== 'error' && !files.includes(file));
     const waits = files.length > 0 ? { uploading: files.some((file) => file.status === 'up') } : {};
     const rows = state.rows.filter((row) => state.failed === null || row.id !== state.failed.localId);
     const followUp = (own ? pageId : state.draftPage) ?? undefined;
     set({
       rows: [...rows, local],
-      pending: { clientId, localId: local.id, text, ...(followUp === undefined ? {} : { pageId: followUp }), ...(draftReply === undefined ? {} : { reply: draftReply }), ...waits },
+      pending: { clientId, localId: local.id, text, ...spoken, ...(followUp === undefined ? {} : { pageId: followUp }), ...(reply === undefined ? {} : { reply }), ...waits },
       tray: [...returned, ...stay],
       failed: null,
-      draft: null,
+      draft: voice === undefined ? null : state.draft,
       selected: null,
       sheet: null,
       note: null,
@@ -479,17 +512,66 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
       picker: null,
       highlight: null,
     }, 'end');
-    await dispatch(clientId, text, followUp, draftReply);
+    return { followUp, reply };
+  };
+
+  const send = async (raw, pageId) => {
+    const text = typeof raw === 'string' ? raw.trim() : '';
+    // Only the composer (no pageId) takes what it holds; an answer page names its page and a suggestion passes null.
+    const files = pageId !== undefined || state.draftPage !== null ? [] : state.tray.filter(goesAlong);
+    if ((text === '' && files.length === 0) || !canSend(state)) return;
+    const clientId = newId();
+    const { followUp, reply } = startTurn(clientId, { text, files, pageId });
+    await dispatch(clientId, text, followUp, reply);
+  };
+
+  /** A short line about the microphone or a recording, where refusals of files stand; one at a time. */
+  const voiceChip = (name, error) => {
+    serial += 1;
+    return { key: `f${serial}`, kind: 'other', name, format: '', size: 0, status: 'error', error, voice: true };
+  };
+  const voiceNote = (line) => set({ tray: [...state.tray.filter((file) => file.voice !== true), voiceChip('Microphone', line)] });
+  const clearVoiceNote = () => state.tray.some((file) => file.voice === true) && set({ tray: state.tray.filter((file) => file.voice !== true) });
+
+  /** Takes the place of the one send while a recording is being finished; sendVoice gives it back. */
+  const holdSend = () => set({ sealing: true });
+
+  /** Whether the details form comes before a recording; it then opens, as on a send that asks for it. */
+  const detailsFirst = () => {
+    if (state.details) set({ form: { text: '' } });
+    return state.details;
+  };
+
+  /** Whether the details form is still owed, read again for a page the browser's history brought back. */
+  const readDetails = async () => {
+    if (state.phase !== 'ready') return;
+    const { status, body } = await api.history();
+    if (status === 200 && body !== null) set({ details: body.details === true });
+  };
+
+  /** Sends a recording, null when finishing it failed: its bubble shows at once, the words follow once Rais has heard it. */
+  const sendVoice = async (recorded) => {
+    set({ sealing: false });
+    if (!canSend(state)) return;
+    if (recorded === null || recorded.blob.size === 0) return voiceNote('Nothing recorded');
+    const { blob, type, seconds, bars: shape } = recorded;
+    const clientId = newId();
+    const voice = { key: `v-${clientId}`, url: urls.createObjectURL(blob), blob, type, seconds, bars: shape };
+    pictures.add(voice.url);
+    const { followUp, reply } = startTurn(clientId, { voice });
+    await dispatch(clientId, '', followUp, reply);
   };
 
   const retry = async () => {
     const failed = state.failed;
-    if (failed === null || state.pending !== null) return;
+    if (failed === null || state.pending !== null || state.sealing) return;
     const reply = failed.reply;
     const files = failed.withTray === true ? state.tray.filter(goesAlong) : filesOn(failed.localId);
     const waits = files.length > 0 ? { uploading: files.some((file) => file.status === 'up') } : {};
     const rows = state.rows.map((row) => (row.id === failed.localId && files.length > 0 ? { ...row, files } : row));
-    set({ failed: null, rows, tray: state.tray.filter((file) => !files.includes(file)), pending: { localId: failed.localId, clientId: failed.clientId, text: failed.text, ...(failed.pageId === undefined ? {} : { pageId: failed.pageId }), ...(reply === undefined ? {} : { reply }), ...waits }, menu: null, picker: null }, 'end');
+    const voice = rowOf(failed.localId)?.voice;
+    const spoken = voice === undefined ? {} : { voice };
+    set({ failed: null, rows, tray: state.tray.filter((file) => !files.includes(file) && !(voice !== undefined && file.voice === true)), pending: { ...spoken, localId: failed.localId, clientId: failed.clientId, text: failed.text, ...(failed.pageId === undefined ? {} : { pageId: failed.pageId }), ...(reply === undefined ? {} : { reply }), ...waits }, menu: null, picker: null }, 'end');
     await dispatch(failed.clientId, failed.text, failed.pageId, reply, failed.localId);
   };
 
@@ -646,6 +728,12 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     load,
     loadOlder,
     send,
+    sendVoice,
+    holdSend,
+    detailsFirst,
+    readDetails,
+    voiceNote,
+    clearVoiceNote,
     retry,
     freeRoom,
     addFiles,
@@ -686,7 +774,7 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
 }
 
 /** Whether the chat takes a question now: loaded, under the limit and not waiting for an answer. */
-const canSend = (state) => state.phase === 'ready' && !state.limit && state.pending === null;
+const canSend = (state) => state.phase === 'ready' && !state.limit && state.pending === null && !state.sealing;
 
 /** Whether the composer holds files that would go with a question, which then needs no text. */
 const hasFiles = (state) => state.draftPage === null && state.tray?.some(goesAlong) === true;
@@ -880,10 +968,22 @@ function quoteBlock(reply, state) {
   return el('button', { class: 'qblock', type: 'button', 'data-action': 'quote-jump', 'data-id': String(reply.messageId) }, label, quote);
 }
 
+const voiceClasses = (row) => (row.voice === undefined ? [] : ['voice', ...(row.voice.url === undefined ? ['stored'] : [])]);
+
+/** What a question's bubble holds besides quote and files: its text, or its recording and the caption it came with. */
+function ownWords(row) {
+  if (row.voice === undefined) return row.markdown === '' ? [] : [userText(row.markdown)];
+  const caption = row.voice.caption ?? '';
+  return [voiceRow(row.voice), ...(caption === '' ? [] : [userText(caption)])];
+}
+
+/** The words of a recording, under its bubble. */
+const wordsUnder = (row) => (row.voice === undefined || row.markdown === '' ? [] : [transcriptLine(row.markdown)]);
+
 function userBubble(row, state) {
   const selected = state.selected === row.id;
   const quote = row.reply?.quote;
-  const classes = ['me'];
+  const classes = ['me', ...voiceClasses(row)];
   if (quote !== undefined && quote !== '') classes.push('reply');
   if (state.highlight === row.id) classes.push('hl');
   const children = [];
@@ -892,7 +992,7 @@ function userBubble(row, state) {
     classes.push('media');
     children.push(...bubbleFiles(row.files));
   }
-  if (row.markdown !== '') children.push(userText(row.markdown));
+  children.push(...ownWords(row));
   if (selected) children.push(toolbar(row, state));
   return el('div', { class: classes.join(' '), 'data-id': String(row.id), 'data-action': 'select', tabindex: '0' }, ...children);
 }
@@ -914,12 +1014,13 @@ function failedBlock(row, state) {
   const quote = row.reply?.quote;
   const quoted = quote !== undefined && quote !== '' && row.reply !== undefined ? [quoteBlock(row.reply, state)] : [];
   const files = row.files?.length > 0 ? bubbleFiles(row.files) : [];
-  const classes = ['me', ...(quoted.length > 0 ? ['reply'] : []), ...(files.length > 0 ? ['media'] : [])];
-  const bubble = el('div', { class: classes.join(' ') }, ...quoted, ...files, ...(row.markdown === '' ? [] : [userText(row.markdown)]));
+  const classes = ['me', ...voiceClasses(row), ...(quoted.length > 0 ? ['reply'] : []), ...(files.length > 0 ? ['media'] : [])];
+  const bubble = el('div', { class: classes.join(' ') }, ...quoted, ...files, ...ownWords(row));
   return el(
     'div',
     { class: 'mw' },
     el('div', { class: 'fl' }, el('span', { class: 'fi', role: 'img', 'aria-label': 'Not sent. Try again' }, icon('alert')), bubble),
+    ...wordsUnder(row),
     el('button', { class: 'ib retry', type: 'button', 'aria-label': 'Not sent. Try again', 'data-action': 'retry' }, icon('retry')),
   );
 }
@@ -961,7 +1062,7 @@ function messageNodes(state, ctx) {
     const chip = reaction === undefined ? [] : [chipRow(row, reaction)];
     if (row.role === 'user') {
       const bubble = userBubble(row, state);
-      nodes.push(lastUser !== null && lastUser.id === row.id ? el('div', { class: 'mrow' }, jumpButton(), bubble) : bubble, ...chip);
+      nodes.push(lastUser !== null && lastUser.id === row.id ? el('div', { class: 'mrow' }, jumpButton(), bubble) : bubble, ...chip, ...wordsUnder(row));
     } else {
       const isNewest = newest !== undefined && newest.id === row.id;
       nodes.push(answerBubble(row, state, isNewest), ...chip);
@@ -1111,6 +1212,8 @@ function makeApi(initData) {
       return reply;
     },
     upload: uploadRequest(initData),
+    voice: voiceRequest(initData),
+    sendVoice: (clientId, pageId, reply) => call('/api/chat/send', { voice: true, clientId, ...(pageId === undefined ? {} : { pageId }), ...(reply === undefined ? {} : { reply }) }),
     targets: () => call('/api/chat/targets', {}),
     post: (answerId, targetChatId) => call('/api/chat/post', { answerId, targetChatId }),
     react: (messageId, emoji) => call('/api/chat/react', { messageId, emoji }),
@@ -1264,8 +1367,10 @@ function boot() {
   const attach = document.getElementById('attach');
   const trayslot = document.getElementById('trayslot');
   const tray = document.getElementById('tray');
+  const mic = document.getElementById('mic');
+  const recNodes = { pill, mic, field: text, rec: document.getElementById('rec'), time: document.getElementById('rtime'), wave: document.getElementById('rwave'), send: document.getElementById('rsend') };
   const pickers = { photo: document.getElementById('pick-photo'), file: document.getElementById('pick-file'), camera: document.getElementById('pick-camera') };
-  if (root === null || msgs === null || stage === null || composer === null || pill === null || note === null || replySlot === null || text === null || go === null || layer === null || announce === null || add === null || attach === null || trayslot === null || tray === null) return;
+  if (root === null || msgs === null || stage === null || composer === null || pill === null || note === null || replySlot === null || text === null || go === null || layer === null || announce === null || add === null || attach === null || trayslot === null || tray === null || Object.values(recNodes).includes(null)) return;
 
   const webApp = globalThis.Telegram?.WebApp ?? null;
   if (webApp !== null) {
@@ -1276,7 +1381,7 @@ function boot() {
   }
   applyTheme(webApp);
 
-  const chat = createChat({ api: makeApi(webApp?.initData ?? ''), newId, now: () => new Date(), fits: (value) => joined(text, value) !== null });
+  const chat = createChat({ api: makeApi(webApp?.initData ?? ''), newId, now: () => new Date(), fits: (value) => joined(text, value) !== null, blank: () => text.value.trim() === '' });
   const ctx = () => ({ now: new Date().toISOString(), locale: navigator.language, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone });
   /** The images a mounted tree may load: the avatar and the pictures the chat holds. */
   const sources = () => [AVATAR_SRC, ...allFiles(chat.state).flatMap((file) => (file.url === undefined ? [] : [file.url]))];
@@ -1417,6 +1522,7 @@ function boot() {
     // The button always holds its place; `on` morphs it in, and without it CSS takes it out of reach.
     go.removeAttribute('hidden');
     go.classList.toggle('on', (text.value.trim() !== '' || hasFiles(chat.state)) && canSend(chat.state));
+    recorder.sync();
   };
 
   const drawTray = trayDrawing({ tray, trayslot, add, build, reduced, focusField });
@@ -1428,6 +1534,28 @@ function boot() {
       chat.closeMenu();
       chat.closePicker();
     },
+  });
+  const player = voicePlayer({ root: msgs, voiceOf: (key) => chat.state.rows.find((row) => row.voice?.key === key)?.voice ?? null, blocked: () => recorder.running() });
+  const recorder = voiceComposer({
+    nodes: recNodes,
+    reduced,
+    open: () => chat.state.phase === 'ready' && !chat.state.limit,
+    empty: () => text.value.trim() === '' && !hasFiles(chat.state),
+    ready: () => canSend(chat.state),
+    opening: () => {
+      plusMenu.close();
+      chat.closeMenu();
+      chat.closePicker();
+      chat.clearVoiceNote();
+      player.stop();
+    },
+    started: () => player.stop(),
+    refused: (line) => chat.voiceNote(line),
+    announce: (line) => {
+      announce.textContent = line;
+    },
+    hold: () => chat.holdSend(),
+    deliver: (recording) => void chat.sendVoice(recording),
   });
   const paintAll = () => {
     for (const file of allFiles(chat.state)) if (file.status === 'up') paintProgress(root, file);
@@ -2043,6 +2171,7 @@ function boot() {
     if (screen.msgs.busy) msgs.setAttribute('aria-busy', 'true');
     else msgs.removeAttribute('aria-busy');
     msgs.replaceChildren(...build(screen.msgs.nodes));
+    player.paint();
     // The mount allowlist has no aria-haspopup, so the More buttons get it here, after the tree is built.
     for (const more of msgs.querySelectorAll('[data-action="more"]')) more.setAttribute('aria-haspopup', 'menu');
     for (const react of msgs.querySelectorAll('[data-action="react"]')) react.setAttribute('aria-haspopup', 'dialog');
@@ -2279,7 +2408,12 @@ function boot() {
       plusMenu.close();
       add.focus({ preventScroll: true });
       pickers[action.slice('attach-'.length)].click();
-    } else if (action === 'file-remove') chat.removeFile(id);
+    } else if (action === 'mic') {
+      if (!chat.detailsFirst()) await recorder.start();
+    } else if (action === 'voice-cancel') recorder.cancel();
+    else if (action === 'voice-send') await recorder.send();
+    else if (action === 'voice-play' || action === 'voice-seek') player.toggle(id);
+    else if (action === 'file-remove') chat.removeFile(id);
     else if (action === 'file-cancel') chat.cancelFile(id);
     else if (action === 'copy') {
       const row = chat.state.rows.find((item) => String(item.id) === id);
@@ -2391,6 +2525,11 @@ function boot() {
   });
   document.addEventListener('keydown', (event) => {
     if (plusMenu.key(event)) return;
+    if ((event.key === 'ArrowLeft' || event.key === 'ArrowRight') && ['voice-play', 'voice-seek'].includes(event.target?.dataset?.action)) {
+      event.preventDefault();
+      player.seek(event.target.dataset.id, event.key === 'ArrowRight' ? 1 : -1);
+      return;
+    }
     if (event.key === 'Escape') {
       if (chat.state.sheet !== null) {
         chat.closeSheet();
@@ -2415,6 +2554,11 @@ function boot() {
       if (selPop !== null) {
         clearSelPop();
         document.getSelection()?.removeAllRanges();
+        return;
+      }
+      // Only with nothing open above the chat does Escape drop the recording.
+      if (recorder.active()) {
+        recorder.cancel();
         return;
       }
     }
@@ -2469,7 +2613,9 @@ function boot() {
   }
   // A chat brought back by the browser's own history still holds its text, so the kept copy is spent.
   globalThis.addEventListener?.('pageshow', (event) => {
-    if (event.persisted === true) takeDraft(storage);
+    if (event.persisted !== true) return;
+    takeDraft(storage);
+    void chat.readDetails();
   });
 
   void loadChat();

@@ -24,7 +24,7 @@ import { normalizeThreadId } from '../statusRoundRules';
 import { resolveStatusReply, type StatusAudience, type StatusReply } from '../statusRound';
 import type { AnswerRank, MemberRequestOutcome, Store } from '../store/types';
 import type { SpendLedger } from '../model/spend';
-import { MEMBER_VOICE_PER_DAY, type Transcriber } from '../model/transcribe';
+import type { Transcriber } from '../model/transcribe';
 import { SUMMARY_PRIVATELY, SUMMARY_SEND_FAILED } from '../summaries/chatSummaries';
 import { truncate, type Pick, type Sleep, safeFirstName } from '../text';
 import { closePings, newTurnPings, noteMeetLinks, type TurnFacts } from '../tools/runner';
@@ -37,7 +37,7 @@ import { keepAnswer, type KeepDeps, type KeepRow } from './keepAnswer';
 import { ChatFiles, type ChatTurnFiles } from './chatFiles';
 import { fitLoaded, fitTurn, type TurnLimit } from './fitFiles';
 import { candidateOf, isForwardedCopy, carriesFile, cutNotes, declaredBytes, isStill, leftOutLine, precheck, prepareFile, prepareStill, requestCandidate, stillNote, totalBytesRefusal, VOICE_MARKER, memoryText, forwardLabel, isForwarded, isUploadedVideo, type Candidate, type FileFetcher } from './attachments';
-import { carriesVoice, hearVoice, requestVoice, voiceOf, type VoiceCandidate, type VoiceGate } from './voice';
+import { carriesVoice, hearVoice, memberVoiceGate, requestVoice, voiceOf, type VoiceCandidate, type VoiceGate } from './voice';
 import { BURST_MAX_FILES, BurstCollector, type Burst, type BurstPart } from './bursts';
 import type { BotContext } from './context';
 import { messageRecorded } from './recorder';
@@ -1188,7 +1188,7 @@ async function handleMember(turn: Turn, askerId: number, officer: boolean): Prom
   const read = capped ? { files: [], leftOut: 0, notes: [] } : await readFiles(turn, 'member');
   if (read === null) return;
   const { files, leftOut, notes } = read;
-  const claim: SlotClaim = {};
+  const claim: TurnSlot = {};
   const heard = capped ? undefined : await readVoices(turn, { pool: 'member', userId: askerId, gate: voiceGate(options, askerId, claim) }, typed);
   if (heard === null) return;
   const slot = claim.outcome;
@@ -1284,22 +1284,17 @@ async function readFiles(turn: Turn, tier: 'exec' | 'member'): Promise<{ files: 
 }
 
 /** The outcome of the request slot a recording's turn claimed before its download, for the answer to carry on. */
-interface SlotClaim {
+interface TurnSlot {
   outcome?: MemberRequestOutcome | 'failed';
 }
 
-/** A member's daily voice cap, over the store, and the claim of the daily request slot, kept in `claim`. */
-function voiceGate(options: MessageHandlerOptions, userId: number, claim: SlotClaim): VoiceGate {
-  const day = (): string => berlinDate(options.clock());
-  return {
-    // One request slot per turn, however many recordings it carries.
-    claimRequest: async () => {
-      claim.outcome ??= await options.assistant.claimMemberRequest(userId);
-      return claim.outcome;
-    },
-    capped: async () => (await options.store.memberVoiceUsed(userId, day())) >= MEMBER_VOICE_PER_DAY,
-    take: () => options.store.takeMemberVoice(userId, day(), MEMBER_VOICE_PER_DAY),
-  };
+/** A member's voice gate, whose claim of the daily request slot is kept in `claim`. */
+function voiceGate(options: MessageHandlerOptions, userId: number, claim: TurnSlot): VoiceGate {
+  // One request slot per turn, however many recordings it carries.
+  return memberVoiceGate(options, userId, async () => {
+    claim.outcome ??= await options.assistant.claimMemberRequest(userId);
+    return claim.outcome;
+  });
 }
 
 /** Whether a turn has nothing to answer: no words, no file, no recording and nothing forwarded. */

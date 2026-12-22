@@ -743,6 +743,27 @@ file checked writes one log line, read or refused. Logs
 carry kind, format, bytes, characters, pages, state and reason, never a name, a file id or the
 sign-in header.
 
+**Voice messages.** While the field is empty and no file waits, the composer
+shows a microphone, only where the browser records `audio/webm` with Opus,
+`audio/mp4` or `audio/ogg` with Opus. A tap asks for the microphone and puts a
+recording pill (cancel, clock, live level bars, send) in the composer's place. A
+refused, missing or failing microphone shows one line where refusals of files
+stand. Recording stops by itself at 295 seconds, when the page is hidden or left,
+when the system ends the track and when it keeps it muted for more than a second,
+and keeps what it has; stopping releases the microphone. Cancel, Escape and a
+send under one second drop the recording. From the tap on send until the
+recording is finished no other question starts, a typed one stays in the field,
+and an empty recording shows a line. The site is `site/chat/assets/voice.js`; the
+calls are under "Web chat" in "Voice messages".
+
+A sent recording is a bubble with a player (one plays at a time, the arrow keys
+move by two seconds) and, once heard, a `Transcript` line under it. A refusal
+shows one line; after `off`, `too_big`, `too_long`, `capped`, `budget` or `empty`
+the bubble goes, after `failed` it stays with Retry under the same client id. On
+`voice_gone` the page sends the recording again once. A stored voice message has
+no audio: its bubble says `Voice message`, shows its caption and the transcript,
+and copy takes the words. A forwarded recording stays plain text.
+
 ## Cross-chat summaries
 
 Every tier (exec, member, linked and unlinked officer) has one tool, `summarize_chat`
@@ -1357,6 +1378,27 @@ A voice message (and, on the same path, an audio message, a round video note, a 
 - Without `ELEVENLABS_API_KEY` a voice message gets one fixed line saying Rais cannot listen yet, and nothing is downloaded. A failed download or transcription, or a recording with no speech, gets a fixed line too (`voice_download_failed` and `voice_transcribe_failed` in the logs).
 - RaisBobo never stores audio or video: it stays in process memory for the request and goes to ElevenLabs, whose own retention policy then applies to what it received. Chat memory keeps the transcript after a `[voice message]` marker as the message text, like a typed message (only the marker until the text is read); a video message and a video file get the same marker. Logs carry event names, seconds, byte counts and the keyterm count only, never audio, video or text.
 - Cost: USD 0.20 per hour of audio, plus USD 0.05 per hour while keyterms are sent (0.25 in all), reserved per second of the declared duration (300 seconds when none) and rounded up to a micro-USD. Each transcription reserves its cost in the asker's pool before the call and, once transcribed, is stored as a `UsageRecord` with the model `scribe_v3`, zero tokens and that cost: the audio length Scribe reports (`audio_duration_secs`) when it reports one, else the reservation. The seconds are not a column of their own; they follow from the cost. A request is never retried, except that a 400 or 422 on a request carrying keyterms is repeated once without them. The price booked is the one of the request that was read (0.25 with keyterms, 0.20 without), and an indeterminate failed retry is booked at the plain price. Once the upload request has started, a definite 4xx rejection from Scribe is not recorded; every other failure (a timeout, a connection reset or other fetch rejection, a 5xx, an unreadable body) is recorded at the reservation. At the 5-minute limit one message costs about USD 0.021 with keyterms (0.017 without).
+
+**Web chat.** A recording made in the Mini App chat goes through the same checker as a Telegram voice message (`hearAudio` in `src/bot/voice.ts`): the same duration limit, member voice cap, request slot, spend reservation, booking, keyterms and logging. Audio and video files from disk are not taken. The code is `src/web/voice.ts`.
+
+`POST /api/chat/voice` takes the raw bytes as `application/octet-stream` with a `content-length`, the initData in `x-init-data`, the client id of the message in `x-client-id` (the one its send will carry) and the recorded type in `x-voice-type`. Only `audio/webm`, `audio/mp4` and `audio/ogg` are taken, codec parameters aside, and the first bytes must match the type (EBML, `ftyp`, `OggS`). Before the body is read it checks the client's request limit, the sign-in, a fresh tier, the details form, 30 recordings per 10 minutes per person (refused and repeated ones included), the headers, and, unless a transcript is already held or the recording is already in work, whether anyone can listen, the size, the voice cap and the member's daily requests. The tier is read again once the body is there, right before the transcription. The budget is checked after the body and after the counts (the request slot and the voice message), as for a Telegram voice message.
+
+| Status | Body | When |
+|---|---|---|
+| 200 | `{ state: "heard", transcript }` | transcribed, or the transcript already held for this client id |
+| 200 | `{ answer: null, notice: "limit" }` | a member's daily requests are used up, as for a send |
+| 422 | `{ state: "voice_refused", reason }` | `off` (no `ELEVENLABS_API_KEY`), `too_big` (over 6 MB), `too_long` (the transcriber reports over 300 seconds), `capped` (ten voice messages that day), `budget`, `empty` (no speech) or `failed` (the transcription, or counting the request, failed) |
+| 413 | nginx's HTML page, not JSON | a body over nginx's limit of the upload location, refused before it reaches the bot |
+| 429 | `{ state: "rate_limited", notice: "limit" }` | over 30 recordings; without `notice`, over the client's request limit |
+| 503 | `{ state: "busy" }` | the person has another recording in work, or eight are in work for everyone |
+| 409, 403 | as for a send | the details form comes first; no access |
+| 400, 411, 415 | `{ state: "bad_request" }` | a missing or malformed client id, a type that is not taken, first bytes of another type or a broken body; no declared length; another content type |
+
+The length is never taken from the page. 300 seconds are reserved for every recording and the length the transcriber reports is booked; a recording reported as longer is booked and then refused as `too_long`. The audio stays in process memory only and is let go once transcribed.
+
+The transcript is held in process memory for ten minutes, under the person and the client id together, and a restart loses it. The same client id sent again gets the held transcript without a second transcription, also while the first is still running; `too_long` and `empty` are held and repeated in the same way. After any other refusal the recording is transcribed again, and each transcription counts towards the ten voice messages a day. A member's request slot is claimed once for the recording and its send, in either order: a recording sent again under the client id of a send that may still be retried uses the slot that send holds.
+
+`POST /api/chat/send` takes `voice: true` instead of text, and the question is the held transcript, never text from the page. `voice: true` together with `text` or `files` is a 400; a reply, a quote or a `pageId` is allowed. Without a held transcript (none, expired or another person's) it answers 409 `{ state: "voice_gone" }` before anything is stored or asked, and the page sends the recording again. The stored question is `[voice message] <transcript>`, so history, search and memory treat it like a Telegram voice message, and the transcript counts as the person's own words: the turn keeps the tools of a typed question. A spoken send whose turn ends without a model answer returns `wordsKept: true`, also on a replay, and the page puts the transcript into the empty field to be sent as text; the server does not ask again under another id. `/api/chat/history` adds `details: true` for a person who still owes the details form, and the page then opens the form on a tap of the microphone, without asking for it or recording.
 
 ## Prompt injection
 

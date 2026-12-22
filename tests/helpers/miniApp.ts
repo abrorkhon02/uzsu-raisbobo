@@ -37,6 +37,8 @@ export interface OpenOptions {
   viewport?: { height: number; scale?: number };
   /** The height of the page's layout, which the keyboard does not shrink. */
   layoutHeight?: number;
+  /** What the browser offers on top of its language, such as the microphone and the clipboard. */
+  navigator?: Record<string, unknown>;
 }
 
 export type Shell = 'details.html' | 'index.html';
@@ -114,7 +116,7 @@ export async function openPage(shell: Shell, options: OpenOptions = {}) {
   vi.stubGlobal('performance', { now: () => Date.now() });
   vi.stubGlobal('requestAnimationFrame', (run: (at: number) => void) => setTimeout(() => run(Date.now()), 16));
   vi.stubGlobal('cancelAnimationFrame', (frame: ReturnType<typeof setTimeout>) => clearTimeout(frame));
-  vi.stubGlobal('navigator', { language: 'en-US' });
+  vi.stubGlobal('navigator', { language: 'en-US', ...options.navigator });
   vi.stubGlobal('fetch', (url: string, init: { body: string; signal?: AbortSignal }) => {
     requests.push({ path: url, body: JSON.parse(init.body) as unknown });
     const queue = queues.get(url) ?? [];

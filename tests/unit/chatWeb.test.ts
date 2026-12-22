@@ -6,6 +6,7 @@ import type { AccessRegister } from '../../src/accessRegister';
 import { OPEN_FULL_ANSWER_BUTTON } from '../../src/copy';
 import { FIRST_ALLOCATED_CHAT_MESSAGE_ID } from '../../src/store/types';
 import { SUMMARY_DENIED, SUMMARY_UNREACHABLE } from '../../src/summaries/chatSummaries';
+import { createChatApi } from '../../src/web/chat';
 import { PAGE_CSP } from '../../src/web/server';
 import { send, type Raw } from '../helpers/answerPageWeb';
 import { text, tool } from '../helpers/fakeModel';
@@ -230,6 +231,19 @@ describe('chat send', () => {
 
     expect(one.status).toBe(200);
     expect(two.body).toBe(one.body);
+    expect(h.model.requests).toHaveLength(1);
+  });
+
+  it('asks the model once for two sends of one client id that arrive in the same moment', async () => {
+    const { h } = await start();
+    h.model.script(text('Once.'), text('Twice.'));
+    const api = createChatApi({ answer: h.app.answerDeps, delivery: h.app.delivery, botToken: 'unused', now: () => h.now.value });
+    const body = { text: 'When is the picnic?', clientId: 'client-0001' };
+
+    const answers = await Promise.all([api.handle('send', TG.amina.id, body), api.handle('send', TG.amina.id, body)]);
+
+    expect(answers).toEqual([answers[0], answers[0]]);
+    expect(answers[0]).toMatchObject({ kind: 'ok', body: { answer: { markdown: 'Once.' } } });
     expect(h.model.requests).toHaveLength(1);
   });
 
@@ -1428,7 +1442,7 @@ describe('chat shell', () => {
 
     expect(res.status).toBe(200);
     expect(res.body).toBe('<!doctype html><title>Rais</title>');
-    expect(res.headers['content-security-policy']).toBe(PAGE_CSP.replace("img-src 'self' data:", "img-src 'self' data: blob:"));
+    expect(res.headers['content-security-policy']).toBe(PAGE_CSP.replace("img-src 'self' data:", "img-src 'self' data: blob:; media-src blob:"));
     expect(res.headers['cache-control']).toBe('no-store');
   });
 
