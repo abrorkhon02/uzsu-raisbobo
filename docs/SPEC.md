@@ -788,6 +788,12 @@ routes take them. Code: `src/web/conversations.ts`.
   group's reader may start a private thread from a posted page. When the answer is
   proven gone or closed, the person gets 410 `{ state: "removed" }`; while Telegram
   cannot be asked, the 503 `busy`.
+- A thread under a chat summary, or under an answer in such a thread, is itself drawn
+  from that summary: its answers are kept on summary pages, `history` shows them as
+  pages and marks the thread with `summary: true` in `conversation`, a later
+  question is given the earlier answers from their pages after the access check, and
+  Post to chat refuses all of them. In a separate chat a reply to a summary follows
+  that summary. The thread says removed once the summary's 30 days are over.
 - One question runs at a time per person and conversation, so two conversations
   answer side by side, in at most three at once, the main chat included. A send to
   a fourth gets the 503 `busy` before anything is taken from the day. Daily requests and all other limits count per person.
