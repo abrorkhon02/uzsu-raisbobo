@@ -32,7 +32,7 @@ const register = (dailyRequests = 2): AccessRegister => ({
 const EXEC = TG.bek.id;
 const MEMBER = TG.stranger.id;
 /** Plain members with no other role in the tests. */
-const CROWD = [9101, 9102, 9103, 9104];
+const CROWD = [9101, 9102, 9103, 9104, 9105, 9106, 9107, 9108];
 const OUTSIDER = 9199;
 
 const MB = 1024 * 1024;
@@ -211,6 +211,15 @@ describe('sending a recording', () => {
     expect(ear.heard).toEqual([]);
   });
 
+  it('refuses first bytes of another type in a recording under 12 bytes', async () => {
+    const ear = stt();
+
+    const res = await speak(await start(ear.transcribe), MEMBER, Buffer.from('OggS short'));
+
+    expect(outcome(res)).toEqual([400, { state: 'bad_request' }]);
+    expect(ear.heard).toEqual([]);
+  });
+
   it('refuses wrong first bytes while the rest is still on its way', async () => {
     const started = await start(stt().transcribe);
 
@@ -377,12 +386,15 @@ describe('a transcript waiting for its send', () => {
     expect(outcome(await send(started, MEMBER))).toEqual(GONE);
   });
 
-  it('is not asked for a person who lost access after it was heard', async () => {
+  it('is neither stored nor asked for a person who lost access after it was heard', async () => {
     const started = await start(stt().transcribe);
     await speak(started, MEMBER);
     started.h.tg.setStatus(MEMBERS, MEMBER, 'left');
+    const before = started.h.storeCalls.length;
 
     expect(outcome(await send(started, MEMBER))).toEqual(REFUSED);
+    // A question row written and taken back again would leave no other trace than the message id it used up.
+    expect(started.h.storeCalls.slice(before)).not.toContain('allocateChatMessageId');
     expect(started.h.model.requests).toHaveLength(0);
   });
 
@@ -594,16 +606,16 @@ describe('recordings at the same time', () => {
     expect(outcome(await speak(started, MEMBER, WEBM, as('client-0002')))).toEqual(HEARD);
   });
 
-  it('are four for everyone', async () => {
+  it('are eight for everyone', async () => {
     const ear = slowStt();
     const started = await start(ear.transcribe);
-    const four = CROWD.map((userId) => speak(started, userId));
-    await vi.waitFor(() => expect(ear.heard).toHaveLength(4));
+    const eight = CROWD.map((userId) => speak(started, userId));
+    await vi.waitFor(() => expect(ear.heard).toHaveLength(8));
 
     expect(outcome(await speak(started, MEMBER))).toEqual(BUSY);
 
     ear.finish();
-    expect((await Promise.all(four)).map(outcome)).toEqual([HEARD, HEARD, HEARD, HEARD]);
+    expect((await Promise.all(eight)).map(outcome)).toEqual([HEARD, HEARD, HEARD, HEARD, HEARD, HEARD, HEARD, HEARD]);
   });
 
   it('make room when a page leaves while its recording arrives, and that costs no request', async () => {
@@ -635,7 +647,8 @@ describe('what stays of a recording', () => {
 
     for (const userId of CROWD) expect(outcome(await speak(started, userId, audio))).toEqual(HEARD);
 
-    expect(inMemory() - before).toBeLessThan(6 * MB);
+    // The buffer of the last answered request can outlive its answer for a moment.
+    await vi.waitFor(() => expect(inMemory() - before).toBeLessThan(6 * MB));
   });
 
   it('in the logs is its size, length and refusal, never the words, the sign-in or the client id', async () => {
