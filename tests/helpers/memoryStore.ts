@@ -754,14 +754,22 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     return Promise.resolve(this.deleteWithThreads(userId, [id], id, now) > 0);
   }
 
+  conversationDeleted(userId: number, id: string): Promise<boolean> {
+    const row = this.conversations.get(id);
+    return Promise.resolve(row !== undefined && row.userId === userId && row.deletedAt !== null);
+  }
+
   restoreConversation(userId: number, id: string, deletedAfter: Date): Promise<boolean> {
+    const root = this.conversations.get(id);
+    const above = [root?.parentConversationId, this.answerPages.get(root?.originPageId ?? '')?.conversationId];
+    if (above.some((each) => (this.conversations.get(each ?? '')?.deletedAt ?? null) !== null)) return Promise.resolve(false);
     const rows = [...this.conversations.values()].filter((row) => row.userId === userId && row.deletedWith === id && row.deletedAt! > deletedAfter);
     for (const row of rows) Object.assign(row, { deletedAt: null, deletedWith: null });
     return Promise.resolve(rows.length > 0);
   }
 
   private startedAThread(page: AnswerPage): boolean {
-    return [...this.conversations.values()].some((row) => row.userId === page.askerId && row.originPageId === page.id);
+    return [...this.conversations.values()].some((row) => row.originPageId === page.id);
   }
 
   private deletePages(which: (page: AnswerPage) => boolean, now: Date): number {
@@ -1881,11 +1889,11 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     return Promise.resolve();
   }
 
-  getAnswerPage(id: string): Promise<AnswerPage | null> {
+  getAnswerPage(id: string, readerId?: number): Promise<AnswerPage | null> {
     const page = this.answerPages.get(id);
     if (page === undefined) return Promise.resolve(null);
     const { conversationId: _conversationId, ...shown } = structuredClone(page);
-    const dates = [...this.conversations.values()].filter((row) => row.userId === page.askerId && row.originPageId === id && row.deletedAt === null).map((row) => row.lastMessageAt.getTime());
+    const dates = [...this.conversations.values()].filter((row) => row.userId === readerId && row.originPageId === id && row.deletedAt === null).map((row) => row.lastMessageAt.getTime());
     return Promise.resolve({ ...shown, ...(dates.length === 0 ? {} : { threadAt: new Date(Math.max(...dates)) }) });
   }
 

@@ -56,6 +56,8 @@ export const REACT_LIMIT = 60;
 export const UPLOAD_LIMIT = 30;
 /** Recordings one person may send within LIMIT_WINDOW_MS, refused and repeated ones included. */
 export const VOICE_LIMIT = 30;
+/** Conversations of one person, the main chat included, in which a turn may run at once. */
+export const RUNNING_MAX = 3;
 const LIMIT_WINDOW_MS = 10 * 60 * 1000;
 /** How long, and for how many rows, the history can say which send a row came from: a phone may lose a reply and return hours later. */
 const ORIGIN_MS = 24 * 60 * 60 * 1000;
@@ -192,6 +194,30 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     origins.set(`${userId}:${messageId}`, { at, clientId });
   };
 
+  /** The conversation of every send whose turn has not ended, by person. */
+  const running = new Map<number, ConversationId[]>();
+  /**
+   * Whether a turn in this conversation would be one more than a person may have running. One in a conversation already
+   * busy waits for the turn there and adds none. The main chat is busy with a turn from Telegram too.
+   */
+  const crowded = (userId: number, conversationId: ConversationId): boolean => {
+    const busy = new Set(running.get(userId));
+    if (answer.lock.busy(privateTurnKey(userId, null))) busy.add(null);
+    return !busy.has(conversationId) && busy.size >= RUNNING_MAX;
+  };
+  /** Counts a turn until `ended` settles. */
+  const countRunning = (userId: number, conversationId: ConversationId, ended: Promise<unknown>): void => {
+    const own = running.get(userId) ?? [];
+    running.set(userId, [...own, conversationId]);
+    const leave = (): void => {
+      const left = [...(running.get(userId) ?? [])];
+      left.splice(left.indexOf(conversationId), 1);
+      if (left.length === 0) running.delete(userId);
+      else running.set(userId, left);
+    };
+    ended.then(leave, leave);
+  };
+
   const calls = conversationCalls({
     answer,
     conversations,
@@ -218,6 +244,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
 
   const runSend = ({ key, userId, clientId, text, claim, held, conversationId, start, pageId, followUp, reply, voice }: Turn): Promise<AnswerTurnResult> => {
     const sent = answerTurn(answer, { userId, conversationId, ...(start === undefined ? {} : { start }), senderName: '', text, claim, files: held.files, onRow: (messageId) => cameFrom(userId, clientId, messageId), ...(voice ? { voice: true as const } : {}), ...(followUp === undefined ? {} : { followUp }), ...(reply === undefined ? {} : { reply }) });
+    countRunning(userId, conversationId, sent);
     const entry: ReplayEntry = { at: now().getTime(), claim, sent, conversationId, start, pageId, reply, voice };
     // Deleted first so the entry moves to the newest position, which the pruning relies on.
     replays.delete(key);
@@ -257,13 +284,15 @@ export function createChatApi(deps: ChatDeps): ChatApi {
   /**
    * The question of a send, or the outcome that ends it before any turn. A new question comes back at once and not as a
    * promise: the caller must record its turn before a second send of the same client id can look for it. `waitsIn` is
-   * the conversation its files and its recording were sent for.
+   * the conversation its files and its recording were sent for, `runsIn` the one its turn runs in.
    */
-  const askedBy = (userId: number, waitsIn: ConversationId, clientId: string, current: ReplayEntry | undefined, typed: string, fileIds: string[], voice: boolean): Asked | ChatOutcome | Promise<Asked | ChatOutcome> => {
+  const askedBy = (userId: number, waitsIn: ConversationId, runsIn: ConversationId, clientId: string, current: ReplayEntry | undefined, typed: string, fileIds: string[], voice: boolean): Asked | ChatOutcome | Promise<Asked | ChatOutcome> => {
     /** `otherwise`, unless the person holds no tier: then the refusal. */
     const unlessRefused = async <T>(otherwise: T): Promise<T | ChatOutcome> => ((await answer.access.tier(userId, { fresh: true })).kind === 'none' ? { kind: 'refused' } : otherwise);
     // A replay is checked at entry like a new send, before it waits on the turn it repeats.
     if (current?.sent !== undefined) return unlessRefused({ replayed: current.sent, start: current.start });
+    // Before the files are held and a request slot is taken; no await comes between this and the start of the turn.
+    if (crowded(userId, runsIn)) return unlessRefused<ChatOutcome>({ kind: 'busy' });
     const held = waiting.hold(userId, waitsIn, fileIds);
     if (held === null) return unlessRefused<ChatOutcome>({ kind: 'files_gone' });
     if (!voice) return { text: typed, claim: current?.claim ?? { counted: false }, held };
@@ -314,7 +343,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     // A retry repeats the send it retries: in another conversation, naming another page, or none where one was named, or typing what was spoken, is a different request.
     if (current !== undefined && (current.conversationId !== conversationId || current.pageId !== followedPage || current.voice !== voice || !sameReply(current.reply, reply))) return { kind: 'bad_request' };
     if (current?.removed === true) return { kind: 'refused' };
-    const found = askedBy(userId, starts ? null : conversationId, clientId, current, typed, fileIds, voice);
+    const found = askedBy(userId, starts ? null : conversationId, conversationId, clientId, current, typed, fileIds, voice);
     const asked = found instanceof Promise ? await found : found;
     if ('kind' in asked) return asked;
     const { replayed } = asked;
@@ -527,7 +556,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
 
     let page: AnswerPage | null = null;
     if (row.pageId !== undefined) {
-      page = await store.getAnswerPage(row.pageId);
+      page = await store.getAnswerPage(row.pageId, userId);
       if (page === null || page.chatId !== userId || page.askerId !== userId || pageExpired(page, now())) return { kind: 'refused' };
       if (TIER_RANK[page.requiredTier] > TIER_RANK[rank]) rank = page.requiredTier;
       if (!(await answer.memory.readsAll(userId, rank, page.sourceChatIds ?? []))) return { kind: 'refused' };
@@ -600,11 +629,17 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     },
   });
 
+  /** `sentFor`, refused as busy while no turn could run there: hearing a recording takes the request slot of its send. */
+  const spokenFor = (userId: number, value: unknown) => {
+    const { id, closed } = sentFor(userId, value);
+    return { id, closed: async () => (await closed()) ?? (crowded(userId, id) ? { kind: 'busy' as const } : null) };
+  };
+
   return {
     upload: (userId, input) => uploadCall({ access: answer.access, details: answer.details, logger: answer.logger, waiting, conversation: sentFor(userId, input.conversation), mayUpload: () => mayUpload(userId, now().getTime()) }, userId, input),
     voice: (userId, input) =>
       voiceCall(
-        { answer, voices, conversation: sentFor(userId, input.conversation), mayCall: () => mayVoice(userId, now().getTime()), isClientId: (value) => CLIENT_ID.test(value), sentClaim: (clientId) => spokenClaim(`${userId}:${clientId}`) },
+        { answer, voices, conversation: spokenFor(userId, input.conversation), mayCall: () => mayVoice(userId, now().getTime()), isClientId: (value) => CLIENT_ID.test(value), sentClaim: (clientId) => spokenClaim(`${userId}:${clientId}`) },
         userId,
         input,
       ),

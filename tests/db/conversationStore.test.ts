@@ -91,6 +91,21 @@ describe('a deleted conversation', () => {
   });
 });
 
+describe('the undo of a thread’s delete', () => {
+  it('brings nothing back while the chat it started in is being deleted', async () => {
+    await store.createConversation({ ...conversation, id: THREAD, kind: 'thread', originMessageId: 2, parentConversationId: TRIP });
+    await store.deleteConversation(AMINA, THREAD, NOW);
+    let restored: Promise<boolean> | undefined;
+    await prisma.$transaction(async (tx) => {
+      await tx.conversation.update({ where: { id: TRIP }, data: { deletedAt: NOW } });
+      restored = store.restoreConversation(AMINA, THREAD, new Date(0));
+      await Promise.race([restored, waiting(1)]);
+    });
+    expect(await restored).toBe(false);
+    expect(await store.getConversation(AMINA, THREAD)).toBeNull();
+  });
+});
+
 describe('a question of the main chat that is being removed', () => {
   it('takes no answer that was on its way', async () => {
     const answer = (messageId: number, text: string) =>

@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { TIER_RANK, type Access, type Tier } from '../access';
+import { TIER_RANK, type Access, type LookupLog, type Tier } from '../access';
 import type { GroupKind } from '../accessRegister';
 import { berlinDate, berlinDateTime, type Clock } from '../clock';
 import { isReaction, type Reaction } from '../format/reactions';
@@ -529,8 +529,8 @@ export class ChatMemory {
   }
 
   /** `MemoryAccess.readsAll`: whether an answer that drew from these chats may be shown to this person now. */
-  readsAll(personId: number, rank: AnswerRank, chatIds: readonly number[]): Promise<boolean> {
-    return this.policy.readsAll(personId, rank, chatIds);
+  readsAll(personId: number, rank: AnswerRank, chatIds: readonly number[], log?: LookupLog): Promise<boolean> {
+    return this.policy.readsAll(personId, rank, chatIds, log);
   }
 
   /**

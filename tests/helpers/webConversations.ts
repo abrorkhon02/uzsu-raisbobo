@@ -48,6 +48,7 @@ export const BOAT_ROW = 900_005;
 
 export const REFUSED = [403, { state: 'not_available' }];
 export const REMOVED = [410, { state: 'removed' }];
+export const BUSY = [503, { state: 'busy' }];
 
 let server: Started | null = null;
 
@@ -72,6 +73,13 @@ export interface Answered {
   answer: { id: number; markdown: string; pageId?: string } | null;
   notice?: string;
   conversation?: { id: string; kind: string; title: string };
+}
+
+/** From now on Telegram answers every membership lookup in this chat with an error. */
+export function failLookups(h: Harness, chatId: number, code = 500, description = 'Internal Server Error'): void {
+  h.tg.onCall = (method) => {
+    if (method === 'getChatMember') h.tg.failNext('getChatMember', code, description, chatId);
+  };
 }
 
 /** The body of a send that went through. */

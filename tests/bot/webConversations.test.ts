@@ -7,7 +7,7 @@ import { text, tool } from '../helpers/fakeModel';
 import { GROUP_ID, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
 import type { MemoryStore } from '../helpers/memoryStore';
 import { privateText } from '../helpers/telegram';
-import { MEMBERS, AMINA, BEK, MEMBER, TRIP, BOAT, BEKS, GONE, UNKNOWN, PAGE_ID, DAY, MAIN_ROW, TRIP_ROW, BOAT_ROW, REFUSED, REMOVED, start, outcome, call, ask, type Answered, answered, started, textsIn, raw, uploaded, speak, heard, exchange, seed, remove, conversations, conversation, page, given, slow } from '../helpers/webConversations';
+import { MEMBERS, AMINA, BEK, MEMBER, TRIP, BOAT, BEKS, GONE, UNKNOWN, PAGE_ID, DAY, MAIN_ROW, TRIP_ROW, BOAT_ROW, REFUSED, REMOVED, BUSY, failLookups, register, start, outcome, call, ask, type Answered, answered, started, textsIn, raw, uploaded, speak, heard, exchange, seed, remove, conversations, conversation, page, given, slow } from '../helpers/webConversations';
 
 // The separate conversations of the web chat, over its HTTP routes: which one a call reaches, how one is started, what a
 // thread reads, and two of them at once.
@@ -268,6 +268,22 @@ describe('a new chat', () => {
       expect(await conversations(s.h)).toBe(0);
     });
 
+    it('failed, and is still being answered until it is taken back', async () => {
+      const s = await start();
+      s.h.model.script(text('Two events, then.'));
+      s.h.onStore('allocateChatMessageId', (n) => {
+        if (n === 2) throw new Error('store unavailable');
+      });
+      let state: unknown;
+      s.h.onStore('discardEmptyConversation', async () => {
+        const [left] = await s.h.rawStore.listConversations(AMINA, 10);
+        state = JSON.parse((await call(s, 'changes', { conversation: left!.id })).body);
+      });
+      expect((await ask(s, 'plan January', { new: 'chat' })).status).toBe(500);
+      expect(state).toMatchObject({ answering: true });
+      expect(await conversations(s.h)).toBe(0);
+    });
+
     it('could not store its question', async () => {
       const s = await start();
       s.h.failStore('createConversation');
@@ -327,6 +343,20 @@ describe('the same client id again', () => {
     await remove(s.h, id);
     s.h.now.value = new Date(s.h.now.value.getTime() + minutes * 60_000);
     expect(outcome(await ask(s, 'plan January', { new: 'chat' }))).toEqual(REFUSED);
+    expect(s.h.model.requests).toHaveLength(1);
+  });
+
+  it.each([
+    ['page', (s: Started) => s.h.rawStore.deleteAnswerPage(PAGE_ID)],
+    ['conversation', (s: Started, id: string) => call(s, 'delete', { conversation: id })],
+  ] as [string, (s: Started, id: string) => Promise<unknown>][])('asks no model for a thread whose %s was deleted, once its first result is no longer held', async (_name, take) => {
+    const s = await start();
+    await s.h.rawStore.createAnswerPage(page(s.h));
+    s.h.model.script(text('Nilufar.'), text('never asked'));
+    const { id } = await started(s, 'who at night?', { new: 'thread', pageId: PAGE_ID });
+    s.h.now.value = new Date(s.h.now.value.getTime() + 11 * 60_000);
+    await take(s, id);
+    expect(outcome(await ask(s, 'who at night?', { new: 'thread', pageId: PAGE_ID }))).toEqual(REFUSED);
     expect(s.h.model.requests).toHaveLength(1);
   });
 
@@ -419,6 +449,75 @@ describe('two questions of one person at once', () => {
     await sent;
   });
 
+  describe('are at most three', () => {
+    const four = { ...register, members: { dailyRequests: 4, maxAnswerTokens: 400 } };
+    /** Three questions of a member being answered: one in the main chat, two in chats of their own. */
+    async function three(s: Started): Promise<{ sent: Promise<Raw>[]; finish: () => void }> {
+      const { step, finish } = slow('Fine.');
+      s.h.model.script(step, step, step, text('Fourth.'), text('Fifth.'));
+      const sent = [{}, { new: 'chat' }, { new: 'chat' }].map((body, index) => ask(s, `question ${index}`, { ...body, clientId: `running-${index}` }, MEMBER));
+      await vi.waitFor(() => expect(s.h.model.requests).toHaveLength(3));
+      return { sent, finish };
+    }
+
+    it('and a fourth is busy, takes no request slot and is answered once one has ended', async () => {
+      const s = await start({ register: four });
+      const { sent, finish } = await three(s);
+      const fourth = (): Promise<Raw> => ask(s, 'and this?', { new: 'chat', clientId: 'client-0004' }, MEMBER);
+      expect(outcome(await fourth())).toEqual(BUSY);
+      expect(s.h.model.requests).toHaveLength(3);
+      expect(await conversations(s.h)).toBe(2);
+      finish();
+      (await Promise.all(sent)).map(answered);
+      expect(answered(await fourth()).answer?.markdown).toBe('Fourth.');
+      expect(answered(await ask(s, 'one more?', { new: 'chat', clientId: 'client-0005' }, MEMBER)).notice).toBe('limit');
+    });
+
+    it('and one more in a conversation that is busy waits there', async () => {
+      const s = await start({ register: four });
+      const { sent, finish } = await three(s);
+      const waits = ask(s, 'and this?', { clientId: 'client-0004' }, MEMBER);
+      finish();
+      await Promise.all(sent);
+      expect(answered(await waits).answer?.markdown).toBe('Fourth.');
+    });
+
+    it('and none of another person is held up by them', async () => {
+      const s = await start({ register: four });
+      const { sent, finish } = await three(s);
+      expect(answered(await ask(s, 'and this?', { new: 'chat' })).answer?.markdown).toBe('Fourth.');
+      finish();
+      await Promise.all(sent);
+    });
+
+    it('and a recording for a fourth is busy before it is heard', async () => {
+      const transcribe = vi.fn(heard('and this?').transcribe);
+      const s = await start({ transcribe });
+      await seed(s.h);
+      const { step, finish } = slow('Fine.');
+      s.h.model.script(step, step, step);
+      const sent = [{ conversation: BOAT }, { new: 'chat' }, { new: 'chat' }].map((body, index) => ask(s, `question ${index}`, { ...body, clientId: `running-${index}` }));
+      await vi.waitFor(() => expect(s.h.model.requests).toHaveLength(3));
+      expect(outcome(await speak(s, { 'x-conversation': TRIP }))).toEqual(BUSY);
+      expect(transcribe).not.toHaveBeenCalled();
+      finish();
+      await Promise.all(sent);
+    });
+
+    it('with one from Telegram counted as the main chat', async () => {
+      const s = await start();
+      await seed(s.h);
+      const { step, finish } = slow('Fine.');
+      s.h.model.script(step, step, step, text('never asked'));
+      const telegram = s.h.send(privateText(TG.amina, 'and here?'));
+      const sent = [TRIP, BOAT].map((id) => ask(s, 'how?', { conversation: id, clientId: `running-${id.slice(0, 4)}` }));
+      await vi.waitFor(() => expect(s.h.model.requests).toHaveLength(3));
+      expect(outcome(await ask(s, 'and this?', { new: 'chat' }))).toEqual(BUSY);
+      finish();
+      await Promise.all([telegram, ...sent]);
+    });
+  });
+
   it('count together against the daily limit', async () => {
     const s = await start();
     s.h.model.repeat(text('Fine.'));
@@ -497,16 +596,33 @@ describe('a thread from a full answer', () => {
 
   it.each([
     ['another person’s', { chatId: BEK, askerId: BEK }],
-    ['another person’s, posted to a group of the asker', { chatId: GROUP_ID, askerId: BEK, posted: true }],
+    ['another person’s in a group, not posted there', { chatId: GROUP_ID, askerId: BEK }],
+    ['posted to a group the reader is not in', { chatId: MEMBERS, askerId: BEK, posted: true, requiredTier: 'member' }],
+    ['posted to a group and above the reader’s rank there', { chatId: GROUP_ID, askerId: BEK, posted: true }, MEMBER],
     ['expired', { createdAt: new Date(0) }],
     ['drawn from a chat the asker is not in', { sourceChatIds: [MEMBERS] }],
-  ] as [string, Partial<AnswerPage>][])('is not started from a page that is %s', async (_name, over) => {
+  ] as [string, Partial<AnswerPage>, number?][])('is not started from a page that is %s', async (_name, over, reader = AMINA) => {
     const s = await start();
     s.h.tg.setStatus(MEMBERS, AMINA, 'left');
+    s.h.tg.setStatus(GROUP_ID, MEMBER, 'member');
     await s.h.rawStore.createAnswerPage(page(s.h, over));
-    expect(outcome(await ask(s, 'who at night?', { new: 'thread', pageId: PAGE_ID }))).toEqual(REFUSED);
+    expect(outcome(await ask(s, 'who at night?', { new: 'thread', pageId: PAGE_ID }, reader))).toEqual(REFUSED);
     expect(s.h.model.requests).toEqual([]);
     expect(await conversations(s.h)).toBe(0);
+  });
+
+  it('is started by a reader of a posted page as their own, and closes to them once they leave its group', async () => {
+    const s = await start();
+    for (const id of [AMINA, BEK]) s.h.tg.setStatus(MEMBERS, id, 'member');
+    await s.h.rawStore.createAnswerPage(page(s.h, { chatId: MEMBERS, askerId: BEK, posted: true, requiredTier: 'member' }));
+    s.h.model.script(text('Nilufar.'), text('Otabek.'), text('never asked'));
+    const { id } = await thread(s);
+    answered(await ask(s, 'and by day?', { conversation: id, clientId: 'client-0002' }));
+    expect(await textsIn(s, id)).toEqual(['who at night?', 'Nilufar.', 'and by day?', 'Otabek.']);
+    expect(outcome(await call(s, 'history', { conversation: id }, BEK))).toEqual(REFUSED);
+    s.h.tg.setStatus(MEMBERS, AMINA, 'left');
+    expect(outcome(await ask(s, 'and at noon?', { conversation: id, clientId: 'client-0003' }))).toEqual(REMOVED);
+    expect(s.h.model.requests).toHaveLength(2);
   });
 
   it('is not there after its page closed while the model worked', async () => {
@@ -540,6 +656,25 @@ describe('a thread from a full answer', () => {
       expect(outcome(await ask(s, 'and by day?', { conversation: id, clientId: 'client-0002' }))).toEqual(REMOVED);
       expect(outcome(await call(s, 'history', { conversation: id }))).toEqual(REMOVED);
       expect(s.h.model.requests).toHaveLength(1);
+    });
+
+    it.each([
+      ['a group it was drawn from', { sourceChatIds: [MEMBERS] }],
+      ['the group it was posted to', { chatId: MEMBERS, askerId: BEK, posted: true, requiredTier: 'member' }],
+    ] as [string, Partial<AnswerPage>][])('is busy, not removed, while the lookup in %s fails, and opens after it', async (_name, over) => {
+      const { s, id } = await closed(over, (h) => failLookups(h, MEMBERS));
+      expect(outcome(await call(s, 'history', { conversation: id }))).toEqual(BUSY);
+      expect(outcome(await ask(s, 'and by day?', { conversation: id, clientId: 'client-0002' }))).toEqual(BUSY);
+      expect(outcome(await ask(s, 'since when?', { new: 'thread', pageId: PAGE_ID, clientId: 'client-0003' }))).toEqual(BUSY);
+      expect(s.h.model.requests).toHaveLength(1);
+      s.h.tg.onCall = null;
+      s.h.tg.clearFailures();
+      expect(await textsIn(s, id)).toEqual(['who at night?', 'Nilufar.']);
+    });
+
+    it('is removed when Telegram answers that Rais is not in the group it was drawn from', async () => {
+      const { s, id } = await closed({ sourceChatIds: [MEMBERS] }, (h) => failLookups(h, MEMBERS, 400, 'Bad Request: chat not found'));
+      expect(outcome(await call(s, 'history', { conversation: id }))).toEqual(REMOVED);
     });
 
     it('neither posts nor replays what it answered', async () => {
@@ -620,6 +755,15 @@ describe('a thread from a short answer', () => {
     await seed(s.h);
     await s.h.rawStore.createAnswerPage(page(s.h));
     expect(outcome(await ask(s, 'and back?', { new: 'thread', messageId: MAIN_ROW + 1, pageId: PAGE_ID }))).toEqual(REFUSED);
+  });
+
+  it('is busy, not removed, when one lookup of the person’s tier fails', async () => {
+    const s = await start();
+    await seed(s.h);
+    s.h.model.script(text('At noon.'));
+    const { id } = await started(s, 'when?', { new: 'thread', messageId: MAIN_ROW + 1 });
+    s.h.tg.failNext('getChatMember', 500, 'Internal Server Error', GROUP_ID);
+    expect(outcome(await ask(s, 'and back?', { conversation: id, clientId: 'client-0002' }))).toEqual(BUSY);
   });
 
   it('closes once that answer is gone', async () => {

@@ -910,11 +910,25 @@ export class PrismaStore extends PrismaReminderStore implements Store {
     return this.prisma.$transaction(async (tx) => (await deleteWithThreads(tx, userId, [id], id, now)) > 0);
   }
 
-  async restoreConversation(userId: number, id: string, deletedAfter: Date): Promise<boolean> {
-    const restored = await this.prisma.$executeRaw`
-      UPDATE "conversations" SET "deleted_at" = NULL, "deleted_with" = NULL
-      WHERE "user_id" = ${BigInt(userId)} AND "deleted_with" = ${id}::uuid AND "deleted_at" > ${deletedAfter}`;
-    return restored > 0;
+  async conversationDeleted(userId: number, id: string): Promise<boolean> {
+    return (await this.prisma.conversation.count({ where: { id, userId: BigInt(userId), deletedAt: { not: null } } })) > 0;
+  }
+
+  restoreConversation(userId: number, id: string, deletedAfter: Date): Promise<boolean> {
+    return this.prisma.$transaction(async (tx) => {
+      // Held until the commit, so a delete of the chat above comes wholly before this and is seen, or after it and takes the thread.
+      const above = await tx.$queryRaw<{ deleted: boolean }[]>`
+        SELECT a."deleted_at" IS NOT NULL AS "deleted" FROM "conversations" a
+        WHERE a."user_id" = ${BigInt(userId)} AND a."id" IN (
+          SELECT c."parent_conversation_id" FROM "conversations" c WHERE c."id" = ${id}::uuid
+          UNION ALL SELECT p."conversation_id" FROM "conversations" c JOIN "answer_pages" p ON p."id" = c."origin_page_id" WHERE c."id" = ${id}::uuid)
+        ORDER BY a."id" FOR SHARE`;
+      if (above.some((row) => row.deleted)) return false;
+      const restored = await tx.$executeRaw`
+        UPDATE "conversations" SET "deleted_at" = NULL, "deleted_with" = NULL
+        WHERE "user_id" = ${BigInt(userId)} AND "deleted_with" = ${id}::uuid AND "deleted_at" > ${deletedAfter}`;
+      return restored > 0;
+    });
   }
 
   purgeConversations({ deletedUpTo, idleUpTo, now }: ConversationPurge): Promise<PurgedConversations> {
@@ -1674,10 +1688,10 @@ export class PrismaStore extends PrismaReminderStore implements Store {
         ${page.sourceChatIds === undefined ? null : page.sourceChatIds.map((id) => BigInt(id))}::bigint[], ${page.conversationId ?? null}::uuid)`;
   }
 
-  async getAnswerPage(id: string): Promise<AnswerPage | null> {
+  async getAnswerPage(id: string, readerId?: number): Promise<AnswerPage | null> {
     const rows = await this.prisma.$queryRaw<AnswerPageRow[]>`
       SELECT "id", "chat_id", "asker_id", "thread_id", "required_tier", "posted", "question", "markdown", "created_at", "source_chat_ids",
-        (SELECT max(c."last_message_at") FROM "conversations" c WHERE c."user_id" = p."asker_id" AND c."origin_page_id" = p."id" AND c."deleted_at" IS NULL) AS "thread_at"
+        (SELECT max(c."last_message_at") FROM "conversations" c WHERE c."user_id" = ${readerId === undefined ? null : BigInt(readerId)}::bigint AND c."origin_page_id" = p."id" AND c."deleted_at" IS NULL) AS "thread_at"
       FROM "answer_pages" p WHERE "id" = ${id}`;
     const row = rows[0];
     if (row === undefined) return null;
@@ -2176,8 +2190,8 @@ function inConversation(chatId: number, conversationId: ConversationId, alias = 
   return conversationIs(rowConversation(chatId, conversationId), alias);
 }
 
-/** Whether a conversation, a deleted one still open to an undo included, started from the page `p`. */
-const STARTED_A_THREAD = Prisma.sql`EXISTS (SELECT 1 FROM "conversations" c WHERE c."user_id" = p."asker_id" AND c."origin_page_id" = p."id")`;
+/** Whether a conversation of anybody, a deleted one still open to an undo included, started from the page `p`. */
+const STARTED_A_THREAD = Prisma.sql`EXISTS (SELECT 1 FROM "conversations" c WHERE c."origin_page_id" = p."id")`;
 
 /** Deletes the pages `p` the condition names and leaves a tombstone of each; the count. */
 async function deletePages(tx: Prisma.TransactionClient, which: Prisma.Sql, now: Date): Promise<number> {

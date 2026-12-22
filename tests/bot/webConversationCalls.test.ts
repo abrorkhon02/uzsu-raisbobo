@@ -5,7 +5,7 @@ import type { ConversationId } from '../../src/store/types';
 import type { Started } from '../helpers/chatWeb';
 import { text, tool } from '../helpers/fakeModel';
 import { GROUP_ID, type Harness } from '../helpers/harness';
-import { AMINA, answered, ask, BEK, BEKS, BOAT, BOAT_ROW, call, chat, DAY, exchange, GONE, MAIN_ROW, MEMBER, MEMBERS, outcome, page, PAGE_ID, REFUSED, seed, slow, start, textsIn, TRIP, TRIP_ROW, UNKNOWN } from '../helpers/webConversations';
+import { AMINA, answered, ask, BEK, BEKS, BOAT, BOAT_ROW, call, chat, DAY, exchange, GONE, MAIN_ROW, MEMBER, MEMBERS, outcome, page, PAGE_ID, REFUSED, REMOVED, seed, slow, start, textsIn, TRIP, TRIP_ROW, UNKNOWN } from '../helpers/webConversations';
 
 // The calls that keep a person's conversations, over their HTTP routes: the list, a title, delete and its undo, the
 // removal of one message, and what the purges take. Conversations, rows and pages are seeded as a turn stores them.
@@ -370,6 +370,22 @@ describe('a deleted conversation', () => {
     expect(await textsIn(s, TRIP)).toEqual(['ferry trip question', 'ferry trip answer', 'when?', 'At noon.']);
   });
 
+  it.each([
+    ['started in', THREAD],
+    ['took its page from', FROM_PAGE],
+  ])('that is a thread does not come back while the chat it %s is deleted too, and does after that one', async (_name, id) => {
+    const s = await start();
+    await seedThreads(s.h);
+    await call(s, 'delete', { conversation: id });
+    pass(s.h, MINUTE);
+    await call(s, 'delete', { conversation: TRIP });
+    expect(outcome(await call(s, 'restore', { conversation: id }))).toEqual(REFUSED);
+    expect(await listed(s)).toEqual([BOAT]);
+    expect((await call(s, 'restore', { conversation: TRIP })).status).toBe(200);
+    expect((await call(s, 'restore', { conversation: id })).status).toBe(200);
+    expect(await listed(s)).toContain(id);
+  });
+
   it('starts no thread from an answer in it', async () => {
     const s = await start();
     await seedThreads(s.h);
@@ -492,6 +508,18 @@ describe('a removed message', () => {
     expect(await textsIn(s, TRIP)).toEqual(['ferry trip question']);
   });
 
+  it('that is an answer takes its page from a reader’s thread too, which then says so', async () => {
+    const s = await start();
+    s.h.tg.setStatus(MEMBERS, AMINA, 'member');
+    await s.h.rawStore.createAnswerPage(page(s.h, { chatId: MEMBERS, askerId: BEK, posted: true, requiredTier: 'member' }));
+    await exchange(s.h, null, MAIN_ROW, 'keeper', BEK, { pageId: PAGE_ID });
+    await thread(s.h, FROM_PAGE, 'Day keeper', { pageId: PAGE_ID });
+    expect((await call(s, 'history', { conversation: FROM_PAGE })).status).toBe(200);
+    expect((await call(s, 'remove', { message: MAIN_ROW + 1 }, BEK)).status).toBe(200);
+    expect(outcome(await call(s, 'history', { conversation: FROM_PAGE }))).toEqual(REMOVED);
+    expect(await listed(s)).toEqual([FROM_PAGE]);
+  });
+
   it('that is a short answer takes the threads from it', async () => {
     const s = await start();
     await seedThreads(s.h);
@@ -518,6 +546,16 @@ describe('a removed message', () => {
     await seed(s.h);
     expect(outcome(await call(s, 'remove', body))).toEqual(REFUSED);
     expect([...(await textsIn(s, null)), ...(await textsIn(s, TRIP)), ...(await textsIn(s, BOAT))]).toHaveLength(6);
+  });
+
+  it.each([
+    ['another chat', BOAT_ROW],
+    ['the main chat', MAIN_ROW],
+  ])('is not found by the store in a chat when it is one of %s', async (_name, message) => {
+    const s = await start();
+    await seed(s.h);
+    expect(await s.h.rawStore.removeChatMessage(AMINA, TRIP, message, s.h.now.value)).toBeNull();
+    expect(await stored(s.h, message === MAIN_ROW ? null : BOAT, message)).toBe(message === MAIN_ROW ? 'ferry main question' : 'ferry boat question');
   });
 
   it.each([['a word', 'x'], ['missing', undefined], ['a fraction', 1.5]])('named by %s is a bad request', async (_name, message) => {
@@ -554,6 +592,23 @@ describe('a removed message', () => {
       expect(s.h.model.requests).toHaveLength(1);
     });
 
+    it('that failed is not asked again by a retry after its question was removed', async () => {
+      const s = await start();
+      await chat(s.h, TRIP, AMINA, 'Harbour trip');
+      s.h.model.script(text('never stored'), text('never asked'));
+      // The first id is the question's, the second the answer's.
+      s.h.onStore('allocateChatMessageId', (n) => {
+        if (n === 2) throw new Error('store unavailable');
+      });
+      expect((await ask(s, 'when?', { conversation: TRIP })).status).toBe(500);
+      const { rows } = JSON.parse((await call(s, 'history', { conversation: TRIP })).body) as { rows: { id: number; markdown: string }[] };
+      expect(rows.map((row) => row.markdown)).toEqual(['when?']);
+      expect((await call(s, 'remove', { conversation: TRIP, message: rows[0]!.id })).status).toBe(200);
+      expect(outcome(await ask(s, 'when?', { conversation: TRIP }))).toEqual(REFUSED);
+      expect(s.h.model.requests).toHaveLength(1);
+      expect(await textsIn(s, TRIP)).toEqual([]);
+    });
+
     it.each(['question', 'answer'] as const)('does not come back by a retry after its %s was removed', async (part) => {
       const s = await start();
       await chat(s.h, TRIP, AMINA, 'Harbour trip');
@@ -571,8 +626,8 @@ describe('the title of a chat', () => {
   const FIRST = 900_021;
   const SECOND = 900_023;
   /** A chat titled from its first question, with a second one after it. */
-  async function titled(s: Started): Promise<void> {
-    await chat(s.h, TRIP, AMINA, 'ferry first question');
+  async function titled(s: Started, title = 'ferry first question'): Promise<void> {
+    await chat(s.h, TRIP, AMINA, title);
     await exchange(s.h, TRIP, FIRST, 'ferry first');
     pass(s.h, MINUTE);
     await exchange(s.h, TRIP, SECOND, 'ferry second');
@@ -602,10 +657,11 @@ describe('the title of a chat', () => {
 
   it('stays when a later question or an answer is removed', async () => {
     const s = await start();
-    await titled(s);
+    // Not what its first question would give, so a title made anew shows.
+    await titled(s, 'Ferry times');
     await call(s, 'remove', { conversation: TRIP, message: SECOND });
     await call(s, 'remove', { conversation: TRIP, message: FIRST + 1 });
-    expect(await titleOf(s, TRIP)).toBe('ferry first question');
+    expect(await titleOf(s, TRIP)).toBe('Ferry times');
   });
 
   async function emptied(s: Started): Promise<void> {
@@ -731,6 +787,8 @@ describe('what the purges keep and take', () => {
     for (const id of [THREAD, NESTED, TRIP]) await s.h.rawStore.touchConversation(AMINA, id, s.h.now.value);
     await s.h.app.memory.purge();
     expect(await textsIn(s, NESTED)).toEqual(['lamp question', 'lamp answer']);
+    s.h.model.script(text('Whale oil.'));
+    expect(answered(await ask(s, 'which oil?', { conversation: NESTED })).answer?.markdown).toBe('Whale oil.');
   });
 
   it('leaves a thread its page when the chat of that page goes by age', async () => {
@@ -766,6 +824,34 @@ describe('what the purges keep and take', () => {
       const s = await start();
       await old(s, [MEMBERS]);
       expect((await call(s, 'history', { conversation: FROM_PAGE })).status).toBe(410);
+      await purgePages(s.h);
+      expect(await kept(s.h)).toBe(false);
+    });
+
+    /** A page Bek posted to the members group 31 days ago, and Amina's own thread from it. */
+    async function readers(s: Started, sourceChatIds?: number[]): Promise<void> {
+      for (const id of [AMINA, BEK]) s.h.tg.setStatus(MEMBERS, id, 'member');
+      await s.h.rawStore.createAnswerPage(page(s.h, { chatId: MEMBERS, askerId: BEK, posted: true, requiredTier: 'member', createdAt: ago(s.h, 31 * DAY), ...(sourceChatIds === undefined ? {} : { sourceChatIds }) }));
+      await thread(s.h, FROM_PAGE, 'Day keeper', { pageId: PAGE_ID });
+    }
+
+    it('keeps a posted one with the living thread of a reader, open to that reader alone', async () => {
+      const s = await start();
+      await readers(s);
+      await purgePages(s.h);
+      expect((await call(s, 'history', { conversation: FROM_PAGE })).status).toBe(200);
+      expect(outcome(await ask(s, 'who by day?', { new: 'thread', pageId: PAGE_ID }, BEK))).toEqual(REFUSED);
+      await call(s, 'delete', { conversation: FROM_PAGE });
+      pass(s.h, 60 * MINUTE);
+      await s.h.app.memory.sweepDeleted();
+      await purgePages(s.h);
+      expect(await kept(s.h)).toBe(false);
+    });
+
+    it('takes a posted one drawn from other chats, whatever thread a reader has', async () => {
+      const s = await start();
+      await readers(s, [MEMBERS]);
+      expect(outcome(await call(s, 'history', { conversation: FROM_PAGE }))).toEqual(REMOVED);
       await purgePages(s.h);
       expect(await kept(s.h)).toBe(false);
     });

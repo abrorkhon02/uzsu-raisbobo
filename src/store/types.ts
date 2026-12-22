@@ -828,7 +828,7 @@ export interface AnswerPage {
   sourceChatIds?: readonly number[];
   /** The conversation whose answer it holds; absent for the main chat and groups. Set by writes, left out by reads. */
   conversationId?: string;
-  /** Set by reads: the newest last message date of the asker's standing threads that started from the page. */
+  /** Set by a read for a reader: the newest last message date of that reader's own standing threads that started from the page. */
   threadAt?: Date;
   createdAt: Date;
 }
@@ -1089,7 +1089,12 @@ export interface Store extends ReminderStore {
   renameConversation(userId: number, id: string, title: string): Promise<boolean>;
   /** Deletes the person's conversation and every thread under it, in one transaction, for `restoreConversation` to undo. False when there is none. */
   deleteConversation(userId: number, id: string, now: Date): Promise<boolean>;
-  /** Brings back exactly what the delete of this conversation took, when that was after `deletedAfter`. False when there is no such delete. */
+  /** Whether the person's conversation is deleted and not yet gone for good; one that never was is not. */
+  conversationDeleted(userId: number, id: string): Promise<boolean>;
+  /**
+   * Brings back exactly what the delete of this conversation took, when that was after `deletedAfter`. False when there is
+   * no such delete, or when the conversation the thread started in, or its page belongs to, is deleted by now.
+   */
   restoreConversation(userId: number, id: string, deletedAfter: Date): Promise<boolean>;
   /**
    * Removes conversations for good, with their messages and the pages of their answers. A page a remaining thread
@@ -1354,7 +1359,8 @@ export interface Store extends ReminderStore {
   pruneCalendarMeetings(before: Date): Promise<number>;
   /** Stores a new answer page; rejects when the id is taken. */
   createAnswerPage(page: AnswerPage): Promise<void>;
-  getAnswerPage(id: string): Promise<AnswerPage | null>;
+  /** The page; `threadAt` is that of the reader named. */
+  getAnswerPage(id: string, readerId?: number): Promise<AnswerPage | null>;
   /** Deletes a page no one was given a link to (a post that did not go out); leaves no tombstone. */
   deleteAnswerPage(id: string): Promise<void>;
   /** The record of a deleted page, or null when the id was never deleted or its record is gone. */

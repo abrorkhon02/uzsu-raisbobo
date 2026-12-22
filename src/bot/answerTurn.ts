@@ -183,8 +183,9 @@ export async function answerTurn(deps: AnswerTurnDeps, input: AnswerTurnInput): 
   };
   try {
     return await deps.lock.run(privateTurnKey(input.userId, input.conversationId), async () => {
-      // The conversation may have been deleted while the question waited for the turn before it.
-      if (input.start === undefined && !(await conversationStands(deps, input))) return { kind: 'refused' } as const;
+      // The conversation may have been deleted while the question waited for the turn before it, or since the first send that
+      // started it and is now repeated.
+      if (!(await conversationOpen(deps, input))) return { kind: 'refused' } as const;
       // A follow-up is admitted under the lock, before a slot, a stored row or a model call: the page must still open for
       // the asker, and only then is the tier read that the path, quota and rank follow; it must hold the page's tier. No
       // access read comes after it before the slot and the model call.
@@ -197,12 +198,17 @@ export async function answerTurn(deps: AnswerTurnDeps, input: AnswerTurnInput): 
         rank = pathRank(path);
       }
       if (await deps.details.owes(input.userId)) return { kind: 'details', rank };
-      return runTurn(deps, { ...input, onRow }, path, rank);
+      try {
+        return await runTurn(deps, { ...input, onRow }, path, rank);
+      } catch (error) {
+        // Still under the lock: a question that waits for this one finds the conversation it started gone, never half gone.
+        if (input.start !== undefined && questionId !== undefined) {
+          await withdraw(deps, input, questionId).catch((failure: unknown) => logError(deps.logger, failure, 'conversation_not_withdrawn'));
+        }
+        throw error;
+      }
     });
   } catch (error) {
-    if (input.start !== undefined && questionId !== undefined) {
-      await withdraw(deps, input, questionId).catch((failure: unknown) => logError(deps.logger, failure, 'conversation_not_withdrawn'));
-    }
     return { kind: 'failed', rank, error };
   }
 }
@@ -214,6 +220,13 @@ function pathOf(tier: Exclude<Awaited<ReturnType<AnswerTurnDeps['access']['tier'
 /** Whether the conversation of a turn is still there; the main chat always is. */
 async function conversationStands({ store }: Pick<AnswerTurnDeps, 'store'>, { userId, conversationId }: AnswerTurnInput): Promise<boolean> {
   return conversationId === null || (await store.getConversation(userId, conversationId)) !== null;
+}
+
+/** Whether a turn may begin in its conversation: it stands, or the question starts it and it was not deleted since. */
+async function conversationOpen(deps: Pick<AnswerTurnDeps, 'store'>, input: AnswerTurnInput): Promise<boolean> {
+  const { userId, conversationId, start } = input;
+  if (start === undefined || conversationId === null) return conversationStands(deps, input);
+  return !(await deps.store.conversationDeleted(userId, conversationId));
 }
 
 /** Takes back the question of a turn that came to nothing, and the conversation it started. */
