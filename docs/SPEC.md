@@ -484,7 +484,10 @@ Answers and Sources, option A). Code: `src/format/`.
   an exec gets only the pages members may read at that moment, and none when that cannot
   be told; this holds for a Notion page the web search found too. A page posted to a group, a summary, an answer to a question about a summary
   and a row from before the column list none. Sources that cannot be read never
-  keep a page from opening.
+  keep a page from opening. This holds in every conversation, the main chat, a separate chat
+  and a thread. The sources of an answer drawn from a group's page show only while the reader
+  is in that group.
+- A correction replaces only a waiting card asked for in the same conversation.
 - Details: they go out in the same message as the summary, after the sources line,
   inside an expandable quote (`<blockquote expandable>`), so nothing is held in
   memory and no button is needed. A message past Telegram's limit is split and the
