@@ -52,6 +52,7 @@ export const GROUP = { chatId: -1001000000300, opsTopic: 11, financeTopic: 12 };
 
 export const DEPARTMENTS_CONFIG = {
   chatId: GROUP.chatId,
+  workspace: WORKSPACE,
   departments: [
     {
       key: 'ops',

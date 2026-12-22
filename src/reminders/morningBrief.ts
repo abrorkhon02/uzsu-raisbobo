@@ -3,7 +3,7 @@ import type { LinearClient, LinearIssue } from '../linear/types';
 import type { People } from '../people';
 import type { Store } from '../store/types';
 import { addDays, berlinDate, berlinMinutesOfDay } from './dates';
-import { stateNames } from './directory';
+import { stateNames, type Recipient } from './directory';
 import { isAssignedTo, isRemoved } from './issues';
 import type { IsoDate } from './types';
 
@@ -50,31 +50,38 @@ const UNREACHED_PREFIX = 'reminder-unreached:';
 const UNREACHED_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const unreachedKey = (date: IsoDate, personId: string): string => `${UNREACHED_PREFIX}${date}:${personId}`;
 
-/** Remembers that a person got nothing at all in the run of a day. */
+/** More than the register will hold; the read is one query. */
+const REGISTER_LIMIT = 5000;
+
+/** Remembers that a task of a person reached them nowhere in the run of a day; `personId` is the register's for someone without an email. */
 export async function noteUnreached(store: Store, date: IsoDate, personId: string, now: Date): Promise<void> {
   await store.pruneJobRuns(UNREACHED_PREFIX, new Date(now.getTime() - UNREACHED_TTL_MS));
   await store.finishJobRuns([unreachedKey(date, personId)], now);
 }
 
-/** The names of those who got nothing at all in the last run: today's once it has run, else yesterday's. */
+/** The names of those noted as not reached in the last run: today's once it has run, else yesterday's. */
 export async function unreachedNames(store: Store, people: People, now: Date): Promise<string[]> {
   const today = berlinDate(now);
   const ran = await store.jobRunStatus(runKey(today));
   const date = ran === 'finished' || ran === 'failed' ? today : addDays(today, -1);
-  const persons = await store.listPeople();
-  const missed = await Promise.all(persons.map(async (person) => (await store.jobRunStatus(unreachedKey(date, person.id))) !== null));
-  const emails = persons.filter((_, index) => missed[index]).map((person) => person.email);
-  return emails.length === 0 ? [] : stateNames({ store, people }, emails);
+  const missed = async <T extends { id: string }>(persons: readonly T[]): Promise<T[]> => {
+    const noted = await Promise.all(persons.map(async (person) => (await store.jobRunStatus(unreachedKey(date, person.id))) !== null));
+    return persons.filter((_, index) => noted[index]);
+  };
+  const emails = (await missed(await store.listPeople())).map((person) => person.email);
+  const noEmail = await missed((await store.findRegisterPeople({ limit: REGISTER_LIMIT })).filter((person) => person.email === null));
+  const names = emails.length === 0 ? [] : await stateNames({ store, people }, emails);
+  return [...names, ...noEmail.map((person) => person.name)].sort((a, b) => a.localeCompare(b, 'en'));
 }
 
 /** The tasks the recipient put off until today with the Tomorrow button, as they are in Linear now. */
-export async function snoozedForToday(deps: { store: Store; linear: LinearClient }, email: string, now: Date): Promise<LinearIssue[]> {
+export async function snoozedForToday(deps: { store: Store; linear: LinearClient }, { entry, assigneeEmail }: Recipient, now: Date): Promise<LinearIssue[]> {
   const { store, linear } = deps;
-  const person = await store.findPersonByEmail(email);
+  const person = await store.findPersonByEmail(entry.linearEmail);
   if (person === null) return [];
   const today = berlinDate(now);
   const muted = await store.mutedIssueIds(person.id);
   const due = (await store.listSnoozes(person.id, today)).filter((snooze) => snooze.sendOn === today && !muted.has(snooze.issueId));
   const issues = await Promise.all(due.map((snooze) => linear.getIssue(snooze.issueId)));
-  return issues.filter((issue): issue is LinearIssue => issue !== null && !isRemoved(issue) && isAssignedTo(issue, email));
+  return issues.filter((issue): issue is LinearIssue => issue !== null && !isRemoved(issue) && isAssignedTo(issue, assigneeEmail));
 }

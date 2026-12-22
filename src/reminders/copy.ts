@@ -1,4 +1,4 @@
-import { DAYS_BEFORE, formatDayMonth, formatDueDate } from './dates';
+import { DAYS_BEFORE, daysBetween, formatDayMonth, formatDueDate } from './dates';
 import { orderTasks } from './issues';
 import type { LinearIssue } from '../linear/types';
 import { bold, cutTitle, escapeHtml, link, oneLine, truncate } from './html';
@@ -107,8 +107,13 @@ function groupTaskLink(task: Pick<IssueSnapshot, 'identifier' | 'title' | 'url'>
 /** The second line of the day-after reminder: a nudge, not a reprimand. */
 const OVERDUE_HINT = 'If not, maybe move the deadline in Linear.';
 
-const KIND_LINE: Record<ReminderKind, string> = {
-  BEFORE: `Due in ${DAYS_BEFORE} days`,
+/** "tomorrow", or "in 3 days", counted from today. */
+const inDays = (dueDate: IsoDate | null, today: IsoDate): string => {
+  const days = dueDate === null ? DAYS_BEFORE : daysBetween(today, dueDate);
+  return days === 1 ? 'tomorrow' : `in ${days} days`;
+};
+
+const KIND_LINE: Record<Exclude<ReminderKind, 'BEFORE'>, string> = {
   DUE: 'Due today',
   OVERDUE: 'Was this one finished?',
   SNOOZE: 'Snoozed from yesterday:',
@@ -119,9 +124,9 @@ export function mention(name: string, telegramId: number): string {
   return `<a href="tg://user?id=${telegramId}">${escapeHtml(oneLine(name).split(' ')[0] ?? '')}</a>`;
 }
 
-export function reminderText(kind: ReminderKind, issue: IssueSnapshot, dueDate: IsoDate | null, mentionHtml: string): string {
+export function reminderText(kind: ReminderKind, issue: IssueSnapshot, dueDate: IsoDate | null, mentionHtml: string, today: IsoDate): string {
   return [
-    `👴 ${bold(`Psst. ${KIND_LINE[kind]}`)}`,
+    `👴 ${bold(`Psst. ${kind === 'BEFORE' ? `Due ${inDays(dueDate, today)}` : KIND_LINE[kind]}`)}`,
     mentionHtml,
     groupTaskLink(issue),
     `Team: ${escapeHtml(oneLine(issue.teamName))} · ${dueDate ? `Due: ${formatDayMonth(dueDate)}` : 'No deadline'}`,
@@ -145,51 +150,66 @@ export interface DueTask {
   kind: ReminderKind;
 }
 
-const PRIVATE_LINE: Record<ReminderKind, string> = {
-  BEFORE: `Due in ${DAYS_BEFORE} days.`,
+const PRIVATE_LINE: Record<Exclude<ReminderKind, 'BEFORE'>, string> = {
   DUE: 'Due today.',
   OVERDUE: 'Is this one finished?',
   SNOOZE: 'Back from yesterday.',
 };
 
-const SECTIONS: readonly { kind: ReminderKind; heading: string }[] = [
-  { kind: 'DUE', heading: 'Today' },
-  { kind: 'BEFORE', heading: `In ${DAYS_BEFORE} days` },
-  { kind: 'OVERDUE', heading: 'Late' },
-  { kind: 'SNOOZE', heading: 'Back from yesterday' },
-];
+const privateLine = ({ kind, issue }: DueTask, today: IsoDate): string => (kind === 'BEFORE' ? `Due ${inDays(issue.dueDate, today)}.` : PRIVATE_LINE[kind]);
+
+/** The order of the kinds in a list. */
+const KIND_ORDER: readonly ReminderKind[] = ['DUE', 'BEFORE', 'OVERDUE', 'SNOOZE'];
+
+function headingOf({ kind, issue }: DueTask, today: IsoDate): string {
+  if (kind === 'BEFORE') {
+    const when = inDays(issue.dueDate, today);
+    return when.charAt(0).toUpperCase() + when.slice(1);
+  }
+  return { DUE: 'Today', OVERDUE: 'Late', SNOOZE: 'Back from yesterday' }[kind];
+}
 
 const COUNT_WORDS = ['Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten'];
 
 /** The tasks in the order the morning message lists them. */
 export function inMessageOrder(tasks: readonly DueTask[]): DueTask[] {
-  return SECTIONS.flatMap(({ kind }) => {
+  return KIND_ORDER.flatMap((kind) => {
     const byIssue = new Map(tasks.filter((task) => task.kind === kind).map((task) => [task.issue, task]));
     return orderTasks([...byIssue.keys()]).map((issue) => byIssue.get(issue)!);
   });
 }
 
-/** The morning message: the one task, or all of them by section, at most MAX_TASKS_LISTED (Telegram allows 100 links and bold parts). */
-export function privateReminderText(tasks: readonly DueTask[]): string {
+/** The last line of a morning message that is missing a workspace. */
+const unreadLine = (workspaces: readonly string[]): string => `I could not read ${workspaces.map(escapeHtml).join(' and ')} today.`;
+
+/**
+ * The morning message: the one task, or all of them by section, at most
+ * MAX_TASKS_LISTED (Telegram allows 100 links and bold parts). `unread`: the
+ * workspaces that did not answer.
+ */
+export function privateReminderText(tasks: readonly DueTask[], today: IsoDate, unread: readonly string[] = []): string {
+  const note = unread.length === 0 ? [] : [unreadLine(unread)];
   const [first] = tasks;
-  if (tasks.length === 1 && first) {
-    const { issue, kind } = first;
-    return [
-      `👴 ${bold(`PSST. ${PRIVATE_LINE[kind]}`)}`,
-      groupTaskLink(issue),
-      `${escapeHtml(oneLine(issue.team.name))} · ${issue.dueDate ? formatDueDate(issue.dueDate) : 'No deadline'}`,
-      ...(kind === 'OVERDUE' ? ['', OVERDUE_HINT] : []),
-    ].join('\n');
+  if (tasks.length === 1 && first) return [taskCard(`PSST. ${privateLine(first, today)}`, first), ...note].join('\n\n');
+  const sections = new Map<string, string[]>();
+  for (const task of inMessageOrder(tasks).slice(0, MAX_TASKS_LISTED)) {
+    const { issue } = task;
+    const heading = headingOf(task, today);
+    sections.set(heading, [...(sections.get(heading) ?? []), `• ${groupTaskLink(issue)} · ${issue.dueDate ? formatDayMonth(issue.dueDate) : 'no deadline'}`]);
   }
-  let room = MAX_TASKS_LISTED;
-  const blocks = SECTIONS.flatMap(({ kind, heading }) => {
-    const lines = orderTasks(tasks.filter((task) => task.kind === kind).map((task) => task.issue)).slice(0, room);
-    room -= lines.length;
-    if (lines.length === 0) return [];
-    return [[bold(heading), ...lines.map((issue) => `• ${groupTaskLink(issue)} · ${issue.dueDate ? formatDayMonth(issue.dueDate) : 'no deadline'}`)].join('\n')];
-  });
+  const blocks = [...sections].map(([heading, lines]) => [bold(heading), ...lines].join('\n'));
   const more = tasks.length - MAX_TASKS_LISTED;
-  return [`👴 ${bold(`PSST. ${COUNT_WORDS[tasks.length - 2] ?? tasks.length} things of yours.`)}`, ...blocks, ...(more > 0 ? [`and ${more} more in Linear`] : [])].join('\n\n');
+  return [`👴 ${bold(`PSST. ${COUNT_WORDS[tasks.length - 2] ?? tasks.length} things of yours.`)}`, ...blocks, ...(more > 0 ? [`and ${more} more in Linear`] : []), ...note].join('\n\n');
+}
+
+/** One task under its headline. */
+function taskCard(headline: string, { issue, kind }: DueTask): string {
+  return [
+    `👴 ${bold(headline)}`,
+    groupTaskLink(issue),
+    `${escapeHtml(oneLine(issue.team.name))} · ${issue.dueDate ? formatDueDate(issue.dueDate) : 'No deadline'}`,
+    ...(kind === 'OVERDUE' ? ['', OVERDUE_HINT] : []),
+  ].join('\n');
 }
 
 /** Most lines above a task about the ones before it; the rest are counted. */
@@ -202,14 +222,8 @@ function notesBlock(notes: readonly string[]): string[] {
 }
 
 /** One task of a list, "1 of 3", under what became of the ones before it. */
-export function walkText(place: number, total: number, { issue, kind }: DueTask, notes: readonly string[]): string {
-  const card = [
-    `👴 ${bold(`${place} of ${total}. ${PRIVATE_LINE[kind]}`)}`,
-    groupTaskLink(issue),
-    `${escapeHtml(oneLine(issue.team.name))} · ${issue.dueDate ? formatDueDate(issue.dueDate) : 'No deadline'}`,
-    ...(kind === 'OVERDUE' ? ['', OVERDUE_HINT] : []),
-  ].join('\n');
-  return [...notesBlock(notes), card].join('\n\n');
+export function walkText(place: number, total: number, task: DueTask, today: IsoDate, notes: readonly string[]): string {
+  return [...notesBlock(notes), taskCard(`${place} of ${total}. ${privateLine(task, today)}`, task)].join('\n\n');
 }
 
 /** Behind the last task of a list. */

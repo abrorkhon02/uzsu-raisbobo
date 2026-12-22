@@ -8,7 +8,7 @@ import { ConfigError, type Env } from '../config';
 import type { LinearClient } from '../linear/types';
 import type { DetailsService } from '../details/service';
 import { logError, type Logger } from '../logger';
-import { People } from '../people';
+import type { People } from '../people';
 import type { Store } from '../store/types';
 import { actionsComposer } from './actions';
 import { BoardService } from './boards';
@@ -98,7 +98,13 @@ export interface Reminders {
 export function createReminders(deps: RemindersDeps): Reminders {
   const { store, linear, people, logger, clock, api, mode, owner, groupChatId, doneStateName, reminderHour, details, execGate, botUsername, mayUse } = deps;
   // Without topics nothing is ever posted in the group, which is what owner mode promises.
-  const inGroup = mode === 'all' && deps.departments !== null;
+  const labels = deps.workspaces.flatMap((workspace) => workspace.workspaceLabels?.() ?? []);
+  const label = deps.departments?.workspace;
+  const knownWorkspace = label !== undefined && labels.includes(label);
+  if (mode === 'all' && deps.departments !== null && !knownWorkspace) {
+    logger.warn({ event: 'group_posts_off', reason: label === undefined ? 'no_workspace' : 'unknown_workspace' }, 'nothing is posted in the group: config/departments.json names no known Linear workspace');
+  }
+  const inGroup = mode === 'all' && knownWorkspace;
   const departments = inGroup && deps.departments !== null ? deps.departments : { chatId: groupChatId, departments: [] };
   const shared = { store, linear, people, logger, doneStateName };
   const gate = execGate ? { execGate } : {};
@@ -106,10 +112,11 @@ export function createReminders(deps: RemindersDeps): Reminders {
   const boards = new BoardService({ store, linear, api, config: departments, people, doneStateName, logger, clock });
   const members = createMemberCommands({ ...shared, clock, reminderHour, departments });
 
+  const users = new LinearUsers(deps.workspaces, clock);
   const composer = new Composer<BotContext>();
   // In owner mode nobody else's update is looked at.
   const served = mode === 'owner' ? composer.filter((ctx) => ctx.from?.id === owner) : composer;
-  served.use(actionsComposer({ ...shared, clock, departments, users: new LinearUsers(deps.workspaces, clock), ...(execGate ? { mayUse } : {}) }));
+  served.use(actionsComposer({ ...shared, clock, departments, users, ...(execGate ? { mayUse } : {}) }));
   if (inGroup) served.use(groupCommands({ config: departments, boards, members, logger, details, mayUse, ...gate }));
   served.use(privateComposer({ ...shared, clock, reminderHour, departments, details, mayUse, ...gate }));
 
@@ -124,7 +131,8 @@ export function createReminders(deps: RemindersDeps): Reminders {
   });
   const newTasks = new NewTaskService({
     ...shared, honks, api, clock, departments, botUsername, ...gate,
-    ...(mode === 'owner' ? { people: new People(people.all.filter((person) => person.telegramId === owner)) } : {}),
+    users,
+    ...(mode === 'owner' && owner !== undefined ? { only: owner } : {}),
   });
 
   let polling: Promise<unknown> = Promise.resolve();

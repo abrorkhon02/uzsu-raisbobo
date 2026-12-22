@@ -10,7 +10,7 @@ import type { Store } from '../store/types';
 import * as copy from './copy';
 import { addDays, berlinDate } from './dates';
 import type { DepartmentsConfig } from './departments';
-import { personByStateEmail, personByTelegramId, reminderDirectory } from './directory';
+import { personByStateEmail, personByTelegramId, findRecipient, reminderDirectory } from './directory';
 import type { LinearUsers } from './dueReads';
 import { HANDLED_LIFETIME_MS } from './honks';
 import { HTML_OPTIONS } from './html';
@@ -58,8 +58,8 @@ export function actionsComposer(options: ActionOptions): Composer<BotContext> {
   // Two presses of Done on one issue must not both write to Linear.
   const lock = new KeyedLock();
   const walk = new Walk({ store, linear, logger, doneStateName });
-  /** Done presses this process carried out inside a list; a second press on one must not turn the page again. */
-  const doneInList = new Set<string>();
+  /** Done presses this process carried out; a second press on one must not turn the page of a list or take the name off the line. */
+  const doneHere = new Set<string>();
 
   // Every press of a reminder button is answered, so the button never spins: when a handler throws (a store failure, for example) and has not answered, a generic toast does.
   composer.callbackQuery(REMINDER_BUTTON, async (ctx, next) => {
@@ -143,8 +143,7 @@ export function actionsComposer(options: ActionOptions): Composer<BotContext> {
   }
 
   async function walkerOf(owner: Member): Promise<Walker | null> {
-    const { recipients } = await reminderDirectory({ store, people, users: await users.read() });
-    const found = recipients.find(({ entry }) => entry.telegramId === owner.entry.telegramId);
+    const found = await findRecipient({ store, people, users: await users.read() }, owner.entry.telegramId);
     return found ? { ...found, person: owner.person } : null;
   }
 
@@ -202,7 +201,8 @@ export function actionsComposer(options: ActionOptions): Composer<BotContext> {
 
     const alreadyDone = !isOpen(issue, doneStateName);
     const press = `${where.chatId}:${where.messageId}:${issue.id}`;
-    if (alreadyDone && doneInList.has(press)) {
+    const repeated = alreadyDone && doneHere.has(press);
+    if (repeated && (await listedTasks(where, owner)).length > 0) {
       await ctx.answerCallbackQuery({ text: copy.toast.alreadyDone });
       return;
     }
@@ -253,8 +253,8 @@ export function actionsComposer(options: ActionOptions): Composer<BotContext> {
     await store.muteIssue(owner.person.id, issue.id, 'DONE', issue.dueDate).catch((error: unknown) => {
       logError(logger, error, 'done_mute_failed');
     });
-    if (!alreadyDone && (await listedTasks(where, owner).catch(() => [])).length > 0) doneInList.add(press);
-    await settle(ctx, where, owner, issue.id, alreadyDone ? copy.alreadyClosedText(snapshotOf(issue)) : copy.doneText(snapshotOf(issue), owner.entry.name));
+    if (!alreadyDone) doneHere.add(press);
+    await settle(ctx, where, owner, issue.id, alreadyDone && !repeated ? copy.alreadyClosedText(snapshotOf(issue)) : copy.doneText(snapshotOf(issue), owner.entry.name));
     await ctx.answerCallbackQuery({ text: alreadyDone ? copy.toast.alreadyDone : copy.toast.done });
   }
 

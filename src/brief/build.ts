@@ -2,7 +2,7 @@ import { systemClock, type Clock } from '../clock';
 import type { GitHubClient } from '../github/types';
 import type { HealthChecker } from '../health/checks';
 import type { LinearClient, LinearIssue } from '../linear/types';
-import type { People } from '../people';
+import type { Recipient } from '../reminders/directory';
 import type { Pick } from '../text';
 import { readGitHub, readHealth, readLinear } from './collect';
 import { formatBrief } from './format';
@@ -11,8 +11,8 @@ import type { BriefCounts, BriefData, BriefProvider, BriefResult } from './types
 
 export interface BriefBuilderOptions {
   linear: LinearClient;
-  /** Gives the recipient's Linear email by Telegram id. */
-  people: People;
+  /** The recipient as the reminder run knows them, by Telegram id; null when no Linear user belongs to them. */
+  reader: (telegramId: number) => Promise<Recipient | null>;
   /** Null when GitHub is not configured. */
   github: GitHubClient | null;
   repos: readonly string[];
@@ -21,8 +21,8 @@ export interface BriefBuilderOptions {
   pick: Pick;
   /** The MAIL section; absent when mail is off. */
   mail?: BriefMailOptions;
-  /** The tasks the person with this Linear email put off until today. */
-  snoozed?: (email: string, now: Date) => Promise<LinearIssue[]>;
+  /** The tasks the reader put off until today. */
+  snoozed?: (reader: Recipient, now: Date) => Promise<LinearIssue[]>;
   /** The people the last reminder run could not reach, for the owner's brief only. */
   unreached?: { owner: number; names: (now: Date) => Promise<string[]> };
 }
@@ -37,9 +37,8 @@ export function createBriefBuilder(options: BriefBuilderOptions): BriefProvider 
   return {
     async build(recipientId: number): Promise<BriefResult> {
       const now = clock();
-      const email = options.people.byTelegramId(recipientId)?.linearEmail ?? null;
       const [linear, github, health, mail, unreached] = await Promise.all([
-        readLinear(options.linear, email, now, options.snoozed),
+        readLinear(options.linear, () => options.reader(recipientId), now, options.snoozed),
         readGitHub(options.github, options.repos, now),
         readHealth(options.health, now),
         options.mail ? readMail(options.mail, recipientId) : Promise.resolve(null),
@@ -47,7 +46,7 @@ export function createBriefBuilder(options: BriefBuilderOptions): BriefProvider 
         options.unreached?.owner === recipientId ? options.unreached.names(now).catch(() => []) : Promise.resolve([]),
       ]);
       const data: BriefData = { linear, github, health, mail, unreached };
-      return { message: formatBrief(data, now, options.pick), counts: countBrief(data), tasksRead: linear !== null && email !== null };
+      return { message: formatBrief(data, now, options.pick), counts: countBrief(data), tasksRead: linear !== null && linear.workspaces.some((workspace) => workspace.matched) };
     },
   };
 }

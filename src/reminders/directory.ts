@@ -17,6 +17,8 @@ export interface Directory {
   recipients: Recipient[];
   /** People left out because two of them match one Linear user, or because only a username ties the Telegram id to the entry. */
   unproven: number;
+  /** Register people without an email whose Linear user has no other recipient: nothing can be stored for them, so nothing is sent. */
+  noEmail: { id: string; name: string; telegramId: number; assigneeEmail: string }[];
 }
 
 /**
@@ -41,10 +43,15 @@ export async function reminderDirectory(deps: { store: Pick<Store, 'findRegister
   };
 
   let unproven = 0;
+  const noEmail: Directory['noEmail'] = [];
   for (const person of register) {
-    const entry = entryOf(person, people);
-    if (entry === null) continue;
     const linked = person.linearId === null ? undefined : emailOfUser.get(person.linearId);
+    const entry = entryOf(person, people);
+    if (entry === null) {
+      const { id, name, telegramId } = person;
+      if (telegramId !== null && linked !== undefined && !person.telegramIdByUsername) noEmail.push({ id, name, telegramId, assigneeEmail: linked });
+      continue;
+    }
     const email = linked ?? entry.linearEmail.toLowerCase();
     if (!active.has(email)) continue;
     if (isUnproven(person, people)) {
@@ -65,7 +72,13 @@ export async function reminderDirectory(deps: { store: Pick<Store, 'findRegister
     if (matches.length === 1) recipients.push({ entry: matches[0]!, assigneeEmail: email });
     else unproven += matches.length;
   }
-  return { recipients, unproven };
+  const served = new Set(recipients.map((recipient) => recipient.assigneeEmail));
+  return { recipients, unproven, noEmail: noEmail.filter((person) => !served.has(person.assigneeEmail)) };
+}
+
+/** The one way to find a person's tasks from their Telegram id, for the brief, the notices and the buttons. */
+export async function findRecipient(deps: Parameters<typeof reminderDirectory>[0], telegramId: number): Promise<Recipient | null> {
+  return (await reminderDirectory(deps)).recipients.find(({ entry }) => entry.telegramId === telegramId) ?? null;
 }
 
 /**

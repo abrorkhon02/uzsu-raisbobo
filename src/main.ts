@@ -39,6 +39,8 @@ import { purgeAnswerPages } from './pages/answerPages';
 import { scheduleEvery } from './scheduler';
 import { reminderOptions } from './reminders/app';
 import { loadDepartments } from './reminders/departments';
+import { findRecipient } from './reminders/directory';
+import { LinearUsers } from './reminders/dueReads';
 import { snoozedForToday, unreachedNames } from './reminders/morningBrief';
 import { PrismaStore } from './store/prismaStore';
 import { sendHtmlText, type LinkButton } from './htmlSend';
@@ -75,7 +77,9 @@ async function main(): Promise<void> {
     client: new HttpLinearClient({ apiKey: workspace.apiKey, logger }),
   }));
   const linear = new WorkspaceLinearClient(workspaces);
-  const reminders = reminderOptions(env, register.owner, departments, workspaces.map((workspace) => new WorkspaceLinearClient([workspace])));
+  const workspaceClients = workspaces.map((workspace) => new WorkspaceLinearClient([workspace]));
+  const linearUsers = new LinearUsers(workspaceClients, systemClock);
+  const reminders = reminderOptions(env, register.owner, departments, workspaceClients);
   const github = env.GITHUB_TOKEN !== undefined && env.GITHUB_REPOS !== undefined
     ? new HttpGitHubClient({ token: env.GITHUB_TOKEN })
     : null;
@@ -102,12 +106,12 @@ async function main(): Promise<void> {
   };
   const brief = createBriefBuilder({
     linear,
-    people,
+    reader: async (telegramId) => findRecipient({ store, people, users: await linearUsers.read() }, telegramId),
     github,
     repos: env.GITHUB_REPOS ?? [],
     health: createHealthChecker({ urls: env.HEALTH_URLS, files: env.HEALTH_FILES }),
     pick: randomPick,
-    snoozed: (email, now) => snoozedForToday({ store, linear }, email, now),
+    snoozed: (reader, now) => snoozedForToday({ store, linear }, reader, now),
     ...(register.owner === undefined ? {} : { unreached: { owner: register.owner, names: (now: Date) => unreachedNames(store, people, now) } }),
     ...(mailboxes !== null ? { mail: { access: mailAccessRef, clientFor: mailClientFor } } : {}),
   });

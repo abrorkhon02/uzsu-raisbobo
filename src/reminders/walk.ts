@@ -7,7 +7,7 @@ import { addDays } from './dates';
 import type { Recipient } from './directory';
 import { firstName, isAssignedTo, isOpen, isRemoved } from './issues';
 import { listKeyboard, reminderKeyboard, walkKeyboard } from './keyboards';
-import type { IsoDate, PersonRecord, ReminderRecord } from './types';
+import type { IsoDate, PersonRecord, ReminderKind, ReminderRecord } from './types';
 
 export interface WalkDeps {
   store: Store;
@@ -32,6 +32,13 @@ function hasMoved({ kind, dueDate }: ReminderRecord, issue: LinearIssue): boolea
   if (kind === 'SNOOZE') return false;
   if (kind === 'OVERDUE') return issue.dueDate === null || issue.dueDate >= dueDate;
   return issue.dueDate !== dueDate;
+}
+
+/** What the task is on the day of the press, which may be days after the message. */
+function kindNow({ kind, dueDate: slot }: ReminderRecord, { dueDate }: LinearIssue, today: IsoDate): ReminderKind {
+  if (dueDate === null || (kind === 'SNOOZE' && slot === today)) return kind;
+  if (dueDate === today) return 'DUE';
+  return dueDate < today ? 'OVERDUE' : 'BEFORE';
 }
 
 /**
@@ -63,7 +70,7 @@ export class Walk {
       }
       const { issue } = looked;
       return {
-        text: copy.walkText(place + 1, tasks.length, { issue, kind: task.kind }, lines),
+        text: copy.walkText(place + 1, tasks.length, { issue, kind: kindNow(task, issue, today) }, today, lines),
         keyboard: walkKeyboard(place + 1 < tasks.length ? place + 1 : null, { issueId: issue.id, url: issue.url }),
       };
     }
@@ -83,11 +90,11 @@ export class Walk {
   /** The list again, without the tasks that are finished, moved or handled. Throws when Linear does not answer. */
   async list(walker: Walker, tasks: readonly ReminderRecord[], today: IsoDate): Promise<Screen> {
     const handled = await this.handled(walker, today);
-    const looked = await Promise.all(tasks.map(async (task) => ({ kind: task.kind, issue: (await this.look(walker, task, handled)).issue })));
-    const open = looked.flatMap(({ kind, issue }) => (issue === null ? [] : [{ kind, issue }]));
+    const looked = await Promise.all(tasks.map(async (task) => ({ task, issue: (await this.look(walker, task, handled)).issue })));
+    const open = looked.flatMap(({ task, issue }) => (issue === null ? [] : [{ kind: kindNow(task, issue, today), issue }]));
     if (open.length === 0) return { text: copy.listEmptyText };
     const [first] = open;
-    return { text: copy.privateReminderText(open), keyboard: open.length === 1 ? reminderKeyboard(first!.issue.id, first!.issue.url) : listKeyboard() };
+    return { text: copy.privateReminderText(open, today), keyboard: open.length === 1 ? reminderKeyboard(first!.issue.id, first!.issue.url) : listKeyboard() };
   }
 
   /** The person's own earlier presses: mutes by reason, and the tasks put off until after today. */

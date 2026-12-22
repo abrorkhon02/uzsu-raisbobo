@@ -10,8 +10,18 @@ export interface DueRead {
   users: LinearUser[];
   /** The tasks due by the early-reminder day or overdue, by lower-case assignee email. */
   tasks: Map<string, LinearIssue[]>;
+  /** The workspaces that answered, with the lower-case emails of their users. */
+  answered: { client: LinearClient; emails: Set<string> }[];
   /** The workspaces that did not answer; `emails` is null when their users were never read. */
   failed: { label: string; emails: Set<string> | null }[];
+}
+
+/** Adds the issues to `into` by lower-case assignee email. */
+export function groupByAssignee(issues: readonly LinearIssue[], into: Map<string, LinearIssue[]>): void {
+  for (const issue of issues) {
+    const email = issue.assigneeEmail?.toLowerCase();
+    if (email !== undefined) into.set(email, [...(into.get(email) ?? []), issue]);
+  }
 }
 
 /** One read of the due tasks per workspace, so one that does not answer leaves the others usable. */
@@ -25,7 +35,7 @@ export class DueReader {
   ) {}
 
   async read(today: IsoDate): Promise<DueRead> {
-    const result: DueRead = { users: [], tasks: new Map(), failed: [] };
+    const result: DueRead = { users: [], tasks: new Map(), answered: [], failed: [] };
     await Promise.all(
       this.workspaces.map(async (client) => {
         const [users, issues] = await Promise.allSettled([
@@ -43,21 +53,19 @@ export class DueReader {
           });
           return;
         }
-        for (const issue of issues.value) {
-          const email = issue.assigneeEmail?.toLowerCase();
-          if (email !== undefined) result.tasks.set(email, [...(result.tasks.get(email) ?? []), issue]);
-        }
+        result.answered.push({ client, emails: new Set(users.value.map((user) => user.email.toLowerCase())) });
+        groupByAssignee(issues.value, result.tasks);
       }),
     );
     return result;
   }
 }
 
-/** How long the list of Linear users behind a button press is used before it is read again. */
+/** How long the list of Linear users is used before it is read again. */
 const USERS_TTL_MS = 10 * 60 * 1000;
 
 /**
- * The Linear users of every workspace for button presses. A workspace that
+ * The Linear users of every workspace for button presses, notices and the brief. A workspace that
  * does not answer keeps the users last read; one that was never read fails
  * the call, because a person could be matched wrongly without its users.
  */

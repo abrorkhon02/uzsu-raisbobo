@@ -110,7 +110,7 @@ export function groupCommands(options: GroupCommandOptions): Composer<BotContext
     const threadId = ctx.message?.message_thread_id;
     const target = { audience: { kind: 'origin', askerId: ctx.from!.id, chatId: config.chatId, rank: 'exec' }, placement: threadId === undefined ? {} : { threadId } } as const;
     await tasksAfterDetails({ details, execGate }, target, async () => {
-      const reply = await members.tasks(member);
+      const reply = await members.tasks(member, 'group');
       await answer(ctx, reply.text, LIST_LIFETIME_MS, reply.keyboard);
     });
   });

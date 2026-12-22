@@ -3,6 +3,7 @@ import type { GitHubClient } from '../github/types';
 import type { HealthChecker, HealthLine } from '../health/checks';
 import type { LinearClient, LinearIssue } from '../linear/types';
 import { addDays, DAYS_BEFORE } from '../reminders/dates';
+import type { Recipient } from '../reminders/directory';
 import { listAssigned } from '../reminders/issues';
 import { singleLine, truncate } from '../text';
 import type { BriefCountry, BriefCountrySummary, BriefGitHubSection, BriefIssueLine, BriefLinearSection, BriefRepo, BriefTeamGroup, BriefWorkspace } from './types';
@@ -17,20 +18,22 @@ export const STUCK_DAYS = 7;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 /**
- * The recipient's own open issues, matched by their Linear email as /tasks
- * does. Without an email nothing is read, never everybody's issues. A failure
+ * The recipient's own open issues, matched as the reminder run matches them.
+ * Without a match nothing is read, never everybody's issues. A failure
  * in any workspace drops the whole section.
  */
 export async function readLinear(
   linear: LinearClient,
-  email: string | null,
+  find: () => Promise<Recipient | null>,
   now: Date,
-  snoozedFor?: (email: string, now: Date) => Promise<LinearIssue[]>,
+  snoozedFor?: (reader: Recipient, now: Date) => Promise<LinearIssue[]>,
 ): Promise<BriefLinearSection | null> {
   try {
+    const reader = await find();
+    const email = reader?.assigneeEmail ?? null;
     const workspaces = await matchWorkspaces(linear, email);
     const issues = email === null ? [] : await listAssigned(linear, email);
-    const snoozed = email === null || snoozedFor === undefined ? [] : await snoozedFor(email, now);
+    const snoozed = reader === null || snoozedFor === undefined ? [] : await snoozedFor(reader, now);
     return collectLinear(issues, berlinDate(now), now, workspaces, new Set(snoozed.map((issue) => issue.id)));
   } catch {
     return null;

@@ -5,23 +5,26 @@ import type { Store } from '../store/types';
 import { button, privateIntro } from './copy';
 import { HTML_OPTIONS } from './html';
 import { reminderKeyboard } from './keyboards';
+import type { IssueSnapshot } from './types';
 
 /** Kept for good once the line that explains the messages has reached the person. */
 export const introKey = (personId: string): string => `reminder-intro:${personId}`;
 
 /**
- * `unreachable`: never pressed Start, or blocked the bot. `refused`: certainly
- * not delivered, may be tried again. `uncertain`: the connection broke while
- * the message may already have arrived, so it is never sent again.
+ * `unreachable`: never pressed Start, or blocked the bot; for the group, the
+ * bot is no longer in it. `refused`: certainly not delivered, may be tried
+ * again. `uncertain`: the connection broke or Telegram failed (5xx) while the
+ * message may already have arrived, so it is never sent again.
  */
-export type PrivateResult = { outcome: 'sent'; messageId: number } | { outcome: 'unreachable' | 'refused' | 'uncertain' };
+export type SendResult = { outcome: 'sent'; messageId: number } | { outcome: 'unreachable' | 'refused' | 'uncertain' };
 
 /** Connection errors raised before a request leaves this machine. */
 const NEVER_SENT = new Set(['ENOTFOUND', 'EAI_AGAIN', 'ECONNREFUSED']);
 
-export function privateFailure(error: unknown): 'unreachable' | 'refused' | 'uncertain' {
+export function sendFailure(error: unknown): 'unreachable' | 'refused' | 'uncertain' {
   if (error instanceof GrammyError) {
     if (error.error_code === 403) return 'unreachable';
+    if (error.error_code >= 500) return 'uncertain';
     return error.error_code === 400 && /chat not found|peer_id_invalid/i.test(error.description) ? 'unreachable' : 'refused';
   }
   const code = error instanceof HttpError ? (error.error as { code?: unknown } | null)?.code : undefined;
@@ -36,7 +39,7 @@ export interface PrivateSendDeps {
 }
 
 /** Sends one message with sound; the first one a person ever gets ends with why it comes and how to stop it. */
-export async function sendPrivately(deps: PrivateSendDeps, to: { telegramId: number; personId: string }, text: string, keyboard?: InlineKeyboard): Promise<PrivateResult> {
+export async function sendPrivately(deps: PrivateSendDeps, to: { telegramId: number; personId: string }, text: string, keyboard?: InlineKeyboard): Promise<SendResult> {
   const { store, api, logger, clock } = deps;
   const first = (await store.jobRunStatus(introKey(to.personId))) === null;
   let messageId: number;
@@ -48,14 +51,35 @@ export async function sendPrivately(deps: PrivateSendDeps, to: { telegramId: num
     messageId = sent.message_id;
   } catch (error) {
     logError(logger, error, 'reminder_private_failed');
-    return { outcome: privateFailure(error) };
+    return { outcome: sendFailure(error) };
   }
   if (first) await store.finishJobRuns([introKey(to.personId)], clock()).catch((error: unknown) => logError(logger, error, 'reminder_intro_failed'));
   return { outcome: 'sent', messageId };
 }
 
+/** Sends one post about one task to a department topic, silent for the group; the mention still lands in the assignee's mentions. */
+export async function sendInGroup(
+  deps: Pick<PrivateSendDeps, 'api' | 'logger'> & { botUsername: () => string | undefined },
+  to: { chatId: number; topicId: number },
+  text: string,
+  { issueId, url }: Pick<IssueSnapshot, 'issueId' | 'url'>,
+): Promise<SendResult> {
+  try {
+    const sent = await deps.api.sendMessage(to.chatId, text, {
+      ...HTML_OPTIONS,
+      message_thread_id: to.topicId,
+      disable_notification: true,
+      reply_markup: groupKeyboard(issueId, url, deps.botUsername()),
+    });
+    return { outcome: 'sent', messageId: sent.message_id };
+  } catch (error) {
+    logError(deps.logger, error, 'reminder_group_failed');
+    return { outcome: sendFailure(error) };
+  }
+}
+
 /** The buttons of a group post for someone who has not started the bot: the usual ones and the way into the private chat. */
-export function groupKeyboard(issueId: string, url: string, botUsername: string | undefined): InlineKeyboard {
+function groupKeyboard(issueId: string, url: string, botUsername: string | undefined): InlineKeyboard {
   const keyboard = reminderKeyboard(issueId, url);
   return botUsername === undefined ? keyboard : keyboard.row().url(button.openRais, `https://t.me/${botUsername}`);
 }
