@@ -1,0 +1,782 @@
+// How the reader moves between conversations: the title at the top, the menu at the side, the two actions of a chat or
+// a thread, and the one Undo after a delete. It draws what the store holds; showing a conversation is chat.js's work.
+
+import { icon } from './common.js?v=4c3843422647';
+import { isUsed, titleFor, whenLabel } from './conversations.js?v=f1bed7d9679b';
+import { mount } from './markdown.js?v=8bae4ea4b20c';
+
+const SEARCH_ABOVE = 8;
+const HOLD_MS = 450;
+const HOLD_SLACK_PX = 8;
+const SWIPE_SLOP_PX = 8;
+const FLICK_PX_PER_MS = 0.4;
+/** Where the drawer and its scrim come from when the menu opens. */
+const AWAY = { drawer: { transform: 'translateX(-100%)', opacity: 1 }, scrim: { opacity: 0 } };
+const OUT = 'cubic-bezier(.2,.8,.2,1)';
+const IN = 'cubic-bezier(.4,0,1,1)';
+export const DELETE_FAILED = 'Couldn’t delete. Try again.';
+/** How long a delete can be undone. */
+const UNDO_MS = 6000;
+const UNDO_FAILED = 'Couldn’t undo. Try again.';
+const RENAME_FAILED = 'Couldn’t rename. Try again.';
+
+function make(tag, attrs, ...children) {
+  const element = document.createElement(tag);
+  for (const [name, value] of Object.entries(attrs)) if (value !== undefined && value !== false) element.setAttribute(name, value === true ? '' : String(value));
+  for (const child of children) if (child) element.appendChild(typeof child === 'string' ? document.createTextNode(child) : child);
+  return element;
+}
+
+const glyph = (name, size, width) => mount(document, icon(name, size, width));
+
+/**
+ * `current` is the entry on screen, `show` and `showThread` put another one there, `back` leaves the thread on screen
+ * for the view `home` names, `fresh` opens an empty chat and `notify` writes a passing line above the composer.
+ * `avatar` is Rais's picture.
+ */
+export function navigation({ root, store, avatar, ctx, reduced, current, show, showThread, back, home, fresh, notify, opened, reread, listChanged, say, holdPage, syncBack }) {
+  const byId = (id) => document.getElementById(id);
+  const parts = { menubtn: byId('menubtn'), who: byId('who'), chattl: byId('chattl'), newchat: byId('newchat'), thdots: byId('thdots'), renok: byId('renok'), scrim: byId('navscrim'), drawer: byId('drawer'), popslot: byId('navpop'), toastslot: byId('toastw'), composer: byId('composer'), text: byId('text') };
+  if (Object.values(parts).includes(null)) return null;
+  const { menubtn, who, chattl, newchat, thdots, renok, scrim, drawer, popslot, toastslot, composer, text } = parts;
+
+  let open = false;
+  /** Counts the openings and closings: a close that another one followed hides nothing. */
+  let turn = 0;
+  let query = '';
+  /** The popover: the entry it acts on and where it hangs, `title` or `row`. */
+  let pop = null;
+  /** The name being changed: the entry and where its field stands. */
+  let renaming = null;
+  /** What was just deleted and how to bring it back. One with `commit` is not deleted on the server yet. */
+  let toast = null;
+  let toastTimer = 0;
+  /** What is left of the toast's time, when it last started to run, and what stands on the toast and stops it. */
+  let toastLeft = UNDO_MS;
+  let toastSince = 0;
+  const toastHeld = new Set();
+  /** Where the focus stood before the toast took it. */
+  let cameFrom = null;
+  let printedTitle = '';
+  let printedList = '';
+  let hadRows = false;
+  /** Conversations seen with nothing new in them, so that a reply is told once, when it comes. */
+  const wasRead = new WeakSet();
+
+  const entryAt = (key) => store.all().find((entry) => entry.key === key);
+  const find = (within, nav, key) => [...within.querySelectorAll(`[data-nav="${nav}"]`)].find((node) => key === undefined || node.dataset.key === key) ?? null;
+  const focus = (node) => node?.focus({ preventScroll: true });
+  const usable = (node) => {
+    if (!node || !root.contains(node) || node.disabled) return false;
+    for (let at = node; at; at = at.parentElement) if (at.inert || at.hidden) return false;
+    return true;
+  };
+
+  const animate = (node, frames, duration, easing = OUT, delay = 0) => {
+    if (typeof node?.animate !== 'function') return Promise.resolve();
+    const shown = reduced() ? frames.map((frame) => ({ opacity: frame.opacity ?? 1 })) : frames;
+    return node.animate(shown, { duration: reduced() ? 120 : duration, easing: reduced() ? 'linear' : easing, delay: reduced() ? 0 : delay, fill: 'backwards' }).finished.catch(() => {});
+  };
+  /** An exit: the element keeps its last frame until the caller takes it away. */
+  const leave = (node, frames, duration, easing = IN) => {
+    if (typeof node?.animate !== 'function') return Promise.resolve();
+    const shown = reduced() ? frames.map((frame) => ({ opacity: frame.opacity ?? 1 })) : frames;
+    return node.animate(shown, { duration: reduced() ? 120 : duration, easing: reduced() ? 'linear' : easing, fill: 'forwards' }).finished.catch(() => {});
+  };
+  const restored = (node) => {
+    for (const running of node.getAnimations?.() ?? []) running.cancel();
+  };
+
+  /** Where the drawer and the scrim stand now, in a move or under a finger: what moves them next starts there. */
+  const stands = () => {
+    const at = (node) => {
+      const { transform, opacity } = globalThis.getComputedStyle(node);
+      return { transform, opacity };
+    };
+    return { drawer: at(drawer), scrim: { opacity: at(scrim).opacity } };
+  };
+  const settle = () => {
+    for (const node of [drawer, scrim]) {
+      restored(node);
+      node.style.transform = node.style.opacity = '';
+    }
+  };
+  /** Brings the drawer and the scrim to their open places. */
+  const rise = (from) => {
+    settle();
+    void animate(scrim, [from.scrim, { opacity: 1 }], 240);
+    void animate(drawer, [from.drawer, { transform: 'none', opacity: 1 }], 280);
+  };
+
+  const renameField = (entry) => make('input', { class: 'rin', maxlength: 60, 'aria-label': entry.kind === 'thread' ? 'Thread name' : 'Chat name', 'data-key': entry.key, value: titleFor(entry), enterkeyhint: 'done' });
+
+  const drawTitle = () => {
+    const entry = current();
+    const thread = entry.kind === 'thread';
+    const gone = entry.removed || entry.chat?.state.phase === 'removed';
+    // A thread is named by the server, or until then by the question of the answer it follows.
+    const title = entry.main ? '' : thread ? (gone ? '' : entry.title || entry.heading || '') : entry.id === null && !isUsed(entry) ? 'New chat' : titleFor(entry);
+    const editing = renaming !== null && renaming.where === 'title' && renaming.entry === entry;
+    const unread = store.unread(entry);
+    const from = thread ? home(entry) : null;
+    const backTo = from === null ? '' : from.main ? 'Rais' : titleFor(from);
+    const held = gone || entry.id === null;
+    const print = JSON.stringify([entry.key, entry.main, entry.id, title, editing, unread, pop?.entry === entry && pop.where === 'title', thread, backTo, held]);
+    if (print === printedTitle) return;
+    printedTitle = print;
+
+    menubtn.setAttribute('aria-label', unread ? 'Open history, new reply' : 'Open history');
+    menubtn.querySelector('.nd')?.remove();
+    if (unread) menubtn.appendChild(make('span', { class: 'nd', 'aria-hidden': 'true' }));
+
+    const heldHere = chattl.contains(document.activeElement);
+    who.hidden = !entry.main;
+    chattl.hidden = entry.main;
+    newchat.hidden = editing || thread;
+    renok.hidden = !editing;
+    thdots.hidden = editing || !thread || held;
+    thdots.setAttribute('data-key', entry.key);
+    thdots.setAttribute('aria-expanded', pop?.entry === entry && pop.where === 'title' ? 'true' : 'false');
+    if (entry.main) chattl.replaceChildren();
+    else if (editing) {
+      // A field that is being typed in is left alone.
+      if (chattl.querySelector('.rin') === null) chattl.replaceChildren(renameField(entry));
+    } else if (thread) {
+      const way = make(
+        'button',
+        { class: 'way', type: 'button', 'aria-label': ['Thread', title, `back to ${backTo}`].filter(Boolean).join(', '), 'data-nav': 'back' },
+        make('span', { class: 'kk' }, glyph('back', 14, '2.5'), 'Thread'),
+        make('span', { class: 'ttl', title: title === '' ? undefined : title }, title),
+      );
+      chattl.replaceChildren(way);
+      if (heldHere) focus(way);
+    } else if (entry.id === null) chattl.replaceChildren(make('div', { class: 'who chattl plain' }, make('span', { class: 'nm' }, make('span', {}, title))));
+    else {
+      const button = make(
+        'button',
+        { class: 'who chattl', type: 'button', title, 'aria-label': `${title}, rename or delete ${entry.kind}`, 'aria-haspopup': 'menu', 'aria-expanded': pop?.entry === entry && pop.where === 'title' ? 'true' : 'false', 'data-nav': 'titlemenu', 'data-key': entry.key },
+        make('span', { class: 'nm' }, make('span', {}, title), glyph('chevron', 14, '2.5')),
+      );
+      chattl.replaceChildren(button);
+      if (heldHere) focus(button);
+    }
+  };
+
+  const row = (entry, here, thread) => {
+    if (renaming !== null && renaming.where === 'menu' && renaming.entry === entry) {
+      return make('li', { class: 'trow', 'data-row': entry.key }, make('div', { class: 'ren' }, renameField(entry), make('button', { class: 'ib', type: 'button', 'aria-label': 'Save name', 'data-nav': 'save' }, glyph('check', 20))));
+    }
+    const on = entry === here;
+    const title = titleFor(entry);
+    const classes = ['trow', thread ? 'th' : '', on ? 'on' : '', pop?.entry === entry && pop.where === 'row' ? 'held' : '', entry.unread ? 'new' : ''].filter(Boolean).join(' ');
+    return make(
+      'li',
+      { class: classes, 'data-row': entry.key },
+      make(
+        'button',
+        { class: 'row', type: 'button', title, 'aria-current': on ? 'page' : undefined, 'data-nav': 'open', 'data-key': entry.key },
+        thread ? glyph('thread', 18) : null,
+        thread ? make('span', { class: 'vh' }, 'Thread: ') : null,
+        make('span', { class: 'rt' }, title),
+        entry.unread ? make('span', { class: 'nd', role: 'img', 'aria-label': 'New reply' }) : null,
+        make('span', { class: 'rm2' }, whenLabel(entry.at, ctx())),
+      ),
+      entry.id === null ? null : make('button', { class: 'rowx', type: 'button', 'aria-label': `Rename or delete ${thread ? 'Thread: ' : ''}${title}`, 'aria-haspopup': 'menu', 'data-nav': 'rowmenu', 'data-key': entry.key }, glyph('dots', 20)),
+    );
+  };
+
+  /** Where the rows of the list stand, to slide them to their new places. */
+  const rowTops = (list) => new Map([...list.querySelectorAll('.trow')].map((node) => [node.dataset.row, node.getBoundingClientRect().top]));
+
+  const drawList = () => {
+    const here = current();
+    const list = drawer.querySelector('.dlist');
+    const chats = store.listed('chat', query);
+    const threads = store.listed('thread', query);
+    const print = JSON.stringify([
+      here.key,
+      query,
+      pop?.where === 'row' ? pop.entry.key : null,
+      renaming?.where === 'menu' ? renaming.entry.key : null,
+      [...chats, ...threads].map((entry) => [entry.key, entry.kind, entry.id, titleFor(entry), whenLabel(entry.at, ctx()), entry.unread]),
+    ]);
+    const main = drawer.querySelector('.mainrow');
+    if (here.main) main.setAttribute('aria-current', 'page');
+    else main.removeAttribute('aria-current');
+    main.classList.toggle('on', here.main);
+    if (print === printedList) return;
+    printedList = print;
+
+    const held = document.activeElement;
+    const heldAs = held instanceof globalThis.HTMLElement && list.contains(held) ? { nav: held.dataset.nav, key: held.dataset.key, field: held.classList.contains('rin') } : null;
+    const typed = list.querySelector('.rin')?.value;
+    const tops = hadRows ? rowTops(list) : new Map();
+    const at = list.scrollTop;
+    const sections = [
+      ['Chats', chats, false],
+      ['Threads', threads, true],
+    ].flatMap(([name, entries, thread]) => (entries.length === 0 ? [] : [make('h2', { class: 'dg' }, name), make('ul', {}, ...entries.map((entry) => row(entry, here, thread)))]));
+    if (sections.length === 0 && query !== '') sections.push(make('p', { class: 'none' }, 'Nothing found'));
+    list.replaceChildren(...sections);
+    list.scrollTop = at;
+    hadRows = true;
+    const field = list.querySelector('.rin');
+    if (field !== null && typed !== undefined) field.value = typed;
+    if (heldAs?.field) focus(field);
+    else if (heldAs !== null) focus(find(list, heldAs.nav, heldAs.key) ?? find(drawer, 'main'));
+    for (const node of list.querySelectorAll('.trow')) {
+      const before = tops.get(node.dataset.row);
+      const by = before === undefined ? 0 : before - node.getBoundingClientRect().top;
+      if (by !== 0) animate(node, [{ transform: `translateY(${by}px)` }, { transform: 'none' }], 200);
+    }
+  };
+
+  const drawSearch = () => {
+    const slot = drawer.querySelector('.searchslot');
+    const wanted = query !== '' || store.count() > SEARCH_ABOVE;
+    let field = slot.querySelector('.search');
+    if (!wanted) return slot.replaceChildren();
+    if (field === null) {
+      field = make('label', { class: 'search' }, glyph('search', 20), make('input', { type: 'search', placeholder: 'Search', 'aria-label': 'Search chats and threads' }));
+      slot.replaceChildren(field);
+    }
+    const clear = field.querySelector('.sx');
+    if (query !== '' && clear === null) field.appendChild(make('button', { class: 'sx', type: 'button', 'aria-label': 'Clear search', 'data-nav': 'clear' }, glyph('close', 18)));
+    else if (query === '') clear?.remove();
+  };
+
+  const drawDrawer = () => {
+    if (drawer.firstElementChild === null) {
+      drawer.replaceChildren(
+        make('div', { class: 'searchslot' }),
+        make('button', { class: 'mainrow', type: 'button', 'data-nav': 'main' }, make('img', { class: 'av', src: avatar, width: 28, height: 28, alt: '' }), make('span', {}, 'RaisBobo')),
+        make('div', { class: 'dlist' }),
+      );
+    }
+    drawSearch();
+    drawList();
+  };
+
+  /** What opens the actions of the conversation on screen: its title, on a thread the button beside it. */
+  const titleButton = (entry) => (entry.kind === 'thread' ? thdots : find(chattl, 'titlemenu'));
+  const anchorOf = ({ entry, where }) => (where === 'title' ? titleButton(entry) : find(drawer, 'rowmenu', entry.key));
+
+  const placePop = () => {
+    const menu = popslot.firstElementChild;
+    const anchor = pop === null ? null : anchorOf(pop);
+    if (menu === null || anchor === null) return;
+    const frame = root.getBoundingClientRect();
+    const box = anchor.getBoundingClientRect();
+    const up = box.top - frame.top - menu.offsetHeight - 6 > 8;
+    const right = box.right - frame.left;
+    // The title's menu hangs from its middle; a row's, and a thread's, from the right edge of its button.
+    const middle = pop.where === 'title' && pop.entry.kind !== 'thread';
+    const left = middle ? box.left - frame.left + box.width / 2 - menu.offsetWidth / 2 : Math.max(8, Math.min(root.offsetWidth - menu.offsetWidth - 8, right - menu.offsetWidth));
+    menu.style.left = `${left}px`;
+    menu.style.top = `${up ? box.top - frame.top - menu.offsetHeight - 6 : box.bottom - frame.top + 6}px`;
+    menu.style.transformOrigin = `${middle ? '50%' : `${Math.round(right - left - 20)}px`} ${up ? '100%' : '0'}`;
+  };
+
+  const openPop = (entry, where) => {
+    pop = { entry, where };
+    const thread = entry.kind === 'thread';
+    popslot.replaceChildren(
+      make(
+        'div',
+        { class: 'moremenu', role: 'menu', 'aria-label': thread ? 'Thread' : 'Chat' },
+        make('button', { role: 'menuitem', type: 'button', 'data-nav': 'rename' }, glyph('edit', 18), make('span', {}, 'Rename')),
+        make('button', { class: 'del', role: 'menuitem', type: 'button', 'data-nav': 'delete' }, glyph('trash', 18), make('span', {}, thread ? 'Delete thread' : 'Delete chat')),
+      ),
+    );
+    draw();
+    placePop();
+    focus(popslot.querySelector('button'));
+    syncBack();
+  };
+
+  const closePop = (refocus = false) => {
+    if (pop === null) return;
+    const was = pop;
+    const menu = popslot.firstElementChild;
+    pop = null;
+    if (menu !== null) {
+      menu.inert = true;
+      void leave(menu, [{ opacity: 1 }, { opacity: 0 }], 100).then(() => menu.remove());
+    }
+    draw();
+    // Drawing builds the button anew.
+    if (refocus) focus(anchorOf(was));
+    syncBack();
+  };
+
+  const openMenu = () => {
+    if (open) return;
+    open = true;
+    turn += 1;
+    const from = drawer.hidden ? AWAY : stands();
+    query = '';
+    printedList = '';
+    hadRows = false;
+    scrim.hidden = false;
+    drawer.hidden = false;
+    menubtn.setAttribute('aria-expanded', 'true');
+    draw();
+    rise(from);
+    focus(find(drawer, 'main'));
+    syncBack();
+    opened();
+  };
+
+  const closeMenu = async (refocus = true) => {
+    if (!open) return;
+    open = false;
+    const mine = (turn += 1);
+    pop = null;
+    popslot.replaceChildren();
+    if (renaming?.where === 'menu') renaming = null;
+    menubtn.setAttribute('aria-expanded', 'false');
+    draw();
+    if (refocus) focus(menubtn);
+    syncBack();
+    const from = stands();
+    settle();
+    await Promise.all([leave(drawer, [from.drawer, { transform: 'translateX(-100%)', opacity: reduced() ? 0 : 1 }], 200), leave(scrim, [from.scrim, { opacity: 0 }], 160)]);
+    if (mine !== turn) return;
+    drawer.hidden = true;
+    scrim.hidden = true;
+    settle();
+  };
+
+  /** The rename field of a row stays in view, also when the phone keyboard takes half the window. */
+  const keepInView = () => {
+    const list = drawer.querySelector('.dlist');
+    const line = list?.querySelector('.ren');
+    if (!line) return;
+    const frame = list.getBoundingClientRect();
+    const box = line.getBoundingClientRect();
+    // The section heading sticks to the top of the list and covers what is under it.
+    const top = frame.top + (list.querySelector('.dg')?.offsetHeight ?? 0);
+    if (box.top < top || box.bottom > frame.bottom) list.scrollTop += (box.top + box.bottom - top - frame.bottom) / 2;
+  };
+
+  const startRename = () => {
+    const { entry, where } = pop;
+    closePop();
+    renaming = { entry, where: where === 'title' ? 'title' : 'menu' };
+    draw();
+    const field = (where === 'title' ? chattl : drawer).querySelector('.rin');
+    focus(field);
+    field?.select?.();
+    keepInView();
+  };
+
+  const saveRename = async () => {
+    if (renaming === null) return;
+    const { entry, where } = renaming;
+    const value = (where === 'title' ? chattl : drawer).querySelector('.rin')?.value ?? '';
+    renaming = null;
+    const saved = store.rename(entry, value);
+    draw();
+    focus(where === 'title' ? titleButton(entry) : find(drawer, 'open', entry.key));
+    if (!(await saved)) notify(RENAME_FAILED);
+    draw();
+  };
+
+  /** Back on the button the rename was asked at. */
+  const cancelRename = () => {
+    const { entry, where } = renaming;
+    renaming = null;
+    draw();
+    focus(anchorOf({ entry, where: where === 'title' ? 'title' : 'row' }));
+  };
+
+  /** One place on screen, the top edge of the composer, whether or not the menu is open. */
+  const seatToast = () => {
+    toastslot.style.bottom = `${composer.offsetHeight || 60}px`;
+  };
+
+  /** Takes a toast off with its exit; a node on its way out takes no tap and is never used again. */
+  const retire = async (node) => {
+    if (node === null || node.classList.contains('leaving')) return;
+    node.classList.add('leaving');
+    node.inert = true;
+    await leave(node, [{ opacity: 1 }, { opacity: 0, transform: 'translateY(8px)' }], 160);
+    node.remove();
+  };
+
+  const drawToast = () => {
+    const shown = toastslot.firstElementChild;
+    root.classList.toggle('toasted', toast !== null);
+    if (toast === null) return void retire(shown);
+    seatToast();
+    if (shown?.toast === toast && !shown.classList.contains('leaving')) return;
+    const node = make(
+      'div',
+      { class: 'toast' },
+      glyph('check', 18),
+      make('span', {}, toast.words),
+      make('button', { type: 'button', class: 'undo', 'data-nav': 'undo' }, 'Undo'),
+      make('button', { type: 'button', class: 'tx2', 'aria-label': 'Dismiss', 'data-nav': 'dismiss' }, glyph('close', 18)),
+    );
+    node.toast = toast;
+    node.addEventListener('pointerenter', () => holdToast('pointer'));
+    node.addEventListener('pointerleave', () => freeToast('pointer'));
+    node.addEventListener('focusin', () => holdToast('focus'));
+    node.addEventListener('focusout', (event) => {
+      if (!node.contains(event.relatedTarget)) freeToast('focus');
+    });
+    toastslot.replaceChildren(node);
+    if (toast.quiet !== true) say(toast.words);
+    void animate(node, [{ opacity: 0, transform: 'translateY(8px)' }, { opacity: 1, transform: 'none' }], 200);
+  };
+
+  /**
+   * Every change of the toast: the offer it replaces is over, so what that one held back is deleted now, and the new one
+   * stands for UNDO_MS of time that no pointer and no focus is on it.
+   */
+  const setToast = (next, keepalive = false) => {
+    const over = toast;
+    window.clearTimeout(toastTimer);
+    toast = next;
+    toastHeld.clear();
+    toastLeft = UNDO_MS;
+    if (next !== null) runToast();
+    if (over !== next) over?.commit?.(keepalive);
+  };
+
+  const runToast = () => {
+    toastSince = Date.now();
+    toastTimer = window.setTimeout(() => dismiss(true), toastLeft);
+  };
+  const holdToast = (by) => {
+    if (toast === null) return;
+    if (toastHeld.size === 0) {
+      window.clearTimeout(toastTimer);
+      toastLeft -= Date.now() - toastSince;
+    }
+    toastHeld.add(by);
+  };
+  const freeToast = (by) => {
+    if (toast !== null && toastHeld.delete(by) && toastHeld.size === 0) runToast();
+  };
+
+  /** Offers to undo a delete; with the keyboard the focus goes to Undo, as what it stood on is gone. */
+  const offer = (next, keyboard) => {
+    setToast(next);
+    draw();
+    if (!keyboard) return;
+    cameFrom = null;
+    focus(toastslot.querySelector('.undo'));
+  };
+
+  /** Ends the offer for a delete that still waits, before anything that must not see what was deleted. */
+  const endOffer = (keepalive) => {
+    if (toast?.commit === undefined) return;
+    setToast(null, keepalive);
+    draw();
+  };
+
+  const destroy = async (keyboard) => {
+    endOffer();
+    const { entry, where } = pop;
+    closePop();
+    const here = current();
+    const goes = [entry, ...store.under(entry)];
+    const inside = goes.includes(here);
+    if (where === 'row') await leave([...drawer.querySelectorAll('.trow')].find((node) => node.dataset.row === entry.key), [{ opacity: 1 }, { opacity: 0 }], 120);
+    const gone = store.remove(entry);
+    // A thread gives way to what it came from, a chat to the main one.
+    const rest = !inside ? null : here.kind === 'thread' ? home(here, goes) : store.main;
+    if (inside) show(rest);
+    else listChanged();
+    const mine = {
+      words: entry.kind === 'thread' ? 'Thread deleted' : gone.taken.length > 1 ? 'Chat and threads deleted' : 'Chat deleted',
+      // Read out once the server has it, so that a delete it refuses is not first told as done.
+      quiet: true,
+      undo: async (keyboard) => {
+        const back = gone.undo();
+        listChanged();
+        draw();
+        // With the keyboard the focus goes to what came back: its row in the menu, or else its title button.
+        const toRow = keyboard && open ? find(drawer, 'open', entry.key) : null;
+        focus(toRow);
+        if (await back) {
+          // Back into what was open, unless the reader has gone elsewhere since. A read refused on the way is done again.
+          const at = current();
+          if (inside && !here.removed && at === rest) show(here);
+          else if (goes.includes(at) && at.chat.state.phase === 'failed') void at.chat.load();
+          if (keyboard && toRow === null && goes.includes(current()) && [menubtn, document.body].includes(document.activeElement)) focus(titleButton(current()));
+          say('Restored');
+          return;
+        }
+        if (goes.includes(current())) show(rest ?? store.main);
+        listChanged();
+        setToast(mine);
+        notify(UNDO_FAILED);
+        draw();
+      },
+    };
+    // The row or title the delete was asked at is gone, so there is nothing to go back to.
+    offer(mine, keyboard);
+    if (await gone.done) {
+      if (toast === mine) say(mine.words);
+      return;
+    }
+    if (toast === mine) setToast(null);
+    listChanged();
+    // The reader goes back to what stayed, unless they have gone elsewhere since.
+    const returns = inside && current() === rest && !here.removed;
+    if (returns) show(here);
+    draw();
+    if (returns) focus(open ? find(drawer, 'open', here.key) : titleButton(here));
+    notify(DELETE_FAILED);
+    // A delete whose reply was lost may have happened.
+    reread();
+  };
+
+  const undo = (keyboard) => {
+    const mine = toast;
+    if (mine === null) return;
+    // Taken back, so nothing is committed.
+    window.clearTimeout(toastTimer);
+    toast = null;
+    draw();
+    focus(open ? find(drawer, 'main') : menubtn);
+    void mine.undo(keyboard);
+  };
+
+  const dismiss = (keyboard) => {
+    const held = toastslot.contains(document.activeElement);
+    setToast(null);
+    draw();
+    // Only for the keyboard: a tap must not call up the phone keyboard.
+    if (keyboard && held) focus([cameFrom, open ? find(drawer, 'main') : text, menubtn].find(usable));
+  };
+
+  /** Brings the title, the menu and the toast in line with the store; safe to call after every draw of the chat. */
+  function draw() {
+    if (renaming !== null && renaming.entry.removed) renaming = null;
+    drawTitle();
+    if (open) drawDrawer();
+    drawToast();
+    syncBack();
+    holdPage();
+    for (const entry of store.all()) {
+      if (entry.removed) continue;
+      if (!entry.unread) wasRead.add(entry);
+      else if (wasRead.delete(entry)) say(`New reply in ${entry.main ? 'RaisBobo' : titleFor(entry)}`);
+    }
+  }
+
+  const leaveForAnother = () => {
+    renaming = null;
+    closePop();
+  };
+
+  const choose = async (entry, keyboard) => {
+    leaveForAnother();
+    await closeMenu(false);
+    const same = entry === current();
+    const shown = same ? null : entry.kind === 'thread' ? showThread(entry) : show(entry);
+    if (!keyboard) return same ? focus(menubtn) : undefined;
+    focus(text);
+    // A chat read for the first time takes no text until it is there.
+    await shown;
+    if (!open && !usable(document.activeElement)) focus(usable(text) ? text : menubtn);
+  };
+
+  const act = (target, keyboard) => {
+    const { nav, key } = target.dataset;
+    if (nav === 'menu') openMenu();
+    else if (nav === 'close') void closeMenu();
+    else if (nav === 'back') {
+      leaveForAnother();
+      back();
+    }
+    else if (nav === 'new') {
+      leaveForAnother();
+      fresh();
+    } else if (nav === 'main') void choose(store.main, keyboard);
+    else if (nav === 'open') void choose(entryAt(key), keyboard);
+    else if (nav === 'titlemenu' || nav === 'rowmenu') {
+      if (pop !== null && pop.entry.key === key) closePop();
+      else openPop(entryAt(key), nav === 'titlemenu' ? 'title' : 'row');
+    } else if (nav === 'rename' && pop !== null) startRename();
+    else if (nav === 'delete' && pop !== null) void destroy(keyboard);
+    else if (nav === 'save') void saveRename();
+    else if (nav === 'undo') undo(keyboard);
+    else if (nav === 'dismiss') dismiss(keyboard);
+    else if (nav === 'clear') {
+      query = '';
+      const field = drawer.querySelector('input');
+      field.value = '';
+      draw();
+      focus(field);
+    }
+  };
+
+  let press = 0;
+  let held = false;
+  const release = () => {
+    window.clearTimeout(press);
+    press = 0;
+  };
+  const rowOf = (event) => (event.target instanceof Element ? event.target.closest('[data-nav="open"]') : null);
+  const hold = (button) => {
+    const entry = entryAt(button.dataset.key);
+    if (entry !== undefined && entry.id !== null) openPop(entry, 'row');
+  };
+  let from = null;
+  root.addEventListener('pointerdown', (event) => {
+    held = false;
+    const button = rowOf(event);
+    if (button === null || (event.button ?? 0) !== 0) return;
+    from = { x: event.clientX, y: event.clientY };
+    release();
+    press = window.setTimeout(() => {
+      held = true;
+      hold(button);
+    }, HOLD_MS);
+  });
+  root.addEventListener('pointermove', (event) => {
+    if (press !== 0 && Math.hypot(event.clientX - from.x, event.clientY - from.y) > HOLD_SLACK_PX) release();
+  });
+  for (const type of ['pointerup', 'pointercancel']) root.addEventListener(type, release);
+  root.addEventListener('contextmenu', (event) => {
+    const button = rowOf(event);
+    if (button === null) return;
+    event.preventDefault();
+    release();
+    if (pop === null) hold(button);
+  });
+
+  /** A finger on the drawer or the scrim that may be swiping the menu away. */
+  let swipe = null;
+  let swiped = false;
+  const follow = (by) => {
+    drawer.style.transform = `translateX(${by}px)`;
+    scrim.style.opacity = String(Math.max(0, 1 + by / (drawer.offsetWidth || 312)));
+  };
+  root.addEventListener('pointerdown', (event) => {
+    swipe = null;
+    swiped = false;
+    const origin = event.target instanceof Element ? event.target : null;
+    if (!open || event.pointerType === 'mouse' || event.isPrimary === false || origin === null) return;
+    if (origin.closest('.drawer, .navscrim') === null || origin.closest('input') !== null) return;
+    swipe = { x: event.clientX, y: event.clientY, from: 0, by: 0, moving: false, trail: [{ x: event.clientX, at: event.timeStamp }] };
+  });
+  root.addEventListener('pointermove', (event) => {
+    if (swipe === null) return;
+    const dx = event.clientX - swipe.x;
+    if (!swipe.moving) {
+      const dy = Math.abs(event.clientY - swipe.y);
+      if (Math.max(Math.abs(dx), dy) <= SWIPE_SLOP_PX) return;
+      // Up and down is the list's own scroll, and a row held long enough has its popover.
+      if (held || dx >= 0 || dy >= -dx) {
+        swipe = null;
+        return;
+      }
+      swipe.moving = swiped = true;
+      closePop();
+      // An opening still under way is taken over where it stands.
+      swipe.from = drawer.getBoundingClientRect().left - root.getBoundingClientRect().left;
+      if (!reduced()) settle();
+    }
+    swipe.by = Math.min(0, swipe.from + dx);
+    swipe.trail.push({ x: event.clientX, at: event.timeStamp });
+    if (!reduced()) follow(swipe.by);
+  });
+  const letGo = (event) => {
+    const was = swipe;
+    swipe = null;
+    if (was === null || !was.moving || !open) return;
+    const recent = was.trail.find((point) => event.timeStamp - point.at <= 100);
+    const speed = recent === undefined || event.timeStamp === recent.at ? 0 : (recent.x - event.clientX) / (event.timeStamp - recent.at);
+    const far = -was.by > (drawer.offsetWidth || 312) / 3;
+    if (event.type === 'pointerup' && (far || speed > FLICK_PX_PER_MS)) void closeMenu();
+    else if (!reduced()) rise(stands());
+  };
+  for (const type of ['pointerup', 'pointercancel']) root.addEventListener(type, letGo);
+
+  root.addEventListener('click', (event) => {
+    const origin = event.target instanceof Element ? event.target : null;
+    if (origin === null) return;
+    // A swipe is no tap, should the browser still send one.
+    if (swiped && event.detail !== 0) {
+      swiped = false;
+      return;
+    }
+    // The click that ends a long press has done its work already.
+    if (held) {
+      held = false;
+      if (origin.closest('[data-nav="open"]') !== null) return;
+    }
+    const target = origin.closest('[data-nav]');
+    if (pop !== null && origin.closest('.moremenu') === null && !['titlemenu', 'rowmenu'].includes(target?.dataset.nav)) {
+      closePop();
+      // The chat's own listener on the page comes after this one: a tap on a bubble only closes the popover.
+      if (origin.closest('[data-action="select"]') !== null) event.stopImmediatePropagation();
+      // A tap beside the popover, on a row or on the scrim, only closes it.
+      if (target === null || ['open', 'close'].includes(target.dataset.nav)) return;
+    }
+    // A click the keyboard made carries no pointer position.
+    if (target !== null) act(target, event.detail === 0);
+  });
+  root.addEventListener('input', (event) => {
+    if (!open || !(event.target instanceof Element) || event.target.getAttribute('type') !== 'search') return;
+    query = event.target.value;
+    draw();
+  });
+  document.addEventListener(
+    'keydown',
+    (event) => {
+      const taken = () => {
+        event.preventDefault();
+        event.stopPropagation();
+      };
+      const typing = event.target instanceof Element && event.target.classList.contains('rin');
+      if (event.key === 'Enter' && typing && !event.isComposing) {
+        taken();
+        void saveRename();
+        return;
+      }
+      if (pop !== null && ['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) {
+        const items = [...popslot.querySelectorAll('button')];
+        const at = items.indexOf(event.target);
+        const next = event.key === 'Home' ? 0 : event.key === 'End' ? items.length - 1 : (at + (event.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length;
+        taken();
+        focus(items[next]);
+        return;
+      }
+      if (event.key === 'Tab' && pop !== null) {
+        closePop(true);
+        // The key goes on from the button the popover was opened at, not to the menu's next stop.
+        event.stopImmediatePropagation();
+      }
+    },
+    true,
+  );
+
+  toastslot.addEventListener('focusin', (event) => {
+    if (event.relatedTarget && !toastslot.contains(event.relatedTarget)) cameFrom = event.relatedTarget;
+  });
+  if (typeof globalThis.ResizeObserver === 'function') {
+    new globalThis.ResizeObserver(seatToast).observe(composer);
+    new globalThis.ResizeObserver(keepInView).observe(drawer);
+  }
+
+  return {
+    draw,
+    offer,
+    settle: endOffer,
+    /** The menu's controls in order while it is open, else null. */
+    stops: () => (open ? [...drawer.querySelectorAll('button, input'), ...toastslot.querySelectorAll('button')] : null),
+    /** What can be open here, for the one list of the steps back. */
+    layers: {
+      popover: { open: () => pop !== null, close: () => closePop(true) },
+      rename: { open: () => renaming !== null, close: cancelRename },
+      toast: { open: () => toast !== null, close: (byKey) => dismiss(byKey) },
+      drawer: { open: () => open, close: () => void closeMenu() },
+    },
+  };
+}

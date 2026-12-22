@@ -60,6 +60,7 @@ export async function startChatServer(options: ChatServerOptions): Promise<Start
     logger: h.logger,
     calendar: null,
     ...(options.siteDir === undefined ? {} : { siteDir: options.siteDir }),
+    ...(options.pages === true ? { pages: { store: h.app.answerDeps.store, access: h.app.access, reads: h.app.answerDeps.memory, botToken: TOKEN, now } } : {}),
     ...(options.chat === false
       ? {}
       : { chat: { answer: { ...h.app.answerDeps, botUsername: () => h.app.bot.botInfo.username }, delivery, botToken: TOKEN, now } }),

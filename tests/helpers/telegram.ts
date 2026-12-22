@@ -236,6 +236,11 @@ export class TelegramStub {
     return Promise.resolve({ ok: false, error_code: code, description } as never);
   }
 
+  /** Drops every failure that no call has met yet. */
+  clearFailures(): void {
+    this.failures.length = 0;
+  }
+
   /** The next call of `method` fails before any answer, like a network error. */
   throwNext(method: string): void {
     this.throws.push(method);

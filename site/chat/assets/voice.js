@@ -1,7 +1,7 @@
 // Voice messages in the chat: the recording of the microphone, the pill it runs in, the bubble it becomes, its player
 // and the one upload request. The chat only wires these together.
 
-import { el, icon } from './common.js?v=591fdc922a10';
+import { el, icon } from './common.js?v=4c3843422647';
 
 /** The types asked for, in this order; the first one the browser records is used. */
 export const VOICE_TYPES = ['audio/webm;codecs=opus', 'audio/mp4', 'audio/ogg;codecs=opus'];
@@ -213,7 +213,7 @@ const MIC_LINES = new Map([
  * the composer takes a question at all, `empty()` whether it holds neither text nor a file, `ready()` whether a send
  * would go out now.
  */
-export function voiceComposer({ nodes: { pill, mic, field, rec, time, wave, send }, reduced, open, empty, ready, opening, started, refused, announce, hold, deliver }) {
+export function voiceComposer({ nodes: { pill, mic, field, rec, time, wave, send }, reduced, open, empty, ready, opening, started, refused, announce, holding, hold, deliver }) {
   const type = voiceType();
   let asking = false;
   let recording = null;
@@ -247,6 +247,7 @@ export function voiceComposer({ nodes: { pill, mic, field, rec, time, wave, send
   const close = () => {
     const held = rec.contains(document.activeElement);
     recording = null;
+    holding(false);
     rec.hidden = true;
     pill.hidden = false;
     sync();
@@ -287,6 +288,7 @@ export function voiceComposer({ nodes: { pill, mic, field, rec, time, wave, send
     // The chat may have locked while the permission question was open.
     if (!open()) return made.cancel();
     recording = made;
+    holding(true);
     // What was played during the permission question would be heard by the microphone.
     started();
     time.textContent = clock(Math.floor(made.elapsed() / 1000));
@@ -459,7 +461,7 @@ export async function hearAndSend(api, voice, { clientId, pageId, reply, onHeard
 
 /** The upload of one recording as raw bytes under the client id its send will carry; status 0 for a network failure. */
 export function voiceRequest(initData) {
-  return (blob, clientId, type) =>
+  return (blob, clientId, type, conversation = null) =>
     new Promise((resolve) => {
       const request = new globalThis.XMLHttpRequest();
       const lost = () => resolve({ status: 0, body: null });
@@ -482,6 +484,7 @@ export function voiceRequest(initData) {
         request.setRequestHeader('x-init-data', initData);
         request.setRequestHeader('x-client-id', clientId);
         request.setRequestHeader('x-voice-type', type);
+        if (conversation !== null) request.setRequestHeader('x-conversation', conversation);
         request.send(blob);
       } catch {
         lost();

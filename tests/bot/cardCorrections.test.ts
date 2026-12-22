@@ -1,6 +1,6 @@
 import { afterAll, describe, expect, it } from 'vitest';
 import type { AccessRegister } from '../../src/accessRegister';
-import { ask as askWeb, signed, startChatServer } from '../helpers/chatWeb';
+import { ask as askWeb, post, signed, startChatServer } from '../helpers/chatWeb';
 import { encryptForUser } from '../../src/calendar/crypto';
 import { ACCOUNT_EMAIL, ADMIN_ID, FakeGoogle, FULL_SCOPE, testSettings } from '../helpers/fakeGoogle';
 import { FakeLinear, USERS } from '../helpers/fakeLinear';
@@ -247,7 +247,7 @@ describe('a card that corrects a waiting one', () => {
     ['forgot a message', 'forget_message', 'the message is forgotten'],
   ])('does not say that something exists after a card that %s', async (_, name, gone) => {
     const h = await createHarness();
-    await h.rawStore.recordChatMessage({ chatId: GROUP_ID, threadId: null, messageId: 501, senderId: TG.bek.id, senderName: 'Bek', chatTitle: 'Superheroes', date: h.now.value, text: 'The hall is free.' });
+    await h.rawStore.recordChatMessage({ chatId: GROUP_ID, conversationId: null, threadId: null, messageId: 501, senderId: TG.bek.id, senderName: 'Bek', chatTitle: 'Superheroes', date: h.now.value, text: 'The hall is free.' });
     await correctedInGroup(h, 'create_poll', { question: 'Lunch?', options: ['Pizza', 'Sushi'] }, false);
 
     await correctedInGroup(h, name, name === 'forget_message' ? { ref: `${GROUP_ID}:501` } : {}, true);
@@ -431,6 +431,61 @@ describe('a card that corrects a waiting one', () => {
         { text: REPLACED, buttons: 0 },
         { text: 'Add to the people register', buttons: 2 },
       ]);
+    } finally {
+      await server.close();
+    }
+  });
+
+  const register: AccessRegister = {
+    on: true,
+    groups: [{ key: 'superheroes', chatId: GROUP_ID, country: 'DE', kind: 'exec' }],
+    exec: [TG.amina.id],
+    brief: [],
+    mail: new Map(),
+    owner: TG.amina.id,
+    members: { dailyRequests: 5, maxAnswerTokens: 400 },
+  };
+
+  it('leaves a card asked for in another chat alone and replaces it from its own chat', async () => {
+    const server = await startChatServer({ register });
+    const { h, port } = server;
+    /** Asks in the Mini App for a card that puts Zilola in this team; the conversation it was asked in. */
+    const asks = async (words: string, team: string, clientId: string, where: object): Promise<string | undefined> => {
+      h.model.script(tool('update_person', { name: 'Zilola Karimova', team }), text(''));
+      const res = await post(port, 'send', { initData: signed(h, TG.amina.id), text: words, clientId, ...where });
+      expect([res.status, res.body]).toEqual([200, expect.any(String)]);
+      return (JSON.parse(res.body) as { conversation?: { id: string } }).conversation?.id;
+    };
+    const buttons = () => shown(h).map((card) => card.buttons);
+    try {
+      const first = await asks('add Zilola Karimova to events', 'Events', 'client-0001', { new: 'chat' });
+      await asks('no, infocom not events', 'InfoCom', 'client-0002', { new: 'chat' });
+      expect(buttons()).toEqual([2, 2]);
+      await asks('no, infocom not events', 'InfoCom', 'client-0003', {});
+      expect(buttons()).toEqual([2, 2, 2]);
+
+      await asks('no, finance not events', 'Finance', 'client-0004', { conversation: first });
+      expect(buttons()).toEqual([0, 2, 2, 2]);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('neither replaces nor names a card asked for in the main chat when the correction is written in a separate chat', async () => {
+    const server = await startChatServer({ register });
+    const { h, port } = server;
+    try {
+      await propose(h, 'add Zilola Karimova to events', 'update_person', { name: 'Zilola Karimova', team: 'Events' });
+      h.model.script(tool('update_person', { name: 'Zilola Karimova', team: 'InfoCom' }), text(''));
+      const { status } = await post(port, 'send', { initData: signed(h, TG.amina.id), text: 'no, infocom not events', clientId: 'client-0001', new: 'chat' });
+
+      expect(status).toBe(200);
+      expect(shown(h)).toEqual([
+        { text: 'Add to the people register', buttons: 2 },
+        { text: 'Add to the people register', buttons: 2 },
+      ]);
+      expect(namedCard(h)).toEqual([]);
+      expect(toolResults(h)).toEqual([{ status: 'awaiting_confirmation' }]);
     } finally {
       await server.close();
     }

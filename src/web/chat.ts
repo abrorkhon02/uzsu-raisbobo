@@ -1,5 +1,5 @@
-import { TIER_RANK, type Tier } from '../access';
-import { answerTurn, openFollowUp, privateTurnKey, type AnswerTurnDeps, type AnswerTurnResult, type FollowUpContext, type SlotClaim } from '../bot/answerTurn';
+import { TIER_RANK, type LookupLog, type Tier } from '../access';
+import { answerTurn, drawnFrom, openFollowUp, privateTurnKey, sameReply, type AnswerTurnDeps, type AnswerTurnResult, type ConversationStart, type FollowUpContext, type SlotClaim } from '../bot/answerTurn';
 import { keepAnswer } from '../bot/keepAnswer';
 import type { AnswerDelivery } from '../bot/answerDelivery';
 import type { FileRefusal } from '../bot/attachments';
@@ -8,9 +8,14 @@ import { DETAILS_MARKER, toPlainText } from '../format/html';
 import { unaskedPolicy, withBotUsername, type LinkPolicy } from '../format/links';
 import { isReaction } from '../format/reactions';
 import { shownSources } from '../format/sources';
-import { isPageId, pageExpired, pageLink } from '../pages/answerPages';
-import type { AnswerPage, AnswerRank, ChatContextRow, ChatReplyRef, ChatRowCursor } from '../store/types';
+import { logError } from '../logger';
+import { isPageId, pageEnd, pageExpired, pageLink } from '../pages/answerPages';
+import { inOriginGroup, newDecision, type Decision } from '../pages/pageAccess';
+import type { AnswerPage, ChatContextRow, ChatReplyRef, ChatRowCursor, Conversation, ConversationId, PageOrigin, StoredSource } from '../store/types';
 import { summaryRowParts, type SummaryRowPart } from '../summaries/summaryRows';
+import { conversationTitle } from '../conversationTitle';
+import { conversationCalls, conversationName, type ConversationAction } from './conversationCalls';
+import { Conversations, holds, isMessageId, parseConversation, type NewConversationTarget, type OpenConversation } from './conversations';
 import { uploadCall, WaitingFiles, type HeldFiles, type UploadInput, type UploadOutcome } from './files';
 import { HeldVoices, voiceCall, type VoiceInput, type VoiceOutcome } from './voice';
 
@@ -25,10 +30,12 @@ export interface ChatDeps {
   now?: () => Date;
 }
 
-export type ChatAction = 'send' | 'history' | 'changes' | 'targets' | 'post' | 'react' | 'unload';
+export type ChatAction = 'send' | 'history' | 'changes' | 'targets' | 'post' | 'react' | 'unload' | ConversationAction;
 
-/** The result of one chat call: a body to send, a refusal that answers the one 403 body, the details form that comes first, a request over a limit, a reader whose access could not be checked, files or a transcript no longer waiting, files refused, or a malformed request. */
-export type ChatOutcome = { kind: 'ok'; body: unknown; count?: number } | { kind: 'partial'; count: number } | { kind: 'refused' } | { kind: 'details' } | { kind: 'limited' } | { kind: 'busy' } | { kind: 'files_gone' } | { kind: 'voice_gone' } | { kind: 'file_refused'; refusal: FileRefusal } | { kind: 'bad_request' };
+/** The result of one chat call: a body to send, a refusal that answers the one 403 body, the details form that comes first, a request over a limit, a reader whose access could not be checked, a thread whose answer no longer opens, files or a transcript no longer waiting, files refused, or a malformed request. */
+/** Nothing can be decided or run now. `crowded`: the person has RUNNING_MAX turns running already. */
+export type Busy = { kind: 'busy'; crowded?: true };
+export type ChatOutcome = { kind: 'ok'; body: unknown; count?: number } | { kind: 'partial'; count: number } | { kind: 'refused' } | { kind: 'details' } | { kind: 'limited' } | Busy | { kind: 'removed' } | { kind: 'files_gone' } | { kind: 'voice_gone' } | { kind: 'file_refused'; refusal: FileRefusal } | { kind: 'bad_request' };
 
 export interface ChatApi {
   handle(action: ChatAction, userId: number, body: Record<string, unknown>): Promise<ChatOutcome>;
@@ -46,9 +53,6 @@ export const MAX_QUOTE_CHARS = 500;
 const CLIENT_ID = /^[A-Za-z0-9_-]{8,64}$/;
 const REPLAY_MS = 10 * 60 * 1000;
 const REPLAY_MAX = 1000;
-/** Message ids are stored as 32-bit integers; the visibility read looks one id past the answer. */
-const MIN_MESSAGE_ID = -2147483648;
-const MAX_MESSAGE_ID = 2147483646;
 /** Posts one person may make into groups within LIMIT_WINDOW_MS. */
 export const POST_LIMIT = 10;
 /** Reactions one person may set or remove within LIMIT_WINDOW_MS. */
@@ -57,6 +61,8 @@ export const REACT_LIMIT = 60;
 export const UPLOAD_LIMIT = 30;
 /** Recordings one person may send within LIMIT_WINDOW_MS, refused and repeated ones included. */
 export const VOICE_LIMIT = 30;
+/** Conversations of one person, the main chat included, in which a turn may run at once. */
+export const RUNNING_MAX = 3;
 const LIMIT_WINDOW_MS = 10 * 60 * 1000;
 /** How long, and for how many rows, the history can say which send a row came from: a phone may lose a reply and return hours later. */
 const ORIGIN_MS = 24 * 60 * 60 * 1000;
@@ -68,7 +74,11 @@ interface ReplayEntry {
   claim: SlotClaim;
   /** The turn's result, still running or kept for replay; undefined once the turn failed, was refused or needs the details form, and a retry runs again. */
   sent: Promise<AnswerTurnResult> | undefined;
-  /** The answer page the send named; a retry must name the same one. */
+  /** The conversation the send is in, the one it started included; a retry must name or start the same one. */
+  conversationId: ConversationId;
+  /** What that conversation started as, when the send started it. */
+  start: ConversationStart | undefined;
+  /** The answer page the send named to follow up on; a retry must name the same one. */
   pageId: string | undefined;
   /** The answer page the turn followed, named by the send or by the summary it replies to; it is checked again before the result goes back. */
   followed: string | undefined;
@@ -78,6 +88,8 @@ interface ReplayEntry {
   voice: boolean;
   /** Set once the turn ended with an answer. */
   answered?: boolean;
+  /** Set once its question or its answer was removed: neither comes back, from the running turn or a retry. */
+  removed?: true;
 }
 
 /** One turn to start: its question, and what the replay entry keeps of the send. */
@@ -88,6 +100,10 @@ interface Turn {
   text: string;
   claim: SlotClaim;
   held: HeldFiles;
+  conversationId: ConversationId;
+  start: ConversationStart | undefined;
+  /** The conversation is a thread: `followUp` is the answer it started from. */
+  thread: boolean;
   pageId: string | undefined;
   followed: string | undefined;
   followUp: FollowUpContext | undefined;
@@ -98,7 +114,7 @@ interface Turn {
 }
 
 /** Where a send's question comes from: the turn it replays, or for a new turn the typed text or the held transcript. */
-type Asked = { replayed: Promise<AnswerTurnResult> } | ({ replayed?: undefined } & Pick<Turn, 'text' | 'claim' | 'held'>);
+type Asked = { replayed: Promise<AnswerTurnResult>; start: ConversationStart | undefined } | ({ replayed?: undefined } & Pick<Turn, 'text' | 'claim' | 'held'>);
 
 /** Whether a text holds no lone surrogate: String.prototype.isWellFormed (Node 20+), outside the ES2023 lib compiled against. */
 const wellFormed = (text: string): boolean => (text as string & { isWellFormed(): boolean }).isWellFormed();
@@ -108,17 +124,12 @@ function parseReply(value: unknown): ChatReplyRef | undefined | null {
   if (value === undefined) return undefined;
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return null;
   const { messageId, quote } = value as { messageId?: unknown; quote?: unknown };
-  if (typeof messageId !== 'number' || !Number.isInteger(messageId) || messageId < MIN_MESSAGE_ID || messageId > MAX_MESSAGE_ID) return null;
+  if (!isMessageId(messageId)) return null;
   if (quote === undefined) return { messageId };
   if (typeof quote !== 'string') return null;
   const trimmed = quote.trim();
   if (trimmed.length === 0 || trimmed.length > MAX_QUOTE_CHARS || !wellFormed(trimmed)) return null;
   return { messageId, quote: trimmed };
-}
-
-/** Whether two sends name the same reply, message id and quote together. */
-function sameReply(one: ChatReplyRef | undefined, two: ChatReplyRef | undefined): boolean {
-  return one === two || (one !== undefined && two !== undefined && one.messageId === two.messageId && one.quote === two.quote);
 }
 
 /** A reply that names its message and nothing of what it says. */
@@ -153,9 +164,6 @@ function summaryFields(part: SummaryRowPart | undefined): { summary?: true; firs
   return { summary: true, ...(part.state === 'open' ? { firstPart: part.firstPart } : { closed: true }) };
 }
 
-/** Whether someone holding `now` may see again an answer given at `rank`. */
-const holds = (now: Tier['kind'], rank: AnswerRank): boolean => TIER_RANK[now] >= TIER_RANK[rank];
-
 /** Counts one call by a person; false once `limit` of them fall within the last LIMIT_WINDOW_MS. */
 function perPerson(limit: number): (userId: number, at: number) => boolean {
   const calls = new Map<number, number[]>();
@@ -183,6 +191,8 @@ function perPerson(limit: number): (userId: number, at: number) => boolean {
  * A send that replies to a chat summary follows the summary's page the same way.
  * Uploaded files wait in memory for the send that names them and leave when it is answered; a replay needs none.
  * A spoken send carries no text: its question is the transcript held under its client id, with the request slot taken for it.
+ * Every call but `targets` works in one conversation of the person, the main chat unless it names another, checked against
+ * the signed-in person before anything else of the call; a send may start one instead.
  */
 export function createChatApi(deps: ChatDeps): ChatApi {
   const { answer } = deps;
@@ -192,6 +202,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
   const mayReact = perPerson(REACT_LIMIT);
   const mayUpload = perPerson(UPLOAD_LIMIT);
   const mayVoice = perPerson(VOICE_LIMIT);
+  const conversations = new Conversations(answer, now);
   const waiting = new WaitingFiles(() => now().getTime());
   const voices = new HeldVoices(() => now().getTime());
 
@@ -206,6 +217,42 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     origins.set(`${userId}:${messageId}`, { at, clientId });
   };
 
+  /** The conversation of every send whose turn has not ended, by person. */
+  const running = new Map<number, ConversationId[]>();
+  /**
+   * Whether a turn in this conversation would be one more than a person may have running. One in a conversation already
+   * busy waits for the turn there and adds none. The main chat is busy with a turn from Telegram too.
+   */
+  const crowded = (userId: number, conversationId: ConversationId): boolean => {
+    const busy = new Set(running.get(userId));
+    if (answer.lock.busy(privateTurnKey(userId, null))) busy.add(null);
+    return !busy.has(conversationId) && busy.size >= RUNNING_MAX;
+  };
+  /** Counts a turn until `ended` settles. */
+  const countRunning = (userId: number, conversationId: ConversationId, ended: Promise<unknown>): void => {
+    const own = running.get(userId) ?? [];
+    running.set(userId, [...own, conversationId]);
+    const leave = (): void => {
+      const left = [...(running.get(userId) ?? [])];
+      left.splice(left.indexOf(conversationId), 1);
+      if (left.length === 0) running.delete(userId);
+      else running.set(userId, left);
+    };
+    ended.then(leave, leave);
+  };
+
+  const calls = conversationCalls({
+    answer,
+    conversations,
+    now,
+    removed: (userId, messageIds) => {
+      for (const messageId of messageIds) {
+        const entry = replays.get(`${userId}:${origins.get(`${userId}:${messageId}`)?.clientId}`);
+        if (entry !== undefined) entry.removed = true;
+      }
+    },
+  });
+
   const prune = (at: number): void => {
     for (const [key, entry] of replays) {
       if (at - entry.at < REPLAY_MS) break;
@@ -219,22 +266,23 @@ export function createChatApi(deps: ChatDeps): ChatApi {
   };
 
   /**
-   * What a reply may carry, judged by the stored row it names: the quote is the client's word. A summary shown without a
-   * row, or whose page is gone, leaves nothing to tell it by, so a quote is then dropped unless the row itself holds it.
-   * `summaryPageId` names the summary page the row shows.
+   * What a reply may carry, judged by the stored row it names in the conversation the call names: the quote is the
+   * client's word. A summary shown without a row, or whose page is gone, leaves nothing to tell it by, so a quote is then
+   * dropped unless the row itself holds it. `summary` is the summary page the row shows.
    */
-  const repliedTo = async (userId: number, reply: ChatReplyRef): Promise<{ reply: ChatReplyRef; summaryPageId?: string }> => {
-    const row = await answer.store.getChatMessage(userId, reply.messageId);
+  const repliedTo = async (userId: number, conversationId: ConversationId, reply: ChatReplyRef): Promise<{ reply: ChatReplyRef; summary?: { id: string } & PageOrigin }> => {
+    const row = await answer.store.getChatMessage(userId, conversationId, reply.messageId);
     if (row === null) return { reply: withoutQuote(reply) };
     if (row.answerPageId === undefined) return { reply };
     const page = await answer.store.getAnswerPage(row.answerPageId);
     if (page === null) return { reply: reply.quote !== undefined && holdsQuote(row.text, reply.quote) ? reply : withoutQuote(reply) };
-    return page.kind === 'summary' ? { reply, summaryPageId: page.id } : { reply };
+    return page.kind === 'summary' ? { reply, summary: page } : { reply };
   };
 
-  const runSend = ({ key, userId, clientId, text, claim, held, pageId, followed, followUp, reply, carried, voice }: Turn): Promise<AnswerTurnResult> => {
-    const sent = answerTurn(answer, { userId, senderName: '', text, claim, files: held.files, onRow: (messageId) => cameFrom(userId, clientId, messageId), ...(voice ? { voice: true as const } : {}), ...(followUp === undefined ? {} : { followUp }), ...(carried === undefined ? {} : { reply: carried }) });
-    const entry: ReplayEntry = { at: now().getTime(), claim, sent, pageId, followed, reply, voice };
+  const runSend = ({ key, userId, clientId, text, claim, held, conversationId, start, thread, pageId, followed, followUp, reply, carried, voice }: Turn): Promise<AnswerTurnResult> => {
+    const sent = answerTurn(answer, { userId, conversationId, ...(start === undefined ? {} : { start }), ...(thread ? { thread: true as const } : {}), senderName: '', text, claim, files: held.files, onRow: (messageId) => cameFrom(userId, clientId, messageId), ...(voice ? { voice: true as const } : {}), ...(followUp === undefined ? {} : { followUp }), ...(carried === undefined ? {} : { reply: carried }) });
+    countRunning(userId, conversationId, sent);
+    const entry: ReplayEntry = { at: now().getTime(), claim, sent, conversationId, start, pageId, followed, reply, voice };
     // Deleted first so the entry moves to the newest position, which the pruning relies on.
     replays.delete(key);
     replays.set(key, entry);
@@ -246,6 +294,8 @@ export function createChatApi(deps: ChatDeps): ChatApi {
       (outcome) => {
         if (outcome.kind === 'refused' || outcome.kind === 'details' || outcome.kind === 'failed' || outcome.kind === 'file_refused') release();
         entry.answered = outcome.kind === 'answered' && outcome.unanswered !== true;
+        // The conversation now stands: what is left of the send belongs to it.
+        if (start !== undefined && outcome.kind === 'answered') held.moveTo(conversationId);
         held.release(entry.answered);
       },
       () => {
@@ -270,20 +320,27 @@ export function createChatApi(deps: ChatDeps): ChatApi {
 
   /**
    * The question of a send, or the outcome that ends it before any turn. A new question comes back at once and not as a
-   * promise: the caller must record its turn before a second send of the same client id can look for it.
+   * promise: the caller must record its turn before a second send of the same client id can look for it. `waitsIn` is
+   * the conversation its files and its recording were sent for, `runsIn` the one its turn runs in.
    */
-  const askedBy = (userId: number, clientId: string, current: ReplayEntry | undefined, typed: string, fileIds: string[], voice: boolean): Asked | ChatOutcome | Promise<Asked | ChatOutcome> => {
+  const askedBy = (userId: number, waitsIn: ConversationId, runsIn: ConversationId, clientId: string, current: ReplayEntry | undefined, typed: string, fileIds: string[], voice: boolean): Asked | ChatOutcome | Promise<Asked | ChatOutcome> => {
     /** `otherwise`, unless the person holds no tier: then the refusal. */
     const unlessRefused = async <T>(otherwise: T): Promise<T | ChatOutcome> => ((await answer.access.tier(userId, { fresh: true })).kind === 'none' ? { kind: 'refused' } : otherwise);
     // A replay is checked at entry like a new send, before it waits on the turn it repeats.
-    if (current?.sent !== undefined) return unlessRefused({ replayed: current.sent });
-    const held = waiting.hold(userId, fileIds);
+    if (current?.sent !== undefined) return unlessRefused({ replayed: current.sent, start: current.start });
+    // Before the files are held and a request slot is taken; no await comes between this and the start of the turn.
+    if (crowded(userId, runsIn)) return unlessRefused<ChatOutcome>({ kind: 'busy', crowded: true });
+    const held = waiting.hold(userId, waitsIn, fileIds);
     if (held === null) return unlessRefused<ChatOutcome>({ kind: 'files_gone' });
     if (!voice) return { text: typed, claim: current?.claim ?? { counted: false }, held };
-    const heard = voices.heard(userId, clientId);
+    const heard = voices.heard(userId, waitsIn, clientId);
     if (heard === null) return unlessRefused<ChatOutcome>({ kind: 'voice_gone' });
     return { text: heard.transcript, claim: current?.claim ?? heard.claim, held };
   };
+
+  /** Seen up to the last message date `row` was read with. A mark that fails costs neither the answer nor the history. */
+  const markSeen = (userId: number, row: Conversation): Promise<void> =>
+    answer.store.seeConversation(userId, row.id, row.lastMessageAt).catch((error: unknown) => logError(answer.logger, error, 'conversation_not_seen'));
 
   const send = async (userId: number, body: Record<string, unknown>): Promise<ChatOutcome> => {
     const { clientId, pageId } = body;
@@ -292,54 +349,85 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     const text = voice ? '' : body.text;
     if (typeof text !== 'string' || typeof clientId !== 'string' || !CLIENT_ID.test(clientId)) return { kind: 'bad_request' };
     if (pageId !== undefined && (typeof pageId !== 'string' || !isPageId(pageId))) return { kind: 'bad_request' };
+    const starts = body.new !== undefined;
+    // Without `new`, a page is followed up on in the main chat only, and a message starts nothing.
+    if (!starts && ((pageId !== undefined && body.conversation !== undefined) || body.messageId !== undefined)) return { kind: 'bad_request' };
     const reply = parseReply(body.reply);
     if (reply === null) return { kind: 'bad_request' };
     const fileIds = parseFiles(body.files);
     if (fileIds === null || (fileIds.length > 0 && pageId !== undefined)) return { kind: 'bad_request' };
     const typed = text.trim();
     if ((typed.length === 0 && fileIds.length === 0 && !voice) || typed.length > MAX_TEXT_CHARS) return { kind: 'bad_request' };
-    // A reply to a summary follows the summary's page, unless the send names another page or carries files; its quote then stays out.
-    const named = reply === undefined ? undefined : await repliedTo(userId, reply);
-    const summaryPageId = named?.summaryPageId;
-    const followsSummary = summaryPageId !== undefined && fileIds.length === 0 && (pageId === undefined || pageId === summaryPageId);
-    // A follow-up continues an answer page: the page's own access rule decides, fresh on every send, replays included.
-    const wanted = pageId ?? (followsSummary ? summaryPageId : undefined);
-    const opened = wanted === undefined ? null : await openFollowUp(answer, userId, wanted, now);
+    // Everything asked before the turn is one decision; the turn asks again when it begins and before it stores the answer.
+    const decision = newDecision(answer);
+    const target: OpenConversation | NewConversationTarget | ChatOutcome = starts ? await conversations.begin(userId, clientId, body, decision) : await conversations.open(userId, body.conversation, decision);
+    if ('kind' in target) return target;
+    const { id: conversationId, origin } = target;
+    if (origin !== undefined && fileIds.length > 0) return { kind: 'bad_request' };
+    const followedPage = starts ? undefined : pageId;
+    // The conversation a reply is in is the one the call names; a conversation it starts has no messages yet.
+    const named = reply === undefined ? undefined : await repliedTo(userId, 'start' in target ? target.start.parentConversationId : conversationId, reply);
+    const summary = named?.summary;
+    // A thread always follows the answer it started from. Elsewhere a follow-up names the page it continues, and a reply to
+    // a summary follows the summary's page, unless the send names another page or carries files. The page's own access
+    // rule decides, fresh on every send, replays included.
+    const followsSummary = summary !== undefined && origin === undefined && fileIds.length === 0 && (followedPage === undefined || followedPage === summary.id);
+    const wanted = followedPage ?? (followsSummary ? summary.id : undefined);
+    const opening = wanted === undefined ? undefined : await openFollowUp(answer, userId, wanted, now, decision);
+    const opened = typeof opening === 'string' ? undefined : opening;
     // Only a page the send names itself refuses it; a reply to a summary that no longer opens is an ordinary question without the quote.
-    if (opened === null && pageId !== undefined) return { kind: 'refused' };
-    const carried = named === undefined ? undefined : summaryPageId !== undefined && !(followsSummary && opened !== null) ? withoutQuote(named.reply) : named.reply;
-    const followed = opened === null ? undefined : wanted;
-    let followUp = opened ?? undefined;
+    if (opened === undefined && followedPage !== undefined) return { kind: 'refused' };
+    // The quote of a summary goes along only with a question that follows it, or a thread under a summary of the same chats.
+    const quotable = summary === undefined || (followsSummary && opened !== undefined) || (origin?.kind === 'summary' && drawnFrom(summary, origin));
+    const carried = named === undefined || quotable ? named?.reply : withoutQuote(named.reply);
+    const followed = opened === undefined ? undefined : wanted;
+    let followUp = origin ?? opened;
+    /** The refusal of this send: a thread whose answer closed on the way says so to its person. */
+    const refusal = async (): Promise<ChatOutcome> => {
+      if (starts || conversationId === null) return { kind: 'refused' };
+      const again = await conversations.open(userId, conversationId);
+      return 'kind' in again ? again : { kind: 'refused' };
+    };
     const key = `${userId}:${clientId}`;
     const at = now().getTime();
     prune(at);
     const current = standing(key, at);
-    // A retry repeats the send it retries: naming another page, or none where one was named, or typing what was spoken, is a different request.
-    if (current !== undefined && (current.pageId !== pageId || current.voice !== voice || !sameReply(current.reply, reply))) return { kind: 'bad_request' };
-    const found = askedBy(userId, clientId, current, typed, fileIds, voice);
+    // A retry repeats the send it retries: in another conversation, naming another page, or none where one was named, or typing what was spoken, is a different request.
+    if (current !== undefined && (current.conversationId !== conversationId || current.pageId !== followedPage || current.voice !== voice || !sameReply(current.reply, reply))) {
+      // A send that joined a thread deleted since now names another one; it is refused as any repeat of a deleted one.
+      const gone = current.conversationId !== null && (await answer.store.conversationDeleted(userId, current.conversationId));
+      return { kind: gone ? 'refused' : 'bad_request' };
+    }
+    if (current?.removed === true) return { kind: 'refused' };
+    const found = askedBy(userId, starts ? null : conversationId, conversationId, clientId, current, typed, fileIds, voice);
     const asked = found instanceof Promise ? await found : found;
     if ('kind' in asked) return asked;
     const { replayed } = asked;
     // A replay is judged by the page its own turn followed, which may have closed, or opened, since.
     if (replayed !== undefined && current?.followed !== followed) {
       if (current?.followed !== undefined) return { kind: 'refused' };
-      followUp = undefined;
+      followUp = origin;
     }
+    const start = asked.replayed !== undefined ? asked.start : 'start' in target ? { ...target.start, title: target.title ?? conversationTitle(asked.text) } : undefined;
     let result: AnswerTurnResult;
     try {
-      result = await (asked.replayed ?? runSend({ key, userId, clientId, text: asked.text, claim: asked.claim, held: asked.held, pageId, followed, followUp, reply, carried, voice }));
+      result = await (asked.replayed ?? runSend({ key, userId, clientId, text: asked.text, claim: asked.claim, held: asked.held, conversationId, start, thread: origin !== undefined, pageId: followedPage, followed, followUp, reply, carried, voice }));
     } catch (error) {
       // A caller who lost access gets the refusal, not the server error of the turn that failed on the way.
       if ((await answer.access.tier(userId, { fresh: true })).kind === 'none') return { kind: 'refused' };
       throw error;
     }
-    if (result.kind === 'refused') return { kind: 'refused' };
+    if (result.kind === 'refused') return refusal();
+    // Deleted since its turn decided, or since the send this one repeats: the answer went with the conversation.
+    const standsIn = result.kind === 'answered' ? await conversations.find(userId, conversationId ?? undefined) : undefined;
+    if (standsIn === null || replays.get(key)?.removed === true) return { kind: 'refused' };
     // Access lost during the turn or since it ran keeps the result back, new or replayed. The tier, and for a summary the scope
     // over every chat it discloses, are read together and judged once both have settled. A new follow-up answered by its turn
     // was decided there once (page, then rank, closed by the expiry check) and is delivered as decided; nothing kept after
     // it is taken back. A replay is a new read of a delivered answer, so it is judged against the page again here, and
     // refused without a write.
     const decided = followUp !== undefined && replayed === undefined && result.kind === 'answered';
+    let sources = result.kind === 'answered' ? (result.answer?.sources ?? []) : [];
     if (!decided) {
       // A replayed follow-up's page is judged first, so the rank read below is the last read and no lower one follows it.
       const pageOpen = followUp === undefined || replayed === undefined ? true : await followUp.stillOpen();
@@ -347,7 +435,9 @@ export function createChatApi(deps: ChatDeps): ChatApi {
         answer.access.tier(userId, { fresh: true }),
         result.kind !== 'answered' || result.summary === undefined ? true : deps.delivery.summaryAllowed({ kind: 'summary', originId: userId, ...result.summary }),
       ]);
-      if (!holds(tier.kind, result.rank) || !scoped || !pageOpen || followUp?.expired() === true) return { kind: 'refused' };
+      if (!holds(tier.kind, result.rank) || !scoped || !pageOpen || followUp?.expired() === true) return refusal();
+      // Judged for its first reading by the turn; a page may have closed to its reader since.
+      if (replayed !== undefined && result.kind === 'answered' && result.answer !== null && tier.kind !== 'none') sources = await sourcesNow(userId, conversationId, tier.kind, result.answer.id);
     }
     // The refusal above is decided first: a turn that failed is a server error only for a caller who still holds its rank.
     if (result.kind === 'failed') throw result.error;
@@ -370,9 +460,11 @@ export function createChatApi(deps: ChatDeps): ChatApi {
                 markdown: answerRow.markdown,
                 ...(answerRow.pageId === undefined ? {} : { pageId: answerRow.pageId }),
                 ...(answerRow.ofSummary === true ? { summary: true } : {}),
-                ...(answerRow.sources.length === 0 ? {} : { sources: answerRow.sources }),
+                ...(answerRow.unsaved === true ? { unsaved: true } : {}),
+                ...(sources.length === 0 ? {} : { sources }),
               },
         ...(result.notice === undefined ? {} : { notice: result.notice }),
+        ...(start === undefined || conversationId === null ? {} : { conversation: { id: conversationId, kind: start.kind, title: start.title, ...('joined' in target ? { joined: true as const } : {}) } }),
         // Asked now and not at the turn: a replay comes later, when the files may be gone.
         ...(result.unanswered === true && fileIds.length > 0 && waiting.has(userId, fileIds) ? { filesKept: true } : {}),
         // The page offers the transcript as typed text; the server asks nothing again.
@@ -381,30 +473,53 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     };
   };
 
-  /** Gives up one of the user's files, or without an id all of them. */
+  /** Gives up one of the user's files, or without an id all those sent for the conversation. */
   const unload = async (userId: number, body: Record<string, unknown>): Promise<ChatOutcome> => {
     const { fileId } = body;
     if (fileId !== undefined && typeof fileId !== 'string') return { kind: 'bad_request' };
     if ((await answer.access.tier(userId, { fresh: true })).kind === 'none') return { kind: 'refused' };
-    if (fileId === undefined) waiting.removeAll(userId);
+    const target = await conversations.find(userId, body.conversation);
+    if (target === null) return { kind: 'refused' };
+    if (fileId === undefined) waiting.removeAll(userId, target.id);
     else waiting.remove(userId, fileId);
     return { kind: 'ok', body: { state: 'unloaded' } };
   };
 
   /**
-   * What an open chat compares to learn of a change: the mark of its newest state, and whether a turn of the user's
-   * private chat, from Telegram or the web, is under way. The turn is read first, so one that ends in between already
+   * What an open conversation compares to learn of a change: the mark of its newest state, and whether a turn of this
+   * conversation, for the main chat from Telegram or the web, is under way. The turn is read first, so one that ends in between already
    * has its rows in the mark.
    */
-  const chatState = async (userId: number, tier: Exclude<Tier['kind'], 'none'>): Promise<{ answering?: true; mark: string }> => ({
-    ...(answer.lock.busy(privateTurnKey(userId)) ? { answering: true } : {}),
-    mark: await answer.memory.dmMark(userId, tier),
+  const chatState = async (userId: number, conversationId: ConversationId, tier: Exclude<Tier['kind'], 'none'>): Promise<{ answering?: true; mark: string }> => ({
+    ...(answer.lock.busy(privateTurnKey(userId, conversationId)) ? { answering: true } : {}),
+    mark: await answer.memory.dmMark(userId, conversationId, tier),
   });
 
-  /** The sources of a history row, judged for this reader and against the row's own text on every read. */
-  const sourceFields = (row: ChatContextRow, reader: Exclude<Tier['kind'], 'none'>): { sources?: { title: string; url: string }[] } => {
-    const sources = shownSources(row.sources ?? [], { tier: reader === 'exec' ? 'exec' : 'member', memberPage: answer.memberPage }, row.text);
-    return sources.length === 0 ? {} : { sources };
+  /** Stored sources judged for this reader and against the text above them, as every read returns them. */
+  const sourcesFor = (stored: readonly StoredSource[], reader: Exclude<Tier['kind'], 'none'>, text: string): { title: string; url: string }[] =>
+    shownSources(stored, { tier: reader === 'exec' ? 'exec' : 'member', memberPage: answer.memberPage }, text);
+
+  /** The sources of the rows of one read, by message id; an answer bound to a group lists them only for someone in that group now. */
+  const rowSources = async (userId: number, rows: readonly ChatContextRow[], reader: Exclude<Tier['kind'], 'none'>, { access }: Decision): Promise<Map<number, { title: string; url: string }[]>> => {
+    const listed = await Promise.all(
+      rows.map(async (row) => {
+        const sources = sourcesFor(row.sources ?? [], reader, row.text);
+        const open = sources.length > 0 && (await inOriginGroup(access, userId, row.originChatId).catch(() => false));
+        return open ? [[row.messageId, sources] as const] : [];
+      }),
+    );
+    return new Map(listed.flat());
+  };
+
+  /** The sources of one stored answer as a read of its conversation lists them now; a failed read costs the sources, never the answer. */
+  const sourcesNow = async (userId: number, conversationId: ConversationId, reader: Exclude<Tier['kind'], 'none'>, messageId: number): Promise<{ title: string; url: string }[]> => {
+    try {
+      const shown = await conversations.shownAnswer(userId, conversationId, reader, messageId);
+      return shown === null ? [] : ((await rowSources(userId, [shown.row], reader, newDecision(answer))).get(messageId) ?? []);
+    } catch (error) {
+      logError(answer.logger, error, 'replay_sources_failed');
+      return [];
+    }
   };
 
   const history = async (userId: number, body: Record<string, unknown>): Promise<ChatOutcome> => {
@@ -413,12 +528,15 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     if (before === null || from === null || (before !== undefined && from !== undefined)) return { kind: 'bad_request' };
     // Read fresh: dmHistory scopes the rows by the tier this read leaves in the access cache. A chat already on screen
     // (`from`) is neither locked nor cut to a lower tier over a lookup that failed.
-    const tier = await (from === undefined ? answer.access.tier(userId, { fresh: true }) : answer.access.provenTier(userId, { fresh: true }));
+    const decision = newDecision(answer);
+    const tier = await (from === undefined ? decision.access.tier(userId, { fresh: true }) : decision.access.provenTier(userId, { fresh: true }));
     if (tier === null) return { kind: 'busy' };
     if (tier.kind === 'none') return { kind: 'refused' };
+    const target = await conversations.open(userId, body.conversation, decision);
+    if ('kind' in target) return target;
     // The state is read before the rows: a change in between leaves it old, and the next check reads again.
-    const state = before === undefined ? await chatState(userId, tier.kind) : {};
-    const { rows, more } = from === undefined ? { rows: await answer.memory.dmHistory(userId, tier.kind, before), more: false } : await answer.memory.dmHistoryFrom(userId, tier.kind, from);
+    const state = before === undefined ? await chatState(userId, target.id, tier.kind) : {};
+    const { rows, more } = from === undefined ? { rows: await answer.memory.dmHistory(userId, target.id, tier.kind, before), more: false } : await answer.memory.dmHistoryFrom(userId, target.id, tier.kind, from);
     // A member or officer who has used today's cap opens the chat locked, as a send over it would leave it; an exec has no cap.
     // The page opens the form before it asks for the microphone, so no recording is made that the form would lose. Only
     // the first page asks, and a question that fails leaves the flag out: the history loads without it.
@@ -427,10 +545,16 @@ export function createChatApi(deps: ChatDeps): ChatApi {
         answer.logger.warn({ event: 'history_details_failed', err: { name: (error as Error).name } }, 'details check failed');
         return false;
       });
-    const [limit, details, summaries] = await Promise.all([
+    const originSources = target.origin === undefined ? [] : sourcesFor(target.origin.sources ?? [], tier.kind, target.origin.markdown);
+    // Seen up to the last message date read before the rows: a row is stored before it moves the conversation's date, so a
+    // message that arrives during the read stays new.
+    const row = before === undefined ? target.row : undefined;
+    const [limit, details, summaries, sources] = await Promise.all([
       tier.kind !== 'exec' && answer.assistant.memberCapReached(userId),
       before === undefined && owes(),
       summaryRowParts(answer, userId, rows, now),
+      rowSources(userId, rows, tier.kind, decision),
+      row !== undefined && markSeen(userId, row),
     ]);
     return {
       kind: 'ok',
@@ -439,6 +563,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
         ...(limit ? { limit: true } : {}),
         ...(details ? { details: true } : {}),
         ...state,
+        ...(row === undefined ? {} : { conversation: { ...conversationName(row), ...(target.origin === undefined ? {} : { origin: target.origin.markdown }), ...(originSources.length === 0 ? {} : { sources: originSources }), ...(target.origin?.kind === 'summary' ? { summary: true } : {}) } }),
         ...(more ? { more: true } : {}),
         rows: rows.map((row) => ({
           id: row.messageId,
@@ -448,7 +573,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
           ...(row.pageId === undefined ? {} : { pageId: row.pageId }),
           ...(row.reply === undefined ? {} : { reply: row.reply }),
           ...(row.reaction === undefined ? {} : { reaction: row.reaction }),
-          ...sourceFields(row, tier.kind),
+          ...(sources.has(row.messageId) ? { sources: sources.get(row.messageId) } : {}),
           ...(row.card ? { card: true } : {}),
           ...summaryFields(summaries.get(row.messageId)),
           clientId: origins.get(`${userId}:${row.messageId}`)?.clientId,
@@ -458,11 +583,13 @@ export function createChatApi(deps: ChatDeps): ChatApi {
   };
 
   /** The cheap check an open chat makes before it reads its history. The tier may come from the cache, since nothing of the chat is returned. */
-  const changes = async (userId: number): Promise<ChatOutcome> => {
+  const changes = async (userId: number, body: Record<string, unknown>): Promise<ChatOutcome> => {
     const tier = await answer.access.provenTier(userId);
     if (tier === null) return { kind: 'busy' };
     if (tier.kind === 'none') return { kind: 'refused' };
-    return { kind: 'ok', body: await chatState(userId, tier.kind) };
+    const target = await conversations.find(userId, body.conversation);
+    if (target === null) return { kind: 'refused' };
+    return { kind: 'ok', body: await chatState(userId, target.id, tier.kind) };
   };
 
   const targets = async (userId: number): Promise<ChatOutcome> => {
@@ -483,28 +610,19 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     };
   };
 
-  /**
-   * One of the user's own Rais answers as their history shows it to a holder of `kind`, never a card: the stored record
-   * and its history row. Null for anything else.
-   */
-  const shownAnswer = async (userId: number, kind: Exclude<Tier['kind'], 'none'>, messageId: number) => {
-    const record = await answer.store.getChatMessage(userId, messageId);
-    if (record === null || record.threadId !== null || record.answerTier === undefined) return null;
-    const [row] = await answer.memory.dmHistory(userId, kind, { date: record.date, messageId: messageId + 1 }, 1);
-    if (row === undefined || row.messageId !== messageId || !row.bot || row.card) return null;
-    return { record, row, answerTier: record.answerTier };
-  };
-
   /** Sets or, with a null emoji, removes the user's one reaction on an answer of theirs, at most REACT_LIMIT times in LIMIT_WINDOW_MS. */
   const react = async (userId: number, body: Record<string, unknown>): Promise<ChatOutcome> => {
     const { messageId, emoji } = body;
-    if (typeof messageId !== 'number' || !Number.isInteger(messageId) || messageId < MIN_MESSAGE_ID || messageId > MAX_MESSAGE_ID) return { kind: 'bad_request' };
+    if (!isMessageId(messageId)) return { kind: 'bad_request' };
     if (emoji !== null && !isReaction(emoji)) return { kind: 'bad_request' };
     if (!mayReact(userId, now().getTime())) return { kind: 'limited' };
-    const tier = await answer.access.tier(userId, { fresh: true, conclusive: true });
+    const decision = newDecision(answer);
+    const tier = await decision.access.tier(userId, { fresh: true, conclusive: true });
     if (tier.kind === 'none') return { kind: 'refused' };
-    if ((await shownAnswer(userId, tier.kind, messageId)) === null) return { kind: 'refused' };
-    if (!(await answer.store.setChatReaction(userId, messageId, emoji))) return { kind: 'refused' };
+    const target = await conversations.open(userId, body.conversation, decision);
+    if ('kind' in target) return target;
+    if ((await conversations.shownAnswer(userId, target.id, tier.kind, messageId)) === null) return { kind: 'refused' };
+    if (!(await answer.store.setChatReaction(userId, target.id, messageId, emoji))) return { kind: 'refused' };
     return { kind: 'ok', body: { messageId, reaction: emoji } };
   };
 
@@ -519,29 +637,41 @@ export function createChatApi(deps: ChatDeps): ChatApi {
    */
   const post = async (userId: number, body: Record<string, unknown>): Promise<ChatOutcome> => {
     const { answerId, targetChatId } = body;
-    if (typeof answerId !== 'number' || !Number.isInteger(answerId) || answerId < MIN_MESSAGE_ID || answerId > MAX_MESSAGE_ID) return { kind: 'bad_request' };
+    if (!isMessageId(answerId)) return { kind: 'bad_request' };
     if (typeof targetChatId !== 'number' || !Number.isSafeInteger(targetChatId)) return { kind: 'bad_request' };
     if (!mayPost(userId, now().getTime())) return { kind: 'limited' };
-    const { access, store } = answer;
+    const { store } = answer;
+    const decision = newDecision(answer);
+    const { access, reads } = decision;
     const target = access.register.groups.find((group) => group.chatId === targetChatId);
     if (target === undefined) return { kind: 'refused' };
     const tier = await access.tier(userId, { fresh: true, conclusive: true });
     if (tier.kind === 'none') return { kind: 'refused' };
 
-    const shown = await shownAnswer(userId, tier.kind, answerId);
+    const conversation = await conversations.open(userId, body.conversation, decision);
+    if ('kind' in conversation) return conversation;
+    // Whatever stands in a thread under a summary was said of the summary: all of it stays with its asker.
+    if (conversation.origin?.kind === 'summary') return { kind: 'refused' };
+    const shown = await conversations.shownAnswer(userId, conversation.id, tier.kind, answerId);
     if (shown === null) return { kind: 'refused' };
     const { record, row, answerTier } = shown;
-    let rank: AnswerRank = record.answerRank ?? (answerTier === 'exec' ? 'exec' : 'officer');
+    let { rank } = shown;
 
     let page: AnswerPage | null = null;
     if (row.pageId !== undefined) {
-      page = await store.getAnswerPage(row.pageId);
+      page = await store.getAnswerPage(row.pageId, userId);
       // A summary holds other people's messages: it stays with its asker.
       if (page?.kind === 'summary') return { kind: 'refused' };
-      if (page === null || page.chatId !== userId || page.askerId !== userId || pageExpired(page.createdAt, now())) return { kind: 'refused' };
+      if (page === null || page.chatId !== userId || page.askerId !== userId || pageExpired(page, now())) return { kind: 'refused' };
       if (TIER_RANK[page.requiredTier] > TIER_RANK[rank]) rank = page.requiredTier;
-      if (!(await answer.memory.readsAll(userId, rank, page.sourceChatIds ?? []))) return { kind: 'refused' };
+      if (!(await reads.readsAll(userId, rank, page.sourceChatIds ?? []))) return { kind: 'refused' };
     }
+    // An answer of a thread was drawn from the thread's own answer, and so from the chats of that one, page or not.
+    const sourceChats = [...new Set([...(page?.sourceChatIds ?? []), ...(conversation.origin?.sourceChatIds ?? [])])];
+    // One drawn from the page of a group goes out only while its poster is in that group, as the page itself would open.
+    const originChatId = record.answerOriginChatId ?? page?.originChatId ?? conversation.origin?.originChatId;
+    const log: LookupLog = { failed: false };
+    if (!(await inOriginGroup(access, userId, originChatId, { log }))) return { kind: log.failed ? 'busy' : 'refused' };
     /** Whether a poster holding `kind` may post this answer into the target group. */
     const fits = (kind: Tier['kind']): boolean => kind !== 'none' && holds(kind, rank) && target.kind === (rank !== 'member' || kind !== 'member' ? 'exec' : 'members');
     if (!fits(tier.kind) || !(await access.inGroup(userId, target.chatId, { fresh: true }))) return { kind: 'refused' };
@@ -582,7 +712,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     // The delivery deletes the group page only when the message carrying its button is known not to have gone out; a send
     // with an unknown outcome keeps it until the 30-day purge.
     const result = await deps.delivery.deliver({
-      audience: { kind: 'post', posterId: userId, targetId: target.chatId, rank, sourceCreatedAt: page?.createdAt ?? null, ...(page?.sourceChatIds === undefined ? {} : { sourceChats: page.sourceChatIds }) },
+      audience: { kind: 'post', posterId: userId, targetId: target.chatId, rank, sourceEndsAt: page === null ? null : pageEnd(page), ...(sourceChats.length === 0 ? {} : { sourceChats }), ...(originChatId === undefined ? {} : { originChatId }) },
       payload: {
         kind: 'answer',
         tier: answerTier,
@@ -605,11 +735,26 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     return { kind: 'ok', count: result.acknowledged.length, body: { messageId: first.messageId } };
   };
 
+  /** The conversation an upload or a recording names, taken at once, and its check. A malformed name is refused by the check. */
+  const sentFor = (userId: number, value: unknown) => ({
+    id: parseConversation(value) ?? null,
+    closed: async () => {
+      const target = await conversations.open(userId, value);
+      return 'kind' in target ? target : null;
+    },
+  });
+
+  /** `sentFor`, refused as busy while no turn could run there: hearing a recording takes the request slot of its send. */
+  const spokenFor = (userId: number, value: unknown) => {
+    const { id, closed } = sentFor(userId, value);
+    return { id, closed: async () => (await closed()) ?? (crowded(userId, id) ? { kind: 'busy' as const, crowded: true as const } : null) };
+  };
+
   return {
-    upload: (userId, input) => uploadCall({ access: answer.access, details: answer.details, logger: answer.logger, waiting, mayUpload: () => mayUpload(userId, now().getTime()) }, userId, input),
+    upload: (userId, input) => uploadCall({ access: answer.access, details: answer.details, logger: answer.logger, waiting, conversation: sentFor(userId, input.conversation), mayUpload: () => mayUpload(userId, now().getTime()) }, userId, input),
     voice: (userId, input) =>
       voiceCall(
-        { answer, voices, mayCall: () => mayVoice(userId, now().getTime()), isClientId: (value) => CLIENT_ID.test(value), sentClaim: (clientId) => spokenClaim(`${userId}:${clientId}`) },
+        { answer, voices, conversation: spokenFor(userId, input.conversation), mayCall: () => mayVoice(userId, now().getTime()), isClientId: (value) => CLIENT_ID.test(value), sentClaim: (clientId) => spokenClaim(`${userId}:${clientId}`) },
         userId,
         input,
       ),
@@ -617,10 +762,11 @@ export function createChatApi(deps: ChatDeps): ChatApi {
       if (action === 'unload') return unload(userId, body);
       if (action === 'send') return send(userId, body);
       if (action === 'history') return history(userId, body);
-      if (action === 'changes') return changes(userId);
+      if (action === 'changes') return changes(userId, body);
       if (action === 'post') return post(userId, body);
       if (action === 'react') return react(userId, body);
-      return targets(userId);
+      if (action === 'targets') return targets(userId);
+      return calls[action](userId, body);
     },
   };
 }

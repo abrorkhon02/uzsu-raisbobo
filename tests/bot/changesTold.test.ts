@@ -76,7 +76,7 @@ const spend = (of: Harness, pool: SpendPool, costMicroUsd: number) =>
 async function withSummary(of: Harness): Promise<void> {
   await of.rawStore.insertRegisterPerson({ name: 'Amina', telegramId: TG.amina.id, source: 'card', now: of.now.value });
   await of.rawStore.replaceStructureRoles('DE', [{ name: 'Amina', branch: 'DE', team: 'infocom', role: 'Head of InfoCom', level: 'executive', toConfirm: false }], of.now.value, of.now.value);
-  await of.rawStore.recordChatMessage({ chatId: DE_INFOCOM, threadId: null, messageId: 9001, senderId: TG.bek.id, senderName: 'Bek', chatTitle: 'DE InfoCom', date: of.now.value, text: 'The hall is free.' });
+  await of.rawStore.recordChatMessage({ chatId: DE_INFOCOM, conversationId: null, threadId: null, messageId: 9001, senderId: TG.bek.id, senderName: 'Bek', chatTitle: 'DE InfoCom', date: of.now.value, text: 'The hall is free.' });
 }
 
 describe('a change beside a posted card', () => {
@@ -162,6 +162,48 @@ describe('a change before a reply that ends the turn from inside a tool', () => 
     expect([sent.told.markdown, sent.answer.markdown]).toEqual([ALREADY, 'Summary of DE InfoCom:\n\nBek found a hall.']);
     const history = JSON.parse((await post(server.port, 'history', { initData: signed(server.h, TG.amina.id) })).body) as { rows: { role: string; markdown: string; firstPart?: string }[] };
     expect(history.rows.filter((row) => row.role === 'rais').map((row) => row.firstPart ?? row.markdown)).toEqual([ALREADY, 'Summary of DE InfoCom:\n\nBek found a hall.']);
+  });
+});
+
+describe('a change made in a separate chat', () => {
+  const WORDS = 'remind me on Friday about receipts and summarise DE Infocom';
+  /** The rows of one chat of Amina's as the Mini App shows them; the main chat without a name. */
+  async function rowsIn({ h: of, port }: Started, conversation?: string): Promise<string[]> {
+    const { body } = await post(port, 'history', { initData: signed(of, TG.amina.id), ...(conversation === undefined ? {} : { conversation }) });
+    return (JSON.parse(body) as { rows: { markdown: string; firstPart?: string }[] }).rows.map((row) => row.firstPart ?? row.markdown);
+  }
+  const startsChat = ({ h: of, port }: Started) => post(port, 'send', { initData: signed(of, TG.amina.id), text: WORDS, clientId: 'client-0001', new: 'chat' });
+
+  it('is told in that chat only', async () => {
+    server = await startChatServer({ register: REGISTER, pages: true });
+    await withSummary(server.h);
+    server.h.model.script(call(REMINDER), tool('summarize_chat', { chat: 'DE Infocom' }), text('Bek found a hall.'));
+
+    const sent = JSON.parse((await startsChat(server)).body) as { conversation: { id: string } };
+
+    expect(await reminders(server.h)).toEqual(['Receipts']);
+    expect(await rowsIn(server, sent.conversation.id)).toEqual([WORDS, ALREADY, 'Summary of DE InfoCom:\n\nBek found a hall.']);
+    expect(await rowsIn(server)).toEqual([]);
+    expect(told(server.h)).toEqual([]);
+  });
+
+  it('stays told under the question that started the chat when the answer cannot be made ready to be stored', async () => {
+    server = await startChatServer({ register: REGISTER, pages: true });
+    await withSummary(server.h);
+    const h = server.h;
+    h.model.script(call(REMINDER), tool('summarize_chat', { chat: 'DE Infocom' }), () => {
+      // The next read of the conversation is the one that decides whether the answer may be kept.
+      h.failStore('getConversation');
+      return text('Bek found a hall.');
+    });
+
+    expect((await startsChat(server)).status).toBe(200);
+    expect((await startsChat(server)).status).toBe(200);
+
+    expect(await reminders(h)).toEqual(['Receipts']);
+    const chats = await server.h.rawStore.listConversations(TG.amina.id, 10);
+    expect(chats).toHaveLength(1);
+    expect(await rowsIn(server, chats[0]!.id)).toEqual([WORDS, `${ALREADY}\n${REST_FAILED}`]);
   });
 });
 

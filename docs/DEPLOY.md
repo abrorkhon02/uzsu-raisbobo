@@ -500,10 +500,48 @@ Every schema change is its own folder under `prisma/migrations`, and a migration
 - `20261222120000_member_details`: `member_details` (what a person typed into the details form), `before_details` and `details_note_at` on `register_people`. Additive. Every register entry present at the migration is marked `before_details` and is answered without the form; entries added later are not. Run `npx prisma migrate deploy` before the start. Rollback: an older build runs fine on the new schema; an entry it adds is not marked, so that person fills in the form after the next upgrade. To stop only the form, set `RAIS_DETAILS=off` and restart first: the page and the buttons already sent keep working, which they do not on an older build.
 - `20261222130000_chat_reactions`: `reaction` on `chat_messages` (nullable, up to 16 characters), the one reaction a message holds; empty for existing rows. Additive. Run `npx prisma migrate deploy` before the start. Rollback: an older build runs fine on the new schema.
 - `20261222150000_summary_pages`: `kind` on `answer_pages` (`answer` or `summary`, `answer` for existing rows). Additive. Run `npx prisma migrate deploy` before the start. Rollback: an older build runs, but it takes a summary page for an ordinary one: it offers it for posting into a group and stores the answer to a follow-up on it as text in `chat_messages`. Delete the summary pages before starting it: `delete from answer_pages where kind = 'summary';`.
+- `20261222160000_conversations`: `conversations` (kind, title and origin of a private conversation besides the main chat, and when it was last written to, seen and deleted) and `conversation_id` on `chat_messages` (nullable; empty, for every existing row, means the main chat). Additive. Run `npx prisma migrate deploy` before the start. Rollback: an older build runs on the new schema, but it knows no conversations: it shows their rows, those of deleted ones included, in the main chat of the same person, and gives them to the model there, in Telegram too. Once a conversation was created, run "Rollback past separate conversations" below before the older build starts.
+- `20261222170000_conversation_delete`: `deleted_with` and `title_chosen` on `conversations` (which delete an undo brings back, and whether the person chose the title) and `conversation_id` on `answer_pages` (nullable; empty for every existing page). Additive. Run `npx prisma migrate deploy` before the start. Rollback: a build from before `20261222160000_conversations` needs "Rollback past separate conversations" below. A build between the two migrations knows conversations but shows no list, never removes deleted ones for good, opens the pages of their answers and purges conversation messages one by one by age, so go back past both.
 - `20261222180000_answer_sources`: `sources` on `chat_messages` (nullable JSON), the sources an answer lists; empty for existing rows, which show none. Additive. Run `npx prisma migrate deploy` before the start. Rollback: an older build runs fine on the new schema; answers it writes have no stored sources.
+- `20261222190000_origin_group`: `origin_chat_id` on `answer_pages` and `chat_messages` (nullable; the group whose page an answer was drawn from; empty for every existing row, so an answer drawn from a group page before this migration stays as it was). Additive. Run `npx prisma migrate deploy` before the start. Rollback: an older build runs on the new schema, but it opens and posts such an answer for a person who has left the group. "Rollback past separate conversations" below takes the pages of such answers away too; a short one in the main chat stays, as a message of the person's own chat, and an answer drawn from a group page while the older build runs stays without the group.
 - `20261222200000_posted_page_sources`: `sources` on `answer_pages` (nullable JSON), the sources of a page posted to a group; empty for existing rows, which show none. Additive. Run `npx prisma migrate deploy` before the start. Rollback: an older build runs fine on the new schema; it lists no sources on a posted page, and pages it posts have none stored. The column stays.
 
-Only `chat_messages` (the discussion memory, 180 days) and `dev_messages` (the owner's `/dev` messages) hold message text; no other table holds a message as it was sent. `answer_pages` holds answers and, as pages of kind `summary`, what a summary says of a chat's messages, both for 30 days. `polls` and `poll_answers` hold poll texts and the votes of named polls for the same 180 days. `chat_reminders` holds the text of each reminder a person asked for.
+Only `chat_messages` (the discussion memory, 180 days) and `dev_messages` (the owner's `/dev` messages) hold message text; no other table holds a message as it was sent. `answer_pages` holds answers and, as pages of kind `summary`, what a summary says of a chat's messages, both for 30 days. The title in `conversations` holds the first words of its first question or what the person typed. `polls` and `poll_answers` hold poll texts and the votes of named polls for the same 180 days. `chat_reminders` holds the text of each reminder a person asked for.
+
+### Rollback past separate conversations
+
+A build from before `20261222160000_conversations` reads every row of a private chat as the main chat. Stop the bot, then, in `psql -v ON_ERROR_STOP=1`, move the rows of all conversations and the pages an older build would open into two side tables. `conversations` itself stays: no older build reads it. The first statement fails, and nothing is moved, when the side tables are already there.
+
+```sql
+-- away: before the older build starts
+BEGIN;
+CREATE TABLE "rollback_chat_messages" (LIKE "chat_messages");
+CREATE TABLE "rollback_answer_pages" (LIKE "answer_pages");
+INSERT INTO "rollback_chat_messages" SELECT * FROM "chat_messages" WHERE "conversation_id" IS NOT NULL;
+-- The pages threads started from are copied only: they stay readable, and the older build deletes them after 30 days.
+INSERT INTO "rollback_answer_pages" SELECT * FROM "answer_pages" p
+  WHERE p."conversation_id" IS NOT NULL OR p."origin_chat_id" IS NOT NULL
+    OR EXISTS (SELECT 1 FROM "conversations" c WHERE c."origin_page_id" = p."id");
+DELETE FROM "chat_messages" WHERE "conversation_id" IS NOT NULL;
+DELETE FROM "answer_pages" WHERE "conversation_id" IS NOT NULL OR "origin_chat_id" IS NOT NULL;
+COMMIT;
+```
+
+On the way forward stop the bot, run `npx prisma migrate deploy` and move everything back before the new build starts. Message ids come from a counter that never goes back, so no id was used again meanwhile.
+
+```sql
+-- back: before the newer build starts
+BEGIN;
+INSERT INTO "chat_messages" ("chat_id", "message_id", "thread_id", "sender_id", "sender_name", "chat_title", "sent_at", "text", "reply_to", "asker_id", "tier", "card", "revision", "page_id", "answer_rank", "quoted_message_id", "quote_text", "quote_rank", "reaction", "conversation_id", "origin_chat_id", "sources")
+  SELECT "chat_id", "message_id", "thread_id", "sender_id", "sender_name", "chat_title", "sent_at", "text", "reply_to", "asker_id", "tier", "card", "revision", "page_id", "answer_rank", "quoted_message_id", "quote_text", "quote_rank", "reaction", "conversation_id", "origin_chat_id", "sources"
+  FROM "rollback_chat_messages";
+INSERT INTO "answer_pages" SELECT * FROM "rollback_answer_pages" ON CONFLICT ("id") DO NOTHING;
+DELETE FROM "answer_page_tombstones" WHERE "id" IN (SELECT "id" FROM "rollback_answer_pages");
+DROP TABLE "rollback_chat_messages", "rollback_answer_pages";
+COMMIT;
+```
+
+The side tables hold message text and answers that no purge reaches, deleted conversations of the last 10 minutes among them. The first purge of the newer build takes what is past its time. When there is no way forward, drop both tables and empty `conversations`.
 
 ### People import
 
@@ -583,6 +621,8 @@ Events worth knowing:
 | `usage_record_failed` | A usage row could not be stored. The answer stops with the fixed failure line, and every later question gets that line without a model call until the held rows are written, oldest first. |
 | `left_unknown_chat` | The bot was added to another group or channel and left it. |
 | `sweep` | One sweep expired cards, interrupted stranded actions or deleted old actions; carries the `expired`, `interrupted` and `purged` counts. |
+| `conversations_swept` | The minute's sweep removed deleted Mini App conversations for good after 10 minutes; carries the conversation, message and page counts. |
+| `conversation_sweep_failed` | That sweep failed; carries the error class. The next minute tries again. |
 | `conversations_evicted` | The sweep forgot conversations idle for more than 30 minutes; carries the count. |
 | `brief_sent` | The morning brief (scheduled or `/brief`) went out; carries the overdue, due-today, stuck, pull-request, failing-CI and down-health counts. |
 | `brief_failed` | Building or sending the brief failed; carries the error class. The claim is marked `failed`, so a later tick the same day retries. |

@@ -14,6 +14,8 @@ export const MEMORY_DAYS = 180;
  */
 export const FILE_MARKER_PATTERN = '(^|\\n)\\[(photo|(image|PDF|file): [^\\n]*)\\]$';
 export const MEMORY_MS = MEMORY_DAYS * DAY_MS;
+/** How long a deleted conversation can be brought back; from then on the next sweep removes it for good. */
+export const UNDO_MS = 10 * 60 * 1000;
 /** How far back the short-term window reaches. */
 export const WINDOW_DAYS = 30;
 export const WINDOW_MS = WINDOW_DAYS * DAY_MS;

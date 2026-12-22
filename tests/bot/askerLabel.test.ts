@@ -14,6 +14,7 @@ describe('the current message of a group turn', () => {
     h.model.script(text('Noted.'));
     await h.rawStore.recordChatMessage({
       chatId: GROUP_ID,
+      conversationId: null,
       threadId: null,
       messageId: 600_001,
       senderId: TG.bek.id,

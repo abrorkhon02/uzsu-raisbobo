@@ -85,6 +85,8 @@ export function recorder(options: RecorderOptions): Middleware<BotContext> {
         const title = 'title' in message.chat && typeof message.chat.title === 'string' ? message.chat.title : null;
         recorded = memory.record({
           chatId: message.chat.id,
+          // A Telegram private chat is the main chat.
+          conversationId: null,
           threadId: message.is_topic_message === true && message.message_thread_id !== undefined ? message.message_thread_id : null,
           messageId: message.message_id,
           senderId: message.sender_chat !== undefined ? null : (message.from?.id ?? null),
@@ -95,7 +97,7 @@ export function recorder(options: RecorderOptions): Middleware<BotContext> {
         });
       }
     } else if (edited !== undefined) {
-      recorded = memory.recordEdit(edited.chat.id, edited.message_id, textOf(edited, ctx.me.id) ?? '');
+      recorded = memory.recordEdit(edited.chat.id, null, edited.message_id, textOf(edited, ctx.me.id) ?? '');
     }
     if (recorded === null) return Promise.resolve();
     const settled = recorded.catch(() => undefined);

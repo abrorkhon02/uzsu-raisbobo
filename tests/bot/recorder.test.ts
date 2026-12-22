@@ -54,7 +54,7 @@ describe('recording received messages', () => {
     const update = topicText(TG.bek, GROUP_ID, 7, 'The venue is booked');
     await h.send(update);
 
-    const row = await h.rawStore.getChatMessage(GROUP_ID, idOf(update));
+    const row = await h.rawStore.getChatMessage(GROUP_ID, null, idOf(update));
     expect(row).toMatchObject({ chatId: GROUP_ID, threadId: 7, senderId: TG.bek.id, senderName: 'Bek', chatTitle: 'Superheroes', text: 'The venue is booked' });
     expect(row!.date).toEqual(h.now.value);
   });
@@ -64,7 +64,7 @@ describe('recording received messages', () => {
     const update = groupText(TG.bek, GROUP_ID, 'plain group message');
     await h.send(update);
 
-    expect((await h.rawStore.getChatMessage(GROUP_ID, idOf(update)))!.threadId).toBeNull();
+    expect((await h.rawStore.getChatMessage(GROUP_ID, null, idOf(update)))!.threadId).toBeNull();
   });
 
   it('stores the caption of a message that has no text, and nothing for a message with neither', async () => {
@@ -76,8 +76,8 @@ describe('recording received messages', () => {
     await h.send(photo);
     await h.send(sticker);
 
-    expect((await h.rawStore.getChatMessage(GROUP_ID, idOf(photo)))!.text).toBe('The poster draft');
-    expect(await h.rawStore.getChatMessage(GROUP_ID, idOf(sticker))).toBeNull();
+    expect((await h.rawStore.getChatMessage(GROUP_ID, null, idOf(photo)))!.text).toBe('The poster draft');
+    expect(await h.rawStore.getChatMessage(GROUP_ID, null, idOf(sticker))).toBeNull();
   });
 
   it('stores a private message of a person with a tier, never one of a stranger', async () => {
@@ -88,8 +88,8 @@ describe('recording received messages', () => {
     await h.send(known);
     await h.send(stranger);
 
-    expect((await h.rawStore.getChatMessage(TG.amina.id, idOf(known)))!.text).toBe('my private note');
-    expect(await h.rawStore.getChatMessage(TG.stranger.id, idOf(stranger))).toBeNull();
+    expect((await h.rawStore.getChatMessage(TG.amina.id, null, idOf(known)))!.text).toBe('my private note');
+    expect(await h.rawStore.getChatMessage(TG.stranger.id, null, idOf(stranger))).toBeNull();
   });
 
   it('never stores a chat listed in memory.exclude, group or private', async () => {
@@ -100,8 +100,8 @@ describe('recording received messages', () => {
     await h.send(inGroup);
     await h.send(privateOfBek);
 
-    expect(await h.rawStore.getChatMessage(EXCLUDED, idOf(inGroup))).toBeNull();
-    expect(await h.rawStore.getChatMessage(TG.bek.id, idOf(privateOfBek))).toBeNull();
+    expect(await h.rawStore.getChatMessage(EXCLUDED, null, idOf(inGroup))).toBeNull();
+    expect(await h.rawStore.getChatMessage(TG.bek.id, null, idOf(privateOfBek))).toBeNull();
     expect(h.tg.messagesTo(TG.bek.id)).toHaveLength(1);
   });
 
@@ -110,7 +110,7 @@ describe('recording received messages', () => {
     const update = groupText(TG.amina, -1001000000123, 'in a chat nobody configured');
     await h.send(update);
 
-    expect(await h.rawStore.getChatMessage(-1001000000123, idOf(update))).toBeNull();
+    expect(await h.rawStore.getChatMessage(-1001000000123, null, idOf(update))).toBeNull();
   });
 
   it('stores a message even when nobody asked the bot anything', async () => {
@@ -119,7 +119,7 @@ describe('recording received messages', () => {
     await h.send(update);
 
     expect(h.model.requests).toHaveLength(0);
-    expect(await h.rawStore.getChatMessage(GROUP_ID, idOf(update))).not.toBeNull();
+    expect(await h.rawStore.getChatMessage(GROUP_ID, null, idOf(update))).not.toBeNull();
   });
 });
 
@@ -130,17 +130,17 @@ describe('edited messages', () => {
     await h.send(original);
     await h.send(edited({ ...original, message: { ...original.message!, text: 'The gala is on the 6th' } }));
 
-    expect((await h.rawStore.getChatMessage(GROUP_ID, idOf(original)))!.text).toBe('The gala is on the 6th');
+    expect((await h.rawStore.getChatMessage(GROUP_ID, null, idOf(original)))!.text).toBe('The gala is on the 6th');
   });
 
   it('never bring back a message that is not stored', async () => {
     const h = await harness();
     const original = groupText(TG.bek, GROUP_ID, 'forgotten later');
     await h.send(original);
-    await h.rawStore.deleteChatMessage(GROUP_ID, idOf(original));
+    await h.rawStore.deleteChatMessage(GROUP_ID, null, idOf(original));
     await h.send(edited({ ...original, message: { ...original.message!, text: 'edited after being forgotten' } }));
 
-    expect(await h.rawStore.getChatMessage(GROUP_ID, idOf(original))).toBeNull();
+    expect(await h.rawStore.getChatMessage(GROUP_ID, null, idOf(original))).toBeNull();
   });
 
   it('leave an excluded chat unstored', async () => {
@@ -148,7 +148,7 @@ describe('edited messages', () => {
     const original = groupText(TG.amina, EXCLUDED, 'first text');
     await h.send(edited(original));
 
-    expect(await h.rawStore.getChatMessage(EXCLUDED, idOf(original))).toBeNull();
+    expect(await h.rawStore.getChatMessage(EXCLUDED, null, idOf(original))).toBeNull();
   });
 
   it('are stored in the member chat of the door, which handles nothing else of an edit', async () => {
@@ -157,7 +157,7 @@ describe('edited messages', () => {
     await h.send(original);
     await h.send(edited({ ...original, message: { ...original.message!, text: 'We meet at seven' } }));
 
-    expect((await h.rawStore.getChatMessage(MEMBER_CHAT, idOf(original)))!.text).toBe('We meet at seven');
+    expect((await h.rawStore.getChatMessage(MEMBER_CHAT, null, idOf(original)))!.text).toBe('We meet at seven');
   });
 
   it('are not answered', async () => {
@@ -177,7 +177,7 @@ describe('recording the bot answers', () => {
     await h.send(question);
 
     const sent = h.tg.messagesTo(GROUP_ID)[0]!;
-    const row = await h.rawStore.getChatMessage(GROUP_ID, sent.messageId!);
+    const row = await h.rawStore.getChatMessage(GROUP_ID, null, sent.messageId!);
     expect(row).toMatchObject({ senderName: 'RaisBobo', text: 'Bek has it. See the page (https://linear.app/p).' });
     expect(row!.date).toEqual(h.now.value);
 
@@ -196,7 +196,7 @@ describe('recording the bot answers', () => {
     await h.send(privateText(TG.amina, 'q'));
 
     const sent = h.tg.messagesTo(TG.amina.id)[0]!;
-    expect((await h.rawStore.getChatMessage(TG.amina.id, sent.messageId!))!.text).toBe('First line');
+    expect((await h.rawStore.getChatMessage(TG.amina.id, null, sent.messageId!))!.text).toBe('First line');
   });
 
   it('stores a fixed line as a reply too', async () => {
@@ -241,7 +241,7 @@ describe('recording the bot answers', () => {
     expect(h.tg.messagesTo(TG.amina.id)).toHaveLength(1);
     const shown = h.tg.messagesTo(TG.amina.id)[0]!;
 
-    expect(await h.rawStore.getChatMessage(TG.amina.id, shown.messageId!)).toBeNull();
+    expect(await h.rawStore.getChatMessage(TG.amina.id, null, shown.messageId!)).toBeNull();
   });
 
   it('shares a topic between two people: the next turn sees both exchanges in order', async () => {
@@ -344,7 +344,7 @@ describe('the short-term window', () => {
     const secret = privateText(TG.amina, 'the secret plan');
     await h.send(secret);
     await h.send(privateText(TG.amina, 'something else'));
-    await h.rawStore.deleteChatMessage(TG.amina.id, idOf(secret));
+    await h.rawStore.deleteChatMessage(TG.amina.id, null, idOf(secret));
     await h.send(privateText(TG.amina, 'third'));
 
     expect(contextOf(h.model.requests.at(-1)!).recent).toEqual([
@@ -403,9 +403,9 @@ describe('the member tier window', () => {
     await h.send(groupText(TG.amina, MEMBERS, `${BOT_MENTION} as a member`));
     const store = h.rawStore;
     const row = h.tg.messagesTo(MEMBERS)[0]!;
-    expect(await store.getChatMessage(MEMBERS, row.messageId!)).not.toBeNull();
-    expect((await store.getChatMessage(MEMBERS, row.messageId!))!.answerTier).toBe('member');
-    const query = { chatId: MEMBERS, threadId: null, since: new Date(0), excludeMessageId: null, limit: 10 };
+    expect(await store.getChatMessage(MEMBERS, null, row.messageId!)).not.toBeNull();
+    expect((await store.getChatMessage(MEMBERS, null, row.messageId!))!.answerTier).toBe('member');
+    const query = { chatId: MEMBERS, conversationId: null, threadId: null, since: new Date(0), excludeMessageId: null, limit: 10 };
     const withoutExecRows = await store.chatContext({ ...query, includeExecRows: false });
     expect(withoutExecRows.map((entry) => entry.text)).toEqual(['ok', `${BOT_MENTION} as a member`]);
     expect((await store.chatContext({ ...query, includeExecRows: true })).map((entry) => entry.text)).toEqual(['ok', `${BOT_MENTION} as a member`]);
@@ -423,8 +423,8 @@ describe('the daily purge', () => {
     h.now.value = new Date(h.now.value.getTime() + 100 * 24 * 60 * 60 * 1000);
 
     expect(await h.app.memory.purge()).toBe(1);
-    expect(await h.rawStore.getChatMessage(GROUP_ID, idOf(ancient))).toBeNull();
-    expect(await h.rawStore.getChatMessage(GROUP_ID, idOf(kept))).not.toBeNull();
+    expect(await h.rawStore.getChatMessage(GROUP_ID, null, idOf(ancient))).toBeNull();
+    expect(await h.rawStore.getChatMessage(GROUP_ID, null, idOf(kept))).not.toBeNull();
     expect(await h.app.memory.purge()).toBeNull();
   });
 });
@@ -457,12 +457,12 @@ describe('the order of the writes of one message', () => {
     const original = groupText(TG.bek, GROUP_ID, 'The gala is on the 5th');
     await h.deliver(original);
     await h.deliver(edited({ ...original, message: { ...original.message!, text: 'The gala is on the 6th' } }));
-    expect(await h.rawStore.getChatMessage(GROUP_ID, idOf(original))).toBeNull();
+    expect(await h.rawStore.getChatMessage(GROUP_ID, null, idOf(original))).toBeNull();
 
     release();
     await h.app.idle();
 
-    expect((await h.rawStore.getChatMessage(GROUP_ID, idOf(original)))!.text).toBe('The gala is on the 6th');
+    expect((await h.rawStore.getChatMessage(GROUP_ID, null, idOf(original)))!.text).toBe('The gala is on the 6th');
   });
 
   it('applies two edits that arrive before the insert in the order they were made', async () => {
@@ -480,7 +480,7 @@ describe('the order of the writes of one message', () => {
     release();
     await h.app.idle();
 
-    expect((await h.rawStore.getChatMessage(GROUP_ID, idOf(original)))!.text).toBe('The gala is on the 7th');
+    expect((await h.rawStore.getChatMessage(GROUP_ID, null, idOf(original)))!.text).toBe('The gala is on the 7th');
   });
 
   it('stores the answers of a turn before the next turn reads its window', async () => {
@@ -552,11 +552,11 @@ describe('an edit that removes the text', () => {
     const h = await harness();
     const { original, stripped } = photoWithCaption('The poster draft');
     await h.send(original);
-    expect((await h.rawStore.getChatMessage(GROUP_ID, idOf(original)))!.text).toBe('The poster draft');
+    expect((await h.rawStore.getChatMessage(GROUP_ID, null, idOf(original)))!.text).toBe('The poster draft');
 
     await h.send(stripped);
 
-    expect((await h.rawStore.getChatMessage(GROUP_ID, idOf(original)))!.text).toBe('');
+    expect((await h.rawStore.getChatMessage(GROUP_ID, null, idOf(original)))!.text).toBe('');
   });
 
   it('is never recalled afterwards', async () => {
@@ -580,7 +580,7 @@ describe('/deep with nothing after it', () => {
     const reply = h.tg.messagesTo(TG.amina.id)[0]!;
 
     expect(reply).toBeDefined();
-    expect(await h.rawStore.getChatMessage(TG.amina.id, reply.messageId!)).toBeNull();
+    expect(await h.rawStore.getChatMessage(TG.amina.id, null, reply.messageId!)).toBeNull();
     h.model.script(text('ok'));
     await h.send(privateText(TG.amina, 'a real question'));
     expect(h.model.requests[0]!.messages).toHaveLength(1);

@@ -34,7 +34,7 @@ async function seedBek(h: Harness, count: number, body: (index: number) => strin
   for (let i = 1; i <= count; i += 1) {
     const date = new Date(h.now.value.getTime() - (count + 1 - i) * MINUTE);
     const textOf = body(i);
-    await h.rawStore.recordChatMessage({ chatId: GROUP_ID, threadId: null, messageId: SEED_ID + i, senderId: TG.bek.id, senderName: 'Bek', chatTitle: 'Superheroes', date, text: textOf });
+    await h.rawStore.recordChatMessage({ chatId: GROUP_ID, conversationId: null, threadId: null, messageId: SEED_ID + i, senderId: TG.bek.id, senderName: 'Bek', chatTitle: 'Superheroes', date, text: textOf });
     lines.push(chatLine('Bek', textOf, stamp(date)));
   }
   return lines;
@@ -213,7 +213,7 @@ describe('the automatic recall', () => {
 
   async function seedOld(h: Harness, id: number, days: number, body: string): Promise<Date> {
     const date = OLD(h, days);
-    await h.rawStore.recordChatMessage({ chatId: GROUP_ID, threadId: null, messageId: id, senderId: TG.bek.id, senderName: 'Bek', chatTitle: 'Superheroes', date, text: body });
+    await h.rawStore.recordChatMessage({ chatId: GROUP_ID, conversationId: null, threadId: null, messageId: id, senderId: TG.bek.id, senderName: 'Bek', chatTitle: 'Superheroes', date, text: body });
     return date;
   }
 
@@ -221,7 +221,7 @@ describe('the automatic recall', () => {
     const h = await createHarness();
     const old = await seedOld(h, 600_001, 40, 'zebra festival budget was 900 EUR');
     await h.rawStore.recordChatMessage({
-      chatId: GROUP_ID, threadId: null, messageId: 600_002, senderId: TG.bek.id, senderName: 'Bek', chatTitle: 'Superheroes',
+      chatId: GROUP_ID, conversationId: null, threadId: null, messageId: 600_002, senderId: TG.bek.id, senderName: 'Bek', chatTitle: 'Superheroes',
       date: new Date(h.now.value.getTime() - MINUTE), text: 'zebra festival recent chatter',
     });
     h.model.script(text('900 EUR.'));
@@ -270,7 +270,7 @@ describe('the automatic recall', () => {
   it('never recalls from a chat the asker may not read', async () => {
     const h = await createHarness();
     await h.rawStore.recordChatMessage({
-      chatId: -1001000000600, threadId: null, messageId: 600_001, senderId: TG.bek.id, senderName: 'Bek', chatTitle: 'Secret',
+      chatId: -1001000000600, conversationId: null, threadId: null, messageId: 600_001, senderId: TG.bek.id, senderName: 'Bek', chatTitle: 'Secret',
       date: OLD(h, 40), text: 'zebra festival budget was 900 EUR',
     });
     h.model.script(text('Nothing.'));
@@ -304,7 +304,7 @@ describe('ask_chat_history in the tool loop', () => {
     const day = 24 * 60 * MINUTE;
     for (const [id, days, body] of [[600_001, 20, 'note from twenty days ago'], [600_002, 40, 'note from forty days ago'], [600_003, 120, 'note from a hundred and twenty days ago'], [600_004, 190, 'note from a hundred and ninety days ago']] as const) {
       await h.rawStore.recordChatMessage({
-        chatId: GROUP_ID, threadId: null, messageId: id, senderId: TG.bek.id, senderName: 'Bek', chatTitle: 'Superheroes',
+        chatId: GROUP_ID, conversationId: null, threadId: null, messageId: id, senderId: TG.bek.id, senderName: 'Bek', chatTitle: 'Superheroes',
         date: new Date(h.now.value.getTime() - days * day), text: body,
       });
     }

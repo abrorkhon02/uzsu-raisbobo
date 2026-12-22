@@ -113,6 +113,7 @@ describe('chat follow-up send', () => {
     const context = blocks.find((block) => block.startsWith('The earlier answer this question follows up on'));
     expect(context).toContain('Who is on the Bonn team?');
     expect(context).toContain('Summary.\n\n- Aziza\n- Bek');
+    expect(context).toContain('Under an answer you can only look things up.');
     expect(blocks.at(-1)).toBe('Who leads it?');
   });
 
@@ -268,7 +269,7 @@ describe('chat follow-up send', () => {
     expect(h.model.requests).toHaveLength(1);
     // The turn's three ids are given out before the model works; the turn ended before the answer was written.
     expect(allocate).toHaveBeenCalledTimes(3);
-    expect(await h.rawStore.getChatMessage(MEMBER.id, FIRST_ALLOCATED_CHAT_MESSAGE_ID + 2)).toBeNull();
+    expect(await h.rawStore.getChatMessage(MEMBER.id, null, FIRST_ALLOCATED_CHAT_MESSAGE_ID + 2)).toBeNull();
     expect(res.status).toBe(403);
     expect(res.body).toBe(REFUSED);
     const history = await post(port, 'history', { initData: signed(h, MEMBER.id) });
@@ -313,14 +314,14 @@ describe('chat follow-up send', () => {
     const res = await followUp(port, signed(h, EXEC.id), '  What changed?  ', PAGE_ID);
 
     expect(res.status).toBe(200);
-    const rows = await h.app.memory.dmHistory(EXEC.id, 'exec');
+    const rows = await h.app.memory.dmHistory(EXEC.id, null, 'exec');
     expect(rows.map((row) => ({ bot: row.bot, text: row.text }))).toEqual([
       { bot: false, text: 'What changed?' },
       { bot: true, text: 'Follow-up answer.' },
     ]);
     expect(JSON.stringify(rows.map((row) => row.text))).not.toContain('PAGE QUESTION MARKER');
     expect(JSON.stringify(rows.map((row) => row.text))).not.toContain('PAGE ANSWER MARKER');
-    const record = await h.rawStore.getChatMessage(EXEC.id, rows[0]!.messageId);
+    const record = await h.rawStore.getChatMessage(EXEC.id, null, rows[0]!.messageId);
     expect(record?.text).toBe('What changed?');
     expect(JSON.stringify(record)).not.toContain('PAGE QUESTION MARKER');
     expect(JSON.stringify(record)).not.toContain('PAGE ANSWER MARKER');

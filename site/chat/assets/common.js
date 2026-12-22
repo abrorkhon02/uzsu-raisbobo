@@ -44,9 +44,10 @@ export function applyTheme(webApp) {
  * is 0 for a network failure and the body null when it is not JSON.
  */
 export function caller(initData) {
-  return async (path, fields, signal) => {
+  return async (path, fields, signal, keepalive) => {
     try {
-      const response = await fetch(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ initData, ...fields }), signal });
+      // `keepalive` lets the call go out while the page is closing.
+      const response = await fetch(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ initData, ...fields }), signal, ...(keepalive ? { keepalive: true } : {}) });
       let body = null;
       try {
         body = await response.json();

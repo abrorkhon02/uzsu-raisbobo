@@ -184,6 +184,8 @@ export const payloadSchema = z.discriminatedUnion('kind', [
     text: z.string().min(1),
     sourceChatId: z.number().int(),
     sourceChatTitle: z.string().nullable(),
+    /** The conversation the source message is in; a card posted before conversations carries none, which is the main chat. */
+    sourceConversationId: z.uuid().nullable().default(null),
     sourceMessageId: z.number().int(),
     /** The stored revision of the source message the card showed; 0 when it was not stored yet. */
     sourceRevision: z.number().int().min(0),
@@ -197,6 +199,8 @@ export const payloadSchema = z.discriminatedUnion('kind', [
     askerName: z.string(),
     /** The stored message to forget; its text is never part of the payload or the card. */
     chatId: z.number().int(),
+    /** The conversation the message is in; a card posted before conversations carries none, which is the main chat. */
+    conversationId: z.uuid().nullable().default(null),
     messageId: z.number().int(),
     chatTitle: z.string().nullable(),
     senderName: z.string(),

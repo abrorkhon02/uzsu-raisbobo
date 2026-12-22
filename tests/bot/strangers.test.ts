@@ -131,7 +131,7 @@ describe('a stranger writing in private', () => {
 
     await h.send(update);
 
-    expect(await h.rawStore.getChatMessage(stranger.id, update.message!.message_id)).toBeNull();
+    expect(await h.rawStore.getChatMessage(stranger.id, null, update.message!.message_id)).toBeNull();
     const logs = h.logs.join('');
     expect(logs).toContain('"event":"stranger_answered"');
     for (const word of [String(stranger.id), 'Stranger', 'some_stranger', 'secret']) expect(logs).not.toContain(word);

@@ -252,7 +252,7 @@ export class BatchPages {
     const replyMarkup = { reply_markup: keyboard };
     try {
       const shown = await editHtmlMessage(api, logger, row.chatId, row.cardMessageId, page.html, page.plain, replyMarkup);
-      if (index === 0) await memory?.recordEdit(row.chatId, row.cardMessageId, shown);
+      if (index === 0) await memory?.recordEdit(row.chatId, null, row.cardMessageId, shown);
     } catch (error) {
       if (notModified(error)) return;
       logError(logger, error, 'card_edit_failed');
@@ -261,7 +261,7 @@ export class BatchPages {
         // The fallback message is a new one: the row follows it, so a press on its buttons still finds the card.
         const sentId = await sendHtmlPart(api, logger, row.chatId, page.html, replyMarkup, page.plain);
         await store.setCardMessage(row.id, sentId);
-        await memory?.recordEdit(row.chatId, sentId, page.plain);
+        await memory?.recordEdit(row.chatId, null, sentId, page.plain);
       } catch (sendError) {
         logError(logger, sendError, 'card_result_send_failed');
       }

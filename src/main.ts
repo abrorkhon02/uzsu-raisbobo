@@ -332,6 +332,7 @@ async function main(): Promise<void> {
       ? (): void => {}
       : scheduleEvery(logger, 'reminders', REMINDER_TICK_MS, () => app.reminders!.service.runIfDue(), { runNow: true });
   // Page retention runs whether or not the pages are served, so switching them off never keeps a page past its 30 days.
+  const stopConversationSweep = scheduleEvery(logger, 'conversation_sweep', 60_000, () => app.memory.sweepDeleted(), { runNow: true });
   const stopPagesPurge = scheduleEvery(logger, 'answer_pages_purge', 3600000, () => purgeAnswerPages({ store, logger, clock: systemClock }), {
     runNow: true,
   });
@@ -405,6 +406,7 @@ async function main(): Promise<void> {
     stopPoll();
     stopChatReminders();
     stopIdeasDigest();
+    stopConversationSweep();
     stopPagesPurge();
     void web?.close().catch((error: unknown) => logError(logger, error, 'http_close_failed'));
     // A patch note in flight gets a short bound to record its send before the store closes.

@@ -242,7 +242,7 @@ export class ChatTurnFiles implements TurnFiles {
   private sourceRows(sources: readonly { chatId: number; messageId: number }[]): Promise<(ChatMessageRecord | null)[]> {
     const { personId, rank } = this.input;
     if (sources.length === 0) return Promise.resolve([]);
-    return this.deps.memory.readableAll(askerAt(personId, rank), personId, sources, { fresh: true, only: sources.map(({ chatId }) => chatId) });
+    return this.deps.memory.readableAll(askerAt(personId, rank), personId, null, sources, { fresh: true, only: sources.map(({ chatId }) => chatId) });
   }
 
   private refuse({ chatId, messageId }: { chatId: number; messageId: number }, outcome: string, name: Parameters<typeof line>[0]): string {

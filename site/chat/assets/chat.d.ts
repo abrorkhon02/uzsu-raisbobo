@@ -18,6 +18,7 @@ export interface ChatRow {
   reaction?: string;
   /** A confirmation card: no reaction is offered on it. */
   card?: boolean;
+  unsaved?: boolean;
   /** Text of a chat summary: it is never offered to Post to chat, nor kept in the browser's storage. */
   summary?: boolean;
   /** The page of this summary does not open for the reader: `markdown` says so in place of its text. */
@@ -94,7 +95,11 @@ export interface ChatReplyDraft {
 }
 
 export interface ChatState {
-  phase: 'loading' | 'ready' | 'blocked' | 'failed';
+  phase: 'loading' | 'ready' | 'blocked' | 'removed' | 'failed';
+  /** A failed read that the server was too busy for. */
+  busy?: boolean;
+  /** Set by `refuse`: true when the answer a thread follows is no longer open to the reader, false when it is gone. */
+  access?: boolean;
   rows: ChatRow[];
   hasMore: boolean;
   olderBusy: boolean;
@@ -133,6 +138,8 @@ export interface ChatState {
   sealing: boolean;
   /** Rais is answering the last question, which was asked elsewhere. */
   answering: boolean;
+  /** Messages taken off the page whose delete can still be undone. */
+  hidden: number[];
 }
 
 export interface ChatReply {
@@ -162,6 +169,12 @@ export interface ChatController {
   load(): Promise<void>;
   /** Merges in what changed elsewhere; false when the check failed. */
   sync(): Promise<boolean>;
+  /** A line above the composer that passes by itself. */
+  notify(text: string): void;
+  /** The answer this thread follows is gone (410) or, with 403, no longer open to the reader. */
+  refuse(status: number): void;
+  /** The reader opened the chat or came back to it: the next `sync` reads the history, also with an unchanged mark. */
+  reread(): void;
   loadOlder(): Promise<void>;
   send(text: string, pageId?: string | null): Promise<void>;
   holdSend(): void;
@@ -198,6 +211,8 @@ export interface ChatController {
   clearNote(): void;
   markCopied(id: number | string): void;
   clearCopied(): void;
+  /** Takes a message off the page; `commit` asks the server to delete it and resolves to false when it refused. */
+  takeOut(id: number | string): { ids: number[]; pages: string[]; undo(): void; commit(keepalive?: boolean): Promise<boolean> } | null;
 }
 
 export interface ViewContext {
@@ -219,8 +234,8 @@ export interface Screen {
 export const AVATAR_SRC: string;
 /** The longest quote a reply carries, after trimming. */
 export const MAX_QUOTE_CHARS: number;
-export function createChat(deps: { api: ChatApi; newId: () => string; now: () => Date; urls?: { createObjectURL(blob: Blob): string; revokeObjectURL(url: string): void }; fits?: (text: string) => boolean; blank?: () => boolean; held?: () => boolean }): ChatController;
-export function view(state: ChatState, ctx: ViewContext): Screen;
+export function createChat(deps: { api: ChatApi; newId: () => string; now: () => Date; urls?: { createObjectURL(blob: Blob): string; revokeObjectURL(url: string): void }; fits?: (text: string) => boolean; blank?: () => boolean; held?: () => boolean; sending?: () => void; fileKey?: () => number }): ChatController;
+export function view(state: ChatState, ctx: ViewContext, options?: { thread?: boolean; started?: (row: { id: unknown; pageId?: string }) => boolean }): Screen;
 export function formatStamp(iso: string, ctx: ViewContext): string;
 export function titleOf(markdown: string): string;
 /** The plain text of an answer, collapsed to single spaces, for the reply bar and quote. */

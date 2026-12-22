@@ -103,6 +103,7 @@ describe('who may open the page of a chat summary', () => {
     await h.rawStore.recordChatMessage({
       chatId: TG.amina.id,
       messageId: 5,
+      conversationId: null,
       threadId: null,
       senderId: null,
       senderName: 'RaisBobo',
@@ -260,7 +261,7 @@ describe('Post to chat', () => {
     await setRoles(role('infocom'));
     h.tg.setStatus(DE_OPS, TG.amina.id, 'member');
     h.tg.setStatus(DE_INFOCOM, TG.amina.id, 'member');
-    const row = { chatId: TG.amina.id, threadId: null, chatTitle: null, date: h.now.value };
+    const row = { chatId: TG.amina.id, threadId: null, conversationId: null, chatTitle: null, date: h.now.value };
     await h.rawStore.recordChatMessage({ ...row, messageId: 900, senderId: TG.amina.id, senderName: 'Amina', text: 'What happened?' });
     await h.rawStore.createAnswerPage(summaryPage(h));
     await h.rawStore.recordChatMessage({ ...row, messageId: 901, senderId: null, senderName: 'RaisBobo', text: 'Summary: de-infocom', answer: { replyTo: 900, askerId: TG.amina.id, tier: 'exec', rank: 'exec', card: false, pageId: PAGE_ID } });
