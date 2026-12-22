@@ -579,16 +579,16 @@ function pageEvents(): (type: string, extra?: Record<string, unknown>) => Promis
 }
 
 describe('voice messages: keys', () => {
-  it('cancels a recording on Escape', async () => {
+  it('lets a recording go on when Escape is pressed', async () => {
     const page = await open();
     await record(page);
 
     await press(page, page.doc.body, 'Escape');
 
-    expect([recording(page), tracks[0]!.stopped, FakeXhr.sent.length]).toEqual([false, true, 0]);
+    expect([recording(page), tracks[0]!.stopped, FakeXhr.sent.length]).toEqual([true, false, 0]);
   });
 
-  it('closes an open menu on Escape first, and cancels the recording only on the next', async () => {
+  it('closes an open menu on Escape, and the recording goes on through that press and the next', async () => {
     const page = await open();
     await record(page);
     await page.click(page.find('[data-action="more"]', list(page)));
@@ -599,7 +599,7 @@ describe('voice messages: keys', () => {
     const first = [menu(), recording(page)];
     await press(page, page.doc.body, 'Escape');
 
-    expect([opened, first, recording(page)]).toEqual([1, [0, true], false]);
+    expect([opened, first, recording(page)]).toEqual([1, [0, true], true]);
   });
 
   it('seeks by two seconds with the arrow keys', async () => {
@@ -729,6 +729,29 @@ describe('voice messages: what else ends a recording', () => {
     expect([FakeRecorder.made[0]!.state, tracks[0]!.stopped]).toEqual(['inactive', true]);
   });
 
+  it('draws the newest bars from the sound, a quiet voice included, and wakes a sleeping meter', async () => {
+    const heard = [128, 130, 192];
+    let woken = 0;
+    vi.stubGlobal(
+      'AudioContext',
+      class {
+        state = 'suspended';
+        resume = () => ((woken += 1), Promise.resolve());
+        close = () => Promise.resolve();
+        createMediaStreamSource = () => ({ connect: () => undefined });
+        createAnalyser = () => ({ fftSize: 0, getByteTimeDomainData: (samples: Uint8Array) => samples.fill(heard.shift() ?? 128) });
+      },
+    );
+    const page = await open();
+    await page.click(page.byId('mic'));
+
+    await vi.advanceTimersByTimeAsync(300);
+
+    const heights = page.byId('rwave').children.map((bar) => bar.style.height);
+    expect([heights.length, heights.slice(-4)]).toEqual([34, ['4px', '4px', '13px', '28px']]);
+    expect(woken).toBe(4);
+  });
+
   it('closes the audio context of the level meter', async () => {
     let closed = 0;
     vi.stubGlobal(
@@ -797,7 +820,7 @@ describe('voice messages: the details form flag', () => {
 
   it('is read again when the page returns from the back cache', async () => {
     const back = pageEvents();
-    const page = await open({ replies: { '/api/chat/history': [ok({ rows: ROWS }), ok({ rows: ROWS, details: true })], '/api/chat/unload': [ok()] } });
+    const page = await open({ replies: { '/api/chat/history': [ok({ rows: ROWS, mark: 'a' }), ok({ rows: ROWS, mark: 'a', details: true })], '/api/chat/changes': [ok({ mark: 'a' })], '/api/chat/unload': [ok()] } });
 
     await back('pageshow', { persisted: true });
     await page.click(page.byId('mic'));

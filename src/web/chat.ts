@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { TIER_RANK, type LookupLog, type Tier } from '../access';
-import { answerTurn, drawnFrom, openFollowUp, privateTurnKey, type AnswerTurnDeps, type AnswerTurnResult, type ConversationStart, type FollowUpContext, type SlotClaim } from '../bot/answerTurn';
+import { answerTurn, drawnFrom, openFollowUp, privateTurnKey, sameReply, type AnswerTurnDeps, type AnswerTurnResult, type ConversationStart, type FollowUpContext, type SlotClaim } from '../bot/answerTurn';
 import { keepAnswer } from '../bot/keepAnswer';
 import type { AnswerDelivery } from '../bot/answerDelivery';
 import type { ShownWork } from '../bot/liveWork';
@@ -9,7 +9,7 @@ import type { PressedCards } from '../services/confirmCards';
 import type { FileRefusal } from '../bot/attachments';
 import { BURST_MAX_FILES } from '../bot/bursts';
 import { DETAILS_MARKER, toPlainText } from '../format/html';
-import { unaskedPolicy, withBotUsername } from '../format/links';
+import { unaskedPolicy, withBotUsername, type LinkPolicy } from '../format/links';
 import { isReaction } from '../format/reactions';
 import { shownSources } from '../format/sources';
 import { logError } from '../logger';
@@ -37,7 +37,9 @@ export interface ChatDeps {
 export type ChatAction = 'send' | 'history' | 'changes' | 'targets' | 'post' | 'confirm' | 'react' | 'unload' | ConversationAction;
 
 /** The result of one chat call: a body to send, a refusal that answers the one 403 body, the details form that comes first, a request over a limit, a reader whose access could not be checked, a thread whose answer no longer opens, files or a transcript no longer waiting, files refused, or a malformed request. */
-export type ChatOutcome = { kind: 'ok'; body: unknown; count?: number } | { kind: 'partial'; count: number } | { kind: 'refused' } | { kind: 'details' } | { kind: 'limited' } | { kind: 'busy' } | { kind: 'removed' } | { kind: 'files_gone' } | { kind: 'voice_gone' } | { kind: 'file_refused'; refusal: FileRefusal } | { kind: 'bad_request' };
+/** Nothing can be decided or run now. `crowded`: the person has RUNNING_MAX turns running already. */
+export type Busy = { kind: 'busy'; crowded?: true };
+export type ChatOutcome = { kind: 'ok'; body: unknown; count?: number } | { kind: 'partial'; count: number } | { kind: 'refused' } | { kind: 'details' } | { kind: 'limited' } | Busy | { kind: 'removed' } | { kind: 'files_gone' } | { kind: 'voice_gone' } | { kind: 'file_refused'; refusal: FileRefusal } | { kind: 'bad_request' };
 
 export interface ChatApi {
   handle(action: ChatAction, userId: number, body: Record<string, unknown>): Promise<ChatOutcome>;
@@ -133,11 +135,6 @@ function parseReply(value: unknown): ChatReplyRef | undefined | null {
   const trimmed = quote.trim();
   if (trimmed.length === 0 || trimmed.length > MAX_QUOTE_CHARS || !wellFormed(trimmed)) return null;
   return { messageId, quote: trimmed };
-}
-
-/** Whether two sends name the same reply, message id and quote together. */
-function sameReply(one: ChatReplyRef | undefined, two: ChatReplyRef | undefined): boolean {
-  return one === two || (one !== undefined && two !== undefined && one.messageId === two.messageId && one.quote === two.quote);
 }
 
 /** A reply that names its message and nothing of what it says. */
@@ -337,7 +334,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     // A replay is checked at entry like a new send, before it waits on the turn it repeats.
     if (current?.sent !== undefined) return unlessRefused({ replayed: current.sent, start: current.start });
     // Before the files are held and a request slot is taken; no await comes between this and the start of the turn.
-    if (crowded(userId, runsIn)) return unlessRefused<ChatOutcome>({ kind: 'busy' });
+    if (crowded(userId, runsIn)) return unlessRefused<ChatOutcome>({ kind: 'busy', crowded: true });
     const held = waiting.hold(userId, waitsIn, fileIds);
     if (held === null) return unlessRefused<ChatOutcome>({ kind: 'files_gone' });
     if (!voice) return { text: typed, claim: current?.claim ?? { counted: false }, held };
@@ -458,6 +455,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
       kind: 'ok',
       body: {
         question: { id: result.question.id, at: result.question.at.toISOString(), ...(result.question.reaction === undefined ? {} : { reaction: result.question.reaction }) },
+        ...(result.told === undefined ? {} : { told: { ...result.told, at: result.told.at.toISOString() } }),
         answer:
           answerRow === null
             ? null
@@ -467,6 +465,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
                 markdown: answerRow.markdown,
                 ...(answerRow.pageId === undefined ? {} : { pageId: answerRow.pageId }),
                 ...(answerRow.ofSummary === true ? { summary: true } : {}),
+                ...(answerRow.unsaved === true ? { unsaved: true } : {}),
                 ...(sources.length === 0 ? {} : { sources }),
               },
         ...(result.notice === undefined ? {} : { notice: result.notice }),
@@ -513,7 +512,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
 
   /** Stored sources judged for this reader and against the text above them, as every read returns them. */
   const sourcesFor = (stored: readonly StoredSource[], reader: Exclude<Tier['kind'], 'none'>, text: string): { title: string; url: string }[] =>
-    shownSources(stored, { tier: reader === 'exec' ? 'exec' : 'member', memberVisible: answer.memberVisible }, text);
+    shownSources(stored, { tier: reader === 'exec' ? 'exec' : 'member', memberPage: answer.memberPage }, text);
 
   /** The sources of the rows of one read, by message id; an answer bound to a group lists them only for someone in that group now. */
   const rowSources = async (userId: number, rows: readonly ChatContextRow[], reader: Exclude<Tier['kind'], 'none'>, { access }: Decision): Promise<Map<number, { title: string; url: string }[]>> => {
@@ -682,8 +681,8 @@ export function createChatApi(deps: ChatDeps): ChatApi {
    * when it was stored as an exec answer), any answer from an officer or an exec, and an answer whose page needs more
    * than a member go only to exec groups; only a plain member's member answer goes into a members group. The poster must
    * hold the answer's rank. Tier, group membership and the group's configuration are read fresh and conclusively before
-   * every message Telegram is asked to send, the plain-text fallback included. The text keeps no sources, untrusted
-   * links are dropped, and the group's memory keeps no copy.
+   * every message Telegram is asked to send, the plain-text fallback included. The sources listed are those every member
+   * of the group may read, no handle in the text pings, and the group's memory keeps no copy.
    */
   const post = async (userId: number, body: Record<string, unknown>): Promise<ChatOutcome> => {
     const { answerId, targetChatId } = body;
@@ -731,8 +730,10 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     const text = page === null ? row.text : page.markdown.startsWith(lead) ? `${row.text}\n${DETAILS_MARKER}\n${page.markdown.slice(lead.length)}` : page.markdown;
 
     const botUsername = answer.botUsername?.();
-    const links = unaskedPolicy(withBotUsername(answer.linkTargets, botUsername));
+    // An answer stays an answer in the group: its links open, while no one asked there, so nothing pings.
+    const links: LinkPolicy = { ...unaskedPolicy(withBotUsername(answer.linkTargets, botUsername)), open: true };
     const { pages } = answer;
+    const sources = row.sources ?? [];
     // The group gets its own page of a paged answer, and the group's memory keeps no copy: no rows are recorded.
     const kept = await keepAnswer(
       { store, logger: answer.logger, clock: answer.clock },
@@ -749,6 +750,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
                 threadId: null,
                 posted: true,
                 question: page.question,
+                sources,
                 ...(page.sourceChatIds === undefined ? {} : { sourceChatIds: page.sourceChatIds }),
                 link: (id) => pageLink({ origin: pages.origin, shortName: pages.shortName, botUsername, id, isPrivate: false }),
               }
@@ -766,7 +768,10 @@ export function createChatApi(deps: ChatDeps): ChatApi {
         links,
         ...(kept.page?.button === undefined ? {} : { paged: { summary: kept.page.telegramSummary, button: kept.page.button, newGroupPage: kept.page.id } }),
         text,
-        sources: [],
+        // Judged as a member at every send, whatever the group's kind: a page some of the group may not read is left out, silently.
+        sources,
+        posted: true,
+        ...(answer.memberPage === undefined ? {} : { memberPage: answer.memberPage }),
       },
       placement: {},
     });
@@ -791,7 +796,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
   /** `sentFor`, refused as busy while no turn could run there: hearing a recording takes the request slot of its send. */
   const spokenFor = (userId: number, value: unknown) => {
     const { id, closed } = sentFor(userId, value);
-    return { id, closed: async () => (await closed()) ?? (crowded(userId, id) ? { kind: 'busy' as const } : null) };
+    return { id, closed: async () => (await closed()) ?? (crowded(userId, id) ? { kind: 'busy' as const, crowded: true as const } : null) };
   };
 
   return {

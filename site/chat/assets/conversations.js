@@ -4,8 +4,8 @@
 // nothing of it is written to the browser's storage.
 
 import { caller } from './common.js?v=4c3843422647';
-import { uploadRequest } from './files.js?v=a51a1658e522';
-import { voiceRequest } from './voice.js?v=967311102858';
+import { uploadRequest } from './files.js?v=54dca3ed000a';
+import { voiceRequest } from './voice.js?v=a2c23c4922a9';
 
 const UNLOAD_LIMIT_MS = 5000;
 const CHECK_LIMIT_MS = 20000;
@@ -257,7 +257,8 @@ export function conversationStore(calls) {
     },
     /**
      * Takes a conversation and its threads out of the menu at once and asks the server to delete them. `done` resolves
-     * to false when it did not, and they are then back. `undo` brings back all of it, resolving likewise.
+     * to false when it did not, and they are then back. `undo` brings back all of it, resolving likewise: whatever a
+     * lost reply left open, the list says whether the conversation stands.
      */
     remove(entry) {
       const taken = [entry, ...under(entry)];
@@ -265,11 +266,14 @@ export function conversationStore(calls) {
         for (const item of taken) item.removed = removed;
       };
       mark(true);
+      /** Whether the delete may have happened although the server did not say so. */
+      let unsure = false;
       // A chat the server never named has nothing to delete there.
       const done =
         entry.id === null
           ? Promise.resolve(true)
           : calls.remove(entry.id).then(({ status }) => {
+              unsure = status === 0 || status >= 500;
               if (status !== 200) mark(false);
               return status === 200;
             });
@@ -283,7 +287,15 @@ export function conversationStore(calls) {
           };
           restoring(true);
           mark(false);
-          const kept = !(await done) || entry.id === null || (await calls.restore(entry.id)).status === 200;
+          const deleted = await done;
+          const back = async () => {
+            if (entry.id === null || (!deleted && !unsure)) return true;
+            if ((await calls.restore(entry.id)).status === 200) return true;
+            const { status, body } = await calls.list();
+            if (status !== 200 || !Array.isArray(body?.conversations)) return !deleted;
+            return body.conversations.some((item) => item.id === entry.id);
+          };
+          const kept = await back();
           restoring(false);
           if (!kept) mark(true);
           return kept;

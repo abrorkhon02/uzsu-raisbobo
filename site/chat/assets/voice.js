@@ -17,7 +17,15 @@ const TICK_MS = 100;
 const FINISH_WAIT_MS = 3000;
 /** An upload without an answer for this long counts as a lost connection. */
 const UPLOAD_LIMIT_MS = 160_000;
+/** The live bars, one to every so many pixels of the pill; the count stands in where the width is not known. */
 const LIVE_BARS = 34;
+const LIVE_PITCH = 7;
+const MAX_LIVE_BARS = 200;
+const LOWEST_BAR = 4;
+const HIGHEST_BAR = 28;
+/** What the live bars show, in decibels: below the first a room is silent, at the second a voice is close and loud. */
+const QUIET_DB = -52;
+const LOUD_DB = -8;
 const SENT_BARS = 28;
 /** The live bars of a reader who asked for reduced motion: a fixed shape that never moves. */
 const STILL_BARS = [8, 9, 14, 19, 12, 8, 15, 22, 17, 10, 8, 12, 20, 24, 15, 9, 8];
@@ -34,7 +42,7 @@ export const clock = (seconds) => `${Math.floor(seconds / 60)}:${String(Math.flo
 
 /** The loudest sample of each part of the recording, in six steps of its own loudest one. */
 function barsOf(levels) {
-  const top = Math.max(0.05, ...levels);
+  const top = Math.max(0.0125, ...levels);
   return Array.from({ length: SENT_BARS }, (_, at) => {
     const from = Math.floor((at * levels.length) / SENT_BARS);
     const part = levels.slice(from, Math.max(from + 1, Math.floor(((at + 1) * levels.length) / SENT_BARS)));
@@ -42,9 +50,16 @@ function barsOf(levels) {
   });
 }
 
-/** The level of the microphone now, 0 to 1; always 0 where the browser offers no analyser. */
+/** The height of a live bar: loudness is heard in decibels, so a quiet voice moves the bars as well as a loud one. */
+export function liveBar(level) {
+  const heard = level <= 0 ? 0 : (20 * Math.log10(level) - QUIET_DB) / (LOUD_DB - QUIET_DB);
+  return LOWEST_BAR + Math.round(Math.min(1, Math.max(0, heard)) * (HIGHEST_BAR - LOWEST_BAR));
+}
+
+/** The level of the microphone since the last read, 0 to 1; always 0 where the browser offers no analyser. */
 function levelMeter() {
   let context = null;
+  let source = null;
   let analyser = null;
   let samples = null;
   // Made on the tap itself: a context made once the permission question is answered stays asleep on iOS.
@@ -59,8 +74,11 @@ function levelMeter() {
     listen(stream) {
       try {
         analyser = context.createAnalyser();
-        analyser.fftSize = 512;
-        context.createMediaStreamSource(stream).connect(analyser);
+        // About one tick of sound, so that no syllable falls between two reads.
+        analyser.fftSize = 4096;
+        // Held here: a source nobody refers to may be collected while it plays.
+        source = context.createMediaStreamSource(stream);
+        source.connect(analyser);
         samples = new Uint8Array(analyser.fftSize);
       } catch {
         analyser = null;
@@ -68,14 +86,17 @@ function levelMeter() {
     },
     read() {
       if (analyser === null) return 0;
+      // The permission question may have put the context to sleep.
+      if (context.state === 'suspended') void context.resume().catch(() => {});
       analyser.getByteTimeDomainData(samples);
       let sum = 0;
       for (const sample of samples) sum += ((sample - 128) / 128) ** 2;
-      return Math.min(1, Math.sqrt(sum / samples.length) * 4);
+      return Math.min(1, Math.sqrt(sum / samples.length));
     },
     close() {
       void context?.close?.()?.catch?.(() => {});
       context = null;
+      source = null;
       analyser = null;
     },
   };
@@ -192,19 +213,27 @@ const MIC_LINES = new Map([
  * the composer takes a question at all, `empty()` whether it holds neither text nor a file, `ready()` whether a send
  * would go out now.
  */
-export function voiceComposer({ nodes: { pill, mic, field, rec, time, wave, send }, reduced, open, empty, ready, opening, started, refused, announce, hold, deliver }) {
+export function voiceComposer({ nodes: { pill, mic, field, rec, time, wave, send }, reduced, open, empty, ready, opening, started, refused, announce, holding, hold, deliver }) {
   const type = voiceType();
   let asking = false;
   let recording = null;
-  const bars = Array.from({ length: LIVE_BARS }, () => wave.appendChild(document.createElement('i')));
+  let bars = [];
   let levels = [];
   let shown = 0;
 
   const draw = () => {
     const still = reduced();
     bars.forEach((bar, at) => {
-      bar.style.height = `${still ? STILL_BARS[at % STILL_BARS.length] : 8 + Math.round((levels[at] ?? 0) * 16)}px`;
+      bar.style.height = `${still ? STILL_BARS[at % STILL_BARS.length] : liveBar(levels[at - bars.length + levels.length] ?? 0)}px`;
     });
+  };
+
+  /** As many bars as the pill has room for. */
+  const fill = () => {
+    const count = Math.floor((wave.clientWidth || 0) / LIVE_PITCH) || LIVE_BARS;
+    bars = Array.from({ length: count }, () => document.createElement('i'));
+    wave.replaceChildren(...bars);
+    draw();
   };
 
   const sync = () => {
@@ -218,6 +247,7 @@ export function voiceComposer({ nodes: { pill, mic, field, rec, time, wave, send
   const close = () => {
     const held = rec.contains(document.activeElement);
     recording = null;
+    holding(false);
     rec.hidden = true;
     pill.hidden = false;
     sync();
@@ -234,13 +264,13 @@ export function voiceComposer({ nodes: { pill, mic, field, rec, time, wave, send
     if (asking || recording !== null || mic.hidden) return;
     asking = true;
     opening();
-    levels = Array.from({ length: LIVE_BARS }, () => 0);
+    levels = [];
     shown = 0;
     let made = null;
     try {
       made = await openRecording(type, {
         onTick: (level, ms) => {
-          levels = [...levels.slice(1), level];
+          levels = [...levels, level].slice(-MAX_LIVE_BARS);
           if (!reduced()) draw();
           const seconds = Math.floor(ms / 1000);
           if (seconds !== shown) time.textContent = clock((shown = seconds));
@@ -258,14 +288,15 @@ export function voiceComposer({ nodes: { pill, mic, field, rec, time, wave, send
     // The chat may have locked while the permission question was open.
     if (!open()) return made.cancel();
     recording = made;
+    holding(true);
     // What was played during the permission question would be heard by the microphone.
     started();
     time.textContent = clock(Math.floor(made.elapsed() / 1000));
     // A page hidden during the permission question has stopped the recording before its pill shows.
     rec.classList.toggle('stopped', made.stopped());
-    draw();
     pill.hidden = true;
     rec.hidden = false;
+    fill();
     sync();
     (send.disabled ? rec.querySelector('button') : send).focus({ preventScroll: true });
     announce('Recording');

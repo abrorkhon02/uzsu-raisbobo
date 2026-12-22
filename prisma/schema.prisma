@@ -830,6 +830,9 @@ model AnswerPage {
   // The conversation whose answer the page holds, set also when the answer's row never came to be; null for the main chat
   // and groups. No foreign key. The page is out of every read while that conversation is deleted, and goes with it.
   conversationId String?        @map("conversation_id") @db.Uuid
+  // Only on a posted page, whose group keeps no answer row: its sources, [{title, url, pageId}]. A read shows an entry only
+  // when members may read its page then.
+  sources      Json?
   createdAt    DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
 
   @@index([createdAt])

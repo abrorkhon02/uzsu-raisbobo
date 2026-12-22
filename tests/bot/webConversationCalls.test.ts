@@ -650,11 +650,13 @@ describe('a removed message', () => {
     it('that failed is not asked again by a retry after its question was removed', async () => {
       const s = await start();
       await chat(s.h, TRIP, AMINA, 'Harbour trip');
-      s.h.model.script(text('never stored'), text('never asked'));
-      // The first id is the question's, the second the answer's.
-      s.h.onStore('allocateChatMessageId', (n) => {
-        if (n === 2) throw new Error('store unavailable');
-      });
+      s.h.model.script(() => {
+        // The bot's name is read while the answer is made ready to be stored.
+        vi.spyOn(s.h.app.bot, 'botInfo', 'get').mockImplementationOnce(() => {
+          throw new Error('store unavailable');
+        });
+        return text('never stored');
+      }, text('never asked'));
       expect((await ask(s, 'when?', { conversation: TRIP })).status).toBe(500);
       const { rows } = JSON.parse((await call(s, 'history', { conversation: TRIP })).body) as { rows: { id: number; markdown: string }[] };
       expect(rows.map((row) => row.markdown)).toEqual(['when?']);

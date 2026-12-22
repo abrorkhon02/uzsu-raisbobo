@@ -102,12 +102,15 @@ describe('the neutral line of a summary', () => {
 
 describe('the header of a sent summary', () => {
   it('is one line whatever the title holds, so it is found again', () => {
-    expect(summaryHeader(' Info\nCom ')).toBe('Summary of Info Com:');
+    expect(summaryHeader(' Info\nCom ', 'en')).toBe('Summary of Info Com:');
   });
 
   it('is found only on a first line of its own', () => {
     expect(hasSummaryHeader('Summary of DE InfoCom:\n\nAmina paints.')).toBe(true);
     expect(hasSummaryHeader('Summary of the chat:\n\nAmina paints.')).toBe(true);
+    expect(hasSummaryHeader('Zusammenfassung von DE InfoCom:\n\nAmina malt.')).toBe(true);
+    expect(hasSummaryHeader('Сводка чата DE InfoCom:\n\nАмина рисует.')).toBe(true);
+    expect(hasSummaryHeader('DE InfoCom chati xulosasi:\n\nAmina chizadi.')).toBe(true);
     expect(hasSummaryHeader('From a chat summary:\n\nAmina paints.')).toBe(true);
     expect(hasSummaryHeader('Summary of DE InfoCom: Amina paints.')).toBe(false);
     expect(hasSummaryHeader('Here it is.\nSummary of DE InfoCom:\n\nAmina paints.')).toBe(false);

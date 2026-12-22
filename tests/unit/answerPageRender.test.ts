@@ -31,9 +31,16 @@ describe('answer page parse: untrusted text', () => {
     expect(tree).toEqual([card('Intro', { tag: 'p', children: ['Hello <script>alert(1)</script> and <img src=x onerror="alert(1)"> end'] })]);
   });
 
-  it('keeps a javascript: link and an http link as plain text', () => {
-    const tree = parse('## Links\n\nA [click](javascript:alert(1)) and [plain](http://example.com/x) end');
-    expect(tree).toEqual([card('Links', { tag: 'p', children: ['A [click](javascript:alert(1)) and [plain](http://example.com/x) end'] })]);
+  it('keeps a javascript:, a data: and a user-name link as plain text', () => {
+    const text = 'A [click](javascript:alert(1)), [data](data://text/html,hi) and [user](https://user:password@example.com/x) end';
+    expect(parse(`## Links\n\n${text}`)).toEqual([card('Links', { tag: 'p', children: [text] })]);
+  });
+
+  it('makes an http link into an anchor with rel noopener noreferrer', () => {
+    const tree = parse('## Links\n\nA [plain](http://example.com/x) end');
+    expect(tree).toEqual([
+      card('Links', { tag: 'p', children: ['A ', { tag: 'a', attrs: { href: 'http://example.com/x', rel: 'noopener noreferrer' }, children: ['plain'] }, ' end'] }),
+    ]);
   });
 
   it('keeps a link with a control character in its address as plain text', () => {
@@ -224,10 +231,16 @@ describe('mount', () => {
     const tree: PageNode = {
       tag: 'p',
       attrs: { class: 'x' },
-      children: ['a <b>', { tag: 'a', attrs: { href: 'https://example.com', rel: 'noopener noreferrer' }, children: ['Docs'] }, { tag: 'svg', attrs: { viewBox: '0 0 24 24' }, children: [{ tag: 'path', attrs: { d: 'M0 0' } }] }],
+      children: [
+        'a <b>',
+        { tag: 'a', attrs: { href: 'https://uzsu.notion.site/x', rel: 'noopener noreferrer' }, children: ['Docs'] },
+        { tag: 'a', attrs: { href: 'https://example.com', rel: 'noopener noreferrer' }, children: ['Out'] },
+        { tag: 'svg', attrs: { viewBox: '0 0 24 24' }, children: [{ tag: 'path', attrs: { d: 'M0 0' } }] },
+      ],
     };
     expect(dump(mount(fakeDocument(), tree))).toBe(
-      '<p class="x">"a <b>"<a href="https://example.com" rel="noopener noreferrer">"Docs"</a>' +
+      '<p class="x">"a <b>"<a rel="noopener noreferrer" href="https://uzsu.notion.site/x">"Docs"</a>' +
+        '<a rel="noopener noreferrer" role="link" tabindex="0" data-url="https://example.com">"Out"</a>' +
         '<http://www.w3.org/2000/svg#svg viewBox="0 0 24 24"><http://www.w3.org/2000/svg#path d="M0 0"></http://www.w3.org/2000/svg#path></http://www.w3.org/2000/svg#svg></p>',
     );
   });
@@ -240,21 +253,29 @@ describe('mount', () => {
     expect(() => mount(fakeDocument(), { tag: 'p', attrs: { onclick: 'alert(1)' }, children: [] })).toThrow('mount: attribute not allowed: onclick');
   });
 
-  it('throws on an href that is not https', () => {
-    expect(() => mount(fakeDocument(), { tag: 'a', attrs: { href: 'javascript:alert(1)' }, children: ['x'] })).toThrow('mount: href must be https');
-    expect(() => mount(fakeDocument(), { tag: 'a', attrs: { href: 'http://example.com' }, children: ['x'] })).toThrow('mount: href must be https');
+  it.each(['javascript:alert(1)', 'javascript://example.com/%0aalert(1)', 'data://text/html,hi', 'ftp://example.com/x', 'https://user@example.com/x', '//example.com/x'])(
+    'throws on the href %s, which is not a web address',
+    (href) => {
+      expect(() => mount(fakeDocument(), { tag: 'a', attrs: { href }, children: ['x'] })).toThrow('mount: href must be a web address');
+    },
+  );
+
+  it('throws on a data-url that is not a web address', () => {
+    expect(() => mount(fakeDocument(), { tag: 'a', attrs: { 'data-url': 'javascript:alert(1)' }, children: ['x'] })).toThrow('mount: data-url must be a web address');
   });
 });
 
 describe('answer page footer and follow-up', () => {
   const PAGE_ID = 'Abcd1234Efgh5678Ijkl_-';
 
-  it('lists the sources under the text by the label the server made, and only https addresses', () => {
+  it('lists the sources under the text by the label the server made, and only web addresses', () => {
     const sources = [
       { title: 'Member guide', url: 'https://uzsu.notion.site/page-open' },
       { title: 'yr.no: Weather', url: 'https://www.yr.no/en' },
       { title: 'Plain', url: 'http://plain.example/x' },
       { title: 'Script', url: 'javascript:alert(1)' },
+      { title: 'Data', url: 'data://text/html,hi' },
+      { title: 'Login', url: 'https://user:password@example.com/x' },
     ];
     const tree = answerTree({ question: 'Q', createdAt: '2026-12-21T10:00:00Z', removeAt: 'x', markdown: 'Body', sources }, 'en-GB', 'UTC');
     expect(tree.at(-1)).toEqual({
@@ -263,6 +284,7 @@ describe('answer page footer and follow-up', () => {
       children: [
         { tag: 'a', attrs: { href: 'https://uzsu.notion.site/page-open', rel: 'noopener noreferrer' }, children: ['Member guide'] },
         { tag: 'a', attrs: { href: 'https://www.yr.no/en', rel: 'noopener noreferrer' }, children: ['yr.no: Weather'] },
+        { tag: 'a', attrs: { href: 'http://plain.example/x', rel: 'noopener noreferrer' }, children: ['Plain'] },
       ],
     });
   });

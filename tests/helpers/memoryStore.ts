@@ -9,7 +9,7 @@ import { FILE_MARKER_PATTERN } from '../../src/memory/constants';
 import type { MailWatchState } from '../../src/mail/types';
 import type { BatchResult } from '../../src/services/batchPages';
 import { titleOfStored, UNTITLED } from '../../src/conversationTitle';
-import { FIRST_ALLOCATED_CHAT_MESSAGE_ID, PAGE_ROW_MS, REMINDER_CLAIM_LEASE_MS, rowConversation } from '../../src/store/types';
+import { FIRST_ALLOCATED_CHAT_MESSAGE_ID, PAGE_ROW_MS, pageBelongsTo, REMINDER_CLAIM_LEASE_MS, rowConversation } from '../../src/store/types';
 import type {
   CalendarAccount,
   CalendarLinkRequest,
@@ -728,6 +728,7 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     const answer = originMessageId === null ? undefined : this.chatMessages.get(`${userId}:${originMessageId}`);
     if ((originPageId !== null && page === undefined) || (originMessageId !== null && answer === undefined)) return false;
     if (parentConversationId !== null && !this.conversations.has(parentConversationId)) return false;
+    if (originPageId !== null && !(await this.answerPageIn(userId, originPageId, parentConversationId))) return false;
     if ([parentConversationId, page?.conversationId, answer?.conversationId].some((id) => this.isDeleted(id))) return false;
     const standing = this.conversations.get(conversation.id);
     if (standing === undefined) this.conversations.set(conversation.id, { ...conversation, lastMessageAt: conversation.createdAt, seenAt: null, deletedAt: null, deletedWith: null, titleChosen: false });
@@ -982,6 +983,27 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     return Promise.resolve((entry?.[1].sources ?? []).map((source) => ({ ...source })));
   }
 
+  answerPageChat(userId: number, pageId: string): Promise<string | null> {
+    const key = [...this.chatAnswers].find(([at, answer]) => at.startsWith(`${userId}:`) && answer.pageId === pageId)?.[0];
+    let id = key === undefined ? null : (this.chatMessages.get(key)?.conversationId ?? null);
+    while (id !== null) {
+      const row = this.conversations.get(id);
+      if (row === undefined || row.userId !== userId || row.deletedAt !== null) return Promise.resolve(null);
+      if (row.kind === 'chat') break;
+      id = row.parentConversationId;
+    }
+    return Promise.resolve(id);
+  }
+
+  answerPageIn(userId: number, pageId: string, conversationId: ConversationId): Promise<boolean> {
+    const page = this.answerPages.get(pageId);
+    return page === undefined ? Promise.resolve(false) : pageBelongsTo(conversationId, page.conversationId ?? null, () => this.answerPageChat(userId, pageId));
+  }
+
+  chatMessageAnswered(chatId: number, messageId: number): Promise<boolean> {
+    return Promise.resolve([...this.chatAnswers].some(([key, answer]) => key.startsWith(`${chatId}:`) && key !== `${chatId}:${messageId}` && answer.replyTo === messageId));
+  }
+
   deleteChatMessage(chatId: number, conversationId: ConversationId, messageId: number): Promise<boolean> {
     if (this.chatRow(chatId, conversationId, messageId) === undefined) return Promise.resolve(false);
     return Promise.resolve(this.retitled(rowConversation(chatId, conversationId), () => this.dropRow(`${chatId}:${messageId}`)));
@@ -1055,7 +1077,11 @@ export class MemoryStore extends MemoryReminderStore implements Store {
       .filter((m) => (query.senderIds === undefined ? (query.filesOnly === true && query.terms.length === 0) || textMatches(m.text, query.terms, query.match) : m.senderId !== null && query.senderIds.includes(m.senderId) && m.text !== ''))
       .sort((a, b) => b.date.getTime() - a.date.getTime() || b.messageId - a.messageId)
       .slice(0, Math.max(0, query.limit))
-      .map((m) => ({ ...withoutQuote(m), bot: this.chatAnswers.has(`${m.chatId}:${m.messageId}`) }));
+      .map((m) => {
+        const answer = this.chatAnswers.get(`${m.chatId}:${m.messageId}`);
+        const card = answer?.card === true ? { card: true, ...cardStateOf(this.pending.values(), m) } : {};
+        return { ...withoutQuote(m), bot: answer !== undefined, ...card };
+      });
     return Promise.resolve(found);
   }
 

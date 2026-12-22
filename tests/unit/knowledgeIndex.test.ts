@@ -224,3 +224,53 @@ describe('KnowledgeIndex', () => {
     expect(built.hasListing('DE')).toBe(true);
   });
 });
+
+describe('the excerpt of a long page', () => {
+  const filler = 'Two people stand at the door and one person only takes pictures.\n'.repeat(10);
+  const HANDBOOK = `How we run an event.\n\nFour weeks before\nPublish the event and open sign-up. Order food before the event, for most of the sign-ups.\n\n${filler}\nThree days before\nOrder water.`;
+  const handbook = (text = HANDBOOK, syncedAt = new Date('2026-11-08T12:00:00Z')) =>
+    index([
+      knowledgePage({ id: 'handbook', title: 'Events handbook', text, syncedAt }),
+      knowledgePage({ id: 'gala', title: 'Gala', text: 'The event opens with food. Order it before noon.' }),
+      knowledgePage({ id: 'trip', title: 'Trip', text: 'Book the bus before the event and order tickets.' }),
+    ]);
+  const excerpt = (built: KnowledgeIndex, query: string): string => built.search(query, 'all').find((hit) => hit.id === 'handbook')!.excerpt;
+
+  it('stands where the rare word of the question is, not where only its common words are', () => {
+    expect(excerpt(handbook(), 'when should we order water before an event?')).toContain('Order water.');
+  });
+
+  // The question's words stand together near the top; the added line holds one of them, far below.
+  const QUESTION = 'order food for the sign-up cups';
+  const WITH_CUPS = `${HANDBOOK}\nBring paper cups.`;
+  const noted = (built: KnowledgeIndex, at = '2026-11-08T12:00:00Z'): KnowledgeIndex => {
+    built.noteAdded('handbook', 'Bring paper cups.', new Date(at));
+    return built;
+  };
+
+  it('holds a line Rais added lately that matches the question, wherever it stands', () => {
+    expect(excerpt(handbook(WITH_CUPS), QUESTION)).not.toContain('Bring paper cups.');
+    const found = excerpt(noted(handbook(WITH_CUPS)), QUESTION);
+    expect(found).toContain('Order food before the event');
+    expect(found).toContain('…\nBring paper cups.');
+    expect(found.length).toBeLessThanOrEqual(MAX_EXCERPT_CHARS);
+  });
+
+  it('holds an added list line as the page shows it, without its marker', () => {
+    const built = handbook(WITH_CUPS);
+    built.noteAdded('handbook', '- Bring paper cups.', new Date('2026-11-08T12:00:00Z'));
+    expect(excerpt(built, QUESTION)).toContain('…\nBring paper cups.');
+  });
+
+  it.each([
+    ['six days old', '2026-11-14T12:00:00Z', true],
+    ['seven days old', '2026-11-15T12:00:00Z', false],
+  ])('holds an added line for seven days: %s', (_case, syncedAt, held) => {
+    expect(excerpt(noted(handbook(WITH_CUPS, new Date(syncedAt))), QUESTION).includes('Bring paper cups.')).toBe(held);
+  });
+
+  it('does not bring back an added line the page no longer holds, nor one the question does not match', () => {
+    expect(excerpt(noted(handbook()), QUESTION)).not.toContain('Bring paper cups.');
+    expect(excerpt(noted(handbook(WITH_CUPS)), 'order food for the sign-ups')).not.toContain('Bring paper cups.');
+  });
+});

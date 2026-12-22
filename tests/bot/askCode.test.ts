@@ -372,15 +372,13 @@ describe('ask_code', () => {
     expect(h.tg.textsTo(PRIVATE_AMINA)).toEqual(['Scan answer.']);
   });
 
-  it('makes an untrusted link in the answer inert, as in ordinary replies', async () => {
+  it('passes its answer through the link rule of ordinary replies', async () => {
     const h = await harness(fakeSource());
-    script(h, 'Docs at https://evil.example/login for more.');
+    script(h, 'Docs at https://docs.example/login, not https://t.me/otherchat.');
 
     await h.send(privateText(TG.amina, 'how does the scan work?'));
 
-    const shown = h.tg.lastTextTo(PRIVATE_AMINA);
-    expect(shown).not.toContain('https://evil.example');
-    expect(shown).toContain('evil[.]example');
+    expect(h.tg.lastTextTo(PRIVATE_AMINA)).toBe('Docs at https://docs.example/login, not https[:]//t[.]me/otherchat.');
   });
 
   it('P5: does not run an ask_code that comes after the member round cap', async () => {

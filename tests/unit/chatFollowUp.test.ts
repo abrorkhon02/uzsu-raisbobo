@@ -5,6 +5,7 @@ import type { Raw } from '../helpers/answerPageWeb';
 import { FOLLOW_UP_TURN_REFUSAL } from '../../src/tools/runner';
 import { text, tool } from '../helpers/fakeModel';
 import { GROUP_ID, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
+import { FIRST_ALLOCATED_CHAT_MESSAGE_ID } from '../../src/store/types';
 import { post, signed, startChatServer, type Started } from '../helpers/chatWeb';
 
 afterAll(async () => {
@@ -112,6 +113,7 @@ describe('chat follow-up send', () => {
     const context = blocks.find((block) => block.startsWith('The earlier answer this question follows up on'));
     expect(context).toContain('Who is on the Bonn team?');
     expect(context).toContain('Summary.\n\n- Aziza\n- Bek');
+    expect(context).toContain('Under an answer you can only look things up.');
     expect(blocks.at(-1)).toBe('Who leads it?');
   });
 
@@ -265,8 +267,9 @@ describe('chat follow-up send', () => {
     const allocate = vi.spyOn(h.app.answerDeps.store, 'allocateChatMessageId');
     const res = await followUp(port, signed(h, MEMBER.id), 'What about Bonn?', PAGE_ID);
     expect(h.model.requests).toHaveLength(1);
-    // Only the question got a row: the turn ended before the answer was written.
-    expect(allocate).toHaveBeenCalledTimes(1);
+    // The turn's three ids are given out before the model works; the turn ended before the answer was written.
+    expect(allocate).toHaveBeenCalledTimes(3);
+    expect(await h.rawStore.getChatMessage(MEMBER.id, null, FIRST_ALLOCATED_CHAT_MESSAGE_ID + 2)).toBeNull();
     expect(res.status).toBe(403);
     expect(res.body).toBe(REFUSED);
     const history = await post(port, 'history', { initData: signed(h, MEMBER.id) });

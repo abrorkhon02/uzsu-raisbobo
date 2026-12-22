@@ -41,6 +41,20 @@ describe('splitHtml', () => {
     }
   });
 
+  it('cuts before a label, not between it and the address written out after it', () => {
+    const link = '<a href="https://a.example/x">the offer</a> (<a href="https://a.example/x">https://a.example/x</a>)';
+
+    expect(splitHtml(`${'a'.repeat(80)} ${link} end`, 100)).toEqual(['a'.repeat(80), `${link} end`]);
+    expect(splitHtml(`${'a'.repeat(80)}${link} end`, 100)).toEqual(['a'.repeat(80), `${link} end`]);
+  });
+
+  it('cuts before the bracket a link stands in, unless the part would be empty', () => {
+    const link = (label: string): string => `<a href="https://a.example/x">${label}</a>`;
+
+    expect(splitHtml(`${'a'.repeat(80)}(${link('b'.repeat(50))})`, 100)).toEqual(['a'.repeat(80), `(${link('b'.repeat(50))})`]);
+    expect(splitHtml(`(${link('b'.repeat(100))})`, 100)).toEqual([`(${link('b'.repeat(99))}`, `${link('b')})`]);
+  });
+
   it('never cuts inside an entity or a tag, with no break to prefer', () => {
     const html = '&amp;'.repeat(50);
     const parts = splitHtml(html, 20);

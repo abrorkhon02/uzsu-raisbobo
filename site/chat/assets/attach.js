@@ -1,12 +1,18 @@
 // The composer's two parts for files: the tray of chosen files and the menu of the plus button.
 
-import { trayItem } from './files.js?v=a51a1658e522';
+import { trayItem } from './files.js?v=54dca3ed000a';
 
 /** Draws the tray for the files given; chips are kept from one draw to the next, so only a new one enters. */
-export function trayDrawing({ tray, trayslot, add, build, reduced, focusField }) {
+export function trayDrawing({ tray, trayslot, add, build, reduced, focusField, say }) {
   let trayTimer = 0;
   const drawnAs = new WeakMap();
+  /** The refused files already told: each is told once, not again when its chat is shown again. */
+  const told = new WeakSet();
   return (files) => {
+    const refused = files.filter((file) => file.status === 'error' && !told.has(file));
+    for (const file of refused) told.add(file);
+    // Files refused together share one line, since a second write would replace the first before it is read.
+    if (refused.length > 0) say(refused.map((file) => `${file.name}. ${file.error}`).join('. '));
     const active = document.activeElement;
     const heldAt = tray.contains(active) ? [...tray.children].findIndex((node) => node.contains(active)) : -1;
     const heldKey = heldAt < 0 ? null : tray.children[heldAt].dataset.id;
@@ -55,7 +61,7 @@ export function trayDrawing({ tray, trayslot, add, build, reduced, focusField })
 }
 
 /** The menu of the plus button; `opening` closes what else is open before it shows. */
-export function attachMenu({ add, attach, reduced, opening }) {
+export function attachMenu({ add, attach, reduced, opening, changed }) {
   let attachTimer = 0;
   const isOpen = () => add.getAttribute('aria-expanded') === 'true';
   const items = () => [...attach.querySelectorAll('button')].filter((node) => !node.hidden);
@@ -63,6 +69,7 @@ export function attachMenu({ add, attach, reduced, opening }) {
     if (!isOpen()) return;
     add.setAttribute('aria-expanded', 'false');
     add.classList.remove('on');
+    changed();
     attach.classList.add('leaving');
     attach.inert = true;
     attachTimer = window.setTimeout(() => {
@@ -78,16 +85,12 @@ export function attachMenu({ add, attach, reduced, opening }) {
     attach.hidden = false;
     add.setAttribute('aria-expanded', 'true');
     add.classList.add('on');
+    changed();
     items()[0]?.focus({ preventScroll: true });
   };
   /** Takes a key pressed while the menu is open; true once nothing else is to act on it. */
   const key = (event) => {
     if (!isOpen()) return false;
-    if (event.key === 'Escape') {
-      close();
-      add.focus({ preventScroll: true });
-      return true;
-    }
     // Tab leaves the menu for what follows the plus; the arrows, Home and End move in it.
     if (event.key === 'Tab') {
       if (attach.contains(document.activeElement)) add.focus({ preventScroll: true });

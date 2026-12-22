@@ -226,6 +226,7 @@ describe('chat screen: history', () => {
       'keep',
       'load',
       'loadOlder',
+      'lookAgain',
       'markCopied',
       'notify',
       'onUpload',
@@ -233,9 +234,9 @@ describe('chat screen: history', () => {
       'pick',
       'post',
       'react',
-      'readDetails',
       'refuse',
       'removeFile',
+      'reread',
       'retry',
       'retryTargets',
       'select',
@@ -577,6 +578,13 @@ describe('chat screen: post to chat sheet', () => {
     expect(postButton()?.attrs?.disabled).toBeUndefined();
   });
 
+  it('says under the list which groups it holds, and says nothing of it without a list', async () => {
+    const lines = async (targets: ChatReply) => withClass(view((await opened(targets)).chat.state, CTX).sheet ?? [], 'sh-line').map(textIn);
+
+    expect(await lines(reply(200, [{ chatId: -1001, title: 'Berlin Team' }]))).toEqual(['Only groups we share, where you may post.']);
+    expect(await lines(reply(200, []))).toEqual(['No groups to post to.']);
+  });
+
   it('posts the answer to the picked group, closes the sheet and confirms with the group name', async () => {
     const { chat, calls } = await opened(reply(200, [{ chatId: -1001, title: 'Berlin Team' }, { chatId: -1002, title: 'Leads' }]), { post: [reply(200, { messageId: 55 })] });
 
@@ -622,9 +630,8 @@ describe('chat screen: post to chat sheet', () => {
 
     await chat.post();
     const sheet = view(chat.state, CTX).sheet ?? [];
-    const alerts = allElements(sheet).filter((node) => node.attrs?.role === 'alert');
 
-    expect(alerts.map(textIn)).toEqual(['You can’t post this answer there.']);
+    expect(withClass(sheet, 'sh-msg').map(textIn)).toEqual(['You can’t post this answer there.']);
     expect(textIn({ tag: 'div', children: sheet })).not.toContain('Try again');
     expect(chat.state.sheet?.busy).toBe(false);
   });

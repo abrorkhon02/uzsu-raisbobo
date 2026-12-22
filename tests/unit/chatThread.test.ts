@@ -134,9 +134,9 @@ const shown = (page: Page): string[] =>
 const heading = (page: Page): string | null => msgs(page).querySelector('.ans')?.querySelector('h1')?.textContent ?? null;
 const answerText = (page: Page): string | null =>
   msgs(page).querySelector('.ans')?.querySelectorAll('p').find((node) => node.className !== 'by')?.textContent ?? null;
-/** The label and address of each source listed inside this element. */
+/** The label and address of each source listed inside this element; an address behind the question for unknown sites reads `asks <address>`. */
 const sourcesIn = (element: FakeElement | null) =>
-  (element?.querySelector('.src')?.querySelectorAll('a') ?? []).map((node) => [node.textContent, node.getAttribute('href')]);
+  (element?.querySelector('.src')?.querySelectorAll('a') ?? []).map((node) => [node.textContent, node.getAttribute('href') ?? `asks ${node.getAttribute('data-url')}`]);
 const way = (page: Page): FakeElement | null => page.byId('chattl').querySelector('.way');
 const lines = (page: Page): FakeElement[] => msgs(page).querySelectorAll('.tline');
 const lineLabels = (page: Page): Array<string | null> => lines(page).map((line) => line.getAttribute('aria-label'));
@@ -459,13 +459,36 @@ describe('a thread as a view in its chat', () => {
     const page = await open(server);
     await openLine(page);
 
-    expect(sourcesIn(msgs(page).querySelector('.ans'))).toEqual([['Venue list', 'https://example.org/venues']]);
-    expect(sourcesIn(page.find('.ai[data-id="22"]', msgs(page)))).toEqual([['Seat plan', 'https://example.org/seats']]);
+    expect(sourcesIn(msgs(page).querySelector('.ans'))).toEqual([['Venue list', 'asks https://example.org/venues']]);
+    expect(sourcesIn(page.find('.ai[data-id="22"]', msgs(page)))).toEqual([['Seat plan', 'asks https://example.org/seats']]);
+  });
+
+  it('opens a source of an unknown site under an answer of the thread only after a yes', async () => {
+    const page = await open(world([venue], { t1: [row(21, 'user', 'How many seats?'), row(22, 'rais', 'One hundred and twenty.', { sources: [{ title: 'Seat plan', url: 'https://example.org/seats' }] })] }));
+    const opened: string[] = [];
+    const asked: string[] = [];
+    let press: (button: string | null) => void = () => {};
+    Object.assign((globalThis as unknown as { Telegram: { WebApp: object } }).Telegram.WebApp, {
+      openLink: (url: string) => void opened.push(url),
+      showPopup: (params: { title: string }, callback: (button: string | null) => void) => {
+        asked.push(params.title);
+        press = callback;
+      },
+    });
+    await openLine(page);
+
+    fire(page.find('.src', page.find('.ai[data-id="22"]', msgs(page))).querySelector('a')!, 'click');
+    await flush();
+    expect([asked, opened]).toEqual([['Open this link?'], []]);
+
+    press('open');
+    await flush();
+    expect(opened).toEqual(['https://example.org/seats']);
   });
 
   describe('on a short answer with sources', () => {
     const source = { title: 'Key list', url: 'https://example.org/keys' };
-    const LISTED = [['Key list', 'https://example.org/keys']];
+    const LISTED = [['Key list', 'asks https://example.org/keys']];
     const told: Told & { origin?: string; sources?: Array<typeof source> } = { id: 't2', kind: 'thread', title: 'Keys', at: '2026-03-10T11:00:00.000Z', messageId: 4, messages: 2 };
     const answer = (extra: Partial<Row>) => [row(3, 'user', 'Who has the keys?'), row(4, 'rais', 'Rustam has them.', extra)];
 
@@ -695,6 +718,18 @@ describe('older messages in a thread', () => {
 
     expect(shown(page)).toHaveLength(60);
     expect(list.scrollTop).toBe(100);
+  });
+
+  it('keeps the first message in view at its place with a part of the answer over it', async () => {
+    const { page, list, topOf } = await long(400);
+    list.scrollTop = 150;
+    const before = topOf(111);
+
+    fire(list, 'scroll');
+    await flush();
+
+    expect(shown(page)).toHaveLength(60);
+    expect([before, topOf(111)]).toEqual([450, 450]);
   });
 
   it('keeps the first message in view at its place once the answer has scrolled away', async () => {
@@ -1020,5 +1055,187 @@ describe('a follow-up from an answer page', () => {
     expect(sends(page)).toEqual([]);
     expect(heading(page)).toBe('Venue meeting');
     expect(page.byId('text').value).toBe('Why Hall B?');
+  });
+
+  describe('leads back', () => {
+    const budget: Told = { id: 'c1', kind: 'chat', title: 'Budget', at: '2026-03-10T10:00:00.000Z' };
+    const lunch: Told = { id: 't2', kind: 'thread', title: 'Lunch', at: '2026-03-10T11:00:00.000Z', pageId: OTHER, messageId: 32, messages: 2 };
+    const inBudget = { c1: [row(31, 'user', 'What does lunch cost?'), row(32, 'rais', 'Lunch for 120.', { pageId: OTHER })], t2: [row(41, 'user', 'Per head?'), row(42, 'rais', 'Nine euros.')] };
+    /** The page of an answer in the Budget chat, as the server names that chat with it. */
+    const held = (conversations: Told[]) => {
+      const server = world(conversations, { c1: [...inBudget.c1], t2: [...inBudget.t2] });
+      const read = server.pages[OTHER]!;
+      server.pages[OTHER] = { ...read, body: { ...(read.body as object), conversation: 'c1' } };
+      return server;
+    };
+
+    it.each([
+      ['a new thread', [budget]],
+      ['the thread the page has already', [lunch, budget]],
+    ])('from %s to the separate chat that holds the answer', async (_name, conversations) => {
+      const page = await open(held(conversations), { storage: followUp(OTHER, 'How much was lunch?') });
+      expect(shown(page).slice(-2)).toEqual(['How much was lunch?', 'Noted.']);
+      expect(way(page)?.getAttribute('aria-label')).toMatch(/back to Budget$/);
+
+      await goBack(page);
+      await wait(400);
+
+      expect(shown(page)).toEqual(['What does lunch cost?', 'Lunch for 120.']);
+    });
+
+    it.each([
+      ['a new thread', [budget], { new: 'thread', pageId: OTHER, conversation: 'c1' }, 'n1'],
+      ['the thread the page has already', [lunch, budget], { conversation: 't2' }, 't2'],
+    ])('nobody away who went to another chat while it waited: %s answers off screen and is marked as new', async (_name, conversations, target, id) => {
+      const server = held(conversations);
+      const page = server.pages[OTHER]!;
+      let told!: (reply: Reply) => void;
+      server.serve[`/api/answers/${OTHER}`] = () => new Promise<Reply>((resolve) => (told = resolve));
+      const app = await open(server, { storage: followUp(OTHER, 'How much was lunch?') });
+      await chooseRow(app, 'Budget');
+      server.serve[`/api/answers/${OTHER}`] = () => page;
+
+      told(page);
+      await flush();
+      await flush();
+
+      expect(shown(app)).toEqual(['What does lunch cost?', 'Lunch for 120.']);
+      expect(way(app)).toBeNull();
+      expect(sends(app)).toEqual([{ ...target, text: 'How much was lunch?' }]);
+      expect(server.rows[id]!.slice(-2).map((item) => item.markdown)).toEqual(['How much was lunch?', 'Noted.']);
+      expect(lineLabels(app)).toEqual([`Thread, ${id === 'n1' ? 2 : 4} messages, new reply`]);
+    });
+
+    it('to the main chat when the server names no chat the answer is in', async () => {
+      const page = await open(world([budget], inBudget), { storage: followUp(OTHER, 'How much was lunch?') });
+
+      await goBack(page);
+      await wait(400);
+
+      expect(shown(page)).toEqual(['Venue?', 'Hall B is booked.', 'Who has the keys?', 'Rustam has them.']);
+    });
+  });
+});
+
+describe('a reload', () => {
+  const budget: Told = { id: 'c1', kind: 'chat', title: 'Budget', at: '2026-03-10T10:00:00.000Z' };
+  const MAIN = ['Venue?', 'Hall B is booked.', 'Who has the keys?', 'Rustam has them.'];
+  const inBudget = { c1: [row(31, 'user', 'What does lunch cost?'), row(32, 'rais', 'Nine euros.')] };
+
+  it('opens the separate chat that was open', async () => {
+    const storage = new Map<string, string>();
+    const server = world([budget], inBudget);
+    await chooseRow(await open(server, { storage }), 'Budget');
+
+    expect(shown(await open(server, { storage }))).toEqual(['What does lunch cost?', 'Nine euros.']);
+  });
+
+  it('opens the thread that was open, under its answer', async () => {
+    const storage = new Map<string, string>();
+    const server = world([venue]);
+    await openLine(await open(server, { storage }));
+
+    const page = await open(server, { storage });
+
+    expect(heading(page)).toBe('Venue meeting');
+    expect(shown(page)).toEqual(['How many seats?', 'One hundred and twenty.']);
+    await goBack(page);
+    await wait(400);
+    expect(shown(page)).toEqual(MAIN);
+  });
+
+  it('opens a full answer nothing was asked under yet', async () => {
+    const storage = new Map<string, string>();
+    const before = await open(world(), { storage });
+    await before.click(fullAnswer(before, 2));
+
+    const page = await open(world(), { storage });
+
+    expect(heading(page)).toBe('Venue meeting');
+    await ask(page, 'Why Hall B?');
+    expect(bodies(page, SEND)).toMatchObject([{ new: 'thread', pageId: PAGE, messageId: 2, text: 'Why Hall B?' }]);
+  });
+
+  it('opens the main chat after the way back to it', async () => {
+    const storage = new Map<string, string>();
+    const server = world([venue]);
+    const before = await open(server, { storage });
+    await openLine(before);
+    await goBack(before);
+    await wait(400);
+
+    expect(shown(await open(server, { storage }))).toEqual(MAIN);
+  });
+
+  it.each([
+    ['a chat that was deleted', budget, { status: 403, body: { state: 'not_available' } }],
+    ['a thread that was removed', venue, { status: 410, body: { state: 'removed' } }],
+  ])('opens the main chat without a word in place of %s', async (_name, was, refusal) => {
+    const storage = new Map<string, string>();
+    const before = await open(world([was], inBudget), { storage });
+    await (was.kind === 'thread' ? openLine(before) : chooseRow(before, was.title));
+    const server = world();
+    const history = server.history;
+    server.history = (body) => (body.conversation === was.id ? refusal : history(body));
+
+    const page = await open(server, { storage });
+    await wait(400);
+
+    expect(shown(page)).toEqual(MAIN);
+    expect(toast(page)).toBeNull();
+    expect(way(page)).toBeNull();
+    expect([...storage]).toEqual([]);
+  });
+
+  it('opens the main chat without a word in place of a full answer that is gone, with nothing asked under it', async () => {
+    const storage = new Map<string, string>();
+    const before = await open(world(), { storage });
+    await before.click(fullAnswer(before, 2));
+    const server = world();
+    server.pages[PAGE] = { status: 410, body: { state: 'removed' } };
+
+    const page = await open(server, { storage });
+    await wait(400);
+
+    expect(shown(page)).toEqual(MAIN);
+    expect(way(page)).toBeNull();
+    expect([...storage]).toEqual([]);
+  });
+
+  it.each(['{', '{"conversation":7}', '{"conversation":"new"}', '{"conversation":"new","thread":{"pageId":"../x"}}'])('opens the main chat for the note %s', async (note) => {
+    const page = await open(world(), { storage: new Map([['rais.open', note]]) });
+
+    expect(shown(page)).toEqual(MAIN);
+    expect(way(page)).toBeNull();
+  });
+});
+
+describe('a question refused with 503', () => {
+  const why = (page: Page) => msgs(page).querySelectorAll('.why').map((node) => node.textContent);
+
+  it('says under it that three others are still being answered, and is sent by Retry once one is done', async () => {
+    const server = world();
+    const send = server.send;
+    server.send = () => ({ status: 503, body: { state: 'busy', reason: 'crowded' } });
+    const page = await open(server);
+
+    await ask(page, 'And parking?');
+
+    expect(why(page)).toEqual(['Rais is still answering three other questions. Try again when one is done.']);
+    server.send = send;
+    await page.click(page.find('[data-action="retry"]', msgs(page)));
+    expect(why(page)).toEqual([]);
+    expect(shown(page).slice(-2)).toEqual(['And parking?', 'Noted.']);
+  });
+
+  it('for any other reason says no more than that it was not sent', async () => {
+    const server = world();
+    server.send = () => ({ status: 503, body: { state: 'busy' } });
+    const page = await open(server);
+
+    await ask(page, 'And parking?');
+
+    expect(msgs(page).querySelectorAll('.retry')).toHaveLength(1);
+    expect(why(page)).toEqual([]);
   });
 });

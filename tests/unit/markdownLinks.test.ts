@@ -71,9 +71,9 @@ describe('the web link rule: allowed links', () => {
     expect(rule('See https://linear.app/x?filter=[a]&team=ops.')).toBe('See [linear.app](https://linear.app/x?filter=%5Ba%5D&team=ops).');
   });
 
-  it('writes a link of 1900 characters and none of 1901', () => {
-    const start = '[a](https://linear.app/';
-    const link = (length: number): string => `${start}${'x'.repeat(length - start.length - 1)})`;
+  it('writes a link to an address of 1900 characters and none to one of 1901', () => {
+    const start = 'https://linear.app/';
+    const link = (length: number): string => `[a](${start}${'x'.repeat(length - start.length)})`;
     expect(rule(link(1900))).toBe(link(1900));
     expect(page(link(1901)).links).toEqual([]);
   });
@@ -129,10 +129,10 @@ describe('the web link rule: hostile text', () => {
     expect(rule(`[a [b](${W25}) c](https://evil.example/x)`)).toBe(`[a [b](${W25}) c] (https[:]//evil[.]example/x)`);
   });
 
-  it('links nothing in an unfinished link whose address runs into another link', () => {
+  it('links only the allowed address where an unfinished link runs into another link', () => {
     expect(page(`[a](${WIKI}[t](${W25} "t"))`)).toEqual({
-      links: [],
-      text: '[a] (https[:]//en[.]wikipedia[.]org/wiki/Berlin_(city)[t] (https[:]//www.weather25.com/europe/germany/berlin?page=today "t"))',
+      links: [['weather25.com', W25]],
+      text: '[a] (https[:]//en[.]wikipedia[.]org/wiki/Berlin_(city)[t] (weather25.com "t"))',
     });
   });
 
@@ -252,9 +252,9 @@ describe('the page reads the links the rule wrote', () => {
     (ALLOWED.has(href) || /^https:\/\/linear\.app[/?#]/.test(href)) && ruled.includes(`](${href})`) && !/evil\.example|:\/\//.test(label);
 
   /** In parts, so that no single test comes near its time limit on a slow machine. */
-  it.each([0, 10000, 20000, 30000])('links only allowed addresses, whole and under an honest label, on 10000 generated texts from %i', (from) => {
-    const shown = texts.slice(from, from + 10000).map((given) => ({ given, ...page(given) }));
-    expect(shown).toHaveLength(10000);
+  it.each([0, 5000, 10000, 15000, 20000, 25000, 30000, 35000])('links only allowed addresses, whole and under an honest label, on 5000 generated texts from %i', (from) => {
+    const shown = texts.slice(from, from + 5000).map((given) => ({ given, ...page(given) }));
+    expect(shown).toHaveLength(5000);
     const wrongLinks = shown.flatMap(({ given, links }) => links.filter(([label, href]) => !right(rule(given), label, href)).map((link) => ({ given, link })));
     expect(wrongLinks.slice(0, 3)).toEqual([]);
     expect(shown.filter(({ links }) => links.length > 0).length).toBeGreaterThan(1250);

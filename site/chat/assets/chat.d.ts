@@ -18,6 +18,7 @@ export interface ChatRow {
   reaction?: string;
   /** A confirmation card: no reaction is offered on it. */
   card?: boolean;
+  unsaved?: boolean;
   /** Text of a chat summary: it is never offered to Post to chat, nor kept in the browser's storage. */
   summary?: boolean;
   /** The page of this summary does not open for the reader: `markdown` says so in place of its text. */
@@ -172,6 +173,8 @@ export interface ChatController {
   notify(text: string): void;
   /** The answer this thread follows is gone (410) or, with 403, no longer open to the reader. */
   refuse(status: number): void;
+  /** The reader opened the chat or came back to it: the next `sync` reads the history, also with an unchanged mark. */
+  reread(): void;
   loadOlder(): Promise<void>;
   send(text: string, pageId?: string | null): Promise<void>;
   holdSend(): void;

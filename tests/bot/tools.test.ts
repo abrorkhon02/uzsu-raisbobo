@@ -39,7 +39,7 @@ describe('read tools', () => {
           team: 'Operations',
           state: 'Todo',
           assignee: 'Amina',
-          due_date: '2026-11-20',
+          due_date: '20 Nov 2026',
           url: 'https://linear.app/example/issue/OPS-12',
         },
       ],
@@ -244,8 +244,22 @@ describe('read tools', () => {
 
     const issues = (resultJson(1) as { issues: { identifier: string; due_date: string }[] }).issues;
     expect(issues).toHaveLength(100);
-    expect(issues[0]).toMatchObject({ identifier: 'IT-101', due_date: '2026-12-01' });
+    expect(issues[0]).toMatchObject({ identifier: 'IT-101', due_date: '1 Dec 2026' });
     expect(Object.keys(issues[0]!).sort()).toEqual(['due_date', 'identifier', 'state', 'team', 'title', 'url']);
+  });
+
+  it('list_issues gives the due date of a compact row as people read it', async () => {
+    const template = h.linear.issues[3]!;
+    for (let i = 0; i < 100; i += 1) {
+      h.linear.issues.push({ ...template, id: `early-${i}`, identifier: `IT-${200 + i}`, dueDate: '2026-11-09' });
+    }
+    h.linear.issues.push({ ...template, id: 'late', identifier: 'IT-999', title: 'Last one', dueDate: '2027-01-05' });
+    h.model.script(tool('list_issues', { team: 'IT' }), text('Plenty.'));
+
+    await h.send(privateText(TG.amina, 'IT tasks?'));
+
+    const rows = (resultJson(1) as { more: string[] }).more;
+    expect(rows.find((row) => row.startsWith('IT-999 '))).toMatch(/\| 5 Jan 2027$/);
   });
 
   it('list_issues never drops the soonest-due issue behind many recently updated ones', async () => {
@@ -421,7 +435,7 @@ describe('requests to the model', () => {
     expect(recent).toBe(
       `${chatLine('Amina', 'move OPS-12 to the 30th')}\n${chatLine(
         'RaisBobo (bot)',
-        '[card, waiting] Move due date to 30 Nov\n\nBook the hall for the winter meetup (https://linear.app/example/issue/OPS-12) OPS-12',
+        '[card, waiting] Move due date to 30 Nov\n  \n  Book the hall for the winter meetup (https://linear.app/example/issue/OPS-12) OPS-12',
       )}`,
     );
     expect(SYSTEM_PROMPT).toContain('The person confirms a change only with the "Do it" button on its card, never by replying in text');

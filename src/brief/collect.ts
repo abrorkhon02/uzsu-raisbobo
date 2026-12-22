@@ -2,11 +2,10 @@ import { berlinDate, type IsoDate } from '../clock';
 import type { GitHubClient } from '../github/types';
 import type { HealthChecker, HealthLine } from '../health/checks';
 import type { LinearClient, LinearIssue } from '../linear/types';
+import { listAssigned } from '../reminders/issues';
 import { singleLine, truncate } from '../text';
-import type { BriefCountry, BriefCountrySummary, BriefGitHubSection, BriefIssueLine, BriefLinearSection, BriefRepo, BriefTeamGroup } from './types';
+import type { BriefCountry, BriefCountrySummary, BriefGitHubSection, BriefIssueLine, BriefLinearSection, BriefRepo, BriefTeamGroup, BriefWorkspace } from './types';
 
-/** The most issues one brief reads. */
-export const BRIEF_ISSUE_LIMIT = 250;
 /** Lines shown per team, per section. */
 export const MAX_LINES_PER_TEAM = 8;
 /** Longest issue title on a line. */
@@ -16,17 +15,44 @@ export const STUCK_DAYS = 7;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-export async function readLinear(linear: LinearClient, now: Date): Promise<BriefLinearSection | null> {
+/**
+ * The recipient's own open issues, matched by their Linear email as /tasks
+ * does. Without an email nothing is read, never everybody's issues. A failure
+ * in any workspace drops the whole section.
+ */
+export async function readLinear(linear: LinearClient, email: string | null, now: Date): Promise<BriefLinearSection | null> {
   try {
-    const issues = await linear.listIssues({ openOnly: true, limit: BRIEF_ISSUE_LIMIT });
-    return collectLinear(issues, berlinDate(now), now);
+    const workspaces = await matchWorkspaces(linear, email);
+    const issues = email === null ? [] : await listAssigned(linear, email);
+    return collectLinear(issues, berlinDate(now), now, workspaces);
   } catch {
     return null;
   }
 }
 
+/**
+ * Whether the recipient has a user in each workspace. The issue list alone
+ * cannot tell: an unmatched workspace answers it with nothing. A workspace is
+ * reached through one of its teams.
+ */
+async function matchWorkspaces(linear: LinearClient, email: string | null): Promise<BriefWorkspace[]> {
+  const teamByWorkspace = new Map<string, string>();
+  for (const team of await linear.listTeams()) teamByWorkspace.set(team.id.slice(0, Math.max(0, team.id.indexOf(':'))), team.id);
+  return Promise.all(
+    [...teamByWorkspace.values()].map(async (teamId) => ({
+      country: idCountry(teamId),
+      matched: email !== null && (await linear.findUserInWorkspace(email, teamId)) !== null,
+    })),
+  );
+}
+
 /** Classifies the open issues by the Berlin date of `now`. */
-export function collectLinear(issues: readonly LinearIssue[], today: IsoDate, now: Date): BriefLinearSection {
+export function collectLinear(
+  issues: readonly LinearIssue[],
+  today: IsoDate,
+  now: Date,
+  workspaces: readonly BriefWorkspace[] = [],
+): BriefLinearSection {
   const overdue: LinearIssue[] = [];
   const dueToday: LinearIssue[] = [];
   const stuck: LinearIssue[] = [];
@@ -52,6 +78,7 @@ export function collectLinear(issues: readonly LinearIssue[], today: IsoDate, no
     stuckCount: stuck.length,
     url: firstWorkspaceUrl([...overdue, ...dueToday, ...stuck, ...issues]),
     countries,
+    workspaces,
   };
 }
 
@@ -59,13 +86,17 @@ const COUNTRY_LABEL = /^(DE|UK)_/i;
 
 /** The country of an issue from its workspace label, the prefix of the merged id (DE_IT:..., UK_EXEC:...). */
 export function issueCountry(issue: LinearIssue): BriefCountry | null {
-  const at = issue.id.indexOf(':');
+  return idCountry(issue.id);
+}
+
+function idCountry(id: string): BriefCountry | null {
+  const at = id.indexOf(':');
   if (at <= 0) return null;
-  const match = COUNTRY_LABEL.exec(issue.id.slice(0, at));
+  const match = COUNTRY_LABEL.exec(id.slice(0, at));
   return match ? (match[1]!.toUpperCase() as BriefCountry) : null;
 }
 
-/** Per-country counts, or an empty list unless every open issue has a known country and both countries appear. */
+/** Counts per country that has open issues, or an empty list when any issue has no known country. */
 function summarizeCountries(
   open: readonly LinearIssue[],
   overdue: readonly LinearIssue[],
@@ -74,8 +105,7 @@ function summarizeCountries(
 ): BriefCountrySummary[] {
   const countries: BriefCountry[] = ['DE', 'UK'];
   if (open.some((issue) => issueCountry(issue) === null)) return [];
-  if (!countries.every((country) => open.some((issue) => issueCountry(issue) === country))) return [];
-  return countries.map((country) => {
+  return countries.filter((country) => open.some((issue) => issueCountry(issue) === country)).map((country) => {
     const mine = (list: readonly LinearIssue[]): LinearIssue[] => list.filter((issue) => issueCountry(issue) === country);
     const [late, today, idle] = [mine(overdue), mine(dueToday), mine(stuck)];
     return {
@@ -178,7 +208,6 @@ function issueLine(issue: LinearIssue, daysLate?: number, daysStuck?: number): B
   return {
     identifier: issue.identifier,
     title: truncate(singleLine(issue.title), MAX_TITLE_LENGTH),
-    assignee: firstName(issue.assigneeName),
     url: issue.url,
     ...(daysLate === undefined ? {} : { daysLate }),
     ...(daysStuck === undefined ? {} : { daysStuck }),
@@ -188,12 +217,6 @@ function issueLine(issue: LinearIssue, daysLate?: number, daysStuck?: number): B
 function stuckDays(issue: LinearIssue, now: Date): number | undefined {
   const updated = Date.parse(issue.updatedAt);
   return Number.isFinite(updated) ? Math.max(0, Math.floor((now.getTime() - updated) / DAY_MS)) : undefined;
-}
-
-function firstName(name: string | null): string {
-  const trimmed = name?.trim();
-  if (!trimmed) return 'nobody';
-  return trimmed.split(/\s+/)[0] ?? 'nobody';
 }
 
 /** Whole days from one date to a later one. */
