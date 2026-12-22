@@ -155,7 +155,6 @@ export function threadViews({ root, msgs, stage, composer, store, avatar, ctx, b
       ...(typeof row.id === 'number' ? { messageId: row.id } : {}),
       ...(here.id === null ? {} : { parent: here.id }),
     });
-    if (row.pageId === undefined) Object.assign(entry, fromRow(row, here.chat.state.rows));
     return open(entry, { from: here, at: 'top' });
   };
 
@@ -282,8 +281,9 @@ export function threadViews({ root, msgs, stage, composer, store, avatar, ctx, b
     if (header === null) return;
     const thread = isThread(current());
     const heading = thread ? msgs.querySelector('.ans h1') : null;
-    // While the answer is read the way back stands alone in the middle; without a heading it stands where it does over a title.
-    const bare = msgs.querySelector('.skb') !== null;
+    // While the answer is read, and once the thread is removed, the way back stands alone in the middle; without a heading
+    // it stands where it does over a title.
+    const bare = msgs.querySelector('.skb') !== null || current().chat.state.phase === 'removed';
     header.classList.toggle('titled', thread && (heading === null ? !bare : heading.getBoundingClientRect().bottom < header.getBoundingClientRect().bottom));
     header.classList.toggle('scrolled', thread && msgs.scrollTop > 2);
   };

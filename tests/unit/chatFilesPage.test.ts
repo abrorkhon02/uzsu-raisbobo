@@ -1114,3 +1114,18 @@ describe('chat files: object URLs', () => {
     expect(released).toEqual([]);
   });
 });
+
+describe('chat files: a new chat left unused', () => {
+  it('lets go of the file that was going into it', async () => {
+    const page = await open();
+    await page.click(page.byId('newchat'));
+    fire(page.byId('text'), 'paste', { clipboardData: { files: [{ name: 'plan.pdf', type: 'application/pdf', size: 10 }], getData: () => '' }, preventDefault: () => {} } as never);
+    await flush();
+    expect(FakeXhr.sent.map((request) => request.aborted)).toEqual([false]);
+
+    await page.click(page.byId('menubtn'));
+    await page.click(page.find('[data-nav="main"]', page.byId('drawer')));
+
+    expect(FakeXhr.sent.map((request) => request.aborted)).toEqual([true]);
+  });
+});

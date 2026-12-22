@@ -9,7 +9,7 @@ import { bubbleFiles, fileRecord, goesAlong, HEIC, paintProgress, refusalLine, r
 import { longTexts } from './fold.js?v=5fe9abe2e44e';
 import { attachMenu, trayDrawing } from './attach.js?v=109283f3cbbb';
 import { chatCalls, conversationStore } from './conversations.js?v=37f00af28227';
-import { threadViews } from './thread.js?v=8e76b57f8a0e';
+import { threadViews } from './thread.js?v=5024b2ae3126';
 import { DELETE_FAILED, navigation } from './menu.js?v=cbf880e3becd';
 import { asksElsewhere, byAge, mergeRows, printed, watchChanges } from './sync.js?v=13618a238380';
 import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=967311102858';
@@ -2749,6 +2749,8 @@ function boot() {
     entry.draft = text.value;
     entry.scroll = !exact && nearEnd() ? null : msgs.scrollTop;
     entry.restored = restored;
+    // A thread that said it was removed takes its menu row and the line under its answer with its screen.
+    if (entry.kind === 'thread' && chat.state.phase === 'removed' && chat.state.access !== true) entry.removed = true;
     // An unused new chat leaves no trace.
     if (!isBlank(entry)) return;
     for (const file of chat.state.tray) chat.removeFile(file.key);
@@ -2910,8 +2912,9 @@ function boot() {
     let box = { thread: false, size: '' };
     new globalThis.ResizeObserver(() => {
       msgs.firstElementChild?.style.removeProperty('margin-top');
-      // Into a thread and back only the room under the header changes, and the reader's place stays.
-      const now = { thread: msgs.classList.contains('inthread'), size: `${msgs.clientWidth}x${msgs.clientHeight}` };
+      // Into a thread and back only the room under the header changes, and the reader's place stays. A toast that
+      // comes with the way back takes room at the end, so a list at its end is kept there.
+      const now = { thread: msgs.classList.contains('inthread'), size: `${msgs.clientWidth}x${msgs.clientHeight} ${root.classList.contains('toasted')}` };
       const switched = now.thread !== box.thread && now.size === box.size;
       box = now;
       if (stuck && !switched) msgs.scrollTop = msgs.scrollHeight;

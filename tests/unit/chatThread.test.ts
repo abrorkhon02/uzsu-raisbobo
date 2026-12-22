@@ -181,7 +181,7 @@ describe('a thread as a view in its chat', () => {
     expect(heading(page)).toBe('Venue meeting');
     expect(answerText(page)).toBe('Hall B holds 120 people.');
     expect(msgs(page).scrollTop).toBe(0);
-    expect(way(page)!.getAttribute('aria-label')).toBe('Thread, back to Rais');
+    expect(way(page)?.getAttribute('aria-label')).toBe('Thread, back to Rais');
     expect(page.byId('text').getAttribute('aria-label')).toBe('Ask a follow-up');
     expect(page.button.shown).toBe(true);
     expect(page.navigations).toEqual([]);
@@ -191,10 +191,15 @@ describe('a thread as a view in its chat', () => {
     const page = await open(world());
 
     await page.click(fullAnswer(page, 2));
+    await page.click(page.byId('menubtn'));
+    expect(page.byId('drawer').querySelector('[data-nav="main"]')).not.toBeNull();
+    expect(menuTitles(page)).toEqual([]);
+    await page.back();
+    await wait(400);
     await goBack(page);
 
     expect(bodies(page, SEND)).toEqual([]);
-    expect(lines(page)).toEqual([]);
+    expect(lineLabels(page)).toEqual([]);
     expect([...page.storage]).toEqual([]);
     expect([...lasting]).toEqual([]);
     expect(page.button.shown).toBe(false);
@@ -228,14 +233,18 @@ describe('a thread as a view in its chat', () => {
     expect(msgs(page).scrollTop).toBe(700);
   });
 
-  it('opens the same thread from its menu row and leads back to the chat', async () => {
+  it('opens the same thread from its menu row, at its newest message, and leads back to the chat', async () => {
     const page = await open(world([venue]));
+    await openLine(page);
+    msgs(page).scrollTop = 100;
+    await goBack(page);
 
     await chooseRow(page, 'Seats');
+    expect(msgs(page).scrollTop).toBe(1500);
 
     expect(heading(page)).toBe('Venue meeting');
     expect(shown(page)).toEqual(['How many seats?', 'One hundred and twenty.']);
-    expect(way(page)!.getAttribute('aria-label')).toBe('Thread, back to Rais');
+    expect(way(page)?.getAttribute('aria-label')).toBe('Thread, back to Rais');
     await goBack(page);
     expect(way(page)).toBeNull();
     expect(shown(page)).toEqual(['Venue?', 'Hall B is booked.', 'Who has the keys?', 'Rustam has them.']);
@@ -251,8 +260,56 @@ describe('a thread as a view in its chat', () => {
 
     expect(msgs(page).querySelector('h2')?.textContent).toBe('This thread was removed');
     expect(page.byId('composer').hidden).toBe(true);
+    // With no title under it, the way back stands alone in the middle of the header.
+    expect(page.find('.hdr').classList.contains('titled')).toBe(false);
     await goBack(page);
     expect(page.byId('composer').hidden).toBe(false);
+  });
+
+  it('takes the line and the menu row of a removed thread away once the reader has left it', async () => {
+    const server = world([venue]);
+    const history = server.history;
+    server.history = (body) => (body.conversation === 't1' ? { status: 410, body: { state: 'removed' } } : history(body));
+    const page = await open(server);
+
+    await openLine(page);
+    await page.click(page.byId('menubtn'));
+    expect(menuTitles(page)).toContain('Seats');
+    await page.back();
+    await wait(400);
+    await goBack(page);
+
+    expect(lineLabels(page)).toEqual([]);
+    await page.click(page.byId('menubtn'));
+    expect(menuTitles(page)).not.toContain('Seats');
+  });
+
+  it('keeps the end of the chat clear of the Undo offer after its thread is deleted from the thread', async () => {
+    const observers: Array<() => void> = [];
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(changed: () => void) {
+          observers.push(changed);
+        }
+        observe(): void {}
+        disconnect(): void {}
+      },
+    );
+    const resized = (): void => observers.forEach((changed) => changed());
+    const page = await open(world([venue]));
+    await openLine(page);
+    resized();
+
+    await page.click(page.byId('thdots'));
+    await page.click(page.find('[data-nav="delete"]', page.byId('navpop')));
+    await wait(400);
+    // The offer has added room under the last message, so the list stands that much above its end.
+    msgs(page).scrollTop = 1436;
+    resized();
+
+    expect(toast(page)).toBe('Thread deleted');
+    expect(msgs(page).scrollTop).toBe(1500);
   });
 
   it('asks a busy server again after 4 and then 8 seconds, with the answer alone until the messages come', async () => {
@@ -285,10 +342,22 @@ describe('a thread as a view in its chat', () => {
     await page.click(fullAnswer(page, 22));
 
     expect(heading(page)).toBe('Catering cost');
-    expect(way(page)!.getAttribute('aria-label')).toBe('Thread, back to Seats');
+    expect(way(page)?.getAttribute('aria-label')).toBe('Thread, back to Seats');
     await goBack(page);
     expect(heading(page)).toBe('Venue meeting');
-    expect(way(page)!.getAttribute('aria-label')).toBe('Thread, back to Rais');
+    expect(way(page)?.getAttribute('aria-label')).toBe('Thread, back to Rais');
+  });
+
+  it('leads back to the chat a thread was opened from when the thread belongs to another one', async () => {
+    const chat: Told = { id: 'c1', kind: 'chat', title: 'January', at: '2026-03-10T11:00:00.000Z' };
+    const page = await open(world([chat, venue], { c1: [row(11, 'user', 'Again?'), row(12, 'rais', 'See the page.', { pageId: PAGE })] }));
+    await chooseRow(page, 'January');
+
+    await openLine(page);
+
+    expect(way(page)?.getAttribute('aria-label')).toBe('Thread, back to January');
+    await goBack(page);
+    expect(shown(page)).toEqual(['Again?', 'See the page.']);
   });
 
   it('starts a thread from the More menu of a short answer, with that answer on top', async () => {
@@ -313,11 +382,13 @@ describe('a thread as a view in its chat', () => {
 
     expect(lineLabels(page)).toEqual(['Thread, 4 messages, new reply']);
     expect(lines(page)[0]!.querySelector('.nd')).not.toBeNull();
+    expect(lines(page)[0]!.className).toBe('tline new');
     expect(page.byId('menubtn').getAttribute('aria-label')).toBe('Open history, new reply');
     server.conversations = [{ ...venue, unread: false, messages: 4 }];
     await openLine(page);
     await goBack(page);
     expect(lines(page)[0]!.querySelector('.nd')).toBeNull();
+    expect(lines(page)[0]!.className).toBe('tline');
     expect(page.byId('menubtn').getAttribute('aria-label')).toBe('Open history');
   });
 
@@ -351,6 +422,20 @@ describe('a thread as a view in its chat', () => {
     expect(next.byId('text').value).toBe('Seats for speakers?');
   });
 
+  it('comes back to a thread not stored yet, with its text, after the details form', async () => {
+    const storage = new Map<string, string>();
+    const server = world();
+    server.send = () => ({ status: 409, body: { state: 'details' } });
+    const first = await open(server, { storage });
+    await first.click(fullAnswer(first, 2));
+    await ask(first, 'Seats for speakers?');
+
+    const next = await open(server, { storage });
+
+    expect(heading(next)).toBe('Venue meeting');
+    expect(next.byId('text').value).toBe('Seats for speakers?');
+  });
+
   it('shows the answer again when a thread not stored yet in a chat of its own comes back after a reload', async () => {
     const storage = new Map<string, string>();
     const chat: Told = { id: 'c1', kind: 'chat', title: 'January', at: '2026-03-10T11:00:00.000Z' };
@@ -360,8 +445,13 @@ describe('a thread as a view in its chat', () => {
     await chooseRow(first, 'January');
     await more(first, 12, 'thread-start');
     await ask(first, 'The cheaper one?');
+    // The chat the thread follows is read last, after everything else has been drawn.
+    let arrive = (): void => {};
+    server.serve[HISTORY] = (body) => (body.conversation === 'c1' ? new Promise<Reply>((done) => (arrive = () => done(server.history(body)))) : server.history(body));
 
     const next = await open(server, { storage });
+    arrive();
+    await flush();
 
     expect(answerText(next)).toBe('Which one first?');
     expect(way(next)!.getAttribute('aria-label')).toBe('Thread, back to January');
@@ -376,7 +466,7 @@ describe('a thread as a view in its chat', () => {
     await page.click(page.find('[data-nav="delete"]', page.byId('navpop')));
 
     expect(toast(page)).toBe('Thread deleted');
-    expect(lines(page)).toEqual([]);
+    expect(lineLabels(page)).toEqual([]);
     await page.click(page.find('[data-nav="undo"]', page.byId('toastw')));
     expect(lineLabels(page)).toEqual(['Thread, 2 messages']);
   });
@@ -431,11 +521,11 @@ describe('Telegram Back above a thread', () => {
     await openLine(page);
     const trigger = () => msgs(page).querySelector('[data-action="more"][data-id="22"]')!;
     await page.click(trigger());
-    expect(trigger().getAttribute('aria-expanded')).toBe('true');
+    expect(trigger()?.getAttribute('aria-expanded')).toBe('true');
 
     await page.back();
 
-    expect(trigger().getAttribute('aria-expanded')).toBe('false');
+    expect(trigger()?.getAttribute('aria-expanded')).toBe('false');
     expect(way(page)).not.toBeNull();
   });
 
@@ -475,7 +565,7 @@ describe('Telegram Back above a thread', () => {
 
     await page.back();
 
-    expect(page.byId('drawer').querySelector('.rin')).toBeNull();
+    expect(page.byId('drawer').querySelector('.rin')?.getAttribute('aria-label') ?? null).toBeNull();
     expect(page.byId('menubtn').getAttribute('aria-expanded')).toBe('true');
     expect(bodies(page, '/api/chat/rename')).toEqual([]);
   });
