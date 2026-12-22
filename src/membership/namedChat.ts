@@ -1,4 +1,4 @@
-import { formsOf, shownAccount, type ShownPerson } from '../details/people';
+import { formsOf, knownPeople, type KnownPerson } from '../details/people';
 import type { RegisterPerson, Store } from '../store/types';
 import { nameWords } from '../text';
 
@@ -97,14 +97,8 @@ export async function chatRoster(
   chatId: number,
   register: readonly RegisterPerson[],
   store: Pick<Store, 'listGroupMemberships' | 'listMemberDetails'>,
-): Promise<{ known: number; people: ShownPerson[]; notInRegister: number }> {
+): Promise<{ known: number; people: KnownPerson[]; notInRegister: number }> {
   const members = new Set((await store.listGroupMemberships(chatId)).filter((row) => row.status === 'member').map((row) => row.telegramId));
-  const forms = await formsOf(store, [...members]);
-  const entries = register.filter((person) => person.telegramId !== null && members.has(person.telegramId));
-  const withEntry = new Set(entries.map((person) => person.telegramId));
-  const people = [
-    ...entries.map((person) => shownAccount(person, forms.get(person.telegramId!))!),
-    ...[...members].filter((id) => !withEntry.has(id)).flatMap((id) => shownAccount(null, forms.get(id)) ?? []),
-  ];
+  const people = knownPeople(register, await formsOf(store, [...members])).filter(({ account }) => account !== null && members.has(account));
   return { known: members.size, people, notInRegister: members.size - people.length };
 }

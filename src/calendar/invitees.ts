@@ -1,4 +1,4 @@
-import { formOfEntry, formsOf, shownAccount, shownPerson, type Forms, type ShownPerson } from '../details/people';
+import { formsOf, holdersOf, knownPeople, tellApart, type KnownPerson } from '../details/people';
 import type { RegisterCountry, RegisterPerson, Store } from '../store/types';
 import { chatRoster, NAMED_CHAT_PROBLEMS, resolveNamedChat, type NamedChatContext } from '../membership/namedChat';
 import { nameWords } from '../text';
@@ -80,23 +80,32 @@ export function matchByName<T extends { name: string; country: RegisterCountry |
 }
 
 /**
- * The register entries a name given by the asker leaves, matched by the register name or by the name typed into the
- * details form. Anyone can type any name, so a form only ever adds a candidate: it never outranks a register name, by
- * a fuller match or by the branch, and never settles a name that a person without an email also carries.
+ * The people a name given by the asker leaves, matched by the register name or by the name typed into the details form.
+ * Anyone can type any name, so a form only ever adds a candidate: it never outranks a register name, by a fuller match
+ * or by the branch. A name matched through claims alone stays ambiguous as long as anyone else known could carry it,
+ * whether or not that person can be invited by name.
  */
-function matchByNameOrForm(given: string, people: readonly RegisterPerson[], forms: Forms, branch: RegisterCountry | null): RegisterPerson[] {
-  const registered = matchByName(given, people.filter(nameable), branch);
-  const whole = registered.some((person) => holdsAll(given, person.name));
-  const inBranch = branch !== null && registered.some((person) => person.country === branch);
-  const claimed = people.filter((person) => {
-    const form = formOfEntry(person, forms);
-    if (form === undefined || registered.includes(person) || (inBranch && person.country !== branch)) return false;
-    // A self-named profile is matched by its own name only through the email its owner typed, so that name is a claim too.
-    const names = nameable(person) ? [form.fullName] : [form.fullName, person.name];
-    return names.some((name) => namesMatch(given, name) && (!whole || holdsAll(given, name)));
-  });
-  if (registered.length > 0 || claimed.length !== 1) return [...registered, ...claimed];
-  return [...claimed, ...people.filter((person) => person !== claimed[0] && !nameable(person) && holdsAll(given, person.name))];
+function matchByNameOrForm(given: string, people: readonly KnownPerson[], branch: RegisterCountry | null): KnownPerson[] {
+  const entries = people.flatMap((person) => (person.entry !== null && nameable(person.entry) ? [{ name: person.entry.name, country: person.country, person }] : []));
+  const registered = matchByName(given, entries, branch);
+  const whole = registered.some(({ name }) => holdsAll(given, name));
+  const inBranch = branch !== null && registered.some(({ country }) => country === branch);
+  const named = people.filter((person) => carries(given, person, whole));
+  const claimed = named.filter(
+    (person) => person.entry !== null && person.form !== null && !registered.some((match) => match.person === person) && (!inBranch || person.country === branch),
+  );
+  if (registered.length > 0) return [...registered.map((match) => match.person), ...claimed];
+  return claimed.length > 0 ? named : [];
+}
+
+/**
+ * Whether the name may mean this person, by their form when they submitted one, else by the register; with `whole`, only
+ * by a name holding every given word. A self-named profile with a form still counts under a profile name that holds
+ * them all: the profile is as much a claim as the form.
+ */
+function carries(given: string, person: KnownPerson, whole: boolean): boolean {
+  if (namesMatch(given, person.name) && (!whole || holdsAll(given, person.name))) return true;
+  return person.form !== null && person.entry !== null && !nameable(person.entry) && holdsAll(given, person.entry.name);
 }
 
 /** The register entries `chat:` reaches and how the asker relates to the chat they are in. */
@@ -112,7 +121,7 @@ export interface InviteeContext extends NamedChatContext {
   removeFrom?: ReadonlySet<string>;
 }
 
-export type InviteeStore = Pick<Store, 'getMemberDetails' | 'listMemberDetails' | 'findRegisterPeople' | 'findRegisterPersonByContact' | 'listStructureRoles' | 'listGroupMemberships' | 'chatTitles'>;
+export type InviteeStore = Pick<Store, 'listMemberDetails' | 'findRegisterPeople' | 'findRegisterPersonByContact' | 'listStructureRoles' | 'listGroupMemberships' | 'chatTitles'>;
 
 /** The emails to invite with the label each shows on the card, or every problem in plain words, never an email. */
 export type InviteeResolution = { ok: true; emails: string[]; labels: string[] } | { ok: false; problems: string[]; addressesOnly: boolean };
@@ -122,26 +131,27 @@ export const INVITEE_REGISTER_SCAN = 5000;
 
 /**
  * Resolves every entry, or none: one unresolvable entry refuses the whole list. Duplicates collapse by lowercased
- * email; the first label stays, joined by the name of anyone else found under it.
+ * email; the first label stays, joined by the name of anyone else found under it. An address to remove is labelled with
+ * everyone it belongs to, since all of them lose the invitation.
  */
 export async function resolveInvitees(raw: readonly string[], context: InviteeContext, store: InviteeStore): Promise<InviteeResolution> {
+  const tooLarge = 'The people register is too large to search by name.';
   const problems: string[] = [];
   let addressesOnly = true;
   const emails: string[] = [];
   const labels: string[] = [];
-  /** By lowercased email: its place in the lists and the people it was added for. */
-  const seen = new Map<string, { index: number; names: string[] }>();
-  const add = (email: string, label: string, name?: string): void => {
+  /** By lowercased email: its place in the lists and the people it was added for, none when it was given as an address. */
+  const seen = new Map<string, { index: number; people: KnownPerson[] }>();
+  const add = (email: string, people: readonly KnownPerson[]): void => {
     const earlier = seen.get(email.toLowerCase());
-    if (earlier === undefined) {
-      seen.set(email.toLowerCase(), { index: emails.length, names: name === undefined ? [] : [name] });
-      emails.push(email);
-      labels.push(label);
-    } else if (name !== undefined && earlier.names.length > 0 && !earlier.names.includes(name)) {
-      // Two people may have typed one address: the card names both.
-      earlier.names.push(name);
-      labels[earlier.index] = `${labels[earlier.index]}, ${label}`;
-    }
+    if (earlier?.people.length === 0) return;
+    const before = earlier?.people ?? [];
+    const index = earlier?.index ?? emails.push(email) - 1;
+    // Two people may have typed one address: the card names both.
+    const all = [...before, ...people.filter((person) => !before.some((other) => samePerson(person, other)))];
+    seen.set(email.toLowerCase(), { index, people: all });
+    const shown = [...new Set(tellApart(all))].map((name) => (context.showEmails ? `${name} (${email})` : name));
+    labels[index] = all.length === 0 ? email : shown.join(', ');
   };
   const refuse = (problem: string): void => {
     problems.push(problem);
@@ -152,8 +162,12 @@ export async function resolveInvitees(raw: readonly string[], context: InviteeCo
     register ??= await store.findRegisterPeople({ limit: INVITEE_REGISTER_SCAN });
     return register.length >= INVITEE_REGISTER_SCAN ? null : register;
   };
-  let allForms: Forms | null = null;
-  const forms = async (): Promise<Forms> => (allForms ??= await formsOf(store));
+  let known: KnownPerson[] | null = null;
+  /** Everyone in the register or with a form; null when the register is too large. */
+  const knownNow = async (): Promise<KnownPerson[] | null> => {
+    const entries = await everyone();
+    return entries === null ? null : (known ??= knownPeople(entries, await formsOf(store)));
+  };
   // undefined until looked up; null is a looked-up answer and stays cached.
   let branch: RegisterCountry | null | undefined;
   const preferred = async (): Promise<RegisterCountry | null> => {
@@ -161,19 +175,24 @@ export async function resolveInvitees(raw: readonly string[], context: InviteeCo
     return branch;
   };
   /** Adds a person found for `asked`, or refuses when no email is known for them. */
-  const invite = (asked: string, person: ShownPerson): void => {
+  const invite = async (asked: string, person: KnownPerson): Promise<void> => {
     if (person.email === null) {
       refuse(`${asked === person.name ? `"${asked}"` : `"${asked}" (${person.name})`} has no email in the register.`);
       return;
     }
     const invited = [person.email, person.registerEmail].filter((email): email is string => email !== null && context.removeFrom?.has(email.toLowerCase()) === true);
-    for (const email of invited.length > 0 ? invited : [person.email]) add(email, context.showEmails ? `${person.name} (${email})` : person.name, person.name);
+    if (invited.length === 0) {
+      add(person.email, [person]);
+      return;
+    }
+    const people = await knownNow();
+    if (people === null) refuse(tooLarge);
+    else for (const email of invited) add(email, [person, ...holdersOf(email, people).filter((holder) => !samePerson(holder, person))]);
   };
-  const tooLarge = 'The people register is too large to search by name.';
   /** The only one of the people a name leaves, or a refusal naming the candidates. */
-  const single = (asked: string, matches: readonly ShownPerson[]): ShownPerson | null => {
+  const single = (asked: string, matches: readonly KnownPerson[]): KnownPerson | null => {
     if (matches.length === 0) refuse(`"${asked}" is not in the people register.`);
-    else if (matches.length > 1) refuse(`"${asked}" matches several people: ${matches.map((person) => person.name).join(', ')}.`);
+    else if (matches.length > 1) refuse(`"${asked}" matches several people: ${tellApart(matches).join(', ')}.`);
     return matches.length === 1 ? matches[0]! : null;
   };
 
@@ -186,26 +205,25 @@ export async function resolveInvitees(raw: readonly string[], context: InviteeCo
     const entry = parsed.entry;
     if (entry.kind === 'email') {
       const checked = checkEmails([entry.email]);
-      if (checked.ok) add(checked.emails[0]!, checked.emails[0]!);
+      if (checked.ok) add(checked.emails[0]!, []);
       else problems.push(`Invitee ${index + 1} is not a valid email address.`);
     } else if (entry.kind === 'me') {
-      const me = shownAccount(await store.findRegisterPersonByContact({ telegramId: context.askerTelegramId }), await store.getMemberDetails(context.askerTelegramId));
-      if (me === null) refuse('"me": the person asking is not in the people register.');
-      else invite('me', me);
+      const mine = await store.findRegisterPersonByContact({ telegramId: context.askerTelegramId });
+      const me = knownPeople(mine === null ? [] : [mine], await formsOf(store, [context.askerTelegramId])).find(({ account }) => account === context.askerTelegramId);
+      if (me === undefined) refuse('"me": the person asking is not in the people register.');
+      else await invite('me', me);
     } else if (entry.kind === 'username') {
-      const person = entry.username === '' ? null : await store.findRegisterPersonByContact({ telegramUsername: entry.username.toLowerCase() });
-      if (person === null) refuse(`"@${entry.username}" is not in the people register.`);
-      else invite(`@${entry.username}`, shownPerson(person, formOfEntry(person, await forms())));
+      const holder = entry.username === '' ? null : await store.findRegisterPersonByContact({ telegramUsername: entry.username.toLowerCase() });
+      if (holder === null) refuse(`"@${entry.username}" is not in the people register.`);
+      else await invite(`@${entry.username}`, await personOfEntry(holder, store));
     } else if (entry.kind === 'name') {
-      const people = await everyone();
+      const people = await knownNow();
       if (people === null) {
         refuse(tooLarge);
         continue;
       }
-      const typed = await forms();
-      const matches = matchByNameOrForm(entry.name, people, typed, await preferred());
-      const person = single(entry.name, matches.map((match) => shownPerson(match, formOfEntry(match, typed))));
-      if (person !== null) invite(entry.name, person);
+      const person = single(entry.name, matchByNameOrForm(entry.name, people, await preferred()));
+      if (person !== null) await invite(entry.name, person);
     } else if (entry.kind === 'group') {
       const group = `group:${entry.branch} leadership`;
       // Every workspace: the Global chair may be stored under either branch's structure page.
@@ -216,20 +234,19 @@ export async function resolveInvitees(raw: readonly string[], context: InviteeCo
         refuse(`"${group}" has no roles in the stored structure.`);
         continue;
       }
-      const people = await everyone();
-      if (people === null) {
+      const entries = await everyone();
+      const people = await knownNow();
+      if (entries === null || people === null) {
         refuse(tooLarge);
         continue;
       }
+      const registerOnly = knownPeople(entries.filter(nameable), new Map());
       for (const role of roles) {
         const asked = `${group}: ${role.name}`;
-        const linked = role.registerPersonId === null ? undefined : people.find((person) => person.id === role.registerPersonId);
+        const linked = role.registerPersonId === null ? undefined : people.find((person) => person.entry?.id === role.registerPersonId);
         // A role holder found by name alone is taken from the register only: a form must not hand anyone a role's invitation.
-        const person =
-          linked === undefined
-            ? single(asked, matchByName(role.name, people.filter(nameable), role.branch).map((match) => shownPerson(match, undefined)))
-            : shownPerson(linked, formOfEntry(linked, await forms()));
-        if (person !== null) invite(asked, person);
+        const person = linked ?? single(asked, matchByName(role.name, registerOnly, role.branch));
+        if (person !== null) await invite(asked, person);
       }
     } else {
       await chatMembers(entry.chat);
@@ -255,7 +272,7 @@ export async function resolveInvitees(raw: readonly string[], context: InviteeCo
       refuse(`"${asked}" has no stored members.`);
       return;
     }
-    for (const person of roster.people) invite(`${asked}: ${person.name}`, person);
+    for (const person of roster.people) await invite(`${asked}: ${person.name}`, person);
     if (roster.notInRegister > 0) refuse(`"${asked}": ${roster.notInRegister} ${roster.notInRegister === 1 ? 'member is' : 'members are'} not in the people register.`);
   }
 }
@@ -263,6 +280,17 @@ export async function resolveInvitees(raw: readonly string[], context: InviteeCo
 /** Self-named Telegram profiles without an email are left out of register name matching: they cannot be invited, and their names must not make a real name ambiguous. */
 function nameable(person: RegisterPerson): boolean {
   return !(person.source === 'telegram' && person.email === null);
+}
+
+/** The person of one register entry, with their own form. */
+async function personOfEntry(entry: RegisterPerson, store: Pick<Store, 'listMemberDetails'>): Promise<KnownPerson> {
+  const forms = entry.telegramId === null ? new Map() : await formsOf(store, [entry.telegramId]);
+  return knownPeople([entry], forms).find((person) => person.entry !== null)!;
+}
+
+/** Whether two lookups found one person. */
+function samePerson(a: KnownPerson, b: KnownPerson): boolean {
+  return a.entry === null || b.entry === null ? a.entry === b.entry && a.account === b.account : a.entry.id === b.entry.id;
 }
 
 /**
@@ -274,10 +302,7 @@ export async function attendeeLabels(emails: readonly string[], showEmails: bool
   const labels: string[] = [];
   for (const email of emails) {
     const entry = await store.findRegisterPersonByContact({ email });
-    const name =
-      entry === null
-        ? (await store.listMemberDetails({ email })).map((form) => form.fullName).join(', ')
-        : shownPerson(entry, entry.telegramId === null ? undefined : formOfEntry(entry, await formsOf(store, [entry.telegramId]))).name;
+    const name = entry === null ? (await store.listMemberDetails({ email })).map((form) => form.fullName).join(', ') : (await personOfEntry(entry, store)).name;
     labels.push(name.trim() === '' ? email : showEmails ? `${name} (${email})` : name);
   }
   return labels;
