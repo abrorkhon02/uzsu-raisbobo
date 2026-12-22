@@ -252,6 +252,8 @@ export const envSchema = z.object({
     .default([7, 18]),
   /** The Linear state the Done button moves a task to (and the board's "In review"), matched by name ignoring case. */
   DONE_STATE_NAME: z.string().trim().min(1, 'must not be empty').max(64, 'must be at most 64 characters').default('In Review'),
+  /** Who gets deadline reminders: nobody, only the register's owner, or everyone. */
+  REMINDERS_MODE: z.enum(['off', 'owner', 'all'], { error: 'must be off, owner or all' }).default('off'),
   /** Berlin hour at or after which the daily reminder run goes out. */
   REMINDER_HOUR: z
     .string()

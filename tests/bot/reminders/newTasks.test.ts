@@ -248,7 +248,7 @@ describe('a new assignment', () => {
 
     const summary = await partial.app.newTasks.run();
 
-    expect(summary).toMatchObject({ people: 1, noDepartment: 2, announced: 0 });
+    expect(summary).toMatchObject({ people: 1, noDepartment: 2, posted: 0 });
     expect(partial.tg.callsOf('sendMessage')).toEqual([]);
     expect(partial.linear.callsOf('listAssignedOpenIssues').map(([id]) => id)).not.toContain(LINEAR_IDS.amina);
   });
@@ -257,9 +257,9 @@ describe('a new assignment', () => {
     await seeded();
     assign({ id: 'new1', identifier: 'OPS-9' });
     h.tg.failNext('sendMessage', 500, 'Internal Server Error');
-    expect(await h.app.newTasks.run()).toMatchObject({ announced: 0, failures: 1 });
+    expect(await h.app.newTasks.run()).toMatchObject({ posted: 0, failures: 1 });
     expect(ops()).toEqual([]);
-    expect(await h.app.newTasks.run()).toMatchObject({ announced: 1, failures: 0 });
+    expect(await h.app.newTasks.run()).toMatchObject({ posted: 1, failures: 0 });
     expect(ops()).toHaveLength(1);
   });
 
@@ -277,7 +277,7 @@ describe('a new assignment', () => {
     assign({ id: 'a1', identifier: 'OPS-1' });
     assign({ id: 'b1', identifier: 'OPS-2' }, LINEAR_IDS.bek);
     h.linear.failNext('listAssignedOpenIssues');
-    expect(await h.app.newTasks.run()).toMatchObject({ failures: 1, announced: 1 });
+    expect(await h.app.newTasks.run()).toMatchObject({ failures: 1, posted: 1 });
     expect(mentioning('Amina')).toEqual([]);
     expect(mentioning('Bekzod')).toHaveLength(1);
   });

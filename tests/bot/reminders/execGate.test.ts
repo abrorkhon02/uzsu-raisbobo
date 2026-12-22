@@ -246,7 +246,7 @@ describe('scheduled reminders and new-task notices with the register (invariant 
 
     const summary = await h.app.reminders.run();
 
-    expect(summary).toMatchObject({ people: 2, withheld: 1, sent: 1, pinged: 1, noPing: 0, failures: 0 });
+    expect(summary).toMatchObject({ people: 2, withheld: 1, posted: 1, failures: 0 });
     expect(sentTo(h, TG.amina.id)).toHaveLength(1);
     expect(sentTo(h, TG.dilnoza.id)).toEqual([]);
     expect(h.tg.textsIn(GROUP.chatId, GROUP.financeTopic)).toEqual([]);
@@ -265,7 +265,7 @@ describe('scheduled reminders and new-task notices with the register (invariant 
     const summary = await h.app.reminders.run();
 
     // Amina and Bek are execs whose lookups fail; Dilnoza is no exec and is denied without a lookup.
-    expect(summary).toMatchObject({ people: 0, withheld: 1, sent: 0, pinged: 0, failures: 2 });
+    expect(summary).toMatchObject({ people: 0, withheld: 1, posted: 0, failures: 2 });
     expect(h.linear.calls).toEqual([]);
     expect(nothingSent(h)).toEqual([]);
   });
@@ -276,14 +276,14 @@ describe('scheduled reminders and new-task notices with the register (invariant 
     failLookups(h);
     h.tg.reset();
 
-    expect(await h.app.reminders.runIfDue()).toMatchObject({ sent: 0, failures: 2 });
+    expect(await h.app.reminders.runIfDue()).toMatchObject({ posted: 0, failures: 2 });
     expect(await jobStatus(h, runKey(TODAY))).toBe('failed');
     expect(nothingSent(h)).toEqual([]);
 
     h.tg.onCall = null;
     h.now.value = new Date(h.now.value.getTime() + RETRY_DELAY_MS);
 
-    expect(await h.app.reminders.runIfDue()).toMatchObject({ sent: 1, withheld: 1, failures: 0 });
+    expect(await h.app.reminders.runIfDue()).toMatchObject({ posted: 1, withheld: 1, failures: 0 });
     expect(await jobStatus(h, runKey(TODAY))).toBe('finished');
     expect(h.tg.textsIn(GROUP.chatId, GROUP.opsTopic)).toHaveLength(1);
   });
@@ -299,7 +299,7 @@ describe('scheduled reminders and new-task notices with the register (invariant 
 
     const summary = await h.app.reminders.run();
 
-    expect(summary).toMatchObject({ sent: 1, pinged: 0, noPing: 1 });
+    expect(summary).toMatchObject({ posted: 1 });
     expect(h.tg.textsIn(GROUP.chatId, GROUP.opsTopic)).toHaveLength(1);
     expect(sentTo(h, TG.amina.id)).toEqual([]);
   });
@@ -321,7 +321,7 @@ describe('scheduled reminders and new-task notices with the register (invariant 
 
     const summary = await h.app.reminders.run();
 
-    expect(summary).toMatchObject({ people: 0, withheld: 3, sent: 0 });
+    expect(summary).toMatchObject({ people: 0, withheld: 3, posted: 0 });
     expect(h.linear.calls).toEqual([]);
     expect(nothingSent(h)).toEqual([]);
   });
@@ -369,7 +369,7 @@ describe('scheduled reminders and new-task notices with the register (invariant 
 
     const summary = await h.app.newTasks.run();
 
-    expect(summary).toMatchObject({ withheld: 1, announced: 1, pinged: 1, noPing: 0, failures: 0 });
+    expect(summary).toMatchObject({ withheld: 1, posted: 1, failures: 0 });
     expect(sentTo(h, TG.amina.id)).toHaveLength(1);
     expect(sentTo(h, TG.dilnoza.id)).toEqual([]);
     expect(h.tg.textsIn(GROUP.chatId, GROUP.financeTopic)).toEqual([]);
@@ -383,7 +383,7 @@ describe('scheduled reminders and new-task notices with the register (invariant 
 
     const failed = await h.app.newTasks.run();
 
-    expect(failed).toMatchObject({ people: 0, withheld: 1, announced: 0, pinged: 0, failures: 2 });
+    expect(failed).toMatchObject({ people: 0, withheld: 1, posted: 0, failures: 2 });
     expect(h.linear.calls).toEqual([]);
     expect(nothingSent(h)).toEqual([]);
   });
@@ -418,7 +418,7 @@ describe('without the register (fallback, as before config/access.json)', () => 
     const message = h.tg.latestIn(GROUP.chatId, GROUP.financeTopic);
     await press(h, TG.dilnoza, message, `d:${qid('f1')}`);
 
-    expect(summary).toMatchObject({ sent: 1, pinged: 1, noPing: 0 });
+    expect(summary).toMatchObject({ posted: 1 });
     expect(sentTo(h, TG.dilnoza.id)).toHaveLength(1);
     expect(h.linear.writes.map((w) => w.kind)).toEqual(['state', 'comment']);
   });

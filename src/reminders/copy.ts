@@ -1,4 +1,6 @@
 import { DAYS_BEFORE, formatDayMonth, formatDueDate } from './dates';
+import { orderTasks } from './issues';
+import type { LinearIssue } from '../linear/types';
 import { bold, cutTitle, escapeHtml, link, oneLine, truncate } from './html';
 import type { IsoDate, IssueSnapshot, ReminderKind } from './types';
 
@@ -42,7 +44,7 @@ export const button = {
   gotIt: '👍 Got it',
   tomorrow: '💤 Tomorrow',
   stop: '🔕 Stop for this task',
-  openInGroup: 'Open in group',
+  openRais: 'Open Rais',
   openInLinear: 'Open in Linear',
 };
 
@@ -52,13 +54,13 @@ export function help(reminderHour: number, doneStateName: string): string {
   const hour = String(reminderHour).padStart(2, '0');
   return [
     bold('Task reminders'),
-    `Every day at ${hour}:00 (Berlin time) this bot posts one message per Linear task that is due in ${DAYS_BEFORE} days, due today, or past its due date since yesterday, in your department's topic of the group, and mentions the person the task is assigned to. New tasks are announced there too.`,
+    `Every day at ${hour}:00 (Berlin time) you get one private message with your Linear tasks that are due in ${DAYS_BEFORE} days, due today, or late. Late ones come back every third day until they are done or moved. New tasks are announced here too.`,
     '',
-    'The group messages are silent. To notify only the person concerned, the bot sends them a private message with a button that opens the group message (press Start once to receive these).',
+    "If you have not pressed Start in the private chat, they are posted in your department's topic of the group instead.",
     '',
-    'Under each message in the group, for the person the task is assigned to:',
+    'Under a message about one task:',
     `• ${escapeHtml(button.done)} moves the task to ${bold(escapeHtml(doneStateName))} in Linear and adds a comment.`,
-    `• ${escapeHtml(button.gotIt)} only tells the group you saw it; the reminders go on.`,
+    `• ${escapeHtml(button.gotIt)} says you saw it; the reminders go on.`,
     `• ${escapeHtml(button.tomorrow)} repeats the reminder tomorrow at ${hour}:00.`,
     `• ${escapeHtml(button.stop)} switches reminders off for that task.`,
     '',
@@ -132,10 +134,53 @@ export function replacedHonkText(honk: Pick<IssueSnapshot, 'identifier' | 'title
   return `↪️ ${groupTaskLink(honk)} · see the newer reminder`;
 }
 
-/** The private ping that goes with a silent group message about a task. */
-export function pingText(kind: 'reminder' | 'new task', departmentName: string, issue: IssueSnapshot): string {
-  return `👴 Psst. You have a ${kind} in ${escapeHtml(oneLine(departmentName))}: ${groupTaskLink(issue)}`;
+/** One task of a person's morning message. */
+export interface DueTask {
+  issue: LinearIssue;
+  kind: ReminderKind;
 }
+
+const PRIVATE_LINE: Record<ReminderKind, string> = {
+  BEFORE: `Due in ${DAYS_BEFORE} days.`,
+  DUE: 'Due today.',
+  OVERDUE: 'Is this one finished?',
+  SNOOZE: 'Back from yesterday.',
+};
+
+const SECTIONS: readonly { kind: ReminderKind; heading: string }[] = [
+  { kind: 'DUE', heading: 'Today' },
+  { kind: 'BEFORE', heading: `In ${DAYS_BEFORE} days` },
+  { kind: 'OVERDUE', heading: 'Late' },
+  { kind: 'SNOOZE', heading: 'Back from yesterday' },
+];
+
+const COUNT_WORDS = ['Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten'];
+
+/** The morning message: the one task, or all of them by section, at most MAX_TASKS_LISTED (Telegram allows 100 links and bold parts). */
+export function privateReminderText(tasks: readonly DueTask[]): string {
+  const [first] = tasks;
+  if (tasks.length === 1 && first) {
+    const { issue, kind } = first;
+    return [
+      `👴 ${bold(`PSST. ${PRIVATE_LINE[kind]}`)}`,
+      groupTaskLink(issue),
+      `${escapeHtml(oneLine(issue.team.name))} · ${issue.dueDate ? formatDueDate(issue.dueDate) : 'No deadline'}`,
+      ...(kind === 'OVERDUE' ? ['', OVERDUE_HINT] : []),
+    ].join('\n');
+  }
+  let room = MAX_TASKS_LISTED;
+  const blocks = SECTIONS.flatMap(({ kind, heading }) => {
+    const lines = orderTasks(tasks.filter((task) => task.kind === kind).map((task) => task.issue)).slice(0, room);
+    room -= lines.length;
+    if (lines.length === 0) return [];
+    return [[bold(heading), ...lines.map((issue) => `• ${groupTaskLink(issue)} · ${issue.dueDate ? formatDayMonth(issue.dueDate) : 'no deadline'}`)].join('\n')];
+  });
+  const more = tasks.length - MAX_TASKS_LISTED;
+  return [`👴 ${bold(`PSST. ${COUNT_WORDS[tasks.length - 2] ?? tasks.length} things of yours.`)}`, ...blocks, ...(more > 0 ? [`and ${more} more in Linear`] : [])].join('\n\n');
+}
+
+/** Ends the first message a person ever gets. */
+export const privateIntro = '<i>I write here when your Linear tasks need you. /pause stops me for a week.</i>';
 
 /** What "Got it" leaves of the message: one line, no buttons. `dueDate` undefined leaves the date out. */
 export function ackText(name: string, issue: IssueSnapshot, dueDate: IsoDate | null | undefined): string {
@@ -170,6 +215,14 @@ export function newTaskText(issue: IssueSnapshot, dueDate: IsoDate | null, menti
     groupTaskLink(issue),
     `Team: ${escapeHtml(oneLine(issue.teamName))}`,
     dueDate ? `Due: ${formatDueDate(dueDate)}` : 'No deadline',
+  ].join('\n');
+}
+
+export function privateNewTaskText(issue: IssueSnapshot, dueDate: IsoDate | null): string {
+  return [
+    `👴 ${bold('PSST. New task for you.')}`,
+    groupTaskLink(issue),
+    `${escapeHtml(oneLine(issue.teamName))} · ${dueDate ? formatDueDate(dueDate) : 'No deadline'}`,
   ].join('\n');
 }
 

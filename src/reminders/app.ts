@@ -1,11 +1,14 @@
 import type { Api } from 'grammy';
 import { Composer } from 'grammy';
+import type { AccessStatus } from '../access';
+import type { AccessRegister } from '../accessRegister';
 import type { BotContext } from '../bot/context';
 import type { Clock } from '../clock';
+import { ConfigError, type Env } from '../config';
 import type { LinearClient } from '../linear/types';
 import type { DetailsService } from '../details/service';
 import { logError, type Logger } from '../logger';
-import type { People } from '../people';
+import { People } from '../people';
 import type { Store } from '../store/types';
 import { actionsComposer } from './actions';
 import { BoardService } from './boards';
@@ -15,21 +18,44 @@ import { HonkService } from './honks';
 import { createMemberCommands } from './memberCommands';
 import type { ExecGate } from './members';
 import { NewTaskService } from './newTasks';
-import { PingCleanup } from './pings';
 import { privateComposer } from './private';
 import { syncCommands } from './profile';
-import { ReminderService } from './reminders';
+import { ReminderService, type ReminderMode } from './reminders';
 
 export interface RemindersOptions {
-  /** The department topics of the Superheroes group (config/departments.json). */
-  departments: DepartmentsConfig;
+  mode: ReminderMode;
+  /** The register's owner; the only person served in owner mode. */
+  owner?: number;
+  /** The department topics (config/departments.json): boards, group commands and the way back for people without a private chat. Used in `all` mode only. */
+  departments: DepartmentsConfig | null;
+  /** One client per Linear workspace. */
+  workspaces: readonly LinearClient[];
   doneStateName: string;
   reminderHour: number;
+}
+
+/** The reminder settings of the environment, or null with REMINDERS_MODE off. */
+export function reminderOptions(
+  env: Pick<Env, 'REMINDERS_MODE' | 'DONE_STATE_NAME' | 'REMINDER_HOUR'>,
+  owner: AccessRegister['owner'],
+  departments: DepartmentsConfig | null,
+  workspaces: readonly LinearClient[],
+): RemindersOptions | null {
+  const mode = env.REMINDERS_MODE;
+  if (mode === 'off') return null;
+  if (mode === 'owner' && owner === undefined) throw new ConfigError('invalid environment: REMINDERS_MODE: owner mode needs an owner in config/access.json');
+  return { mode, ...(owner === undefined ? {} : { owner }), departments, workspaces, doneStateName: env.DONE_STATE_NAME, reminderHour: env.REMINDER_HOUR };
 }
 
 export interface RemindersDeps extends RemindersOptions {
   store: Store;
   linear: LinearClient;
+  /** The Superheroes group. */
+  groupChatId: number;
+  /** The people who get the morning brief. */
+  briefRecipients: readonly number[];
+  mayUse: (telegramId: number) => Promise<AccessStatus>;
+  botUsername: () => string | undefined;
   people: People;
   logger: Logger;
   clock: Clock;
@@ -38,27 +64,24 @@ export interface RemindersDeps extends RemindersOptions {
   details: DetailsService;
   /**
    * The exec rule of the access register; present only with config/access.json.
-   * It then gates the commands, the buttons, the private pings and the rosters
-   * of the daily reminder run and the new-task notices, so nobody it does not
-   * allow in the reminders group is read or posted. On the rosters a denial
-   * counts as withheld and a failed lookup as a failure, so the day's reminder
-   * run is tried again.
+   * It then gates the commands, the buttons, the roster of the new-task
+   * notices and every post in the group. A denial counts as withheld and a
+   * failed lookup as a failure, which is tried again.
    */
   execGate?: ExecGate;
 }
 
-/** The Goose takeover: reminder run, new-task notices, boards, honks, pings, buttons and commands. */
+/** The Goose takeover: reminder run, new-task notices, boards, honks, buttons and commands. */
 export interface Reminders {
+  mode: ReminderMode;
   /** Button presses and commands; installed before RaisBobo's own handlers, which it leaves every other update to. */
   composer: Composer<BotContext>;
   service: ReminderService;
   boards: BoardService;
   newTasks: NewTaskService;
-  /** Deletes the private pings left at the end of their day. */
-  pings: PingCleanup;
   /** Removes the group messages that are handled, replaced or closed. */
   honks: HonkService;
-  /** One poll: the department boards, then the new-task messages, the honk sweep and the ping cleanup. Joins a queue, so polls never overlap. */
+  /** One poll: the department boards, then the new-task messages, and the honk sweep. Joins a queue, so polls never overlap. */
   poll: () => Promise<void>;
   /** Sets the command menus where they differ from copy.ts. Returns whether one was written. */
   syncCommands: () => Promise<boolean>;
@@ -69,7 +92,10 @@ export interface Reminders {
 }
 
 export function createReminders(deps: RemindersDeps): Reminders {
-  const { store, linear, people, logger, clock, api, departments, doneStateName, reminderHour, details, execGate } = deps;
+  const { store, linear, people, logger, clock, api, mode, owner, groupChatId, doneStateName, reminderHour, details, execGate, botUsername } = deps;
+  // Without topics nothing is ever posted in the group, which is what owner mode promises.
+  const inGroup = mode === 'all' && deps.departments !== null;
+  const departments = inGroup && deps.departments !== null ? deps.departments : { chatId: groupChatId, departments: [] };
   const shared = { store, linear, people, logger, doneStateName };
   const gate = execGate ? { execGate } : {};
 
@@ -77,22 +103,31 @@ export function createReminders(deps: RemindersDeps): Reminders {
   const members = createMemberCommands({ ...shared, clock, reminderHour, departments });
 
   const composer = new Composer<BotContext>();
-  composer.use(actionsComposer({ ...shared, clock, departments, ...gate }));
-  composer.use(groupCommands({ config: departments, boards, members, logger, details, ...gate }));
-  composer.use(privateComposer({ ...shared, clock, reminderHour, departments, details, ...gate }));
+  // In owner mode nobody else's update is looked at.
+  const served = mode === 'owner' ? composer.filter((ctx) => ctx.from?.id === owner) : composer;
+  served.use(actionsComposer({ ...shared, clock, departments, ...gate }));
+  if (inGroup) served.use(groupCommands({ config: departments, boards, members, logger, details, ...gate }));
+  served.use(privateComposer({ ...shared, clock, reminderHour, departments, details, ...gate }));
 
   const honks = new HonkService({ store, linear, api, logger, clock, doneStateName });
-  const service = new ReminderService({ ...shared, honks, api, clock, reminderHour, departments, ...gate });
-  const newTasks = new NewTaskService({ ...shared, honks, api, clock, departments, ...gate });
-  const pings = new PingCleanup({ store, api, logger, clock });
+  const service = new ReminderService({
+    ...shared, honks, api, clock, reminderHour, departments, mode, botUsername, ...gate,
+    ...(owner === undefined ? {} : { owner }),
+    workspaces: deps.workspaces,
+    briefRecipients: deps.briefRecipients,
+    mayUse: deps.mayUse,
+  });
+  const newTasks = new NewTaskService({
+    ...shared, honks, api, clock, departments, botUsername, ...gate,
+    ...(mode === 'owner' ? { people: new People(people.all.filter((person) => person.telegramId === owner)) } : {}),
+  });
 
   let polling: Promise<unknown> = Promise.resolve();
   const poll = (): Promise<void> => {
     const run = async (): Promise<void> => {
-      await boards.refreshAll().catch((error: unknown) => logError(logger, error, 'board_poll_failed'));
+      if (inGroup) await boards.refreshAll().catch((error: unknown) => logError(logger, error, 'board_poll_failed'));
       await newTasks.run().catch((error: unknown) => logError(logger, error, 'new_task_poll_failed'));
-      await honks.sweep().catch((error: unknown) => logError(logger, error, 'honk_sweep_failed'));
-      await pings.run().catch((error: unknown) => logError(logger, error, 'ping_cleanup_failed'));
+      if (inGroup) await honks.sweep().catch((error: unknown) => logError(logger, error, 'honk_sweep_failed'));
     };
     const result = polling.then(run);
     polling = result.catch(() => undefined);
@@ -100,16 +135,16 @@ export function createReminders(deps: RemindersDeps): Reminders {
   };
 
   return {
+    mode,
     composer,
     service,
     boards,
     newTasks,
-    pings,
     honks,
     poll,
-    syncCommands: () => syncCommands(api, departments.chatId),
+    syncCommands: () => syncCommands(api, inGroup ? departments.chatId : undefined),
     syncProfile: async () => {
-      await syncCommands(api, departments.chatId).catch((error: unknown) => logError(logger, error, 'command_sync_failed'));
+      await syncCommands(api, inGroup ? departments.chatId : undefined).catch((error: unknown) => logError(logger, error, 'command_sync_failed'));
     },
     idle: async () => {
       await Promise.all([service.idle(), polling]);

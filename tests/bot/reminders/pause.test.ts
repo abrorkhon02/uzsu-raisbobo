@@ -114,7 +114,7 @@ describe('while paused', () => {
 
     const summary = await h.app.reminders.run();
 
-    expect(summary).toMatchObject({ paused: 1, sent: 1 });
+    expect(summary).toMatchObject({ paused: 1, posted: 1 });
     expect(ops()).toHaveLength(1);
     expect(ops()[0]).toContain('OPS-2 Bek task');
     expect(await h.store.listSnoozes(amina.id, '2099-12-31')).toEqual([]);
@@ -130,7 +130,7 @@ describe('while paused', () => {
 
     const summary = await h.app.newTasks.run();
 
-    expect(summary).toMatchObject({ paused: 1, announced: 1 });
+    expect(summary).toMatchObject({ paused: 1, posted: 1 });
     expect(ops()).toHaveLength(1);
     expect(ops()[0]).toContain('OPS-10 Print flyers');
     // The board lists the task all the same.

@@ -14,7 +14,6 @@ import { HANDLED_LIFETIME_MS } from './honks';
 import { HTML_OPTIONS } from './html';
 import { firstName, isOpen, isRemoved, snapshotOf } from './issues';
 import { DONE_PREFIX, GOT_IT_PREFIX, SNOOZE_PREFIX, STOP_PREFIX } from './keyboards';
-import { dismissPing } from './pings';
 import { memberByEmail, memberOf, type ExecGate, type Member } from './members';
 import type { IssueSnapshot } from './types';
 
@@ -92,14 +91,13 @@ export function actionsComposer(options: ActionOptions): Composer<BotContext> {
     return false;
   }
 
-  /** The private ping that belongs to a group message goes when its person has handled the message. */
-  async function dismiss(ctx: BotContext, where: Target): Promise<void> {
+  /** A handled group message is on its way out. */
+  async function dismiss(where: Target): Promise<void> {
     if (where.isPrivate) return;
     // The message itself is removed 24 hours from now (see HonkService).
     await store
       .markHonkHandled(where.chatId, where.messageId, new Date(clock().getTime() + HANDLED_LIFETIME_MS))
       .catch((error: unknown) => logError(logger, error, 'honk_handled_failed'));
-    await dismissPing({ api: ctx.api, logger, store }, where.chatId, where.messageId);
   }
 
   async function edit(ctx: BotContext, where: Target, text: string): Promise<void> {
@@ -183,7 +181,7 @@ export function actionsComposer(options: ActionOptions): Composer<BotContext> {
       logError(logger, error, 'done_mute_failed');
     });
     await edit(ctx, where, alreadyDone ? copy.alreadyClosedText(snapshotOf(issue)) : copy.doneText(snapshotOf(issue), owner.entry.name));
-    await dismiss(ctx, where);
+    await dismiss(where);
     await ctx.answerCallbackQuery({ text: alreadyDone ? copy.toast.alreadyDone : copy.toast.done });
   }
 
@@ -227,7 +225,7 @@ export function actionsComposer(options: ActionOptions): Composer<BotContext> {
     if (!found) return;
     await store.muteIssue(found.owner.person.id, issueId, 'STOPPED');
     await edit(ctx, where, copy.stoppedText(found.snapshot));
-    await dismiss(ctx, where);
+    await dismiss(where);
     await ctx.answerCallbackQuery({ text: copy.toast.stopped });
   });
 
@@ -247,7 +245,7 @@ export function actionsComposer(options: ActionOptions): Composer<BotContext> {
       logError(logger, error, 'got_it_fetch_failed');
     }
     await edit(ctx, where, copy.ackText(found.name, found.snapshot, dueDate));
-    await dismiss(ctx, where);
+    await dismiss(where);
     await ctx.answerCallbackQuery({ text: copy.toast.acknowledged });
   });
 
@@ -260,7 +258,7 @@ export function actionsComposer(options: ActionOptions): Composer<BotContext> {
     if (!found) return;
     await store.scheduleSnooze(found.owner.person.id, issueId, addDays(berlinDate(clock()), 1));
     await edit(ctx, where, copy.snoozedText(found.name, found.snapshot));
-    await dismiss(ctx, where);
+    await dismiss(where);
     await ctx.answerCallbackQuery({ text: copy.toast.snoozed });
   });
 

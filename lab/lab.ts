@@ -141,6 +141,8 @@ export async function startLab(settings: LabSettings, logger: Logger, parts: Lab
     mailboxes,
     mailClientFor: () => mail,
     reminders: {
+      mode: 'all',
+      workspaces: [linear],
       departments: {
         chatId: CHATS.leadership,
         departments: [

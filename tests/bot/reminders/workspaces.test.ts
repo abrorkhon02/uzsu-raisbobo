@@ -56,7 +56,7 @@ describe('reminders over two workspaces', () => {
     inMain('1');
     inDesign('1');
 
-    expect(await h.app.reminders.run()).toMatchObject({ sent: 2, failures: 0 });
+    expect(await h.app.reminders.run()).toMatchObject({ posted: 2, failures: 0 });
 
     expect(ops().map((t) => t.match(/(OPS|DES)-\d/)![0]).sort()).toEqual(['DES-1', 'OPS-1']);
     const buttons = h.tg.messagesIn(GROUP.chatId, GROUP.opsTopic).map((c) => h.tg.message(GROUP.chatId, c.messageId!).buttons[0]!.data);

@@ -10,6 +10,7 @@ import { createLogger, type Logger } from '../../src/logger';
 import { parsePeople } from '../../src/people';
 import type { PersonRecord } from '../../src/reminders/types';
 import { parseDepartments } from '../../src/reminders/departments';
+import { startedKey, type ReminderMode } from '../../src/reminders/reminders';
 import { PrismaStore } from '../../src/store/prismaStore';
 import type { Store } from '../../src/store/types';
 import { testPrisma, truncateAll, usingPrisma } from './harness';
@@ -79,7 +80,6 @@ export interface ReminderApp {
   reminders: NonNullable<App['reminders']>['service'];
   boards: NonNullable<App['reminders']>['boards'];
   newTasks: NonNullable<App['reminders']>['newTasks'];
-  pings: NonNullable<App['reminders']>['pings'];
   honks: NonNullable<App['reminders']>['honks'];
   poll: () => Promise<void>;
   syncCommands: () => Promise<boolean>;
@@ -105,6 +105,14 @@ export interface Harness {
 }
 
 export interface HarnessOptions {
+  /** `all` when left out. */
+  mode?: ReminderMode;
+  /** The only recipient in owner mode. */
+  owner?: number;
+  /** The people who started the bot in private; by default nobody has until they write to it, so messages go to the group. */
+  started?: readonly { id: number }[];
+  /** No start in this mode was recorded yet, as on the day the feature is switched on. */
+  firstStart?: boolean;
   /** Reuse a store as it is, as after a restart; otherwise a fresh, empty one. */
   store?: Store;
   /** Reuse the Linear fake of an earlier harness. */
@@ -151,13 +159,14 @@ export async function createHarness(options: HarnessOptions = {}): Promise<Harne
   tg.startMessageIdsAt(5000 + 1000 * (stubs += 1));
   const sleeps: number[] = [];
   const departments = parseDepartments(options.departments ?? DEPARTMENTS_CONFIG);
-  const client = new WorkspaceLinearClient(
-    [
-      { label: WORKSPACE, client: linear },
-      ...Object.entries(options.workspaces ?? {}).map(([label, fake]) => ({ label, client: fake })),
-    ],
-    { now: () => now.value.getTime() },
-  );
+  const entries = [
+    { label: WORKSPACE, client: linear },
+    ...Object.entries(options.workspaces ?? {}).map(([label, fake]) => ({ label, client: fake })),
+  ];
+  const client = new WorkspaceLinearClient(entries, { now: () => now.value.getTime() });
+  const mode = options.mode ?? 'all';
+  if (options.firstStart !== true) await store.finishJobRuns([startedKey(mode)], now.value);
+  for (const { id } of Object.values(TG)) if (!options.started?.some((who) => who.id === id)) tg.notStarted.add(id);
   const model = new ScriptedModel();
   tg.setStatus(departments.chatId, TG.amina.id, 'member');
   tg.setStatus(departments.chatId, TG.bek.id, 'administrator');
@@ -180,6 +189,9 @@ export async function createHarness(options: HarnessOptions = {}): Promise<Harne
     transport: tg.transformer,
     pick: (variants) => variants[0]!,
     reminders: {
+      mode,
+      ...(options.owner === undefined ? {} : { owner: options.owner }),
+      workspaces: entries.map((entry) => new WorkspaceLinearClient([entry], { now: () => now.value.getTime() })),
       departments,
       doneStateName: options.doneStateName ?? 'In Review',
       reminderHour: options.reminderHour ?? 9,
@@ -194,7 +206,6 @@ export async function createHarness(options: HarnessOptions = {}): Promise<Harne
     reminders: reminders.service,
     boards: reminders.boards,
     newTasks: reminders.newTasks,
-    pings: reminders.pings,
     honks: reminders.honks,
     poll: reminders.poll,
     syncCommands: reminders.syncCommands,
@@ -205,6 +216,7 @@ export async function createHarness(options: HarnessOptions = {}): Promise<Harne
   // bot.start() hands them to the installed error handler instead. The
   // harness does the same, so tests exercise the production handler.
   const send = async (update: Update): Promise<void> => {
+    if (update.message?.chat.type === 'private') tg.notStarted.delete(update.message.chat.id);
     try {
       await full.bot.handleUpdate(update);
     } catch (error) {
