@@ -8,7 +8,9 @@ import { languageOf, type Language } from '../language';
 const words = (source: string): string => `(?<!\\p{L})(?:${source})(?!\\p{L})`;
 
 const CARD = words('(?:confirmation )?cards?|(?:Bestätigungs)?karten?|карточк\\p{L}*|kart(?:a|ochka)\\p{L}*');
-const BUTTON = words('buttons?|do it|Kn[oö]pf\\p{L}*|Schaltfläche|кнопк\\p{L}*|tugma\\p{L}*');
+const BUTTON_NOUN = words('buttons?|Kn[oö]pf\\p{L}*|Schaltfläche|кнопк\\p{L}*|tugma\\p{L}*');
+/** A button by its noun, or by what stands on it. */
+const BUTTON = `${BUTTON_NOUN}|${words('do it')}`;
 const ACT = words(
   'confirm|approve|press|tap|click|hit|bestätig(?:e|en|st)|drück(?:e|en|st)?|tipp(?:e|en|st)?|klick(?:e|en|st)?|подтверди(?:те|ть)?|нажми(?:те)?|нажать|tasdiqla(?:ng|sh|sangiz)?\\p{L}*|bos(?:ing|ish|sangiz)\\p{L}*',
 );
@@ -41,6 +43,8 @@ const OTHER_CARD =
 /** Where a button is somebody else's. */
 const ELSEWHERE = /(?<!\p{L})(?:web ?sites?|web ?pages?|pages?|portal|forms?|app|menu|browser|webseite|seite|formular|сайт\p{L}*|форм\p{L}*|sayt\p{L}*)(?!\p{L})/iu;
 const CARD_WORDS = new RegExp(CARD, 'giu');
+const OTHER_CARDS = new RegExp(OTHER_CARD, 'giu');
+const CARD_OR_BUTTON = new RegExp(`${CARD}|${BUTTON_NOUN}`, 'iu');
 
 function claims(sentence: string, otherCard: boolean): boolean {
   if (NO_CLAIM.test(sentence)) return false;
@@ -56,6 +60,11 @@ const pieces = (text: string): string[] => text.split(/((?<=[.!?]["”'’)*_]*)
 export function claimsCard(answer: string, asked: string): boolean {
   const otherCard = OTHER_CARD.test(answer) || OTHER_CARD.test(asked);
   return pieces(answer).some((piece) => claims(piece, otherCard));
+}
+
+/** True when the person's own words speak of cards or buttons: an answer to them may name one, so it is never rewritten. */
+export function speaksOfCards(asked: string): boolean {
+  return CARD_OR_BUTTON.test(asked.replace(OTHER_CARDS, ''));
 }
 
 /** Sent once in place of an answer that names a card nobody posted; the person never sees that answer. */
@@ -75,19 +84,24 @@ const NO_CARD: Record<Language, string> = {
   uz: 'Tasdiqlash uchun karta yo‘q.',
 };
 
-/** The answer with the first sentence that names a missing card replaced by a plain one, and any further such sentence left out. */
+/** Paragraphs and what parts them, in turn: blank lines, and the line above the details. */
+const PARAGRAPH_BREAK = /(\n(?:[ \t]*\n)+|^---details---$)/mu;
+
+/**
+ * The answer with the first paragraph that names a missing card replaced by a plain sentence, and any further such
+ * paragraph left out. The whole paragraph goes, since the sentences beside the claim lean on it.
+ */
 export function withoutCardClaims(answer: string, asked: string, changed: boolean): string {
   const plain = (changed ? NO_CARD : NOTHING_SET)[languageOf(answer)];
   const otherCard = OTHER_CARD.test(answer) || OTHER_CARD.test(asked);
   let said = false;
-  return pieces(answer)
-    .map((piece) => {
-      if (!claims(piece, otherCard)) return piece;
+  return answer
+    .split(PARAGRAPH_BREAK)
+    .map((paragraph) => {
+      if (!pieces(paragraph).some((piece) => claims(piece, otherCard))) return paragraph;
       const line = said ? '' : plain;
       said = true;
-      // Bold that opens or closes in this sentence keeps its other half company.
-      if ((piece.match(/\*\*/g) ?? []).length % 2 === 0) return line;
-      return piece.trimStart().startsWith('**') ? `**${line}` : `${line}**`;
+      return paragraph.replace(/\S(?:[\s\S]*\S)?/, line);
     })
     .join('')
     .replace(/\n{3,}/g, '\n\n')

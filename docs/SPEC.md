@@ -495,6 +495,21 @@ Answers and Sources, option A). Code: `src/format/`.
   plain text people saw (the summary, sources line and details quote, without
   markup), so follow-up questions have the whole answer.
 
+### Cards named in an answer
+
+An answer never names a card that was not posted. When no card and no button to the person's own details
+was posted in the turn and the answer speaks of a card, a button or confirming as something that waits for
+the person (English, German, Russian and Uzbek), it goes back to the model once with a note. This can add
+one model call to a turn, on top of the limits under Models and cost; it is not done on the last call of a
+turn past its tool rounds. Other cards (residence, bank and the like), a website's buttons and a sentence
+saying that there is no card are no such claim.
+
+When the answer still claims it, the whole paragraph holding the claim (parted by blank lines or the
+details marker) is replaced by one plain sentence in the answer's language: nothing is set up, or, after a
+change made without a card (such as a private reminder), only that there is no card. Further such
+paragraphs are left out; the others stay. The answer is not replaced while an earlier card still waits in
+the recent messages, or when the person's own words speak of cards or buttons ("how do your cards work?").
+
 ### Links in answers
 
 The one owner of the link rule is `src/format/links.ts`. `filterLinks` applies it to
@@ -945,8 +960,11 @@ chat is in.
   at most 1,500 output tokens) is charged to the asker's tier pool and takes no
   slot of the hourly limit of its own; the summary is redacted, cut to 3,800 characters and passed through the plain
   text link rule.
-- Header: a summary opens with `Summary of <title>:`, the title being the known or stored
-  chat title, or `Summary of the chat:` when there is none. The register key is never shown there.
+- Header: a summary opens with one line naming the chat in the language the summary is written
+  in: `Summary of <title>:`, `Zusammenfassung von <title>:`, `Сводка чата <title>:` or
+  `<title> chati xulosasi:`. The title is the known or stored chat title, or `the chat` when there
+  is none; the register key is never shown there. A heading of its own that the model put on the
+  first line is taken off, so the header stands once.
 - Delivery: in the asker's private chat or in the summarised chat itself, the summary is
   the final answer of the turn and is not stored in chat memory. In the private chat it goes
   out as its first part (600 characters, cut at a line or a word) with the
@@ -1195,7 +1213,10 @@ Read tools (run immediately):
 - `search_knowledge` (only when a Notion token is set; query 2 to 200
   characters): the best 5 synced Notion pages by BM25, with id, workspace (`DE`
   or `UK`), title, url and an excerpt of up to 600 characters around the place where most of the words asked for
-  stand together. No match returns `{ "results": [] }`.
+  stand together. No match returns `{ "results": [] }` (with `saved_facts` while memory is on) and,
+  when neither holds anything, a `note` to say that nothing was found in the pages this person may read,
+  never that it does not exist. The answer is the same whether or not a page outside the person's scope
+  matches.
 - Pages given with the question: before the model answers, up to 2 pages that cover at least half of the weight of
   the question's words, and at least two of them, are sent with the message as quoted data. They come from the scope
   `search_knowledge` has in that turn: published pages for a member, an officer and anyone in a members group, all
@@ -1436,9 +1457,10 @@ failure.
 
 Both tiers get three tools, `set_reminder`, `list_reminders` and `cancel_reminder`.
 
-- `set_reminder` takes `text` (up to 500 characters), `due` (ISO 8601 with a UTC offset, in the future and at most 365 days ahead), `repeat` (`none`, `daily` or `weekly`, at the same Berlin time) and `target`.
+- `set_reminder` takes `text` (up to 500 characters), `due` (ISO 8601 with a UTC offset, in the future and at most 365 days ahead), `repeat` (`none`, `daily` or `weekly`, at the same Berlin time) and `target` (`me`, `here` or `team`).
+- A reminder for a team or other people is not set in private. In a private chat it is refused and nothing is stored, when the target is `team` or the person's own words ask to remind others (English, German, Russian and Uzbek; "remind me to tell the team" is the asker's own). The refusal tells an exec to ask in the team's group and names up to 8 groups Telegram says they are in now; it tells a member that leadership sets reminders there. In a group `team` is the same as `here`.
 - `target` `me` stores a private reminder at once, with no card; Rais sends it by private message, so the person must have started him in private; the result says so only when it was asked for in a group, and in the private chat says that it comes there. It is stored with the asker's Telegram id as the chat. Caps: 10 active per exec, 3 per member.
-- `target` `here` is for execs in a group or topic. It posts a card ("Set a reminder"); nothing is stored until the asker presses "Do it", and the press stores one reminder with the topic. The press ends the card without a reminder when the time has passed meanwhile or the chat holds 20 active reminders. A member asking for `here` in a chat is refused. In a private chat `here` means `me`.
+- `target` `here` is for execs in a group or topic. It posts a card ("Set a reminder"); nothing is stored until the asker presses "Do it", and the press stores one reminder with the topic. The press ends the card without a reminder when the time has passed meanwhile or the chat holds 20 active reminders. A member asking for `here` in a chat is refused. In a private chat `here` means `me`, unless the words ask to remind others.
 - A chat excluded from memory (`memory.exclude`) refuses every reminder, because a reminder keeps its text.
 - `list_reminders` shows an exec the active reminders of this chat and their own private ones, and a member only their own private ones, each with a short id, text, Berlin time, repeat and place.
 - `cancel_reminder` takes the short id (at least 4 characters) or words of the text. A member cancels only their own; an exec also cancels any reminder of the group they ask in, and never another person's private one. Several matches cancel nothing and ask which.
@@ -2078,6 +2100,12 @@ still render. A `child_page` is synced as its own page and a
 `child_database`'s rows are not blocks of this page, so neither is expanded
 as a child. A heading starts with a blank line. Children are read up to
 three levels below the page, and the text is cut at 40,000 characters.
+
+For a person whose register country is DE or UK, pages of that country that cover at least half of the
+question's weight rank first, in a search and among the pages given with the question, unless the question
+names a country itself. The best page of all keeps a place in the list whatever its country. The model is
+also told whose pages, groups and contacts to name. Without a country, or for `Global`, the order is the
+search's own.
 
 The search index is in memory, rebuilt from the pages table at startup and
 after every sync. Text is tokenized on Unicode letters and digits, lowercased,

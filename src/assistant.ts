@@ -19,7 +19,7 @@ import { REACTIONS, takeReaction, type Reaction } from './format/reactions';
 import { takeSources } from './format/sources';
 import { BRIEF_BLOCK, currentMessageLabel, HISTORY_NOTICE, memberMessageLabel, memberPreamble, preamble, NO_MAILBOX_BLOCK, NOT_DONE_PREFIX, PAGES_BLOCK, RECALL_BLOCK, RECENT_BLOCK, ROSTER_BLOCK, countryNote } from './model/prompt';
 import { languageOf } from './language';
-import { claimsCard, NO_CARD_POSTED, withoutCardClaims } from './model/cardClaims';
+import { claimsCard, NO_CARD_POSTED, speaksOfCards, withoutCardClaims } from './model/cardClaims';
 import { CHECK_FIRST, claimsUnchecked } from './model/unchecked';
 import { maxRequestCostMicroUsd, type SpendLedger } from './model/spend';
 import { containsEmail } from './notion/write';
@@ -713,7 +713,7 @@ export class Assistant {
         messages.push({ role: 'assistant', content: response.content }, { role: 'user', content: [...(unchecked ? [CHECK_FIRST] : []), ...(cardBack ? [NO_CARD_POSTED] : [])].join('\n\n') });
         continue;
       }
-      if (noCard && !cardWaits) {
+      if (noCard && !cardWaits && !speaksOfCards(turn.text)) {
         logger.info({ event: 'answer_card_claim_replaced' }, 'answer named a card that was not posted');
         return finish(withNotes(withoutCardClaims(text, turn.text, changed)), true);
       }

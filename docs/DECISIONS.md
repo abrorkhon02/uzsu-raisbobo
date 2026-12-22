@@ -617,3 +617,10 @@ Decision: an answer names the sources it rests on, and they are stored with it. 
 Why: the first user test, 2026-12-22. Sources were gone after a reload, and pages the answer did not use were listed.
 Status: built, not released.
 Overrules: none.
+
+### D-084 2026-12-22 An answer promises only what happened
+
+Decision: an answer never names a card that was not posted. A reminder for a team or other people is not set in private: Rais says so and names the group to ask in. Pages of the asker's own country rank first. A page that is not found is never said not to exist, only that it is not among the pages the person may read.
+Why: user test 3, 2026-12-22, answers told people to confirm a card that was not there, set a reminder for the asker alone and called it the team's, sent UK members to German pages and denied pages that exist.
+Status: built, not released.
+Overrules: none.

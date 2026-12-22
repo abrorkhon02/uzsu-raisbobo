@@ -59,11 +59,11 @@ describe('an answer that names a card nobody posted', () => {
   });
 
   it.each([
-    ['The hall is free. Confirm the card to post it here.', 'The hall is free. Nothing is set up yet, no card was posted.'],
-    ['Der Saal ist frei. Bestätige die Karte. Drück auf den Knopf.', 'Der Saal ist frei. Es ist noch nichts eingerichtet, es gibt keine Karte.'],
-    ['Зал свободен. Подтвердите карточку.', 'Зал свободен. Пока ничего не настроено, карточки нет.'],
-    ['Zal bu kun uchun bo‘sh. Kartani tasdiqlang.', 'Zal bu kun uchun bo‘sh. Hali hech narsa sozlanmadi, karta yo‘q.'],
-  ])('replaces the claim when the second answer repeats it: %s', async (claim, shown) => {
+    ['The hall is free.\n\nThe team gets the reminder. Confirm the card to post it here.', 'The hall is free.\n\nNothing is set up yet, no card was posted.'],
+    ['Der Saal ist frei.\n\nBestätige die Karte. Drück auf den Knopf.', 'Der Saal ist frei.\n\nEs ist noch nichts eingerichtet, es gibt keine Karte.'],
+    ['Зал свободен.\n\nПодтвердите карточку.', 'Зал свободен.\n\nПока ничего не настроено, карточки нет.'],
+    ['Zal bu kun uchun bo‘sh.\n\nKartani tasdiqlang.', 'Zal bu kun uchun bo‘sh.\n\nHali hech narsa sozlanmadi, karta yo‘q.'],
+  ])('replaces the paragraph of the claim when the second answer repeats it: %s', async (claim, shown) => {
     h.model.script(text(claim), text(claim));
 
     await h.send(privateText(TG.amina, 'the usual for Friday please'));
@@ -72,12 +72,71 @@ describe('an answer that names a card nobody posted', () => {
     expect(said(TG.amina.id)).toBe(shown);
   });
 
+  it('says it once when several paragraphs claim a card, and keeps the others', async () => {
+    const claim = 'The team gets the reminder. Confirm the card.\n\nThe hall is free.\n\nPress the button below.\n\nBring tea.';
+    h.model.script(text(claim), text(claim));
+
+    await h.send(privateText(TG.amina, 'the usual for Friday please'));
+
+    expect(said(TG.amina.id)).toBe('Nothing is set up yet, no card was posted.\n\nThe hall is free.\n\nBring tea.');
+  });
+
+  it('keeps the details under a summary whose paragraph is replaced', async () => {
+    const claim = 'The team gets it. Confirm the card.\n---details---\nThe hall is booked.';
+    h.model.script(text(claim), text(claim));
+
+    await h.send(privateText(TG.amina, 'the usual for Friday please'));
+
+    expect(said(TG.amina.id)).toContain('Nothing is set up yet, no card was posted.');
+    expect(said(TG.amina.id)).toContain('The hall is booked.');
+    expect(said(TG.amina.id)).not.toContain('The team gets it');
+  });
+
+  it.each(['how do your cards work?', 'wie funktionieren deine Karten?', 'what is that button for?'])('sends the answer back once but never replaces it when asked about them: %s', async (words) => {
+    const answer = 'I post a card. Press its button and the change is made.';
+    h.model.script(text(answer), text(answer));
+
+    await h.send(privateText(TG.amina, words));
+
+    expect(h.model.requests).toHaveLength(2);
+    expect(said(TG.amina.id)).toBe(answer);
+  });
+
+  it.each(['can you do it for Friday?', 'my residence card came, the usual for Friday please'])('still replaces the claim when the person speaks of no card of this kind: %s', async (words) => {
+    h.model.script(text('Press the button below.'), text('Press the button below.'));
+
+    await h.send(privateText(TG.amina, words));
+
+    expect(said(TG.amina.id)).toBe('Nothing is set up yet, no card was posted.');
+  });
+
+  it('lets an answer name the card posted in the same turn', async () => {
+    const beside = 'The hall is free on Friday.\n\nConfirm the card to set the reminder.';
+    h.model.script(tool('set_reminder', { text: 'Send the receipts', due: DUE, target: 'here' }), text(beside));
+
+    await h.send(groupText(TG.amina, GROUP_ID, `${BOT_MENTION} is the hall free, and remind us on Friday at 9`));
+
+    expect(h.model.requests).toHaveLength(2);
+    expect(h.tg.textsTo(GROUP_ID).at(-1)).toBe(beside);
+  });
+
+  it('lets an answer name the button to the own details posted in the same turn', async () => {
+    h = await createHarness({ register: REGISTER, pages: { origin: 'rais.example.org', shortName: 'rais_app' } });
+    h.model.script(tool('open_my_details', {}), text('Press the button below.'));
+
+    await h.send(privateText(TG.amina, 'i want to change my email'));
+
+    expect(h.model.requests).toHaveLength(2);
+    expect(said(TG.amina.id)).toContain('Press the button below.');
+  });
+
   it('says only that there is no card when a private reminder was set in the turn', async () => {
-    h.model.script(tool('set_reminder', { text: 'Send the receipts', due: DUE, target: 'me' }), text('Friday at 9. Confirm the card.'), text('Friday at 9. Confirm the card.'));
+    const claim = 'Friday at 9.\n\nConfirm the card.';
+    h.model.script(tool('set_reminder', { text: 'Send the receipts', due: DUE, target: 'me' }), text(claim), text(claim));
 
     await h.send(privateText(TG.amina, 'remind me on Friday at 9 to send the receipts'));
 
-    expect(said(TG.amina.id)).toBe('Friday at 9. There is no card to confirm.');
+    expect(said(TG.amina.id)).toBe('Friday at 9.\n\nThere is no card to confirm.');
   });
 
   it('lets an answer name the card of an earlier message that still waits', async () => {
@@ -152,7 +211,7 @@ describe('a reminder for a team, asked in private', () => {
     expect(await stored(TG.member.id)).toEqual([]);
   });
 
-  it.each(['Remind me to tell my team about Friday, 9am', 'Set a reminder for 9am to tell them about Friday', 'Erinnere mich Freitag um 9 an das Team'])('is still set for the asker when it is theirs: %s', async (words) => {
+  it.each(['Remind me to tell my team about Friday, 9am', 'Remind me on Friday at 9, then I tell them the room', 'Set a reminder for 9am to tell them about Friday', 'Erinnere mich Freitag um 9 an das Team'])('is still set for the asker when it is theirs: %s', async (words) => {
     const result = await remind(TG.amina, words, 'me');
 
     expect(result.is_error).toBeUndefined();

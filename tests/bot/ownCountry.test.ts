@@ -72,7 +72,7 @@ describe('pages of the asker’s own country', () => {
   });
 
   it('do not outrank the country the question names', async () => {
-    expect(await foundBy(await world([DE_PAGE, UK_PAGE], 'UK'), 'ask for help germany')).toEqual(['de-help', 'uk-help']);
+    expect(await foundBy(await world([DE_PAGE, UK_PAGE], 'UK'), 'ask for help in the tea group germany')).toEqual(['de-help', 'uk-help']);
   });
 
   it('come first among the pages given with the question', async () => {
