@@ -957,6 +957,8 @@ over: two photos with one caption are two questions, and a Telegram turn may sti
 **Separate conversations.** Code: `src/web/conversations.ts`, and in the page
 `conversations.js`, `menu.js` and `thread.js` under `site/chat/assets`.
 
+- The first row of the menu is "Main chat", with the avatar, "Same as in Telegram" and the time of its last message. The chat
+  on screen carries the accent fill in every list, a row under the pointer a grey one.
 - `send`, `history`, `changes`, `react`, `post` and `unload` take an optional
   `conversation` (a UUID in lower case), `upload` and `voice` the header
   `x-conversation`. Without it the call is about the main chat.

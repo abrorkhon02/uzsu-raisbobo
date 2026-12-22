@@ -12,7 +12,7 @@ import { attachMenu, trayDrawing } from './attach.js?v=7c655e803d25';
 import { chatCalls, conversationStore } from './conversations.js?v=f1bed7d9679b';
 import { threadViews } from './thread.js?v=6bae0c670bbb';
 import { announcer, backSteps, pageHold } from './layers.js?v=0c31afa6e647';
-import { DELETE_FAILED, navigation } from './menu.js?v=777bfb020475';
+import { DELETE_FAILED, navigation } from './menu.js?v=2c3c31f92399';
 import { asksElsewhere, byAge, mergeRows, printed, watchChanges } from './sync.js?v=614a4d6f7f8a';
 import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=a2c23c4922a9';
 
@@ -1865,6 +1865,26 @@ function boot() {
   /** The reaction picker that is open, not one on its way out. */
   const openPanel = () => [...msgs.querySelectorAll('.rxp')].find((node) => !node.classList.contains('leaving')) ?? null;
   const pickerOptions = () => [...(openPanel()?.querySelectorAll('.emo-b') ?? [])];
+  /**
+   * With a mouse, an older answer's floating toolbar goes with the picker once an emoji is chosen and is back at the next
+   * hover, so the chip never moves it under the pointer. `spent` names that answer meanwhile.
+   */
+  let spent = null;
+  const toolbarOf = (id) => msgs.querySelector(`.ai[data-id="${id}"]`)?.querySelector('.pick') ?? null;
+  const unspend = () => {
+    if (spent === null) return;
+    toolbarOf(spent)?.classList.remove('spent');
+    spent = null;
+  };
+  const spend = (id) => {
+    const bar = toolbarOf(id);
+    if (bar === null || globalThis.matchMedia?.('(hover:hover) and (pointer:fine)').matches !== true) return;
+    unspend();
+    spent = id;
+    bar.classList.add('spent');
+    // Focus left in the answer would show the toolbar again without a hover.
+    if (bar.parentElement.contains(document.activeElement)) document.activeElement.blur();
+  };
   /** Gives focus back to the React button of an answer, or to the answer when the button is gone. */
   const focusReact = (id) => {
     const back = msgs.querySelector(`[data-action="react"][data-id="${id}"]`) ?? msgs.querySelector(`.ai[data-id="${id}"]`);
@@ -2660,6 +2680,7 @@ function boot() {
     if (screen.msgs.busy) msgs.setAttribute('aria-busy', 'true');
     else msgs.removeAttribute('aria-busy');
     msgs.replaceChildren(...build(screen.msgs.nodes));
+    if (spent !== null) toolbarOf(spent)?.classList.add('spent');
     threads.paint(state);
     if (background) for (const node of msgs.querySelectorAll('.moremenu, .pick.on')) node.classList.add('still');
     player.paint();
@@ -2968,6 +2989,7 @@ function boot() {
     chat.closeSheet();
     chat.closeMenu();
     chat.closePicker();
+    spent = null;
     chat.clearHighlight();
     chat.clearNote();
     entry.draft = text.value;
@@ -3160,7 +3182,12 @@ function boot() {
   // Reader input that scrolls counts on the event itself, before another frame can move the list.
   msgs.addEventListener('wheel', yieldToReader, { passive: true });
   msgs.addEventListener('pointerdown', yieldToReader);
+  msgs.addEventListener('pointerout', (event) => {
+    const bubble = spent === null ? null : event.target.closest?.(`.ai[data-id="${spent}"]`);
+    if (bubble && !bubble.contains(event.relatedTarget)) unspend();
+  });
   document.addEventListener('keydown', (event) => {
+    unspend();
     // With nothing focused the keys still scroll the list; in the composer or the sheet they belong to that field.
     if (SCROLL_KEYS.has(event.key) && (event.target === document.body || msgs.contains(event.target))) yieldToReader();
   });
@@ -3308,6 +3335,7 @@ function boot() {
       const options = pickerOptions();
       (options.find((node) => node.getAttribute('aria-pressed') === 'true') ?? options[0])?.focus({ preventScroll: true });
     } else if (action === 'react-pick') {
+      if (!keyboard) spend(id);
       const inPicker = document.activeElement?.closest?.('.rxp') != null;
       void chat.react(id, target.textContent);
       if (inPicker) focusReact(id);
