@@ -11,6 +11,8 @@ const UNLOAD_LIMIT_MS = 5000;
 const CHECK_LIMIT_MS = 20000;
 const TITLE_CUT = 40;
 const DAY_MS = 24 * 60 * 60 * 1000;
+/** How many of the newest conversations are looked through for a send whose reply was lost. */
+const LOOKED_THROUGH = 3;
 
 let serial = 0;
 
@@ -113,11 +115,36 @@ export function chatCalls(initData, told = () => {}) {
       return reply;
     };
     const nothing = (body) => Promise.resolve({ status: 200, body });
+    /** The conversations already looked through, each as it stood then. */
+    const looked = new Set();
+    /** A first send whose reply was lost may have started the conversation: the listed one that holds it is this one. */
+    const adopt = async () => {
+      const failed = entry.chat?.state.failed;
+      if (!unborn() || failed?.lost !== true) return;
+      const { status, body } = await within(CHECK_LIMIT_MS, '/api/chat/conversations', {});
+      if (status !== 200 || !Array.isArray(body?.conversations)) return;
+      // The rows ahead of a place still to come are the newest ones, and a read of those marks nothing as seen.
+      const before = { at: new Date(Date.now() + DAY_MS).toISOString(), id: Number.MAX_SAFE_INTEGER };
+      for (const item of body.conversations.filter((item) => isConversation(item) && item.kind === entry.kind).slice(0, LOOKED_THROUGH)) {
+        const stood = `${item.id} ${item.at}`;
+        if (looked.has(stood)) continue;
+        const read = await within(CHECK_LIMIT_MS, '/api/chat/history', { conversation: item.id, before });
+        if (!unborn()) return;
+        if (read.status !== 200 || !Array.isArray(read.body?.rows)) continue;
+        looked.add(stood);
+        if (!read.body.rows.some((row) => row.clientId === failed.clientId)) continue;
+        learn(entry, item);
+        return told(entry);
+      }
+    };
     const empty = () => nothing({ rows: [], mark: 'new', answering: false, ...seed() });
     return {
       history: (before) => (unborn() ? empty() : hears(call('/api/chat/history', { ...own(), ...(before === undefined ? {} : { before }) }))),
       news: (from) => (unborn() ? empty() : hears(within(CHECK_LIMIT_MS, '/api/chat/history', { ...own(), from }))),
-      changes: () => (unborn() ? nothing({ mark: 'new' }) : within(CHECK_LIMIT_MS, '/api/chat/changes', own())),
+      changes: async () => {
+        await adopt();
+        return unborn() ? nothing({ mark: 'new' }) : within(CHECK_LIMIT_MS, '/api/chat/changes', own());
+      },
       send: (text, clientId, pageId, reply, files) => hears(call('/api/chat/send', { ...first(), text, clientId, ...page(pageId), ...(reply === undefined ? {} : { reply }), ...(files === undefined ? {} : { files }) })),
       sendVoice: (clientId, pageId, reply) => hears(call('/api/chat/send', { ...first(), voice: true, clientId, ...page(pageId), ...(reply === undefined ? {} : { reply }) })),
       // Uploads wait for an unload, so one that gets no answer ends as a network failure.
@@ -178,7 +205,7 @@ export function conversationStore(calls) {
       if (at > entry.at) entry.at = at;
       entry.unread = told.unread === true && !keep(entry);
     }
-    entries = entries.filter((entry) => entry.removed || entry.id === null || listedIds.has(entry.id) || !before.has(entry.id) || keep(entry) || entry.chat?.state.pending != null);
+    entries = entries.filter((entry) => entry.removed || entry.restoring === true || entry.id === null || listedIds.has(entry.id) || !before.has(entry.id) || keep(entry) || entry.chat?.state.pending != null);
     return true;
   };
 
@@ -250,11 +277,16 @@ export function conversationStore(calls) {
         taken,
         done,
         async undo() {
+          // Back in the menu at once; the server still refuses them until it has restored them.
+          const restoring = (on) => {
+            for (const item of taken) item.restoring = on;
+          };
+          restoring(true);
           mark(false);
-          if (!(await done) || entry.id === null) return true;
-          const { status } = await calls.restore(entry.id);
-          if (status !== 200) mark(true);
-          return status === 200;
+          const kept = !(await done) || entry.id === null || (await calls.restore(entry.id)).status === 200;
+          restoring(false);
+          if (!kept) mark(true);
+          return kept;
         },
       };
     },

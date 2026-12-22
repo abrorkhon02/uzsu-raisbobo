@@ -471,11 +471,16 @@ export function navigation({ root, store, webApp, avatar, ctx, reduced, current,
       words: entry.kind === 'thread' ? 'Thread deleted' : gone.taken.length > 1 ? 'Chat and threads deleted' : 'Chat deleted',
       undo: async () => {
         const back = gone.undo();
-        if (inside) show(here);
-        else listChanged();
+        listChanged();
         draw();
-        if (await back) return;
-        if (inside && current() === here) show(rest);
+        if (await back) {
+          // Back into what was open, unless the reader has gone elsewhere since. A read refused on the way is done again.
+          const at = current();
+          if (inside && !here.removed && at === rest) show(here);
+          else if (goes.includes(at) && at.chat.state.phase === 'failed') void at.chat.load();
+          return;
+        }
+        if (goes.includes(current())) show(rest ?? store.main);
         listChanged();
         setToast(mine);
         notify(UNDO_FAILED);

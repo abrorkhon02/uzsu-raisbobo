@@ -192,7 +192,7 @@ const shownState = (state) => (state.hidden === undefined || state.hidden.length
  * chosen pictures and recordings. `fits(text)` tells whether the composer can take a text back next to what was typed
  * since, `blank()` whether its field is empty.
  */
-export function createChat({ api, newId, now, urls = globalThis.URL, fits = () => true, blank = () => true, held = () => false, sending = () => {}, fileKey }) {
+export function createChat({ api, newId, now, urls = globalThis.URL, fits = () => true, blank = () => true, held = () => false, sending = () => {}, gone = () => false, fileKey }) {
   let state = {
     phase: 'loading',
     rows: [],
@@ -272,6 +272,8 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     const { status, body } = await api.history();
     // A refusal of the answer a thread follows stands, whatever its own history says.
     if (state.phase === 'removed' && state.access !== undefined) return;
+    // A conversation being deleted refuses until it is restored, and is read again when it is next shown.
+    if ((status === 403 || isRemoved(status, body)) && gone()) return set({ phase: 'failed', busy: false });
     if (status === 403) return set({ phase: 'blocked' });
     if (isRemoved(status, body)) return set({ phase: 'removed' });
     if (status !== 200 || body === null || !Array.isArray(body.rows)) return set({ phase: 'failed', busy: status === 503 });
@@ -334,9 +336,9 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
 
   /** Locks the chat on the server's refusal of a reader who lost access; says whether `status` was one. */
   const locks = ({ status, body }) => {
-    if (status === 403) set({ phase: 'blocked', pending: null });
-    else if (isRemoved(status, body)) set({ phase: 'removed', pending: null });
-    return status === 403 || isRemoved(status, body);
+    const refused = status === 403 || isRemoved(status, body);
+    if (refused && !gone()) set({ phase: status === 403 ? 'blocked' : 'removed', pending: null });
+    return refused;
   };
 
   /** Whether merging now would disturb the reader, or a call under way whose result the rows still lack. */
@@ -442,7 +444,7 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
       if (!uploadRuns()) tell('done');
       return;
     }
-    if (status === 403) {
+    if (status === 403 && !gone()) {
       file.status = 'gone';
       return set({ phase: 'blocked', pending: null });
     }
@@ -559,7 +561,7 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     const fileIds = files.map((file) => file.fileId);
     const voice = state.pending?.voice;
     /** Keeps the question in the thread as one to retry. */
-    const fail = (patch = {}) => set({ pending: null, failed: { clientId, text, localId, ...(pageId === undefined ? {} : { pageId }), ...(reply === undefined ? {} : { reply }) }, ...patch }, 'end');
+    const fail = (patch = {}, lost = false) => set({ pending: null, failed: { clientId, text, localId, ...(pageId === undefined ? {} : { pageId }), ...(reply === undefined ? {} : { reply }), ...(lost ? { lost } : {}) }, ...patch }, 'end');
     let status;
     let body;
     if (voice === undefined) ({ status, body } = await api.send(text, clientId, pageId, reply, ...(fileIds.length > 0 ? [fileIds] : [])));
@@ -573,6 +575,8 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
       }
       ({ status, body } = result);
     }
+    // Refused because the conversation is being deleted: the question stays, to be sent again once it is restored.
+    if ((status === 403 || isRemoved(status, body)) && gone()) return fail();
     if (isRemoved(status, body)) return set({ phase: 'removed', pending: null });
     if (files.length > 0 && body !== null && typeof body === 'object') {
       if (status === 410 && body.state === 'files_gone') return filesGone();
@@ -606,7 +610,8 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
       return withdraw({ back: files, limit: true, note: { kind: 'info', text: LIMIT_NOTE }, reply: state.reply });
     }
     const ok = status === 200 && body !== null && typeof body === 'object' && body.question !== null && typeof body.question === 'object' && Number.isSafeInteger(body.question.id) && typeof body.question.at === 'string';
-    if (!ok) return fail();
+    // With no reply, or a server that broke while answering, the question may be stored all the same.
+    if (!ok) return fail({}, status === 0 || status >= 500);
     const reaction = REACTIONS.has(body.question.reaction) ? { reaction: body.question.reaction } : {};
     const answered = isRow({ ...body.answer, role: 'rais' });
     // A check may have read this send already, after a lost reply or on a retry: its rows never show twice.
@@ -2504,8 +2509,12 @@ function boot() {
     const hadModalFocus = layer.contains(document.activeElement);
     // A list that is still walking down an answer counts as being at its end.
     const before = { top: msgs.scrollTop, height: msgs.scrollHeight, atEnd: follow !== null || nearEnd() };
+    // A thread's older messages come in under its answer, so the height they add says nothing about the reader's place:
+    // an answer in view stays where it is, else the first message in view does.
+    const older = inThread && state.anchor === 'top';
+    const answerInView = older && msgs.querySelector('.ans')?.getBoundingClientRect().bottom > msgs.getBoundingClientRect().top;
     // Rows above the reader may come or go with news from elsewhere: the first one in view that stays keeps its place.
-    const inView = background && !before.atEnd ? rowPlaces().filter(({ bottom }) => bottom > msgs.scrollTop) : [];
+    const inView = (background && !before.atEnd) || (older && !answerInView) ? rowPlaces().filter(({ bottom }) => bottom > msgs.scrollTop) : [];
     root.classList.toggle('thinking', screen.thinking);
     root.classList.toggle('gate', screen.gate);
     root.classList.toggle('blocked', state.phase === 'blocked');
@@ -2620,7 +2629,7 @@ function boot() {
     const walk = reveal !== null && before.atEnd && msgs.scrollHeight - msgs.clientHeight > before.top + 1;
     if (holdForAnswer || walk) msgs.scrollTop = before.top;
     else if (state.anchor === 'end' || (state.anchor === 'keep' && before.atEnd)) msgs.scrollTop = msgs.scrollHeight;
-    else if (state.anchor === 'top') msgs.scrollTop = before.top + (msgs.scrollHeight - before.height);
+    else if (state.anchor === 'top' && !inThread) msgs.scrollTop = before.top + (msgs.scrollHeight - before.height);
     else msgs.scrollTop = before.top;
     threads.place(state);
     if (holdForAnswer) unread = true;
@@ -2723,8 +2732,13 @@ function boot() {
     if (atEnd) msgs.scrollTop = msgs.scrollHeight;
     syncEnd();
   };
+  /** A new conversation whose first reply was lost is looked for, so that it is not listed a second time. */
+  const seek = (item) => {
+    if (!item.main && item.id === null && item.chat?.state.failed?.lost === true) void item.chat.sync();
+  };
   const refreshList = () =>
     void store.refresh((item) => item === entry).then(() => {
+      store.all().forEach(seek);
       menu?.draw();
       redrawLines();
     });
@@ -2764,13 +2778,17 @@ function boot() {
     // A chat that is not on screen has its typed text kept on its entry.
     const field = () => (item === entry ? text : { value: item.draft });
     const seed = () => ({ limit: store.main.chat.state.limit, details: store.main.chat.state.details });
-    const made = createChat({ api: calls.forEntry(item, seed), newId, now: () => new Date(), fits: (value) => joined(field(), value) !== null, blank: () => field().value.trim() === '', held: () => hidden() || selecting(), sending: () => menu?.settle(), fileKey: () => (fileKeys += 1) });
+    const made = createChat({ api: calls.forEntry(item, seed), newId, now: () => new Date(), fits: (value) => joined(field(), value) !== null, blank: () => field().value.trim() === '', held: () => hidden() || selecting(), sending: () => menu?.settle(), gone: () => item.removed || item.restoring === true, fileKey: () => (fileKeys += 1) });
     item.chat = made;
     made.subscribe((state) => {
       if (item.kind === 'thread') follows(item, state);
       settleFollowUp(item, state);
       keepWaiting(item);
       stamp(item, state);
+      if (state.failed !== item.failure) {
+        item.failure = state.failed;
+        seek(item);
+      }
       if (item === entry) render(state);
       else if (threads.awaits(item)) redraw();
       menu?.draw();

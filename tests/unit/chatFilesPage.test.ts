@@ -911,6 +911,32 @@ describe('chat files: the files of a question count towards the limits', () => {
   });
 });
 
+describe('chat files: a chat deleted while a file goes up', () => {
+  it('is whole again after Undo when the server refused the file', async () => {
+    const budget = { id: 'c1', kind: 'chat', title: 'Budget', at: '2026-03-10T09:00:00.000Z' };
+    const page = await open({
+      replies: {
+        '/api/chat/history': [ok({ rows: ROWS })],
+        '/api/chat/unload': [UNLOADED],
+        '/api/chat/conversations': [ok({ conversations: [budget] })],
+        '/api/chat/delete': [ok()],
+        '/api/chat/restore': [ok()],
+      },
+    });
+    await page.click(page.byId('menubtn'));
+    await page.click(page.find('[data-nav="open"]', page.find('.trow', page.byId('drawer'))));
+    await choose(page, png('plan.png'));
+    await page.click(page.find('[data-nav="titlemenu"]', page.byId('chattl')));
+    await page.click(page.find('[data-nav="delete"]', page.byId('navpop')));
+
+    await answer(0, 403, { state: 'not_available' });
+    await page.click(page.find('[data-nav="undo"]', page.byId('toastw')));
+
+    expect(page.byId('chattl').textContent).toBe('Budget');
+    expect([mine(page).length, page.byId('text').disabled]).toEqual([1, false]);
+  });
+});
+
 describe('chat files: after the send', () => {
   const ready = async (send: Reply[], text = 'Read it') => {
     const page = await open({ send });

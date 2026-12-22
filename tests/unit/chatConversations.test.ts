@@ -989,3 +989,273 @@ describe('a server too busy to answer', () => {
     expect(messages(page).at(-1)).toContain('Ten euros.');
   });
 });
+
+/** The stored chats Budget and Venue on a server that refuses a deleted one until its restore is answered. */
+function deletable() {
+  const server = world([chatOf('c1', 'Budget', '2026-03-10T09:00:00.000Z'), chatOf('c2', 'Venue', '2026-03-10T08:00:00.000Z')], {
+    c1: [row(3, 'user', 'What is the budget?'), row(4, 'rais', 'It is 400 euros.')],
+    c2: [row(5, 'user', 'Which hall?'), row(6, 'rais', 'The blue one.')],
+  });
+  const gone = new Set<string>();
+  const refused: Reply = { status: 403, body: { state: 'not_available' } };
+  const history = server.history;
+  server.history = (body) => (gone.has(body.conversation as string) ? refused : history(body));
+  server.list = () => ok({ conversations: server.conversations.filter((item) => !gone.has(item.id)) });
+  server.serve['/api/chat/changes'] = (body) => (gone.has(body.conversation as string) ? refused : ok({ mark: 'm' }));
+  server.serve['/api/chat/delete'] = (body) => {
+    gone.add(body.conversation as string);
+    return ok();
+  };
+  let waiting: { id: string; answer: ReturnType<typeof held> } | null = null;
+  server.serve['/api/chat/restore'] = (body) => {
+    waiting = { id: body.conversation as string, answer: held() };
+    return waiting.answer.reply;
+  };
+  /** Answers the restore under way. */
+  const restored = async (reply: Reply = ok()): Promise<void> => {
+    if (reply.status === 200) gone.delete(waiting!.id);
+    await waiting!.answer.finish(reply);
+  };
+  return Object.assign(server, { restored, refused });
+}
+
+const undoDelete = (page: Page) => page.click(page.find('[data-nav="undo"]', page.byId('toastw')));
+const retries = (page: Page) => page.byId('msgs').querySelectorAll('[data-action="retry"]').length;
+
+describe('Undo of a deleted chat', () => {
+  it('brings the reader back into the chat that was open once the server has restored it', async () => {
+    const server = deletable();
+    const page = await open(server);
+    await goTo(page, 'Budget');
+    await titleAction(page, 'delete');
+
+    await undoDelete(page);
+    expect(header(page)).toBe('Rais');
+    await server.restored();
+
+    expect(header(page)).toBe('Budget');
+    expect(asked(page)).toEqual(['What is the budget?']);
+    expect(field(page).disabled).toBe(false);
+  });
+
+  it('keeps a question refused while its chat was deleted, to be sent again', async () => {
+    const server = deletable();
+    const running = held();
+    server.send = () => running.reply;
+    const page = await open(server);
+    await goTo(page, 'Budget');
+    await ask(page, 'And the fees?');
+    await titleAction(page, 'delete');
+
+    await running.finish(server.refused);
+    await undoDelete(page);
+    await server.restored();
+
+    expect([header(page), asked(page), retries(page)]).toEqual(['Budget', ['What is the budget?', 'And the fees?'], 1]);
+    server.send = () => stored(20, 'Ten euros.');
+    await page.click(page.find('[data-action="retry"]', page.byId('msgs')));
+    expect(messages(page).at(-1)).toContain('Ten euros.');
+  });
+
+  it('leaves the reader where they are when another chat was deleted and brought back', async () => {
+    const server = deletable();
+    const running = held();
+    server.send = () => running.reply;
+    const page = await open(server);
+    await goTo(page, 'Budget');
+    await ask(page, 'And the fees?');
+    await goToMain(page);
+    await openMenu(page);
+    await rowAction(page, 'Budget', 'delete');
+    await closeMenu(page);
+
+    await running.finish(server.refused);
+    await undoDelete(page);
+    await server.restored();
+
+    expect(header(page)).toBe('Rais');
+    await goTo(page, 'Budget');
+    expect([asked(page), retries(page), field(page).disabled]).toEqual([['What is the budget?', 'And the fees?'], 1, false]);
+  });
+
+  it('keeps a chat in the menu when the list is read while its restore is under way', async () => {
+    const server = deletable();
+    const page = await open(server);
+    await openMenu(page);
+    await rowAction(page, 'Venue', 'delete');
+    await closeMenu(page);
+    await undoDelete(page);
+
+    await openMenu(page);
+
+    expect(rowTitles(page)).toEqual(['Budget', 'Venue']);
+  });
+
+  it('reads a chat opened before its restore was answered once it is restored', async () => {
+    const server = deletable();
+    const page = await open(server);
+    await openMenu(page);
+    await rowAction(page, 'Venue', 'delete');
+    await closeMenu(page);
+    await undoDelete(page);
+
+    await goTo(page, 'Venue');
+    await server.restored();
+
+    expect([header(page), asked(page), field(page).disabled]).toEqual(['Venue', ['Which hall?'], false]);
+  });
+
+  it('keeps the reader in a chat whose check was refused before its restore was answered', async () => {
+    const server = deletable();
+    const page = await open(server);
+    await goTo(page, 'Venue');
+    await goToMain(page);
+    await openMenu(page);
+    await rowAction(page, 'Venue', 'delete');
+    await closeMenu(page);
+    await undoDelete(page);
+
+    await goTo(page, 'Venue');
+
+    expect([header(page), asked(page), field(page).disabled]).toEqual(['Venue', ['Which hall?'], false]);
+  });
+
+  it('leaves a chat that could not be restored, also when the reader opened it meanwhile', async () => {
+    const server = deletable();
+    const page = await open(server);
+    await openMenu(page);
+    await rowAction(page, 'Venue', 'delete');
+    await closeMenu(page);
+    await undoDelete(page);
+    await goTo(page, 'Venue');
+
+    await server.restored(DOWN);
+
+    expect([header(page), toast(page)]).toEqual(['Rais', 'Chat deleted']);
+  });
+
+  it('does not open a chat that was deleted again before its restore was answered', async () => {
+    const server = deletable();
+    const page = await open(server);
+    await goTo(page, 'Budget');
+    await titleAction(page, 'delete');
+    await undoDelete(page);
+    await openMenu(page);
+    await rowAction(page, 'Budget', 'delete');
+    await closeMenu(page);
+
+    await server.restored();
+
+    expect(header(page)).toBe('Rais');
+  });
+});
+
+describe('a new chat whose first reply is lost', () => {
+  const fair = chatOf('n1', 'Plan for the fair', '2026-03-10T12:00:00.000Z');
+  const venue = chatOf('c2', 'Venue', '2026-03-10T12:05:00.000Z', { unread: true });
+
+  /** A server that stores the first question and its answer, and marks a chat seen when its newest rows are read. */
+  function lossy(others: Told[] = []) {
+    const server = world([...others], { c2: [row(5, 'user', 'Which hall?'), row(6, 'rais', 'The blue one.')] });
+    const history = server.history;
+    server.history = (body) => {
+      const conversation = server.conversations.find((item) => item.id === body.conversation);
+      if (conversation !== undefined && body.before === undefined) conversation.unread = false;
+      return history(body);
+    };
+    const running = held();
+    server.send = () => running.reply;
+    /** The question is stored with its answer, and the reply to the page is lost. */
+    const lose = async (page: Page, list?: () => Reply): Promise<void> => {
+      const { clientId } = bodies(page, SEND)[0]!;
+      server.rows.n1 = [row(20, 'user', 'Help me plan the fair'), row(21, 'rais', 'Start with the hall.')].map((item) => ({ ...item, clientId }));
+      server.conversations = [...server.conversations, fair];
+      if (list !== undefined) server.list = list;
+      await running.finish(DOWN);
+    };
+    return Object.assign(server, { lose, running });
+  }
+  const start = async (page: Page) => {
+    await newChat(page);
+    await ask(page, 'Help me plan the fair');
+  };
+  const listed = async (page: Page): Promise<string[]> => {
+    await openMenu(page);
+    // The look through the newest chats takes a few calls of its own.
+    await flush();
+    return rowTitles(page);
+  };
+
+  it('shows the answer in one chat of one row', async () => {
+    const server = lossy();
+    const page = await open(server);
+    await start(page);
+
+    await server.lose(page);
+
+    expect([header(page), asked(page), retries(page)]).toEqual(['Plan for the fair', ['Help me plan the fair'], 0]);
+    expect(messages(page).at(-1)).toContain('Start with the hall.');
+    expect(await listed(page)).toEqual(['Plan for the fair']);
+  });
+
+  it('is marked as answered, and listed once, when the reader is elsewhere as the reply is lost', async () => {
+    const server = lossy();
+    const page = await open(server);
+    await start(page);
+    await goToMain(page);
+
+    await server.lose(page);
+    await flush();
+
+    expect(menuName(page)).toBe('Chats, new replies');
+    expect(await listed(page)).toEqual(['Plan for the fair']);
+  });
+
+  it('is looked for again when the menu is opened, after a list that could not be read', async () => {
+    const server = lossy();
+    const page = await open(server);
+    await start(page);
+    await goToMain(page);
+    const list = server.list;
+    await server.lose(page, () => DOWN);
+    server.list = list;
+
+    expect(await listed(page)).toEqual(['Plan for the fair']);
+  });
+
+  it('leaves the other chats it looked through marked as new', async () => {
+    const server = lossy([{ ...venue }]);
+    const page = await open(server);
+    await start(page);
+
+    await server.lose(page);
+    await openMenu(page);
+
+    expect([header(page), newMarks(page)]).toEqual(['Plan for the fair', ['Venue']]);
+  });
+
+  it('reads a chat that does not hold the question once, however long it waits', async () => {
+    const server = lossy([{ ...venue }]);
+    const page = await open(server);
+    await start(page);
+
+    // Nothing was stored.
+    await server.running.finish(DOWN);
+    await vi.advanceTimersByTimeAsync(20_000);
+
+    expect(bodies(page, HISTORY).filter((body) => body.conversation === 'c2')).toHaveLength(1);
+    expect(retries(page)).toBe(1);
+  });
+
+  it('asks the server for no list after a question it refused', async () => {
+    const server = lossy();
+    const page = await open(server);
+    await start(page);
+    const before = bodies(page, LIST).length;
+
+    await server.running.finish({ status: 429, body: { state: 'limited' } });
+    await vi.advanceTimersByTimeAsync(8000);
+
+    expect(bodies(page, LIST)).toHaveLength(before);
+  });
+});

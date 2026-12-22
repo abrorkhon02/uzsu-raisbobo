@@ -318,6 +318,40 @@ describe('a thread as a view in its chat', () => {
     expect(menuTitles(page)).not.toContain('Seats');
   });
 
+  it('brings the reader back into a deleted thread once the server has restored it', async () => {
+    const server = world([venue]);
+    let deleted = false;
+    let restored!: () => void;
+    const refused: Reply = { status: 403, body: { state: 'not_available' } };
+    const history = server.history;
+    server.history = (body) => (deleted && body.conversation === 't1' ? refused : history(body));
+    server.serve['/api/chat/changes'] = (body) => (deleted && body.conversation === 't1' ? refused : ok({ mark: server.mark }));
+    server.serve['/api/chat/delete'] = () => {
+      deleted = true;
+      return ok();
+    };
+    server.serve['/api/chat/restore'] = () =>
+      new Promise<Reply>((resolve) => {
+        restored = () => {
+          deleted = false;
+          resolve(ok());
+        };
+      });
+    const page = await open(server);
+    await openLine(page);
+    await page.click(page.byId('thdots'));
+    await page.click(page.find('[data-nav="delete"]', page.byId('navpop')));
+    await wait(400);
+
+    await page.click(page.find('[data-nav="undo"]', page.byId('toastw')));
+    expect(way(page)?.getAttribute('aria-label') ?? null).toBeNull();
+    restored();
+    await wait(400);
+
+    expect(way(page)?.getAttribute('aria-label')).toBe('Thread, back to Rais');
+    expect(shown(page)).toEqual(['How many seats?', 'One hundred and twenty.']);
+  });
+
   it('keeps the end of the chat clear of the Undo offer after its thread is deleted from the thread', async () => {
     const observers: Array<() => void> = [];
     vi.stubGlobal(
@@ -589,6 +623,77 @@ describe('a thread as a view in its chat', () => {
     await enter(page, page.find('[data-action="thread-start"][data-id="4"]', msgs(page)));
 
     expect(page.doc.activeElement.id).toBe('text');
+  });
+});
+
+describe('a new thread whose first reply is lost', () => {
+  it('shows its answer in one thread of one row', async () => {
+    const server = world();
+    server.send = (body) => {
+      server.rows.n1 = [row(30, 'user', 'Who books lunch?'), row(31, 'rais', 'Malika books it.')].map((item) => ({ ...item, clientId: body.clientId }));
+      server.conversations = [{ id: 'n1', kind: 'thread', title: 'Lunch', at: '2026-03-10T12:00:00.000Z', pageId: PAGE, messageId: 2, messages: 2 }];
+      return { status: 0, body: null };
+    };
+    const page = await open(server);
+    await page.click(fullAnswer(page, 2));
+
+    await ask(page, 'Who books lunch?');
+
+    expect(shown(page)).toEqual(['Who books lunch?', 'Malika books it.']);
+    await page.click(page.byId('menubtn'));
+    expect(menuTitles(page)).toEqual(['Lunch']);
+  });
+});
+
+describe('older messages in a thread', () => {
+  /** A thread of 60 messages under an answer `answerHeight` high; each other block of the list is 200 high. */
+  async function long(answerHeight: number) {
+    const stored = Array.from({ length: 60 }, (_, at) => row(101 + at, at % 2 === 0 ? 'user' : 'rais', `Message ${101 + at}`));
+    const server = world([{ ...venue, messages: 60 }], { t1: stored });
+    const history = server.history;
+    // As the server does it: the newest 50, or the 50 ahead of `before`.
+    server.history = (body) => {
+      const reply = history(body);
+      if (body.conversation !== 't1') return reply;
+      const read = reply.body as { rows: Row[] };
+      return ok({ ...read, rows: read.rows.slice(-50) });
+    };
+    const page = await open(server);
+    const list = msgs(page);
+    const heightOf = (node: FakeElement): number => (node.classList.contains('ans') ? answerHeight : 200);
+    const blocks = () => list.childNodes as FakeElement[];
+    const topOf = (node: FakeElement): number => blocks().slice(0, blocks().findIndex((block) => block.contains(node))).reduce((sum, block) => sum + heightOf(block), 0) - list.scrollTop;
+    vi.spyOn(Object.getPrototypeOf(list) as FakeElement, 'getBoundingClientRect').mockImplementation(function (this: FakeElement) {
+      const top = this === list ? 0 : topOf(this);
+      const height = this === list ? 500 : heightOf(this);
+      return { top, bottom: top + height, left: 0, right: 0, width: 0, height };
+    });
+    list.measure = () => blocks().reduce((sum, block) => sum + heightOf(block), 0);
+    await openLine(page);
+    return { page, list, topOf: (id: number) => topOf(list.querySelector(`[data-id="${id}"]`)!) };
+  }
+
+  it('leaves a reader of the answer where they are when older messages arrive under it', async () => {
+    const { page, list } = await long(3000);
+
+    list.scrollTop = 100;
+    fire(list, 'scroll');
+    await flush();
+
+    expect(shown(page)).toHaveLength(60);
+    expect(list.scrollTop).toBe(100);
+  });
+
+  it('keeps the first message in view at its place once the answer has scrolled away', async () => {
+    const { page, list, topOf } = await long(40);
+    list.scrollTop = 100;
+    const before = topOf(111);
+
+    fire(list, 'scroll');
+    await flush();
+
+    expect(shown(page)).toHaveLength(60);
+    expect([before, topOf(111)]).toEqual([140, 140]);
   });
 });
 
