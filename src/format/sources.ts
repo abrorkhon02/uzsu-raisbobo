@@ -2,7 +2,6 @@ import type { StoredSource } from '../store/types';
 import { MAX_SOURCES, sourceLabel, type AnswerSource, type AnswerTier } from './answer';
 import { holdsLink, linkAllowed, type LinkPolicy } from './links';
 import { notionPageOnWeb } from '../notion/link';
-import { safeUrl } from '../reminders/html';
 import { truncate } from '../text';
 
 // The one owner of which sources an answer lists: the marker line the model names them with, the choice stored with the
@@ -142,7 +141,7 @@ const MAX_TITLE_CHARS = 200;
  * reader's rights could be checked for, is left out.
  */
 export const chosenSources = (sources: readonly AnswerSource[], policy: LinkPolicy): AnswerSource[] =>
-  sources.filter(({ url, web, pageId }) => (web === true || pageId !== undefined) && safeUrl(url) !== null && linkAllowed(url, policy));
+  sources.filter(({ url, web, pageId }) => (web === true || pageId !== undefined) && linkAllowed(url, policy));
 
 /** The chosen sources as the answer's row keeps them. */
 export const storedSources = (sources: readonly AnswerSource[]): StoredSource[] =>
@@ -183,7 +182,7 @@ export function parseStoredSources(value: unknown): StoredSource[] {
   return value.flatMap((entry: unknown) => {
     if (typeof entry !== 'object' || entry === null) return [];
     const { title, url, pageId } = entry as Record<string, unknown>;
-    if (typeof title !== 'string' || typeof url !== 'string' || safeUrl(url) === null) return [];
+    if (typeof title !== 'string' || typeof url !== 'string' || !/^https?:\/\//i.test(url) || !URL.canParse(url)) return [];
     if (pageId === undefined) return [{ title, url }];
     return typeof pageId === 'string' ? [{ title, url, pageId }] : [];
   });

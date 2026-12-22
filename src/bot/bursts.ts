@@ -1,8 +1,11 @@
 import type { Message } from 'grammy/types';
+import { isForwarded } from './attachments';
 import type { BotContext } from './context';
 
 /** How long a burst must be quiet, with no new message, before it is answered. */
 export const BURST_QUIET_MS = 1500;
+/** The same for a burst that holds only forwards: the question about them is still being typed. */
+export const BURST_FORWARDS_QUIET_MS = 5000;
 /** The longest a burst keeps collecting, counted from its first message. */
 export const BURST_MAX_MS = 10_000;
 /** Most files (photos, documents, recordings) of one burst handed to the model; the rest are dropped. */
@@ -84,6 +87,11 @@ export class BurstCollector {
     return this.pending.has(key);
   }
 
+  /** Whether the burst pending for `key` holds the message `messageId`. */
+  holds(key: string, messageId: number): boolean {
+    return this.pending.get(key)?.parts.some((part) => part.message.message_id === messageId) ?? false;
+  }
+
   /** Runs every pending burst at once, as at shutdown, when no timer may be waited for. */
   flushAll(): void {
     for (const [key, burst] of [...this.pending]) this.run(key, burst);
@@ -92,7 +100,8 @@ export class BurstCollector {
   private push(key: string, burst: Pending, part: BurstPart): void {
     burst.parts.push(part);
     clearTimeout(burst.quiet);
-    burst.quiet = setTimeout(() => this.run(key, burst), BURST_QUIET_MS);
+    const onlyForwards = burst.parts.every((each) => isForwarded(each.message));
+    burst.quiet = setTimeout(() => this.run(key, burst), onlyForwards ? BURST_FORWARDS_QUIET_MS : BURST_QUIET_MS);
   }
 
   private open(key: string): Pending {

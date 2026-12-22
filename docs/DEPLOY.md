@@ -394,6 +394,7 @@ On the workstation, from the repository, for a tagged commit:
 git fetch --tags
 rm -rf /tmp/raisbobo-release && mkdir /tmp/raisbobo-release
 git archive <tag> | tar -x -C /tmp/raisbobo-release
+test ! -e /tmp/raisbobo-release/lab || exit 1
 git rev-parse <tag>^{commit} > /tmp/raisbobo-release/.release-commit
 rsync -rlptv --delete \
   --exclude .env \
@@ -409,6 +410,8 @@ rsync -rlptv --delete \
   --exclude config/google-oauth.json \
   /tmp/raisbobo-release/ <host>:/home/raisbobo/app
 ```
+
+The test lab (`docs/LAB.md`) never goes to the server: `.gitattributes` keeps `lab/` out of `git archive`, and the `test` line fails when it is there anyway. Stop the release in that case.
 
 Notes on the `rsync` call:
 

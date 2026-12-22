@@ -165,6 +165,12 @@ export function mayManage(meeting: CalendarMeeting, telegramUserId: number, exec
   return exec || meeting.creatorTelegramId === telegramUserId;
 }
 
+/** Whether one of the attendees Google holds is invited under `email`, compared case-insensitively. */
+export function invitedAs(event: Pick<EventSnapshot, 'attendees'>, email: string): boolean {
+  const own = email.toLowerCase();
+  return event.attendees.some((attendee) => attendee.email.toLowerCase() === own);
+}
+
 /** The meeting a person named: by full or short id, else by part of its title. */
 export function findMeeting(meetings: readonly CalendarMeeting[], wanted: string): { match: CalendarMeeting } | { matches: CalendarMeeting[] } {
   const text = wanted.trim().toLowerCase();

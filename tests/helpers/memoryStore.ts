@@ -89,6 +89,12 @@ function withoutQuote({ reply: _reply, quoteRank: _rank, ...row }: ChatMessageRe
   return row;
 }
 
+/** The state of the action a card row belongs to, while the action is kept. */
+function cardStateOf(actions: Iterable<PendingAction>, message: { chatId: number; messageId: number }): { cardState?: PendingAction['state'] } {
+  for (const action of actions) if (action.chatId === message.chatId && action.cardMessageId === message.messageId) return { cardState: action.state };
+  return {};
+}
+
 /** In-memory Store with the same rules as the database. */
 export class MemoryStore extends MemoryReminderStore implements Store {
   readonly pending = new Map<string, PendingAction>();
@@ -767,6 +773,7 @@ export class MemoryStore extends MemoryReminderStore implements Store {
         text: message.text,
         bot: answer !== undefined,
         card: answer?.card ?? false,
+        ...(answer?.card === true ? cardStateOf(this.pending.values(), message) : {}),
         ...(answer?.pageId === undefined ? {} : { pageId: answer.pageId }),
         ...(answer === undefined ? {} : { rank: answer.rank }),
         ...(answer?.sources === undefined || answer.sources.length === 0 ? {} : { sources: answer.sources.map((source) => ({ ...source })) }),

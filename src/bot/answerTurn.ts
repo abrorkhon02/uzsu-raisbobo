@@ -385,6 +385,7 @@ async function modelAnswer(
   const policy: LinkPolicy = {
     telegram: withBotUsername(deps.linkTargets, deps.botUsername?.()),
     asker: input.text,
+    open: true,
     turnUrls: reply.turnUrls,
     ...(reply.pointedUrls === undefined ? {} : { pointedUrls: reply.pointedUrls }),
     ...(register ? { register } : {}),

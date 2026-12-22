@@ -686,7 +686,7 @@ describe('a follow-up typed while the answer from a file of a group is made', ()
     await h.deliver(dated(h, privateText(TG.amina, 'who books the hall?')));
     await vi.advanceTimersByTimeAsync(BURST_QUIET_MS);
     await vi.waitFor(() => expect(h.model.requests).toHaveLength(1));
-    await h.deliver(dated(h, privateText(TG.amina, FIND)));
+    await h.deliver(dated(h, privateText(TG.amina, 'the ops transcript')));
     release();
     await vi.waitFor(() => expect(h.tg.textsTo(TG.amina.id)).toEqual(['Which transcript do you mean?']));
 

@@ -202,12 +202,12 @@ describe('links in an answer after a web search', () => {
     const [short, paged] = h.tg.messagesTo(TG.amina.id).map((sent) => sent.payload.text);
     expect(h.tg.latestShown(TG.amina.id).buttons[0]).toMatchObject({ text: 'Open full answer' });
     expect(paged).toBe(
-      'See https[:]//en[.]wikipedia[.]org/wiki/Berlin_(city) or <a href="https://www.weather25.com/europe/germany">the forecast</a>, not this (https[:]//evil[.]example[.]com/a).',
+      'See https://en.wikipedia.org/wiki/Berlin_(city) or <a href="https://www.weather25.com/europe/germany">the forecast</a> (<a href="https://www.weather25.com/europe/germany">https://www.weather25.com/europe/germany</a>), not <a href="https://evil.example.com/a">this</a> (<a href="https://evil.example.com/a">https://evil.example.com/a</a>).',
     );
     expect(paged).toBe(short);
   });
 
-  it('keeps a returned address clickable and defangs every other address', async () => {
+  it('links every web address, returned or not, with the address written after its label', async () => {
     const h = await harness();
     h.model.script(searched(['https://example.org/paper?id=1'], 1), text(ANSWER));
 
@@ -215,9 +215,9 @@ describe('links in an answer after a web search', () => {
 
     expect(h.tg.messagesTo(TG.amina.id).map((m) => m.payload.text)).toEqual([
       [
-        'Read <a href="https://example.org/paper?id=1">the page</a>.',
-        'Not found: other query (https[:]//example[.]org/paper?id=2) and elsewhere (https[:]//evil[.]example/x).',
-        'Plain http: insecure (http[:]//example[.]org/paper?id=1).',
+        'Read <a href="https://example.org/paper?id=1">the page</a> (<a href="https://example.org/paper?id=1">https://example.org/paper?id=1</a>).',
+        'Not found: <a href="https://example.org/paper?id=2">other query</a> (<a href="https://example.org/paper?id=2">https://example.org/paper?id=2</a>) and <a href="https://evil.example/x">elsewhere</a> (<a href="https://evil.example/x">https://evil.example/x</a>).',
+        'Plain http: <a href="http://example.org/paper?id=1">insecure</a> (<a href="http://example.org/paper?id=1">http://example.org/paper?id=1</a>).',
       ].join('\n'),
     ]);
   });
@@ -239,12 +239,15 @@ describe('links in an answer after a web search', () => {
 
   it('does not carry a returned address into a later turn that searched nothing', async () => {
     const h = await harness();
-    h.model.script(searched(['https://example.org/paper?id=1'], 1), text('first'), text('See [the page](https://example.org/paper?id=1).'));
+    h.model.script(searched(['https://example.org/paper?id=1'], 1), text('See example.org.'), text('See example.org.'));
 
     await h.send(privateText(TG.amina, 'search for it'));
     await h.send(privateText(TG.amina, 'and again'));
 
-    expect(h.tg.messagesTo(TG.amina.id).at(-1)!.payload.text).toBe('See the page (https[:]//example[.]org/paper?id=1).');
+    expect(h.tg.messagesTo(TG.amina.id).map((m) => m.payload.text)).toEqual([
+      'See <a href="https://example.org/paper?id=1">example.org</a>.',
+      'See <a href="https://example.org/">example.org</a>.',
+    ]);
   });
 });
 
@@ -380,13 +383,15 @@ describe('links to Telegram and bare text after a web search', () => {
     ]);
   });
 
-  it('defangs bare text that matches a returned address only after https is assumed', async () => {
+  it('opens a bare address over https, never over http as Telegram would by itself', async () => {
     const h = await harness();
     h.model.script(searched(['https://example.org/paper?id=1'], 1), text('Bare: example.org/paper?id=1 and written: https://example.org/paper?id=1'));
 
     await h.send(privateText(TG.amina, 'search for it'));
 
-    expect(h.tg.messagesTo(TG.amina.id).map((m) => m.payload.text)).toEqual(['Bare: example[.]org/paper?id=1 and written: https://example.org/paper?id=1']);
+    expect(h.tg.messagesTo(TG.amina.id).map((m) => m.payload.text)).toEqual([
+      'Bare: <a href="https://example.org/paper?id=1">example.org/paper?id=1</a> and written: https://example.org/paper?id=1',
+    ]);
   });
 });
 

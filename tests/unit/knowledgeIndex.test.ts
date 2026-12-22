@@ -90,6 +90,36 @@ describe('KnowledgeIndex', () => {
     expect(ids('Germany structure')[0]).toBe('de-structure');
   });
 
+  it('finds the page by the topic words of a question, by another form of a word and by a related word', () => {
+    const built = index([
+      knowledgePage({ id: 'faq', title: 'Questions members ask most', text: 'A friend who is not a member may come to every open event.' }),
+      knowledgePage({ id: 'welcome', title: 'Welcome guide', text: 'How to come to us: what you can do, who can help, and how to get to the office.' }),
+    ]);
+
+    expect(built.search('can family come to the gala?', 'all').map((hit) => hit.id)).toEqual(['faq']);
+    expect(built.search('guests at events', 'all').map((hit) => hit.id)).toEqual(['faq']);
+  });
+
+  it('cuts the excerpt where most of the words asked for stand together', () => {
+    const text = `Work with us. ${'Filler sentence here. '.repeat(60)}Students may work 20 hours in term. ${'Other matters follow. '.repeat(60)}`;
+    const built = index([knowledgePage({ id: 'visa', title: 'Visa', text })]);
+
+    expect(built.search('work hours in term', 'all')[0]!.excerpt).toContain('Students may work 20 hours in term.');
+  });
+
+  it('reads the text of the pages it returns only, not of every page that matches', () => {
+    const read: string[] = [];
+    const pages = Array.from({ length: 6 }, (_, index) => {
+      const page = knowledgePage({ id: `p${index}`, title: `Gala ${index}`, text: 'gala '.repeat(index + 1) });
+      return Object.defineProperty(page, 'text', { get: () => (read.push(page.id), 'gala '.repeat(index + 1)) });
+    });
+    const built = index(pages);
+    read.length = 0;
+    const hits = built.search('gala', 'all', 2).map((hit) => hit.id);
+    expect(hits).toHaveLength(2);
+    expect([...new Set(read)].sort()).toEqual([...hits].sort());
+  });
+
   it('does not let a one-word title match beat a page matching several query terms', () => {
     const built = index([
       knowledgePage({ id: 'team', title: 'Team', text: 'Team overview and contacts.' }),

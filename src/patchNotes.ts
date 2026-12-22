@@ -336,6 +336,29 @@ export const PATCH_NOTES: readonly PatchNote[] = [
       'A chat summary comes in the language you ask in.',
     ],
   },
+  {
+    id: '2026-12-22-13',
+    version: '0.30',
+    date: '2026-12-22',
+    title: 'Corrections and better search',
+    items: [
+      'Correct yourself and Rais replaces the waiting card with the corrected one. He also remembers which cards were done or cancelled.',
+      'Forward a few messages and then type your question. Rais waits for it and answers once.',
+      'Rais finds more in the UzSU pages, also when you use other words than the page does.',
+      'Cards show dates like 22 Dec 2026, 18:27 Berlin, with UK time beside it for people in the UK. Task cards name the owner.',
+      'Invited to a meeting? Ask Rais when it is and who can cancel it.',
+    ],
+  },
+  {
+    id: '2026-12-22-14',
+    version: '0.31',
+    date: '2026-12-22',
+    title: 'Links that open and wider screens',
+    items: [
+      'Links in answers open again, in Telegram and in the app. Before a site Rais does not know, the app shows you the full address and asks.',
+      'The app uses the room on tablets and computers. The wider the window, the wider the chat.',
+    ],
+  },
 ];
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] as const;

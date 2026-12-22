@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { actionLog, actionLogClauses, cardStatus, commentPrefix, createIssueLog, forgetStatus, ideaStatus, inviteStatus, linearStatus, meetingDone, meetingStatus, notionStatus, personStatus, pollStatus, reminderStatus, SAVE_QUESTION, saveStatus, updateIssuesStatus } from '../copy';
 import { normalMeetLink, OUTSIDE_GUEST } from '../calendar/meetings';
 import { REGISTER_FIELDS, type RegisterField } from '../register/fields';
-import { berlinDateTime } from '../clock';
+import { cardDateTime } from '../clock';
 import { LinearError, priorityLabel, type IssueUpdate, type FoundAfter, type LinearClient, type LinearIssue } from '../linear/types';
 import { WRITABLE_PROPERTY_TYPES } from '../notion/types';
 import { MAX_LABEL_NAME_CHARS, MAX_MEETING_DESCRIPTION_CHARS, MAX_MEETING_INVITEES, MAX_MEETING_TITLE_CHARS, MAX_MEETING_MINUTES, MIN_MEETING_MINUTES, MAX_LABELS, MAX_POLL_OPTION_CHARS, MAX_POLL_OPTIONS, MAX_POLL_QUESTION_CHARS, MAX_REMINDER_TEXT_CHARS, MAX_BATCH_CARD_STEPS, MAX_IDEA_SUMMARY_CHARS, MAX_IDEA_TITLE_CHARS, MAX_TITLE_CHARS, MIN_POLL_OPTIONS, REMINDER_REPEATS } from './definitions';
@@ -33,6 +33,8 @@ const issueRef = {
   title: z.string(),
   /** The issue page; absent on a card stored before links were shown. */
   url: z.string().optional(),
+  /** Who the task is assigned to when the card is posted, set only when that is somebody other than the asker. */
+  owner: z.string().optional(),
 };
 
 /** The id a new issue or comment is sent to Linear with, made when the card is proposed; absent on a card stored before ids were made. */
@@ -285,6 +287,8 @@ export const payloadSchema = z.discriminatedUnion('kind', [
     kind: z.literal('meeting_create'),
     askerName: z.string(),
     ...chatTarget,
+    /** Set when the asker, the chat or someone invited is of the UK: the card shows the UK time beside the Berlin one. */
+    ukTime: z.literal(true).optional(),
     title: z.string().min(1).max(MAX_MEETING_TITLE_CHARS),
     description: z.string().max(MAX_MEETING_DESCRIPTION_CHARS).nullable(),
     /** The start as an ISO UTC string. */
@@ -300,6 +304,8 @@ export const payloadSchema = z.discriminatedUnion('kind', [
     kind: z.literal('meeting_update'),
     askerName: z.string(),
     ...chatTarget,
+    /** Set when the asker, the chat or someone invited is of the UK: the card shows the UK time beside the Berlin one. */
+    ukTime: z.literal(true).optional(),
     /** The stored meeting; the press reads it again and takes the event id and the creator from the row, never from here. */
     meetingId: z.string().min(1),
     title: z.string(),
@@ -323,6 +329,8 @@ export const payloadSchema = z.discriminatedUnion('kind', [
     kind: z.literal('meeting_cancel'),
     askerName: z.string(),
     ...chatTarget,
+    /** Set when the asker, the chat or someone invited is of the UK: the card shows the UK time beside the Berlin one. */
+    ukTime: z.literal(true).optional(),
     meetingId: z.string().min(1),
     title: z.string(),
     startAt: z.string().min(1),
@@ -450,10 +458,10 @@ export function payloadIdentifier(payload: ActionPayload): string | null {
   }
 }
 
-/** Where a saved fact comes from, as a card or a search result shows it: the chat and the Berlin date and time. */
+/** Where a saved fact comes from, as a card or a search result shows it: the chat and the date and time in Berlin. */
 export function factSource(chatId: number, chatTitle: string | null, date: Date): string {
   const chat = chatTitle === null ? (chatId > 0 ? 'a private chat' : 'a group') : shown(chatTitle);
-  return `${chat}, ${Number.isNaN(date.getTime()) ? 'unknown date' : berlinDateTime(date)}`;
+  return `${chat}, ${Number.isNaN(date.getTime()) ? 'unknown date' : cardDateTime(date)}`;
 }
 
 export function commentBody(askerName: string, text: string): string {
@@ -461,11 +469,12 @@ export function commentBody(askerName: string, text: string): string {
 }
 
 /** The title of an existing issue as a link when its page is known, with its identifier in code. */
-function issueLine(ref: { identifier: string; title: string; url?: string | undefined }): string {
+function issueLine(ref: { identifier: string; title: string; url?: string | undefined; owner?: string | undefined }): string {
   const title = escapeHtml(shown(ref.title, MAX_TITLE_ON_CARD));
   const url = ref.url === undefined ? null : safeUrl(ref.url);
   const label = url === null ? title : `<a href="${escapeHtml(url)}">${title}</a>`;
-  return `${label} <code>${escapeHtml(shown(ref.identifier, 32))}</code>`;
+  const owner = ref.owner === undefined ? '' : `\nAssigned to ${escapeHtml(shown(ref.owner))}`;
+  return `${label} <code>${escapeHtml(shown(ref.identifier, 32))}</code>${owner}`;
 }
 
 /** A Notion page as a link to its url, or its bare title when the url is not safe. */
@@ -485,14 +494,14 @@ interface CardParts {
   block: string | null;
 }
 
-/** A meeting start as the card shows it: Berlin date and time, or a marker when the stored instant is unreadable. */
-function meetingStart(iso: string): string {
+/** A meeting start as the card shows it, with the UK time beside it for a UK meeting, or a marker when the stored instant is unreadable. */
+function meetingStart(iso: string, uk: boolean): string {
   const start = new Date(iso);
-  return Number.isNaN(start.getTime()) ? 'unknown time' : berlinDateTime(start);
+  return Number.isNaN(start.getTime()) ? 'unknown time' : cardDateTime(start, uk);
 }
 
-function meetingWhen(startAt: string, durationMin: number): string {
-  return `${meetingStart(startAt)} Berlin time · ${durationMin} minutes`;
+function meetingWhen(payload: { startAt: string; durationMin: number; ukTime?: true | undefined }): string {
+  return `${meetingStart(payload.startAt, payload.ukTime === true)} · ${payload.durationMin} minutes`;
 }
 
 /** Invitee emails in full, or a plain none. */
@@ -549,10 +558,11 @@ function updateChangeLines(change: IssueChangeFields, today?: string): string[] 
 }
 
 /** The identifier of an existing issue on a step line, as a link to its page when the link is safe. */
-function stepIssue(ref: { identifier: string; url?: string | undefined }): string {
+function stepIssue(ref: { identifier: string; url?: string | undefined; owner?: string | undefined }): string {
   const identifier = escapeHtml(shown(ref.identifier, 32));
   const url = ref.url === undefined ? null : safeUrl(ref.url);
-  return url === null ? identifier : `<a href="${escapeHtml(url)}">${identifier}</a>`;
+  const owner = ref.owner === undefined ? '' : ` (assigned to ${escapeHtml(shown(ref.owner))})`;
+  return `${url === null ? identifier : `<a href="${escapeHtml(url)}">${identifier}</a>`}${owner}`;
 }
 
 /** The comment text the person asked for, without the prefix naming them. */
@@ -699,7 +709,7 @@ function cardParts(payload: ActionPayload, today?: string, page?: BatchPage): Ca
       };
     case 'chat_reminder': {
       const due = new Date(payload.dueAt);
-      const when = Number.isNaN(due.getTime()) ? 'unknown time' : `${berlinDateTime(due)} Berlin time`;
+      const when = Number.isNaN(due.getTime()) ? 'unknown time' : cardDateTime(due);
       const title = (payload.chatTitle === null || payload.chatTitle === undefined ? '' : shown(payload.chatTitle)) || 'this chat';
       return {
         header: 'Set a reminder',
@@ -721,7 +731,7 @@ function cardParts(payload: ActionPayload, today?: string, page?: BatchPage): Ca
         issue: escapeHtml(singleLine(payload.title)),
         detail: escapeHtml(
           [
-            meetingWhen(payload.startAt, payload.durationMin),
+            meetingWhen(payload),
             payload.invitees.length === 0 ? 'No one is invited.' : `Invitees: ${inviteeList(payload.invitees, payload.inviteeLabels)}`,
             ...(payload.meetLink === undefined ? [] : [`Meet link: ${payload.meetLink}`, "The room's host decides who gets in."]),
           ].join('\n'),
@@ -731,7 +741,7 @@ function cardParts(payload: ActionPayload, today?: string, page?: BatchPage): Ca
     case 'meeting_update': {
       const rows: string[] = [];
       if (payload.newTitle !== undefined) rows.push(`Title: ${singleLine(payload.title)} → ${singleLine(payload.newTitle)}`);
-      if (payload.newStartAt !== undefined) rows.push(`Start: ${meetingStart(payload.startAt)} → ${meetingStart(payload.newStartAt)} Berlin time`);
+      if (payload.newStartAt !== undefined) rows.push(`Start: ${meetingStart(payload.startAt, payload.ukTime === true)} → ${meetingStart(payload.newStartAt, payload.ukTime === true)}`);
       if (payload.newDurationMin !== undefined) rows.push(`Duration: ${payload.durationMin} → ${payload.newDurationMin} minutes`);
       if (payload.addInvitees.length > 0) rows.push(`Add: ${inviteeList(payload.addInvitees, payload.addLabels)}`);
       if (payload.removeInvitees.length > 0) rows.push(`Remove: ${inviteeList(payload.removeInvitees, payload.removeLabels)}`);
@@ -742,7 +752,7 @@ function cardParts(payload: ActionPayload, today?: string, page?: BatchPage): Ca
         header: 'Cancel a meeting',
         issue: escapeHtml(singleLine(payload.title)),
         detail: escapeHtml(
-          [meetingWhen(payload.startAt, payload.durationMin), payload.partialInvitees === true ? 'Everyone invited is told.' : `Invitees: ${payload.hideInvitees === true ? inviteeTally(payload.invitees.length) : inviteeList(payload.invitees, payload.inviteeLabels)}`].join('\n'),
+          [meetingWhen(payload), payload.partialInvitees === true ? 'Everyone invited is told.' : `Invitees: ${payload.hideInvitees === true ? inviteeTally(payload.invitees.length) : inviteeList(payload.invitees, payload.inviteeLabels)}`].join('\n'),
         ),
         block: null,
       };
@@ -870,6 +880,7 @@ export function cardResultText(
   targets?: readonly InviteTargetResult[],
   page?: BatchPage,
 ): string {
+  if (state === 'replaced') return cardStatus.replaced;
   if (payload.kind === 'linear_batch') return batchResultText(payload, state, today, note, results, page);
   if (state === 'cancelled') return cardStatus.cancelled;
   if (state === 'failed' && payload.kind === 'linear_invite' && targets !== undefined && targets.length > 0) {
