@@ -62,7 +62,7 @@ export function keepDeps(turn: Turn): KeepDeps {
 /** The exchange the turn's answer rows belong to. */
 export function keepRow(turn: Turn): KeepRow {
   const { placement, asker, facts } = turn;
-  return { chatId: placement.chatId, threadId: placement.threadId ?? null, chatTitle: facts.chatTitle, replyTo: facts.messageId, askerId: asker.id };
+  return { chatId: placement.chatId, conversationId: null, threadId: placement.threadId ?? null, chatTitle: facts.chatTitle, replyTo: facts.messageId, askerId: asker.id };
 }
 
 /**

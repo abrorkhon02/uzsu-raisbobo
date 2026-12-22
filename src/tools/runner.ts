@@ -29,7 +29,7 @@ import { latestNotes, noteByVersion } from '../patchNotes';
 import type { People, Person } from '../people';
 import type { ActionService, Placement } from '../services/actions';
 import { fieldProblem, normalizeField, normalizeUsername, REGISTER_FIELDS, type RegisterField } from '../register/fields';
-import type { CalendarMeeting, ChatReminder, MemberDetails, Poll, PollOptionSnapshot, RegisterPerson, Store } from '../store/types';
+import { rowConversation, type CalendarMeeting, type ChatReminder, type ConversationId, type MemberDetails, type Poll, type PollOptionSnapshot, type RegisterPerson, type Store } from '../store/types';
 import { GENERAL_TOPIC_ID, GENERAL_TOPIC_NAME, MAX_STATUS_ROUND_ISSUES, STATUS_ROUND_REPORT_DAYS, normalizeThreadId } from '../statusRoundRules';
 import {
   displayIdentifier,
@@ -125,6 +125,8 @@ export interface ExecToolContext {
   tier: 'exec';
   asker: Person;
   placement: Placement;
+  /** The conversation of the private chat the question came from; null for the main chat and for a group. The memory tools read and forget private messages of it only. */
+  conversationId: ConversationId;
   /** The chat the question came from; mail tools work only in the private chat of the asker. */
   chat: MailChat;
   /** The message being answered, for the memory tools. */
@@ -142,6 +144,8 @@ export interface MemberToolContext {
   /** An officer in an exec group: the member tier plus the Linear tools, scoped to the officer's own teams. */
   officer?: boolean;
   placement: Placement;
+  /** The conversation of the private chat the question came from; null for the main chat and for a group. The memory tools read and forget private messages of it only. */
+  conversationId: ConversationId;
   chat: MailChat;
   /** The message being answered, for the memory tools. */
   turn?: TurnFacts;
@@ -1192,7 +1196,7 @@ export class ToolRunner {
     // The question being answered, and the other messages of its album, are stored too and would only echo themselves.
     const current = context.turn;
     const own = new Set(current === undefined ? [] : [current.messageId, ...(current.siblingIds ?? [])].map((id) => `${context.chat.id}:${id}`));
-    const found = await memory.recall(asker, context.chat.id, {
+    const found = await memory.recall(asker, context.chat.id, context.conversationId, {
       query: input.query ?? '',
       ...(input.files_only === true ? { filesOnly: true } : {}),
       ...(own.size > 0 ? { exclude: own } : {}),
@@ -1237,17 +1241,18 @@ export class ToolRunner {
     if (target === null) throw new ToolInputError('Name the message: give its ref from search_chat_memory, or ask the person to reply to it.');
     const askAccess = context.placement.chatId < 0 ? { fresh: false, inChat: true } : { fresh: false };
     if (replied !== null && target.chatId === replied.chatId && target.messageId === replied.messageId) {
-      if ((await memory.forget(asker, askedIn, target.chatId, target.messageId, askAccess)) !== 'forgotten') throw new ToolInputError(FORGET_NOT_FOUND);
+      if ((await memory.forget(asker, askedIn, context.conversationId, target.chatId, target.messageId, askAccess)) !== 'forgotten') throw new ToolInputError(FORGET_NOT_FOUND);
       return ok({ status: 'forgotten' });
     }
     if (context.tier === 'member') throw new ToolInputError(FORGET_BY_REPLY);
-    const message = await memory.forgettable(asker, askedIn, target.chatId, target.messageId);
+    const message = await memory.forgettable(asker, askedIn, context.conversationId, target.chatId, target.messageId);
     if (!message) throw new ToolInputError(FORGET_NOT_FOUND);
     return this.post(
       {
         kind: 'forget_message',
         askerName: context.asker.name,
         chatId: message.chatId,
+        conversationId: message.conversationId,
         messageId: message.messageId,
         chatTitle: message.chatTitle,
         senderName: message.senderName,
@@ -1269,7 +1274,7 @@ export class ToolRunner {
     let source: { chatId: number; chatTitle: string | null; messageId: number; revision: number; date: Date };
     if (input.ref !== undefined) {
       const { chatId, messageId } = parseRef(input.ref);
-      const row = await memory.readable(asker, context.chat.id, chatId, messageId);
+      const row = await memory.readable(asker, context.chat.id, context.conversationId, chatId, messageId);
       if (!row) throw new ToolInputError('No stored message with that ref that this person may read here. Nothing was proposed.');
       source = { chatId, chatTitle: row.chatTitle, messageId, revision: row.revision ?? 0, date: row.date };
     } else {
@@ -1279,7 +1284,7 @@ export class ToolRunner {
       }
       const message = turn.replyTo ?? turn;
       // The press saves only this revision of the source; a message not stored yet starts at 0.
-      const stored = await memory.readable(asker, context.chat.id, context.chat.id, message.messageId);
+      const stored = await memory.readable(asker, context.chat.id, context.conversationId, context.chat.id, message.messageId);
       source = { chatId: context.chat.id, chatTitle: turn.chatTitle, messageId: message.messageId, revision: stored?.revision ?? 0, date: message.date };
     }
     // The same cutoff the save transaction applies: a source past it could never be saved.
@@ -1292,6 +1297,7 @@ export class ToolRunner {
         askerName: context.asker.name,
         text: input.text,
         sourceChatId: source.chatId,
+        sourceConversationId: rowConversation(source.chatId, context.conversationId),
         sourceChatTitle: source.chatTitle,
         sourceMessageId: source.messageId,
         sourceRevision: source.revision,

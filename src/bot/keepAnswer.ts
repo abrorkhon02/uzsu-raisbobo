@@ -33,6 +33,8 @@ export interface KeepPage {
   chatId: number;
   askerId: number;
   threadId: number | null;
+  /** The conversation the answer is given in; absent for the main chat and groups. */
+  conversationId?: string;
   /** True only for the page Post to chat makes: it opens for the target group, not only its asker. */
   posted: boolean;
   question: string;
@@ -51,7 +53,7 @@ export interface KeepSummary {
 }
 
 /** Where the bot's answer rows go and which exchange they belong to. */
-export type KeepRow = Pick<AnswerRow, 'chatId' | 'threadId' | 'chatTitle' | 'replyTo' | 'askerId'>;
+export type KeepRow = Pick<AnswerRow, 'chatId' | 'conversationId' | 'threadId' | 'chatTitle' | 'replyTo' | 'askerId'>;
 
 export interface KeepInput {
   tier: AnswerTier;
@@ -131,6 +133,7 @@ async function storePage(deps: KeepDeps, page: KeepPage, { tier, rank, summary }
       chatId: page.chatId,
       askerId: page.askerId,
       threadId: page.threadId,
+      ...(page.conversationId === undefined ? {} : { conversationId: page.conversationId }),
       requiredTier: rank,
       posted: page.posted,
       question: truncate(page.question, PAGE_QUESTION_CHARS),

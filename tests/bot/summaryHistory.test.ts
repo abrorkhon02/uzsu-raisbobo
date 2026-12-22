@@ -84,7 +84,7 @@ const pageId = (n: number): string => `summary-page-${String(n).padStart(9, '0')
 async function shown(h: Harness, n: number, over: Partial<AnswerPage> = {}, rowText = LINE): Promise<Row> {
   const page = { id: pageId(n), chatId: AMINA, askerId: AMINA, threadId: null, requiredTier: 'exec', posted: false, question: 'What happened?', markdown: BODY, kind: 'summary', sourceChatIds: [DE_INFOCOM], createdAt: h.now.value, ...over } as AnswerPage;
   await h.rawStore.createAnswerPage(page);
-  const row = { chatId: AMINA, threadId: null, chatTitle: null, date: h.now.value };
+  const row = { chatId: AMINA, conversationId: null, threadId: null, chatTitle: null, date: h.now.value };
   await h.rawStore.recordChatMessage({ ...row, messageId: 900 + 2 * n, senderId: AMINA, senderName: 'Amina', text: 'What happened?' });
   await h.rawStore.recordChatMessage({ ...row, messageId: 901 + 2 * n, senderId: null, senderName: 'RaisBobo', text: rowText, answer: { replyTo: 900 + 2 * n, askerId: AMINA, tier: 'exec', rank: 'exec', card: false, pageId: page.id } });
   return { id: 901 + 2 * n, role: 'rais', at: h.now.value.toISOString(), markdown: rowText, pageId: page.id };
@@ -199,7 +199,7 @@ describe('five summaries of one chat in the web history', () => {
 describe('an answer of the web chat', () => {
   it('is marked as a summary when it is one or is drawn from one, and not otherwise', async () => {
     const { h, call } = await world();
-    await h.rawStore.recordChatMessage({ chatId: DE_INFOCOM, threadId: null, messageId: 9001, senderId: TG.bek.id, senderName: 'Bek', chatTitle: 'DE InfoCom', date: h.now.value, text: 'I will paint on Friday.' });
+    await h.rawStore.recordChatMessage({ chatId: DE_INFOCOM, conversationId: null, threadId: null, messageId: 9001, senderId: TG.bek.id, senderName: 'Bek', chatTitle: 'DE InfoCom', date: h.now.value, text: 'I will paint on Friday.' });
     h.model.script(tool('summarize_chat', { chat: 'DE InfoCom' }), text('Bek paints.'), text('Bek does.'), text('Nine.'));
 
     const summary = (await call('send', { clientId: 'client-0001', text: 'What happened in DE InfoCom?' })).body.answer;

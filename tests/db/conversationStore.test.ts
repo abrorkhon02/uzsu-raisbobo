@@ -1,0 +1,179 @@
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { PrismaStore } from '../../src/store/prismaStore';
+import type { ConversationId, NewConversation } from '../../src/store/types';
+import { testPrisma, truncateAll } from '../helpers/harness';
+
+// What only the database can show of conversations: rows of code that does not know the column, the rules of the
+// tables, and calls that meet on the same rows.
+
+const prisma = testPrisma();
+const store = new PrismaStore(prisma);
+const AMINA = 7001;
+const TRIP = '11111111-1111-4111-8111-111111111111';
+const THREAD = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+const NOW = new Date('2026-12-15T12:00:00.000Z');
+
+const conversation: NewConversation = {
+  id: TRIP,
+  userId: AMINA,
+  kind: 'chat',
+  title: 'Harbour trip',
+  originPageId: null,
+  originMessageId: null,
+  parentConversationId: null,
+  createdAt: NOW,
+};
+
+const put = (conversationId: ConversationId, messageId: number, text: string) =>
+  store.recordChatMessage({ chatId: AMINA, conversationId, threadId: null, messageId, senderId: AMINA, senderName: 'Amina', chatTitle: null, date: NOW, text });
+
+/** Until `count` statements of this database wait for a lock. */
+const waiting = (count: number) =>
+  vi.waitFor(async () => expect(await prisma.$queryRaw`SELECT 1 FROM pg_stat_activity WHERE "datname" = current_database() AND "wait_event_type" = 'Lock'`).toHaveLength(count));
+
+const texts = async (conversationId: ConversationId) =>
+  (await store.chatContext({ chatId: AMINA, conversationId, threadId: null, since: new Date(0), excludeMessageId: null, limit: 50, includeExecRows: true })).map((row) => row.text);
+
+beforeEach(async () => {
+  await truncateAll(prisma);
+  await store.createConversation(conversation);
+});
+afterAll(async () => {
+  await prisma.$disconnect();
+});
+
+describe('rows written without naming a conversation', () => {
+  it('are in the main chat', async () => {
+    await prisma.$executeRaw`
+      INSERT INTO "chat_messages" ("chat_id", "message_id", "sender_name", "sent_at", "text") VALUES (${BigInt(AMINA)}, 1, 'Amina', ${NOW}, 'from before')`;
+    expect(await texts(null)).toEqual(['from before']);
+    expect(await texts(TRIP)).toEqual([]);
+  });
+});
+
+describe('a conversation that still holds messages', () => {
+  it('cannot be deleted, so its messages never fall back to the main chat', async () => {
+    await put(TRIP, 1, 'trip row');
+    await expect(prisma.conversation.delete({ where: { id: TRIP } })).rejects.toThrow('chat_messages_conversation_id_chat_id_fkey');
+    expect(await texts(TRIP)).toEqual(['trip row']);
+    expect(await texts(null)).toEqual([]);
+  });
+});
+
+describe('a deleted conversation', () => {
+  it('is not returned and takes no new last message date', async () => {
+    await prisma.conversation.update({ where: { id: TRIP }, data: { deletedAt: NOW } });
+    expect(await store.getConversation(AMINA, TRIP)).toBeNull();
+    expect(await store.touchConversation(AMINA, TRIP, new Date(NOW.getTime() + 60_000))).toBe(false);
+    expect((await prisma.conversation.findUniqueOrThrow({ where: { id: TRIP } })).lastMessageAt).toEqual(NOW);
+  });
+
+  it('takes no message that was on its way during the delete', async () => {
+    let written: Promise<boolean> | undefined;
+    await prisma.$transaction(async (tx) => {
+      await tx.conversation.update({ where: { id: TRIP }, data: { deletedAt: NOW } });
+      written = put(TRIP, 1, 'late row');
+      await waiting(1);
+    });
+    expect(await written).toBe(false);
+    expect(await texts(TRIP)).toEqual([]);
+  });
+
+  it('starts no thread that was on its way during the delete', async () => {
+    let started: Promise<boolean> | undefined;
+    await prisma.$transaction(async (tx) => {
+      await tx.conversation.update({ where: { id: TRIP }, data: { deletedAt: NOW } });
+      started = store.createConversation({ ...conversation, id: THREAD, kind: 'thread', originMessageId: 2, parentConversationId: TRIP });
+      await Promise.race([started, waiting(1)]);
+    });
+    expect(await started).toBe(false);
+    expect(await store.getConversation(AMINA, THREAD)).toBeNull();
+  });
+});
+
+describe('the undo of a thread’s delete', () => {
+  it('brings nothing back while the chat it started in is being deleted', async () => {
+    await store.createConversation({ ...conversation, id: THREAD, kind: 'thread', originMessageId: 2, parentConversationId: TRIP });
+    await store.deleteConversation(AMINA, THREAD, NOW);
+    let restored: Promise<boolean> | undefined;
+    await prisma.$transaction(async (tx) => {
+      await tx.conversation.update({ where: { id: TRIP }, data: { deletedAt: NOW } });
+      restored = store.restoreConversation(AMINA, THREAD, new Date(0));
+      await Promise.race([restored, waiting(1)]);
+    });
+    expect(await restored).toBe(false);
+    expect(await store.getConversation(AMINA, THREAD)).toBeNull();
+  });
+});
+
+describe('a question of the main chat that is being removed', () => {
+  it('takes no answer that was on its way', async () => {
+    const answer = (messageId: number, text: string) =>
+      store.recordChatMessage({ chatId: AMINA, conversationId: null, threadId: null, messageId, senderId: null, senderName: 'RaisBobo', chatTitle: null, date: NOW, text, answer: { replyTo: -1, askerId: AMINA, tier: 'exec', rank: 'exec', card: false } });
+    await put(null, -1, 'when?');
+    await answer(-2, 'At noon.');
+    await store.createConversation({ ...conversation, id: THREAD, kind: 'thread', originMessageId: -2 });
+    let removed: Promise<number[] | null> | undefined;
+    let late: Promise<boolean> | undefined;
+    await prisma.$transaction(async (tx) => {
+      // The removal takes its question first and then stops at the thread of its first answer.
+      await tx.$queryRaw`SELECT 1 FROM "conversations" WHERE "id" = ${THREAD}::uuid FOR UPDATE`;
+      removed = store.removeChatMessage(AMINA, null, -1, NOW);
+      await waiting(1);
+      late = answer(-3, 'At one.');
+      await Promise.race([late, waiting(2)]);
+    });
+    expect((await removed)?.sort()).toEqual([-1, -2]);
+    expect(await late).toBe(false);
+    expect(await texts(null)).toEqual([]);
+  });
+});
+
+describe('a call for another person', () => {
+  const BEK = 7002;
+  it.each([
+    ['renameConversation', () => store.renameConversation(BEK, TRIP, 'Kites'), false],
+    ['deleteConversation', () => store.deleteConversation(BEK, TRIP, NOW), false],
+    ['removeChatMessage', () => store.removeChatMessage(BEK, TRIP, -1, NOW), null],
+    ['listConversations', () => store.listConversations(BEK, 5), []],
+  ] as [string, () => Promise<unknown>, unknown][])('finds nothing in %s and changes nothing', async (_name, run, nothing) => {
+    await put(TRIP, -1, 'when?');
+    expect(await run()).toEqual(nothing);
+    expect(await store.listConversations(AMINA, 5)).toMatchObject([{ id: TRIP, title: 'Harbour trip' }]);
+    expect(await texts(TRIP)).toEqual(['when?']);
+  });
+
+  it('brings back nothing in restoreConversation', async () => {
+    await store.deleteConversation(AMINA, TRIP, NOW);
+    expect(await store.restoreConversation(BEK, TRIP, new Date(0))).toBe(false);
+    expect(await store.getConversation(AMINA, TRIP)).toBeNull();
+  });
+});
+
+describe('the purge of old conversations', () => {
+  it('leaves one that a message is being stored in to its next run', async () => {
+    const purge = () => store.purgeConversations({ deletedUpTo: NOW, idleUpTo: NOW, now: NOW });
+    await prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT 1 FROM "conversations" WHERE "id" = ${TRIP}::uuid FOR UPDATE`;
+      expect(await purge()).toEqual({ conversations: 0, messages: 0, pages: 0 });
+    });
+    expect(await store.getConversation(AMINA, TRIP)).toMatchObject({ title: 'Harbour trip' });
+    expect(await purge()).toEqual({ conversations: 1, messages: 0, pages: 0 });
+  });
+});
+
+describe('the table rules', () => {
+  it('refuse a standing conversation with a delete to undo', async () => {
+    await expect(prisma.conversation.update({ where: { id: TRIP }, data: { deletedWith: TRIP } })).rejects.toThrow('conversations_deleted_with_of_deleted');
+  });
+
+  const other = '22222222-2222-4222-8222-222222222222';
+  it.each([
+    ['a thread without the answer it started from', { kind: 'thread' }, 'conversations_origin_of_thread'],
+    ['a chat with an answer it started from', { originMessageId: 4 }, 'conversations_origin_of_thread'],
+    ['a chat with a parent', { parentConversationId: TRIP }, 'conversations_parent_of_thread'],
+    ['a conversation of a group', { userId: -1001000000777 }, 'conversations_user_id_person'],
+  ] as [string, Partial<NewConversation>, string][])('refuse %s', async (_name, over, rule) => {
+    await expect(store.createConversation({ ...conversation, id: other, ...over })).rejects.toThrow(rule);
+  });
+});

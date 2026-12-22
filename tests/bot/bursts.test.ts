@@ -785,6 +785,7 @@ describe('the queue and anchors of follow-ups', () => {
     const release = await slowTurn(h);
     await h.rawStore.recordChatMessage({
       chatId: GROUP_ID,
+      conversationId: null,
       threadId: null,
       messageId: 600_001,
       senderId: TG.bek.id,
@@ -809,6 +810,7 @@ describe('the queue and anchors of follow-ups', () => {
     for (let i = 0; i < 101; i += 1) {
       await h.rawStore.recordChatMessage({
         chatId: GROUP_ID,
+        conversationId: null,
         threadId: null,
         messageId: 600_100 + i,
         senderId: TG.bek.id,

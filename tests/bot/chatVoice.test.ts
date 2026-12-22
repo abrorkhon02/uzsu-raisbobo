@@ -333,7 +333,7 @@ describe('the question of a recording', () => {
 
   it('may answer a quoted message', async () => {
     const started = await start(stt().transcribe);
-    await started.h.rawStore.recordChatMessage({ chatId: MEMBER, threadId: null, messageId: 7, senderId: null, senderName: 'RaisBobo', chatTitle: null, date: started.h.now.value, text: 'We own a ladder.', answer: { replyTo: 3, askerId: MEMBER, tier: 'member', rank: 'member', card: false } });
+    await started.h.rawStore.recordChatMessage({ chatId: MEMBER, conversationId: null, threadId: null, messageId: 7, senderId: null, senderName: 'RaisBobo', chatTitle: null, date: started.h.now.value, text: 'We own a ladder.', answer: { replyTo: 3, askerId: MEMBER, tier: 'member', rank: 'member', card: false } });
     started.h.model.script(text('In the cellar.'));
     await speak(started, MEMBER);
 

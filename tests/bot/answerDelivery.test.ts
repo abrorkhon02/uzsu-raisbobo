@@ -167,7 +167,7 @@ describe('R28 the evidence of one attempt is read together and decided after all
     };
 
     const result = await h.app.delivery.deliver({
-      audience: { kind: 'post', posterId: TG.amina.id, targetId: EXEC_TWO, rank: 'exec', sourceCreatedAt: null },
+      audience: { kind: 'post', posterId: TG.amina.id, targetId: EXEC_TWO, rank: 'exec', sourceEndsAt: null },
       payload: { kind: 'text', text: 'Answer.' },
     });
 

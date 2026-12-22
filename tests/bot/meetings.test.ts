@@ -534,7 +534,7 @@ describe('logs and stored data', () => {
   it('keeps invitee emails out of the stored chat memory', async () => {
     const { h } = await rig();
     await ask(h, TG.member, 'create_meeting', { title: 'Planning', start: START, invitees: ['anna@example.com'] });
-    const lines = await h.rawStore.chatContext({ chatId: TG.member.id, threadId: null, since: new Date(0), excludeMessageId: null, limit: 50, includeExecRows: true });
+    const lines = await h.rawStore.chatContext({ chatId: TG.member.id, conversationId: null, threadId: null, since: new Date(0), excludeMessageId: null, limit: 50, includeExecRows: true });
     const cards = lines.filter((line) => line.bot);
     expect(cards.length).toBeGreaterThan(0);
     expect(JSON.stringify(cards)).not.toContain('anna@example.com');

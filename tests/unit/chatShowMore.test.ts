@@ -162,6 +162,12 @@ describe('show more: opening and closing', () => {
     await flush();
 
     expect(shown(page, 20)).toEqual(OPENED);
+
+    await page.click(buttonUnder(page, 20));
+    server.rows.push(q(20, lines(13)), a(21, 'Noted.'), a(22, 'One more thing.'));
+    await pass(5000);
+    expect(page.find('.ai[data-id="22"]', list(page)).textContent).toContain('One more thing.');
+    expect(shown(page, 20)).toEqual(SHORTENED);
   });
 
   it('keeps an opened message open when older messages load above it', async () => {

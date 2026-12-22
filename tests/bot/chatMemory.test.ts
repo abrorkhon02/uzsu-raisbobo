@@ -56,7 +56,7 @@ async function harness(extra: Parameters<typeof createHarness>[0] = {}): Promise
 const NOV_5 = new Date('2026-11-05T10:00:00.000Z');
 
 function message(chatId: number, messageId: number, sender: { id: number; first_name: string }, body: string, date = NOV_5): ChatMessageRecord {
-  return { chatId, threadId: null, messageId, senderId: sender.id, senderName: sender.first_name, chatTitle: chatId > 0 ? null : 'Superheroes', date, text: body };
+  return { chatId, conversationId: null, threadId: null, messageId, senderId: sender.id, senderName: sender.first_name, chatTitle: chatId > 0 ? null : 'Superheroes', date, text: body };
 }
 
 async function seed(h: Harness): Promise<void> {
@@ -77,7 +77,7 @@ function results(h: Harness): { content: unknown; isError: boolean }[] {
 }
 
 async function stored(h: Harness, chatId: number, messageId: number): Promise<boolean> {
-  return (await h.rawStore.getChatMessage(chatId, messageId)) !== null;
+  return (await h.rawStore.getChatMessage(chatId, null, messageId)) !== null;
 }
 
 /** The pending action id a card's first button carries. */
@@ -289,6 +289,7 @@ describe('save_to_knowledge (invariant 5)', () => {
     const h = await harness();
     await h.rawStore.recordChatMessage({
       chatId: TG.amina.id,
+      conversationId: null,
       threadId: null,
       messageId: 801,
       senderId: null,
@@ -333,7 +334,7 @@ describe('save_to_knowledge (invariant 5)', () => {
     await h.send(privateText(TG.amina, 'save the gala budget'));
     const card = h.tg.cardsIn(TG.amina.id).at(-1)!;
 
-    await h.rawStore.deleteChatMessage(GROUP_ID, 501);
+    await h.rawStore.deleteChatMessage(GROUP_ID, null, 501);
     await h.press(TG.amina, card, SAVE_FOR_EXECS_BUTTON);
 
     expect(await facts(h)).toEqual([]);
@@ -348,7 +349,7 @@ describe('save_to_knowledge (invariant 5)', () => {
     await h.send(privateText(TG.amina, 'save the gala budget'));
     const card = h.tg.cardsIn(TG.amina.id).at(-1)!;
 
-    await h.rawStore.editChatMessage(GROUP_ID, 501, 'The gala budget is 1200 EUR.');
+    await h.rawStore.editChatMessage(GROUP_ID, null, 501, 'The gala budget is 1200 EUR.');
     await h.press(TG.amina, card, SAVE_FOR_EXECS_BUTTON);
 
     expect(await facts(h)).toEqual([]);
@@ -487,6 +488,7 @@ async function seedMemberExchange(h: Harness): Promise<void> {
   await h.rawStore.recordChatMessage(message(GROUP_ID, 504, TG.member, 'what is the sealed gala code'));
   await h.rawStore.recordChatMessage({
     chatId: GROUP_ID,
+    conversationId: null,
     threadId: null,
     messageId: 505,
     senderId: null,
@@ -516,6 +518,7 @@ describe('a member who is in an exec group (invariants 1 and 7)', () => {
     await h.rawStore.recordChatMessage(message(GROUP_ID, 506, TG.amina, 'what is the open gala code'));
     await h.rawStore.recordChatMessage({
       chatId: GROUP_ID,
+      conversationId: null,
       threadId: null,
       messageId: 507,
       senderId: null,
@@ -561,10 +564,11 @@ describe('the exec tier of stored answers (invariant 7)', () => {
   /** An answer the bot gave Amina in her private chat, stored under the exec tier. */
   async function seedExecAnswer(h: Harness): Promise<void> {
     await h.rawStore.recordChatMessage({
-      chatId: TG.amina.id, threadId: null, messageId: 800, senderId: TG.amina.id, senderName: 'Amina', chatTitle: null, date: NOV_5, text: 'what was agreed',
+      chatId: TG.amina.id, conversationId: null, threadId: null, messageId: 800, senderId: TG.amina.id, senderName: 'Amina', chatTitle: null, date: NOV_5, text: 'what was agreed',
     });
     await h.rawStore.recordChatMessage({
       chatId: TG.amina.id,
+      conversationId: null,
       threadId: null,
       messageId: 801,
       senderId: null,
@@ -721,14 +725,14 @@ describe('access revoked a moment ago (invariant 6)', () => {
     const note = privateText(TG.amina, 'my private note');
     await h.send(note);
     const id = note.message!.message_id;
-    expect((await h.rawStore.getChatMessage(TG.amina.id, id))!.text).toBe('my private note');
+    expect((await h.rawStore.getChatMessage(TG.amina.id, null, id))!.text).toBe('my private note');
 
     // No clock advance: only a fresh check sees that she is gone.
     h.tg.setStatus(GROUP_ID, TG.amina.id, 'left');
     h.tg.setStatus(BOARD, TG.amina.id, 'left');
     await h.send(edited({ ...note, message: { ...note.message!, text: 'a rewritten private note' } }));
 
-    expect((await h.rawStore.getChatMessage(TG.amina.id, id))!.text).toBe('my private note');
+    expect((await h.rawStore.getChatMessage(TG.amina.id, null, id))!.text).toBe('my private note');
   });
 });
 

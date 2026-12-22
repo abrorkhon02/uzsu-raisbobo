@@ -63,6 +63,16 @@ describe('a chat summary in the web chat', () => {
     expect(actions(await open(historyWith({ firstPart: FIRST_PART })))).toEqual(['Copy', 'React', 'Reply']);
   });
 
+  it('gives a closed summary neither a toolbar nor a place to tap, as the last answer and above another', async () => {
+    const offered = async (rows: Parameters<typeof open>[0]) => {
+      const page = await open(rows);
+      return [page.byId('msgs').querySelectorAll('[role="toolbar"]').length, bubble(page).getAttribute('data-action'), bubble(page).getAttribute('tabindex')];
+    };
+
+    expect(await offered(historyWith({ closed: true }))).toEqual([0, null, '-1']);
+    expect(await offered([...historyWith({ closed: true }), { id: 4, role: 'rais', at: at(4), markdown: 'You are welcome.' }])).toEqual([1, null, '-1']);
+  });
+
   it('offers no link on a closed summary', async () => {
     const page = await open(historyWith({ closed: true }));
 

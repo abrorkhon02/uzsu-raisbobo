@@ -32,7 +32,7 @@ async function harness(options: HarnessOptions = {}): Promise<Harness> {
 
 /** The rows of the bot's own answers stored for a chat. */
 async function answerRows(h: Harness, chatId: number): Promise<number> {
-  const rows = await h.rawStore.searchChatMessages({ chatIds: [chatId], terms: [], match: 'any', since: new Date(0), limit: 50, includeExecRows: true });
+  const rows = await h.rawStore.searchChatMessages({ chatIds: [chatId], conversationId: null, terms: [], match: 'any', since: new Date(0), limit: 50, includeExecRows: true });
   return rows.filter((row) => row.bot === true).length;
 }
 
@@ -148,7 +148,7 @@ describe('an exec in a private chat whose exec group lookup fails', () => {
     await h.send(privateText(TG.amina, 'when do members meet?'));
 
     expect(h.tg.textsTo(TG.amina.id)).toEqual(['Members meet on Friday.']);
-    const rows = await h.app.memory.dmHistory(TG.amina.id, 'member');
+    const rows = await h.app.memory.dmHistory(TG.amina.id, null, 'member');
     expect(rows.filter((row) => row.bot).map((row) => row.text)).toEqual(['Members meet on Friday.']);
   });
 

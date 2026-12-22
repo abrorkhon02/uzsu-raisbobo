@@ -53,7 +53,7 @@ async function sendSummary(turn: Turn, message: SummaryMessage): Promise<Deliver
             question: turn.text,
             link: (id) => pageLink({ origin: pages.origin, shortName: pages.shortName, botUsername: ctx.me.username, id, isPrivate: true }),
           },
-    row: turn.isPrivate ? keepRow(turn) : { chatId: asker.id, threadId: null, chatTitle: null, replyTo: null, askerId: asker.id },
+    row: turn.isPrivate ? keepRow(turn) : { chatId: asker.id, conversationId: null, threadId: null, chatTitle: null, replyTo: null, askerId: asker.id },
   });
   const page = kept.page;
   const result = await options.delivery.deliver({

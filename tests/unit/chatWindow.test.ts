@@ -48,7 +48,7 @@ function setup(storeOverride?: (store: MemoryStore) => Store) {
 }
 
 let nextId = 1;
-const key = (over: Partial<WindowKey> = {}): WindowKey => ({ chatId: GROUP, threadId: null, askerId: AMINA, tier: 'exec', messageId: 999_999, ...over });
+const key = (over: Partial<WindowKey> = {}): WindowKey => ({ chatId: GROUP, conversationId: null, threadId: null, askerId: AMINA, tier: 'exec', messageId: 999_999, ...over });
 
 interface Exchange {
   chatId?: number;
@@ -71,6 +71,7 @@ async function exchange(store: MemoryStore, spec: Exchange = {}): Promise<number
   const questionId = nextId++;
   await store.recordChatMessage({
     chatId,
+    conversationId: null,
     threadId,
     messageId: questionId,
     senderId: askerId,
@@ -82,6 +83,7 @@ async function exchange(store: MemoryStore, spec: Exchange = {}): Promise<number
   for (const line of spec.answers ?? [{ text: `answer to ${questionId}` }]) {
     await store.recordChatMessage({
       chatId,
+      conversationId: null,
       threadId,
       messageId: BOT_FIRST_ID + nextId++,
       senderId: null,
@@ -100,6 +102,7 @@ async function say(store: MemoryStore, spec: { chatId?: number; threadId?: numbe
   const id = nextId++;
   await store.recordChatMessage({
     chatId: spec.chatId ?? GROUP,
+    conversationId: null,
     threadId: spec.threadId ?? null,
     messageId: id,
     senderId: spec.senderId ?? BEK,
@@ -278,7 +281,7 @@ describe('the shared short-term window', () => {
     const { store, memory } = setup();
     const gone = await say(store, { text: 'to be removed' });
     await say(store, { text: 'kept', agoMinutes: 60 });
-    await memory.recordEdit(GROUP, gone, '');
+    await memory.recordEdit(GROUP, null, gone, '');
 
     expect(texts((await memory.context(key())).recent)).toEqual(['kept']);
   });
@@ -287,7 +290,7 @@ describe('the shared short-term window', () => {
     const { store, memory } = setup();
     await exchange(store, { question: 'move it', answers: [{ text: 'Move due date', card: true }] });
     const cardId = [...store.chatAnswers.keys()][0]!.split(':')[1]!;
-    await memory.recordEdit(GROUP, Number(cardId), 'Move due date\n\n✅ Done');
+    await memory.recordEdit(GROUP, null, Number(cardId), 'Move due date\n\n✅ Done');
 
     const { recent } = await memory.context(key());
 
@@ -301,7 +304,7 @@ describe('the shared short-term window', () => {
     const { store, memory } = setup();
     const forgotten = await exchange(store, { question: 'secret', agoMinutes: 120, answers: [{ text: 'secret answer' }] });
     await exchange(store, { question: 'kept', agoMinutes: 60, answers: [{ text: 'kept answer' }] });
-    await memory.forget({ id: AMINA, tier: 'exec' }, GROUP, GROUP, forgotten);
+    await memory.forget({ id: AMINA, tier: 'exec' }, GROUP, null, GROUP, forgotten);
 
     expect(texts((await memory.context(key())).recent)).toEqual(['kept', 'kept answer']);
   });
@@ -310,7 +313,7 @@ describe('the shared short-term window', () => {
     const { store, memory } = setup();
     await exchange(store, { question: 'two lines', answers: [{ text: 'first line' }, { text: 'second line' }] });
     const [firstLine] = [...store.chatAnswers.keys()];
-    await store.deleteChatMessage(GROUP, Number(firstLine!.split(':')[1]));
+    await store.deleteChatMessage(GROUP, null, Number(firstLine!.split(':')[1]));
 
     expect(texts((await memory.context(key())).recent)).toEqual(['two lines', 'second line']);
   });
@@ -318,7 +321,7 @@ describe('the shared short-term window', () => {
   it('drops a bot row whose question is gone', async () => {
     const { store, memory } = setup();
     const questionId = await exchange(store, { question: 'asked' });
-    await store.deleteChatMessage(GROUP, questionId);
+    await store.deleteChatMessage(GROUP, null, questionId);
 
     expect((await memory.context(key())).recent).toEqual([]);
   });

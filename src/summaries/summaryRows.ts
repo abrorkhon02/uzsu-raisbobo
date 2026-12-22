@@ -24,42 +24,51 @@ export type SummaryRowPart = { state: 'open'; firstPart: string } | { state: 'cl
  * closed rows and never an error.
  */
 export async function summaryRowParts(deps: SummaryRowDeps, userId: number, rows: readonly ChatContextRow[], now: () => Date): Promise<Map<number, SummaryRowPart>> {
-  const paged = rows.filter((row) => row.bot && row.pageId !== undefined);
   const parts = new Map<number, SummaryRowPart>();
-  if (paged.length === 0) return parts;
+  const { known, open } = await openSummaryPages(deps, userId, rows, now);
+  for (const { messageId, bot, pageId, text } of rows) {
+    if (!bot || pageId === undefined) continue;
+    const page = open.get(pageId);
+    if (page !== undefined) parts.set(messageId, { state: 'open', firstPart: firstPart(page.markdown) });
+    else if (known.has(pageId) || isSummaryLine(text)) parts.set(messageId, { state: 'closed' });
+  }
+  return parts;
+}
+
+/**
+ * The summary pages these rows link to: the ids of all that still exist, and those that open for this reader now. A
+ * failed read of the pages gives none.
+ */
+export async function openSummaryPages(deps: SummaryRowDeps, userId: number, rows: readonly ChatContextRow[], now: () => Date): Promise<{ known: ReadonlySet<string>; open: ReadonlyMap<string, AnswerPage> }> {
+  const ids = [...new Set(rows.flatMap((row) => (row.bot && row.pageId !== undefined ? [row.pageId] : [])))];
+  if (ids.length === 0) return { known: new Set(), open: new Map() };
   let pages: AnswerPage[] = [];
   try {
-    pages = await deps.store.listSummaryPages([...new Set(paged.map((row) => row.pageId!))]);
+    pages = await deps.store.listSummaryPages(ids);
   } catch (error) {
     deps.logger.warn({ event: 'summary_rows_failed', err: errorSummary(error) }, 'summary pages of a history not read');
   }
   const opens = pageOpener(deps, userId);
-  const texts = new Map<string, string>();
+  const open = new Map<string, AnswerPage>();
   await Promise.all(
     pages.map(async (page) => {
       // Asked again after the check, which can take long enough for the page to pass its age.
-      if (!pageExpired(page.createdAt, now()) && (await opens(page)) && !pageExpired(page.createdAt, now())) texts.set(page.id, firstPart(page.markdown));
+      if (!pageExpired(page, now()) && (await opens(page)) && !pageExpired(page, now())) open.set(page.id, page);
     }),
   );
-  const summaries = new Set(pages.map((page) => page.id));
-  for (const { messageId, pageId, text } of paged) {
-    const shown = texts.get(pageId!);
-    if (shown !== undefined) parts.set(messageId, { state: 'open', firstPart: shown });
-    else if (summaries.has(pageId!) || isSummaryLine(text)) parts.set(messageId, { state: 'closed' });
-  }
-  return parts;
+  return { known: new Set(pages.map((page) => page.id)), open };
 }
 
 /** The page rule for one reader and one read, with every lookup shared between the pages. */
 function pageOpener({ access, memory }: SummaryRowDeps, userId: number): (page: AnswerPage) => Promise<boolean> {
   const lookups: DecisionLookups = new Map();
   const shared = Object.assign(Object.create(access) as Access, {
-    provesRank: (id, rank) => access.provesRank(id, rank, lookups),
-    admitTurn: (id, originId) => access.admitTurn(id, originId, lookups),
+    provesRank: (id, rank, _lookups, log) => access.provesRank(id, rank, lookups, log),
+    admitTurn: (id, originId, _lookups, log) => access.admitTurn(id, originId, lookups, log),
   } satisfies Partial<Access>);
   const reads: PageReads = {
-    readsAll: (id, rank, chatIds) => memory.readsAll(id, rank, chatIds),
-    summarisesAll: (id, chatIds) => memory.summarisesAll(id, chatIds, lookups),
+    readsAll: (id, rank, chatIds, log) => memory.readsAll(id, rank, chatIds, log),
+    summarisesAll: (id, chatIds, log) => memory.summarisesAll(id, chatIds, log, lookups),
   };
   const judged = new Map<string, Promise<boolean>>();
   return (page) => {

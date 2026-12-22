@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { Prisma, type PrismaClient } from '@prisma/client';
+import { Prisma, type Conversation as PrismaConversation, type PrismaClient } from '@prisma/client';
 import type { MailWatchState } from '../mail/types';
 import { FILE_MARKER_PATTERN } from '../memory/constants';
 import type { BatchResult } from '../services/batchPages';
@@ -9,7 +9,8 @@ import { PrismaReminderStore } from '../reminders/prismaReminderStore';
 import { fieldsAllowed, normalizeEmail, normalizeUsername } from '../register/fields';
 import { planRegisterSync, type RegisterSyncPerson } from '../register/sync';
 import { isUniqueViolation } from './uniqueViolation';
-import { FIRST_ALLOCATED_CHAT_MESSAGE_ID, REMINDER_CLAIM_LEASE_MS } from './types';
+import { titleOfStored, UNTITLED } from '../conversationTitle';
+import { FIRST_ALLOCATED_CHAT_MESSAGE_ID, PAGE_ROW_MS, REMINDER_CLAIM_LEASE_MS, rowConversation } from './types';
 import type {
   ActionLogEntry,
   AnswerPage,
@@ -47,6 +48,10 @@ import type {
   ChatContextRow,
   ChatMessageRecord,
   ChatReplyRef,
+  Conversation,
+  ConversationPurge,
+  PurgedConversations,
+  ConversationId,
   DueDeletion,
   GroupMembership,
   GroupMembershipEvent,
@@ -60,6 +65,7 @@ import type {
   MemberRequestOutcome,
   MembershipProfile,
   NewApplicationDelivery,
+  NewConversation,
   NewMemberJoin,
   NewPendingAction,
   NewRegisterPerson,
@@ -849,28 +855,151 @@ export class PrismaStore extends PrismaReminderStore implements Store {
     await this.prisma.scheduledDeletion.deleteMany({ where: { messageId } });
   }
 
-  async recordChatMessage(message: ChatMessageRecord): Promise<boolean> {
-    const written = await this.prisma.$executeRaw`
-      INSERT INTO "chat_messages" ("chat_id", "message_id", "thread_id", "sender_id", "sender_name", "chat_title", "sent_at", "text",
-        "reply_to", "asker_id", "tier", "card", "answer_rank", "page_id", "quoted_message_id", "quote_text", "quote_rank")
-      VALUES (${BigInt(message.chatId)}, ${message.messageId}, ${message.threadId}, ${message.senderId === null ? null : BigInt(message.senderId)},
-        ${message.senderName}, ${message.chatTitle}, ${message.date}, ${message.text},
-        ${message.answer?.replyTo ?? null}, ${message.answer ? BigInt(message.answer.askerId) : null}, ${message.answer?.tier ?? null},
-        ${message.answer?.card ?? false}, ${message.answer?.rank ?? null}, ${message.answer?.pageId ?? null},
-        ${message.reply?.messageId ?? null}, ${message.reply?.quote ?? null}, ${message.reply?.quote === undefined ? null : (message.quoteRank ?? null)})
-      ON CONFLICT ("chat_id", "message_id") DO NOTHING`;
-    return written > 0;
+  createConversation(conversation: NewConversation, first?: ChatMessageRecord): Promise<boolean> {
+    const { id, userId, kind, title, originPageId, originMessageId, parentConversationId, createdAt } = conversation;
+    return this.prisma.$transaction(async (tx) => {
+      if (parentConversationId !== null) {
+        const [parent] = await tx.$queryRaw<{ deleted: boolean }[]>`SELECT "deleted_at" IS NOT NULL AS "deleted" FROM "conversations" WHERE "id" = ${parentConversationId}::uuid FOR SHARE`;
+        if (parent?.deleted === true) return false;
+      }
+      const live = await tx.$executeRaw`
+        INSERT INTO "conversations" ("id", "user_id", "kind", "title", "origin_page_id", "origin_message_id", "parent_conversation_id", "created_at", "last_message_at")
+        VALUES (${id}::uuid, ${BigInt(userId)}, ${kind}, ${title}, ${originPageId}, ${originMessageId}, ${parentConversationId}::uuid, ${createdAt}, ${createdAt})
+        ON CONFLICT ("id") DO UPDATE SET "last_message_at" = GREATEST("conversations"."last_message_at", EXCLUDED."last_message_at")
+          WHERE "conversations"."user_id" = EXCLUDED."user_id" AND "conversations"."deleted_at" IS NULL`;
+      if (live === 0) return false;
+      if (first !== undefined) await insertInConversation(tx, id, first);
+      return true;
+    });
   }
 
-  async editChatMessage(chatId: number, messageId: number, text: string): Promise<boolean> {
+  async discardEmptyConversation(userId: number, id: string): Promise<void> {
+    await this.prisma.$executeRaw`
+      DELETE FROM "conversations" WHERE "id" = ${id}::uuid AND "user_id" = ${BigInt(userId)} AND "deleted_at" IS NULL
+        AND NOT EXISTS (SELECT 1 FROM "chat_messages" WHERE "conversation_id" = ${id}::uuid)`;
+  }
+
+  async getConversation(userId: number, id: string): Promise<Conversation | null> {
+    const row = await this.prisma.conversation.findFirst({ where: { id, userId: BigInt(userId), deletedAt: null } });
+    return row ? toConversation(row) : null;
+  }
+
+  async touchConversation(userId: number, id: string, at: Date): Promise<boolean> {
+    const touched = await this.prisma.$executeRaw`
+      UPDATE "conversations" SET "last_message_at" = GREATEST("last_message_at", ${at})
+      WHERE "id" = ${id}::uuid AND "user_id" = ${BigInt(userId)} AND "deleted_at" IS NULL`;
+    return touched > 0;
+  }
+
+  async seeConversation(userId: number, id: string, upTo: Date): Promise<void> {
+    await this.prisma.$executeRaw`
+      UPDATE "conversations" SET "seen_at" = GREATEST("seen_at", ${upTo}) WHERE "id" = ${id}::uuid AND "user_id" = ${BigInt(userId)}`;
+  }
+
+  async listConversations(userId: number, limit: number): Promise<Conversation[]> {
+    const rows = await this.prisma.conversation.findMany({ where: { userId: BigInt(userId), deletedAt: null }, orderBy: [{ lastMessageAt: 'desc' }, { id: 'asc' }], take: limit });
+    return rows.map(toConversation);
+  }
+
+  async renameConversation(userId: number, id: string, title: string): Promise<boolean> {
+    const { count } = await this.prisma.conversation.updateMany({ where: { id, userId: BigInt(userId), deletedAt: null }, data: { title, titleChosen: true } });
+    return count > 0;
+  }
+
+  deleteConversation(userId: number, id: string, now: Date): Promise<boolean> {
+    return this.prisma.$transaction(async (tx) => (await deleteWithThreads(tx, userId, [id], id, now)) > 0);
+  }
+
+  async conversationDeleted(userId: number, id: string): Promise<boolean> {
+    return (await this.prisma.conversation.count({ where: { id, userId: BigInt(userId), deletedAt: { not: null } } })) > 0;
+  }
+
+  restoreConversation(userId: number, id: string, deletedAfter: Date): Promise<boolean> {
+    return this.prisma.$transaction(async (tx) => {
+      // Held until the commit, so a delete of the chat above comes wholly before this and is seen, or after it and takes the thread.
+      const above = await tx.$queryRaw<{ deleted: boolean }[]>`
+        SELECT a."deleted_at" IS NOT NULL AS "deleted" FROM "conversations" a
+        WHERE a."user_id" = ${BigInt(userId)} AND a."id" IN (
+          SELECT c."parent_conversation_id" FROM "conversations" c WHERE c."id" = ${id}::uuid
+          UNION ALL SELECT p."conversation_id" FROM "conversations" c JOIN "answer_pages" p ON p."id" = c."origin_page_id" WHERE c."id" = ${id}::uuid)
+        ORDER BY a."id" FOR SHARE`;
+      if (above.some((row) => row.deleted)) return false;
+      const restored = await tx.$executeRaw`
+        UPDATE "conversations" SET "deleted_at" = NULL, "deleted_with" = NULL
+        WHERE "user_id" = ${BigInt(userId)} AND "deleted_with" = ${id}::uuid AND "deleted_at" > ${deletedAfter}`;
+      return restored > 0;
+    });
+  }
+
+  purgeConversations({ deletedUpTo, idleUpTo, now }: ConversationPurge): Promise<PurgedConversations> {
+    return this.prisma.$transaction(async (tx) => {
+      const idle = idleUpTo === undefined ? Prisma.empty : Prisma.sql`OR ("deleted_at" IS NULL AND "last_message_at" <= ${idleUpTo})`;
+      const found = await tx.$queryRaw<{ id: string; deleted: boolean }[]>`
+        SELECT "id", "deleted_at" IS NOT NULL AS "deleted" FROM "conversations" WHERE "deleted_at" <= ${deletedUpTo} ${idle} ORDER BY "id" FOR UPDATE SKIP LOCKED`;
+      // A message is stored just before it moves the date of its conversation: one that came in between keeps it.
+      const written =
+        idleUpTo === undefined || found.length === 0
+          ? []
+          : await tx.$queryRaw<{ id: string }[]>`
+              SELECT DISTINCT "conversation_id" AS "id" FROM "chat_messages" WHERE "conversation_id" = ANY(${found.map((row) => row.id)}::uuid[]) AND "sent_at" > ${idleUpTo}`;
+      const kept = new Set(written.map((row) => row.id));
+      const ids = found.filter((row) => row.deleted || !kept.has(row.id)).map((row) => row.id);
+      if (ids.length === 0) return { conversations: 0, messages: 0, pages: 0 };
+      // Rows of the main chat and of groups carry no conversation, so none of them can match these ids.
+      await keepCards(tx, Prisma.sql`q."conversation_id" = ANY(${ids}::uuid[])`);
+      const messages = await tx.$executeRaw`DELETE FROM "chat_messages" WHERE "conversation_id" = ANY(${ids}::uuid[])`;
+      const conversations = await tx.$executeRaw`DELETE FROM "conversations" WHERE "id" = ANY(${ids}::uuid[])`;
+      const pages = await deletePages(tx, Prisma.sql`p."conversation_id" = ANY(${ids}::uuid[]) AND NOT ${STARTED_A_THREAD}`, now);
+      return { conversations, messages, pages };
+    });
+  }
+
+  removeChatMessage(userId: number, conversationId: ConversationId, messageId: number, now: Date): Promise<number[] | null> {
+    const chat = Prisma.sql`"chat_id" = ${BigInt(userId)} AND ${inConversation(userId, conversationId)}`;
+    return this.prisma.$transaction(async (tx) => {
+      if (conversationId !== null && !(await lockConversation(tx, userId, conversationId))) return null;
+      // An answer on its way to this question is stored before this lock, and read below, or finds the question gone.
+      await tx.$queryRaw`SELECT 1 FROM "chat_messages" WHERE ${chat} AND "message_id" = ${messageId} FOR UPDATE`;
+      const rows = await tx.$queryRaw<{ message_id: number; page_id: string | null }[]>`
+        SELECT "message_id", "page_id" FROM "chat_messages" WHERE ${chat} AND NOT "card" AND ("message_id" = ${messageId} OR "reply_to" = ${messageId})`;
+      if (!rows.some((row) => row.message_id === messageId)) return null;
+      const ids = rows.map((row) => row.message_id);
+      const pageIds = rows.flatMap((row) => (row.page_id === null ? [] : [row.page_id]));
+      const threads = await tx.$queryRaw<{ id: string }[]>`
+        SELECT "id" FROM "conversations" WHERE "user_id" = ${BigInt(userId)} AND ("origin_message_id" = ANY(${ids}::integer[]) OR "origin_page_id" = ANY(${pageIds}::varchar[]))`;
+      await deleteWithThreads(tx, userId, threads.map((row) => row.id), null, now);
+      const removal = async (): Promise<number[]> => {
+        await keepCards(tx, Prisma.sql`q."chat_id" = ${BigInt(userId)} AND q."message_id" = ${messageId}`);
+        const gone = await tx.$queryRaw<{ message_id: number }[]>`DELETE FROM "chat_messages" WHERE ${chat} AND "message_id" = ANY(${ids}::integer[]) RETURNING "message_id"`;
+        await tx.$executeRaw`
+          UPDATE "chat_messages" SET "quote_text" = NULL, "quote_rank" = NULL WHERE "chat_id" = ${BigInt(userId)} AND "quoted_message_id" = ANY(${ids}::integer[])`;
+        return gone.map((row) => row.message_id);
+      };
+      const gone = conversationId === null ? await removal() : await retitled(tx, conversationId, removal);
+      await deletePages(tx, Prisma.sql`p."id" = ANY(${pageIds}::varchar[]) AND p."asker_id" = ${BigInt(userId)}`, now);
+      return gone.includes(messageId) ? gone : null;
+    });
+  }
+
+  async recordChatMessage(message: ChatMessageRecord): Promise<boolean> {
+    const { conversationId } = message;
+    if (conversationId === null) return (await insertChatMessage(this.prisma, message)) > 0;
+    return this.prisma.$transaction(async (tx) => {
+      // The lock puts a deletion wholly before the message, which is then not stored, or wholly after it.
+      const [row] = await tx.$queryRaw<{ deleted: boolean }[]>`SELECT "deleted_at" IS NOT NULL AS "deleted" FROM "conversations" WHERE "id" = ${conversationId}::uuid FOR UPDATE`;
+      return row?.deleted !== true && (await insertInConversation(tx, conversationId, message));
+    });
+  }
+
+  async editChatMessage(chatId: number, conversationId: ConversationId, messageId: number, text: string): Promise<boolean> {
     const changed = await this.prisma.$executeRaw`
-      UPDATE "chat_messages" SET "text" = ${text}, "revision" = "revision" + 1 WHERE "chat_id" = ${BigInt(chatId)} AND "message_id" = ${messageId}`;
+      UPDATE "chat_messages" SET "text" = ${text}, "revision" = "revision" + 1 WHERE "chat_id" = ${BigInt(chatId)} AND "message_id" = ${messageId} AND ${inConversation(chatId, conversationId)}`;
     return changed > 0;
   }
 
-  async getChatMessage(chatId: number, messageId: number): Promise<ChatMessageRecord | null> {
+  async getChatMessage(chatId: number, conversationId: ConversationId, messageId: number): Promise<ChatMessageRecord | null> {
     const rows = await this.prisma.$queryRaw<(ChatMessageRow & { tier: 'exec' | 'member' | null; answer_rank: AnswerRank | null; page_id: string | null })[]>`
-      SELECT ${CHAT_MESSAGE_COLUMNS}, "tier", "answer_rank", "page_id" FROM "chat_messages" WHERE "chat_id" = ${BigInt(chatId)} AND "message_id" = ${messageId}`;
+      SELECT ${CHAT_MESSAGE_COLUMNS}, "tier", "answer_rank", "page_id" FROM "chat_messages" WHERE "chat_id" = ${BigInt(chatId)} AND "message_id" = ${messageId} AND ${inConversation(chatId, conversationId)}`;
     const row = rows[0];
     if (!row) return null;
     return {
@@ -879,15 +1008,20 @@ export class PrismaStore extends PrismaReminderStore implements Store {
     };
   }
 
-  async deleteChatMessage(chatId: number, messageId: number): Promise<boolean> {
-    const deleted = await this.prisma.$executeRaw`
-      DELETE FROM "chat_messages" WHERE "chat_id" = ${BigInt(chatId)} AND "message_id" = ${messageId}`;
-    return deleted > 0;
+  async deleteChatMessage(chatId: number, conversationId: ConversationId, messageId: number): Promise<boolean> {
+    const removal = (db: Prisma.TransactionClient): Promise<number> => db.$executeRaw`
+      DELETE FROM "chat_messages" WHERE "chat_id" = ${BigInt(chatId)} AND "message_id" = ${messageId} AND ${inConversation(chatId, conversationId)}`;
+    const id = rowConversation(chatId, conversationId);
+    if (id === null) return (await removal(this.prisma)) > 0;
+    return this.prisma.$transaction(async (tx) => {
+      await lockConversation(tx, chatId, id);
+      return (await retitled(tx, id, () => removal(tx))) > 0;
+    });
   }
 
-  async setChatReaction(chatId: number, messageId: number, reaction: string | null): Promise<boolean> {
+  async setChatReaction(chatId: number, conversationId: ConversationId, messageId: number, reaction: string | null): Promise<boolean> {
     const changed = await this.prisma.$executeRaw`
-      UPDATE "chat_messages" SET "reaction" = ${reaction} WHERE "chat_id" = ${BigInt(chatId)} AND "message_id" = ${messageId}`;
+      UPDATE "chat_messages" SET "reaction" = ${reaction} WHERE "chat_id" = ${BigInt(chatId)} AND "message_id" = ${messageId} AND ${inConversation(chatId, conversationId)}`;
     return changed > 0;
   }
 
@@ -903,7 +1037,8 @@ export class PrismaStore extends PrismaReminderStore implements Store {
     const files = query.filesOnly === true ? Prisma.sql`AND "reply_to" IS NULL AND "text" ~ ${FILE_MARKER_PATTERN}` : Prisma.empty;
     const rows = await this.prisma.$queryRaw<(ChatMessageRow & { bot: boolean })[]>`
       SELECT ${CHAT_MESSAGE_COLUMNS}, ("reply_to" IS NOT NULL) AS "bot" FROM "chat_messages"
-      WHERE "chat_id" = ANY(${chatIds}::bigint[]) AND "sent_at" >= ${query.since} ${until} ${tier} ${rank} ${senders} ${text} ${files}
+      WHERE "chat_id" = ANY(${chatIds}::bigint[]) AND "sent_at" >= ${query.since}
+        AND ("chat_id" < 0 OR ${conversationIs(query.conversationId)}) ${until} ${tier} ${rank} ${senders} ${text} ${files}
         AND ("reply_to" IS NULL OR EXISTS (
           SELECT 1 FROM "chat_messages" q WHERE q."chat_id" = "chat_messages"."chat_id" AND q."message_id" = "chat_messages"."reply_to"))
       ORDER BY "sent_at" DESC, "message_id" DESC
@@ -925,7 +1060,7 @@ export class PrismaStore extends PrismaReminderStore implements Store {
       SELECT m."message_id", m."sent_at", m."sender_id", m."sender_name", m."text", (m."reply_to" IS NOT NULL) AS "bot", m."card", m."page_id", m."answer_rank", m."reaction",
         m."quoted_message_id", CASE WHEN m."quote_rank" = ANY(${quoteRanks}::text[]) THEN m."quote_text" END AS "quote_text"
       FROM "chat_messages" m
-      WHERE m."chat_id" = ${BigInt(query.chatId)} AND m."thread_id" IS NOT DISTINCT FROM ${query.threadId}
+      WHERE m."chat_id" = ${BigInt(query.chatId)} AND ${inConversation(query.chatId, query.conversationId, Prisma.sql`m.`)} AND m."thread_id" IS NOT DISTINCT FROM ${query.threadId}
         AND m."sent_at" >= ${query.since} AND m."text" <> ''
         AND (${query.excludeMessageId}::integer IS NULL OR m."message_id" <> ${query.excludeMessageId}::integer)
         AND (m."reply_to" IS NULL OR EXISTS (
@@ -947,18 +1082,18 @@ export class PrismaStore extends PrismaReminderStore implements Store {
     }));
   }
 
-  async chatMark(chatId: number, since: Date): Promise<string> {
+  async chatMark(chatId: number, conversationId: ConversationId, since: Date): Promise<string> {
     const rows = await this.prisma.$queryRaw<{ mark: string }[]>`
       SELECT md5(count(*)::text || ':' || coalesce(sum(hashtextextended("message_id"::text || ':' || "revision"::text || ':' || coalesce("reaction", ''), 0)::numeric), 0)::text) AS "mark"
       FROM "chat_messages"
-      WHERE "chat_id" = ${BigInt(chatId)} AND "thread_id" IS NULL AND "sent_at" >= ${since}`;
+      WHERE "chat_id" = ${BigInt(chatId)} AND ${inConversation(chatId, conversationId)} AND "thread_id" IS NULL AND "sent_at" >= ${since}`;
     const row = rows[0];
     if (!row) throw new Error('chat_mark_not_returned');
     return row.mark;
   }
 
   purgeChatMessages(before: Date): Promise<number> {
-    return this.prisma.$executeRaw`DELETE FROM "chat_messages" WHERE "sent_at" < ${before}`;
+    return this.prisma.$executeRaw`DELETE FROM "chat_messages" WHERE "conversation_id" IS NULL AND "sent_at" < ${before}`;
   }
 
   async allocateChatMessageId(chatId: number): Promise<number> {
@@ -983,7 +1118,7 @@ export class PrismaStore extends PrismaReminderStore implements Store {
   }
 
   async saveFactForAction(save: ActionFactSave): Promise<ActionFactOutcome> {
-    const { actionId, fact, sourceRevision, sourceSince, now } = save;
+    const { actionId, fact, sourceConversationId, sourceRevision, sourceSince, now } = save;
     return this.prisma.$transaction(async (tx) => {
       const finished = await tx.pendingAction.updateMany({ where: { id: actionId, state: 'running' }, data: { state: 'done', resolvedAt: now } });
       if (finished.count !== 1) return 'not_running';
@@ -996,6 +1131,7 @@ export class PrismaStore extends PrismaReminderStore implements Store {
         WHERE EXISTS (
           SELECT 1 FROM "chat_messages"
           WHERE "chat_id" = ${BigInt(fact.sourceChatId)} AND "message_id" = ${fact.sourceMessageId}
+            AND ${inConversation(fact.sourceChatId, sourceConversationId)}
             AND "revision" = ${sourceRevision} AND "sent_at" >= ${sourceSince}
           FOR SHARE)`;
       if (inserted === 1) return 'saved';
@@ -1547,14 +1683,18 @@ export class PrismaStore extends PrismaReminderStore implements Store {
 
   async createAnswerPage(page: AnswerPage): Promise<void> {
     await this.prisma.$executeRaw`
-      INSERT INTO "answer_pages" ("id", "chat_id", "asker_id", "thread_id", "required_tier", "posted", "question", "markdown", "created_at", "source_chat_ids", "kind")
+      INSERT INTO "answer_pages" ("id", "chat_id", "asker_id", "thread_id", "required_tier", "posted", "question", "markdown", "created_at", "source_chat_ids", "conversation_id", "kind")
       VALUES (${page.id}, ${BigInt(page.chatId)}, ${BigInt(page.askerId)}, ${page.threadId}, ${page.requiredTier}, ${page.posted}, ${page.question}, ${page.markdown}, ${page.createdAt},
-        ${page.sourceChatIds === undefined ? null : page.sourceChatIds.map((id) => BigInt(id))}::bigint[], ${page.kind ?? 'answer'})`;
+        ${page.sourceChatIds === undefined ? null : page.sourceChatIds.map((id) => BigInt(id))}::bigint[], ${page.conversationId ?? null}::uuid, ${page.kind ?? 'answer'})`;
   }
 
-  async getAnswerPage(id: string): Promise<AnswerPage | null> {
-    const rows = await this.prisma.$queryRaw<AnswerPageRow[]>`SELECT ${ANSWER_PAGE_COLUMNS} FROM "answer_pages" WHERE "id" = ${id}`;
-    return rows[0] === undefined ? null : toAnswerPage(rows[0]);
+  async getAnswerPage(id: string, readerId?: number): Promise<AnswerPage | null> {
+    const rows = await this.prisma.$queryRaw<(AnswerPageRow & { thread_at: Date | null })[]>`
+      SELECT ${ANSWER_PAGE_COLUMNS},
+        (SELECT max(c."last_message_at") FROM "conversations" c WHERE c."user_id" = ${readerId === undefined ? null : BigInt(readerId)}::bigint AND c."origin_page_id" = p."id" AND c."deleted_at" IS NULL) AS "thread_at"
+      FROM "answer_pages" p WHERE "id" = ${id}`;
+    const row = rows[0];
+    return row === undefined ? null : { ...toAnswerPage(row), ...(row.thread_at === null ? {} : { threadAt: row.thread_at }) };
   }
 
   async listSummaryPages(ids: readonly string[]): Promise<AnswerPage[]> {
@@ -1581,18 +1721,14 @@ export class PrismaStore extends PrismaReminderStore implements Store {
     return this.prisma.$transaction(async (tx) => {
       // The tombstones of this run are written after the old ones are pruned, so a fresh one can never be pruned by the same run.
       const tombstones = await tx.$executeRaw`DELETE FROM "answer_page_tombstones" WHERE "deleted_at" < ${tombstonesBefore}`;
-      const gone = await tx.$queryRaw<{ id: string; chat_id: bigint; asker_id: bigint; required_tier: PageTier; posted: boolean }[]>`
-        DELETE FROM "answer_pages" WHERE "created_at" < ${pagesBefore} RETURNING "id", "chat_id", "asker_id", "required_tier", "posted"`;
-      if (gone.length > 0) {
-        await tx.$executeRaw`
-          INSERT INTO "answer_page_tombstones" ("id", "chat_id", "asker_id", "required_tier", "posted", "deleted_at")
-          SELECT g."id", g."chat_id", g."asker_id", g."required_tier", g."posted", ${now}::timestamptz
-          FROM unnest(${gone.map((row) => row.id)}::varchar[], ${gone.map((row) => row.chat_id)}::bigint[],
-            ${gone.map((row) => row.asker_id)}::bigint[], ${gone.map((row) => row.required_tier)}::varchar[],
-            ${gone.map((row) => row.posted)}::boolean[]) AS g("id", "chat_id", "asker_id", "required_tier", "posted")
-          ON CONFLICT ("id") DO UPDATE SET "deleted_at" = EXCLUDED."deleted_at"`;
-      }
-      return { pages: gone.length, tombstones };
+      const pages = await deletePages(
+        tx,
+        Prisma.sql`(p."created_at" < ${pagesBefore} AND (cardinality(p."source_chat_ids") > 0 OR NOT ${STARTED_A_THREAD}))
+          OR (p."conversation_id" IS NOT NULL AND p."created_at" < ${new Date(now.getTime() - PAGE_ROW_MS)} AND NOT ${STARTED_A_THREAD}
+            AND NOT EXISTS (SELECT 1 FROM "chat_messages" m WHERE m."conversation_id" = p."conversation_id" AND m."page_id" = p."id"))`,
+        now,
+      );
+      return { pages, tombstones };
     });
   }
 
@@ -2035,10 +2171,152 @@ interface ChatMessageRow {
   sent_at: Date;
   text: string;
   revision: number;
+  conversation_id: string | null;
+}
+
+/** The rows of exactly this conversation. Never IS NOT DISTINCT FROM, which no index serves. */
+function conversationIs(conversationId: ConversationId, alias = Prisma.empty): Prisma.Sql {
+  return conversationId === null ? Prisma.sql`${alias}"conversation_id" IS NULL` : Prisma.sql`${alias}"conversation_id" = ${conversationId}::uuid`;
+}
+
+/** The condition every read or change of the rows of one chat carries. */
+function inConversation(chatId: number, conversationId: ConversationId, alias = Prisma.empty): Prisma.Sql {
+  return conversationIs(rowConversation(chatId, conversationId), alias);
+}
+
+/** Whether a conversation of anybody, a deleted one still open to an undo included, started from the page `p`. */
+const STARTED_A_THREAD = Prisma.sql`EXISTS (SELECT 1 FROM "conversations" c WHERE c."origin_page_id" = p."id")`;
+
+/** Deletes the pages `p` the condition names and leaves a tombstone of each; the count. */
+async function deletePages(tx: Prisma.TransactionClient, which: Prisma.Sql, now: Date): Promise<number> {
+  const gone = await tx.$queryRaw<{ id: string; chat_id: bigint; asker_id: bigint; required_tier: PageTier; posted: boolean }[]>`
+    DELETE FROM "answer_pages" p WHERE ${which} RETURNING "id", "chat_id", "asker_id", "required_tier", "posted"`;
+  if (gone.length > 0) {
+    await tx.$executeRaw`
+      INSERT INTO "answer_page_tombstones" ("id", "chat_id", "asker_id", "required_tier", "posted", "deleted_at")
+      SELECT g."id", g."chat_id", g."asker_id", g."required_tier", g."posted", ${now}::timestamptz
+      FROM unnest(${gone.map((row) => row.id)}::varchar[], ${gone.map((row) => row.chat_id)}::bigint[],
+        ${gone.map((row) => row.asker_id)}::bigint[], ${gone.map((row) => row.required_tier)}::varchar[],
+        ${gone.map((row) => row.posted)}::boolean[]) AS g("id", "chat_id", "asker_id", "required_tier", "posted")
+      ON CONFLICT ("id") DO UPDATE SET "deleted_at" = EXCLUDED."deleted_at"`;
+  }
+  return gone.length;
+}
+
+// Locks of conversations. A turn holds its turn lock (KeyedLock, in this process) before any row lock; a delete, a
+// restore, a removal and a purge take row locks only, so they never wait for a running turn, whose late rows are refused
+// instead. Row locks go from a conversation to the threads under it, then to messages, then to pages; the purge
+// skips a conversation that is locked and takes it on its next run. In the main chat a removal holds its question instead.
+
+/** Holds the person's standing conversation until the commit; false when there is none. */
+async function lockConversation(tx: Prisma.TransactionClient, userId: number, id: string): Promise<boolean> {
+  const rows = await tx.$queryRaw<unknown[]>`
+    SELECT 1 FROM "conversations" WHERE "id" = ${id}::uuid AND "user_id" = ${BigInt(userId)} AND "deleted_at" IS NULL FOR UPDATE`;
+  return rows.length > 0;
+}
+
+/**
+ * Deletes these conversations of the person and, level by level, every thread under them: started in one of them or from
+ * a page of its answers. `deletedWith` is the delete an undo names; with null nothing brings them back, one deleted
+ * before included. The count of conversations taken.
+ */
+async function deleteWithThreads(tx: Prisma.TransactionClient, userId: number, roots: readonly string[], deletedWith: string | null, now: Date): Promise<number> {
+  const taken: string[] = [];
+  const open = deletedWith === null ? Prisma.empty : Prisma.sql`AND "deleted_at" IS NULL`;
+  let level = [...roots];
+  while (level.length > 0) {
+    const marked = await tx.$queryRaw<{ id: string }[]>`
+      UPDATE "conversations" SET "deleted_at" = COALESCE("deleted_at", ${now}), "deleted_with" = ${deletedWith}::uuid
+      WHERE "id" IN (SELECT "id" FROM "conversations" WHERE "user_id" = ${BigInt(userId)} AND "id" = ANY(${level}::uuid[]) ${open} ORDER BY "id" FOR UPDATE)
+      RETURNING "id"`;
+    const ids = marked.map((row) => row.id);
+    taken.push(...ids);
+    // Read after the lock above: a thread stored just before it is found, and none is stored under a deleted one.
+    const below = await tx.$queryRaw<{ id: string }[]>`
+      SELECT "id" FROM "conversations"
+      WHERE "user_id" = ${BigInt(userId)} AND "id" <> ALL(${taken}::uuid[]) ${open}
+        AND ("parent_conversation_id" = ANY(${ids}::uuid[]) OR "origin_page_id" IN (SELECT "id" FROM "answer_pages" WHERE "conversation_id" = ANY(${ids}::uuid[])))`;
+    level = below.map((row) => row.id);
+  }
+  return taken.length;
+}
+
+/**
+ * Makes the confirmation cards that answer these questions `q` answer themselves: a card stays a readable message of the
+ * main chat after its question is gone.
+ */
+function keepCards(tx: Prisma.TransactionClient, questions: Prisma.Sql): Promise<number> {
+  return tx.$executeRaw`
+    UPDATE "chat_messages" c SET "reply_to" = c."message_id" FROM "chat_messages" q
+    WHERE ${questions} AND c."chat_id" = q."chat_id" AND c."reply_to" = q."message_id" AND c."card"`;
+}
+
+/** The first question of a conversation, which its title comes from. */
+async function firstQuestion(tx: Prisma.TransactionClient, id: string): Promise<{ message_id: number; text: string } | undefined> {
+  const [row] = await tx.$queryRaw<{ message_id: number; text: string }[]>`
+    SELECT "message_id", "text" FROM "chat_messages" WHERE "conversation_id" = ${id}::uuid AND "reply_to" IS NULL ORDER BY "sent_at", "message_id" LIMIT 1`;
+  return row;
+}
+
+/** Runs a removal of messages in a conversation held by the caller, and gives it a new title when its first question went and the person chose none. */
+async function retitled<T>(tx: Prisma.TransactionClient, id: string, removal: () => Promise<T>): Promise<T> {
+  const before = await firstQuestion(tx, id);
+  const result = await removal();
+  const after = await firstQuestion(tx, id);
+  if (before !== undefined && after?.message_id !== before.message_id) {
+    await tx.$executeRaw`UPDATE "conversations" SET "title" = ${titleOfStored(after?.text)} WHERE "id" = ${id}::uuid AND NOT "title_chosen"`;
+  }
+  return result;
+}
+
+/** Stores a message in a conversation held by the caller. The first question of an emptied one gives it its title, unless the person chose one. */
+async function insertInConversation(tx: Prisma.TransactionClient, id: string, message: ChatMessageRecord): Promise<boolean> {
+  if ((await insertChatMessage(tx, message)) === 0) return false;
+  if (message.answer === undefined && (await firstQuestion(tx, id))?.message_id === message.messageId) {
+    await tx.$executeRaw`
+      UPDATE "conversations" SET "title" = ${titleOfStored(message.text)} WHERE "id" = ${id}::uuid AND "title" = ${UNTITLED} AND NOT "title_chosen"`;
+  }
+  return true;
+}
+
+/** Inserts a chat message unless its id is taken, or it answers a web chat question that is gone; the count of rows written. */
+function insertChatMessage(db: Prisma.TransactionClient, message: ChatMessageRecord): Promise<number> {
+  // Web chat ids are negative and their question is stored before the model is asked, so a missing one was removed.
+  const { answer } = message;
+  const answered =
+    answer === undefined || answer.card || message.chatId < 0 || answer.replyTo >= 0
+      ? Prisma.empty
+      : Prisma.sql`WHERE EXISTS (SELECT 1 FROM "chat_messages" WHERE "chat_id" = ${BigInt(message.chatId)} AND "message_id" = ${answer.replyTo} FOR KEY SHARE)`;
+  return db.$executeRaw`
+    INSERT INTO "chat_messages" ("chat_id", "message_id", "thread_id", "sender_id", "sender_name", "chat_title", "sent_at", "text",
+      "reply_to", "asker_id", "tier", "card", "answer_rank", "page_id", "quoted_message_id", "quote_text", "quote_rank", "conversation_id")
+    SELECT ${BigInt(message.chatId)}::bigint, ${message.messageId}::integer, ${message.threadId}::integer, ${message.senderId === null ? null : BigInt(message.senderId)}::bigint,
+      ${message.senderName}, ${message.chatTitle}, ${message.date}::timestamptz, ${message.text},
+      ${message.answer?.replyTo ?? null}::integer, ${message.answer ? BigInt(message.answer.askerId) : null}::bigint, ${message.answer?.tier ?? null},
+      ${message.answer?.card ?? false}::boolean, ${message.answer?.rank ?? null}, ${message.answer?.pageId ?? null},
+      ${message.reply?.messageId ?? null}::integer, ${message.reply?.quote ?? null}, ${message.reply?.quote === undefined ? null : (message.quoteRank ?? null)},
+      ${message.conversationId}::uuid
+    ${answered}
+    ON CONFLICT ("chat_id", "message_id") DO NOTHING`;
+}
+
+function toConversation(row: PrismaConversation): Conversation {
+  return {
+    id: row.id,
+    userId: Number(row.userId),
+    kind: row.kind as Conversation['kind'],
+    title: row.title,
+    originPageId: row.originPageId,
+    originMessageId: row.originMessageId,
+    parentConversationId: row.parentConversationId,
+    createdAt: row.createdAt,
+    lastMessageAt: row.lastMessageAt,
+    seenAt: row.seenAt,
+  };
 }
 
 // Quotes are left out: only chatContext, which applies the reader's rank, returns them.
-const CHAT_MESSAGE_COLUMNS = Prisma.sql`"chat_id", "message_id", "thread_id", "sender_id", "sender_name", "chat_title", "sent_at", "text", "revision"`;
+const CHAT_MESSAGE_COLUMNS = Prisma.sql`"chat_id", "message_id", "thread_id", "sender_id", "sender_name", "chat_title", "sent_at", "text", "revision", "conversation_id"`;
 
 /** The reply of a question row from its two columns, mapped in one place for every read. */
 function replyOf(row: { quoted_message_id: number | null; quote_text: string | null }): { reply?: ChatReplyRef } {
@@ -2054,6 +2332,7 @@ function visibleQuoteRanks(query: Pick<ChatContextQuery, 'includeExecRows' | 'in
 function toChatMessage(row: ChatMessageRow): ChatMessageRecord {
   return {
     chatId: Number(row.chat_id),
+    conversationId: row.conversation_id,
     threadId: row.thread_id,
     messageId: row.message_id,
     senderId: row.sender_id === null ? null : Number(row.sender_id),

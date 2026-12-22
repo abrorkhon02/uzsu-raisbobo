@@ -33,7 +33,7 @@ async function keep(options: { markdown: string; page?: boolean; storeFails?: bo
       rank: 'exec',
       summary: { line: 'Summary: DE InfoCom, 20 to 22 Dec 2026', sourceChatIds: options.sourceChatIds ?? [CHAT] },
       page: options.page === false ? null : { markdown: options.markdown, links: unaskedPolicy(), chatId: ASKER, askerId: ASKER, threadId: null, posted: false, question: 'What happened?' },
-      row: { chatId: ASKER, threadId: null, chatTitle: null, replyTo: 7, askerId: ASKER },
+      row: { chatId: ASKER, conversationId: null, threadId: null, chatTitle: null, replyTo: 7, askerId: ASKER },
     },
   );
   await kept.record(8, options.markdown, options.carriesPage ?? true);

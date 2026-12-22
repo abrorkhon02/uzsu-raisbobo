@@ -1,4 +1,4 @@
-import type { Access, DecisionLookups } from '../access';
+import type { Access, DecisionLookups, LookupLog } from '../access';
 import { logError, type Logger } from '../logger';
 import type { Store } from '../store/types';
 import { groupSummaryDecision, loadSummaryRoles } from './chatSummaries';
@@ -14,16 +14,21 @@ export interface SummaryAccessDeps {
  * Whether one person may summarise every one of these chats right now: the one answer for a summary being delivered and
  * for a page made from it being opened later. Reads the person's roles and, for each chat only their membership could
  * grant, a fresh membership probe; the returned decision reads the register's exclusions and group configuration when it
- * is taken. No chats, a failed lookup or a chat no longer registered is a no.
+ * is taken. No chats, a failed lookup or a chat no longer registered is a no; `log` hears of a failed one.
  */
-export async function summaryEvidence(deps: SummaryAccessDeps, personId: number, chatIds: readonly number[], lookups: DecisionLookups): Promise<() => boolean> {
+export async function summaryEvidence(deps: SummaryAccessDeps, personId: number, chatIds: readonly number[], lookups: DecisionLookups, log?: LookupLog): Promise<() => boolean> {
   const { access, store, logger } = deps;
+  const failed = (): false => {
+    if (log !== undefined) log.failed = true;
+    return false;
+  };
   if (chatIds.length === 0) return () => false;
   let roles: Awaited<ReturnType<typeof loadSummaryRoles>>;
   try {
     roles = await loadSummaryRoles(store, access.register, personId);
   } catch (error) {
     logError(logger, error, 'summary_scope_failed');
+    failed();
     return () => false;
   }
   const excluded = (chatId: number): boolean => (access.register.memory?.exclude ?? []).includes(chatId);
@@ -32,7 +37,7 @@ export async function summaryEvidence(deps: SummaryAccessDeps, personId: number,
     chatIds.map(async (chatId) => {
       const group = access.group(chatId);
       if (group === undefined || excluded(chatId)) return;
-      if (groupSummaryDecision(roles, group, undefined) === 'probe') members.set(chatId, await access.inGroup(personId, chatId, { fresh: true, lookups }).catch(() => false));
+      if (groupSummaryDecision(roles, group, undefined) === 'probe') members.set(chatId, await access.inGroup(personId, chatId, { fresh: true, lookups, ...(log === undefined ? {} : { log }) }).catch(failed));
     }),
   );
   return () =>

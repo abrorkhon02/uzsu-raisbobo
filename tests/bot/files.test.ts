@@ -719,7 +719,7 @@ describe('tools in a turn that carries a file', () => {
     h.model.script(text('Read.'));
     const messageId = await replyToOwnDocument(h, 'forget this');
     expect(resultsOf(h)).toEqual([JSON.stringify({ status: 'forgotten' }), JSON.stringify({ error: FILE_TURN_REFUSAL })]);
-    expect(await h.rawStore.getChatMessage(GROUP_ID, messageId)).toBeNull();
+    expect(await h.rawStore.getChatMessage(GROUP_ID, null, messageId)).toBeNull();
     expect(await h.rawStore.listActiveChatReminders({ chatId: GROUP_ID })).toHaveLength(0);
   });
 

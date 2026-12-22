@@ -6,7 +6,7 @@ import { applyTheme, centered, el, icon } from './common.js?v=591fdc922a10';
 import { hostOf, link, mount as mountTree, parseInline, readBlocks, takeSources, textOf } from './markdown.js?v=363430f8be31';
 import { DRAFT_KEY, MAX_MESSAGE_ID, MAX_QUOTE_CHARS, MAX_TEXT_CHARS, MIN_MESSAGE_ID, PAGE_ID, STARTED_KEY, markFromChat, sessionStore, takeFollowUp } from './handoff.js?v=3732c1d73aec';
 import { bubbleFiles, fileRecord, goesAlong, HEIC, paintProgress, refusalLine, refusalOf, splitStored, uploadLine } from './files.js?v=fd1ecf348cf0';
-import { longTexts } from './fold.js?v=ca1d6df7c2f4';
+import { longTexts } from './fold.js?v=4561ce9a8f6f';
 import { attachMenu, trayDrawing } from './attach.js?v=258a4d31968f';
 import { chatCalls, conversationStore } from './conversations.js?v=bd3c77483202';
 import { navigation } from './menu.js?v=312f1efce5fb';
@@ -705,7 +705,7 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
 
   const select = (id) => {
     const row = rowOf(id);
-    if (row === undefined || row.local === true) return;
+    if (row === undefined || row.local === true || row.closed === true) return;
     if (row.role === 'rais' && answerWithRow(state)?.id === row.id) return;
     // A question of files alone has no text, so it has no action to offer.
     if (row.role === 'user' && row.markdown === '') return;
@@ -1153,11 +1153,13 @@ function answerBubble(row, state, withRow) {
   if (row.pageId !== undefined) children.push(el('a', { class: 'open', href: `/a/${row.pageId}` }, 'Open full answer', icon('chevron', 16, '2.25')));
   const sources = sourceLinks(row, taken);
   if (sources.length > 0) children.push(el('div', { class: 'src' }, ...sources));
-  if (!withRow) children.push(toolbar(row, state));
+  // A closed summary has no actions, so it is neither selected nor given an empty toolbar.
+  const selectable = !withRow && row.closed !== true;
+  if (selectable) children.push(toolbar(row, state));
   const classes = ['ai'];
   if (wide) classes.push('wide');
   if (state.highlight === row.id) classes.push('hl');
-  return el('div', { class: classes.join(' '), 'data-id': String(row.id), ...(withRow ? {} : { 'data-action': 'select', tabindex: '0' }) }, ...children);
+  return el('div', { class: classes.join(' '), 'data-id': String(row.id), ...(selectable ? { 'data-action': 'select', tabindex: '0' } : {}) }, ...children);
 }
 
 function failedBlock(row, state) {
@@ -1232,7 +1234,7 @@ function messageNodes(state, ctx) {
     } else {
       const withRow = acted !== undefined && acted.id === row.id;
       nodes.push(answerBubble(row, state, withRow), ...chip);
-      if (withRow) nodes.push(actsBar(row, state));
+      if (withRow && row.closed !== true) nodes.push(actsBar(row, state));
     }
   }
   // While its files go up the question is not with Rais yet.
@@ -1741,8 +1743,6 @@ function boot() {
       fadeStamps();
     },
   });
-  /** The words of the quote whose jump is under way. */
-  let jumpWords = '';
   const paintAll = () => {
     for (const file of allFiles(chat.state)) if (file.status === 'up') paintProgress(root, file);
   };
@@ -2486,7 +2486,6 @@ function boot() {
         hlScrolled = state.highlight;
         const targetEl = [...msgs.querySelectorAll('.me[data-id], .ai[data-id]')].find((node) => node.dataset.id === String(state.highlight));
         if (targetEl instanceof globalThis.HTMLElement) {
-          folds.reveal(targetEl, jumpWords);
           jumpToRow(targetEl);
         }
       }
@@ -2785,7 +2784,6 @@ function boot() {
     } else if (action === 'quote-jump') {
       // A second jump to the same message changes nothing by itself, so the highlight starts over.
       chat.clearHighlight();
-      jumpWords = target.querySelector('.q-t')?.textContent ?? '';
       chat.jumpTo(id);
     }
     else if (action === 'quote-sel' || action === 'reply-sel') {

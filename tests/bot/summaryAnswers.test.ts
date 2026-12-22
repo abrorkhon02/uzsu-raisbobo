@@ -61,7 +61,7 @@ async function world(options: { pages?: boolean; title?: string | null } = {}): 
     await h.rawStore.replaceStructureRoles('DE', roles, h.now.value, h.now.value);
   };
   await mayRead(true);
-  await h.rawStore.recordChatMessage({ chatId: DE_INFOCOM, threadId: null, messageId: 9001, senderId: TG.bek.id, senderName: 'Bek', chatTitle: options.title === undefined ? 'DE InfoCom' : options.title, date: h.now.value, text: 'I will paint on Friday.' });
+  await h.rawStore.recordChatMessage({ chatId: DE_INFOCOM, conversationId: null, threadId: null, messageId: 9001, senderId: TG.bek.id, senderName: 'Bek', chatTitle: options.title === undefined ? 'DE InfoCom' : options.title, date: h.now.value, text: 'I will paint on Friday.' });
   let sends = 0;
   return {
     h,
@@ -91,7 +91,7 @@ async function shown(h: Harness, over: Partial<AnswerPage> = {}, rowText = 'Summ
     ...over,
   };
   await h.rawStore.createAnswerPage(page);
-  const row = { chatId: AMINA, threadId: null, chatTitle: null, date: h.now.value };
+  const row = { chatId: AMINA, conversationId: null, threadId: null, chatTitle: null, date: h.now.value };
   await h.rawStore.recordChatMessage({ ...row, messageId: 900, senderId: AMINA, senderName: 'Amina', text: 'What happened in InfoCom?' });
   await h.rawStore.recordChatMessage({ ...row, messageId: 901, senderId: null, senderName: 'RaisBobo', text: rowText, answer: { replyTo: 900, askerId: AMINA, tier: 'exec', rank: 'exec', card: false, pageId: page.id } });
 }
@@ -124,7 +124,7 @@ describe('a web question that follows a summary page', () => {
     expect(prompt(h, 0)).toContain(SECRET);
     expect(sent.answer.markdown).toBe(`Bek does, the ${SECRET} is his.`);
     expect(await h.rawStore.getAnswerPage(sent.answer.pageId!)).toMatchObject({ kind: 'summary', sourceChatIds: [DE_INFOCOM], markdown: `Bek does, the ${SECRET} is his.`, requiredTier: 'exec' });
-    expect(await h.rawStore.getChatMessage(AMINA, sent.answer.id)).toMatchObject({ text: 'Answer about a chat summary', answerPageId: sent.answer.pageId });
+    expect(await h.rawStore.getChatMessage(AMINA, null, sent.answer.id)).toMatchObject({ text: 'Answer about a chat summary', answerPageId: sent.answer.pageId });
     await expectNoTrace(h);
   });
 
@@ -137,7 +137,7 @@ describe('a web question that follows a summary page', () => {
     const sent = await ask({ text: 'Who paints?', pageId: SUMMARY_PAGE });
 
     expect(sent.answer.markdown).toContain(SECRET);
-    expect(await h.rawStore.getChatMessage(AMINA, sent.answer.id)).toBeNull();
+    expect(await h.rawStore.getChatMessage(AMINA, null, sent.answer.id)).toBeNull();
     await expectNoTrace(h);
   });
 });
@@ -283,14 +283,14 @@ describe('a private Telegram reply to a summary', () => {
     expect(sent.text).toBe(`From a chat summary:\n\nBek does, the ${SECRET} is his.`);
     const id = sent.buttons[0]!.webApp!.replace('https://rais.example.org/a/', '');
     expect(await h.rawStore.getAnswerPage(id)).toMatchObject({ kind: 'summary', askerId: AMINA, sourceChatIds: [DE_INFOCOM], markdown: `**Bek** does, the ${SECRET} is his.` });
-    expect(await h.rawStore.getChatMessage(AMINA, sent.messageId)).toMatchObject({ text: 'Answer about a chat summary', answerPageId: id });
+    expect(await h.rawStore.getChatMessage(AMINA, null, sent.messageId)).toMatchObject({ text: 'Answer about a chat summary', answerPageId: id });
     await expectNoTrace(h);
   });
 
   it('finds the page by the button of the message when its row was never stored', async () => {
     const { h } = await world();
     await shown(h);
-    await h.rawStore.deleteChatMessage(AMINA, 901);
+    await h.rawStore.deleteChatMessage(AMINA, null, 901);
     h.model.script(text(`Bek, the ${SECRET}.`));
 
     await h.send(replying('Who paints?', { reply_markup: pageButton(SUMMARY_PAGE) }));
@@ -391,7 +391,7 @@ describe('a private Telegram reply to a summary', () => {
 
   it('keeps the text of an ordinary answer that opens like a summary', async () => {
     const { h } = await world();
-    const row = { chatId: AMINA, threadId: null, chatTitle: null, date: h.now.value };
+    const row = { chatId: AMINA, conversationId: null, threadId: null, chatTitle: null, date: h.now.value };
     await h.rawStore.recordChatMessage({ ...row, messageId: 901, senderId: null, senderName: 'RaisBobo', text: 'Summary of your tasks:\n\nTwo are open.', answer: { replyTo: 900, askerId: AMINA, tier: 'exec', rank: 'exec', card: false } });
     h.model.script(text('Both are yours.'));
 
@@ -425,7 +425,7 @@ describe('a private Telegram reply to a summary', () => {
     const sent = h.tg.latestShown(AMINA);
     expect(sent.text).toBe(`From a chat summary:\n\nBek does, the ${SECRET} is his.`);
     expect(sent.buttons).toEqual([]);
-    expect(await h.rawStore.getChatMessage(AMINA, sent.messageId)).toBeNull();
+    expect(await h.rawStore.getChatMessage(AMINA, null, sent.messageId)).toBeNull();
     await expectNoTrace(h);
   });
 
@@ -441,7 +441,7 @@ describe('a private Telegram reply to a summary', () => {
     expect(sent.text).toBe(`From a chat summary:\n\nBek does, the ${SECRET} is his.`);
     expect(sent.buttons).toEqual([]);
     expect(stored).not.toHaveBeenCalled();
-    expect(await h.rawStore.getChatMessage(AMINA, sent.messageId)).toBeNull();
+    expect(await h.rawStore.getChatMessage(AMINA, null, sent.messageId)).toBeNull();
     await expectNoTrace(h);
   });
 
@@ -559,7 +559,7 @@ describe('a summary asked in the private chat', () => {
     expect(sent.buttons.map((button) => button.text)).toEqual(['Open full answer']);
     const id = sent.buttons[0]!.webApp!.replace('https://rais.example.org/a/', '');
     expect(await h.rawStore.getAnswerPage(id)).toMatchObject({ kind: 'summary', askerId: AMINA, chatId: AMINA, sourceChatIds: [DE_INFOCOM], question: 'what happened in DE InfoCom?', markdown: `Summary of DE InfoCom:\n\n${WRITTEN}` });
-    expect(await h.rawStore.getChatMessage(AMINA, sent.messageId)).toMatchObject({ text: 'Summary: DE InfoCom, 8 Nov 2026', answerPageId: id, answerRank: 'exec' });
+    expect(await h.rawStore.getChatMessage(AMINA, null, sent.messageId)).toMatchObject({ text: 'Summary: DE InfoCom, 8 Nov 2026', answerPageId: id, answerRank: 'exec' });
     await expectNoTrace(h);
   });
 
@@ -571,7 +571,7 @@ describe('a summary asked in the private chat', () => {
 
     expect(sent.answer.markdown).toBe(`Summary of DE InfoCom:\n\nBek paints the ${SECRET}.`);
     expect(await h.rawStore.getAnswerPage(sent.answer.pageId!)).toMatchObject({ kind: 'summary', sourceChatIds: [DE_INFOCOM] });
-    expect(await h.rawStore.getChatMessage(AMINA, sent.answer.id)).toMatchObject({ text: 'Summary: DE InfoCom, 8 Nov 2026', answerPageId: sent.answer.pageId });
+    expect(await h.rawStore.getChatMessage(AMINA, null, sent.answer.id)).toMatchObject({ text: 'Summary: DE InfoCom, 8 Nov 2026', answerPageId: sent.answer.pageId });
     await expectNoTrace(h);
   });
 
@@ -582,7 +582,7 @@ describe('a summary asked in the private chat', () => {
     const sent = await ask({ text: 'what happened there?' });
 
     expect(sent.answer.markdown).toBe(`Summary of the chat:\n\nBek paints the ${SECRET}.`);
-    expect(await h.rawStore.getChatMessage(AMINA, sent.answer.id)).toMatchObject({ text: 'Summary: the chat, 8 Nov 2026' });
+    expect(await h.rawStore.getChatMessage(AMINA, null, sent.answer.id)).toMatchObject({ text: 'Summary: the chat, 8 Nov 2026' });
   });
 
   it('is not read back by a later question, which sees only the neutral line', async () => {
@@ -605,7 +605,7 @@ describe('a summary asked in the private chat', () => {
 
     expect(sent.answer.markdown).toBe('You cannot summarise that chat.');
     expect(sent.answer.pageId).toBeUndefined();
-    expect(await h.rawStore.getChatMessage(AMINA, sent.answer.id)).toBeNull();
+    expect(await h.rawStore.getChatMessage(AMINA, null, sent.answer.id)).toBeNull();
   });
 
   it('answers a denial in Telegram with its fixed line, with no page and no button', async () => {
@@ -667,7 +667,7 @@ describe('a summary asked in a group', () => {
     expect(sent.buttons.map((button) => button.text)).toEqual(['Open full answer']);
     const id = sent.buttons[0]!.webApp!.replace('https://rais.example.org/a/', '');
     expect(await h.rawStore.getAnswerPage(id)).toMatchObject({ kind: 'summary', askerId: AMINA, sourceChatIds: [DE_INFOCOM] });
-    expect(await h.rawStore.getChatMessage(AMINA, sent.messageId)).toMatchObject({ text: 'Summary: DE InfoCom, 8 Nov 2026', answerPageId: id });
+    expect(await h.rawStore.getChatMessage(AMINA, null, sent.messageId)).toMatchObject({ text: 'Summary: DE InfoCom, 8 Nov 2026', answerPageId: id });
     expect(h.tg.textsTo(DE_OPS)).toEqual(['I replied to you privately.']);
     await expectNoTrace(h);
   });
@@ -682,7 +682,7 @@ describe('a summary asked in a group', () => {
 
     expect(prompt(h, h.model.requests.length - 1)).toContain('Summary: DE InfoCom, 8 Nov 2026');
     expect(prompt(h, h.model.requests.length - 1)).not.toContain(SECRET);
-    const found = await h.app.answerDeps.memory.recall({ id: AMINA, tier: 'exec' }, AMINA, { query: 'summary' });
+    const found = await h.app.answerDeps.memory.recall({ id: AMINA, tier: 'exec' }, AMINA, null, { query: 'summary' });
     expect(found.map((hit) => hit.text)).toEqual(['Summary: DE InfoCom, 8 Nov 2026']);
   });
 
@@ -707,7 +707,7 @@ describe('a summary asked in a group', () => {
     const sent = await askedInOps(w);
 
     expect(sent.text).toBe(`Summary of DE InfoCom:\n\nBek paints the **${SECRET}**.`);
-    expect(await h.rawStore.getChatMessage(AMINA, sent.messageId)).toBeNull();
+    expect(await h.rawStore.getChatMessage(AMINA, null, sent.messageId)).toBeNull();
     expect(h.tg.textsTo(DE_OPS)).toEqual(['I replied to you privately.']);
     await expectNoTrace(h);
   });

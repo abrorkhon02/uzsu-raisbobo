@@ -1,7 +1,8 @@
 import { randomBytes } from 'node:crypto';
 import type { Clock } from '../clock';
 import { logError, type Logger } from '../logger';
-import type { AnswerPagePurge, Store } from '../store/types';
+import { MEMORY_MS } from '../memory/constants';
+import type { AnswerPage, AnswerPagePurge, Store } from '../store/types';
 
 /** An answer whose summary and details together are longer than this goes to a page. */
 export const PAGE_MIN_CHARS = 1500;
@@ -14,9 +15,18 @@ export const TOMBSTONE_DAYS = 180;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-/** Whether a page created at `createdAt` is past PAGE_DAYS at `now`: it counts as removed even before the purge runs. */
-export function pageExpired(createdAt: Date, now: Date): boolean {
-  return now.getTime() - createdAt.getTime() > PAGE_DAYS * DAY_MS;
+/**
+ * The last moment a page opens: PAGE_DAYS after it was made, or while a thread started from it lives, the end of that
+ * thread. A page drawn from other chats is never kept longer for a thread.
+ */
+export function pageEnd({ createdAt, sourceChatIds, threadAt }: Pick<AnswerPage, 'createdAt' | 'sourceChatIds' | 'threadAt'>): Date {
+  const own = createdAt.getTime() + PAGE_DAYS * DAY_MS;
+  return new Date(threadAt === undefined || (sourceChatIds ?? []).length > 0 ? own : Math.max(own, threadAt.getTime() + MEMORY_MS));
+}
+
+/** Whether a page is past its end at `now`: it counts as removed even before the purge runs. */
+export function pageExpired(page: Pick<AnswerPage, 'createdAt' | 'sourceChatIds' | 'threadAt'>, now: Date): boolean {
+  return now.getTime() > pageEnd(page).getTime();
 }
 const LIST_ITEM = /^\s*(?:[-*+]|\d{1,3}[.)])\s+\S/;
 const TABLE_RULE = /^\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)*\|?\s*$/;
@@ -79,8 +89,9 @@ export interface PagePurgeOptions {
 }
 
 /**
- * The hourly page purge: deletes pages older than PAGE_DAYS (leaving a
- * tombstone each) and tombstones older than TOMBSTONE_DAYS, once per UTC
+ * The hourly page purge: deletes pages older than PAGE_DAYS that no thread
+ * keeps and pages of a conversation that nothing points to (leaving a
+ * tombstone each), and tombstones older than TOMBSTONE_DAYS, once per UTC
  * hour under the JobRun key `answer-pages:<UTC ISO hour>` (for example
  * `answer-pages:2026-10-25T01`): a UTC hour never repeats, so the second pass of
  * a repeated local hour still gets its own run. A failed run is

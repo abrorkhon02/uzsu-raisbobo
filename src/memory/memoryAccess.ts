@@ -1,4 +1,4 @@
-import type { Access, Tier } from '../access';
+import type { Access, LookupLog, Tier } from '../access';
 import type { AnswerRank } from '../store/types';
 
 // The access policy of discussion memory: which chats one asker may read
@@ -21,6 +21,8 @@ export interface AccessCheck {
   inChat?: boolean;
   /** Only these chats matter to the caller: Telegram is not asked about the other groups. Narrows the scope, never widens it. */
   only?: readonly number[];
+  /** Told of a lookup that fails. */
+  log?: LookupLog;
 }
 
 /** What one asker may read, asked in one chat. */
@@ -86,7 +88,7 @@ export class MemoryAccess {
   /** The readable chats and whether exec-tier rows are among what may be read. */
   async scope(asker: MemoryAsker, askedIn: number, opts: AccessCheck): Promise<ReadScope> {
     const { access } = this.options;
-    const options = { fresh: opts.fresh };
+    const options = { fresh: opts.fresh, ...(opts.log === undefined ? {} : { log: opts.log }) };
     const none: ReadScope = { chats: [], execRows: false, officerRows: false };
     const officerRows = async (execRows: boolean, live?: Tier['kind']): Promise<boolean> => {
       if (execRows) return true;
@@ -120,9 +122,9 @@ export class MemoryAccess {
    * Whether this person, at the rank an answer was given under, may read every one of these chats from their private chat
    * right now. What an answer or a page drew from a file of a chat is shown only while this holds.
    */
-  async readsAll(personId: number, rank: AnswerRank, chatIds: readonly number[]): Promise<boolean> {
+  async readsAll(personId: number, rank: AnswerRank, chatIds: readonly number[], log?: LookupLog): Promise<boolean> {
     if (chatIds.length === 0) return true;
-    const { chats } = await this.scope(askerAt(personId, rank), personId, { fresh: true, only: chatIds });
+    const { chats } = await this.scope(askerAt(personId, rank), personId, { fresh: true, only: chatIds, ...(log === undefined ? {} : { log }) });
     return chatIds.every((id) => chats.includes(id));
   }
 
