@@ -701,7 +701,7 @@ export class MemoryStore extends MemoryReminderStore implements Store {
 
   discardEmptyConversation(userId: number, id: string): Promise<void> {
     const holds = [...this.chatMessages.values()].some((message) => message.conversationId === id);
-    if (!holds && this.conversations.get(id)?.userId === userId) this.conversations.delete(id);
+    if (!holds && this.liveConversation(userId, id) !== null) this.conversations.delete(id);
     return Promise.resolve();
   }
 
@@ -745,6 +745,7 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     if (message.conversationId !== null && this.conversations.get(message.conversationId)?.userId !== message.chatId) {
       return Promise.reject(new Error('chat_messages_conversation_id_chat_id_fkey'));
     }
+    if (message.conversationId !== null && this.liveConversation(message.chatId, message.conversationId) === null) return Promise.resolve(false);
     const { answer, reply, quoteRank, ...row } = message;
     // As the table: the rank is kept only with a quote.
     this.chatMessages.set(key, {

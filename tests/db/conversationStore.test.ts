@@ -1,4 +1,4 @@
-import { afterAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PrismaStore } from '../../src/store/prismaStore';
 import type { ConversationId, NewConversation } from '../../src/store/types';
 import { testPrisma, truncateAll } from '../helpers/harness';
@@ -61,6 +61,17 @@ describe('a deleted conversation', () => {
     expect(await store.getConversation(AMINA, TRIP)).toBeNull();
     expect(await store.touchConversation(AMINA, TRIP, new Date(NOW.getTime() + 60_000))).toBe(false);
     expect((await prisma.conversation.findUniqueOrThrow({ where: { id: TRIP } })).lastMessageAt).toEqual(NOW);
+  });
+
+  it('takes no message that was on its way during the delete', async () => {
+    let written: Promise<boolean> | undefined;
+    await prisma.$transaction(async (tx) => {
+      await tx.conversation.update({ where: { id: TRIP }, data: { deletedAt: NOW } });
+      written = put(TRIP, 1, 'late row');
+      await vi.waitFor(async () => expect(await prisma.$queryRaw`SELECT 1 FROM pg_stat_activity WHERE "datname" = current_database() AND "wait_event_type" = 'Lock'`).toHaveLength(1));
+    });
+    expect(await written).toBe(false);
+    expect(await texts(TRIP)).toEqual([]);
   });
 });
 

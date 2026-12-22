@@ -9,7 +9,7 @@ import { unaskedPolicy, withBotUsername } from '../format/links';
 import { isReaction } from '../format/reactions';
 import { logError } from '../logger';
 import { isPageId, pageExpired, pageLink } from '../pages/answerPages';
-import type { AnswerPage, AnswerRank, ChatReplyRef, ChatRowCursor, Conversation, ConversationId } from '../store/types';
+import type { AnswerPage, ChatReplyRef, ChatRowCursor, Conversation, ConversationId } from '../store/types';
 import { Conversations, conversationTitle, holds, isMessageId, parseConversation, type NewConversationTarget, type OpenConversation } from './conversations';
 import { uploadCall, WaitingFiles, type HeldFiles, type UploadInput, type UploadOutcome } from './files';
 import { HeldVoices, voiceCall, type VoiceInput, type VoiceOutcome } from './voice';
@@ -320,6 +320,8 @@ export function createChatApi(deps: ChatDeps): ChatApi {
       throw error;
     }
     if (result.kind === 'refused') return refusal();
+    // Deleted since its turn decided, or since the send this one repeats: the answer went with the conversation.
+    if (result.kind === 'answered' && (await conversations.find(userId, conversationId ?? undefined)) === null) return { kind: 'refused' };
     // Access lost during the turn or since it ran keeps the result back, new or replayed. The tier, and for a summary the scope
     // over every chat it discloses, are read together and judged once both have settled. A new follow-up answered by its turn
     // was decided there once (page, then rank, closed by the expiry check) and is delivered as decided; nothing kept after
@@ -410,8 +412,8 @@ export function createChatApi(deps: ChatDeps): ChatApi {
         answer.logger.warn({ event: 'history_details_failed', err: { name: (error as Error).name } }, 'details check failed');
         return false;
       });
-    // Seen up to the last message date read before the rows, since each row is stored before its date: a message that
-    // arrives during the read stays new. A mark that fails costs no history.
+    // Seen up to the last message date read before the rows: a row is stored before it moves the conversation's date, so a
+    // message that arrives during the read stays new. A mark that fails costs no history.
     const row = before === undefined ? target.row : undefined;
     const seen = async (): Promise<void> => {
       if (row === undefined) return;

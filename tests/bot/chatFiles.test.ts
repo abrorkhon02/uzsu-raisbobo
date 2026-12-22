@@ -512,7 +512,7 @@ describe('files read into text, waiting in memory', () => {
       for (let sent = 0; sent < 20; sent += 1) yield Buffer.alloc(MB, 'a,b\n');
     })());
     const input = { contentType: 'application/octet-stream', contentLength: String(20 * MB), fileId, name: 'big.csv', body };
-    const upload = uploadCall({ ...h.app.answerDeps, waiting, mayUpload: () => true }, MEMBER, input);
+    const upload = uploadCall({ ...h.app.answerDeps, waiting, mayUpload: () => true, conversation: { id: null, closed: () => Promise.resolve(null) } }, MEMBER, input);
     await new Promise((resolve) => body.once('close', resolve));
     await new Promise((resolve) => setImmediate(resolve));
     return { upload, ahead, release };
@@ -532,7 +532,7 @@ describe('files read into text, waiting in memory', () => {
     release();
     await ahead;
     expect(ended).toEqual(['files_gone', 'the files ahead']);
-    expect(waiting.reserve(waiting.open(MEMBER, newFileId())!, 20 * MB)).toBe(null);
+    expect(waiting.reserve(waiting.open(MEMBER, newFileId(), null)!, 20 * MB)).toBe(null);
   });
 
   it('leave the memory when they are given up while they wait to be read', async () => {

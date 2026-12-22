@@ -868,7 +868,7 @@ export class PrismaStore extends PrismaReminderStore implements Store {
 
   async discardEmptyConversation(userId: number, id: string): Promise<void> {
     await this.prisma.$executeRaw`
-      DELETE FROM "conversations" WHERE "id" = ${id}::uuid AND "user_id" = ${BigInt(userId)}
+      DELETE FROM "conversations" WHERE "id" = ${id}::uuid AND "user_id" = ${BigInt(userId)} AND "deleted_at" IS NULL
         AND NOT EXISTS (SELECT 1 FROM "chat_messages" WHERE "conversation_id" = ${id}::uuid)`;
   }
 
@@ -890,7 +890,13 @@ export class PrismaStore extends PrismaReminderStore implements Store {
   }
 
   async recordChatMessage(message: ChatMessageRecord): Promise<boolean> {
-    return (await insertChatMessage(this.prisma, message)) > 0;
+    const { conversationId } = message;
+    if (conversationId === null) return (await insertChatMessage(this.prisma, message)) > 0;
+    return this.prisma.$transaction(async (tx) => {
+      // The lock puts a deletion wholly before the message, which is then not stored, or wholly after it.
+      const [row] = await tx.$queryRaw<{ deleted: boolean }[]>`SELECT "deleted_at" IS NOT NULL AS "deleted" FROM "conversations" WHERE "id" = ${conversationId}::uuid FOR SHARE`;
+      return row?.deleted !== true && (await insertChatMessage(tx, message)) > 0;
+    });
   }
 
   async editChatMessage(chatId: number, conversationId: ConversationId, messageId: number, text: string): Promise<boolean> {

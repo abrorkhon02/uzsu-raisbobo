@@ -343,7 +343,7 @@ describe('a conversation', () => {
       lastMessageAt: ago(600),
       seenAt: null,
     };
-    expect(await store.createConversation(thread)).toEqual(stored);
+    expect(await store.createConversation(thread)).toBe(true);
     expect(await store.getConversation(AMINA, id)).toEqual(stored);
     expect(await store.getConversation(BEK, id)).toBeNull();
     expect(await store.getConversation(AMINA, randomUUID())).toBeNull();

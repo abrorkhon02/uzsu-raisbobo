@@ -1052,7 +1052,7 @@ export interface Store extends ReminderStore {
    * stored, when the id is a deleted conversation or another person's.
    */
   createConversation(conversation: NewConversation, first?: ChatMessageRecord): Promise<boolean>;
-  /** Removes the person's conversation for good when it holds no message. */
+  /** Removes the person's conversation for good when it holds no message. A deleted one stays, so its id starts nothing again. */
   discardEmptyConversation(userId: number, id: string): Promise<void>;
   /** The person's conversation; null for one that is unknown, deleted or another person's. `id` is a UUID. */
   getConversation(userId: number, id: string): Promise<Conversation | null>;
@@ -1062,7 +1062,8 @@ export interface Store extends ReminderStore {
   seeConversation(userId: number, id: string, upTo: Date): Promise<void>;
   /**
    * Stores a new chat message; a message already stored (same chat and message id) is left as it is. True when inserted.
-   * Rejects a conversation that is not one of the private chat's person, and any conversation on a group row.
+   * False, with nothing stored, for a deleted conversation. Rejects a conversation that is not one of the private chat's
+   * person, and any conversation on a group row.
    */
   recordChatMessage(message: ChatMessageRecord): Promise<boolean>;
   /**

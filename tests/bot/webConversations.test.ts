@@ -304,6 +304,25 @@ describe('the conversation a call names', () => {
     expect((await conversation(s.h, BOAT)).seenAt).toBeNull();
   });
 
+  it('keeps an answer new that is being stored while its history is read', async () => {
+    const s = await start();
+    await seed(s.h);
+    const asked = s.h.now.value;
+    const answeredAt = new Date(asked.getTime() + 5_000);
+    s.h.model.script(() => {
+      s.h.now.value = answeredAt;
+      return text('At noon.');
+    });
+    let shown: string[] = [];
+    // The first row is the question's, the second the answer's.
+    s.h.onStore('recordChatMessage', async (n) => {
+      if (n === 2) shown = await textsIn(s, TRIP);
+    });
+    answered(await ask(s, 'when?', { conversation: TRIP }));
+    expect(shown).toEqual(['ferry trip question', 'ferry trip answer', 'when?']);
+    expect(await conversation(s.h, TRIP)).toMatchObject({ lastMessageAt: answeredAt, seenAt: asked });
+  });
+
   it('shows its history when it cannot be marked as seen', async () => {
     const s = await start();
     await seed(s.h);
@@ -474,6 +493,19 @@ describe('the same client id again', () => {
     s.h.now.value = new Date(s.h.now.value.getTime() + 11 * 60_000);
     expect(await started(s, 'plan January', { new: 'chat' })).toEqual(first);
     expect(await conversations(s.h)).toBe(1);
+  });
+
+  it.each([
+    ['its first result is still held', 0],
+    ['its first result is no longer held', 11],
+  ])('is refused once the conversation it started is deleted, while %s', async (_name, minutes) => {
+    const s = await start();
+    s.h.model.script(text('Two events, then.'), text('never asked'));
+    const { id } = await started(s, 'plan January', { new: 'chat' });
+    await remove(s.h, id);
+    s.h.now.value = new Date(s.h.now.value.getTime() + minutes * 60_000);
+    expect(outcome(await ask(s, 'plan January', { new: 'chat' }))).toEqual(REFUSED);
+    expect(s.h.model.requests).toHaveLength(1);
   });
 
   it('gives another person a conversation of their own', async () => {
@@ -695,6 +727,15 @@ describe('a thread from a full answer', () => {
       expect(outcome(await ask(s, 'who at night?', { new: 'thread', pageId: PAGE_ID }))).toEqual(REFUSED);
     });
 
+    it('posts nothing when it closes while an answer is on its way to a group', async () => {
+      const { s, id } = await closed({ sourceChatIds: [MEMBERS] }, () => undefined);
+      const [answer] = (await s.h.app.answerDeps.memory.dmHistory(AMINA, id, 'exec')).filter((row) => row.bot);
+      // The answer is read once the page has opened.
+      s.h.onStore('getChatMessage', () => s.h.tg.setStatus(MEMBERS, AMINA, 'left'));
+      expect(outcome(await call(s, 'post', { conversation: id, answerId: answer!.messageId, targetChatId: GROUP_ID }))).toEqual(REFUSED);
+      expect(s.h.tg.calls.filter((made) => made.method === 'sendMessage' && made.payload['chat_id'] === GROUP_ID)).toEqual([]);
+    });
+
     it('is refused as ever to a person without a tier', async () => {
       const { s, id } = await closed({}, (h) => {
         h.revoke(TG.amina);
@@ -804,6 +845,30 @@ describe('a conversation deleted while its question is answered', () => {
     expect((await s.h.app.answerDeps.memory.dmHistory(AMINA, TRIP, 'exec')).map((row) => row.text)).toEqual(['ferry trip question', 'ferry trip answer']);
   });
 
+  it('neither stores nor returns an answer that was ready just before', async () => {
+    const s = await start();
+    await seed(s.h);
+    s.h.model.script(text('never kept'));
+    // The first id is the question's, the second the answer's.
+    s.h.onStore('allocateChatMessageId', async (n) => {
+      if (n === 2) await remove(s.h, TRIP);
+    });
+    expect(outcome(await ask(s, 'when?', { conversation: TRIP }))).toEqual(REFUSED);
+    expect((await s.h.app.answerDeps.memory.dmHistory(AMINA, TRIP, 'exec')).map((row) => row.text)).toEqual(['ferry trip question', 'ferry trip answer', 'when?']);
+  });
+
+  it('is not started again by a retry of its first question', async () => {
+    const s = await start();
+    s.h.model.script(async () => {
+      const [id] = usingPrisma() ? (await testPrisma().conversation.findMany()).map((row) => row.id) : [...(s.h.rawStore as MemoryStore).conversations.keys()];
+      await remove(s.h, id!);
+      return text('never kept');
+    }, text('never asked'));
+    expect(outcome(await ask(s, 'plan January', { new: 'chat' }))).toEqual(REFUSED);
+    expect(outcome(await ask(s, 'plan January', { new: 'chat' }))).toEqual(REFUSED);
+    expect(s.h.model.requests).toHaveLength(1);
+  });
+
   it('asks no model for a question that waited behind the running one', async () => {
     const s = await start();
     await seed(s.h);
@@ -822,14 +887,15 @@ describe('a conversation deleted while its question is answered', () => {
 });
 
 describe('a card asked for in a new chat', () => {
-  it('is a message of the main chat, and the new chat keeps the answer’s line', async () => {
+  it('is a message of the main chat, and the new chat keeps the question', async () => {
     const s = await start();
     await seed(s.h);
     s.h.model.script(tool('save_to_knowledge', { text: 'The ferry leaves at noon.', ref: `${GROUP_ID}:77` }), text('The card is in Telegram.'));
     await s.h.rawStore.recordChatMessage({ chatId: GROUP_ID, conversationId: null, threadId: null, messageId: 77, senderId: BEK, senderName: 'Bek', chatTitle: 'Team', date: s.h.now.value, text: 'The ferry leaves at noon.' });
-    const { id } = await started(s, 'save that', { new: 'chat' });
+    const sent = answered(await ask(s, 'save that', { new: 'chat' }));
+    expect(sent).toMatchObject({ answer: null, notice: 'card_in_chat' });
     expect(s.h.tg.cardsIn(AMINA)).toHaveLength(1);
-    expect(await textsIn(s, id)).toEqual(['save that', 'The card is in Telegram.']);
+    expect(await textsIn(s, sent.conversation!.id)).toEqual(['save that']);
     expect(await textsIn(s, null)).toHaveLength(3);
   });
 });
@@ -842,6 +908,17 @@ describe('a file or a recording', () => {
     s.h.model.script(text('A plan.'));
     for (const body of [{ conversation: BOAT }, {}, { new: 'chat' }]) expect(outcome(await ask(s, 'what is it?', { ...body, files: [fileId] }))).toEqual([410, { state: 'files_gone' }]);
     expect(answered(await ask(s, 'what is it?', { conversation: TRIP, files: [fileId] })).answer?.markdown).toBe('A plan.');
+  });
+
+  it('can be asked about again in the new chat it started when a fixed line was the answer', async () => {
+    const s = await start();
+    const fileId = await uploaded(s, 'secret plan');
+    s.h.model.script(new Error('model down'), text('A plan.'));
+    const first = answered(await ask(s, 'what is it?', { new: 'chat', files: [fileId] }));
+    expect(first).toMatchObject({ filesKept: true });
+    const again = answered(await ask(s, 'what is it?', { conversation: first.conversation!.id, files: [fileId], clientId: 'client-0002' }));
+    expect(again.answer?.markdown).toBe('A plan.');
+    expect(JSON.stringify(s.h.model.requests.at(-1))).toContain('secret plan');
   });
 
   it('stays when all files of another conversation are given up', async () => {
