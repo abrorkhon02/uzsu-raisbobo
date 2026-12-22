@@ -262,6 +262,21 @@ export class PrismaStore extends PrismaReminderStore implements Store {
     return row ? toPending(row) : null;
   }
 
+  async openCards(userId: number, conversationId: ConversationId, now: Date): Promise<PendingAction[]> {
+    const open = await this.prisma.$queryRaw<{ id: string }[]>`
+      SELECT a."id"::text AS "id"
+      FROM "pending_actions" a
+      JOIN "chat_messages" card ON card."chat_id" = a."chat_id" AND card."message_id" = a."card_message_id"
+      LEFT JOIN "chat_messages" question ON question."chat_id" = card."chat_id" AND question."message_id" = card."reply_to"
+      WHERE a."telegram_user_id" = ${BigInt(userId)} AND a."chat_id" = ${BigInt(userId)}
+        AND (a."state" = 'running' OR (a."state" = 'pending' AND a."expires_at" > ${now}))
+        AND (question."message_id" IS NOT NULL OR card."reply_to" > 0)
+        AND question."conversation_id" IS NOT DISTINCT FROM ${conversationId}::uuid`;
+    if (open.length === 0) return [];
+    const rows = await this.prisma.pendingAction.findMany({ where: { id: { in: open.map(({ id }) => id) } }, orderBy: [{ createdAt: 'asc' }, { cardMessageId: 'asc' }] });
+    return rows.map(toPending);
+  }
+
   async claimPending(id: string, now: Date): Promise<boolean> {
     const result = await this.prisma.pendingAction.updateMany({
       where: { id, state: 'pending', expiresAt: { gt: now } },

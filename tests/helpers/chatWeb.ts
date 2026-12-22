@@ -63,7 +63,7 @@ export async function startChatServer(options: ChatServerOptions): Promise<Start
     ...(options.pages === true ? { pages: { store: h.app.answerDeps.store, access: h.app.access, reads: h.app.answerDeps.memory, botToken: TOKEN, now } } : {}),
     ...(options.chat === false
       ? {}
-      : { chat: { answer: { ...h.app.answerDeps, botUsername: () => h.app.bot.botInfo.username }, delivery, confirmCards: h.app.confirmCards, botToken: TOKEN, now } }),
+      : { chat: { answer: { ...h.app.answerDeps, botUsername: () => h.app.bot.botInfo.username }, delivery, botToken: TOKEN, now } }),
   });
   return { h, port: server.port, clockReads, close: () => server.close() };
 }

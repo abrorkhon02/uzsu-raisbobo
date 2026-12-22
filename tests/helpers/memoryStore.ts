@@ -171,6 +171,18 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     return Promise.resolve(row ? { ...row, payload: structuredClone(row.payload) } : null);
   }
 
+  openCards(userId: number, conversationId: ConversationId, now: Date): Promise<PendingAction[]> {
+    const open = [...this.pending.values()].filter((row) => {
+      if (row.telegramUserId !== userId || row.chatId !== userId || !(row.state === 'running' || (row.state === 'pending' && row.expiresAt > now))) return false;
+      const asked = this.chatAnswers.get(`${userId}:${row.cardMessageId}`)?.replyTo;
+      if (typeof asked !== 'number') return false;
+      const question = this.chatMessages.get(`${userId}:${asked}`);
+      return (question !== undefined || asked > 0) && (question?.conversationId ?? null) === conversationId;
+    });
+    open.sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime() || a.cardMessageId! - b.cardMessageId!);
+    return Promise.resolve(open.map((row) => ({ ...row, payload: structuredClone(row.payload) })));
+  }
+
   private transition(id: string, when: (row: PendingAction) => boolean, change: Partial<PendingAction>): Promise<boolean> {
     const row = this.pending.get(id);
     if (!row || !when(row)) return Promise.resolve(false);

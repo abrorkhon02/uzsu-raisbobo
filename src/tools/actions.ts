@@ -780,6 +780,42 @@ function cardParts(payload: ActionPayload, today?: string, page?: BatchPage): Ca
   }
 }
 
+/**
+ * Whether a card may run together with others on one press. One that deletes something, writes to people or into a chat,
+ * or asks a question its press answers keeps its own press.
+ */
+export function runsWithOthers(payload: ActionPayload): boolean {
+  switch (payload.kind) {
+    case 'set_due_date':
+    case 'set_state':
+    case 'assign':
+    case 'update_issue':
+    case 'create_issue':
+    case 'update_person':
+    case 'notion_create_page':
+    case 'notion_append':
+    case 'notion_update_property':
+    case 'chat_reminder':
+      return true;
+    case 'linear_batch':
+      return payload.steps.every((step) => step.action !== 'comment');
+    case 'meeting_create':
+      return payload.invitees.length === 0;
+    case 'add_comment':
+    case 'linear_invite':
+    case 'save_fact':
+    case 'forget_message':
+    case 'create_poll':
+    case 'close_poll':
+    case 'pin_message':
+    case 'unpin_message':
+    case 'send_idea':
+    case 'meeting_update':
+    case 'meeting_cancel':
+      return false;
+  }
+}
+
 export type CardState = Exclude<keyof typeof cardStatus, 'created'>;
 
 /** The page and key of an issue a card created. */
@@ -808,6 +844,14 @@ export function cardText(payload: ActionPayload, state: CardState, created?: Cre
 export function cardPlain(payload: ActionPayload, state: CardState, created?: CreatedIssue, today?: string, note?: CardNote, page?: BatchPage): string {
   const { header, body, status } = cardSections(payload, state, created, today, note, page);
   return [header, ...(status === null ? [] : [status]), body].map(htmlToPlain).join('\n\n');
+}
+
+/** A waiting card as lines of text, whole and without the addresses behind its links: its header first, a quote with its `> ` prefix. */
+export function cardLines(payload: ActionPayload, today: string): string[] {
+  const { header, body } = cardSections(payload, 'pending', undefined, today);
+  return htmlToPlain(`${header}\n${body}`.replace(/<\/?a\b[^>]*>/g, ''))
+    .split('\n')
+    .filter((line) => line.trim() !== '');
 }
 
 /** The past-tense line of each change of a done Linear action. */

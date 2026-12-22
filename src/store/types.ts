@@ -887,6 +887,12 @@ export interface Store extends ReminderStore {
   /** Removes an action whose card could not be posted. */
   deletePending(id: string): Promise<void>;
   getPending(id: string): Promise<PendingAction | null>;
+  /**
+   * The cards in the person's private chat that run or still wait at `now` and were asked for in this conversation,
+   * oldest first. The question a card answers tells the conversation: one asked in Telegram is of the main chat, and a card
+   * whose web question is not stored, yet or any more, is left out.
+   */
+  openCards(userId: number, conversationId: ConversationId, now: Date): Promise<PendingAction[]>;
   /** pending -> running when not expired at `now`, stamping the claim time; true when this call won the claim. */
   claimPending(id: string, now: Date): Promise<boolean>;
   /** running -> done | failed | cancelled. The payload is cleared by `clearPayload`, in its own step. */

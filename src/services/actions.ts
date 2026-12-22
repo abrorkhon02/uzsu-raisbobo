@@ -22,6 +22,7 @@ import { REGISTER_COUNTRIES, type ActionLogEntry, type ActionOutcome, type Answe
 import {
   cardText,
   cardPlain,
+  cardLines,
   cardResultText,
   cardResultPlain,
   cardResultLinks,
@@ -32,6 +33,7 @@ import {
   IDEA_KINDS,
   MEETING_KINDS,
   parsePayload,
+  runsWithOthers,
   payloadIdentifier,
   singleIssueLink,
   stepPayload,
@@ -234,7 +236,20 @@ export type CardEnd = 'done' | 'failed' | 'changed' | 'refused';
 /** The toast for a press, and the work that follows once the press is answered: for "Do it", with how the card ended. */
 export interface PressResult {
   toast?: string;
-  after?: () => Promise<CardEnd | undefined>;
+  after?: () => Promise<CardEnd | void>;
+}
+
+/** A card that waits or runs, for the Mini App: the text its chat message shows, as data. */
+export interface OpenCard {
+  id: string;
+  kind: PendingKind;
+  /** The first line of the card. */
+  title: string;
+  /** Every line under it, all steps of a long card included. */
+  lines: string[];
+  state: 'waiting' | 'running';
+  /** Whether it may run together with others on one press. */
+  doAll: boolean;
 }
 
 export interface ActionServiceOptions {
@@ -468,6 +483,30 @@ export class ActionService {
   }
 
   /**
+   * The cards of the person's private chat that wait or run and were asked for in this conversation, oldest first. What a
+   * card says is shown on a fresh answer of Telegram only, by the rule its press is judged by; null when Telegram could
+   * not be asked. Without a card nothing is asked.
+   */
+  async openCards(telegramUserId: number, conversationId: ConversationId): Promise<OpenCard[] | null> {
+    const { store, access, clock } = this.options;
+    const now = clock();
+    const rows = await store.openCards(telegramUserId, conversationId, now);
+    if (rows.length === 0) return [];
+    // Leaves the cache current for the role of each card.
+    if ((await access.provenTier(telegramUserId, { fresh: true })) === null) return null;
+    const today = berlinDate(now);
+    const cards: OpenCard[] = [];
+    for (const row of rows) {
+      const payload = parsePayload(row.payload);
+      const role = payload === null ? null : await this.role(telegramUserId, row.chatId, row.kind, false);
+      if (payload === null || role === null || !withinTier(payload, role === 'exec')) continue;
+      const [title = '', ...lines] = cardLines(payload, today).map((line) => filterPlainLinks(line, this.cardLinkPolicy()));
+      cards.push({ id: row.id, kind: row.kind, title, lines, state: row.state === 'running' ? 'running' : 'waiting', doAll: runsWithOthers(payload) });
+    }
+    return cards;
+  }
+
+  /**
    * Decides a press on a card: the checks and the state change happen here,
    * so the toast can be shown at once. The slow part (the Linear call and
    * the card edit) comes back as `after`, for the caller to run once the
@@ -507,7 +546,6 @@ export class ActionService {
         after: async () => {
           await this.editCard(row, payload, 'cancelled');
           await this.log(row.telegramUserId, row, payload, 'cancelled');
-          return undefined;
         },
       };
     }
@@ -1249,7 +1287,6 @@ export class ActionService {
         after: async () => {
           await this.editCard(row, payload, 'expired');
           await this.log(row.telegramUserId, row, payload, 'expired');
-          return undefined;
         },
       };
     }

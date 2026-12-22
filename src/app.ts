@@ -53,7 +53,7 @@ import type { Transcriber } from './model/transcribe';
 import type { People } from './people';
 import { createReminders, type Reminders, type RemindersOptions } from './reminders/app';
 import { ActionService } from './services/actions';
-import { confirmCards, type ConfirmOutcome } from './services/confirmCards';
+import { confirmCards, type ConfirmOutcome, type PressedCards } from './services/confirmCards';
 import { LiveWork } from './bot/liveWork';
 import { ChatMemory } from './memory/chatMemory';
 import { membershipTracker } from './membership/tracker';
@@ -205,8 +205,6 @@ export interface App {
   details: DetailsService;
   /** What a web chat turn needs: the private chat's own assistant and lock, so a web turn and a private chat turn of one user never interleave. */
   answerDeps: AnswerTurnDeps;
-  /** Runs the named cards of the person's private chat, as a press on each would. Shutdown waits for the card at work. */
-  confirmCards: (userId: number, ids: readonly string[]) => Promise<ConfirmOutcome>;
 }
 
 export function createApp(options: AppOptions): App {
@@ -454,8 +452,8 @@ export function createApp(options: AppOptions): App {
   };
 
   let stopping = false;
-  const confirm = (userId: number, ids: readonly string[]): Promise<ConfirmOutcome> => {
-    const run = confirmCards({ actions, store: options.store, access, lock, logger, stopping: () => stopping }, userId, ids);
+  const confirm = (userId: number, pressed: PressedCards): Promise<ConfirmOutcome> => {
+    const run = confirmCards({ actions, store: options.store, access, lock, logger, stopping: () => stopping }, userId, pressed);
     background(async () => void (await run.catch(() => undefined)));
     return run;
   };
@@ -612,7 +610,6 @@ export function createApp(options: AppOptions): App {
 
   return {
     bot, actions, recover, sweep, idle, flushBursts: messages.flushBursts, shutdown, mailAccess: mail?.access ?? null, spend, access, delivery, memory, reminders, door: doorService, linkTargets, calendar, google, details,
-    answerDeps: { access, details, assistant, lock, logger, store: options.store, memory, clock, linkTargets, spend, work, ...(options.transcribe ? { transcribe: options.transcribe } : {}), ...(memberVisible ? { memberVisible } : {}), ...(options.pages ? { pages: options.pages } : {}) },
-    confirmCards: confirm,
+    answerDeps: { access, details, assistant, lock, logger, store: options.store, memory, clock, linkTargets, spend, work, confirmCards: confirm, openCards: (userId, conversationId) => actions.openCards(userId, conversationId), ...(options.transcribe ? { transcribe: options.transcribe } : {}), ...(memberVisible ? { memberVisible } : {}), ...(options.pages ? { pages: options.pages } : {}) },
   };
 }
