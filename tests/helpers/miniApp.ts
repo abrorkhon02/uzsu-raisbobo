@@ -118,6 +118,7 @@ export async function openPage(shell: Shell, options: OpenOptions = {}) {
   const navigations: string[] = [];
   const queues = new Map(Object.entries(options.replies ?? {}).map(([url, replies]) => [url, [...replies]]));
   let closes = 0;
+  let back = (): void => {};
   const events = new Map<string, Array<() => void>>();
   const webApp = {
     initData: 'query_id=TEST',
@@ -128,7 +129,13 @@ export async function openPage(shell: Shell, options: OpenOptions = {}) {
     expand() {},
     setHeaderColor() {},
     setBackgroundColor() {},
-    BackButton: { hide() {} },
+    BackButton: {
+      show() {},
+      hide() {},
+      onClick(listener: () => void) {
+        back = listener;
+      },
+    },
     close() {
       closes += 1;
     },
@@ -190,6 +197,11 @@ export async function openPage(shell: Shell, options: OpenOptions = {}) {
     navigations,
     storage,
     closes: () => closes,
+    /** Telegram's Back button. */
+    async back(): Promise<void> {
+      back();
+      await flush();
+    },
     /** An event of Telegram's own, such as `activated`. */
     async telegram(name: string): Promise<void> {
       for (const listener of events.get(name) ?? []) listener();

@@ -65,7 +65,7 @@ html[data-scheme="dark"] .ui{--bg:#121212;--ground:#000000;--text:#ededed;--surf
 .hdr .who.chattl.plain{cursor:default;transform:none}
 .who.chattl.plain .nm{padding:0 14px}
 .hdr #chattl:has(>.rin){align-self:center}
-.hdr .rin{width:100%;height:36px;margin-top:4px}
+.hdr .rin{width:100%;max-width:448px;height:36px;margin-top:4px}
 
 /* Copy icon: copy and check stacked, cross-fading in place on copy and on reset */
 .icw{position:relative;display:grid;place-items:center;width:20px;height:20px}
@@ -518,6 +518,8 @@ p.note{position:absolute;z-index:6;left:0;right:0;bottom:100%;margin-inline:auto
 .navscrim{cursor:default}
 .scrim[hidden],.drawer[hidden]{display:none}
 .drawer{position:absolute;top:0;bottom:0;left:0;z-index:5;width:min(312px,86%);display:flex;flex-direction:column;overflow:hidden;padding:var(--s3) var(--s3) var(--safe);background:var(--ground);box-shadow:0 0 32px rgba(0,0,0,.35);font-family:var(--sans)}
+/* A sideways finger closes the menu; up and down stays with the browser. */
+.drawer,.dlist,.navscrim{touch-action:pan-y}
 .search{flex:none;display:flex;align-items:center;gap:var(--s2);height:44px;margin-bottom:var(--s2);padding:0 14px;border-radius:22px;background:var(--surface);box-shadow:inset 0 0 0 1px var(--edge);color:var(--muted)}
 .search input{flex:1;min-width:0;height:100%;padding:0;border:0;background:none;color:var(--text);font:400 17px/24px var(--sans);outline:0}
 .search input::placeholder{color:var(--muted);opacity:1}
@@ -549,8 +551,8 @@ p.note{position:absolute;z-index:6;left:0;right:0;bottom:100%;margin-inline:auto
 .rowx{position:absolute;right:2px;top:4px;display:grid;place-items:center;width:40px;height:36px;padding:0;border:0;border-radius:12px;background:var(--surface);cursor:pointer;opacity:0;pointer-events:none}
 .ui .rowx{color:var(--text)}
 .rowx::after{content:"";position:absolute;inset:-4px 0}
-.trow:focus-within .rowx{opacity:1;pointer-events:auto}
-.trow:focus-within .rm2{visibility:hidden}
+.trow:has(:focus-visible) .rowx{opacity:1;pointer-events:auto}
+.trow:has(:focus-visible) .rm2{visibility:hidden}
 @media (hover:hover) and (pointer:fine){.trow:hover,.mainrow:hover{background:var(--surface)}.trow:hover .rowx{opacity:1;pointer-events:auto}.trow:hover .rm2{visibility:hidden}}
 .none{margin:0;padding:var(--s6) var(--s3);color:var(--muted);text-align:center;font:400 15px/22px var(--sans)}
 .rin{display:block;min-width:0;height:36px;padding:0 var(--s3);border:0;border-radius:12px;background:var(--ground);box-shadow:inset 0 0 0 2px var(--accent)}

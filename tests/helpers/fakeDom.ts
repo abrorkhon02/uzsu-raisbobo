@@ -9,8 +9,15 @@ export interface FakeEvent {
   deltaY?: number;
   shiftKey?: boolean;
   isComposing?: boolean;
+  detail?: number;
+  relatedTarget?: unknown;
+  pointerType?: string;
+  clientX?: number;
+  clientY?: number;
+  timeStamp?: number;
   preventDefault(): void;
   stopPropagation(): void;
+  stopImmediatePropagation(): void;
 }
 
 class Style {
@@ -22,6 +29,7 @@ class Style {
   animation = '';
   animationDelay = '';
   top = '';
+  bottom = '';
   left = '';
   right = '';
   display = '';
@@ -302,6 +310,7 @@ export class FakeElement extends FakeNode {
     );
   }
   focus(_options?: unknown): void {
+    if (this.disabled) return;
     this.ownerDocument.activeElement = this;
   }
   scrollTo(options: { top?: number } | number, y?: number): void {
@@ -389,19 +398,24 @@ export class FakeDocument {
 }
 
 export function fire(target: FakeElement, type: string, extra: Partial<FakeEvent> = {}): void {
+  let stopped = false;
   const event: FakeEvent = {
     type,
     target,
     preventDefault() {},
     stopPropagation() {},
+    stopImmediatePropagation() {
+      stopped = true;
+    },
     ...extra,
+  };
+  const run = (listeners: Listener[]): void => {
+    for (const listener of listeners) if (!stopped) listener(event);
   };
   let cur: FakeNode | null = target;
   while (cur !== null) {
-    if (cur.nodeType === 1) {
-      for (const listener of (cur as FakeElement).listeners.get(type) ?? []) listener(event);
-    }
+    if (cur.nodeType === 1) run((cur as FakeElement).listeners.get(type) ?? []);
     cur = cur.parentNode;
   }
-  for (const listener of target.ownerDocument.listeners.get(type) ?? []) listener(event);
+  run(target.ownerDocument.listeners.get(type) ?? []);
 }

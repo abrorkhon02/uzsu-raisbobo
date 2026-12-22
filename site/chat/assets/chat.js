@@ -9,7 +9,7 @@ import { bubbleFiles, fileRecord, goesAlong, HEIC, paintProgress, refusalLine, r
 import { longTexts } from './fold.js?v=ca1d6df7c2f4';
 import { attachMenu, trayDrawing } from './attach.js?v=258a4d31968f';
 import { chatCalls, conversationStore } from './conversations.js?v=bd3c77483202';
-import { navigation } from './menu.js?v=e46dade15818';
+import { navigation } from './menu.js?v=312f1efce5fb';
 import { asksElsewhere, byAge, mergeRows, printed, watchChanges } from './sync.js?v=13618a238380';
 import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=781510889d8b';
 
@@ -2617,7 +2617,7 @@ function boot() {
     syncEnd();
     fadeStamps();
     menu?.draw();
-    msgs.animate?.([{ opacity: 0 }, { opacity: 1 }], { duration: reduced() ? 120 : 160, easing: 'linear' });
+    msgs.animate?.([{ opacity: 0 }, { opacity: 1 }], reduced() ? { duration: 120, easing: 'linear' } : { duration: 160, easing: 'cubic-bezier(.2,.8,.2,1)' });
     if (made || chat.state.phase === 'failed') return chat.load();
     watch.check();
     return Promise.resolve();
@@ -2628,8 +2628,8 @@ function boot() {
     void show(store.fresh(new Date().toISOString())).then(() => text.focus({ preventScroll: true }));
   };
   // A thread opens as a chat under its title until it has a view of its own; that view starts here.
-  const showThread = (item) => void show(item);
-  menu = navigation({ root, store, webApp, avatar: AVATAR_SRC, ctx, reduced, current: () => entry, show: (item) => void show(item), showThread, fresh, notify: (line) => chat.notify(line), opened: refreshList });
+  const showThread = (item) => show(item);
+  menu = navigation({ root, store, webApp, avatar: AVATAR_SRC, ctx, reduced, current: () => entry, show, showThread, fresh, notify: (line) => chat.notify(line), opened: refreshList });
   menu?.draw();
 
   // Files arrive from the menu's pickers, a paste or a drop.

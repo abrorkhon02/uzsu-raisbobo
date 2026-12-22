@@ -8,6 +8,10 @@ import { mount } from './markdown.js?v=363430f8be31';
 const SEARCH_ABOVE = 8;
 const HOLD_MS = 450;
 const HOLD_SLACK_PX = 8;
+const SWIPE_SLOP_PX = 8;
+const FLICK_PX_PER_MS = 0.4;
+/** Where the drawer and its scrim come from when the menu opens. */
+const AWAY = { drawer: { transform: 'translateX(-100%)', opacity: 1 }, scrim: { opacity: 0 } };
 const OUT = 'cubic-bezier(.2,.8,.2,1)';
 const IN = 'cubic-bezier(.4,0,1,1)';
 const DELETE_FAILED = 'Couldn’t delete. Try again.';
@@ -29,12 +33,13 @@ const glyph = (name, size, width) => mount(document, icon(name, size, width));
  */
 export function navigation({ root, store, webApp, avatar, ctx, reduced, current, show, showThread, fresh, notify, opened }) {
   const byId = (id) => document.getElementById(id);
-  const parts = { menubtn: byId('menubtn'), who: byId('who'), chattl: byId('chattl'), newchat: byId('newchat'), renok: byId('renok'), scrim: byId('navscrim'), drawer: byId('drawer'), popslot: byId('navpop'), toastslot: byId('toastw'), stage: byId('stage'), composer: byId('composer') };
+  const parts = { menubtn: byId('menubtn'), who: byId('who'), chattl: byId('chattl'), newchat: byId('newchat'), renok: byId('renok'), scrim: byId('navscrim'), drawer: byId('drawer'), popslot: byId('navpop'), toastslot: byId('toastw'), stage: byId('stage'), composer: byId('composer'), text: byId('text') };
   if (Object.values(parts).includes(null)) return null;
-  const { menubtn, who, chattl, newchat, renok, scrim, drawer, popslot, toastslot, stage, composer } = parts;
+  const { menubtn, who, chattl, newchat, renok, scrim, drawer, popslot, toastslot, stage, composer, text } = parts;
 
   let open = false;
-  let closing = false;
+  /** Counts the openings and closings: a close that another one followed hides nothing. */
+  let turn = 0;
   let query = '';
   /** The popover: the entry it acts on and where it hangs, `title` or `row`. */
   let pop = null;
@@ -42,6 +47,8 @@ export function navigation({ root, store, webApp, avatar, ctx, reduced, current,
   let renaming = null;
   /** What was just deleted and how to bring it back. */
   let toast = null;
+  /** Where the focus stood before the toast took it. */
+  let cameFrom = null;
   let printedTitle = '';
   let printedList = '';
   let hadRows = false;
@@ -49,6 +56,11 @@ export function navigation({ root, store, webApp, avatar, ctx, reduced, current,
   const entryAt = (key) => store.all().find((entry) => entry.key === key);
   const find = (within, nav, key) => [...within.querySelectorAll(`[data-nav="${nav}"]`)].find((node) => key === undefined || node.dataset.key === key) ?? null;
   const focus = (node) => node?.focus({ preventScroll: true });
+  const usable = (node) => {
+    if (!node || !root.contains(node) || node.disabled) return false;
+    for (let at = node; at; at = at.parentElement) if (at.inert || at.hidden) return false;
+    return true;
+  };
 
   const animate = (node, frames, duration, easing = OUT, delay = 0) => {
     if (typeof node?.animate !== 'function') return Promise.resolve();
@@ -63,6 +75,27 @@ export function navigation({ root, store, webApp, avatar, ctx, reduced, current,
   };
   const restored = (node) => {
     for (const running of node.getAnimations?.() ?? []) running.cancel();
+  };
+
+  /** Where the drawer and the scrim stand now, in a move or under a finger: what moves them next starts there. */
+  const stands = () => {
+    const at = (node) => {
+      const { transform, opacity } = globalThis.getComputedStyle(node);
+      return { transform, opacity };
+    };
+    return { drawer: at(drawer), scrim: { opacity: at(scrim).opacity } };
+  };
+  const settle = () => {
+    for (const node of [drawer, scrim]) {
+      restored(node);
+      node.style.transform = node.style.opacity = '';
+    }
+  };
+  /** Brings the drawer and the scrim to their open places. */
+  const rise = (from) => {
+    settle();
+    void animate(scrim, [from.scrim, { opacity: 1 }], 240);
+    void animate(drawer, [from.drawer, { transform: 'none', opacity: 1 }], 280);
   };
 
   /** Telegram's Back button stands while there is something of the menu to close. */
@@ -205,11 +238,11 @@ export function navigation({ root, store, webApp, avatar, ctx, reduced, current,
     drawList();
   };
 
-  const anchorOf = () => (pop.where === 'title' ? find(chattl, 'titlemenu') : find(drawer, 'rowmenu', pop.entry.key));
+  const anchorOf = ({ entry, where }) => (where === 'title' ? find(chattl, 'titlemenu') : find(drawer, 'rowmenu', entry.key));
 
   const placePop = () => {
     const menu = popslot.firstElementChild;
-    const anchor = pop === null ? null : anchorOf();
+    const anchor = pop === null ? null : anchorOf(pop);
     if (menu === null || anchor === null) return;
     const frame = root.getBoundingClientRect();
     const box = anchor.getBoundingClientRect();
@@ -241,7 +274,7 @@ export function navigation({ root, store, webApp, avatar, ctx, reduced, current,
 
   const closePop = (refocus = false) => {
     if (pop === null) return;
-    const anchor = refocus ? anchorOf() : null;
+    const was = pop;
     const menu = popslot.firstElementChild;
     pop = null;
     if (menu !== null) {
@@ -249,25 +282,24 @@ export function navigation({ root, store, webApp, avatar, ctx, reduced, current,
       void leave(menu, [{ opacity: 1 }, { opacity: 0 }], 100).then(() => menu.remove());
     }
     draw();
-    focus(anchor);
+    // Drawing builds the button anew.
+    if (refocus) focus(anchorOf(was));
     syncBack();
   };
 
   const openMenu = () => {
     if (open) return;
     open = true;
-    closing = false;
+    turn += 1;
+    const from = drawer.hidden ? AWAY : stands();
     query = '';
     printedList = '';
     hadRows = false;
-    restored(drawer);
-    restored(scrim);
     scrim.hidden = false;
     drawer.hidden = false;
     menubtn.setAttribute('aria-expanded', 'true');
     draw();
-    void animate(scrim, [{ opacity: 0 }, { opacity: 1 }], 240);
-    void animate(drawer, [{ transform: 'translateX(-100%)', opacity: 1 }, { transform: 'none', opacity: 1 }], 280);
+    rise(from);
     focus(find(drawer, 'main'));
     syncBack();
     opened();
@@ -276,7 +308,7 @@ export function navigation({ root, store, webApp, avatar, ctx, reduced, current,
   const closeMenu = async (refocus = true) => {
     if (!open) return;
     open = false;
-    closing = true;
+    const mine = (turn += 1);
     pop = null;
     popslot.replaceChildren();
     if (renaming?.where === 'menu') renaming = null;
@@ -285,13 +317,25 @@ export function navigation({ root, store, webApp, avatar, ctx, reduced, current,
     draw();
     if (refocus) focus(menubtn);
     syncBack();
-    await Promise.all([leave(drawer, [{ transform: 'none', opacity: 1 }, { transform: 'translateX(-100%)', opacity: reduced() ? 0 : 1 }], 200), leave(scrim, [{ opacity: 1 }, { opacity: 0 }], 160)]);
-    if (!closing) return;
-    closing = false;
+    const from = stands();
+    settle();
+    await Promise.all([leave(drawer, [from.drawer, { transform: 'translateX(-100%)', opacity: reduced() ? 0 : 1 }], 200), leave(scrim, [from.scrim, { opacity: 0 }], 160)]);
+    if (mine !== turn) return;
     drawer.hidden = true;
     scrim.hidden = true;
-    restored(drawer);
-    restored(scrim);
+    settle();
+  };
+
+  /** The rename field of a row stays in view, also when the phone keyboard takes half the window. */
+  const keepInView = () => {
+    const list = drawer.querySelector('.dlist');
+    const line = list?.querySelector('.ren');
+    if (!line) return;
+    const frame = list.getBoundingClientRect();
+    const box = line.getBoundingClientRect();
+    // The section heading sticks to the top of the list and covers what is under it.
+    const top = frame.top + (list.querySelector('.dg')?.offsetHeight ?? 0);
+    if (box.top < top || box.bottom > frame.bottom) list.scrollTop += (box.top + box.bottom - top - frame.bottom) / 2;
   };
 
   const startRename = () => {
@@ -302,6 +346,7 @@ export function navigation({ root, store, webApp, avatar, ctx, reduced, current,
     const field = (where === 'title' ? chattl : drawer).querySelector('.rin');
     focus(field);
     field?.select?.();
+    keepInView();
   };
 
   const saveRename = async () => {
@@ -323,16 +368,26 @@ export function navigation({ root, store, webApp, avatar, ctx, reduced, current,
     focus(where === 'title' ? find(chattl, 'titlemenu') : find(drawer, 'open', entry.key));
   };
 
+  /** One place on screen, the top edge of the composer, whether or not the menu is open. */
+  const seatToast = () => {
+    toastslot.style.bottom = `${composer.offsetHeight || 60}px`;
+  };
+
+  /** Takes a toast off with its exit; a node on its way out takes no tap and is never used again. */
+  const retire = async (node) => {
+    if (node === null || node.classList.contains('leaving')) return;
+    node.classList.add('leaving');
+    node.inert = true;
+    await leave(node, [{ opacity: 1 }, { opacity: 0, transform: 'translateY(8px)' }], 160);
+    node.remove();
+  };
+
   const drawToast = () => {
     const shown = toastslot.firstElementChild;
     root.classList.toggle('toasted', toast !== null);
-    if (toast === null) {
-      if (shown !== null && !shown.classList.contains('leaving')) shown.remove();
-      return;
-    }
-    // One place on screen, the top edge of the composer, whether or not the menu is open.
-    toastslot.style.bottom = `${composer.offsetHeight || 60}px`;
-    if (shown?.toast === toast) return;
+    if (toast === null) return void retire(shown);
+    seatToast();
+    if (shown?.toast === toast && !shown.classList.contains('leaving')) return;
     const node = make(
       'div',
       { class: 'toast', role: 'status' },
@@ -370,7 +425,11 @@ export function navigation({ root, store, webApp, avatar, ctx, reduced, current,
     };
     toast = mine;
     draw();
-    if (keyboard) focus(toastslot.querySelector('.undo'));
+    if (keyboard) {
+      // The row or title the delete was asked at is gone, so there is nothing to go back to.
+      cameFrom = null;
+      focus(toastslot.querySelector('.undo'));
+    }
     if (await gone.done) return;
     if (toast === mine) toast = null;
     notify(DELETE_FAILED);
@@ -386,14 +445,12 @@ export function navigation({ root, store, webApp, avatar, ctx, reduced, current,
     focus(open ? find(drawer, 'main') : menubtn);
   };
 
-  const dismiss = async () => {
-    const node = toastslot.firstElementChild;
-    if (node === null) return;
+  const dismiss = (keyboard) => {
+    const held = toastslot.contains(document.activeElement);
     toast = null;
-    node.classList.add('leaving');
-    root.classList.remove('toasted');
-    await leave(node, [{ opacity: 1 }, { opacity: 0, transform: 'translateY(8px)' }], 160);
-    node.remove();
+    draw();
+    // Only for the keyboard: a tap must not call up the phone keyboard.
+    if (keyboard && held) focus([cameFrom, open ? find(drawer, 'main') : text, menubtn].find(usable));
   };
 
   /** Brings the title, the menu and the toast in line with the store; safe to call after every draw of the chat. */
@@ -413,12 +470,16 @@ export function navigation({ root, store, webApp, avatar, ctx, reduced, current,
     closePop();
   };
 
-  const choose = async (entry) => {
+  const choose = async (entry, keyboard) => {
     leaveForAnother();
     await closeMenu(false);
-    if (entry === current()) return focus(menubtn);
-    if (entry.kind === 'thread') showThread(entry);
-    else show(entry);
+    const same = entry === current();
+    const shown = same ? null : entry.kind === 'thread' ? showThread(entry) : show(entry);
+    if (!keyboard) return same ? focus(menubtn) : undefined;
+    focus(text);
+    // A chat read for the first time takes no text until it is there.
+    await shown;
+    if (!open && !usable(document.activeElement)) focus(usable(text) ? text : menubtn);
   };
 
   const act = (target, keyboard) => {
@@ -428,8 +489,8 @@ export function navigation({ root, store, webApp, avatar, ctx, reduced, current,
     else if (nav === 'new') {
       leaveForAnother();
       fresh();
-    } else if (nav === 'main') void choose(store.main);
-    else if (nav === 'open') void choose(entryAt(key));
+    } else if (nav === 'main') void choose(store.main, keyboard);
+    else if (nav === 'open') void choose(entryAt(key), keyboard);
     else if (nav === 'titlemenu' || nav === 'rowmenu') {
       if (pop !== null && pop.entry.key === key) closePop();
       else openPop(entryAt(key), nav === 'titlemenu' ? 'title' : 'row');
@@ -437,7 +498,7 @@ export function navigation({ root, store, webApp, avatar, ctx, reduced, current,
     else if (nav === 'delete' && pop !== null) void destroy(keyboard);
     else if (nav === 'save') void saveRename();
     else if (nav === 'undo') undo();
-    else if (nav === 'dismiss') void dismiss();
+    else if (nav === 'dismiss') dismiss(keyboard);
     else if (nav === 'clear') {
       query = '';
       const field = drawer.querySelector('input');
@@ -482,9 +543,62 @@ export function navigation({ root, store, webApp, avatar, ctx, reduced, current,
     if (pop === null) hold(button);
   });
 
+  /** A finger on the drawer or the scrim that may be swiping the menu away. */
+  let swipe = null;
+  let swiped = false;
+  const follow = (by) => {
+    drawer.style.transform = `translateX(${by}px)`;
+    scrim.style.opacity = String(Math.max(0, 1 + by / (drawer.offsetWidth || 312)));
+  };
+  root.addEventListener('pointerdown', (event) => {
+    swipe = null;
+    swiped = false;
+    const origin = event.target instanceof Element ? event.target : null;
+    if (!open || event.pointerType === 'mouse' || event.isPrimary === false || origin === null) return;
+    if (origin.closest('.drawer, .navscrim') === null || origin.closest('input') !== null) return;
+    swipe = { x: event.clientX, y: event.clientY, from: 0, by: 0, moving: false, trail: [{ x: event.clientX, at: event.timeStamp }] };
+  });
+  root.addEventListener('pointermove', (event) => {
+    if (swipe === null) return;
+    const dx = event.clientX - swipe.x;
+    if (!swipe.moving) {
+      const dy = Math.abs(event.clientY - swipe.y);
+      if (Math.max(Math.abs(dx), dy) <= SWIPE_SLOP_PX) return;
+      // Up and down is the list's own scroll, and a row held long enough has its popover.
+      if (held || dx >= 0 || dy >= -dx) {
+        swipe = null;
+        return;
+      }
+      swipe.moving = swiped = true;
+      closePop();
+      // An opening still under way is taken over where it stands.
+      swipe.from = drawer.getBoundingClientRect().left - root.getBoundingClientRect().left;
+      if (!reduced()) settle();
+    }
+    swipe.by = Math.min(0, swipe.from + dx);
+    swipe.trail.push({ x: event.clientX, at: event.timeStamp });
+    if (!reduced()) follow(swipe.by);
+  });
+  const letGo = (event) => {
+    const was = swipe;
+    swipe = null;
+    if (was === null || !was.moving || !open) return;
+    const recent = was.trail.find((point) => event.timeStamp - point.at <= 100);
+    const speed = recent === undefined || event.timeStamp === recent.at ? 0 : (recent.x - event.clientX) / (event.timeStamp - recent.at);
+    const far = -was.by > (drawer.offsetWidth || 312) / 3;
+    if (event.type === 'pointerup' && (far || speed > FLICK_PX_PER_MS)) void closeMenu();
+    else if (!reduced()) rise(stands());
+  };
+  for (const type of ['pointerup', 'pointercancel']) root.addEventListener(type, letGo);
+
   root.addEventListener('click', (event) => {
     const origin = event.target instanceof Element ? event.target : null;
     if (origin === null) return;
+    // A swipe is no tap, should the browser still send one.
+    if (swiped && event.detail !== 0) {
+      swiped = false;
+      return;
+    }
     // The click that ends a long press has done its work already.
     if (held) {
       held = false;
@@ -493,8 +607,10 @@ export function navigation({ root, store, webApp, avatar, ctx, reduced, current,
     const target = origin.closest('[data-nav]');
     if (pop !== null && origin.closest('.moremenu') === null && !['titlemenu', 'rowmenu'].includes(target?.dataset.nav)) {
       closePop();
-      // A tap beside the menu of a row only closes it.
-      if (target === null || target.dataset.nav === 'open') return;
+      // The chat's own listener on the page comes after this one: a tap on a bubble only closes the popover.
+      if (origin.closest('[data-action="select"]') !== null) event.stopImmediatePropagation();
+      // A tap beside the popover, on a row or on the scrim, only closes it.
+      if (target === null || ['open', 'close'].includes(target.dataset.nav)) return;
     }
     // A click the keyboard made carries no pointer position.
     if (target !== null) act(target, event.detail === 0);
@@ -547,11 +663,19 @@ export function navigation({ root, store, webApp, avatar, ctx, reduced, current,
   );
   try {
     webApp?.BackButton?.onClick?.(() => {
-      if (pop !== null) closePop();
+      if (pop !== null) closePop(true);
       else if (open) void closeMenu();
     });
   } catch {
     // Older clients lack the call.
+  }
+
+  toastslot.addEventListener('focusin', (event) => {
+    if (event.relatedTarget && !toastslot.contains(event.relatedTarget)) cameFrom = event.relatedTarget;
+  });
+  if (typeof globalThis.ResizeObserver === 'function') {
+    new globalThis.ResizeObserver(seatToast).observe(composer);
+    new globalThis.ResizeObserver(keepInView).observe(drawer);
   }
 
   return { draw, isOpen: () => open };

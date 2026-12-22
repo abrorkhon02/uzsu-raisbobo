@@ -1,5 +1,5 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { fire, type FakeElement } from '../helpers/fakeDom';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { FakeElement, fire } from '../helpers/fakeDom';
 import { flush, openPage, type OpenOptions, type Page, type Reply } from '../helpers/miniApp';
 
 // The chat screen's menu and its separate chats: the real page over a server that holds several conversations.
@@ -588,5 +588,404 @@ describe('what the browser keeps', () => {
 
     expect([header(after), field(after).value]).toEqual(['Budget', 'And the fees?']);
     expect([...storage.values()]).toEqual([]);
+  });
+});
+
+interface Move {
+  node: FakeElement;
+  frames: Array<Record<string, unknown>>;
+  options: { duration: number; easing: string };
+  state: 'running' | 'finished' | 'cancelled';
+  finish(): Promise<void>;
+}
+
+/** Gives the fake elements animations that run until a test finishes them, and lists them in the order they start. */
+function animations(): Move[] {
+  const moves: Move[] = [];
+  const ends = new Map<Move, () => void>();
+  Object.assign(FakeElement.prototype, {
+    animate(this: FakeElement, frames: Move['frames'], options: Move['options']) {
+      let done!: () => void;
+      let abort!: () => void;
+      const finished = new Promise<void>((resolve, reject) => {
+        done = resolve;
+        abort = () => reject(new Error('cancelled'));
+      });
+      finished.catch(() => {});
+      const move: Move = {
+        node: this,
+        frames,
+        options,
+        state: 'running',
+        async finish() {
+          move.state = 'finished';
+          done();
+          await flush();
+        },
+      };
+      ends.set(move, () => {
+        if (move.state === 'cancelled') return;
+        move.state = 'cancelled';
+        abort();
+      });
+      moves.push(move);
+      return { finished };
+    },
+    getAnimations(this: FakeElement) {
+      return moves.filter((move) => move.node === this && move.state !== 'cancelled').map((move) => ({ cancel: ends.get(move)! }));
+    },
+  });
+  onTestFinished(() => {
+    Reflect.deleteProperty(FakeElement.prototype, 'animate');
+    Reflect.deleteProperty(FakeElement.prototype, 'getAnimations');
+  });
+  return moves;
+}
+const movesOf = (moves: Move[], node: FakeElement): Move[] => moves.filter((move) => move.node === node);
+
+/** Stands in for the ResizeObserver: `resize` tells every observer of `element` that its size changed. */
+function resizing() {
+  const observed: Array<{ element: unknown; run: () => void }> = [];
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      constructor(private readonly run: () => void) {}
+      observe(element: unknown) {
+        observed.push({ element, run: this.run });
+      }
+      unobserve() {}
+      disconnect() {}
+    },
+  );
+  return (element: FakeElement) => observed.filter((item) => item.element === element).forEach((item) => item.run());
+}
+
+/** A click as the keyboard makes it: no pointer position. */
+async function enter(element: FakeElement): Promise<void> {
+  fire(element, 'click', { detail: 0 });
+  await flush();
+}
+async function press(page: Page, key: string): Promise<void> {
+  fire(page.doc.activeElement, 'keydown', { key });
+  await flush();
+}
+const focused = (page: Page): string => {
+  const at = page.doc.activeElement;
+  return at === page.doc.body ? 'body' : at.id || at.dataset.nav || at.className;
+};
+const popover = (page: Page): boolean => page.byId('navpop').querySelectorAll('.moremenu').some((menu) => !menu.inert);
+const toastNodes = (page: Page): FakeElement[] => page.byId('toastw').children;
+const budget = () => world([chatOf('c1', 'Budget', '2026-03-10T09:00:00.000Z'), chatOf('c2', 'Venue', '2026-03-10T08:00:00.000Z')], { c1: [row(3, 'user', 'What is the budget?'), row(4, 'rais', 'It is 400 euros.')] });
+
+describe('the drawer in motion', () => {
+  it('closes from where it stands when a tap interrupts its opening', async () => {
+    const moves = animations();
+    const page = await open(budget());
+    await openMenu(page);
+    const drawn = new Map([
+      [drawer(page), { transform: 'matrix(1, 0, 0, 1, -60, 0)', opacity: '1' }],
+      [page.byId('navscrim'), { transform: 'none', opacity: '0.5' }],
+    ]);
+    vi.stubGlobal('getComputedStyle', (element: FakeElement) => drawn.get(element) ?? { maxHeight: '144px' });
+
+    await closeMenu(page);
+
+    expect(movesOf(moves, drawer(page)).at(-1)!.frames[0]).toEqual({ transform: 'matrix(1, 0, 0, 1, -60, 0)', opacity: '1' });
+    expect(movesOf(moves, page.byId('navscrim')).at(-1)!.frames[0]).toEqual({ opacity: '0.5' });
+  });
+
+  it('is not hidden early by a close that a reopening cut short', async () => {
+    const moves = animations();
+    const page = await open(budget());
+    await openMenu(page);
+    await closeMenu(page);
+    // Open and closed again before the first close has been told that it was cancelled.
+    fire(page.byId('menubtn'), 'click');
+    fire(page.byId('navscrim'), 'click');
+    await flush();
+
+    expect(menuOpen(page)).toBe(true);
+    for (const move of moves) if (move.state === 'running') await move.finish();
+    expect(menuOpen(page)).toBe(false);
+  });
+
+  it('fades from one chat to another on the curve of the design', async () => {
+    const moves = animations();
+    const page = await open(budget());
+    await openMenu(page);
+    await page.click(inRow(page, 'Budget'));
+    for (const move of moves) if (move.state === 'running') await move.finish();
+
+    expect(movesOf(moves, page.byId('msgs')).at(-1)!.options).toEqual({ duration: 160, easing: 'cubic-bezier(.2,.8,.2,1)' });
+  });
+});
+
+describe('swiping the menu away', () => {
+  const finger = async (page: Page, type: string, x: number, at: number, y = 400, on: FakeElement = inRow(page, 'Budget')) => {
+    fire(on, type, { pointerType: 'touch', clientX: x, clientY: y, timeStamp: at });
+    await flush();
+  };
+  async function opened() {
+    const page = await open(budget());
+    await openMenu(page);
+    return page;
+  }
+
+  it('follows the finger to the left and closes when let go past a third', async () => {
+    const page = await opened();
+    await finger(page, 'pointerdown', 260, 0);
+    await finger(page, 'pointermove', 200, 300);
+    await finger(page, 'pointermove', 155, 600);
+    expect(drawer(page).style.transform).toBe('translateX(-105px)');
+
+    await finger(page, 'pointerup', 155, 900);
+
+    expect(menuOpen(page)).toBe(false);
+    expect(drawer(page).style.transform).toBe('');
+  });
+
+  it('returns when let go short of a third, and the click that follows does nothing', async () => {
+    const page = await opened();
+    await finger(page, 'pointerdown', 260, 0);
+    await finger(page, 'pointermove', 156, 300);
+    await finger(page, 'pointerup', 156, 900);
+    fire(page.byId('navscrim'), 'click', { detail: 1 });
+    await flush();
+
+    expect(menuOpen(page)).toBe(true);
+    expect(drawer(page).style.transform).toBe('');
+  });
+
+  it('closes on a quick flick short of a third', async () => {
+    const page = await opened();
+    await finger(page, 'pointerdown', 260, 0);
+    await finger(page, 'pointermove', 220, 40);
+    await finger(page, 'pointerup', 220, 50);
+
+    expect(menuOpen(page)).toBe(false);
+  });
+
+  it('leaves an upward drag to the list', async () => {
+    const page = await opened();
+    await finger(page, 'pointerdown', 260, 0);
+    await finger(page, 'pointermove', 230, 20, 300);
+    await finger(page, 'pointermove', 100, 40, 200);
+    await finger(page, 'pointerup', 100, 50, 200);
+
+    expect(menuOpen(page)).toBe(true);
+    expect(drawer(page).style.transform).toBe('');
+  });
+
+  it('closes under reduced motion without moving the drawer with the finger', async () => {
+    const page = await opened();
+    vi.stubGlobal('matchMedia', (query: string) => ({ matches: query.includes('reduced-motion') }));
+    await finger(page, 'pointerdown', 260, 0);
+    await finger(page, 'pointermove', 120, 300);
+    expect(drawer(page).style.transform).toBe('');
+
+    await finger(page, 'pointerup', 120, 900);
+
+    expect(menuOpen(page)).toBe(false);
+  });
+});
+
+describe('the Undo toast', () => {
+  async function deleted(server = budget(), moves: Move[] = []) {
+    const page = await open(server);
+    await goTo(page, 'Budget');
+    // The menu has to be gone before the chat shows.
+    for (const move of moves) if (move.state === 'running') await move.finish();
+    await titleAction(page, 'delete');
+    return page;
+  }
+
+  it('keeps its distance to a composer that grows', async () => {
+    const resize = resizing();
+    let height = 64;
+    const page = await open(budget(), { layout: (element) => (element.id === 'composer' ? height : undefined) });
+    await goTo(page, 'Budget');
+    await titleAction(page, 'delete');
+    expect(page.byId('toastw').style.bottom).toBe('64px');
+
+    height = 160;
+    resize(page.byId('composer'));
+
+    expect(page.byId('toastw').style.bottom).toBe('160px');
+  });
+
+  it('leaves with its exit after Undo', async () => {
+    const moves = animations();
+    const page = await deleted(budget(), moves);
+    const [node] = toastNodes(page);
+
+    await page.click(page.find('.undo', node));
+
+    expect([toastNodes(page).length, node!.classList.contains('leaving'), node!.inert]).toEqual([1, true, true]);
+    const exit = movesOf(moves, node!).at(-1)!;
+    expect([exit.frames.at(-1), exit.options.duration]).toEqual([{ opacity: 0, transform: 'translateY(8px)' }, 160]);
+    await exit.finish();
+    expect(toastNodes(page)).toEqual([]);
+  });
+
+  it('comes back as a new element when the undo fails while the old one is still leaving', async () => {
+    const moves = animations();
+    const server = budget();
+    server.restore = () => DOWN;
+    const page = await deleted(server, moves);
+    const [old] = toastNodes(page);
+
+    await page.click(page.find('.undo', old));
+    for (const move of movesOf(moves, old!)) if (move.state === 'running') await move.finish();
+
+    expect(toast(page)).toBe('Chat deleted');
+    expect(toastNodes(page)[0]).not.toBe(old);
+  });
+
+  it('hands the focus back to where it was, else to the message field, when the keyboard dismisses it', async () => {
+    const page = await deleted();
+    const dismiss = () => page.find('[data-nav="dismiss"]', page.byId('toastw'));
+    dismiss().focus();
+    fire(dismiss(), 'focusin', { relatedTarget: page.byId('newchat') });
+    await enter(dismiss());
+    expect(focused(page)).toBe('newchat');
+
+    const again = await deleted();
+    const second = again.find('[data-nav="dismiss"]', again.byId('toastw'));
+    second.focus();
+    await enter(second);
+    expect(focused(again)).toBe('text');
+  });
+});
+
+describe('the focus', () => {
+  it.each([
+    ['Escape', (page: Page) => press(page, 'Escape')],
+    ['Tab', (page: Page) => press(page, 'Tab')],
+    ['Telegram Back', (page: Page) => page.back()],
+  ])('returns to the button of a row when %s closes its popover', async (_name, dismiss) => {
+    const page = await open(budget());
+    await openMenu(page);
+    await page.click(inRow(page, 'Budget', 'rowmenu'));
+
+    await dismiss(page);
+
+    expect(popover(page)).toBe(false);
+    expect(page.doc.activeElement).toBe(inRow(page, 'Budget', 'rowmenu'));
+  });
+
+  it('returns to the title when Escape closes its popover', async () => {
+    const page = await open(budget());
+    await goTo(page, 'Budget');
+    await page.click(page.find('[data-nav="titlemenu"]', page.byId('chattl')));
+
+    await press(page, 'Escape');
+
+    expect(page.doc.activeElement).toBe(page.find('[data-nav="titlemenu"]', page.byId('chattl')));
+  });
+
+  it.each(['Budget', 'RaisBobo'])('goes to the message field when the keyboard chooses %s in the menu', async (name) => {
+    const page = await open(budget());
+    await openMenu(page);
+
+    await enter(name === 'RaisBobo' ? page.find('[data-nav="main"]', drawer(page)) : inRow(page, name));
+
+    expect(focused(page)).toBe('text');
+  });
+
+  it('goes to the message field once a chat read for the first time is there', async () => {
+    const server = budget();
+    const history = server.history;
+    const read = held();
+    server.serve[HISTORY] = (body) => (body.conversation === 'c1' ? read.reply : history(body));
+    const page = await open(server);
+    await openMenu(page);
+    await enter(inRow(page, 'Budget'));
+    expect(page.byId('text').disabled).toBe(true);
+
+    await read.finish(history({ conversation: 'c1' }));
+
+    expect(focused(page)).toBe('text');
+  });
+});
+
+describe('a tap beside a popover', () => {
+  it('closes only the popover when it lands on the scrim', async () => {
+    const page = await open(budget());
+    await openMenu(page);
+    await page.click(inRow(page, 'Budget', 'rowmenu'));
+
+    await closeMenu(page);
+
+    expect([popover(page), menuOpen(page)]).toEqual([false, true]);
+  });
+
+  it('does not select the bubble it lands on', async () => {
+    const page = await open(budget());
+    await goTo(page, 'Budget');
+    const bubble = () => page.find('.me[data-id="3"]', page.byId('msgs'));
+    await page.click(page.find('[data-nav="titlemenu"]', page.byId('chattl')));
+
+    await page.click(bubble());
+
+    expect(popover(page)).toBe(false);
+    expect(bubble().querySelectorAll('.pick')).toHaveLength(0);
+    await page.click(bubble());
+    expect(bubble().querySelectorAll('.pick')).toHaveLength(1);
+  });
+});
+
+describe('renaming in a short window', () => {
+  it('scrolls the name field of a row back into view', async () => {
+    const resize = resizing();
+    const page = await open(budget());
+    await openMenu(page);
+    await rowAction(page, 'Budget', 'rename');
+    const list = page.find('.dlist', drawer(page));
+    const box = (top: number, bottom: number) => () => ({ top, bottom, left: 0, right: 0, width: 0, height: bottom - top });
+    Object.assign(list, { scrollHeight: 800, clientHeight: 218 });
+    list.getBoundingClientRect = box(112, 330);
+    page.find('.ren', list).getBoundingClientRect = box(418, 454);
+
+    resize(drawer(page));
+
+    expect(list.scrollTop).toBe(215);
+  });
+});
+
+describe('a server too busy to answer', () => {
+  it('keeps what a chat shows and reads it again', async () => {
+    const server = budget();
+    let mark = 'm';
+    server.serve['/api/chat/changes'] = () => ok({ mark });
+    const history = server.history;
+    let busy = false;
+    server.history = (body) => (busy ? { status: 503, body: { state: 'busy' } } : history(body));
+    const page = await open(server);
+    await goTo(page, 'Budget');
+    busy = true;
+    mark = 'n';
+    server.rows.c1!.push(row(5, 'user', 'And the fees?'), row(6, 'rais', 'Ten euros.'));
+
+    await vi.advanceTimersByTimeAsync(4000);
+    expect(asked(page)).toEqual(['What is the budget?']);
+
+    busy = false;
+    await vi.advanceTimersByTimeAsync(8000);
+    expect(asked(page)).toEqual(['What is the budget?', 'And the fees?']);
+  });
+
+  it('keeps a refused question to be tried again', async () => {
+    const server = budget();
+    server.send = () => ({ status: 503, body: { state: 'busy' } });
+    const page = await open(server);
+    await goTo(page, 'Budget');
+
+    await ask(page, 'And the fees?');
+
+    expect(asked(page)).toEqual(['What is the budget?', 'And the fees?']);
+    server.send = () => stored(20, 'Ten euros.');
+    await page.click(page.find('[data-action="retry"]', page.byId('msgs')));
+    expect(bodies(page, SEND).map((body) => body.text)).toEqual(['And the fees?', 'And the fees?']);
+    expect(messages(page).at(-1)).toContain('Ten euros.');
   });
 });
