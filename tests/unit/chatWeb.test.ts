@@ -1492,7 +1492,7 @@ describe('chat changes', () => {
     vi.spyOn(h.app.answerDeps.assistant, 'answerMember').mockImplementation(async () => {
       begun();
       await gate;
-      return { kind: 'fixed', text: 'Not now.' } as Awaited<ReturnType<Harness['app']['answerDeps']['assistant']['answerMember']>>;
+      return { kind: 'fixed', text: 'Not now.' };
     });
     return { started, release };
   }

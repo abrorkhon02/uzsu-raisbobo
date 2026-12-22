@@ -227,6 +227,25 @@ describe('an open chat: what stays', () => {
     expect(msgs.classList.contains('up')).toBe(true);
   });
 
+  it('keeps the place of a reader who scrolled up when a question arrives alone', async () => {
+    const server = chatServer(START());
+    const page = await open(server);
+    const msgs = page.byId('msgs');
+    msgs.clientHeight = 100;
+    msgs.measure = () => msgs.childNodes.length * 200;
+    msgs.scrollTop = 40;
+    fire(msgs, 'scroll');
+
+    server.rows.push(q(3, 'Asked elsewhere'));
+    server.answering = true;
+    await pass(4000);
+
+    expect(messages(page)).toEqual(['Who approves leave?', 'Your line manager.', 'Asked elsewhere']);
+    expect(thinking(page)).toBe(true);
+    expect(msgs.scrollTop).toBe(40);
+    expect(msgs.classList.contains('up')).toBe(true);
+  });
+
   it('follows a reader at the end to the new message', async () => {
     const server = chatServer(START());
     const page = await open(server);
@@ -419,7 +438,7 @@ describe('an open chat: the reader’s own send', () => {
   });
 
   it('keeps the recording of a voice message whose lost reply is found', async () => {
-    const reply = (status: number, body: unknown): ChatReply => ({ status, body }) as ChatReply;
+    const reply = (status: number, body: unknown): ChatReply => ({ status, body });
     const stored = [
       { id: 3, role: 'user', at: at(3), markdown: '[voice message] When is it?', clientId: 'voice-send-01' },
       { id: 4, role: 'rais', at: at(4), markdown: 'On Friday.', clientId: 'voice-send-01' },
@@ -432,7 +451,7 @@ describe('an open chat: the reader’s own send', () => {
       sendVoice: () => Promise.resolve(reply(0, null)),
     } as unknown as ChatApi;
     const urls = { createObjectURL: () => 'blob:recording', revokeObjectURL: () => undefined };
-    const chat = createChat({ api, newId: () => 'voice-send-01', now: () => new Date(), urls } as unknown as Parameters<typeof createChat>[0]);
+    const chat = createChat({ api, newId: () => 'voice-send-01', now: () => new Date(), urls });
     await chat.load();
     await chat.sendVoice({ blob: new Blob(['spoken']), type: 'audio/webm', seconds: 2, bars: [1, 2] });
     expect(chat.state.failed?.clientId).toBe('voice-send-01');
