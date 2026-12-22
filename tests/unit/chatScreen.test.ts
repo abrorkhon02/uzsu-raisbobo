@@ -70,6 +70,8 @@ function fakeApi(replies: { history?: ChatReply[]; send?: ChatReply[]; targets?:
     react: (messageId, emoji) => Promise.resolve(reply(200, { messageId, reaction: emoji })),
     unload: () => Promise.resolve(reply(200, { state: 'unloaded' })),
     upload: () => ({ done: Promise.resolve(reply(500, null)), abort: () => undefined }),
+    voice: () => Promise.resolve(reply(500, null)),
+    sendVoice: () => Promise.resolve(reply(500, null)),
   };
   return { api, calls };
 }
@@ -210,6 +212,7 @@ describe('chat screen: history', () => {
       'clearCopied',
       'clearHighlight',
       'clearNote',
+      'clearVoiceNote',
       'closeMenu',
       'closePicker',
       'closeSheet',
@@ -230,6 +233,7 @@ describe('chat screen: history', () => {
       'retryTargets',
       'select',
       'send',
+      'sendVoice',
       'startQuote',
       'startReply',
       'state',
@@ -238,6 +242,7 @@ describe('chat screen: history', () => {
       'toggleMoreReactions',
       'togglePicker',
       'unsent',
+      'voiceNote',
     ]);
   });
 

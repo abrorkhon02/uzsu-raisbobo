@@ -23,6 +23,31 @@ export interface ChatRow {
   localId?: string;
   /** The files of a question; a stored one has their names only. */
   files?: ChatFile[];
+  /** A voice message; its words are the row's `markdown`. */
+  voice?: ChatVoice;
+}
+
+/** A voice message's bubble: a recording of this visit holds its audio, a stored one its caption only. */
+export interface ChatVoice {
+  caption?: string;
+  key?: string;
+  /** The object URL of the recording, while the chat holds it. */
+  url?: string;
+  blob?: Blob;
+  type?: string;
+  seconds?: number;
+  /** The waveform of the recording, one step from 1 to 6 per bar. */
+  bars?: number[];
+  /** What Rais heard, once he has. */
+  words?: string;
+}
+
+/** A finished recording, ready to be sent. */
+export interface ChatRecording {
+  blob: Blob;
+  type: string;
+  seconds: number;
+  bars: number[];
 }
 
 /** A chosen file, or the name a stored question kept of one. */
@@ -35,6 +60,8 @@ export interface ChatFile {
   size?: number;
   pages?: number;
   progress?: number;
+  /** A line about the microphone or a recording, shown in the tray. */
+  voice?: true;
   /** The id the page gave a chosen file, under which it goes up. */
   fileId?: string;
   /** The object URL of a chosen picture, while the chat holds it. */
@@ -67,7 +94,7 @@ export interface ChatState {
   olderBusy: boolean;
   olderFailed: boolean;
   /** The send under way; `localId` names its bubble, which holds its files, and `uploading` while the question waits for them. */
-  pending: { clientId: string; text: string; pageId?: string; reply?: ChatReplyRef; localId: string; uploading?: boolean } | null;
+  pending: { clientId: string; text: string; pageId?: string; reply?: ChatReplyRef; localId: string; uploading?: boolean; voice?: ChatVoice } | null;
   /** The files of the composer: going up, waiting for their question, or refused. */
   tray: ChatFile[];
   /** With `withTray` its files are in the tray, and a retry takes them along. */
@@ -104,6 +131,8 @@ export interface ChatReply {
 export interface ChatApi {
   history(before?: { at: string; id: number | string }): Promise<ChatReply>;
   send(text: string, clientId: string, pageId?: string, reply?: ChatReplyRef, fileIds?: string[]): Promise<ChatReply>;
+  voice(blob: Blob, clientId: string, type: string): Promise<ChatReply>;
+  sendVoice(clientId: string, pageId?: string, reply?: ChatReplyRef): Promise<ChatReply>;
   unload(fileId?: string): Promise<ChatReply>;
   upload(blob: Blob, fileId: string, name: string, onProgress: (part: number) => void): { done: Promise<ChatReply>; abort(): void };
   targets(): Promise<ChatReply>;
@@ -117,6 +146,9 @@ export interface ChatController {
   load(): Promise<void>;
   loadOlder(): Promise<void>;
   send(text: string, pageId?: string | null): Promise<void>;
+  sendVoice(recording: ChatRecording): Promise<void>;
+  voiceNote(line: string): void;
+  clearVoiceNote(): void;
   retry(): Promise<void>;
   freeRoom(): void;
   addFiles(chosen: Blob[], options?: { pasted?: boolean }): void;
