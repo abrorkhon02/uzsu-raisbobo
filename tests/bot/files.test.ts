@@ -8,6 +8,7 @@ import { text, tool, tools } from '../helpers/fakeModel';
 import { createHarness, GROUP_ID, MEMBER_GROUP_ID, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
 import { animationMessage, documentMessage, groupChat, groupText, photoMessage, privateChat, privateText, replyToBot, stickerMessage, BOT_MENTION } from '../helpers/telegram';
 import type { MemoryStore } from '../helpers/memoryStore';
+import { xlsx } from '../helpers/officeFiles';
 
 afterAll(async () => {
   if (usingPrisma()) await testPrisma().$disconnect();
@@ -201,11 +202,13 @@ describe('photos and PDFs', () => {
   it('answers an unsupported document with a fixed line only when it is addressed', async () => {
     const h = await harness();
     const zip = { id: 'z1', name: 'a.zip', mime: 'application/zip', size: 100 };
+    h.tg.addFile('z1', 'PK');
     await h.send(documentMessage(TG.amina, groupChat(GROUP_ID), zip, 'archive'));
     expect(h.tg.messagesTo(GROUP_ID)).toHaveLength(0);
     await h.send(documentMessage(TG.amina, privateChat(TG.amina), zip, 'archive'));
     expect(h.model.requests).toHaveLength(0);
-    expect(h.tg.textsTo(TG.amina.id)).toEqual(['I read photos, images (JPEG, PNG, GIF, WebP) and PDFs. That file is none of these.']);
+    expect(h.tg.downloads).toEqual([]);
+    expect(h.tg.textsTo(TG.amina.id)).toEqual(['I read photos, images (JPEG, PNG, GIF, WebP), PDFs, spreadsheets, documents, slides and text files. That file is none of these.']);
   });
 
   it('answers with a fixed line when the download or the model fails, without crashing', async () => {
@@ -352,6 +355,218 @@ describe('photos and PDFs', () => {
     if (usingPrisma()) return;
     const rows = [...(h.rawStore as MemoryStore).chatMessages.values()];
     expect(rows.map((r) => r.text).join('\n')).not.toContain('could not read that file');
+  });
+});
+
+describe('files read into text', () => {
+  const XLSX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+  const cell = (value: string): string => `<c t="inlineStr"><is><t>${value}</t></is></c>`;
+  const members = (): Buffer => xlsx({ sheets: [{ name: 'Members', rows: `<row>${cell('Name')}${cell('City')}</row><row>${cell('Anna')}${cell('Bonn')}</row>` }] });
+  /** The first bytes of an old Office file, which a workbook with a password is too. */
+  const LOCKED = Buffer.concat([Buffer.from('\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1', 'latin1'), Buffer.alloc(600)]);
+  const LOCKED_LINE = '📄 That file is in an old Office format or has a password. Save it as XLSX, DOCX or PPTX without a password, or as a PDF.';
+  const fromBek = { forward_origin: { type: 'user', sender_user: TG.bek, date: 0 } } as const;
+
+  /** A document Telegram holds, as a message in a private chat. */
+  function sent(h: Harness, who: typeof TG.amina, name: string, bytes: Buffer, caption?: string, { mime = 'application/octet-stream', extra = {} } = {}) {
+    h.tg.addFile(name, bytes);
+    return documentMessage(who, privateChat(who), { id: name, name, mime, size: bytes.length }, caption, extra);
+  }
+
+  /** Several messages that arrive together and are answered as one turn. */
+  async function together(h: Harness, updates: ReturnType<typeof privateText>[]): Promise<void> {
+    const date = Math.floor(h.now.value.getTime() / 1000);
+    for (const update of updates) await h.deliver({ ...update, message: { ...update.message!, date } });
+    h.app.flushBursts();
+    await h.app.idle();
+  }
+
+  /** `count` lines of 100 characters, the line end included, without the last line end. */
+  const lines = (letter: string, count: number): string => Array<string>(count).fill(letter.repeat(99)).join('\n');
+  const document = (title: string, data: string) => ({ type: 'document', source: { type: 'text', media_type: 'text/plain', data }, title });
+  const cutNote = (title: string) => `Only the first part of the file ${title} was read, the rest was too long. Say so, and draw no count or conclusion over the whole file from it.`;
+  const contexts = (h: Harness): string[] => userBlocks(h).flatMap((b) => (b.type === 'text' ? [b.text] : []));
+  const rowsOf = (h: Harness): string[] => [...(h.rawStore as MemoryStore).chatMessages.values()].map((row) => row.text);
+
+  it('gives the model the text of a workbook with the question about it', async () => {
+    const h = await harness();
+    h.model.script(text('One.'));
+    await h.send(sent(h, TG.amina, 'members.xlsx', members(), 'How many members?', { mime: XLSX_MIME }));
+    expect(fileBlocks(h)).toEqual([document('members.xlsx (XLSX)', '## Sheet: Members (2 rows)\nName,City\nAnna,Bonn')]);
+    expect(lastText(h)).toBe('How many members?');
+    expect(h.tg.textsTo(TG.amina.id)).toEqual(['One.']);
+  });
+
+  it('reads a CSV in windows-1251 whatever MIME type Telegram gives it', async () => {
+    const h = await harness();
+    h.model.script(text('Two columns.'));
+    // "Имя;Город" and "Анна;Бонн", ANSI bytes.
+    const bytes = Buffer.from('\xc8\xec\xff;\xc3\xee\xf0\xee\xe4\r\n\xc0\xed\xed\xe0;\xc1\xee\xed\xed\r\n', 'latin1');
+    await h.send(sent(h, TG.member, 'list.csv', bytes, 'What is in it?', { mime: 'application/vnd.ms-excel' }));
+    expect(fileBlocks(h)).toEqual([document('list.csv (CSV)', 'Имя;Город\nАнна;Бонн')]);
+  });
+
+  it('puts the name into the title as one clean line', async () => {
+    const h = await harness();
+    h.model.script(text('Read.'));
+    await h.send(sent(h, TG.amina, 'a\u202e\nb.txt', Buffer.from('Hello'), 'read'));
+    expect(fileBlocks(h)).toEqual([document('a b.txt (TXT)', 'Hello')]);
+  });
+
+  it('answers a locked workbook with its line, without a model call or a slot of the member', async () => {
+    const h = await harness();
+    h.model.repeat(text('answer'));
+    await h.send(sent(h, TG.member, 'list.xlsx', LOCKED, 'How many?', { mime: XLSX_MIME }));
+    expect(h.model.requests).toHaveLength(0);
+    expect(h.tg.textsTo(TG.member.id)).toEqual([LOCKED_LINE]);
+    // The register gives a member 3 questions a day.
+    for (const question of ['one', 'two', 'three']) await h.send(privateText(TG.member, question));
+    expect(h.model.requests).toHaveLength(3);
+  });
+
+  it.each([
+    ['an old workbook', 'list.xls', LOCKED_LINE],
+    ['a workbook with macros', 'list.xlsm', '📄 I do not open files with macros. Save it as XLSX, DOCX or PPTX, or as a PDF.'],
+    ['a Pages document', 'plan.pages', '📄 I cannot read Pages, Numbers or Keynote files. Export it as a PDF.'],
+    ['an environment file', '.env.production', '🔑 That looks like a file with keys or passwords, and I never read those. Better delete the message.'],
+    ['a key file', 'server.key', '🔑 That looks like a file with keys or passwords, and I never read those. Better delete the message.'],
+    ['a program', 'setup.exe', 'I read photos, images (JPEG, PNG, GIF, WebP), PDFs, spreadsheets, documents, slides and text files. That file is none of these.'],
+  ])('refuses %s by its name, without a download', async (_, name, answer) => {
+    const h = await harness();
+    await h.send(sent(h, TG.amina, name, Buffer.from('content'), 'read'));
+    expect(h.tg.downloads).toEqual([]);
+    expect(h.model.requests).toHaveLength(0);
+    expect(h.tg.textsTo(TG.amina.id)).toEqual([answer]);
+  });
+
+  it('takes a .key file Telegram calls Keynote for a presentation, not for a key', async () => {
+    const h = await harness();
+    await h.send(sent(h, TG.amina, 'deck.key', Buffer.from('content'), 'read', { mime: 'application/x-iwork-keynote-sffkey' }));
+    expect(h.tg.downloads).toEqual([]);
+    expect(h.tg.textsTo(TG.amina.id)).toEqual(['📄 I cannot read Pages, Numbers or Keynote files. Export it as a PDF.']);
+  });
+
+  it.each([
+    ['a damaged workbook', 'list.xlsx', 'no package', '📄 That file is damaged, so I cannot read it. Save it again or send it as a PDF.'],
+    ['a text without a word', 'a.txt', ' \n ', '📄 There is no text in that file.'],
+    ['a text with a private key', 'notes.txt', '-----BEGIN PRIVATE KEY-----\nabc', '🔑 That looks like a file with keys or passwords, and I never read those. Better delete the message.'],
+    ['a kind that is not known', 'photo.heic', 'content', 'I read photos, images (JPEG, PNG, GIF, WebP), PDFs, spreadsheets, documents, slides and text files. That file is none of these.'],
+    ['a file of no bytes', 'a.txt', '', '⚠️ I could not get that file from Telegram. Send it again.'],
+  ])('answers %s with its line after the download, without a model call', async (_, name, content, answer) => {
+    const h = await harness();
+    await h.send(sent(h, TG.amina, name, Buffer.from(content), 'read'));
+    expect(h.tg.downloads).toEqual([`files/${name}`]);
+    expect(h.model.requests).toHaveLength(0);
+    expect(h.tg.textsTo(TG.amina.id)).toEqual([answer]);
+  });
+
+  it('takes an image and a PDF sent as plain bytes for what they are', async () => {
+    const h = await harness();
+    h.model.script(text('An image.'), text('A PDF.'));
+    const png = Buffer.from('\x89PNG\r\n\x1a\nrest', 'latin1');
+    await h.send(sent(h, TG.amina, 'scan', png, 'look'));
+    await h.send(sent(h, TG.amina, 'plan.bin', pdf(2), 'read'));
+    expect(fileBlocks(h, 0)).toEqual([{ type: 'image', source: { type: 'base64', media_type: 'image/png', data: png.toString('base64') } }]);
+    expect(fileBlocks(h, 1)).toEqual([{ type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: pdf(2).toString('base64') } }]);
+  });
+
+  it('downloads a file declared at exactly 20 MB and refuses one byte more', async () => {
+    const h = await harness();
+    h.tg.addFile('t1', 'Hello');
+    h.model.script(text('Read.'));
+    const send = (size: number) => h.send(documentMessage(TG.amina, privateChat(TG.amina), { id: 't1', name: 'a.txt', mime: 'text/plain', size }, 'read'));
+    await send(20 * MB + 1);
+    expect(h.tg.downloads).toEqual([]);
+    await send(20 * MB);
+    expect(h.tg.downloads).toEqual(['files/t1']);
+    expect(h.tg.textsTo(TG.amina.id)).toEqual(['📄 That file is over 20 MB. Send a smaller one.', 'Read.']);
+  });
+
+  it('gives the model two files of exactly 100,000 characters together whole', async () => {
+    const h = await harness();
+    h.model.script(text('Read.'));
+    const [first, second] = [lines('a', 600), `${lines('b', 400)}bb`];
+    await together(h, [sent(h, TG.amina, 'a.txt', Buffer.from(first), 'Compare'), sent(h, TG.amina, 'b.txt', Buffer.from(second))]);
+    expect(first.length + second.length).toBe(100_000);
+    expect(fileBlocks(h)).toEqual([document('a.txt (TXT)', first), document('b.txt (TXT)', second)]);
+    expect(contexts(h).join('\n')).not.toContain('Only the first part');
+  });
+
+  it('cuts the later of two files one character over 100,000 at a line end and says so', async () => {
+    const h = await harness();
+    h.model.script(text('Read.'));
+    const [first, second] = [lines('a', 600), `${lines('b', 400)}bbb`];
+    await together(h, [sent(h, TG.amina, 'a.txt', Buffer.from(first), 'Compare'), sent(h, TG.amina, 'b.txt', Buffer.from(second))]);
+    expect(first.length + second.length).toBe(100_001);
+    expect(fileBlocks(h)).toEqual([document('a.txt (TXT)', first), document('b.txt (TXT)', lines('b', 399))]);
+    expect(contexts(h)).toContain(cutNote('"b.txt" (TXT)'));
+  });
+
+  it('says that only the first part was read of one file over 100,000 characters', async () => {
+    const h = await harness();
+    h.model.script(text('Read.'));
+    await h.send(sent(h, TG.amina, 'long.log', Buffer.from(lines('a', 1001)), 'How many lines?'));
+    expect(fileBlocks(h)).toHaveLength(1);
+    expect(contexts(h)).toContain(cutNote('"long.log" (LOG)'));
+  });
+
+  it('gives the own file room before a forwarded one that came first, and reports the one with no room as left out', async () => {
+    const h = await harness();
+    h.model.script(text('Read.'));
+    const own = `${lines('a', 1000)}a`;
+    await together(h, [
+      sent(h, TG.amina, 'theirs.txt', Buffer.from('Their words'), undefined, { extra: fromBek }),
+      sent(h, TG.amina, 'own.txt', Buffer.from(own), 'Read mine'),
+    ]);
+    expect(own).toHaveLength(100_000);
+    expect(fileBlocks(h)).toEqual([document('own.txt (TXT)', own)]);
+    expect(contexts(h).join('\n')).toContain('1 file was left out of this request (too big, too long or unreadable). Say so if the question is about it.');
+  });
+
+  it('leaves out a replied-to locked workbook and answers the text', async () => {
+    const h = await harness();
+    h.tg.addFile('r1', LOCKED);
+    h.model.script(text('Cannot see it.'));
+    await h.send(
+      groupText(TG.amina, GROUP_ID, `${BOT_MENTION} how many?`, {
+        reply_to_message: { message_id: 1, date: 0, chat: groupChat(GROUP_ID), from: TG.bek, document: { file_id: 'r1', file_unique_id: 'r1', file_name: 'list.xlsx', mime_type: XLSX_MIME, file_size: LOCKED.length } },
+      }),
+    );
+    expect(fileBlocks(h)).toEqual([]);
+    expect(contexts(h).join('\n')).toContain('1 file was left out of this request');
+    expect(h.tg.textsTo(GROUP_ID)).toEqual(['Cannot see it.']);
+  });
+
+  it('reads a document in a group only when it is addressed', async () => {
+    const h = await harness();
+    h.tg.addFile('g1', 'Hello');
+    h.model.script(text('A greeting.'));
+    const file = { id: 'g1', name: 'a.txt', mime: 'text/plain', size: 5 };
+    await h.send(documentMessage(TG.amina, groupChat(GROUP_ID), file, 'for all'));
+    expect(h.tg.downloads).toEqual([]);
+    expect(h.model.requests).toHaveLength(0);
+    expect(h.tg.messagesTo(GROUP_ID)).toHaveLength(0);
+    await h.send(documentMessage(TG.amina, groupChat(GROUP_ID), file, `${BOT_MENTION} what is this?`));
+    expect(fileBlocks(h)).toEqual([document('a.txt (TXT)', 'Hello')]);
+  });
+
+  it.skipIf(usingPrisma())('keeps a marker in chat memory, never the text, and logs no names', async () => {
+    const h = await harness();
+    h.model.script(text('Read.'));
+    await h.send(sent(h, TG.amina, 'budget.csv', Buffer.from('Rent;900'), 'What is it?'));
+    expect(rowsOf(h)).toContain('What is it?\n[file: budget.csv]');
+    expect(rowsOf(h).join('\n')).not.toContain('Rent;900');
+    const logs = h.logs.join('');
+    expect(logs).toContain('"format":"CSV"');
+    expect(logs).not.toContain('budget');
+    expect(logs).not.toContain('Rent');
+  });
+
+  it.skipIf(usingPrisma())('keeps the marker of a file refused after its download, and none for one its name refuses', async () => {
+    const h = await harness();
+    await h.send(sent(h, TG.amina, 'list.xlsx', LOCKED, 'locked'));
+    await h.send(sent(h, TG.amina, 'list.xlsm', LOCKED, 'macros'));
+    expect(rowsOf(h)).toEqual(['locked\n[file: list.xlsx]', 'macros']);
   });
 });
 

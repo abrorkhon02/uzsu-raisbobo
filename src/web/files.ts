@@ -222,10 +222,10 @@ async function admitUpload(deps: UploadDeps, userId: number, input: UploadInput,
   if (signal.aborted) return { kind: 'files_gone' };
   if (bytes === null) return { kind: 'bad_request', status: 400 };
   if ('reason' in bytes) return { kind: 'file_refused', refusal: bytes };
-  const checked = checkFile(claimOf(bytes), bytes, tier === 'exec' ? 'exec' : 'member');
+  const checked = await checkFile(claimOf(bytes), bytes, tier === 'exec' ? 'exec' : 'member');
   if ('reason' in checked) return { kind: 'file_refused', refusal: checked };
   deps.waiting.fill(upload, { ...checked, name, bytes });
-  const file: FileFacts = { kind: checked.kind, bytes: length, ...(checked.kind === 'image' || checked.pages === 0 ? {} : { pages: checked.pages }) };
+  const file: FileFacts = { kind: checked.kind, bytes: length, ...(checked.kind !== 'pdf' || checked.pages === 0 ? {} : { pages: checked.pages }) };
   return { kind: 'ok', body: { fileId: upload.fileId, name, ...file }, file };
 }
 

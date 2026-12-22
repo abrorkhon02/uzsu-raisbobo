@@ -6,6 +6,7 @@ import { MAX_UNPACKED_BYTES, type FileInput, type FileText } from './types';
 // Turns a file someone sent into plain text. The file is untrusted, so it is read in a worker thread that can be stopped;
 // this thread only copies the bytes. Nothing is stored.
 
+export { refusedByName } from './names';
 export type { FileInput, FileRefusal, FileText } from './types';
 
 /** Longest time one file may take, the start of the worker included. */

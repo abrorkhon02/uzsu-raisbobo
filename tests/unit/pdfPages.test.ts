@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { countPdfPages, fileTokenBound, PDF_API_PAGES, PDF_PAGE_TOKEN_BOUND } from '../../src/model/files';
+import { countPdfPages, fileBlock, fileTokenBound, PDF_API_PAGES, PDF_PAGE_TOKEN_BOUND } from '../../src/model/files';
 import { maxRequestCostMicroUsd } from '../../src/model/spend';
 import type Anthropic from '@anthropic-ai/sdk';
 
@@ -72,5 +72,22 @@ describe('spend admission of a PDF', () => {
     expect(fileTokenBound(file(5))).toBe(5 * PDF_PAGE_TOKEN_BOUND);
     expect(fileTokenBound(file(0))).toBe(PDF_API_PAGES * PDF_PAGE_TOKEN_BOUND);
     expect(maxRequestCostMicroUsd(params(), [file(0)])).toBeGreaterThan(maxRequestCostMicroUsd(params(), [file(5)]));
+  });
+});
+
+describe('spend admission of a text file', () => {
+  const textFile = (length: number) => ({ kind: 'text' as const, name: 'a.csv', format: 'CSV', text: 'x'.repeat(length), truncated: false });
+  const cost = (length: number) => {
+    const file = textFile(length);
+    return maxRequestCostMicroUsd({ ...params(), messages: [{ role: 'user', content: [fileBlock(file)] }] }, [file]);
+  };
+
+  it('counts one token a character', () => {
+    expect(fileTokenBound(textFile(1234))).toBe(1234);
+  });
+
+  it('prices the text once, not again as part of the request', () => {
+    // 1,000 more characters are 1,000 more tokens at the 1h cache write rate, $4 a million.
+    expect(cost(2000) - cost(1000)).toBe(4000);
   });
 });

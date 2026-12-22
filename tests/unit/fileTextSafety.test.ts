@@ -105,6 +105,12 @@ describe('the binary workbook type SheetJS declares for every ending "bin"', () 
   it('refuses a workbook with a part it applies to', async () => {
     expect(await read('list.xlsx', xlsx({ ...written, extra: [{ name: 'xl/data.BIN', data: 'x' }] }))).toEqual({ ok: false, reason: 'type' });
   });
+
+  it('does not apply to a part that has a harmless type of its own', async () => {
+    const defaults = `${written.defaults}<Override PartName="/xl/printerSettings1.bin" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.printerSettings"/>`;
+    const bytes = xlsx({ ...written, defaults, extra: [{ name: 'xl/printerSettings1.bin', data: 'x' }] });
+    expect(await read('list.xlsx', bytes)).toEqual({ ok: true, format: 'XLSX', text: SHEET_WITH_ONE, truncated: false });
+  });
 });
 
 describe('packages built to exhaust the server', () => {

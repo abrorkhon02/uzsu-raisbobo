@@ -7,7 +7,7 @@ import { sendBrief } from '../brief/send';
 import type { BriefProvider } from '../brief/types';
 import { berlinDate, type Clock } from '../clock';
 import { assistantHelp, line, pdfTooLongLine, whatsNewPageFor } from '../copy';
-import { FILE_QUESTION, MAX_PDF_PAGES, MAX_TURN_BYTES, type AttachedFile } from '../model/files';
+import { FILE_QUESTION, fitTexts, MAX_PDF_PAGES, MAX_TURN_BYTES, type AttachedFile } from '../model/files';
 import { CODE_WITHHELD_NOTICE, withholdAnswer } from '../code/agent';
 import { sendHtmlPart } from '../format/deliver';
 import { askerLinkSet, withBotUsername, type LinkPolicy, type TelegramTargets } from '../format/links';
@@ -34,7 +34,7 @@ import type { GroupAnswers } from './answers';
 import { askAssistant, SILENT_STATUS } from './answerTurn';
 import type { AnswerDelivery, DeliveryPlacement, DeliveryRequest, DeliveryResult, OriginAudience, PrivateAudience } from './answerDelivery';
 import { keepAnswer, type KeepDeps, type KeepRow } from './keepAnswer';
-import { candidateOf, carriesFile, declaredBytes, isStill, precheck, prepareFile, prepareStill, requestCandidate, stillNote, totalBytesRefusal, VOICE_MARKER, memoryText, forwardLabel, isForwarded, isUploadedVideo, type Candidate, type FileFetcher } from './attachments';
+import { candidateOf, carriesFile, cutNotes, declaredBytes, isStill, leftOutLine, precheck, prepareFile, prepareStill, requestCandidate, stillNote, totalBytesRefusal, VOICE_MARKER, memoryText, forwardLabel, isForwarded, isUploadedVideo, type Candidate, type FileFetcher } from './attachments';
 import { carriesVoice, hearVoice, requestVoice, voiceOf, type VoiceCandidate, type VoiceGate } from './voice';
 import { BURST_MAX_FILES, BurstCollector, type Burst, type BurstPart } from './bursts';
 import type { BotContext } from './context';
@@ -1113,12 +1113,12 @@ async function handle(turn: Turn, person: Person): Promise<void> {
   if (typed.length > MAX_MESSAGE_CHARS) return sender(turn)(line('tooLong', options.pick));
   const read = await readFiles(turn, 'exec');
   if (read === null) return;
-  const { files, leftOut, stills } = read;
+  const { files, leftOut, notes } = read;
   const heard = await readVoices(turn, { pool: 'exec', userId: person.telegramId }, typed);
   if (heard === null) return;
   heardOwnWords(turn, typed, heard);
-  if (typed.length === 0 && files.length === 0 && stills.length === 0 && heard === undefined && turn.forwarded.length === 0) return sender(turn, !deep)(line('emptyMention', options.pick));
-  const { question, replyContext } = withVoice(turn, typed, heard, leftOut, stills);
+  if (typed.length === 0 && files.length === 0 && notes.length === 0 && heard === undefined && turn.forwarded.length === 0) return sender(turn, !deep)(line('emptyMention', options.pick));
+  const { question, replyContext } = withVoice(turn, typed, heard, leftOut, notes);
   await applyStatusReply(turn, () => Promise.resolve({ kind: 'exec' }));
   const framed = followUpFrame(turn, question, replyContext);
 
@@ -1155,16 +1155,16 @@ async function handleMember(turn: Turn, askerId: number, officer: boolean): Prom
   if (typed.length > MAX_MESSAGE_CHARS) return sender(turn)(line('tooLong', options.pick));
   // A member at today's cap gets the cap behaviour without a download: the file or recording is neither fetched nor sent.
   const capped = (turn.candidates.length > 0 || turn.voices.length > 0) && (await options.assistant.memberCapReached(askerId));
-  const read = capped ? { files: [], leftOut: 0, stills: [] } : await readFiles(turn, 'member');
+  const read = capped ? { files: [], leftOut: 0, notes: [] } : await readFiles(turn, 'member');
   if (read === null) return;
-  const { files, leftOut, stills } = read;
+  const { files, leftOut, notes } = read;
   const claim: SlotClaim = {};
   const heard = capped ? undefined : await readVoices(turn, { pool: 'member', userId: askerId, gate: voiceGate(options, askerId, claim) }, typed);
   if (heard === null) return;
   const slot = claim.outcome;
   const slotRefused = slot !== undefined && slot !== 'counted';
-  if (typed.length === 0 && files.length === 0 && stills.length === 0 && heard === undefined && turn.forwarded.length === 0 && !capped && !slotRefused) return sender(turn, !deep)(line('emptyMention', options.pick));
-  const { question, replyContext } = withVoice(turn, typed, heard, leftOut, stills);
+  if (typed.length === 0 && files.length === 0 && notes.length === 0 && heard === undefined && turn.forwarded.length === 0 && !capped && !slotRefused) return sender(turn, !deep)(line('emptyMention', options.pick));
+  const { question, replyContext } = withVoice(turn, typed, heard, leftOut, notes);
   await applyStatusReply(turn, officer ? () => officerAudience(turn, askerId) : () => Promise.resolve({ kind: 'member' }));
   const framed = followUpFrame(turn, question, replyContext);
 
@@ -1193,9 +1193,10 @@ async function handleMember(turn: Turn, askerId: number, officer: boolean): Prom
  * keep the turn under its total size or page limit, is dropped, counted in
  * `leftOut`, and the turn goes on as text, so a request such as "forget this"
  * still works. The line is not stored. A GIF or sticker never refuses the turn:
- * without a usable picture it keeps only its note in `stills`.
+ * without a usable picture it keeps only its note in `notes`. Text files share one limit of characters: one cut to the
+ * room left gets a note, and one with no room left counts in `leftOut`, the asker's own included.
  */
-async function readFiles(turn: Turn, tier: 'exec' | 'member'): Promise<{ files: AttachedFile[]; leftOut: number; stills: string[] } | null> {
+async function readFiles(turn: Turn, tier: 'exec' | 'member'): Promise<{ files: AttachedFile[]; leftOut: number; notes: string[] } | null> {
   const { options, ctx } = turn;
   const deps = { api: ctx.api, fetchFile: options.fetchFile, logger: options.logger, pick: options.pick };
   // Nothing is downloaded until every file of the turn passes the checks that need no download.
@@ -1242,8 +1243,6 @@ async function readFiles(turn: Turn, tier: 'exec' | 'member'): Promise<{ files: 
   for (const [limit, reason] of ['turn_total', 'turn_pages'].entries()) {
     if (overLimit[limit]! > 0) options.logger.info({ event: 'file_refused', reason, count: overLimit[limit] }, 'file refused');
   }
-  const selected = fitted.flatMap((entry) => (entry.file === undefined ? [] : [entry.file]));
-  const stills = fitted.flatMap((entry) => (entry.note === undefined ? [] : [entry.note]));
   const heavy = totalBytesRefusal(fitted.reduce((sum, entry) => sum + entry.bytes, 0), deps);
   if (heavy !== null) {
     await sender(turn, false)(heavy.line);
@@ -1255,7 +1254,10 @@ async function readFiles(turn: Turn, tier: 'exec' | 'member'): Promise<{ files: 
     await sender(turn, false)(pdfTooLongLine(MAX_PDF_PAGES[tier]));
     return null;
   }
-  return { files: selected, leftOut: turn.candidates.length - fitted.length, stills };
+  const readable = fitTexts(fitted).filter((entry) => entry !== null);
+  const files = readable.flatMap((entry) => (entry.file === undefined ? [] : [entry.file]));
+  const notes = [...readable.flatMap((entry) => (entry.note === undefined ? [] : [entry.note])), ...cutNotes(files)];
+  return { files, leftOut: turn.candidates.length - readable.length, notes };
 }
 
 /**
@@ -1398,12 +1400,6 @@ const REACTION_QUESTION = 'React in kind.';
 /** The question when someone asks about another person's recording without typing one. */
 const VOICE_SUMMARY_QUESTION = 'Summarize this voice message.';
 
-/** What the model is told when replied-to or forwarded files were left out, so it never answers as if it read them all. */
-function leftOutLine(count: number): string {
-  const [files, them] = count === 1 ? ['file was', 'it'] : ['files were', 'them'];
-  return `${count} ${files} left out of this request (too big, too long or unreadable). Say so if the question is about ${them}.`;
-}
-
 /**
  * The question and reply context of a turn once its recordings are heard. A
  * recording the sender sent is the question (after the caption, when it has
@@ -1412,7 +1408,7 @@ function leftOutLine(count: number): string {
  * forwarded, is only ever quoted context, marked as data: the question is the
  * asker's typed text, or a fixed request to summarize it. What was forwarded
  * joins the context, each piece labelled with where it came from, then the
- * notes on GIFs and stickers, and the count of files left out closes it. A GIF
+ * notes on GIFs, stickers and files read in part, and the count of files left out closes it. A GIF
  * or sticker the sender sent with no words is answered in kind.
  */
 function withVoice(
@@ -1420,7 +1416,7 @@ function withVoice(
   typed: string,
   transcripts: (string | undefined)[] | undefined,
   leftOut: number,
-  stills: readonly string[],
+  notes: readonly string[],
 ): { question: string; replyContext: string | null } {
   let question = typed;
   let context = turn.replyContext;
@@ -1443,7 +1439,7 @@ function withVoice(
     else question = question.length === 0 ? transcript : `${question}\n${transcript}`;
   }
   for (const block of blocks) addContext(block);
-  for (const note of stills) addContext(note);
+  for (const note of notes) addContext(note);
   if (leftOut > 0) addContext(leftOutLine(leftOut));
   if (question.length === 0) {
     const own = turn.candidates.filter((candidate) => candidate.replied !== true);

@@ -3,6 +3,7 @@ import { readDocx } from './docx';
 import { readHtml } from './html';
 import { readMail } from './mail';
 import { openDocumentKind, readOpenDocument } from './odf';
+import { APPLE_ENDINGS, endingOf, refusedByName } from './names';
 import { hasContentTypes, officePackage } from './ooxml';
 import { refusePrivateKey, TextOutput } from './output';
 import { readPptx } from './pptx';
@@ -19,23 +20,11 @@ const TEXT_KINDS: Readonly<Record<string, string>> = {
   ics: 'ICS', vcf: 'VCF', html: 'HTML', htm: 'HTML', rtf: 'RTF', eml: 'EML',
 };
 const PACKAGE_ENDINGS = new Set(['xlsx', 'docx', 'pptx', 'ods', 'odt', 'odp']);
-const APPLE_ENDINGS = new Set(['pages', 'numbers', 'key']);
-const SECRET_ENDINGS = new Set(['env', 'pem', 'key', 'ppk', 'p12', 'pfx', 'jks', 'keystore']);
 
 /** First bytes of PDF, 7z, RAR, gzip, xz and Zstandard. Programs are found by the zero bytes every one of them has. */
 const NO_TEXT_STARTS = ['%PDF-', '7z\xbc\xaf\x27\x1c', 'Rar!\x1a\x07', '\x1f\x8b', '\xfd7zXZ', '\x28\xb5\x2f\xfd'];
 const CFB_START = '\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1';
 const ZIP_START = 'PK\x03\x04';
-
-function endingOf(name: string): string {
-  return /\.([^.\s]{1,20})\s*$/.exec(name.slice(-40))?.[1]?.toLowerCase() ?? '';
-}
-
-/** Environment and key files by name. */
-function isSecretName(name: string): boolean {
-  const file = name.trim().split(/[\\/]/).at(-1)!.toLowerCase();
-  return /^\.env(?:$|\.)/.test(file) || /^id_(?:rsa|dsa|ecdsa|ed25519)(?:$|\.)/.test(file) || SECRET_ENDINGS.has(endingOf(file));
-}
 
 /** A file of zero bytes, or of control characters no text has. */
 function isBinary(text: string): boolean {
@@ -81,11 +70,12 @@ async function read({ bytes, name }: FileInput, out: TextOutput): Promise<{ form
   const start = Buffer.from(bytes.subarray(0, 16)).toString('latin1');
   const ending = endingOf(name);
   const isPackage = start.startsWith(ZIP_START);
-  // Keynote and key files share an ending; Keynote is a package.
-  if (isSecretName(name) && !(isPackage && ending === 'key')) throw new Refusal('secret');
+  const byName = refusedByName(name);
+  // A package under the ending of key files may be Keynote, and one under an archive ending may be anything.
+  const contentDecides = isPackage && (ending === 'key' || byName === 'type');
+  if (byName !== null && !contentDecides) throw new Refusal(byName);
   if (start.startsWith(CFB_START)) throw new Refusal('old_office');
   if (isPackage) return readPackage(bytes, ending, out);
-  if (APPLE_ENDINGS.has(ending)) throw new Refusal('apple');
   const format = TEXT_KINDS[ending];
   if (format === undefined && !PACKAGE_ENDINGS.has(ending)) throw new Refusal('type');
   if (bytes.length === 0) throw new Refusal('empty');
