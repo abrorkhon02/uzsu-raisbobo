@@ -356,7 +356,7 @@ export class Access {
       this.cache.delete(key);
       if (botNotInChat(error) || userNotInChat(error)) this.refused.set(key, now + MEMBERSHIP_TTL_MS);
       else this.refused.delete(key);
-      if (chatNotFound(error)) {
+      if (botNotInChat(error)) {
         const last = this.unreachableLogged.get(chatId);
         if (last === undefined || now - last >= UNREACHABLE_LOG_MS) {
           this.unreachableLogged.set(chatId, now);

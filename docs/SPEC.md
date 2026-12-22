@@ -256,6 +256,11 @@ person gets no tier.
   other configured group every right is turned off, except the members chat
   shared with the door, where the administrator keeps only "Delete messages"
   for the door's cleanup.
+- A group of `groups` that Telegram turns into a supergroup gets a new id: on the
+  service message RaisBobo moves nothing, tells the register `owner` once by
+  private message and logs one warning with the group key, and it neither handles
+  nor leaves the new chat until the next start. A chat reminder that the old id
+  refuses as upgraded is retried like any failed send and not cancelled.
 - Inline buttons act only for the person who asked; other execs get a short
   toast; anyone else gets nothing.
 - Messages from channels, from bots, via inline bots and automatic forwards are
