@@ -479,6 +479,36 @@ describe('voice messages: a person who owes the details form', () => {
   });
 });
 
+describe('voice messages: Telegram Back during a recording', () => {
+  const way = (page: Page) => page.byId('chattl').querySelector('.way');
+
+  it('leaves the thread and its recording as they are, and leaves the thread once the recording is gone', async () => {
+    const page = await open();
+    await page.click(list(page).querySelector('[data-action="more"][data-id="2"]')!);
+    await page.click(list(page).querySelector('[data-action="thread-start"][data-id="2"]')!);
+    await record(page);
+
+    await page.back();
+    const during = [recording(page), way(page) !== null];
+    await page.click(page.find('[data-action="voice-cancel"]', page.byId('rec')));
+    await page.back();
+
+    expect([during, way(page) !== null]).toEqual([[true, true], false]);
+  });
+});
+
+describe('voice messages: after a typed question that was not sent', () => {
+  it('puts the typed text back into the field as the recording takes its place', async () => {
+    const page = await open({ send: [{ status: 500, body: null }, answered()] });
+    await submit(page, 'Who books the hall?');
+
+    await speak(page);
+    await heard();
+
+    expect([field(page), bubbles(page).length, retries(page), sends(page).map((body) => body.voice)]).toEqual(['Who books the hall?', 1, 0, [undefined, true]]);
+  });
+});
+
 describe('voice messages: between the send and the finished recording', () => {
   it('starts no typed question, keeps the text, and then sends the recording', async () => {
     const page = await open({ send: [answered()] });

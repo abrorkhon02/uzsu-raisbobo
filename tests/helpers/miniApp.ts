@@ -29,6 +29,8 @@ export interface OpenOptions {
   startParam?: string;
   /** When this launch of the Mini App was signed. */
   authDate?: string;
+  /** The Telegram id of the person the launch names. */
+  userId?: number;
   /** A mouse rather than a finger. */
   finePointer?: boolean;
   /** A finger: the device can take a new picture. */
@@ -122,7 +124,7 @@ export async function openPage(shell: Shell, options: OpenOptions = {}) {
   const events = new Map<string, Array<() => void>>();
   const webApp = {
     initData: 'query_id=TEST',
-    initDataUnsafe: { ...(options.startParam === undefined ? {} : { start_param: options.startParam }), ...(options.authDate === undefined ? {} : { auth_date: options.authDate }) },
+    initDataUnsafe: { ...(options.startParam === undefined ? {} : { start_param: options.startParam }), ...(options.authDate === undefined ? {} : { auth_date: options.authDate }), ...(options.userId === undefined ? {} : { user: { id: options.userId } }) },
     colorScheme: 'light',
     viewportHeight: options.telegramHeight,
     ready() {},

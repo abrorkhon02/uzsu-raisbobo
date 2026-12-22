@@ -117,7 +117,7 @@ afterEach(() => {
 });
 
 /** The page with a list 2000 px high in a window of 500, and a Telegram Back button that says whether it shows. */
-async function open(server: ReturnType<typeof world>, options: { storage?: Map<string, string> } = {}) {
+async function open(server: ReturnType<typeof world>, options: { storage?: Map<string, string>; userId?: number } = {}) {
   const page = await openPage('index.html', { serve: server.serve, layout: (element) => (element.id === 'msgs' ? 2000 : undefined), ...options });
   page.byId('msgs').clientHeight = 500;
   const button = { shown: false };
@@ -195,7 +195,7 @@ describe('a thread as a view in its chat', () => {
     expect(heading(page)).toBe('Venue meeting');
     expect(answerText(page)).toBe('Hall B holds 120 people.');
     expect(msgs(page).scrollTop).toBe(0);
-    expect(way(page)?.getAttribute('aria-label')).toBe('Thread, back to Rais');
+    expect(way(page)?.getAttribute('aria-label')).toBe('Thread, Venue meeting, back to Rais');
     expect(page.byId('text').getAttribute('aria-label')).toBe('Ask a follow-up');
     expect(page.button.shown).toBe(true);
     expect(page.navigations).toEqual([]);
@@ -219,6 +219,19 @@ describe('a thread as a view in its chat', () => {
     expect(page.button.shown).toBe(false);
     await page.click(page.byId('menubtn'));
     expect(menuTitles(page)).toEqual([]);
+  });
+
+  it('keeps the text typed in a thread that was not asked yet, and draws no line for it', async () => {
+    const page = await open(world());
+    await page.click(fullAnswer(page, 2));
+    await page.type(page.byId('text'), 'Who books lunch');
+
+    await goBack(page);
+    const inChat = [page.byId('text').value, lineLabels(page)];
+    await page.click(fullAnswer(page, 2));
+    await wait(400);
+
+    expect([inChat, page.byId('text').value]).toEqual([['', []], 'Who books lunch']);
   });
 
   it('starts the thread with the first question, under the answer and apart from the chat', async () => {
@@ -278,7 +291,7 @@ describe('a thread as a view in its chat', () => {
 
     expect(heading(page)).toBe('Venue meeting');
     expect(shown(page)).toEqual(['How many seats?', 'One hundred and twenty.']);
-    expect(way(page)?.getAttribute('aria-label')).toBe('Thread, back to Rais');
+    expect(way(page)?.getAttribute('aria-label')).toBe('Thread, Seats, back to Rais');
     await goBack(page);
     expect(way(page)).toBeNull();
     expect(shown(page)).toEqual(['Venue?', 'Hall B is booked.', 'Who has the keys?', 'Rustam has them.']);
@@ -348,7 +361,7 @@ describe('a thread as a view in its chat', () => {
     restored();
     await wait(400);
 
-    expect(way(page)?.getAttribute('aria-label')).toBe('Thread, back to Rais');
+    expect(way(page)?.getAttribute('aria-label')).toBe('Thread, Seats, back to Rais');
     expect(shown(page)).toEqual(['How many seats?', 'One hundred and twenty.']);
   });
 
@@ -410,10 +423,10 @@ describe('a thread as a view in its chat', () => {
     await page.click(fullAnswer(page, 22));
 
     expect(heading(page)).toBe('Catering cost');
-    expect(way(page)?.getAttribute('aria-label')).toBe('Thread, back to Seats');
+    expect(way(page)?.getAttribute('aria-label')).toBe('Thread, Catering cost, back to Seats');
     await goBack(page);
     expect(heading(page)).toBe('Venue meeting');
-    expect(way(page)?.getAttribute('aria-label')).toBe('Thread, back to Rais');
+    expect(way(page)?.getAttribute('aria-label')).toBe('Thread, Seats, back to Rais');
   });
 
   it('leads back to the chat a thread was opened from when the thread belongs to another one', async () => {
@@ -423,7 +436,7 @@ describe('a thread as a view in its chat', () => {
 
     await openLine(page);
 
-    expect(way(page)?.getAttribute('aria-label')).toBe('Thread, back to January');
+    expect(way(page)?.getAttribute('aria-label')).toBe('Thread, Seats, back to January');
     await goBack(page);
     expect(shown(page)).toEqual(['Again?', 'See the page.']);
   });
@@ -542,7 +555,7 @@ describe('a thread as a view in its chat', () => {
     server.send = send;
     const next = await open(server, { storage });
 
-    expect(way(next)!.getAttribute('aria-label')).toBe('Thread, back to Rais');
+    expect(way(next)!.getAttribute('aria-label')).toBe('Thread, Seats, back to Rais');
     expect(shown(next)).toEqual(['How many seats?', 'One hundred and twenty.']);
     expect(next.byId('text').value).toBe('Seats for speakers?');
   });
@@ -579,7 +592,7 @@ describe('a thread as a view in its chat', () => {
     await flush();
 
     expect(answerText(next)).toBe('Which one first?');
-    expect(way(next)!.getAttribute('aria-label')).toBe('Thread, back to January');
+    expect(way(next)!.getAttribute('aria-label')).toBe('Thread, Plan the events, back to January');
     expect(way(next)!.querySelector('.ttl')!.textContent).toBe('Plan the events');
     expect(next.byId('text').value).toBe('The cheaper one?');
   });
@@ -613,7 +626,7 @@ describe('a thread as a view in its chat', () => {
 
     await enter(page, lines(page)[0]!);
 
-    expect(page.doc.activeElement.getAttribute('aria-label')).toBe('Thread, back to Rais');
+    expect(page.doc.activeElement.getAttribute('aria-label')).toBe('Thread, Seats, back to Rais');
   });
 
   it('takes the keyboard to the field of a thread just started on a short answer', async () => {
@@ -781,6 +794,46 @@ describe('Telegram Back above a thread', () => {
   });
 });
 
+describe('a file brought to a thread', () => {
+  const note = (page: Page): string | null => (page.byId('note').hidden ? null : page.byId('note').textContent);
+  const plan = { name: 'floor-plan.png', type: 'image/png', size: 1000 };
+  const paste = (page: Page, text: string): boolean => {
+    let taken = false;
+    fire(page.byId('text'), 'paste', { clipboardData: { files: [plan], getData: () => text }, preventDefault: () => (taken = true) } as never);
+    return taken;
+  };
+  const inThread = async () => {
+    const page = await open(world([venue]));
+    await openLine(page);
+    return page;
+  };
+
+  it('says where files go when one is dropped, and keeps the browser from opening it', async () => {
+    const page = await inThread();
+    let held = false;
+
+    fire(msgs(page), 'drop', { dataTransfer: { types: ['Files'], files: [plan] }, preventDefault: () => (held = true) } as never);
+
+    expect([note(page), held]).toEqual(['Files go in a chat, not in a thread.', true]);
+  });
+
+  it('says where files go when a picture is pasted', async () => {
+    const page = await inThread();
+
+    const taken = paste(page, '');
+
+    expect([note(page), taken]).toEqual(['Files go in a chat, not in a thread.', true]);
+  });
+
+  it('leaves copied text that brings a picture of itself to the field', async () => {
+    const page = await inThread();
+
+    const taken = paste(page, 'Quarterly numbers');
+
+    expect([note(page), taken]).toEqual([null, false]);
+  });
+});
+
 describe('a delete kept for the next opening', () => {
   const kept = () => lasting.get('rais.delete') ?? null;
 
@@ -800,6 +853,39 @@ describe('a delete kept for the next opening', () => {
     const next = await open(server);
     expect(bodies(next, REMOVE)).toMatchObject([{ message: 1 }]);
     expect(kept()).toBeNull();
+  });
+
+  it('is let go of once the page has said it could not delete, also for a delete asked as the page was hidden', async () => {
+    const server = world([venue]);
+    server.serve[REMOVE] = () => ({ status: 503, body: null });
+    const page = await open(server);
+    await openLine(page);
+    await more(page, 21, 'delete');
+
+    Object.assign(page.doc, { visibilityState: 'hidden' });
+    fire(page.doc.body, 'visibilitychange');
+    await flush();
+
+    expect([page.byId('note').textContent, kept()]).toEqual(['Couldn’t delete. Try again.', null]);
+  });
+
+  it('is kept with the id of the account that asked for it', async () => {
+    const page = await open(world([venue]), { userId: 7 });
+    await openLine(page);
+
+    await more(page, 21, 'delete');
+
+    expect(kept()).toBe('{"message":21,"conversation":"t1","user":7}');
+  });
+
+  it('is left alone by another account, and asked by the one that made it', async () => {
+    lasting.set('rais.delete', '{"message":1,"user":7}');
+
+    const other = await open(world(), { userId: 8 });
+    expect([bodies(other, REMOVE), kept()]).toEqual([[], '{"message":1,"user":7}']);
+
+    const own = await open(world(), { userId: 7 });
+    expect([bodies(own, REMOVE).map((body) => body.message), kept()]).toEqual([[1], null]);
   });
 
   it('is let go of when the server refuses it', async () => {
@@ -863,7 +949,7 @@ describe('a follow-up from an answer page', () => {
     expect(sends(page)).toEqual([{ new: 'thread', pageId: PAGE, messageId: 2, text: 'Why Hall B?' }]);
     expect(heading(page)).toBe('Venue meeting');
     expect(shown(page)).toEqual(['Why Hall B?', 'Noted.']);
-    expect(way(page)?.getAttribute('aria-label')).toBe('Thread, back to Rais');
+    expect(way(page)?.getAttribute('aria-label')).toBe('Thread, Why Hall B?, back to Rais');
     expect(page.byId('text').value).toBe('');
   });
 

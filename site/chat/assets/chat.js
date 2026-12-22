@@ -8,9 +8,9 @@ import { DRAFT_KEY, MAX_MESSAGE_ID, MAX_QUOTE_CHARS, MAX_TEXT_CHARS, MIN_MESSAGE
 import { bubbleFiles, fileRecord, goesAlong, HEIC, paintProgress, refusalLine, refusalOf, splitStored, uploadLine } from './files.js?v=a51a1658e522';
 import { longTexts } from './fold.js?v=5fe9abe2e44e';
 import { attachMenu, trayDrawing } from './attach.js?v=109283f3cbbb';
-import { chatCalls, conversationStore } from './conversations.js?v=437be837e3cd';
-import { threadViews } from './thread.js?v=944a1e1fe058';
-import { DELETE_FAILED, navigation } from './menu.js?v=c3a6fd0f7867';
+import { chatCalls, conversationStore } from './conversations.js?v=d4f4deacd4f8';
+import { threadViews } from './thread.js?v=999404a36df6';
+import { DELETE_FAILED, navigation } from './menu.js?v=a018c7e8efb3';
 import { asksElsewhere, byAge, mergeRows, printed, watchChanges } from './sync.js?v=13618a238380';
 import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=967311102858';
 
@@ -40,6 +40,7 @@ const POST_PARTIAL_NOTE = 'Posted in part.';
 const ANSWERED = 'Rais answered';
 const CARD_NOTE = 'Rais sent the answer to your Telegram chat.';
 const FILES_GONE_NOTE = 'Add your files again.';
+const THREAD_FILES_NOTE = 'Files go in a chat, not in a thread.';
 /** What a chat summary shows once its page no longer opens for the reader; an answer page says the same. */
 const SUMMARY_CLOSED = 'This answer isn’t available to you.';
 const REACT_FAILED_NOTE = 'Couldn’t react. Try again.';
@@ -658,12 +659,14 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     const waits = files.length > 0 ? { uploading: files.some((file) => file.status === 'up') } : {};
     const rows = state.rows.filter((row) => state.failed === null || row.id !== state.failed.localId);
     const followUp = (own ? pageId : state.draftPage) ?? undefined;
+    // A recording replaces a typed message that was not sent: its text goes back to the field.
+    const typed = voice !== undefined && state.failed !== null && state.failed.text !== '' ? { text: state.failed.text } : null;
     set({
       rows: [...rows, local],
       pending: { clientId, localId: local.id, text, ...spoken, ...(followUp === undefined ? {} : { pageId: followUp }), ...(reply === undefined ? {} : { reply }), ...waits },
       tray: [...returned, ...stay],
       failed: null,
-      draft: voice === undefined ? null : state.draft,
+      draft: voice === undefined ? null : (typed ?? state.draft),
       selected: null,
       sheet: null,
       note: null,
@@ -1461,11 +1464,14 @@ function lastingStore() {
   }
 }
 
-/** The deletes not answered by the server yet: ids only, never any text. */
+/**
+ * The deletes not answered by the server yet: ids only, never any text. `user` is the Telegram account that asked:
+ * accounts on one device share the storage.
+ */
 function keptDeletes(storage) {
   try {
     const value = JSON.parse(storage?.getItem(DELETE_KEY) ?? 'null');
-    return (Array.isArray(value) ? value : [value]).filter((item) => Number.isInteger(item?.message)).map(({ message, conversation = null }) => ({ message, conversation }));
+    return (Array.isArray(value) ? value : [value]).filter((item) => Number.isInteger(item?.message)).map(({ message, conversation = null, user }) => ({ message, conversation, user }));
   } catch {
     return [];
   }
@@ -1473,7 +1479,7 @@ function keptDeletes(storage) {
 
 /** One delete is kept as it is, several as a list: a later one never takes the place of one still unanswered. */
 function writeDeletes(storage, items) {
-  const records = items.map(({ message, conversation }) => (conversation === null ? { message } : { message, conversation }));
+  const records = items.map(({ message, conversation, user }) => ({ message, ...(conversation === null ? {} : { conversation }), ...(user === undefined ? {} : { user }) }));
   try {
     if (records.length === 0) storage?.removeItem(DELETE_KEY);
     else storage?.setItem(DELETE_KEY, JSON.stringify(records.length === 1 ? records[0] : records));
@@ -1483,13 +1489,13 @@ function writeDeletes(storage, items) {
 }
 
 /** Lets go of a kept delete. */
-function dropDelete(storage, { message, conversation }) {
-  writeDeletes(storage, keptDeletes(storage).filter((item) => item.message !== message || item.conversation !== conversation));
+function dropDelete(storage, { message, conversation, user }) {
+  writeDeletes(storage, keptDeletes(storage).filter((item) => item.message !== message || item.conversation !== conversation || item.user !== user));
 }
 
 /** Keeps a delete not asked yet. Returns how to let go of it. */
-function keepDelete(storage, message, conversation) {
-  const kept = { message, conversation };
+function keepDelete(storage, message, conversation, user) {
+  const kept = { message, conversation, user };
   dropDelete(storage, kept);
   writeDeletes(storage, [...keptDeletes(storage), kept]);
   return () => dropDelete(storage, kept);
@@ -1674,6 +1680,8 @@ function boot() {
   let menu = null;
   // Without an auth_date the comparison is never true. Past it the chat stays readable, and the reader's next action locks it.
   const signedUntil = Number(webApp?.initDataUnsafe?.auth_date) * 1000 + SIGN_IN_MS;
+  /** Set while the page is being left, from `pagehide`. */
+  let leaving = false;
   const watch = watchChanges(() => chat.sync(), () => hidden() || Date.now() >= signedUntil);
   const ctx = () => ({ now: new Date().toISOString(), locale: navigator.language, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone });
   /** The images a mounted tree may load: the avatar and the pictures the chat holds. */
@@ -2732,9 +2740,15 @@ function boot() {
     if (atEnd) msgs.scrollTop = msgs.scrollHeight;
     syncEnd();
   };
-  /** A new conversation whose first reply was lost is looked for, so that it is not listed a second time. */
+  /**
+   * A new conversation whose first reply was lost is looked for, so that it is not listed a second time. One found while
+   * off screen takes its new mark from the list.
+   */
   const seek = (item) => {
-    if (!item.main && item.id === null && item.chat?.state.failed?.lost === true) void item.chat.sync();
+    if (item.main || item.id !== null || item.chat?.state.failed?.lost !== true) return;
+    void item.chat.sync().then(() => {
+      if (item.id !== null && item !== entry) refreshList();
+    });
   };
   const refreshList = () =>
     void store.refresh((item) => item === entry).then(() => {
@@ -2778,7 +2792,7 @@ function boot() {
     // A chat that is not on screen has its typed text kept on its entry.
     const field = () => (item === entry ? text : { value: item.draft });
     const seed = () => ({ limit: store.main.chat.state.limit, details: store.main.chat.state.details });
-    const made = createChat({ api: calls.forEntry(item, seed), newId, now: () => new Date(), fits: (value) => joined(field(), value) !== null, blank: () => field().value.trim() === '', held: () => hidden() || selecting(), sending: () => menu?.settle(), gone: () => item.removed || item.restoring === true, fileKey: () => (fileKeys += 1) });
+    const made = createChat({ api: calls.forEntry(item, seed), newId, now: () => new Date(), fits: (value) => joined(field(), value) !== null, blank: () => field().value.trim() === '', held: () => item !== entry || hidden() || selecting(), sending: () => menu?.settle(), gone: () => item.removed || item.restoring === true, fileKey: () => (fileKeys += 1) });
     item.chat = made;
     made.subscribe((state) => {
       if (item.kind === 'thread') follows(item, state);
@@ -2833,10 +2847,10 @@ function boot() {
     entry.restored = restored;
     // A thread that said it was removed takes its menu row and the line under its answer with its screen.
     if (entry.kind === 'thread' && chat.state.phase === 'removed' && chat.state.access !== true) entry.removed = true;
-    // An unused new chat leaves no trace.
+    // An unused new chat leaves no trace, apart from typed text, which the page holds until it closes.
     if (!isBlank(entry)) return;
     for (const file of chat.state.tray) chat.removeFile(file.key);
-    store.forget(entry);
+    if (entry.draft.trim() === '') store.forget(entry);
   };
 
   /** `exact` keeps the place left to the pixel; `quiet` leaves the change to the motion of the thread view. */
@@ -2878,7 +2892,8 @@ function boot() {
   /** An empty chat with its suggestions; the one already open is used again while nothing was said in it. */
   const fresh = () => {
     if (entry.kind === 'chat' && isBlank(entry)) return text.focus({ preventScroll: true });
-    void show(store.fresh(new Date().toISOString())).then(() => text.focus({ preventScroll: true }));
+    const left = store.all().find((item) => item.kind === 'chat' && !item.removed && isBlank(item));
+    void show(left ?? store.fresh(new Date().toISOString())).then(() => text.focus({ preventScroll: true }));
   };
   const showThread = (item) => threads.open(item, { from: undefined, at: 'end' });
   /** The chat a thread leads back to is gone back to; any other one is switched to. */
@@ -2918,7 +2933,7 @@ function boot() {
     document.getSelection()?.removeAllRanges();
     return true;
   };
-  menu = navigation({ root, store, webApp, avatar: AVATAR_SRC, ctx, reduced, current: () => entry, show: visit, showThread, back, home: threads.home, fresh, notify: (line) => chat.notify(line), opened: refreshList, listChanged: redrawLines, above, closeAbove });
+  menu = navigation({ root, store, webApp, avatar: AVATAR_SRC, ctx, reduced, current: () => entry, show: visit, showThread, back, home: threads.home, fresh, notify: (line) => chat.notify(line), opened: refreshList, reread: refreshList, listChanged: redrawLines, above, closeAbove, recording: () => recorder.active() });
   menu?.draw();
 
   // Files arrive from the menu's pickers, a paste or a drop.
@@ -2931,12 +2946,13 @@ function boot() {
   document.addEventListener('paste', (event) => {
     const data = event.clipboardData;
     const files = [...(data?.files ?? [])];
-    if (files.length === 0 || !takesFiles()) return;
+    if (files.length === 0 || (!threads.isThread(entry) && !takesFiles())) return;
     // Text copied with a picture of itself, as office programs do, stays text; a copied file only brings its name along.
     const copied = data.getData?.('text/plain').trim() ?? '';
     if (copied !== '' && !files.some((file) => copied.includes(file.name))) return;
     event.preventDefault();
-    chat.addFiles(files, { pasted: true });
+    if (threads.isThread(entry)) chat.notify(THREAD_FILES_NOTE);
+    else chat.addFiles(files, { pasted: true });
   });
   const carriesFiles = (event) => [...(event.dataTransfer?.types ?? [])].includes('Files');
   // Without these the browser opens a dropped file in place of the chat.
@@ -2946,7 +2962,8 @@ function boot() {
   root.addEventListener('drop', (event) => {
     if (!carriesFiles(event)) return;
     event.preventDefault();
-    if (takesFiles()) chat.addFiles([...event.dataTransfer.files]);
+    if (threads.isThread(entry)) chat.notify(THREAD_FILES_NOTE);
+    else if (takesFiles()) chat.addFiles([...event.dataTransfer.files]);
   });
 
   const submit = () => {
@@ -3040,7 +3057,7 @@ function boot() {
       for (const item of under) item.removed = removed;
     };
     mark(true);
-    const release = keepDelete(lastingStore(), row.id, entry.id);
+    const release = keepDelete(lastingStore(), row.id, entry.id, webApp?.initDataUnsafe?.user?.id);
     const restore = () => {
       mark(false);
       taken.undo();
@@ -3053,8 +3070,8 @@ function boot() {
       },
       async commit(keepalive) {
         const done = await taken.commit(keepalive);
-        // A page on its way out may not get to hear: what went unconfirmed then stays kept for the next opening.
-        if (done || !keepalive) release();
+        // A closing page shows no line, so what it could not confirm stays kept for the next opening.
+        if (done || !leaving) release();
         if (!done) {
           restore();
           chat.notify(DELETE_FAILED);
@@ -3283,7 +3300,8 @@ function boot() {
 
   const kept = takeDraft(storage);
   // Deletes the last visit left waiting are asked before the chat is read, so the messages do not show again.
-  let left = keptDeletes(lastingStore());
+  // Another account's deletes stay for that account to ask.
+  let left = keptDeletes(lastingStore()).filter((item) => item.user === undefined || item.user === webApp?.initDataUnsafe?.user?.id);
   const finishDeletes = async () => {
     for (const item of left) {
       const { status } = await calls.forEntry({ id: item.conversation, main: item.conversation === null }).removeMessage(item.message);
@@ -3309,6 +3327,7 @@ function boot() {
   // A chat brought back by the browser's own history still holds its text, so the kept copy is spent.
   globalThis.addEventListener?.('pageshow', (event) => {
     if (event.persisted !== true) return;
+    leaving = false;
     takeDraft(storage);
     void chat.readDetails();
     watch.check();
@@ -3319,7 +3338,10 @@ function boot() {
   // The page may have missed news while it was away: each way back catches up at once, and a hidden page asks nothing.
   document.addEventListener('visibilitychange', watch.check);
   // A delete still waiting is asked as the page goes: a closing app may get no later chance.
-  globalThis.addEventListener?.('pagehide', () => menu?.settle(true));
+  globalThis.addEventListener?.('pagehide', () => {
+    leaving = true;
+    menu?.settle(true);
+  });
   document.addEventListener('visibilitychange', () => document.visibilityState === 'hidden' && menu?.settle(true));
   for (const type of ['online', 'focus']) globalThis.addEventListener?.(type, watch.check);
   webApp?.onEvent?.('activated', watch.check);

@@ -3,7 +3,7 @@
 // answer and the motion between the two views. chat.js holds the conversations; nothing of an answer is stored.
 
 import { centered, el, icon } from './common.js?v=4c3843422647';
-import { cutTitle } from './conversations.js?v=437be837e3cd';
+import { cutTitle } from './conversations.js?v=d4f4deacd4f8';
 import { cards, sourceRow } from './markdown.js?v=00a5a3f0bd25';
 
 const CURVE = 'cubic-bezier(.2,.8,.2,1)';
@@ -37,11 +37,13 @@ const skeleton = () => [
 export function threadViews({ root, msgs, stage, composer, store, avatar, ctx, build, reduced, current, show, redraw, answer, stateOf }) {
   const isThread = (entry) => entry.kind === 'thread';
 
+  const startedFrom = (item, row) => (item.messageId !== undefined && item.messageId === row.id) || (item.pageId !== undefined && item.pageId === row.pageId);
+
   /** The thread of an answer: the newest of those that started from its message or its page. */
-  const of = (row) =>
-    row.role !== 'rais'
-      ? undefined
-      : store.listed('thread').find((item) => (item.messageId !== undefined && item.messageId === row.id) || (item.pageId !== undefined && item.pageId === row.pageId));
+  const of = (row) => (row.role !== 'rais' ? undefined : store.listed('thread').find((item) => startedFrom(item, row)));
+
+  /** A thread of the answer nothing was asked in yet, which the page still holds for the text typed in it. */
+  const unasked = (row) => store.all().find((item) => isThread(item) && item.id === null && !item.removed && startedFrom(item, row));
 
   /** Where Back leads from a thread: the view it was opened from, else the chat it belongs to. */
   const home = (entry, gone = []) => {
@@ -145,7 +147,7 @@ export function threadViews({ root, msgs, stage, composer, store, avatar, ctx, b
 
   /** Opens the full answer of a row: its thread, or the view of one that does not exist before its first message. */
   const openAnswer = (row, { at = 'top', from = current() } = {}) => {
-    const known = of(row);
+    const known = of(row) ?? unasked(row);
     if (known !== undefined) return open(known, { from, at });
     const entry = store.fresh(new Date().toISOString());
     Object.assign(entry, {

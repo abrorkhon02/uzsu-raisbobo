@@ -2,7 +2,7 @@
 // a thread, and the one Undo after a delete. It draws what the store holds; showing a conversation is chat.js's work.
 
 import { icon } from './common.js?v=4c3843422647';
-import { isUsed, titleFor, whenLabel } from './conversations.js?v=437be837e3cd';
+import { isUsed, titleFor, whenLabel } from './conversations.js?v=d4f4deacd4f8';
 import { mount } from './markdown.js?v=00a5a3f0bd25';
 
 const SEARCH_ABOVE = 8;
@@ -34,11 +34,11 @@ const glyph = (name, size, width) => mount(document, icon(name, size, width));
  * for the view `home` names, `fresh` opens an empty chat and `notify` writes a passing line above the composer.
  * `avatar` is Rais's picture.
  */
-export function navigation({ root, store, webApp, avatar, ctx, reduced, current, show, showThread, back, home, fresh, notify, opened, listChanged, above, closeAbove }) {
+export function navigation({ root, store, webApp, avatar, ctx, reduced, current, show, showThread, back, home, fresh, notify, opened, reread, listChanged, above, closeAbove, recording }) {
   const byId = (id) => document.getElementById(id);
-  const parts = { menubtn: byId('menubtn'), who: byId('who'), chattl: byId('chattl'), newchat: byId('newchat'), thdots: byId('thdots'), renok: byId('renok'), scrim: byId('navscrim'), drawer: byId('drawer'), popslot: byId('navpop'), toastslot: byId('toastw'), stage: byId('stage'), composer: byId('composer'), text: byId('text') };
+  const parts = { menubtn: byId('menubtn'), who: byId('who'), chattl: byId('chattl'), newchat: byId('newchat'), thdots: byId('thdots'), renok: byId('renok'), scrim: byId('navscrim'), drawer: byId('drawer'), popslot: byId('navpop'), toastslot: byId('toastw'), stage: byId('stage'), composer: byId('composer'), text: byId('text'), announce: byId('announce') };
   if (Object.values(parts).includes(null)) return null;
-  const { menubtn, who, chattl, newchat, thdots, renok, scrim, drawer, popslot, toastslot, stage, composer, text } = parts;
+  const { menubtn, who, chattl, newchat, thdots, renok, scrim, drawer, popslot, toastslot, stage, composer, text, announce } = parts;
 
   let open = false;
   /** Counts the openings and closings: a close that another one followed hides nothing. */
@@ -51,6 +51,10 @@ export function navigation({ root, store, webApp, avatar, ctx, reduced, current,
   /** What was just deleted and how to bring it back. One with `commit` is not deleted on the server yet. */
   let toast = null;
   let toastTimer = 0;
+  /** What is left of the toast's time, when it last started to run, and what stands on the toast and stops it. */
+  let toastLeft = UNDO_MS;
+  let toastSince = 0;
+  const toastHeld = new Set();
   /** Where the focus stood before the toast took it. */
   let cameFrom = null;
   let printedTitle = '';
@@ -148,7 +152,7 @@ export function navigation({ root, store, webApp, avatar, ctx, reduced, current,
     } else if (thread) {
       const way = make(
         'button',
-        { class: 'way', type: 'button', 'aria-label': `Thread, back to ${backTo}`, 'data-nav': 'back' },
+        { class: 'way', type: 'button', 'aria-label': ['Thread', title, `back to ${backTo}`].filter(Boolean).join(', '), 'data-nav': 'back' },
         make('span', { class: 'kk' }, glyph('back', 14, '2.5'), 'Thread'),
         make('span', { class: 'ttl', title: title === '' ? undefined : title }, title),
       );
@@ -415,27 +419,53 @@ export function navigation({ root, store, webApp, avatar, ctx, reduced, current,
     if (shown?.toast === toast && !shown.classList.contains('leaving')) return;
     const node = make(
       'div',
-      { class: 'toast', role: 'status' },
+      { class: 'toast' },
       glyph('check', 18),
       make('span', {}, toast.words),
       make('button', { type: 'button', class: 'undo', 'data-nav': 'undo' }, 'Undo'),
       make('button', { type: 'button', class: 'tx2', 'aria-label': 'Dismiss', 'data-nav': 'dismiss' }, glyph('close', 18)),
     );
     node.toast = toast;
+    node.addEventListener('pointerenter', () => holdToast('pointer'));
+    node.addEventListener('pointerleave', () => freeToast('pointer'));
+    node.addEventListener('focusin', () => holdToast('focus'));
+    node.addEventListener('focusout', (event) => {
+      if (!node.contains(event.relatedTarget)) freeToast('focus');
+    });
     toastslot.replaceChildren(node);
+    // A region that is there before its words is read out; one put in with them may not be.
+    announce.textContent = toast.words;
     void animate(node, [{ opacity: 0, transform: 'translateY(8px)' }, { opacity: 1, transform: 'none' }], 200);
   };
 
   /**
    * Every change of the toast: the offer it replaces is over, so what that one held back is deleted now, and the new one
-   * stands for UNDO_MS.
+   * stands for UNDO_MS of time that no pointer and no focus is on it.
    */
   const setToast = (next, keepalive = false) => {
     const over = toast;
     window.clearTimeout(toastTimer);
     toast = next;
-    if (next !== null) toastTimer = window.setTimeout(() => dismiss(true), UNDO_MS);
+    toastHeld.clear();
+    toastLeft = UNDO_MS;
+    if (next !== null) runToast();
     if (over !== next) over?.commit?.(keepalive);
+  };
+
+  const runToast = () => {
+    toastSince = Date.now();
+    toastTimer = window.setTimeout(() => dismiss(true), toastLeft);
+  };
+  const holdToast = (by) => {
+    if (toast === null) return;
+    if (toastHeld.size === 0) {
+      window.clearTimeout(toastTimer);
+      toastLeft -= Date.now() - toastSince;
+    }
+    toastHeld.add(by);
+  };
+  const freeToast = (by) => {
+    if (toast !== null && toastHeld.delete(by) && toastHeld.size === 0) runToast();
   };
 
   /** Offers to undo a delete; with the keyboard the focus goes to Undo, as what it stood on is gone. */
@@ -494,6 +524,8 @@ export function navigation({ root, store, webApp, avatar, ctx, reduced, current,
     notify(DELETE_FAILED);
     listChanged();
     draw();
+    // A delete whose reply was lost may have happened.
+    reread();
   };
 
   const undo = () => {
@@ -731,6 +763,8 @@ export function navigation({ root, store, webApp, avatar, ctx, reduced, current,
   try {
     // One press closes one thing, the topmost first; only then does it leave the thread.
     webApp?.BackButton?.onClick?.(() => {
+      // Leaving would drop a recording unasked; its own buttons send or discard it.
+      if (recording()) return;
       if (pop !== null) closePop(true);
       else if (renaming !== null) cancelRename();
       else if (closeAbove()) return;

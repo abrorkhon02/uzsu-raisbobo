@@ -265,6 +265,22 @@ describe('a new chat', () => {
     expect(rowTitles(page)).toEqual(['Plan for the fair']);
   });
 
+  it('keeps the typed text through a look at another chat, without a row in the menu', async () => {
+    const page = await open(world([chatOf('c1', 'Budget', '2026-03-10T09:00:00.000Z')]));
+    await newChat(page);
+    await page.type(field(page), 'Who books the hall');
+
+    await openMenu(page);
+    await page.click(inRow(page, 'Budget'));
+    const elsewhere = field(page).value;
+    await openMenu(page);
+    const rows = rowTitles(page);
+    await closeMenu(page);
+    await newChat(page);
+
+    expect([elsewhere, rows, header(page), field(page).value]).toEqual(['', ['Budget'], 'New chat', 'Who books the hall']);
+  });
+
   it('goes by the first words of its question, cut at a word, until the server names it', async () => {
     const server = world();
     server.send = () => held().reply;
@@ -529,6 +545,21 @@ describe('deleting', () => {
     expect(rowTitles(page)).toEqual(['Budget', 'Venue', 'Stall fees']);
     expect(toast(page)).toBeNull();
     expect(note(page)).toBe('Couldn’t delete. Try again.');
+  });
+
+  it('reads the list again after a failed delete, so a chat the server did delete goes', async () => {
+    const server = family();
+    server.remove = () => {
+      server.conversations = server.conversations.filter((item) => item.id !== 'c2');
+      return DOWN;
+    };
+    const page = await open(server);
+    await openMenu(page);
+
+    await rowAction(page, 'Venue', 'delete');
+    await flush();
+
+    expect([rowTitles(page), note(page)]).toEqual([['Budget', 'Stall fees'], 'Couldn’t delete. Try again.']);
   });
 });
 
@@ -798,6 +829,44 @@ describe('the Undo toast', () => {
     await titleAction(page, 'delete');
     return page;
   }
+
+  const shownToast = (page: Page) => toastNodes(page).filter((node) => !node.classList.contains('leaving'));
+
+  it.each([
+    ['the pointer', 'pointerenter', 'pointerleave'],
+    ['the focus', 'focusin', 'focusout'],
+  ])('stops its time while %s is on it, and runs out the rest after', async (_what, on, off) => {
+    const page = await deleted();
+    const [node] = toastNodes(page);
+    await vi.advanceTimersByTimeAsync(4000);
+
+    fire(node!, on);
+    await vi.advanceTimersByTimeAsync(60_000);
+    const held = shownToast(page).length;
+    fire(node!, off, { relatedTarget: null });
+    await vi.advanceTimersByTimeAsync(1900);
+    const before = shownToast(page).length;
+    await vi.advanceTimersByTimeAsync(200);
+
+    expect([held, before, shownToast(page).length]).toEqual([1, 1, 0]);
+  });
+
+  it('stays stopped while the focus moves between its own buttons', async () => {
+    const page = await deleted();
+    const [node] = toastNodes(page);
+
+    fire(node!, 'focusin');
+    fire(page.find('.undo', node), 'focusout', { relatedTarget: page.find('[data-nav="dismiss"]', node) });
+    await vi.advanceTimersByTimeAsync(60_000);
+
+    expect(shownToast(page)).toHaveLength(1);
+  });
+
+  it('says what was deleted through the live region the page starts with', async () => {
+    const page = await deleted();
+
+    expect([page.byId('announce').textContent, toastNodes(page)[0]!.getAttribute('role')]).toEqual(['Chat deleted', null]);
+  });
 
   it('keeps its distance to a composer that grows', async () => {
     const resize = resizing();
@@ -1169,7 +1238,7 @@ describe('a new chat whose first reply is lost', () => {
     const lose = async (page: Page, list?: () => Reply): Promise<void> => {
       const { clientId } = bodies(page, SEND)[0]!;
       server.rows.n1 = [row(20, 'user', 'Help me plan the fair'), row(21, 'rais', 'Start with the hall.')].map((item) => ({ ...item, clientId }));
-      server.conversations = [...server.conversations, fair];
+      server.conversations = [...server.conversations, { ...fair, unread: true }];
       if (list !== undefined) server.list = list;
       await running.finish(DOWN);
     };
@@ -1207,8 +1276,22 @@ describe('a new chat whose first reply is lost', () => {
     await server.lose(page);
     await flush();
 
-    expect(menuName(page)).toBe('Chats, new replies');
+    expect(menuName(page)).toBe('Open history, new reply');
     expect(await listed(page)).toEqual(['Plan for the fair']);
+  });
+
+  it('shows the answer once that chat is opened from the menu', async () => {
+    const server = lossy();
+    const page = await open(server);
+    await start(page);
+    await goToMain(page);
+    await server.lose(page);
+    await flush();
+
+    await goTo(page, 'Plan for the fair');
+    await flush();
+
+    expect([messages(page).at(-1)?.includes('Start with the hall.'), retries(page)]).toEqual([true, 0]);
   });
 
   it('is looked for again when the menu is opened, after a list that could not be read', async () => {
