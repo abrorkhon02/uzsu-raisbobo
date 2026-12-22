@@ -2,9 +2,10 @@
 // any other. Everything is decided from the parsed address at the moment of the tap, never from a mark in the text.
 // Nothing here loads anything from a site, and no address is logged.
 
-// The same sites as `knownSite` in src/format/links.ts, and our own Telegram chats, the only t.me links that rule writes.
-const KNOWN_HOSTS = ['linear.app', 'meet.google.com', 'google.com', 'www.google.com', 'docs.google.com', 'drive.google.com', 'calendar.google.com', 'mail.google.com', 'maps.google.com', 't.me'];
+// The same sites as `knownSite` in src/format/links.ts, and t.me: the only t.me links that rule writes open our own chats.
+const KNOWN_HOSTS = ['linear.app', 'meet.google.com', 't.me'];
 const KNOWN_DOMAINS = ['notion.so', 'notion.com', 'notion.site', 'studentsunion.uz'];
+const GOOGLE_HOSTS = ['google.com', 'www.google.com', 'docs.google.com', 'drive.google.com', 'calendar.google.com', 'mail.google.com', 'maps.google.com'];
 /** Paths of Google's own site that lead on to any other site. */
 const GOOGLE_REDIRECT = /^\/(?:url|amp)(?:\/|$)/i;
 
@@ -30,7 +31,7 @@ export function webAddress(raw) {
 export function knownSite(url) {
   if (url.protocol !== 'https:' || url.port !== '') return false;
   const host = url.hostname;
-  if (host.endsWith('google.com') && GOOGLE_REDIRECT.test(url.pathname)) return false;
+  if (GOOGLE_HOSTS.includes(host)) return !GOOGLE_REDIRECT.test(url.pathname);
   return KNOWN_HOSTS.includes(host) || KNOWN_DOMAINS.some((domain) => host === domain || host.endsWith(`.${domain}`));
 }
 
