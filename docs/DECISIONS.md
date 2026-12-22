@@ -419,3 +419,11 @@ Why: owner, 2026-12-22, "if we don't have information about the user, newcomer, 
 Storage: what a person types about themselves is kept apart from the register. The Linear sync links accounts by the register's email and roles are matched by the register's name, so a typed value there could widen access.
 Status: built, not deployed.
 Overrules: D-054 for people already in the register.
+
+### D-056 2026-12-22 Rais accepts GIFs and stickers
+
+Decision: Rais looks at PNG, JPEG, PDF and GIF files and at stickers sent in Telegram. A GIF or an animated sticker is read from its still preview picture, a sticker also by its emoji. The web chat gets files later, with the second chat stage.
+Why: owner, 2026-12-22, "We need to allow accepting the PNG files, JPEG, PDF, and also GIF files ... because GIFs are really sent often. And what are stickers?". The web chat order was accepted the same day ("it's fine").
+Rules out: reading the motion of a GIF; the server has no video tool.
+Status: Telegram part built, not deployed. Web chat part not started.
+Overrules: the earlier behaviour that ignored animations and stickers.

@@ -31,6 +31,16 @@ export function isImageType(mime: string | undefined): mime is ImageType {
   return mime !== undefined && (IMAGE_TYPES as readonly string[]).includes(mime);
 }
 
+/** The image type the first bytes show, or null when they show none the model reads. */
+export function imageTypeOf(bytes: Uint8Array): ImageType | null {
+  const head = Buffer.from(bytes.subarray(0, 12)).toString('latin1');
+  if (head.startsWith('\xff\xd8\xff')) return 'image/jpeg';
+  if (head.startsWith('\x89PNG\r\n\x1a\n')) return 'image/png';
+  if (head.startsWith('GIF87a') || head.startsWith('GIF89a')) return 'image/gif';
+  if (head.startsWith('RIFF') && head.slice(8) === 'WEBP') return 'image/webp';
+  return null;
+}
+
 /** The content block of a file. */
 export function fileBlock(file: AttachedFile): Anthropic.ImageBlockParam | Anthropic.DocumentBlockParam {
   return file.kind === 'image'

@@ -230,6 +230,13 @@ export const PATCH_NOTES: readonly PatchNote[] = [
       'Rais now listens to voice messages up to 10 MB.',
     ],
   },
+  {
+    id: '2026-12-22-1',
+    version: '0.18',
+    date: '2026-12-22',
+    title: 'GIFs and stickers',
+    items: ['Rais now looks at the GIFs and stickers you send him, as a still picture.'],
+  },
 ];
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] as const;

@@ -34,7 +34,7 @@ import type { GroupAnswers } from './answers';
 import { askAssistant, SILENT_STATUS } from './answerTurn';
 import type { AnswerDelivery, DeliveryPlacement, DeliveryRequest, DeliveryResult, OriginAudience, PrivateAudience } from './answerDelivery';
 import { keepAnswer, type KeepDeps, type KeepRow } from './keepAnswer';
-import { candidateOf, carriesFile, declaredBytes, precheck, prepareFile, requestCandidate, totalBytesRefusal, VOICE_MARKER, memoryText, forwardLabel, isForwarded, isUploadedVideo, type Candidate, type FileFetcher } from './attachments';
+import { candidateOf, carriesFile, declaredBytes, isStill, precheck, prepareFile, prepareStill, requestCandidate, stillNote, totalBytesRefusal, VOICE_MARKER, memoryText, forwardLabel, isForwarded, isUploadedVideo, type Candidate, type FileFetcher } from './attachments';
 import { carriesVoice, hearVoice, requestVoice, voiceOf, type VoiceCandidate, type VoiceGate } from './voice';
 import { BURST_MAX_FILES, BurstCollector, type Burst, type BurstPart } from './bursts';
 import type { BotContext } from './context';
@@ -107,7 +107,7 @@ function botMentions(text: string, entities: readonly MessageEntity[], me: UserF
   return { mentioned, cuts };
 }
 
-/** The words of a message and their entities: its text, or the caption of a photo or document. Null for anything else. */
+/** The words of a message and their entities: its text, or the caption of a file or recording. Null for anything else. */
 function wordsOf(message: Message): { text: string; entities: readonly MessageEntity[] } | null {
   if (typeof message.text === 'string') return { text: message.text, entities: message.entities ?? [] };
   if (carriesFile(message) || carriesVoice(message)) return { text: message.caption ?? '', entities: message.caption_entities ?? [] };
@@ -1110,12 +1110,12 @@ async function handle(turn: Turn, person: Person): Promise<void> {
   if (typed.length > MAX_MESSAGE_CHARS) return sender(turn)(line('tooLong', options.pick));
   const read = await readFiles(turn, 'exec');
   if (read === null) return;
-  const { files, leftOut } = read;
+  const { files, leftOut, stills } = read;
   const heard = await readVoices(turn, { pool: 'exec', userId: person.telegramId }, typed);
   if (heard === null) return;
   heardOwnWords(turn, typed, heard);
-  if (typed.length === 0 && files.length === 0 && heard === undefined && turn.forwarded.length === 0) return sender(turn, !deep)(line('emptyMention', options.pick));
-  const { question, replyContext } = withVoice(turn, typed, heard, leftOut);
+  if (typed.length === 0 && files.length === 0 && stills.length === 0 && heard === undefined && turn.forwarded.length === 0) return sender(turn, !deep)(line('emptyMention', options.pick));
+  const { question, replyContext } = withVoice(turn, typed, heard, leftOut, stills);
   await applyStatusReply(turn, () => Promise.resolve({ kind: 'exec' }));
   const framed = followUpFrame(turn, question, replyContext);
 
@@ -1152,16 +1152,16 @@ async function handleMember(turn: Turn, askerId: number, officer: boolean): Prom
   if (typed.length > MAX_MESSAGE_CHARS) return sender(turn)(line('tooLong', options.pick));
   // A member at today's cap gets the cap behaviour without a download: the file or recording is neither fetched nor sent.
   const capped = (turn.candidates.length > 0 || turn.voices.length > 0) && (await options.assistant.memberCapReached(askerId));
-  const read = capped ? { files: [], leftOut: 0 } : await readFiles(turn, 'member');
+  const read = capped ? { files: [], leftOut: 0, stills: [] } : await readFiles(turn, 'member');
   if (read === null) return;
-  const { files, leftOut } = read;
+  const { files, leftOut, stills } = read;
   const claim: SlotClaim = {};
   const heard = capped ? undefined : await readVoices(turn, { pool: 'member', userId: askerId, gate: voiceGate(options, askerId, claim) }, typed);
   if (heard === null) return;
   const slot = claim.outcome;
   const slotRefused = slot !== undefined && slot !== 'counted';
-  if (typed.length === 0 && files.length === 0 && heard === undefined && turn.forwarded.length === 0 && !capped && !slotRefused) return sender(turn, !deep)(line('emptyMention', options.pick));
-  const { question, replyContext } = withVoice(turn, typed, heard, leftOut);
+  if (typed.length === 0 && files.length === 0 && stills.length === 0 && heard === undefined && turn.forwarded.length === 0 && !capped && !slotRefused) return sender(turn, !deep)(line('emptyMention', options.pick));
+  const { question, replyContext } = withVoice(turn, typed, heard, leftOut, stills);
   await applyStatusReply(turn, officer ? () => officerAudience(turn, askerId) : () => Promise.resolve({ kind: 'member' }));
   const framed = followUpFrame(turn, question, replyContext);
 
@@ -1189,9 +1189,10 @@ async function handleMember(turn: Turn, askerId: number, officer: boolean): Prom
  * replied-to or forwarded file that cannot be used, including one dropped to
  * keep the turn under its total size or page limit, is dropped, counted in
  * `leftOut`, and the turn goes on as text, so a request such as "forget this"
- * still works. The line is not stored.
+ * still works. The line is not stored. A GIF or sticker never refuses the turn:
+ * without a usable picture it keeps only its note in `stills`.
  */
-async function readFiles(turn: Turn, tier: 'exec' | 'member'): Promise<{ files: AttachedFile[]; leftOut: number } | null> {
+async function readFiles(turn: Turn, tier: 'exec' | 'member'): Promise<{ files: AttachedFile[]; leftOut: number; stills: string[] } | null> {
   const { options, ctx } = turn;
   const deps = { api: ctx.api, fetchFile: options.fetchFile, logger: options.logger, pick: options.pick };
   // Nothing is downloaded until every file of the turn passes the checks that need no download.
@@ -1214,12 +1215,18 @@ async function readFiles(turn: Turn, tier: 'exec' | 'member'): Promise<{ files: 
     await sender(turn, false)(tooMany.line);
     return null;
   }
-  const prepared = await Promise.all(kept.map((candidate) => prepareFile(candidate, tier, deps)));
-  const loaded: { file: AttachedFile; bytes: number; pages: number; replied: boolean }[] = [];
+  const prepared = await Promise.all(
+    kept.map(async (candidate) => {
+      if (!isStill(candidate)) return prepareFile(candidate, tier, deps);
+      const picture = await prepareStill(candidate, deps);
+      return { file: picture?.file, bytes: picture?.bytes ?? 0, note: stillNote(candidate, picture !== null) };
+    }),
+  );
+  const loaded: { file: AttachedFile | undefined; note?: string; bytes: number; pages: number; replied: boolean }[] = [];
   for (const [index, result] of prepared.entries()) {
     if ('file' in result) {
-      const pages = result.file.kind === 'pdf' ? result.file.pages : 0;
-      loaded.push({ file: result.file, bytes: result.bytes, pages, replied: kept[index]!.replied === true });
+      const pages = result.file?.kind === 'pdf' ? result.file.pages : 0;
+      loaded.push({ ...result, pages, replied: kept[index]!.replied === true });
     }
     else if (kept[index]!.replied !== true) {
       await sender(turn, false)(result.line);
@@ -1232,7 +1239,8 @@ async function readFiles(turn: Turn, tier: 'exec' | 'member'): Promise<{ files: 
   for (const [limit, reason] of ['turn_total', 'turn_pages'].entries()) {
     if (overLimit[limit]! > 0) options.logger.info({ event: 'file_refused', reason, count: overLimit[limit] }, 'file refused');
   }
-  const selected = fitted.map((entry) => entry.file);
+  const selected = fitted.flatMap((entry) => (entry.file === undefined ? [] : [entry.file]));
+  const stills = fitted.flatMap((entry) => (entry.note === undefined ? [] : [entry.note]));
   const heavy = totalBytesRefusal(fitted.reduce((sum, entry) => sum + entry.bytes, 0), deps);
   if (heavy !== null) {
     await sender(turn, false)(heavy.line);
@@ -1244,7 +1252,7 @@ async function readFiles(turn: Turn, tier: 'exec' | 'member'): Promise<{ files: 
     await sender(turn, false)(pdfTooLongLine(MAX_PDF_PAGES[tier]));
     return null;
   }
-  return { files: selected, leftOut: turn.candidates.length - selected.length };
+  return { files: selected, leftOut: turn.candidates.length - fitted.length, stills };
 }
 
 /**
@@ -1381,6 +1389,9 @@ function heardOwnWords(turn: Turn, typed: string, transcripts: (string | undefin
   if (spoken.length > 0) turn.facts.askerText = [typed, ...spoken].filter((words) => words.length > 0).join('\n');
 }
 
+/** The question of a GIF or sticker sent with no words; short, so it starts no memory recall. */
+const REACTION_QUESTION = 'React in kind.';
+
 /** The question when someone asks about another person's recording without typing one. */
 const VOICE_SUMMARY_QUESTION = 'Summarize this voice message.';
 
@@ -1397,14 +1408,16 @@ function leftOutLine(count: number): string {
  * has no text, else context for it. Another person's recording, replied to or
  * forwarded, is only ever quoted context, marked as data: the question is the
  * asker's typed text, or a fixed request to summarize it. What was forwarded
- * joins the context, each piece labelled with where it came from, and the
- * count of files left out closes it.
+ * joins the context, each piece labelled with where it came from, then the
+ * notes on GIFs and stickers, and the count of files left out closes it. A GIF
+ * or sticker the sender sent with no words is answered in kind.
  */
 function withVoice(
   turn: Turn,
   typed: string,
   transcripts: (string | undefined)[] | undefined,
   leftOut: number,
+  stills: readonly string[],
 ): { question: string; replyContext: string | null } {
   let question = typed;
   let context = turn.replyContext;
@@ -1427,8 +1440,16 @@ function withVoice(
     else question = question.length === 0 ? transcript : `${question}\n${transcript}`;
   }
   for (const block of blocks) addContext(block);
+  for (const note of stills) addContext(note);
   if (leftOut > 0) addContext(leftOutLine(leftOut));
-  if (question.length === 0) question = blocks.length > 0 ? FORWARD_QUESTION : FILE_QUESTION;
+  if (question.length === 0) {
+    const own = turn.candidates.filter((candidate) => candidate.replied !== true);
+    if (blocks.length > 0) question = FORWARD_QUESTION;
+    else if (own.length > 0 && own.every(isStill)) {
+      question = REACTION_QUESTION;
+      addContext('It came with no words: answer with one short line in kind.');
+    } else question = FILE_QUESTION;
+  }
   return { question, replyContext: context };
 }
 
