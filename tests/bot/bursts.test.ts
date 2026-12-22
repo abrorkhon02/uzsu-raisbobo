@@ -392,6 +392,19 @@ describe('a follow-up while the earlier turn runs', () => {
     expect(h.tg.textsTo(TG.amina.id)).toEqual(['The ladder is in the cellar.', 'I have nothing useful to say to that. Try asking differently.']);
   });
 
+  it('never leaves a voice message sent as a follow-up without an answer', async () => {
+    const { h, release } = await busy(text(NO_CHANGE));
+    await h.deliver(dated(h, voiceMessage(TG.amina, privateChat(TG.amina), { id: 'fv', duration: 9, size: OGG.length })));
+    await vi.advanceTimersByTimeAsync(BURST_QUIET_MS);
+    release();
+    await h.app.idle();
+    expect(h.tg.textsTo(TG.amina.id)).toEqual(['The ladder is in the cellar.', 'I have nothing useful to say to that. Try asking differently.']);
+  });
+
+  it('never leaves a short /deep follow-up without an answer', async () => {
+    await answeredAnyway('/deep that one');
+  });
+
   it('sends one answer when the model finds a change', async () => {
     const { h, release } = await busy(text('Correction: it moved to the garage.'));
     await h.deliver(dated(h, privateText(TG.amina, 'it moved to the garage yesterday')));

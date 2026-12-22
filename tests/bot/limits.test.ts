@@ -2,7 +2,7 @@ import Anthropic from '@anthropic-ai/sdk';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { lines } from '../../src/copy';
 import { berlinMonthStart } from '../../src/clock';
-import { createHarness, HOUR, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
+import { createHarness, GROUP_ID, HOUR, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
 import { message, text, tool } from '../helpers/fakeModel';
 import { MemoryStore } from '../helpers/memoryStore';
 import { privateText } from '../helpers/telegram';
@@ -245,6 +245,35 @@ describe('rate limit', () => {
 
     expect(h.model.toolResults(h.model.requests.length - 1)[0]!.content).toContain('"answer":"Question 0."');
     expect(h.tg.lastTextTo(TG.amina.id)).toBe('You asked question 0.');
+  });
+
+  it('gives the 30th question its summary of another chat', async () => {
+    const DE_INFOCOM = -1001000000701;
+    const h = await createHarness({
+      register: {
+        on: true,
+        groups: [
+          { key: 'superheroes', chatId: GROUP_ID, country: 'DE', kind: 'exec' },
+          { key: 'de-infocom', chatId: DE_INFOCOM, country: 'DE', kind: 'exec', branch: 'DE', team: 'infocom' },
+        ],
+        exec: [TG.amina.id],
+        brief: [],
+        mail: new Map(),
+        owner: TG.amina.id,
+        members: { dailyRequests: 200, maxAnswerTokens: 400 },
+      },
+    });
+    h.tg.setStatus(DE_INFOCOM, TG.amina.id, 'member');
+    await h.rawStore.insertRegisterPerson({ name: 'Amina', telegramId: TG.amina.id, source: 'card', now: h.now.value });
+    await h.rawStore.replaceStructureRoles('DE', [{ name: 'Amina', branch: 'DE', team: 'infocom', role: 'Head of team', level: 'executive', toConfirm: false }], h.now.value, h.now.value);
+    await h.rawStore.recordChatMessage({ chatId: DE_INFOCOM, threadId: null, messageId: 9001, senderId: TG.bek.id, senderName: 'Bek', chatTitle: 'DE InfoCom', date: h.now.value, text: 'I will paint on Friday.' });
+    h.model.repeat(text('ok'));
+    for (let i = 0; i < 29; i += 1) await h.send(privateText(TG.amina, `question ${i}`));
+    h.model.script(tool('summarize_chat', { chat: 'DE InfoCom' }), text('Bek paints.'));
+
+    await h.send(privateText(TG.amina, 'what happened in DE InfoCom?'));
+
+    expect(h.tg.lastTextTo(TG.amina.id)).toContain('Bek paints.');
   });
 
   it('frees up as the hour rolls on', async () => {

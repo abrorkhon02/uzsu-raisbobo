@@ -1,9 +1,10 @@
 import { afterAll, describe, expect, it } from 'vitest';
 import type { AccessRegister } from '../../src/accessRegister';
 import { ask as askWeb, signed, startChatServer } from '../helpers/chatWeb';
+import { FakeLinear, USERS } from '../helpers/fakeLinear';
 import { text, tool, tools } from '../helpers/fakeModel';
 import { createHarness, GROUP_ID, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
-import { BOT_MENTION, privateText, topicText } from '../helpers/telegram';
+import { BOT_MENTION, groupText, privateText, topicText } from '../helpers/telegram';
 
 afterAll(async () => {
   if (usingPrisma()) await testPrisma().$disconnect();
@@ -45,6 +46,31 @@ describe('a card that corrects a waiting one', () => {
     await propose(h, 'move OPS-12 to the 30th', 'set_due_date', { identifier: 'OPS-12', due_date: '2026-11-30' });
     await propose(h, 'no, I meant OPS-13', 'set_due_date', { identifier: 'OPS-13', due_date: '2026-11-30' });
     expect(shown(h).map((card) => card.buttons > 0)).toEqual([false, true]);
+  });
+
+  it('reads the correction of an officer, who is on the member tier', async () => {
+    const linearClient = new FakeLinear({
+      users: [...USERS, { id: 'lu-olim', name: 'Olim Linear', email: 'olim@uzsu.example' }],
+      members: { 'team-ops': ['lu-amina', 'lu-olim'] },
+    });
+    const register: AccessRegister = {
+      on: true,
+      groups: [{ key: 'superheroes', chatId: GROUP_ID, country: 'DE', kind: 'exec' }],
+      exec: [TG.amina.id],
+      brief: [],
+      mail: new Map(),
+      owner: TG.amina.id,
+      members: { dailyRequests: 200, maxAnswerTokens: 400 },
+    };
+    const h = await createHarness({ register, linearClient });
+    await h.rawStore.insertRegisterPerson({ name: 'Olim', telegramId: TG.member.id, linearId: 'lu-olim', source: 'card', now: h.now.value });
+    const move = async (words: string, identifier: string) => {
+      h.model.script(tool('set_due_date', { identifier, due_date: '2026-11-30' }), text(''));
+      await h.send(groupText(TG.member, GROUP_ID, `${BOT_MENTION} ${words}`));
+    };
+    await move('move OPS-12 to the 30th', 'OPS-12');
+    await move('no, I meant OPS-13', 'OPS-13');
+    expect(h.tg.cardsIn(GROUP_ID).map((card) => card.buttons.length > 0)).toEqual([false, true]);
   });
 
   it('keeps two unrelated cards alive', async () => {
