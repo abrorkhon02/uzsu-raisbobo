@@ -5,10 +5,10 @@ const textOf = (blocks: { text: string }[]): string => blocks.map((block) => blo
 
 describe('the idea prompt follows the inbox flag in every prompt builder', () => {
   const builders: [string, (ideas: boolean) => { text: string }[]][] = [
-    ['exec', (ideas) => systemBlocks(null, false, false, false, ideas)],
-    ['member', (ideas) => memberSystemBlocks(null, false, false, ideas)],
-    ['linked officer', (ideas) => officerSystemBlocks(null, false, true, ideas)],
-    ['unlinked officer', (ideas) => officerSystemBlocks(null, false, false, ideas)],
+    ['exec', (ideas) => systemBlocks(null, { ideas })],
+    ['member', (ideas) => memberSystemBlocks(null, { ideas })],
+    ['linked officer', (ideas) => officerSystemBlocks(null, { ideas })],
+    ['unlinked officer', (ideas) => officerSystemBlocks(null, { linked: false, ideas })],
   ];
 
   it.each(builders)('the %s prompt holds it with the inbox on and omits it with the inbox off', (_tier, build) => {
@@ -19,7 +19,7 @@ describe('the idea prompt follows the inbox flag in every prompt builder', () =>
 
 describe('a caller that does not pass the inbox flag', () => {
   it('gets no idea prompt from any builder', () => {
-    for (const blocks of [systemBlocks(null), memberSystemBlocks(null), officerSystemBlocks(null), officerSystemBlocks(null, false, false)]) {
+    for (const blocks of [systemBlocks(null), memberSystemBlocks(null), officerSystemBlocks(null), officerSystemBlocks(null, { linked: false })]) {
       expect(textOf(blocks)).not.toContain(IDEA_PROMPT);
     }
   });

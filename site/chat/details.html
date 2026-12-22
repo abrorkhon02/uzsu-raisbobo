@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en" data-scheme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>Your details</title>
+<link rel="stylesheet" href="/app/assets/chat.css?v=66d396f01268">
+<link rel="stylesheet" href="/app/assets/details.css?v=6001a549c741">
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<script type="module" src="/app/assets/details.js?v=87a0862f4979"></script>
+</head>
+<body>
+<svg class="sprite" width="0" height="0" aria-hidden="true" focusable="false">
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></symbol>
+  <symbol id="i-alert" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7.5v5M12 16h.01"/></symbol>
+  <symbol id="i-retry" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></symbol>
+  <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></symbol>
+</svg>
+<div class="ui vp" id="page">
+  <header class="hdr" id="head">
+    <div class="who"><span class="avw"><img class="av" src="/app/assets/rais-avatar.png?v=5aefdc30220a" width="44" height="44" alt=""></span><span class="nm">Rais</span></div>
+  </header>
+
+  <!-- The shell is the loading state: the fields hold still until the values are in, and the button cannot submit. -->
+  <form class="frm load" id="form" method="post" novalidate aria-labelledby="title">
+    <div class="fm" id="fields">
+      <h1 id="title" tabindex="-1">Your details</h1>
+      <p class="why">Used for meeting invites and knowing who is who.</p>
+      <div class="f">
+        <label for="name">Full name</label>
+        <input id="name" type="text" name="name" autocomplete="name" inputmode="text" autocapitalize="words" spellcheck="false" enterkeyhint="next" aria-required="true" readonly>
+        <p class="err" id="name-e"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-alert"/></svg><span></span></p>
+      </div>
+      <div class="f">
+        <label for="email">Email</label>
+        <input id="email" type="email" name="email" autocomplete="email" inputmode="email" autocapitalize="none" spellcheck="false" enterkeyhint="next" maxlength="254" aria-required="true" readonly>
+        <p class="err" id="email-e"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-alert"/></svg><span></span></p>
+      </div>
+      <div class="f">
+        <label for="position">Position</label>
+        <input id="position" type="text" name="organization-title" autocomplete="organization-title" inputmode="text" autocapitalize="sentences" enterkeyhint="done" aria-required="true" readonly>
+        <p class="err" id="position-e"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-alert"/></svg><span></span></p>
+      </div>
+    </div>
+    <div class="ft">
+      <p class="msg" id="msg" role="alert"></p>
+      <button class="primary busy" id="submit" type="submit" disabled aria-busy="true"><span class="spin" aria-hidden="true"></span><span id="label" hidden>Continue</span></button>
+      <p class="note ok" id="note" role="status" hidden></p>
+    </div>
+  </form>
+
+  <section class="frm" id="answering" hidden>
+    <div class="mid enter">
+      <div class="td bubble-dots" aria-hidden="true"><i></i><i></i><i></i></div>
+      <h1 tabindex="-1">Rais is answering your question</h1>
+    </div>
+    <div class="ft"><p class="msg"></p><button class="primary" type="button" data-action="close"><span>Back to chat</span></button></div>
+  </section>
+
+  <section class="frm" id="done" hidden>
+    <div class="mid enter">
+      <span class="bigtile" aria-hidden="true"><svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><use href="#i-check"/></svg></span>
+      <h1 tabindex="-1">You’re in</h1>
+    </div>
+    <div class="ft"><p class="msg"></p><button class="primary" type="button" data-action="chat"><span>Open chat</span></button></div>
+  </section>
+
+  <div class="msgs center" id="gate" hidden></div>
+  <p class="vh" id="announce" aria-live="polite">Loading your details</p>
+</div>
+</body>
+</html>

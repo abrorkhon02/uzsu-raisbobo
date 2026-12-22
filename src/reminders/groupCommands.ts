@@ -1,5 +1,7 @@
 import { Composer, type InlineKeyboard } from 'grammy';
 import type { BotContext } from '../bot/context';
+import type { DetailsService } from '../details/service';
+import { tasksAfterDetails } from './tasksGate';
 import { logError, type Logger } from '../logger';
 import type { BoardService } from './boards';
 import * as copy from './copy';
@@ -18,6 +20,8 @@ export interface GroupCommandOptions {
   boards: BoardService;
   members: MemberCommands;
   logger: Logger;
+  /** /tasks waits for the details form; the other commands do not. */
+  details: DetailsService;
   /** With the access register: only an exec right now may use the commands. */
   execGate?: ExecGate;
 }
@@ -34,7 +38,7 @@ export interface GroupCommandOptions {
  * the sender's department, not necessarily the topic of the command.
  */
 export function groupCommands(options: GroupCommandOptions): Composer<BotContext> {
-  const { config, boards, members, logger, execGate } = options;
+  const { config, boards, members, logger, details, execGate } = options;
   const composer = new Composer<BotContext>();
   const group = composer.chatType(['group', 'supergroup']).filter((ctx) => ctx.chat?.id === config.chatId);
 
@@ -96,8 +100,12 @@ export function groupCommands(options: GroupCommandOptions): Composer<BotContext
   );
   command('resume', async (ctx, member) => answerPauseCommand(ctx, await members.resume(ctx, member)));
   command('tasks', async (ctx, member) => {
-    const reply = await members.tasks(member);
-    await answer(ctx, reply.text, LIST_LIFETIME_MS, reply.keyboard);
+    const threadId = ctx.message?.message_thread_id;
+    const target = { audience: { kind: 'origin', askerId: ctx.from!.id, chatId: config.chatId, rank: 'exec' }, placement: threadId === undefined ? {} : { threadId } } as const;
+    await tasksAfterDetails({ details, execGate }, target, async () => {
+      const reply = await members.tasks(member);
+      await answer(ctx, reply.text, LIST_LIFETIME_MS, reply.keyboard);
+    });
   });
   command('help', async (ctx) => answer(ctx, copy.groupHelp, LIST_LIFETIME_MS));
   command('board', async (ctx) => {

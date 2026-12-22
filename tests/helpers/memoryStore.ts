@@ -51,6 +51,10 @@ import type {
   Idea,
   IdeaFilter,
   NewDevMessage,
+  NewMemberDetails,
+  MemberDetails,
+  MemberDetailsQuery,
+  DetailsStanding,
   NewIdea,
   ChatReminder,
   ReminderFilter,
@@ -94,8 +98,11 @@ export class MemoryStore extends MemoryReminderStore implements Store {
   readonly members = new Map<number, MemberRecord>();
   readonly deletions = new Map<number, DueDeletion>();
   readonly register = new Map<string, RegisterPerson>();
-  /** Register ids whose Telegram id was attached by username alone; mirrors telegram_id_by_username. */
-  readonly telegramIdByUsername = new Set<string>();
+  /** Register ids that existed when the details form went live; mirrors before_details. */
+  readonly beforeDetails = new Set<string>();
+  /** When each register entry last got the note about missing details, by entry id. */
+  readonly detailsNoteAt = new Map<string, Date>();
+  readonly memberDetails = new Map<number, MemberDetails>();
   readonly polls = new Map<string, Poll>();
   readonly chatReminders = new Map<string, ChatReminder>();
   readonly devMessages = new Map<string, NewDevMessage & { id: string; readAt: Date | null }>();
@@ -809,6 +816,7 @@ export class MemoryStore extends MemoryReminderStore implements Store {
       .filter((p) => query.team === undefined || has(p.team, query.team))
       .filter((p) => query.role === undefined || has(p.role, query.role))
       .filter((p) => query.country === undefined || p.country === query.country)
+      .filter((p) => query.telegramIds === undefined || (p.telegramId !== null && query.telegramIds.includes(p.telegramId)))
       .sort((a, b) => a.name.localeCompare(b.name) || a.createdAt.getTime() - b.createdAt.getTime())
       .slice(0, Math.max(0, query.limit));
     return Promise.resolve(found.map((p) => ({ ...p })));
@@ -857,12 +865,48 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     );
   }
 
+  getMemberDetails(telegramId: number): Promise<MemberDetails | null> {
+    return Promise.resolve(structuredClone(this.memberDetails.get(telegramId) ?? null));
+  }
+
+  listMemberDetails({ telegramIds, email }: MemberDetailsQuery = {}): Promise<MemberDetails[]> {
+    const found = [...this.memberDetails.values()]
+      .filter((form) => telegramIds === undefined || telegramIds.includes(form.telegramId))
+      .filter((form) => email === undefined || form.email === normalizeEmail(email))
+      .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime() || a.telegramId - b.telegramId);
+    return Promise.resolve(structuredClone(found));
+  }
+
+  saveMemberDetails({ now, ...typed }: NewMemberDetails): Promise<void> {
+    const createdAt = this.memberDetails.get(typed.telegramId)?.createdAt ?? now;
+    this.memberDetails.set(typed.telegramId, { ...typed, email: normalizeEmail(typed.email), createdAt, updatedAt: now });
+    return Promise.resolve();
+  }
+
+  claimDetailsNote(telegramId: number, now: Date, notAfter: Date): Promise<boolean> {
+    const row = [...this.register.values()].find((person) => person.telegramId === telegramId);
+    if (row === undefined || !this.beforeDetails.has(row.id) || (row.email && row.role) || this.memberDetails.has(telegramId)) return Promise.resolve(false);
+    const last = this.detailsNoteAt.get(row.id);
+    if (last !== undefined && last > notAfter) return Promise.resolve(false);
+    this.detailsNoteAt.set(row.id, now);
+    return Promise.resolve(true);
+  }
+
+  detailsStanding(telegramId: number): Promise<DetailsStanding> {
+    const row = [...this.register.values()].find((entry) => entry.telegramId === telegramId);
+    return Promise.resolve({
+      submitted: this.memberDetails.has(telegramId),
+      register: row === undefined ? null : { beforeDetails: this.beforeDetails.has(row.id), email: row.email, role: row.role },
+    });
+  }
+
   insertRegisterPerson(person: NewRegisterPerson): Promise<RegisterPerson | null> {
     if (!fieldsAllowed({ name: person.name, telegramUsername: person.telegramUsername ?? null, team: person.team ?? null, role: person.role ?? null }) || this.registerClash(null, person)) return Promise.resolve(null);
     const row: RegisterPerson = {
       id: randomUUID(),
       name: person.name,
       telegramId: person.telegramId ?? null,
+      telegramIdByUsername: false,
       telegramUsername: person.telegramUsername == null ? null : normalizeUsername(person.telegramUsername),
       email: person.email == null ? null : normalizeEmail(person.email),
       linearId: person.linearId ?? null,
@@ -892,7 +936,7 @@ export class MemoryStore extends MemoryReminderStore implements Store {
       row.name = fill.name;
       changed = true;
     }
-    if (fill.linearId !== undefined && row.linearId === null && !this.telegramIdByUsername.has(id) && !this.registerClash(id, { linearId: fill.linearId })) {
+    if (fill.linearId !== undefined && row.linearId === null && !row.telegramIdByUsername && !this.registerClash(id, { linearId: fill.linearId })) {
       row.linearId = fill.linearId;
       changed = true;
     }
@@ -935,6 +979,7 @@ export class MemoryStore extends MemoryReminderStore implements Store {
         id: randomUUID(),
         name: change.after.name,
         telegramId: null,
+        telegramIdByUsername: false,
         telegramUsername: change.after.telegramUsername == null ? null : normalizeUsername(change.after.telegramUsername),
         email: change.after.email == null ? null : normalizeEmail(change.after.email),
         linearId: null,
@@ -1105,6 +1150,7 @@ export class MemoryStore extends MemoryReminderStore implements Store {
         id: randomUUID(),
         name: action.name,
         telegramId,
+        telegramIdByUsername: false,
         telegramUsername: action.username,
         email: null,
         linearId: null,
@@ -1124,7 +1170,7 @@ export class MemoryStore extends MemoryReminderStore implements Store {
       if (target === undefined) return 0;
       if (this.structureRoles.some((role) => role.registerPersonId === action.targetId)) return 0;
       target.telegramId = telegramId;
-      this.telegramIdByUsername.add(target.id);
+      target.telegramIdByUsername = true;
       target.updatedAt = now;
       return 0;
     }
@@ -1180,7 +1226,7 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     const written: StructureRole[] = [];
     for (const input of roles) {
       const key = normalizeName(input.name);
-      const matches = [...this.register.values()].filter((person) => person.source !== 'telegram' && !this.telegramIdByUsername.has(person.id) && normalizeName(person.name) === key);
+      const matches = [...this.register.values()].filter((person) => person.source !== 'telegram' && !person.telegramIdByUsername && normalizeName(person.name) === key);
       const registerPersonId = matches.length === 1 ? matches[0]!.id : null;
       const row: StructureRole = { ...input, id: randomUUID(), workspace, registerPersonId, extractedAt, pageEditedAt };
       this.structureRoles.push(row);

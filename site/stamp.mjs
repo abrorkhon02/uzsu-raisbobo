@@ -1,4 +1,4 @@
-// Version-stamps the Mini App chat files. A file that imports or links another file carries
+// Version-stamps the Mini App files. A file that imports or links another file carries
 // `?v=<first 12 hex of the target's sha256>`; a target is hashed after its own stamps are written.
 // Run `node site/stamp.mjs` after editing anything under site/chat or site/answer-page.
 // `--check` writes nothing and exits 1 when a stamp is stale.
@@ -26,23 +26,36 @@ const HANDOFF = 'chat/assets/handoff.js';
 const AVATAR = 'chat/assets/rais-avatar.png';
 const CHAT_JS = 'chat/assets/chat.js';
 const CHAT_CSS = 'chat/assets/chat.css';
+const COMMON = 'chat/assets/common.js';
+const DETAILS_JS = 'chat/assets/details.js';
+const DETAILS_CSS = 'chat/assets/details.css';
 const PAGE_JS = 'answer-page/page.js';
 const PAGE_CSS = 'answer-page/page.css';
 const SHELL = 'chat/index.html';
+const DETAILS_SHELL = 'chat/details.html';
 const PAGE_SHELL = 'answer-page/page.html';
 
 const leaves = {
   'markdown.js': hash(readFileSync(path.join(root, MARKDOWN))),
   'handoff.js': hash(readFileSync(path.join(root, HANDOFF))),
   'rais-avatar.png': hash(readFileSync(path.join(root, AVATAR))),
+  'common.js': hash(read(COMMON)),
 };
 const chatJs = stamped(read(CHAT_JS), leaves);
+const detailsJs = stamped(read(DETAILS_JS), leaves);
 const pageJs = stamped(read(PAGE_JS), leaves);
 const shell = stamped(read(SHELL), { 'chat.js': hash(chatJs), 'chat.css': hash(read(CHAT_CSS)), 'rais-avatar.png': leaves['rais-avatar.png'] });
 
 const pageShell = stamped(read(PAGE_SHELL), { 'page.js': hash(pageJs), 'page.css': hash(read(PAGE_CSS)) });
 
-const next = new Map([[CHAT_JS, chatJs], [PAGE_JS, pageJs], [SHELL, shell], [PAGE_SHELL, pageShell]]);
+const detailsShell = stamped(read(DETAILS_SHELL), {
+  'details.js': hash(detailsJs),
+  'details.css': hash(read(DETAILS_CSS)),
+  'chat.css': hash(read(CHAT_CSS)),
+  'rais-avatar.png': leaves['rais-avatar.png'],
+});
+
+const next = new Map([[CHAT_JS, chatJs], [DETAILS_JS, detailsJs], [PAGE_JS, pageJs], [SHELL, shell], [DETAILS_SHELL, detailsShell], [PAGE_SHELL, pageShell]]);
 const stale = [...next].filter(([name, text]) => read(name) !== text).map(([name]) => name);
 
 if (process.argv.includes('--check')) {

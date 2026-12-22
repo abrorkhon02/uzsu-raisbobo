@@ -23,6 +23,8 @@ export interface ChatServerOptions {
   webSearchDailyPerUser?: number;
   chat?: boolean;
   pages?: boolean;
+  /** With `pages`: nobody submitted the details form. */
+  newcomers?: boolean;
   siteDir?: string;
   sleep?: (ms: number) => Promise<void>;
   /** Membership answers seeded before the server starts. */
@@ -35,6 +37,7 @@ export async function startChatServer(options: ChatServerOptions): Promise<Start
     register: options.register,
     ...(options.webSearchDailyPerUser === undefined ? {} : { webSearchDailyPerUser: options.webSearchDailyPerUser }),
     ...(options.pages === true ? { pages: PAGES } : {}),
+    ...(options.newcomers === undefined ? {} : { newcomers: options.newcomers }),
   });
   for (const { chatId, userId, status } of options.statuses ?? []) h.tg.setStatus(chatId, userId, status);
   const clockReads: Started['clockReads'] = { count: 0 };

@@ -351,7 +351,7 @@ describe('requests to the model', () => {
     const [first, second] = h.model.requests;
     expect(JSON.stringify(first!.system)).toBe(JSON.stringify(second!.system));
     expect(JSON.stringify(first!.tools)).toBe(JSON.stringify(second!.tools));
-    expect(first!.tools).toEqual(toolList(false, [], false, false, true));
+    expect(first!.tools).toEqual(toolList({ ideas: true }));
     expect(first!.system).toHaveLength(1);
     const block = (first!.system as Array<{ type: string; text: string; cache_control?: unknown }>)[0]!;
     expect(block.type).toBe('text');

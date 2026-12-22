@@ -270,7 +270,7 @@ describe('the anthropic check', () => {
     const request = smokeRequest('claude-haiku-5-5', null);
     expect(request).toMatchObject({ model: 'claude-haiku-5-5', max_tokens: 256, output_config: { effort: 'low' } });
     expect(request.system).toEqual(systemBlocks(null));
-    expect(request.tools).toEqual(toolList(false));
+    expect(request.tools).toEqual(toolList());
     expect(request).not.toHaveProperty('thinking');
   });
 
