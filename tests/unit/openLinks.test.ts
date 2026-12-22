@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { toTelegramHtml } from '../../src/format/html';
 import { filterLinks, filterMarkdownLinks, filterPlainLinks, holdsLink, unaskedPolicy, type LinkPolicy } from '../../src/format/links';
 import { summaryMessage } from '../../src/mail/summarise';
@@ -120,6 +120,10 @@ describe('a web address in an answer', () => {
 const range = (from: number, to: number): string[] => Array.from({ length: to - from + 1 }, (_, i) => String.fromCodePoint(from + i));
 // U+2028 to U+202E are line and direction marks, which are taken out of a text before it is judged.
 const GENERAL_PUNCTUATION = [...range(0x2010, 0x2027), ...range(0x2030, 0x205e)];
+/** Every other character no web address holds, for example: a pipe, a caret, a middle dot, an arrow, dots and quotes of other scripts, emoji. */
+const NO_ADDRESS_CHARS = ['|', '^', '\u00B7', '\u2192', '\u3002', '\u3001', '\u20AC', '\u2705', '\u{1F517}'];
+/** The ASCII punctuation a web address holds: what follows it is part of the address. */
+const ADDRESS_PUNCTUATION = ['-', '.', '_', '~', ':', '/', '?', '#', '@', '!', '$', '&', "'", '*', '+', '=', '%'];
 /** Where Telegram surely ends an address too, so it needs no tag: the character and its form in Telegram HTML. */
 const SURE_ENDS: Array<[separator: string, html: string]> = [[' ', ' '], ['\n', '\n'], ['\u00A0', '\u00A0'], ['\u202F', '\u202F'], ['<', '&lt;'], ['>', '&gt;'], ['"', '"'], ['«', '«'], ['»', '»']];
 
@@ -136,7 +140,7 @@ describe('what stands right after an address in an answer', () => {
   it.each(TAILS)('comes out as it does alone: %s', (tail, alone) => {
     expect([inTelegram(tail), inApp(tail)]).toEqual([alone, alone]);
 
-    for (const separator of [...GENERAL_PUNCTUATION, ',', ';', '|']) {
+    for (const separator of [...GENERAL_PUNCTUATION, ...NO_ADDRESS_CHARS, ',', ';', ')', ']', '}', '(', '[', '{']) {
       expect(inTelegram(`https://shop.de/a${separator}${tail}`)).toBe(`<a href="https://shop.de/a">https://shop.de/a</a>${separator}${alone}`);
       expect(inApp(`https://shop.de/a${separator}${tail}`)).toBe(`[shop.de](https://shop.de/a)${separator}${alone}`);
     }
@@ -148,9 +152,47 @@ describe('what stands right after an address in an answer', () => {
 
   // Plain text shows `javascript:` raw in any case, so that tail proves nothing here.
   it.each(TAILS.filter(([tail]) => !tail.startsWith('javascript:')))('comes out as it does alone in the plain text of an answer: %s', (tail, alone) => {
-    for (const separator of [...GENERAL_PUNCTUATION, ',', ';']) {
+    for (const separator of [...GENERAL_PUNCTUATION, ...NO_ADDRESS_CHARS, ',', ';', ')', ']', '}', '(', '[', '{']) {
       expect(filterPlainLinks(`https://shop.de/a${separator}${tail}`, answer)).toBe(`https://shop.de/a${separator}${alone}`);
     }
+  });
+
+  it.each(TAILS)('comes out as it does alone after an address in brackets: %s', (tail, alone) => {
+    for (const [opening, closing] of ['()', '[]', '{}']) {
+      for (const dot of ['', '.']) {
+        const text = `${opening}https://shop.de/a${closing}${dot}${tail}`;
+        expect(inTelegram(text)).toBe(`${opening}<a href="https://shop.de/a">https://shop.de/a</a>${closing}${dot}${alone}`);
+        expect(inApp(text)).toBe(`${opening}[shop.de](https://shop.de/a)${closing}${dot}${alone}`);
+        expect(inTelegram(text.replace('shop.de', 'linear.app'))).toBe(`${opening}<a href="https://linear.app/a">https://linear.app/a</a>${closing}${dot}${alone}`);
+        expect(inApp(text.replace('shop.de', 'linear.app'))).toBe(`${opening}[linear.app](https://linear.app/a)${closing}${dot}${alone}`);
+      }
+    }
+  });
+
+  it.each(TAILS)('is part of the address after a character an address holds: %s', (tail) => {
+    for (const separator of ADDRESS_PUNCTUATION) {
+      const address = `https://shop.de/a${separator}${tail}`;
+      expect(inTelegram(address)).toBe(address.replaceAll('&', '&amp;'));
+      expect(filterPlainLinks(address, answer)).toBe(address);
+      expect(inApp(address)).toBe(`[shop.de](${address.replaceAll("'", '%27').replaceAll('(', '%28').replaceAll(')', '%29')})`);
+    }
+  });
+
+  it.each(['\\', '`'])('pings nobody after %s, which makes the address text', (separator) => {
+    for (const shown of [inTelegram, inApp, (text: string) => filterPlainLinks(text, answer)]) {
+      expect(shown(`https://shop.de/a${separator}@victim`)).not.toContain('@victim');
+      expect(shown(`https://shop.de/a${separator}t.me/evilchat`)).not.toContain('t.me/evilchat');
+    }
+  });
+
+  it('is an address of its own right after a closing bracket', () => {
+    expect(inApp('(https://shop.de/a)https://b.example/c')).toBe('([shop.de](https://shop.de/a))[b.example](https://b.example/c)');
+    expect(inTelegram('(https://shop.de/a)https://b.example/c')).toBe(`(${anchor('https://shop.de/a')})https://b.example/c`);
+  });
+
+  it('is judged alone from an opening bracket that another kind closes', () => {
+    expect(inTelegram('https://shop.de/a[1)@victim')).toBe(`${anchor('https://shop.de/a')}[1)@\u200Dvictim`);
+    expect(inApp('https://shop.de/a[1)@victim')).toBe('[shop.de](https://shop.de/a)[1)@\u200Dvictim');
   });
 
   it.each(TAILS)('comes out as it does alone after a trusted address in a text nobody asked for: %s', (tail, alone) => {
@@ -162,10 +204,20 @@ describe('what stands right after an address in an answer', () => {
 
   it.each([
     ['a file name', 'https://shop.de/a,b.html', '[shop.de](https://shop.de/a,b.html)'],
+    ['a list in a query with an email address later', 'https://shop.de/?text=Treffen,Berlin;add=anna@uzsu.de', '[shop.de](https://shop.de/?text=Treffen,Berlin;add=anna@uzsu.de)'],
     ['a map position', 'https://www.google.com/maps/@52.5,13.4,15z', '[google.com](https://www.google.com/maps/@52.5,13.4,15z)'],
   ])('belongs to the address after a comma when it is %s', (_what, text, markdown) => {
     expect(inTelegram(text)).toBe(text);
     expect(inApp(text)).toBe(markdown);
+  });
+
+  it.each([
+    ['?a=b,', '@victim', '@\u200Dvictim'],
+    ['?a=b;', 'tg://resolve?domain=x', 'tg[:]//resolve?domain=x'],
+    ['#a,', 't.me/evilchat', 't[.]me/evilchat'],
+  ])('does not belong to a query after a comma when something starts anew: %s%s', (query, tail, alone) => {
+    expect(inTelegram(`https://shop.de/${query}${tail}`)).toBe(`${anchor(`https://shop.de/${query.slice(0, -1)}`)}${query.slice(-1)}${alone}`);
+    expect(inApp(`https://shop.de/${query}${tail}`)).toBe(`[shop.de](https://shop.de/${query.slice(0, -1)})${query.slice(-1)}${alone}`);
   });
 
   it('is no address when a user name before an @ holds the comma', () => {
@@ -180,15 +232,70 @@ describe('what stands right after an address in an answer', () => {
   });
 });
 
+describe('an address in an answer that holds a character that could end it', () => {
+  it.each([
+    ['a handle in its path', 'https://medium.com/@name/post', 'https://medium.com/@name/post', '[medium.com](https://medium.com/@name/post)'],
+    ['brackets in its path', 'https://de.wikipedia.org/wiki/Berlin_(Schiff)', 'https://de.wikipedia.org/wiki/Berlin_(Schiff)', '[de.wikipedia.org](https://de.wikipedia.org/wiki/Berlin_%28Schiff%29)'],
+    ['brackets in its path, in brackets', '(https://de.wikipedia.org/wiki/Berlin_(Schiff))', '(https://de.wikipedia.org/wiki/Berlin_(Schiff))', '([de.wikipedia.org](https://de.wikipedia.org/wiki/Berlin_%28Schiff%29))'],
+    ['a dash in a word', 'https://en.wikipedia.org/wiki/Uzbekistan\u2013Germany_relations', 'https://en.wikipedia.org/wiki/Uzbekistan%E2%80%93Germany_relations', '[en.wikipedia.org](https://en.wikipedia.org/wiki/Uzbekistan%E2%80%93Germany_relations)'],
+    ['an apostrophe in a word', 'https://fr.wikipedia.org/wiki/L\u2019Oise', 'https://fr.wikipedia.org/wiki/L%E2%80%99Oise', '[fr.wikipedia.org](https://fr.wikipedia.org/wiki/L%E2%80%99Oise)'],
+  ])('stays whole with %s', (_what, text, html, markdown) => {
+    expect(inTelegram(text)).toBe(html);
+    expect(filterPlainLinks(text, answer)).toBe(html);
+    expect(inApp(text)).toBe(markdown);
+  });
+
+  it('ends before a dash that ends the word', () => {
+    expect(inTelegram('https://shop.de/a\u2013 danach')).toBe(`${anchor('https://shop.de/a')}\u2013 danach`);
+    expect(inApp('https://shop.de/a\u2013 danach')).toBe('[shop.de](https://shop.de/a)\u2013 danach');
+  });
+
+  it('ends before the s of a possessive, and holds an s that begins a longer word', () => {
+    expect(inTelegram('https://shop.de/a\u2019s Seite')).toBe(`${anchor('https://shop.de/a')}\u2019s Seite`);
+    expect(inApp('https://shop.de/a\u2019s Seite')).toBe('[shop.de](https://shop.de/a)\u2019s Seite');
+    expect(inApp('https://shop.de/a\u2019super')).toBe('[shop.de](https://shop.de/a%E2%80%99super)');
+  });
+
+  it('is written encoded where the target of a written link would end early', () => {
+    expect(inTelegram('[x](https://shop.de/a]@victim)')).toBe(`${anchor('https://shop.de/a%5D@victim', 'x')} (${anchor('https://shop.de/a%5D@victim')})`);
+  });
+
+  // Node 22 has a fault: once optimised, `URL.canParse` now and then refuses a valid address with a host outside ASCII.
+  it('is a link also when URL.canParse wrongly refuses it', () => {
+    const faulty = vi.spyOn(URL, 'canParse').mockReturnValue(false);
+    try {
+      expect(inTelegram('m\u00FCller.de/kontakt')).toBe(anchor('https://xn--mller-kva.de/kontakt'));
+      expect(inApp('m\u00FCller.de/kontakt')).toBe('[xn--mller-kva.de](https://xn--mller-kva.de/kontakt)');
+    } finally {
+      faulty.mockRestore();
+    }
+  });
+});
+
 describe('the length of an address in an answer', () => {
   const ofLength = (length: number): string => `https://shop.de/${'a'.repeat(length - 16)}`;
 
-  it('is a link up to 2000 characters', () => {
-    expect(inTelegram(ofLength(2000))).toBe(`https://shop.de/${'a'.repeat(1984)}`);
+  it('is a link up to 1900 characters, in Telegram and in the app', () => {
+    const address = `https://shop.de/${'a'.repeat(1884)}`;
+    expect(inTelegram(ofLength(1900))).toBe(address);
+    expect(inApp(ofLength(1900))).toBe(`[shop.de](${address})`);
   });
 
-  it('makes it text, never a shorter address, from 2001 characters', () => {
-    expect(inTelegram(ofLength(2001))).toBe(`https[:]//shop[.]de/${'a'.repeat(1985)}`);
+  it('is the same for a trusted site', () => {
+    expect(inTelegram(`https://linear.app/${'a'.repeat(1882)}`)).toBe(`https[:]//linear[.]app/${'a'.repeat(1882)}`);
+    expect(inApp(`https://linear.app/${'a'.repeat(1882)}`)).toBe(`https[:]//linear.app/${'a'.repeat(1882)}`);
+  });
+
+  it('counts the characters outside ASCII as they are encoded in the address', () => {
+    expect(inTelegram(`https://shop.de/${'\u00E4'.repeat(314)}`)).toBe(`https://shop.de/${'\u00E4'.repeat(314)}`);
+    expect(inTelegram(`https://shop.de/${'\u00E4'.repeat(315)}`)).toBe(`https[:]//shop[.]de/${'\u00E4'.repeat(315)}`);
+    expect(inApp(`https://shop.de/${'\u00E4'.repeat(315)}`)).toBe(`https[:]//shop[.]de/${'\u00E4'.repeat(315)}`);
+  });
+
+  it('makes it text, never a shorter address, from 1901 characters', () => {
+    const address = `https[:]//shop[.]de/${'a'.repeat(1885)}`;
+    expect(inTelegram(ofLength(1901))).toBe(address);
+    expect(inApp(ofLength(1901))).toBe(address);
   });
 });
 
@@ -224,6 +331,17 @@ describe('text nobody asked for', () => {
     );
     expect(filterMarkdownLinks(TEXT, unaskedPolicy(telegram))).toBe('See https[:]//shop[.]example/a, b-shop[.]de and the form, or `curl https[:]//shop[.]example/a`.');
     expect(filterPlainLinks('See https://shop.example/a and b-shop.de', unaskedPolicy(telegram))).toBe('See https[:]//shop[.]example/a and b-shop[.]de');
+  });
+
+  it.each(['evil\u2013linear.app/x', 'evil\u2014\u2014linear.app/x', 'user\u2013notion.so/x'])('keeps no trusted host that is glued to other text: %s', (text) => {
+    const inert = text.replace(/\.(app|so)/, '[.]$1');
+    expect(filterLinks(toTelegramHtml(text), unaskedPolicy(telegram))).toBe(inert);
+    expect(filterPlainLinks(text, unaskedPolicy(telegram))).toBe(inert);
+    expect(filterMarkdownLinks(text, unaskedPolicy(telegram))).toBe(inert);
+  });
+
+  it('keeps a trusted host after a dash with a space before it', () => {
+    expect(filterLinks('Siehe \u2013linear.app/x', unaskedPolicy(telegram))).toBe('Siehe \u2013linear.app/x');
   });
 
   it('keeps every unknown address inert in a mail summary', () => {

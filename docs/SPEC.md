@@ -510,11 +510,19 @@ The open form, in an answer:
 
 - Every http or https address is a link: written with its scheme, as a Markdown link, or
   bare with a known ending (`geizhals.de/a`), which opens over https. `README.md`,
-  `main.py` and a missing space after a dot are no addresses. An address ends before
-  sentence punctuation, an unpaired closing bracket, and general punctuation (U+2010 to
-  U+205E: dashes, curly quotes, the ellipsis). It also ends before a comma or semicolon that
-  another scheme, a Telegram address, a handle or a user name with an `@` follows. What comes
-  after its end is judged as if it stood alone. An address over 2000 characters is no link.
+  `main.py` and a missing space after a dot are no addresses.
+- An address holds only what a web address may hold: letters and digits of any script,
+  ``-._~:/?#@!$&'*+,;=%`` and paired brackets. It ends at the first other character and at
+  the first bracket without its partner, and sentence punctuation at its end is left out.
+  Everything after its end is judged as if it stood alone. The same end holds in Telegram, in
+  plain text and in the Mini App.
+- A dash (U+2010 to U+2015) or an apostrophe (U+2019) between two letters or digits of a
+  path, query or fragment belongs to the address and is written percent-encoded, except the
+  apostrophe of a possessive s (`…/a’s Seite`), before which the address ends. Such a
+  character, a comma or a semicolon ends the address when another scheme, a Telegram address
+  or an `@` handle follows it directly, and in a path also when a user name with an `@` does.
+- An address over 1900 characters, percent-encoded as the pages get it, is no link, a trusted
+  site's too, in Telegram and in the Mini App alike.
 - Refused, and made inert as in the closed form: every other scheme (`javascript:`,
   `data:`, `tg:`), an address with a user name or password, one with a backslash, a host
   the URL parser reads differently from the text, and a t.me address of a chat that is not
@@ -564,7 +572,8 @@ the pages holds for answers too.
   address in parentheses when it was a web link; bare links become plain text with the dots
   and colons inside the address replaced by `[.]` and `[:]` and every `@` by `[@]`.
 - A trusted or vouched address ends at general punctuation here too, and what follows is
-  judged on its own.
+  judged on its own. A trusted host without a scheme that general punctuation glues to text
+  before it (`evil–linear.app`) is not trusted.
 - The rule judges the visible text as Telegram reads it: entities decoded, formatting tags
   ignored, and the invisible format, control and combining characters Telegram drops
   removed first, so a link split by bold, entities or invisible characters is still found.
@@ -588,11 +597,10 @@ the pages holds for answers too.
   the site the link opens, is replaced by that site. Look-alike dots count as dots, and
   formatting does not hide an address. Links that touch, also with only formatting between
   them, get a space, so two labels never read as one address.
-- Bare addresses on those pages: square brackets belong to the address. An address cut
-  short by a backtick or a backslash is not linked. An address that runs into a following
-  `[label](address)` is judged together with it, so usually neither is a link. A written
-  link longer than 1900 characters is not linked, because the pages read a label or an
-  address only up to 2000.
+- Bare addresses on those pages: paired brackets belong to the address, so one that runs into
+  a following `[label](address)` takes it in. An address cut short by a backtick or a
+  backslash is not linked. A label or an address longer than 1900 characters is not linked,
+  because the pages read either only up to 2000.
 - Web sources in a chat bubble: a group in parentheses that holds only links leaves the
   sentence and its links join the source row under the answer, after the knowledge sources,
   each address once. A group after a colon or inside another parenthesis stays in the
