@@ -382,6 +382,10 @@ const MEET_LINK_NOT_SEEN = 'That Meet link is not in any message here that can b
 const EVENT_UNREADABLE = 'Google did not answer clearly about that meeting. Try again in a moment. Nothing was changed.';
 /** Said on the card and in the result of a meeting created with nobody invited. */
 const NO_ONE_INVITED = 'No one is invited.';
+/** Words that name the United Kingdom, in any case. */
+const NAMES_THE_UK = /\b(?:uk|u\.k\.|united kingdom|britain|england)(?![\w])/i;
+/** What the answer does with the sentence naming the people of a leadership group. */
+const GROUP_NOTE_RULE = 'Say "group_note" to the person as written, so they know who is invited; name nobody else as part of that group.';
 /** What a result says about the waiting cards the posted card took the place of, which earlier messages still show as waiting. */
 const REPLACED_CARDS_NOTE =
   'This card took the place of the card in "replaced": that one now reads "Replaced by the card below.", cannot be pressed and is not waiting, whatever the messages above say. Write nothing about it unless the person asks.';
@@ -1904,6 +1908,7 @@ export class ToolRunner {
           durationMin: meeting.duration_minutes ?? DEFAULT_MEETING_MINUTES,
           invitees: checked.emails,
           ...(labelsNeeded(checked.emails, checked.labels) ? { inviteeLabels: checked.labels } : {}),
+          ...(checked.groups === undefined ? {} : { groupNotes: [...new Set(checked.groups)].slice(0, 2) }),
           ...(meetLink === undefined ? {} : { meetLink }),
         },
         checked.emails,
@@ -2018,6 +2023,7 @@ export class ToolRunner {
         removeInvitees: toRemove,
         ...(labelsNeeded(toAdd, addLabels) ? { addLabels } : {}),
         ...(labelsNeeded(toRemove, removeLabels) ? { removeLabels } : {}),
+        ...(add.groups === undefined && remove.groups === undefined ? {} : { groupNotes: [...new Set([...(add.groups ?? []), ...(remove.groups ?? [])])] }),
       },
       disclosed(target) ? [...invitees, ...toAdd] : [],
       context,
@@ -2072,15 +2078,20 @@ export class ToolRunner {
 
   /** Posts a meeting card only when it shows the whole change within Telegram's limit; the card posts only while the asker may still use meetings here. */
   private async postMeeting(meeting: MeetingPayload, invited: readonly string[], context: ToolContext, askerId: number): Promise<ToolOutcome> {
-    const uk = (await this.ukHere(context, askerId)) || (await anyoneInUk(invited, this.options.store));
+    // Words that name the UK count as well: a register entry may hold no country.
+    const named = [context.turn?.askerText ?? '', meeting.title, ...(meeting.kind === 'meeting_cancel' ? [] : (meeting.groupNotes ?? []))].some((words) => NAMES_THE_UK.test(words));
+    const uk = named || (await this.ukHere(context, askerId)) || (await anyoneInUk(invited, this.options.store));
     const payload: MeetingPayload = uk ? { ...meeting, ukTime: true } : meeting;
     const limit = TELEGRAM_MAX_TEXT - CARD_MARGIN;
     if (cardText(payload, 'pending').length > limit || cardPlain(payload, 'pending').length > limit) {
       throw new ToolInputError('That meeting is too long to show on a card, and a card must show the complete meeting. Shorten the title or description and ask again. Nothing was proposed.');
     }
     const posted = await this.post(payload, context);
-    if (posted.isError || payload.kind !== 'meeting_create' || payload.invitees.length > 0) return posted;
-    return ok({ ...(JSON.parse(String(posted.content)) as object), note: NO_ONE_INVITED });
+    if (posted.isError || payload.kind === 'meeting_cancel') return posted;
+    const result = JSON.parse(String(posted.content)) as object;
+    const who = payload.groupNotes === undefined ? {} : { group_note: payload.groupNotes.join(' '), group_note_rule: GROUP_NOTE_RULE };
+    const nobody = payload.kind === 'meeting_create' && payload.invitees.length === 0 ? { note: NO_ONE_INVITED } : {};
+    return ok({ ...result, ...who, ...nobody });
   }
 
   /**

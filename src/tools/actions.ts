@@ -8,7 +8,7 @@ import { WRITABLE_PROPERTY_TYPES } from '../notion/types';
 import { MAX_LABEL_NAME_CHARS, MAX_MEETING_DESCRIPTION_CHARS, MAX_MEETING_INVITEES, MAX_MEETING_TITLE_CHARS, MAX_MEETING_MINUTES, MIN_MEETING_MINUTES, MAX_LABELS, MAX_POLL_OPTION_CHARS, MAX_POLL_OPTIONS, MAX_POLL_QUESTION_CHARS, MAX_REMINDER_TEXT_CHARS, MAX_BATCH_CARD_STEPS, MAX_IDEA_SUMMARY_CHARS, MAX_IDEA_TITLE_CHARS, MAX_TITLE_CHARS, MIN_POLL_OPTIONS, REMINDER_REPEATS } from './definitions';
 import { safeUrl } from '../reminders/html';
 import { htmlToPlain } from '../format/html';
-import { escapeHtml, singleLine, textBlock, truncate } from '../text';
+import { escapeHtml, singleLine, textBlock } from '../text';
 import {
   dayLabel,
   issueDoneLines,
@@ -297,6 +297,8 @@ export const payloadSchema = z.discriminatedUnion('kind', [
     invitees: z.array(z.string().min(1)).max(MAX_MEETING_INVITEES),
     /** What the card shows for each invitee, in the same order: a register name, or "Name (email)" for leadership in a private chat. Absent on cards of addresses alone, and on cards posted before names; the press reads only the emails. */
     inviteeLabels: z.array(z.string().min(1)).max(MAX_MEETING_INVITEES).optional(),
+    /** Who each leadership group named among the invitees stands for, as the card says it. */
+    groupNotes: z.array(z.string().min(1)).max(2).optional(),
     /** A Meet room that already exists, as `normalMeetLink` writes it. Absent when Rais creates one. */
     meetLink: z.string().refine((link) => normalMeetLink(link) === link).optional(),
   }).superRefine(checkInviteeLabels),
@@ -324,6 +326,8 @@ export const payloadSchema = z.discriminatedUnion('kind', [
     /** What the card shows for each email to add or remove, as `inviteeLabels` of a new meeting. */
     addLabels: z.array(z.string().min(1)).max(MAX_MEETING_INVITEES).optional(),
     removeLabels: z.array(z.string().min(1)).max(MAX_MEETING_INVITEES).optional(),
+    /** As `groupNotes` of a new meeting, for the groups added or removed. */
+    groupNotes: z.array(z.string().min(1)).max(4).optional(),
   }).superRefine(checkInviteeLabels),
   z.object({
     kind: z.literal('meeting_cancel'),
@@ -733,6 +737,7 @@ function cardParts(payload: ActionPayload, today?: string, page?: BatchPage): Ca
           [
             meetingWhen(payload),
             payload.invitees.length === 0 ? 'No one is invited.' : `Invitees: ${inviteeList(payload.invitees, payload.inviteeLabels)}`,
+            ...(payload.groupNotes ?? []),
             ...(payload.meetLink === undefined ? [] : [`Meet link: ${payload.meetLink}`, "The room's host decides who gets in."]),
           ].join('\n'),
         ),
@@ -745,6 +750,7 @@ function cardParts(payload: ActionPayload, today?: string, page?: BatchPage): Ca
       if (payload.newDurationMin !== undefined) rows.push(`Duration: ${payload.durationMin} → ${payload.newDurationMin} minutes`);
       if (payload.addInvitees.length > 0) rows.push(`Add: ${inviteeList(payload.addInvitees, payload.addLabels)}`);
       if (payload.removeInvitees.length > 0) rows.push(`Remove: ${inviteeList(payload.removeInvitees, payload.removeLabels)}`);
+      rows.push(...(payload.groupNotes ?? []));
       return { header: 'Change a meeting', issue: escapeHtml(singleLine(payload.title)), detail: escapeHtml(rows.join('\n')), block: null };
     }
     case 'meeting_cancel':
@@ -869,9 +875,6 @@ function resultTarget(payload: ActionPayload): string {
   }
 }
 
-/** The most of an added text the done line of a Notion card repeats. */
-const MAX_ADDED_ON_RESULT = 300;
-
 /** The one- or few-line past-tense result a resolved card shows in place of the card. */
 export function cardResultText(
   payload: ActionPayload,
@@ -936,8 +939,7 @@ export function cardResultText(
     case 'notion_create_page':
       return `Created Notion page "${escapeHtml(singleLine(payload.title))}".`;
     case 'notion_append':
-      // The done line says what was added: without it the next question reads the line on the page as one still to be added.
-      return `Added text to Notion page "${escapeHtml(singleLine(payload.targetTitle))}".\n${escapeHtml(truncate(payload.text, MAX_ADDED_ON_RESULT))}`;
+      return `Added text to Notion page "${escapeHtml(singleLine(payload.targetTitle))}".`;
     case 'notion_update_property':
       return `Changed ${escapeHtml(singleLine(payload.property))} on Notion page "${escapeHtml(singleLine(payload.targetTitle))}".`;
     case 'create_poll':

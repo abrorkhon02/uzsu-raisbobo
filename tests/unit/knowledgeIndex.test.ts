@@ -256,6 +256,12 @@ describe('the excerpt of a long page', () => {
     expect(found.length).toBeLessThanOrEqual(MAX_EXCERPT_CHARS);
   });
 
+  it('holds an added list line as the page shows it, without its marker', () => {
+    const built = handbook(WITH_CUPS);
+    built.noteAdded('handbook', '- Bring paper cups.', new Date('2026-11-08T12:00:00Z'));
+    expect(excerpt(built, QUESTION)).toContain('…\nBring paper cups.');
+  });
+
   it.each([
     ['six days old', '2026-11-14T12:00:00Z', true],
     ['seven days old', '2026-11-15T12:00:00Z', false],

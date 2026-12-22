@@ -66,6 +66,21 @@ describe('member tool boundary (invariant 2)', () => {
     expect(h.tg.textsTo(TG.member.id)).toEqual(['Nothing I can use.']);
   });
 
+  it('tells a member that no mailbox is open to them, and an exec reader in a members group that this is a group', async () => {
+    const mailbox = aMailbox({ label: 'IT', readers: [TG.bek.id] });
+    const h = await memberHarness({ mail: new Map([['IT', [TG.bek.id]]]) }, { mailboxes: [mailbox], mailClientFor: () => new FakeMailClient() });
+    const note = (): string[] =>
+      (h.model.requests.at(-1)!.messages[0]!.content as { text?: string }[]).flatMap((block) => (block.text?.startsWith('Mail:') ? [block.text] : []));
+
+    h.model.script(text('ok'));
+    await h.send(privateText(TG.member, 'check my mail about the embassy event'));
+    expect(note()).toEqual(['Mail: no UzSU mailbox is open to this person, here or in any other chat. When mail is asked for, give that as the reason and never send them to a private chat; this is one already.']);
+
+    h.model.script(text('ok'));
+    await h.send(groupText(TG.bek, DE_MEMBERS, `${BOT_MENTION} any mail for me?`));
+    expect(note()).toEqual(["Mail: this is a group chat, where mail is never read. When mail is asked for, give that as the reason: you read this person's mail only in their private chat with you."]);
+  });
+
   it('runs at most three tool calls of one response and answers the rest with a limit notice', async () => {
     const h = await memberHarness();
     h.model.script(

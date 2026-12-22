@@ -8,7 +8,7 @@ import { line, memberCappedLine } from './copy';
 import { logError, type Logger } from './logger';
 import { transcript, type ChatMemory, type ContextLine, type RecalledMessage, type WindowKey } from './memory/chatMemory';
 import { ContextBrief } from './memory/contextBrief';
-import type { MailAccess } from './mail/access';
+import type { MailAccess, MailChat } from './mail/access';
 import type { ModelClient } from './model/client';
 import { usageCost, webSearchRequests } from './model/cost';
 import { fileBlock, type AttachedFile } from './model/files';
@@ -17,7 +17,7 @@ import { DETAILS_MARKER } from './format/html';
 import { normalizeTurnUrl } from './format/links';
 import { REACTIONS, takeReaction, type Reaction } from './format/reactions';
 import { takeSources } from './format/sources';
-import { BRIEF_BLOCK, currentMessageLabel, HISTORY_NOTICE, memberMessageLabel, memberPreamble, preamble, NO_MAILBOX_BLOCK, NOT_DONE_PREFIX, PAGES_BLOCK, RECALL_BLOCK, RECENT_BLOCK, ROSTER_BLOCK, countryNote, newestCardBlock } from './model/prompt';
+import { BRIEF_BLOCK, currentMessageLabel, HISTORY_NOTICE, memberMessageLabel, memberPreamble, preamble, mailNote, NOT_DONE_PREFIX, PAGES_BLOCK, RECALL_BLOCK, RECENT_BLOCK, ROSTER_BLOCK, countryNote, newestCardBlock } from './model/prompt';
 import { languageOf } from './language';
 import { claimsCard, NO_CARD_POSTED, speaksOfCards, withoutCardClaims } from './model/cardClaims';
 import { takesBack } from './services/corrections';
@@ -331,7 +331,7 @@ export class Assistant {
       ...(question.reactions === undefined ? {} : { reactions: question.reactions }),
       files: question.files ?? [],
       preamble: preamble(berlinDate(now), berlinClockLabel(now), asker.name, this.options.random),
-      ...(!followUp && this.options.mail && mailboxes.length === 0 && question.context.chat.type === 'private' ? { mailNote: NO_MAILBOX_BLOCK } : {}),
+      ...(followUp ? {} : await this.mailWord(userId, question.context.chat)),
       messageLabel: currentMessageLabel(asker.name),
       userId,
       pool: 'exec',
@@ -428,6 +428,7 @@ export class Assistant {
       ...(question.reactions === undefined ? {} : { reactions: question.reactions }),
       files: question.files ?? [],
       preamble: memberPreamble(berlinDate(now), berlinClockLabel(now), this.options.random),
+      ...(followUp ? {} : await this.mailWord(userId, question.context.chat)),
       messageLabel: memberMessageLabel(),
       userId,
       pool: 'member',
@@ -445,6 +446,13 @@ export class Assistant {
       },
       live: question.live,
     });
+  }
+
+  /** The mail note of a turn, for every tier; nothing while mail is not configured. */
+  private async mailWord(userId: number, chat: MailChat): Promise<{ mailNote?: string }> {
+    if (!this.options.mail) return {};
+    const readable = await this.options.mail.mailboxesFor(userId, { id: userId, type: 'private' });
+    return { mailNote: mailNote(chat.type === 'private', readable.map((mailbox) => mailbox.label)) };
   }
 
   private async officerLinked(userId: number): Promise<boolean> {

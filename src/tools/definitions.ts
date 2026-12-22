@@ -1385,7 +1385,7 @@ export const REMINDER_TOOLS: Anthropic.Tool[] = [
 
 /** How a meeting invitee may be given, shared by create_meeting and update_meeting. */
 const INVITEE_ENTRY =
-  'Each entry is an email address, a full name from the people register, a Telegram @username, "me" for the person asking, "group:UK leadership" or "group:DE leadership" for that branch\'s leadership and the chairperson, "chat:this" for the members of this group chat, or "chat:<chat title>" for a chat the person is in. Rais finds the emails in the register; a name that matches several people, nobody, or someone without an email refuses the whole list and names the problem, so ask the person with the reason the tool gives.';
+  'Each entry is an email address, a full name from the people register, a Telegram @username, "me" for the person asking, "group:UK leadership" or "group:DE leadership" for that branch\'s leadership and the chairperson (pass it as it stands when they name the group, never the people you take to be in it), "chat:this" for the members of this group chat, or "chat:<chat title>" for a chat the person is in. Rais finds the emails in the register; a name that matches several people, nobody, or someone without an email refuses the whole list and names the problem, so ask the person with the reason the tool gives.';
 
 /**
  * Meetings in Google Calendar, every tier, offered only while the calendar is on. Rais is the organizer of each one. A

@@ -28,6 +28,8 @@ export const MAX_EXCERPT_CHARS = 600;
 export const ADDED_LINE_DAYS = 7;
 /** The most of an excerpt those added lines take. */
 const MAX_ADDED_EXCERPT_CHARS = 300;
+/** The marker of a heading or list line of an added text. */
+const BLOCK_MARKER = /^(?:#{1,3}|[-*]|\d+\.) /;
 /** A match in the title counts this many times a match in the text. */
 export const TITLE_WEIGHT = 3;
 /** A page whose whole title appears in the query gains this factor of its score, as far as the title's rarest word weighs against the query's rarest. */
@@ -212,7 +214,8 @@ export class KnowledgeIndex {
     const recent = (this.added.get(page.id) ?? [])
       .filter((entry) => entry.at.getTime() > oldest)
       // Only what still stands on the page: a line somebody removed in Notion is not brought back.
-      .map((entry) => entry.text.split('\n').map((line) => line.trim()).filter((line) => line !== '' && page.text.includes(line)))
+      // A heading or list marker makes the block's type in Notion, so the page text holds the line without it.
+      .map((entry) => entry.text.split('\n').map((line) => line.trim().replace(BLOCK_MARKER, '')).filter((line) => line !== '' && page.text.includes(line)))
       .filter((lines) => lines.some(matches))
       .flat();
     const whole = excerptAround(page.text, terms, MAX_EXCERPT_CHARS, weight);

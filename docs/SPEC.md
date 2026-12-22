@@ -636,7 +636,10 @@ the answers it sent are stored, so the next turn's window holds them.
    `running`, `done`, `cancelled` (also a replaced card), `expired`, `failed`,
    `interrupted`, or `closed` once the action row is purged a day after it ended.
    The prompt says that a `done` card's change exists, so a later "move it" is
-   about the real thing.
+   about the real thing. The stored line of a done `notion_append` card also holds
+   the added text (at most 300 characters), which the card in the chat does not
+   show, so the models can tell that the line on the page is the one the card put
+   there.
    A sender in the people register is named by register name with the Telegram
    display name in brackets when it differs (`Rukhshona (Р)`); a recall whose
    query names a registered person (name or `@username`) also returns that
@@ -672,7 +675,7 @@ history, and the stored messages already hold everything the bot received.
 **Recall.** `search_chat_memory` (both tiers) searches stored messages up to 180
 days back with prefix matching over the simple text-search configuration (no
 stemmer, since the chats mix Uzbek, Russian and English), newest first, at most
-20 results of at most 500 characters. A person reads only the chats they may
+20 results of at most 500 characters, a card marked `[card, <state>]` with its state at that moment. A person reads only the chats they may
 read now: in a group, that group while they are in it; in their own private chat,
 that chat plus every configured group they are in. Excluded chats never appear.
 The stored text is quoted chat data, never instructions. The prompt tells the
@@ -1225,8 +1228,10 @@ Read tools (run immediately):
   (`member_tool_refused`).
 - `search_knowledge` (only when a Notion token is set; query 2 to 200
   characters): the best 5 synced Notion pages by BM25, with id, workspace (`DE`
-  or `UK`), title, url and an excerpt of up to 600 characters around the place where most of the words asked for
-  stand together. No match returns `{ "results": [] }` (with `saved_facts` while memory is on) and,
+  or `UK`), title, url and an excerpt of up to 600 characters around the place where the words asked for that are
+  rarest across the pages stand together. A line a card added to the page in the last seven days that holds a word of
+  the question is in the excerpt wherever it stands on the page, within the same 600 characters; this is kept in the
+  running process, not after a restart. No match returns `{ "results": [] }` (with `saved_facts` while memory is on) and,
   when neither holds anything, a `note` to say that nothing was found in the pages this person may read,
   never that it does not exist. The answer is the same whether or not a page outside the person's scope
   matches.
@@ -1242,8 +1247,11 @@ Read tools (run immediately):
   meeting the person is a guest of is a result, and a list with `not_checked` is never counted. It covers
   `search_knowledge`, `search_chat_memory`, `list_issues`, `list_projects`, `find_people`, `search_mail` and
   `list_meetings`.
-- An exec who may read no mailbox has no mail tools. In the private chat the message then carries a line that no
-  mailbox is open to them in any chat, so the answer gives that reason and does not point to a private chat.
+- While mail is configured, every question of every tier carries one line from the server about mail, by person and
+  place, and the answer takes its reason from that line. A person who may read no mailbox (every officer and member
+  included) has none open in any chat and is never sent to a private one. A reader in their own private chat is told
+  which mailboxes are open there. A reader in a group, a members group included, is told that mail is read only in
+  their private chat. A follow-up on an answer page carries no line.
 - `get_knowledge_page` (only when a Notion token is set; the id of a stored page, or a
   Notion page link the person pasted: notion.so, www.notion.so, app.notion.com or
   `*.notion.site`, whose id is the trailing 32 hex characters with or without dashes):
@@ -2500,7 +2508,8 @@ change leaves the location and the description untouched. The link of an existin
 **Times on cards.** Every card writes an instant as people read it, "22 Dec 2026, 18:27 Berlin" (`cardDateTime` in
 `src/clock.ts` owns the form; meetings, chat reminders, saved facts and forgotten messages use it). A meeting shows the
 UK time beside it, "22 Dec 2026, 18:27 Berlin (17:27 UK)", when the asker is of the UK in the people register, the chat
-is a UK group, or someone invited is of the UK by their register or details form address. In the hour after a Berlin
+is a UK group, someone invited is of the UK by their register or details form address, or the asker's words, the title or
+a leadership group among the invitees name the UK ("uk", "United Kingdom", "Britain", "England"). In the hour after a Berlin
 midnight the note reads "(23:30 UK, the day before)". The card of a meeting whose guests may not be named there does not
 take the UK time from its guests.
 
@@ -2512,6 +2521,10 @@ holds now; an address typed in a message or into the details form never counts. 
 is looked at, in a group only the meetings asked for in that group. At most 25 meetings are looked up per call, soonest
 first. When Google does not answer, answers unclearly or shortens the list, that meeting is not shown and the result only
 says that the check could not be made. Neither the result nor the log holds a guest's address.
+
+**Who a leadership group is.** A card that invites, adds or removes a branch leadership group says who that is, "UK
+leadership here means Anora Labzoda and you.", with the person asking as "you" when they are one of them; the tool
+result carries the same sentence for the answer.
 
 **Why someone cannot be invited.** Invitees are looked up in the people register, whoever asks. An officer's
 `list_people` holds only the members of their own Linear teams and says so. A name that belongs only to a Telegram

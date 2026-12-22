@@ -195,17 +195,21 @@ describe('notion_append', () => {
 
     h.model.script(text('ok'));
     await h.send(privateText(TG.amina, 'what food for the spring event sign-ups, and cups?'));
-    expect(JSON.stringify(h.model.requests.at(-1)!.messages[0]!.content)).toContain('…\\nBring paper cups.');
+    const looked = JSON.parse((h.model.requests.at(-1)!.messages[0]!.content as { type: string; text?: string }[])
+      .find((block) => block.text?.startsWith('UzSU pages that may answer'))!.text!.split('\n').at(-1)!) as { results: { excerpt: string }[] };
+    expect(looked.results[0]!.excerpt.endsWith('\n…\nBring paper cups.')).toBe(true);
   });
 
   it('tells the next question that the pressed card ran and what it added', async () => {
     const { h } = await world();
     await ask(h, 'notion_append', { page: 'page-de', text: 'Bring water.' });
-    await h.press(TG.amina, lastCard(h), DO_IT);
+    const card = lastCard(h);
+    await h.press(TG.amina, card, DO_IT);
+    expect(h.tg.message(card.chatId, card.messageId).text).toBe('Added text to Notion page "Spring event".');
 
     h.model.script(text('ok'));
     await h.send(privateText(TG.amina, 'is it on the page now?'));
-    expect(contextOf(h.model.requests.at(-1)!).recent.join('\n')).toContain(`${chatLine('RaisBobo (bot)', '[card, done] Added text to Notion page "Spring event".')}\nBring water.`);
+    expect(contextOf(h.model.requests.at(-1)!).recent.join('\n')).toContain(`${chatLine('RaisBobo (bot)', '[card, done] Added text to Notion page "Spring event".')}\nThe text added: Bring water.`);
   });
 
   it('appends to a UK page with the UK client only', async () => {
@@ -550,7 +554,7 @@ describe('after a write', () => {
     await h.press(TG.amina, card, DO_IT);
 
     expect(de.writes).toHaveLength(1);
-    expect(h.tg.message(card.chatId, card.messageId).text).toBe(`Added text to Notion page "Spring event".\n${SECRET}`);
+    expect(h.tg.message(card.chatId, card.messageId).text).toBe('Added text to Notion page "Spring event".');
     expect(h.tg.message(card.chatId, card.messageId).buttons).toEqual([{ text: 'Open page', url: 'https://www.notion.so/page-de' }]);
     const failures = h.logs.map((line) => JSON.parse(line) as Record<string, unknown>).filter((line) => line.msg === 'notion_refresh_failed');
     expect(failures).toMatchObject([{ level: 50, err: { name: 'NotionError', status: 404, code: 'object_not_found' } }]);

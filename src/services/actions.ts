@@ -113,6 +113,16 @@ const redactEmails = (text: string): string => text.replace(EMAIL_IN_TEXT, '[ema
 /** What memory keeps of an invite card's later text: addresses redacted, as in the first post. */
 const inviteMemoryText = (payload: ActionPayload, text: string): string => (payload.kind === 'linear_invite' ? redactEmails(text) : text);
 
+/** The most of an added text the memory of a done Notion card repeats. */
+const MAX_ADDED_IN_MEMORY = 300;
+
+/**
+ * What memory keeps of a finished card's line. A done Notion addition also says what was added, which the line the
+ * person sees does not: without it the next question takes the line on the page for one still to be added.
+ */
+const resultMemoryText = (payload: ActionPayload, state: CardState, shown: string): string =>
+  inviteMemoryText(payload, state === 'done' && payload.kind === 'notion_append' ? `${shown}\nThe text added: ${truncate(payload.text, MAX_ADDED_IN_MEMORY)}` : shown);
+
 /** A change of a stopped run without an audit row: its step on a batch card, and the ids of a new issue or comment. */
 interface UnloggedChange {
   step?: number;
@@ -252,7 +262,7 @@ export interface ActionServiceOptions {
   /** The Notion client of each workspace; a Notion card runs only with the client of its workspace. */
   notionSources?: readonly KnowledgeSource[];
   /** The search index a written Notion page is reloaded into; the stored row is refreshed either way. */
-  knowledge?: Pick<KnowledgeIndex, 'load' | 'page'>;
+  knowledge?: Pick<KnowledgeIndex, 'load' | 'page' | 'noteAdded'>;
   /** Our own Telegram chats: t.me links to them stay clickable on a card. */
   linkTargets?: TelegramTargets;
   /** The Linear teams of officers; absent, no officer card is proposed or run. */
@@ -1456,10 +1466,10 @@ export class ActionService {
     const replyMarkup = links.length === 0 ? undefined : { reply_markup: resultKeyboard(links) };
     try {
       const shown = await editHtmlMessage(this.options.api, this.options.logger, row.chatId, row.cardMessageId, card.html, card.plain, replyMarkup);
-      await this.options.memory?.recordEdit(row.chatId, row.cardMessageId, inviteMemoryText(payload, shown));
+      await this.options.memory?.recordEdit(row.chatId, row.cardMessageId, resultMemoryText(payload, state, shown));
     } catch (error) {
       // Whatever Telegram did with the edit, the conversation the model reads holds the outcome in the card's place.
-      await this.options.memory?.recordEdit(row.chatId, row.cardMessageId, inviteMemoryText(payload, card.plain));
+      await this.options.memory?.recordEdit(row.chatId, row.cardMessageId, resultMemoryText(payload, state, card.plain));
       if (notModified(error)) return;
       logError(this.options.logger, error, 'card_edit_failed');
       try {

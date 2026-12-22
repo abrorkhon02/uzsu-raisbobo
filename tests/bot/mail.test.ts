@@ -203,3 +203,30 @@ describe('a leader who may read no mailbox', () => {
     expect(toolNames()).toContain('search_mail');
   });
 });
+
+describe('what the model is told about mail, by person and place', () => {
+  const askedOnce = async (update: Parameters<Harness['send']>[0]): Promise<string[]> => {
+    h.model.script(text('ok'));
+    await h.send(update);
+    const content = h.model.requests.at(-1)!.messages[0]!.content as { type: string; text?: string }[];
+    return content.flatMap((block) => (block.text?.startsWith('Mail:') ? [block.text] : []));
+  };
+
+  it('tells a reader in their private chat which mailboxes are open there', async () => {
+    expect(await askedOnce(privateText(TG.amina, 'check the mails about the embassy event'))).toEqual([
+      "Mail: this is the person's own private chat with you and their mailboxes are open here: IT. search_mail and get_mail read them now; never say that mail needs another chat.",
+    ]);
+  });
+
+  it('tells a reader in a group that this is a group and their mail is read in private', async () => {
+    expect(await askedOnce(groupText(TG.amina, GROUP_ID, `${BOT_MENTION} any mail for me?`))).toEqual([
+      "Mail: this is a group chat, where mail is never read. When mail is asked for, give that as the reason: you read this person's mail only in their private chat with you.",
+    ]);
+  });
+
+  it('tells a person with no mailbox so in a group too, with no chat to send them to', async () => {
+    expect(await askedOnce(groupText(TG.bek, GROUP_ID, `${BOT_MENTION} any mail for me?`))).toEqual([
+      'Mail: no UzSU mailbox is open to this person, here or in any other chat. When mail is asked for, give that as the reason and never send them to a private chat; no chat opens it.',
+    ]);
+  });
+});

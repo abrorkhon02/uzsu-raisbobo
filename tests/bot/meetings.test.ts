@@ -1152,10 +1152,44 @@ describe('invitees by name', () => {
     );
     const result = await askInGroup(r.h, TG.amina, UK_LEADERS, 'create_meeting', { title: 'Leads', start: START, invitees: ['group:UK leadership'] });
 
-    expect(parsed(result)).toEqual({ status: 'awaiting_confirmation' });
-    expect(r.h.tg.cardsIn(UK_LEADERS).at(-1)!.text).toContain('Invitees: Lola, Timur, Zarina');
+    expect(parsed(result)).toEqual({
+      status: 'awaiting_confirmation',
+      group_note: 'UK leadership here means Lola, Timur and Zarina.',
+      group_note_rule: 'Say "group_note" to the person as written, so they know who is invited; name nobody else as part of that group.',
+    });
+    expect(r.h.tg.cardsIn(UK_LEADERS).at(-1)!.text).toContain('Invitees: Lola, Timur, Zarina\nUK leadership here means Lola, Timur and Zarina.');
     await r.h.press(TG.amina, r.h.tg.cardsIn(UK_LEADERS).at(-1)!, DO_IT);
     expect((await attendeesOfOnlyMeeting(r)).sort()).toEqual(['lola@example.org', 'timur@example.org', 'zarina@example.org']);
+  });
+
+  it('says who a leadership group is with the person asking as "you", on the card and in the result', async () => {
+    const r = await rig();
+    await seedPeople(r.h);
+    await person(r.h, 'Anora Example', { email: 'anora@example.org', country: 'UK' });
+    await r.h.rawStore.replaceStructureRoles(
+      'UK',
+      [
+        { name: 'Amina', branch: 'UK', team: 'leadership', role: 'Head', level: 'branch-leadership', toConfirm: false },
+        { name: 'Anora Example', branch: 'Global', team: 'leadership', role: 'Chair', level: 'chairperson', toConfirm: false },
+      ],
+      r.h.now.value,
+      r.h.now.value,
+    );
+    const result = await askInGroup(r.h, TG.amina, UK_LEADERS, 'create_meeting', { title: 'Leads', start: START, invitees: ['group:UK leadership'] });
+
+    expect(parsed(result)).toMatchObject({ group_note: 'UK leadership here means Anora Example and you.' });
+    expect(r.h.tg.cardsIn(UK_LEADERS).at(-1)!.text).toContain('\nUK leadership here means Anora Example and you.');
+  });
+
+  it.each([
+    ['the words name the UK', 'set up a call with the uk people', 'Planning', '9 Nov 2026, 10:00 Berlin (09:00 UK)'],
+    ['the title names the UK', 'set up a call', 'UK plans', '9 Nov 2026, 10:00 Berlin (09:00 UK)'],
+    ['nothing names the UK', 'set up a call about Ukraine', 'Planning', '9 Nov 2026, 10:00 Berlin ·'],
+  ])('shows the UK time beside Berlin when %s, with no register entry of the UK', async (_case, words, title, shown) => {
+    const r = await rig();
+    r.h.model.script(tool('create_meeting', { title, start: START }), text('On it.'));
+    await r.h.send(privateText(TG.amina, words));
+    expect(lastCard(r.h, TG.amina).text).toContain(shown);
   });
 
   it('invites the current members of this chat from the stored membership rows, not those who left', async () => {
@@ -1247,7 +1281,7 @@ describe('invitees by name', () => {
     await r.h.rawStore.replaceStructureRoles('UK', [{ name: 'Nodira Example', branch: 'Global', team: 'leadership', role: 'Chair', level: 'chairperson', toConfirm: false }], r.h.now.value, r.h.now.value);
     const result = await askInGroup(r.h, TG.amina, GROUP_ID, 'create_meeting', { title: 'Leads', start: START, invitees: ['group:DE leadership'] });
 
-    expect(parsed(result)).toEqual({ status: 'awaiting_confirmation' });
+    expect(parsed(result)).toMatchObject({ group_note: 'DE leadership here means Nodira Example and Rustam Example.' });
     await r.h.press(TG.amina, r.h.tg.cardsIn(GROUP_ID).at(-1)!, DO_IT);
     expect((await attendeesOfOnlyMeeting(r)).sort()).toEqual(['nodira@example.org', 'rustam@example.org']);
   });

@@ -130,7 +130,7 @@ export interface InviteeContext extends NamedChatContext {
 export type InviteeStore = Pick<Store, 'listMemberDetails' | 'findRegisterPeople' | 'findRegisterPersonByContact' | 'listStructureRoles' | 'listGroupMemberships' | 'chatTitles'>;
 
 /** The emails to invite with the label each shows on the card, or every problem in plain words, never an email. */
-export type InviteeResolution = { ok: true; emails: string[]; labels: string[] } | { ok: false; problems: string[]; addressesOnly: boolean };
+export type InviteeResolution = { ok: true; emails: string[]; labels: string[]; groups?: string[] } | { ok: false; problems: string[]; addressesOnly: boolean };
 
 /** Register entries read at most per resolution; reaching it refuses instead of matching a cut-off register. */
 export const INVITEE_REGISTER_SCAN = 5000;
@@ -146,6 +146,8 @@ export async function resolveInvitees(raw: readonly string[], context: InviteeCo
   let addressesOnly = true;
   const emails: string[] = [];
   const labels: string[] = [];
+  /** Who each leadership group named stands for, one sentence per group. */
+  const groups: string[] = [];
   /** By lowercased email: its place in the lists and the people it was added for, none when it was given as an address. */
   const seen = new Map<string, { index: number; people: KnownPerson[] }>();
   const add = (email: string, people: readonly KnownPerson[]): void => {
@@ -255,18 +257,22 @@ export async function resolveInvitees(raw: readonly string[], context: InviteeCo
         continue;
       }
       const registerOnly = knownPeople(entries.filter(nameable), new Map());
+      const members: KnownPerson[] = [];
       for (const role of roles) {
         const asked = `${group}: ${role.name}`;
         const linked = role.registerPersonId === null ? undefined : people.find((person) => person.entry?.id === role.registerPersonId);
         // A role holder found by name alone is taken from the register only: a form must not hand anyone a role's invitation.
         const person = linked ?? single(asked, matchByName(role.name, registerOnly, role.branch));
-        if (person !== null) await invite(asked, person);
+        if (person === null) continue;
+        if (!members.some((other) => samePerson(person, other))) members.push(person);
+        await invite(asked, person);
       }
+      if (members.length > 0) groups.push(groupSentence(entry.branch, members, context.askerTelegramId));
     } else {
       await chatMembers(entry.chat);
     }
   }
-  return problems.length > 0 ? { ok: false, problems, addressesOnly } : { ok: true, emails, labels };
+  return problems.length > 0 ? { ok: false, problems, addressesOnly } : { ok: true, emails, labels, ...(groups.length === 0 ? {} : { groups }) };
 
   /** Invites the current members of the chat named, when it is this chat or one the asker is a member of. */
   async function chatMembers(chat: string): Promise<void> {
@@ -289,6 +295,14 @@ export async function resolveInvitees(raw: readonly string[], context: InviteeCo
     for (const person of roster.people) await invite(`${asked}: ${person.name}`, person);
     if (roster.notInRegister > 0) refuse(`"${asked}": ${roster.notInRegister} ${roster.notInRegister === 1 ? 'member is' : 'members are'} not in the people register.`);
   }
+}
+
+/** Who a leadership group stands for, with the person asking as "you", so nobody takes the group for more people. */
+function groupSentence(branch: 'DE' | 'UK', members: readonly KnownPerson[], askerTelegramId: number): string {
+  const names = members.filter((person) => person.account !== askerTelegramId).map(cardName);
+  if (names.length < members.length) names.push('you');
+  const last = names.pop()!;
+  return `${branch} leadership here means ${names.length === 0 ? last : `${names.join(', ')} and ${last}`}.`;
 }
 
 /** The name a card shows, with what the asker cannot know from it: that nobody confirmed it, or whom the register holds. */
