@@ -424,7 +424,6 @@ describe('status round access', () => {
     expect(allowed.is_error).toBeUndefined();
     const result = JSON.parse(allowed.content) as RoundResult;
     expect(result.asked.map((entry) => [entry.name, entry.topic, entry.issues])).toEqual([['Amina', 'Operations', ['OPS-12']]]);
-    expect(JSON.stringify(target.model.requests[0]!.system)).toContain('Status rounds:');
     const toolNames = ((target.model.requests[0]!.tools ?? []) as { name?: string }[]).map((entry) => entry.name);
     expect(toolNames).toEqual(expect.arrayContaining(['status_round', 'status_round_report']));
   });

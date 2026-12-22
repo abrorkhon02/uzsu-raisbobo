@@ -2,7 +2,7 @@ import { afterAll, describe, expect, it } from 'vitest';
 import type { AccessRegister } from '../../src/accessRegister';
 import { TOOL_LIMIT_NOTICE } from '../../src/assistant';
 import { KnowledgeIndex } from '../../src/knowledge/index';
-import { MEMBER_TOOL_REFUSAL, OFFICER_TOOL_REFUSAL, OFFICER_UNLINKED } from '../../src/tools/runner';
+import { MEMBER_TOOL_REFUSAL, OFFICER_TOOL_REFUSAL } from '../../src/tools/runner';
 import { aMailbox, FakeMailClient } from '../helpers/fakeMail';
 import { knowledgePage } from '../helpers/fakeNotion';
 import { text, tool, tools } from '../helpers/fakeModel';
@@ -109,7 +109,7 @@ describe('member tool boundary (invariant 2)', () => {
 
     const request = h.model.requests[0]!;
     expect(request.max_tokens).toBe(400);
-    expect(((request.tools ?? []) as { name: string }[]).map((entry) => entry.name)).toEqual(['search_knowledge', 'search_chat_memory', 'open_chat_file', 'ask_chat_history', 'summarize_chat', 'forget_message', 'set_reminder', 'list_reminders', 'cancel_reminder', 'propose_idea', 'whats_new', 'read_google_file']);
+    expect(((request.tools ?? []) as { name: string }[]).map((entry) => entry.name)).toEqual(['search_knowledge', 'search_chat_memory', 'open_chat_file', 'ask_chat_history', 'summarize_chat', 'load_tools', 'forget_message', 'set_reminder', 'list_reminders', 'cancel_reminder', 'propose_idea', 'whats_new', 'read_google_file']);
     expect(request.model).not.toBe('');
     const exec = await memberHarness();
     exec.model.script(text('Full answer.'));
@@ -364,7 +364,7 @@ describe('in-chat access and officers', () => {
 
     expect(h.tg.textsTo(DE_MEMBERS)).toEqual(['Group member answer.']);
     expect(h.model.requests).toHaveLength(1);
-    expect(toolNames(h, 0)).toEqual(['search_knowledge', 'search_chat_memory', 'open_chat_file', 'ask_chat_history', 'summarize_chat', 'forget_message', 'set_reminder', 'list_reminders', 'cancel_reminder', 'propose_idea', 'whats_new', 'read_google_file']);
+    expect(toolNames(h, 0)).toEqual(['search_knowledge', 'search_chat_memory', 'open_chat_file', 'ask_chat_history', 'summarize_chat', 'load_tools', 'forget_message', 'set_reminder', 'list_reminders', 'cancel_reminder', 'propose_idea', 'whats_new', 'read_google_file']);
     expect(h.model.requests[0]!.max_tokens).toBe(400);
     expect(await h.store.memberRequestsUsed(TG.member.id, '2026-11-08')).toBe(1);
   });
@@ -399,11 +399,11 @@ describe('in-chat access and officers', () => {
 
     await h.send(groupText(TG.member, GROUP_ID, `${BOT_MENTION} what teams are there?`));
 
-    expect(toolNames(h, 0)).toEqual(['search_knowledge', 'search_chat_memory', 'open_chat_file', 'ask_chat_history', 'summarize_chat', 'forget_message', 'set_reminder', 'list_reminders', 'cancel_reminder', 'propose_idea', 'whats_new', 'read_google_file']);
+    expect(toolNames(h, 0)).toEqual(['search_knowledge', 'search_chat_memory', 'open_chat_file', 'ask_chat_history', 'summarize_chat', 'load_tools', 'forget_message', 'set_reminder', 'list_reminders', 'cancel_reminder', 'propose_idea', 'whats_new', 'read_google_file']);
     expect((h.model.requests[0]!.tools ?? []).some((entry) => (entry as { type?: string }).type === 'web_search_20250305')).toBe(false);
     expect(JSON.stringify(h.model.requests[0]!.system)).toContain('tell them to ask leadership to link their Linear account');
     const results = h.model.toolResults(1);
-    expect(results[0]).toMatchObject({ is_error: true, content: JSON.stringify({ error: OFFICER_UNLINKED }) });
+    expect(results[0]).toMatchObject({ is_error: true, content: '{"error":"This tool is not available here."}' });
     expect(results[1]).toMatchObject({ is_error: true, content: JSON.stringify({ error: OFFICER_TOOL_REFUSAL }) });
     expect(h.linear.reads).toEqual([]);
     expect(h.linear.mutations).toEqual([]);
@@ -424,7 +424,7 @@ describe('in-chat access and officers', () => {
     expect(names).not.toContain('get_issue');
     expect(names).not.toContain('list_teams');
     expect(names).not.toContain('list_people');
-    expect(names).toEqual(['search_knowledge', 'search_chat_memory', 'open_chat_file', 'ask_chat_history', 'summarize_chat', 'forget_message', 'set_reminder', 'list_reminders', 'cancel_reminder', 'propose_idea', 'whats_new', 'read_google_file']);
+    expect(names).toEqual(['search_knowledge', 'search_chat_memory', 'open_chat_file', 'ask_chat_history', 'summarize_chat', 'load_tools', 'forget_message', 'set_reminder', 'list_reminders', 'cancel_reminder', 'propose_idea', 'whats_new', 'read_google_file']);
   });
 
   it('answers nothing for a message in a chat the register does not list', async () => {

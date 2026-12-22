@@ -31,6 +31,7 @@ import { summaryExtent, summaryHeader, summaryPeriod, withoutOwnHeading, type Su
 import { summaryPlacement } from './summaries/scope';
 import { truncate, type Pick } from './text';
 import { CALENDAR_TOOL_NAMES, FOLLOW_UP_TOOLS, inputSchemas, isToolName, LINEAR_WRITE_TOOLS, mailTools, TOOLS } from './tools/definitions';
+import { groupedTools, groupsNamedIn, LOAD_TOOLS, loadedContent, TurnGroups, type GroupRules } from './tools/groups';
 import { closePings, noteMeetLinks, noteRecalledMeetLinks, type ExecToolContext, type FileTurn, type MemberToolContext, type ToolContext, type ToolOutcome, type ToolRunner, type TurnFacts } from './tools/runner';
 
 export const MAX_TOOL_ROUNDS = 6;
@@ -174,6 +175,8 @@ export interface AssistantOptions {
   toolDefinitions?: Anthropic.Tool[];
   /** Present when mail is configured: adds the mail tools for the labels allowed in this chat. */
   mail?: MailAccess;
+  /** The rules of the tool groups per tier, sent when a group is loaded. */
+  groupRules?: Readonly<Record<'exec' | 'officer' | 'member', GroupRules>>;
   defaultModel: string;
   strongModel: string;
   /** The spend guard shared with every other model caller of the process; it holds both monthly pools. */
@@ -275,6 +278,8 @@ interface Turn {
   system: Anthropic.TextBlockParam[];
   /** Offered tools; an empty list sends none. */
   tools: Anthropic.Tool[];
+  /** The rules that travel with the groups of these tools. */
+  groupRules: GroupRules;
   maxRounds: number;
   /** Tool calls run per round; the rest of a response's calls are answered without dispatch. */
   maxCallsPerRound?: number;
@@ -359,6 +364,7 @@ export class Assistant {
       choice: this.chooseModel(question.text, question.deep),
       system: this.options.system,
       tools,
+      groupRules: this.options.groupRules?.exec ?? {},
       maxRounds: MAX_TOOL_ROUNDS,
       webSearch: true,
       context: question.context,
@@ -457,6 +463,7 @@ export class Assistant {
       choice: { model: DEFAULT_MODEL, effort: 'low', maxTokens: members.maxAnswerTokens },
       system,
       tools,
+      groupRules: this.options.groupRules?.[linked ? 'officer' : 'member'] ?? {},
       maxRounds: MAX_MEMBER_TOOL_ROUNDS,
       maxCallsPerRound: MAX_MEMBER_TOOLS_PER_ROUND,
       webSearch: !officer,
@@ -542,6 +549,8 @@ export class Assistant {
     ]);
     const historyCalls = { count: 0 };
     const pages = await this.pagesFor(turn);
+    const groups = new TurnGroups(turn.tools, turn.groupRules);
+    const groupNote = groups.personalNote();
     const messages: Anthropic.MessageParam[] = [
       {
         role: 'user',
@@ -556,6 +565,7 @@ export class Assistant {
           ...(recentFiles === null ? [] : [{ type: 'text' as const, text: recentFiles }]),
           ...(pages === null ? [] : [{ type: 'text' as const, text: `${PAGES_BLOCK}\n${pages.content}` }]),
           ...(turn.mailNote === undefined ? [] : [{ type: 'text' as const, text: turn.mailNote }]),
+          ...(groupNote === null ? [] : [{ type: 'text' as const, text: groupNote }]),
           ...(turn.reactions === true ? [{ type: 'text' as const, text: REACTION_RULE }] : []),
           ...(corrected === null ? [] : [{ type: 'text' as const, text: newestCardBlock(corrected) }]),
           { type: 'text', text: turn.messageLabel },
@@ -564,6 +574,11 @@ export class Assistant {
         ],
       },
     ];
+    // A reply to a status ask is answered with one card of Linear changes, whatever its words are.
+    const named = [...groupsNamedIn(turn.context.turn?.askerText ?? turn.text), ...(turn.context.turn?.statusContext === undefined ? [] : (['status', 'linear_changes'] as const))];
+    messages.push(...groups.preload(named));
+    // How many messages stand while nothing was looked up yet; a load of tools is no lookup.
+    let beforeLookups = messages.length;
 
     const sources = new SourceCollector(this.options.labelSources === true);
     // The addresses the turn vouches for, normalized: its web search results and the structured links its tools returned.
@@ -695,9 +710,17 @@ export class Assistant {
           messages.push({ role: 'assistant', content: response.content });
           continue;
         case 'tool_use': {
-          const calls = response.content.filter((block): block is Anthropic.ToolUseBlock => block.type === 'tool_use');
-          if (calls.length > 0) {
+          const asks = response.content.filter((block): block is Anthropic.ToolUseBlock => block.type === 'tool_use');
+          if (asks.length > 0) {
             if (lastCall) return noOther(this.tooManySteps(turn.maxRounds));
+            const loads = asks.filter((call) => call.name === LOAD_TOOLS);
+            const calls = asks.filter((call) => call.name !== LOAD_TOOLS);
+            // A response that only loads tools takes no round.
+            if (calls.length === 0 && groups.mayLoad) {
+              if (messages.length === beforeLookups) beforeLookups += 2;
+              messages.push({ role: 'assistant', content: response.content }, { role: 'user', content: loadedContent(loads.map((call) => groups.load(call))) });
+              continue;
+            }
             const refusedLinear = this.refusedLinearWrites(calls, turn);
             const freeRound = refusedLinear.size > 0 && !freeGuardRoundUsed;
             // A member's round that opens a file is not counted, once per turn; past the last round it is let through to try.
@@ -710,7 +733,7 @@ export class Assistant {
               logger.info({ event: 'last_call', rounds }, 'round limit reached, answering without tools');
               messages.push(
                 { role: 'assistant', content: response.content },
-                { role: 'user', content: calls.map((call) => ({ type: 'tool_result' as const, tool_use_id: call.id, content: LAST_CALL_NOTICE, is_error: true })) },
+                { role: 'user', content: asks.map((call) => ({ type: 'tool_result' as const, tool_use_id: call.id, content: LAST_CALL_NOTICE, is_error: true })) },
               );
               continue;
             } else rounds += 1;
@@ -728,7 +751,7 @@ export class Assistant {
             }
             failedTools += results.filter((result, index) => result.is_error === true && (!refusedLinear.has(index) || guardRefusalCounts)).length;
             messages.push({ role: 'assistant', content: response.content });
-            messages.push({ role: 'user', content: [...results, ...turn.files.slice(held).map(fileBlock)] });
+            messages.push({ role: 'user', content: [...results, ...loadedContent(loads.map((call) => groups.load(call))), ...turn.files.slice(held).map(fileBlock)] });
             continue;
           }
           break;
@@ -758,7 +781,7 @@ export class Assistant {
       // The marker of a follow-up with nothing to add says nothing of what the turn did on the way to it.
       if (leftBehind(left) && turn.followUpInstruction !== undefined && text.split(NO_CHANGE).join('').trim() === '') return noOther('noAnswer');
       // The first response is already the answer, so no tool ran: it is sent back once when it states what only a lookup shows.
-      const noLookup = messages.length === 1 && !searchedInTurn && turn.files.length === 0 && turn.context.turn?.followUpContext === undefined;
+      const noLookup = messages.length === beforeLookups && !searchedInTurn && turn.files.length === 0 && turn.context.turn?.followUpContext === undefined;
       const unchecked = noLookup && claimsUnchecked(text, turn.text, rosters.length > 0);
       // The rows of cards stand in the main chat, so a separate chat asks for the newest card asked for in it.
       const noCard =
@@ -791,28 +814,29 @@ export class Assistant {
   private async offeredTools(turn: Turn, search: { unrecorded: number; offered?: boolean }): Promise<{ tools: Anthropic.ToolUnion[]; held: number }> {
     // A follow-up carries an answer page's internal text, which must never reach an outbound request: it is offered the
     // in-app reads only, and no web search.
-    if (turn.context.turn?.followUpContext !== undefined) return { tools: turn.tools, held: 0 };
-    if (!turn.webSearch) return { tools: turn.tools, held: 0 };
-    if (search.offered === false) return { tools: turn.tools, held: 0 };
+    const own = groupedTools(turn.tools, turn.groupRules);
+    if (turn.context.turn?.followUpContext !== undefined) return { tools: own, held: 0 };
+    if (!turn.webSearch) return { tools: own, held: 0 };
+    if (search.offered === false) return { tools: own, held: 0 };
     const fixed = search.offered === true;
     search.offered = fixed;
     const cap = this.options.webSearchDailyPerUser ?? 0;
-    if (cap <= 0) return { tools: turn.tools, held: 0 };
+    if (cap <= 0) return { tools: own, held: 0 };
     let used: number;
     try {
       used = await this.options.store.webSearchesUsed(turn.userId, berlinDate(this.options.clock()));
     } catch (error) {
       logError(this.options.logger, error, 'web_search_cap_failed');
-      if (!fixed) return { tools: turn.tools, held: 0 };
+      if (!fixed) return { tools: own, held: 0 };
       used = cap;
     }
     // Read and held in one step: no await between them, so concurrent turns of one asker never share the same remainder.
     const left = cap - used - search.unrecorded - (this.searchesInFlight.get(turn.userId) ?? 0);
-    if (left <= 0 && !fixed) return { tools: turn.tools, held: 0 };
+    if (left <= 0 && !fixed) return { tools: own, held: 0 };
     const held = Math.max(0, Math.min(WEB_SEARCH_MAX_USES, left));
     search.offered = true;
     if (held > 0) this.searchesInFlight.set(turn.userId, (this.searchesInFlight.get(turn.userId) ?? 0) + held);
-    return { tools: [...turn.tools, { type: 'web_search_20250305', name: 'web_search', max_uses: WEB_SEARCH_MAX_USES }], held };
+    return { tools: [...own, { type: 'web_search_20250305', name: 'web_search', max_uses: WEB_SEARCH_MAX_USES }], held };
   }
 
   /** Gives back the searches one model call held, once they are counted in the store or the call is over. */
@@ -889,8 +913,10 @@ export class Assistant {
   ): Promise<Anthropic.ToolResultBlockParam[] | Ending | null> {
     const results: Anthropic.ToolResultBlockParam[] = [];
     const fileTurn: FileTurn = !searched && turn.context.turn?.onlyRepliedFiles === true ? 'replied' : 'other';
+    // Loaded or not, an offered tool runs; one that was not offered never does.
+    const offers = (name: string): boolean => turn.tools.some((tool) => tool.name === name);
     // Read per call: a file opened by one call limits the calls after it.
-    const toolContext = (): ToolContext => (turn.files.length === 0 && !searched ? turn.context : { ...turn.context, fileTurn, files: turn.files });
+    const toolContext = (): ToolContext => ({ ...turn.context, offers, ...(turn.files.length === 0 && !searched ? {} : { fileTurn, files: turn.files }) });
     const askedCode = new Map<number, ToolOutcome>();
     for (const [index, call] of calls.entries()) {
       // The round's cap admits calls by position first; an ask_code past it gets the limit notice below like any call.
@@ -927,12 +953,10 @@ export class Assistant {
       }
       if (!(await turn.stillServed())) return null;
       turn.live.step(call.name);
-      const offered = turn.tools.some((tool) => tool.name === 'ask_chat_history');
-      const summaryOffered = turn.tools.some((tool) => tool.name === 'summarize_chat');
       const outcome =
-        call.name === 'ask_chat_history' && offered
+        call.name === 'ask_chat_history' && offers(call.name)
           ? await this.askHistory(call.input, turn, historyCalls)
-          : call.name === 'summarize_chat' && summaryOffered
+          : call.name === 'summarize_chat' && offers(call.name)
             ? await this.askSummary(call.input, turn)
             : await this.options.tools.run(call.name, call.input, toolContext());
       if (outcome === null) return null;

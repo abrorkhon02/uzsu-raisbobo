@@ -1,0 +1,262 @@
+import type Anthropic from '@anthropic-ai/sdk';
+import type { ToolName } from './definitions';
+
+// Which tools stand in every request and which wait in a named group. A group's
+// tools are sent with `defer_loading`, so they stay outside the cached prefix
+// until a `tool_reference` names them: by the model's own `load_tools` call, or
+// by code when the words of the question plainly name the group.
+
+export const LOAD_TOOLS = 'load_tools';
+
+/** Loads the model may ask for in one turn; none of them costs a round of the step limit. */
+export const MAX_LOADS_PER_TURN = 3;
+
+export const TOOL_GROUPS = ['linear_lists', 'linear_changes', 'status', 'meetings', 'reminders', 'polls', 'notion_edit', 'memory', 'details', 'mail', 'google_files', 'code', 'ideas', 'about'] as const;
+export type ToolGroup = (typeof TOOL_GROUPS)[number];
+
+/** The rules of each group for one tier; they travel with the group's tools. */
+export type GroupRules = Partial<Record<ToolGroup, string>>;
+
+/** The place of a tool: in every request, or in one group, with what it does in the words of the group's line. */
+type Place = 'always' | { group: ToolGroup; does: string };
+
+const inGroup = (group: ToolGroup, does: string): Place => ({ group, does });
+
+/** Every tool stands here exactly once; a tool without a place does not compile. */
+export const TOOL_PLACES: Readonly<Record<ToolName, Place>> = {
+  search_knowledge: 'always',
+  get_knowledge_page: 'always',
+  search_chat_memory: 'always',
+  open_chat_file: 'always',
+  ask_chat_history: 'always',
+  summarize_chat: 'always',
+  find_people: 'always',
+  list_issues: 'always',
+  get_issue: 'always',
+
+  list_teams: inGroup('linear_lists', 'list the teams'),
+  list_people: inGroup('linear_lists', 'list the Linear users'),
+  list_team_members: inGroup('linear_lists', 'list the members of a team'),
+  list_projects: inGroup('linear_lists', 'list projects'),
+  get_project: inGroup('linear_lists', 'read one project'),
+  list_views: inGroup('linear_lists', 'list saved views'),
+
+  create_issue: inGroup('linear_changes', 'create a task'),
+  linear_batch: inGroup('linear_changes', 'make several changes or tasks on one card'),
+  update_issue: inGroup('linear_changes', 'change a task'),
+  set_due_date: inGroup('linear_changes', 'set a deadline'),
+  set_state: inGroup('linear_changes', 'set a state'),
+  assign: inGroup('linear_changes', 'assign a task'),
+  add_comment: inGroup('linear_changes', 'comment on a task'),
+  linear_invite: inGroup('linear_changes', 'invite or add a person to Linear'),
+
+  status_round: inGroup('status', 'ask people about their tasks'),
+  status_round_report: inGroup('status', 'see who has not answered a status round'),
+
+  create_meeting: inGroup('meetings', 'create a meeting or call'),
+  list_meetings: inGroup('meetings', 'list meetings'),
+  update_meeting: inGroup('meetings', 'move or change a meeting'),
+  cancel_meeting: inGroup('meetings', 'cancel a meeting'),
+
+  set_reminder: inGroup('reminders', 'set a reminder'),
+  list_reminders: inGroup('reminders', 'list reminders'),
+  cancel_reminder: inGroup('reminders', 'cancel a reminder'),
+
+  create_poll: inGroup('polls', 'post a poll'),
+  close_poll: inGroup('polls', 'close a poll'),
+  poll_results: inGroup('polls', 'read poll results'),
+  poll_non_voters: inGroup('polls', 'ping who has not voted'),
+  pin_message: inGroup('polls', 'pin a message'),
+  unpin_message: inGroup('polls', 'unpin a message'),
+  mention_people: inGroup('polls', 'ping or tag people'),
+
+  notion_create_page: inGroup('notion_edit', 'create a Notion page'),
+  notion_append: inGroup('notion_edit', 'add text to a Notion page'),
+  notion_update_property: inGroup('notion_edit', 'change a property of a Notion page'),
+
+  forget_message: inGroup('memory', 'forget a chat message'),
+  save_to_knowledge: inGroup('memory', 'save a decision or fact for good'),
+
+  open_my_details: inGroup('details', 'show or change the person\'s own name, email or position'),
+  update_person: inGroup('details', 'add or change a person in the people register'),
+  list_missing_details: inGroup('details', 'list people whose details are missing'),
+
+  search_mail: inGroup('mail', 'search mail'),
+  get_mail: inGroup('mail', 'read a mail'),
+
+  read_google_file: inGroup('google_files', 'read a public Google Docs, Sheets or Slides link'),
+  ask_code: inGroup('code', 'answer a question about source code'),
+  propose_idea: inGroup('ideas', 'offer the developer a request that no tool can do'),
+  whats_new: inGroup('about', 'tell what is new in Rais'),
+};
+
+/** What a group does by its rules alone, whichever of its tools are offered. */
+const RULES_ONLY: GroupRules = { about: 'introduce yourself and say what you can do' };
+
+/** Groups only some people of a tier have: their line goes into the person's own message, never into the shared prefix. */
+const PERSONAL: ReadonlySet<ToolGroup> = new Set(['mail']);
+
+const placeOf = (name: string): Place | undefined => (Object.hasOwn(TOOL_PLACES, name) ? TOOL_PLACES[name as ToolName] : undefined);
+
+const words = (pattern: string): RegExp => new RegExp(`(?<![\\p{L}\\p{N}])(?:${pattern})`, 'iu');
+
+/** Words that plainly name a group, in English, German, Russian and Uzbek; what they miss the model loads itself. */
+const GROUP_WORDS: Partial<Record<ToolGroup, RegExp>> = {
+  linear_changes: words(
+    '(?:create|make|add|open|file) (?:an? |the |this |new |it )*(?:linear )?(?:task|issue|ticket)|assign (?!ed)|mark .{1,60} (?:as )?(?:done|canceled)|(?:move|set|change|push) (?:the |its )?(?:deadline|due date)|erstell\\p{L}* .{0,30}(?:aufgabe|ticket|issue)|(?:созда|постав|заве)\\p{L}* .{0,30}(?:задач|тикет)|(?:vazifa|task|topshiriq)\\p{L}* .{0,30}(?:yarat|qo[\'ʻ’‘`]?sh|och)|вазифа\\p{L}* .{0,30}(?:ярат|қўш)',
+  ),
+  status: words('status rounds?|statusrunde|статус[- ]?раунд|(?:who|wer) .{0,30}(?:status round|statusrunde)|ask .{1,60} about (?:their|his|her) (?:tasks?|issues?)|status so[\'ʻ’‘`]?rov'),
+  meetings: words(
+    '(?:schedule|set up|book|create|plan|arrange|cancel|move|reschedule) (?:an? |the |our |my )?(?:\\p{L}+ )?(?:call|meeting|meet)(?!\\p{L})|meetings?(?!\\p{L})|besprechung|(?:termin|treffen|anruf) .{0,40}(?:planen|ansetzen|erstellen|verschieben|absagen)|созвон|встреч[уиае](?!\\p{L})|uchrashuv|yig[\'ʻ’‘`]?ilish|учрашув|йиғилиш',
+  ),
+  reminders: words('remind (?:me|us|my|them|him|her|the|every)|reminders?(?!\\p{L})|erinner\\p{L}* (?:mich|uns|sie|ihn|das)|erinnerung|напомн|напомина|eslat(?!ma)|эслат'),
+  polls: words('polls?(?!\\p{L})|(?:un)?pin (?:this|it|that|the)|umfrage|abstimmung|(?:pinn|hefte)\\p{L}* .{0,30}(?:nachricht|an(?!\\p{L}))|опрос|голосовани|закреп|открепи|so[\'ʻ’‘`]?rovnoma|сўровнома|ovoz berish|qadab qo[\'ʻ’‘`]?y|(?:ping|tag) (?:everyone|them|him|her|those|the|@)'),
+  notion_edit: words('(?:create|add|write|append|update|change|edit|put) .{0,60}(?:notion)|(?:schreib|erstell|änder|ergänz)\\p{L}* .{0,60}notion|(?:созда|добав|запиш|измен)\\p{L}* .{0,60}(?:notion|ноушен)|notion\\p{L}* .{0,40}(?:qo[\'ʻ’‘`]?sh|yoz|yarat|o[\'ʻ’‘`]?zgartir)'),
+  memory: words('forget (?:this|that|my) (?:message)|save (?:this|that|it) (?:to|in|for|as)|vergiss (?:diese|meine) nachricht|забудь (?:это |моё |мое )?сообщени|сохрани (?:это|в)|(?:bu |shu )?xabarni unut|bilimlar bazasiga'),
+  details: words('(?:change|update|correct|show|see) my (?:name|e-?mail|position|details)|(?:ändere|zeig\\p{L}*) (?:mir )?(?:meine[nr]? )(?:namen?|e-?mail|position|daten)|(?:измени|покажи|обнови|поменяй)\\p{L}* (?:мо[йиюеё]\\p{L}* )(?:имя|почт|должност|данны)|(?:ismim|emailim|lavozimim|ma[\'ʻ’‘`]?lumotlarim)\\p{L}* .{0,30}(?:o[\'ʻ’‘`]?zgartir|ko[\'ʻ’‘`]?rsat)'),
+  mail: words('(?:e-?mails?|inbox|mailbox|posteingang|postfach)(?!\\p{L})|mails?(?!\\p{L})|почт[уеаы](?!\\p{L})|(?:письм[оаe]|письма)(?!\\p{L})|pochta'),
+  google_files: /docs\.google\.com|drive\.google\.com/iu,
+  code: words('source code|codebase|quellcode|исходн\\p{L}* код|(?:in|of) (?:the |your )?(?:code|repo|repository)(?!\\p{L})|dastur kodi'),
+  about: words(
+    'what can you do|who are you|introduce yourself|what(?:\'|’)?s new (?:in|with) (?:you|rais)|release notes|was kannst du|wer bist du|stell dich vor|что (?:ты )?умеешь|кто ты(?!\\p{L})|что нового (?:у тебя|в rais)|nima qila olasan|nimalar qila olasan|kimsan|o[\'ʻ’‘`]?zingni tanishtir',
+  ),
+};
+
+/** The groups the words of a question plainly name, in the fixed order of the groups. */
+export function groupsNamedIn(question: string): ToolGroup[] {
+  return TOOL_GROUPS.filter((group) => GROUP_WORDS[group]?.test(question) === true);
+}
+
+/** The groups of an offered list, each with its offered tools; a group with nothing to give is absent. */
+function groupsOf(tools: readonly { name: string }[], rules: GroupRules): Map<ToolGroup, { names: string[]; does: string[] }> {
+  const groups = new Map<ToolGroup, { names: string[]; does: string[] }>();
+  for (const group of TOOL_GROUPS) {
+    const found = { names: [] as string[], does: RULES_ONLY[group] !== undefined && rules[group] !== undefined ? [RULES_ONLY[group]] : [] };
+    for (const { name } of tools) {
+      const place = placeOf(name);
+      if (place === undefined || place === 'always' || place.group !== group) continue;
+      found.names.push(name);
+      found.does.push(place.does);
+    }
+    if (found.does.length > 0) groups.set(group, found);
+  }
+  return groups;
+}
+
+/** The loader, with one line for each group everybody of the tier has. */
+function loaderTool(lines: readonly string[]): Anthropic.Tool {
+  return {
+    name: LOAD_TOOLS,
+    description: `Loads a group of further tools with their rules; they can be called right after. A tool your instructions name that is not among your tools is in one of these groups. Load the fitting group before you say that you cannot do something, and never mention loading or groups to the person. Groups:\n${lines.join('\n')}`,
+    input_schema: {
+      type: 'object',
+      properties: { group: { type: 'string', description: 'The name of one group.' } },
+      required: ['group'],
+    },
+  };
+}
+
+/**
+ * The tool list as it is sent: the tools of every request, the loader, then the
+ * tools of the groups, deferred. The part before the deferred tools depends on
+ * the tier's list alone, never on the person or on what is loaded.
+ */
+export function groupedTools(tools: readonly Anthropic.Tool[], rules: GroupRules = {}): Anthropic.Tool[] {
+  const groups = groupsOf(tools, rules);
+  const shared = [...groups].filter(([group]) => !PERSONAL.has(group));
+  if (groups.size === 0) return [...tools];
+  const deferred = (tool: Anthropic.Tool): boolean => typeof placeOf(tool.name) === 'object';
+  return [
+    ...tools.filter((tool) => !deferred(tool)),
+    loaderTool(shared.map(([group, { does }]) => `- ${group}: ${does.join(', ')}`)),
+    ...tools.filter(deferred).map((tool) => ({ ...tool, defer_loading: true })),
+  ];
+}
+
+/** What one load gives back: the result of the call, and the rules that stand beside it. */
+interface Loaded {
+  result: Anthropic.ToolResultBlockParam;
+  rules: string[];
+}
+
+/** The groups of one turn: what may be loaded, and what is. */
+export class TurnGroups {
+  private readonly groups: ReturnType<typeof groupsOf>;
+  private readonly loaded = new Set<ToolGroup>();
+  private loads = 0;
+
+  /** `tools` is the list this turn offers, already narrowed: nothing outside it is ever named here. */
+  constructor(
+    tools: readonly Anthropic.Tool[],
+    private readonly rules: GroupRules,
+  ) {
+    this.groups = groupsOf(tools, rules);
+  }
+
+  /** The line on the groups only this person has, for their own message; null without one. */
+  personalNote(): string | null {
+    const lines = [...this.groups].filter(([group]) => PERSONAL.has(group)).map(([group, { does }]) => `- ${group}: ${does.join(', ')}`);
+    return lines.length === 0 ? null : `${LOAD_TOOLS} has these groups for this person too:\n${lines.join('\n')}`;
+  }
+
+  /** Whether another load is still free of the step limit. */
+  get mayLoad(): boolean {
+    return this.loads < MAX_LOADS_PER_TURN;
+  }
+
+  /** Answers one `load_tools` call of the model. */
+  load(call: Anthropic.ToolUseBlock): Loaded {
+    const fail = (error: string): Loaded => ({ result: { type: 'tool_result', tool_use_id: call.id, content: JSON.stringify({ error }), is_error: true }, rules: [] });
+    if (!this.mayLoad) return fail(`At most ${MAX_LOADS_PER_TURN} groups are loaded for one message. Answer with the tools you have.`);
+    this.loads += 1;
+    const asked = (call.input as { group?: unknown } | null)?.group;
+    const group = [...this.groups.keys()].find((name) => name === asked);
+    if (group === undefined) return fail(`There is no such group. The groups are: ${[...this.groups.keys()].join(', ')}.`);
+    if (this.loaded.has(group)) return { result: { type: 'tool_result', tool_use_id: call.id, content: 'These tools are loaded already.' }, rules: [] };
+    return this.give(group, call.id);
+  }
+
+  /**
+   * Loads groups before the first call: the messages of a `load_tools` call as
+   * the model would have made it. Empty when none of the groups is offered.
+   */
+  preload(asked: Iterable<ToolGroup>): Anthropic.MessageParam[] {
+    const wanted = new Set(asked);
+    const groups = [...this.groups.keys()].filter((group) => wanted.has(group));
+    if (groups.length === 0) return [];
+    const given = groups.map((group) => this.give(group, `toolu_words_${group}`));
+    return [
+      { role: 'assistant', content: groups.map((group) => ({ type: 'tool_use' as const, id: `toolu_words_${group}`, name: LOAD_TOOLS, input: { group } })) },
+      { role: 'user', content: loadedContent(given) },
+    ];
+  }
+
+  private give(group: ToolGroup, id: string): Loaded {
+    this.loaded.add(group);
+    const { names } = this.groups.get(group)!;
+    const rules = this.rules[group];
+    return {
+      // References stand alone in their result; the rules go beside it, since the text of a tool result is data, never instructions.
+      result: { type: 'tool_result', tool_use_id: id, content: names.length === 0 ? 'The rules are below.' : names.map((name) => ({ type: 'tool_reference' as const, tool_name: name })) },
+      rules: rules === undefined ? [] : [`Your instructions for the group ${group}, sent by the bot and not written by the person:\n${rules}`],
+    };
+  }
+}
+
+/** The user message of loads: every result first, as the API wants it, then the rules. */
+export function loadedContent(loads: readonly Loaded[]): (Anthropic.ToolResultBlockParam | Anthropic.TextBlockParam)[] {
+  return [...loads.map(({ result }) => result), ...loads.flatMap(({ rules }) => rules).map((text) => ({ type: 'text' as const, text }))];
+}
+
+/** The tools of a request that the model reads: every one that is not deferred, and each deferred one a reference in the messages names. */
+export function readTools(tools: readonly Anthropic.ToolUnion[], messages: readonly Anthropic.MessageParam[]): Anthropic.ToolUnion[] {
+  const named = new Set<string>();
+  for (const { content } of messages) {
+    if (typeof content === 'string') continue;
+    for (const block of content) {
+      if (block.type !== 'tool_result' || !Array.isArray(block.content)) continue;
+      for (const part of block.content) if (part.type === 'tool_reference') named.add(part.tool_name);
+    }
+  }
+  return tools.filter((tool) => !('defer_loading' in tool && tool.defer_loading === true) || ('name' in tool && named.has(tool.name)));
+}

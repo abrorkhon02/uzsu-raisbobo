@@ -335,7 +335,7 @@ describe('the inbox switched off', () => {
     const request = h.model.requests[0]!;
     expect((request.tools as { name: string }[]).map((t) => t.name)).not.toContain('propose_idea');
     expect(JSON.stringify(request.system)).not.toContain(IDEA_PROMPT);
-    expect(JSON.stringify(result)).toContain('Ideas are not collected just now');
+    expect(JSON.stringify(result)).toContain('This tool is not available here.');
     expect(counted).toBe(0);
     expect(h.tg.cardsIn(OWNER.id)).toEqual([]);
     expect(await ideas()).toEqual([]);
@@ -349,7 +349,7 @@ describe('the inbox switched off', () => {
     const result = await propose(TG.member);
 
     expect(JSON.stringify(h.model.requests[0]!.system)).not.toContain(IDEA_PROMPT);
-    expect(JSON.stringify(result)).toContain('Ideas are not collected just now');
+    expect(JSON.stringify(result)).toContain('This tool is not available here.');
     expect(h.tg.cardsIn(TG.member.id)).toEqual([]);
   });
 
@@ -367,9 +367,9 @@ describe('the inbox switched off', () => {
   });
 
   it('offers propose_idea and its prompt while the inbox has an owner', async () => {
-    h.model.script(text('Hello.'));
+    h.model.script(tool('load_tools', { group: 'ideas' }), text('Hello.'));
     await h.send(privateText(OWNER, 'hi'));
-    expect(JSON.stringify(h.model.requests[0]!.system)).toContain(IDEA_PROMPT);
+    expect(JSON.stringify(h.model.requests[1]!.messages.at(-1))).toContain(IDEA_PROMPT);
     expect((h.model.requests[0]!.tools as { name: string }[]).map((t) => t.name)).toContain('propose_idea');
   });
 });

@@ -532,7 +532,7 @@ describe('a web server that does not listen', () => {
     await h.send(privateText(TG.amina, 'change my email'));
 
     expect(h.tg.textsTo(TG.amina.id)).toEqual(['Not now.']);
-    expect(JSON.parse(h.model.toolResults(1)[0]!.content as string)).toEqual({ error: 'The details form is not available just now.' });
+    expect(JSON.parse(h.model.toolResults(1)[0]!.content as string)).toEqual({ error: 'This tool is not available here.' });
     expect(h.logs.join('').includes('"msg":"http_listen_failed"')).toBe(taken);
   });
 

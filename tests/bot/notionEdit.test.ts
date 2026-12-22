@@ -423,11 +423,11 @@ describe('member tier', () => {
     const { h } = await world();
     h.model.repeat(text('ok'));
 
-    await h.send(privateText(TG.amina, 'hello'));
+    await h.send(privateText(TG.amina, 'add this to the Notion page'));
 
     const offered = ((h.model.requests[0]!.tools ?? []) as Anthropic.Tool[]).map((entry) => entry.name);
     expect(offered.filter((name) => name.startsWith('notion_'))).toEqual(['notion_create_page', 'notion_append', 'notion_update_property']);
-    expect(JSON.stringify(h.model.requests[0]!.system)).toContain(JSON.stringify(NOTION_EDIT_PROMPT).slice(1, -1));
+    expect(JSON.stringify(h.model.requests[0]!.messages)).toContain(JSON.stringify(NOTION_EDIT_PROMPT).slice(1, -1));
   });
 });
 

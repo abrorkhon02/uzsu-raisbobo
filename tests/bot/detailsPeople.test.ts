@@ -5,7 +5,6 @@ import type { LinearUser } from '../../src/linear/types';
 import { syncRegisterFromLinear } from '../../src/register/seed';
 import type { NewRegisterPerson } from '../../src/store/types';
 import { loadSummaryRoles } from '../../src/summaries/chatSummaries';
-import { OFFICER_UNLINKED } from '../../src/tools/runner';
 import { detailsCall } from '../../src/web/details';
 import { rostersOf } from '../helpers/context';
 import { ACCOUNT_EMAIL, ADMIN_ID, FakeGoogle, FULL_SCOPE, testSettings } from '../helpers/fakeGoogle';
@@ -701,7 +700,7 @@ describe('what stays on the register, whatever a person typed', () => {
 
     await h.send(groupText(OFFICER, GROUP_ID, `${BOT_MENTION} please`));
 
-    expect(JSON.parse(h.model.toolResults(1)[0]!.content as string)).toEqual({ error: OFFICER_UNLINKED });
+    expect(JSON.parse(h.model.toolResults(1)[0]!.content as string)).toEqual({ error: 'This tool is not available here.' });
     expect(linear.reads).toEqual([]);
   });
 

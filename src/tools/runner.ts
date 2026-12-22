@@ -140,6 +140,8 @@ export interface ExecToolContext {
   turn?: TurnFacts;
   /** The turn carries a file; tools that write without a card are refused. */
   fileTurn?: FileTurn;
+  /** Whether this turn offered the tool; absent, only the tier decides. */
+  offers?: (name: string) => boolean;
   /** The files the turn holds. */
   files?: readonly AttachedFile[];
 }
@@ -158,6 +160,8 @@ export interface MemberToolContext {
   turn?: TurnFacts;
   /** The turn carries a file; tools that write without a card are refused. */
   fileTurn?: FileTurn;
+  /** Whether this turn offered the tool; absent, only the tier decides. */
+  offers?: (name: string) => boolean;
   /** The files the turn holds. */
   files?: readonly AttachedFile[];
 }
@@ -303,6 +307,9 @@ export interface TeamScope {
 
 /** Tools that write at once, without a confirmation card. */
 const FILE_TURN_REFUSED: ReadonlySet<string> = new Set(['set_reminder', 'cancel_reminder', 'forget_message', 'status_round']);
+
+/** What the model hears back for a tool its turn did not offer; it names no tool. */
+export const TOOL_NOT_OFFERED = 'This tool is not available here.';
 
 /** What the model hears back for any tool outside FOLLOW_UP_TOOLS in a follow-up. */
 export const FOLLOW_UP_TURN_REFUSAL =
@@ -687,6 +694,10 @@ export class ToolRunner {
     if (context.turn?.followUpContext !== undefined && !FOLLOW_UP_TOOLS.has(name)) {
       this.options.logger.warn({ event: 'follow_up_tool_refused', tool: name }, 'tool refused in a follow-up');
       return fail(FOLLOW_UP_TURN_REFUSAL);
+    }
+    if (context.offers?.(name) === false) {
+      this.options.logger.warn({ event: 'tool_not_offered', tool: name }, 'a tool that was not offered is refused');
+      return fail(TOOL_NOT_OFFERED);
     }
     // A file is untrusted input: a turn that carries one never writes without a card the asker presses.
     const fileTurn = context.fileTurn !== undefined || context.turn?.untrusted === true;

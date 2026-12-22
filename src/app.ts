@@ -48,7 +48,7 @@ import { MailAccess } from './mail/access';
 import type { Mailbox } from './mail/config';
 import type { MailClient } from './mail/types';
 import type { ModelClient } from './model/client';
-import { memberSystemBlocks, officerSystemBlocks, systemBlocks } from './model/prompt';
+import { groupRules, memberSystemBlocks, officerSystemBlocks, systemBlocks } from './model/prompt';
 import { SpendLedger } from './model/spend';
 import type { Transcriber } from './model/transcribe';
 import type { People } from './people';
@@ -355,19 +355,18 @@ export function createApp(options: AppOptions): App {
     const links = unaskedPolicy(withBotUsername(linkTargets, botUsername()));
     return truncate(filterPlainLinks(text, links), TELEGRAM_MAX_TEXT);
   };
-  /** The prompts and tool lists, with the details form's tools and prompt line or without them. */
+  /** The prompts and tool lists, with the details form's tools or without them. */
   const offer = (details: boolean) => {
     const features = { ...toolFeatures, details };
-    const prompt = { notion, ideas: ideasOn, details };
     const memberKnowledge = options.memberKnowledge ?? null;
     return {
-      system: systemBlocks(options.knowledge, { ...prompt, mail: mail !== null, webSearch: webSearchOn }),
+      system: systemBlocks(options.knowledge, { notion, webSearch: webSearchOn }),
       toolDefinitions: toolList(features),
-      memberSystem: memberSystemBlocks(memberKnowledge, { ...prompt, webSearch: webSearchOn }),
+      memberSystem: memberSystemBlocks(memberKnowledge, { notion, webSearch: webSearchOn }),
       memberTools: memberToolList(features),
-      officerSystem: officerSystemBlocks(memberKnowledge, prompt),
+      officerSystem: officerSystemBlocks(memberKnowledge, { notion }),
       officerTools: officerToolList(features),
-      officerUnlinkedSystem: officerSystemBlocks(memberKnowledge, { ...prompt, linked: false }),
+      officerUnlinkedSystem: officerSystemBlocks(memberKnowledge, { notion, linked: false }),
       officerUnlinkedTools: officerToolList({ ...features, linked: false }),
     };
   };
@@ -394,6 +393,7 @@ export function createApp(options: AppOptions): App {
       return offered().toolDefinitions;
     },
     ...(mail ? { mail: mail.access } : {}),
+    groupRules: { exec: groupRules('exec', { notion, mail: mail !== null }), officer: groupRules('officer', { notion }), member: groupRules('member', { notion }) },
     defaultModel: options.defaultModel ?? DEFAULT_MODEL,
     strongModel: options.strongModel ?? STRONG_MODEL,
     spend,
