@@ -54,8 +54,10 @@ export interface KeepInput {
 
 export interface KeptPage {
   id: string;
-  /** The summary to show in place of the whole answer. */
+  /** The summary to show in place of the whole answer, after the link rule for text outside Telegram. */
   summary: string;
+  /** The same summary as the model wrote it, for Telegram, where the delivery applies Telegram's own link rule. */
+  telegramSummary: string;
   button?: PageButton;
 }
 
@@ -121,5 +123,5 @@ async function storePage(deps: KeepDeps, page: KeepPage, tier: AnswerTier, rank:
     return null;
   }
   deps.logger.info({ event: 'answer_page_created', pageId: id }, 'answer page created');
-  return { id, summary: full.summary, ...(button === undefined ? {} : { button }) };
+  return { id, summary: full.summary, telegramSummary: parseAnswer(page.markdown, tier, Infinity).summary, ...(button === undefined ? {} : { button }) };
 }
