@@ -192,7 +192,7 @@ const MIC_LINES = new Map([
  * the composer takes a question at all, `empty()` whether it holds neither text nor a file, `ready()` whether a send
  * would go out now.
  */
-export function voiceComposer({ nodes: { pill, mic, field, rec, time, wave, send }, reduced, open, empty, ready, opening, refused, announce, hold, deliver }) {
+export function voiceComposer({ nodes: { pill, mic, field, rec, time, wave, send }, reduced, open, empty, ready, opening, started, refused, announce, hold, deliver }) {
   const type = voiceType();
   let asking = false;
   let recording = null;
@@ -258,6 +258,8 @@ export function voiceComposer({ nodes: { pill, mic, field, rec, time, wave, send
     // The chat may have locked while the permission question was open.
     if (!open()) return made.cancel();
     recording = made;
+    // What was played during the permission question would be heard by the microphone.
+    started();
     time.textContent = clock(Math.floor(made.elapsed() / 1000));
     // A page hidden during the permission question has stopped the recording before its pill shows.
     rec.classList.toggle('stopped', made.stopped());

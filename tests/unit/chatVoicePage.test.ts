@@ -624,6 +624,26 @@ describe('voice messages: the permission question', () => {
     expect([asking.taps(), recording(page)]).toEqual([1, true]);
   });
 
+  it('silences what was played while it was open before the recording starts', async () => {
+    const asking = permission();
+    const first = { getTracks: () => [new FakeTrack()] };
+    let asked = 0;
+    const page = await open({
+      navigator: { mediaDevices: { getUserMedia: () => ((asked += 1) === 1 ? Promise.resolve(first) : asking.navigator.mediaDevices.getUserMedia()) } },
+      send: [answered()],
+    });
+    await speak(page);
+    await heard();
+    await page.click(page.byId('mic'));
+    await page.click(playButton(page));
+    const during = FakeAudio.made[0]!.paused;
+
+    asking.allow();
+    await flush();
+
+    expect([during, recording(page), FakeAudio.made[0]!.paused]).toEqual([false, true, true]);
+  });
+
   it('records nothing for a chat that locked while it was open', async () => {
     const asking = permission();
     let release!: (reply: Reply) => void;

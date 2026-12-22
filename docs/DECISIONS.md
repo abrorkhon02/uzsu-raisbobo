@@ -487,7 +487,7 @@ Overrules: none.
 
 Decision: voice messages in the web chat are built right after the file types of D-062, by the recording design of the approved board (one tap records, one tap sends, the transcript stands under the message). The last check is the owner's own phone, because access to the microphone inside Telegram is not documented.
 Why: owner, 2026-12-22, "I dont see voice input, why&where is it?" and "ok proceed".
-Status: approved, not started.
+Status: built, 2026-12-22, version 0.24. Open: the owner's test on his phone inside Telegram.
 Overrules: the order in the status of D-062, which left voice for later. Audio and video files in the web chat stay a later step.
 
 ### D-065 2026-12-22 Rais gets his own meeting bot on a separate server
