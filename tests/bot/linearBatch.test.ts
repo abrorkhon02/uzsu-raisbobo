@@ -95,7 +95,7 @@ describe('linear_batch for an exec', () => {
 
     const card = h.tg.cardsIn(TG.amina.id)[0]!;
     expect(card.text).toBe(
-      ['3 Linear changes', '', '1. Create in Operations: Print posters', '2. OPS-12: move due date to 22 Nov', '3. Comment on OPS-13:', 'Tea is ordered.'].join('\n'),
+      ['3 Linear changes', '', '1. Create in Operations: Print posters', '2. OPS-12: move due date to 22 Nov', '3. Comment on OPS-13 (assigned to Bek):', 'Tea is ordered.'].join('\n'),
     );
 
     await h.press(TG.amina, card, DO_IT);
@@ -200,7 +200,7 @@ describe('linear_batch for an exec', () => {
         '1. Create in Operations: Print posters, from the replied message',
         'A3, colour.',
         'Fifty copies & a proof first.',
-        '2. Comment on OPS-13:',
+        '2. Comment on OPS-13 (assigned to Bek):',
         comment,
       ].join('\n'),
     );
@@ -319,6 +319,14 @@ describe('linear_batch card limit by tier', () => {
     await h.press(TG.amina, cards[0]!, DO_IT);
 
     expect(createdTitles(h)).toEqual(Array.from({ length: 100 }, (_, index) => `Task ${index + 1}`));
+  });
+
+  it('says once how many steps wait when the answer repeats it, and keeps the rest of the answer', async () => {
+    const { target, officer } = await officerHarness();
+    target.model.script(tool('linear_batch', { steps: tasks(14) }), text('The card holds 10 tasks because you are a member, so 4 tasks are not on it.\n\nThe festival is on 14 March.'));
+    await target.send(groupText(officer, GROUP_ID, `${BOT_MENTION} please`));
+
+    expect(target.tg.textsTo(GROUP_ID).at(-1)).toBe('4 more steps are not on this card; send them in your next message.\nThe festival is on 14 March.');
   });
 
   it('puts 10 of 100 steps on an officer card and says 90 wait', async () => {

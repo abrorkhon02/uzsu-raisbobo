@@ -26,7 +26,7 @@ export const MAX_SEARCH_RESULTS = 5;
 export const MAX_EXCERPT_CHARS = 600;
 /** A match in the title counts this many times a match in the text. */
 export const TITLE_WEIGHT = 3;
-/** A page whose whole title appears in the query multiplies its BM25 score by this factor plus one. */
+/** A page whose whole title appears in the query gains this factor of its score, as far as the title's rarest word weighs against the query's rarest. */
 export const TITLE_MATCH_FACTOR = 1;
 
 /** The workspace's own names, indexed as title tokens so a query can name it without the page text doing so. */
@@ -34,6 +34,30 @@ const WORKSPACE_TITLE_TOKENS: Record<KnowledgeWorkspace, readonly string[]> = {
   DE: ['de', 'germany', 'deutschland'],
   UK: ['uk', 'britain', 'england'],
 };
+
+/** Question words and fillers: they stand in nearly every page of questions and say nothing about the topic. */
+const STOP_WORDS: ReadonlySet<string> = new Set(
+  ('a an the and or but if of to in on at by for from with about into during as is are was were be been am do does did have has had can could may might must shall should will would ' +
+    'i me my mine we us our you your he him his she her it its they them their this that these those there here what which who whom whose when where why how much many long often ' +
+    'please tell say know want need get got go come take give make let any some also just not no yes hi hello hey ok thanks rais').split(' '),
+);
+
+/** Words people use for one thing. A page that has only a related word still matches, at RELATED_WEIGHT. */
+const RELATED_WORDS: readonly (readonly string[])[] = [
+  ['guest', 'friend', 'family', 'relative', 'parent', 'brother', 'sister', 'wife', 'husband'],
+  ['event', 'gala', 'party', 'festival', 'concert', 'meetup', 'dinner'],
+  ['work', 'job', 'employment'],
+  ['room', 'flat', 'apartment', 'housing', 'accommodation', 'dormitory', 'dorm', 'rent'],
+  ['refund', 'reimbursement', 'reimburse'],
+  ['lead', 'leader', 'head', 'chairperson'],
+  ['term', 'semester'],
+];
+const RELATED: ReadonlyMap<string, readonly string[]> = new Map(RELATED_WORDS.flatMap((group) => group.map((word) => [word, group.filter((other) => other !== word)] as const)));
+export const RELATED_WEIGHT = 0.5;
+
+/** A page is offered unasked only when it covers this share of the question's weight, with at least two of its words. */
+const COVERED_SHARE = 0.5;
+const COVERED_WORDS = 2;
 
 const K1 = 1.2;
 const B = 0.75;
@@ -82,6 +106,25 @@ export function tokenize(text: string): string[] {
     .filter((token) => token.length >= 2);
 }
 
+/** The English singular or base form of a token, so "hours" finds "hour" and "working" finds "work"; other tokens stay as they are. */
+export function stem(token: string): string {
+  if (token.length < 4 || !/^[a-z]+$/.test(token)) return token;
+  if (token.length > 4 && token.endsWith('ies')) return `${token.slice(0, -3)}y`;
+  if (token.length > 5 && token.endsWith('ing')) return token.slice(0, -3);
+  if (/(?:ss|us|is)$/.test(token)) return token;
+  if (/(?:sh|ch|x|ss)es$/.test(token)) return token.slice(0, -2);
+  return token.endsWith('s') ? token.slice(0, -1) : token;
+}
+
+const stems = (text: string): string[] => tokenize(text).map(stem);
+
+/** The words of a query that carry its topic, once each; all of them when it has only fillers. */
+function queryTerms(query: string): string[] {
+  const tokens = tokenize(query);
+  const topical = tokens.filter((token) => !STOP_WORDS.has(token));
+  return [...new Set((topical.length > 0 ? topical : tokens).map(stem))];
+}
+
 /** Cuts text to at most `max` characters without separating a surrogate pair. */
 function sliceAt(text: string, max: number): string {
   let cut = max;
@@ -90,18 +133,26 @@ function sliceAt(text: string, max: number): string {
   return text.slice(0, cut);
 }
 
-/** Up to `max` characters around the first occurrence of any term. */
+/** Up to `max` characters around the place where most of the terms stand together; the first such place when several tie. */
 export function excerptAround(text: string, terms: readonly string[], max = MAX_EXCERPT_CHARS): string {
   if (text.length <= max) return text;
   const lower = text.toLowerCase();
-  let position = -1;
+  const places: { at: number; term: string }[] = [];
   for (const term of terms) {
-    const found = lower.indexOf(term);
-    if (found >= 0 && (position < 0 || found < position)) position = found;
+    for (let at = lower.indexOf(term); at >= 0; at = lower.indexOf(term, at + term.length)) {
+      if (at === 0 || !/[\p{L}\p{N}]/u.test(lower[at - 1]!)) places.push({ at, term });
+    }
   }
-  if (position < 0) return sliceAt(text, max);
+  places.sort((a, b) => a.at - b.at);
   const lead = Math.floor(max / 3);
-  const start = Math.max(0, Math.min(position - lead, text.length - max));
+  let best: { at: number; found: number } | null = null;
+  for (const [index, { at }] of places.entries()) {
+    const together = new Set<string>();
+    for (let next = index; next < places.length && places[next]!.at < at + max - lead; next += 1) together.add(places[next]!.term);
+    if (best === null || together.size > best.found) best = { at, found: together.size };
+  }
+  if (best === null) return sliceAt(text, max);
+  const start = Math.max(0, Math.min(best.at - lead, text.length - max));
   return sliceAt(text.slice(start), max);
 }
 
@@ -140,9 +191,9 @@ export class KnowledgeIndex {
   load(pages: readonly KnowledgePage[]): void {
     this.documents = pages.filter((page) => this.workspaces.includes(page.workspace)).map((page) => {
       const terms = new Map<string, number>();
-      const textTokens = tokenize(page.text);
+      const textTokens = stems(page.text);
       for (const token of textTokens) terms.set(token, (terms.get(token) ?? 0) + 1);
-      const titleTokens = tokenize(page.title);
+      const titleTokens = stems(page.title);
       for (const token of titleTokens) terms.set(token, (terms.get(token) ?? 0) + TITLE_WEIGHT);
       const workspaceTokens = WORKSPACE_TITLE_TOKENS[page.workspace];
       for (const token of workspaceTokens) terms.set(token, (terms.get(token) ?? 0) + TITLE_WEIGHT);
@@ -211,33 +262,61 @@ export class KnowledgeIndex {
 
   /** The best `limit` pages of the scope for the query, best first; empty when nothing matches. */
   search(query: string, scope: KnowledgeScope, limit = MAX_SEARCH_RESULTS): KnowledgeHit[] {
+    return this.ranked(query, scope).slice(0, limit).map(({ hit }) => hit);
+  }
+
+  /**
+   * The pages that cover most of a question, for a turn that has not searched
+   * yet; empty when the question only brushes them. Ranked over the scope's
+   * own pages, like a search.
+   */
+  covering(question: string, scope: KnowledgeScope, limit: number): KnowledgeHit[] {
+    return this.ranked(question, scope).filter((entry) => entry.words >= COVERED_WORDS && entry.share >= COVERED_SHARE).slice(0, limit).map(({ hit }) => hit);
+  }
+
+  private ranked(query: string, scope: KnowledgeScope): { hit: KnowledgeHit; share: number; words: number }[] {
     const { documents } = this.corpora[scope];
-    const terms = [...new Set(tokenize(query))];
+    const terms = queryTerms(query);
     if (terms.length === 0 || documents.length === 0) return [];
     const total = documents.length;
     const averageLength = documents.reduce((sum, doc) => sum + doc.length, 0) / total || 1;
 
-    const weights = new Map<string, number>();
-    for (const term of terms) {
+    const idf = (term: string): number => {
       const matches = documents.filter((doc) => doc.terms.has(term)).length;
-      if (matches === 0) continue;
-      weights.set(term, Math.log(1 + (total - matches + 0.5) / (matches + 0.5)));
-    }
-    if (weights.size === 0) return [];
+      return Math.log(1 + (total - matches + 0.5) / (matches + 0.5));
+    };
+    // Each query word with the words that stand for it in a page; a word no page has still counts in the share.
+    const wanted = terms.map((term) => ({
+      weight: idf(term),
+      forms: [{ word: term, weight: idf(term) }, ...(RELATED.get(term) ?? []).map((word) => ({ word, weight: idf(word) * RELATED_WEIGHT }))],
+    }));
+    const wantedWeight = wanted.reduce((sum, { weight }) => sum + weight, 0);
 
-    const queryTerms = new Set(terms);
+    const heaviest = Math.max(...wanted.map(({ weight }) => weight));
+    const asked = new Set(terms);
     const scored = documents.map((doc) => {
       let score = 0;
-      for (const [term, idf] of weights) {
-        const tf = doc.terms.get(term) ?? 0;
-        if (tf === 0) continue;
-        score += idf * ((tf * (K1 + 1)) / (tf + K1 * (1 - B + (B * doc.length) / averageLength)));
+      let covered = 0;
+      let words = 0;
+      for (const { weight, forms } of wanted) {
+        const best = Math.max(
+          ...forms.map((form) => {
+            const tf = doc.terms.get(form.word) ?? 0;
+            return tf === 0 ? 0 : form.weight * ((tf * (K1 + 1)) / (tf + K1 * (1 - B + (B * doc.length) / averageLength)));
+          }),
+        );
+        if (best === 0) continue;
+        score += best;
+        covered += weight;
+        words += 1;
       }
-      if (doc.titleTokens.length > 0 && doc.titleTokens.every((token) => queryTerms.has(token))) {
-        score *= 1 + TITLE_MATCH_FACTOR;
+      if (doc.titleTokens.length > 0 && doc.titleTokens.every((token) => asked.has(token))) {
+        const titled = Math.max(...wanted.filter(({ forms }) => doc.titleTokens.includes(forms[0]!.word)).map(({ weight }) => weight));
+        score *= 1 + (TITLE_MATCH_FACTOR * titled) / heaviest;
       }
-      return { doc, score };
+      return { doc, score, share: covered / wantedWeight, words };
     });
+    const shown = wanted.flatMap(({ forms }) => forms.map((form) => form.word));
 
     return scored
       .filter((entry) => entry.score > 0)
@@ -247,13 +326,16 @@ export class KnowledgeIndex {
           a.doc.page.title.localeCompare(b.doc.page.title) ||
           a.doc.page.id.localeCompare(b.doc.page.id),
       )
-      .slice(0, limit)
-      .map(({ doc }) => ({
-        id: doc.page.id,
-        workspace: doc.page.workspace,
-        title: doc.page.title,
-        url: pageLink(doc.page, scope),
-        excerpt: excerptAround(doc.page.text, terms),
+      .map(({ doc, share, words }) => ({
+        share,
+        words,
+        hit: {
+          id: doc.page.id,
+          workspace: doc.page.workspace,
+          title: doc.page.title,
+          url: pageLink(doc.page, scope),
+          excerpt: excerptAround(doc.page.text, shown),
+        },
       }));
   }
 }

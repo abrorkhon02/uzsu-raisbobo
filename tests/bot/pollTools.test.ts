@@ -48,7 +48,7 @@ describe('create_poll', () => {
     const result = await ask(h, 'create_poll', { question: 'Lunch?', options: ['Pizza', 'Sushi'] });
 
     expect(parsed(result)).toEqual({ status: 'awaiting_confirmation' });
-    expect(lastCard(h).text).toBe('Post a poll\n\nLunch?\n1. Pizza\n2. Sushi\nMembers can add options');
+    expect(lastCard(h).text).toBe('Post a poll\n\nLunch?\n1. Pizza\n2. Sushi');
     expect(h.tg.callsOf('sendPoll')).toEqual([]);
   });
 
@@ -65,7 +65,7 @@ describe('create_poll', () => {
       options: [{ text: 'Pizza' }, { text: 'Sushi' }],
       is_anonymous: false,
       allows_multiple_answers: false,
-      allow_adding_options: true,
+      allow_adding_options: false,
     });
     const stored = await h.rawStore.listPollsInChat(GROUP_ID, 10);
     expect(stored.map((p) => [p.question, p.options, p.anonymous, p.multiple, p.messageId, p.createdBy])).toEqual([
@@ -113,6 +113,14 @@ describe('create_poll', () => {
     await h.press(TG.amina, lastCard(h), '✅ Do it');
 
     expect(h.tg.callsOf('sendPoll')[0]!.payload).toMatchObject({ allow_adding_options: false });
+  });
+
+  it('lets members add options, and says so on the card, only when that was asked for', async () => {
+    const h = await createHarness();
+    await ask(h, 'create_poll', { question: 'Q', options: ['a', 'b'], allow_adding_options: true });
+    expect(lastCard(h).text).toBe('Post a poll\n\nQ\n1. a\n2. b\nMembers can add options');
+    await h.press(TG.amina, lastCard(h), '✅ Do it');
+    expect(h.tg.callsOf('sendPoll')[0]!.payload).toMatchObject({ allow_adding_options: true });
   });
 
   it('leaves member-added options off when turned off for a named poll', async () => {
@@ -294,7 +302,31 @@ describe('poll_results', () => {
 
     const result = parsed(await ask(h, 'poll_results', {}));
 
-    expect(result).toMatchObject({ voters: 1, unattributed: null, namesMayBeOutdated: true, options: [{ n: 1, votes: 0 }, { n: 2, votes: 1 }] });
+    expect(result).toMatchObject({ voters: 1, note: 'Some names may be out of date. Give the counts, and say in plain words that a name or two may have changed.', options: [{ n: 1, votes: 0 }, { n: 2, votes: 1 }] });
+  });
+
+  it('tells the model to go by the names when Telegram has not sent the counts yet', async () => {
+    const h = await createHarness();
+    await postPoll(h);
+    const pollId = h.tg.pollIdOf(GROUP_ID, h.tg.callsOf('sendPoll')[0]!.messageId!);
+    await h.send(pollAnswer(TG.bek, pollId, [1], ['id-Sushi']));
+
+    const result = parsed(await ask(h, 'poll_results', {}));
+
+    expect(result.votes).toEqual([{ voter: TG.bek.first_name, choices: [2] }]);
+    expect(result.note).toBe('The counts have not caught up with the named votes. Give the result from the names in votes, and say nothing about counts, tallies or how votes are stored.');
+  });
+
+  it('says that the poll is not in this group, not that polls cannot be read, when it was posted elsewhere', async () => {
+    const h = await createHarness();
+    await postPoll(h);
+
+    const result = parsed(await ask(h, 'poll_results', { poll: 'picnic' }));
+
+    expect(result).toEqual({
+      error:
+        'Rais can read the polls he posted, but none matches in this group; polls of another group are read there or in the private chat with Rais. Recent polls: "Lunch?". Give that as the reason; do not guess, and never say that you cannot read polls.',
+    });
   });
 
   it('never places a vote stored without persistent ids, and counts it as unattributed', async () => {
@@ -523,7 +555,7 @@ describe('poll tool hardening', () => {
 
     expect(result.is_error).toBe(true);
     expect(result.content).toBe(
-      JSON.stringify({ error: 'No poll created by Rais in the chats this person may read matches. Recent polls: "Question 6?"; "Question 5?"; "Question 4?"; "Question 3?"; "Question 2?". Say so; do not guess.' }),
+      JSON.stringify({ error: 'Rais can read the polls he posted, but none matches in this group; polls of another group are read there or in the private chat with Rais. Recent polls: "Question 6?"; "Question 5?"; "Question 4?"; "Question 3?"; "Question 2?". Give that as the reason; do not guess, and never say that you cannot read polls.' }),
     );
   });
 

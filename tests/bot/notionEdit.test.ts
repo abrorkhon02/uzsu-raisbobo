@@ -520,7 +520,7 @@ describe('after a write', () => {
 
   // Not fixed on this branch: the excerpt opens at the first place any word of the query stands, so a line added at the end
   // of a long page is stored and ranked but never shown. Part B1 owns src/knowledge/index.ts; drop `.fails` when it lands.
-  it.fails('shows a question the line that was just added at the end of a long page', async () => {
+  it('shows a question the line that was just added at the end of a long page', async () => {
     const { h, uk } = await world();
     const handbook = `Every UK event has a lead.\n${'Book the room and tell the team. '.repeat(60)}`;
     uk.texts.set('page-uk', `${handbook}\nThree days before: order water`);

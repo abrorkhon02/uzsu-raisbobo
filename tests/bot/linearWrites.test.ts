@@ -623,7 +623,7 @@ describe('steps that did not go through are never out of sight', () => {
       ...updated.map((identifier) => `${identifier} renamed to New ${identifier}`),
     ]);
     await h.press(OFFICER, first, 'Next ›');
-    expect(starts(h.tg.message(GROUP_ID, card.messageId))).toEqual(['Page 2 of 2', 'Task 8', 'Task 9', 'Task 10']);
+    expect(starts(h.tg.message(GROUP_ID, card.messageId))).toEqual(['Page 2 of 2', 'Task 7', 'Task 8', 'Task 9', 'Task 10']);
   });
 
   it('keeps the first paragraph of a long reply in sight after the step left off the card', async () => {
@@ -650,5 +650,28 @@ describe('steps that did not go through are never out of sight', () => {
     const named = reply.split('\n').flatMap((line) => /^Not done: step (\d+) \(/.exec(line)?.[1] ?? []);
     expect(named).toEqual(['2', '3', '4', '5', '6', '7', '8', '9', '10']);
     expect(reply.length).toBeGreaterThan(1200);
+  });
+});
+
+describe('the words Rais is told to use', () => {
+  /** The description of one input field of a tool offered with a leadership message. */
+  async function field(name: string, property: string): Promise<string | undefined> {
+    const target = await createHarness();
+    target.model.script(text('Hi.'));
+    await target.send(privateText(TG.amina, 'hello'));
+    const tools = (target.model.requests[0]!.tools ?? []) as { name?: string; input_schema?: { properties: Record<string, { description?: string }> } }[];
+    return tools.find((entry) => entry.name === name)?.input_schema?.properties[property]?.description;
+  }
+
+  it('asks for a saved fact in the words of its message', async () => {
+    expect(await field('save_to_knowledge', 'text')).toBe(
+      'The fact or decision in the words of the message it comes from, in its language: leave out only the request to save it. Do not rephrase, translate, explain who "we" is or add a name; the card shows the chat and the date.',
+    );
+  });
+
+  it('asks for "will have no owner" for a task proposed without anyone', async () => {
+    expect(await field('create_issue', 'assignee')).toBe(
+      'A person name from list_people, or an @username of a registered person. Leave out for nobody; the task then "will have no owner": say it in those words, since nothing is created before the press.',
+    );
   });
 });
