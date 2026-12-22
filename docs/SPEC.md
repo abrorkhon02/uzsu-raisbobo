@@ -1165,7 +1165,8 @@ again." Recovery writes an audit row only for a change that has none yet (a `can
 in one transaction with the end of the action. A single Linear change,
 or the first step of a batch without a row, was possibly sent: its row is `unconfirmed` and counts
 toward an officer's daily limit. Later steps are `interrupted`, and so is the first when this process
-knows that the run ended before anything was sent (its claim was too old, or its row could not be read).
+knows that the run ended before anything was sent (its claim was too old, its row could not be read, or access lapsed
+and neither the end nor its audit row could be stored).
 When the store cannot tell what is logged or cannot store the end, the action stays running until the
 next sweep. A comment RaisBobo writes on someone's behalf starts with "RaisBobo,
 for <Name>:"; every issue change and every created issue gets a log comment
@@ -2130,9 +2131,10 @@ Rais) can ask for a meeting. Rais's own Google account is the organizer; invitee
 | `update_meeting` | By short id or part of the title: new start, duration or title, invitees added or removed. |
 | `cancel_meeting` | By short id or part of the title. |
 
-Every write posts a confirm card first (title, Berlin time, duration, invitee emails in full) and changes Google
+Every write posts a confirm card first (title, Berlin time, duration, invitees) and changes Google
 only when the asker presses "Do it". Nobody else can press. After the press the card says what happened; for a
-new meeting it shows the Meet link. The link rule of the bot (`filterLinks`) makes email addresses inert on the
+new meeting it shows the Meet link. A create or update card shows an address the asker typed in full, because the
+asker checks it; a cancel card shows no address to readers who may not see addresses (Disclosure, below). The link rule of the bot (`filterLinks`) makes email addresses inert on the
 card (`anna[@]example[.]com`); the Meet link of a created meeting is the one address kept as written.
 
 **Open access.** After the event is created the Meet space is set to open access (read the conference code,

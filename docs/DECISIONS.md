@@ -401,7 +401,7 @@ Overrules: Sonnet 5.5 as the strong model.
 
 Decision: the server register holds an email for every person of the UK, Germany and global teams, because meeting invites depend on it. Emails already known from membership applications, Linear and calendar invites are filled in once by hand. The form of D-047 collects the rest and moves ahead of chat stage 2. It also shows who has not answered yet, lets a person open it again to change an answer, and matches the answer to the existing entry by Telegram account. The owner sees the group message before it is posted.
 Why: owner, 2026-12-21, "We need all those emails in the mapping and the registry", and that invites were built without asking where the addresses come from.
-Status: the one-time fill is done on production, a few people without a known address remain; the form is not built yet.
+Status: live since 2026-12-22. The one-time fill is done, and the form collects what is missing.
 Overrules: the order of D-051.
 
 ### D-054 2026-12-21 The form comes before Rais
@@ -409,7 +409,7 @@ Overrules: the order of D-051.
 Decision: a person fills in the get-to-know-you form of D-047 before Rais answers them, newcomers and existing members alike. Later changes are made by opening the form again or by asking Rais, who opens it.
 Why: owner, 2026-12-21, "we're going to make them fill out the form first before using the bot. If they want to change something, they can do it, or prompt the agent to open up the form and edit some things".
 Follows from it: the form shows what the register already holds, so most people only confirm and add their position. On the day of the decision 54 of 62 people with a Telegram account had an email in the register and 4 had a team and a role. A question asked before the form is kept and answered after it. A position typed into the form is information only and never grants access, which still comes from group membership.
-Status: not built yet.
+Status: live since 2026-12-22, as changed by D-055.
 Overrules: none; extends D-047 and D-053.
 
 ### D-055 2026-12-22 Known people are answered and teased, newcomers fill in the form first
@@ -418,7 +418,7 @@ Decision: a newcomer Rais knows nothing about fills in the form before he answer
 Why: owner, 2026-12-22, "if we don't have information about the user, newcomer, okay, fill in the form ... concerning the users that are already there, how about Rais will be still answering them ... a button or a short note ... in a funny way". The three days are a choice of the build, so that the note stays funny.
 Storage: what a person types about themselves is kept apart from the register. The Linear sync links accounts by the register's email and roles are matched by the register's name, so a typed value there could widen access.
 Newcomers are found by the name in their form while they are in a team group; the card says that nobody confirmed the name. Decided by: Personal Agent stand-in (D-186).
-Status: built, not deployed.
+Status: live since 2026-12-22.
 Overrules: D-054 for people already in the register.
 
 ### D-056 2026-12-22 Rais accepts GIFs and stickers
@@ -426,21 +426,21 @@ Overrules: D-054 for people already in the register.
 Decision: Rais looks at PNG, JPEG, PDF and GIF files and at stickers sent in Telegram. A GIF or an animated sticker is read from its still preview picture, a sticker also by its emoji. The web chat gets files later, with the second chat stage.
 Why: owner, 2026-12-22, "We need to allow accepting the PNG files, JPEG, PDF, and also GIF files ... because GIFs are really sent often. And what are stickers?". The web chat order was accepted the same day ("it's fine").
 Rules out: reading the motion of a GIF; the server has no video tool.
-Status: Telegram part built, not deployed. Web chat part not started.
+Status: live since 2026-12-22 in Telegram; the web chat part is D-059.
 Overrules: the earlier behaviour that ignored animations and stickers.
 
 ### D-057 2026-12-22 A meeting can use a Meet link that already exists
 
 Decision: Rais accepts an existing Google Meet link when scheduling a meeting instead of always creating a new one. The link comes from a message people wrote, never from the model. A link in a message somebody forwarded here counts, wherever the forwarded message came from, and the card shows the link before the press. Links in Rais's own messages do not count. Rais creates no conference for it and does not change who may join.
 Why: owner's idea of 21 December, "accept an existing Google Meet link when scheduling a meeting instead of always creating a new one". A second link puts people in two rooms.
-Status: built, not deployed.
+Status: live since 2026-12-22.
 Overrules: none.
 
 ### D-058 2026-12-22 Reactions in the web chat
 
 Decision: a person puts one emoji on an answer of Rais in the web chat and takes it off again, and Rais sometimes puts one on the person's message. The emojis are one list of sixteen on the server, the first six as the quick row. A message holds one reaction, and a reaction sends no message to anyone. Rais's reaction comes as a marker line in the answer, so it costs no extra model call.
 Why: decided within D-051. Decided by: Personal Agent stand-in (D-186).
-Status: built, not deployed. The server and the page are built.
+Status: live since 2026-12-22.
 Overrules: none.
 
 ### D-059 2026-12-22 Files in the web chat
@@ -448,5 +448,14 @@ Overrules: none.
 Decision: a person adds up to five images (PNG, JPEG, GIF, WebP) or PDFs to a question in the web chat, under the limits of the private chat. A file is uploaded before the question and waits in memory for ten minutes at most; nothing is written to disk or to the database. History shows the kind and name of a file, never the file.
 Why: owner, 2026-12-22, "We need to allow accepting the PNG files, JPEG, PDF, and also GIF files". Two calls, because the page shows the progress of an upload and can cancel it before the question is sent. Memory only, because the private chat keeps no files either; the caps (20 MB a person, 80 MB for everyone) follow from one process on a server with 1.6 GB free.
 Follows from it: a restart or ten minutes of waiting loses an upload, and the page is told so. nginx needs its own location for the upload before the release.
-Status: built, not deployed.
+Status: live since 2026-12-22.
 Overrules: none; completes the web chat part of D-056.
+
+### D-060 2026-12-22 Technical rulings on Linear changes, chat files and names
+
+Decision, Linear: a repeated request is reported as already in Linear only when Linear refused the second send. A change that may have been sent before a crash counts as unconfirmed, and one known to be unsent does not. An officer's change stands when the check for its "who asked" comment cannot be made.
+Decision, web chat: the page names each upload itself, so a lost answer never blocks the next upload. A draft during an upload survives a reload but not closing the app. Several photos show as a grid of two columns until the owner has seen it. Reacting to an older answer keeps the buttons in place.
+Decision, names: a register entry with an email or a role no longer follows the name of its Telegram profile; its username still follows. A guest nobody knows is named "a guest outside the register" wherever addresses are not shown.
+Why: each is the reversible option. Decided by: Personal Agent stand-in (D-186).
+Status: Linear and web chat rulings live since 2026-12-22; the names ruling is live with its release.
+Overrules: none.

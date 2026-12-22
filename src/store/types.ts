@@ -625,7 +625,7 @@ export interface RegisterChange {
   personId: string | null;
   /** The values to write; a null clears the field. */
   after: Partial<RegisterFields>;
-  /** The values the card showed; the change applies only while the entry still holds them. */
+  /** The values the card showed, for an existing entry its name among them; the change applies only while the entry still holds them. */
   before: Partial<RegisterFields>;
   updatedBy: number;
   now: Date;

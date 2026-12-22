@@ -457,10 +457,10 @@ async function alertMailbox(options: MailAlertsOptions, mailbox: Mailbox, pacer:
   }
   // A stopped run already saved its settled progress above.
   if (stopped === null) await options.store.setMailCursor(mailbox.label, plan.next);
-  if (spent) {
+  if (stopped !== null) {
     options.logger.warn(
-      { event: 'mail_alerts_budget_spent', label: mailbox.label, covered: plan.covered.length, classified: processed, waiting: plan.covered.length - processed },
-      'mail alerts stopped, budget spent',
+      { event: `mail_alerts_budget_${stopped}`, label: mailbox.label, covered: plan.covered.length, classified: processed, waiting: plan.covered.length - processed },
+      `mail alerts stopped, budget ${stopped}`,
     );
   } else if (plan.covered.length > 0 || plan.retry) {
     options.logger.info(

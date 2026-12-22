@@ -702,6 +702,64 @@ describe('linear_batch for an officer', () => {
     expect(await target.store.getPending(id)).toMatchObject({ state: 'interrupted', payload: {} });
   });
 
+  const TWO_STEPS = {
+    name: 'linear_batch',
+    input: { steps: [{ action: 'update', identifier: 'OPS-12', due_date: '2026-11-30' }, { action: 'update', identifier: 'OPS-13', due_date: '2026-11-30' }] },
+  };
+
+  it('logs step 1 as interrupted and leaves the daily limit alone when the last read before the first step fails', async () => {
+    const { h: target, linear } = await officerHarness();
+    for (let i = 0; i < 18; i += 1) {
+      await target.rawStore.logAction({ at: target.now.value, telegramUserId: OFFICER.id, kind: 'set_state', linearIdentifier: 'OPS-14', outcome: 'done' });
+    }
+    await askOfficer(target, TWO_STEPS);
+    const card = target.tg.cardsIn(GROUP_ID)[0]!;
+    const id = cardId(card);
+    // The run reads its row twice: on its own, then inside the officer lock. The second read fails.
+    let reads = 0;
+    target.onStore('getPending', async () => {
+      if ((await target.rawStore.getPending(id))?.state !== 'running') return;
+      reads += 1;
+      if (reads === 2) throw new Error('store down');
+    });
+    await target.press(OFFICER, card, '✅ Do it');
+    target.onStore('getPending', null);
+    expect(await target.store.getPending(id)).toMatchObject({ state: 'running' });
+
+    await target.advance(5 * MINUTE);
+
+    expect(linear.mutations).toEqual([]);
+    const audit = (await target.auditIds()).filter((entry) => entry.actionId === id);
+    expect(audit.map(({ step, outcome }) => ({ step, outcome })).sort((a, b) => a.step! - b.step!)).toEqual([
+      { step: 1, outcome: 'interrupted' },
+      { step: 2, outcome: 'interrupted' },
+    ]);
+    // 18 changes today: two more fit only when the interrupted card used none.
+    await askOfficer(target, TWO_STEPS);
+    expect(target.tg.cardsIn(GROUP_ID)).toHaveLength(2);
+  });
+
+  it('logs step 1 as unconfirmed when it was sent but neither its audit row nor the end of the card could be stored', async () => {
+    const { h: target, linear } = await officerHarness();
+    await askOfficer(target, TWO_STEPS);
+    const card = target.tg.cardsIn(GROUP_ID)[0]!;
+    const id = cardId(card);
+    target.failStore('logAction', 2);
+    target.failStore('interruptPending', 1);
+    target.failStore('clearPayload', 1);
+    await target.press(OFFICER, card, '✅ Do it');
+    expect(linear.mutations.filter((m) => m.method === 'updateIssue')).toEqual([{ method: 'updateIssue', args: ['issue-OPS-12', { dueDate: '2026-11-30' }] }]);
+    expect(await target.store.getPending(id)).toMatchObject({ state: 'running' });
+
+    await target.advance(5 * MINUTE);
+
+    const audit = (await target.auditIds()).filter((entry) => entry.actionId === id);
+    expect(audit.map(({ step, outcome }) => ({ step, outcome })).sort((a, b) => a.step! - b.step!)).toEqual([
+      { step: 1, outcome: 'unconfirmed' },
+      { step: 2, outcome: 'interrupted' },
+    ]);
+  });
+
   it('serialises two cards pressed at once for one officer, so only one change applies at 19/20', async () => {
     const { h: target, linear } = await officerHarness();
     for (let i = 0; i < 18; i += 1) {

@@ -55,7 +55,7 @@ import {
 import { MAX_CHAT_REMINDERS, MAX_MEETING_INVITEES, MAX_MEMBER_MEETINGS_PER_DAY } from '../tools/definitions';
 import { BatchPages, callbackData, notModified, pageCallbackData, pendingKeyboard, withinTier, type BatchPage } from './batchPages';
 import { failedIds, foundNote, LinearRejection, withWriteIds, writeGate, writeIdsFor, type AskerRole, type WriteGateDeps, type WriteIds } from './linearWrites';
-import { dropCancelled, runIssues, withOfficerLock } from './updateIssues';
+import { dropCancelled, runIssues, withOfficerLock, type CancelDeps } from './updateIssues';
 
 /** A Notion card the press refuses before writing: the page or the field is no longer what the card showed. */
 class NotionRejection extends Error {
@@ -483,12 +483,12 @@ export class ActionService {
     const { store, clock, logger } = this.options;
     const role = await this.role(row.telegramUserId, row.chatId, row.kind, true);
     if (role === null) {
-      await dropCancelled(this.options, row, payloadIdentifier(payload));
+      await dropCancelled(this.cancelDeps(), row, payloadIdentifier(payload));
       return;
     }
     // A card of more steps than the asker's tier may run (an exec demoted since it was posted) runs nothing.
     if (!withinTier(payload, role === 'exec')) {
-      await dropCancelled(this.options, row, payloadIdentifier(payload));
+      await dropCancelled(this.cancelDeps(), row, payloadIdentifier(payload));
       await this.editCard(row, payload, 'cancelled');
       return;
     }
@@ -526,7 +526,9 @@ export class ActionService {
       await runIssues(
         {
           ...this.gateDeps(row),
+          ...this.cancelDeps(),
           dispatched: this.dispatched,
+          currentRun: (id) => this.currentRun(id),
           execute: executeAction,
           resultPages: (pagesRow, pagesPayload, state, results) => this.pages.resultPages(pagesRow, pagesPayload, state, results),
           editCard: (actionRow, actionPayload, state, results, shown) =>
@@ -583,7 +585,7 @@ export class ActionService {
       }
       // Access ended right before the card's first Linear write: nothing was written, and it ends like any other lapsed press.
       if (lapsed) {
-        await dropCancelled(this.options, row, identifier);
+        await dropCancelled(this.cancelDeps(), row, identifier);
         return;
       }
       try {
@@ -627,6 +629,12 @@ export class ActionService {
       if (error instanceof LinearError && error.code === 'ACCESS_LAPSED') throw new AccessLapsed();
       throw error;
     }
+  }
+
+  /** What a silent cancel of a run that sent nothing needs. */
+  private cancelDeps(): CancelDeps {
+    const { store, clock, logger } = this.options;
+    return { store, clock, logger, markUnsent: (id) => this.unsent.add(id) };
   }
 
   /** What the write gate reads for this card: the role is asked of Telegram past the cache on every call. */
@@ -1063,7 +1071,8 @@ export class ActionService {
     let note: PersonNote | undefined;
     this.dispatched.add(row.id);
     try {
-      const before: Partial<RegisterFields> = {};
+      // The card names the person, so a rename since then makes it stale like any other change it did not show.
+      const before: Partial<RegisterFields> = payload.personId === null ? {} : { name: payload.personName };
       const after: Partial<RegisterFields> = {};
       let valid = true;
       for (const change of payload.changes) {

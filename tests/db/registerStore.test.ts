@@ -85,6 +85,26 @@ describe('register writes under lock', () => {
   });
 });
 
+describe('a card for a person renamed since', () => {
+  it('is stale when the stored name is no longer the one the card showed, and writes nothing', async () => {
+    const person = (await store.insertRegisterPerson({ name: 'Malika Example', source: 'telegram', now: NOW }))!;
+    await runningAction(ACTIONS[0]);
+
+    const outcome = await store.applyRegisterChange({
+      actionId: ACTIONS[0],
+      personId: person.id,
+      before: { name: 'Sardor Example', email: null },
+      after: { email: 'sardor@example.org' },
+      updatedBy: 5,
+      now: NOW,
+    });
+
+    expect(outcome).toBe('stale');
+    expect(await store.getRegisterPerson(person.id)).toMatchObject({ name: 'Malika Example', email: null });
+    expect((await store.getPending(ACTIONS[0]))?.state).toBe('running');
+  });
+});
+
 describe('register table constraints', () => {
   const insertNamed = (name: string, extra: Record<string, string> = {}) => {
     const columns = Object.keys(extra);

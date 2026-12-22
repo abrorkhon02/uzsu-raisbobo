@@ -500,7 +500,7 @@ function emailList(emails: readonly string[]): string {
   return emails.length === 0 ? 'none' : emails.join(', ');
 }
 
-/** The invitees as the card shows them: the labels when there is one per email, else the emails. Guests nobody known is are counted together, last. */
+/** The invitees as the card shows them: the labels when there is one per email, else the emails. Labels reading `OUTSIDE_GUEST` are counted together, after the names. */
 function inviteeList(emails: readonly string[], labels: readonly string[] | undefined): string {
   if (labels === undefined || labels.length !== emails.length) return emailList(emails);
   const named = labels.filter((label) => label !== OUTSIDE_GUEST);

@@ -331,6 +331,21 @@ describe('update_person card', () => {
     expect(h.tg.cardsIn(TG.amina.id).find((c) => c.messageId === first.messageId)!.text).toContain('Not saved: the entry changed after this card was posted.');
   });
 
+  it('writes no email and says so when the person renamed their Telegram profile after the card was posted', async () => {
+    const h = await createHarness();
+    const rename = (firstName: string) =>
+      h.rawStore.recordGroupMembership({ chatId: GROUP_ID, telegramId: 8001, status: 'member', source: 'join', at: h.now.value, profile: { firstName }, allowNewPerson: true });
+    await rename('Sardor Example');
+    await ask(h, 'update_person', { person: 'Sardor Example', email: 'sardor@example.org' });
+    const card = h.tg.cardsIn(TG.amina.id).at(-1)!;
+    await rename('Malika Example');
+
+    await h.press(TG.amina, card, '✅ Do it');
+
+    expect(await h.rawStore.findRegisterPersonByContact({ telegramId: 8001 })).toMatchObject({ name: 'Malika Example', email: null });
+    expect(h.tg.cardsIn(TG.amina.id).at(-1)!.text).toContain('Not saved: the entry changed after this card was posted. Ask again.');
+  });
+
   it('refuses an add whose exact name exists, an ambiguous name and an unknown person', async () => {
     const h = await createHarness();
     await addCard(h, { name: 'Malika Yusupova' });

@@ -107,6 +107,38 @@ describe('an action left running by a stopped process', () => {
     expect((await h.actionLog()).map((e) => e.outcome)).toEqual(['cancelled']);
   });
 
+  const ONE_CHANGE = ['set_due_date', { identifier: 'OPS-12', due_date: '2026-11-30' }] as const;
+  const BATCH = ['linear_batch', { steps: [{ action: 'update', identifier: 'OPS-12', due_date: '2026-11-30' }, { action: 'update', identifier: 'OPS-13', due_date: '2026-11-30' }] }] as const;
+  it.each([
+    ['one change', 'before the run', 'claimPending', ONE_CHANGE],
+    ['a batch', 'before the run', 'claimPending', BATCH],
+    ['one change', 'right before the write', 'getPending', ONE_CHANGE],
+    ['a batch', 'right before the write', 'getPending', BATCH],
+  ] as const)('is never logged as possibly sent when access to %s lapsed %s and neither the end nor its audit row could be stored', async (_, __, method, [name, input]) => {
+    h.model.script(tool(name, input), text('Card is up.'));
+    await h.send(privateText(TG.amina, 'please'));
+    const card = h.tg.cardsIn(TG.amina.id)[0]!;
+    const id = parseCallbackData(card.buttons[0]!.data!)!.id;
+    let lapsed = false;
+    h.onStore(method, async () => {
+      if (lapsed || (method === 'getPending' && (await h.rawStore.getPending(id))?.state !== 'running')) return;
+      lapsed = true;
+      h.revoke(TG.amina);
+    });
+    h.failStore('finishPending', 1);
+    h.failStore('logAction', 1);
+    await h.press(TG.amina, card, '✅ Do it');
+    expect(lapsed).toBe(true);
+    expect(await h.rawStore.getPending(id)).toMatchObject({ state: 'running' });
+    expect(await h.actionLog()).toEqual([]);
+
+    await h.advance(5 * MINUTE);
+
+    expect(h.linear.mutations).toEqual([]);
+    expect(await h.rawStore.getPending(id)).toMatchObject({ state: 'interrupted' });
+    expect((await h.actionLog()).map((e) => e.outcome)).toEqual(['interrupted']);
+  });
+
   it('a press on an interrupted card changes nothing', async () => {
     const { card, id } = await proposeDueDate();
     await h.store.claimPending(id, h.now.value);

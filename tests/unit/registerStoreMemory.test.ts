@@ -38,4 +38,23 @@ describe('register refusals in the memory store', () => {
     expect(await store.applyRegisterChange({ actionId: ACTION, personId: 'missing-id', before: {}, after: { team: 'InfoCom' }, updatedBy: 5, now: NOW })).toBe('missing');
     expect(await store.applyRegisterChange({ actionId: 'unknown-action', personId: other.id, before: {}, after: { team: 'InfoCom' }, updatedBy: 5, now: NOW })).toBe('not_running');
   });
+
+  it('answers stale when the stored name is no longer the one the card showed, and writes nothing', async () => {
+    const store = new MemoryStore();
+    const person = (await store.insertRegisterPerson({ name: 'Malika Example', source: 'telegram', now: NOW }))!;
+    await runningAction(store);
+
+    const outcome = await store.applyRegisterChange({
+      actionId: ACTION,
+      personId: person.id,
+      before: { name: 'Sardor Example', email: null },
+      after: { email: 'sardor@example.org' },
+      updatedBy: 5,
+      now: NOW,
+    });
+
+    expect(outcome).toBe('stale');
+    expect(await store.getRegisterPerson(person.id)).toMatchObject({ name: 'Malika Example', email: null });
+    expect((await store.getPending(ACTION))?.state).toBe('running');
+  });
 });
