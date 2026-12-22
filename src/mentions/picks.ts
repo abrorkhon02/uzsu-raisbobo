@@ -1,0 +1,48 @@
+import { MENTION_KINDS, type MentionKind, type MentionPick } from '../store/types';
+
+/** Things one message may name with "@". */
+export const MAX_PICKS = 5;
+/** The longest text the list searches for, and the longest search a pick holds. */
+export const MAX_QUERY_CHARS = 100;
+/** The ids the list gives out: page and register ids, chat ids, team words. */
+const PICK_ID = /^[\p{L}\p{N}:-]{1,80}$/u;
+
+export const isMentionKind = (value: unknown): value is MentionKind => MENTION_KINDS.some((kind) => kind === value);
+
+/** The words of a search as they are looked up and stored, undefined when there are none, too many, or half a character. */
+export function searchWords(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const words = value.replace(/\s+/g, ' ').trim();
+  const wellFormed = (words as string & { isWellFormed(): boolean }).isWellFormed();
+  return words === '' || words.length > MAX_QUERY_CHARS || !wellFormed ? undefined : words;
+}
+
+function parsePick(value: unknown): MentionPick | null {
+  if (typeof value !== 'object' || value === null) return null;
+  const { kind, id, search } = value as { kind?: unknown; id?: unknown; search?: unknown };
+  if (kind !== undefined && !isMentionKind(kind)) return null;
+  if (search !== undefined) {
+    const words = searchWords(search);
+    return words === undefined || id !== undefined ? null : { ...(kind === undefined ? {} : { kind }), search: words };
+  }
+  return kind === undefined || typeof id !== 'string' || !PICK_ID.test(id) ? null : { kind, id };
+}
+
+/** One text per pick, the same for equal ones. */
+const pickKey = (pick: MentionPick): string => JSON.stringify('id' in pick ? [pick.kind, pick.id] : [pick.kind ?? null, null, pick.search]);
+
+export const samePicks = (one: readonly MentionPick[], two: readonly MentionPick[]): boolean => one.map(pickKey).join() === two.map(pickKey).join();
+
+/** The picks of a send, none when the field is missing; null when it is malformed. Anything but kind, id and search, a name included, is left unread. */
+export function parsePicks(value: unknown): MentionPick[] | null {
+  if (value === undefined) return [];
+  if (!Array.isArray(value) || value.length > MAX_PICKS) return null;
+  const picks = value.map(parsePick);
+  if (!picks.every((pick) => pick !== null)) return null;
+  return new Set(picks.map(pickKey)).size === picks.length ? picks : null;
+}
+
+/** The picks of a stored row; anything malformed is left out. */
+export function parseStoredPicks(value: unknown): MentionPick[] {
+  return Array.isArray(value) ? value.map(parsePick).filter((pick) => pick !== null) : [];
+}

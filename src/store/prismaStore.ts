@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { Prisma, type Conversation as PrismaConversation, type PrismaClient } from '@prisma/client';
 import { parseStoredSources } from '../format/sources';
+import { parseStoredPicks } from '../mentions/picks';
 import type { MailWatchState } from '../mail/types';
 import { FILE_MARKER_PATTERN } from '../memory/constants';
 import type { BatchResult } from '../services/batchPages';
@@ -41,6 +42,7 @@ import type {
   NewDevMessage,
   NewMemberDetails,
   MemberDetails,
+  MentionPick,
   MemberDetailsQuery,
   DetailsStanding,
   NewIdea,
@@ -1081,7 +1083,7 @@ export class PrismaStore extends PrismaReminderStore implements Store {
         : Prisma.sql`AND (m."sent_at", m."message_id") < (${query.before.date}::timestamptz, ${query.before.messageId}::integer)`;
     const rows = await this.prisma.$queryRaw<ChatContextSqlRow[]>`
       SELECT m."message_id", m."sent_at", m."sender_id", m."sender_name", m."text", (m."reply_to" IS NOT NULL) AS "bot", m."card", m."page_id",
-        CASE WHEN m."card" THEN (SELECT p."state"::text FROM "pending_actions" p WHERE p."chat_id" = m."chat_id" AND p."card_message_id" = m."message_id" LIMIT 1) END AS "card_state", m."answer_rank", m."reaction", m."sources", m."origin_chat_id",
+        CASE WHEN m."card" THEN (SELECT p."state"::text FROM "pending_actions" p WHERE p."chat_id" = m."chat_id" AND p."card_message_id" = m."message_id" LIMIT 1) END AS "card_state", m."answer_rank", m."reaction", m."sources", m."origin_chat_id", m."mentions",
         m."quoted_message_id", CASE WHEN m."quote_rank" = ANY(${quoteRanks}::text[]) THEN m."quote_text" END AS "quote_text"
       FROM "chat_messages" m
       WHERE m."chat_id" = ${BigInt(query.chatId)} AND ${inConversation(query.chatId, query.conversationId, Prisma.sql`m.`)} AND m."thread_id" IS NOT DISTINCT FROM ${query.threadId}
@@ -1105,6 +1107,7 @@ export class PrismaStore extends PrismaReminderStore implements Store {
       ...(row.bot ? { rank: row.answer_rank } : {}),
       ...(row.sources === null ? {} : { sources: parseStoredSources(row.sources) }),
       ...replyOf(row),
+      ...(row.mentions === null ? {} : { mentions: parseStoredPicks(row.mentions) }),
       ...(row.reaction === null ? {} : { reaction: row.reaction }),
     }));
   }
@@ -1905,6 +1908,15 @@ export class PrismaStore extends PrismaReminderStore implements Store {
     }));
   }
 
+  async recentMentions(userId: number, questions: number): Promise<MentionPick[]> {
+    const rows = await this.prisma.$queryRaw<{ mentions: unknown }[]>`
+      SELECT m."mentions" FROM "chat_messages" m
+      WHERE m."chat_id" = ${BigInt(userId)} AND m."sender_id" = ${BigInt(userId)} AND m."mentions" IS NOT NULL
+        AND NOT EXISTS (SELECT 1 FROM "conversations" d WHERE d."id" = m."conversation_id" AND d."deleted_at" IS NOT NULL)
+      ORDER BY m."sent_at" DESC, m."message_id" DESC LIMIT ${questions}`;
+    return rows.flatMap((row) => parseStoredPicks(row.mentions));
+  }
+
   async chatTitles(chatIds: readonly number[]): Promise<Map<number, string>> {
     if (chatIds.length === 0) return new Map();
     const rows = await this.prisma.$queryRaw<{ chat_id: bigint; chat_title: string }[]>`
@@ -2196,6 +2208,7 @@ interface ChatContextSqlRow {
   reaction: string | null;
   sources: unknown;
   origin_chat_id: bigint | null;
+  mentions: unknown;
 }
 
 interface ChatMessageRow {
@@ -2392,14 +2405,15 @@ function insertChatMessage(db: Prisma.TransactionClient, message: ChatMessageRec
   return db.$executeRaw`
     WITH "quoted" AS MATERIALIZED (SELECT ${quoted} AS "stands")
     INSERT INTO "chat_messages" ("chat_id", "message_id", "thread_id", "sender_id", "sender_name", "chat_title", "sent_at", "text",
-      "reply_to", "asker_id", "tier", "card", "answer_rank", "page_id", "quoted_message_id", "quote_text", "quote_rank", "conversation_id", "origin_chat_id", "sources")
+      "reply_to", "asker_id", "tier", "card", "answer_rank", "page_id", "quoted_message_id", "quote_text", "quote_rank", "conversation_id", "origin_chat_id", "sources", "mentions")
     SELECT ${BigInt(message.chatId)}::bigint, ${message.messageId}::integer, ${message.threadId}::integer, ${message.senderId === null ? null : BigInt(message.senderId)}::bigint,
       ${message.senderName}, ${message.chatTitle}, ${message.date}::timestamptz, ${message.text},
       ${message.answer?.replyTo ?? null}::integer, ${message.answer ? BigInt(message.answer.askerId) : null}::bigint, ${message.answer?.tier ?? null},
       ${message.answer?.card ?? false}::boolean, ${message.answer?.rank ?? null}, ${message.answer?.pageId ?? null},
       ${reply?.messageId ?? null}::integer, CASE WHEN "stands" THEN ${reply?.quote ?? null}::text END, CASE WHEN "stands" THEN ${message.quoteRank ?? null}::varchar END,
       ${message.conversationId}::uuid, ${answer?.originChatId === undefined ? null : BigInt(answer.originChatId)}::bigint,
-      ${answer?.sources === undefined || answer.sources.length === 0 ? null : JSON.stringify(answer.sources)}::jsonb
+      ${answer?.sources === undefined || answer.sources.length === 0 ? null : JSON.stringify(answer.sources)}::jsonb,
+      ${message.mentions === undefined || message.mentions.length === 0 ? null : JSON.stringify(message.mentions)}::jsonb
     FROM "quoted" ${answered}
     ON CONFLICT ("chat_id", "message_id") DO NOTHING`;
 }

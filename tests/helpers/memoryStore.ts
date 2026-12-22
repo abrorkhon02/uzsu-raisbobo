@@ -60,6 +60,7 @@ import type {
   NewDevMessage,
   NewMemberDetails,
   MemberDetails,
+  MentionPick,
   MemberDetailsQuery,
   DetailsStanding,
   NewIdea,
@@ -997,6 +998,7 @@ export class MemoryStore extends MemoryReminderStore implements Store {
         ...(answer === undefined ? {} : { rank: answer.rank }),
         ...(answer?.originChatId === undefined ? {} : { originChatId: answer.originChatId }),
         ...(answer?.sources === undefined || answer.sources.length === 0 ? {} : { sources: answer.sources.map((source) => ({ ...source })) }),
+        ...(message.mentions === undefined ? {} : { mentions: message.mentions.map((pick) => ({ ...pick })) }),
         ...(message.reply === undefined ? {} : { reply: { messageId: message.reply.messageId, ...(quote === undefined ? {} : { quote }) } }),
         ...(reaction === undefined ? {} : { reaction }),
       });
@@ -1472,6 +1474,13 @@ export class MemoryStore extends MemoryReminderStore implements Store {
       .sort((a, b) => a.chatId - b.chatId || a.telegramId - b.telegramId)
       .map((row) => ({ ...row }));
     return Promise.resolve(rows);
+  }
+
+  recentMentions(userId: number, questions: number): Promise<MentionPick[]> {
+    const named = [...this.chatMessages.values()]
+      .filter((row) => row.chatId === userId && row.senderId === userId && row.mentions !== undefined && !this.isDeleted(row.conversationId))
+      .sort((a, b) => b.date.getTime() - a.date.getTime() || b.messageId - a.messageId);
+    return Promise.resolve(named.slice(0, questions).flatMap((row) => row.mentions!.map((pick) => ({ ...pick }))));
   }
 
   chatTitles(chatIds: readonly number[]): Promise<Map<number, string>> {

@@ -261,6 +261,11 @@ export class KnowledgeIndex {
     return this.corpora[scope].byId.get(id) ?? null;
   }
 
+  /** Every page of the scope. */
+  pages(scope: KnowledgeScope): KnowledgePage[] {
+    return this.corpora[scope].documents.map((doc) => doc.page);
+  }
+
   /** Whether members may read this page right now. */
   memberVisibleId(id: string): boolean {
     return this.corpora.public.byId.has(id);
