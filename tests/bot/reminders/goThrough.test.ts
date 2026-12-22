@@ -161,3 +161,14 @@ describe('going through the list', () => {
     expect(lines.slice(4)).toEqual(['✅ OPS-104 Forty two characters of a long title here · already closed', 'and 65 more done or moved', '', '👴 That was the last one.']);
   });
 });
+
+describe('going through the list the day after', () => {
+  it('calls a task that was due yesterday late, not due today', async () => {
+    const h = await morning();
+    h.now.value = new Date('2026-10-29T08:00:00.000Z');
+
+    await tap(h, 'Go through them');
+
+    expect(shown(h).text).toBe('👴 1 of 3. Is this one finished?\nOPS-1 Pay the invoice\nOperations · Wed 28 Oct\n\nIf not, maybe move the deadline in Linear.');
+  });
+});

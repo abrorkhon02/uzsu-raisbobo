@@ -102,6 +102,17 @@ describe('Got it', () => {
   });
 });
 
+describe('a second Done', () => {
+  it('leaves "done by" standing', async () => {
+    const message = await reminded();
+    await press(h, TG.amina, message, `d:${qid('i1')}`);
+
+    await press(h, TG.amina, message, `d:${qid('i1')}`);
+
+    expect(h.tg.message(message.chatId, message.messageId).text).toBe('✅ OPS-1 Book the hall · done by Amina');
+  });
+});
+
 describe('Tomorrow', () => {
   it('shrinks the message to one line without buttons and schedules one reminder for the next Berlin day', async () => {
     const message = await reminded();

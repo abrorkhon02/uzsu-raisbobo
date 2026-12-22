@@ -2763,7 +2763,8 @@ exist, nothing is read and nothing is sent, and startup logs `reminders_off`.
 `owner`: only the register's `owner`, only in private, no group posts, boards or
 group commands; without an `owner` in `config/access.json` the start is refused.
 `all`: everyone, with boards, group commands and group posts when
-`config/departments.json` exists; without that file nothing is posted in the group.
+`config/departments.json` exists and names a known workspace; without that
+nothing is posted in the group.
 
 Everything below uses Telegram HTML parse mode with link previews
 off, every interpolated value escaped. RaisBobo's own answers are formatted by their own
@@ -2782,17 +2783,27 @@ converter (see "Answer format").
   of `config/people.json`. A button press is matched by Telegram id only. The mention
   in the group is a `tg://user?id=` link with the first name.
 - `config/departments.json` has `chatId` (it must equal `GROUP_CHAT_ID`) and
-  departments `{ key, name, emoji, topicId, members }`. `members` are Linear
+  departments `{ key, name, emoji, topicId, members }`, and `workspace`, the
+  label of the one Linear workspace the group belongs to. Group reminders,
+  new-task posts, boards and `/tasks` in the group hold tasks of that workspace
+  only. When `workspace` is missing or unknown, nothing is posted in the group and
+  one `group_posts_off` warning is logged at start. `members` are Linear
   emails. A member is in one department only. A person with no department
   has no way back in the group.
 - Stored per person, keyed by lower-case Linear email: the pause, the seeding
   marker, reminder claims, mutes, snoozes, seen issues. No Telegram id and no
-  Linear user id is stored.
+  Linear user id is stored. When the e-mail of a register person changes, the
+  state moves to the new address in the same transaction that writes the e-mail.
 - The daily run makes one read of the due tasks and one of the users per workspace.
   When a workspace fails, only the people with an account there wait (`waiting`); they
-  are tried again after 10 minutes and the others get their message. When its users
-  were never read since the start, the Linear id in the register tells the home
-  workspace, and people without one wait too. The notices, buttons and commands read
+  are tried again after 10 minutes and the others get their message. The wait ends
+  30 minutes after `REMINDER_HOUR`. From then on the person gets what is known, with
+  the line `I could not read <workspace> today.` once at the end. A person whom no
+  answering workspace knows keeps waiting until 20:00. When the users of a failed
+  workspace were never read since the start, the Linear id in the register tells the home
+  workspace, and people without one wait too.
+- The new-task notices match a person to Linear the same way as the daily run.
+  The notices, buttons and commands read
   the union of all workspaces by the person's Linear email, and there a failing
   workspace fails that person's read.
 
@@ -2805,6 +2816,10 @@ converter (see "Answer format").
   10 minutes. Missed days are not back-filled. The first start ever in a mode, when
   it falls after the reminder hour, marks the day as done without sending, because
   the previous bot has already written to people.
+- No reminder goes out at or after 20:00 Berlin time. Retries of the day end there
+  and a claim not used by then lapses. A day on which the first chance to run comes
+  after 20:00 is left open. The next morning then tells also what was due to be said
+  on the day before.
 - In `all` mode the recipients of the morning brief get no separate message on a
   day the brief brings their tasks (see "The shared morning of brief and
   reminder"). In `owner` mode the owner gets both.
@@ -2825,7 +2840,8 @@ converter (see "Answer format").
   claim cannot be written is left out, counted as a failure and keeps its snooze,
   while the others go out; when no task could be claimed the person is tried again.
 - A refused send releases the claims and is tried again. A connection that broke
-  while the message may already be out (`uncertain`) keeps them and is never repeated.
+  while the message may already be out, or a 5xx answer from Telegram, is
+  `uncertain`. It keeps the claims and is never repeated, in private and in the group.
 - A person who has not started the bot, or blocked it (403 or `chat not found`), gets
   one silent post per task in the topic of their department, with a mention, the task
   link, the team, the due date, the same buttons and `Open Rais`, which opens the
@@ -2860,7 +2876,9 @@ off with Tomorrow, so the reminder stands back when the brief went out.
 ### Could not reach
 
 A person who got nothing at all in a run (not reachable in private and nothing
-posted for them in the group) is noted for that day (`reminder-unreached:`, kept
+posted for them in the group), a person with a task of another workspace than the
+group's who is not reachable in private, and a register person with a Linear id,
+a task to be told and no e-mail are noted for that day (`reminder-unreached:`, kept
 30 days). The owner's brief ends with `Could not reach: <names>`, in alphabetical
 order, from today's run once it has finished or failed, else from yesterday's.
 The line is absent when everybody was reached, and nobody but the register's
@@ -2901,7 +2919,8 @@ button. The same message then shows one task at a time, headed `1 of 3`, with th
 four buttons, `Open in Linear`, `Next` while there are more, and `Back to the
 list` (callback data `w:<place>` and `l:`). The tasks are the reminders delivered in
 that message, read from the database, and the place is in the button, so a restart
-changes nothing. Each task is read from Linear when it comes up. One that is done,
+changes nothing. Each task is read from Linear when it comes up, and its wording
+(due today, overdue, due in 3 days) follows the date of the press. One that is done,
 closed, gone, moved to another date, no longer assigned to the person, stopped or
 put off is skipped with a line that says so (a reassigned task keeps the morning's
 title); at most five such lines show, the rest are counted. After the last one the

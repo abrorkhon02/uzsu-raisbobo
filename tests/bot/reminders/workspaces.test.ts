@@ -3,6 +3,9 @@ import {
   createHarness,
   DEPARTMENTS_CONFIG,
   GROUP,
+  groupText,
+  NINE_BERLIN,
+  PEOPLE_CONFIG,
   LINEAR_IDS,
   makeIssue,
   press,
@@ -13,6 +16,9 @@ import {
   usingPrisma,
   type Harness,
 } from '../../helpers/reminderHarness';
+import { parsePeople } from '../../../src/people';
+import { unreachedNames } from '../../../src/reminders/morningBrief';
+import { RETRY_DELAY_MS } from '../../../src/reminders/reminders';
 import { FakeLinear } from '../../helpers/reminderLinear';
 
 // RaisBobo reads several Linear workspaces as one. A person's work is the
@@ -192,5 +198,136 @@ describe('new-task notices over two workspaces', () => {
     await h.app.poll();
 
     expect(h.tg.textsTo(TG.amina.id).filter((t) => t.includes('DES-2'))).toHaveLength(1);
+  });
+});
+
+describe('a task of another workspace than the group\'s, of someone who cannot be written to in private', () => {
+  it('is left out of the group reminder, and the person is named as not reached', async () => {
+    inMain('1');
+    inDesign('9');
+
+    expect(await h.app.reminders.runIfDue()).toMatchObject({ posted: 1, unreached: 1 });
+
+    expect(ops()).toHaveLength(1);
+    expect(ops()[0]).toContain('OPS-1');
+    expect(await unreachedNames(h.store, parsePeople(JSON.stringify(PEOPLE_CONFIG)), h.now.value)).toEqual(['Amina Karimova']);
+  });
+
+  it('is not announced in the group as new, and counts as not reached', async () => {
+    await h.app.newTasks.run();
+    inDesign('9');
+
+    expect(await h.app.newTasks.run()).toMatchObject({ posted: 0, unreached: 1 });
+
+    expect(ops()).toEqual([]);
+  });
+
+  it('is not listed by /tasks in the group', async () => {
+    inMain('1');
+    inDesign('9');
+
+    await h.send(groupText(TG.amina, GROUP.chatId, '/tasks', GROUP.opsTopic));
+
+    expect(ops()).toHaveLength(1);
+    expect(ops()[0]).toContain('OPS-1');
+    expect(ops()[0]).not.toContain('DES-9');
+  });
+});
+
+describe('a departments file without a known workspace', () => {
+  it.each([
+    ['no workspace', undefined],
+    ['an unknown workspace', 'NOPE'],
+  ])('posts nothing in the group with %s, and warns once', async (_name, workspace) => {
+    h = await createHarness({ departments: { ...DEPARTMENTS_CONFIG, workspace } });
+    inMain('1');
+
+    await h.app.reminders.run();
+    await h.app.poll();
+    inMain('2');
+    await h.app.poll();
+
+    expect(h.tg.callsOf('sendMessage').filter((c) => c.payload.chat_id === GROUP.chatId)).toEqual([]);
+    expect(h.logs.filter((line) => line.includes('group_posts_off'))).toHaveLength(1);
+  });
+});
+
+describe('a workspace that stays silent in the morning', () => {
+  const minutesAfterNine = (minutes: number): void => {
+    h.now.value = new Date(NINE_BERLIN.getTime() + minutes * 60 * 1000);
+  };
+
+  it('holds a message back until 09:30, then what is known goes out with the line about it', async () => {
+    h = await createHarness({ workspaces: { DESIGN: design }, started: [TG.amina, TG.bek] });
+    inMain('1');
+    inDesign('1');
+    h.linear.setIssue(makeIssue({ id: '2', identifier: 'OPS-2', dueDate: TODAY, assigneeId: LINEAR_IDS.bek }));
+    design.failNext('listDueIssues', 4);
+
+    expect(await h.app.reminders.runIfDue()).toMatchObject({ sent: 1, waiting: 1 });
+    expect(h.tg.textsTo(TG.bek.id)).toHaveLength(1);
+    for (const minutes of [10, 20]) {
+      minutesAfterNine(minutes);
+      expect(await h.app.reminders.runIfDue()).toMatchObject({ sent: 0, waiting: 1 });
+    }
+    expect(h.tg.textsTo(TG.amina.id)).toEqual([]);
+
+    expect(RETRY_DELAY_MS).toBe(10 * 60 * 1000);
+    minutesAfterNine(30);
+    expect(await h.app.reminders.runIfDue()).toMatchObject({ sent: 1, waiting: 0 });
+
+    const [message, ...more] = h.tg.textsTo(TG.amina.id);
+    expect(more).toEqual([]);
+    expect(message).toContain('OPS-1');
+    expect(message!.split('I could not read DESIGN today.')).toHaveLength(2);
+  });
+
+  it('keeps a person waiting past 09:30 when the silent workspace is the only one that knows them', async () => {
+    const main = new FakeLinear();
+    main.addUser({ id: LINEAR_IDS.bek, name: 'Bekzod Nurov', email: 'bekzod@example.org' });
+    h = await createHarness({ linear: main, workspaces: { DESIGN: design }, started: [TG.amina] });
+    inDesign('1');
+    design.failNext('listDueIssues');
+    minutesAfterNine(30);
+
+    expect(await h.app.reminders.runIfDue()).toMatchObject({ sent: 0, waiting: 1 });
+
+    minutesAfterNine(40);
+    expect(await h.app.reminders.runIfDue()).toMatchObject({ sent: 1, waiting: 0 });
+  });
+});
+
+describe('lifting Done mutes in the morning run', () => {
+  const lists = (fake: FakeLinear): number => fake.callsOf('listAssignedOpenIssues').length;
+
+  it('reads each workspace once for ten people', async () => {
+    const people = Array.from({ length: 10 }, (_, i) => ({ name: `Person ${i}`, telegramId: 8100 + i, telegramUsername: `person_${i}`, linearEmail: `p${i}@example.org` }));
+    const main = new FakeLinear();
+    const other = new FakeLinear();
+    for (const [i, { name, linearEmail }] of people.entries()) {
+      main.addUser({ id: `lu-p${i}`, name, email: linearEmail });
+      main.setIssue({ ...makeIssue({ id: `p${i}`, dueDate: TODAY, assigneeId: `lu-p${i}` }), assigneeEmail: linearEmail });
+    }
+    h = await createHarness({ people, linear: main, workspaces: { DESIGN: other } });
+    for (const [i, { linearEmail }] of people.entries()) {
+      const { id } = await h.store.ensurePerson(linearEmail);
+      await h.store.muteIssue(id, `MAIN:old${i}`, 'DONE', null);
+    }
+
+    expect(await h.app.reminders.run()).toMatchObject({ sent: 10 });
+
+    expect([lists(main), lists(other)]).toEqual([1, 1]);
+  });
+
+  it('reads nothing for someone who is still waiting for a workspace', async () => {
+    inMain('1');
+    inDesign('1');
+    const { id } = await h.store.ensurePerson('amina.karimova@example.org');
+    await h.store.muteIssue(id, 'MAIN:old', 'DONE', null);
+    design.failNext('listDueIssues');
+
+    expect(await h.app.reminders.run()).toMatchObject({ waiting: 1 });
+
+    expect(lists(h.linear)).toBe(0);
   });
 });

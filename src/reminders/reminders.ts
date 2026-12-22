@@ -179,7 +179,13 @@ export class ReminderService {
       const { store, clock, reminderHour } = this.options;
       const now = clock();
       await this.firstStart(now);
-      if (berlinMinutesOfDay(now) < reminderHour * 60 || this.isOver(berlinDate(now))) return null;
+      if (berlinMinutesOfDay(now) < reminderHour * 60) return null;
+      if (this.isOver(berlinDate(now))) {
+        // A day nothing ran on is left open, so the next morning tells what was due to be said on it.
+        const missed = runKey(berlinDate(now));
+        if (await store.claimJobRun(missed, now)) await store.failJobRun(missed);
+        return null;
+      }
       if (this.lastFailedAttempt !== null && now.getTime() - this.lastFailedAttempt < RETRY_DELAY_MS) return null;
       // The day's job-run row is the guard: a new key claims the run, a failed one is retried,
       // a finished or running one means the day is done or in hand.

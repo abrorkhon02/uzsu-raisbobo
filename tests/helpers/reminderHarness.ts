@@ -1,5 +1,5 @@
 import { Writable } from 'node:stream';
-import { BotError } from 'grammy';
+import { BotError, HttpError } from 'grammy';
 import type { Update } from 'grammy/types';
 import { expect } from 'vitest';
 import type { AccessRegister } from '../../src/accessRegister';
@@ -258,4 +258,16 @@ export function groupText(from: User, chatId: number, text: string, threadId?: n
 /** A button press in a private chat, on the bot message `onMessage`. */
 export function privateCallback(from: User, data: string, onMessage: number): Update {
   return callback(from, from.id, data, onMessage);
+}
+
+/** The next message to `chatId` arrives, and the answer is lost: the connection resets, or Telegram answers 502. */
+export function loseNextAnswer(h: Harness, chatId: number, failure: 'reset' | 'gateway'): void {
+  let armed = true;
+  h.app.bot.api.config.use(async (prev, method, payload, signal) => {
+    const answer = await prev(method, payload, signal);
+    if (!armed || method !== 'sendMessage' || (payload as { chat_id?: unknown }).chat_id !== chatId || !answer.ok) return answer;
+    armed = false;
+    if (failure === 'gateway') return { ok: false, error_code: 502, description: 'Bad Gateway' } as never;
+    throw new HttpError('Network request failed', Object.assign(new Error('socket hang up'), { code: 'ECONNRESET' }));
+  });
 }

@@ -3,6 +3,7 @@ import type { AccessRegister } from '../../../src/accessRegister';
 import { createBriefBuilder } from '../../../src/brief/build';
 import { briefJobKey, runBriefTick } from '../../../src/brief/schedule';
 import { sendBrief } from '../../../src/brief/send';
+import { FakeLinear } from '../../helpers/reminderLinear';
 import { WorkspaceLinearClient } from '../../../src/linear/workspaces';
 import { parsePeople } from '../../../src/people';
 import { findRecipient } from '../../../src/reminders/directory';
@@ -56,10 +57,15 @@ async function morning(options: Parameters<typeof createHarness>[0] = {}): Promi
 }
 
 /** One tick of the brief job, wired as in main.ts; `send` stands in for a Telegram that refuses. */
-function briefTick(h: Harness, send?: () => Promise<void>, recipients: readonly number[] = [TG.amina.id]): Promise<boolean> {
+function briefTick(
+  h: Harness,
+  send?: () => Promise<void>,
+  recipients: readonly number[] = [TG.amina.id],
+  workspaces: ConstructorParameters<typeof WorkspaceLinearClient>[0] = [{ label: WORKSPACE, client: h.linear }],
+): Promise<boolean> {
   const { store } = h;
   const people = parsePeople(JSON.stringify(PEOPLE_CONFIG));
-  const linear = new WorkspaceLinearClient([{ label: WORKSPACE, client: h.linear }], { now: () => h.now.value.getTime() });
+  const linear = new WorkspaceLinearClient(workspaces, { now: () => h.now.value.getTime() });
   const brief = createBriefBuilder({
     linear,
     reader: async (id) => findRecipient({ store, people, users: await linear.listUsers() }, id),
@@ -204,6 +210,31 @@ describe('a brief that does not come', () => {
   });
 });
 
+describe('a brief whose reader is matched in Linear', () => {
+  it('nowhere leaves the reminder to come', async () => {
+    const h = await morning();
+    await briefTick(h, undefined, [TG.amina.id], [{ label: WORKSPACE, client: new FakeLinear() }]);
+
+    h.now.value = NINE;
+    expect(await h.app.reminders.runIfDue()).toMatchObject({ briefed: 0, sent: 1 });
+
+    expect(toAmina(h).at(-1)).toContain(REMINDER);
+  });
+
+  it('in one of two workspaces stands for the reminder', async () => {
+    const h = await morning();
+    await briefTick(h, undefined, [TG.amina.id], [
+      { label: WORKSPACE, client: h.linear },
+      { label: 'UK', client: new FakeLinear() },
+    ]);
+
+    h.now.value = NINE;
+    expect(await h.app.reminders.runIfDue()).toMatchObject({ briefed: 1, sent: 0 });
+
+    expect(toAmina(h)).toHaveLength(1);
+  });
+});
+
 describe('the people nobody could reach', () => {
   const opsOnly = { ...DEPARTMENTS_CONFIG, departments: DEPARTMENTS_CONFIG.departments.filter((d) => d.key === 'ops') };
 
@@ -225,6 +256,21 @@ describe('the people nobody could reach', () => {
     await briefTick(h);
 
     expect(body(toAmina(h)[0]!)).toBe('Linear, Health: all quiet\n\nCould not reach: Dilnoza Saidova');
+  });
+
+  it('include a register person with a Linear account and no e-mail', async () => {
+    const h = await morning({ now: NINE, register: { ...REGISTER, members: { dailyRequests: 50, maxAnswerTokens: 400 } } });
+    h.tg.setStatus(GROUP.chatId, 7500, 'member');
+    h.linear.issues.clear();
+    h.linear.addUser({ id: 'lu-nodir', name: 'Nodir Tosh', email: 'nodir@example.org' });
+    await h.store.insertRegisterPerson({ name: 'Nodir Tosh', telegramId: 7500, linearId: qid('lu-nodir'), email: null, source: 'linear', now: NINE });
+    h.linear.setIssue({ ...makeIssue({ id: 'n1', identifier: 'OPS-7', dueDate: TODAY, assigneeId: 'lu-nodir' }), assigneeEmail: 'nodir@example.org' });
+
+    expect(await h.app.reminders.runIfDue()).toMatchObject({ unreached: 1 });
+    h.now.value = new Date('2026-10-29T07:00:00.000Z');
+    await briefTick(h);
+
+    expect(body(toAmina(h).at(-1)!)).toBe('Linear, Health: all quiet\n\nCould not reach: Nodir Tosh');
   });
 
   it('are named to nobody but the owner', async () => {

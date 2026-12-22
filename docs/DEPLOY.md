@@ -188,10 +188,11 @@ sudo -u raisbobo -i
 cd ~/app
 cp config/departments.example.json config/departments.json
 chmod 600 config/departments.json
-# edit: chatId, then one entry per department
+# edit: chatId, workspace, then one entry per department
 ```
 
 - `chatId` must equal `GROUP_CHAT_ID`. RaisBobo stays in the Superheroes group only, and the department topics are in it. A different id stops the start.
+- `workspace` is the label of the one Linear workspace the group belongs to, as configured for Linear. Only its tasks are shown in the group. When the field is missing or names no configured workspace, nothing is posted in the group and the start logs `group_posts_off`.
 - Each department has `key` (2 to 32 lower-case characters, unique), `name`, `emoji`, `topicId` (the forum topic, unique) and `members`, the Linear emails of its people. A member may be in one department only. New-task notices go only to people listed in `config/people.json`; reminders, the buttons, `/pause` and `/resume` use the people register, with that file as the addition for people the register does not hold.
 - Optional variables in `.env`: `DONE_STATE_NAME` (default `In Review`: the Linear state that the Done button moves a task to, matched by name ignoring case, and the board's "In review" section) and `REMINDER_HOUR` (Berlin hour of the daily run, default 9).
 - Linear is read as the union of every configured workspace, by each person's Linear email. Each Linear key must belong to a user with edit-issue and comment rights in every team that gets reminders. Done uses the state of the issue's own team, so every team needs a state named like `DONE_STATE_NAME`, otherwise the press answers with an alert and changes nothing.
@@ -203,7 +204,7 @@ chmod 600 config/departments.json
 
 **The switch to everybody, in this order, never both at once.** Stop the Goose the same morning as RaisBobo starts in `all` mode, before 09:00 Berlin time (or before `REMINDER_HOUR` when it is set otherwise), so that the Goose has not sent that day's reminders and RaisBobo does.
 
-1. Copy `config/departments.json` to RaisBobo, with `chatId` set to `GROUP_CHAT_ID`, and make RaisBobo an administrator of the group with the two rights above. Release RaisBobo (section 2) with its migrations.
+1. Release RaisBobo (section 2) with its migrations first. Then copy `config/departments.json` to RaisBobo, with `chatId` set to `GROUP_CHAT_ID` and `workspace` set, and make RaisBobo an administrator of the group with the two rights above. The release comes before the file because an older build posts in the group whenever the file exists.
 2. Stop the Goose: `pm2 stop uzsu-task-reminder-bot` as `taskreminderbot`, then `pm2 save` so a server restart does not bring it back. Confirm with `pm2 list` that it is stopped.
 3. Set `REMINDERS_MODE=all` in `.env` and restart RaisBobo (section 3). Its first poll records every person's current tasks silently (seeding), so nobody gets a flood of "new task" notices, and posts and pins the boards.
 4. After the reminder hour read the `reminder_run` log line: `sent` and `posted` are the messages, `unreached` got nothing, `briefed` had their tasks in the morning brief, `failures` is 0 or falls to 0 in a run ten minutes later. From the next morning the owner's brief names those not reached in the last run (`Could not reach: ...`). Brief recipients get one message in the morning, not two: the brief, or the reminder when the brief failed or is off.
@@ -213,7 +214,7 @@ When the first start in `all` mode falls after the reminder hour, RaisBobo marks
 
 The Goose's state is not imported: its sent reminders, mutes and snoozes stay in its own database (`uzsu_task_reminder`), which RaisBobo never reads. A task that someone had stopped or marked done in the Goose is reminded again under RaisBobo; tell the people concerned.
 
-**The way back.** Set `REMINDERS_MODE=off`, restart RaisBobo and confirm the log line `reminders_off`; the morning brief keeps running. Then start the Goose: `pm2 start uzsu-task-reminder-bot` and `pm2 save` as `taskreminderbot`. If RaisBobo has already sent that day's reminders, start the Goose the next morning before the reminder hour, because its start may send the day's reminders again. RaisBobo's reminder tables can stay, and the rest of RaisBobo keeps running. Going back from `all` to `owner` works the same way, with the Goose started again for everybody else.
+**The way back.** Before any rollback of the code to an older build, remove `config/departments.json` (move it out of `config/`), because an older build posts in the group whenever the file exists. After a new release, the file is put back second. To stop the reminders, set `REMINDERS_MODE=off`, restart RaisBobo and confirm the log line `reminders_off`; the morning brief keeps running. Then start the Goose: `pm2 start uzsu-task-reminder-bot` and `pm2 save` as `taskreminderbot`. If RaisBobo has already sent that day's reminders, start the Goose the next morning before the reminder hour, because its start may send the day's reminders again. RaisBobo's reminder tables can stay, and the rest of RaisBobo keeps running. Going back from `all` to `owner` works the same way, with the Goose started again for everybody else.
 
 ### Mailboxes
 

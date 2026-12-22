@@ -12,6 +12,7 @@ import {
   GROUP,
   jobStatus,
   LINEAR_IDS,
+  loseNextAnswer,
   makeIssue,
   NINE_BERLIN,
   PEOPLE_CONFIG,
@@ -340,5 +341,79 @@ describe('a task whose claim cannot be written', () => {
     await h.app.reminders.run();
 
     expect(h.tg.textsTo(TG.amina.id)[1]).toBe('👴 PSST. Back from yesterday.\nOPS-1 Snoozed one\nOperations · No deadline');
+  });
+});
+
+describe('a message that may already have arrived', () => {
+  const invoice = { id: 'a1', identifier: 'OPS-1', title: 'Pay the invoice', dueDate: TODAY };
+
+  async function threeRuns(h: Harness): Promise<number> {
+    let uncertain = 0;
+    for (let run = 0; run < 3; run += 1) {
+      uncertain += (await h.app.reminders.run()).uncertain;
+      h.now.value = new Date(h.now.value.getTime() + RETRY_DELAY_MS);
+    }
+    return uncertain;
+  }
+
+  it.each([
+    ['the connection reset', 'reset'],
+    ['Telegram answered 502', 'gateway'],
+  ] as const)('is never sent again in private when %s', async (_name, failure) => {
+    const h = await createHarness({ started: EVERYBODY });
+    assign(h, invoice);
+    loseNextAnswer(h, TG.amina.id, failure);
+
+    expect(await threeRuns(h)).toBe(1);
+
+    expect(h.tg.textsTo(TG.amina.id)).toHaveLength(1);
+    expect(h.tg.textsIn(GROUP.chatId, GROUP.opsTopic)).toEqual([]);
+  });
+
+  it('is never posted again in the group when the connection reset', async () => {
+    const h = await createHarness();
+    assign(h, invoice);
+    loseNextAnswer(h, GROUP.chatId, 'reset');
+
+    expect(await threeRuns(h)).toBe(1);
+
+    expect(h.tg.textsIn(GROUP.chatId, GROUP.opsTopic)).toHaveLength(1);
+  });
+});
+
+describe('after 20:00 Berlin time', () => {
+  const EVENING = new Date('2026-10-28T19:05:00.000Z'); // 20:05 in Berlin
+  const NEXT_MORNING = new Date('2026-10-29T08:00:00.000Z');
+  /** Due in three days on the 28th, and on no rhythm day on the 29th. */
+  const hall = { id: 'a1', identifier: 'OPS-1', title: 'Book the hall', dueDate: '2026-10-31' };
+
+  it('a first run sends nothing, and the next morning tells the task that was missed', async () => {
+    const h = await createHarness({ started: EVERYBODY, now: EVENING });
+    assign(h, hall);
+
+    expect(await h.app.reminders.runIfDue()).toBeNull();
+    expect(triedChats(h.tg)).toEqual([]);
+
+    h.now.value = NEXT_MORNING;
+    expect(await h.app.reminders.runIfDue()).toMatchObject({ sent: 1 });
+    expect(h.tg.textsTo(TG.amina.id)[0]).toContain('OPS-1 Book the hall');
+  });
+
+  it('a run that began before it sends nothing, and the next morning tells the task', async () => {
+    const h = await createHarness({ started: EVERYBODY, now: new Date('2026-10-28T18:59:00.000Z') });
+    assign(h, hall);
+    const claim = h.store.claimReminder.bind(h.store);
+    h.store.claimReminder = (data) => {
+      h.now.value = EVENING;
+      return claim(data);
+    };
+
+    expect(await h.app.reminders.runIfDue()).toMatchObject({ sent: 0, failures: 1 });
+    expect(triedChats(h.tg)).toEqual([]);
+    h.store.claimReminder = claim;
+
+    h.now.value = NEXT_MORNING;
+    expect(await h.app.reminders.runIfDue()).toMatchObject({ sent: 1 });
+    expect(h.tg.textsTo(TG.amina.id)[0]).toContain('OPS-1 Book the hall');
   });
 });

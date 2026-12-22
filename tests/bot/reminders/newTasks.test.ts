@@ -4,6 +4,7 @@ import {
   DEPARTMENTS_CONFIG,
   GROUP,
   LINEAR_IDS,
+  loseNextAnswer,
   makeIssue,
   personOf,
   press,
@@ -413,5 +414,21 @@ describe('the buttons of a new-task notice', () => {
     h.tg.reset();
     await h.app.reminders.run();
     expect(ops().filter((t) => t.includes('OPS-9'))).toEqual([]);
+  });
+});
+
+describe('a notice that may already have arrived', () => {
+  it('is never sent again when the connection reset', async () => {
+    h = await createHarness({ started: [TG.amina] });
+    await seeded();
+    assign({ id: 'new1', identifier: 'OPS-9' });
+    loseNextAnswer(h, TG.amina.id, 'reset');
+
+    await h.app.newTasks.run();
+    await h.app.newTasks.run();
+    await h.app.newTasks.run();
+
+    expect(h.tg.textsTo(TG.amina.id)).toHaveLength(1);
+    expect(ops()).toEqual([]);
   });
 });
