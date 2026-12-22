@@ -1341,8 +1341,8 @@ const INVITEE_ENTRY =
   'Each entry is an email address, a full name from the people register, a Telegram @username, "me" for the person asking, "group:UK leadership" or "group:DE leadership" for that branch\'s leadership and the chairperson, "chat:this" for the members of this group chat, or "chat:<chat title>" for a chat the person is in. Rais finds the emails in the register; a name that matches several people, nobody, or someone without an email refuses the whole list and names the problem, so ask the person.';
 
 /**
- * Meetings in Google Calendar, every tier, offered only while the calendar is on. Rais is the organizer of each one and
- * every meeting gets a Meet link with open access. A write posts a confirmation card; nothing changes in Google until the
+ * Meetings in Google Calendar, every tier, offered only while the calendar is on. Rais is the organizer of each one. A
+ * meeting gets a new Meet link with open access, or carries a room that already exists, whose access stays as it is. A write posts a confirmation card; nothing changes in Google until the
  * person who asked presses "Do it".
  */
 export const MEETING_TOOLS: Anthropic.Tool[] = [

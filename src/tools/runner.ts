@@ -207,6 +207,11 @@ export function noteMeetLinks(turn: TurnFacts | undefined, texts: readonly strin
   for (const link of texts.flatMap(writtenMeetLinks)) (turn.meetLinks ??= new Set()).add(link);
 }
 
+/** `noteMeetLinks` for recalled messages: a recall spans chats and holds Rais's own messages, and neither counts. */
+export function noteRecalledMeetLinks(turn: TurnFacts | undefined, chatId: number, hits: readonly RecalledMessage[]): void {
+  noteMeetLinks(turn, hits.filter((hit) => hit.chatId === chatId && hit.senderName !== BOT_LABEL).map((hit) => hit.text));
+}
+
 /** A meet_link input as the stored form of a link the turn holds, or a refusal. */
 function existingMeetLink(raw: string, turn: TurnFacts | undefined): string {
   const link = normalMeetLink(raw);
@@ -1129,7 +1134,7 @@ export class ToolRunner {
       ...(input.to === undefined ? {} : { to: new Date(berlinDayStart(addDays(input.to, 1)).getTime() - 1) }),
       ...(context.placement.chatId < 0 ? { inChat: true } : {}),
     });
-    noteMeetLinks(context.turn, found.filter((hit) => hit.chatId === context.chat.id && hit.senderName !== BOT_LABEL).map((hit) => hit.text));
+    noteRecalledMeetLinks(context.turn, context.chat.id, found);
     return { notice: RECALL_NOTICE, messages: found.map(recalledFields) };
   }
 

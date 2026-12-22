@@ -1857,8 +1857,9 @@ status line says the link is not open. The failure is logged with its status onl
 **A room that already exists.** `meet_link` schedules the meeting in a Google Meet room that people posted,
 instead of a new one. The link is accepted only when it is written in the asker's message, in the message replied
 to, or in a message of the same chat that is in the turn's context (the recent window, the older part once its
-brief is in, a recalled message, or one read by `search_chat_memory` or `ask_chat_history`). Rais's own messages
-do not count. Any other value is refused and the person is asked to paste the link. Only Google Meet rooms pass:
+brief is in, a recalled message, or one read by `search_chat_memory` or `ask_chat_history`). A link in a message
+somebody forwarded here counts, wherever the forwarded message came from; the card shows the link before the press.
+Links in Rais's own messages do not count. Any other value is refused and the person is asked to paste the link. Only Google Meet rooms pass:
 `meet.google.com/abc-defg-hij`, with or without `https://` or a query, stored as
 `https://meet.google.com/abc-defg-hij`; other links and other Meet paths are refused. The event carries the link
 as its `location` and as the first line of its description. No conference is created and open access is not set,

@@ -4,12 +4,14 @@ import { encryptForUser } from '../../src/calendar/crypto';
 import { CALENDAR_API_BASE, MEET_API_BASE } from '../../src/calendar/google';
 import { Meetings } from '../../src/calendar/meetings';
 import { berlinDate, berlinDayStart } from '../../src/clock';
-import { payloadSchema } from '../../src/tools/actions';
 import { memberToolList, officerToolList, toolList } from '../../src/tools/definitions';
 import { text, tool } from '../helpers/fakeModel';
 import { ACCOUNT_EMAIL, ADMIN_ID, FakeGoogle, FULL_SCOPE, testSettings } from '../helpers/fakeGoogle';
 import { createHarness, GROUP_ID, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
 import { RECENT_MESSAGES } from '../../src/memory/constants';
+import { payloadSchema } from '../../src/tools/actions';
+import { startWebServer } from '../../src/web/server';
+import { ask as askWeb, signed, TOKEN as WEB_TOKEN } from '../helpers/chatWeb';
 import { BOT_INFO, BOT_MENTION, groupChat, groupText, privateText, user } from '../helpers/telegram';
 import type { RegisterCountry } from '../../src/store/types';
 import type { MemoryStore } from '../helpers/memoryStore';
@@ -1280,6 +1282,8 @@ describe('a meeting in a Meet room that already exists', () => {
   const EVENTS = `${CALENDAR_API_BASE}/calendars/primary/events`;
   const inserted = (google: FakeGoogle): Record<string, unknown> => JSON.parse(callsTo(google, 'POST', EVENTS)[0]!.rawBody!) as Record<string, unknown>;
   const DAY = 24 * 60 * 60 * 1000;
+  /** For requests made 40 days on, past the recent window: START would lie in the past. */
+  const LATER = { ...WITH_LINK, start: '2026-12-25T10:00:00+01:00' };
 
   /** Another person's message in a group, stored before the next request. */
   async function posted(h: Harness, chatId: number, message: string): Promise<void> {
@@ -1408,6 +1412,100 @@ describe('a meeting in a Meet room that already exists', () => {
     expect(parsed(h.model.toolResults(h.model.requests.length - 1)[0]!).error).toBe(NOT_SEEN);
   });
 
+  it('refuses a link only another chat holds, read by search_chat_memory', async () => {
+    const { h } = await rig();
+    await posted(h, UK_LEADERS, `sponsors room ${POSTED}`);
+    h.now.value = new Date(h.now.value.getTime() + 40 * DAY);
+    h.model.script(tool('search_chat_memory', { query: 'sponsors' }), tool('create_meeting', LATER), text('Done.'));
+    await h.send(privateText(TG.amina, 'go'));
+    expect(h.model.toolResults(h.model.requests.length - 2)[0]!.content).toContain(POSTED);
+    expect(parsed(h.model.toolResults(h.model.requests.length - 1).at(-1)!).error).toBe(NOT_SEEN);
+    expect(h.tg.cardsIn(TG.amina.id)).toEqual([]);
+  });
+
+  /** Rais answers a question in the group with the link; no person has written it. */
+  async function saidByRais(h: Harness): Promise<void> {
+    h.model.script(text(`Sponsors planning room: ${POSTED}`));
+    await h.send(groupText(TG.bek, GROUP_ID, `${BOT_MENTION} which room?`));
+  }
+
+  function refusedInGroup(h: Harness): void {
+    expect(parsed(h.model.toolResults(h.model.requests.length - 1).at(-1)!).error).toBe(NOT_SEEN);
+    expect(h.tg.cardsIn(GROUP_ID)).toEqual([]);
+  }
+
+  it("refuses a link only a message of Rais holds, read by search_chat_memory", async () => {
+    const { h } = await rig();
+    await saidByRais(h);
+    h.now.value = new Date(h.now.value.getTime() + 40 * DAY);
+    h.model.script(tool('search_chat_memory', { query: 'sponsors' }), tool('create_meeting', LATER), text('Done.'));
+    await h.send(groupText(TG.bek, GROUP_ID, `${BOT_MENTION} go`));
+    expect(h.model.toolResults(h.model.requests.length - 2)[0]!.content).toContain(POSTED);
+    refusedInGroup(h);
+  });
+
+  it('refuses a link only a message of Rais holds, shown by the automatic recall', async () => {
+    const { h } = await rig();
+    await saidByRais(h);
+    h.now.value = new Date(h.now.value.getTime() + 40 * DAY);
+    h.model.script(tool('create_meeting', LATER), text('Done.'));
+    await h.send(groupText(TG.bek, GROUP_ID, `${BOT_MENTION} schedule the sponsors planning room`));
+    expect(JSON.stringify(h.model.requests.at(-2)!.messages)).toContain(POSTED);
+    refusedInGroup(h);
+  });
+
+  it('refuses a link only a message of Rais holds, in the older part of the window', async () => {
+    const { h } = await rig();
+    await saidByRais(h);
+    for (let n = 0; n < RECENT_MESSAGES; n += 1) {
+      h.now.value = new Date(h.now.value.getTime() + 1000);
+      await posted(h, GROUP_ID, `note ${n}`);
+    }
+    const before = h.model.requests.length;
+    h.model.script(text('Rais named a room.'), tool('create_meeting', LATER), text('Done.'));
+    await h.send(groupText(TG.bek, GROUP_ID, `${BOT_MENTION} go`));
+    expect(JSON.stringify(h.model.requests[before]!.messages)).toContain(POSTED);
+    expect(JSON.stringify(h.model.requests[before + 1]!.messages)).not.toContain(POSTED);
+    refusedInGroup(h);
+  });
+
+  it('refuses a link only a message of Rais holds, read by ask_chat_history', async () => {
+    const { h } = await rig();
+    await saidByRais(h);
+    h.now.value = new Date(h.now.value.getTime() + 40 * DAY);
+    const before = h.model.requests.length;
+    h.model.script(tool('ask_chat_history', { question: 'which room is for sponsors?', range: 'deep' }), text('The sponsors room.'), tool('create_meeting', LATER), text('Done.'));
+    await h.send(groupText(TG.bek, GROUP_ID, `${BOT_MENTION} go`));
+    expect(JSON.stringify(h.model.requests[before + 1]!.messages)).toContain(POSTED);
+    refusedInGroup(h);
+  });
+
+  it('refuses the room when the only text holding it is a path of another host', async () => {
+    const { h } = await rig();
+    await posted(h, GROUP_ID, 'room: https://evil.example/meet.google.com/qrs-tuvw-xyz');
+    const result = await askWith(h, 'schedule it', [['create_meeting', WITH_LINK]]);
+    expect(parsed(result).error).toBe(NOT_SEEN);
+    expect(h.tg.cardsIn(GROUP_ID)).toEqual([]);
+  });
+
+  it('accepts a link written in a web chat message, and posts the card with it', async () => {
+    const { h } = await rig();
+    const server = await startWebServer({
+      port: 0,
+      logger: h.logger,
+      calendar: null,
+      chat: { answer: { ...h.app.answerDeps, botUsername: () => h.app.bot.botInfo.username }, delivery: h.app.delivery, botToken: WEB_TOKEN, now: () => h.now.value },
+    });
+    try {
+      h.model.script(tool('create_meeting', WITH_LINK), text('Done.'));
+      const answered = await askWeb(server.port, signed(h, TG.amina.id), 'schedule meet.google.com/qrs-tuvw-xyz tomorrow');
+      expect(answered.status).toBe(200);
+      expect(h.tg.cardsIn(TG.amina.id).map((card) => card.text)).toEqual([`Schedule a meeting\n\nOps call\n2026-11-09 10:00 Berlin time · 60 minutes\nNo one is invited.\nMeet link: ${POSTED}\n${HOST_NOTE}`]);
+    } finally {
+      await server.close();
+    }
+  });
+
   it.each([
     'https://zoom.us/j/123456789',
     'https://meet.google.com/lookup/qrs-tuvw-xyz',
@@ -1470,28 +1568,23 @@ describe('a meeting in a Meet room that already exists', () => {
     expect(await upcoming(r.h)).toEqual([]);
   });
 
-  it('keeps the card\'s checks: access is read again at the press and a member\'s daily limit counts it', async () => {
+  it('reads access again at the press of a card for an existing room', async () => {
     const r = await rig();
     r.h.model.script(tool('create_meeting', WITH_LINK), text('Done.'));
     await r.h.send(privateText(TG.member, `use ${POSTED}`));
     r.h.tg.setStatus(DE_MEMBERS, TG.member.id, 'left');
     await r.h.press(TG.member, lastCard(r.h, TG.member), DO_IT);
     expect(r.google.calls).toEqual([]);
-
-    r.h.tg.setStatus(DE_MEMBERS, TG.member.id, 'member');
-    for (let n = 0; n < 4; n += 1) await schedule(r, TG.member, { title: `Meeting ${n}` });
-    await inRoomAgain(r);
-    const sixth = await ask(r.h, TG.member, 'create_meeting', { title: 'Sixth', start: START });
-    expect(parsed(sixth).error).toContain('already scheduled 5 meetings today');
+    expect(await upcoming(r.h)).toEqual([]);
   });
 
-  /** A fifth meeting of the day, in the posted room. */
-  async function inRoomAgain(r: Rig): Promise<void> {
-    r.h.model.script(tool('create_meeting', WITH_LINK), text('Done.'));
-    await r.h.send(privateText(TG.member, `use ${POSTED}`));
-    await r.h.press(TG.member, lastCard(r.h, TG.member), DO_IT);
-    expect(await createdBy(r.h, TG.member)).toBe(5);
-  }
+  it("counts a meeting in an existing room toward a member's daily limit", async () => {
+    const r = await rig();
+    for (let n = 0; n < 4; n += 1) await schedule(r, TG.member, { title: `Meeting ${n}` });
+    await inRoom(r, { invitees: [] });
+    const sixth = await ask(r.h, TG.member, 'create_meeting', { title: 'Sixth', start: START });
+    expect(parsed(sixth).error).toBe('This person has already scheduled 5 meetings today, the most a member can. Tell them to try again tomorrow. Nothing was scheduled.');
+  });
 
   it('runs a card posted by the previous build, which holds no link, with a new room', async () => {
     const r = await rig();
@@ -1502,9 +1595,13 @@ describe('a meeting in a Meet room that already exists', () => {
     expect((await upcoming(r.h))[0]!.meetLink).toBe(MEET_LINK);
   });
 
-  it('runs no stored card whose link is not in the Meet form', () => {
-    const card = { kind: 'meeting_create', askerName: 'A member', title: 'Planning', description: null, startAt: START_INSTANT, durationMin: 60, invitees: [] };
-    expect(payloadSchema.safeParse({ ...card, meetLink: POSTED }).success).toBe(true);
-    expect(payloadSchema.safeParse({ ...card, meetLink: 'https://zoom.us/j/1' }).success).toBe(false);
+  it('sends nothing to Google when a stored card holds a link that is not a Meet link', async () => {
+    const r = await rig();
+    await ask(r.h, TG.member, 'create_meeting', { title: 'Planning', start: START });
+    await rewritePendingCard(r.h, (payload) => ({ ...payload, meetLink: 'https://zoom.us/j/1' }));
+    await r.h.press(TG.member, lastCard(r.h, TG.member), DO_IT);
+    expect(r.google.calls).toEqual([]);
+    expect(await upcoming(r.h)).toEqual([]);
+    expect(r.h.tg.toasts.at(-1)).toBe('This button no longer works.');
   });
 });

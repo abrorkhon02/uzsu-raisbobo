@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { actionLog, actionLogClauses, cardStatus, commentPrefix, createIssueLog, forgetStatus, ideaStatus, inviteStatus, linearStatus, meetingDone, meetingStatus, notionStatus, personStatus, pollStatus, reminderStatus, SAVE_QUESTION, saveStatus, updateIssuesStatus } from '../copy';
+import { normalMeetLink } from '../calendar/meetings';
 import { REGISTER_FIELDS, type RegisterField } from '../register/fields';
 import { berlinDateTime } from '../clock';
 import { LinearError, priorityLabel, type IssueUpdate, type LinearClient, type LinearIssue } from '../linear/types';
@@ -287,7 +288,7 @@ export const payloadSchema = z.discriminatedUnion('kind', [
     /** What the card shows for each invitee, in the same order: a register name, or "Name (email)" for leadership in a private chat. Absent on cards of addresses alone, and on cards posted before names; the press reads only the emails. */
     inviteeLabels: z.array(z.string().min(1)).max(MAX_MEETING_INVITEES).optional(),
     /** A Meet room that already exists, as `normalMeetLink` writes it. Absent when Rais creates one. */
-    meetLink: z.string().regex(/^https:\/\/meet\.google\.com\/[a-z]{3}-[a-z]{4}-[a-z]{3}$/).optional(),
+    meetLink: z.string().refine((link) => normalMeetLink(link) === link).optional(),
   }).superRefine(checkInviteeLabels),
   z.object({
     kind: z.literal('meeting_update'),

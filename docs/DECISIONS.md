@@ -430,7 +430,7 @@ Overrules: the earlier behaviour that ignored animations and stickers.
 
 ### D-057 2026-12-22 A meeting can use a Meet link that already exists
 
-Decision: Rais accepts an existing Google Meet link when scheduling a meeting instead of always creating a new one. The link comes from a message people wrote, never from the model. Rais creates no conference for it and does not change who may join.
+Decision: Rais accepts an existing Google Meet link when scheduling a meeting instead of always creating a new one. The link comes from a message people wrote, never from the model. A link in a message somebody forwarded here counts, wherever the forwarded message came from, and the card shows the link before the press. Links in Rais's own messages do not count. Rais creates no conference for it and does not change who may join.
 Why: owner's idea of 21 December, "accept an existing Google Meet link when scheduling a meeting instead of always creating a new one". A second link puts people in two rooms.
 Status: built, not deployed.
 Overrules: none.
