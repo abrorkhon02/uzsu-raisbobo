@@ -17,7 +17,7 @@ import { DETAILS_MARKER } from './format/html';
 import { normalizeTurnUrl } from './format/links';
 import { REACTIONS, takeReaction, type Reaction } from './format/reactions';
 import { takeSources } from './format/sources';
-import { BRIEF_BLOCK, currentMessageLabel, HISTORY_NOTICE, memberMessageLabel, memberPreamble, preamble, NOT_DONE_PREFIX, RECALL_BLOCK, RECENT_BLOCK, ROSTER_BLOCK } from './model/prompt';
+import { BRIEF_BLOCK, currentMessageLabel, HISTORY_NOTICE, memberMessageLabel, memberPreamble, preamble, NO_MAILBOX_BLOCK, NOT_DONE_PREFIX, PAGES_BLOCK, RECALL_BLOCK, RECENT_BLOCK, ROSTER_BLOCK } from './model/prompt';
 import { CHECK_FIRST, claimsUnchecked } from './model/unchecked';
 import { maxRequestCostMicroUsd, type SpendLedger } from './model/spend';
 import { containsEmail } from './notion/write';
@@ -111,16 +111,16 @@ export interface ModelChoice {
 /** What a summary calls a chat no title is known of: its register key stays internal. */
 const UNTITLED_CHAT = 'the chat';
 
-/** Model calls per user over a rolling hour, in memory. Each call of a tool loop counts. */
+/** Questions per user over a rolling hour, in memory. A question takes one slot, however many model calls it needs. */
 export class RateLimiter {
   private readonly byUser = new Map<number, number[]>();
 
   constructor(private readonly limit = RATE_LIMIT_PER_HOUR) {}
 
-  /** Counts one request and returns true, or returns false when the user is at the limit; `keep` slots stay free for calls that must follow. */
-  take(userId: number, now: number, keep = 0): boolean {
+  /** Counts one question and returns true, or returns false when the user is at the limit. */
+  take(userId: number, now: number): boolean {
     const recent = (this.byUser.get(userId) ?? []).filter((at) => now - at < HOUR_MS);
-    if (recent.length + keep >= this.limit) {
+    if (recent.length >= this.limit) {
       this.byUser.set(userId, recent);
       return false;
     }
@@ -236,6 +236,8 @@ interface Turn {
   messageLabel: string;
   /** What the question replies to, sent between the preamble and the question. */
   replyContext?: string;
+  /** Why this person's mail cannot be read, sent before the question. */
+  mailNote?: string;
   reactions?: true;
   /** Sent right before the question; kept for every round of the loop. */
   files: AttachedFile[];
@@ -323,6 +325,7 @@ export class Assistant {
       ...(question.reactions === undefined ? {} : { reactions: question.reactions }),
       files: question.files ?? [],
       preamble: preamble(berlinDate(now), berlinClockLabel(now), asker.name, this.options.random),
+      ...(!followUp && this.options.mail && mailboxes.length === 0 && question.context.chat.type === 'private' ? { mailNote: NO_MAILBOX_BLOCK } : {}),
       messageLabel: currentMessageLabel(asker.name),
       userId,
       pool: 'exec',
@@ -476,6 +479,7 @@ export class Assistant {
     };
     const [context, rosters, recentFiles] = await Promise.all([this.contextBlocks(turn), this.rosters(turn), chatFiles?.listing() ?? null]);
     const historyCalls = { count: 0 };
+    const pages = this.pagesFor(turn);
     const messages: Anthropic.MessageParam[] = [
       {
         role: 'user',
@@ -487,6 +491,8 @@ export class Assistant {
           ...(turn.context.turn?.followUpContext === undefined ? [] : [{ type: 'text' as const, text: turn.context.turn.followUpContext }]),
           ...(rosters.length === 0 ? [] : [{ type: 'text' as const, text: `${ROSTER_BLOCK}\n${rosters.join('\n')}` }]),
           ...(recentFiles === null ? [] : [{ type: 'text' as const, text: recentFiles }]),
+          ...(pages === null ? [] : [{ type: 'text' as const, text: `${PAGES_BLOCK}\n${pages.content}` }]),
+          ...(turn.mailNote === undefined ? [] : [{ type: 'text' as const, text: turn.mailNote }]),
           ...(turn.reactions === true ? [{ type: 'text' as const, text: REACTION_RULE }] : []),
           { type: 'text', text: turn.messageLabel },
           ...turn.files.map(fileBlock),
@@ -498,6 +504,10 @@ export class Assistant {
     const sources = new SourceCollector(this.options.labelSources === true);
     // The addresses the turn vouches for, normalized: its web search results and the structured links its tools returned.
     const turnUrls = new Set<string>();
+    if (pages !== null) {
+      sources.offer(pages.content);
+      for (const url of pages.links ?? []) addTurnUrl(turnUrls, url);
+    }
     // Searches of this turn the store did not take; they still count against the cap in the turn's later rounds.
     const search: { unrecorded: number; offered?: boolean } = { unrecorded: 0 };
     // Set once a web search result has appeared: its text is untrusted input, like a file.
@@ -512,6 +522,8 @@ export class Assistant {
           ? { kind: 'fixed', text: reply, record: false }
           : { kind: 'fixed', text: reply };
 
+    // The question takes its slot of the hourly limit once, right before its first model call.
+    let slotTaken = false;
     let rounds = 0;
     let failedTools = 0;
     let freeGuardRoundUsed = false;
@@ -557,11 +569,11 @@ export class Assistant {
       }
       let response: Anthropic.Message;
       try {
-        // Every model call counts against the hourly limit, tool rounds included.
-        if (!this.limiter.take(turn.userId, clock().getTime())) {
+        if (!slotTaken && !this.limiter.take(turn.userId, clock().getTime())) {
           logger.info({ event: 'rate_limited' }, 'rate limited');
           return finish(this.fixed('rateLimited'), false);
         }
+        slotTaken = true;
         await markStatusAnswered(turn.context.turn);
         turn.live.begin();
         try {
@@ -660,7 +672,7 @@ export class Assistant {
       const onlyRestatesCard = restatesCard(text, failedTools);
       // Steps a linear_batch card left off are named by code, first, so the reply is never silent about them.
       const cardNotes = turn.context.turn?.cards?.notes ?? [];
-      const withNotes = (reply: string): string => leadWithNotes(cardNotes, reply);
+      const withNotes = (reply: string): string => leadWithNotes(cardNotes, turn.context.turn?.cards?.stepsLeft ?? [], reply);
       if (cardsPosted > 0) {
         const { notDone, rest } = splitNotDone(text);
         const restWithheld = rest.length === 0 || restatesCard(rest, failedTools);
@@ -904,6 +916,12 @@ export class Assistant {
     return blocks;
   }
 
+  /** The knowledge pages that cover the question; null when none does or this turn may not search them. */
+  private pagesFor(turn: Turn): ToolOutcome | null {
+    if (turn.context.turn?.followUpContext !== undefined || !turn.tools.some((tool) => tool.name === 'get_knowledge_page')) return null;
+    return this.options.tools.pagesCovering(turn.text, turn.context);
+  }
+
   /** The member lists of the groups the question names; none when the lookup fails. */
   private async rosters(turn: Turn): Promise<string[]> {
     try {
@@ -952,7 +970,6 @@ export class Assistant {
     const lines = await this.options.memory.history(windowKey(turn.context), range, question);
     noteMeetLinks(turn.context.turn, lines.filter((line) => !line.bot).map((line) => line.text));
     if (lines.length === 0) return { content: JSON.stringify({ range, answer: 'No stored messages of this chat in that range.' }), isError: false };
-    if (!this.limiter.take(turn.userId, this.options.clock().getTime(), 1)) return fail('The hourly limit is reached; answer from what you have.');
     const answer = await this.brief.ask(transcript(lines), question, { pool: turn.pool, userId: turn.userId });
     if (answer === null) return fail('The chat history could not be read right now. Answer from what you have.');
     return { content: JSON.stringify({ notice: HISTORY_NOTICE, range, answer }), isError: false };
@@ -962,7 +979,7 @@ export class Assistant {
    * One summarize_chat call, in order: parse, load the asker's roles once,
    * resolve the target chat among the groups the asker may summarise, check
    * reachability and exclusions, compute placement, read and redact the
-   * material for that audience, take the hourly slot, write and redact the
+   * material for that audience, write and redact the
    * summary, then return it as a typed summary reply. Nothing is sent here:
    * delivery re-checks the asker's standing, roles and exclusions on every
    * attempt. In the target chat or the asker's private chat the reply stays
@@ -1043,7 +1060,6 @@ export class Assistant {
       logError(logger, error, 'summary_material_failed');
       return outcome(failedText, elsewhere);
     }
-    if (!this.limiter.take(turn.userId, clock().getTime(), 1)) return outcome(this.fixed('rateLimited'), elsewhere);
     const raw = await this.brief.summarize(material.text, turn.text, { pool: turn.pool, userId: turn.userId });
     if (raw === null) return outcome(failedText, elsewhere);
     const summary = truncate(redact(raw).trim(), SUMMARY_MAX_CHARS);
@@ -1107,13 +1123,36 @@ function restatesCard(text: string, failedTools: number): boolean {
   return failedTools === 0 && !text.includes('?') && !text.includes('\n') && text.length <= CARD_NOTE_MAX_CHARS;
 }
 
+/** "card" in the languages Rais answers in. */
+const CARD_WORD = /(?<!\p{L})(?:cards?|karten?|kart\p{L}*|карт\p{L}*)(?!\p{L})/iu;
+/** What a card holds, and words for what remains, in the same languages. */
+const STEP_WORD = '(?:step|task|issue|change|item|ticket|schritt|aufgabe|änderung|qadam|vazifa|topshiriq|шаг|задач|изменени)\\p{L}*';
+const REST_WORD = '(?:more|others?|remaining|left|weitere\\p{L}*|übrig\\p{L}*|restlich\\p{L}*|qolgan\\p{L}*|остал\\p{L}*|ещё|еще)';
+
+/** Whether a line says that `count` steps are left: the number counts steps ("4 tasks", "the other 4"), and is no part of a key or a name ("OPS-4", "task 4"). */
+function saysStepsLeft(line: string, count: number): boolean {
+  const number = `(?<![\\p{L}\\p{N}.:-])${count}(?![\\p{L}\\p{N}]|[.:-]\\p{N})`;
+  return new RegExp(`${number}\\s+(?:\\p{L}+\\s+){0,2}?(?:${STEP_WORD}|${REST_WORD})(?!\\p{L})|(?<!\\p{L})${REST_WORD}\\s+${number}`, 'iu').test(line);
+}
+
+/** The reply without the lines that tell the code-built note about steps past the card's limit a second time. A "Not done:" line gives a reason of its own and always stays. */
+function withoutStepsLeft(stepsLeft: readonly number[], reply: string): string {
+  if (stepsLeft.length === 0) return reply;
+  const repeats = (line: string): boolean => !line.includes('?') && !isNotDone(line) && CARD_WORD.test(line) && stepsLeft.some((count) => saysStepsLeft(line, count));
+  return reply
+    .split('\n')
+    .filter((line) => !repeats(line))
+    .join('\n')
+    .trim();
+}
+
 /**
  * The reply led by code-built notes. The notes and the reply's own summary (its first paragraph, or what it marks) stay
  * in front: the marker line after them keeps the tier's cap on the details from cutting a note off.
  */
-function leadWithNotes(notes: readonly string[], reply: string): string {
+function leadWithNotes(notes: readonly string[], stepsLeft: readonly number[], reply: string): string {
   if (notes.length === 0) return reply;
-  const { summary, details } = parseAnswer(reply, 'exec', Infinity);
+  const { summary, details } = parseAnswer(withoutStepsLeft(stepsLeft, reply), 'exec', Infinity);
   return [...notes, summary, DETAILS_MARKER, details ?? ''].filter((part) => part.length > 0).join('\n');
 }
 
@@ -1121,18 +1160,19 @@ function leadWithNotes(notes: readonly string[], reply: string): string {
 const NOT_DONE_BOLD = `${NOT_DONE_PREFIX.slice(0, -1)}**:`;
 const NOT_DONE_UNDERSCORE = `${NOT_DONE_PREFIX.slice(0, -1)}__:`;
 
-/**
- * The answer split into its "Not done:" lines and the rest. A line counts when, trimmed and without a leading
- * list marker or surrounding bold markers, it starts with "Not done:". Not-done lines are kept as written.
- */
+/** Whether a line, trimmed and without a leading list marker or surrounding bold markers, starts with "Not done:". */
+function isNotDone(line: string): boolean {
+  const bare = line.trim().replace(/^[-*]\s+/, '').replace(/^(\*\*|__)/, '');
+  return bare.startsWith(NOT_DONE_PREFIX) || bare.startsWith(NOT_DONE_BOLD) || bare.startsWith(NOT_DONE_UNDERSCORE);
+}
+
+/** The answer split into its "Not done:" lines (`isNotDone`), kept as written, and the rest. */
 function splitNotDone(text: string): { notDone: string; rest: string } {
   const notDone: string[] = [];
   const rest: string[] = [];
   for (const raw of text.split('\n')) {
     const line = raw.trim();
-    const bare = line.replace(/^[-*]\s+/, '').replace(/^(\*\*|__)/, '');
-    const isNotDone = bare.startsWith(NOT_DONE_PREFIX) || bare.startsWith(NOT_DONE_BOLD) || bare.startsWith(NOT_DONE_UNDERSCORE);
-    (isNotDone ? notDone : rest).push(line);
+    (isNotDone(line) ? notDone : rest).push(line);
   }
   return { notDone: notDone.join('\n'), rest: rest.join('\n').trim() };
 }

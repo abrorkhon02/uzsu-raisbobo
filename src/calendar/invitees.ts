@@ -201,9 +201,11 @@ export async function resolveInvitees(raw: readonly string[], context: InviteeCo
     if (people === null) refuse(tooLarge);
     else for (const email of invited) add(email, [person, ...holdersOf(email, people).filter((holder) => !samePerson(holder, person))]);
   };
+  /** Whether a name nobody can be invited under is the name of a Telegram profile stored without an email. */
+  const profileOnly = (asked: string): boolean => (register ?? []).some((person) => !nameable(person) && holdsAll(asked, person.name));
   /** The only one of the people a name leaves, or a refusal naming the candidates. */
   const single = (asked: string, matches: readonly KnownPerson[]): KnownPerson | null => {
-    if (matches.length === 0) refuse(`"${asked}" is not in the people register.`);
+    if (matches.length === 0) refuse(profileOnly(asked) ? `"${asked}" is known only by their Telegram profile, which has no email address, so they cannot be invited by name.` : `"${asked}" is not in the people register.`);
     else if (matches.length > 1) refuse(`"${asked}" matches several people: ${tellApart(matches).join(', ')}.`);
     return matches.length === 1 ? matches[0]! : null;
   };
@@ -309,6 +311,17 @@ async function personOfEntry(entry: RegisterPerson, store: Pick<Store, 'listMemb
 /** Whether two lookups found one person. */
 function samePerson(a: KnownPerson, b: KnownPerson): boolean {
   return a.entry === null || b.entry === null ? a.entry === b.entry && a.account === b.account : a.entry.id === b.entry.id;
+}
+
+/** Whether one of the addresses belongs to someone the register places in the UK, by the register's address or the one they typed into the details form. */
+export async function anyoneInUk(emails: readonly string[], store: Pick<Store, 'findRegisterPersonByContact' | 'listMemberDetails'>): Promise<boolean> {
+  for (const email of emails) {
+    if ((await store.findRegisterPersonByContact({ email }))?.country === 'UK') return true;
+    for (const form of await store.listMemberDetails({ email })) {
+      if ((await store.findRegisterPersonByContact({ telegramId: form.telegramId }))?.country === 'UK') return true;
+    }
+  }
+  return false;
 }
 
 /**

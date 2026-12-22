@@ -2,7 +2,7 @@ import js from '@eslint/js';
 import tseslint from 'typescript-eslint';
 
 export default tseslint.config(
-  { ignores: ['dist/**', 'node_modules/**', 'coverage/**', '.design/**', 'eslint.config.mjs', 'ecosystem.config.cjs', 'tests/helpers/ts-worker.cjs'] },
+  { ignores: ['dist/**', 'node_modules/**', 'coverage/**', '.design/**', 'eslint.config.mjs', 'ecosystem.config.cjs', 'tests/helpers/ts-worker.cjs', 'lab/*.cjs'] },
   js.configs.recommended,
   ...tseslint.configs.recommendedTypeChecked,
   {
@@ -17,6 +17,17 @@ export default tseslint.config(
       '@typescript-eslint/no-floating-promises': 'error',
       '@typescript-eslint/consistent-type-imports': 'error',
       '@typescript-eslint/no-unused-vars': ['error', { argsIgnorePattern: '^_', varsIgnorePattern: '^_' }],
+    },
+  },
+  {
+    files: ['lab/site/*.js'],
+    extends: [tseslint.configs.disableTypeChecked],
+    languageOptions: {
+      sourceType: 'module',
+      parserOptions: { projectService: false },
+      globals: Object.fromEntries(
+        ['document', 'window', 'location', 'sessionStorage', 'fetch', 'URLSearchParams', 'btoa', 'setTimeout', 'clearTimeout', 'matchMedia', 'addEventListener', 'innerHeight'].map((name) => [name, 'readonly']),
+      ),
     },
   },
   {

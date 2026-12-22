@@ -421,7 +421,7 @@ describe('requests to the model', () => {
     expect(recent).toBe(
       `${chatLine('Amina', 'move OPS-12 to the 30th')}\n${chatLine(
         'RaisBobo (bot)',
-        '[card] Move due date to 30 Nov\n\nBook the hall for the winter meetup (https://linear.app/example/issue/OPS-12) OPS-12',
+        '[card, waiting] Move due date to 30 Nov\n\nBook the hall for the winter meetup (https://linear.app/example/issue/OPS-12) OPS-12',
       )}`,
     );
     expect(SYSTEM_PROMPT).toContain('The person confirms a change only with the "Do it" button on its card, never by replying in text');
@@ -435,7 +435,7 @@ describe('requests to the model', () => {
     await h.send(privateText(TG.amina, 'and?'));
 
     const recent = contextOf(h.model.requests[2]!).recent.join('\n');
-    expect(recent).toMatch(new RegExp(`\\[2026-11-08 13:00 RaisBobo \\(bot\\)\\] \\[card\\] Move due date to 30 Nov[\\s\\S]*\\n\\[2026-11-08 13:00 RaisBobo \\(bot\\)\\] ${lines.refusal[0].replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`));
+    expect(recent).toMatch(new RegExp(`\\[2026-11-08 13:00 RaisBobo \\(bot\\)\\] \\[card, waiting\\] Move due date to 30 Nov[\\s\\S]*\\n\\[2026-11-08 13:00 RaisBobo \\(bot\\)\\] ${lines.refusal[0].replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`));
   });
 
   it('keep every exchange of the last days, not only the last twelve messages', async () => {

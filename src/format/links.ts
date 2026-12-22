@@ -233,8 +233,8 @@ function parsedCandidate(candidate: string): { url: URL; scheme: string | undefi
 
 /** Sites a link opens without a question, besides the trusted ones. `site/chat/assets/links.js` holds the same list for the pages. */
 const GOOGLE_HOSTS = ['google.com', 'www.google.com', 'docs.google.com', 'drive.google.com', 'calendar.google.com', 'mail.google.com', 'maps.google.com'];
-/** Paths of Google's own site that lead on to any other site. */
-const GOOGLE_REDIRECT = /^\/(?:url|amp)(?:\/|$)/i;
+/** Paths of Google's own site that lead on to any other site, and those written so that they may hide one. */
+const GOOGLE_REDIRECT = /^\/+(?:(?:url|amp)(?:\/|$)|[^/]*%)/i;
 
 const isTrustedHost = (host: string): boolean => TRUSTED_HOSTS.includes(host) || TRUSTED_DOMAINS.some((domain) => host === domain || host.endsWith(`.${domain}`));
 

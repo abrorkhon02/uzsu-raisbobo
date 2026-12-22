@@ -1,0 +1,7 @@
+{
+  "databaseUrl": "postgresql://postgres@127.0.0.1:5432/rais_lab",
+  "labPort": 4310,
+  "appPort": 4311,
+  "telegramPort": 4312,
+  "limitUsd": 3
+}

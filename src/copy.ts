@@ -256,6 +256,8 @@ export const cardStatus = {
   created: '✅ Created',
   failed: '⚠️ Linear did not confirm. Check the issue before retrying.',
   cancelled: 'Cancelled.',
+  /** The asker corrected the request, and a newer card holds the corrected one. */
+  replaced: 'Replaced by the card below.',
   expired: '⏳ Expired',
   interrupted: '⚠️ Interrupted, nothing confirmed. Check Linear before asking again.',
   /** The change was sent and Linear's answer was lost. */

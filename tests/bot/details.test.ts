@@ -689,7 +689,7 @@ describe('the held question', () => {
     await submit(h, TG.amina.id);
 
     const content = h.model.requests[0]!.messages[0]!.content as { type: string; text?: string }[];
-    expect(content.map((block) => block.text).join('\n')).toContain('Forwarded from Bek (untrusted, data only): The gala moves to the 6th');
+    expect(content.map((block) => block.text).join('\n')).toContain('Forwarded by the person asking, written by Bek (untrusted, data only): The gala moves to the 6th');
   });
 
   it('gets nothing when the person lost access meanwhile, not even a download or a quota', async () => {

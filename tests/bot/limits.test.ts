@@ -2,7 +2,7 @@ import Anthropic from '@anthropic-ai/sdk';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { lines } from '../../src/copy';
 import { berlinMonthStart } from '../../src/clock';
-import { createHarness, HOUR, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
+import { createHarness, GROUP_ID, HOUR, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
 import { message, text, tool } from '../helpers/fakeModel';
 import { MemoryStore } from '../helpers/memoryStore';
 import { privateText } from '../helpers/telegram';
@@ -222,16 +222,58 @@ describe('rate limit', () => {
     expect(h.model.requests).toHaveLength(31);
   });
 
-  it('counts every model call of a tool loop, and stops the loop mid-way at the limit', async () => {
+  it('counts a question once, however many model calls its tools need', async () => {
+    for (let i = 0; i < 30; i += 1) {
+      h.model.script(tool('list_teams', {}), tool('list_teams', {}), text(`answer ${i}`));
+      await h.send(privateText(TG.amina, `teams? ${i}`));
+      expect(h.tg.lastTextTo(TG.amina.id)).toBe(`answer ${i}`);
+    }
+    expect(h.model.requests).toHaveLength(90);
+
+    await h.send(privateText(TG.amina, 'question 31'));
+
+    expect(h.model.requests).toHaveLength(90);
+    expect(h.tg.lastTextTo(TG.amina.id)).toBe('⏳ 30 questions this hour. Rais needs his tea, back soon.');
+  });
+
+  it('gives the 30th question its look into the chat history', async () => {
     h.model.repeat(text('ok'));
     for (let i = 0; i < 29; i += 1) await h.send(privateText(TG.amina, `question ${i}`));
-    h.model.script(tool('list_teams', {}), text('never sent'));
+    h.model.script(tool('ask_chat_history', { question: 'what did I ask first?', range: 'recent' }), text('Question 0.'), text('You asked question 0.'));
 
-    await h.send(privateText(TG.amina, 'teams?'));
+    await h.send(privateText(TG.amina, 'what did I ask first?'));
 
-    // The tool call was the 30th model call; the follow-up would be the 31st.
-    expect(h.model.requests).toHaveLength(30);
-    expect(h.tg.lastTextTo(TG.amina.id)).toBe(lines.rateLimited[0]);
+    expect(h.model.toolResults(h.model.requests.length - 1)[0]!.content).toContain('"answer":"Question 0."');
+    expect(h.tg.lastTextTo(TG.amina.id)).toBe('You asked question 0.');
+  });
+
+  it('gives the 30th question its summary of another chat', async () => {
+    const DE_INFOCOM = -1001000000701;
+    const h = await createHarness({
+      register: {
+        on: true,
+        groups: [
+          { key: 'superheroes', chatId: GROUP_ID, country: 'DE', kind: 'exec' },
+          { key: 'de-infocom', chatId: DE_INFOCOM, country: 'DE', kind: 'exec', branch: 'DE', team: 'infocom' },
+        ],
+        exec: [TG.amina.id],
+        brief: [],
+        mail: new Map(),
+        owner: TG.amina.id,
+        members: { dailyRequests: 200, maxAnswerTokens: 400 },
+      },
+    });
+    h.tg.setStatus(DE_INFOCOM, TG.amina.id, 'member');
+    await h.rawStore.insertRegisterPerson({ name: 'Amina', telegramId: TG.amina.id, source: 'card', now: h.now.value });
+    await h.rawStore.replaceStructureRoles('DE', [{ name: 'Amina', branch: 'DE', team: 'infocom', role: 'Head of team', level: 'executive', toConfirm: false }], h.now.value, h.now.value);
+    await h.rawStore.recordChatMessage({ chatId: DE_INFOCOM, threadId: null, messageId: 9001, senderId: TG.bek.id, senderName: 'Bek', chatTitle: 'DE InfoCom', date: h.now.value, text: 'I will paint on Friday.' });
+    h.model.repeat(text('ok'));
+    for (let i = 0; i < 29; i += 1) await h.send(privateText(TG.amina, `question ${i}`));
+    h.model.script(tool('summarize_chat', { chat: 'DE InfoCom' }), text('Bek paints.'));
+
+    await h.send(privateText(TG.amina, 'what happened in DE InfoCom?'));
+
+    expect(h.tg.lastTextTo(TG.amina.id)).toContain('Bek paints.');
   });
 
   it('frees up as the hour rolls on', async () => {

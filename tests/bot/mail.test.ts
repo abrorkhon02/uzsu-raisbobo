@@ -185,3 +185,21 @@ describe('mail stays out of groups and away from people without access', () => {
     expect(h.tg.lastTextTo(TG.amina.id)).toBe('Summarised.');
   });
 });
+
+describe('a leader who may read no mailbox', () => {
+  const NOTE = 'Mail: no UzSU mailbox is open to this person, here or in any other chat.';
+  const asked = (): string => JSON.stringify(h.model.requests[0]!.messages);
+
+  it('is told so in the private chat, and a reader of a mailbox is not', async () => {
+    h.model.script(text('No mailbox is open to you.'));
+    await h.send(privateText(TG.bek, 'check the mails about the embassy event'));
+    expect(asked()).toContain(NOTE);
+    expect(toolNames()).not.toContain('search_mail');
+
+    h.model.requests.length = 0;
+    h.model.script(text('Nothing.'));
+    await h.send(privateText(TG.amina, 'check the mails about the embassy event'));
+    expect(asked()).not.toContain(NOTE);
+    expect(toolNames()).toContain('search_mail');
+  });
+});

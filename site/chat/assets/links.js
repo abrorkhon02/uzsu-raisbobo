@@ -6,8 +6,8 @@
 const KNOWN_HOSTS = ['linear.app', 'meet.google.com', 't.me'];
 const KNOWN_DOMAINS = ['notion.so', 'notion.com', 'notion.site', 'studentsunion.uz'];
 const GOOGLE_HOSTS = ['google.com', 'www.google.com', 'docs.google.com', 'drive.google.com', 'calendar.google.com', 'mail.google.com', 'maps.google.com'];
-/** Paths of Google's own site that lead on to any other site. */
-const GOOGLE_REDIRECT = /^\/(?:url|amp)(?:\/|$)/i;
+/** Paths of Google's own site that lead on to any other site, and those written so that they may hide one. */
+const GOOGLE_REDIRECT = /^\/+(?:(?:url|amp)(?:\/|$)|[^/]*%)/i;
 
 const TITLE = 'Open this link?';
 const NOTICE = "Rais hasn't checked this site.";

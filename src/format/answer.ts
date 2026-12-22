@@ -133,6 +133,7 @@ export const MAX_SOURCE_BUTTON_CHARS = 30;
 export class SourceCollector {
   private readonly opened = new Map<string, AnswerSource>();
   private readonly hits = new Map<string, AnswerSource>();
+  private readonly offered = new Map<string, AnswerSource>();
   private readonly web = new Map<string, AnswerSource>();
   private readonly cited = new Map<string, AnswerSource>();
 
@@ -153,13 +154,21 @@ export class SourceCollector {
       this.add(this.opened, value, typeof asked === 'string' ? (notionPageIdFromLink(asked) ?? asked) : undefined);
     }
     else if (tool === 'search_knowledge') {
-      const results = (value as { results?: unknown }).results;
-      if (Array.isArray(results)) {
-        for (const hit of results) {
-          const id = typeof hit === 'object' && hit !== null ? (hit as { id?: unknown }).id : undefined;
-          this.add(this.hits, hit, typeof id === 'string' ? id : undefined);
-        }
-      }
+      this.addResults(this.hits, value);
+    }
+  }
+
+  /** Notes the pages given with the question, before any search: nobody asked for them, so they are sources only when the answer names them. */
+  offer(content: string): void {
+    this.addResults(this.offered, JSON.parse(content) as object);
+  }
+
+  private addResults(into: Map<string, AnswerSource>, value: object): void {
+    const { results } = value as { results?: unknown };
+    if (!Array.isArray(results)) return;
+    for (const hit of results) {
+      const id = typeof hit === 'object' && hit !== null ? (hit as { id?: unknown }).id : undefined;
+      this.add(into, hit, typeof id === 'string' ? id : undefined);
     }
   }
 
@@ -185,10 +194,10 @@ export class SourceCollector {
   /**
    * The sources of the answer, knowledge pages first, each kind at most MAX_SOURCES. `used` holds the page ids and
    * addresses the answer named, a bare host standing for one address of its site (`siteAddress`); a list that names none
-   * of the given sources counts as no list.
+   * of the given sources counts as no list. Without a list the pages given unasked are left out.
    */
   sources(used?: readonly string[]): AnswerSource[] {
-    const pages = new Map([...this.opened, ...this.hits]);
+    const pages = new Map([...this.opened, ...this.hits, ...this.offered]);
     const web = new Map([...this.web, ...this.cited]);
     if (used !== undefined) {
       const wanted = new Set(used.map((ref) => sourceKey((BARE_HOST.test(ref) ? siteAddress(ref, [this.cited.keys(), web.keys()]) : null) ?? ref)));
