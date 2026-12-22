@@ -1,7 +1,7 @@
 import type { StoredSource } from '../store/types';
 import { MAX_SOURCES, sourceLabel, type AnswerSource, type AnswerTier } from './answer';
 import { holdsLink, linkAllowed, type LinkPolicy } from './links';
-import { isNotionHost, notionPageIdFromLink } from '../notion/link';
+import { notionPageOnWeb } from '../notion/link';
 import { safeUrl } from '../reminders/html';
 import { truncate } from '../text';
 
@@ -42,14 +42,20 @@ function namesOf(body: string): string[] | undefined {
   return names.length === 1 && names[0]!.toLowerCase() === 'none' ? [] : names;
 }
 
-/** What stands between the dashes when the whole line is one closed marker of the asked form, dashes inside it included. */
-function markerLine(line: string): string | undefined {
-  const opener = ASKED_LINE.exec(line);
-  if (opener === null) return undefined;
-  const rest = line.slice(opener[0].length).trimEnd().replace(/(?:\*\*|__|`{1,3})$/, '');
+/** A line without the dashes that close it at its very end; undefined when none do. */
+function beforeClosing(line: string): string | undefined {
+  const rest = line.trimEnd().replace(/(?:\*\*|__|`{1,3})$/, '');
   let end = rest.length;
   while (rest[end - 1] === '-') end -= 1;
   return rest.length - end < 2 ? undefined : rest.slice(0, end);
+}
+
+/** The list of a line that is one closed marker of the asked form and starts with a name no sentence would hold. */
+function markerLine(line: string): string | undefined {
+  const opener = ASKED_LINE.exec(line);
+  if (opener === null) return undefined;
+  const body = beforeClosing(line.slice(opener[0].length));
+  return body !== undefined && PLAIN_NAME.test(body.trim().slice(0, MAX_LIST_CHARS).split(BETWEEN)[0]!) ? body : undefined;
 }
 
 /** A text without the lines that are a closed marker, wherever they stand, and the rule or empty code block left of them; `body` is the list of the last one. */
@@ -57,6 +63,7 @@ function withoutMarkerLines(text: string): { text: string; body?: string } {
   const kept: string[] = [];
   let body: string | undefined;
   let after = false;
+  let inCode = false;
   for (const line of text.split('\n')) {
     const found = markerLine(line);
     if (found !== undefined) {
@@ -68,7 +75,9 @@ function withoutMarkerLines(text: string): { text: string; body?: string } {
       kept.push(line);
       continue;
     }
-    if (after && /^[ \t]*```[ \t]*$/.test(line) && /^[ \t]*```[a-z]*[ \t]*$/i.test(kept.at(-1) ?? '')) kept.pop();
+    const fence = /^[ \t]*```/.test(line);
+    if (fence) inCode = !inCode;
+    if (after && fence && !inCode && /^[ \t]*```[a-z]*[ \t]*$/i.test(kept.at(-1) ?? '')) kept.pop();
     else if (!after || !/^[ \t]*-{3,}[ \t]*$/.test(line)) kept.push(line);
     after = false;
   }
@@ -91,13 +100,19 @@ function trailingMarker(text: string): { before: string; used?: string[] } | nul
     before = before.replace(/```[a-z]*\s*$/i, '');
     rest = rest.slice(0, -3).trimEnd();
   }
-  const closer = CLOSER.exec(rest);
-  const closed = closer !== null;
-  if (closed && closer.index + closer[0].length < rest.length) return null;
-  const body = closed ? rest.slice(0, closer.index) : rest;
-  const oneLine = !body.includes('\n');
   const asked = /^-{3,}$/.test(opener[1]!) && /^sources?$/i.test(opener[2]!) && opener[3] === ':';
-  const named = body.trim().slice(0, MAX_LIST_CHARS).split(BETWEEN).every((name) => PLAIN_NAME.test(name));
+  let list: string | undefined;
+  if (asked && !rest.includes('\n')) list = beforeClosing(rest);
+  else {
+    const closer = CLOSER.exec(rest);
+    if (closer !== null && closer.index + closer[0].length < rest.length) return null;
+    if (closer !== null) list = rest.slice(0, closer.index);
+  }
+  const closed = list !== undefined;
+  const body = list ?? rest;
+  const oneLine = !body.includes('\n');
+  // Only the prompt's own word, with nothing but names behind it: a sentence may end with one source and its address.
+  const named = /^sources$/i.test(opener[2]!) && body.trim().slice(0, MAX_LIST_CHARS).split(BETWEEN).every((name) => PLAIN_NAME.test(name));
   const placed = ownLine || (asked && oneLine && (closed || named));
   const formed = asked || (closed && oneLine && (opener[3] === ':' || body === ''));
   const oneParagraph = !/\n[ \t]*\n/.test(body.trim());
@@ -145,8 +160,8 @@ export interface SourceReader {
  */
 function maySee({ url, pageId }: StoredSource, { tier, memberVisible }: SourceReader): boolean {
   if (tier === 'exec') return true;
-  const page = pageId ?? notionPageIdFromLink(url);
-  return page === null ? !isNotionHost(new URL(url).hostname) : memberVisible?.(page) === true;
+  const page = pageId ?? notionPageOnWeb(url);
+  return page === undefined || memberVisible?.(page) === true;
 }
 
 /**
