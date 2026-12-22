@@ -623,7 +623,7 @@ describe('steps that did not go through are never out of sight', () => {
       ...updated.map((identifier) => `${identifier} renamed to New ${identifier}`),
     ]);
     await h.press(OFFICER, first, 'Next ›');
-    expect(starts(h.tg.message(GROUP_ID, card.messageId))).toEqual(['Page 2 of 2', 'Task 8', 'Task 9', 'Task 10']);
+    expect(starts(h.tg.message(GROUP_ID, card.messageId))).toEqual(['Page 2 of 2', 'Task 7', 'Task 8', 'Task 9', 'Task 10']);
   });
 
   it('keeps the first paragraph of a long reply in sight after the step left off the card', async () => {

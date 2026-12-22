@@ -1173,8 +1173,19 @@ Read tools (run immediately):
   (`member_tool_refused`).
 - `search_knowledge` (only when a Notion token is set; query 2 to 200
   characters): the best 5 synced Notion pages by BM25, with id, workspace (`DE`
-  or `UK`), title, url and an excerpt of up to 600 characters around the first match. No match returns
-  `{ "results": [] }`.
+  or `UK`), title, url and an excerpt of up to 600 characters around the place where most of the words asked for
+  stand together. No match returns `{ "results": [] }`.
+- Pages given with the question: before the model answers, up to 2 pages that cover at least half of the weight of
+  the question's words, and at least two of them, are sent with the message as quoted data. They come from the scope
+  `search_knowledge` has in that turn: published pages for a member, an officer and anyone in a members group, all
+  pages for leadership in private and in exec groups. A follow-up on an answer page and a turn without the knowledge
+  tools get none. They count as search hits for the sources of the answer.
+- Nothing found: the second lookup of one tool that finds nothing in a turn, or the fourth of all tools together,
+  carries a note that tells the model to stop searching and say that the thing does not exist here. It counts
+  `search_knowledge`, `search_chat_memory`, `list_issues`, `list_projects`, `find_people`, `search_mail` and
+  `list_meetings`.
+- An exec who may read no mailbox has no mail tools. In the private chat the message then carries a line that no
+  mailbox is open to them in any chat, so the answer gives that reason and does not point to a private chat.
 - `get_knowledge_page` (only when a Notion token is set; the id of a stored page, or a
   Notion page link the person pasted: notion.so, www.notion.so, app.notion.com or
   `*.notion.site`, whose id is the trailing 32 hex characters with or without dashes):
@@ -1196,6 +1207,9 @@ the brief or an action.
 
 Write tools (never run by the model; they create a pending action):
 
+A card about an existing issue names the person it is assigned to ("Assigned to Bek") when that is somebody other
+than the asker. A priority the issue already has is left off the card.
+
 - `set_due_date` (identifier, ISO date or `null` to clear)
 - `set_state` (identifier, one of `todo`, `in_progress`, `in_review`, `done`,
   `canceled`; mapped to the team's workflow state of that type/name)
@@ -1206,7 +1220,9 @@ Write tools (never run by the model; they create a pending action):
   optional assignee, optional due date)
 
 - `linear_invite` (exec only; never offered to officers or members, an officer's call is
-  refused with `officer_tool_refused`): `person` (an email, or a register name or `@username`
+  refused with `officer_tool_refused`). A call whose message holds no email address, no word for Linear or an
+  invite, no project and no Linear team key, for a person without an email in the register, is refused in every chat
+  with the answer that the person belongs in the people register (`update_person`). Input: `person` (an email, or a register name or `@username`
   resolved through the people register to the register email), optional `team`, `project` (by
   name) and `role` (`member` default, or `guest`, for a workspace invite). A person who already has
   an active Linear account in the target workspace is added to the team
@@ -1384,7 +1400,7 @@ failure.
 Both tiers get three tools, `set_reminder`, `list_reminders` and `cancel_reminder`.
 
 - `set_reminder` takes `text` (up to 500 characters), `due` (ISO 8601 with a UTC offset, in the future and at most 365 days ahead), `repeat` (`none`, `daily` or `weekly`, at the same Berlin time) and `target`.
-- `target` `me` stores a private reminder at once, with no card; Rais sends it by private message, so the person must have started him in private. It is stored with the asker's Telegram id as the chat. Caps: 10 active per exec, 3 per member.
+- `target` `me` stores a private reminder at once, with no card; Rais sends it by private message, so the person must have started him in private; the result says so only when it was asked for in a group, and in the private chat says that it comes there. It is stored with the asker's Telegram id as the chat. Caps: 10 active per exec, 3 per member.
 - `target` `here` is for execs in a group or topic. It posts a card ("Set a reminder"); nothing is stored until the asker presses "Do it", and the press stores one reminder with the topic. The press ends the card without a reminder when the time has passed meanwhile or the chat holds 20 active reminders. A member asking for `here` in a chat is refused. In a private chat `here` means `me`.
 - A chat excluded from memory (`memory.exclude`) refuses every reminder, because a reminder keeps its text.
 - `list_reminders` shows an exec the active reminders of this chat and their own private ones, and a member only their own private ones, each with a short id, text, Berlin time, repeat and place.
@@ -1427,7 +1443,10 @@ minute expiry, fresh exec check before the proposal and at the press).
   shows votes per option and at most 50 named voters with the option numbers they chose;
   the voter name is the register name, else the people.json name, else the Telegram name
   stored with the vote. When the stored names disagree with Telegram's counts the result
-  marks the names as possibly out of date and reports no unattributed count. A poll stored
+  reports no unattributed count and says in plain words what to go by: the names when there are more of them than
+  voters counted, else the counts. When no poll matches, the result says that none matches in this group (or in the
+  groups the person is in), never that polls cannot be read. Members and officers have no poll tools; their prompt
+  says that polls are for leadership. A poll stored
   before the snapshot existed places no voter under an option.
 - `pin_message` and `unpin_message`: pin or unpin the message the asker replied to, else
   Rais's latest poll in this chat. A pin is silent (`disable_notification`). A bot without
@@ -1659,9 +1678,10 @@ owner (an exec, the register owner, never the alert recipient) is the only
 reader. With no owner the tool, its prompt rule and the buttons are absent.
 
 - Tool: `propose_idea` (title, summary). Every tier may be offered it. The
-  model calls it once when a person asks for something Rais cannot do because
-  the capability does not exist; never for a request refused by policy or a
-  question Rais can answer. The asker is the person of the turn, never a model
+  model calls it once when a person asks Rais to do something none of his tools
+  does, errands included (book a train), also when the answer can name a
+  website for it; never for a request refused by policy or a
+  question. The asker is the person of the turn, never a model
   input. At most 3 proposals per person per Berlin day, counted atomically
   before the card is posted; a fourth is refused with no card.
 - Card: posted in the asker's chat with two buttons, "📮 Send to the
@@ -2024,8 +2044,13 @@ three levels below the page, and the text is cut at 40,000 characters.
 
 The search index is in memory, rebuilt from the pages table at startup and
 after every sync. Text is tokenized on Unicode letters and digits, lowercased,
-tokens of one character dropped, and scored with BM25 (k1 1.2, b 0.75); a
-match in the title counts three times a match in the body.
+tokens of one character dropped, English words reduced to their base form
+("hours" finds "hour"), and scored with BM25 (k1 1.2, b 0.75); a
+match in the title counts three times a match in the body. Question words and
+fillers of a query are left out, unless it has nothing else. A page that has
+only a related word (`RELATED_WORDS`: guest and family, event and gala) counts
+half. A page whose whole title is in the query gains up to its own score again,
+by how much the title's rarest word weighs against the query's rarest.
 
 The HTTP client calls `https://api.notion.com/v1` with `Notion-Version:
 2022-06-28`, a 15 second timeout per request, at most three requests per

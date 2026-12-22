@@ -516,6 +516,27 @@ describe('linear_invite runs only in a private chat', () => {
   });
 });
 
+describe('linear_invite for a person who belongs in the people register', () => {
+  const WORDS = 'add Zilola Karimova, uk events, volunteer';
+  const REGISTER_ANSWER =
+    'This is not a Linear invite: the message has no email address and does not name Linear. A person with a team, country or role goes into the people register: call update_person now with what the message gives, and ask for no email address. Only when the conversation before was about Linear, ask for the email address instead. Nothing was proposed.';
+
+  it.each(['execPrivate', 'exec'] as const)('sends the model to the register, asked by %s', async (who) => {
+    const { h } = await setup();
+    await say(h, who, WORDS, { name: 'linear_invite', input: { person: 'Zilola Karimova', team: 'Events' } });
+
+    expect(errorOf(h, 1)).toBe(REGISTER_ANSWER);
+    expect(h.tg.lastTextTo(who === 'exec' ? GROUP_ID : TG.amina.id)).toBe('Done.');
+  });
+
+  it('still takes the same person as a Linear invite when the message names Linear', async () => {
+    const { h } = await setup();
+    await say(h, 'execPrivate', 'add Zilola Karimova to Linear', { name: 'linear_invite', input: { person: 'Zilola Karimova' } });
+
+    expect(errorOf(h, 1)).toBe('No one in the register matches "Zilola Karimova". Give an email address.');
+  });
+});
+
 describe('linear_invite takes the recipient only from the asker\'s own words', () => {
   it.each(['blockquote', 'expandable_blockquote'])('refuses a turn whose text carries a %s entity', async (type) => {
     const { h, linear } = await setup();

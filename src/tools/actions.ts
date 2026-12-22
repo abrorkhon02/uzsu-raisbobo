@@ -33,6 +33,8 @@ const issueRef = {
   title: z.string(),
   /** The issue page; absent on a card stored before links were shown. */
   url: z.string().optional(),
+  /** Who the task is assigned to when the card is posted, set only when that is somebody other than the asker. */
+  owner: z.string().optional(),
 };
 
 /** The id a new issue or comment is sent to Linear with, made when the card is proposed; absent on a card stored before ids were made. */
@@ -461,11 +463,12 @@ export function commentBody(askerName: string, text: string): string {
 }
 
 /** The title of an existing issue as a link when its page is known, with its identifier in code. */
-function issueLine(ref: { identifier: string; title: string; url?: string | undefined }): string {
+function issueLine(ref: { identifier: string; title: string; url?: string | undefined; owner?: string | undefined }): string {
   const title = escapeHtml(shown(ref.title, MAX_TITLE_ON_CARD));
   const url = ref.url === undefined ? null : safeUrl(ref.url);
   const label = url === null ? title : `<a href="${escapeHtml(url)}">${title}</a>`;
-  return `${label} <code>${escapeHtml(shown(ref.identifier, 32))}</code>`;
+  const owner = ref.owner === undefined ? '' : `\nAssigned to ${escapeHtml(shown(ref.owner))}`;
+  return `${label} <code>${escapeHtml(shown(ref.identifier, 32))}</code>${owner}`;
 }
 
 /** A Notion page as a link to its url, or its bare title when the url is not safe. */
@@ -549,10 +552,11 @@ function updateChangeLines(change: IssueChangeFields, today?: string): string[] 
 }
 
 /** The identifier of an existing issue on a step line, as a link to its page when the link is safe. */
-function stepIssue(ref: { identifier: string; url?: string | undefined }): string {
+function stepIssue(ref: { identifier: string; url?: string | undefined; owner?: string | undefined }): string {
   const identifier = escapeHtml(shown(ref.identifier, 32));
   const url = ref.url === undefined ? null : safeUrl(ref.url);
-  return url === null ? identifier : `<a href="${escapeHtml(url)}">${identifier}</a>`;
+  const owner = ref.owner === undefined ? '' : ` (assigned to ${escapeHtml(shown(ref.owner))})`;
+  return `${url === null ? identifier : `<a href="${escapeHtml(url)}">${identifier}</a>`}${owner}`;
 }
 
 /** The comment text the person asked for, without the prefix naming them. */

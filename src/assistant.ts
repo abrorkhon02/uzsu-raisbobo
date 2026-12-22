@@ -17,7 +17,7 @@ import { DETAILS_MARKER } from './format/html';
 import { normalizeTurnUrl } from './format/links';
 import { REACTIONS, takeReaction, type Reaction } from './format/reactions';
 import { takeSources } from './format/sources';
-import { BRIEF_BLOCK, currentMessageLabel, HISTORY_NOTICE, memberMessageLabel, memberPreamble, preamble, NOT_DONE_PREFIX, RECALL_BLOCK, RECENT_BLOCK, ROSTER_BLOCK } from './model/prompt';
+import { BRIEF_BLOCK, currentMessageLabel, HISTORY_NOTICE, memberMessageLabel, memberPreamble, preamble, NO_MAILBOX_BLOCK, NOT_DONE_PREFIX, PAGES_BLOCK, RECALL_BLOCK, RECENT_BLOCK, ROSTER_BLOCK } from './model/prompt';
 import { CHECK_FIRST, claimsUnchecked } from './model/unchecked';
 import { maxRequestCostMicroUsd, type SpendLedger } from './model/spend';
 import { containsEmail } from './notion/write';
@@ -236,6 +236,8 @@ interface Turn {
   messageLabel: string;
   /** What the question replies to, sent between the preamble and the question. */
   replyContext?: string;
+  /** Why this person's mail cannot be read, sent before the question. */
+  mailNote?: string;
   reactions?: true;
   /** Sent right before the question; kept for every round of the loop. */
   files: AttachedFile[];
@@ -323,6 +325,7 @@ export class Assistant {
       ...(question.reactions === undefined ? {} : { reactions: question.reactions }),
       files: question.files ?? [],
       preamble: preamble(berlinDate(now), berlinClockLabel(now), asker.name, this.options.random),
+      ...(!followUp && this.options.mail && mailboxes.length === 0 && question.context.chat.type === 'private' ? { mailNote: NO_MAILBOX_BLOCK } : {}),
       messageLabel: currentMessageLabel(asker.name),
       userId,
       pool: 'exec',
@@ -476,6 +479,7 @@ export class Assistant {
     };
     const [context, rosters, recentFiles] = await Promise.all([this.contextBlocks(turn), this.rosters(turn), chatFiles?.listing() ?? null]);
     const historyCalls = { count: 0 };
+    const pages = this.pagesFor(turn);
     const messages: Anthropic.MessageParam[] = [
       {
         role: 'user',
@@ -487,6 +491,8 @@ export class Assistant {
           ...(turn.context.turn?.followUpContext === undefined ? [] : [{ type: 'text' as const, text: turn.context.turn.followUpContext }]),
           ...(rosters.length === 0 ? [] : [{ type: 'text' as const, text: `${ROSTER_BLOCK}\n${rosters.join('\n')}` }]),
           ...(recentFiles === null ? [] : [{ type: 'text' as const, text: recentFiles }]),
+          ...(pages === null ? [] : [{ type: 'text' as const, text: `${PAGES_BLOCK}\n${pages.content}` }]),
+          ...(turn.mailNote === undefined ? [] : [{ type: 'text' as const, text: turn.mailNote }]),
           ...(turn.reactions === true ? [{ type: 'text' as const, text: REACTION_RULE }] : []),
           { type: 'text', text: turn.messageLabel },
           ...turn.files.map(fileBlock),
@@ -498,6 +504,10 @@ export class Assistant {
     const sources = new SourceCollector(this.options.labelSources === true);
     // The addresses the turn vouches for, normalized: its web search results and the structured links its tools returned.
     const turnUrls = new Set<string>();
+    if (pages !== null) {
+      sources.note('search_knowledge', pages.content, { query: turn.text });
+      for (const url of pages.links ?? []) addTurnUrl(turnUrls, url);
+    }
     // Searches of this turn the store did not take; they still count against the cap in the turn's later rounds.
     const search: { unrecorded: number; offered?: boolean } = { unrecorded: 0 };
     // Set once a web search result has appeared: its text is untrusted input, like a file.
@@ -902,6 +912,12 @@ export class Assistant {
       'context built',
     );
     return blocks;
+  }
+
+  /** The knowledge pages that cover the question; null when none does or this turn may not search them. */
+  private pagesFor(turn: Turn): ToolOutcome | null {
+    if (turn.context.turn?.followUpContext !== undefined || !turn.tools.some((tool) => tool.name === 'get_knowledge_page')) return null;
+    return this.options.tools.pagesCovering(turn.text, turn.context);
   }
 
   /** The member lists of the groups the question names; none when the lookup fails. */

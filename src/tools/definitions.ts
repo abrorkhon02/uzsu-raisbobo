@@ -811,7 +811,7 @@ export const TOOLS: Anthropic.Tool[] = [
   },
   {
     name: 'linear_invite',
-    description: `Propose adding a person to a Linear team or project, or inviting a new one to the workspace. person is an email address, or a name or @username from the people register. Someone who already has a Linear account in that workspace is added to the team and/or project; a new email gets a workspace invite (into the team when one is given), and a project cannot take a person who has no account yet (invite first). Without a team or project, a new email is invited to the workspace when only one exists. role is member (default) or guest, for a workspace invite. The address or register name, the team, the full project name and a guest role must each be written in the asker's own message; a quoted, forwarded, edited, file, photo or voice message does not count. Works only in a private chat; in a group it answers with a fixed line. A team key that exists in several workspaces must be written as WORKSPACE:KEY. ${CONFIRM_NOTE} Leadership only.`,
+    description: `Propose adding a person to a Linear team or project, or inviting a new one to the workspace. Only when the message has an email address, the word Linear or invite, a project or a Linear team key; "add Aziza Tosheva, uk events, volunteer" has none of these and is update_person. person is an email address, or a name or @username from the people register. Someone who already has a Linear account in that workspace is added to the team and/or project; a new email gets a workspace invite (into the team when one is given), and a project cannot take a person who has no account yet (invite first). Without a team or project, a new email is invited to the workspace when only one exists. role is member (default) or guest, for a workspace invite. The address or register name, the team, the full project name and a guest role must each be written in the asker's own message; a quoted, forwarded, edited, file, photo or voice message does not count. Works only in a private chat; in a group it answers with a fixed line. A team key that exists in several workspaces must be written as WORKSPACE:KEY. ${CONFIRM_NOTE} Leadership only.`,
     input_schema: {
       type: 'object',
       properties: {
@@ -995,7 +995,7 @@ export const KNOWLEDGE_TOOLS: Anthropic.Tool[] = [
           type: 'string',
           minLength: MIN_SEARCH_QUERY_CHARS,
           maxLength: MAX_SEARCH_QUERY_CHARS,
-          description: 'Words to search for, in the language of the question.',
+          description: 'Topic words to search for, in English, since most pages are, with the same words in the language of the question when it is another one.',
         },
       },
       required: ['query'],
@@ -1154,7 +1154,7 @@ export const PEOPLE_TOOLS: Anthropic.Tool[] = [
   {
     name: 'update_person',
     description:
-      'Propose adding a person to the people register, or changing fields of one entry. Nothing changes yet: the bot posts a card with the exact before and after of each field, and only the exec press applies it. Omit person to add a new entry (name is then required); otherwise person is the name, @username or email of an existing entry. An email or Telegram username already on another person is refused. Never put an email in a group chat.',
+      'Propose adding a person to the people register, or changing fields of one entry. Use it when someone is to be added with a team, country or role and the message names neither Linear nor an email address, for example "add Aziza Tosheva, uk events, volunteer"; missing fields stay empty, do not ask for them. Nothing changes yet: the bot posts a card with the exact before and after of each field, and only the exec press applies it. Omit person to add a new entry (name is then required); otherwise person is the name, @username or email of an existing entry. An email or Telegram username already on another person is refused. Never put an email in a group chat.',
     input_schema: {
       type: 'object',
       properties: {
@@ -1321,7 +1321,7 @@ export const CODE_TOOLS: Anthropic.Tool[] = [
 export const IDEA_TOOLS: Anthropic.Tool[] = [
   {
     name: 'propose_idea',
-    description: `Offer the asker to send a feature idea to the developer, as a card they may press. Only when what they asked for does not exist in Rais and is a plausible improvement for UzSU work; never for a request refused by policy (code, secrets, access). Call it once per request. Title at most ${MAX_IDEA_TITLE_CHARS} characters, neutral. Summary at most ${MAX_IDEA_SUMMARY_CHARS} characters, in English, with no personal data beyond what the asker wrote. At most ${MAX_IDEA_PROPOSALS_PER_DAY} per person per day.`,
+    description: `Offer the asker to send a feature idea to the developer, as a card they may press. Call it whenever they ask you to do something no tool of yours does, errands included (book a train, order food, call someone), also when you can name a website or a person for it; never for a question or a request refused by policy (code, secrets, access). Call it once per request. Title at most ${MAX_IDEA_TITLE_CHARS} characters, neutral. Summary at most ${MAX_IDEA_SUMMARY_CHARS} characters, in English, with no personal data beyond what the asker wrote. At most ${MAX_IDEA_PROPOSALS_PER_DAY} per person per day.`,
     input_schema: {
       type: 'object',
       properties: {
@@ -1355,7 +1355,7 @@ export const MISSING_DETAILS_TOOLS: Anthropic.Tool[] = [
 export const REMINDER_TOOLS: Anthropic.Tool[] = [
   {
     name: 'set_reminder',
-    description: `Set a reminder: Rais posts the text at the due time, and again on each repeat. target "me" sends it to the asker in a private message from Rais, with no card; asked in a private chat the person has already started Rais, so say nothing about starting; asked in a group, say it will come by private message and that the person must have started Rais in private. target "here" posts it in this chat and topic, behind a confirmation card (nothing is set until the person who asked presses "Do it"), and is for leadership only. Convert the time the person gives to ISO 8601 with the Berlin UTC offset (+01:00 in winter, +02:00 in summer) from today's date in the context line; a time without a day means the next one. Not in the past and at most ${MAX_REMINDER_DAYS} days ahead. Text at most ${MAX_REMINDER_TEXT_CHARS} characters, written as it should read when it arrives. At most ${MAX_CHAT_REMINDERS} active per chat, ${MAX_PERSONAL_REMINDERS} private per person, ${MAX_MEMBER_REMINDERS} per member.`,
+    description: `Set a reminder: Rais posts the text at the due time, and again on each repeat. target "me" sends it to the asker in a private message from Rais, with no card; the result says how it arrives. target "here" posts it in this chat and topic, behind a confirmation card (nothing is set until the person who asked presses "Do it"), and is for leadership only. Convert the time the person gives to ISO 8601 with the Berlin UTC offset (+01:00 in winter, +02:00 in summer) from today's date in the context line; a time without a day means the next one. Not in the past and at most ${MAX_REMINDER_DAYS} days ahead. Text at most ${MAX_REMINDER_TEXT_CHARS} characters, written as it should read when it arrives. At most ${MAX_CHAT_REMINDERS} active per chat, ${MAX_PERSONAL_REMINDERS} private per person, ${MAX_MEMBER_REMINDERS} per member.`,
     input_schema: {
       type: 'object',
       properties: {

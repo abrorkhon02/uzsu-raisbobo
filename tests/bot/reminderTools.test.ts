@@ -161,7 +161,7 @@ describe('a private reminder', () => {
     const h = await harness();
     const result = await ask(h, 'set_reminder', { text: 'Call the bank', due: DUE, target: 'me' });
 
-    expect(parsed(result)).toMatchObject({ status: 'set', due: '2026-11-08 18:00', repeat: 'none', delivery: 'private message from Rais' });
+    expect(parsed(result)).toMatchObject({ status: 'set', due: '2026-11-08 18:00', repeat: 'none', delivery: 'private message from Rais', note: 'It comes by private message: the person must have started Rais in private. Say so.' });
     expect(h.tg.cardsIn(GROUP_ID)).toEqual([]);
     const stored = await h.rawStore.listActiveChatReminders({ createdBy: TG.amina.id });
     expect(stored.map((r) => [r.chatId, r.text, r.dueAt.toISOString()])).toEqual([[TG.amina.id, 'Call the bank', '2026-11-08T17:00:00.000Z']]);
@@ -170,7 +170,7 @@ describe('a private reminder', () => {
   it('is stored at once for a member, with no card, and a reminder for a chat is refused', async () => {
     const h = await harness();
     const own = await asMember(h, 'set_reminder', { text: 'Submit the form', due: DUE, target: 'me' });
-    expect(parsed(own)).toMatchObject({ status: 'set', delivery: 'private message from Rais' });
+    expect(parsed(own)).toEqual({ status: 'set', id: expect.any(String) as string, due: '2026-11-08 18:00', repeat: 'none', delivery: 'here, in this chat' });
     expect(h.tg.cardsIn(TG.member.id)).toEqual([]);
 
     const chat = await ask(h, 'set_reminder', { text: 'For everyone', due: DUE, target: 'here' }, () => groupText(TG.member, DE_MEMBERS, `${BOT_MENTION} please`));
