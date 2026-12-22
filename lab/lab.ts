@@ -112,6 +112,7 @@ export async function startLab(settings: LabSettings, logger: Logger, parts: Lab
   ];
   const brief = createBriefBuilder({
     linear,
+    people: LAB_ALLOWLIST,
     github: labGitHub(now),
     repos: [...LAB_REPOS],
     health: createHealthChecker({ urls: [], files: [] }),

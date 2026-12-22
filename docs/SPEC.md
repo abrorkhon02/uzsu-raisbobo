@@ -2037,13 +2037,19 @@ its wording. A recipient can also ask for it at any time with `/brief` in privat
 chat; for an exec who is not a recipient it is an ordinary question, and with the
 brief off it gets no answer at all.
 
-Linear (all configured workspaces): one `listIssues({ openOnly: true, limit:
-250 })`. Overdue issues have a `dueDate` before today (Berlin), due-today
+Linear (all configured workspaces): only the open issues assigned to the
+recipient. The recipient is matched as for `/tasks`: the `linearEmail` of their
+`config/people.json` entry (by Telegram id), looked up in every workspace, with
+the assignee filtered in the query (up to 1000 issues). A workspace where no
+user matches shows "could not match you in Linear" on its country's line (on the
+single Linear line when a workspace label names no country); a recipient with no
+entry matches none. Nobody else's issues are ever shown in their place. A failed
+workspace read makes the whole section "could not be read". Overdue issues have a `dueDate` before today (Berlin), due-today
 issues have today's date, and stuck issues are in a `started` state with an
 `updatedAt` more than 7 days old. Teams are sorted by name; overdue and stuck
 lines are oldest first. A line carries the identifier, the title cut to 60
-characters, the assignee's first name (or "nobody"), and, for overdue issues,
-the days late. A team shows at most 8 lines per section; the rest becomes
+characters and, for overdue issues, the days late (for stuck issues, the days
+stuck). A team shows at most 8 lines per section; the rest becomes
 "+N more".
 
 GitHub (`GITHUB_TOKEN` and `GITHUB_REPOS`, both or neither): per repository the
@@ -2067,7 +2073,7 @@ The message opens `Morning, Sun 8 Nov.` and a greeting, then one labelled line p
 something to say (`Linear ⚠️ 3 overdue · 4 stuck`, `Mail 12 unread · 2 waiting 2 d+`,
 `GitHub repo 3 open · oldest 5 d`). Zero counts and empty parts never show; quiet
 services fold into one closing line (`Linear, GitHub, Health: all quiet`). With open
-issues in both countries, Linear shows one line per country (`Linear DE`, `Linear UK`)
+issues of the recipient in both countries, Linear shows one line per country (`Linear DE`, `Linear UK`)
 and one link button per country. Details groups items by country, then Overdue and
 Stuck. Each mailbox line carries its label when the recipient has more than one mailbox. A section that fails as a whole says
 `could not be read`; a quiet GitHub or Health says `all quiet`; GitHub without
