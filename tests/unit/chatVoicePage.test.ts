@@ -54,6 +54,8 @@ class FakeXhr {
   upload = {};
   onload?: () => void;
   onerror?: () => void;
+  ontimeout?: () => void;
+  timeout = 0;
   status = 0;
   responseText = '';
   request = '';
@@ -83,6 +85,9 @@ class FakeAudio {
   }
   addEventListener(type: string, listener: () => void): void {
     this.listeners.set(type, listener);
+  }
+  emit(type: string): void {
+    this.listeners.get(type)?.();
   }
   play(): Promise<void> {
     this.paused = false;
@@ -512,5 +517,331 @@ describe('voice messages: between the send and the finished recording', () => {
     await submit(page, 'typed');
 
     expect([line, FakeXhr.sent.length, sends(page).map((body) => body.text)]).toEqual([[['Microphone', 'Nothing recorded']], 0, ['typed']]);
+  });
+});
+
+const press = async (page: Page, target: FakeElement, key: string) => {
+  fire(target, 'keydown', { key });
+  await flush();
+};
+const playButton = (page: Page) => page.find('[data-action="voice-play"]', list(page));
+const wave = (page: Page) => page.find('[data-action="voice-seek"]', list(page));
+const position = (page: Page) => wave(page).getAttribute('aria-valuenow');
+const label = (page: Page) => playButton(page).getAttribute('aria-label');
+const cancelButton = (page: Page) => page.find('[data-action="voice-cancel"]');
+/** Waits for the permission question: the answer lets the microphone be used. */
+function permission() {
+  const track = new FakeTrack();
+  let allow!: () => void;
+  let taps = 0;
+  const stream = new Promise((resolve) => (allow = () => resolve({ getTracks: () => [track] })));
+  return { track, allow: () => allow(), taps: () => taps, navigator: { mediaDevices: { getUserMedia: () => ((taps += 1), stream) } } };
+}
+/** The page's own events, such as pagehide and the return from the back cache. */
+function pageEvents(): (type: string, extra?: Record<string, unknown>) => Promise<void> {
+  const target = new EventTarget();
+  vi.stubGlobal('addEventListener', target.addEventListener.bind(target));
+  vi.stubGlobal('removeEventListener', target.removeEventListener.bind(target));
+  return async (type, extra = {}) => {
+    target.dispatchEvent(Object.assign(new Event(type), extra));
+    await flush();
+  };
+}
+
+describe('voice messages: keys', () => {
+  it('cancels a recording on Escape', async () => {
+    const page = await open();
+    await record(page);
+
+    await press(page, page.doc.body, 'Escape');
+
+    expect([recording(page), tracks[0]!.stopped, FakeXhr.sent.length]).toEqual([false, true, 0]);
+  });
+
+  it('closes an open menu on Escape first, and cancels the recording only on the next', async () => {
+    const page = await open();
+    await record(page);
+    await page.click(page.find('[data-action="more"]', list(page)));
+    const menu = () => list(page).querySelectorAll('.moremenu').length;
+    const opened = menu();
+
+    await press(page, page.doc.body, 'Escape');
+    const first = [menu(), recording(page)];
+    await press(page, page.doc.body, 'Escape');
+
+    expect([opened, first, recording(page)]).toEqual([1, [0, true], false]);
+  });
+
+  it('seeks by two seconds with the arrow keys', async () => {
+    const page = await open();
+    await speak(page, 9000);
+    await heard();
+
+    await press(page, wave(page), 'ArrowRight');
+    await press(page, wave(page), 'ArrowRight');
+    const forward = position(page);
+    await press(page, wave(page), 'ArrowLeft');
+
+    expect([forward, position(page)]).toEqual(['4', '2']);
+  });
+});
+
+describe('voice messages: a microphone that cannot be used', () => {
+  it('says that it is not allowed, and asks again on the next tap', async () => {
+    let taps = 0;
+    const refuse = () => ((taps += 1), Promise.reject(Object.assign(new Error('no'), { name: 'NotAllowedError' })));
+    const page = await open({ navigator: { mediaDevices: { getUserMedia: refuse } } });
+
+    await page.click(page.byId('mic'));
+    const line = chips(page);
+    await page.click(page.byId('mic'));
+
+    expect([line, taps, recording(page)]).toEqual([[['Microphone', 'Not allowed']], 2, false]);
+  });
+
+  it('releases a microphone the recorder cannot start on', async () => {
+    vi.spyOn(FakeRecorder.prototype, 'start').mockImplementation(() => {
+      throw new Error('busy');
+    });
+    const page = await open();
+
+    await page.click(page.byId('mic'));
+
+    expect([chips(page), tracks[0]!.stopped, recording(page)]).toEqual([[['Microphone', 'Couldn’t start']], true, false]);
+  });
+});
+
+describe('voice messages: the permission question', () => {
+  it('is asked once for a second tap while it is open', async () => {
+    const asking = permission();
+    const page = await open({ navigator: asking.navigator });
+
+    await page.click(page.byId('mic'));
+    await page.click(page.byId('mic'));
+    asking.allow();
+    await flush();
+
+    expect([asking.taps(), recording(page)]).toEqual([1, true]);
+  });
+
+  it('records nothing for a chat that locked while it was open', async () => {
+    const asking = permission();
+    let release!: (reply: Reply) => void;
+    const page = await open({ navigator: asking.navigator, send: [new Promise<Reply>((resolve) => (release = resolve))] });
+    await submit(page, 'first');
+    await page.click(page.byId('mic'));
+
+    release(ok({ question: null, answer: null, notice: 'limit' }));
+    await flush();
+    asking.allow();
+    await flush();
+
+    expect([recording(page), asking.track.stopped]).toEqual([false, true]);
+  });
+});
+
+describe('voice messages: what goes with a recording', () => {
+  it('takes the quoted reply along', async () => {
+    const page = await open({ send: [answered()] });
+    await page.click(page.find('[data-action="more"]', list(page)));
+    await page.click(page.find('[data-action="reply"]', list(page)));
+
+    await speak(page);
+    await heard();
+
+    expect(sends(page)[0]!.reply).toEqual({ messageId: 2, quote: 'Your line manager approves it.' });
+  });
+
+  it('cannot be sent while an answer is pending', async () => {
+    const page = await open({ send: [new Promise<Reply>(() => {})] });
+    await submit(page, 'first');
+
+    await record(page);
+    const disabled = page.byId('rsend').disabled;
+    await page.click(page.byId('rsend'));
+
+    expect([disabled, recording(page), FakeXhr.sent.length]).toEqual([true, true, 0]);
+  });
+});
+
+describe('voice messages: what else ends a recording', () => {
+  it.each([
+    ['the page is left', 'pagehide'],
+    ['the system ends the track', 'ended'],
+  ])('stops and releases the microphone when %s', async (_name, event) => {
+    const leave = pageEvents();
+    const page = await open();
+    await record(page);
+
+    if (event === 'ended') tracks[0]!.emit('ended');
+    else await leave(event);
+
+    expect([FakeRecorder.made[0]!.state, tracks[0]!.stopped]).toEqual(['inactive', true]);
+  });
+
+  it('closes the audio context of the level meter', async () => {
+    let closed = 0;
+    vi.stubGlobal(
+      'AudioContext',
+      class {
+        resume = () => Promise.resolve();
+        close = () => ((closed += 1), Promise.resolve());
+      },
+    );
+    const page = await open();
+    await record(page);
+    const before = closed;
+
+    await page.click(cancelButton(page));
+
+    expect([before, closed]).toEqual([0, 1]);
+  });
+});
+
+describe('voice messages: a recorder that does not finish', () => {
+  const stuck = async () => {
+    const page = await open({ send: [answered()] });
+    FakeRecorder.slow = true;
+    await record(page);
+    FakeRecorder.made[0]!.ondataavailable!({ data: new Blob(['first part']) });
+    await page.click(page.byId('rsend'));
+    return page;
+  };
+
+  it('is waited for 3 seconds, then its parts are sent', async () => {
+    await stuck();
+
+    await vi.advanceTimersByTimeAsync(2999);
+    const early = FakeXhr.sent.length;
+    await vi.advanceTimersByTimeAsync(1);
+
+    expect([early, FakeXhr.sent.length, await (FakeXhr.sent[0]!.body as Blob).text()]).toEqual([0, 1, 'first part']);
+  });
+
+  it('gives the send back and says that nothing was recorded when finishing fails', async () => {
+    const page = await open({ send: [answered()] });
+    await record(page);
+    Object.defineProperty(FakeRecorder.made[0]!, 'mimeType', {
+      get: () => {
+        throw new Error('gone');
+      },
+    });
+
+    await page.click(page.byId('rsend'));
+    const line = chips(page);
+    await submit(page, 'typed');
+
+    expect([line, sends(page).map((body) => body.text)]).toEqual([[['Microphone', 'Nothing recorded']], ['typed']]);
+  });
+});
+
+describe('voice messages: the details form flag', () => {
+  it('is cleared once a send is answered', async () => {
+    const page = await open({ history: { details: true }, send: [answered()] });
+    await submit(page, 'typed');
+
+    await page.click(page.byId('mic'));
+
+    expect([recording(page), page.navigations]).toEqual([true, []]);
+  });
+
+  it('is read again when the page returns from the back cache', async () => {
+    const back = pageEvents();
+    const page = await open({ replies: { '/api/chat/history': [ok({ rows: ROWS }), ok({ rows: ROWS, details: true })], '/api/chat/unload': [ok()] } });
+
+    await back('pageshow', { persisted: true });
+    await page.click(page.byId('mic'));
+
+    expect([asked, page.navigations]).toEqual([0, ['/app/details#tgWebAppData=TEST']]);
+  });
+
+  it('keeps the words of a heard recording for the form', async () => {
+    const page = await open({ send: [{ status: 409, body: { state: 'details' } }] });
+
+    await speak(page);
+    await heard();
+
+    expect([page.navigations, [...page.storage.values()].map((value) => (JSON.parse(value) as { text: string }).text)]).toEqual([['/app/details#tgWebAppData=TEST'], ['where is the ladder?']]);
+  });
+});
+
+describe('voice messages: playing and the focus around a recording', () => {
+  it('plays and moves nothing while a recording runs', async () => {
+    const page = await open({ send: [answered()] });
+    await speak(page);
+    await heard();
+    await record(page);
+
+    await page.click(playButton(page));
+    await press(page, wave(page), 'ArrowRight');
+
+    expect([FakeAudio.made.length, label(page)]).toEqual([0, 'Play voice message']);
+  });
+
+  it('puts the player back at the start at the end', async () => {
+    const page = await open({ send: [answered()] });
+    await speak(page, 9000);
+    await heard();
+    await press(page, wave(page), 'ArrowRight');
+    await page.click(playButton(page));
+    const audio = FakeAudio.made[0]!;
+
+    audio.paused = true;
+    audio.emit('ended');
+
+    expect([audio.currentTime, position(page), label(page)]).toEqual([0, '0', 'Play voice message']);
+  });
+
+  it('moves the focus to the text field when the pill closes and the microphone is hidden', async () => {
+    let release!: (reply: Reply) => void;
+    const page = await open({ send: [new Promise<Reply>((resolve) => (release = resolve))] });
+    await speak(page);
+    await heard();
+    await record(page);
+    cancelButton(page).focus();
+
+    release(answered({ wordsKept: true }));
+    await flush();
+    await page.click(cancelButton(page));
+
+    expect([micShown(page), page.doc.activeElement === page.byId('text')]).toEqual([false, true]);
+  });
+});
+
+describe('voice messages: an upload that fails', () => {
+  it('is given up after 160 seconds, as a lost connection', async () => {
+    vi.spyOn(FakeXhr.prototype, 'send').mockImplementation(function (this: FakeXhr) {
+      FakeXhr.sent.push(this);
+      if (this.timeout > 0) setTimeout(() => this.ontimeout?.(), this.timeout);
+    });
+    const page = await open();
+    await speak(page);
+
+    await vi.advanceTimersByTimeAsync(159_999);
+    const early = retries(page);
+    await vi.advanceTimersByTimeAsync(1);
+
+    expect([early, retries(page)]).toEqual([0, 1]);
+  });
+
+  it('asks for the words again when a refused follow-up is retried', async () => {
+    let uploads = 0;
+    let sent = 0;
+    const chat = createChat({
+      api: {
+        history: () => Promise.resolve(ok({ rows: [] })),
+        voice: () => Promise.resolve(ok({ state: 'heard', transcript: `heard ${(uploads += 1)}` })),
+        sendVoice: () => Promise.resolve((sent += 1) === 1 ? { status: 403, body: null } : answered()),
+      } as never,
+      newId: () => 'client-1',
+      now: () => new Date(),
+    });
+    await chat.load();
+    chat.keep({ reply: null, pageId: 'page-1' });
+    await chat.sendVoice({ blob: new Blob(['spoken']), type: 'audio/mp4', seconds: 2, bars: [1] });
+
+    await chat.retry();
+
+    expect([uploads, chat.state.rows[0]!.markdown]).toEqual([2, 'heard 2']);
   });
 });

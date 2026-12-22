@@ -13,6 +13,10 @@ export const MIN_VOICE_MS = 1000;
 const MUTE_GRACE_MS = 1000;
 
 const TICK_MS = 100;
+/** How long a stopped recorder has to hand over its last part. */
+const FINISH_WAIT_MS = 3000;
+/** An upload without an answer for this long counts as a lost connection. */
+const UPLOAD_LIMIT_MS = 160_000;
 const LIVE_BARS = 34;
 const SENT_BARS = 28;
 /** The live bars of a reader who asked for reduced motion: a fixed shape that never moves. */
@@ -157,7 +161,15 @@ export async function openRecording(type, { onTick, onStop }) {
     stopped: () => length !== null,
     async finish() {
       stop();
-      await done;
+      // A recorder that never says it stopped leaves the parts it gave so far, one a second.
+      let wait = 0;
+      await Promise.race([
+        done,
+        new Promise((resolve) => {
+          wait = window.setTimeout(resolve, FINISH_WAIT_MS);
+        }),
+      ]);
+      window.clearTimeout(wait);
       const recorded = recorder.mimeType || type;
       return { blob: new globalThis.Blob(chunks, { type: recorded }), type: recorded, seconds: Math.max(1, Math.floor(length / 1000)), bars: barsOf(levels) };
     },
@@ -180,7 +192,7 @@ const MIC_LINES = new Map([
  * the composer takes a question at all, `empty()` whether it holds neither text nor a file, `ready()` whether a send
  * would go out now.
  */
-export function voiceComposer({ nodes: { pill, mic, rec, time, wave, send }, reduced, open, empty, ready, opening, refused, announce, hold, deliver }) {
+export function voiceComposer({ nodes: { pill, mic, field, rec, time, wave, send }, reduced, open, empty, ready, opening, refused, announce, hold, deliver }) {
   const type = voiceType();
   let asking = false;
   let recording = null;
@@ -202,14 +214,14 @@ export function voiceComposer({ nodes: { pill, mic, rec, time, wave, send }, red
     send.disabled = !ready();
   };
 
-  /** Puts the composer back; a focus that was on the pill goes to the microphone or the field's place. */
+  /** Puts the composer back; a focus that was on the pill goes to the microphone, or to the field where that is hidden. */
   const close = () => {
     const held = rec.contains(document.activeElement);
     recording = null;
     rec.hidden = true;
     pill.hidden = false;
     sync();
-    if (held && !mic.hidden) mic.focus({ preventScroll: true });
+    if (held) (mic.hidden ? field : mic).focus({ preventScroll: true });
   };
 
   function cancel() {
@@ -263,10 +275,16 @@ export function voiceComposer({ nodes: { pill, mic, rec, time, wave, send }, red
     const taken = recording;
     close();
     hold();
-    deliver(await taken.finish());
+    let recorded = null;
+    try {
+      recorded = await taken.finish();
+    } catch {
+      // Delivered as null: the chat gives the send back and says that nothing was recorded.
+    }
+    deliver(recorded);
   };
 
-  return { start, cancel, send: finish, sync, active: () => recording !== null };
+  return { start, cancel, send: finish, sync, active: () => recording !== null, running: () => recording !== null && !recording.stopped() };
 }
 
 const MARK = /^\[voice message\](?: (.*))?$/;
@@ -295,8 +313,11 @@ export function voiceRow(voice) {
 
 export const transcriptLine = (words) => el('p', { class: 'tr' }, el('span', { class: 'tr-l' }, 'Transcript'), ` ${words}`);
 
-/** The one player of the chat: starting a recording's playback ends any other. `voiceOf(key)` is null once its bubble is gone. */
-export function voicePlayer({ root, voiceOf }) {
+/**
+ * The one player of the chat: starting a recording's playback ends any other. `voiceOf(key)` is null once its bubble is
+ * gone; while `blocked()` nothing is played or moved.
+ */
+export function voicePlayer({ root, voiceOf, blocked }) {
   let audio = null;
   let current = null;
 
@@ -328,7 +349,7 @@ export function voicePlayer({ root, voiceOf }) {
 
   const take = (key) => {
     const voice = voiceOf(key);
-    if (voice === null) return false;
+    if (voice === null || blocked()) return false;
     if (audio === null) {
       audio = new globalThis.Audio();
       for (const type of ['play', 'pause', 'timeupdate']) audio.addEventListener(type, paint);
@@ -385,6 +406,26 @@ export const FINAL_REFUSALS = new Set(['off', 'too_big', 'too_long', 'capped', '
 
 export const voiceRefusalLine = (reason) => REFUSAL_LINES.get(reason) ?? REFUSAL_LINES.get('failed');
 
+/**
+ * Has a recording heard and sends it. Resolves to the { status, body } of the call that ended it, or to { refusal } with
+ * the reason the recording was not heard. The words are kept on `voice`; a transcript the server no longer holds is made
+ * again once, without a word to the reader.
+ */
+export async function hearAndSend(api, voice, { clientId, pageId, reply, onHeard }) {
+  for (let again = false; ; again = true) {
+    if (voice.words === undefined) {
+      const heard = await api.voice(voice.blob, clientId, voice.type);
+      if (heard.status === 422 && heard.body?.state === 'voice_refused') return { refusal: heard.body.reason };
+      if (heard.status !== 200 || heard.body?.state !== 'heard' || typeof heard.body.transcript !== 'string') return heard;
+      voice.words = heard.body.transcript;
+      onHeard();
+    }
+    const sent = await api.sendVoice(clientId, pageId, reply);
+    if (again || sent.status !== 409 || sent.body?.state !== 'voice_gone') return sent;
+    voice.words = undefined;
+  }
+}
+
 /** The upload of one recording as raw bytes under the client id its send will carry; status 0 for a network failure. */
 export function voiceRequest(initData) {
   return (blob, clientId, type) =>
@@ -405,6 +446,7 @@ export function voiceRequest(initData) {
       request.ontimeout = lost;
       try {
         request.open('POST', '/api/chat/voice');
+        request.timeout = UPLOAD_LIMIT_MS;
         request.setRequestHeader('content-type', 'application/octet-stream');
         request.setRequestHeader('x-init-data', initData);
         request.setRequestHeader('x-client-id', clientId);

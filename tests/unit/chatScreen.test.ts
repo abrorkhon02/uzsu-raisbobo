@@ -230,6 +230,7 @@ describe('chat screen: history', () => {
       'pick',
       'post',
       'react',
+      'readDetails',
       'removeFile',
       'retry',
       'retryTargets',

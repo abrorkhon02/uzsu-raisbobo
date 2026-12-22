@@ -70,6 +70,8 @@ interface ReplayEntry {
   reply: ChatReplyRef | undefined;
   /** Whether the send asks with the transcript of its recording; a retry must too. */
   voice: boolean;
+  /** Set once the turn ended with an answer. */
+  answered?: boolean;
 }
 
 /** One turn to start: its question, and what the replay entry keeps of the send. */
@@ -188,7 +190,8 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     sent.then(
       (outcome) => {
         if (outcome.kind === 'refused' || outcome.kind === 'details' || outcome.kind === 'failed' || outcome.kind === 'file_refused') release();
-        held.release(outcome.kind === 'answered' && outcome.unanswered !== true);
+        entry.answered = outcome.kind === 'answered' && outcome.unanswered !== true;
+        held.release(entry.answered);
       },
       () => {
         release();
@@ -202,6 +205,12 @@ export function createChatApi(deps: ChatDeps): ChatApi {
   const standing = (key: string, at: number): ReplayEntry | undefined => {
     const entry = replays.get(key);
     return entry !== undefined && at - entry.at < REPLAY_MS ? entry : undefined;
+  };
+
+  /** The slot a recording heard again carries on: that of its own spoken send, while that send is not answered. */
+  const spokenClaim = (key: string): SlotClaim | undefined => {
+    const entry = standing(key, now().getTime());
+    return entry?.voice === true && entry.answered !== true ? entry.claim : undefined;
   };
 
   /**
@@ -330,9 +339,17 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     if (tier.kind === 'none') return { kind: 'refused' };
     const rows = await answer.memory.dmHistory(userId, tier.kind, before);
     // A member or officer who has used today's cap opens the chat locked, as a send over it would leave it; an exec has no cap.
-    const limit = tier.kind !== 'exec' && (await answer.assistant.memberCapReached(userId));
-    // The page opens the form before it asks for the microphone, so no recording is made that the form would lose.
-    const details = await answer.details.owes(userId);
+    // The page opens the form before it asks for the microphone, so no recording is made that the form would lose. Only
+    // the first page asks, and a question that fails leaves the flag out: the history loads without it.
+    const owes = (): Promise<boolean> =>
+      answer.details.owes(userId).catch((error: unknown) => {
+        answer.logger.warn({ event: 'history_details_failed', err: { name: (error as Error).name } }, 'details check failed');
+        return false;
+      });
+    const [limit, details] = await Promise.all([
+      tier.kind !== 'exec' && answer.assistant.memberCapReached(userId),
+      before === undefined && owes(),
+    ]);
     return {
       kind: 'ok',
       count: rows.length,
@@ -487,7 +504,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     upload: (userId, input) => uploadCall({ access: answer.access, details: answer.details, logger: answer.logger, waiting, mayUpload: () => mayUpload(userId, now().getTime()) }, userId, input),
     voice: (userId, input) =>
       voiceCall(
-        { answer, voices, mayCall: () => mayVoice(userId, now().getTime()), isClientId: (value) => CLIENT_ID.test(value), sentClaim: (clientId) => standing(`${userId}:${clientId}`, now().getTime())?.claim },
+        { answer, voices, mayCall: () => mayVoice(userId, now().getTime()), isClientId: (value) => CLIENT_ID.test(value), sentClaim: (clientId) => spokenClaim(`${userId}:${clientId}`) },
         userId,
         input,
       ),

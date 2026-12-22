@@ -601,6 +601,50 @@ describe('the daily caps of a member', () => {
   });
 });
 
+describe('the request slot of a client id', () => {
+  const typed = ({ h, port }: Started) => post(port, 'send', { initData: signed(h, MEMBER), clientId: 'client-0001', text: 'typed' });
+
+  it('is not shared by a recording with a typed send under the same id', async () => {
+    const started = await start(stt().transcribe);
+    started.h.failStore('allocateChatMessageId');
+    expect((await typed(started)).status).toBe(500);
+
+    expect(outcome(await speak(started, MEMBER))).toEqual(HEARD);
+
+    expect(await started.h.store.memberRequestsUsed(MEMBER, DAY)).toBe(2);
+  });
+
+  it('is not shared by a recording with an answered spoken send under the same id', async () => {
+    const started = await start(stt().transcribe);
+    started.h.model.script(text('In the cellar.'));
+    await speak(started, MEMBER);
+    pass(started, 6 * MINUTE);
+    await send(started, MEMBER);
+    pass(started, 5 * MINUTE);
+
+    expect(outcome(await speak(started, MEMBER))).toEqual(HEARD);
+
+    expect(await started.h.store.memberRequestsUsed(MEMBER, DAY)).toBe(2);
+  });
+});
+
+describe('the details question of the history', () => {
+  const history = async ({ h, port }: Started, more: object = {}) => outcome(await post(port, 'history', { initData: signed(h, MEMBER), ...more }));
+
+  it('is not asked for an older page', async () => {
+    const started = await start(stt().transcribe, { pages: true, newcomers: true });
+
+    expect(await history(started, { before: { at: '2026-11-08T00:00:00.000Z', id: 5 } })).toEqual([200, { rows: [] }]);
+  });
+
+  it('leaves the flag out and loads the history when it fails', async () => {
+    const started = await start(stt().transcribe, { pages: true, newcomers: true });
+    started.h.failStore('detailsStanding');
+
+    expect(await history(started)).toEqual([200, { rows: [] }]);
+  });
+});
+
 describe('the cost of a recording', () => {
   it('is booked by the length the transcriber reports, in the pool of the person', async () => {
     const started = await start(stt().transcribe);
