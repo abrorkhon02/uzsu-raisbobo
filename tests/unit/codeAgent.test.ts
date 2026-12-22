@@ -165,7 +165,7 @@ describe('answer guard (P4)', () => {
     it(`withholds an answer with ${label} and gives the fixed IT line`, async () => {
       const { agent } = build([text(answer)]);
       const outcome = await agent.answer(ask());
-      expect(outcome).toEqual({ text: CODE_WITHHELD_NOTICE, ok: true });
+      expect(outcome).toEqual({ text: CODE_WITHHELD_NOTICE, ok: true, fixed: true });
       expect(CODE_WITHHELD_NOTICE).toContain('IT team of your branch');
     });
   }

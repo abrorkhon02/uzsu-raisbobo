@@ -296,13 +296,16 @@ describe('voice messages', () => {
     expect(rows.map((r) => r.text)).toContain('watch this\n[voice message]');
   });
 
-  it('never downloads a GIF and keeps no recording marker for it in chat memory', async () => {
+  it('reads only the thumbnail of a GIF, never transcribes its clip and keeps no recording marker', async () => {
     const stt = fakeTranscriber();
     const h = await harness(stt.transcribe);
     h.tg.addFile('gif1', MP4);
-    await h.send(animationMessage(TG.amina, privateChat(TG.amina), { id: 'gif1', size: MP4.length }, 'look'));
-    expect(h.tg.downloads).toEqual([]);
+    h.tg.addFile('thumb1', Buffer.from('\xff\xd8\xffstill', 'latin1'));
+    h.model.script(text('Seen.'));
+    await h.send(animationMessage(TG.amina, privateChat(TG.amina), { id: 'gif1', size: MP4.length, thumbnail: { id: 'thumb1', size: 8 } }, 'look'));
+    expect(h.tg.downloads).toEqual(['files/thumb1']);
     expect(stt.heard).toEqual([]);
+    expect(h.tg.textsTo(TG.amina.id)).toEqual(['Seen.']);
     if (usingPrisma()) return;
     const rows = [...(h.rawStore as MemoryStore).chatMessages.values()];
     expect(rows.map((r) => r.text).join('\n')).not.toContain('[voice message]');

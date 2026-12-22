@@ -587,6 +587,8 @@ export interface RegisterPerson extends RegisterFields {
   /** The Linear user id the Linear sync matched or inserted; survives an email edit. */
   linearId: string | null;
   telegramId: number | null;
+  /** The Telegram id was attached because its account held the entry's username: it does not prove who the person is. */
+  telegramIdByUsername: boolean;
   source: RegisterSource;
   updatedBy: number | null;
   createdAt: Date;
@@ -610,6 +612,8 @@ export interface RegisterQuery {
   /** Part of the role, case-insensitive. */
   role?: string;
   country?: RegisterCountry;
+  /** Only the entries of these Telegram ids. */
+  telegramIds?: readonly number[];
   limit: number;
 }
 
@@ -635,6 +639,33 @@ export type RegisterFill = Partial<RegisterFields> & { telegramId?: number; line
  * Nothing changed for the last three.
  */
 export type RegisterChangeOutcome = 'done' | 'not_running' | 'conflict' | 'missing' | 'stale';
+
+/** What a person typed into the details form about themselves: a claim, kept apart from the register. */
+export interface MemberDetails {
+  telegramId: number;
+  fullName: string;
+  /** Stored lowercased. */
+  email: string;
+  position: string;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+/** Which submitted forms to read; every filter given applies, and without one all are read. */
+export interface MemberDetailsQuery {
+  telegramIds?: readonly number[];
+  email?: string;
+}
+
+export type NewMemberDetails = Pick<MemberDetails, 'telegramId' | 'fullName' | 'email' | 'position'> & { now: Date };
+
+/** What the details rule judges a person by. */
+export interface DetailsStanding {
+  /** Whether the person submitted the details form. */
+  submitted: boolean;
+  /** The register entry of this Telegram id; `beforeDetails` when it existed as the form went live. Null when there is none. */
+  register: { beforeDetails: boolean; email: string | null; role: string | null } | null;
+}
 
 /** The one connected Google account of Rais (CALENDAR_ACCOUNT_EMAIL). The refresh token is stored only encrypted. */
 export interface CalendarAccount {
@@ -1018,6 +1049,18 @@ export interface Store extends ReminderStore {
    * is ignored. A group lookup passes `email: false` so an address never selects an entry there.
    */
   matchRegisterPeople(key: string, options?: { email?: boolean }): Promise<RegisterPerson[]>;
+  getMemberDetails(telegramId: number): Promise<MemberDetails | null>;
+  /** Submitted forms, oldest first. */
+  listMemberDetails(query?: MemberDetailsQuery): Promise<MemberDetails[]>;
+  /** Stores what a person typed about themselves, replacing what they typed before; the first submission's time stays. */
+  saveMemberDetails(details: NewMemberDetails): Promise<void>;
+  detailsStanding(telegramId: number): Promise<DetailsStanding>;
+  /**
+   * Claims the note about missing details in one step: true, with the register entry's note time set to `now`, only for
+   * an entry from before the form that lacks an email or a role, whose person submitted no form and whose last note is
+   * not after `notAfter`. Of two claims at once one is true.
+   */
+  claimDetailsNote(telegramId: number, now: Date, notAfter: Date): Promise<boolean>;
   /** Entries whose name equals `name` ignoring case and surrounding spaces (lower(btrim(name))), the register's name rule. */
   findRegisterPeopleByName(name: string): Promise<RegisterPerson[]>;
   /**

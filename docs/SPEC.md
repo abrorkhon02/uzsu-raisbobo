@@ -315,7 +315,7 @@ bursts alike.
   its first (`BURST_MAX_MS`). The update loop is never held: a message is stored
   and its update returns; a timer runs the request. Shutdown answers pending
   bursts at once (`flushBursts`), so no timer outlives the process.
-- Members of a burst: texts, captions, photos, documents, voice and audio
+- Members of a burst: texts, captions, photos, documents, GIFs, stickers, voice and audio
   messages, round video notes, video messages, video files, and forwards of any
   of these. Every message of an
   album (same `media_group_id`) belongs to one burst; a second album of the same
@@ -1180,11 +1180,13 @@ else a `tg://user?id=` Markdown link.
 
 ## Photos and PDFs
 
-A message that addresses RaisBobo (the text rules: private chat, mention, reply to him) and carries a photo, an image document (JPEG, PNG, GIF, WebP) or a PDF, or replies to one, sends that file to the model as an image block or a base64 document block, placed before the text. The caption or text is the question; without text the question is "What is this?" and the prompt answers in the asker's language. A message's own file wins over the one it replies to. A caption counts as the message text only on a photo or document; a Telegram animation (GIF sent as a clip) is not a file.
+A message that addresses RaisBobo (the text rules: private chat, mention, reply to him) and carries a photo, an image document (JPEG, PNG, GIF, WebP) or a PDF, or replies to one, sends that file to the model as an image block or a base64 document block, placed before the text. The caption or text is the question; without text the question is "What is this?" and the prompt answers in the asker's language. A message's own file wins over the one it replies to. A caption counts as the message text on a photo, document, GIF or recording.
+
+A GIF (a Telegram animation) or a sticker is read under the same rules, as a still picture plus a data line in the reply context. A GIF gives its thumbnail, and the line says it is one still frame and the movement was not seen. A static sticker gives its own file, an animated or video sticker its thumbnail, and the line carries the sticker's emoji. The image type is read from the bytes. With no usable picture (none, over 5 MiB, a failed download, an unknown format) the line alone goes on: a GIF or sticker never gets a refusal line. Sent with no words, it is answered with one short line in kind; replied to, it is read like a replied-to photo. In a group it is answered only when it replies to RaisBobo or mentions him in a caption, or joins the sender's addressed burst. It has no other special rule: admission, quota, forward labels, the turn size limit and the five-file cap apply as to photos, and a turn that carries the picture is a file turn. RaisBobo sends no stickers, and the web chat is unchanged.
 
 - Limits: images up to 5 MiB (the largest photo size within it), PDFs up to 20 MiB (the Bot API download limit) and 30 pages for every tier; all files of one turn together up to 20 MiB, because files go to the model inline as base64 (about +33%) and the Claude API refuses requests over 32 MB. When the turn total is over the limit, a replied-to or forwarded file is dropped first and only the asker's own files are refused. Pages are read from the bytes: the largest `/Count` of a `/Type /Pages` object, else the `/Type /Page` objects, and never from a PDF with compressed object streams (`/ObjStm`). An unknown count is refused for a member with a fixed line (no model call, no cap slot); an exec is held to the size cap, and the spend guard prices it at 100 pages. The count is made once, when the file is prepared. A download is read as a stream and stopped at the limit; redirects are refused. A member who already used the day's cap triggers no download.
 - Over a limit, an unsupported document (addressed only), a failed download or a file the model rejects (HTTP 400 or 413) gets one fixed line, never stored. This holds for the message's own file only: a replied-to or forwarded file that fails any check is dropped and the turn goes on as text, so "forget this" works. When such files are left out (by a check or a turn total), the reply context of the request ends with one data line giving their count, not stored in chat memory; a drop by a turn total logs `file_refused` with reason `turn_total` or `turn_pages` and the count. Over-limit and unsupported files make no model call and, for a member, take nothing from the daily cap; an answered request with a file counts once.
-- File bytes are not stored: they stay in process memory for the request and are sent to Anthropic. Chat memory keeps the caption plus `[photo]`, `[PDF: name]` or `[image: name]` (so file names and captions), and the answer, which can quote the file's content. Logs carry the kind, size and pages only, never a file name or caption.
+- File bytes are not stored: they stay in process memory for the request and are sent to Anthropic. Chat memory keeps the caption plus `[photo]`, `[PDF: name]`, `[image: name]`, `[GIF]` or `[sticker 😂]` (`[sticker]` without an emoji; so file names and captions), and the answer, which can quote the file's content. Logs carry the kind, size and pages only, never a file name, caption or emoji.
 - A turn that carries a file (its own or a replied-to one) refuses `set_reminder`, `cancel_reminder` and `forget_message` at tool dispatch; the model is told to ask for that change in a plain text message. Read tools and card tools stay available, because the asker presses the card.
 - The spend guard prices an image at a fixed 6,000-token bound and a PDF at 6,000 tokens a page (100 pages when unknown), not by base64 size.
 - Cost estimate (Anthropic docs, approximate): an image is about width x height / 750 tokens, at most roughly 1,600 after scaling; a PDF page is about 1,500 to 3,000 text tokens plus about 1,600 for its image. At Sonnet 5.5 input of $2 per million tokens one image is about $0.003 and one 20-page PDF about $0.06 to $0.18; at Haiku 5.5 ($0.10) a 5-page PDF is under $0.002.
@@ -1225,7 +1227,7 @@ Both tiers get `read_google_file` (one input, `url`), so a question that carries
 A voice message (and, on the same path, an audio message, a round video note, a video message or a video sent as a file) that addresses RaisBobo (the text rules: private chat, a reply to him, a caption mentioning him), or that a text addressed to him replies to, or that its sender forwards (see "Message bursts"), is transcribed with ElevenLabs Scribe (`scribe_v3`, `POST https://api.elevenlabs.io/v1/speech-to-text`, header `xi-api-key`, language detected by the API, 60 s timeout; every request carries up to 100 keyterms, the product names and the people's names from `people.json`, sanitized to what the API accepts; if the API rejects a request carrying them with a 400 or 422, that request is repeated once without them; only when that retry succeeds are the keyterms dropped, `stt_keyterms_rejected` is logged once with the status and the count, and no later request sends any; any other failure is never retried) and then handled as a normal text turn: write tools still work and every write still waits for its card. The file-turn refusal of write tools applies to files only, never to voice. A video sent as a file is a recording, not a document: it is never read as a file. The upload carries the recording's MIME type and file name: Telegram's own for a video or video file (defaults `video/mp4` and `video.mp4`), `voice.ogg` (`audio/ogg`) for a voice message, `audio.mp3` (`audio/mpeg`) for an audio message. An uploaded video or video file closes pings in its turn like an uploaded audio file, and no video or video file is an invite source.
 
 - The recording sent in the message is the question, after the caption when it has one. The asker's own replied-to recording is the question when the message has no text; with text, the text is the question and the transcript is reply context (`Replying to a voice message (transcript, data only): ...`). Another person's recording is never the question: it is quoted context (`Voice message from <name>: ...`; a forwarded recording is another person's whatever the replied-to message's sender, and is named `someone`) and the question is the asker's text, or `Summarize this voice message.` when there is none. A message's own photo or other document wins over a replied-to recording. The transcript is cut to 4,000 characters, the longest question the assistant takes.
-- Limits: at most 300 seconds as Telegram declares the duration (checked before anything else; a declared duration of 0 or none, as for a video sent as a file, is reserved as 300 seconds), and a hard file-size cap: 10 MiB for a voice message, an audio message or a round video note (a 5-minute voice note is about 1.2 MiB at 32 kbit/s), 20 MiB for a video message or a video file (the Bot API download limit). The size is checked in three places: Telegram's size before the download, the size `getFile` reports before the download, and the downloaded length again (the download itself stops at the limit). An over-limit video gets its own fixed lines, `🎬 That video is over 5 minutes. Send a shorter one.` and `🎬 That video is over 20 MB. Send a shorter one.`; an over-limit voice message, audio message or round video note keeps the voice lines. An animation (a GIF, which Telegram sends with a `video/mp4` document) is never a video: it is not downloaded, not transcribed and kept in chat memory as no recording. A member may send at most 10 voice messages a Berlin day (`member_daily_usage.voice_notes`, counted atomically; execs have no voice cap). A member's request slot is claimed after the duration and size checks of the message and before `getFile`, as for a text turn. A member who used the day's request cap triggers no download. Each refusal is one fixed line, never stored, with no model call. A replied-to recording that fails a check is dropped and the turn goes on as text; without text it gets the line.
+- Limits: at most 300 seconds as Telegram declares the duration (checked before anything else; a declared duration of 0 or none, as for a video sent as a file, is reserved as 300 seconds), and a hard file-size cap: 10 MiB for a voice message, an audio message or a round video note (a 5-minute voice note is about 1.2 MiB at 32 kbit/s), 20 MiB for a video message or a video file (the Bot API download limit). The size is checked in three places: Telegram's size before the download, the size `getFile` reports before the download, and the downloaded length again (the download itself stops at the limit). An over-limit video gets its own fixed lines, `🎬 That video is over 5 minutes. Send a shorter one.` and `🎬 That video is over 20 MB. Send a shorter one.`; an over-limit voice message, audio message or round video note keeps the voice lines. An animation (a GIF, which Telegram sends with a `video/mp4` document) is never a video: its clip is never downloaded or transcribed as a recording (only its thumbnail is read, see "Photos and PDFs"), and chat memory keeps `[GIF]`, not a recording marker. A member may send at most 10 voice messages a Berlin day (`member_daily_usage.voice_notes`, counted atomically; execs have no voice cap). A member's request slot is claimed after the duration and size checks of the message and before `getFile`, as for a text turn. A member who used the day's request cap triggers no download. Each refusal is one fixed line, never stored, with no model call. A replied-to recording that fails a check is dropped and the turn goes on as text; without text it gets the line.
 - Request slot: it is consumed once claimed, and kept for every outcome after the claim: a failed `getFile` or download, a size refusal from `getFile` or the downloaded length, an empty file, a daily voice-cap refusal, a spend refusal, a failed or indeterminate transcription and a successful one. It is not consumed, because the claim is never made, when the request cap is already used, the key is missing, or the declared duration or Telegram's size is over the limit.
 - Without `ELEVENLABS_API_KEY` a voice message gets one fixed line saying Rais cannot listen yet, and nothing is downloaded. A failed download or transcription, or a recording with no speech, gets a fixed line too (`voice_download_failed` and `voice_transcribe_failed` in the logs).
 - RaisBobo never stores audio or video: it stays in process memory for the request and goes to ElevenLabs, whose own retention policy then applies to what it received. Chat memory keeps the transcript after a `[voice message]` marker as the message text, like a typed message (only the marker until the text is read); a video message and a video file get the same marker. Logs carry event names, seconds, byte counts and the keyterm count only, never audio, video or text.
@@ -1300,6 +1302,14 @@ Prisma models (message content only in `ChatMessage` and `SavedFact`, see
   message the owner sent for the development session, and read at. An unread row
   is kept; a row read more than 30 days ago is deleted by the sweep. See
   "Development channel".
+- `MemberDetails` (table `member_details`): Telegram id (primary key), full name
+  (up to 64 characters), email (lowercased, up to 254, not unique), position (up
+  to 64), created at and updated at: what a person typed about themselves. See
+  "Details form".
+- `RegisterPerson` (table `register_people`, see "Access") also carries
+  `before_details`, true only for the entries that existed when the details form
+  went live, and `details_note_at`, the time of the last note asking for missing
+  details.
 - `MailCursor`: mailbox label (primary key), IMAP `UIDVALIDITY`, the last uid
   passed, `failedUids` (owed uids with their counts of witnessed failures) and
   `owedAfter` (where the owed round-robin resumes), so the next watch run
@@ -1390,6 +1400,162 @@ the database and sets `read_at`; Rais does not answer them.
   stored and its new text is not kept in chat memory either.
 - `/dev` is listed in the command menu of the owner's private chat only.
 - Logs: event name, row id and booleans only. Never the text, file id or names.
+
+## Details form
+
+Rais asks a newcomer for their details before he answers (D-055). The rule is on
+only while the public host and the Mini App short name
+(`RAIS_WEBAPP_SHORTNAME`) are set and the web server that serves the form
+listens, since nobody could open the form otherwise. `RAIS_DETAILS=off`
+switches the rule, the note, the welcome and the two tools off and leaves the
+pages as they are; unset means on. The log says `details_off` when the rule is
+off. The code is `src/details/`. The rule is asked after admission and never
+grants or changes access.
+
+**Who.** For each person the need is one of:
+
+- `required`: no submitted form, and no register entry that existed when the
+  form went live (`register_people.before_details`). Nothing is answered before
+  the form: no model call, no file download, no transcription, no quota used.
+- `missing`: an earlier register entry, no submitted form, and no email or no
+  role. Answered as usual, followed now and then by the note below.
+- `none`: a submitted form, or an earlier entry with both email and role.
+
+A store failure gives no answer.
+
+**What waits.** Every question in private, in a group or in a topic, voice and
+video messages, files, albums and bursts, queued follow-ups, a member's
+`/help`, `/brief`, `/tasks` (private and department group) and the send of the
+web chat. Not gated, since they call no model: `/start`, an exec's `/help` in
+private, the owner's `/access`, `/whatsnew`, `/ideas`, `/dev`, the other
+reminder commands and card buttons.
+
+**The request.** One reply with one button, where the question was asked.
+Private: "Add your details and I'll answer that." with a Mini App button to
+`/app/details`. Group: "Add your details first and I'll answer." with a
+`t.me` link that opens the Mini App with `startapp=details`. The button reads
+"Add your details". It is not repeated to one person in one chat for ten
+minutes; a request that did not go out does not count.
+
+**Held messages.** A message held for the form is answered as it would have
+been without the form, once, in order. Holding only delays. What a person writes
+while the form is owed is kept in the order written, per conversation (chat,
+topic and person). At most 10 messages per person (the oldest stay, later ones
+are dropped; one first burst is held whole), for 24 hours, at most 500 people
+(the one who wrote longest ago is dropped), in memory only and gone after a
+restart. Resuming a conversation runs what it held in order, inside one lock,
+each request as its own turn with its own admission, reply anchor, files and
+limits, in the chat and topic it was asked in; without access by then nothing is
+answered. Only neighbouring plain texts join into one turn: no file, recording,
+forward, reply or command, and together at most the length one question may
+have. A turn that is refused or fails does not stop the later ones. A held
+`/tasks` runs once, for an exec whom Telegram, asked again, confirms: in a group,
+as a member of that very group. A failed lookup counts as no, and nothing is posted.
+
+**When the need ends.** The saved form, a register change seen at the next
+message and a save between two reads end the need alike: everything held is
+resumed, each conversation once in its own chat, and a new message goes behind
+what waits in its conversation. When 10 messages are already held, the new
+message goes on by itself. A send from the web chat is answered itself, and what
+was held is answered in Telegram. Nothing is dropped except by the three limits
+(10 messages, 24 hours, 500 people), and nothing held is answered a second time
+later.
+
+**Web chat.** A send answers `409` with `{"state":"details"}`, and nothing is
+stored, asked or counted; the same client id works after the form. A caller
+without access, or without the rank of the page a follow-up names, gets the
+usual `403`.
+
+**Routes.** The form is the Mini App page `/app/details`. It posts to
+`/api/details/get` and `/api/details/save`, both signed by Telegram `initData`,
+with the web chat's limits and refusals; only a person with a tier passes. `get`
+fills the form with what the person typed before, else with their register entry
+(an entry tied to the account by its username alone keeps its email back).
+`save` takes name and position (2 to 64 printable characters, no `@`) and one
+email, answers `422` with the fields that do not pass, and resumes the held
+messages.
+
+**The note.** After a delivered model answer in Telegram, a person whose need is
+`missing` gets one separate message with a "Complete your details" button, at
+most once in three days over all chats, with the texts taken in turn. It is
+claimed in one database step before the send. No note follows a refusal, a
+limit, a failed or silent turn, a fixed line (those of a code question and a
+withheld code answer included), a turn in which `open_my_details` posted its
+button, a web chat answer, `/brief` or `/tasks`. A note that cannot be sent is
+logged and changes nothing.
+
+**Welcome.** A join of a known team group (kind `exec`; never a members group)
+is greeted with "Welcome, <first name>, tell us who you are." and the button,
+once ten seconds pass without a further join, all joiners in one message of at
+most 50 names. Bots, people without a tier, people who need nothing, people
+asked for their details in that group within the last ten minutes and people
+who left meanwhile are left out. A greeted person counts as asked for those ten
+minutes; leaving the group clears that. The two update types Telegram sends for one
+join count once. A restart greets nobody already there; a shutdown greets at
+once whoever still waits.
+
+**Tools.** `open_my_details` (every tier) sends "Here are your details." with a
+"Your details" button to the asker, where they asked. `list_missing_details`
+(execs, checked against Telegram at the call) names the members without a
+submitted form of the group named; without one, of the group it was asked in, or,
+in a private chat, of every group the asker is in now. Names only, members
+without a register entry are counted. While the rule is off, neither tool is
+offered and the prompt line about own details is left out; this is read at each
+turn, so it also holds when the web server turns out not to listen.
+
+**Invitations and people lookup.** Meeting invitees, `find_people` and chat
+rosters show and invite a person by what they typed, before what the register
+holds. All of them read one list of known people (`src/details/people.ts`): an
+entry with the form of its account, an entry alone, and a form alone. An entry
+tied to an account by username alone and the form of that account are two people;
+the account's side carries the entry's name, never its role, team or country.
+
+A typed name only adds a candidate and never outranks a register name. A form is a
+candidate only when no register name matches and the person is a stored member of a
+team group (kind `exec`) now, in three cases: without a register entry, beside an
+entry that is only a self-named Telegram profile (source `telegram`, no email), and
+for an account tied to an entry by username alone. It never makes a register name
+ambiguous. Whoever is invited, by name or through a chat, shows on the card as
+"<name> (name not confirmed)" in the first two cases, and as "(registered as
+<register name>)" for the tied account and wherever the typed name does not name the
+register's. The asker's own name carries no mark.
+
+A name that only typed names match is settled only when one of them holds every
+word asked for, so a person who typed a first name alone never takes the place of a
+misspelled colleague, and when nobody else known could carry it: a form without a register entry, whether or not its person is in a team
+group, the form of an account tied to an entry by username alone and an entry
+without an email all make it ambiguous, by the name in the form when there is
+one, else by the register's, whole or in part. A
+Telegram profile name that holds every word asked for counts beside the form. A
+role holder found by name alone is taken from the register. A refusal for an
+ambiguous name puts the register's name or the @username beside equal names,
+never an email.
+
+`find_people` lists the same team group members by typed name, position or both,
+after the register's own matches and with `in_register: false`. A team or country
+filter leaves them out, since a form has neither. Emails show in private chats only.
+
+Where the typed position differs from the register's role, a lookup gives both
+(`register_role`, null when the register holds none), as it does for the name.
+Removing a person from a meeting names everyone the removed address belongs to,
+in groups too. A card shows a person found by @username or through a chat with
+"(registered as <register name>)" when the name they typed does not name their
+register entry.
+
+**Post to existing members.** `npm run details:post -- <group chat id> [--send]`
+posts "Add your details so meeting invites reach you." with the button into one
+group of the access register. Without `--send` it only prints the group, the
+text and the link.
+
+**Separation.** What a person types stays in `member_details`. It never reaches
+`register_people`, the Linear matching, the Structure roles or a tier: it is a
+claim, not a proof. Two people may give the same email and are never merged.
+
+**Logs.** `details_off`, `details_required` (state `asked`, `quiet` or
+`unsent`), `details_resumed`, `details_note` (state), `details_welcome` (state
+and count) and `details_request` (action and status, the
+Telegram id redacted); failures as `details_note_failed` and `details_welcome_failed` with the
+error class. Never a name, email, position or question text.
 
 ## Morning brief
 

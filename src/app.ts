@@ -15,6 +15,7 @@ import type { CalendarSettings } from './calendar/config';
 import { GoogleClient, type FetchLike } from './calendar/google';
 import { Meetings } from './calendar/meetings';
 import { CalendarService } from './calendar/service';
+import { DetailsService, formConfigured } from './details/service';
 import { doorComposer } from './door/bot';
 import { wrongDoor } from './door/copy';
 import { DoorService } from './door/service';
@@ -158,6 +159,8 @@ export interface AppOptions {
   ideasOwner?: number | null;
   /** Answer pages: the public host and the Mini App short name; absent when the pages are off. */
   pages?: { origin: string; shortName?: string };
+  /** False switches the details form's rule, note, greeting and tools off; the pages stay. */
+  detailsForm?: boolean;
 }
 
 export interface App {
@@ -193,6 +196,8 @@ export interface App {
   calendar: CalendarService | null;
   /** Google OAuth and the Calendar API; null when the calendar is off. */
   google: GoogleClient | null;
+  /** The details form's rule and the questions it holds. */
+  details: DetailsService;
   /** What a web chat turn needs: the private chat's own assistant and lock, so a web turn and a private chat turn of one user never interleave. */
   answerDeps: AnswerTurnDeps;
 }
@@ -309,8 +314,11 @@ export function createApp(options: AppOptions): App {
       })
     : null;
   const ideasOn = options.ideasOwner != null;
+  const detailsEnabled = options.detailsForm !== false;
+  const detailsOn = detailsEnabled && formConfigured(options.pages);
   const tools = new ToolRunner({
     ideasInbox: ideasOn,
+    ...(detailsOn ? { details: { open: (target) => details.open(target) } } : {}),
     linear: options.linear,
     people: options.people,
     actions,
@@ -324,26 +332,42 @@ export function createApp(options: AppOptions): App {
     ...(codeAgent ? { code: codeAgent } : {}),
     groupLinearTeams: (chatId) => register.groups.find((group) => group.chatId === chatId)?.linearTeams ?? null,
     groupCountry: (chatId) => register.groups.find((group) => group.chatId === chatId)?.country ?? null,
+    teamChats: register.groups.filter((group) => group.kind === 'exec').map((group) => group.chatId),
     ...(meetings ? { meetings } : {}),
     ...(options.knowledgeIndex ? { knowledge: options.knowledgeIndex } : {}),
     ...(options.notionSources ? { notionSources: options.notionSources } : {}),
     ...(mail ? { mail: { access: mail.access, clientFor: mail.clientFor } } : {}),
   });
   const notion = options.notion === true;
+  const toolFeatures = { knowledge: notion, calendar: meetings !== null, code: codeAgent !== null, ideas: ideasOn };
   const webSearchDailyPerUser = options.webSearchDailyPerUser ?? DEFAULT_WEB_SEARCH_DAILY_PER_USER;
   const webSearchOn = webSearchDailyPerUser > 0;
+  /** The bot's own username; undefined until the bot has started. */
+  const botUsername = (): string | undefined => (bot.isInited() ? bot.botInfo.username : undefined);
   const filterSummaryText = (text: string): string => {
-    let botUsername = options.botInfo?.username;
-    if (botUsername === undefined) {
-      try {
-        botUsername = bot.botInfo.username;
-      } catch {
-        botUsername = undefined;
-      }
-    }
-    const links = unaskedPolicy(withBotUsername(linkTargets, botUsername));
+    const links = unaskedPolicy(withBotUsername(linkTargets, botUsername()));
     return truncate(filterPlainLinks(text, links), TELEGRAM_MAX_TEXT);
   };
+  /** The prompts and tool lists, with the details form's tools and prompt line or without them. */
+  const offer = (details: boolean) => {
+    const features = { ...toolFeatures, details };
+    const prompt = { notion, ideas: ideasOn, details };
+    const memberKnowledge = options.memberKnowledge ?? null;
+    return {
+      system: systemBlocks(options.knowledge, { ...prompt, mail: mail !== null, webSearch: webSearchOn }),
+      toolDefinitions: toolList(features),
+      memberSystem: memberSystemBlocks(memberKnowledge, { ...prompt, webSearch: webSearchOn }),
+      memberTools: memberToolList(features),
+      officerSystem: officerSystemBlocks(memberKnowledge, prompt),
+      officerTools: officerToolList(features),
+      officerUnlinkedSystem: officerSystemBlocks(memberKnowledge, { ...prompt, linked: false }),
+      officerUnlinkedTools: officerToolList({ ...features, linked: false }),
+    };
+  };
+  const withForm = offer(true);
+  const withoutForm = offer(false);
+  // Read at each turn: the rule also goes off after the start, when the web server turns out not to listen.
+  const offered = () => (details.active ? withForm : withoutForm);
   const assistant = new Assistant({
     ...(options.briefTimeoutMs === undefined ? {} : { briefTimeoutMs: options.briefTimeoutMs }),
     access,
@@ -355,21 +379,37 @@ export function createApp(options: AppOptions): App {
     ...(options.random ? { random: options.random } : {}),
     logger,
     pick,
-    system: systemBlocks(options.knowledge, notion, mail !== null, webSearchOn, ideasOn),
-    toolDefinitions: toolList(notion, [], meetings !== null, codeAgent !== null, ideasOn),
+    get system() {
+      return offered().system;
+    },
+    get toolDefinitions() {
+      return offered().toolDefinitions;
+    },
     ...(mail ? { mail: mail.access } : {}),
     defaultModel: options.defaultModel ?? DEFAULT_MODEL,
     strongModel: options.strongModel ?? STRONG_MODEL,
     spend,
     webSearchDailyPerUser,
     members: register.members,
-    memberSystem: memberSystemBlocks(options.memberKnowledge ?? null, notion, webSearchOn, ideasOn),
-    memberTools: memberToolList(notion, meetings !== null, codeAgent !== null, ideasOn),
-    officerSystem: officerSystemBlocks(options.memberKnowledge ?? null, notion, true, ideasOn),
-    officerTools: officerToolList(notion, true, meetings !== null, codeAgent !== null, ideasOn),
+    get memberSystem() {
+      return offered().memberSystem;
+    },
+    get memberTools() {
+      return offered().memberTools;
+    },
+    get officerSystem() {
+      return offered().officerSystem;
+    },
+    get officerTools() {
+      return offered().officerTools;
+    },
     ...(meetings ? { calendarConnected: () => meetings.connected() } : {}),
-    officerUnlinkedSystem: officerSystemBlocks(options.memberKnowledge ?? null, notion, false, ideasOn),
-    officerUnlinkedTools: officerToolList(notion, false, meetings !== null, codeAgent !== null, ideasOn),
+    get officerUnlinkedSystem() {
+      return offered().officerUnlinkedSystem;
+    },
+    get officerUnlinkedTools() {
+      return offered().officerUnlinkedTools;
+    },
     officerLinked: (telegramId) => officers.linked(telegramId),
     labelSources: options.knowledgeIndex?.multiWorkspace === true,
     register,
@@ -403,6 +443,9 @@ export function createApp(options: AppOptions): App {
     while (running.size > 0) await Promise.all([...running]);
   };
 
+  const answers = new GroupAnswers();
+  const details = new DetailsService({ store: options.store, access, delivery, clock, logger, background, answers, enabled: detailsEnabled, pages: options.pages, botUsername });
+
   const reminders = options.reminders
     ? createReminders({
         store: options.store,
@@ -414,8 +457,16 @@ export function createApp(options: AppOptions): App {
         departments: options.reminders.departments,
         doneStateName: options.reminders.doneStateName,
         reminderHour: options.reminders.reminderHour,
+        details,
         // Without config/access.json the reminders keep their people.json rules.
-        ...(register.on ? { execGate: (userId: number, chatId: number, options?: { fresh?: boolean }) => access.execStatusIn(userId, chatId, options) } : {}),
+        ...(register.on
+          ? {
+              execGate: async (userId: number, chatId: number, options?: { replay?: boolean; fresh?: boolean }) => {
+                if (options?.replay !== true) return access.execStatusIn(userId, chatId, { fresh: options?.fresh === true });
+                return (await access.admitTurn(userId, chatId)).kind === 'exec' ? 'allowed' : 'denied';
+              },
+            }
+          : {}),
       })
     : null;
 
@@ -435,7 +486,6 @@ export function createApp(options: AppOptions): App {
         ...(doorOptions.observerUserIds === undefined ? {} : { observerUserIds: doorOptions.observerUserIds }),
       })
     : null;
-  const answers = new GroupAnswers();
   bot.use(groupGuard(logger, register.groups.map((group) => group.chatId), doorOptions ? { memberChatId: doorOptions.memberChatId, wrongDoor } : undefined));
   // Learns forum topic names from every group message of the allowed chats, before the handlers.
   bot.use(topicRecorder({ store: options.store, clock, logger, background }));
@@ -447,6 +497,7 @@ export function createApp(options: AppOptions): App {
       ...(doorOptions === undefined ? {} : { doorChatId: doorOptions.memberChatId }),
       clock,
       logger,
+      joins: details,
     }),
   );
   // When the member chat is also a registered members group, addressed text there reaches member Q&A.
@@ -473,6 +524,7 @@ export function createApp(options: AppOptions): App {
   const messages = messageComposer({
     access,
     delivery,
+    details,
     assistant,
     lock,
     logger,
@@ -502,6 +554,7 @@ export function createApp(options: AppOptions): App {
   const sweep = (): Promise<void> => {
     const result = sweeping.then(async () => {
       access.evictExpired();
+      details.evictExpired();
       // The action, door and member-usage sweeps are independent: one failing does not skip the others.
       // Member usage keeps today and yesterday; older days are deleted.
       const outcomes = await Promise.allSettled([
@@ -524,6 +577,7 @@ export function createApp(options: AppOptions): App {
     await bot.stop().catch((error: unknown) => logError(logger, error, 'bot_stop_failed'));
     // A burst still waiting for its quiet time is answered now, not lost.
     messages.flushBursts();
+    details.flushWelcomes();
     await idle();
     await sweeping;
     await reminders?.idle();
@@ -535,7 +589,7 @@ export function createApp(options: AppOptions): App {
   };
 
   return {
-    bot, actions, recover, sweep, idle, flushBursts: messages.flushBursts, shutdown, mailAccess: mail?.access ?? null, spend, access, delivery, memory, reminders, door: doorService, linkTargets, calendar, google,
-    answerDeps: { access, assistant, lock, logger, store: options.store, memory, clock, linkTargets, ...(memberVisible ? { memberVisible } : {}), ...(options.pages ? { pages: options.pages } : {}) },
+    bot, actions, recover, sweep, idle, flushBursts: messages.flushBursts, shutdown, mailAccess: mail?.access ?? null, spend, access, delivery, memory, reminders, door: doorService, linkTargets, calendar, google, details,
+    answerDeps: { access, details, assistant, lock, logger, store: options.store, memory, clock, linkTargets, ...(memberVisible ? { memberVisible } : {}), ...(options.pages ? { pages: options.pages } : {}) },
   };
 }

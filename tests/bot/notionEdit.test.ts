@@ -386,7 +386,7 @@ describe('member tier', () => {
     const offered = ((h.model.requests[0]!.tools ?? []) as Anthropic.Tool[]).map((entry) => entry.name);
     expect(offered.filter((name) => name.startsWith('notion_'))).toEqual([]);
     expect(JSON.stringify(h.model.requests[0]!.system)).not.toContain('Notion editing');
-    expect(memberToolList(true).map((t) => t.name).filter((name) => name.startsWith('notion_'))).toEqual([]);
+    expect(memberToolList({ knowledge: true }).map((t) => t.name).filter((name) => name.startsWith('notion_'))).toEqual([]);
     expect(h.tg.cardsIn(TG.member.id)).toEqual([]);
     expect(de.writes).toEqual([]);
     expect(uk.writes).toEqual([]);

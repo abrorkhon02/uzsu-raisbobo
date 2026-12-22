@@ -121,6 +121,8 @@ export interface HarnessOptions {
   workspaces?: Record<string, FakeLinear>;
   /** The access register; absent means the fallback without config/access.json. */
   register?: AccessRegister;
+  /** Turns the answer pages on, and with them the details form: nobody submitted it yet. */
+  pages?: { origin: string; shortName: string };
 }
 
 /** The Linear workspace of the tests: three users, with the emails of PEOPLE_CONFIG. */
@@ -184,6 +186,7 @@ export async function createHarness(options: HarnessOptions = {}): Promise<Harne
     },
     ...(options.door ? { door: options.door } : {}),
     ...(options.register ? { register: options.register } : {}),
+    ...(options.pages ? { pages: options.pages } : {}),
   });
   const reminders = full.reminders!;
   const app: ReminderApp = {

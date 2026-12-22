@@ -417,5 +417,14 @@ Overrules: none; extends D-047 and D-053.
 Decision: a newcomer Rais knows nothing about fills in the form before he answers. A person already in the register on the day the form goes live is answered as before; when details are missing, Rais adds a short, funny note with a button, at most once in three days for each person. The form design and its four Telegram messages are approved.
 Why: owner, 2026-12-22, "if we don't have information about the user, newcomer, okay, fill in the form ... concerning the users that are already there, how about Rais will be still answering them ... a button or a short note ... in a funny way". The three days are a choice of the build, so that the note stays funny.
 Storage: what a person types about themselves is kept apart from the register. The Linear sync links accounts by the register's email and roles are matched by the register's name, so a typed value there could widen access.
-Status: in progress.
+Newcomers are found by the name in their form while they are in a team group; the card says that nobody confirmed the name. Decided by: Personal Agent stand-in (D-186).
+Status: built, not deployed.
 Overrules: D-054 for people already in the register.
+
+### D-056 2026-12-22 Rais accepts GIFs and stickers
+
+Decision: Rais looks at PNG, JPEG, PDF and GIF files and at stickers sent in Telegram. A GIF or an animated sticker is read from its still preview picture, a sticker also by its emoji. The web chat gets files later, with the second chat stage.
+Why: owner, 2026-12-22, "We need to allow accepting the PNG files, JPEG, PDF, and also GIF files ... because GIFs are really sent often. And what are stickers?". The web chat order was accepted the same day ("it's fine").
+Rules out: reading the motion of a GIF; the server has no video tool.
+Status: Telegram part built, not deployed. Web chat part not started.
+Overrules: the earlier behaviour that ignored animations and stickers.

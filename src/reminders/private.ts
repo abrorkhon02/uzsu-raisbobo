@@ -1,6 +1,8 @@
 import { Composer, type InlineKeyboard } from 'grammy';
 import type { BotContext } from '../bot/context';
 import type { Clock } from '../clock';
+import type { DetailsService } from '../details/service';
+import { tasksAfterDetails } from './tasksGate';
 import type { LinearClient } from '../linear/types';
 import type { Logger } from '../logger';
 import type { People } from '../people';
@@ -21,6 +23,8 @@ export interface PrivateOptions {
   reminderHour: number;
   /** Where the pause and resume posts go. */
   departments: DepartmentsConfig;
+  /** /tasks waits for the details form; the other commands do not. */
+  details: DetailsService;
   /** With the access register: only an exec right now uses these commands; anyone else goes on to the question path. */
   execGate?: ExecGate;
 }
@@ -37,7 +41,7 @@ const PRIVATE_COMMANDS = ['pause', 'resume', 'help', 'tasks'];
  * member tier, anyone else silence.
  */
 export function privateComposer(options: PrivateOptions): Composer<BotContext> {
-  const { store, people, doneStateName, reminderHour } = options;
+  const { store, people, doneStateName, reminderHour, details, execGate } = options;
   const composer = new Composer<BotContext>();
   const priv = composer.chatType('private');
 
@@ -77,11 +81,12 @@ export function privateComposer(options: PrivateOptions): Composer<BotContext> {
       await say(ctx, copy.notForYou);
       return;
     }
-    const reply = await commandsFor.tasks(member);
-    await say(ctx, reply.text, reply.keyboard);
+    await tasksAfterDetails({ details, execGate }, { audience: { kind: 'private', userId: ctx.from.id, rank: 'exec' }, placement: {} }, async () => {
+      const reply = await commandsFor.tasks(member);
+      await say(ctx, reply.text, reply.keyboard);
+    });
   });
 
-  const execGate = options.execGate;
   if (!execGate) return composer;
   const gated = new Composer<BotContext>();
   gated

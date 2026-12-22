@@ -225,8 +225,8 @@ export function smokeRequest(
     model,
     max_tokens: SMOKE_MAX_TOKENS,
     output_config: { effort: 'low' },
-    system: systemBlocks(knowledge, notion, mail.length > 0),
-    tools: toolList(notion, mail),
+    system: systemBlocks(knowledge, { notion, mail: mail.length > 0 }),
+    tools: toolList({ knowledge: notion, mail }),
     messages: [{ role: 'user', content: 'Reply with OK.' }],
   };
 }

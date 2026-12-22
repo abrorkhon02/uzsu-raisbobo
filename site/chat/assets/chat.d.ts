@@ -45,6 +45,8 @@ export interface ChatState {
   failed: { clientId: string; text: string; localId: string; pageId?: string; reply?: ChatReplyRef } | null;
   limit: boolean;
   draft: { text: string } | null;
+  /** The answer page the composer's kept follow-up belongs to. */
+  draftPage: string | null;
   selected: number | string | null;
   copied: number | string | null;
   posted: Record<string, string>;
@@ -56,6 +58,8 @@ export interface ChatState {
   reply: ChatReplyDraft | null;
   menu: number | string | null;
   highlight: number | string | null;
+  /** Set when a send was answered with "the details form comes first": the text that was not sent. */
+  form: { text: string } | null;
 }
 
 export interface ChatReply {
@@ -75,12 +79,14 @@ export interface ChatController {
   subscribe(listener: (state: ChatState) => void): () => void;
   load(): Promise<void>;
   loadOlder(): Promise<void>;
-  send(text: string, pageId?: string): Promise<void>;
+  send(text: string, pageId?: string | null): Promise<void>;
   retry(): Promise<void>;
   select(id: number | string): void;
   startReply(id: number | string, text?: string): void;
   startQuote(id: number | string, text: string): void;
   cancelReply(): void;
+  keep(draft: { reply: ChatReplyDraft | null; pageId: string | null }): void;
+  dropPage(): void;
   toggleMenu(id: number | string): void;
   closeMenu(): void;
   jumpTo(id: number | string): void;
@@ -125,10 +131,12 @@ export function quoteOf(text: string): string;
 export function startTarget(webApp: { initDataUnsafe?: { start_param?: unknown } } | null, hash: string): string | null;
 /** The launch redirect for this Mini App session: the start_param page once, skipped when the same start_param was already started; null when storage is absent or refuses. */
 export function launchTarget(
-  webApp: { initDataUnsafe?: { start_param?: unknown } } | null,
+  webApp: { initDataUnsafe?: { start_param?: unknown; auth_date?: unknown } } | null,
   hash: string,
   storage: { getItem(key: string): string | null; setItem(key: string, value: string): void } | undefined,
 ): string | null;
+/** Where a message the chat could not send before the details form waits, in sessionStorage only. */
+export const DRAFT_KEY: string;
 /** Where an answer page leaves the follow-up for the chat, in sessionStorage only. */
 export const FOLLOWUP_KEY: string;
 /** Marks that the chat opened an answer page, so the page's Back button returns through history. */

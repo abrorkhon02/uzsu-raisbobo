@@ -14,6 +14,7 @@ import { askerLinkSet, withBotUsername, type LinkPolicy, type TelegramTargets } 
 import { splitHtml } from '../format/split';
 import { logError, type Logger } from '../logger';
 import type { ChatMemory } from '../memory/chatMemory';
+import type { DetailsService } from '../details/service';
 import type { People, Person } from '../people';
 import { placementOptions, type Placement } from '../services/actions';
 import type { LinearClient } from '../linear/types';
@@ -25,7 +26,7 @@ import type { AnswerRank, MemberRequestOutcome, Store } from '../store/types';
 import type { SpendLedger } from '../model/spend';
 import { MEMBER_VOICE_PER_DAY, type Transcriber } from '../model/transcribe';
 import { SUMMARY_PRIVATELY, SUMMARY_SEND_FAILED } from '../summaries/chatSummaries';
-import { truncate, type Pick, type Sleep } from '../text';
+import { truncate, type Pick, type Sleep, safeFirstName } from '../text';
 import { closePings, newTurnPings, type TurnFacts } from '../tools/runner';
 import type { KeyedLock } from '../keyedLock';
 import { createLiveStatus, type LiveStatusHandle } from './liveStatus';
@@ -33,7 +34,7 @@ import type { GroupAnswers } from './answers';
 import { askAssistant, SILENT_STATUS } from './answerTurn';
 import type { AnswerDelivery, DeliveryPlacement, DeliveryRequest, DeliveryResult, OriginAudience, PrivateAudience } from './answerDelivery';
 import { keepAnswer, type KeepDeps, type KeepRow } from './keepAnswer';
-import { candidateOf, carriesFile, declaredBytes, precheck, prepareFile, requestCandidate, totalBytesRefusal, VOICE_MARKER, memoryText, forwardLabel, isForwarded, isUploadedVideo, type Candidate, type FileFetcher } from './attachments';
+import { candidateOf, carriesFile, declaredBytes, isStill, precheck, prepareFile, prepareStill, requestCandidate, stillNote, totalBytesRefusal, VOICE_MARKER, memoryText, forwardLabel, isForwarded, isUploadedVideo, type Candidate, type FileFetcher } from './attachments';
 import { carriesVoice, hearVoice, requestVoice, voiceOf, type VoiceCandidate, type VoiceGate } from './voice';
 import { BURST_MAX_FILES, BurstCollector, type Burst, type BurstPart } from './bursts';
 import type { BotContext } from './context';
@@ -43,6 +44,8 @@ export interface MessageHandlerOptions {
   access: Access;
   /** Decides whether a group turn's answer may still go to its chat, by a fresh lookup before every message. */
   delivery: AnswerDelivery;
+  /** Decides whether the person fills in the details form before an answer, and holds the question meanwhile. */
+  details: DetailsService;
   assistant: Assistant;
   lock: KeyedLock;
   logger: Logger;
@@ -104,7 +107,7 @@ function botMentions(text: string, entities: readonly MessageEntity[], me: UserF
   return { mentioned, cuts };
 }
 
-/** The words of a message and their entities: its text, or the caption of a photo or document. Null for anything else. */
+/** The words of a message and their entities: its text, or the caption of a file or recording. Null for anything else. */
 function wordsOf(message: Message): { text: string; entities: readonly MessageEntity[] } | null {
   if (typeof message.text === 'string') return { text: message.text, entities: message.entities ?? [] };
   if (carriesFile(message) || carriesVoice(message)) return { text: message.caption ?? '', entities: message.caption_entities ?? [] };
@@ -132,17 +135,6 @@ export function repliedBotMessage(message: Message, me: UserFromGetMe): Message[
 
 /** Longest replied-to or quoted text handed to the model. */
 export const MAX_REPLY_CONTEXT_CHARS = 1000;
-
-/** A first name as a label: control, invisible and bidi characters, @ and brackets removed, spaces collapsed, at most 64 characters. */
-function safeFirstName(name: string): string {
-  const clean = name
-    .replace(/[\p{Cc}\p{Cf}\u2028\u2029@()]/gu, ' ')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .slice(0, 64)
-    .trim();
-  return clean === '' ? 'Someone' : clean;
-}
 
 /**
  * What the asker replied to, as a labelled block for the model: the quoted
@@ -438,13 +430,30 @@ export function messageComposer(options: MessageHandlerOptions): { composer: Com
     // An answer given under a higher rank is never shown to a follow-up at a lower one.
     if (turn.prior !== undefined && TIER_RANK[turn.prior.rank] > TIER_RANK[turn.asker.rank]) turn.prior = undefined;
     if (!turn.followUp) turn.exchanges.delete(turn.key);
-    if (tier.kind === 'exec' && execChat) {
-      const person = tier.person;
-      return withStoredAnswers(turn, () => handle(turn, person));
+    const person = tier.kind === 'exec' && execChat ? tier.person : null;
+    return withStoredAnswers(turn, async () => {
+      const fixed = fixedCommand(turn, person);
+      if (fixed !== null) return htmlSender(turn)(await fixed());
+      // The details form comes before any download, transcription, quota or model call. What is held runs again in the
+      // order written, as ordinary turns admitted afresh.
+      const admitted = await options.details.admit<Launch>({
+        audience: audienceOf(turn),
+        placement: placementOf(turn),
+        conversation: key,
+        held: { item: launch, messages: 1 + launch.siblingIds.length },
+        resume: (launches) => options.lock.run(key, () => runHeld(launches, key)),
+      });
+      if (!admitted) return;
+      if (person !== null) return handle(turn, person);
+      return handleMember(turn, turn.asker.id, tier.kind === 'officer');
+    });
+  }
+
+  /** Runs the turns of what waited for the details form, inside one lock. A turn that fails does not stop the later ones. */
+  async function runHeld(launches: readonly Launch[], key: string): Promise<void> {
+    for (const launch of heldTurns(launches)) {
+      await runTurn({ ...launch, followUp: false }, key).catch((error: unknown) => logError(options.logger, error, 'answer_failed'));
     }
-    const askerId = turn.asker.id;
-    const officer = tier.kind === 'officer';
-    return withStoredAnswers(turn, () => handleMember(turn, askerId, officer));
   }
 
   /**
@@ -568,7 +577,37 @@ function hasReplyAnchor(message: Message): boolean {
   return reply !== undefined && reply.forum_topic_created === undefined;
 }
 
-/** Joins the launches of follow-ups that piled up behind a running turn into one: their words, files and recordings together, answered under the last message. */
+/** A launch of typed words alone: no file, recording, forward, reply or command. */
+function isPlainText(launch: Launch): boolean {
+  return (
+    launch.candidates.length === 0 &&
+    launch.voices.length === 0 &&
+    launch.forwarded.length === 0 &&
+    splitCommand(launch.text).command === null &&
+    !hasReplyAnchor(launch.message)
+  );
+}
+
+/**
+ * The turns of what waited for the details form: each launch as it would have run without the form. Only neighbouring
+ * plain texts are joined, up to the length one question may have.
+ */
+function heldTurns(launches: readonly Launch[]): Launch[] {
+  const groups: Launch[][] = [];
+  for (const launch of launches) {
+    const group = groups.at(-1);
+    const joins =
+      group !== undefined &&
+      isPlainText(group[0]!) &&
+      isPlainText(launch) &&
+      joinWords([...group, launch].map((each) => each.text)).length <= MAX_MESSAGE_CHARS;
+    if (joins) group.push(launch);
+    else groups.push([launch]);
+  }
+  return groups.map((group) => (group.length === 1 ? group[0]! : mergeLaunches(group)));
+}
+
+/** Joins the launches of follow-ups that piled up behind a running turn, or plain texts that waited for the details form, into one: their words, files and recordings together, answered under the last message. */
 function mergeLaunches(launches: readonly Launch[]): Launch {
   const last = launches.at(-1)!;
   const allCandidates = launches.flatMap((launch) => launch.candidates);
@@ -584,7 +623,7 @@ function mergeLaunches(launches: readonly Launch[]): Launch {
     askerLinks: new Set(launches.flatMap((launch) => [...launch.askerLinks])),
     candidates,
     voices,
-    // Only trusted launches (no forward, no forwarded caption) ever join a queued entry.
+    // Only trusted follow-ups and plain texts are joined, so none carries a forward or a forwarded caption.
     forwarded: [],
     alsoStored: launches.flatMap((launch) => launch.alsoStored),
     siblingIds: [...ids],
@@ -933,13 +972,24 @@ function htmlSender(turn: Turn): (html: string) => Promise<void> {
   };
 }
 
-/** Sends a model answer as formatted HTML with its details folded, or a fixed line as plain text; null sends nothing. */
-function replySender(turn: Turn, tier: 'exec' | 'member'): (reply: Reply | null) => Promise<void> {
+/** The note about missing details that may follow a delivered model answer; a /brief or /tasks answer gets none. */
+function noteMissingDetails(turn: Turn, command: string | null): Promise<void> {
+  if (command === 'brief' || command === 'tasks' || turn.facts.formButtonPosted === true) return Promise.resolve();
+  return turn.options.details.note({ audience: audienceOf(turn), placement: placementOf(turn) });
+}
+
+/**
+ * Sends a model answer as formatted HTML with its details folded, or a fixed line as plain text; null sends nothing.
+ * True only when a model answer went out in full.
+ */
+function replySender(turn: Turn, tier: 'exec' | 'member'): (reply: Reply | null) => Promise<boolean> {
   const { ctx, placement, options } = turn;
   return async (reply) => {
-    if (reply === null) return;
-    if (reply.kind === 'fixed') return sender(turn, reply.record !== false)(reply.text);
-    if (reply.kind === 'summary') return summarySender(turn, reply);
+    if (reply === null) return false;
+    if (reply.kind !== 'model') {
+      await (reply.kind === 'fixed' ? sender(turn, reply.record !== false)(reply.text) : summarySender(turn, reply));
+      return false;
+    }
     const register = tier === 'exec' && turn.facts.pings?.closed !== true ? turn.facts.pings : undefined;
     const links: LinkPolicy = {
       telegram: withBotUsername(options.linkTargets, ctx.me.username),
@@ -991,6 +1041,8 @@ function replySender(turn: Turn, tier: 'exec' | 'member'): (reply: Reply | null)
       turn.answered.push(text);
     }
     rethrow(result);
+    // A fixed line of a code question, or a withheld code answer, is not the model's answer.
+    return result.state === 'complete' && reply.fixed !== true && !(reply.code === true && withholdAnswer(reply.text));
   };
 }
 
@@ -1012,16 +1064,27 @@ function liveStatus(turn: Turn): LiveStatusHandle {
   return createLiveStatus({ api: turn.ctx.api, logger: turn.options.logger, placement: turn.placement, pick: turn.options.pick });
 }
 
+/**
+ * The text of a private command that calls no model: /start, an exec's /help and the owner's /access; null for
+ * everything else. `person` is the exec of an exec turn, null in the member tier.
+ */
+function fixedCommand(turn: Turn, person: Person | null): (() => string | Promise<string>) | null {
+  const { options } = turn;
+  if (!turn.isPrivate) return null;
+  const { command } = splitCommand(turn.text);
+  if (command === 'start') return () => line(person === null ? 'memberStart' : 'start', options.pick);
+  if (person === null) return null;
+  if (command === 'help') return () => assistantHelp(options.briefRecipients.includes(person.telegramId), options.calendarAdmin === person.telegramId);
+  if (command === 'access' && person.telegramId === options.access.register.owner) {
+    return async () => accessSummary(options.access.register, options.people, await membersToday(options));
+  }
+  return null;
+}
+
 async function handle(turn: Turn, person: Person): Promise<void> {
   const { ctx, options, placement, text, isPrivate, chat } = turn;
   // The turn was admitted once, inside the lock; every message it sends is checked again by the delivery authority.
   const { command, rest } = splitCommand(text);
-  const sendHtml = htmlSender(turn);
-  if (command === 'start' && isPrivate) return sendHtml(line('start', options.pick));
-  if (command === 'help' && isPrivate) return sendHtml(assistantHelp(options.briefRecipients.includes(person.telegramId), options.calendarAdmin === person.telegramId));
-  if (command === 'access' && isPrivate && person.telegramId === options.access.register.owner) {
-    return sendHtml(accessSummary(options.access.register, options.people, await membersToday(options)));
-  }
   if (command === 'brief') {
     // With the brief off there is no recipient, so /brief says nothing at all.
     if (options.briefRecipients.length === 0) return;
@@ -1047,12 +1110,12 @@ async function handle(turn: Turn, person: Person): Promise<void> {
   if (typed.length > MAX_MESSAGE_CHARS) return sender(turn)(line('tooLong', options.pick));
   const read = await readFiles(turn, 'exec');
   if (read === null) return;
-  const { files, leftOut } = read;
+  const { files, leftOut, stills } = read;
   const heard = await readVoices(turn, { pool: 'exec', userId: person.telegramId }, typed);
   if (heard === null) return;
   heardOwnWords(turn, typed, heard);
-  if (typed.length === 0 && files.length === 0 && heard === undefined && turn.forwarded.length === 0) return sender(turn, !deep)(line('emptyMention', options.pick));
-  const { question, replyContext } = withVoice(turn, typed, heard, leftOut);
+  if (typed.length === 0 && files.length === 0 && stills.length === 0 && heard === undefined && turn.forwarded.length === 0) return sender(turn, !deep)(line('emptyMention', options.pick));
+  const { question, replyContext } = withVoice(turn, typed, heard, leftOut, stills);
   await applyStatusReply(turn, () => Promise.resolve({ kind: 'exec' }));
   const framed = followUpFrame(turn, question, replyContext);
 
@@ -1068,20 +1131,20 @@ async function handle(turn: Turn, person: Person): Promise<void> {
     },
     live: liveStatus(turn),
   });
-  await replySender(turn, 'exec')(settleFollowUp(turn, answer));
+  const delivered = await replySender(turn, 'exec')(settleFollowUp(turn, answer));
   rememberExchange(turn, question, answer);
+  if (delivered) await noteMissingDetails(turn, command);
 }
 
 /**
- * The member tier: /start and an empty mention get a fixed line without a
+ * The member tier: an empty mention gets a fixed line without a
  * model call or a count; /deep changes nothing; every other command is an
  * ordinary question. The tier is checked again before every message.
  */
 async function handleMember(turn: Turn, askerId: number, officer: boolean): Promise<void> {
-  const { options, placement, text, isPrivate, chat } = turn;
+  const { options, placement, text, chat } = turn;
   const { command, rest } = splitCommand(text);
 
-  if (command === 'start' && isPrivate) return htmlSender(turn)(line('memberStart', options.pick));
   const deep = command === 'deep';
   const typed = deep ? rest : text;
   if (nothingAsked(turn, typed)) return sender(turn, !deep)(line('emptyMention', options.pick));
@@ -1089,16 +1152,16 @@ async function handleMember(turn: Turn, askerId: number, officer: boolean): Prom
   if (typed.length > MAX_MESSAGE_CHARS) return sender(turn)(line('tooLong', options.pick));
   // A member at today's cap gets the cap behaviour without a download: the file or recording is neither fetched nor sent.
   const capped = (turn.candidates.length > 0 || turn.voices.length > 0) && (await options.assistant.memberCapReached(askerId));
-  const read = capped ? { files: [], leftOut: 0 } : await readFiles(turn, 'member');
+  const read = capped ? { files: [], leftOut: 0, stills: [] } : await readFiles(turn, 'member');
   if (read === null) return;
-  const { files, leftOut } = read;
+  const { files, leftOut, stills } = read;
   const claim: SlotClaim = {};
   const heard = capped ? undefined : await readVoices(turn, { pool: 'member', userId: askerId, gate: voiceGate(options, askerId, claim) }, typed);
   if (heard === null) return;
   const slot = claim.outcome;
   const slotRefused = slot !== undefined && slot !== 'counted';
-  if (typed.length === 0 && files.length === 0 && heard === undefined && turn.forwarded.length === 0 && !capped && !slotRefused) return sender(turn, !deep)(line('emptyMention', options.pick));
-  const { question, replyContext } = withVoice(turn, typed, heard, leftOut);
+  if (typed.length === 0 && files.length === 0 && stills.length === 0 && heard === undefined && turn.forwarded.length === 0 && !capped && !slotRefused) return sender(turn, !deep)(line('emptyMention', options.pick));
+  const { question, replyContext } = withVoice(turn, typed, heard, leftOut, stills);
   await applyStatusReply(turn, officer ? () => officerAudience(turn, askerId) : () => Promise.resolve({ kind: 'member' }));
   const framed = followUpFrame(turn, question, replyContext);
 
@@ -1114,8 +1177,9 @@ async function handleMember(turn: Turn, askerId: number, officer: boolean): Prom
     },
     live: liveStatus(turn),
   });
-  await replySender(turn, 'member')(settleFollowUp(turn, answer));
+  const delivered = await replySender(turn, 'member')(settleFollowUp(turn, answer));
   rememberExchange(turn, question, answer);
+  if (delivered) await noteMissingDetails(turn, command);
 }
 
 /**
@@ -1125,9 +1189,10 @@ async function handleMember(turn: Turn, askerId: number, officer: boolean): Prom
  * replied-to or forwarded file that cannot be used, including one dropped to
  * keep the turn under its total size or page limit, is dropped, counted in
  * `leftOut`, and the turn goes on as text, so a request such as "forget this"
- * still works. The line is not stored.
+ * still works. The line is not stored. A GIF or sticker never refuses the turn:
+ * without a usable picture it keeps only its note in `stills`.
  */
-async function readFiles(turn: Turn, tier: 'exec' | 'member'): Promise<{ files: AttachedFile[]; leftOut: number } | null> {
+async function readFiles(turn: Turn, tier: 'exec' | 'member'): Promise<{ files: AttachedFile[]; leftOut: number; stills: string[] } | null> {
   const { options, ctx } = turn;
   const deps = { api: ctx.api, fetchFile: options.fetchFile, logger: options.logger, pick: options.pick };
   // Nothing is downloaded until every file of the turn passes the checks that need no download.
@@ -1150,12 +1215,18 @@ async function readFiles(turn: Turn, tier: 'exec' | 'member'): Promise<{ files: 
     await sender(turn, false)(tooMany.line);
     return null;
   }
-  const prepared = await Promise.all(kept.map((candidate) => prepareFile(candidate, tier, deps)));
-  const loaded: { file: AttachedFile; bytes: number; pages: number; replied: boolean }[] = [];
+  const prepared = await Promise.all(
+    kept.map(async (candidate) => {
+      if (!isStill(candidate)) return prepareFile(candidate, tier, deps);
+      const picture = await prepareStill(candidate, deps);
+      return { file: picture?.file, bytes: picture?.bytes ?? 0, note: stillNote(candidate, picture !== null) };
+    }),
+  );
+  const loaded: { file: AttachedFile | undefined; note?: string; bytes: number; pages: number; replied: boolean }[] = [];
   for (const [index, result] of prepared.entries()) {
     if ('file' in result) {
-      const pages = result.file.kind === 'pdf' ? result.file.pages : 0;
-      loaded.push({ file: result.file, bytes: result.bytes, pages, replied: kept[index]!.replied === true });
+      const pages = result.file?.kind === 'pdf' ? result.file.pages : 0;
+      loaded.push({ ...result, pages, replied: kept[index]!.replied === true });
     }
     else if (kept[index]!.replied !== true) {
       await sender(turn, false)(result.line);
@@ -1168,7 +1239,8 @@ async function readFiles(turn: Turn, tier: 'exec' | 'member'): Promise<{ files: 
   for (const [limit, reason] of ['turn_total', 'turn_pages'].entries()) {
     if (overLimit[limit]! > 0) options.logger.info({ event: 'file_refused', reason, count: overLimit[limit] }, 'file refused');
   }
-  const selected = fitted.map((entry) => entry.file);
+  const selected = fitted.flatMap((entry) => (entry.file === undefined ? [] : [entry.file]));
+  const stills = fitted.flatMap((entry) => (entry.note === undefined ? [] : [entry.note]));
   const heavy = totalBytesRefusal(fitted.reduce((sum, entry) => sum + entry.bytes, 0), deps);
   if (heavy !== null) {
     await sender(turn, false)(heavy.line);
@@ -1180,7 +1252,7 @@ async function readFiles(turn: Turn, tier: 'exec' | 'member'): Promise<{ files: 
     await sender(turn, false)(pdfTooLongLine(MAX_PDF_PAGES[tier]));
     return null;
   }
-  return { files: selected, leftOut: turn.candidates.length - selected.length };
+  return { files: selected, leftOut: turn.candidates.length - fitted.length, stills };
 }
 
 /**
@@ -1317,6 +1389,9 @@ function heardOwnWords(turn: Turn, typed: string, transcripts: (string | undefin
   if (spoken.length > 0) turn.facts.askerText = [typed, ...spoken].filter((words) => words.length > 0).join('\n');
 }
 
+/** The question of a GIF or sticker sent with no words; short, so it starts no memory recall. */
+const REACTION_QUESTION = 'React in kind.';
+
 /** The question when someone asks about another person's recording without typing one. */
 const VOICE_SUMMARY_QUESTION = 'Summarize this voice message.';
 
@@ -1333,14 +1408,16 @@ function leftOutLine(count: number): string {
  * has no text, else context for it. Another person's recording, replied to or
  * forwarded, is only ever quoted context, marked as data: the question is the
  * asker's typed text, or a fixed request to summarize it. What was forwarded
- * joins the context, each piece labelled with where it came from, and the
- * count of files left out closes it.
+ * joins the context, each piece labelled with where it came from, then the
+ * notes on GIFs and stickers, and the count of files left out closes it. A GIF
+ * or sticker the sender sent with no words is answered in kind.
  */
 function withVoice(
   turn: Turn,
   typed: string,
   transcripts: (string | undefined)[] | undefined,
   leftOut: number,
+  stills: readonly string[],
 ): { question: string; replyContext: string | null } {
   let question = typed;
   let context = turn.replyContext;
@@ -1363,8 +1440,16 @@ function withVoice(
     else question = question.length === 0 ? transcript : `${question}\n${transcript}`;
   }
   for (const block of blocks) addContext(block);
+  for (const note of stills) addContext(note);
   if (leftOut > 0) addContext(leftOutLine(leftOut));
-  if (question.length === 0) question = blocks.length > 0 ? FORWARD_QUESTION : FILE_QUESTION;
+  if (question.length === 0) {
+    const own = turn.candidates.filter((candidate) => candidate.replied !== true);
+    if (blocks.length > 0) question = FORWARD_QUESTION;
+    else if (own.length > 0 && own.every(isStill)) {
+      question = REACTION_QUESTION;
+      addContext('It came with no words: answer with one short line in kind.');
+    } else question = FILE_QUESTION;
+  }
   return { question, replyContext: context };
 }
 

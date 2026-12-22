@@ -1,5 +1,5 @@
-// The cross-page follow-up handoff between the answer page and the chat, shared by both surfaces so the storage keys,
-// the payload shape, the length limits and the answer page id rule live in one module.
+// What the Mini App's pages hand each other through sessionStorage, shared so the storage keys, the follow-up payload
+// shape, the length limits and the answer page id rule live in one module.
 
 /** The stored answer page id: 128 random bits as 22 base64url characters. */
 export const PAGE_ID = /^[A-Za-z0-9_-]{22}$/;
@@ -14,8 +14,11 @@ export const MAX_MESSAGE_ID = 2147483646;
 export const FOLLOWUP_KEY = 'rais.followup';
 /** Where the chat marks the answer page it opened, so the page's Back button returns through history. */
 export const FROM_CHAT_KEY = 'rais.fromChat';
-/** Where the chat marks the start_param page the launch redirect was taken for, so the same link is not followed twice. */
+/** Where the chat marks the launch and start_param the redirect was taken for, so one launch is not redirected twice. */
 export const STARTED_KEY = 'rais.started';
+
+/** Where a message the chat could not send before the details form waits for the chat, in sessionStorage only. */
+export const DRAFT_KEY = 'rais.draft';
 
 /** The session storage, or undefined where the WebView refuses it: every caller treats undefined as nothing stored. */
 export function sessionStore() {

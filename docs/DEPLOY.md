@@ -328,6 +328,12 @@ server {
         proxy_pass http://127.0.0.1:3390;
         proxy_read_timeout 120s;
     }
+    location /api/details/ {
+        limit_except POST { deny all; }
+        client_max_body_size 16k;
+        proxy_pass http://127.0.0.1:3390;
+        proxy_read_timeout 20s;
+    }
     location /oauth/ {
         access_log off;
         error_log /dev/null crit;
@@ -345,11 +351,15 @@ server {
 }
 ```
 
-The answer pages and the Mini App chat post their Telegram sign-in to `/api/answers/` and `/api/chat/`; nothing else accepts a POST. `/api/chat/send` waits for the model, so it alone gets 120 seconds. The bot keys its request limit on `X-Real-IP`, which nginx sets from the connecting address and overwrites whatever the client sent.
+The answer pages, the Mini App chat and the details form post their Telegram sign-in to `/api/answers/`, `/api/chat/` and `/api/details/`; nothing else accepts a POST. `/api/chat/send` waits for the model, so it alone gets 120 seconds. The bot keys its request limit on `X-Real-IP`, which nginx sets from the connecting address and overwrites whatever the client sent.
 
 ### Mini App registration
 
 The answer pages and the chat open as a Telegram Mini App. In BotFather, send `/newapp`, pick the Rais bot, and give: title `Rais`, a one-line description, a 640x360 photo, no GIF, the web app URL `https://rais.studentsunion.uz/app`, and a short name (production uses `rais`). Set the same short name as `RAIS_WEBAPP_SHORTNAME` in the server `.env`, with `RAIS_PAGES_ORIGIN=https://rais.studentsunion.uz`, then restart the bot. Without the short name, a group gets the standard in-chat reply, details cut at the usual tier limits, and no page; private chats still open pages.
+
+The details form needs both `RAIS_PAGES_ORIGIN` and `RAIS_WEBAPP_SHORTNAME`; without either, nobody is asked for details, no note or welcome is sent and the two details tools are not offered. Its page is `/app/details`, and nginx needs the `location /api/details/` block above. `RAIS_DETAILS=off` in the server `.env`, then a restart, switches the rule, the note, the welcome and the two tools off without touching the pages; unset or `on` keeps them on, and any other value stops the start. The rule is also off while the web server does not listen (`http_listen_failed`, then `details_off`).
+
+The one post that asks the existing members of a group for their details is run per group, from the app directory: `npm run details:post -- <group chat id>` prints what would be sent and to which group, and the same command with `--send` sends it. It builds first and reads `.env`.
 
 Access and error logging are off for `/oauth/`, and the plain-HTTP redirect logs nothing and always goes to the site root, dropping the path and query string: the path is never copied into the `Location` header, so an encoded line break cannot inject a header, and OAuth query strings carry the one-time start secret, the authorization code and the state.
 
@@ -411,6 +421,18 @@ pm2 stop uzsu-raisbobo        # only when the release applies a migration; skip 
 npx prisma migrate deploy     # applies prisma/migrations; never migrate dev here
 ```
 
+Before the restart of a release that brings the details form, add the `location /api/details/` block of "Mini App registration" to the nginx site, then test and reload:
+
+```sh
+sudo nginx -t && sudo systemctl reload nginx
+```
+
+Then restart (section 3) and check that the request reaches the bot. The answer is the API's JSON `403`; an HTML page means nginx answered and the block is not in effect:
+
+```sh
+curl -si -X POST -H 'content-type: application/json' -d '{}' https://rais.studentsunion.uz/api/details/get
+```
+
 `npm ci` keeps the dev dependencies, because the build needs TypeScript and `migrate deploy` needs the Prisma CLI.
 
 An upgrade that applies a migration stops the running bot before `npx prisma migrate deploy` and starts it again after the migration succeeded (`pm2 restart uzsu-raisbobo`), because a running older build can write rows back that the migration just reset.
@@ -442,6 +464,7 @@ Every schema change is its own folder under `prisma/migrations`, and a migration
 - `20261218130000_status_round`: `forum_topics` (one row per chat and topic: chat id, thread id, name up to 128 characters, update time; the General topic is thread 1) and `status_asks` (one row per status ask Rais posted: chat id, message id, topic, the person asked, the issue identifiers asked about, who asked, ask time and the time the person answered). Additive; both tables are empty after the deploy. Run `npx prisma migrate deploy` before the start. Topic names are learned from group messages from then on, so a team topic is found only after it has had a message. Rollback: an older build runs fine on the new schema.
 - `20261221200000_dev_messages`: `dev_messages`, the messages the owner sent with `/dev` or as a reply to a "Dev: " message (text, replied-to text, file id and kind, read time). Additive; the table is empty after the deploy. Run `npx prisma migrate deploy` before the start. The development session reads unread rows and sets `read_at`; the sweep deletes rows read more than 30 days ago. Rollback: an older build runs fine on the new schema.
 - `20261222010000_linear_write_audit`: the `unconfirmed` outcome, and `action_id`, `step`, `write_id` and `write_key` (all nullable, `write_key` indexed) on `action_log`. Additive; the previous build runs on it, but does not count `unconfirmed` rows toward an officer's daily limit.
+- `20261222120000_member_details`: `member_details` (what a person typed into the details form), `before_details` and `details_note_at` on `register_people`. Additive. Every register entry present at the migration is marked `before_details` and is answered without the form; entries added later are not. Run `npx prisma migrate deploy` before the start. Rollback: an older build runs fine on the new schema; an entry it adds is not marked, so that person fills in the form after the next upgrade. To stop only the form, set `RAIS_DETAILS=off` and restart first: the page and the buttons already sent keep working, which they do not on an older build.
 
 Only `chat_messages` (the discussion memory, 180 days) and `dev_messages` (the owner's `/dev` messages) hold message text; no other table holds a message. `polls` and `poll_answers` hold poll texts and the votes of named polls for the same 180 days. `chat_reminders` holds the text of each reminder a person asked for.
 

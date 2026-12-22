@@ -26,6 +26,8 @@ export interface MembershipTrackerOptions {
   doorChatId?: number;
   clock?: Clock;
   logger: Logger;
+  /** Told of every join and leave of a person in a known group, after it is recorded. */
+  joins?: { join(chatId: number, telegramId: number, firstName: string): void; leave(chatId: number, telegramId: number): void };
 }
 
 /** Whether the Telegram member status counts as being inside the group. */
@@ -79,9 +81,11 @@ export function membershipTracker(options: MembershipTrackerOptions): Composer<B
     if (!wasInside && nowInside) {
       lastMessageRefresh.delete(key);
       await record({ chatId: chat.id, telegramId: user.id, status: 'member', source: 'join', at: now, profile: profileOf(user), allowNewPerson });
+      options.joins?.join(chat.id, user.id, user.first_name);
     } else if (wasInside && !nowInside) {
       lastMessageRefresh.delete(key);
       await record({ chatId: chat.id, telegramId: user.id, status: 'left', source: 'leave', at: now, profile: profileOf(user), allowNewPerson: false });
+      options.joins?.leave(chat.id, user.id);
     }
   };
 
@@ -95,6 +99,7 @@ export function membershipTracker(options: MembershipTrackerOptions): Composer<B
         if (isBot(ctx, user)) continue;
         lastMessageRefresh.delete(`${chat.id}:${user.id}`);
         await record({ chatId: chat.id, telegramId: user.id, status: 'member', source: 'join', at: now, profile: profileOf(user), allowNewPerson });
+        options.joins?.join(chat.id, user.id, user.first_name);
       }
       return;
     }
@@ -103,6 +108,7 @@ export function membershipTracker(options: MembershipTrackerOptions): Composer<B
       if (isBot(ctx, user)) return;
       lastMessageRefresh.delete(`${chat.id}:${user.id}`);
       await record({ chatId: chat.id, telegramId: user.id, status: 'left', source: 'leave', at: now, profile: profileOf(user), allowNewPerson: false });
+      options.joins?.leave(chat.id, user.id);
       return;
     }
     const from = message.from;
