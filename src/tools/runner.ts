@@ -29,7 +29,7 @@ import { latestNotes, noteByVersion } from '../patchNotes';
 import type { People, Person } from '../people';
 import type { ActionService, Placement } from '../services/actions';
 import { fieldProblem, normalizeField, normalizeUsername, REGISTER_FIELDS, type RegisterField } from '../register/fields';
-import type { CalendarMeeting, ChatReminder, MemberDetails, Poll, PollOptionSnapshot, RegisterPerson, Store } from '../store/types';
+import type { CalendarMeeting, ChatReminder, MemberDetails, PendingState, Poll, PollOptionSnapshot, RegisterPerson, Store } from '../store/types';
 import { GENERAL_TOPIC_ID, GENERAL_TOPIC_NAME, MAX_STATUS_ROUND_ISSUES, STATUS_ROUND_REPORT_DAYS, normalizeThreadId } from '../statusRoundRules';
 import {
   displayIdentifier,
@@ -382,6 +382,9 @@ const MEET_LINK_NOT_SEEN = 'That Meet link is not in any message here that can b
 const EVENT_UNREADABLE = 'Google did not answer clearly about that meeting. Try again in a moment. Nothing was changed.';
 /** Said on the card and in the result of a meeting created with nobody invited. */
 const NO_ONE_INVITED = 'No one is invited.';
+/** What a result says about the waiting cards the posted card took the place of, which earlier messages still show as waiting. */
+const REPLACED_CARDS_NOTE =
+  'This card took the place of the card in "replaced": that one now reads "Replaced by the card below.", cannot be pressed and is not waiting, whatever the messages above say. Write nothing about it unless the person asks.';
 const MEETINGS_OFF = 'Meetings are not available: Google Calendar is not connected. Tell the person that leadership can connect it with /calendar. Nothing was done.';
 /** Reminders one list shows. */
 const MAX_LISTED_REMINDERS = 30;
@@ -602,6 +605,16 @@ export class ToolRunner {
   async pagesCovering(question: string, context: ToolContext): Promise<ToolOutcome | null> {
     const results = this.options.knowledge?.covering(question, context.tier === 'member' ? 'public' : 'all', MAX_COVERING_PAGES, await this.askerCountry(context)) ?? [];
     return results.length === 0 ? null : ok({ results }, results.map((result) => result.url));
+  }
+
+  /** The newest card the asker was sent in this conversation; null without one or when it cannot be read. */
+  async newestCard(context: ToolContext): Promise<{ card: string; state: PendingState } | null> {
+    try {
+      return await this.options.actions.newestCard(context.tier === 'exec' ? context.asker.telegramId : context.askerId, context.placement);
+    } catch (error) {
+      logError(this.options.logger, error, 'newest_card_failed');
+      return null;
+    }
   }
 
   /** The country of the asker's register entry, whose pages come first for them; null without one, for Global, and when the register cannot be read. */
@@ -2067,7 +2080,7 @@ export class ToolRunner {
     }
     const posted = await this.post(payload, context);
     if (posted.isError || payload.kind !== 'meeting_create' || payload.invitees.length > 0) return posted;
-    return ok({ status: 'awaiting_confirmation', note: NO_ONE_INVITED });
+    return ok({ ...(JSON.parse(String(posted.content)) as object), note: NO_ONE_INVITED });
   }
 
   /**
@@ -2558,7 +2571,7 @@ export class ToolRunner {
     const cards = context.turn?.cards;
     const outcome = await this.post(payload, context);
     if (notes.length === 0 || outcome.isError) return outcome;
-    const result = { status: 'awaiting_confirmation', not_on_card: notes, ...(hints.length === 0 ? {} : { hints }) };
+    const result = { ...(JSON.parse(String(outcome.content)) as object), not_on_card: notes, ...(hints.length === 0 ? {} : { hints }) };
     if (cards) {
       cards.notes = [...(cards.notes ?? []), ...notes];
       if (left > 0) cards.stepsLeft = [...(cards.stepsLeft ?? []), left];
@@ -2569,6 +2582,7 @@ export class ToolRunner {
 
   /** Posts the confirmation card of a payload; nothing changes until the asker presses. */
   private async post(payload: ActionPayload, context: ToolContext): Promise<ToolOutcome> {
+    const replaced: string[] = [];
     const posted = await this.options.actions.propose(
       payload,
       context.tier === 'exec' ? context.asker.telegramId : context.askerId,
@@ -2580,6 +2594,7 @@ export class ToolRunner {
             rank: context.tier === 'exec' ? 'exec' : context.officer === true ? 'officer' : 'member',
             ...(context.turn.stored ? { stored: context.turn.stored } : {}),
             ...(context.turn.askerText === undefined ? {} : { words: context.turn.askerText }),
+            replaced,
           }
         : undefined,
     );
@@ -2588,7 +2603,7 @@ export class ToolRunner {
       if (LINEAR_WRITE_TOOLS.has(payload.kind)) context.turn.cards.linearPosted = true;
     }
     if (!posted) return fail('The confirmation card could not be posted, so nothing will change. Tell the person to try again.');
-    return ok({ status: 'awaiting_confirmation' });
+    return ok({ status: 'awaiting_confirmation', ...(replaced.length === 0 ? {} : { replaced, replaced_note: REPLACED_CARDS_NOTE }) });
   }
 
   /**

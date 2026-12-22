@@ -52,6 +52,20 @@ describe('card outcomes in the conversation history', () => {
     expect(await nextHistory()).toBe(`${question}\n${pendingLine}`);
   });
 
+  it('marks a card found by a search of the memory with what became of it', async () => {
+    /** The tool result of the search, as the model got it. */
+    const found = (): string => JSON.stringify(h.model.requests.at(-1)!.messages.at(-1)!.content);
+    const card = await propose();
+    h.model.script(tool('search_chat_memory', { query: 'winter meetup due date' }), text('ok'));
+    await h.send(privateText(TG.amina, 'find the winter meetup'));
+    expect(found()).toContain('[card, waiting] Move due date to 30 Nov');
+
+    await h.press(TG.amina, card, '✅ Do it');
+    h.model.script(tool('search_chat_memory', { query: 'OPS-12 moved' }), text('ok'));
+    await h.send(privateText(TG.amina, 'was it moved'));
+    expect(found()).toContain('[card, done] Due date of OPS-12 moved to 30 Nov.');
+  });
+
   it('records a cancelled card', async () => {
     const card = await propose();
     await h.press(TG.amina, card, 'Cancel');

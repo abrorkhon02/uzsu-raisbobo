@@ -911,14 +911,16 @@ export class PrismaStore extends PrismaReminderStore implements Store {
       query.senderIds === undefined ? Prisma.empty : Prisma.sql`AND "text" <> '' AND "sender_id" = ANY(${query.senderIds.map((id) => BigInt(id))}::bigint[])`;
     const text = query.senderIds === undefined && !(query.filesOnly === true && query.terms.length === 0) ? textCondition(query.terms, query.match) : Prisma.empty;
     const files = query.filesOnly === true ? Prisma.sql`AND "reply_to" IS NULL AND "text" ~ ${FILE_MARKER_PATTERN}` : Prisma.empty;
-    const rows = await this.prisma.$queryRaw<(ChatMessageRow & { bot: boolean })[]>`
-      SELECT ${CHAT_MESSAGE_COLUMNS}, ("reply_to" IS NOT NULL) AS "bot" FROM "chat_messages"
+    const rows = await this.prisma.$queryRaw<(ChatMessageRow & { bot: boolean; card: boolean; card_state: PendingState | null })[]>`
+      SELECT ${CHAT_MESSAGE_COLUMNS}, ("reply_to" IS NOT NULL) AS "bot", "card",
+        CASE WHEN "card" THEN (SELECT p."state"::text FROM "pending_actions" p WHERE p."chat_id" = "chat_messages"."chat_id" AND p."card_message_id" = "chat_messages"."message_id" LIMIT 1) END AS "card_state"
+      FROM "chat_messages"
       WHERE "chat_id" = ANY(${chatIds}::bigint[]) AND "sent_at" >= ${query.since} ${until} ${tier} ${rank} ${senders} ${text} ${files}
         AND ("reply_to" IS NULL OR EXISTS (
           SELECT 1 FROM "chat_messages" q WHERE q."chat_id" = "chat_messages"."chat_id" AND q."message_id" = "chat_messages"."reply_to"))
       ORDER BY "sent_at" DESC, "message_id" DESC
       LIMIT ${query.limit}`;
-    return rows.map((row) => ({ ...toChatMessage(row), bot: row.bot }));
+    return rows.map((row) => ({ ...toChatMessage(row), bot: row.bot, ...(row.card ? { card: true, ...(row.card_state === null ? {} : { cardState: row.card_state }) } : {}) }));
   }
 
   async chatContext(query: ChatContextQuery): Promise<ChatContextRow[]> {

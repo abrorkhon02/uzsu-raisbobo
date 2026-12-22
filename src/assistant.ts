@@ -17,9 +17,10 @@ import { DETAILS_MARKER } from './format/html';
 import { normalizeTurnUrl } from './format/links';
 import { REACTIONS, takeReaction, type Reaction } from './format/reactions';
 import { takeSources } from './format/sources';
-import { BRIEF_BLOCK, currentMessageLabel, HISTORY_NOTICE, memberMessageLabel, memberPreamble, preamble, NO_MAILBOX_BLOCK, NOT_DONE_PREFIX, PAGES_BLOCK, RECALL_BLOCK, RECENT_BLOCK, ROSTER_BLOCK, countryNote } from './model/prompt';
+import { BRIEF_BLOCK, currentMessageLabel, HISTORY_NOTICE, memberMessageLabel, memberPreamble, preamble, NO_MAILBOX_BLOCK, NOT_DONE_PREFIX, PAGES_BLOCK, RECALL_BLOCK, RECENT_BLOCK, ROSTER_BLOCK, countryNote, newestCardBlock } from './model/prompt';
 import { languageOf } from './language';
 import { claimsCard, NO_CARD_POSTED, speaksOfCards, withoutCardClaims } from './model/cardClaims';
+import { takesBack } from './services/corrections';
 import { CHECK_FIRST, claimsUnchecked } from './model/unchecked';
 import { maxRequestCostMicroUsd, type SpendLedger } from './model/spend';
 import { containsEmail } from './notion/write';
@@ -482,7 +483,14 @@ export class Assistant {
       logger.info({ event: 'access_lost' }, 'access lost while answering');
       return sourceLost ? { kind: 'fixed', text: this.fixed('chatFileNoAccess'), record: false } : null;
     };
-    const [context, rosters, recentFiles, country] = await Promise.all([this.contextBlocks(turn), this.rosters(turn), chatFiles?.listing() ?? null, this.options.tools.askerCountry(turn.context)]);
+    const [context, rosters, recentFiles, country, corrected] = await Promise.all([
+      this.contextBlocks(turn),
+      this.rosters(turn),
+      chatFiles?.listing() ?? null,
+      this.options.tools.askerCountry(turn.context),
+      // Words that take something back mean the newest card this person was sent, so the question carries that card.
+      turn.context.turn?.followUpContext === undefined && takesBack(turn.context.turn?.askerText ?? turn.text) ? this.options.tools.newestCard(turn.context) : null,
+    ]);
     const historyCalls = { count: 0 };
     const pages = await this.pagesFor(turn);
     const messages: Anthropic.MessageParam[] = [
@@ -500,6 +508,7 @@ export class Assistant {
           ...(pages === null ? [] : [{ type: 'text' as const, text: `${PAGES_BLOCK}\n${pages.content}` }]),
           ...(turn.mailNote === undefined ? [] : [{ type: 'text' as const, text: turn.mailNote }]),
           ...(turn.reactions === true ? [{ type: 'text' as const, text: REACTION_RULE }] : []),
+          ...(corrected === null ? [] : [{ type: 'text' as const, text: newestCardBlock(corrected.state, corrected.card) }]),
           { type: 'text', text: turn.messageLabel },
           ...turn.files.map(fileBlock),
           { type: 'text', text: turn.followUpInstruction === undefined ? turn.text : `${turn.text}\n\n${turn.followUpInstruction}` },

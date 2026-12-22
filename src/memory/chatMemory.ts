@@ -579,7 +579,8 @@ export class ChatMemory {
         date: row.date,
         chatTitle: row.chatTitle,
         senderName: senderLabel({ bot: row.bot === true, person: row.bot === true ? undefined : this.personOf(row.senderId), senderName: row.senderName }),
-        text: truncate(row.text, RECALL_TEXT_MAX),
+        // A card says what became of it wherever it is read, a search of the memory included.
+        text: `${row.card === true ? cardMark(row.cardState) : ''}${truncate(row.text, RECALL_TEXT_MAX)}`,
         ...(row.bot !== true && noteCarriesFile(row) ? { file: true as const } : {}),
       }));
   }

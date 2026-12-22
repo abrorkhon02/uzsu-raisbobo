@@ -24,6 +24,10 @@ export function pageLink(page: KnowledgePage, scope: KnowledgeScope): string {
 
 export const MAX_SEARCH_RESULTS = 5;
 export const MAX_EXCERPT_CHARS = 600;
+/** How long a line Rais added to a page is in every excerpt of that page whose question it matches. */
+export const ADDED_LINE_DAYS = 7;
+/** The most of an excerpt those added lines take. */
+const MAX_ADDED_EXCERPT_CHARS = 300;
 /** A match in the title counts this many times a match in the text. */
 export const TITLE_WEIGHT = 3;
 /** A page whose whole title appears in the query gains this factor of its score, as far as the title's rarest word weighs against the query's rarest. */
@@ -141,8 +145,11 @@ function sliceAt(text: string, max: number): string {
   return text.slice(0, cut);
 }
 
-/** Up to `max` characters around the place where most of the terms stand together; the first such place when several tie. */
-export function excerptAround(text: string, terms: readonly string[], max = MAX_EXCERPT_CHARS): string {
+/**
+ * Up to `max` characters around the place where the terms that weigh most stand together; the first such place when
+ * several tie. Without weights every term counts once, so a rare word of the question would weigh as much as "before".
+ */
+export function excerptAround(text: string, terms: readonly string[], max = MAX_EXCERPT_CHARS, weight: (term: string) => number = () => 1): string {
   if (text.length <= max) return text;
   const lower = text.toLowerCase();
   const places: { at: number; term: string }[] = [];
@@ -157,7 +164,8 @@ export function excerptAround(text: string, terms: readonly string[], max = MAX_
   for (const [index, { at }] of places.entries()) {
     const together = new Set<string>();
     for (let next = index; next < places.length && places[next]!.at < at + max - lead; next += 1) together.add(places[next]!.term);
-    if (best === null || together.size > best.found) best = { at, found: together.size };
+    const found = [...together].reduce((sum, term) => sum + weight(term), 0);
+    if (best === null || found > best.found) best = { at, found };
   }
   if (best === null) return sliceAt(text, max);
   const start = Math.max(0, Math.min(best.at - lead, text.length - max));
@@ -185,6 +193,33 @@ export class KnowledgeIndex {
 
   /** `workspaces` are the configured ones; with more than one the sources line names the country. */
   constructor(readonly workspaces: readonly KnowledgeWorkspace[] = ['DE']) {}
+
+  /** The texts Rais added to each page in this process, with when. */
+  private readonly added = new Map<string, { text: string; at: Date }[]>();
+
+  /** Keeps a text a card added to a page, so the next questions about it find it wherever it stands on the page. */
+  noteAdded(pageId: string, text: string, at: Date): void {
+    const oldest = at.getTime() - ADDED_LINE_DAYS * 86_400_000;
+    this.added.set(pageId, [...(this.added.get(pageId) ?? []).filter((entry) => entry.at.getTime() > oldest), { text, at }]);
+  }
+
+  /** The excerpt of a page for these terms, with the lines Rais added lately that match them and stand outside it. */
+  private excerptOf(page: KnowledgePage, terms: readonly string[], weight: (term: string) => number): string {
+    const oldest = page.syncedAt.getTime() - ADDED_LINE_DAYS * 86_400_000;
+    // A country's name matches every line about that country, so it picks no added line.
+    const topical = terms.filter((term) => !COUNTRY_WORDS.has(term));
+    const matches = (line: string): boolean => stems(line).some((token) => topical.includes(token));
+    const recent = (this.added.get(page.id) ?? [])
+      .filter((entry) => entry.at.getTime() > oldest)
+      // Only what still stands on the page: a line somebody removed in Notion is not brought back.
+      .map((entry) => entry.text.split('\n').map((line) => line.trim()).filter((line) => line !== '' && page.text.includes(line)))
+      .filter((lines) => lines.some(matches))
+      .flat();
+    const whole = excerptAround(page.text, terms, MAX_EXCERPT_CHARS, weight);
+    if (recent.every((line) => whole.includes(line))) return whole;
+    const block = sliceAt(recent.join('\n'), MAX_ADDED_EXCERPT_CHARS);
+    return `${excerptAround(page.text, terms, MAX_EXCERPT_CHARS - block.length - 3, weight)}\n…\n${block}`;
+  }
 
   /** Whether more than one workspace is configured. */
   get multiWorkspace(): boolean {
@@ -335,6 +370,7 @@ export class KnowledgeIndex {
       return { doc, score, share, words, own: doc.page.workspace === preferred && share >= COVERED_SHARE };
     });
     const shown = wanted.flatMap(({ forms }) => forms.map((form) => form.word));
+    const weights = new Map(wanted.flatMap(({ forms }) => forms.map((form) => [form.word, form.weight] as const)));
 
     const best = scored
       .filter((entry) => entry.score > 0 && keep(entry))
@@ -353,7 +389,7 @@ export class KnowledgeIndex {
         workspace: doc.page.workspace,
         title: doc.page.title,
         url: pageLink(doc.page, scope),
-        excerpt: excerptAround(doc.page.text, shown),
+        excerpt: this.excerptOf(doc.page, shown, (term) => weights.get(term) ?? 0),
       }));
   }
 }

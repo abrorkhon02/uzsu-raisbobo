@@ -18,7 +18,7 @@ import { containsEmail, propertyBody, textToBlocks } from '../notion/write';
 import { MEMORY_MS, type ChatMemory } from '../memory/chatMemory';
 import { pollTotalsOf } from './pollSnapshot';
 import { storeFactSink, type FactSink } from '../memory/factSink';
-import { REGISTER_COUNTRIES, type ActionLogEntry, type ActionOutcome, type AnswerRank, type PendingAction, type PendingKind, type RegisterFields, type SavedFactVisibility, type Store } from '../store/types';
+import { REGISTER_COUNTRIES, type ActionLogEntry, type ActionOutcome, type AnswerRank, type PendingAction, type PendingKind, type PendingState, type RegisterFields, type SavedFactVisibility, type Store } from '../store/types';
 import {
   cardText,
   cardPlain,
@@ -103,6 +103,9 @@ class InviteRejection extends Error {
 
 /** Changes and cancels of one meeting run one at a time, so two cards pressed together cannot both pass the revision check. */
 const meetingLock = new KeyedLock();
+
+/** One asker in one chat and topic. */
+const conversationKey = (telegramUserId: number, placement: Placement): string => `${placement.chatId}:${placement.threadId ?? 0}:${telegramUserId}`;
 
 /** Emails in a card's text, plain or as the link rule made them inert (`a[@]b[.]c`), which never go into the chat memory. */
 const EMAIL_IN_TEXT = /[^\s<>(),;:"\\@]+(?:@|\[@\])[^\s<>(),;:"\\@]+/g;
@@ -224,6 +227,8 @@ export interface CardQuestion {
   stored?: Promise<void>[];
   /** The asker's own words of the turn: they tell a correction of a waiting card from one more request. */
   words?: string;
+  /** Gets the title and fields of each waiting card the posted card took the place of. */
+  replaced?: string[];
 }
 
 /** The toast for a press, and the work that follows once the press is answered. */
@@ -426,6 +431,23 @@ export class ActionService {
   }
 
   /**
+   * The newest card the asker was sent in this conversation within the time a card lives, as its title and fields, with
+   * what became of it; null without one.
+   */
+  async newestCard(telegramUserId: number, placement: Placement): Promise<{ card: string; state: PendingState } | null> {
+    const last = this.waiting.get(conversationKey(telegramUserId, placement))?.at(-1);
+    if (last === undefined || last.postedAt.getTime() <= this.options.clock().getTime() - PENDING_TTL_MS) return null;
+    const row = await this.options.store.getPending(last.id);
+    return row === null ? null : { card: this.cardWords(last.payload), state: row.state };
+  }
+
+  /** A card's title and fields as the asker was shown them, with no address a group or the memory may not hold. */
+  private cardWords(payload: ActionPayload): string {
+    const { plain } = this.shownCard(payload, 'pending', berlinDate(this.options.clock()));
+    return isMeetingAction(payload) || payload.kind === 'linear_invite' ? redactEmails(plain) : plain;
+  }
+
+  /**
    * Ends the asker's waiting cards of this conversation that the card just posted corrects (`correctedCards`), so a
    * press on one is refused from here on. Never throws: the new card is posted either way.
    */
@@ -437,7 +459,7 @@ export class ActionService {
       if (live.length === 0) this.waiting.delete(key);
       else this.waiting.set(key, live);
     }
-    const key = `${placement.chatId}:${placement.threadId ?? 0}:${telegramUserId}`;
+    const key = conversationKey(telegramUserId, placement);
     const before = this.waiting.get(key) ?? [];
     const waiting: PostedCard[] = [];
     try {
@@ -447,6 +469,7 @@ export class ActionService {
         if (row === null || !(await store.cancelPending(card.id, clock()))) continue;
         waiting.splice(waiting.indexOf(card), 1);
         logger.info({ event: 'action_replaced', id: card.id, by: posted.id, kind: card.payload.kind }, 'card replaced by a corrected one');
+        question.replaced?.push(this.cardWords(card.payload));
         const closed = (async () => {
           await this.editCard(row, card.payload, 'replaced');
           await this.log(row.telegramUserId, row, card.payload, 'cancelled');
@@ -1023,6 +1046,8 @@ export class ActionService {
     }
     const outcome = partial === null ? 'done' : 'partial';
     logger.info({ event: 'notion_write', kind: payload.kind, pageId, outcome }, `notion write ${outcome}`);
+    // Noted before the re-read, so the page is never indexed without what was added being findable in it.
+    if (payload.kind === 'notion_append') this.options.knowledge?.noteAdded(pageId, payload.text, this.options.clock());
     await this.refreshNotionPage(payload.workspace, pageId, partial === null && payload.kind === 'notion_append' ? payload.text : undefined);
     return partial === null ? { identifier: null, url: pageUrl } : { identifier: null, partial };
   }

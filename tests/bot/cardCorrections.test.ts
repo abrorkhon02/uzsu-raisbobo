@@ -91,6 +91,58 @@ describe('a card that corrects a waiting one', () => {
     expect(h.tg.cardsIn(GROUP_ID).map((card) => card.buttons.length > 0)).toEqual([false, true]);
   });
 
+  /** The tool results the model was given in the last request that carries any. */
+  const toolResults = (h: Harness): unknown[] => {
+    const content = h.model.requests.at(-1)!.messages.at(-1)!.content;
+    return typeof content === 'string' ? [] : content.flatMap((block) => (block.type === 'tool_result' ? [JSON.parse(String(block.content)) as unknown] : []));
+  };
+
+  it('tells the model which card the posted one replaced, so it cannot call it waiting', async () => {
+    const h = await createHarness();
+    await propose(h, 'add Timur Aliev to the people register: de, team events, role volunteer', 'update_person', { name: 'Timur Aliev', country: 'DE', team: 'Events', role: 'Volunteer' });
+    expect(toolResults(h)).toEqual([{ status: 'awaiting_confirmation' }]);
+    await propose(h, 'no, infocom not events', 'update_person', { name: 'Timur Aliev', country: 'DE', team: 'InfoCom', role: 'Volunteer' });
+    expect(toolResults(h)).toEqual([
+      {
+        status: 'awaiting_confirmation',
+        replaced: ['Add to the people register\n\nTimur Aliev\nName: Timur Aliev\nCountry: DE\nTeam: Events\nRole: Volunteer'],
+        replaced_note: expect.stringContaining('now reads "Replaced by the card below.", cannot be pressed and is not waiting'),
+      },
+    ]);
+  });
+
+  /** The text blocks of the last answering request that name the card a correction means. */
+  const namedCard = (h: Harness): string[] => {
+    const content = h.model.requests.at(-1)!.messages[0]!.content;
+    return typeof content === 'string' ? [] : content.flatMap((block) => (block.type === 'text' && block.text.startsWith('The last card you sent this person') ? [block.text] : []));
+  };
+
+  it('names the newest card with its fields to the model when the message corrects a card', async () => {
+    const h = await createHarness();
+    await propose(h, 'add Nodira Karimova to the people register: uk, team events, role volunteer', 'update_person', { name: 'Nodira Karimova', country: 'UK', team: 'Events', role: 'Volunteer' });
+    await propose(h, 'add Timur Aliev to the people register: de, team events, role volunteer', 'update_person', { name: 'Timur Aliev', country: 'DE', team: 'Events', role: 'Volunteer' });
+    h.model.script(text('Which one?'));
+    await h.send(privateText(TG.amina, 'no, infocom not events'));
+    const [block, ...more] = namedCard(h);
+    expect(more).toEqual([]);
+    expect(block).toContain('It is still waiting for their press.');
+    expect(block).toContain('it means this one, not an older card');
+    expect(block).toContain('<card>\nAdd to the people register\n\nTimur Aliev\nName: Timur Aliev\nCountry: DE\nTeam: Events\nRole: Volunteer\n</card>');
+    expect(block).not.toContain('Nodira');
+  });
+
+  it('names a pressed card as done, and no card for a message that corrects nothing', async () => {
+    const h = await createHarness();
+    const card = await propose(h, 'add Timur Aliev to the people register: de, team events, role volunteer', 'update_person', { name: 'Timur Aliev', country: 'DE', team: 'Events', role: 'Volunteer' });
+    await h.press(TG.amina, card, DO_IT);
+    h.model.script(text('ok'));
+    await h.send(privateText(TG.amina, 'when is the next gala?'));
+    expect(namedCard(h)).toEqual([]);
+    h.model.script(text('ok'));
+    await h.send(privateText(TG.amina, 'no, infocom not events'));
+    expect(namedCard(h)).toEqual([expect.stringContaining('They pressed it, so the change is made.')]);
+  });
+
   it('keeps two unrelated cards alive', async () => {
     const h = await createHarness();
     await propose(h, 'add Zilola Karimova to events', 'update_person', { name: 'Zilola Karimova', team: 'Events' });

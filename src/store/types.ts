@@ -185,6 +185,9 @@ export interface ChatMessageRecord {
   answer?: ChatAnswerOf;
   /** Set by `searchChatMessages`: the row is one of the bot's own answers (the stored bot flag, not the sender name). Writes ignore it. */
   bot?: boolean;
+  /** Set by `searchChatMessages` on a confirmation card: what became of its action, absent once that is no longer kept. Writes ignore both. */
+  card?: boolean;
+  cardState?: PendingState;
   /** Set by `getChatMessage` on the bot's own answers: the tier the answer was stored under. Writes ignore it. */
   answerTier?: 'exec' | 'member';
   /** Set by `getChatMessage` on the bot's own answers: the answer's access rank, null on a row written before ranks. Writes ignore it. */
