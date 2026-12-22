@@ -230,6 +230,16 @@ export const PATCH_NOTES: readonly PatchNote[] = [
       'Rais now listens to voice messages up to 10 MB.',
     ],
   },
+  {
+    id: '2026-12-22-1',
+    version: '0.18',
+    date: '2026-12-22',
+    title: 'Use a Meet link you already have',
+    items: [
+      'Reply to a posted Google Meet link and ask Rais to put it in the calendar: the invitation leads to that room, not a new one.',
+      "The room's host decides who gets in.",
+    ],
+  },
 ];
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] as const;

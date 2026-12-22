@@ -9,7 +9,8 @@ import { memberToolList, officerToolList, toolList } from '../../src/tools/defin
 import { text, tool } from '../helpers/fakeModel';
 import { ACCOUNT_EMAIL, ADMIN_ID, FakeGoogle, FULL_SCOPE, testSettings } from '../helpers/fakeGoogle';
 import { createHarness, GROUP_ID, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
-import { BOT_MENTION, groupText, privateText, user } from '../helpers/telegram';
+import { RECENT_MESSAGES } from '../../src/memory/constants';
+import { BOT_INFO, BOT_MENTION, groupChat, groupText, privateText, user } from '../helpers/telegram';
 import type { RegisterCountry } from '../../src/store/types';
 import type { MemoryStore } from '../helpers/memoryStore';
 
@@ -1267,5 +1268,243 @@ describe('invitees by name', () => {
 
     const logs = r.h.logs.join('\n');
     for (const secret of ['Lola', 'Karimova', 'Nazarova', 'Timur', 'example.org']) expect(logs).not.toContain(secret);
+  });
+});
+
+describe('a meeting in a Meet room that already exists', () => {
+  const POSTED = 'https://meet.google.com/qrs-tuvw-xyz';
+  const HOST_NOTE = "The room's host decides who gets in.";
+  const NOT_SEEN = 'That Meet link is not in any message here that can be read. Ask the person to paste the link. Nothing was scheduled.';
+  const NOT_MEET = 'Only a Google Meet link such as https://meet.google.com/abc-defg-hij can be used for a meeting. Nothing was scheduled.';
+  const WITH_LINK = { title: 'Ops call', start: START, meet_link: POSTED };
+  const EVENTS = `${CALENDAR_API_BASE}/calendars/primary/events`;
+  const inserted = (google: FakeGoogle): Record<string, unknown> => JSON.parse(callsTo(google, 'POST', EVENTS)[0]!.rawBody!) as Record<string, unknown>;
+  const DAY = 24 * 60 * 60 * 1000;
+
+  /** Another person's message in a group, stored before the next request. */
+  async function posted(h: Harness, chatId: number, message: string): Promise<void> {
+    await h.send(groupText(TG.amina, chatId, message));
+  }
+
+  /** `who` asks in the group with `words`; the model makes the scripted tool calls. Returns the last tool result. */
+  async function askWith(h: Harness, words: string, calls: [string, unknown][], who: Who = TG.bek) {
+    h.model.script(...calls.map(([name, input]) => tool(name, input)), text('Done.'));
+    await h.send(groupText(who, GROUP_ID, `${BOT_MENTION} ${words}`));
+    return h.model.toolResults(h.model.requests.length - 1).at(-1)!;
+  }
+
+  it('runs the story: a reply to a posted link ends in an invitation to that room and an answer that gives it', async () => {
+    const { h, google } = await rig();
+    h.now.value = new Date('2026-12-22T09:00:00.000Z');
+    for (const [name, telegramId, email] of [['Amina', TG.amina.id, 'amina@example.org'], ['Bek', TG.bek.id, 'bek@example.org']] as const) {
+      expect(await h.rawStore.insertRegisterPerson({ name, source: 'people', now: h.now.value, telegramId, email })).not.toBeNull();
+      await h.rawStore.recordGroupMembership({ chatId: GROUP_ID, telegramId, status: 'member', source: 'import', at: h.now.value, allowNewPerson: false });
+    }
+    h.model.script(tool('create_meeting', { title: 'Ops call', start: '2026-12-25T19:00:00+01:00', meet_link: POSTED, invitees: ['chat:this'] }), text('Done.'));
+    await h.send(
+      groupText(TG.bek, GROUP_ID, `${BOT_MENTION} put this in the calendar for 7 pm and invite the ops team`, {
+        reply_to_message: { message_id: 4100, date: 1_797_900_000, chat: groupChat(GROUP_ID), from: TG.amina, text: `Call on the 25th: ${POSTED}?authuser=0` },
+      }),
+    );
+
+    const card = h.tg.cardsIn(GROUP_ID).at(-1)!;
+    expect(card.text).toBe(`Schedule a meeting\n\nOps call\n2026-12-25 19:00 Berlin time · 60 minutes\nInvitees: Amina, Bek\nMeet link: ${POSTED}\n${HOST_NOTE}`);
+    expect(google.calls).toEqual([]);
+    await h.press(TG.bek, card, DO_IT);
+
+    const [row] = await upcoming(h);
+    expect(inserted(google)).toEqual({
+      id: row!.eventId,
+      summary: 'Ops call',
+      description: POSTED,
+      location: POSTED,
+      start: { dateTime: '2026-12-25T18:00:00.000Z' },
+      end: { dateTime: '2026-12-25T19:00:00.000Z' },
+      attendees: [{ email: 'amina@example.org' }, { email: 'bek@example.org' }],
+      ...GUEST_LIMITS,
+    });
+    expect(callsTo(google, 'POST', EVENTS)[0]!.url).toBe(`${EVENTS}?sendUpdates=all`);
+    expect(row!.meetLink).toBe(POSTED);
+    expect(h.tg.visible(GROUP_ID).at(-1)!.text).toBe(`Meeting scheduled: "Ops call".\nMeet link: ${POSTED}`);
+    expect(h.tg.visible(GROUP_ID).at(-1)!.buttons.map((b) => [b.text, b.url])).toEqual([['Open Meet', POSTED]]);
+  });
+
+  it('accepts a link written in the asker\'s own message, without https and with a query', async () => {
+    const { h } = await rig();
+    const result = await askWith(h, 'schedule meet.google.com/qrs-tuvw-xyz?pli=1 tomorrow', [['create_meeting', { ...WITH_LINK, meet_link: 'meet.google.com/qrs-tuvw-xyz?pli=1' }]]);
+    expect(parsed(result).status).toBe('awaiting_confirmation');
+    expect(h.tg.cardsIn(GROUP_ID).at(-1)!.text).toContain(`Meet link: ${POSTED}\n`);
+  });
+
+  it('accepts a link from an earlier message of this chat in the recent window', async () => {
+    const { h } = await rig();
+    await posted(h, GROUP_ID, `room for Friday: ${POSTED}.`);
+    const result = await askWith(h, 'schedule it', [['create_meeting', WITH_LINK]]);
+    expect(parsed(result).status).toBe('awaiting_confirmation');
+  });
+
+  it('accepts a link from the older part of the window once its brief is in the context', async () => {
+    const { h } = await rig();
+    await posted(h, GROUP_ID, `room for Friday: ${POSTED}`);
+    for (let n = 0; n < RECENT_MESSAGES; n += 1) {
+      h.now.value = new Date(h.now.value.getTime() + 1000);
+      await posted(h, GROUP_ID, `note ${n}`);
+    }
+    h.model.script(text('Amina posted a room.'), tool('create_meeting', WITH_LINK), text('Done.'));
+    await h.send(groupText(TG.bek, GROUP_ID, `${BOT_MENTION} go`));
+    expect(parsed(h.model.toolResults(h.model.requests.length - 1).at(-1)!).status).toBe('awaiting_confirmation');
+  });
+
+  it('accepts a link from a message of this chat that the automatic recall put in the context', async () => {
+    const { h } = await rig();
+    await posted(h, GROUP_ID, `sponsors planning room ${POSTED}`);
+    h.now.value = new Date(h.now.value.getTime() + 40 * DAY);
+    const result = await askWith(h, 'schedule the sponsors planning room', [['create_meeting', { ...WITH_LINK, start: '2026-12-25T10:00:00+01:00' }]]);
+    expect(parsed(result).status).toBe('awaiting_confirmation');
+  });
+
+  it.each([
+    ['search_chat_memory', [['search_chat_memory', { query: 'sponsors' }]]],
+    ['ask_chat_history', [['ask_chat_history', { question: 'which room is for sponsors?', range: 'deep' }]]],
+  ] as [string, [string, unknown][]][])('accepts a link from a message of this chat that %s read', async (name, lookup) => {
+    const { h } = await rig();
+    await posted(h, GROUP_ID, `sponsors ${POSTED}`);
+    h.now.value = new Date(h.now.value.getTime() + 40 * DAY);
+    const calls = lookup.map(([toolName, input]) => tool(toolName, input));
+    const history = name === 'ask_chat_history' ? [text('The sponsors room.')] : [];
+    h.model.script(...calls, ...history, tool('create_meeting', { ...WITH_LINK, start: '2026-12-25T10:00:00+01:00' }), text('Done.'));
+    await h.send(groupText(TG.bek, GROUP_ID, `${BOT_MENTION} go`));
+    expect(parsed(h.model.toolResults(h.model.requests.length - 1).at(-1)!).status).toBe('awaiting_confirmation');
+  });
+
+  it('refuses a link that stands in no message, and asks for it to be pasted', async () => {
+    const { h, google } = await rig();
+    await posted(h, GROUP_ID, `room: ${POSTED}`);
+    const result = await askWith(h, 'schedule a call', [['create_meeting', { ...WITH_LINK, meet_link: 'https://meet.google.com/aaa-bbbb-ccc' }]]);
+    expect(parsed(result).error).toBe(NOT_SEEN);
+    expect(h.tg.cardsIn(GROUP_ID)).toEqual([]);
+    expect(google.calls).toEqual([]);
+  });
+
+  it('refuses a link only another chat holds, even when the recall shows that message', async () => {
+    const { h } = await rig();
+    await posted(h, UK_LEADERS, `sponsors planning room ${POSTED}`);
+    h.model.script(tool('create_meeting', WITH_LINK), text('Done.'));
+    await h.send(privateText(TG.amina, 'schedule the sponsors planning room'));
+    expect(JSON.stringify(h.model.requests.at(-2)!.messages)).toContain(POSTED);
+    expect(parsed(h.model.toolResults(h.model.requests.length - 1)[0]!).error).toBe(NOT_SEEN);
+  });
+
+  it('refuses a link that only a message of Rais holds, replied to or in the window', async () => {
+    const { h } = await rig();
+    h.model.script(text(`Use ${POSTED}`));
+    await h.send(groupText(TG.bek, GROUP_ID, `${BOT_MENTION} which room?`));
+    h.model.script(tool('create_meeting', WITH_LINK), text('Done.'));
+    await h.send(
+      groupText(TG.bek, GROUP_ID, `${BOT_MENTION} schedule that`, {
+        reply_to_message: { message_id: 4200, date: 1_794_000_000, chat: groupChat(GROUP_ID), from: BOT_INFO, text: `Use ${POSTED}` },
+      }),
+    );
+    expect(parsed(h.model.toolResults(h.model.requests.length - 1)[0]!).error).toBe(NOT_SEEN);
+  });
+
+  it.each([
+    'https://zoom.us/j/123456789',
+    'https://meet.google.com/lookup/qrs-tuvw-xyz',
+    'https://meet.google.com/qrs-tuvw-xyz/extra',
+    'https://evil.example/meet.google.com/qrs-tuvw-xyz',
+    'https://meet.google.com.evil.example/qrs-tuvw-xyz',
+    'https://teams.microsoft.com/l/meetup-join/1',
+  ])('refuses %s as not a Google Meet link, though a message holds it', async (link) => {
+    const { h } = await rig();
+    const result = await askWith(h, `schedule ${link}`, [['create_meeting', { ...WITH_LINK, meet_link: link }]]);
+    expect(parsed(result).error).toBe(NOT_MEET);
+    expect(h.tg.cardsIn(GROUP_ID)).toEqual([]);
+  });
+
+  /** A confirmed meeting of TG.member in the posted room, asked in private. */
+  async function inRoom(r: Rig, over: Record<string, unknown> = {}) {
+    r.h.model.script(tool('create_meeting', { title: 'Ops call', start: START, meet_link: POSTED, invitees: ['anna@example.com'], ...over }), text('Done.'));
+    await r.h.send(privateText(TG.member, `use ${POSTED}`));
+    await r.h.press(TG.member, lastCard(r.h, TG.member), DO_IT);
+    return (await upcoming(r.h))[0]!;
+  }
+
+  it('leaves who may join as it is and puts the link first in the description, before the given text', async () => {
+    const r = await rig();
+    await inRoom(r, { description: 'Agenda: budget' });
+    expect(inserted(r.google)).toMatchObject({ location: POSTED, description: `${POSTED}\nAgenda: budget` });
+    expect(inserted(r.google)).not.toHaveProperty('conferenceData');
+    expect(callsTo(r.google, 'GET', MEET_API_BASE)).toEqual([]);
+    expect(callsTo(r.google, 'PATCH', MEET_API_BASE)).toEqual([]);
+    expect(lastText(r.h, TG.member)).toBe(`Meeting scheduled: "Ops call".\nMeet link: ${POSTED}`);
+  });
+
+  it('lists, changes and cancels it by its short id, and a change keeps the location and the description line', async () => {
+    const r = await rig();
+    const row = await inRoom(r, { description: 'Agenda' });
+    const short = row.id.slice(0, 8);
+
+    const listed = parsed(await ask(r.h, TG.member, 'list_meetings', {}));
+    expect(listed.meetings).toEqual([{ id: short, title: 'Ops call', start: '2026-11-09 10:00', minutes: 60, invitees: 1, meetLink: POSTED }]);
+
+    await ask(r.h, TG.member, 'update_meeting', { meeting: short, title: 'Ops sync', start: '2026-11-10T10:00:00+01:00' });
+    await r.h.press(TG.member, lastCard(r.h, TG.member), DO_IT);
+    expect(r.google.events.get(row.eventId)).toMatchObject({ summary: 'Ops sync', start: { dateTime: '2026-11-10T09:00:00.000Z' }, location: POSTED, description: `${POSTED}\nAgenda` });
+    expect((await stored(r.h, row.id))!.meetLink).toBe(POSTED);
+
+    await ask(r.h, TG.member, 'cancel_meeting', { meeting: short });
+    await r.h.press(TG.member, lastCard(r.h, TG.member), DO_IT);
+    expect(r.google.deletedEvents).toEqual([row.eventId]);
+    expect((await stored(r.h, row.id))!.state).toBe('cancelled');
+  });
+
+  it('removes the event again when the answer to the insert is lost', async () => {
+    const r = await rig();
+    r.google.loseNextInsertAnswer = true;
+    r.h.model.script(tool('create_meeting', WITH_LINK), text('Done.'));
+    await r.h.send(privateText(TG.member, `use ${POSTED}`));
+    await r.h.press(TG.member, lastCard(r.h, TG.member), DO_IT);
+    expect(r.google.deletedEvents).toHaveLength(1);
+    expect(r.google.events.size).toBe(0);
+    expect(await upcoming(r.h)).toEqual([]);
+  });
+
+  it('keeps the card\'s checks: access is read again at the press and a member\'s daily limit counts it', async () => {
+    const r = await rig();
+    r.h.model.script(tool('create_meeting', WITH_LINK), text('Done.'));
+    await r.h.send(privateText(TG.member, `use ${POSTED}`));
+    r.h.tg.setStatus(DE_MEMBERS, TG.member.id, 'left');
+    await r.h.press(TG.member, lastCard(r.h, TG.member), DO_IT);
+    expect(r.google.calls).toEqual([]);
+
+    r.h.tg.setStatus(DE_MEMBERS, TG.member.id, 'member');
+    for (let n = 0; n < 4; n += 1) await schedule(r, TG.member, { title: `Meeting ${n}` });
+    await inRoomAgain(r);
+    const sixth = await ask(r.h, TG.member, 'create_meeting', { title: 'Sixth', start: START });
+    expect(parsed(sixth).error).toContain('already scheduled 5 meetings today');
+  });
+
+  /** A fifth meeting of the day, in the posted room. */
+  async function inRoomAgain(r: Rig): Promise<void> {
+    r.h.model.script(tool('create_meeting', WITH_LINK), text('Done.'));
+    await r.h.send(privateText(TG.member, `use ${POSTED}`));
+    await r.h.press(TG.member, lastCard(r.h, TG.member), DO_IT);
+    expect(await createdBy(r.h, TG.member)).toBe(5);
+  }
+
+  it('runs a card posted by the previous build, which holds no link, with a new room', async () => {
+    const r = await rig();
+    await ask(r.h, TG.member, 'create_meeting', { title: 'Planning', start: START });
+    await rewritePendingCard(r.h, () => ({ kind: 'meeting_create', askerName: 'A member', title: 'Planning', description: null, startAt: START_INSTANT, durationMin: 60, invitees: [] }));
+    await r.h.press(TG.member, lastCard(r.h, TG.member), DO_IT);
+    expect(inserted(r.google)).toHaveProperty('conferenceData');
+    expect((await upcoming(r.h))[0]!.meetLink).toBe(MEET_LINK);
+  });
+
+  it('runs no stored card whose link is not in the Meet form', () => {
+    const card = { kind: 'meeting_create', askerName: 'A member', title: 'Planning', description: null, startAt: START_INSTANT, durationMin: 60, invitees: [] };
+    expect(payloadSchema.safeParse({ ...card, meetLink: POSTED }).success).toBe(true);
+    expect(payloadSchema.safeParse({ ...card, meetLink: 'https://zoom.us/j/1' }).success).toBe(false);
   });
 });

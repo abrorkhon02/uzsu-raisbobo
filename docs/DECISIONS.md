@@ -419,3 +419,10 @@ Why: owner, 2026-12-22, "if we don't have information about the user, newcomer, 
 Storage: what a person types about themselves is kept apart from the register. The Linear sync links accounts by the register's email and roles are matched by the register's name, so a typed value there could widen access.
 Status: in progress.
 Overrules: D-054 for people already in the register.
+
+### D-057 2026-12-22 A meeting can use a Meet link that already exists
+
+Decision: Rais accepts an existing Google Meet link when scheduling a meeting instead of always creating a new one. The link comes from a message people wrote, never from the model. Rais creates no conference for it and does not change who may join.
+Why: owner's idea of 21 December, "accept an existing Google Meet link when scheduling a meeting instead of always creating a new one". A second link puts people in two rooms.
+Status: built, not deployed.
+Overrules: none.
