@@ -1051,11 +1051,6 @@ export class PrismaStore extends PrismaReminderStore implements Store {
     return claimed === 1;
   }
 
-  async submittedDetails(telegramIds: readonly number[]): Promise<Set<number>> {
-    const rows = await this.prisma.memberDetails.findMany({ where: { telegramId: { in: telegramIds.map((id) => BigInt(id)) } }, select: { telegramId: true } });
-    return new Set(rows.map((row) => Number(row.telegramId)));
-  }
-
   async detailsStanding(telegramId: number): Promise<DetailsStanding> {
     const [submitted, register] = await Promise.all([
       this.prisma.memberDetails.count({ where: { telegramId: BigInt(telegramId) } }),

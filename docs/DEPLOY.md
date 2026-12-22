@@ -328,6 +328,12 @@ server {
         proxy_pass http://127.0.0.1:3390;
         proxy_read_timeout 120s;
     }
+    location /api/details/ {
+        limit_except POST { deny all; }
+        client_max_body_size 16k;
+        proxy_pass http://127.0.0.1:3390;
+        proxy_read_timeout 20s;
+    }
     location /oauth/ {
         access_log off;
         error_log /dev/null crit;
@@ -345,11 +351,15 @@ server {
 }
 ```
 
-The answer pages and the Mini App chat post their Telegram sign-in to `/api/answers/` and `/api/chat/`; nothing else accepts a POST. `/api/chat/send` waits for the model, so it alone gets 120 seconds. The bot keys its request limit on `X-Real-IP`, which nginx sets from the connecting address and overwrites whatever the client sent.
+The answer pages, the Mini App chat and the details form post their Telegram sign-in to `/api/answers/`, `/api/chat/` and `/api/details/`; nothing else accepts a POST. `/api/chat/send` waits for the model, so it alone gets 120 seconds. The bot keys its request limit on `X-Real-IP`, which nginx sets from the connecting address and overwrites whatever the client sent.
 
 ### Mini App registration
 
 The answer pages and the chat open as a Telegram Mini App. In BotFather, send `/newapp`, pick the Rais bot, and give: title `Rais`, a one-line description, a 640x360 photo, no GIF, the web app URL `https://rais.studentsunion.uz/app`, and a short name (production uses `rais`). Set the same short name as `RAIS_WEBAPP_SHORTNAME` in the server `.env`, with `RAIS_PAGES_ORIGIN=https://rais.studentsunion.uz`, then restart the bot. Without the short name, a group gets the standard in-chat reply, details cut at the usual tier limits, and no page; private chats still open pages.
+
+The details form needs both `RAIS_PAGES_ORIGIN` and `RAIS_WEBAPP_SHORTNAME`; without either, nobody is asked for details, no note or welcome is sent and the two details tools are not offered. Its page is `/app/details`, and nginx needs the `location /api/details/` block above.
+
+The one post that asks the existing members of a group for their details is run per group, from the app directory: `npm run details:post -- <group chat id>` prints what would be sent and to which group, and the same command with `--send` sends it. It builds first and reads `.env`.
 
 Access and error logging are off for `/oauth/`, and the plain-HTTP redirect logs nothing and always goes to the site root, dropping the path and query string: the path is never copied into the `Location` header, so an encoded line break cannot inject a header, and OAuth query strings carry the one-time start secret, the authorization code and the state.
 

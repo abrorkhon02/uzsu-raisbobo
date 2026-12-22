@@ -892,10 +892,6 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     return Promise.resolve(true);
   }
 
-  submittedDetails(telegramIds: readonly number[]): Promise<Set<number>> {
-    return Promise.resolve(new Set(telegramIds.filter((id) => this.memberDetails.has(id))));
-  }
-
   detailsStanding(telegramId: number): Promise<DetailsStanding> {
     const row = [...this.register.values()].find((entry) => entry.telegramId === telegramId);
     return Promise.resolve({

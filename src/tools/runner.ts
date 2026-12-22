@@ -1577,8 +1577,8 @@ export class ToolRunner {
     const groups = await Promise.all(
       chatIds.map(async (chatId) => {
         const members = memberships.filter((row) => row.chatId === chatId && row.status === 'member').map((row) => row.telegramId);
-        const submitted = await store.submittedDetails(members);
-        const missing = members.filter((id) => !submitted.has(id));
+        const forms = await formsOf(store, members);
+        const missing = members.filter((id) => !forms.has(id));
         const known = missing.flatMap((id) => names.get(id) ?? []).sort((a, b) => a.localeCompare(b));
         const unnamed = missing.length - known.length;
         return {

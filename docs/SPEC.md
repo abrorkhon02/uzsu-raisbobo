@@ -1284,7 +1284,7 @@ Prisma models (message content only in `ChatMessage` and `SavedFact`, see
 - `RegisterPerson` (table `register_people`, see "Access") also carries
   `before_details`, true only for the entries that existed when the details form
   went live, and `details_note_at`, the time of the last note asking for missing
-  details (not written yet).
+  details.
 - `MailCursor`: mailbox label (primary key), IMAP `UIDVALIDITY`, the last uid
   passed, `failedUids` (owed uids with their counts of witnessed failures) and
   `owedAfter` (where the owed round-robin resumes), so the next watch run
@@ -1387,7 +1387,7 @@ rule is asked after admission and never grants or changes access.
   form went live (`register_people.before_details`). Nothing is answered before
   the form: no model call, no file download, no transcription, no quota used.
 - `missing`: an earlier register entry, no submitted form, and no email or no
-  role. Answered as usual. The note that asks for the rest is not built yet.
+  role. Answered as usual, followed now and then by the note below.
 - `none`: a submitted form, or an earlier entry with both email and role.
 
 A store failure gives no answer.
@@ -1410,20 +1410,64 @@ minutes; a request that did not go out does not count.
 people (the oldest is dropped), in memory only and gone after a restart. Saving
 the form resumes it once, with a fresh admission and the usual quotas, in the
 chat and topic it was asked in; without access by then nothing is answered. A
-held `/tasks` asks Telegram again for the exec status. The routes that save the
-form are not built yet.
+held `/tasks` asks Telegram again for the exec status.
 
 **Web chat.** A send answers `409` with `{"state":"details"}`, and nothing is
 stored, asked or counted; the same client id works after the form. A caller
 without access, or without the rank of the page a follow-up names, gets the
 usual `403`.
 
+**Routes.** The form is the Mini App page `/app/details`. It posts to
+`/api/details/get` and `/api/details/save`, both signed by Telegram `initData`,
+with the web chat's limits and refusals; only a person with a tier passes. `get`
+fills the form with what the person typed before, else with their register entry
+(an entry tied to the account by its username alone keeps its email back).
+`save` takes name and position (2 to 64 printable characters, no `@`) and one
+email, answers `422` with the fields that do not pass, and resumes the held
+question.
+
+**The note.** After a delivered model answer in Telegram, a person whose need is
+`missing` gets one separate message with a "Complete your details" button, at
+most once in three days over all chats, with the texts taken in turn. It is
+claimed in one database step before the send. No note follows a refusal, a
+limit, a failed or silent turn, a fixed line (those of a code question and a
+withheld code answer included), a web chat answer, `/brief` or `/tasks`. A note
+that cannot be sent is logged and changes nothing.
+
+**Welcome.** A join of a known team group (kind `exec`; never a members group)
+is greeted with "Welcome, <first name>, tell us who you are." and the button,
+once ten seconds pass without a further join, all joiners in one message of at
+most 50 names. Bots, people without a tier, people who need nothing and people
+who left meanwhile are left out. The two update types Telegram sends for one
+join count once. A restart greets nobody already there; a shutdown greets at
+once whoever still waits.
+
+**Tools.** `open_my_details` (every tier) sends "Here are your details." with a
+"Your details" button to the asker, where they asked. `list_missing_details`
+(execs, checked against Telegram at the call) names the members without a
+submitted form of the group named, or of every group the asker is in now; names
+only, members without a register entry are counted. Neither tool is offered
+while the rule is off.
+
+**Invitations and people lookup.** Meeting invitees, `find_people` and chat
+rosters show and invite a person by what they typed, before what the register
+holds. A typed name only adds a candidate and never outranks a register name,
+and a role holder found by name alone is taken from the register.
+
+**Post to existing members.** `npm run details:post -- <group chat id> [--send]`
+posts "Add your details so meeting invites reach you." with the button into one
+group of the access register. Without `--send` it only prints the group, the
+text and the link.
+
 **Separation.** What a person types stays in `member_details`. It never reaches
 `register_people`, the Linear matching, the Structure roles or a tier: it is a
 claim, not a proof. Two people may give the same email and are never merged.
 
 **Logs.** `details_off`, `details_required` (state `asked`, `quiet` or
-`unsent`) and `details_resumed`; never a name, id, email or question text.
+`unsent`), `details_resumed`, `details_note` (state), `details_welcome` (state
+and count) and `details_request` (action, status and the Telegram id of the
+sign-in); failures as `details_note_failed` and `details_welcome_failed` with the
+error class. Never a name, email, position or question text.
 
 ## Morning brief
 

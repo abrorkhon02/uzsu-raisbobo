@@ -135,10 +135,11 @@ describe('the claim of the note about missing details', () => {
     expect(await claim(THREE_DAYS)).toBe(true);
   });
 
-  it('says which of some people submitted the form', async () => {
+  it('lists the forms of the named people only', async () => {
     await store.saveMemberDetails({ ...TYPED, telegramId: ID, now: FIRST });
+    await store.saveMemberDetails({ ...TYPED, telegramId: 23, now: FIRST });
 
-    expect(await store.submittedDetails([ID, 22])).toEqual(new Set([ID]));
+    expect((await store.listMemberDetails({ telegramIds: [ID, 22] })).map((form) => form.telegramId)).toEqual([ID]);
   });
 });
 

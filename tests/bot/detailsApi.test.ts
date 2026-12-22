@@ -109,21 +109,24 @@ describe('saving the details form', () => {
     expect(await h.rawStore.findRegisterPersonByContact({ telegramId: MEMBER.id })).toMatchObject({ name: 'Lola N.', email: null, role: null });
   });
 
-  it('answers the question that waited for the form and says so once', async () => {
+  it('takes a newcomer from the request to one answer in Telegram, and answers the next question directly', async () => {
     const started = await start();
     const { h } = started;
     await h.send(privateText(MEMBER, 'how much is membership?'));
+    expect(h.tg.textsTo(MEMBER.id)).toEqual(["Add your details and I'll answer that."]);
     expect(h.model.requests).toHaveLength(0);
-    h.model.script(text('Membership costs 20 EUR a year.'));
+    h.model.script(text('Membership costs 20 EUR a year.'), text('Since 2017.'));
 
     const first = await save(started);
     await h.app.idle();
     const second = await save(started);
+    await h.app.idle();
+    await h.send(privateText(MEMBER, 'since when does UzSU exist?'));
 
     expect(outcome(first)).toEqual([200, { state: 'saved', waiting: true }]);
     expect(outcome(second)).toEqual([200, { state: 'saved', waiting: false }]);
-    expect(h.tg.visible(MEMBER.id).at(-1)!.text).toContain('Membership costs 20 EUR a year.');
-    expect(h.model.requests).toHaveLength(1);
+    expect(h.tg.textsTo(MEMBER.id)).toEqual(["Add your details and I'll answer that.", 'Membership costs 20 EUR a year.', 'Since 2017.']);
+    expect(h.model.requests).toHaveLength(2);
   });
 
   it('names every field that does not pass and stores nothing', async () => {

@@ -1047,8 +1047,6 @@ export interface Store extends ReminderStore {
    * not after `notAfter`. Of two claims at once one is true.
    */
   claimDetailsNote(telegramId: number, now: Date, notAfter: Date): Promise<boolean>;
-  /** Which of these people submitted the details form. */
-  submittedDetails(telegramIds: readonly number[]): Promise<Set<number>>;
   /** Entries whose name equals `name` ignoring case and surrounding spaces (lower(btrim(name))), the register's name rule. */
   findRegisterPeopleByName(name: string): Promise<RegisterPerson[]>;
   /**

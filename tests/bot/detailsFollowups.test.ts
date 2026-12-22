@@ -4,6 +4,7 @@ import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import type { AccessRegister } from '../../src/accessRegister';
 import { answerTurn } from '../../src/bot/answerTurn';
 import type { BriefProvider } from '../../src/brief/types';
+import { CODE_BUSY_NOTICE, CODE_EMPTY_NOTICE, CODE_FAILED_NOTICE, CODE_LIMIT_NOTICE, CODE_WITHHELD_NOTICE, MAX_CODE_CALLS_PER_DAY } from '../../src/code/agent';
 import { MemoryStore } from '../helpers/memoryStore';
 import { message, text, tool } from '../helpers/fakeModel';
 import { createHarness, GROUP_ID, submitDetails, testPrisma, TG, usingPrisma, type Harness, type HarnessOptions } from '../helpers/harness';
@@ -66,6 +67,12 @@ async function registerRow(h: Harness, id: number, fields: { name?: string; emai
   if (!knownBefore) return;
   if (h.rawStore instanceof MemoryStore) h.rawStore.beforeDetails.add(row!.id);
   else await testPrisma().registerPerson.update({ where: { id: row!.id }, data: { beforeDetails: true } });
+}
+
+/** Takes the email out of a register entry, so the person has something to tell again. */
+async function forgetEmail(h: Harness, id: number): Promise<void> {
+  if (h.rawStore instanceof MemoryStore) [...h.rawStore.register.values()].find((person) => person.telegramId === id)!.email = null;
+  else await testPrisma().registerPerson.update({ where: { telegramId: BigInt(id) }, data: { email: null } });
 }
 
 const later = (h: Harness, ms: number): void => {
@@ -172,33 +179,97 @@ describe('the note about missing details', () => {
   it('does not follow the line about the daily limit', async () => {
     const h = await bot({ register: { ...register, members: { dailyRequests: 1, maxAnswerTokens: 400 } } });
     await registerRow(h, TG.member.id);
-    h.model.script(text('One.'));
-    await h.send(privateText(TG.member, 'one?'));
-    later(h, 3 * DAY);
-    await h.send(privateText(TG.member, 'two?'));
-    const before = h.tg.textsTo(TG.member.id).length;
+    await h.rawStore.takeMemberRequest(TG.member.id, '2026-11-08', 1);
 
-    await h.send(privateText(TG.member, 'three?'));
+    await h.send(privateText(TG.member, 'How much is membership?'));
 
-    expect(h.tg.textsTo(TG.member.id).slice(before)).toHaveLength(1);
-    expect(h.tg.textsTo(TG.member.id).at(-1)).not.toBe(NOTES[1]);
+    expect(h.model.requests).toHaveLength(0);
+    expect(h.tg.textsTo(TG.member.id)).toHaveLength(1);
+    expect(h.tg.textsTo(TG.member.id)).not.toContain(NOTES[0]);
   });
 
-  it('does not follow /brief', async () => {
-    const brief: BriefProvider = {
-      build: () =>
-        Promise.resolve({
-          message: { summary: 'The brief of the day.', details: [], linearUrl: null },
-          counts: { overdue: 0, dueToday: 0, stuck: 0, pulls: 0, failingCi: 0, healthDown: 0 },
-        }),
-    };
-    const h = await bot({ brief, briefTelegramId: TG.amina.id, register: { ...register, brief: [TG.amina.id] } });
+  it.each(['/brief', '/tasks'])('does not follow a model answer to %s', async (command) => {
+    const brief: BriefProvider = { build: () => Promise.reject(new Error('the asker is no recipient')) };
+    const h = await bot({ brief, briefTelegramId: TG.bek.id, register: { ...register, brief: [TG.bek.id] } });
     await registerRow(h, TG.amina.id);
+    h.model.script(text('All quiet.'));
 
-    await h.send(privateText(TG.amina, '/brief'));
+    await h.send(privateText(TG.amina, command));
 
-    expect(h.tg.textsTo(TG.amina.id)).toHaveLength(1);
-    expect(h.tg.textsTo(TG.amina.id)[0]).toContain('The brief of the day.');
+    expect(h.tg.textsTo(TG.amina.id)).toEqual(['All quiet.']);
+  });
+
+  const scanCode = (): HarnessOptions['code'] => ({
+    source: {
+      tree: () => Promise.resolve({ paths: ['src/scan.ts'], truncated: false }),
+      read: () => Promise.resolve({ text: 'export function scan() {}', fromLine: 1, toLine: 1, totalLines: 1, truncated: false }),
+      search: () => Promise.resolve({ hits: [], fallback: false }),
+      recent: () => Promise.resolve([]),
+    },
+    repos: ['example-org/verifier-app'],
+  });
+  const askCode = tool('ask_code', { question: 'How does the scan work?' });
+
+  it('follows a code answer that passes', async () => {
+    const h = await bot({ code: scanCode() });
+    await registerRow(h, TG.amina.id);
+    h.model.script(askCode, text('The pass is checked at the door.'));
+
+    await h.send(privateText(TG.amina, 'how does the scan work?'));
+
+    expect(h.tg.textsTo(TG.amina.id)).toEqual(['The pass is checked at the door.', NOTES[0]]);
+  });
+
+  it.each<[string, Anthropic.Message | Error, string]>([
+    ['withheld', text('Like this:\n```\nexport function scan() {}\n```'), CODE_WITHHELD_NOTICE],
+    ['failed', new Error('down'), CODE_FAILED_NOTICE],
+    ['empty', text(''), CODE_EMPTY_NOTICE],
+  ])('does not follow a code answer that is %s', async (_name, step, shown) => {
+    const h = await bot({ code: scanCode() });
+    await registerRow(h, TG.amina.id);
+    h.model.script(askCode, step);
+
+    await h.send(privateText(TG.amina, 'how does the scan work?'));
+
+    expect(h.tg.textsTo(TG.amina.id)).toEqual([shown]);
+  });
+
+  it('does not follow the line about the day limit of code questions', async () => {
+    const h = await bot({ code: scanCode() });
+    await registerRow(h, TG.amina.id, { email: 'amina@example.org', role: 'Chair' });
+    for (let question = 0; question < MAX_CODE_CALLS_PER_DAY; question++) {
+      h.model.script(askCode, text('Answer.'));
+      await h.send(privateText(TG.amina, `code question ${question}?`));
+      later(h, 5 * 60 * 1000);
+    }
+    await forgetEmail(h, TG.amina.id);
+    h.model.script(askCode);
+    const before = h.tg.textsTo(TG.amina.id).length;
+
+    await h.send(privateText(TG.amina, 'one more code question?'));
+
+    expect(h.tg.textsTo(TG.amina.id).slice(before)).toEqual([CODE_LIMIT_NOTICE]);
+  });
+
+  it('does not follow the line about a code question that is already running', async () => {
+    const h = await bot({ code: scanCode() });
+    await registerRow(h, TG.amina.id);
+    let release = (): void => {};
+    const slow = new Promise<Anthropic.Message>((resolve) => {
+      release = () => resolve(text('The pass is checked at the door.'));
+    });
+    h.model.script(askCode, () => slow, askCode);
+
+    await h.deliver(privateText(TG.amina, 'how does the scan work?'));
+    h.app.flushBursts();
+    await vi.waitFor(() => expect(h.model.requests).toHaveLength(2));
+    await h.deliver(groupText(TG.amina, GROUP_ID, `${BOT_MENTION} and the passes?`));
+    h.app.flushBursts();
+    await vi.waitFor(() => expect(h.tg.textsTo(GROUP_ID)).toEqual([CODE_BUSY_NOTICE]));
+    release();
+    await h.app.idle();
+
+    expect(h.tg.textsTo(GROUP_ID)).toEqual([CODE_BUSY_NOTICE]);
   });
 
   it('does not follow a web chat answer', async () => {
@@ -222,7 +293,19 @@ describe('the note about missing details', () => {
     await h.send(privateText(TG.member, 'How much is membership?'));
 
     expect(h.tg.textsTo(TG.member.id)).toEqual(['Twenty euros.']);
-    expect(h.logs.join('')).toContain('"event":"details_note_failed"');
+    expect(h.logs.join('')).toContain('"msg":"details_note_failed"');
+  });
+
+  it('leaves the answer alone when the note cannot be sent, and says so in the log', async () => {
+    const h = await bot();
+    await registerRow(h, TG.member.id);
+    h.onStore('claimDetailsNote', () => h.tg.failNext('sendMessage', 400, 'Bad Request: chat not found', TG.member.id));
+    h.model.script(text('Twenty euros.'));
+
+    await h.send(privateText(TG.member, 'How much is membership?'));
+
+    expect(h.tg.textsTo(TG.member.id)).toEqual(['Twenty euros.']);
+    expect(h.logs.join('')).toContain('"event":"details_note","state":"failed"');
   });
 });
 
@@ -314,11 +397,6 @@ describe('the welcome of newcomers', () => {
       const who = newcomer(h, 3001, 'Zarina');
       return Promise.resolve([join(who), leftMemberMessage(GROUP_ID, who)]);
     }],
-    ['has no tier by the time of the greeting', (h) => {
-      const who = newcomer(h, 3001, 'Zarina');
-      h.tg.setStatus(GROUP_ID, who.id, 'left');
-      return Promise.resolve([join(who)]);
-    }],
     ['submitted the form', async (h) => {
       await submitDetails(h.rawStore, 3001);
       return [join(newcomer(h, 3001, 'Zarina'))];
@@ -341,6 +419,17 @@ describe('the welcome of newcomers', () => {
     expect(h.tg.textsTo(DE_MEMBERS)).toEqual([]);
   });
 
+  it('leaves a person without a tier by the time of the greeting out of it', async () => {
+    const h = await greeting();
+    const gone = newcomer(h, 3002, 'Timur');
+    await arrive(h, join(newcomer(h, 3001, 'Zarina')), join(gone));
+    h.tg.setStatus(GROUP_ID, gone.id, 'left');
+
+    await quiet(h);
+
+    expect(h.tg.textsTo(GROUP_ID)).toEqual(['Welcome, Zarina, tell us who you are.']);
+  });
+
   it('greets a person who is still waiting when the bot shuts down', async () => {
     const h = await greeting();
     await arrive(h, join(newcomer(h, 3001, 'Zarina')));
@@ -361,9 +450,9 @@ describe('the welcome of newcomers', () => {
 });
 
 /** The names of the tools offered in the first model request. */
-const offered = (h: Harness): string[] => h.model.requests[0]!.tools!.map((entry) => entry.name);
+const offered = (h: Harness): string[] => (h.model.requests[0]!.tools as { name: string }[]).map((entry) => entry.name);
 const systemText = (h: Harness): string => JSON.stringify(h.model.requests[0]!.system);
-const result = (h: Harness): string => String(h.model.toolResults(1)[0]!.content);
+const result = (h: Harness): string => h.model.toolResults(1)[0]!.content as string;
 
 /** Everyone of the TG accounts submitted the form, so the tools are reached. */
 async function known(options: HarnessOptions = {}): Promise<Harness> {
@@ -416,7 +505,7 @@ describe('open_my_details', () => {
     expect(offered(h)).not.toContain('open_my_details');
     expect(offered(h)).not.toContain('list_missing_details');
     expect(systemText(h)).not.toContain('open_my_details');
-    expect(result(h)).toBe('The details form is not available just now.');
+    expect(JSON.parse(result(h))).toEqual({ error: 'The details form is not available just now.' });
     expect(h.tg.textsTo(TG.amina.id)).toEqual(['Not now.']);
   });
 });
@@ -451,7 +540,7 @@ describe('list_missing_details', () => {
     const shown = await ask(h, groupText(TG.amina, GROUP_ID, `${BOT_MENTION} who has no details here?`), { chat: 'this' });
 
     expect(JSON.parse(shown)).toEqual({
-      groups: [{ chat: 'Superheroes of UzSU', missing: ['Timur Rashidov', 'Zarina Aliyeva'], not_in_register: 1 }],
+      groups: [{ chat: 'Superheroes', missing: ['Timur Rashidov', 'Zarina Aliyeva'], not_in_register: 1 }],
     });
     expect(shown).not.toContain('@');
   });
@@ -467,26 +556,33 @@ describe('list_missing_details', () => {
     expect((JSON.parse(shown) as { groups: { missing: string[] }[] }).groups.map((group) => group.missing)).toEqual([['Timur Rashidov', 'Zarina Aliyeva']]);
   });
 
-  it('refuses a group the asker is not in', async () => {
+  it.each<[string, boolean]>([
+    ['was never seen in', false],
+    ['has since left', true],
+  ])('refuses a group the asker %s', async (_name, stored) => {
     const h = await known();
     await team(h);
+    await h.send(groupText(TG.bek, OTHER_TEAM, 'good morning', { chat: { id: OTHER_TEAM, type: 'supergroup', title: 'Night Watch' } }));
+    if (stored) await seen(h, OTHER_TEAM, TG.amina.id);
+    h.tg.setStatus(OTHER_TEAM, TG.amina.id, 'left');
 
-    const shown = await ask(h, privateText(TG.amina, 'who has no details in Nowhere?'), { chat: 'Nowhere' });
+    const shown = await ask(h, privateText(TG.amina, 'who has no details there?'), { chat: 'Night Watch' });
 
-    expect(shown).toBe('"Nowhere" is not a chat this person is in.');
+    expect(JSON.parse(shown)).toEqual({ error: '"Night Watch" is not a chat this person is in.' });
   });
 
-  it('refuses an exec who lost the status while the model worked', async () => {
+  it('shows nothing to an exec who lost the status while the model worked', async () => {
     const h = await known();
     await team(h);
     h.model.script(() => {
       h.tg.setStatus(GROUP_ID, TG.amina.id, 'left');
       return tool('list_missing_details');
-    }, text('Done.'));
+    }, text('Timur has no details.'));
 
     await h.send(privateText(TG.amina, 'who has no details?'));
 
-    expect(result(h)).toBe('Only leadership may see this.');
+    expect(h.model.requests).toHaveLength(1);
+    expect(h.tg.textsTo(TG.amina.id)).toEqual([]);
   });
 
   it('is refused to a member who asks for it anyway', async () => {

@@ -8,7 +8,7 @@ import type { BriefProvider } from '../brief/types';
 import { berlinDate, type Clock } from '../clock';
 import { assistantHelp, line, pdfTooLongLine, whatsNewPageFor } from '../copy';
 import { FILE_QUESTION, MAX_PDF_PAGES, MAX_TURN_BYTES, type AttachedFile } from '../model/files';
-import { CODE_WITHHELD_NOTICE, withholdAnswer } from '../code/agent';
+import { CODE_BUSY_NOTICE, CODE_EMPTY_NOTICE, CODE_FAILED_NOTICE, CODE_LIMIT_NOTICE, CODE_WITHHELD_NOTICE, withholdAnswer } from '../code/agent';
 import { sendHtmlPart } from '../format/deliver';
 import { askerLinkSet, withBotUsername, type LinkPolicy, type TelegramTargets } from '../format/links';
 import { splitHtml } from '../format/split';
@@ -939,6 +939,8 @@ function htmlSender(turn: Turn): (html: string) => Promise<void> {
   };
 }
 
+const CODE_FIXED_LINES: ReadonlySet<string> = new Set([CODE_WITHHELD_NOTICE, CODE_FAILED_NOTICE, CODE_EMPTY_NOTICE, CODE_BUSY_NOTICE, CODE_LIMIT_NOTICE]);
+
 /** The note about missing details that may follow a delivered model answer; a /brief or /tasks answer gets none. */
 function noteMissingDetails(turn: Turn, command: string | null): Promise<void> {
   if (command === 'brief' || command === 'tasks') return Promise.resolve();
@@ -1008,8 +1010,8 @@ function replySender(turn: Turn, tier: 'exec' | 'member'): (reply: Reply | null)
       turn.answered.push(text);
     }
     rethrow(result);
-    // A withheld code answer is a fixed notice, not the model's answer.
-    return result.state === 'complete' && !(reply.code === true && withholdAnswer(reply.text));
+    // A fixed line of a code question, or a withheld code answer, is not the model's answer.
+    return result.state === 'complete' && !(reply.code === true && (CODE_FIXED_LINES.has(reply.text) || withholdAnswer(reply.text)));
   };
 }
 
