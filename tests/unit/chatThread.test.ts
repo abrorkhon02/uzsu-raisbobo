@@ -1,0 +1,568 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { fire, type FakeElement } from '../helpers/fakeDom';
+import { flush, openPage, type Page, type Reply } from '../helpers/miniApp';
+
+// A thread in the real page: the answer it follows with its messages under it, the way in and back, and what stays.
+
+interface Row {
+  id: number;
+  role: 'user' | 'rais';
+  at: string;
+  markdown: string;
+  pageId?: string;
+}
+
+interface Told {
+  id: string;
+  kind: 'chat' | 'thread';
+  title: string;
+  at: string;
+  unread?: boolean;
+  parent?: string;
+  pageId?: string;
+  messageId?: number;
+  messages?: number;
+}
+
+const PAGE = 'p'.repeat(22);
+const OTHER = 'q'.repeat(22);
+const HISTORY = '/api/chat/history';
+const SEND = '/api/chat/send';
+const REMOVE = '/api/chat/remove';
+
+const ok = (body: unknown = {}): Reply => ({ status: 200, body });
+const row = (id: number, role: 'user' | 'rais', markdown: string, extra: Partial<Row> = {}): Row => ({ id, role, at: new Date(Date.UTC(2026, 2, 10, 9, 0, id)).toISOString(), markdown, ...extra });
+
+const answerPage = (question: string, markdown: string): Reply => ok({ question, createdAt: '2026-03-02T10:00:00.000Z', markdown });
+const venue: Told = { id: 't1', kind: 'thread', title: 'Seats', at: '2026-03-10T11:00:00.000Z', pageId: PAGE, messageId: 2, messages: 2 };
+
+/** The server: the listed conversations, the rows of each and the answer pages; a send stores its two rows. */
+function world(conversations: Told[] = [], rows: Record<string, Row[]> = {}) {
+  const server = {
+    conversations: conversations.map((item) => ({ ...item })),
+    rows: {
+      main: [row(1, 'user', 'Venue?'), row(2, 'rais', 'Hall B is booked.', { pageId: PAGE }), row(3, 'user', 'Who has the keys?'), row(4, 'rais', 'Rustam has them.')],
+      t1: [row(21, 'user', 'How many seats?'), row(22, 'rais', 'One hundred and twenty.')],
+      ...rows,
+    } as Record<string, Row[]>,
+    mark: 'm',
+    pages: { [PAGE]: answerPage('Venue meeting', 'Hall B holds 120 people.'), [OTHER]: answerPage('Catering cost', 'Lunch for 120.') } as Record<string, Reply>,
+    history: (body: Record<string, unknown>): Reply => {
+      const id = (body.conversation as string | undefined) ?? 'main';
+      const conversation = server.conversations.find((item) => item.id === id);
+      return ok({ rows: server.rows[id] ?? [], mark: server.mark, answering: false, ...(conversation === undefined ? {} : { conversation }) });
+    },
+    send: (body: Record<string, unknown>): Reply => {
+      let id = (body.conversation as string | undefined) ?? 'main';
+      let conversation: Told | undefined;
+      if (body.new === 'thread') {
+        id = 'n1';
+        conversation = { id, kind: 'thread', title: body.text as string, at: '2026-03-10T12:00:00.000Z', ...(body.conversation === undefined ? {} : { parent: body.conversation as string }), pageId: body.pageId as string, messageId: body.messageId as number, messages: 2 };
+        server.conversations = [conversation, ...server.conversations];
+      }
+      const stored = (server.rows[id] ??= []);
+      const next = 500 + stored.length;
+      stored.push(row(next, 'user', body.text as string), row(next + 1, 'rais', 'Noted.'));
+      return ok({ question: { id: next, at: stored.at(-2)!.at }, answer: { id: next + 1, at: stored.at(-1)!.at, markdown: 'Noted.' }, ...(conversation === undefined ? {} : { conversation }) });
+    },
+  };
+  const serve: Record<string, (body: Record<string, unknown>) => Reply | Promise<Reply>> = {
+    [HISTORY]: (body) => server.history(body),
+    [SEND]: (body) => server.send(body),
+    [REMOVE]: (body) => ok({ removed: [body.message] }),
+    '/api/chat/changes': () => ok({ mark: server.mark }),
+    '/api/chat/conversations': () => ok({ conversations: server.conversations }),
+    '/api/chat/delete': () => ok(),
+    '/api/chat/restore': () => ok(),
+    [`/api/answers/${PAGE}`]: () => server.pages[PAGE]!,
+    [`/api/answers/${OTHER}`]: () => server.pages[OTHER]!,
+  };
+  return Object.assign(server, { serve });
+}
+
+/** localStorage, which outlasts the page. */
+const lasting = new Map<string, string>();
+let windowListeners: Map<string, Array<() => void>>;
+
+beforeEach(() => {
+  vi.stubEnv('TZ', 'UTC');
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date('2026-03-10T12:00:00.000Z'));
+  lasting.clear();
+  windowListeners = new Map();
+  vi.stubGlobal('localStorage', {
+    getItem: (key: string) => lasting.get(key) ?? null,
+    setItem: (key: string, value: string) => lasting.set(key, value),
+    removeItem: (key: string) => lasting.delete(key),
+  });
+  vi.stubGlobal('addEventListener', (type: string, listener: () => void) => windowListeners.set(type, [...(windowListeners.get(type) ?? []), listener]));
+  vi.stubGlobal('removeEventListener', () => {});
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+});
+
+/** The page with a list 2000 px high in a window of 500, and a Telegram Back button that says whether it shows. */
+async function open(server: ReturnType<typeof world>, options: { storage?: Map<string, string> } = {}) {
+  const page = await openPage('index.html', { serve: server.serve, layout: (element) => (element.id === 'msgs' ? 2000 : undefined), ...options });
+  page.byId('msgs').clientHeight = 500;
+  const button = { shown: false };
+  Object.assign((globalThis as unknown as { Telegram: { WebApp: { BackButton: object } } }).Telegram.WebApp.BackButton, { show: () => (button.shown = true), hide: () => (button.shown = false) });
+  return Object.assign(page, { button });
+}
+
+const msgs = (page: Page): FakeElement => page.byId('msgs');
+/** The text of each message on screen, in order. */
+const shown = (page: Page): string[] =>
+  msgs(page)
+    .querySelectorAll('.me[data-id], .ai[data-id]')
+    .map((node) => node.querySelector('p')?.textContent ?? '');
+const heading = (page: Page): string | null => msgs(page).querySelector('.ans')?.querySelector('h1')?.textContent ?? null;
+const answerText = (page: Page): string | null =>
+  msgs(page).querySelector('.ans')?.querySelectorAll('p').find((node) => node.className !== 'by')?.textContent ?? null;
+const way = (page: Page): FakeElement | null => page.byId('chattl').querySelector('.way');
+const lines = (page: Page): FakeElement[] => msgs(page).querySelectorAll('.tline');
+const lineLabels = (page: Page): Array<string | null> => lines(page).map((line) => line.getAttribute('aria-label'));
+const menuTitles = (page: Page): string[] =>
+  page
+    .byId('drawer')
+    .querySelectorAll('.rt')
+    .map((node) => node.textContent);
+const bodies = (page: Page, path: string) => page.requests.filter((request) => request.path === path).map((request) => request.body as Record<string, unknown>);
+const toast = (page: Page): string | null => page.byId('toastw').querySelector('.toast')?.querySelector('span')?.textContent ?? null;
+const wait = async (ms: number): Promise<void> => {
+  await vi.advanceTimersByTimeAsync(ms);
+  await flush();
+};
+const fullAnswer = (page: Page, id: number): FakeElement => page.find('.open', page.find(`.ai[data-id="${id}"]`, msgs(page)));
+const openLine = async (page: Page): Promise<void> => {
+  await page.click(lines(page)[0]!);
+};
+const goBack = async (page: Page): Promise<void> => {
+  await page.click(way(page)!);
+};
+const ask = async (page: Page, words: string): Promise<void> => {
+  await page.type(page.byId('text'), words);
+  await page.click(page.byId('go'));
+};
+const enter = async (page: Page, element: FakeElement): Promise<void> => {
+  element.focus();
+  fire(element, 'click', { detail: 0 });
+  await flush();
+};
+/** Presses an entry of a message's More menu. */
+async function more(page: Page, id: number, action: 'thread-start' | 'delete'): Promise<void> {
+  const control = () => msgs(page).querySelector(`[data-action="${action}"][data-id="${id}"]`);
+  if (control() === null) await page.click(msgs(page).querySelector(`[data-action="more"][data-id="${id}"]`) ?? page.find(`[data-action="select"][data-id="${id}"]`, msgs(page)));
+  await page.click(control()!);
+}
+/** Opens the menu, then the popover of the row that has this title. */
+async function rowMenu(page: Page, title: string): Promise<void> {
+  await page.click(page.byId('menubtn'));
+  const rows = page.byId('drawer').querySelectorAll('.trow');
+  const at = rows.find((item) => item.querySelector('.rt')?.textContent === title)!;
+  await page.click(page.find('[data-nav="rowmenu"]', at));
+}
+const chooseRow = async (page: Page, title: string): Promise<void> => {
+  await page.click(page.byId('menubtn'));
+  const rows = page.byId('drawer').querySelectorAll('.trow');
+  await page.click(page.find('[data-nav="open"]', rows.find((item) => item.querySelector('.rt')?.textContent === title)!));
+};
+
+describe('a thread as a view in its chat', () => {
+  it('opens the full answer in place, at its top, with the way back to its chat', async () => {
+    const page = await open(world());
+
+    await page.click(fullAnswer(page, 2));
+
+    expect(heading(page)).toBe('Venue meeting');
+    expect(answerText(page)).toBe('Hall B holds 120 people.');
+    expect(msgs(page).scrollTop).toBe(0);
+    expect(way(page)!.getAttribute('aria-label')).toBe('Thread, back to Rais');
+    expect(page.byId('text').getAttribute('aria-label')).toBe('Ask a follow-up');
+    expect(page.button.shown).toBe(true);
+    expect(page.navigations).toEqual([]);
+  });
+
+  it('leaves nothing behind when a thread is opened and left without a question', async () => {
+    const page = await open(world());
+
+    await page.click(fullAnswer(page, 2));
+    await goBack(page);
+
+    expect(bodies(page, SEND)).toEqual([]);
+    expect(lines(page)).toEqual([]);
+    expect([...page.storage]).toEqual([]);
+    expect([...lasting]).toEqual([]);
+    expect(page.button.shown).toBe(false);
+    await page.click(page.byId('menubtn'));
+    expect(menuTitles(page)).toEqual([]);
+  });
+
+  it('starts the thread with the first question, under the answer and apart from the chat', async () => {
+    const page = await open(world());
+    await page.click(fullAnswer(page, 2));
+
+    await ask(page, 'Who books lunch?');
+
+    expect(bodies(page, SEND)).toMatchObject([{ new: 'thread', pageId: PAGE, messageId: 2, text: 'Who books lunch?' }]);
+    expect(heading(page)).toBe('Venue meeting');
+    expect(shown(page)).toEqual(['Who books lunch?', 'Noted.']);
+    await goBack(page);
+    expect(shown(page)).toEqual(['Venue?', 'Hall B is booked.', 'Who has the keys?', 'Rustam has them.']);
+    expect(lineLabels(page)).toEqual(['Thread, 2 messages']);
+  });
+
+  it('goes back to the place the reader left in the chat', async () => {
+    const page = await open(world([venue]));
+    msgs(page).scrollTop = 700;
+    fire(msgs(page), 'scroll');
+
+    await openLine(page);
+    expect(msgs(page).scrollTop).toBe(1500);
+    await goBack(page);
+
+    expect(msgs(page).scrollTop).toBe(700);
+  });
+
+  it('opens the same thread from its menu row and leads back to the chat', async () => {
+    const page = await open(world([venue]));
+
+    await chooseRow(page, 'Seats');
+
+    expect(heading(page)).toBe('Venue meeting');
+    expect(shown(page)).toEqual(['How many seats?', 'One hundred and twenty.']);
+    expect(way(page)!.getAttribute('aria-label')).toBe('Thread, back to Rais');
+    await goBack(page);
+    expect(way(page)).toBeNull();
+    expect(shown(page)).toEqual(['Venue?', 'Hall B is booked.', 'Who has the keys?', 'Rustam has them.']);
+  });
+
+  it('says a removed thread was removed and takes the text field away', async () => {
+    const server = world([venue]);
+    const history = server.history;
+    server.history = (body) => (body.conversation === 't1' ? { status: 410, body: { state: 'removed' } } : history(body));
+    const page = await open(server);
+
+    await openLine(page);
+
+    expect(msgs(page).querySelector('h2')?.textContent).toBe('This thread was removed');
+    expect(page.byId('composer').hidden).toBe(true);
+    await goBack(page);
+    expect(page.byId('composer').hidden).toBe(false);
+  });
+
+  it('asks a busy server again after 4 and then 8 seconds, with the answer alone until the messages come', async () => {
+    const server = world([venue]);
+    const history = server.history;
+    let busy = 2;
+    server.history = (body) => (body.conversation === 't1' && busy-- > 0 ? { status: 503, body: null } : history(body));
+    const page = await open(server);
+    const reads = () => bodies(page, HISTORY).filter((body) => body.conversation === 't1').length;
+
+    await openLine(page);
+    expect(answerText(page)).toBe('Hall B holds 120 people.');
+    expect(msgs(page).querySelector('h2')).toBeNull();
+    await wait(3999);
+    expect(reads()).toBe(1);
+    await wait(1);
+    expect(reads()).toBe(2);
+    await wait(7999);
+    expect(reads()).toBe(2);
+    await wait(1);
+
+    expect(reads()).toBe(3);
+    expect(shown(page)).toEqual(['How many seats?', 'One hundred and twenty.']);
+  });
+
+  it('gives an answer inside a thread its own thread, which leads back to the one it came from', async () => {
+    const page = await open(world([venue], { t1: [row(21, 'user', 'And the food?'), row(22, 'rais', 'Ask for a quote.', { pageId: OTHER })] }));
+    await openLine(page);
+
+    await page.click(fullAnswer(page, 22));
+
+    expect(heading(page)).toBe('Catering cost');
+    expect(way(page)!.getAttribute('aria-label')).toBe('Thread, back to Seats');
+    await goBack(page);
+    expect(heading(page)).toBe('Venue meeting');
+    expect(way(page)!.getAttribute('aria-label')).toBe('Thread, back to Rais');
+  });
+
+  it('starts a thread from the More menu of a short answer, with that answer on top', async () => {
+    const page = await open(world());
+
+    await more(page, 4, 'thread-start');
+
+    expect(answerText(page)).toBe('Rustam has them.');
+    expect(shown(page)).toEqual([]);
+    await ask(page, 'Until when?');
+    expect(bodies(page, SEND)).toMatchObject([{ new: 'thread', messageId: 4, text: 'Until when?' }]);
+    expect(bodies(page, SEND)[0]).not.toHaveProperty('pageId');
+  });
+
+  it('marks the line and the menu when a thread was answered, until it is opened', async () => {
+    const server = world([venue]);
+    const page = await open(server);
+    expect(lineLabels(page)).toEqual(['Thread, 2 messages']);
+
+    server.conversations = [{ ...venue, unread: true, messages: 4 }];
+    await page.telegram('activated');
+
+    expect(lineLabels(page)).toEqual(['Thread, 4 messages, new reply']);
+    expect(lines(page)[0]!.querySelector('.nd')).not.toBeNull();
+    expect(page.byId('menubtn').getAttribute('aria-label')).toBe('Open history, new reply');
+    server.conversations = [{ ...venue, unread: false, messages: 4 }];
+    await openLine(page);
+    await goBack(page);
+    expect(lines(page)[0]!.querySelector('.nd')).toBeNull();
+    expect(page.byId('menubtn').getAttribute('aria-label')).toBe('Open history');
+  });
+
+  it('keeps what is typed with the view it was typed in', async () => {
+    const page = await open(world([venue]));
+    await openLine(page);
+    await page.type(page.byId('text'), 'seats for guests');
+
+    await goBack(page);
+    expect(page.byId('text').value).toBe('');
+    await openLine(page);
+
+    expect(page.byId('text').value).toBe('seats for guests');
+  });
+
+  it('comes back to the thread and its text after the details form', async () => {
+    const storage = new Map<string, string>();
+    const server = world([venue]);
+    const send = server.send;
+    server.send = () => ({ status: 409, body: { state: 'details' } });
+    const first = await open(server, { storage });
+    await openLine(first);
+    await ask(first, 'Seats for speakers?');
+    expect(first.navigations).toEqual(['/app/details#tgWebAppData=TEST']);
+
+    server.send = send;
+    const next = await open(server, { storage });
+
+    expect(way(next)!.getAttribute('aria-label')).toBe('Thread, back to Rais');
+    expect(shown(next)).toEqual(['How many seats?', 'One hundred and twenty.']);
+    expect(next.byId('text').value).toBe('Seats for speakers?');
+  });
+
+  it('shows the answer again when a thread not stored yet in a chat of its own comes back after a reload', async () => {
+    const storage = new Map<string, string>();
+    const chat: Told = { id: 'c1', kind: 'chat', title: 'January', at: '2026-03-10T11:00:00.000Z' };
+    const server = world([chat], { c1: [row(11, 'user', 'Plan the events'), row(12, 'rais', 'Which one first?')] });
+    server.send = () => ({ status: 409, body: { state: 'details' } });
+    const first = await open(server, { storage });
+    await chooseRow(first, 'January');
+    await more(first, 12, 'thread-start');
+    await ask(first, 'The cheaper one?');
+
+    const next = await open(server, { storage });
+
+    expect(answerText(next)).toBe('Which one first?');
+    expect(way(next)!.getAttribute('aria-label')).toBe('Thread, back to January');
+    expect(way(next)!.querySelector('.ttl')!.textContent).toBe('Plan the events');
+    expect(next.byId('text').value).toBe('The cheaper one?');
+  });
+
+  it('takes the line off the answer at once when its thread is deleted from the menu, and Undo brings it back', async () => {
+    const page = await open(world([venue]));
+    await rowMenu(page, 'Seats');
+
+    await page.click(page.find('[data-nav="delete"]', page.byId('navpop')));
+
+    expect(toast(page)).toBe('Thread deleted');
+    expect(lines(page)).toEqual([]);
+    await page.click(page.find('[data-nav="undo"]', page.byId('toastw')));
+    expect(lineLabels(page)).toEqual(['Thread, 2 messages']);
+  });
+
+  it('keeps the keyboard on the line when its words change', async () => {
+    const server = world([venue]);
+    const page = await open(server);
+    lines(page)[0]!.focus();
+
+    server.conversations = [{ ...venue, unread: true, messages: 4 }];
+    await page.telegram('activated');
+
+    expect(lineLabels(page)).toEqual(['Thread, 4 messages, new reply']);
+    expect(page.doc.activeElement.getAttribute('aria-label')).toBe('Thread, 4 messages, new reply');
+  });
+
+  it('takes the keyboard to the way back of a thread opened with it', async () => {
+    const page = await open(world([venue]));
+
+    await enter(page, lines(page)[0]!);
+
+    expect(page.doc.activeElement.getAttribute('aria-label')).toBe('Thread, back to Rais');
+  });
+
+  it('takes the keyboard to the field of a thread just started on a short answer', async () => {
+    const page = await open(world());
+    await page.click(msgs(page).querySelector('[data-action="more"][data-id="4"]')!);
+
+    await enter(page, page.find('[data-action="thread-start"][data-id="4"]', msgs(page)));
+
+    expect(page.doc.activeElement.id).toBe('text');
+  });
+});
+
+describe('Telegram Back above a thread', () => {
+  it('closes the popover of the thread before it leaves the thread', async () => {
+    const page = await open(world([venue]));
+    await openLine(page);
+    await page.click(page.byId('thdots'));
+
+    await page.back();
+
+    expect(page.byId('navpop').querySelector('.moremenu')?.inert ?? true).toBe(true);
+    expect(way(page)).not.toBeNull();
+    await page.back();
+    expect(way(page)).toBeNull();
+    expect(page.button.shown).toBe(false);
+  });
+
+  it('closes the More menu of a message before it leaves the thread', async () => {
+    const page = await open(world([venue]));
+    await openLine(page);
+    const trigger = () => msgs(page).querySelector('[data-action="more"][data-id="22"]')!;
+    await page.click(trigger());
+    expect(trigger().getAttribute('aria-expanded')).toBe('true');
+
+    await page.back();
+
+    expect(trigger().getAttribute('aria-expanded')).toBe('false');
+    expect(way(page)).not.toBeNull();
+  });
+
+  it('ends an offer of Undo before it leaves the thread', async () => {
+    const page = await open(world([venue]));
+    await openLine(page);
+    await more(page, 21, 'delete');
+    expect(toast(page)).toBe('Message deleted');
+
+    await page.back();
+
+    expect(toast(page)).toBeNull();
+    expect(bodies(page, REMOVE)).toMatchObject([{ message: 21, conversation: 't1' }]);
+    expect(way(page)).not.toBeNull();
+  });
+
+  it('shows in the main chat while something stands above it, and closes that', async () => {
+    const page = await open(world());
+    expect(page.button.shown).toBe(false);
+    await page.click(msgs(page).querySelector('[data-action="more"][data-id="4"]')!);
+    expect(page.button.shown).toBe(true);
+    await page.back();
+    expect(page.button.shown).toBe(false);
+
+    await more(page, 3, 'delete');
+    expect(page.button.shown).toBe(true);
+    await page.back();
+
+    expect(toast(page)).toBeNull();
+    expect(page.button.shown).toBe(false);
+  });
+
+  it('cancels a rename in the menu and leaves the menu open', async () => {
+    const page = await open(world([venue]));
+    await rowMenu(page, 'Seats');
+    await page.click(page.find('[data-nav="rename"]', page.byId('navpop')));
+
+    await page.back();
+
+    expect(page.byId('drawer').querySelector('.rin')).toBeNull();
+    expect(page.byId('menubtn').getAttribute('aria-expanded')).toBe('true');
+    expect(bodies(page, '/api/chat/rename')).toEqual([]);
+  });
+
+  it('shows while a chat is renamed under its title, and cancels that', async () => {
+    const chat: Told = { id: 'c1', kind: 'chat', title: 'January', at: '2026-03-10T11:00:00.000Z' };
+    const page = await open(world([chat], { c1: [row(11, 'user', 'Plan'), row(12, 'rais', 'Done.')] }));
+    await chooseRow(page, 'January');
+    await page.click(page.find('[data-nav="titlemenu"]', page.byId('chattl')));
+    await page.click(page.find('[data-nav="rename"]', page.byId('navpop')));
+    expect(page.button.shown).toBe(true);
+
+    await page.back();
+
+    expect(page.byId('chattl').querySelector('.rin')).toBeNull();
+    expect(page.button.shown).toBe(false);
+  });
+});
+
+describe('a delete kept for the next opening', () => {
+  const kept = () => lasting.get('rais.delete') ?? null;
+
+  it.each([
+    ['there is no network', 0],
+    ['the server is busy', 503],
+    ['the server asks to slow down', 429],
+  ])('stays kept and is asked again when %s', async (_why, status) => {
+    lasting.set('rais.delete', '{"message":1}');
+    const server = world();
+    server.serve[REMOVE] = () => ({ status, body: null });
+
+    await open(server);
+    expect(kept()).toBe('{"message":1}');
+
+    server.serve[REMOVE] = () => ok({ removed: [1, 2] });
+    const next = await open(server);
+    expect(bodies(next, REMOVE)).toMatchObject([{ message: 1 }]);
+    expect(kept()).toBeNull();
+  });
+
+  it('is let go of when the server refuses it', async () => {
+    lasting.set('rais.delete', '{"message":1}');
+    const server = world();
+    server.serve[REMOVE] = () => ({ status: 403, body: null });
+
+    await open(server);
+
+    expect(kept()).toBeNull();
+  });
+
+  it('is asked again by Try again when the chat could not be read either', async () => {
+    lasting.set('rais.delete', '{"message":1}');
+    const server = world();
+    const history = server.history;
+    server.history = () => ({ status: 0, body: null });
+    server.serve[REMOVE] = () => ({ status: 0, body: null });
+    const page = await open(server);
+
+    server.history = history;
+    server.serve[REMOVE] = () => ok({ removed: [1, 2] });
+    await page.click(page.find('[data-action="reload"]', msgs(page)));
+
+    expect(bodies(page, REMOVE)).toHaveLength(2);
+    expect(kept()).toBeNull();
+  });
+
+  it('stays kept when the page closes before the server has answered', async () => {
+    const server = world();
+    server.serve[REMOVE] = () => ({ status: 0, body: null });
+    const page = await open(server);
+    await more(page, 3, 'delete');
+
+    for (const listener of windowListeners.get('pagehide') ?? []) listener();
+    await flush();
+
+    expect(bodies(page, REMOVE)).toHaveLength(1);
+    expect(kept()).toBe('{"message":3}');
+  });
+
+  it('is not replaced by a later delete while it has no answer', async () => {
+    lasting.set('rais.delete', '{"message":1}');
+    const server = world();
+    server.serve[REMOVE] = () => ({ status: 503, body: null });
+    const page = await open(server);
+
+    await more(page, 3, 'delete');
+
+    expect(kept()).toBe('[{"message":1},{"message":3}]');
+  });
+});

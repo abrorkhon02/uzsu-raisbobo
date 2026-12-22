@@ -9,8 +9,8 @@ import { bubbleFiles, fileRecord, goesAlong, HEIC, paintProgress, refusalLine, r
 import { longTexts } from './fold.js?v=5fe9abe2e44e';
 import { attachMenu, trayDrawing } from './attach.js?v=109283f3cbbb';
 import { chatCalls, conversationStore } from './conversations.js?v=37f00af28227';
-import { threadViews } from './thread.js?v=9083b0d2a914';
-import { DELETE_FAILED, navigation } from './menu.js?v=35e7cebfb1a5';
+import { threadViews } from './thread.js?v=8e76b57f8a0e';
+import { DELETE_FAILED, navigation } from './menu.js?v=cbf880e3becd';
 import { asksElsewhere, byAge, mergeRows, printed, watchChanges } from './sync.js?v=13618a238380';
 import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=967311102858';
 
@@ -1452,35 +1452,38 @@ function lastingStore() {
   }
 }
 
-/** Lets go of a kept delete, unless a later one has taken its place. */
-function dropDelete(storage, value) {
+/** The deletes not answered by the server yet: ids only, never any text. */
+function keptDeletes(storage) {
   try {
-    if (storage?.getItem(DELETE_KEY) === value) storage.removeItem(DELETE_KEY);
+    const value = JSON.parse(storage?.getItem(DELETE_KEY) ?? 'null');
+    return (Array.isArray(value) ? value : [value]).filter((item) => Number.isInteger(item?.message)).map(({ message, conversation = null }) => ({ message, conversation }));
   } catch {
-    // The delete is then asked once more at the next opening, which changes nothing.
+    return [];
   }
 }
 
-/** Keeps the ids of a delete not asked yet, never any text. Returns how to let go of them. */
+/** One delete is kept as it is, several as a list: a later one never takes the place of one still unanswered. */
+function writeDeletes(storage, items) {
+  const records = items.map(({ message, conversation }) => (conversation === null ? { message } : { message, conversation }));
+  try {
+    if (records.length === 0) storage?.removeItem(DELETE_KEY);
+    else storage?.setItem(DELETE_KEY, JSON.stringify(records.length === 1 ? records[0] : records));
+  } catch {
+    // Full storage: the delete waits on the page alone, or is asked once more, which changes nothing.
+  }
+}
+
+/** Lets go of a kept delete. */
+function dropDelete(storage, { message, conversation }) {
+  writeDeletes(storage, keptDeletes(storage).filter((item) => item.message !== message || item.conversation !== conversation));
+}
+
+/** Keeps a delete not asked yet. Returns how to let go of it. */
 function keepDelete(storage, message, conversation) {
-  const value = JSON.stringify(conversation === null ? { message } : { message, conversation });
-  try {
-    storage?.setItem(DELETE_KEY, value);
-  } catch {
-    // Full storage: the delete waits on the page alone.
-  }
-  return () => dropDelete(storage, value);
-}
-
-/** The delete the last visit did not get to ask for, or null. */
-function keptDelete(storage) {
-  try {
-    const value = storage?.getItem(DELETE_KEY) ?? null;
-    const { message, conversation = null } = JSON.parse(value) ?? {};
-    return Number.isInteger(message) ? { value, message, conversation } : null;
-  } catch {
-    return null;
-  }
+  const kept = { message, conversation };
+  dropDelete(storage, kept);
+  writeDeletes(storage, [...keptDeletes(storage), kept]);
+  return () => dropDelete(storage, kept);
 }
 
 /**
@@ -1716,7 +1719,10 @@ function boot() {
     render(chat.state);
     menu?.draw();
   };
-  const threads = threadViews({ root, msgs, stage, composer, store, avatar: AVATAR_SRC, ctx, build, reduced, current: () => entry, show: (next, how) => show(next, how), redraw, answer: calls.answer });
+  const threads = threadViews({ root, msgs, stage, composer, store, avatar: AVATAR_SRC, ctx, build, reduced, current: () => entry, show: (next, how) => show(next, how), redraw, answer: calls.answer, stateOf: (item) => {
+    if (item.chat === null) void chatFor(item).load();
+    return item.chat.state;
+  } });
 
   const [latest] = build([el('button', { class: 'latest', type: 'button', 'aria-label': 'Jump to latest', 'data-action': 'latest' }, icon('down'), el('span', { class: 'udot', 'aria-hidden': 'true' }))]);
   stage.appendChild(latest);
@@ -2650,15 +2656,18 @@ function boot() {
       keepDraft(storage, { ...item.chat.unsent(), ...whereOf(item) });
     } else if (draftOwner === item) takeDraft(storage);
   };
+  /** The lines under the answers follow the list; a reader at the very end stays there. */
+  const redrawLines = () => {
+    const atEnd = msgs.scrollHeight - msgs.scrollTop - msgs.clientHeight < 2;
+    threads.lines(chat.state);
+    if (follow !== null) return;
+    if (atEnd) msgs.scrollTop = msgs.scrollHeight;
+    syncEnd();
+  };
   const refreshList = () =>
     void store.refresh((item) => item === entry).then(() => {
       menu?.draw();
-      // The lines under the answers follow the list; a reader at the very end stays there.
-      const atEnd = msgs.scrollHeight - msgs.scrollTop - msgs.clientHeight < 2;
-      threads.lines(chat.state);
-      if (follow !== null) return;
-      if (atEnd) msgs.scrollTop = msgs.scrollHeight;
-      syncEnd();
+      redrawLines();
     });
   /** Notes when a conversation was last written to, and marks one answered while it is not on screen. */
   const stamp = (item, state) => {
@@ -2699,6 +2708,7 @@ function boot() {
       keepWaiting(item);
       stamp(item, state);
       if (item === entry) render(state);
+      else if (threads.awaits(item)) redraw();
       menu?.draw();
       // A chat the server no longer opens, one deleted elsewhere, closes; the main chat shows its own refusal.
       if (state.phase === 'blocked' && !item.main && !item.removed && item === entry) {
@@ -2795,7 +2805,36 @@ function boot() {
     void threads.back();
     refreshList();
   };
-  menu = navigation({ root, store, webApp, avatar: AVATAR_SRC, ctx, reduced, current: () => entry, show: visit, showThread, back, home: threads.home, fresh, notify: (line) => chat.notify(line), opened: refreshList });
+  /** Whether something of the chat stands above its list: the sources, a message's More menu or its reactions. */
+  const above = () => chat.state.sheet !== null || chat.state.menu !== null || chat.state.picker !== null;
+  /** Closes what stands above the list, the topmost first; false when nothing does. */
+  const closeAbove = () => {
+    if (chat.state.sheet !== null) {
+      chat.closeSheet();
+      return true;
+    }
+    if (chat.state.menu !== null) {
+      const id = String(chat.state.menu);
+      const active = document.activeElement;
+      const inMenu = active instanceof Element && (active.closest('.moremenu') !== null || active.dataset?.action === 'more');
+      chat.closeMenu();
+      if (inMenu || document.activeElement === document.body) focusTrigger(id);
+      return true;
+    }
+    if (chat.state.picker !== null) {
+      const id = String(chat.state.picker.id);
+      const active = document.activeElement;
+      const inPicker = active instanceof Element && (active.closest('.rxp') !== null || active.dataset?.action === 'react');
+      chat.closePicker();
+      if (inPicker || document.activeElement === document.body) focusReact(id);
+      return true;
+    }
+    if (selPop === null) return false;
+    clearSelPop();
+    document.getSelection()?.removeAllRanges();
+    return true;
+  };
+  menu = navigation({ root, store, webApp, avatar: AVATAR_SRC, ctx, reduced, current: () => entry, show: visit, showThread, back, home: threads.home, fresh, notify: (line) => chat.notify(line), opened: refreshList, listChanged: redrawLines, above, closeAbove });
   menu?.draw();
 
   // Files arrive from the menu's pickers, a paste or a drop.
@@ -2929,7 +2968,8 @@ function boot() {
       },
       async commit(keepalive) {
         const done = await taken.commit(keepalive);
-        release();
+        // A page on its way out may not get to hear: what went unconfirmed then stays kept for the next opening.
+        if (done || !keepalive) release();
         if (!done) {
           restore();
           chat.notify(DELETE_FAILED);
@@ -2944,16 +2984,26 @@ function boot() {
     else menu.offer(offer, keyboard);
   };
 
+  /** Takes the keyboard into the thread being opened: to its way back, or to the field of one with nothing to read. */
+  const followIn = async (opening, keyboard) => {
+    if (!keyboard) return opening;
+    const way = root.querySelector('.way');
+    way?.focus({ preventScroll: true });
+    await opening;
+    const stayed = document.activeElement === way || document.activeElement === document.body;
+    if (stayed && entry.kind === 'thread' && entry.id === null && entry.pageId === undefined) text.focus({ preventScroll: true });
+  };
+
   const act = async (target, keyboard = false) => {
     const { action, id } = target.dataset;
     if (action === 'select') chat.select(id);
     else if (action === 'thread-open') {
       const row = chat.state.rows.find((item) => String(item.id) === id);
       const thread = row === undefined ? undefined : threads.of(row);
-      if (thread !== undefined) await threads.open(thread, { from: entry, at: 'end' });
+      if (thread !== undefined) await followIn(threads.open(thread, { from: entry, at: 'end' }), keyboard);
     } else if (action === 'thread-start') {
       const row = chat.state.rows.find((item) => String(item.id) === id);
-      if (row !== undefined) await threads.openAnswer(row);
+      if (row !== undefined) await followIn(threads.openAnswer(row), keyboard);
     } else if (action === 'delete') deleteMessage(id, keyboard);
     else if (action === 'thread-retry') {
       delete entry.source;
@@ -3038,7 +3088,10 @@ function boot() {
     else if (action === 'post') void chat.post();
     else if (action === 'retry') void chat.retry();
     else if (action === 'retry-targets') void chat.retryTargets();
-    else if (action === 'reload') void (entry.main ? loadChat() : chat.load());
+    else if (action === 'reload') {
+      const load = () => (entry.main ? loadChat() : chat.load());
+      void (left.length === 0 ? load() : finishDeletes().then(load));
+    }
     else if (action === 'suggest') void chat.send(SUGGESTIONS[Number(id)] ?? '', null);
   };
   root.addEventListener('click', (event) => {
@@ -3055,7 +3108,7 @@ function boot() {
       if (href.startsWith('/a/')) {
         const id = anchor.closest('.ai')?.dataset.id;
         const row = chat.state.rows.find((item) => String(item.id) === id);
-        if (row !== undefined) void threads.openAnswer(row);
+        if (row !== undefined) void followIn(threads.openAnswer(row), event.detail === 0);
       } else if (typeof webApp?.openLink === 'function') webApp.openLink(anchor.href);
       else window.open(anchor.href, '_blank', 'noopener,noreferrer');
       return;
@@ -3094,31 +3147,7 @@ function boot() {
       return;
     }
     if (event.key === 'Escape') {
-      if (chat.state.sheet !== null) {
-        chat.closeSheet();
-        return;
-      }
-      if (chat.state.menu !== null) {
-        const id = String(chat.state.menu);
-        const active = document.activeElement;
-        const inMenu = active instanceof Element && (active.closest('.moremenu') !== null || active.dataset?.action === 'more');
-        chat.closeMenu();
-        if (inMenu || document.activeElement === document.body) focusTrigger(id);
-        return;
-      }
-      if (chat.state.picker !== null) {
-        const id = String(chat.state.picker.id);
-        const active = document.activeElement;
-        const inPicker = active instanceof Element && (active.closest('.rxp') !== null || active.dataset?.action === 'react');
-        chat.closePicker();
-        if (inPicker || document.activeElement === document.body) focusReact(id);
-        return;
-      }
-      if (selPop !== null) {
-        clearSelPop();
-        document.getSelection()?.removeAllRanges();
-        return;
-      }
+      if (closeAbove()) return;
       // Only with nothing open above the chat does Escape drop the recording.
       if (recorder.active()) {
         recorder.cancel();
@@ -3168,13 +3197,18 @@ function boot() {
   });
 
   const kept = takeDraft(storage);
-  // A delete the last visit left waiting is asked before the chat is read, so the message does not show again.
-  const left = keptDelete(lastingStore());
-  const finishDelete = async () => {
-    await calls.forEntry({ id: left.conversation, main: left.conversation === null }).removeMessage(left.message);
-    dropDelete(lastingStore(), left.value);
+  // Deletes the last visit left waiting are asked before the chat is read, so the messages do not show again.
+  let left = keptDeletes(lastingStore());
+  const finishDeletes = async () => {
+    for (const item of left) {
+      const { status } = await calls.forEntry({ id: item.conversation, main: item.conversation === null }).removeMessage(item.message);
+      // No network, or a server too busy or broken to say: the delete stays kept and is asked again.
+      if (status === 0 || status === 429 || status >= 500) continue;
+      dropDelete(lastingStore(), item);
+      left = left.filter((other) => other !== item);
+    }
   };
-  const loaded = left === null ? loadChat() : finishDelete().then(loadChat);
+  const loaded = left.length === 0 ? loadChat() : finishDeletes().then(loadChat);
   if (kept !== null) {
     // The draft goes back to the conversation it was typed in; a follow-up from an answer page keeps the main chat.
     if (typeof kept.conversation === 'string' && followUp === null) {

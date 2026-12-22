@@ -34,7 +34,7 @@ const glyph = (name, size, width) => mount(document, icon(name, size, width));
  * for the view `home` names, `fresh` opens an empty chat and `notify` writes a passing line above the composer.
  * `avatar` is Rais's picture.
  */
-export function navigation({ root, store, webApp, avatar, ctx, reduced, current, show, showThread, back, home, fresh, notify, opened }) {
+export function navigation({ root, store, webApp, avatar, ctx, reduced, current, show, showThread, back, home, fresh, notify, opened, listChanged, above, closeAbove }) {
   const byId = (id) => document.getElementById(id);
   const parts = { menubtn: byId('menubtn'), who: byId('who'), chattl: byId('chattl'), newchat: byId('newchat'), thdots: byId('thdots'), renok: byId('renok'), scrim: byId('navscrim'), drawer: byId('drawer'), popslot: byId('navpop'), toastslot: byId('toastw'), stage: byId('stage'), composer: byId('composer'), text: byId('text') };
   if (Object.values(parts).includes(null)) return null;
@@ -102,10 +102,10 @@ export function navigation({ root, store, webApp, avatar, ctx, reduced, current,
     void animate(drawer, [from.drawer, { transform: 'none', opacity: 1 }], 280);
   };
 
-  /** Telegram's Back button stands while there is something of the menu to close, or a thread to leave. */
+  /** Telegram's Back button stands while there is something to close, or a thread to leave. */
   const syncBack = () => {
     try {
-      if (open || pop !== null || current().kind === 'thread') webApp?.BackButton?.show?.();
+      if (open || pop !== null || renaming !== null || toast !== null || above() || current().kind === 'thread') webApp?.BackButton?.show?.();
       else webApp?.BackButton?.hide?.();
     } catch {
       // Older clients lack the calls; Escape and the scrim close it there.
@@ -466,14 +466,17 @@ export function navigation({ root, store, webApp, avatar, ctx, reduced, current,
     // A thread gives way to what it came from, a chat to the main one.
     const rest = !inside ? null : here.kind === 'thread' ? home(here, goes) : store.main;
     if (inside) show(rest);
+    else listChanged();
     const mine = {
       words: entry.kind === 'thread' ? 'Thread deleted' : gone.taken.length > 1 ? 'Chat and threads deleted' : 'Chat deleted',
       undo: async () => {
         const back = gone.undo();
         if (inside) show(here);
+        else listChanged();
         draw();
         if (await back) return;
         if (inside && current() === here) show(rest);
+        listChanged();
         setToast(mine);
         notify(UNDO_FAILED);
         draw();
@@ -484,6 +487,7 @@ export function navigation({ root, store, webApp, avatar, ctx, reduced, current,
     if (await gone.done) return;
     if (toast === mine) setToast(null);
     notify(DELETE_FAILED);
+    listChanged();
     draw();
   };
 
@@ -720,10 +724,13 @@ export function navigation({ root, store, webApp, avatar, ctx, reduced, current,
     true,
   );
   try {
+    // One press closes one thing, the topmost first; only then does it leave the thread.
     webApp?.BackButton?.onClick?.(() => {
       if (pop !== null) closePop(true);
-      else if (open) void closeMenu();
       else if (renaming !== null) cancelRename();
+      else if (closeAbove()) return;
+      else if (toast !== null) dismiss(false);
+      else if (open) void closeMenu();
       else if (current().kind === 'thread') back();
     });
   } catch {

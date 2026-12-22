@@ -31,9 +31,10 @@ const skeleton = () => [
 
 /**
  * `current` is the entry on screen, `show` puts another one there, `redraw` draws the chat on screen again, `answer`
- * reads an answer page, `build` mounts a tree. `avatar` is Rais's picture.
+ * reads an answer page, `stateOf` gives the state of a chat and reads it if it was not, `build` mounts a tree. `avatar`
+ * is Rais's picture.
  */
-export function threadViews({ root, msgs, stage, composer, store, avatar, ctx, build, reduced, current, show, redraw, answer }) {
+export function threadViews({ root, msgs, stage, composer, store, avatar, ctx, build, reduced, current, show, redraw, answer, stateOf }) {
   const isThread = (entry) => entry.kind === 'thread';
 
   /** The thread of an answer: the newest of those that started from its message or its page. */
@@ -136,6 +137,12 @@ export function threadViews({ root, msgs, stage, composer, store, avatar, ctx, b
     return isThread(here) ? swap() : move(true, swap);
   };
 
+  /** An answer without a page, as a thread not stored yet shows it: from its row, under the question it answered. */
+  const fromRow = (row, rows) => {
+    const asked = rows.slice(0, rows.indexOf(row)).reverse().find((item) => item.role === 'user');
+    return { origin: row.markdown, heading: asked === undefined ? '' : cutTitle(asked.markdown) };
+  };
+
   /** Opens the full answer of a row: its thread, or the view of one that does not exist before its first message. */
   const openAnswer = (row) => {
     const here = current();
@@ -148,12 +155,7 @@ export function threadViews({ root, msgs, stage, composer, store, avatar, ctx, b
       ...(typeof row.id === 'number' ? { messageId: row.id } : {}),
       ...(here.id === null ? {} : { parent: here.id }),
     });
-    // An answer without a page is shown from its row, under the question it answered.
-    if (row.pageId === undefined) {
-      const rows = here.chat.state.rows;
-      const asked = rows.slice(0, rows.indexOf(row)).reverse().find((item) => item.role === 'user');
-      Object.assign(entry, { origin: row.markdown, heading: asked === undefined ? '' : cutTitle(asked.markdown) });
-    }
+    if (row.pageId === undefined) Object.assign(entry, fromRow(row, here.chat.state.rows));
     return open(entry, { from: here, at: 'top' });
   };
 
@@ -196,25 +198,34 @@ export function threadViews({ root, msgs, stage, composer, store, avatar, ctx, b
     if (current() === entry) redraw();
   };
 
-  /** The answer a thread not stored yet follows, when the chat it is in holds its message; a reload keeps no text of it. */
-  const followed = (entry) => {
-    if (entry.id !== null || entry.pageId !== undefined) return undefined;
-    const parent = entry.parent === undefined ? store.main : store.known(entry.parent);
-    return parent.chat?.state.rows.find((row) => row.id === entry.messageId)?.markdown;
+  /** The chat whose message a thread not stored yet follows, when it has no page to show instead; else null. */
+  const source = (entry) => (entry.id !== null || entry.pageId !== undefined || entry.origin !== undefined ? null : entry.parent === undefined ? store.main : store.known(entry.parent));
+
+  /** Takes the answer from that chat; a reload keeps no text of it, so the chat is read again for it. */
+  const follow = (entry) => {
+    const from = source(entry);
+    if (from === null) return false;
+    const state = stateOf(from);
+    const row = state.rows.find((item) => item.id === entry.messageId);
+    if (row !== undefined) Object.assign(entry, fromRow(row, state.rows));
+    return row === undefined && state.phase === 'loading';
   };
+
+  /** Whether the thread on screen still waits for `item` to show what it follows. */
+  const awaits = (item) => source(current()) === item;
 
   /** The answer block of a thread: its node, null while it is being read, undefined when there is nothing to show. */
   const block = (entry) => {
     if (entry.pageId !== undefined && entry.source === undefined) void read(entry);
-    const source = entry.source ?? {};
-    if (source.state === 'loading') return null;
+    const page = entry.source ?? {};
+    if (page.state === 'loading' || follow(entry)) return null;
     // The history names the answer a stored thread follows; the page adds its heading and date.
-    const markdown = entry.origin ?? source.markdown ?? followed(entry);
+    const markdown = entry.origin ?? page.markdown;
     if (markdown === undefined) return entry.pageId === undefined && entry.id !== null && entry.chat.state.phase === 'loading' ? null : undefined;
-    const print = `${source.state}\n${markdown}`;
+    const print = `${page.state}\n${markdown}`;
     if (entry.block?.print !== print) {
       const paged = entry.pageId !== undefined;
-      const head = source.state === 'ready' ? [el('h1', null, source.question), el('p', { class: 'by' }, el('time', { datetime: source.createdAt }, day(source.createdAt, ctx())))] : [];
+      const head = page.state === 'ready' ? [el('h1', null, page.question), el('p', { class: 'by' }, el('time', { datetime: page.createdAt }, day(page.createdAt, ctx())))] : [];
       const [node] = build([el('div', { class: paged ? 'ans' : 'ans short' }, ...head, ...cards(markdown, avatar))]);
       entry.block = { print, node };
     }
@@ -236,9 +247,9 @@ export function threadViews({ root, msgs, stage, composer, store, avatar, ctx, b
       const words = `${count} ${count === 1 ? 'message' : 'messages'}`;
       const label = `Thread, ${words}${thread.unread ? ', new reply' : ''}`;
       let line = old.get(bubble.dataset.id);
-      if (line?.getAttribute('aria-label') === label) old.delete(bubble.dataset.id);
-      else
-        [line] = build([
+      old.delete(bubble.dataset.id);
+      if (line?.getAttribute('aria-label') !== label) {
+        const [drawn] = build([
           el(
             'button',
             { class: thread.unread ? 'tline new' : 'tline', type: 'button', 'data-action': 'thread-open', 'data-id': String(row.id), 'aria-label': label },
@@ -248,6 +259,14 @@ export function threadViews({ root, msgs, stage, composer, store, avatar, ctx, b
             icon('chevron', 16, '2.25'),
           ),
         ]);
+        if (line === undefined) line = drawn;
+        else {
+          // The button stays; new words in it must not take the keyboard off it.
+          line.className = drawn.className;
+          line.setAttribute('aria-label', label);
+          line.replaceChildren(...drawn.childNodes);
+        }
+      }
       const nodes = [...msgs.children];
       let at = nodes.indexOf(bubble) + 1;
       if (nodes[at]?.classList.contains('rxs')) at += 1;
@@ -301,5 +320,5 @@ export function threadViews({ root, msgs, stage, composer, store, avatar, ctx, b
     return true;
   };
 
-  return { of, home, open, openAnswer, back, paint, place, lines, head, isThread };
+  return { of, home, open, openAnswer, back, paint, place, lines, head, isThread, awaits };
 }
