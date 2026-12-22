@@ -531,7 +531,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
         kind: 'answer',
         tier: answerTier,
         links,
-        ...(kept.page?.button === undefined ? {} : { paged: { summary: kept.page.summary, button: kept.page.button, newGroupPage: kept.page.id } }),
+        ...(kept.page?.button === undefined ? {} : { paged: { summary: kept.page.telegramSummary, button: kept.page.button, newGroupPage: kept.page.id } }),
         text,
         sources: [],
       },
