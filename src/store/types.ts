@@ -268,10 +268,10 @@ export interface ChatMessageRecord {
 /**
  * The reply a web chat question carries: the id of the message replied to (no foreign key, never read to build a
  * prompt or a history) and the text the asker quoted, trimmed and at most 500 characters. The quote is untrusted user
- * text, kept apart from the question's `text`.
+ * text, kept apart from the question's `text`. Without an id the quote is of the answer the question's thread follows.
  */
 export interface ChatReplyRef {
-  messageId: number;
+  messageId?: number;
   quote?: string;
 }
 

@@ -1,11 +1,12 @@
 import { TIER_RANK, type LookupLog, type Tier } from '../access';
-import { answerTurn, drawnFrom, openFollowUp, privateTurnKey, sameReply, type AnswerTurnDeps, type AnswerTurnResult, type ConversationStart, type FollowUpContext, type SlotClaim } from '../bot/answerTurn';
+import { answerTurn, drawnFrom, openFollowUp, privateTurnKey, sameReply, withoutQuote, type AnswerTurnDeps, type AnswerTurnResult, type ConversationStart, type FollowUpContext, type SlotClaim } from '../bot/answerTurn';
 import { keepAnswer } from '../bot/keepAnswer';
 import type { AnswerDelivery } from '../bot/answerDelivery';
 import type { FileRefusal } from '../bot/attachments';
 import { BURST_MAX_FILES } from '../bot/bursts';
-import { DETAILS_MARKER, toPlainText } from '../format/html';
+import { DETAILS_MARKER } from '../format/html';
 import { unaskedPolicy, withBotUsername, type LinkPolicy } from '../format/links';
+import { holdsQuote } from '../format/quotedWords';
 import { isReaction } from '../format/reactions';
 import { shownSources } from '../format/sources';
 import { logError } from '../logger';
@@ -124,22 +125,17 @@ function parseReply(value: unknown): ChatReplyRef | undefined | null {
   if (value === undefined) return undefined;
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return null;
   const { messageId, quote } = value as { messageId?: unknown; quote?: unknown };
-  if (!isMessageId(messageId)) return null;
-  if (quote === undefined) return { messageId };
+  if (messageId !== undefined && !isMessageId(messageId)) return null;
+  // Without a message it quotes the answer its thread follows, and is nothing without the quote.
+  if (quote === undefined) return messageId === undefined ? null : { messageId };
   if (typeof quote !== 'string') return null;
   const trimmed = quote.trim();
   if (trimmed.length === 0 || trimmed.length > MAX_QUOTE_CHARS || !wellFormed(trimmed)) return null;
-  return { messageId, quote: trimmed };
+  return { ...(messageId === undefined ? {} : { messageId }), quote: trimmed };
 }
 
-/** A reply that names its message and nothing of what it says. */
-const withoutQuote = ({ messageId }: ChatReplyRef): ChatReplyRef => ({ messageId });
-
-/** Whether a stored answer shows the quoted words, whatever its Markdown and line breaks. */
-function holdsQuote(markdown: string, quote: string): boolean {
-  const flat = (text: string): string => text.replace(/\s+/g, ' ').trim();
-  return flat(toPlainText(markdown)).includes(flat(quote));
-}
+/** What a send replies to: a message by its id, or with a quote alone the answer its thread follows. */
+type Named = { reply?: ChatReplyRef; summary?: { id: string } & PageOrigin };
 
 /** A place in the history a request names, undefined when it names none; null when it is malformed. */
 function parseCursor(value: unknown): ChatRowCursor | undefined | null {
@@ -270,7 +266,9 @@ export function createChatApi(deps: ChatDeps): ChatApi {
    * client's word. A summary shown without a row, or whose page is gone, leaves nothing to tell it by, so a quote is then
    * dropped unless the row itself holds it. `summary` is the summary page the row shows.
    */
-  const repliedTo = async (userId: number, conversationId: ConversationId, reply: ChatReplyRef): Promise<{ reply: ChatReplyRef; summary?: { id: string } & PageOrigin }> => {
+  const repliedTo = async (userId: number, conversationId: ConversationId, reply: ChatReplyRef, origin: FollowUpContext | undefined): Promise<Named> => {
+    // The answer a thread follows was read fresh, under its own access rule, as the thread was opened.
+    if (reply.messageId === undefined) return origin !== undefined && reply.quote !== undefined && holdsQuote(origin.markdown, reply.quote) ? { reply } : {};
     const row = await answer.store.getChatMessage(userId, conversationId, reply.messageId);
     if (row === null) return { reply: withoutQuote(reply) };
     if (row.answerPageId === undefined) return { reply };
@@ -366,7 +364,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     if (origin !== undefined && fileIds.length > 0) return { kind: 'bad_request' };
     const followedPage = starts ? undefined : pageId;
     // The conversation a reply is in is the one the call names; a conversation it starts has no messages yet.
-    const named = reply === undefined ? undefined : await repliedTo(userId, 'start' in target ? target.start.parentConversationId : conversationId, reply);
+    const named = reply === undefined ? undefined : await repliedTo(userId, 'start' in target ? target.start.parentConversationId : conversationId, reply, origin);
     const summary = named?.summary;
     // A thread always follows the answer it started from. Elsewhere a follow-up names the page it continues, and a reply to
     // a summary follows the summary's page, unless the send names another page or carries files. The page's own access
@@ -379,7 +377,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     if (opened === undefined && followedPage !== undefined) return { kind: 'refused' };
     // The quote of a summary goes along only with a question that follows it, or a thread under a summary of the same chats.
     const quotable = summary === undefined || (followsSummary && opened !== undefined) || (origin?.kind === 'summary' && drawnFrom(summary, origin));
-    const carried = named === undefined || quotable ? named?.reply : withoutQuote(named.reply);
+    const carried = named?.reply === undefined || quotable ? named?.reply : withoutQuote(named.reply);
     const followed = opened === undefined ? undefined : wanted;
     let followUp = origin ?? opened;
     /** The refusal of this send: a thread whose answer closed on the way says so to its person. */

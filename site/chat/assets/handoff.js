@@ -29,12 +29,18 @@ export function sessionStore() {
   }
 }
 
-/** The trimmed follow-up entry for one page, or null when the field is empty, over the limit or the page id is malformed. */
-export function followUpEntry(pageId, value) {
+/** Whether a value is a place in the plain text of an answer: its start and its end. */
+const isPlace = (value) => value !== null && typeof value === 'object' && Number.isSafeInteger(value.start) && Number.isSafeInteger(value.end) && value.start >= 0 && value.start < value.end;
+
+/**
+ * The trimmed follow-up entry for one page, or null when the field is empty, over the limit or the page id is malformed.
+ * `quote` is where the quoted words stand in the page's plain text; the words themselves are never handed over.
+ */
+export function followUpEntry(pageId, value, quote) {
   if (typeof pageId !== 'string' || !PAGE_ID.test(pageId) || typeof value !== 'string') return null;
   const text = value.trim();
   if (text.length === 0 || text.length > MAX_TEXT_CHARS) return null;
-  return { pageId, text };
+  return { pageId, text, ...(isPlace(quote) ? { quote: { start: quote.start, end: quote.end } } : {}) };
 }
 
 /**
@@ -58,11 +64,7 @@ export function takeFollowUp(storage) {
     return null;
   }
   if (value === null || typeof value !== 'object') return null;
-  const { pageId, text } = value;
-  if (typeof pageId !== 'string' || !PAGE_ID.test(pageId) || typeof text !== 'string') return null;
-  const trimmed = text.trim();
-  if (trimmed.length === 0 || trimmed.length > MAX_TEXT_CHARS) return null;
-  return { pageId, text: trimmed };
+  return followUpEntry(value.pageId, value.text, value.quote);
 }
 
 /** Marks an answer page opened from the chat, so its Back button uses history; false for any other link or when storage refuses. */

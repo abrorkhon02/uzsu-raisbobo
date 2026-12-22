@@ -494,6 +494,8 @@ const PAGE_ASSET_TYPES: Readonly<Record<string, string>> = {
   'markdown.js': 'text/javascript; charset=utf-8',
   'links.js': 'text/javascript; charset=utf-8',
   'handoff.js': 'text/javascript; charset=utf-8',
+  'common.js': 'text/javascript; charset=utf-8',
+  'quote.js': 'text/javascript; charset=utf-8',
   'rais.png': 'image/png',
 };
 

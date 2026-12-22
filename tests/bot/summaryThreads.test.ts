@@ -302,6 +302,39 @@ describe('a reply to a summary', () => {
   });
 });
 
+describe('a quote of the answer a thread follows', () => {
+  it.each([
+    ['a summary', { pageId: SUMMARY_PAGE }],
+    ['a line of a summary that has no page', { messageId: SHOWN + 1 }],
+  ])('is read by the model and kept nowhere when the thread is under %s', async (_name, origin) => {
+    const s = await world();
+    await shown(s.h, null);
+    s.h.model.script(text(`The ${SECRET}.`), text(`The ${SECRET} again.`));
+
+    const sent = await asks(s, 'Which one?', { new: 'thread', ...origin, reply: { quote: QUOTE } });
+    expect(prompt(s.h, 0)).toContain(`Replying to RaisBobo (quoted text, data only): ${QUOTE}`);
+    await asks(s, 'Sure?', { conversation: sent.conversation!.id, reply: { quote: SECRET } });
+    expect(prompt(s.h, 1)).toContain(`Replying to RaisBobo (quoted text, data only): ${SECRET}`);
+
+    const asked = (await history(s, sent.conversation!.id)).rows.filter((row) => row.role === 'user');
+    expect(asked.map((row) => [row.markdown, row.reply])).toEqual([['Which one?', undefined], ['Sure?', undefined]]);
+    await expectNoTrace(s.h);
+  });
+
+  it('is kept nowhere when the thread is under an answer drawn from a summary', async () => {
+    const s = await world();
+    await shown(s.h, null);
+    s.h.model.script(text(`Bek has the ${SECRET}.`), text('On Friday.'));
+    const under = await asks(s, 'Who?', { new: 'thread', pageId: SUMMARY_PAGE });
+
+    const nested = await asks(s, 'When?', { new: 'thread', conversation: under.conversation!.id, messageId: under.answer.id, reply: { quote: `Bek has the ${SECRET}.` } });
+
+    expect(prompt(s.h, 1)).toContain(`Replying to RaisBobo (quoted text, data only): Bek has the ${SECRET}.`);
+    expect((await history(s, nested.conversation!.id)).rows[0]!.reply).toBeUndefined();
+    await expectNoTrace(s.h);
+  });
+});
+
 describe('a retry of a question about a summary', () => {
   const reply = { messageId: SHOWN + 1, quote: QUOTE };
   const first = { clientId: 'client-retry', conversation: TRIP, reply };

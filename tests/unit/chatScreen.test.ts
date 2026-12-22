@@ -233,6 +233,7 @@ describe('chat screen: history', () => {
       'openSheet',
       'pick',
       'post',
+      'quoteAnswer',
       'react',
       'refuse',
       'removeFile',

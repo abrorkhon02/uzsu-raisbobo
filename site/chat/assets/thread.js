@@ -6,6 +6,7 @@ import { centered, el, icon } from './common.js?v=4c3843422647';
 import { cutTitle } from './conversations.js?v=f1bed7d9679b';
 import { byAge } from './sync.js?v=614a4d6f7f8a';
 import { cards, sourceRow } from './markdown.js?v=8bae4ea4b20c';
+import { answerText } from './quote.js?v=844811d11d52';
 
 const CURVE = 'cubic-bezier(.2,.8,.2,1)';
 const IN_MS = 320;
@@ -298,9 +299,15 @@ export function threadViews({ root, msgs, stage, composer, store, avatar, ctx, b
       const paged = entry.pageId !== undefined;
       const head = page.state === 'ready' ? [el('h1', null, page.question), el('p', { class: 'by' }, el('time', { datetime: page.createdAt }, day(page.createdAt, ctx())))] : [];
       const [node] = build([el('div', { class: paged ? 'ans' : 'ans short' }, ...head, ...cards(markdown, avatar), ...(sources === null ? [] : [sources]))]);
-      entry.block = { print, node };
+      entry.block = { print, node, text: answerText(markdown) };
     }
     return entry.block.node;
+  };
+
+  /** The plain text of the answer on screen, by its block; undefined while it does not show. */
+  const textIn = (node = msgs.querySelector('.ans')) => {
+    const { block: shown } = current();
+    return node !== null && shown?.node === node ? shown.text : undefined;
   };
 
   // The line under an answer that has a thread.
@@ -398,5 +405,5 @@ export function threadViews({ root, msgs, stage, composer, store, avatar, ctx, b
     return true;
   };
 
-  return { of, home, open, openAnswer, openFrom, back, paint, place, lines, head, isThread, awaits, recheck };
+  return { of, home, open, openAnswer, openFrom, back, paint, place, lines, head, textIn, isThread, awaits, recheck };
 }

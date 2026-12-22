@@ -461,7 +461,8 @@ model ChatMessage {
   originChatId BigInt?                @map("origin_chat_id")
   // Only on a person's question row sent as a reply from the web chat: the message it quotes (no foreign key), the
   // quoted text, and the asker's access rank when it was stored. Kept apart from `text`, so the search index and model
-  // history read `text` only; a history read returns the quote only to a reader who may see answers of that rank.
+  // history read `text` only; a history read returns the quote only to a reader who may see answers of that rank. A quote
+  // without a message is of the answer the row's thread follows.
   quotedMessageId Int?               @map("quoted_message_id")
   quoteText       String?            @map("quote_text")
   quoteRank       String?            @map("quote_rank") @db.VarChar(8)

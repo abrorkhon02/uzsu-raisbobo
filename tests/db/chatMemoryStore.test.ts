@@ -450,6 +450,16 @@ describe('reply columns', () => {
     ]);
   });
 
+  it('keeps a quote that names no message, and returns nothing of the reply to a reader below its rank', async () => {
+    await store.recordChatMessage(msg(1, 'exec question', { reply: { quote: 'words of the answer' }, quoteRank: 'exec' }));
+    const replies = async (includeExecRows: boolean) =>
+      (await store.chatContext({ chatId: CHAT, conversationId: null, threadId: null, since: at(-10_000), excludeMessageId: null, limit: 50, includeExecRows })).map(({ text, reply }) => ({ text, reply }));
+
+    expect(await prisma.$queryRaw`SELECT "quoted_message_id", "quote_text", "quote_rank" FROM "chat_messages"`).toEqual([{ quoted_message_id: null, quote_text: 'words of the answer', quote_rank: 'exec' }]);
+    expect(await replies(true)).toEqual([{ text: 'exec question', reply: { quote: 'words of the answer' } }]);
+    expect(await replies(false)).toEqual([{ text: 'exec question', reply: undefined }]);
+  });
+
   it('returns a stored quote only to a reader who may see answers of its rank, and keeps the reply id for everyone', async () => {
     for (const id of [71, 72, 73, 74]) await store.recordChatMessage(msg(id, 'a quoted answer', { date: at(-20_000) }));
     await store.recordChatMessage(msg(1, 'exec reply', { reply: { messageId: 71, quote: 'exec quote' }, quoteRank: 'exec' }));

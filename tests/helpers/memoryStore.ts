@@ -872,7 +872,7 @@ export class MemoryStore extends MemoryReminderStore implements Store {
       for (const id of ids) this.dropRow(`${userId}:${id}`);
     });
     for (const row of this.chatMessages.values()) {
-      if (row.chatId !== userId || row.reply === undefined || !ids.includes(row.reply.messageId)) continue;
+      if (row.chatId !== userId || row.reply?.messageId === undefined || !ids.includes(row.reply.messageId)) continue;
       row.reply = { messageId: row.reply.messageId };
       delete row.quoteRank;
     }
@@ -909,7 +909,8 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     }
     if (message.conversationId !== null && this.liveConversation(message.chatId, message.conversationId) === null) return Promise.resolve(false);
     const { answer, reply: named, quoteRank, ...row } = message;
-    const quoted = named?.quote !== undefined && this.chatMessages.get(`${message.chatId}:${named.messageId}`)?.conversationId === repliesIn;
+    // A quote without a message is of the answer its thread follows, and goes with the thread.
+    const quoted = named?.quote !== undefined && (named.messageId === undefined || this.chatMessages.get(`${message.chatId}:${named.messageId}`)?.conversationId === repliesIn);
     const reply = named === undefined || quoted ? named : { messageId: named.messageId };
     if (answer !== undefined && !answer.card && message.chatId > 0 && answer.replyTo < 0 && !this.chatMessages.has(`${message.chatId}:${answer.replyTo}`)) return Promise.resolve(false);
     // As the table: the rank is kept only with a quote.
@@ -1019,7 +1020,7 @@ export class MemoryStore extends MemoryReminderStore implements Store {
         ...(answer === undefined ? {} : { rank: answer.rank }),
         ...(answer?.originChatId === undefined ? {} : { originChatId: answer.originChatId }),
         ...(answer?.sources === undefined || answer.sources.length === 0 ? {} : { sources: answer.sources.map((source) => ({ ...source })) }),
-        ...(message.reply === undefined ? {} : { reply: { messageId: message.reply.messageId, ...(quote === undefined ? {} : { quote }) } }),
+        ...(message.reply === undefined || (message.reply.messageId === undefined && quote === undefined) ? {} : { reply: { ...(message.reply.messageId === undefined ? {} : { messageId: message.reply.messageId }), ...(quote === undefined ? {} : { quote }) } }),
         ...(reaction === undefined ? {} : { reaction }),
       });
     }

@@ -2438,9 +2438,10 @@ function insertChatMessage(db: Prisma.TransactionClient, message: ChatMessageRec
       : Prisma.sql`WHERE EXISTS (SELECT 1 FROM "chat_messages" WHERE "chat_id" = ${BigInt(message.chatId)} AND "message_id" = ${answer.replyTo} FOR KEY SHARE)`;
   // The lock puts the removal of a quoted answer wholly before this, and no quote is stored, or after it, and it clears the quote.
   const { reply } = message;
+  // A quote without a message is of the answer its thread follows: the removal of that one takes the thread along.
   const quoted =
-    reply?.quote === undefined
-      ? Prisma.sql`FALSE`
+    reply?.quote === undefined || reply.messageId === undefined
+      ? Prisma.sql`${reply?.quote !== undefined}::boolean`
       : Prisma.sql`EXISTS (SELECT 1 FROM "chat_messages" WHERE "chat_id" = ${BigInt(message.chatId)} AND "message_id" = ${reply.messageId} AND ${conversationIs(repliesIn)} FOR KEY SHARE)`;
   return db.$executeRaw`
     WITH "quoted" AS MATERIALIZED (SELECT ${quoted} AS "stands")
@@ -2477,8 +2478,8 @@ const CHAT_MESSAGE_COLUMNS = Prisma.sql`"chat_id", "message_id", "thread_id", "s
 
 /** The reply of a question row from its two columns, mapped in one place for every read. */
 function replyOf(row: { quoted_message_id: number | null; quote_text: string | null }): { reply?: ChatReplyRef } {
-  if (row.quoted_message_id === null) return {};
-  return { reply: { messageId: row.quoted_message_id, ...(row.quote_text === null ? {} : { quote: row.quote_text }) } };
+  if (row.quoted_message_id === null && row.quote_text === null) return {};
+  return { reply: { ...(row.quoted_message_id === null ? {} : { messageId: row.quoted_message_id }), ...(row.quote_text === null ? {} : { quote: row.quote_text }) } };
 }
 
 /** The quote ranks a context read may return: those of the answers the same read may return. */

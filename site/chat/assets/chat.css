@@ -672,7 +672,10 @@ p.note{position:absolute;z-index:6;left:0;right:0;bottom:100%;margin-inline:auto
 .ui .tline.new{font-weight:700}
 
 /* The full answer at the top of its thread, as the answer page shows it, on the chat's own ground. */
-.ans{padding-top:var(--s3)}
+.ans{position:relative;padding-top:var(--s3)}
+.ans.hl{animation:none;box-shadow:none}
+.ans.hl::after{content:"";position:absolute;inset:4px -8px -8px;border-radius:20px;box-shadow:0 0 0 2px var(--accent);animation:hlflash 1.8s ease-out both;pointer-events:none}
+@media (prefers-reduced-motion:reduce){.ans.hl::after{animation:none}}
 .ans h1{font:600 24px/30px var(--sans);letter-spacing:-.015em;text-wrap:balance}
 .ans h2{font:600 20px/26px var(--sans);text-wrap:balance}
 .ans h3{font:600 14px/20px var(--sans);color:var(--muted)}
@@ -696,7 +699,7 @@ p.note{position:absolute;z-index:6;left:0;right:0;bottom:100%;margin-inline:auto
 .ans .who b{font:600 15px/22px var(--sans)}
 .ans .lead{font-size:18px;line-height:28px}
 .ans .lead+.lead{margin-top:var(--s2)}
-.ans .rais>:not(.who)+:not(.lead){margin-top:var(--s3)}
+.ans .rais>:not(.who)+:not(.lead),.ans .rais>:not(.who,.lead)+.lead{margin-top:var(--s3)}
 .ans .card{margin-top:var(--s4);padding:var(--s4);border-radius:16px;background:var(--card);box-shadow:0 0 0 1px color-mix(in srgb,var(--line) 55%,transparent)}
 .ans .card.hi,.ans .card.tip{background:color-mix(in srgb,var(--accent) 13%,var(--card))}
 .ans .card.warn{background:color-mix(in srgb,var(--danger) 16%,var(--card))}

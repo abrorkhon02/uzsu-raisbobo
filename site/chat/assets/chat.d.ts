@@ -1,8 +1,9 @@
 /** A node of a rendered tree: text, or an element with attributes and children. */
 export type ViewNode = string | { tag: string; attrs?: Record<string, string>; children?: ViewNode[] };
 
+/** What a question replies to; without a message its quote is of the answer the thread follows. */
 export interface ChatReplyRef {
-  messageId: number;
+  messageId?: number;
   quote?: string;
 }
 
@@ -86,8 +87,10 @@ export interface ChatSheet {
 
 /** The reply bar's draft: the message replied to, the quoted text and its label. */
 export interface ChatReplyDraft {
-  messageId: number | string;
+  messageId?: number | string;
   quote: string;
+  /** Where a quote of the answer a thread follows stands in its plain text: all that storage keeps of it. */
+  at?: { start: number; end: number };
   label: string;
   icon: 'reply' | 'quote';
   /** The quote is text of a chat summary. */
@@ -176,7 +179,7 @@ export interface ChatController {
   /** The reader opened the chat or came back to it: the next `sync` reads the history, also with an unchanged mark. */
   reread(): void;
   loadOlder(): Promise<void>;
-  send(text: string, pageId?: string | null): Promise<void>;
+  send(text: string, pageId?: string | null, quoted?: ChatReplyDraft): Promise<void>;
   holdSend(): void;
   detailsFirst(): boolean;
   sendVoice(recording: ChatRecording): Promise<void>;
@@ -192,6 +195,8 @@ export interface ChatController {
   select(id: number | string): void;
   startReply(id: number | string, text?: string): void;
   startQuote(id: number | string, text: string): void;
+  /** Quotes the answer a thread follows; `bar.at` is where the words stand in it. */
+  quoteAnswer(bar: ChatReplyDraft & { at: { start: number; end: number } }): void;
   cancelReply(): void;
   keep(draft: { reply: ChatReplyDraft | null; pageId: string | null }): void;
   dropPage(): void;
@@ -234,7 +239,7 @@ export interface Screen {
 export const AVATAR_SRC: string;
 /** The longest quote a reply carries, after trimming. */
 export const MAX_QUOTE_CHARS: number;
-export function createChat(deps: { api: ChatApi; newId: () => string; now: () => Date; urls?: { createObjectURL(blob: Blob): string; revokeObjectURL(url: string): void }; fits?: (text: string) => boolean; blank?: () => boolean; held?: () => boolean; sending?: () => void; fileKey?: () => number }): ChatController;
+export function createChat(deps: { api: ChatApi; newId: () => string; now: () => Date; urls?: { createObjectURL(blob: Blob): string; revokeObjectURL(url: string): void }; fits?: (text: string) => boolean; blank?: () => boolean; held?: () => boolean; sending?: () => void; placed?: (at: { start: number; end: number }) => Promise<string | null>; fileKey?: () => number }): ChatController;
 export function view(state: ChatState, ctx: ViewContext, options?: { thread?: boolean; started?: (row: { id: unknown; pageId?: string }) => boolean }): Screen;
 export function formatStamp(iso: string, ctx: ViewContext): string;
 export function titleOf(markdown: string): string;
@@ -269,8 +274,8 @@ export function hideBackOnPageshow(
  * or returns the entry to keep while the chat is not ready.
  */
 export function deliverFollowUp(
-  chat: Pick<ChatController, 'state' | 'send'>,
-  entry: { pageId: string; text: string } | null,
+  chat: Pick<ChatController, 'state' | 'send'> & Partial<Pick<ChatController, 'keep'>>,
+  entry: { pageId: string; text: string; reply?: ChatReplyDraft } | null,
   field: { value: string },
 ): Promise<{ pageId: string; text: string } | null>;
 /**
@@ -278,7 +283,7 @@ export function deliverFollowUp(
  * before it is parsed, so a reload never sends it twice. Null when storage is absent, the entry is missing, malformed
  * or outside the limits.
  */
-export function takeFollowUp(storage: { getItem(key: string): string | null; removeItem(key: string): void } | undefined): { pageId: string; text: string } | null;
+export function takeFollowUp(storage: { getItem(key: string): string | null; removeItem(key: string): void } | undefined): { pageId: string; text: string; quote?: { start: number; end: number } } | null;
 export function initials(title: string): string;
 export function submitFrom(chat: Pick<ChatController, 'state' | 'send'>, field: { value: string }): boolean;
 export function icon(name: string, size?: number, width?: string): ViewNode;

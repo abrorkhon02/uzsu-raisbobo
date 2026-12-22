@@ -928,7 +928,8 @@ way.
 What the history gives replaces what the page held: the sources under an answer are those of the newest read, and none
 there means none on the page. A reply being written loses its quote once the message it names is gone from the history or
 closed, and the typed words stay; so does the bubble of a question that was not sent, a reply kept for the details form,
-and one an Undo brings back. While older messages that may hold the named one are not loaded, the quote stays.
+and one an Undo brings back. While older messages that may hold the named one are not loaded, the quote stays. A quote
+that names no message is of the answer its thread follows and stays as long as the thread does.
 
 A send response marks an answer no row holds with `unsaved: true` (a fixed line kept out of chat memory, a refused
 summary line, a summary without a page); the page offers only Copy on it, and deleting its question takes it off the page.
@@ -1003,6 +1004,15 @@ over: two photos with one caption are two questions, and a Telegram turn may sti
 - A question reads the rows of its own conversation, and in a thread also the
   origin answer, never other rows of the chat that answer is in. A thread is a
   follow-up: the same tools, no files (400), a rank at least the origin's.
+- `send` with `reply: { quote }` and no `messageId` quotes the answer the thread
+  follows, in the first send and in later ones. The server compares the words with
+  that answer, read fresh. Words it does not hold, and a quote outside a thread, are
+  left out and the question is asked without them; a `reply` with neither field is a
+  400. The model reads the quote as quoted data. The question's row keeps it without
+  a message id, under the rank of the answer, and the history gives it back that way.
+- When the thread follows a summary, or an answer drawn from one, the model reads the
+  quote and the row keeps nothing of it: no words of a summary are in a row, the
+  history, a log line or browser storage.
 - The origin is checked fresh at every call that reads or writes the thread, a
   page by its own access rule, a short answer as its own history shows it. So a
   group's reader may start a private thread from a posted page. When the answer is
@@ -1084,7 +1094,14 @@ per 10 minutes per person.
 **Logs.** Logs carry ids, status and counts, never answer text, initData or
 tokens.
 
-**Follow-ups.** An answer page in the `answer` state shows a follow-up composer docked at the bottom, matching the Mini App chat's composer, with the placeholder "Ask a follow-up". Submitting 1 to 4000 trimmed characters stores `{ pageId, text }` in `sessionStorage` under `rais.followup` and opens `/app` with the Telegram launch hash; the question never goes into a URL or a log. The chat reads and removes that entry on boot, opens the thread of that page and sends it there: into the thread the person has, named by `conversation`, else as the first send of a new one with `new: "thread"` and the page id. A group's reader starts their own thread. When the answer is in one of the reader's own separate chats, or in a thread of one, `POST /api/answers/<page>` names that chat as `conversation`; a new thread is started in it, and Back from the thread leads there. Otherwise a new thread leads back to the main chat. A reader who went to another conversation while the follow-up waited stays there: the thread answers off screen and is marked as new. The server checks the page fresh on every send, replays included: a missing page, a page past 30 days, or a reader who fails the page's access check gets the common 403. When allowed, the model receives the page's question and Markdown as the earlier answer the follow-up continues, and the stored question row stays the user's text only. The follow-up answer's rank is at least the page's required tier. In Telegram the page shows the WebApp back button: the chat marks the answer page it opens in `sessionStorage` under `rais.fromChat`, and the page returns to the chat through history when this visit carries that mark for its own page id, otherwise it replaces the location with `/app` and the launch hash. The footer under an answer reads "Kept until <date>".
+**Follow-ups.** An answer page in the `answer` state shows a follow-up composer docked at the bottom, matching the Mini App chat's composer, with the placeholder "Ask a follow-up". Submitting 1 to 4000 trimmed characters stores `{ pageId, text, quote? }` in `sessionStorage` under `rais.followup` and opens `/app` with the Telegram launch hash; the question never goes into a URL or a log. The chat reads and removes that entry on boot, opens the thread of that page and sends it there: into the thread the person has, named by `conversation`, else as the first send of a new one with `new: "thread"` and the page id. A group's reader starts their own thread. When the answer is in one of the reader's own separate chats, or in a thread of one, `POST /api/answers/<page>` names that chat as `conversation`; a new thread is started in it, and Back from the thread leads there. Otherwise a new thread leads back to the main chat. A reader who went to another conversation while the follow-up waited stays there: the thread answers off screen and is marked as new. The server checks the page fresh on every send, replays included: a missing page, a page past 30 days, or a reader who fails the page's access check gets the common 403. When allowed, the model receives the page's question and Markdown as the earlier answer the follow-up continues, and the stored question row stays the user's text only. The follow-up answer's rank is at least the page's required tier. In Telegram the page shows the WebApp back button: the chat marks the answer page it opens in `sessionStorage` under `rais.fromChat`, and the page returns to the chat through history when this visit carries that mark for its own page id, otherwise it replaces the location with `/app` and the launch hash. The footer under an answer reads "Kept until <date>".
+
+**Quoting a full answer.** Words selected in a full answer, on its page or on top of its thread, get the same Quote and Reply pop-up as a bubble. There is none, over a bubble either, while the page has no composer or the chat is at the daily limit. The answer page does not know the limit: a follow-up it hands over then returns to the chat's composer with its quote. On the answer page Escape closes the pop-up first, then the bar above the field.
+
+- The quote is cut at 500 characters. The title, the date, Rais's name and the host under a source are no part of it.
+- The answer page hands a quote over as `quote: { start, end }`, its place in the plain text of the answer, never as words. The chat reads the page and takes the words from there; a place that does not fit the text gives no quote. When that read fails the question is not sent: it stays in the thread with Try again, which reads the page again.
+- A quote kept with a draft while the details form is open is kept by its place too. No words of an answer that a thread follows are in `sessionStorage` or `localStorage`.
+- A tap on the quote in a sent question goes to the answer on top of the thread and marks it for a moment.
 
 **Reactions.** A message of the Mini App chat holds at most one emoji from one
 server list (`src/format/reactions.ts`): 👍 ❤️ 😂 🎉 🤔 🙏 🔥 👏 😍 😮 😢 👎 👀 💯 ✅ 🤝.
