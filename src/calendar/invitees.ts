@@ -83,8 +83,9 @@ export function matchByName<T extends { name: string; country: RegisterCountry |
  * The people a name given by the asker leaves, matched by the register name or by the name typed into the details form.
  * Anyone can type any name, so a form only ever adds a candidate: it never outranks a register name, by a fuller match
  * or by the branch. A form without a register entry counts only for a member of a team group and never beside a register
- * name. A name matched through claims alone stays ambiguous as long as anyone else known could carry it, whether or not
- * that person can be invited by name.
+ * name. Without a register match a claim must hold every given word, or a person who typed only "Sardor" would take the
+ * invitation of a misspelled "Sardor Aliyev"; and the name stays ambiguous as long as anyone else known could carry it,
+ * whether or not that person can be invited by name.
  */
 function matchByNameOrForm(given: string, people: readonly KnownPerson[], branch: RegisterCountry | null, teamMembers: ReadonlySet<number>): KnownPerson[] {
   const entries = people.flatMap((person) => (person.entry !== null && nameable(person.entry) ? [{ name: person.entry.name, country: person.country, person }] : []));
@@ -98,7 +99,7 @@ function matchByNameOrForm(given: string, people: readonly KnownPerson[], branch
     return !registered.some((match) => match.person === person) && (!inBranch || person.country === branch);
   });
   if (registered.length > 0) return [...registered.map((match) => match.person), ...claimed];
-  return claimed.length > 0 ? named : [];
+  return claimed.some((person) => carries(given, person, true)) ? named : [];
 }
 
 /**
@@ -305,7 +306,8 @@ export async function resolveInvitees(raw: readonly string[], context: InviteeCo
 
 /** The name of a person, with the register's beside it when the one they typed into the details form does not name it. */
 function withRegisterName({ name, registerName }: KnownPerson): string {
-  return registerName === null || namesMatch(name, registerName) ? name : `${name} (registered as ${registerName})`;
+  if (registerName === null) return `${name} (not in the register)`;
+  return namesMatch(name, registerName) ? name : `${name} (registered as ${registerName})`;
 }
 
 /** Self-named Telegram profiles without an email are left out of register name matching: they cannot be invited, and their names must not make a real name ambiguous. */

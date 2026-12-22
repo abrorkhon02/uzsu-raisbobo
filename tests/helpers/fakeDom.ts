@@ -197,7 +197,15 @@ export class FakeElement extends FakeNode {
   offsetWidth = 0;
   offsetHeight = 0;
   value = '';
-  disabled = false;
+  private off = false;
+  get disabled(): boolean {
+    return this.off;
+  }
+  /** As in a browser: a control that is disabled loses the focus. */
+  set disabled(value: boolean) {
+    this.off = value;
+    if (value && this.ownerDocument.activeElement === this) this.ownerDocument.activeElement = this.ownerDocument.body;
+  }
   /** As in a browser: the attribute when it is there, else 0 for a control and -1 for anything else. */
   get tabIndex(): number {
     const value = this.attrs.get('tabindex');

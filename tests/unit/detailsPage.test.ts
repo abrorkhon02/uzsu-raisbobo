@@ -170,6 +170,15 @@ describe('details page: saving', () => {
     expect(page.byId('submit').disabled).toBe(false);
   });
 
+  it('gives the keyboard focus back to the button when a save fails', async () => {
+    const page = await open([stored()], [BROKEN]);
+    page.byId('submit').focus();
+
+    await submit(page);
+
+    expect(page.doc.activeElement).toBe(page.byId('submit'));
+  });
+
   it('marks the field the server refused until it is changed', async () => {
     const page = await open([stored()], [{ status: 422, body: { fields: ['email'] } }]);
 

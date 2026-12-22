@@ -1494,8 +1494,9 @@ stored member of a team group (kind `exec`) now. It never makes a register name
 ambiguous. The card then says "<name> (not in the register)", or "(registered as
 <register name>)" for the tied account.
 
-A name that only typed names match is settled only when nobody else known could
-carry it: a form without a register entry, whether or not its person is in a team
+A name that only typed names match is settled only when one of them holds every
+word asked for, so a person who typed a first name alone never takes the place of a
+misspelled colleague, and when nobody else known could carry it: a form without a register entry, whether or not its person is in a team
 group, the form of an account tied to an entry by username alone and an entry
 without an email all make it ambiguous, by the name in the form when there is
 one, else by the register's, whole or in part. A

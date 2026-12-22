@@ -154,7 +154,8 @@ describe('inviting people who filled in the details form', () => {
     await joins(r.h, UK, LOLA);
 
     expect(await invite(r, ['me'], UK)).toEqual({ card: 'Amina Karimova', sent: ['amina@example.org'] });
-    expect(await invite(r, ['chat:this'], UK)).toEqual({ card: 'Amina Karimova, Lola Nazarova', sent: ['amina@example.org', 'lola@example.org'] });
+    // Writing in the group gave Amina an entry from her Telegram profile; Lola never wrote.
+    expect(await invite(r, ['chat:this'], UK)).toEqual({ card: 'Amina Karimova, Lola Nazarova (not in the register)', sent: ['amina@example.org', 'lola@example.org'] });
   });
 
   it('finds a person to remove under the address the invitation went to before the form', async () => {
@@ -252,6 +253,22 @@ describe('inviting a newcomer by the name in their form', () => {
     await newcomer(r.h, UK, LOLA, 'Zarina Usmonova', ZARINA);
 
     expect(await invite(r, ['Zarina Usmonova'], GROUP_ID)).toBe('"Zarina Usmonova" matches several people: Zarina Usmonova, Zarina Usmonova (not in the register).');
+  });
+
+  it('does not take the invitation of a misspelled register name by typing the first name alone', async () => {
+    const r = await rig();
+    await entry(r.h, 'Zarina Aliyeva', { email: 'real@example.org' });
+    await newcomer(r.h, UK, LOLA, 'Zarina', ZARINA);
+
+    expect(await invite(r, ['Zarina Alieva'], GROUP_ID)).toBe('"Zarina Alieva" is not in the people register.');
+  });
+
+  it('stays ambiguous beside someone who typed only the first name', async () => {
+    const r = await rig();
+    await newcomer(r.h, UK, LOLA, 'Zarina Usmonova', ZARINA);
+    await newcomer(r.h, UK, OTHER, 'Zarina', 'other@example.org');
+
+    expect(await invite(r, ['Zarina Usmonova'], GROUP_ID)).toBe('"Zarina Usmonova" matches several people: Zarina Usmonova, Zarina.');
   });
 
   it('finds an account that only a username ties to an entry by its typed name, and the entry by its own', async () => {
