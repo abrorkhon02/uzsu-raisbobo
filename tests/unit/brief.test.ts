@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest';
 import { createBriefBuilder } from '../../src/brief/build';
 import { collectLinear } from '../../src/brief/collect';
 import { formatBrief } from '../../src/brief/format';
-import { LinearError, type LinearIssue, type LinearState, type LinearTeam } from '../../src/linear/types';
+import { LinearError, type LinearIssue, type LinearState, type LinearTeam, type LinearUser } from '../../src/linear/types';
+import { WorkspaceLinearClient } from '../../src/linear/workspaces';
+import { People } from '../../src/people';
 import type { Pick } from '../../src/text';
 import { FakeGitHub } from '../helpers/fakeGitHub';
 import { FakeHealth } from '../helpers/fakeHealth';
@@ -18,6 +20,9 @@ const IT = TEAMS[1]!;
 const UK: LinearTeam = { id: 'team-uk', key: 'UKOP', name: 'UK Operations' };
 const opsState = (id: string): LinearState => STATES[OPS.id]!.find((state) => state.id === id)!;
 const itState = (id: string): LinearState => STATES[IT.id]!.find((state) => state.id === id)!;
+
+/** The brief recipient 7001; 7002 is in no people file. */
+const PEOPLE = new People([{ name: 'Amina K.', telegramId: 7001, linearEmail: 'amina@uzsu.example' }]);
 
 function anIssue(
   number: number,
@@ -53,7 +58,7 @@ describe('the issue classification', () => {
     );
 
     expect(section.overdueCount).toBe(1);
-    expect(section.overdue[0]!.lines[0]).toMatchObject({ identifier: 'OPS-1', assignee: 'nobody', daysLate: 3 });
+    expect(section.overdue[0]!.lines[0]).toMatchObject({ identifier: 'OPS-1', daysLate: 3 });
   });
 
   it('treats an issue as stuck only after seven full days in a started state', () => {
@@ -107,15 +112,17 @@ function inWorkspace(label: string, issue: LinearIssue): LinearIssue {
 
 describe('the brief text', () => {
   it('renders a busy brief exactly: one line per service, quiet ones folded into the closing line', async () => {
-    const linear = new FakeLinear({
+    const own = (issue: LinearIssue): LinearIssue => ({ ...issue, assigneeId: 'u-amina', assigneeEmail: 'amina@uzsu.example' });
+    const linear = new WorkspaceLinearClient([{ label: 'MAIN', client: new FakeLinear({
+      users: [{ id: 'u-amina', name: 'Amina K.', email: 'amina@uzsu.example' }],
       issues: [
         anIssue(12, OPS, 'Book the hall', opsState('ops-todo'), 'Amina K.', '2026-11-05', '2026-11-06T10:00:00.000Z'),
         anIssue(7, IT, 'Renew the domain', itState('it-todo'), null, '2026-10-29', '2026-11-02T10:00:00.000Z'),
         anIssue(13, OPS, 'Order tea', opsState('ops-todo'), 'Bek N.', '2026-11-08', '2026-11-07T10:00:00.000Z'),
         anIssue(14, OPS, 'Archive the old budget files', opsState('ops-progress'), 'Amina K.', null, '2026-10-20T10:00:00.000Z'),
         anIssue(15, OPS, 'Old completed work', opsState('ops-done'), 'Bek N.', '2026-10-01', '2026-10-01T10:00:00.000Z'),
-      ],
-    });
+      ].map(own),
+    }) }]);
     const github = new FakeGitHub();
     github.pulls['owner/repo'] = [
       { number: 1, title: 'One', draft: false, createdAt: '2026-11-05T12:00:00.000Z' },
@@ -133,6 +140,7 @@ describe('the brief text', () => {
       linear,
       github,
       repos: ['owner/repo', 'owner/broken'],
+      people: PEOPLE,
       health,
       clock: () => NOW,
       pick,
@@ -155,16 +163,16 @@ describe('the brief text', () => {
       [
         '<blockquote expandable><b>Operations</b>',
         '<i>Overdue</i>',
-        `• ${issueLink('OPS-12')} Book the hall · Amina · 3 d late`,
+        `• ${issueLink('OPS-12')} Book the hall · 3 d late`,
         '<i>Due today</i>',
-        `• ${issueLink('OPS-13')} Order tea · Bek`,
+        `• ${issueLink('OPS-13')} Order tea`,
         '<i>Stuck</i>',
-        `• ${issueLink('OPS-14')} Archive the old budget files · Amina · 19 d stuck</blockquote>`,
+        `• ${issueLink('OPS-14')} Archive the old budget files · 19 d stuck</blockquote>`,
       ].join('\n'),
       [
         '<blockquote expandable><b>Germany IT</b>',
         '<i>Overdue</i>',
-        `• ${issueLink('IT-7')} Renew the domain · nobody · 10 d late</blockquote>`,
+        `• ${issueLink('IT-7')} Renew the domain · 10 d late</blockquote>`,
       ].join('\n'),
     ]);
     expect(result.message.linearUrl).toBe('https://linear.app/example');
@@ -262,19 +270,19 @@ describe('the brief text', () => {
       [
         '<blockquote expandable><b>Operations · Germany</b>',
         '<i>Overdue</i>',
-        `• ${issueLink('OPS-144')} Flyer print · Jasurbek · 6 d late`,
-        `• ${issueLink('OPS-151')} Catering quote · Odil · 2 d late</blockquote>`,
+        `• ${issueLink('OPS-144')} Flyer print · 6 d late`,
+        `• ${issueLink('OPS-151')} Catering quote · 2 d late</blockquote>`,
       ].join('\n'),
       [
         '<blockquote expandable><b>UK Operations · UK</b>',
         '<i>Stuck</i>',
-        `• <a href="https://linear.app/uzsu-uk/issue/UKOP-77">UKOP-77</a> Society forms · Oyatullo · 18 d stuck`,
-        `• <a href="https://linear.app/uzsu-uk/issue/UKOP-80">UKOP-80</a> Budget sheet · Oyatullo · 17 d stuck</blockquote>`,
+        `• <a href="https://linear.app/uzsu-uk/issue/UKOP-77">UKOP-77</a> Society forms · 18 d stuck`,
+        `• <a href="https://linear.app/uzsu-uk/issue/UKOP-80">UKOP-80</a> Budget sheet · 17 d stuck</blockquote>`,
       ].join('\n'),
       [
         '<blockquote expandable><b>Germany IT · Germany</b>',
         '<i>Stuck</i>',
-        `• ${issueLink('IT-118')} Alumni list · Umid · 19 d stuck</blockquote>`,
+        `• ${issueLink('IT-118')} Alumni list · 19 d stuck</blockquote>`,
       ].join('\n'),
     ]);
     expect(message.linearLinks).toEqual([
@@ -296,17 +304,17 @@ describe('the brief text', () => {
       [
         '<blockquote expandable><b>Alpha · Germany</b>',
         '<i>Overdue</i>',
-        `• ${issueLink('DEOP-1')} Late · Odil · 3 d late</blockquote>`,
+        `• ${issueLink('DEOP-1')} Late · 3 d late</blockquote>`,
       ].join('\n'),
       [
         '<blockquote expandable><b>Beta · UK</b>',
         '<i>Stuck</i>',
-        `• ${issueLink('UKOP-3')} Idle · Amina · 19 d stuck</blockquote>`,
+        `• ${issueLink('UKOP-3')} Idle · 19 d stuck</blockquote>`,
       ].join('\n'),
       [
         '<blockquote expandable><b>Gamma</b>',
         '<i>Stuck</i>',
-        `• ${issueLink('MAIN-2')} Stale · Bek · 18 d stuck</blockquote>`,
+        `• ${issueLink('MAIN-2')} Stale · 18 d stuck</blockquote>`,
       ].join('\n'),
     ]);
     expect(message.linearLinks).toBeUndefined();
@@ -314,7 +322,7 @@ describe('the brief text', () => {
     const onlyDe = formatBrief({ linear: collectLinear([de], TODAY, NOW), github: NO_GITHUB, health: [] }, NOW, pick);
     expect(onlyDe.summary).toContain('<b>Linear</b> ⚠️ 1 overdue');
     expect(onlyDe.details).toEqual([
-      ['<blockquote expandable><b>Alpha · Germany</b>', '<i>Overdue</i>', `• ${issueLink('DEOP-1')} Late · Odil · 3 d late</blockquote>`].join('\n'),
+      ['<blockquote expandable><b>Alpha · Germany</b>', '<i>Overdue</i>', `• ${issueLink('DEOP-1')} Late · 3 d late</blockquote>`].join('\n'),
     ]);
   });
 
@@ -353,13 +361,13 @@ describe('the brief text', () => {
       [
         '<blockquote expandable><b>Events · Germany</b>',
         '<i>Overdue</i>',
-        ...[1, 10, 2, 3, 4, 5, 6, 7].map((n) => `• ${issueLink(`DEEV-${n}`)} Task ${n} · Odil · 3 d late`),
+        ...[1, 10, 2, 3, 4, 5, 6, 7].map((n) => `• ${issueLink(`DEEV-${n}`)} Task ${n} · 3 d late`),
         '+2 more</blockquote>',
       ].join('\n'),
       [
         '<blockquote expandable><b>Events · UK</b>',
         '<i>Overdue</i>',
-        `• ${issueLink('UKEV-1')} Society forms · Oyatullo · 2 d late</blockquote>`,
+        `• ${issueLink('UKEV-1')} Society forms · 2 d late</blockquote>`,
       ].join('\n'),
     ]);
   });
@@ -385,15 +393,15 @@ describe('the brief text', () => {
     expect(summary).toBe([GREETING, '', '<b>Linear DE</b> ⚠️ 1 overdue', '', 'Linear UK, Health: all quiet'].join('\n'));
   });
 
-  it('escapes Linear titles and assignees, so markup in them stays text', () => {
+  it('escapes Linear titles, so markup in them stays text', () => {
     const team: LinearTeam = { id: 'x', key: 'XSS', name: 'A & <b>' };
     const section = collectLinear(
-      [anIssue(1, team, 'Fix <b>bold</b> & "q"', opsState('ops-todo'), '<a>Eve</a> K.', '2026-11-05', '2026-11-06T10:00:00.000Z')],
+      [anIssue(1, team, 'Fix <b>bold</b> & "q"', opsState('ops-todo'), 'Eve K.', '2026-11-05', '2026-11-06T10:00:00.000Z')],
       TODAY,
       NOW,
     );
     const { details } = formatBrief({ linear: section, github: NO_GITHUB, health: [] }, NOW, pick);
-    expect(details.join('\n')).toContain('Fix &lt;b&gt;bold&lt;/b&gt; &amp; &quot;q&quot; · &lt;a&gt;Eve&lt;/a&gt; · 3 d late');
+    expect(details.join('\n')).toContain('Fix &lt;b&gt;bold&lt;/b&gt; &amp; &quot;q&quot; · 3 d late');
     expect(details.join('\n')).not.toContain('<b>bold</b>');
   });
 
@@ -426,7 +434,7 @@ describe('the brief text', () => {
     github.failing.add('owner/broken');
     const health = new FakeHealth();
     health.fail = true;
-    const brief = createBriefBuilder({ linear, github, repos: ['owner/broken'], health, clock: () => NOW, pick });
+    const brief = createBriefBuilder({ linear, people: PEOPLE, github, repos: ['owner/broken'], health, clock: () => NOW, pick });
 
     const result = await brief.build(7001);
 
@@ -445,5 +453,123 @@ describe('the brief text', () => {
     );
 
     expect(section.overdue[0]!.lines[0]!.title).toBe('A very long title that keeps going far past the sixty chara…');
+  });
+});
+
+/** One fake workspace: the recipient's user (unless `known` is false), own issues and a colleague's. */
+function workspace(label: string, team: LinearTeam, known: boolean, issues: readonly { n: number; title: string; own: boolean }[]) {
+  const me: LinearUser = { id: `${label}-amina`, name: 'Amina K.', email: 'amina@uzsu.example' };
+  const other: LinearUser = { id: `${label}-bek`, name: 'Bek N.', email: 'bek@uzsu.example' };
+  return {
+    label,
+    client: new FakeLinear({
+      teams: [team],
+      users: known ? [me, other] : [other],
+      issues: issues.map(({ n, title, own }) => {
+        const user = own ? me : other;
+        return {
+          ...anIssue(n, team, title, opsState('ops-todo'), user.name, '2026-11-05', '2026-11-06T10:00:00.000Z'),
+          url: `https://linear.app/${label.toLowerCase()}/issue/${team.key}-${n}`,
+          assigneeId: user.id,
+          assigneeEmail: user.email,
+        };
+      }),
+    }),
+  };
+}
+
+const DE_TEAM: LinearTeam = { id: 'de-team', key: 'DEOP', name: 'Germany Ops' };
+const UK_TEAM: LinearTeam = { id: 'uk-team', key: 'UKOP', name: 'UK Ops' };
+const DE_TASKS = [{ n: 1, title: 'Book the hall', own: true }, { n: 2, title: 'Print flyers', own: false }];
+const UK_TASKS = [{ n: 3, title: 'Society forms', own: true }, { n: 4, title: 'Budget sheet', own: false }];
+const foreign = (tasks: typeof DE_TASKS) => tasks.filter((task) => !task.own);
+
+const deBlock = [
+  '<blockquote expandable><b>Germany Ops · Germany</b>',
+  '<i>Overdue</i>',
+  '• <a href="https://linear.app/de_ops/issue/DEOP-1">DEOP-1</a> Book the hall · 3 d late</blockquote>',
+].join('\n');
+const ukBlock = [
+  '<blockquote expandable><b>UK Ops · UK</b>',
+  '<i>Overdue</i>',
+  '• <a href="https://linear.app/uk_ops/issue/UKOP-3">UKOP-3</a> Society forms · 3 d late</blockquote>',
+].join('\n');
+
+async function briefFor(recipientId: number, workspaces: ReturnType<typeof workspace>[]) {
+  const linear = new WorkspaceLinearClient(workspaces);
+  const brief = createBriefBuilder({ linear, people: PEOPLE, github: null, repos: [], health: new FakeHealth([]), clock: () => NOW, pick });
+  return brief.build(recipientId);
+}
+
+const brieftext = (...rows: string[]): string => [GREETING, '', ...rows].join('\n');
+
+describe('whose Linear tasks the brief holds', () => {
+  it('lists and counts only the tasks of the recipient in both countries', async () => {
+    const result = await briefFor(7001, [workspace('DE_OPS', DE_TEAM, true, DE_TASKS), workspace('UK_OPS', UK_TEAM, true, UK_TASKS)]);
+
+    expect(result.message.summary).toBe(brieftext('<b>Linear DE</b> ⚠️ 1 overdue', '<b>Linear UK</b> ⚠️ 1 overdue', '', 'Health: all quiet'));
+    expect(result.message.details).toEqual([deBlock, ukBlock]);
+    expect(result.message.linearLinks).toEqual([
+      { label: 'Linear DE', url: 'https://linear.app/de_ops' },
+      { label: 'Linear UK', url: 'https://linear.app/uk_ops' },
+    ]);
+    expect(result.counts.overdue).toBe(2);
+  });
+
+  it('shows no line, block or link for a country where every task is somebody else\'s', async () => {
+    const result = await briefFor(7001, [workspace('DE_OPS', DE_TEAM, true, DE_TASKS), workspace('UK_OPS', UK_TEAM, true, foreign(UK_TASKS))]);
+
+    expect(result.message.summary).toBe(brieftext('<b>Linear</b> ⚠️ 1 overdue', '', 'Health: all quiet'));
+    expect(result.message.details).toEqual([deBlock]);
+    expect(result.message.linearUrl).toBe('https://linear.app/de_ops');
+    expect(result.message.linearLinks).toBeUndefined();
+  });
+
+  it('folds Linear into the all quiet line when no task is the recipient\'s', async () => {
+    const result = await briefFor(7001, [workspace('DE_OPS', DE_TEAM, true, foreign(DE_TASKS)), workspace('UK_OPS', UK_TEAM, true, foreign(UK_TASKS))]);
+
+    expect(result.message.summary).toBe(brieftext('Linear, Health: all quiet'));
+    expect(result.message.details).toEqual([]);
+    expect(result.message.linearUrl).toBeNull();
+  });
+
+  it('says for one country that the recipient could not be matched, beside the other country\'s own tasks', async () => {
+    const result = await briefFor(7001, [workspace('DE_OPS', DE_TEAM, true, DE_TASKS), workspace('UK_OPS', UK_TEAM, false, foreign(UK_TASKS))]);
+
+    expect(result.message.summary).toBe(brieftext('<b>Linear DE</b> ⚠️ 1 overdue', '<b>Linear UK</b> could not match you in Linear', '', 'Health: all quiet'));
+    expect(result.message.details).toEqual([deBlock]);
+  });
+
+  it('keeps the counts of a matched workspace when another one of the same country has no such user', async () => {
+    const exec: LinearTeam = { id: 'exec-team', key: 'DEEX', name: 'Germany Exec' };
+    const result = await briefFor(7001, [workspace('DE_EXEC', exec, false, []), workspace('DE_OPS', DE_TEAM, true, DE_TASKS), workspace('UK_OPS', UK_TEAM, true, foreign(UK_TASKS))]);
+
+    expect(result.message.summary).toBe(brieftext('<b>Linear DE</b> ⚠️ 1 overdue · could not match you in Linear', '', 'Linear UK, Health: all quiet'));
+  });
+
+  it('shows nobody\'s tasks to a recipient who is not in the people file', async () => {
+    const result = await briefFor(7002, [workspace('DE_OPS', DE_TEAM, true, DE_TASKS), workspace('UK_OPS', UK_TEAM, true, UK_TASKS)]);
+
+    expect(result.message.summary).toBe(
+      brieftext('<b>Linear DE</b> could not match you in Linear', '<b>Linear UK</b> could not match you in Linear', '', 'Health: all quiet'),
+    );
+    expect(result.message.details).toEqual([]);
+    expect(result.message.linearUrl).toBeNull();
+  });
+
+  it('says once that the recipient could not be matched when a workspace names no country', async () => {
+    const result = await briefFor(7001, [workspace('MAIN', DE_TEAM, false, foreign(DE_TASKS))]);
+
+    expect(result.message.summary).toBe(brieftext('<b>Linear</b> could not match you in Linear', '', 'Health: all quiet'));
+  });
+
+  it('calls Linear unreadable when one workspace fails, even with own tasks in the other', async () => {
+    const uk = workspace('UK_OPS', UK_TEAM, true, UK_TASKS);
+    uk.client.listIssues = () => Promise.reject(new LinearError('down', 'NETWORK'));
+
+    const result = await briefFor(7001, [workspace('DE_OPS', DE_TEAM, true, DE_TASKS), uk]);
+
+    expect(result.message.summary).toBe(brieftext('<b>Linear</b> could not be read', '', 'Health: all quiet'));
+    expect(result.message.details).toEqual([]);
   });
 });

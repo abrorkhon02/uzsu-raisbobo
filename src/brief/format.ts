@@ -13,6 +13,8 @@ const dateParts = new Intl.DateTimeFormat('en-GB', {
   month: 'short',
 });
 
+const UNMATCHED = 'could not match you in Linear';
+
 const bold = (html: string): string => `<b>${html}</b>`;
 const italic = (html: string): string => `<i>${html}</i>`;
 
@@ -71,7 +73,7 @@ function ageLabel(item: BriefIssueLine): string {
 }
 
 function itemText(item: BriefIssueLine): string {
-  return `${link(item)} ${escapeHtml(item.title)} · ${escapeHtml(item.assignee)}${ageLabel(item)}`;
+  return `${link(item)} ${escapeHtml(item.title)}${ageLabel(item)}`;
 }
 
 /** "⚠️ 3 overdue · 4 stuck"; the warning only when something is overdue. Null when every count is zero. */
@@ -88,6 +90,7 @@ function linearCounts(overdue: number, dueToday: number, stuck: number): string 
 function linearBlock(section: BriefLinearSection | null): { lines: Block; quiet: string[] } {
   const name = briefText.headings.linear;
   if (section === null) return { lines: [unreadable(name)], quiet: [] };
+  if (section.workspaces.some((workspace) => !workspace.matched)) return unmatchedLinearBlock(section);
   if (section.countries.length < 2) {
     const counts = linearCounts(section.overdueCount, section.dueTodayCount, section.stuckCount);
     return counts === null ? { lines: null, quiet: [name] } : { lines: [serviceLine(name, counts)], quiet: [] };
@@ -100,6 +103,32 @@ function linearBlock(section: BriefLinearSection | null): { lines: Block; quiet:
   const quietEntries = entries.filter((entry) => entry.counts === null);
   const quiet = quietEntries.length === entries.length ? [name] : quietEntries.map((entry) => entry.label);
   return { lines: lines.length === 0 ? null : lines, quiet };
+}
+
+/**
+ * The Linear lines when the recipient is missing from a workspace: one per
+ * country, the missing one saying so; a single line when a workspace names no
+ * country.
+ */
+function unmatchedLinearBlock(section: BriefLinearSection): { lines: Block; quiet: string[] } {
+  const name = briefText.headings.linear;
+  const text = (counts: string | null): string => [counts, UNMATCHED].filter((part) => part !== null).join(' · ');
+  if (section.workspaces.some((workspace) => workspace.country === null)) {
+    const counts = linearCounts(section.overdueCount, section.dueTodayCount, section.stuckCount);
+    return { lines: [serviceLine(name, text(counts))], quiet: [] };
+  }
+  const lines: string[] = [];
+  const quiet: string[] = [];
+  for (const country of ['DE', 'UK'] as const) {
+    const workspaces = section.workspaces.filter((workspace) => workspace.country === country);
+    if (workspaces.length === 0) continue;
+    const summary = section.countries.find((entry) => entry.country === country);
+    const counts = summary ? linearCounts(summary.overdueCount, summary.dueTodayCount, summary.stuckCount) : null;
+    if (workspaces.some((workspace) => !workspace.matched)) lines.push(serviceLine(countryLabel(country), text(counts)));
+    else if (counts !== null) lines.push(serviceLine(countryLabel(country), counts));
+    else quiet.push(countryLabel(country));
+  }
+  return { lines, quiet };
 }
 
 /** One line per mailbox that has something to say; the label joins the heading when there is more than one mailbox. */

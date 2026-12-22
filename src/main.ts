@@ -101,6 +101,7 @@ async function main(): Promise<void> {
   };
   const brief = createBriefBuilder({
     linear,
+    people,
     github,
     repos: env.GITHUB_REPOS ?? [],
     health: createHealthChecker({ urls: env.HEALTH_URLS, files: env.HEALTH_FILES }),
