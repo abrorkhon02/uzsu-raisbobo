@@ -1,7 +1,8 @@
 const HEX_ID = /([0-9a-f]{32})$/i;
 const DASHED_ID = /([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
 
-function isNotionHost(host: string): boolean {
+/** Whether a host serves Notion pages. */
+export function isNotionHost(host: string): boolean {
   return host === 'notion.so' || host === 'www.notion.so' || host === 'app.notion.com' || host.endsWith('.notion.site');
 }
 

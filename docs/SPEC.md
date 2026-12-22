@@ -450,7 +450,8 @@ Answers and Sources, option A). Code: `src/format/`.
   the line `---sources: <ids and addresses>---`, or `---sources: none---`
   (`SOURCES_RULE`, `src/format/sources.ts`). The line is taken off before anything reads
   the answer, also doubled, in bold, over several lines, with other dashes or as
-  `Quellen`, but only at the end of the text: the same words inside a sentence stay. The
+  `Quellen`. Closed and alone on a line it goes wherever it stands, any other form only at
+  the end of the text: the same words inside a sentence stay. The
   answer lists what it names. Without a
   readable marker, or when it names nothing the turn was given, the pages opened with
   `get_knowledge_page` count, with none the top `search_knowledge` hits, and the web
@@ -466,7 +467,7 @@ Answers and Sources, option A). Code: `src/format/`.
   Notion page id), apart from the text the model reads back. The chat history and the page
   of a long answer give them back through `shownSources`, judged at every read: anyone but
   an exec gets only the pages members may read at that moment, and none when that cannot
-  be told. A page posted to a group, a summary, an answer to a question about a summary
+  be told; this holds for a Notion page the web search found too. A page posted to a group, a summary, an answer to a question about a summary
   and a row from before the column list none. Sources that cannot be read never
   keep a page from opening.
 - Details: they go out in the same message as the summary, after the sources line,

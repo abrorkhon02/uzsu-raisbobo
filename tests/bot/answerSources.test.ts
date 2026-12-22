@@ -2,6 +2,7 @@ import type Anthropic from '@anthropic-ai/sdk';
 import { afterAll, afterEach, describe, expect, it } from 'vitest';
 import type { AccessRegister } from '../../src/accessRegister';
 import { unaskedPolicy } from '../../src/format/links';
+import { takeSources } from '../../src/format/sources';
 import { KnowledgeIndex } from '../../src/knowledge/index';
 import type { Store } from '../../src/store/types';
 import { startWebServer, type WebServer } from '../../src/web/server';
@@ -35,7 +36,11 @@ const register: AccessRegister = {
 const GUIDE = 'https://uzsu.notion.site/page-open';
 const GUIDE_EXEC = 'https://www.notion.so/page-open';
 const FEES = 'https://uzsu.notion.site/page-fees';
+/** A page whose address holds its id, as every address of a real page does. */
+const RULES_ID = '0123456789abcdef0123456789abcdef';
+const RULES = `https://uzsu.notion.site/House-rules-${RULES_ID}`;
 const pages = [
+  knowledgePage({ id: '01234567-89ab-cdef-0123-456789abcdef', title: 'House rules', text: 'No shoes.', publicUrl: RULES }),
   knowledgePage({ id: 'page-open', title: 'Member guide', text: 'Sign in at the portal.', publicUrl: GUIDE }),
   knowledgePage({ id: 'page-fees', title: 'Fees', text: 'Sign in costs nothing.', publicUrl: FEES }),
 ];
@@ -293,6 +298,7 @@ describe('the sources marker', () => {
   it.each([
     ['missing', ''],
     ['cut off in its list', '\n---sources: page-fe'],
+    ['inline and cut off', ` ---sources: ${RULES_ID}`],
     ['naming nothing that was read', '\n---sources: page-unknown---'],
   ])('falls back to the pages read when it is %s', async (_how, marker) => {
     const { h } = await start();
@@ -309,6 +315,9 @@ describe('the sources marker', () => {
     ['twice', '\n---sources: page-open---\n---sources: page-open---'],
     ['in bold', '\n**---sources: page-open---**'],
     ['cut off', '\n---sources: page-open'],
+    ['with a title behind the id', '\n---sources: page-open \u2014 Member guide---'],
+    ['with dashes behind the id', '\n---sources: page-open -- Member guide---'],
+    ['followed by a rule', '\n---sources: page-open---\n---'],
     ['over several lines', '\n---sources:\npage-open,\npage-fees\n---'],
     ['over several lines and cut off', '\n---sources:\n- page-open\n- page-fees'],
     ['alone in a code block', '\n```\n---sources: page-open---\n```'],
@@ -323,6 +332,23 @@ describe('the sources marker', () => {
 
     expect(live((await ask(port, signed(h, TG.member.id), 'how do I sign in?')).body).markdown).toBe('Sign in at the portal.');
     expect((await reloaded(h, port, TG.member.id)).markdown).toBe('Sign in at the portal.');
+  });
+
+  it('is taken off with text behind it, and its list is read', async () => {
+    const { h } = await start();
+    h.model.script(readBoth, text('It is free.\n---sources: page-fees---\n\nHope this helps!'));
+    await h.send(privateText(TG.member, 'what does it cost?'));
+
+    expect(lastHtml(h, TG.member.id)).toBe('It is free.\n\nHope this helps!');
+    expect(shownButtons(h, TG.member.id)).toEqual([{ text: 'Fees', url: FEES }]);
+  });
+
+  it('is read at once in a text of very many dashes', () => {
+    const answer = `Hello.\n---sources: ${'-'.repeat(128_000)}x`;
+    const started = performance.now();
+    takeSources(answer);
+    takeSources(`Hello.\n---sources: ${')'.repeat(128_000)}x---`);
+    expect(performance.now() - started).toBeLessThan(1000);
   });
 
   it('names its pages over several lines too', async () => {
@@ -401,6 +427,24 @@ describe('web results', () => {
       { title: 'a.example: Result 2', url: 'https://a.example/1' },
       { title: 'b.example: Result 3', url: 'https://b.example/2' },
     ]);
+  });
+
+  it('that are Notion pages follow what members may read, also after a reload', async () => {
+    const { h, port } = await start();
+    index.applyListing('DE', pages.map(({ id, publicUrl }) => ({ id, publicUrl })));
+    h.model.script(found({ url: RULES, title: 'House rules' }, { url: 'https://uzsu.notion.site/Board-notes', title: 'Board notes' }), text(`No shoes.\n---sources: ${RULES}, https://uzsu.notion.site/Board-notes---`));
+    expect(live((await ask(port, signed(h, TG.member.id), 'which rules?')).body).sources).toEqual([{ title: 'uzsu.notion.site: House rules', url: RULES }]);
+
+    publish();
+
+    expect(await reloaded(h, port, TG.member.id)).not.toHaveProperty('sources');
+  });
+
+  it('with an address that cannot be read are left out', async () => {
+    const { h, port } = await start();
+    h.model.script(searched('https://[x', YR), text('Cloudy.\n---sources: yr.no---'));
+
+    expect(live((await ask(port, signed(h, TG.member.id), 'weather?')).body).sources).toEqual([{ title: 'yr.no: Result 2', url: YR }]);
   });
 
   it('are not listed under an answer whose text links one', async () => {

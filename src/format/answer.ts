@@ -174,7 +174,7 @@ export class SourceCollector {
   /** Notes the web search results of one model response, and those its text cites. */
   noteWeb(content: readonly Anthropic.ContentBlock[]): void {
     const add = (into: Map<string, AnswerSource>, url: string, title: string | null): void => {
-      if (/^https?:\/\//.test(url) && !into.has(url)) into.set(url, { title: title ?? '', url, web: true });
+      if (/^https?:\/\//.test(url) && URL.canParse(url) && !into.has(url)) into.set(url, { title: title ?? '', url, web: true });
     };
     for (const block of content) {
       if (block.type === 'web_search_tool_result' && Array.isArray(block.content)) for (const result of block.content) add(this.web, result.url, result.title);
