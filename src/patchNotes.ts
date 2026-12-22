@@ -353,6 +353,16 @@ export const PATCH_NOTES: readonly PatchNote[] = [
     id: '2026-12-22-14',
     version: '0.31',
     date: '2026-12-22',
+    title: 'Links that open and wider screens',
+    items: [
+      'Links in answers open again, in Telegram and in the app. Before a site Rais does not know, the app shows you the full address and asks.',
+      'The app uses the room on tablets and computers. The wider the window, the wider the chat.',
+    ],
+  },
+  {
+    id: '2026-12-22-15',
+    version: '0.32',
+    date: '2026-12-22',
     title: 'Straighter answers',
     items: [
       'Rais says that something is noted, saved or tracked only when it really is.',

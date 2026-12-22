@@ -618,6 +618,15 @@ Why: the first user test, 2026-12-22. Sources were gone after a reload, and page
 Status: built, not released.
 Overrules: none.
 
+### D-083 2026-12-22 Every web address in an answer is a link
+
+Decision: every http or https address in an answer to a person is a link, in Telegram and in the Mini App, also when the asker posts the answer to a group. In the Mini App a site that is not known asks first, and so does every t.me address except a message of a group. In Telegram the label of such a site is followed by its address written out. A label that names another site is replaced. Addresses with a user name or password, other schemes and Telegram links to chats that are not ours stay text. In code an address stands exactly as written. Text nobody asked for (cards, reminders, mail, summaries) keeps the closed rule.
+Why: owner, 2026-12-22, shop links in a web answer came out as broken text, which helped nobody. The remaining risk is that a text planted in a page, mail or document Rais reads puts a harmful address into an answer, and in Telegram one tap opens it without a question from Rais.
+Status: built, not released. The question uses Telegram's own pop-up. The drawn sheet and dialog, approved by the owner on 2026-12-22 (D-080), come next.
+Overrules: the limit of D-080 to the Mini App, and for answers the rule that only trusted sites and addresses the turn found are links. Mail alerts (D-024) stay as they are.
+
+How it is written: every accepted address is its own anchor in Telegram, and Telegram's own link detection does not decide what is a link. Where that detection starts and stops is not documented, so a raw address could be read together with what follows it, such as a handle, a chat of another owner or a second host. An anchor fixes both ends. Where no anchor is possible (the plain fallback, and links past the 100 entities Telegram keeps in one message), an address stays raw only when it stands alone with a sure end and holds no handle or Telegram address, and is inert otherwise. Telegram links most raw addresses itself, not all; one it leaves out is harmless text.
+
 ### D-084 2026-12-22 An answer promises only what happened
 
 Decision: an answer that names Rais's own card when none was posted and none waits goes back to the model once, with a note. Code never cuts or replaces what a person gets: the second answer goes out as it is, and the first one when the second is empty or fails. This and the rule for unchecked claims together add at most one model call to a turn. A reminder with the target `team` is not set in private: Rais says so and names the group to ask in. A reminder for the asker says that only they get it; code does not guess from their words whom they mean. A refused summary costs the same Telegram lookups whether the chat exists or not. Pages of the asker's own country rank first. A page that is not found is never said not to exist, only that it is not among the pages the person may read.

@@ -948,6 +948,7 @@ function replySender(turn: Turn, tier: 'exec' | 'member'): (reply: Reply | null)
     const links: LinkPolicy = {
       telegram: withBotUsername(options.linkTargets, ctx.me.username),
       asker: turn.text,
+      open: true,
       turnUrls: new Set([...reply.turnUrls, ...turn.askerLinks]),
       ...(reply.pointedUrls === undefined ? {} : { pointedUrls: reply.pointedUrls }),
       ...(register ? { register } : {}),

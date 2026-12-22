@@ -2,6 +2,8 @@
 // into a plain node tree and mounted with createElement, createElementNS, setAttribute and createTextNode only:
 // answer text is never handed to an HTML parser, so it cannot become markup.
 
+import { linkAttributes, webAddress } from './links.js?v=52288b8c5115';
+
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const MAX_LIST_DEPTH = 6;
 const MAX_INLINE_DEPTH = 4;
@@ -17,26 +19,13 @@ const ATTRS = new Set([
   'class', 'href', 'rel', 'src', 'alt', 'width', 'height', 'scope', 'data-l', 'datetime', 'tabindex', 'type',
   'role', 'aria-hidden', 'aria-label', 'viewBox', 'd', 'fill', 'stroke', 'stroke-width', 'stroke-linecap',
   'stroke-linejoin', 'cx', 'cy', 'r', 'points', 'data-action', 'data-id', 'aria-checked', 'aria-pressed',
-  'aria-modal', 'aria-labelledby', 'aria-busy', 'aria-live', 'aria-expanded', 'aria-disabled', 'disabled', 'id',
+  'aria-modal', 'aria-labelledby', 'aria-busy', 'aria-live', 'aria-expanded', 'aria-disabled', 'disabled', 'id', 'data-url',
 ]);
 /** An answer page of this site, opened inside the Mini App. */
 const PAGE_HREF = /^\/a\/[A-Za-z0-9_-]{8,64}$/;
 /** A symbol of the icon sprite in the page shell. */
 const ICON_HREF = /^#i-[a-z-]{1,24}$/;
 const TOKEN = /^[A-Za-z0-9_-]{1,64}$/;
-
-/** Only an address written with `https://`: a URL parser reads other spellings too, which the link rule never judged. */
-function safeHref(raw) {
-  if (/[\s\p{Cc}]/u.test(raw) || !raw.startsWith('https://')) return null;
-  let url;
-  try {
-    url = new URL(raw);
-  } catch {
-    return null;
-  }
-  if (url.protocol !== 'https:' || url.username !== '' || url.password !== '' || url.hostname === '') return null;
-  return raw;
-}
 
 export function hostOf(href) {
   try {
@@ -104,18 +93,18 @@ function readLink(src, start) {
   return null;
 }
 
-/** The bare https URL at src[start] with trailing punctuation left out, or null. */
+/** The bare web address at src[start] with trailing punctuation left out, or null. */
 function readBareUrl(src, start) {
-  const match = /^https:\/\/[^\s<>"]+/.exec(src.slice(start, start + SCAN_WINDOW));
+  const match = /^https?:\/\/[^\s<>"]+/.exec(src.slice(start, start + SCAN_WINDOW));
   if (match === null) return null;
   let url = match[0];
   const count = (char) => url.split(char).length - 1;
   while (/[.,;:!?'*_\]]$/.test(url) || (url.endsWith(')') && count('(') < count(')'))) url = url.slice(0, -1);
-  return url.length > 'https://'.length && safeHref(url) !== null ? url : null;
+  return webAddress(url) !== null ? url : null;
 }
 
 /** A link as the link rule writes it. */
-const WRITTEN_LINK = /\[[^[\]\n]*\]\(https:[^\s()]*\)/g;
+const WRITTEN_LINK = /\[[^[\]\n]*\]\(https?:[^\s()]*\)/g;
 
 export function parseInline(src, links = true, depth = 0) {
   // Emphasis never closes inside a link, whatever its address holds.
@@ -153,8 +142,8 @@ export function parseInline(src, links = true, depth = 0) {
     if (ch === '[' && links && nest) {
       const found = readLink(src, i);
       if (found !== null) {
-        const href = safeHref(found.url);
-        if (href === null) {
+        const href = found.url;
+        if (webAddress(href) === null) {
           buf += src.slice(i, found.end);
         } else {
           flush();
@@ -180,7 +169,7 @@ export function parseInline(src, links = true, depth = 0) {
       }
     }
     // An address after `](` is the target of a link that is not shown as one, never a bare address.
-    if (ch === 'h' && links && src.startsWith('https://', i) && src.slice(i - 2, i) !== '](' && (i === 0 || !/[\p{L}\p{N}]/u.test(src[i - 1]))) {
+    if (ch === 'h' && links && /^https?:\/\//.test(src.slice(i, i + 8)) && src.slice(i - 2, i) !== '](' && (i === 0 || !/[\p{L}\p{N}]/u.test(src[i - 1]))) {
       const url = readBareUrl(src, i);
       if (url !== null) {
         flush();
@@ -414,8 +403,9 @@ function checkAttribute(tag, name, value, srcs) {
   if (name === 'href') {
     const sprite = tag === 'use' && ICON_HREF.test(value);
     const page = tag === 'a' && PAGE_HREF.test(value);
-    if (!sprite && !page && safeHref(value) === null) throw new Error('mount: href must be https');
+    if (!sprite && !page && webAddress(value) === null) throw new Error('mount: href must be a web address');
   }
+  if (name === 'data-url' && webAddress(value) === null) throw new Error('mount: data-url must be a web address');
   if (name === 'src' && !srcs.includes(value)) throw new Error('mount: src not allowed');
   if (name === 'tabindex' && value !== '0') throw new Error('mount: tabindex must be 0');
   if (name === 'type' && value !== 'button') throw new Error('mount: type must be button');
@@ -426,14 +416,16 @@ function checkAttribute(tag, name, value, srcs) {
 
 /**
  * Builds the DOM for a tree with the document's own create calls; a tag or attribute outside the allowlist throws.
- * An img may load only one of `srcs`.
+ * An img may load only one of `srcs`. A link to a site that is not known is mounted without its href (`linkAttributes`).
  */
 export function mount(doc, node, srcs = []) {
   if (typeof node === 'string') return doc.createTextNode(node);
   const isSvg = SVG_TAGS.has(node.tag);
   if (!isSvg && !HTML_TAGS.has(node.tag)) throw new Error(`mount: tag not allowed: ${node.tag}`);
   const element = isSvg ? doc.createElementNS(SVG_NS, node.tag) : doc.createElement(node.tag);
-  for (const [name, value] of Object.entries(node.attrs ?? {})) {
+  const { href, ...others } = node.attrs ?? {};
+  const attrs = node.tag === 'a' && webAddress(href) !== null ? { ...others, ...linkAttributes(href) } : (node.attrs ?? {});
+  for (const [name, value] of Object.entries(attrs)) {
     checkAttribute(node.tag, name, value, srcs);
     element.setAttribute(name, value);
   }
