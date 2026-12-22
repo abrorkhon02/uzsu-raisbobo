@@ -745,7 +745,7 @@ the answers it sent are stored, so the next turn's window holds them.
    `[<Berlin time> <sender>] <text>` (card rows marked `[card, <state>]`).
    Every later line of a message is indented by two spaces, here, in the brief's input and in recalled messages, so
    no text can write a line that reads as another message. So is every later line of a "Replying to" block and of the
-   messages and facts a chat summary is written from, where a sender's name stands in quotes. A chat title in a recalled line stands in quotes.
+   messages and facts a chat summary is written from. A chat title in a recalled line stands in quotes.
    The state of a card is read from its action at that moment: `waiting`,
    `running`, `done`, `cancelled` (also a replaced card), `expired`, `failed`,
    `interrupted`, or `closed` once the action row is purged a day after it ended.
@@ -958,6 +958,8 @@ over: two photos with one caption are two questions, and a Telegram turn may sti
 **Separate conversations.** Code: `src/web/conversations.ts`, and in the page
 `conversations.js`, `menu.js` and `thread.js` under `site/chat/assets`.
 
+- The first row of the menu is "Main chat", with the avatar, "Same as in Telegram" and the time of its last message. The chat
+  on screen carries the accent fill in every list, a row under the pointer a grey one.
 - `send`, `history`, `changes`, `react`, `post` and `unload` take an optional
   `conversation` (a UUID in lower case), `upload` and `voice` the header
   `x-conversation`. Without it the call is about the main chat.
@@ -1221,7 +1223,7 @@ and copy takes the words. A forwarded recording stays plain text.
 ## Cross-chat summaries
 
 Every tier (exec, member, linked and unlinked officer) has one tool, `summarize_chat`
-(input `chat`, 1 to 100 characters). It summarises another configured UzSU group chat
+(input `chat`, 1 to 100 characters, and the optional days `from` and `to`). It summarises another configured UzSU group chat
 from its stored messages and saved facts. The code is `src/summaries/scope.ts` (the one
 access rule), `src/summaries/summaryAccess.ts` (its fresh evidence, for delivery and for
 summary pages), `src/summaries/chatSummaries.ts` (target, roles, material) and
@@ -1247,11 +1249,19 @@ chat is in.
   role text names secretary-general or deputy; a same-branch role of the target team; or
   current membership of the target group, asked of Telegram anew, past the membership cache. An asker with no role is not
   looked up for the decision itself. The check runs again with fresh roles and membership right before delivery.
-- Material and model call: the newest 30 stored messages of the target chat and up to 50
+- Material and model call: the newest 200 stored messages of the target chat, up to 60,000 characters, and up to 50
   saved facts of that chat, with emails and phone numbers redacted from the message text,
-  sender names, title and facts. Exec-only rows and facts are included only when the
+  sender names, title and facts. A sender is written in the form of the chat context (register name,
+  plus `, Telegram name "<display>"` when it differs; anyone else `unregistered "<display>"`,
+  or `unknown` without a display name). The register name is read from the people register
+  by Telegram id, one read for all senders, then from `people.json`; a failed read is logged
+  and the summary goes on with `people.json`. An entry that is only a Telegram profile, and
+  an account tied to its entry by username alone, give no name. A register name that starts with "unregistered"
+  or the bot name, or holds a square bracket or double quote, is not used. The model is told
+  to call a registered person by register name only, and to leave out headings without an
+  item, unread media, greetings and jokes. Exec-only rows and facts are included only when the
   delivery is private to an exec. One helper model call (`claude-haiku-5-5`, effort low,
-  at most 1,500 output tokens) is charged to the asker's tier pool and takes no
+  at most 4,000 output tokens) is charged to the asker's tier pool and takes no
   slot of the hourly limit of its own; the summary is redacted, cut to 3,800 characters and passed through the plain
   text link rule.
 - Header: a summary opens with one line naming the chat in the language the summary is written
@@ -1274,8 +1284,22 @@ chat is in.
   the membership cache, each group once per call) and the name is matched against their own groups only, so the number
   of lookups does not tell whether a chat exists. In the group itself a refused
   `summarize_chat` call sends the model to `ask_chat_history`, which answers everyone served there by its own rule.
-- How much was read: when older stored messages were left out, the line under the header says so (`Only the newest 30
-  messages, since <date>.`, in the language of the summary). Hits of `search_chat_memory` are never given as a summary
+- Asked days: `from` and `to` are Berlin calendar days written `YYYY-MM-DD`, both included, and
+  either may stand alone. The model turns words such as "since Saturday" or "last week" into days
+  from today's date. The days are judged only after the asker is allowed the chat, so a refusal
+  says nothing about them. A future `from`, `from` after `to`, and a `to` older than the 180 days
+  kept are tool errors the model can correct (asked in a third group, one fixed private line instead); an older `from` is cut to the oldest day kept, and a
+  later `to` to today. Within the days the newest 200 messages and the 60,000 character limit
+  apply as above, and only saved facts whose source date lies in them are read (the 50 newest of
+  those, out of the chat's 1,000 newest facts). A line under the header names the days read, in the
+  language of the summary (`Days: 20 to 22 Dec`, `Tage: 20. bis 22. Dez.`, `Дни: с 20 по 22 дек.`,
+  `Kunlar: 20-dekabrdan 22-dekabrgacha`), with the year when it is not the current one. When the
+  days hold no message, no model call is made and the fixed line is `No messages in <chat> on these
+  days: <days>. The newest is from <date>.`, without the second sentence when the chat holds none.
+- How much was read: when older stored messages were left out, the line under the header says so (`Only the newest 200
+  messages, since <date>.`, in the language of the summary). The date is Berlin time as
+  people read it (`22 Dec, 16:54`, `22. Dez., 16:54`, `22 дек., 16:54`, `22-dekabr, 16:54`),
+  with the year only when it is not the current one. Hits of `search_chat_memory` are never given as a summary
   of a chat: the tool result and the prompt say so.
   Lost access at the final check ends the turn silently. The sending is `src/bot/summarySender.ts`.
   For a summary asked in a group and sent privately, the page belongs to the group, so it closes with the
@@ -1433,10 +1457,10 @@ chat is in.
   exec gets the short fixed line `budgetHeld` (try again in a moment). Usage is
   booked at the instant the reservation was admitted, the one reading of the
   clock used for the month check, so a call that ends in the next month still
-  lands in the month it was checked against. One pool running out never stops the other. The env maxima are USD 70
+  lands in the month it was checked against. One pool running out never stops the other. The env maxima are USD 150
   for the exec pool and USD 50 for the member pool (`MAX_MONTHLY_BUDGET_USD`
   and `MAX_MEMBER_MONTHLY_BUDGET_USD` in `config.ts`), so the ceiling of both
-  pools is USD 120 a month. The Anthropic Console workspace limit, set at USD 120
+  pools is USD 200 a month. The Anthropic Console workspace limit, set at USD 200
   or lower, stays the hard backstop.
 - API errors: typed SDK errors; 429 and 5xx get one friendly fixed line and are
   logged by class and status only. `stop_reason: "refusal"` gets a fixed line.
@@ -3474,7 +3498,7 @@ Link previews are off for every message.
 which counts as label `MAIN`, or `LINEAR_API_KEY_<LABEL>` with LABEL 1 to 20
 characters of `A-Z`, `0-9` and `_`; `LINEAR_API_KEY` and
 `LINEAR_API_KEY_MAIN` cannot both be set), `DATABASE_URL`, `GROUP_CHAT_ID`,
-optional `MONTHLY_BUDGET_USD` (exec pool, default 70, at most 70), `MEMBER_MONTHLY_BUDGET_USD` (member pool, default 50, at most 50),
+optional `MONTHLY_BUDGET_USD` (exec pool, default 70, at most 150), `MEMBER_MONTHLY_BUDGET_USD` (member pool, default 50, at most 50),
 `WEB_SEARCH_DAILY_PER_USER` (default 50, 0 to 1000, 0 is off),
 `ELEVENLABS_API_KEY` (optional, no spaces, at least 20 characters; unset means
 voice messages are not transcribed), `MODEL_DEFAULT`, `MODEL_STRONG`, `LOG_LEVEL`,

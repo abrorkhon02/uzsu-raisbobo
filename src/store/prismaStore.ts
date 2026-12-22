@@ -1465,10 +1465,13 @@ export class PrismaStore extends PrismaReminderStore implements Store {
     return rows.map((row) => ({ pollId: row.poll_id, telegramUserId: Number(row.telegram_user_id), optionIds: row.option_ids, optionPersistentIds: row.option_persistent_ids, voterName: row.voter_name, answeredAt: row.answered_at }));
   }
 
-  async registerNamesByTelegramId(telegramIds: readonly number[]): Promise<Map<number, string>> {
+  async registerNamesByTelegramId(telegramIds: readonly number[], options?: { confirmed: true }): Promise<Map<number, string>> {
     if (telegramIds.length === 0) return new Map();
     const rows = await this.prisma.registerPerson.findMany({
-      where: { telegramId: { in: telegramIds.map((id) => BigInt(id)) } },
+      where: {
+        telegramId: { in: telegramIds.map((id) => BigInt(id)) },
+        ...(options?.confirmed === true ? { telegramIdByUsername: false, NOT: { source: 'telegram', email: null } } : {}),
+      },
       select: { telegramId: true, name: true },
     });
     return new Map(rows.flatMap((row) => (row.telegramId === null ? [] : [[Number(row.telegramId), row.name] as const])));

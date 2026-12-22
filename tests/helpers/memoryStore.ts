@@ -1373,9 +1373,10 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     return Promise.resolve(found);
   }
 
-  registerNamesByTelegramId(telegramIds: readonly number[]): Promise<Map<number, string>> {
+  registerNamesByTelegramId(telegramIds: readonly number[], options?: { confirmed: true }): Promise<Map<number, string>> {
     const names = new Map<number, string>();
     for (const person of this.register.values()) {
+      if (options?.confirmed === true && (person.telegramIdByUsername || (person.source === 'telegram' && person.email === null))) continue;
       if (person.telegramId !== null && telegramIds.includes(person.telegramId)) names.set(person.telegramId, person.name);
     }
     return Promise.resolve(names);
