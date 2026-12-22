@@ -204,6 +204,22 @@ export class Access {
     return (await this.membershipStatus(this.memberGroups, userId, fresh)) === 'allowed' ? { kind: 'member' } : { kind: 'none' };
   }
 
+  /**
+   * The private chat's tier as `tier` gives it, but null when a lookup it rests on failed: for a caller that must tell
+   * someone without access from someone it could not check.
+   */
+  async provenTier(userId: number, options: { fresh?: boolean } = {}): Promise<Tier | null> {
+    const person = this.execPerson(userId);
+    const membersOn = this.options.register.members !== null;
+    if (!person && !membersOn) return { kind: 'none' };
+    const inExecGroup = await this.membershipStatus(this.execGroups, userId, options.fresh);
+    if (inExecGroup === 'unknown') return null;
+    if (inExecGroup === 'allowed') return person ? { kind: 'exec', person } : { kind: 'officer' };
+    if (!membersOn) return { kind: 'none' };
+    const inMembersGroup = await this.membershipStatus(this.memberGroups, userId, options.fresh);
+    return inMembersGroup === 'unknown' ? null : { kind: inMembersGroup === 'allowed' ? 'member' : 'none' };
+  }
+
   /** The tier of a user right now: every lookup asked of Telegram past the cache, and a failed exec-group lookup gives no tier. */
   async freshTier(userId: number): Promise<Tier> {
     return this.tier(userId, { fresh: true, conclusive: true });

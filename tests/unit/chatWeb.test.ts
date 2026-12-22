@@ -1473,9 +1473,8 @@ describe('chat changes', () => {
   interface State {
     mark: string;
     answering?: true;
-    limit?: true;
   }
-  const changes = async (port: number, initData: string, more: object = {}) => JSON.parse((await post(port, 'changes', { initData, ...more })).body) as State;
+  const changes = async (port: number, initData: string) => JSON.parse((await post(port, 'changes', { initData })).body) as State;
   interface HistoryBody extends State {
     more?: true;
     rows: { id: number; role: string; at: string; markdown: string; clientId?: string }[];
@@ -1665,16 +1664,43 @@ describe('chat changes', () => {
     expect([other.status, sent.status]).toEqual([200, 200]);
   });
 
-  it('tells a page locked at the daily limit when the day has requests again', async () => {
-    const { h, port } = await start({ register: { ...register, members: { dailyRequests: 1, maxAnswerTokens: 400 } } });
-    h.model.script(text('An answer.'));
-    await ask(port, signed(h, MEMBER.id), 'the only question');
+  const FROM_START = { from: { at: '1970-01-01T00:00:00.000Z', id: 0 } };
 
-    const today = [(await changes(port, signed(h, MEMBER.id), { limited: true })).limit, (await changes(port, signed(h, MEMBER.id))).limit];
-    h.now.value = new Date(h.now.value.getTime() + 24 * 60 * 60_000);
-    const tomorrow = (await changes(port, signed(h, MEMBER.id), { limited: true })).limit;
+  it.each([
+    ['exec, who would read as a member', EXEC.id, GROUP_ID],
+    ['officer, who would read as a member', OFFICER.id, GROUP_ID],
+    ['member, who would be refused', MEMBER.id, MEMBERS],
+  ])('answers a check and its history read with 503 while the group lookup fails for the %s', async (_name, userId, chatId) => {
+    const { h, port } = await start();
+    h.tg.setStatus(MEMBERS, EXEC.id, 'member');
 
-    expect([...today, tomorrow]).toEqual([true, undefined, undefined]);
+    h.tg.failNext('getChatMember', 500, 'Internal Server Error', chatId);
+    const check = await post(port, 'changes', { initData: signed(h, userId) });
+    h.tg.failNext('getChatMember', 500, 'Internal Server Error', chatId);
+    const read = await post(port, 'history', { initData: signed(h, userId), ...FROM_START });
+
+    expect([check, read].map((res) => [res.status, res.body])).toEqual([[503, '{"state":"busy"}'], [503, '{"state":"busy"}']]);
+  });
+
+  it('answers a reader who left every group with the common 403, on the check and on its history read', async () => {
+    const { h, port } = await start();
+    h.tg.setStatus(MEMBERS, MEMBER.id, 'left');
+
+    const refusals = [await post(port, 'changes', { initData: signed(h, MEMBER.id) }), await post(port, 'history', { initData: signed(h, MEMBER.id), ...FROM_START })];
+
+    expect(refusals.map((res) => [res.status, res.body])).toEqual([[403, REFUSED], [403, REFUSED]]);
+  });
+
+  it('allows an address 60 checks a minute that fail sign-in, and takes nothing from the verified people behind it', async () => {
+    const { h, port } = await start();
+    const forged = signed(h, MEMBER.id, '999:other-token');
+    const statuses: number[] = [];
+    for (let call = 1; call <= 61; call += 1) statuses.push((await post(port, 'changes', { initData: forged })).status);
+
+    const verified = await post(port, 'changes', { initData: signed(h, MEMBER.id) });
+
+    expect([statuses.filter((status) => status === 403).length, statuses[60]]).toEqual([60, 429]);
+    expect(verified.status).toBe(200);
   });
 
   it('logs a refused check and stays silent on one that worked', async () => {

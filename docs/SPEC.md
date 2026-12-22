@@ -646,6 +646,26 @@ with Telegram. History and the model's context show only rows at or below the
 reader's current rank. Send checks access fresh at the start and again before
 returning an answer.
 
+**Staying current.** An open, visible chat shows what is asked, answered, edited, reacted to or forgotten elsewhere
+within about five seconds. `POST /api/chat/changes { initData }` returns an opaque `mark` of the newest state and
+`answering: true` while a turn of the private chat runs, from Telegram or the web; the page then shows the thinking
+bubble. Only when the mark changed does the page read `POST /api/chat/history` with `from: { at, id }`, its oldest
+row: every row from there on, at most the newest 1000 (`more: true` when that falls short), each with the `clientId`
+of the send it came from while the server knows it. The page checks every 4 seconds, every 15 after two minutes
+without a touch, key or new message, up to a minute apart after failures, and at once when it is shown again. A
+hidden page asks nothing, and checks end five minutes before the sign-in is 24 hours old: the chat stays readable
+until the reader's next action. The merge waits while text is selected, older messages load or a reaction is on its
+way.
+
+A group lookup that fails is no refusal: both calls answer 503 `{"state":"busy"}` and the page keeps what it shows.
+Only a reader proven to be in no group gets the common 403, which locks the page. A person may check 120 times a
+minute; checks that fail sign-in count per address, 60 a minute, apart from every other limit. Only a failed check is
+logged. A chat locked at the daily limit unlocks on a reload.
+
+Known limit: the client ids are held in memory for 24 hours, 10,000 rows at most. After a restart of the server a
+question whose reply was lost may show twice, once with Retry, until the page is reloaded. The code is
+`site/chat/assets/sync.js`, `sync` in `site/chat/assets/chat.js` and `src/web/chat.ts`.
+
 **Post to chat.** The poster picks a group they are in now. Only a plain
 member's member-rank answer may go to a members group. Officer or exec answers,
 and pages that need officer access, go only to exec groups. Tier, membership and

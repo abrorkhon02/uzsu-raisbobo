@@ -26,26 +26,27 @@ function chatServer(rows: Row[]) {
   const server = {
     rows,
     answering: false,
-    limited: false,
     /** Set to answer every check with this. */
     broken: null as Reply | null,
     /** The most rows one catch-up gives. */
     cap: 1000,
     send: (): Reply | Promise<Reply> => ({ status: 500, body: null }),
+    react: (): Reply | Promise<Reply> => ok(),
     remove: (id: number) => void (server.rows = server.rows.filter((row) => row.id !== id)),
   };
   const state = () => ({ mark: JSON.stringify(server.rows.map(({ id, markdown, reaction }) => [id, markdown, reaction])), ...(server.answering ? { answering: true } : {}) });
   const key = (row: { at: string; id: number }) => `${row.at}#${String(row.id).padStart(6, '0')}`;
   const serve = {
-    '/api/chat/changes': (body: Record<string, unknown>) => server.broken ?? ok({ ...state(), ...(body.limited === true && server.limited ? { limit: true } : {}) }),
+    '/api/chat/changes': () => server.broken ?? ok(state()),
     '/api/chat/history': (body: Record<string, unknown>) => {
       const before = body.before as { at: string; id: number } | undefined;
       const from = body.from as { at: string; id: number } | undefined;
       if (before !== undefined) return ok({ rows: server.rows.filter((row) => key(row) < key(before)).slice(-50) });
       const all = from === undefined ? server.rows.slice(-50) : server.rows.filter((row) => key(row) >= key(from));
-      return ok({ ...state(), ...(server.limited ? { limit: true } : {}), ...(all.length > server.cap ? { more: true } : {}), rows: all.slice(-server.cap) });
+      return ok({ ...state(), ...(all.length > server.cap ? { more: true } : {}), rows: all.slice(-server.cap) });
     },
     '/api/chat/send': () => server.send(),
+    '/api/chat/react': () => server.react(),
     '/api/chat/unload': () => ok({ state: 'unloaded' }),
   };
   return Object.assign(server, { serve });
@@ -110,6 +111,16 @@ describe('an open chat: when it checks', () => {
     expect(messages(page)).toEqual(['Who approves leave?', 'Your line manager.', 'When is the hall free?', 'On Friday.']);
   });
 
+  it('shows the first messages of a chat that was opened empty', async () => {
+    const server = chatServer([]);
+    const page = await open(server);
+
+    server.rows.push(...START());
+    await pass(4000);
+
+    expect(messages(page)).toEqual(['Who approves leave?', 'Your line manager.']);
+  });
+
   it('reads the history once for a chat in which nothing changes', async () => {
     const page = await open(chatServer(START()));
 
@@ -159,6 +170,20 @@ describe('an open chat: when it checks', () => {
     expect([slow, count(page, CHANGES) - quiet - slow]).toEqual([4, 3]);
   });
 
+  it('checks every 4 seconds again once a message came in after a quiet time', async () => {
+    const server = chatServer(START());
+    const page = await open(server);
+    await pass(180_000);
+    server.rows.push(q(3, 'Asked elsewhere'));
+    await pass(15_000);
+    expect(messages(page)).toHaveLength(3);
+    const seen = count(page, CHANGES);
+
+    await pass(12_000);
+
+    expect(count(page, CHANGES) - seen).toBe(3);
+  });
+
   it('waits longer after each failed check, up to a minute, and shows nothing of it', async () => {
     const server = chatServer(START());
     const page = await open(server);
@@ -174,6 +199,36 @@ describe('an open chat: when it checks', () => {
 
     expect(times).toEqual([4, 12, 28, 60, 120, 180, 240]);
     expect(page.doc.body.textContent).toBe(shown);
+  });
+
+  it('keeps the chat on screen while the server cannot check access, and catches up once it can', async () => {
+    const server = chatServer(START());
+    const page = await open(server);
+    server.broken = { status: 503, body: { state: 'busy' } };
+    server.rows.push(q(3, 'Asked meanwhile'));
+    await pass(4000);
+    const during = messages(page);
+
+    server.broken = null;
+    await pass(8000);
+
+    expect(during).toEqual(['Who approves leave?', 'Your line manager.']);
+    expect(messages(page)).toEqual(['Who approves leave?', 'Your line manager.', 'Asked meanwhile']);
+  });
+
+  it('stops checking five minutes before its sign-in is 24 hours old, and leaves the chat readable', async () => {
+    const server = chatServer(START());
+    // Signed in 23 hours and 54 minutes ago: one more minute of checks.
+    const page = await open(server, { authDate: String(Date.parse('2026-03-09T10:06:00.000Z') / 1000) });
+    await pass(59_000);
+    const checked = count(page, CHANGES);
+    server.broken = { status: 403, body: { state: 'not_available' } };
+
+    await pass(10 * 60_000);
+    await page.telegram('activated');
+
+    expect([checked, count(page, CHANGES)]).toEqual([14, 14]);
+    expect(messages(page)).toEqual(['Who approves leave?', 'Your line manager.']);
   });
 
   it('locks a page whose reader lost access', async () => {
@@ -211,6 +266,18 @@ describe('an open chat: what stays', () => {
     expect(page.byId('text').value).toBe('half a thought');
   });
 
+  it('keeps the menu of the newest answer on screen when a message comes after it', async () => {
+    const server = chatServer(START());
+    const page = await open(server);
+    await page.click(page.find('[data-action="more"]'));
+
+    await lateNews(server);
+
+    // The answer is no longer the newest, so its menu hangs in a toolbar that only `open` keeps on screen.
+    const toolbar = page.find('.moremenu').parentElement!;
+    expect([toolbar.classList.contains('pick'), toolbar.classList.contains('open')]).toEqual([true, true]);
+  });
+
   it('keeps the place of a reader who scrolled up, and offers the way down', async () => {
     const server = chatServer(START());
     const page = await open(server);
@@ -244,6 +311,88 @@ describe('an open chat: what stays', () => {
     expect(thinking(page)).toBe(true);
     expect(msgs.scrollTop).toBe(40);
     expect(msgs.classList.contains('up')).toBe(true);
+  });
+
+  it('keeps the message in view at its place when one above it is forgotten', async () => {
+    const server = chatServer([...START(), q(3, 'Third'), a(4, 'Fourth')]);
+    const page = await open(server);
+    const msgs = page.byId('msgs');
+    const topOf = (node: FakeElement): number => msgs.childNodes.findIndex((child) => (child as FakeElement).contains(node)) * 200 - msgs.scrollTop;
+    // Every child of the list is 200 px high, the list itself stands at the top of the screen.
+    vi.spyOn(Object.getPrototypeOf(msgs) as FakeElement, 'getBoundingClientRect').mockImplementation(function (this: FakeElement) {
+      const top = this === msgs ? 0 : topOf(this);
+      return { top, bottom: top + 200, left: 0, right: 0, width: 0, height: 200 };
+    });
+    msgs.clientHeight = 100;
+    msgs.measure = () => msgs.childNodes.length * 200;
+    const third = () => topOf(msgs.querySelector('[data-id="3"]')!);
+    msgs.scrollTop += third() + 40;
+    fire(msgs, 'scroll');
+    const before = third();
+
+    server.remove(1);
+    await pass(4000);
+
+    expect(messages(page)).toEqual(['Your line manager.', 'Third', 'Fourth']);
+    expect([before, third()]).toEqual([-40, -40]);
+  });
+
+  it('waits with news while text in the list is selected, and shows it once the selection is gone', async () => {
+    const server = chatServer(START());
+    const page = await open(server);
+    const chosen = page.byId('msgs').querySelector('.ai[data-id]');
+    Object.assign(page.doc, { getSelection: () => ({ isCollapsed: false, anchorNode: chosen }) });
+    server.rows.push(q(3, 'Asked elsewhere'));
+    await pass(8000);
+    const during = [messages(page).length, count(page, HISTORY)];
+
+    Object.assign(page.doc, { getSelection: () => null });
+    await pass(4000);
+
+    expect(during).toEqual([2, 1]);
+    expect(messages(page).at(-1)).toBe('Asked elsewhere');
+  });
+
+  it('keeps a reaction that is on its way when news comes in, and shows the news after it', async () => {
+    const server = chatServer(START());
+    const page = await open(server);
+    let arrive!: () => void;
+    server.react = () => new Promise<Reply>((resolve) => (arrive = () => resolve(ok())));
+    await page.click(page.find('[data-action="react"]'));
+    await page.click(page.find('[data-action="react-pick"]'));
+    server.rows.push(q(3, 'Asked elsewhere'));
+    await pass(8000);
+    const during = [page.byId('msgs').querySelectorAll('.rxs').map((node) => node.textContent), messages(page).length];
+
+    server.rows[1]!.reaction = '👍';
+    arrive();
+    await pass(4000);
+
+    expect(during).toEqual([['👍1'], 2]);
+    expect([page.find('.rxs').textContent, messages(page).at(-1)]).toEqual(['👍1', 'Asked elsewhere']);
+  });
+
+  it('reads no news while older messages load', async () => {
+    const rows = Array.from({ length: 80 }, (_, index) => q(index + 1, `Question ${index + 1}`));
+    const server = chatServer(rows);
+    let older!: () => void;
+    const history = server.serve['/api/chat/history'];
+    server.serve['/api/chat/history'] = ((body: Record<string, unknown>) => (body.before === undefined ? history(body) : new Promise<Reply>((resolve) => (older = () => resolve(history(body)))))) as typeof history;
+    const page = await open(server);
+    const msgs = page.byId('msgs');
+    msgs.scrollTop = 0;
+    fire(msgs, 'scroll');
+    await flush();
+    server.rows.push(q(81, 'Asked elsewhere'));
+
+    await pass(12_000);
+    const reads = count(page, HISTORY);
+    older();
+    await pass(4000);
+
+    // The opening read and the older page.
+    expect(reads).toBe(2);
+    expect([messages(page).length, messages(page).at(-1)]).toEqual([81, 'Asked elsewhere']);
   });
 
   it('follows a reader at the end to the new message', async () => {
@@ -463,21 +612,5 @@ describe('an open chat: the reader’s own send', () => {
       [3, 'When is it?', 'blob:recording'],
       [4, 'On Friday.', undefined],
     ]);
-  });
-});
-
-describe('an open chat: the daily limit', () => {
-  it('unlocks a chat locked at the limit once the day has requests again', async () => {
-    const server = chatServer(START());
-    server.limited = true;
-    const page = await open(server);
-    const field: FakeElement = page.byId('text');
-    await pass(8000);
-    const locked = field.disabled;
-
-    server.limited = false;
-    await pass(4000);
-
-    expect([locked, field.disabled]).toEqual([true, false]);
   });
 });

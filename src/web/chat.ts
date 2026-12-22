@@ -26,8 +26,8 @@ export interface ChatDeps {
 
 export type ChatAction = 'send' | 'history' | 'changes' | 'targets' | 'post' | 'react' | 'unload';
 
-/** The result of one chat call: a body to send, a refusal that answers the one 403 body, the details form that comes first, a request over a limit, files or a transcript no longer waiting, files refused, or a malformed request. */
-export type ChatOutcome = { kind: 'ok'; body: unknown; count?: number } | { kind: 'partial'; count: number } | { kind: 'refused' } | { kind: 'details' } | { kind: 'limited' } | { kind: 'files_gone' } | { kind: 'voice_gone' } | { kind: 'file_refused'; refusal: FileRefusal } | { kind: 'bad_request' };
+/** The result of one chat call: a body to send, a refusal that answers the one 403 body, the details form that comes first, a request over a limit, a reader whose access could not be checked, files or a transcript no longer waiting, files refused, or a malformed request. */
+export type ChatOutcome = { kind: 'ok'; body: unknown; count?: number } | { kind: 'partial'; count: number } | { kind: 'refused' } | { kind: 'details' } | { kind: 'limited' } | { kind: 'busy' } | { kind: 'files_gone' } | { kind: 'voice_gone' } | { kind: 'file_refused'; refusal: FileRefusal } | { kind: 'bad_request' };
 
 export interface ChatApi {
   handle(action: ChatAction, userId: number, body: Record<string, unknown>): Promise<ChatOutcome>;
@@ -182,10 +182,6 @@ export function createChatApi(deps: ChatDeps): ChatApi {
       origins.delete(key);
     }
     origins.set(`${userId}:${messageId}`, { at, clientId });
-  };
-  const sentAs = (userId: number, messageId: number): { clientId?: string } => {
-    const origin = origins.get(`${userId}:${messageId}`);
-    return origin === undefined ? {} : { clientId: origin.clientId };
   };
 
   const prune = (at: number): void => {
@@ -358,17 +354,19 @@ export function createChatApi(deps: ChatDeps): ChatApi {
    * private chat, from Telegram or the web, is under way. The turn is read first, so one that ends in between already
    * has its rows in the mark.
    */
-  const chatState = async (userId: number, tier: Exclude<Tier['kind'], 'none'>): Promise<{ answering?: true; mark: string }> => {
-    const answering = answer.lock.busy(privateTurnKey(userId));
-    return { ...(answering ? { answering } : {}), mark: await answer.memory.dmMark(userId, tier) };
-  };
+  const chatState = async (userId: number, tier: Exclude<Tier['kind'], 'none'>): Promise<{ answering?: true; mark: string }> => ({
+    ...(answer.lock.busy(privateTurnKey(userId)) ? { answering: true } : {}),
+    mark: await answer.memory.dmMark(userId, tier),
+  });
 
   const history = async (userId: number, body: Record<string, unknown>): Promise<ChatOutcome> => {
     const before = parseCursor(body.before);
     const from = parseCursor(body.from);
     if (before === null || from === null || (before !== undefined && from !== undefined)) return { kind: 'bad_request' };
-    // Read fresh: dmHistory scopes the rows by the tier this read leaves in the access cache.
-    const tier = await answer.access.tier(userId, { fresh: true });
+    // Read fresh: dmHistory scopes the rows by the tier this read leaves in the access cache. A chat already on screen
+    // (`from`) is neither locked nor cut to a lower tier over a lookup that failed.
+    const tier = await (from === undefined ? answer.access.tier(userId, { fresh: true }) : answer.access.provenTier(userId, { fresh: true }));
+    if (tier === null) return { kind: 'busy' };
     if (tier.kind === 'none') return { kind: 'refused' };
     // The state is read before the rows: a change in between leaves it old, and the next check reads again.
     const state = before === undefined ? await chatState(userId, tier.kind) : {};
@@ -402,22 +400,18 @@ export function createChatApi(deps: ChatDeps): ChatApi {
           ...(row.reply === undefined ? {} : { reply: row.reply }),
           ...(row.reaction === undefined ? {} : { reaction: row.reaction }),
           ...(row.card ? { card: true } : {}),
-          ...sentAs(userId, row.messageId),
+          clientId: origins.get(`${userId}:${row.messageId}`)?.clientId,
         })),
       },
     };
   };
 
-  /**
-   * The cheap check an open chat makes before it reads its history: the chat's state, and for a page that says it is
-   * locked at the daily limit whether it still is. The tier may come from the cache, since nothing of the chat is returned.
-   */
-  const changes = async (userId: number, body: Record<string, unknown>): Promise<ChatOutcome> => {
-    const tier = await answer.access.tier(userId, {});
+  /** The cheap check an open chat makes before it reads its history. The tier may come from the cache, since nothing of the chat is returned. */
+  const changes = async (userId: number): Promise<ChatOutcome> => {
+    const tier = await answer.access.provenTier(userId);
+    if (tier === null) return { kind: 'busy' };
     if (tier.kind === 'none') return { kind: 'refused' };
-    const state = await chatState(userId, tier.kind);
-    const limit = body.limited === true && tier.kind !== 'exec' && (await answer.assistant.memberCapReached(userId));
-    return { kind: 'ok', body: { ...state, ...(limit ? { limit: true } : {}) } };
+    return { kind: 'ok', body: await chatState(userId, tier.kind) };
   };
 
   const targets = async (userId: number): Promise<ChatOutcome> => {
@@ -562,7 +556,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
       if (action === 'unload') return unload(userId, body);
       if (action === 'send') return send(userId, body);
       if (action === 'history') return history(userId, body);
-      if (action === 'changes') return changes(userId, body);
+      if (action === 'changes') return changes(userId);
       if (action === 'post') return post(userId, body);
       if (action === 'react') return react(userId, body);
       return targets(userId);
