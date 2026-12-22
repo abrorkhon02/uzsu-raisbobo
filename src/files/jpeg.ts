@@ -104,9 +104,12 @@ class Output {
   }
 }
 
+/** Room for the block being written, kept from one to the next: a photo has some 200,000. */
+const lines = new Float32Array(64);
+const values = new Int32Array(64);
+
 /** One 8x8 block: transformed, rounded to the steps and written. Returns its mean, from which the next block of the channel is told. */
 function writeBlock(out: Output, block: Float32Array, steps: readonly number[], lastMean: number): number {
-  const lines = new Float32Array(64);
   for (let y = 0; y < 8; y += 1) {
     for (let u = 0; u < 8; u += 1) {
       let sum = 0;
@@ -114,7 +117,6 @@ function writeBlock(out: Output, block: Float32Array, steps: readonly number[], 
       lines[y * 8 + u] = sum;
     }
   }
-  const values = new Int32Array(64);
   for (let v = 0; v < 8; v += 1) {
     for (let u = 0; u < 8; u += 1) {
       let sum = 0;

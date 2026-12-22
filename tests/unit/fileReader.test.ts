@@ -7,6 +7,7 @@ import ts from 'typescript';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { readFileText, type FileText } from '../../src/files';
 import { createLogger } from '../../src/logger';
+import { shownIn, SMALL_HEIC } from '../helpers/heicFiles';
 
 // Who is read when, who is turned away, how a read is given up, and what the worker gets to see.
 
@@ -181,7 +182,7 @@ describe('the production build, started with --env-file', () => {
     folder = mkdtempSync(path.join(cache, 'files-build-'));
     const { config } = ts.readConfigFile(path.join(root, 'tsconfig.build.json'), ts.sys.readFile.bind(ts.sys)) as { config: object };
     const { options } = ts.parseJsonConfigFileContent(config, ts.sys, root);
-    const entries = ['index.ts', 'worker.ts', 'yauzl.d.ts'].map((name) => path.join(root, 'src/files', name));
+    const entries = ['index.ts', 'worker.ts', 'yauzl.d.ts', 'libheif.d.ts'].map((name) => path.join(root, 'src/files', name));
     ts.createProgram(entries, { ...options, outDir: folder, sourceMap: false }).emit();
   }, 30_000);
 
@@ -191,6 +192,12 @@ describe('the production build, started with --env-file', () => {
     const script = `require('./files').readFileText({ bytes: Buffer.from('a,b'), name: 'a.csv' }, { person: 1 }).then((result) => console.log(JSON.stringify(result)));`;
 
     expect(await run(script)).toEqual({ ok: true, format: 'CSV', text: 'a,b', truncated: false });
+  });
+
+  it('converts a HEIC photo', async () => {
+    const script = `require('./files').readFileText({ bytes: Buffer.from('${SMALL_HEIC.toString('base64')}', 'base64'), name: 'a.heic' }, { person: 1 }).then(({ jpeg }) => console.log(JSON.stringify(Buffer.from(jpeg).toString('base64'))));`;
+
+    expect(shownIn(Buffer.from((await run(script)) as string, 'base64'))).toEqual({ width: 96, height: 64, quarters: ['red', 'green', 'blue', 'white'] });
   });
 
   it('gives the worker no environment variable of the process', async () => {

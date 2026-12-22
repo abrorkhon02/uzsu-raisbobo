@@ -16,6 +16,17 @@ declare module 'libheif-js/libheif-wasm/libheif.js' {
     _heif_image_handle_get_ispe_height(handle: number): number;
     _heif_decoding_options_alloc(): number;
     _heif_decode_image(error: number, handle: number, image: number, colorspace: number, chroma: number, options: number): void;
+    _heif_image_handle_get_item_id(handle: number): number;
+    /** Writes the ids of at most `count` properties that turn, mirror or crop an item; without an address, answers how many there are. */
+    _heif_item_get_transformation_properties(context: number, item: number, ids: number, count: number): number;
+    /** 0 for vertical, 1 for horizontal, -1 for another kind of property. */
+    _heif_item_get_property_transform_mirror(context: number, item: number, property: number): number;
+    /** Degrees, -1 for another kind of property. */
+    _heif_item_get_property_transform_rotation_ccw(context: number, item: number, property: number): number;
+    /** Fills in `heif_image_tiling` at an address; with `turned`, as it is after the turns the file asks for. */
+    _heif_image_handle_get_image_tiling(error: number, handle: number, turned: number, tiling: number): void;
+    _heif_image_handle_decode_image_tile(error: number, handle: number, image: number, colorspace: number, chroma: number, options: number, column: number, row: number): void;
+    _heif_image_release(image: number): void;
     _heif_image_get_width(image: number, channel: number): number;
     _heif_image_get_height(image: number, channel: number): number;
     _heif_image_get_bits_per_pixel_range(image: number, channel: number): number;

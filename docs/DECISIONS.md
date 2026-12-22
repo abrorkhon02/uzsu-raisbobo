@@ -473,7 +473,7 @@ Decision: Rais also reads TXT, MD, CSV, TSV, LOG and RTF; XLSX, DOCX and PPTX; O
 Safety: the kind is decided from the content, not from the name alone. Only text is taken out; formulas, macros and links never run, and nothing outside the file is loaded. Limits on size and unpacking stop files built to exhaust the server. The file is not stored.
 Limit: charts, pictures and layout inside Office files are not read; a PDF is better for those.
 Why: owner, 2026-12-22, "allow all safe and sanitizable files including txt, sheets, gdocs, xlsx, csv etc", and "approved, go" to the list and the safety rules.
-Status: built in Telegram and in the web chat, live with its release. HEIC photos are not built yet and are a separate stage. Voice, audio and video in the web chat are a later step.
+Status: built in Telegram and in the web chat, live with its release. HEIC photos are built by D-071, not live yet. Voice, audio and video in the web chat are a later step.
 Overrules: the file kinds of D-056 and D-059.
 
 ### D-063 2026-12-22 Group rollout after beta
@@ -531,3 +531,11 @@ Overrules: the rule that the bytes stay in memory only until the question is ans
 Decision: a person picks a role in the newcomers form, checked against the groups they are in; leadership roles are never picked. The menu of the Mini App lists the few Notion pages that matter for that role, each opens as a full page, and a page can start a thread.
 Why: owner, 2026-12-22, people should see the most important pages without having to ask for them.
 Status: idea approved, design not drawn, nothing built. Open: whether members may read listed pages that are not public, and who keeps the list of pages per role. It follows separate chats and threads.
+
+### D-071 2026-12-22 HEIC photos are converted by libheif in WebAssembly
+
+Decision: a HEIC photo is turned into a JPEG on the server by libheif-js 1.23.7, in the file worker. The library is under LGPL-3.0 and is loaded unmodified as its own module, so it can be replaced. Limits: 20 MB a file, 50 megapixels, 256 MB of memory for the module, a longest side of 2576 pixels and a JPEG of up to 2 MB. A photo in tiles is decoded tile by tile.
+Why: HEIC is part of D-062, and the model does not take it. A flaw in the decoder reaches the memory of the module and nothing else. Decoding by tiles keeps a 48 megapixel photo of an iPhone within the memory of a small server.
+Limit: a 48 megapixel photo that is cropped in the file has to be decoded whole and is refused as too big. The colour profile is dropped, so wide gamut colours look slightly paler.
+Status: built in Telegram and in the web chat, not live yet.
+Overrules: none.
