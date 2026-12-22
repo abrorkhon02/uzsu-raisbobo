@@ -1342,8 +1342,11 @@ the database and sets `read_at`; Rais does not answer them.
   with `/dev` (also `/dev@<bot username>`), or a reply to a message of Rais that
   starts with "Dev: " in its text or caption, also when the reply itself starts
   with another command. Everything else, `/dev` from anyone else, in a group,
-  over a business connection or addressed to another bot, passes on as if the
-  command did not exist.
+  over a business connection, forwarded or addressed to another bot, passes on
+  as if the command did not exist.
+- One Telegram message is taken. The rest of a text Telegram splits (over 4096
+  characters) and a forward sent along with a `/dev` comment are ordinary
+  messages; to pass on another message, reply to it with `/dev`.
 - Stored: the text without the command, the text or caption of the replied-to
   message, and the id and kind (`photo`, `document`, `voice`, `audio` or
   `video`) of the message's own file, else of the replied-to one; the largest
@@ -1352,8 +1355,8 @@ the database and sets `read_at`; Rais does not answer them.
   id are stored as their own rows, with no second answer. The group id is held
   in memory only, so a part that arrives before the `/dev` part, or after a
   restart, is handled as an ordinary message.
-- Answer: "Passed on."; "Write it after /dev." for `/dev` with no text, file or
-  reply, which stores nothing; "That kind of message cannot be passed on." for
+- Answer: "Passed on."; "Send /dev and your text in one message." for `/dev`
+  with no text, file or reply, which stores nothing; "That kind of message cannot be passed on." for
   a reply to a "Dev: " message with no command, text or file of its own, such as
   a sticker, which stores nothing; "That could not be passed on. Try again." when
   the write fails. A Telegram message delivered twice is stored and answered

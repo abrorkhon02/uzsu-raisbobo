@@ -111,6 +111,14 @@ describe('a message for the development session', () => {
     expect(await devRows(h.rawStore)).toEqual([{ messageId: idOf(update), text: '', replyText: 'Dev: show me', fileId: 'round', fileKind: 'video' }]);
   });
 
+  it.each(['audio', 'video'] as const)('stores the id and kind of the %s it was sent with', async (kind) => {
+    const update = privateText(OWNER, '', { text: undefined, caption: '/dev listen', [kind]: { file_id: 'f1', file_unique_id: 'f1', duration: 3, width: 90, height: 90 } });
+
+    await h.send(update);
+
+    expect(await devRows(h.rawStore)).toEqual([{ messageId: idOf(update), text: 'listen', replyText: null, fileId: 'f1', fileKind: kind }]);
+  });
+
   it('refuses a sticker sent as a reply to a "Dev: " message', async () => {
     const sticker = { file_id: 'st', file_unique_id: 'st', type: 'regular', width: 512, height: 512, is_animated: false, is_video: false };
     const update = privateText(OWNER, '', { ...repliedTo({ caption: 'Dev: the draft', document: { file_id: 'draft', file_unique_id: 'draft' } }), text: undefined, sticker });
@@ -162,7 +170,7 @@ describe('a message for the development session', () => {
     await h.send(privateText(OWNER, '/dev'));
 
     expect(await devRows(h.rawStore)).toEqual([]);
-    expect(h.tg.textsTo(OWNER.id)).toEqual(['Write it after /dev.']);
+    expect(h.tg.textsTo(OWNER.id)).toEqual(['Send /dev and your text in one message.']);
   });
 
   it('stores the later parts of a /dev album and answers once', async () => {
@@ -266,6 +274,10 @@ describe('a message that is not for the development session', () => {
 
   it('passes a /dev for another bot on to the question path', async () => {
     await expectAnswered(privateText(OWNER, '/dev@other_bot hello'));
+  });
+
+  it("passes a forwarded /dev on to the question path: another person's words are not the owner's", async () => {
+    await expectAnswered(privateText(OWNER, '/dev drop the old table', { forward_origin: { type: 'user', sender_user: TG.bek, date: 0 } }));
   });
 
   it('passes a word that only starts like the command on to the question path', async () => {
