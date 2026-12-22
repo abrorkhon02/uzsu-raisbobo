@@ -2,6 +2,8 @@
 // days. Linear due dates are timeless YYYY-MM-DD dates, so day arithmetic
 // runs on UTC midnights and never meets a daylight-saving change.
 
+import type { Language } from './language';
+
 export const TIME_ZONE = 'Europe/Berlin';
 
 export type Clock = () => Date;
@@ -96,6 +98,25 @@ export function berlinDateTime(instant: Date): string {
 }
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] as const;
+
+const SPOKEN_MONTHS: Record<Language, readonly string[]> = {
+  en: MONTHS,
+  de: ['Jan.', 'Feb.', 'März', 'Apr.', 'Mai', 'Juni', 'Juli', 'Aug.', 'Sept.', 'Okt.', 'Nov.', 'Dez.'],
+  ru: ['янв.', 'февр.', 'мар.', 'апр.', 'мая', 'июн.', 'июл.', 'авг.', 'сент.', 'окт.', 'нояб.', 'дек.'],
+  uz: ['yanvar', 'fevral', 'mart', 'aprel', 'may', 'iyun', 'iyul', 'avgust', 'sentabr', 'oktabr', 'noyabr', 'dekabr'],
+};
+
+/** A Berlin date and time as a sentence in `language` names it: "22 Dec, 16:54", with the year when it is not that of `now`. */
+export function spokenDateTime(instant: Date, now: Date, language: Language): string {
+  const p = berlinParts(instant);
+  const two = (n: number): string => String(n).padStart(2, '0');
+  const month = SPOKEN_MONTHS[language][p.month - 1]!;
+  const year = p.year === berlinParts(now).year ? undefined : p.year;
+  let date: string;
+  if (language === 'uz') date = `${year === undefined ? '' : `${year}-yil `}${p.day}-${month}`;
+  else date = `${p.day}${language === 'de' ? '.' : ''} ${month}${year === undefined ? '' : ` ${year}`}`;
+  return `${date}, ${two(p.hour)}:${two(p.minute)}`;
+}
 
 const londonFormatter = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/London', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
 

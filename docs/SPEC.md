@@ -745,7 +745,7 @@ the answers it sent are stored, so the next turn's window holds them.
    `[<Berlin time> <sender>] <text>` (card rows marked `[card, <state>]`).
    Every later line of a message is indented by two spaces, here, in the brief's input and in recalled messages, so
    no text can write a line that reads as another message. So is every later line of a "Replying to" block and of the
-   messages and facts a chat summary is written from, where a sender's name stands in quotes. A chat title in a recalled line stands in quotes.
+   messages and facts a chat summary is written from. A chat title in a recalled line stands in quotes.
    The state of a card is read from its action at that moment: `waiting`,
    `running`, `done`, `cancelled` (also a replaced card), `expired`, `failed`,
    `interrupted`, or `closed` once the action row is purged a day after it ended.
@@ -1232,9 +1232,17 @@ chat is in.
   looked up for the decision itself. The check runs again with fresh roles and membership right before delivery.
 - Material and model call: the newest 30 stored messages of the target chat and up to 50
   saved facts of that chat, with emails and phone numbers redacted from the message text,
-  sender names, title and facts. Exec-only rows and facts are included only when the
+  sender names, title and facts. A sender is written in the form of the chat context (register name,
+  plus `, Telegram name "<display>"` when it differs; anyone else `unregistered "<display>"`,
+  or `unknown` without a display name). The register name is read from the people register
+  by Telegram id, one read for all senders, then from `people.json`; a failed read is logged
+  and the summary goes on with `people.json`. An entry that is only a Telegram profile, and
+  an account tied to its entry by username alone, give no name. A register name that starts with "unregistered"
+  or the bot name, or holds a square bracket or double quote, is not used. The model is told
+  to call a registered person by register name only, and to leave out headings without an
+  item, unread media, greetings and jokes. Exec-only rows and facts are included only when the
   delivery is private to an exec. One helper model call (`claude-haiku-5-5`, effort low,
-  at most 1,500 output tokens) is charged to the asker's tier pool and takes no
+  at most 4,000 output tokens) is charged to the asker's tier pool and takes no
   slot of the hourly limit of its own; the summary is redacted, cut to 3,800 characters and passed through the plain
   text link rule.
 - Header: a summary opens with one line naming the chat in the language the summary is written
@@ -1258,7 +1266,9 @@ chat is in.
   of lookups does not tell whether a chat exists. In the group itself a refused
   `summarize_chat` call sends the model to `ask_chat_history`, which answers everyone served there by its own rule.
 - How much was read: when older stored messages were left out, the line under the header says so (`Only the newest 30
-  messages, since <date>.`, in the language of the summary). Hits of `search_chat_memory` are never given as a summary
+  messages, since <date>.`, in the language of the summary). The date is Berlin time as
+  people read it (`22 Dec, 16:54`, `22. Dez., 16:54`, `22 дек., 16:54`, `22-dekabr, 16:54`),
+  with the year only when it is not the current one. Hits of `search_chat_memory` are never given as a summary
   of a chat: the tool result and the prompt say so.
   Lost access at the final check ends the turn silently. The sending is `src/bot/summarySender.ts`.
   For a summary asked in a group and sent privately, the page belongs to the group, so it closes with the

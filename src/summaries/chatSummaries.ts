@@ -4,9 +4,11 @@
 
 import type { AccessGroup, AccessRegister } from '../accessRegister';
 import { berlinDate, berlinDateTime } from '../clock';
-import { indentLaterLines } from '../memory/chatMemory';
-import { BOT_LABEL, MEMORY_MS } from '../memory/constants';
+import { logError, type Logger } from '../logger';
+import { indentLaterLines, senderLabel } from '../memory/chatMemory';
+import { MEMORY_MS } from '../memory/constants';
 import { redactEmails } from '../notion/write';
+import type { People } from '../people';
 import type { Store } from '../store/types';
 import { summaryScope, type AskerRole, type SummaryBranch, type SummaryTarget, type SummaryTeam } from './scope';
 
@@ -254,6 +256,33 @@ export interface SummaryMaterial {
 }
 
 /**
+ * A register name that could pass for the bot, for someone unregistered or for the end of a line's bracket. An entry
+ * made from a Telegram profile carries the name its owner typed.
+ */
+const FORGED_NAME = /^\s*(?:unregistered|raisbobo)\b|["[\]]/iu;
+
+/** The register names of the senders, in one read; none when it fails, which costs no summary. */
+async function registerNames(store: Store, senderIds: readonly number[], logger: Logger): Promise<Map<number, string>> {
+  try {
+    return await store.registerNamesByTelegramId(senderIds, { confirmed: true });
+  } catch (error) {
+    logError(logger, error, 'summary_names_failed');
+    return new Map();
+  }
+}
+
+/** A sender as the other transcripts write one, by register name where there is one, with emails and phone numbers removed. */
+function materialSender(row: { bot?: boolean; senderId: number | null; senderName: string }, names: ReadonlyMap<number, string>, people: People): string {
+  // Judged as it will be written: removing addresses also undoes look-alike and encoded characters.
+  const held = row.senderId === null ? undefined : names.get(row.senderId);
+  const registered = held === undefined ? undefined : redact(held);
+  const person = registered !== undefined && !FORGED_NAME.test(registered) ? registered : row.senderId === null ? undefined : people.byTelegramId(row.senderId)?.name;
+  const display = row.senderName.trim();
+  if (row.bot !== true && person === undefined && display === '') return 'unknown';
+  return senderLabel({ bot: row.bot === true, person: person === undefined ? undefined : redact(person), senderName: redact(display) });
+}
+
+/**
  * The material of one summary: the last 30 stored messages of the chat and
  * the saved facts of that chat. Exec-only rows and facts are included only
  * when the caller determined the delivery may carry them, and the bot's
@@ -265,6 +294,7 @@ export async function collectSummaryMaterial(
   target: ResolvedSummaryTarget,
   include: { exec: boolean; officer: boolean },
   now: Date,
+  { people, logger }: { people: People; logger: Logger },
   excludeMessageIds: readonly number[] = [],
 ): Promise<SummaryMaterial> {
   const since = new Date(now.getTime() - MEMORY_MS);
@@ -291,10 +321,9 @@ export async function collectSummaryMaterial(
   ]);
   const readable = rows.filter((row) => !excluded.has(row.messageId) && row.text.trim() !== '');
   const messages = readable.slice(0, SUMMARY_MESSAGE_LIMIT).reverse();
-  const lines = messages.map((row) => {
-    const sender = row.bot === true ? BOT_LABEL : row.senderName.trim() === '' ? 'unknown' : JSON.stringify(redact(row.senderName.trim()));
-    return `[${berlinDateTime(row.date)} ${sender}] ${indentLaterLines(redact(row.text))}`;
-  });
+  const senderIds = new Set(messages.flatMap((row) => (row.bot === true || row.senderId === null ? [] : [row.senderId])));
+  const names = await registerNames(store, [...senderIds], logger);
+  const lines = messages.map((row) => `[${berlinDateTime(row.date)} ${materialSender(row, names, people)}] ${indentLaterLines(redact(row.text))}`);
   const factLines = facts.map((fact) => `[${berlinDate(fact.sourceDate)}] ${indentLaterLines(redact(fact.text))}`);
   const blocks = [
     `Chat: ${redact(target.title ?? target.key)}`,

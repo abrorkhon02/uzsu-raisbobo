@@ -2,7 +2,7 @@ import Anthropic from '@anthropic-ai/sdk';
 import type { Access, DecisionLookups } from './access';
 import type { AccessGroup, AccessRegister, MemberLimits } from './accessRegister';
 import type { LiveStatus } from './bot/liveStatus';
-import { berlinClockLabel, berlinDate, berlinDateTime, type Clock } from './clock';
+import { berlinClockLabel, berlinDate, berlinDateTime, spokenDateTime, type Clock } from './clock';
 import { DEFAULT_MODEL, EXEC_MAX_TOKENS } from './config';
 import { afterChange, line, memberCappedLine } from './copy';
 import { logError, type Logger } from './logger';
@@ -19,6 +19,7 @@ import { REACTIONS, takeReaction, type Reaction } from './format/reactions';
 import { takeSources } from './format/sources';
 import { BRIEF_BLOCK, currentMessageLabel, HISTORY_NOTICE, memberMessageLabel, memberPreamble, preamble, mailNote, NOT_DONE_PREFIX, PAGES_BLOCK, RECALL_BLOCK, RECENT_BLOCK, ROSTER_BLOCK, countryNote, newestCardBlock } from './model/prompt';
 import { languageOf } from './language';
+import type { People } from './people';
 import { namesOwnCard, NO_CARD_POSTED } from './model/cardClaims';
 import { takesBack } from './services/corrections';
 import { CHECK_FIRST, claimsUnchecked } from './model/unchecked';
@@ -161,6 +162,8 @@ export interface AssistantOptions {
   store: Store;
   /** The stored messages of the chat: the shared context of each turn is read back from here. */
   memory: ChatMemory;
+  /** The allowlist: names a summary's sender whom the people register does not. */
+  people: People;
   clock: Clock;
   /** Random source for the model joke of the preamble; Math.random when absent. */
   random?: () => number;
@@ -1145,7 +1148,7 @@ export class Assistant {
         currentChatId === target.chatId && current !== undefined ? [current.messageId, ...(current.siblingIds ?? [])] : [];
       // Officer-rank answers only for a requester of that rank: an exec, or a member on the officer path.
       const include = { exec: includeExec, officer: isExec || (turn.context.tier === 'member' && turn.context.officer === true) };
-      material = await collectSummaryMaterial(store, target, include, clock(), excludeMessageIds);
+      material = await collectSummaryMaterial(store, target, include, clock(), { people: this.options.people, logger }, excludeMessageIds);
     } catch (error) {
       logError(logger, error, 'summary_material_failed');
       return failed(elsewhere);
@@ -1192,7 +1195,7 @@ export class Assistant {
   private summaryText(title: string, summary: string, { messages, partial, from }: SummaryMaterial): string {
     const body = withoutOwnHeading(summary, title);
     const language = languageOf(body);
-    const extent = partial && from !== undefined ? `\n${summaryExtent(messages, berlinDateTime(from), language)}` : '';
+    const extent = partial && from !== undefined ? `\n${summaryExtent(messages, spokenDateTime(from, this.options.clock(), language), language)}` : '';
     return this.summaryFilter(`${summaryHeader(title, language)}${extent}\n\n${body}`);
   }
 
