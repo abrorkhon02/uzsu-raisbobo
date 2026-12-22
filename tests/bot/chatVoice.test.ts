@@ -280,8 +280,8 @@ describe('who may send a recording', () => {
       return outcome(res);
     };
 
-    expect(await history({ pages: true, newcomers: true })).toEqual([200, { details: true, rows: [] }]);
-    expect(await history({ pages: true })).toEqual([200, { rows: [] }]);
+    expect(await history({ pages: true, newcomers: true })).toEqual([200, { details: true, mark: expect.any(String) as string, rows: [] }]);
+    expect(await history({ pages: true })).toEqual([200, { mark: expect.any(String) as string, rows: [] }]);
   });
 
   it('takes 30 recordings of a person in ten minutes and refuses the next', async () => {
@@ -641,7 +641,7 @@ describe('the details question of the history', () => {
     const started = await start(stt().transcribe, { pages: true, newcomers: true });
     started.h.failStore('detailsStanding');
 
-    expect(await history(started)).toEqual([200, { rows: [] }]);
+    expect(await history(started)).toEqual([200, { mark: expect.any(String) as string, rows: [] }]);
   });
 });
 

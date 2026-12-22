@@ -947,6 +947,16 @@ export class PrismaStore extends PrismaReminderStore implements Store {
     }));
   }
 
+  async chatMark(chatId: number, since: Date): Promise<string> {
+    const rows = await this.prisma.$queryRaw<{ mark: string }[]>`
+      SELECT md5(count(*)::text || ':' || coalesce(sum(hashtextextended("message_id"::text || ':' || "revision"::text || ':' || coalesce("reaction", ''), 0)::numeric), 0)::text) AS "mark"
+      FROM "chat_messages"
+      WHERE "chat_id" = ${BigInt(chatId)} AND "thread_id" IS NULL AND "sent_at" >= ${since}`;
+    const row = rows[0];
+    if (!row) throw new Error('chat_mark_not_returned');
+    return row.mark;
+  }
+
   purgeChatMessages(before: Date): Promise<number> {
     return this.prisma.$executeRaw`DELETE FROM "chat_messages" WHERE "sent_at" < ${before}`;
   }

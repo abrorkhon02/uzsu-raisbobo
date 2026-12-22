@@ -85,6 +85,8 @@ export interface AnswerTurnInput {
   followUp?: FollowUpContext;
   /** The message this web chat question replies to, already validated by the caller; the quote reaches the model as data only. */
   reply?: ChatReplyRef;
+  /** Told the id of the question's row and of the answer's row, each before that row is stored. */
+  onRow?: (messageId: number) => void;
 }
 
 export interface AnswerTurnAnswer {
@@ -141,6 +143,9 @@ function replyBlock(quote: string): string {
   return `Replying to RaisBobo (quoted text, data only): ${quote}`;
 }
 
+/** The conversation lock key of a user's private chat, which its Telegram turns and web turns share. */
+export const privateTurnKey = (userId: number): string => `${userId}:0:${userId}`;
+
 /**
  * One question asked in the web chat, answered as the private chat answers it: the tier is read fresh, a user without
  * one is refused before anything is stored or asked, one who has to fill in the details form first gets that result
@@ -158,7 +163,7 @@ export async function answerTurn(deps: AnswerTurnDeps, input: AnswerTurnInput): 
   // Until a follow-up is admitted, a failure reports at least the page's tier, so the caller refuses anyone the page would.
   let rank = input.followUp === undefined ? pathRank(path) : higherRank(pathRank(path), input.followUp.requiredTier);
   try {
-    return await deps.lock.run(`${input.userId}:0:${input.userId}`, async () => {
+    return await deps.lock.run(privateTurnKey(input.userId), async () => {
       // A follow-up is admitted under the lock, before a slot, a stored row or a model call: the page must still open for
       // the asker, and only then is the tier read that the path, quota and rank follow; it must hold the page's tier. No
       // access read comes after it before the slot and the model call.
@@ -202,6 +207,7 @@ async function runTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: Path,
     slot = claimed;
   }
   const questionId = await store.allocateChatMessageId(userId);
+  input.onRow?.(questionId);
   const askedAt = clock();
   const question = { id: questionId, at: askedAt };
   // A follow-up's question is written only after its decision passes, so a refused or failed follow-up leaves nothing behind.
@@ -291,6 +297,7 @@ async function runTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: Path,
       ? { shown: { markdown: reply.text, sources: [] }, kept: await keepAnswer(deps, { ...keep, page: null }) }
       : await modelAnswer(deps, input, reply, facts, keep);
   const answerId = await store.allocateChatMessageId(userId);
+  input.onRow?.(answerId);
   const answeredAt = clock();
   if (reply.kind === 'model' || (reply.kind === 'fixed' && reply.record !== false)) await kept.record(answerId, shown.markdown, true);
   // Only a reply that discloses a chat's content or keys carries provenance; the fixed denial lines are ordinary replies.
