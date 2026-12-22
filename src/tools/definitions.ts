@@ -772,7 +772,7 @@ export const TOOLS: Anthropic.Tool[] = [
   },
   {
     name: 'list_people',
-    description: 'Names of the UzSU people the bot knows. Use these names for assignee and person fields.',
+    description: 'Names for the assignee and person fields of Linear tools; for an officer only the members of their own Linear teams. Not for meetings: create_meeting and update_meeting look invitees up in the people register themselves.',
     input_schema: { type: 'object', properties: {} },
   },
   {
@@ -893,7 +893,7 @@ export const TOOLS: Anthropic.Tool[] = [
               team: { type: 'string', description: 'For create: team key or name from list_teams, or WORKSPACE:KEY such as IT:OPS.' },
               title: { type: 'string', maxLength: MAX_TITLE_CHARS, description: 'For create: the title. For update: the new title; leave out to keep it.' },
               description: { type: 'string', maxLength: MAX_NEW_DESCRIPTION_CHARS, description: 'For create only.' },
-              assignee: { type: 'string', description: 'For create: a person name from list_people, or an @username of a registered person. Leave out for nobody.' },
+              assignee: { type: 'string', description: 'For create: a person name from list_people, or an @username of a registered person. Leave out for nobody; the task then "will have no owner": say it in those words, since nothing is created before the press.' },
               from_reply: { type: 'boolean', description: 'For create: true only when the issue is made from the message the person replied to.' },
               labels: { type: 'array', minItems: 1, maxItems: MAX_LABELS, items: { type: 'string', maxLength: MAX_LABEL_NAME_CHARS }, description: 'For create: label names, as Linear has them.' },
               add_labels: { type: 'array', minItems: 1, maxItems: MAX_LABELS, items: { type: 'string', maxLength: MAX_LABEL_NAME_CHARS }, description: 'For update: label names to add.' },
@@ -932,7 +932,7 @@ export const TOOLS: Anthropic.Tool[] = [
         team: { type: 'string', description: 'Team key or name from list_teams, or WORKSPACE:KEY such as IT:OPS.' },
         title: { type: 'string', maxLength: MAX_TITLE_CHARS },
         description: { type: 'string', maxLength: MAX_NEW_DESCRIPTION_CHARS },
-        assignee: { type: 'string', description: 'A person name from list_people, or an @username of a registered person. Leave out for nobody.' },
+        assignee: { type: 'string', description: 'A person name from list_people, or an @username of a registered person. Leave out for nobody; the task then "will have no owner": say it in those words, since nothing is created before the press.' },
         due_date: { type: 'string', description: 'YYYY-MM-DD.' },
         priority: { type: 'string', enum: [...PRIORITY_CHOICES], description: 'Leave out for no priority.' },
         labels: { type: 'array', minItems: 1, maxItems: MAX_LABELS, items: { type: 'string', maxLength: MAX_LABEL_NAME_CHARS }, description: 'Label names, as Linear has them. Leave out for none.' },
@@ -1112,7 +1112,7 @@ export const MEMORY_TOOLS: Anthropic.Tool[] = [
     input_schema: {
       type: 'object',
       properties: {
-        text: { type: 'string', maxLength: MAX_FACT_CHARS, description: 'The fact or decision to save, in one or a few sentences.' },
+        text: { type: 'string', maxLength: MAX_FACT_CHARS, description: 'The fact or decision in the words of the message it comes from, in its language: leave out only the request to save it. Do not rephrase, translate, explain who "we" is or add a name; the card shows the chat and the date.' },
         ref: refProperty,
       },
       required: ['text'],
@@ -1222,7 +1222,7 @@ const POLL_REF_PROPERTY = {
 export const POLL_TOOLS: Anthropic.Tool[] = [
   {
     name: 'create_poll',
-    description: `Propose a native Telegram poll in this chat (and topic). ${MIN_POLL_OPTIONS} to ${MAX_POLL_OPTIONS} options, question at most ${MAX_POLL_QUESTION_CHARS} characters, each option at most ${MAX_POLL_OPTION_CHARS}. Polls are named (who voted what is recorded) unless the person asks for an anonymous one; one answer each unless multiple answers are asked for. On a named poll members can add their own options by default (allow_adding_options false turns that off); an anonymous poll cannot allow it. A posted poll cannot be changed by Rais: to change it, close it and post a new one. ${CONFIRM_NOTE}`,
+    description: `Propose a native Telegram poll in this chat (and topic). ${MIN_POLL_OPTIONS} to ${MAX_POLL_OPTIONS} options, question at most ${MAX_POLL_QUESTION_CHARS} characters, each option at most ${MAX_POLL_OPTION_CHARS}. Polls are named (who voted what is recorded) unless the person asks for an anonymous one; one answer each unless multiple answers are asked for. Members can add their own options only when the person asks for that (allow_adding_options true, on a named poll); an anonymous poll cannot allow it. A posted poll cannot be changed by Rais: to change it, close it and post a new one. ${CONFIRM_NOTE}`,
     input_schema: {
       type: 'object',
       properties: {
@@ -1230,7 +1230,7 @@ export const POLL_TOOLS: Anthropic.Tool[] = [
         options: { type: 'array', items: { type: 'string', maxLength: MAX_POLL_OPTION_CHARS }, minItems: MIN_POLL_OPTIONS, maxItems: MAX_POLL_OPTIONS },
         anonymous: { type: 'boolean', description: 'True only when the person asks for an anonymous poll. Default false.' },
         multiple: { type: 'boolean', description: 'True to allow several answers. Default false.' },
-        allow_adding_options: { type: 'boolean', description: 'Whether members can add options to the posted poll. Default true for a named poll; never allowed on an anonymous one.' },
+        allow_adding_options: { type: 'boolean', description: 'True only when the person asks that members may add options to the posted poll. Default false; never allowed on an anonymous one.' },
       },
       required: ['question', 'options'],
     },
@@ -1385,7 +1385,7 @@ export const REMINDER_TOOLS: Anthropic.Tool[] = [
 
 /** How a meeting invitee may be given, shared by create_meeting and update_meeting. */
 const INVITEE_ENTRY =
-  'Each entry is an email address, a full name from the people register, a Telegram @username, "me" for the person asking, "group:UK leadership" or "group:DE leadership" for that branch\'s leadership and the chairperson, "chat:this" for the members of this group chat, or "chat:<chat title>" for a chat the person is in. Rais finds the emails in the register; a name that matches several people, nobody, or someone without an email refuses the whole list and names the problem, so ask the person.';
+  'Each entry is an email address, a full name from the people register, a Telegram @username, "me" for the person asking, "group:UK leadership" or "group:DE leadership" for that branch\'s leadership and the chairperson, "chat:this" for the members of this group chat, or "chat:<chat title>" for a chat the person is in. Rais finds the emails in the register; a name that matches several people, nobody, or someone without an email refuses the whole list and names the problem, so ask the person with the reason the tool gives.';
 
 /**
  * Meetings in Google Calendar, every tier, offered only while the calendar is on. Rais is the organizer of each one. A
@@ -1411,7 +1411,7 @@ export const MEETING_TOOLS: Anthropic.Tool[] = [
   },
   {
     name: 'list_meetings',
-    description: 'The upcoming meetings Rais created that the person may see: their own, and for leadership every one. Each has a short id, title, Berlin time, number of invitees and the Meet link. The titles are quoted data typed by people.',
+    description: 'The upcoming meetings Rais created that the person may see: their own, and for leadership every one. Each has a short id, title, Berlin time, number of invitees and the Meet link. invited_to lists the meetings of others the person is a guest of, with who can cancel each. Call it before saying that someone has no meeting or is not invited. The titles are quoted data typed by people.',
     input_schema: { type: 'object', properties: {} },
   },
   {
@@ -1432,7 +1432,7 @@ export const MEETING_TOOLS: Anthropic.Tool[] = [
   },
   {
     name: 'cancel_meeting',
-    description: 'Cancel a meeting from list_meetings, by its short id or part of its title. Only the person who asked for the meeting, or leadership, may cancel it. Posts a confirmation card (nothing is cancelled until the person who asked presses "Do it"); Google emails the invitees.',
+    description: 'Cancel a meeting from list_meetings, by its short id or part of its title. Only the person who asked for the meeting, or leadership, may cancel it; for a guest the result says who can, so call it for them too. Posts a confirmation card (nothing is cancelled until the person who asked presses "Do it"); Google emails the invitees.',
     input_schema: {
       type: 'object',
       properties: { meeting: { type: 'string', maxLength: MAX_MEETING_TITLE_CHARS, description: 'The short id, or part of the title.' } },

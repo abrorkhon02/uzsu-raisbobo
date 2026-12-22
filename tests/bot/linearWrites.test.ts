@@ -652,3 +652,26 @@ describe('steps that did not go through are never out of sight', () => {
     expect(reply.length).toBeGreaterThan(1200);
   });
 });
+
+describe('the words Rais is told to use', () => {
+  /** The description of one input field of a tool offered with a leadership message. */
+  async function field(name: string, property: string): Promise<string | undefined> {
+    const target = await createHarness();
+    target.model.script(text('Hi.'));
+    await target.send(privateText(TG.amina, 'hello'));
+    const tools = (target.model.requests[0]!.tools ?? []) as { name?: string; input_schema?: { properties: Record<string, { description?: string }> } }[];
+    return tools.find((entry) => entry.name === name)?.input_schema?.properties[property]?.description;
+  }
+
+  it('asks for a saved fact in the words of its message', async () => {
+    expect(await field('save_to_knowledge', 'text')).toBe(
+      'The fact or decision in the words of the message it comes from, in its language: leave out only the request to save it. Do not rephrase, translate, explain who "we" is or add a name; the card shows the chat and the date.',
+    );
+  });
+
+  it('asks for "will have no owner" for a task proposed without anyone', async () => {
+    expect(await field('create_issue', 'assignee')).toBe(
+      'A person name from list_people, or an @username of a registered person. Leave out for nobody; the task then "will have no owner": say it in those words, since nothing is created before the press.',
+    );
+  });
+});

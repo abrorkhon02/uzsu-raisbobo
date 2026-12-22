@@ -321,6 +321,14 @@ describe('linear_batch card limit by tier', () => {
     expect(createdTitles(h)).toEqual(Array.from({ length: 100 }, (_, index) => `Task ${index + 1}`));
   });
 
+  it('says once how many steps wait when the answer repeats it, and keeps the rest of the answer', async () => {
+    const { target, officer } = await officerHarness();
+    target.model.script(tool('linear_batch', { steps: tasks(14) }), text('The card holds 10 tasks because you are a member, so 4 tasks are not on it.\n\nThe festival is on 14 March.'));
+    await target.send(groupText(officer, GROUP_ID, `${BOT_MENTION} please`));
+
+    expect(target.tg.textsTo(GROUP_ID).at(-1)).toBe('4 more steps are not on this card; send them in your next message.\nThe festival is on 14 March.');
+  });
+
   it('puts 10 of 100 steps on an officer card and says 90 wait', async () => {
     const { target, linear, officer } = await officerHarness();
     target.model.script(tool('linear_batch', { steps: tasks(100) }), text('Card is waiting.'));

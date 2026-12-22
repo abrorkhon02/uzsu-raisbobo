@@ -68,7 +68,7 @@ describe('set_reminder for a chat, by an exec', () => {
     const result = await ask(h, 'set_reminder', { text: 'Send the poster', due: DUE, target: 'here' });
 
     expect(parsed(result)).toEqual({ status: 'awaiting_confirmation' });
-    expect(lastCard(h).text).toBe('Set a reminder\n\nSend the poster\n2026-11-08 18:00 Berlin time\nIn Superheroes');
+    expect(lastCard(h).text).toBe('Set a reminder\n\nSend the poster\n8 Nov 2026, 18:00 Berlin\nIn Superheroes');
     expect(await activeIn(h, GROUP_ID)).toEqual([]);
   });
 

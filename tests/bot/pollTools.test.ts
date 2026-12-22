@@ -48,7 +48,7 @@ describe('create_poll', () => {
     const result = await ask(h, 'create_poll', { question: 'Lunch?', options: ['Pizza', 'Sushi'] });
 
     expect(parsed(result)).toEqual({ status: 'awaiting_confirmation' });
-    expect(lastCard(h).text).toBe('Post a poll\n\nLunch?\n1. Pizza\n2. Sushi\nMembers can add options');
+    expect(lastCard(h).text).toBe('Post a poll\n\nLunch?\n1. Pizza\n2. Sushi');
     expect(h.tg.callsOf('sendPoll')).toEqual([]);
   });
 
@@ -65,7 +65,7 @@ describe('create_poll', () => {
       options: [{ text: 'Pizza' }, { text: 'Sushi' }],
       is_anonymous: false,
       allows_multiple_answers: false,
-      allow_adding_options: true,
+      allow_adding_options: false,
     });
     const stored = await h.rawStore.listPollsInChat(GROUP_ID, 10);
     expect(stored.map((p) => [p.question, p.options, p.anonymous, p.multiple, p.messageId, p.createdBy])).toEqual([
@@ -113,6 +113,14 @@ describe('create_poll', () => {
     await h.press(TG.amina, lastCard(h), '✅ Do it');
 
     expect(h.tg.callsOf('sendPoll')[0]!.payload).toMatchObject({ allow_adding_options: false });
+  });
+
+  it('lets members add options, and says so on the card, only when that was asked for', async () => {
+    const h = await createHarness();
+    await ask(h, 'create_poll', { question: 'Q', options: ['a', 'b'], allow_adding_options: true });
+    expect(lastCard(h).text).toBe('Post a poll\n\nQ\n1. a\n2. b\nMembers can add options');
+    await h.press(TG.amina, lastCard(h), '✅ Do it');
+    expect(h.tg.callsOf('sendPoll')[0]!.payload).toMatchObject({ allow_adding_options: true });
   });
 
   it('leaves member-added options off when turned off for a named poll', async () => {

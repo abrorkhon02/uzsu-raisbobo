@@ -1123,13 +1123,30 @@ function restatesCard(text: string, failedTools: number): boolean {
   return failedTools === 0 && !text.includes('?') && !text.includes('\n') && text.length <= CARD_NOTE_MAX_CHARS;
 }
 
+/** The number of steps in the code-built line about steps past the card's limit. */
+const STEPS_LEFT = /^(\d+) more steps? (?:is|are) not on this card;/;
+/** "card" in the languages Rais answers in. */
+const CARD_WORD = /(?<!\p{L})(?:cards?|karten?|kart\p{L}*|карт\p{L}*)(?!\p{L})/iu;
+
+/** The reply without the lines that tell the code-built note about steps past the card's limit a second time: a line with that number and the card, no question in it. */
+function withoutStepsLeft(notes: readonly string[], reply: string): string {
+  const left = notes.flatMap((note) => STEPS_LEFT.exec(note)?.[1] ?? []);
+  if (left.length === 0) return reply;
+  const repeats = (line: string): boolean => !line.includes('?') && CARD_WORD.test(line) && left.some((count) => new RegExp(`(?<!\\d)${count}(?!\\d)`).test(line));
+  return reply
+    .split('\n')
+    .filter((line) => !repeats(line))
+    .join('\n')
+    .trim();
+}
+
 /**
  * The reply led by code-built notes. The notes and the reply's own summary (its first paragraph, or what it marks) stay
  * in front: the marker line after them keeps the tier's cap on the details from cutting a note off.
  */
 function leadWithNotes(notes: readonly string[], reply: string): string {
   if (notes.length === 0) return reply;
-  const { summary, details } = parseAnswer(reply, 'exec', Infinity);
+  const { summary, details } = parseAnswer(withoutStepsLeft(notes, reply), 'exec', Infinity);
   return [...notes, summary, DETAILS_MARKER, details ?? ''].filter((part) => part.length > 0).join('\n');
 }
 

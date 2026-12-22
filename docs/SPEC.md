@@ -174,7 +174,8 @@ person gets no tier.
   issue) is left off the card and named in the reply as "Not done: step N (...):
   reason". These lines lead the reply and are never cut by the cap on an answer's details.
   Steps past the tier's limit are named as "N more steps are not on this
-  card; send them in your next message." An invite is never a step; it keeps its own
+  card; send them in your next message." A line of the model's own answer that names that
+  number and the card again is dropped, so the note stands once. An invite is never a step; it keeps its own
   `linear_invite` card.
 - The card shows everything each step writes: a create step's description and a
   comment in full, as on their single cards, and "from the replied message" when a
@@ -1419,9 +1420,9 @@ minute expiry, fresh exec check before the proposal and at the press).
 - `create_poll`: a native Telegram poll in this chat and topic. Question 1 to 300
   characters, 2 to 12 options of at most 100 characters each. A poll is named (who voted
   what is recorded) unless the person asks for an anonymous one; one answer each unless
-  several answers are asked for. A named poll lets members add their own options by
-  default (`allow_adding_options`); `allow_adding_options: false` turns it off, and an
-  anonymous poll never allows it. A chat in `memory.exclude` refuses every poll, because a
+  several answers are asked for. Members can add their own options only when the asker
+  wants that (`allow_adding_options: true`); the card then says "Members can add options".
+  An anonymous poll never allows it. A chat in `memory.exclude` refuses every poll, because a
   poll keeps its votes. A posted poll cannot be edited by Rais: close it and post a new
   one.
 - Storage: only polls Rais created are stored (`polls`: Telegram poll id, chat, topic,
@@ -2389,11 +2390,11 @@ Rais) can ask for a meeting. Rais's own Google account is the organizer; invitee
 | Tool | Does |
 |---|---|
 | `create_meeting` | title, start (ISO 8601 with offset), duration 15 to 480 minutes (default 60), optional description, 0 to 20 invitee emails, optional `meet_link` of an existing Meet room. Not in the past, at most 180 days ahead. |
-| `list_meetings` | A member sees their own upcoming meetings, an executive all of them: short id, title, Berlin time, invitee count, Meet link. |
+| `list_meetings` | A member sees their own upcoming meetings, an executive all of them: short id, title, start, invitee count, Meet link. `invited_to` adds the meetings of others the person is a guest of (see "Guests"). |
 | `update_meeting` | By short id or part of the title: new start, duration or title, invitees added or removed. |
 | `cancel_meeting` | By short id or part of the title. |
 
-Every write posts a confirm card first (title, Berlin time, duration, invitees) and changes Google
+Every write posts a confirm card first (title, time, duration, invitees) and changes Google
 only when the asker presses "Do it". Nobody else can press. After the press the card says what happened; for a
 new meeting it shows the Meet link. A create or update card shows an address the asker typed in full, because the
 asker checks it; a cancel card shows no address to readers who may not see addresses (Disclosure, below). The link rule of the bot (`filterLinks`) makes email addresses inert on the
@@ -2415,6 +2416,26 @@ as its `location` and as the first line of its description. No conference is cre
 because the room is not Rais's: the card says once that the room's host decides who gets in. The stored meeting
 holds the link as its Meet link, so listing, changing, cancelling and cleanup work as for any meeting, and a
 change leaves the location and the description untouched. The link of an existing meeting cannot be changed.
+
+**Times on cards.** Every card writes an instant as people read it, "22 Dec 2026, 18:27 Berlin" (`cardDateTime` in
+`src/clock.ts` owns the form; meetings, chat reminders, saved facts and forgotten messages use it). A meeting shows the
+UK time beside it, "22 Dec 2026, 18:27 Berlin (17:27 UK)", when the asker is of the UK in the people register, the chat
+is a UK group, or someone invited is of the UK by their register or details form address. In the hour after a Berlin
+midnight the note reads "(23:30 UK, the day before)". The card of a meeting whose guests may not be named there does not
+take the UK time from its guests.
+
+**Guests.** A person who is not leadership and is a guest of a meeting someone else asked for can ask about it.
+`list_meetings` returns it under `invited_to` with title, start, length, Meet link and who can cancel it (the creator's
+register name, or leadership), and `update_meeting` or `cancel_meeting` refuses with the same facts. The guest is
+recognised by their own address in the people register, found by their Telegram id, compared with the guest list Google
+holds now; an address typed in a message or into the details form never counts. In a private chat every upcoming meeting
+is looked at, in a group only the meetings asked for in that group. At most 25 meetings are looked up per call, soonest
+first. When Google does not answer, answers unclearly or shortens the list, that meeting is not shown and the result only
+says that the check could not be made. Neither the result nor the log holds a guest's address.
+
+**Why someone cannot be invited.** Invitees are looked up in the people register, whoever asks. An officer's
+`list_people` holds only the members of their own Linear teams and says so. A name that belongs only to a Telegram
+profile stored without an address is refused as having no address, not as missing from the register.
 
 **Who may change what.** The creator id stored in `calendar_meetings` is the authority. Only the creator or an
 executive may update or cancel a meeting; an event without a row is invisible to the tools. The check runs at the
