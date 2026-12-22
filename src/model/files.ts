@@ -129,10 +129,10 @@ export const PDF_PAGE_TOKEN_BOUND = 6000;
 export const PDF_API_PAGES = 100;
 
 /**
- * Input tokens a file can cost, as a bound for the spend guard. The base64
+ * Input tokens a file is priced at by the spend guard. The base64
  * text is not counted as tokens: an image costs by its pixels and a PDF by
  * its pages, with an unknown page count (0) priced as the API maximum. A text
- * file is priced at one token a character.
+ * file is priced at one token a character, more than ordinary text takes.
  */
 export function fileTokenBound(file: AttachedFile): number {
   if (file.kind === 'image') return IMAGE_TOKEN_BOUND;

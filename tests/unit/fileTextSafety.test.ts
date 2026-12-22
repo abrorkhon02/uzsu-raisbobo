@@ -1,13 +1,11 @@
-import { PassThrough } from 'node:stream';
 import { describe, expect, it } from 'vitest';
 import { readFileText, type FileText } from '../../src/files';
-import { createLogger } from '../../src/logger';
-import { docx, docxParts, openDocument, paragraph, pptx, xlsx, XLSX_TYPE } from '../helpers/officeFiles';
+import { docx, docxParts, openDocument, paragraph, pptx, xlsx } from '../helpers/officeFiles';
 import { zip } from '../helpers/zip';
 
 // Files that are not what they seem, are built to hurt the server, or hold what must not be read.
 
-const read = (name: string, content: string | Uint8Array): Promise<FileText> => readFileText({ bytes: Buffer.from(content), name });
+const read = (name: string, content: string | Uint8Array): Promise<FileText> => readFileText({ bytes: Buffer.from(content), name }, { person: 1 });
 const latin1 = (text: string): Buffer => Buffer.from(text, 'latin1');
 const ONE_CELL = '<row><c><v>1</v></c></row>';
 const SHEET_WITH_ONE = '## Sheet: A (1 row)\n1';
@@ -71,6 +69,10 @@ describe('secrets', () => {
 
   it('refuses text with a private key in it', async () => {
     expect(await read('notes.txt', 'Server:\n-----BEGIN OPENSSH PRIVATE KEY-----\nabc\n')).toEqual({ ok: false, reason: 'secret' });
+  });
+
+  it('refuses text with a PuTTY key in it', async () => {
+    expect(await read('notes.txt', 'Server:\nPuTTY-User-Key-File-3: ssh-ed25519\nEncryption: none\n')).toEqual({ ok: false, reason: 'secret' });
   });
 
   it('refuses a document with a private key in it', async () => {
@@ -196,11 +198,11 @@ describe('the worker', () => {
   const endless = Buffer.from('<div hidden>'.repeat(1_500_000));
 
   it('stops a file that takes too long', async () => {
-    expect(await readFileText({ bytes: endless, name: 'a.html' }, { timeoutMs: 300 })).toEqual({ ok: false, reason: 'timeout' });
+    expect(await readFileText({ bytes: endless, name: 'a.html' }, { person: 1, timeoutMs: 300 })).toEqual({ ok: false, reason: 'timeout' });
   });
 
   it('reads the next file after one that took too long', async () => {
-    const [, next] = await Promise.all([readFileText({ bytes: endless, name: 'a.html' }, { timeoutMs: 300 }), read('b.txt', 'hello')]);
+    const [, next] = await Promise.all([readFileText({ bytes: endless, name: 'a.html' }, { person: 1, timeoutMs: 300 }), read('b.txt', 'hello')]);
     expect(next).toEqual({ ok: true, format: 'TXT', text: 'hello', truncated: false });
   });
 
@@ -208,45 +210,14 @@ describe('the worker', () => {
     const strings = Array.from({ length: 400_000 }, (_, i) => `<si><t>text number ${i}</t></si>`).join('');
     const file = xlsx({ strings, sheets: [{ name: 'A', rows: ONE_CELL }] });
     const heapLimits = { maxOldGenerationSizeMb: 24, maxYoungGenerationSizeMb: 4 };
-    expect(await readFileText({ bytes: file, name: 'a.xlsx' }, { heapLimits })).toEqual({ ok: false, reason: 'too_big' });
+    expect(await readFileText({ bytes: file, name: 'a.xlsx' }, { person: 1, heapLimits })).toEqual({ ok: false, reason: 'too_big' });
   });
 
   it('reads files one at a time, in the order they came', async () => {
     const finished: string[] = [];
-    const slow = readFileText({ bytes: endless, name: 'a.html' }, { timeoutMs: 1_000 }).then(() => finished.push('slow'));
+    const slow = readFileText({ bytes: endless, name: 'a.html' }, { person: 1, timeoutMs: 1_000 }).then(() => finished.push('slow'));
     const quick = read('b.txt', 'hello').then(() => finished.push('quick'));
     await Promise.all([slow, quick]);
     expect(finished).toEqual(['slow', 'quick']);
-  });
-
-  it('turns away the tenth file while nine are not done', async () => {
-    const results = await Promise.all(Array.from({ length: 10 }, (_, i) => read('a.txt', `file ${i}`)));
-    expect(results.map((result) => (result.ok ? result.text : result.reason))).toEqual([
-      'file 0', 'file 1', 'file 2', 'file 3', 'file 4', 'file 5', 'file 6', 'file 7', 'file 8', 'busy',
-    ]);
-  });
-});
-
-describe('the log', () => {
-  /** The log entries of one file, without the level and the time. */
-  async function logged(name: string, bytes: Uint8Array): Promise<unknown[]> {
-    const stream = new PassThrough();
-    await readFileText({ bytes, name }, { logger: createLogger('info', stream) });
-    const lines = String(stream.read()).trim().split('\n');
-    return lines.map((line) => {
-      const { level: _level, time: _time, ...entry } = JSON.parse(line) as Record<string, unknown>;
-      return entry;
-    });
-  }
-
-  it('names only the format, sizes and duration of a file that was read', async () => {
-    expect(await logged('anna.txt', Buffer.from('Анна'))).toEqual([
-      { bytes: 8, ms: expect.any(Number) as number, format: 'TXT', characters: 4, truncated: false, msg: 'file read' },
-    ]);
-  });
-
-  it('names only the reason, size and duration of a file that was not read', async () => {
-    const file = zip([{ name: '[Content_Types].xml', data: `<Types><Override ContentType="${XLSX_TYPE}"></Types>` }]);
-    expect(await logged('anna.xlsx', file)).toEqual([{ bytes: file.length, ms: expect.any(Number) as number, reason: 'broken', msg: 'file read' }]);
   });
 });

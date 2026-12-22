@@ -6,7 +6,7 @@ import { docx, openDocument, paragraph, pptx, shape, xlsx } from '../helpers/off
 
 /** The text of a file that has to be readable and fit whole. */
 async function textOf(name: string, content: string | Uint8Array): Promise<string> {
-  const result = await readFileText({ bytes: Buffer.from(content), name });
+  const result = await readFileText({ bytes: Buffer.from(content), name }, { person: 1 });
   expect(result).toMatchObject({ ok: true, truncated: false });
   return result.ok ? result.text : '';
 }
@@ -27,7 +27,7 @@ describe('text files', () => {
     ['event.ics', 'ICS'],
     ['person.vcf', 'VCF'],
   ])('reads %s as %s', async (name, format) => {
-    expect(await readFileText({ bytes: Buffer.from('one\r\ntwo\r\n'), name })).toEqual({ ok: true, format, text: 'one\ntwo', truncated: false });
+    expect(await readFileText({ bytes: Buffer.from('one\r\ntwo\r\n'), name }, { person: 1 })).toEqual({ ok: true, format, text: 'one\ntwo', truncated: false });
   });
 
   it('reads a CSV saved by a Russian Excel in windows-1251', async () => {
@@ -79,6 +79,11 @@ describe('HTML', () => {
 });
 
 describe('RTF', () => {
+  it('turns half a surrogate pair into U+FFFD', async () => {
+    expect(await textOf('a.rtf', String.raw`{\rtf1 a\u-10240?b}`)).toBe('a\ufffdb');
+  });
+
+
   it('reads letters in the code page of their font', async () => {
     const rtf = "{\\rtf1\\ansi\\ansicpg1252\\deff0{\\fonttbl{\\f0\\fcharset0 Arial;}{\\f1\\fcharset204 Arial;}}\\f0 M\\'fcller\\par\\f1 \\'c0\\'ed\\'ed\\'e0\\par}";
     expect(await textOf('letter.rtf', rtf)).toBe('Müller\nАнна');
@@ -99,6 +104,30 @@ describe('RTF', () => {
 });
 
 describe('e-mail', () => {
+  const HTML = '<p>Seen.</p><p style="display:none">Hidden.</p>';
+  const mail = (type: string, ...body: string[]): string => ['Subject: Plan', 'MIME-Version: 1.0', `Content-Type: ${type}`, '', ...body].join('\r\n');
+  const part = (type: string, content: string): string => ['--X', `Content-Type: text/${type}; charset=utf-8`, '', content].join('\r\n');
+
+  it('reads an e-mail of HTML alone as a page, without its hidden text', async () => {
+    expect(await textOf('a.eml', mail('text/html; charset=utf-8', HTML))).toBe('Subject: Plan\n\nSeen.');
+  });
+
+  it('reads the plain part of an e-mail that has its HTML too, without the hidden text', async () => {
+    const eml = mail('multipart/alternative; boundary=X', part('plain', 'Seen.'), part('html', HTML), '--X--');
+    expect(await textOf('a.eml', eml)).toBe('Subject: Plan\n\nSeen.');
+  });
+
+  it('reads an HTML part that stands beside a plain part of its own, without its hidden text', async () => {
+    const eml = mail('multipart/mixed; boundary=X', part('plain', 'First.'), part('html', HTML), '--X--');
+    expect(await textOf('a.eml', eml)).toBe('Subject: Plan\n\nFirst.\n\nSeen.');
+  });
+
+  it('reads the HTML of every part of an e-mail, without its hidden text', async () => {
+    const eml = mail('multipart/mixed; boundary=X', part('html', HTML), part('html', '<p>Second.</p><div hidden>Also hidden.</div>'), '--X--');
+    expect(await textOf('a.eml', eml)).toBe('Subject: Plan\n\nSeen.\nSecond.');
+  });
+
+
   it('names the attachments of an e-mail without opening them', async () => {
     const eml = [
       'From: Anna Beispiel <anna@example.org>',
@@ -136,6 +165,20 @@ describe('Excel workbooks', () => {
       ],
     });
     expect(await textOf('members.xlsx', book)).toBe('## Sheet: Члены (2 rows)\nИмя\nАнна\n## Sheet: Empty (0 rows)\n## Sheet: Q&A (1 row)\n7');
+  });
+
+  it.each([
+    ['NEL', '&#x85;'],
+    ['U+2028', '&#x2028;'],
+  ])('lets no %s in a cell or a sheet name form a line of its own', async (_name, mark) => {
+    const book = xlsx({ sheets: [{ name: `A${mark}B`, rows: `<row><c t="inlineStr"><is><t>one${mark}two</t></is></c></row>` }] });
+    expect(await textOf('a.xlsx', book)).toBe('## Sheet: A B (1 row)\none two');
+  });
+
+  // A vertical tab cannot stand in XML, so Excel writes it as an escape, and only in cells.
+  it('lets no vertical tab in a cell form a line of its own', async () => {
+    const book = xlsx({ sheets: [{ name: 'A', rows: '<row><c t="inlineStr"><is><t>one_x000B_two</t></is></c></row>' }] });
+    expect(await textOf('a.xlsx', book)).toBe('## Sheet: A (1 row)\none two');
   });
 
   it('reads hidden sheets and marks them', async () => {
@@ -214,7 +257,7 @@ describe('OpenDocument spreadsheets', () => {
       cell('WAHR', 'office:value-type="boolean" office:boolean-value="true"'),
     ];
     const book = openDocument('spreadsheet', `<table:table table:name="Члены">${row(cells.join(''))}</table:table>`);
-    expect(await readFileText({ bytes: book, name: 'a.ods' })).toEqual({
+    expect(await readFileText({ bytes: book, name: 'a.ods' }, { person: 1 })).toEqual({
       ok: true,
       format: 'ODS',
       text: '## Sheet: Члены (1 row)\nАнна,19.99,2026-12-22,14:30:00,TRUE',
@@ -301,7 +344,7 @@ describe('OpenDocument texts', () => {
       '<text:list><text:list-item><text:p>a</text:p><text:list><text:list-item><text:p>b</text:p></text:list-item></text:list></text:list-item></text:list>',
       '<table:table><table:table-row><table:table-cell><text:p>x</text:p></table:table-cell><table:table-cell><text:p>y</text:p></table:table-cell></table:table-row></table:table>',
     ];
-    expect(await readFileText({ bytes: openDocument('text', body.join('\n')), name: 'a.odt' })).toEqual({
+    expect(await readFileText({ bytes: openDocument('text', body.join('\n')), name: 'a.odt' }, { person: 1 })).toEqual({
       ok: true,
       format: 'ODT',
       text: '## План\nOne  two[^1]\n[^1]: Source\n- a\n  - b\nx | y',
@@ -322,7 +365,7 @@ describe('presentations', () => {
       { shapes: shape(['Title'], 'title') + shape(['7'], 'sldNum'), notes: shape(['Say hello', 'and smile'], 'body') + shape(['1'], 'sldNum') },
       { shapes: shape(['Spare']), hidden: true },
     ];
-    expect(await readFileText({ bytes: pptx(slides, [1, 2, 0]), name: 'a.pptx' })).toEqual({
+    expect(await readFileText({ bytes: pptx(slides, [1, 2, 0]), name: 'a.pptx' }, { person: 1 })).toEqual({
       ok: true,
       format: 'PPTX',
       text: '## Slide 1\nTitle\nNotes: Say hello and smile\n## Slide 2 (hidden)\nSpare\n## Slide 3\nLast',
@@ -333,7 +376,7 @@ describe('presentations', () => {
   it('reads the slides and notes of an OpenDocument presentation', async () => {
     const page = (text: string, notes: string): string =>
       `<draw:page><draw:frame><draw:text-box><text:p>${text}</text:p></draw:text-box></draw:frame><presentation:notes><draw:frame><draw:text-box><text:p>${notes}</text:p></draw:text-box></draw:frame></presentation:notes></draw:page>`;
-    expect(await readFileText({ bytes: openDocument('presentation', page('One', 'Say hello') + page('Two', '')), name: 'a.odp' })).toEqual({
+    expect(await readFileText({ bytes: openDocument('presentation', page('One', 'Say hello') + page('Two', '')), name: 'a.odp' }, { person: 1 })).toEqual({
       ok: true,
       format: 'ODP',
       text: '## Slide 1\nOne\nNotes: Say hello\n## Slide 2\nTwo',
@@ -349,19 +392,29 @@ describe('the length limit', () => {
     [99_999, 99],
     [100_000, 100],
   ])('keeps a text of %d characters whole', async (length, last) => {
-    const result = await readFileText({ bytes: Buffer.from(lines(last)), name: 'a.txt' });
+    const result = await readFileText({ bytes: Buffer.from(lines(last)), name: 'a.txt' }, { person: 1 });
     expect(result).toEqual({ ok: true, format: 'TXT', text: lines(last), truncated: false });
     expect(result.ok && result.text.length).toBe(length);
   });
 
   it('cuts a text of 100,001 characters at the last line end that fits', async () => {
-    const result = await readFileText({ bytes: Buffer.from(lines(101)), name: 'a.txt' });
+    const result = await readFileText({ bytes: Buffer.from(lines(101)), name: 'a.txt' }, { person: 1 });
     expect(result).toEqual({ ok: true, format: 'TXT', text: `${`${'a'.repeat(99)}\n`.repeat(998)}${'a'.repeat(99)}`, truncated: true });
+  });
+
+  it('reads the first part of 20 MB of short lines', async () => {
+    const result = await readFileText({ bytes: Buffer.alloc(20 * 1024 * 1024, 'a,b\n'), name: 'a.csv' }, { person: 1 });
+    expect(result).toEqual({ ok: true, format: 'CSV', text: Array<string>(25_000).fill('a,b').join('\n'), truncated: true });
+  });
+
+  it('cuts one long line before a surrogate pair rather than through it', async () => {
+    const result = await readFileText({ bytes: Buffer.from(`${'a'.repeat(99_999)}😀`), name: 'a.txt' }, { person: 1 });
+    expect(result).toEqual({ ok: true, format: 'TXT', text: 'a'.repeat(99_999), truncated: true });
   });
 
   it('counts all rows of a sheet that is cut', async () => {
     const rows = `<row><c t="inlineStr"><is><t>${'x'.repeat(99)}</t></is></c></row>`.repeat(1_500);
-    const result = await readFileText({ bytes: xlsx({ sheets: [{ name: 'A', rows }] }), name: 'a.xlsx' });
+    const result = await readFileText({ bytes: xlsx({ sheets: [{ name: 'A', rows }] }), name: 'a.xlsx' }, { person: 1 });
     expect(result).toEqual({ ok: true, format: 'XLSX', text: `## Sheet: A (1500 rows)${`\n${'x'.repeat(99)}`.repeat(999)}`, truncated: true });
   });
 });

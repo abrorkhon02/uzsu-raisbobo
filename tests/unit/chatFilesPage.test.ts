@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fire, type FakeElement } from '../helpers/fakeDom';
 import { flush, openPage, type OpenOptions, type Page, type Reply } from '../helpers/miniApp';
+import { PACKAGE_FORMATS, REFUSED_ENDINGS, TEXT_FORMATS } from '../../src/files/names';
 
 // Files on the chat page: the real shell and module, driven through the pickers, paste and drop. Uploads run on a
 // stand-in XMLHttpRequest, which a test answers when it wants to.
@@ -227,6 +228,41 @@ describe('chat files: the plus menu, paste and drop', () => {
 
 describe('chat files: files read into text', () => {
   const chosen = (name: string, type = ''): Chosen => ({ name, type, size: 240 * 1024 });
+
+  const serverRead = [...TEXT_FORMATS, ...PACKAGE_FORMATS];
+
+  it('knows the endings the server reads, each as the same format', async () => {
+    const module = '../../site/chat/assets/files.js';
+    const onPage = (await import(module)) as { TEXT_FORMATS: Map<string, string> };
+
+    expect(Object.fromEntries(onPage.TEXT_FORMATS)).toEqual(Object.fromEntries(serverRead));
+  });
+
+  it('offers exactly the endings the server reads in the file picker', async () => {
+    const page = await open();
+
+    const endings = page.byId('pick-file').getAttribute('accept')!.split(',').filter((entry) => entry.startsWith('.'));
+
+    expect(endings.sort()).toEqual(serverRead.map(([ending]) => `.${ending}`).sort());
+  });
+
+  const LINES: Record<string, string> = {
+    type: 'Can’t read this kind of file',
+    old_office: 'Old or locked. Save as a PDF',
+    apple: 'Export it as a PDF',
+    macros: 'Has macros. Save as a PDF',
+    secret: 'Key files are never read',
+  };
+  /** Refused by the server as of no readable type; the page has a line of its own for them. */
+  const ARCHIVES = ['zip', 'rar', '7z', 'tar', 'gz', 'tgz', 'bz2', 'xz', 'zst', 'iso', 'dmg', 'jar'];
+
+  it.each([...REFUSED_ENDINGS])('keeps a .%s file on the device, as the server never reads it', async (ending, reason) => {
+    const page = await open();
+
+    await choose(page, chosen(`a.${ending}`));
+
+    expect([chips(page), FakeXhr.sent.length]).toEqual([[[`a.${ending}`, ARCHIVES.includes(ending) ? 'Can’t open archives' : LINES[reason]!]], 0]);
+  });
 
   it.each([
     ['a workbook', chosen('members.xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'), 'XLSX · 0.2 MB'],

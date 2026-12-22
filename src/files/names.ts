@@ -1,6 +1,16 @@
 import type { FileRefusal } from './types';
 
-// What the name of a file alone already decides. The one list of endings that are never read.
+// What the name of a file alone already decides. The one list of the endings that are read and of those that never are.
+
+/** Kinds of plain text by ending. Content alone cannot tell them apart. */
+export const TEXT_FORMATS: ReadonlyMap<string, string> = new Map(Object.entries({
+  txt: 'TXT', md: 'MD', csv: 'CSV', tsv: 'TSV', log: 'LOG', json: 'JSON', xml: 'XML', yaml: 'YAML', yml: 'YAML',
+  ics: 'ICS', vcf: 'VCF', html: 'HTML', htm: 'HTML', rtf: 'RTF', eml: 'EML',
+}));
+/** Packages by ending, templates and slide shows included. What is inside decides; the ending only says what was meant. */
+export const PACKAGE_FORMATS: ReadonlyMap<string, string> = new Map(Object.entries({
+  xlsx: 'XLSX', xltx: 'XLSX', docx: 'DOCX', dotx: 'DOCX', pptx: 'PPTX', potx: 'PPTX', ppsx: 'PPTX', ods: 'ODS', odt: 'ODT', odp: 'ODP',
+}));
 
 /** Pages, Numbers and Keynote. */
 export const APPLE_ENDINGS: ReadonlySet<string> = new Set(['pages', 'numbers', 'key']);
@@ -14,7 +24,7 @@ const OTHER_ENDINGS = [
   'exe', 'msi', 'dll', 'bat', 'cmd', 'ps1', 'vbs', 'scr', 'sh', 'pkg', 'deb', 'rpm', 'apk', 'ipa', 'jar',
 ];
 
-const REFUSED_ENDINGS: ReadonlyMap<string, FileRefusal> = new Map([
+export const REFUSED_ENDINGS: ReadonlyMap<string, FileRefusal> = new Map([
   ...OTHER_ENDINGS.map((ending) => [ending, 'type'] as const),
   ...OLD_OFFICE_ENDINGS.map((ending) => [ending, 'old_office'] as const),
   ...MACRO_ENDINGS.map((ending) => [ending, 'macros'] as const),
@@ -25,6 +35,12 @@ const REFUSED_ENDINGS: ReadonlyMap<string, FileRefusal> = new Map([
 /** The ending of a file name in lower case, '' without one. */
 export function endingOf(name: string): string {
   return /\.([^.\s]{1,20})\s*$/.exec(name.slice(-40))?.[1]?.toLowerCase() ?? '';
+}
+
+/** What a file of this name is read as; null when its ending is none the reader knows. */
+export function readFormatOf(name: string): string | null {
+  const ending = endingOf(name);
+  return TEXT_FORMATS.get(ending) ?? PACKAGE_FORMATS.get(ending) ?? null;
 }
 
 /** Why a file of this name is never read, whatever is in it; null when only its content can tell. */

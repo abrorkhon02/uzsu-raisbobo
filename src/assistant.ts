@@ -25,7 +25,7 @@ import { canSummariseGroup, collectSummaryMaterial, loadSummaryRoles, redact, re
 import { summaryPlacement } from './summaries/scope';
 import { truncate, type Pick } from './text';
 import { CALENDAR_TOOL_NAMES, FOLLOW_UP_TOOLS, inputSchemas, isToolName, LINEAR_WRITE_TOOLS, mailTools, TOOLS } from './tools/definitions';
-import { closePings, noteMeetLinks, noteRecalledMeetLinks, type ExecToolContext, type MemberToolContext, type ToolContext, type ToolOutcome, type ToolRunner, type TurnFacts } from './tools/runner';
+import { closePings, noteMeetLinks, noteRecalledMeetLinks, type ExecToolContext, type FileTurn, type MemberToolContext, type ToolContext, type ToolOutcome, type ToolRunner, type TurnFacts } from './tools/runner';
 
 export const MAX_TOOL_ROUNDS = 6;
 /** Searches one model call may make; lowered to what the asker has left today. */
@@ -740,7 +740,8 @@ export class Assistant {
     turnUrls: Set<string>,
   ): Promise<Anthropic.ToolResultBlockParam[] | { final: string; record?: false } | { summary: SummaryReply } | { code: string; fixed?: true } | null> {
     const results: Anthropic.ToolResultBlockParam[] = [];
-    const toolContext = turn.files.length === 0 && !searched ? turn.context : { ...turn.context, fileTurn: true };
+    const fileTurn: FileTurn = !searched && turn.context.turn?.onlyRepliedFiles === true ? 'replied' : 'other';
+    const toolContext = turn.files.length === 0 && !searched ? turn.context : { ...turn.context, fileTurn };
     const askedCode = new Map<number, ToolOutcome>();
     for (const [index, call] of calls.entries()) {
       // The round's cap admits calls by position first; an ask_code past it gets the limit notice below like any call.

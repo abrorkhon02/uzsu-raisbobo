@@ -3,7 +3,7 @@ import { readDocx } from './docx';
 import { readHtml } from './html';
 import { readMail } from './mail';
 import { openDocumentKind, readOpenDocument } from './odf';
-import { APPLE_ENDINGS, endingOf, refusedByName } from './names';
+import { APPLE_ENDINGS, endingOf, PACKAGE_FORMATS, refusedByName, TEXT_FORMATS } from './names';
 import { hasContentTypes, officePackage } from './ooxml';
 import { refusePrivateKey, TextOutput } from './output';
 import { readPptx } from './pptx';
@@ -13,13 +13,6 @@ import { readXlsx } from './xlsx';
 import { Package } from './zip';
 
 // Decides what a file is and takes its text out. Runs in the worker only.
-
-/** Kinds of plain text by the ending of the name. Content alone cannot tell them apart. */
-const TEXT_KINDS: Readonly<Record<string, string>> = {
-  txt: 'TXT', md: 'MD', csv: 'CSV', tsv: 'TSV', log: 'LOG', json: 'JSON', xml: 'XML', yaml: 'YAML', yml: 'YAML',
-  ics: 'ICS', vcf: 'VCF', html: 'HTML', htm: 'HTML', rtf: 'RTF', eml: 'EML',
-};
-const PACKAGE_ENDINGS = new Set(['xlsx', 'docx', 'pptx', 'ods', 'odt', 'odp']);
 
 /** First bytes of PDF, 7z, RAR, gzip, xz and Zstandard. Programs are found by the zero bytes every one of them has. */
 const NO_TEXT_STARTS = ['%PDF-', '7z\xbc\xaf\x27\x1c', 'Rar!\x1a\x07', '\x1f\x8b', '\xfd7zXZ', '\x28\xb5\x2f\xfd'];
@@ -76,8 +69,8 @@ async function read({ bytes, name }: FileInput, out: TextOutput): Promise<{ form
   if (byName !== null && !contentDecides) throw new Refusal(byName);
   if (start.startsWith(CFB_START)) throw new Refusal('old_office');
   if (isPackage) return readPackage(bytes, ending, out);
-  const format = TEXT_KINDS[ending];
-  if (format === undefined && !PACKAGE_ENDINGS.has(ending)) throw new Refusal('type');
+  const format = TEXT_FORMATS.get(ending);
+  if (format === undefined && !PACKAGE_FORMATS.has(ending)) throw new Refusal('type');
   if (bytes.length === 0) throw new Refusal('empty');
   if (NO_TEXT_STARTS.some((mark) => start.startsWith(mark))) throw new Refusal('type');
   if (format === undefined) throw new Refusal('broken');

@@ -1,4 +1,4 @@
-import type { TextOutput } from './output';
+import { oneLine, type TextOutput } from './output';
 import { MAX_TEXT_CHARS, Refusal } from './types';
 
 // The text of an RTF file. Letters outside ASCII come as bytes in the code page of the current font or as \u numbers.
@@ -69,7 +69,7 @@ export function readRtf(bytes: Uint8Array, out: TextOutput): void {
   const endLine = (): void => {
     decodePending();
     // The mark after the last cell of a row separates nothing.
-    out.add(line.trim().replace(/ \|$/, ''));
+    out.add(oneLine(line).trim().replace(/ \|$/, ''));
     line = '';
   };
 

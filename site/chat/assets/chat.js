@@ -5,8 +5,8 @@
 import { applyTheme, caller, centered, el, icon } from './common.js?v=591fdc922a10';
 import { hostOf, link, mount as mountTree, readBlocks, textOf } from './markdown.js?v=0efc8466e400';
 import { DRAFT_KEY, MAX_MESSAGE_ID, MAX_QUOTE_CHARS, MAX_TEXT_CHARS, MIN_MESSAGE_ID, PAGE_ID, STARTED_KEY, markFromChat, sessionStore, takeFollowUp } from './handoff.js?v=3732c1d73aec';
-import { bubbleFiles, fileRecord, goesAlong, paintProgress, refusalLine, refusalOf, splitStored, uploadLine, uploadRequest } from './files.js?v=9fb1a1e1fb34';
-import { attachMenu, trayDrawing } from './attach.js?v=426c23b16c49';
+import { bubbleFiles, fileRecord, goesAlong, paintProgress, refusalLine, refusalOf, splitStored, uploadLine, uploadRequest } from './files.js?v=fd2420573105';
+import { attachMenu, trayDrawing } from './attach.js?v=d2de9ee2c1af';
 
 export { DRAFT_KEY, FOLLOWUP_KEY, FROM_CHAT_KEY, MAX_QUOTE_CHARS, STARTED_KEY, markFromChat, takeFollowUp } from './handoff.js?v=3732c1d73aec';
 export { icon } from './common.js?v=591fdc922a10';

@@ -114,6 +114,9 @@ export interface ToolOutcome {
 /** Views read per list when unshared ones are dropped afterwards, so the shared ones still fill MAX_LISTED_VIEWS. */
 const SHARED_ONLY_VIEW_READ = 250;
 
+/** Untrusted content in the turn; `replied` when it is only files of the message the turn replies to, which leaves forget_message allowed. */
+export type FileTurn = 'replied' | 'other';
+
 /** An executive asking, and where their answer goes. */
 export interface ExecToolContext {
   tier: 'exec';
@@ -124,7 +127,7 @@ export interface ExecToolContext {
   /** The message being answered, for the memory tools. */
   turn?: TurnFacts;
   /** The turn carries a file; tools that write without a card are refused. */
-  fileTurn?: boolean;
+  fileTurn?: FileTurn;
 }
 
 /** A member asking: only the knowledge tools and the member memory tools run for them; an officer also uses Linear. */
@@ -138,7 +141,7 @@ export interface MemberToolContext {
   /** The message being answered, for the memory tools. */
   turn?: TurnFacts;
   /** The turn carries a file; tools that write without a card are refused. */
-  fileTurn?: boolean;
+  fileTurn?: FileTurn;
 }
 
 /** The message being answered: what forget and save fall back to when no ref is given. */
@@ -166,6 +169,8 @@ export interface TurnFacts {
   statusAnswered?: () => Promise<void>;
   /** Set once the turn's status_round started sending; a second call in the turn is refused. */
   statusRoundSent?: boolean;
+  /** Every file of the turn is in the message it replies to: the person may still ask to forget that message. */
+  onlyRepliedFiles?: true;
   /** Set once untrusted text (a public Google file, or the answer page a follow-up continues) is in the turn: later tools run as in a file turn. */
   untrusted?: boolean;
   /**
@@ -527,8 +532,9 @@ export class ToolRunner {
       return fail(FOLLOW_UP_TURN_REFUSAL);
     }
     // A file is untrusted input: a turn that carries one never writes without a card the asker presses.
-    const fileTurn = context.fileTurn === true || context.turn?.untrusted === true;
-    if (fileTurn && FILE_TURN_REFUSED.has(name)) {
+    const fileTurn = context.fileTurn !== undefined || context.turn?.untrusted === true;
+    const mayForget = name === 'forget_message' && context.fileTurn === 'replied' && context.turn?.untrusted !== true;
+    if (fileTurn && FILE_TURN_REFUSED.has(name) && !mayForget) {
       this.options.logger.warn({ event: 'file_turn_tool_refused', tool: name }, 'tool refused in a file turn');
       return fail(FILE_TURN_REFUSAL);
     }

@@ -128,8 +128,8 @@ export interface SlideSpec {
 }
 
 /** `order` lists the slides, by position in `slides`, in the order of the show. */
-export function pptx(slides: readonly SlideSpec[], order: readonly number[]): Buffer {
-  const parts = officeParts(`${APPLICATION}presentationml.presentation.main+xml`, 'ppt/presentation.xml');
+export function pptx(slides: readonly SlideSpec[], order: readonly number[], mainType = `${APPLICATION}presentationml.presentation.main+xml`): Buffer {
+  const parts = officeParts(mainType, 'ppt/presentation.xml');
   const ids = order.map((slide, i) => `<p:sldId id="${256 + i}" r:id="slide${slide}"/>`).join('');
   parts.push(
     { name: 'ppt/presentation.xml', data: `${HEAD}<p:presentation ${DRAWING}><p:sldIdLst>${ids}</p:sldIdLst></p:presentation>` },

@@ -186,10 +186,10 @@ describe('uploading a file', () => {
     expect(outcome(res)).toEqual([200, { fileId: '3f2a9c10-7b1e-4d52-9a60-1c2d3e4f5a6b', kind: 'pdf', name: 'Übersicht 2026.pdf', bytes: 63, pages: 3 }]);
   });
 
-  it('cuts a long name to 60 characters', async () => {
+  it('shortens a long name to 60 characters in the middle', async () => {
     const res = await upload(await start(), MEMBER, PNG, 'n'.repeat(61));
 
-    expect((JSON.parse(res.body) as { name: string }).name).toBe(`${'n'.repeat(59)}…`);
+    expect((JSON.parse(res.body) as { name: string }).name).toBe(`${'n'.repeat(35)}…${'n'.repeat(24)}`);
   });
 
   it('takes the kind from the bytes when the name says otherwise', async () => {
@@ -213,10 +213,55 @@ describe('uploading a file', () => {
     expect(answer).toContain('{"state":"file_refused","reason":"secret"}');
   });
 
-  it('reads a file by the ending of its whole name when the shown one is cut before it', async () => {
+  it('keeps the ending of a long name in what it answers', async () => {
     const res = await upload(await start(), MEMBER, Buffer.from('Name,City'), `${'n'.repeat(70)}.csv`);
 
-    expect(JSON.parse(res.body)).toMatchObject({ kind: 'text', format: 'CSV', name: `${'n'.repeat(59)}…`, bytes: 9 });
+    expect(JSON.parse(res.body)).toMatchObject({ kind: 'text', format: 'CSV', name: `${'n'.repeat(35)}…${'n'.repeat(20)}.csv`, bytes: 9 });
+  });
+
+  it('keeps a long name ending in .xlsx through the stored question, whose tile says XLSX', async () => {
+    const started = await start();
+    const page = '../../site/chat/assets/files.js';
+    const { splitStored } = (await import(page)) as { splitStored: (markdown: string) => { files: { format: string }[] } };
+    const res = await upload(started, MEMBER, xlsx({ sheets: [{ name: 'A', rows: '<row><c><v>1</v></c></row>' }] }), `${'n'.repeat(70)}.xlsx`);
+    const { fileId, name } = JSON.parse(res.body) as { fileId: string; name: string };
+    started.h.model.script(text('Noted.'));
+
+    await send(started, MEMBER, 'read it', [fileId]);
+
+    const stored = await questions(started, MEMBER);
+    expect(name).toBe(`${'n'.repeat(35)}…${'n'.repeat(19)}.xlsx`);
+    expect(splitStored(stored[0]!).files.map((file) => file.format)).toEqual(['XLSX']);
+  });
+
+  it('writes one log line for a file it reads', async () => {
+    const started = await start();
+
+    await uploaded(started, MEMBER, Buffer.from('a,b'), 'a.csv');
+
+    const lines = started.h.logs.map((line) => JSON.parse(line) as { msg: string }).filter((line) => line.msg.startsWith('file'));
+    expect(lines).toEqual([expect.objectContaining({ msg: 'file read', event: 'file_read', kind: 'text', format: 'CSV', bytes: 3, characters: 3, truncated: false })]);
+  });
+
+  it('writes one log line for a file it refuses', async () => {
+    const started = await start();
+
+    await upload(started, MEMBER, Buffer.from('\n\n\n'), 'notes.txt');
+
+    const lines = started.h.logs.map((line) => JSON.parse(line) as { msg: string }).filter((line) => line.msg.startsWith('file'));
+    expect(lines).toEqual([expect.objectContaining({ msg: 'file refused', event: 'file_refused', kind: 'text', reason: 'empty', bytes: 3 })]);
+  });
+
+  it('keeps a text that mentions %PDF- after its first line as text', async () => {
+    const res = await upload(await start(), MEMBER, Buffer.from('About the format\n%PDF-1.4 starts such a file'), 'notes.txt');
+
+    expect(JSON.parse(res.body)).toMatchObject({ kind: 'text', format: 'TXT' });
+  });
+
+  it('takes a file named .pdf with bytes before its mark as a PDF', async () => {
+    const res = await upload(await start(), MEMBER, Buffer.concat([Buffer.from('junk\n'), pdf(2)]), 'scan.pdf');
+
+    expect(JSON.parse(res.body)).toMatchObject({ kind: 'pdf', pages: 2 });
   });
 
   it('names the size of a file that has bytes and no text', async () => {
@@ -451,10 +496,18 @@ describe('files read into text, waiting in memory', () => {
     expect((await upload(started, MEMBER, FULL)).status).toBe(200);
   });
 
-  /** An upload of 20 MB, all arrived, that waits in the reader behind other files; `ahead` settles once those are read. */
-  async function queued(waiting: WaitingFiles, fileId: string): Promise<{ upload: Promise<UploadOutcome>; ahead: Promise<unknown> }> {
+  /** Takes minutes to read: every unclosed element is searched for to the end of the file. */
+  const ENDLESS = { bytes: Buffer.from('<div hidden>'.repeat(200_000)), name: 'a.html' };
+
+  /**
+   * An upload of 20 MB, all arrived, that waits in the reader behind a file of another person. `ahead` settles only once
+   * `release` has given that file up.
+   */
+  async function queued(waiting: WaitingFiles, fileId: string): Promise<{ upload: Promise<UploadOutcome>; ahead: Promise<unknown>; release: () => void }> {
     const { h } = await start();
-    const ahead = Promise.all([1, 2, 3].map(() => readFileText({ bytes: Buffer.from('a,b'), name: 'a.csv' })));
+    const controller = new AbortController();
+    const ahead = readFileText(ENDLESS, { person: OUTSIDER, signal: controller.signal, timeoutMs: 60_000 });
+    const release = (): void => controller.abort();
     const body = Readable.from((function* () {
       for (let sent = 0; sent < 20; sent += 1) yield Buffer.alloc(MB, 'a,b\n');
     })());
@@ -462,13 +515,13 @@ describe('files read into text, waiting in memory', () => {
     const upload = uploadCall({ ...h.app.answerDeps, waiting, mayUpload: () => true }, MEMBER, input);
     await new Promise((resolve) => body.once('close', resolve));
     await new Promise((resolve) => setImmediate(resolve));
-    return { upload, ahead };
+    return { upload, ahead, release };
   }
 
   it('end at once when they are given up while they wait to be read, and their room is free', async () => {
     const waiting = new WaitingFiles(() => 0);
     const fileId = newFileId();
-    const { upload, ahead } = await queued(waiting, fileId);
+    const { upload, ahead, release } = await queued(waiting, fileId);
     const ended: string[] = [];
     void ahead.then(() => ended.push('the files ahead'));
 
@@ -476,6 +529,7 @@ describe('files read into text, waiting in memory', () => {
 
     const result = await upload;
     ended.push(result.kind);
+    release();
     await ahead;
     expect(ended).toEqual(['files_gone', 'the files ahead']);
     expect(waiting.reserve(waiting.open(MEMBER, newFileId())!, 20 * MB)).toBe(null);
@@ -489,7 +543,7 @@ describe('files read into text, waiting in memory', () => {
     const waiting = new WaitingFiles(() => 0);
     const fileId = newFileId();
     const before = held();
-    const { upload, ahead } = await queued(waiting, fileId);
+    const { upload, ahead, release } = await queued(waiting, fileId);
     let isAheadRead = false;
     void ahead.then(() => (isAheadRead = true));
 
@@ -499,6 +553,8 @@ describe('files read into text, waiting in memory', () => {
     const after = held();
     expect(isAheadRead).toBe(false);
     expect(after - before).toBeLessThan(10 * MB);
+    release();
+    await ahead;
   });
 });
 
@@ -747,8 +803,8 @@ describe('asking about files', () => {
     await send(started, MEMBER, 'Compare them', files);
 
     expect(textsSeen(started).map(([title, content]) => [title, content.length])).toEqual([['a.txt (TXT)', 59_999], ['b.txt (TXT)', 39_999]]);
-    expect(promptOf(started)).toContain('Only the first part of the file \\"b.txt\\" (TXT) was read');
-    expect(promptOf(started)).not.toContain('Only the first part of the file \\"a.txt');
+    expect(promptOf(started)).toContain('Only the first part of attached file 2 (TXT) was read');
+    expect(promptOf(started)).not.toContain('Only the first part of attached file 1');
   });
 
   it('tells the model of a file left out because the ones before it took all 100,000 characters', async () => {

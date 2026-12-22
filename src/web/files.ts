@@ -1,9 +1,9 @@
 import type { Readable } from 'node:stream';
 import type { AnswerTurnDeps } from '../bot/answerTurn';
-import { checkFile, claimOf, maxFileBytes, promptLabel, uploadedFile, type CheckedFile, type FileRefusal, type UploadedFile } from '../bot/attachments';
+import { checkFile, claimOf, fileLabel, maxFileBytes, uploadedFile, type CheckedFile, type FileRefusal, type UploadedFile } from '../bot/attachments';
 import { BURST_MAX_FILES } from '../bot/bursts';
 import { refusedByName } from '../files';
-import { MAX_IMAGE_BYTES, MAX_PDF_BYTES, MAX_TURN_BYTES } from '../model/files';
+import { imageTypeOf, MAX_IMAGE_BYTES, MAX_PDF_BYTES, MAX_TURN_BYTES } from '../model/files';
 
 /** How long an uploaded file waits for its question. */
 export const WAIT_MS = 10 * 60 * 1000;
@@ -234,11 +234,16 @@ async function admitUpload(deps: UploadDeps, userId: number, input: UploadInput,
   if (signal.aborted) return { kind: 'files_gone' };
   if (bytes === null) return { kind: 'bad_request', status: 400 };
   if ('reason' in bytes) return { kind: 'file_refused', refusal: bytes };
-  const claim = claimOf(bytes) ?? { kind: 'text' as const, name: sentName };
-  const checked = await checkFile(claim, bytes, tier === 'exec' ? 'exec' : 'member', deps.logger, signal);
+  const claim = claimOf(bytes, sentName);
+  const checked = await checkFile(claim, bytes, tier === 'exec' ? 'exec' : 'member', { person: userId, logger: deps.logger, signal });
   if (signal.aborted) return { kind: 'files_gone' };
-  if ('reason' in checked) return { kind: 'file_refused', refusal: checked };
-  const name = promptLabel(sentName);
+  if ('reason' in checked) {
+    deps.logger.info({ event: 'file_refused', kind: claim.kind, reason: checked.reason, bytes: bytes.length }, 'file refused');
+    return { kind: 'file_refused', refusal: checked };
+  }
+  const found = checked.kind === 'text' ? { format: checked.format, characters: checked.text.length, truncated: checked.truncated } : {};
+  deps.logger.info({ event: 'file_read', kind: checked.kind, bytes: bytes.length, ...found }, 'file read');
+  const name = fileLabel(sentName);
   deps.waiting.fill(upload, uploadedFile(checked, name, bytes));
   const file: FileFacts = {
     kind: checked.kind,
@@ -288,7 +293,7 @@ function readFile(body: Readable, length: number, signal: AbortSignal): Promise<
       const before = size;
       size += chunk.length;
       chunk.copy(bytes, before);
-      if (length > MAX_IMAGE_BYTES && before < IMAGE_HEAD_BYTES && size >= IMAGE_HEAD_BYTES && claimOf(bytes.subarray(0, IMAGE_HEAD_BYTES))?.kind === 'image') {
+      if (length > MAX_IMAGE_BYTES && before < IMAGE_HEAD_BYTES && size >= IMAGE_HEAD_BYTES && imageTypeOf(bytes.subarray(0, IMAGE_HEAD_BYTES)) !== null) {
         settle({ reason: 'size', limit: maxFileBytes('image'), bytes: length });
       }
     };

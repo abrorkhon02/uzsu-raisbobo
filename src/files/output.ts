@@ -2,10 +2,20 @@ import { MAX_TEXT_CHARS, Refusal } from './types';
 
 // Where the text of a file is collected, line by line, up to the limit.
 
-const LINE_ENDS = /\r\n?|[\u2028\u2029\u0085]/g;
+/**
+ * Everything that ends a line besides LF: CR, VT, FF, NEL and the two Unicode separators. LF is left out: replacing each of
+ * the millions in a large file by itself fills the worker's heap.
+ */
+const LINE_ENDS = /\r\n?|[\v\f\u0085\u2028\u2029]/g;
 /** Control and format characters, bidi overrides and zero-width ones included, except tab and line feed. */
 const INVISIBLE = /(?![\t\n])[\p{Cc}\p{Cf}]/gu;
-const PRIVATE_KEY = /-----BEGIN [A-Z0-9 ]{0,40}PRIVATE KEY(?: BLOCK)?-----/;
+/** PEM and PGP keys, and the first line of a PuTTY key. */
+const PRIVATE_KEY = /-----BEGIN [A-Z0-9 ]{0,40}PRIVATE KEY(?: BLOCK)?-----|PuTTY-User-Key-File-/;
+
+/** Text on one line, for a cell or a name: nothing in it can start a line of its own. */
+export function oneLine(text: string): string {
+  return text.replace(LINE_ENDS, '\n').replace(/\n+/g, ' ');
+}
 
 /** Refuses text that holds a private key. */
 export function refusePrivateKey(text: string): void {
@@ -55,8 +65,9 @@ export class TextOutput {
     if (other.truncated) this.truncated = true;
   }
 
+  /** Half a surrogate pair in a file becomes U+FFFD: the model API refuses a request with one. */
   text(): string {
-    return this.lines.join('\n').trimEnd();
+    return this.lines.join('\n').trimEnd().toWellFormed();
   }
 }
 
@@ -103,7 +114,7 @@ export class Flow {
 
   /** The text collected since `openBox`, on one line. */
   closeBox(): string {
-    return (this.boxes.pop() ?? []).join(' ').replace(/[\r\n]+/g, ' ');
+    return oneLine((this.boxes.pop() ?? []).join(' '));
   }
 
   openRow(): void {

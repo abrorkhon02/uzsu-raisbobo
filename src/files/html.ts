@@ -1,4 +1,4 @@
-import type { TextOutput } from './output';
+import { oneLine, type TextOutput } from './output';
 import { MAX_TEXT_CHARS } from './types';
 
 // The visible text of an HTML page, in one pass over the source. Not a full HTML parser: it knows which elements start a
@@ -77,7 +77,9 @@ export function readHtml(html: string, out: TextOutput): void {
     prefix = '';
   };
   const text = (source: string): void => {
-    line += decodeEntities(preformatted ? source : source.replace(/\s+/g, ' '));
+    // Line breaks count in preformatted text only, and never inside a table cell, however they are written.
+    const shown = decodeEntities(source);
+    line += preformatted && !inCell ? shown : oneLine(shown).replace(/\s+/g, ' ');
   };
 
   let at = 0;

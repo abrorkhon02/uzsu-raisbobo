@@ -13,9 +13,13 @@ export const MAX_TOGETHER_BYTES = 20 * MB;
 const IMAGE_TYPES = new Map([['image/png', 'PNG'], ['image/jpeg', 'JPEG'], ['image/gif', 'GIF'], ['image/webp', 'WebP']]);
 const IMAGE_NAME = /\.(png|jpe?g|gif|webp)$/i;
 const PDF_NAME = /\.pdf$/i;
-/** The kinds the server reads into text, by ending (src/files/extract.ts): a browser gives many of them no type or an odd one. */
-const TEXT_FORMATS = new Map([
+/** The kinds the server reads into text, by ending (src/files/names.ts): a browser gives many of them no type or an odd one. */
+export const TEXT_FORMATS = new Map([
   ...['xlsx', 'docx', 'pptx', 'ods', 'odt', 'odp', 'csv', 'tsv', 'txt', 'md', 'log', 'json', 'xml', 'yaml', 'ics', 'vcf', 'html', 'rtf', 'eml'].map((ending) => [ending, ending.toUpperCase()]),
+  ['xltx', 'XLSX'],
+  ['dotx', 'DOCX'],
+  ['potx', 'PPTX'],
+  ['ppsx', 'PPTX'],
   ['yml', 'YAML'],
   ['htm', 'HTML'],
 ]);

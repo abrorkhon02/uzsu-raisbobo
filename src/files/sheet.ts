@@ -1,4 +1,4 @@
-import { TextOutput } from './output';
+import { oneLine, TextOutput } from './output';
 import { MAX_TEXT_CHARS } from './types';
 
 // The rows of one sheet as CSV, the same for Excel and OpenDocument.
@@ -11,7 +11,7 @@ export const MAX_ROWS = 1_048_576;
 /** A cell for a CSV line. Line breaks become spaces, so a row is always one line. */
 function csvCell(value: string): string {
   // More than the whole text limit is never shown, and quoting it again for every row could take forever.
-  const text = value.slice(0, MAX_TEXT_CHARS + 1).replace(/[\r\n]+/g, ' ');
+  const text = oneLine(value.slice(0, MAX_TEXT_CHARS + 1));
   return /[",]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
 }
 
@@ -37,7 +37,7 @@ export class SheetRows {
   /** Writes the heading and the rows. */
   writeTo(out: TextOutput, name: string, hidden: boolean): void {
     const rows = this.count === 1 ? '1 row' : `${this.count} rows`;
-    out.add(`## Sheet: ${name.replace(/\s+/g, ' ')} (${rows}${hidden ? ', hidden' : ''})`);
+    out.add(`## Sheet: ${oneLine(name).replace(/\s+/g, ' ')} (${rows}${hidden ? ', hidden' : ''})`);
     out.addAll(this.out);
   }
 }

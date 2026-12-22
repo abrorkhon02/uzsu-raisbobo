@@ -8,7 +8,8 @@ import { text, tool, tools } from '../helpers/fakeModel';
 import { createHarness, GROUP_ID, MEMBER_GROUP_ID, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
 import { animationMessage, documentMessage, groupChat, groupText, photoMessage, privateChat, privateText, replyToBot, stickerMessage, BOT_MENTION } from '../helpers/telegram';
 import type { MemoryStore } from '../helpers/memoryStore';
-import { xlsx } from '../helpers/officeFiles';
+import { docxParts, paragraph, pptx, shape, xlsx } from '../helpers/officeFiles';
+import { zip } from '../helpers/zip';
 
 afterAll(async () => {
   if (usingPrisma()) await testPrisma().$disconnect();
@@ -384,7 +385,7 @@ describe('files read into text', () => {
   /** `count` lines of 100 characters, the line end included, without the last line end. */
   const lines = (letter: string, count: number): string => Array<string>(count).fill(letter.repeat(99)).join('\n');
   const document = (title: string, data: string) => ({ type: 'document', source: { type: 'text', media_type: 'text/plain', data }, title });
-  const cutNote = (title: string) => `Only the first part of the file ${title} was read, the rest was too long. Say so, and draw no count or conclusion over the whole file from it.`;
+  const cutNote = (place: number, format: string) => `Only the first part of attached file ${place} (${format}) was read, the rest was too long. Say so, and draw no count or conclusion over the whole file from it.`;
   const contexts = (h: Harness): string[] => userBlocks(h).flatMap((b) => (b.type === 'text' ? [b.text] : []));
   const rowsOf = (h: Harness): string[] => [...(h.rawStore as MemoryStore).chatMessages.values()].map((row) => row.text);
 
@@ -499,7 +500,7 @@ describe('files read into text', () => {
     await together(h, [sent(h, TG.amina, 'a.txt', Buffer.from(first), 'Compare'), sent(h, TG.amina, 'b.txt', Buffer.from(second))]);
     expect(first.length + second.length).toBe(100_001);
     expect(fileBlocks(h)).toEqual([document('a.txt (TXT)', first), document('b.txt (TXT)', lines('b', 399))]);
-    expect(contexts(h)).toContain(cutNote('"b.txt" (TXT)'));
+    expect(contexts(h)).toContain(cutNote(2, 'TXT'));
   });
 
   it('says that only the first part was read of one file over 100,000 characters', async () => {
@@ -507,7 +508,7 @@ describe('files read into text', () => {
     h.model.script(text('Read.'));
     await h.send(sent(h, TG.amina, 'long.log', Buffer.from(lines('a', 1001)), 'How many lines?'));
     expect(fileBlocks(h)).toHaveLength(1);
-    expect(contexts(h)).toContain(cutNote('"long.log" (LOG)'));
+    expect(contexts(h)).toContain(cutNote(1, 'LOG'));
   });
 
   it('gives the own file room before a forwarded one that came first, and reports the one with no room as left out', async () => {
@@ -568,6 +569,46 @@ describe('files read into text', () => {
     await h.send(sent(h, TG.amina, 'list.xlsm', LOCKED, 'macros'));
     expect(rowsOf(h)).toEqual(['locked\n[file: list.xlsx]', 'macros']);
   });
+
+  it.skipIf(usingPrisma())('leaves no marker for a kind that is not read, and keeps the one of a damaged workbook', async () => {
+    const h = await harness();
+    await h.send(sent(h, TG.amina, 'photo.heic', Buffer.from('heic'), 'heic'));
+    await h.send(sent(h, TG.amina, 'list.xlsx', Buffer.from('not a workbook'), 'damaged'));
+    expect(rowsOf(h)).toEqual(['heic', 'damaged\n[file: list.xlsx]']);
+  });
+
+  const APPLICATION = 'application/vnd.openxmlformats-officedocument.';
+  const wordTemplate = (): Buffer =>
+    zip(docxParts({ body: paragraph('Hi') }).map((part) => (part.name === '[Content_Types].xml' ? { ...part, data: String(part.data).replace('document.main', 'template.main') } : part)));
+  const slides = (mainType: string): Buffer => pptx([{ shapes: shape(['Hi']) }], [0], `${APPLICATION}${mainType}.main+xml`);
+
+  it.skipIf(usingPrisma()).each<[string, string, () => Buffer]>([
+    ['a.xltx', 'XLSX', () => xlsx({ sheets: [{ name: 'A', rows: `<row>${cell('Hi')}</row>` }], mainType: `${APPLICATION}spreadsheetml.template.main+xml` })],
+    ['a.dotx', 'DOCX', wordTemplate],
+    ['a.potx', 'PPTX', () => slides('presentationml.template')],
+    ['a.ppsx', 'PPTX', () => slides('presentationml.slideshow')],
+  ])('reads %s and keeps its marker', async (name, format, bytes) => {
+    const h = await harness();
+    h.model.script(text('Read.'));
+    await h.send(sent(h, TG.amina, name, bytes(), 'read'));
+    expect(fileBlocks(h)).toEqual([expect.objectContaining({ title: `${name} (${format})` })]);
+    expect(rowsOf(h)).toContain(`read\n[file: ${name}]`);
+  });
+
+  it('writes one log line for a file it reads', async () => {
+    const h = await harness();
+    h.model.script(text('Read.'));
+    await h.send(sent(h, TG.amina, 'a.csv', Buffer.from('a,b'), 'read'));
+    const lines = h.logs.map((line) => JSON.parse(line) as { msg: string }).filter((line) => line.msg.startsWith('file'));
+    expect(lines).toEqual([expect.objectContaining({ msg: 'file read', event: 'file_read', kind: 'text', format: 'CSV', bytes: 3, characters: 3, truncated: false })]);
+  });
+
+  it('tells the model that a row count includes a header row', async () => {
+    const h = await harness();
+    h.model.script(text('One.'));
+    await h.send(sent(h, TG.amina, 'members.xlsx', members(), 'How many?', { mime: XLSX_MIME }));
+    expect(JSON.stringify(h.model.requests[0]!.system)).toContain('They include a header row if there is one, so leave that row out when people or things are counted.');
+  });
 });
 
 describe('tools in a turn that carries a file', () => {
@@ -590,6 +631,43 @@ describe('tools in a turn that carries a file', () => {
     expect(await h.rawStore.listActiveChatReminders({ chatId: TG.amina.id })).toHaveLength(1);
     await h.send(privateText(TG.amina, 'forget that'));
     expect(JSON.stringify(refusal(h).content)).not.toContain('cannot request a change');
+  });
+
+  /** Amina sends a document to the group, then replies to that message with `ask`. */
+  async function replyToOwnDocument(h: Harness, ask: string): Promise<number> {
+    h.tg.addFile('d1', 'Hello');
+    const first = documentMessage(TG.amina, groupChat(GROUP_ID), { id: 'd1', name: 'a.txt', mime: 'text/plain', size: 5 }, `${BOT_MENTION} read`);
+    await h.send(first);
+    const messageId = first.message!.message_id;
+    h.model.script(tool('forget_message', {}), tool('set_reminder', { text: 'Pay rent', due: DUE, target: 'me' }), text('Done.'));
+    await h.send(
+      groupText(TG.amina, GROUP_ID, `${BOT_MENTION} ${ask}`, {
+        reply_to_message: { message_id: messageId, date: 0, chat: groupChat(GROUP_ID), from: TG.amina, document: { file_id: 'd1', file_unique_id: 'd1', file_name: 'a.txt', mime_type: 'text/plain', file_size: 5 } },
+      }),
+    );
+    return messageId;
+  }
+  const resultsOf = (h: Harness) => [h.model.requests.length - 2, h.model.requests.length - 1].map((at) => h.model.toolResults(at)[0]!.content);
+
+  it('forgets a document that is replied to with "forget this", and still refuses a reminder', async () => {
+    const h = await harness();
+    h.model.script(text('Read.'));
+    const messageId = await replyToOwnDocument(h, 'forget this');
+    expect(resultsOf(h)).toEqual([JSON.stringify({ status: 'forgotten' }), JSON.stringify({ error: FILE_TURN_REFUSAL })]);
+    expect(await h.rawStore.getChatMessage(GROUP_ID, messageId)).toBeNull();
+    expect(await h.rawStore.listActiveChatReminders({ chatId: GROUP_ID })).toHaveLength(0);
+  });
+
+  it('refuses forget_message and set_reminder for a file that was forwarded', async () => {
+    const h = await harness();
+    h.tg.addFile('f1', 'Hello');
+    h.model.script(tool('forget_message', {}), tool('set_reminder', { text: 'Pay rent', due: DUE, target: 'me' }), text('Done.'));
+    const forwarded = documentMessage(TG.amina, privateChat(TG.amina), { id: 'f1', name: 'a.txt', mime: 'text/plain', size: 5 }, undefined, { forward_origin: { type: 'user', sender_user: TG.bek, date: 0 } });
+    const date = Math.floor(h.now.value.getTime() / 1000);
+    for (const update of [forwarded, privateText(TG.amina, 'forget this and remind me')]) await h.deliver({ ...update, message: { ...update.message!, date } });
+    h.app.flushBursts();
+    await h.app.idle();
+    expect(resultsOf(h)).toEqual([JSON.stringify({ error: FILE_TURN_REFUSAL }), JSON.stringify({ error: FILE_TURN_REFUSAL })]);
   });
 
   it('refuses cancel_reminder in a file turn, and also when the file is the replied-to one', async () => {

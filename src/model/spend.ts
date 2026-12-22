@@ -16,15 +16,17 @@ export const REQUEST_OVERHEAD_TOKENS = 1000;
 export const WEB_SEARCH_RESULT_TOKENS = 25_000;
 
 /**
- * The most one request can cost, in micro-USD, before it is sent. Input is
- * bounded by the UTF-8 size of the serialised request at one token per byte
- * (no token is shorter than a byte), plus a fixed overhead, every token
- * priced at the dearest input or cache write rate; output is `max_tokens` at
- * the output rate.
+ * The most one request is expected to cost, in micro-USD, before it is sent.
+ * Input without files is bounded by the UTF-8 size of the serialised request
+ * at one token per byte (no token is shorter than a byte), plus a fixed
+ * overhead, every token priced at the dearest input or cache write rate;
+ * output is `max_tokens` at the output rate. Files are priced on their own: a
+ * text file at one token a character, which is above what ordinary text
+ * takes but no bound for every script, since a character can be several bytes.
  * Each allowed search adds WEB_SEARCH_RESULT_TOKENS of input and its fee.
  */
 export function maxRequestCostMicroUsd(params: Anthropic.MessageCreateParamsNonStreaming, files: readonly AttachedFile[] = []): number {
-  // The content of a file is priced by its pixels, pages or characters (fileTokenBound), not by its size here.
+  // The content of a file is priced by its pixels, pages or characters (fileTokenBound), so it is left out of the byte count.
   const text = JSON.stringify(params, (_key, value: unknown) => (isFileSource(value) ? { ...value, data: '' } : value));
   const searches = maxSearches(params);
   const inputTokens =

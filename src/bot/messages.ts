@@ -509,7 +509,7 @@ export function messageComposer(options: MessageHandlerOptions): { composer: Com
       }
       if (recording !== null) voices.push({ candidate: recording, message: part.message, ctx: part.ctx, words: part.words, ...(from === undefined ? {} : { from }) });
       // A file someone else sent that cannot be used is dropped, like a replied-to one; it never refuses the turn.
-      else if (file !== null) candidates.push(from === undefined ? file : { ...file, replied: true });
+      else if (file !== null) candidates.push(from === undefined ? file : { ...file, replied: true, forwarded: true });
     }
     if (forwardsDropped > 0) forwarded.push(`${forwardsDropped} more forwarded ${forwardsDropped === 1 ? 'message was' : 'messages were'} dropped (too much text, data only).`);
     // A reply to a recording or a file stands in for the one the sender did not send.
@@ -1198,7 +1198,8 @@ async function handleMember(turn: Turn, askerId: number, officer: boolean): Prom
  */
 async function readFiles(turn: Turn, tier: 'exec' | 'member'): Promise<{ files: AttachedFile[]; leftOut: number; notes: string[] } | null> {
   const { options, ctx } = turn;
-  const deps = { api: ctx.api, fetchFile: options.fetchFile, logger: options.logger, pick: options.pick };
+  const deps = { api: ctx.api, fetchFile: options.fetchFile, logger: options.logger, pick: options.pick, person: turn.asker.id };
+  if (turn.candidates.every((candidate) => candidate.replied === true && candidate.forwarded !== true)) turn.facts.onlyRepliedFiles = true;
   // Nothing is downloaded until every file of the turn passes the checks that need no download.
   const usable: Candidate[] = [];
   for (const candidate of turn.candidates) {
