@@ -584,6 +584,16 @@ describe('files read into text, waiting in memory', () => {
     expect(waiting.reserve(waiting.open(MEMBER, newFileId())!, 20 * MB)).toBe(null);
   });
 
+  it('count a converted photo with the size of its JPEG when that is larger than what was sent', () => {
+    const waiting = new WaitingFiles(() => 0);
+    const photo = waiting.open(MEMBER, newFileId())!;
+    waiting.reserve(photo, 2 * MB);
+    waiting.fill(photo, { kind: 'image', name: 'IMG_0001.HEIC', mediaType: 'image/jpeg', bytes: Buffer.alloc(3000) }, 1000);
+
+    expect(waiting.reserve(waiting.open(MEMBER, newFileId())!, 20 * MB - 2999)).toEqual({ reason: 'size', limit: 20971520, bytes: 20971521 });
+    expect(waiting.reserve(waiting.open(MEMBER, newFileId())!, 20 * MB - 3000)).toBe(null);
+  });
+
   it('leave the memory when they are given up while they wait to be read', async () => {
     const held = (): number => {
       collectGarbage();
