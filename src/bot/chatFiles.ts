@@ -4,7 +4,7 @@ import type { Clock } from '../clock';
 import { berlinDateTime } from '../clock';
 import { line, pdfTooLongLine } from '../copy';
 import { logError, type Logger } from '../logger';
-import { carriesFile, type ChatMemory } from '../memory/chatMemory';
+import { noteCarriesFile, type ChatMemory } from '../memory/chatMemory';
 import { askerAt } from '../memory/memoryAccess';
 import { MAX_PDF_PAGES, type AttachedFile } from '../model/files';
 import type { AnswerRank, ChatMessageRecord } from '../store/types';
@@ -173,7 +173,7 @@ export class ChatTurnFiles implements TurnFiles {
     if (source !== undefined) {
       const row = await this.sourceRow(source);
       if (row === null) return this.refused(source, 'no_access', 'chatFileNoAccess');
-      if (file === undefined && !carriesFile(row)) return this.refused(source, 'no_file', 'chatFileNone');
+      if (file === undefined && !noteCarriesFile(row)) return this.refused(source, 'no_file', 'chatFileNone');
       if (source.chatId !== input.personId) this.sources.add(source.chatId);
     }
     if (file === undefined) {

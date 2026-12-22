@@ -23,7 +23,7 @@ export const RECALL_TEXT_MAX = 500;
 const FILE_MARKER = new RegExp(FILE_MARKER_PATTERN);
 
 /** Whether the file of a stored message can be opened: Telegram holds the message (a web chat message has a negative id) and it carries a marker. */
-export const carriesFile = (row: { messageId: number; text: string }): boolean => row.messageId > 0 && FILE_MARKER.test(row.text);
+export const noteCarriesFile = (row: { messageId: number; text: string }): boolean => row.messageId > 0 && FILE_MARKER.test(row.text);
 /** The most saved facts one knowledge search returns. */
 export const SAVED_FACT_LIMIT = 5;
 /** The most rows one context read fetches: both parts of the window. */
@@ -541,7 +541,7 @@ export class ChatMemory {
         chatTitle: row.chatTitle,
         senderName: senderLabel({ bot: row.bot === true, person: row.bot === true ? undefined : this.personOf(row.senderId), senderName: row.senderName }),
         text: truncate(row.text, RECALL_TEXT_MAX),
-        ...(row.bot !== true && carriesFile(row) ? { file: true as const } : {}),
+        ...(row.bot !== true && noteCarriesFile(row) ? { file: true as const } : {}),
       }));
   }
 

@@ -1472,11 +1472,15 @@ function followUpFrame(turn: Turn, question: string, context: string | null): { 
   };
 }
 
-/** The answer to send for a follow-up: the sentinel, alone or inside the text, is never sent, and an answer that is only the sentinel sends nothing. */
+/**
+ * The answer to send for a follow-up: the sentinel, alone or inside the text, is never sent. An answer that is only the
+ * sentinel sends nothing, except in a turn that opened a file, which gets the line of an empty answer.
+ */
 function settleFollowUp(turn: Turn, answer: Reply | null): Reply | null {
   if (!silenceAllowed(turn) || answer?.kind !== 'model' || !answer.text.includes(NO_CHANGE)) return answer;
   const rest = answer.text.split(NO_CHANGE).join('').trim();
-  return rest === '' ? null : { ...answer, text: rest };
+  if (rest !== '') return { ...answer, text: rest };
+  return turn.facts.fileOpened === true ? { kind: 'fixed', text: line('noAnswer', turn.options.pick) } : null;
 }
 
 /**

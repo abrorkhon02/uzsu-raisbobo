@@ -340,6 +340,27 @@ describe('the two tool rounds of a member', () => {
     expect(h.tg.textsTo(TG.member.id)).toEqual(['The plan.']);
   });
 
+  it('still answer a member who searches again after the file was opened', async () => {
+    const h = await harness();
+    const plan = await postPdf(h, 'plan.pdf', pdf('plan'), 'Autumn plan', members);
+    h.model.script(search('autumn plan'), open(plan), search('hall booking'), text('The plan.'));
+
+    await h.send(privateText(TG.member, 'open the autumn plan'));
+
+    expect(h.tg.textsTo(TG.member.id)).toEqual(['The plan.']);
+  });
+
+  it('leave the limit of an exec unchanged when a round opens a file', async () => {
+    const h = await harness();
+    const ref = await postTranscript(h);
+    const more = Array.from({ length: 5 }, (_, i) => search(`hall ${i}`));
+    h.model.script(search('ops meeting transcript'), open(ref), ...more, text('Done.'));
+
+    await h.send(privateText(TG.amina, FIND));
+
+    expect(h.tg.textsTo(TG.amina.id)).toEqual(['I went around in circles on that one. Try asking it more simply.']);
+  });
+
   it('count every further round that opens a file', async () => {
     const h = await harness();
     const refs: string[] = [];
@@ -626,6 +647,37 @@ describe('a follow-up typed while the answer from a file of a group is made', ()
   });
 
   const dated = (h: Harness, update: Update): Update => ({ ...update, message: { ...update.message!, date: Math.floor(h.now.value.getTime() / 1000) } });
+
+  it('is answered when it opens a file and the model returns only the silence marker', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const h = await harness();
+    const ref = await postTranscript(h);
+    let release: () => void = () => undefined;
+    const slow = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    h.model.script(
+      async () => {
+        await slow;
+        return text('Which transcript do you mean?');
+      },
+      search('ops meeting transcript'),
+      open(ref),
+      text('[[no-change]]'),
+    );
+    await h.deliver(dated(h, privateText(TG.amina, 'who books the hall?')));
+    await vi.advanceTimersByTimeAsync(BURST_QUIET_MS);
+    await vi.waitFor(() => expect(h.model.requests).toHaveLength(1));
+    await h.deliver(dated(h, privateText(TG.amina, FIND)));
+    release();
+    await vi.waitFor(() => expect(h.tg.textsTo(TG.amina.id)).toEqual(['Which transcript do you mean?']));
+
+    await vi.advanceTimersByTimeAsync(BURST_QUIET_MS);
+    await h.app.idle();
+
+    expect(asked(h, 1)).toContain('[[no-change]]');
+    expect(h.tg.textsTo(TG.amina.id)).toEqual(['Which transcript do you mean?', 'I have nothing useful to say to that. Try asking differently.']);
+  });
 
   it('is an ordinary turn that is always answered, not one framed by an exchange the file had a part in', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });

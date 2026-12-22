@@ -502,7 +502,7 @@ Overrules: none.
 Decision: in the private chat Rais opens a photo, PDF or document posted in a group the person may read. The message is forwarded silently to the person and read like a file they forward themselves, and the file can be used again for one hour. Access is the discussion memory rule, checked again on every use. The limits are in SPEC, "Files posted in a group". A short answer keeps no source chat; a page does.
 Cost: one more model call that carries the file each time someone asks for it (about 0.06 to 0.18 USD for a 20-page PDF on Sonnet 5.5, estimated from the SPEC figures, not measured), inside the existing per-person and monthly limits. No new service or storage; one nullable column.
 Why: owner, 2026-12-22, a transcript posted in The Star Chamber could be found but not opened, and the summary that followed was of the chat instead of the file.
-Status: built, not released.
+Status: built, 2026-12-22, version 0.25.
 Overrules: none.
 
 ### D-067 2026-12-22 Follow-ups to a full answer stay on its page as a thread

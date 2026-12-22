@@ -143,8 +143,10 @@ person gets no tier.
   model call's tool dispatch like the other tiers (`officerIn`).
 - Model and limits: an officer runs the member path, on `claude-haiku-5-5` at
   effort `low` with the member `maxAnswerTokens`, the member daily request
-  cap and the member monthly pool, at most 2 tool rounds and 3 tool calls per
-  round. Web search is not offered to an officer.
+  cap and the member monthly pool, at most 2 tool rounds (plus one free round when a
+  file is opened, up to 4 model calls, or 5 when a refused Linear write also gets its
+  free round) and 3 tool calls per round. Web search is not
+  offered to an officer.
 - Tools: the member knowledge, memory, reminder, Google file, code question (when configured) and meeting tools
   (not `whats_new`), plus the Linear read tools, the Linear write tools and
   the status round tools only when the person's register entry carries a
@@ -833,8 +835,12 @@ access rule), `src/summaries/chatSummaries.ts` (target, roles, material) and
 - At most 6 tool rounds per user message; past that, one fixed line.
 - Member calls (the member tier): always `claude-haiku-5-5` at effort `low`,
   never the strong model. `max_tokens` is the register's `maxAnswerTokens`
-  (default 600, at most 600). At most 2 tool rounds, so up to 3 model calls for
-  one counted request; the first round that opens a file with `open_chat_file` is not counted, which makes it 4. The member fact sheet is `config/knowledge.members.md`; it is read only
+  (default 600, at most 600). At most 2 tool rounds, plus one free round when a
+  file is opened, so up to 4 model calls for one counted request. Once per turn, a
+  round with an `open_chat_file` call that attaches a file is not counted. An open that
+  attaches no file (a ref no search returned, a file already attached) counts like any
+  other round; asked for after the last round, it still runs, once, and is not counted.
+  An open refused with a fixed line ends the turn. The member fact sheet is `config/knowledge.members.md`; it is read only
   with the access register (the member tier needs it), so without the register
   an invalid or oversized sheet does not stop the start. A daily cap per Telegram id (`dailyRequests`, default 200, 1 to 200) is taken
   before the first call. The daily cap is a fairness limit; the USD 50 monthly pool stays the spend ceiling. The member system prompt (`MEMBER_PROMPT`) tells
@@ -857,7 +863,10 @@ access rule), `src/summaries/chatSummaries.ts` (target, roles, material) and
   uncached, with the fact sheet left out (a deployment's sheet adds its size to
   every call). Each tool result is estimated at 2,000 tokens. Call 1: 800 input,
   400 output. Call 2: 800 + 100 (the tool request) + 2,000 = 2,900 input, 400
-  output. Call 3: 2,900 + 100 + 2,000 = 5,000 input, 400 output. Total 8,700
+  output. Call 3: 2,900 + 100 + 2,000 = 5,000 input, 400 output. A turn that opens
+  a file can make a fourth call (estimate): 5,000 + 100 + 2,000 = 7,100 input, 400
+  output, USD 0.00091 more, before the file itself, which later calls of the turn also
+  carry (bounds under "Photos, PDFs and other files"). The scenario below counts 3 calls. Total 8,700
   input and 1,200 output tokens, which at the Haiku 5.5 prices (USD 0.10 and
   0.50 per million tokens) is 0.00087 + 0.00060 = USD 0.00147 a request, and
   about USD 121.3 a month (82,500 x 0.00147), so the member pool (USD 50) is
