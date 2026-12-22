@@ -1,6 +1,6 @@
 import type { StoredSource } from '../store/types';
-import { MAX_SOURCES, type AnswerSource, type AnswerTier } from './answer';
-import { filterMarkdownLinks, linkAllowed, type LinkPolicy } from './links';
+import { MAX_SOURCES, sourceLabel, type AnswerSource, type AnswerTier } from './answer';
+import { holdsLink, linkAllowed, type LinkPolicy } from './links';
 import { safeUrl } from '../reminders/html';
 import { truncate } from '../text';
 
@@ -9,73 +9,108 @@ import { truncate } from '../text';
 
 /** Said in both system prompts: how an answer names the sources it rests on. */
 export const SOURCES_RULE =
-  'Sources: when a knowledge tool or a web search gave you anything for this answer, end the answer with a line of its own, ---sources: <list>---, and nothing after it. The list names only what the answer really rests on, at most 3, separated by commas: the id of a knowledge page, the full address of a web result. Write ---sources: none--- when nothing you were given supports the answer, also when you say that you could not find it. The line is taken off before the person sees the answer: never mention it.';
+  'Sources: when a knowledge tool or a web search gave you anything for this answer, end the answer with a line of its own, ---sources: <list>---, and nothing after it. The line is always in English and on one line, whatever language the answer is in. The list names only what the answer really rests on, at most 3, separated by commas: the id of a knowledge page, the full address of a web result. Write ---sources: none--- when nothing you were given supports the answer, also when you say that you could not find it. The line is taken off before the person sees the answer: never mention it.';
 
-/** The marker wherever it stands, bare or wrapped in bold or backticks, to its closing dashes or, cut off, to the end of the line. */
-const MARKER = /[ \t]*(?:\*\*|__|`{1,3})?-{3,}[ \t]*sources?[ \t]*:((?:(?!-{3,}(?:\*\*|__|`|\s|$))[^\n])*)(-{3,}(?:\*\*|__|`{1,3})?)?/gi;
-/** A marker cut off inside its own word, at the very end. */
-const CUT_MARKER = /[ \t]*(?:\*\*|__|`{1,3})?-{3,}[ \t]*s(?:o(?:u(?:r(?:c(?:es?)?)?)?)?)?[ \t]*$/i;
-/** The fence left empty when the marker was its only line. */
-const EMPTY_FENCE = /(?:^|\n)[ \t]*```[a-z]*[ \t]*\n[ \t]*```[ \t]*$/i;
+/** What the model may wrap the marker in. */
+const WRAP = /(?:\*\*|__|`{1,3})?/.source;
+/** A run of dashes as the model writes them: hyphens, or en or em dashes. */
+const DASHES = /(?:-{2,}|[\u2013\u2014]+)/.source;
+/** The start of a marker, up to its colon when it has one. */
+const OPENER = new RegExp(`${WRAP}(?<![-\\u2013\\u2014])(${DASHES})[ \\t]*(sources?|quellen?)\\b[ \\t]*(:?)`, 'gi');
+/** The first dashes after the opener that end a word: those that close the marker. */
+const CLOSER = new RegExp(`${DASHES}${WRAP}(?=\\s|$)`);
+/** A line of an unclosed list that holds words instead of names. */
+const PROSE_LINE = /[^\s,;]\s+[^\s,;]/;
 /** Between two names: white space, or a comma that no address continues after. */
 const BETWEEN = /[\s;]+|,(?=\s|https?:|[0-9a-f]{8}-?[0-9a-f]{4}|$)/i;
 
-/** The names one marker holds, none for "none"; undefined when it was cut off or holds nothing. */
-function namesOf(body: string, closed: boolean): string[] | undefined {
+/** The names one marker holds, none for "none"; undefined when it holds nothing. */
+function namesOf(body: string): string[] | undefined {
   const names = body
     .split(BETWEEN)
-    .map((name) => name.replace(/^[<[("'`]+|[>\])"'`.]+$/g, ''))
+    .map((name) => name.replace(/^[-*<[("'`]+|[>\])"'`.]+$/g, ''))
     .filter((name) => name !== '');
-  if (!closed || names.length === 0) return undefined;
+  if (names.length === 0) return undefined;
   return names.length === 1 && names[0]!.toLowerCase() === 'none' ? [] : names;
 }
 
 /**
- * A model answer without its sources marker, wherever and however often it stands, and what the last one names:
- * undefined when there is none or it cannot be read.
+ * The marker a text ends with, and the text before it; null when it ends with none. The form the prompt asks for,
+ * `---sources: <list>---`, may close the last sentence, or stand on lines of its own as one paragraph, where its closing
+ * dashes may be missing. Any other form (another word, other dashes, no colon) counts only closed, as the last line.
  */
+function trailingMarker(text: string): { before: string; used?: string[] } | null {
+  const opener = [...text.matchAll(OPENER)].at(-1);
+  if (opener === undefined) return null;
+  let before = text.slice(0, opener.index);
+  let rest = text.slice(opener.index + opener[0].length).trimEnd();
+  const ownLine = /(?:^|\n)[ \t]*$/.test(before);
+  // A code block that holds nothing but the marker goes with it.
+  if (/(?:^|\n)[ \t]*```[a-z]*\s*$/i.test(before) && /\n[ \t]*```$/.test(rest)) {
+    before = before.replace(/```[a-z]*\s*$/i, '');
+    rest = rest.slice(0, -3).trimEnd();
+  }
+  const closer = CLOSER.exec(rest);
+  const closed = closer !== null;
+  if (closed && closer.index + closer[0].length < rest.length) return null;
+  const body = closed ? rest.slice(0, closer.index) : rest;
+  const oneLine = !body.includes('\n');
+  const asked = /^-{3,}$/.test(opener[1]!) && /^sources?$/i.test(opener[2]!) && opener[3] === ':';
+  const placed = ownLine || (asked && closed && oneLine);
+  const formed = asked || (closed && oneLine && (opener[3] === ':' || body === ''));
+  const oneParagraph = !/\n[ \t]*\n/.test(body.trim());
+  const listOnly = closed || !body.split('\n').slice(1).some((line) => PROSE_LINE.test(line.replace(/^\s*[-*]\s+/, '')));
+  if (!placed || !formed || !oneParagraph || !listOnly) return null;
+  const used = closed ? namesOf(body) : undefined;
+  return { before: before.trimEnd(), ...(used === undefined ? {} : { used }) };
+}
+
+/** A model answer without the sources marker it ends with, also a doubled one, and what the last one names: undefined when there is none or it cannot be read. */
 export function takeSources(text: string): { text: string; used?: readonly string[] } {
-  let marked = false;
-  let used: string[] | undefined;
-  const lines = text.split('\n').flatMap((line) => {
-    const rest = line.replace(MARKER, (_whole, body: string, close: string | undefined) => {
-      marked = true;
-      used = namesOf(body, close !== undefined);
-      return '';
-    });
-    return rest !== line && rest.trim() === '' ? [] : [rest];
-  });
-  const joined = lines.join('\n');
-  const whole = joined.replace(CUT_MARKER, '');
-  if (!marked && whole === joined) return { text };
-  return { text: whole.replace(EMPTY_FENCE, '').trim(), ...(used === undefined || whole !== joined ? {} : { used }) };
+  const last = trailingMarker(text);
+  if (last === null) return { text };
+  const { used } = last;
+  let { before } = last;
+  for (let marker = trailingMarker(before); marker !== null; marker = trailingMarker(before)) before = marker.before;
+  return { text: before.trim(), ...(used === undefined ? {} : { used }) };
 }
 
 /** The longest title stored with a source. */
 const MAX_TITLE_CHARS = 200;
 
-/** The sources an answer may list under its link rule. A web result is one only when the answer's own text shows no link. */
-export function chosenSources(text: string, sources: readonly AnswerSource[], policy: LinkPolicy): AnswerSource[] {
-  const allowed = sources.filter((source) => safeUrl(source.url) !== null && linkAllowed(source.url, policy));
-  if (!allowed.some((source) => source.web === true)) return allowed;
-  const linked = /\]\(https:/.test(filterMarkdownLinks(text, policy));
-  return linked ? allowed.filter((source) => source.web !== true) : allowed;
-}
+/**
+ * The sources an answer may list under its link rule. Which of them stand under one text is decided where that text is
+ * shown (`listedSources`). From here on a source without a page id is a web result, so a page without one, which no
+ * reader's rights could be checked for, is left out.
+ */
+export const chosenSources = (sources: readonly AnswerSource[], policy: LinkPolicy): AnswerSource[] =>
+  sources.filter(({ url, web, pageId }) => (web === true || pageId !== undefined) && safeUrl(url) !== null && linkAllowed(url, policy));
 
 /** The chosen sources as the answer's row keeps them. */
 export const storedSources = (sources: readonly AnswerSource[]): StoredSource[] =>
   sources.map(({ title, url, pageId }) => ({ title: truncate(title, MAX_TITLE_CHARS), url, ...(pageId === undefined ? {} : { pageId }) }));
 
-/**
- * What one reader sees of an answer's sources, judged now: anyone but an exec only the pages members may read at this
- * moment, and at most MAX_SOURCES. A page that cannot be judged is left out.
- */
-export function shownSources(sources: readonly StoredSource[], reader: AnswerTier, memberVisible: ((pageId: string) => boolean) | undefined): { title: string; url: string }[] {
-  return sources
-    .filter(({ pageId }) => reader === 'exec' || pageId === undefined || memberVisible?.(pageId) === true)
-    .slice(0, MAX_SOURCES)
-    .map(({ title, url }) => ({ title, url }));
+/** Who reads a list of sources, and whether members may read a Notion page now; without that check a member sees no page. */
+export interface SourceReader {
+  tier: AnswerTier;
+  memberVisible: ((pageId: string) => boolean) | undefined;
 }
+
+/** Whether this reader may see this source now: an exec every one, a member web results and the pages members may read. */
+const maySee = ({ pageId }: StoredSource, { tier, memberVisible }: SourceReader): boolean => tier === 'exec' || pageId === undefined || memberVisible?.(pageId) === true;
+
+/**
+ * The sources that stand under one text, as its reader may see them at this moment, at most MAX_SOURCES. `text` is what
+ * this surface shows, after the link rule: a web result is listed only when it holds no link.
+ */
+export function listedSources<S extends StoredSource>(sources: readonly S[], reader: SourceReader, text: string): S[] {
+  const linked = holdsLink(text);
+  return sources.filter((source) => maySee(source, reader) && !(linked && source.pageId === undefined)).slice(0, MAX_SOURCES);
+}
+
+/** The listed sources as the pages of the Mini App get them: `title` is the finished label. */
+export const shownSources = (sources: readonly StoredSource[], reader: SourceReader, text: string): { title: string; url: string }[] =>
+  listedSources(sources, reader, text).map((source) => ({ title: sourceLabel(source), url: source.url }));
 
 /** The sources of a stored row as read back; anything malformed is left out. */
 export function parseStoredSources(value: unknown): StoredSource[] {

@@ -125,12 +125,12 @@ const REMOVED = () =>
 const FAILED = () =>
   centered('⚠️', 'Couldn’t load this answer', [{ tag: 'button', attrs: { type: 'button', class: 'btn' }, children: ['Try again'] }]);
 
-/** The sources under the answer, as the chat's source row shows them: the page's title, or the site when it has none. */
+/** The sources under the answer, as the chat's source row shows them: `title` is the label the server made. */
 function sourceRow(sources) {
   if (!Array.isArray(sources)) return null;
   const links = sources
-    .filter((source) => typeof source?.url === 'string' && URL.canParse(source.url) && new URL(source.url).protocol === 'https:')
-    .map((source) => link(source.url, [typeof source.title === 'string' && source.title !== '' ? source.title : hostOf(source.url)]));
+    .filter((source) => typeof source?.url === 'string' && typeof source.title === 'string' && URL.canParse(source.url) && new URL(source.url).protocol === 'https:')
+    .map((source) => link(source.url, [source.title]));
   return links.length === 0 ? null : { tag: 'div', attrs: { class: 'src' }, children: links };
 }
 

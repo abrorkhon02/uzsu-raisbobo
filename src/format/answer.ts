@@ -3,6 +3,7 @@ import { notionPageIdFromLink } from '../notion/link';
 import { safeUrl } from '../reminders/html';
 import { truncate } from '../text';
 import { DETAILS_MARKER, hasOpenFence, isClosingFence, isOpeningFence } from './html';
+import { siteAddress, turnLinkSet } from './links';
 
 /** The summary of an answer and, when there is more to say, its details; both still Markdown. */
 export interface AnswerParts {
@@ -116,7 +117,7 @@ export interface AnswerSource {
   pageId?: string;
   /** The page's country, DE or UK; set only when more than one workspace is configured, and then shown before the title. */
   workspace?: string;
-  /** A web search result; listed only under an answer whose text shows no link (`chosenSources`). */
+  /** A web search result; listed only under a text that shows no link (`listedSources`). */
   web?: true;
 }
 
@@ -183,19 +184,30 @@ export class SourceCollector {
 
   /**
    * The sources of the answer, knowledge pages first, each kind at most MAX_SOURCES. `used` holds the page ids and
-   * addresses the answer named; a list that names none of the given sources counts as no list.
+   * addresses the answer named, a bare host standing for one address of its site (`siteAddress`); a list that names none
+   * of the given sources counts as no list.
    */
   sources(used?: readonly string[]): AnswerSource[] {
     const pages = new Map([...this.opened, ...this.hits]);
     const web = new Map([...this.web, ...this.cited]);
     if (used !== undefined) {
-      const wanted = new Set(used.map(sourceKey));
+      const wanted = new Set(used.map((ref) => sourceKey((BARE_HOST.test(ref) ? siteAddress(ref, [this.cited.keys(), web.keys()]) : null) ?? ref)));
       const named = [...pages.values(), ...web.values()].filter(({ url, pageId }) => wanted.has(sourceKey(url)) || (pageId !== undefined && wanted.has(sourceKey(pageId))));
       if (named.length > 0 || used.length === 0) return capped(named.filter((source) => source.web !== true), named.filter((source) => source.web === true));
     }
     return capped([...(this.opened.size > 0 ? this.opened : this.hits).values()], [...this.cited.values()]);
   }
+
+  /** The addresses the answer points to, for the link rule (`LinkPolicy.pointedUrls`): those it named, then those it cites. */
+  pointed(used: readonly string[] = []): string[][] {
+    const refs = new Set(used.map(sourceKey));
+    const results = [...this.web.keys(), ...this.cited.keys()].filter((url) => refs.has(sourceKey(url)));
+    return [[...turnLinkSet([...used, ...results])], [...turnLinkSet(this.cited.keys())]];
+  }
 }
+
+/** A host written alone, as the answer may name a web result. */
+const BARE_HOST = /^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/i;
 
 const capped = (pages: readonly AnswerSource[], web: readonly AnswerSource[]): AnswerSource[] => [...pages.slice(0, MAX_SOURCES), ...web.slice(0, MAX_SOURCES)];
 
@@ -209,8 +221,19 @@ export interface SourceButton {
 }
 
 /**
- * The source buttons under an answer: one per source, its page title with the
- * DE/UK prefix when present, cut to about 30 characters, and its https URL. A
+ * How a source is named wherever sources are listed: a Notion page by its title, with the DE/UK prefix when present, and
+ * anything else by its host first, since a web page chooses its own title and could call itself one of ours.
+ */
+export function sourceLabel({ title, url, pageId, workspace }: AnswerSource): string {
+  const name = title.replace(/[\p{Cc}\p{Cf}]/gu, ' ').replace(/\s+/g, ' ').trim();
+  const host = new URL(url).hostname.replace(/^www\./, '');
+  if (pageId === undefined) return name === '' ? host : `${host}: ${name}`;
+  return `${workspace === undefined ? '' : `${workspace} · `}${name || host}`;
+}
+
+/**
+ * The source buttons under an answer: one per source, its label (`sourceLabel`)
+ * cut to about 30 characters, and its https URL. A
  * source without a safe URL is dropped; at most MAX_SOURCES buttons.
  */
 export function sourceButtons(sources: readonly AnswerSource[]): SourceButton[] {
@@ -219,9 +242,7 @@ export function sourceButtons(sources: readonly AnswerSource[]): SourceButton[] 
     if (buttons.length >= MAX_SOURCES) break;
     const url = safeUrl(source.url);
     if (url === null) continue;
-    const title = source.title.replace(/[\p{Cc}\p{Cf}]/gu, ' ').replace(/\s+/g, ' ').trim();
-    const country = source.workspace === undefined ? '' : `${source.workspace} · `;
-    buttons.push({ text: truncate(`${country}${title || url}`, MAX_SOURCE_BUTTON_CHARS), url });
+    buttons.push({ text: truncate(sourceLabel(source), MAX_SOURCE_BUTTON_CHARS), url });
   }
   return buttons;
 }

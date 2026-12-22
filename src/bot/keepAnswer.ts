@@ -62,7 +62,7 @@ export interface KeepInput {
   page: KeepPage | null;
   /** Always a page of its own, however short, and never a row with its text: without a page there is no row. */
   summary?: KeepSummary;
-  /** The sources the answer lists (`chosenSources`); kept with its last row, never with a summary's. */
+  /** The sources the answer may list (`chosenSources`), web results too when the sent text links them; kept with its last row, never with a summary's. */
   sources?: readonly AnswerSource[];
   /** Null records no rows. */
   row: KeepRow | null;
@@ -77,16 +77,24 @@ export interface KeptPage {
   button?: PageButton;
 }
 
+/** What one message of an answer carried besides its text. */
+export interface RowCarries {
+  /** The page button. */
+  page: boolean;
+  /** The answer's sources, which stand under its last message. */
+  sources: boolean;
+}
+
 export interface KeptAnswer {
   /** The stored page, or null when the answer stays whole: it is short, no link can be made, or the store failed. */
   page: KeptPage | null;
   /**
-   * Records one message the answer was sent as, with the answer's rank; the message that carried the page button also
-   * carries the page id, and the one that carried the sources (`carriesSources`, by default the page's) the sources. Rows hold only the text shown, never the page's details, so the page's deletion stays a
+   * Records one message the answer was sent as, with the answer's rank, and the page id and the sources when that message
+   * `carries` them. Rows hold only the text shown, never the page's details, so the page's deletion stays a
    * deletion. Of a summary only the message that carries the page gets a row, and the row holds its neutral line whatever
    * `text` is. Never throws.
    */
-  record(messageId: number, text: string, carriesPage: boolean, carriesSources?: boolean): Promise<void>;
+  record(messageId: number, text: string, carries: RowCarries): Promise<void>;
 }
 
 /**
@@ -99,17 +107,17 @@ export async function keepAnswer(deps: KeepDeps, input: KeepInput): Promise<Kept
   const { row, summary } = input;
   return {
     page,
-    record: async (messageId, text, carriesPage, carriesSources = carriesPage) => {
+    record: async (messageId, text, carries) => {
       if (row === null || deps.memory === undefined) return;
-      if (summary !== undefined && (page === null || !carriesPage)) return;
+      if (summary !== undefined && (page === null || !carries.page)) return;
       await deps.memory.recordAnswer({
         ...row,
         messageId,
         text: summary === undefined ? text : summary.line,
         tier: input.tier,
         rank: input.rank,
-        ...(carriesPage && page !== null ? { pageId: page.id } : {}),
-        ...(carriesSources && summary === undefined && input.sources !== undefined && input.sources.length > 0 ? { sources: storedSources(input.sources) } : {}),
+        ...(carries.page && page !== null ? { pageId: page.id } : {}),
+        ...(carries.sources && summary === undefined && input.sources !== undefined && input.sources.length > 0 ? { sources: storedSources(input.sources) } : {}),
       });
     },
   };

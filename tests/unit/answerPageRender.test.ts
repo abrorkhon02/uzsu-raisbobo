@@ -249,10 +249,10 @@ describe('mount', () => {
 describe('answer page footer and follow-up', () => {
   const PAGE_ID = 'Abcd1234Efgh5678Ijkl_-';
 
-  it('lists the sources under the text, a page by its title and a site without one by its name, and only https addresses', () => {
+  it('lists the sources under the text by the label the server made, and only https addresses', () => {
     const sources = [
       { title: 'Member guide', url: 'https://uzsu.notion.site/page-open' },
-      { title: '', url: 'https://www.yr.no/en' },
+      { title: 'yr.no: Weather', url: 'https://www.yr.no/en' },
       { title: 'Plain', url: 'http://plain.example/x' },
       { title: 'Script', url: 'javascript:alert(1)' },
     ];
@@ -262,7 +262,7 @@ describe('answer page footer and follow-up', () => {
       attrs: { class: 'src' },
       children: [
         { tag: 'a', attrs: { href: 'https://uzsu.notion.site/page-open', rel: 'noopener noreferrer' }, children: ['Member guide'] },
-        { tag: 'a', attrs: { href: 'https://www.yr.no/en', rel: 'noopener noreferrer' }, children: ['www.yr.no'] },
+        { tag: 'a', attrs: { href: 'https://www.yr.no/en', rel: 'noopener noreferrer' }, children: ['yr.no: Weather'] },
       ],
     });
   });

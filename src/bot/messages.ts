@@ -944,10 +944,11 @@ function replySender(turn: Turn, tier: 'exec' | 'member'): (reply: Reply | null)
       telegram: withBotUsername(options.linkTargets, ctx.me.username),
       asker: turn.text,
       turnUrls: new Set([...reply.turnUrls, ...turn.askerLinks]),
+      ...(reply.pointedUrls === undefined ? {} : { pointedUrls: reply.pointedUrls }),
       ...(register ? { register } : {}),
     };
-    const sources = chosenSources(reply.text, reply.sources, links);
-    if (turn.followed !== undefined) return sendSummaryAnswer(turn, turn.followed, reply.text, links, sources);
+    if (turn.followed !== undefined) return sendSummaryAnswer(turn, turn.followed, reply.text, links);
+    const sources = chosenSources(reply.sources, links);
     const { pages } = options;
     // A long answer becomes a page, except a code answer, which is screened and never stored.
     const kept = await keepAnswer(keepDeps(turn), {
@@ -992,7 +993,7 @@ function replySender(turn: Turn, tier: 'exec' | 'member'): (reply: Reply | null)
     const last = result.state === 'complete' ? result.acknowledged.at(-1)?.messageId : undefined;
     for (const { messageId, text } of result.acknowledged) {
       if (!turn.isPrivate) options.answers?.add(placement.chatId, messageId);
-      storeRow(turn, kept.record(messageId, text, messageId === buttonMessage, messageId === last));
+      storeRow(turn, kept.record(messageId, text, { page: messageId === buttonMessage, sources: messageId === last }));
       turn.answered.push(text);
     }
     rethrow(result);

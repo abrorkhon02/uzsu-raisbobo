@@ -1,6 +1,7 @@
 import type Anthropic from '@anthropic-ai/sdk';
 import { afterAll, afterEach, describe, expect, it } from 'vitest';
 import type { AccessRegister } from '../../src/accessRegister';
+import { unaskedPolicy } from '../../src/format/links';
 import { KnowledgeIndex } from '../../src/knowledge/index';
 import type { Store } from '../../src/store/types';
 import { startWebServer, type WebServer } from '../../src/web/server';
@@ -9,16 +10,19 @@ import { ask, PAGES, post, signed, TOKEN } from '../helpers/chatWeb';
 import { message, text, tool, tools } from '../helpers/fakeModel';
 import { knowledgePage } from '../helpers/fakeNotion';
 import { createHarness, GROUP_ID, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
-import { BOT_MENTION, groupText, privateText } from '../helpers/telegram';
+import { sendAnswer } from '../helpers/sendAnswer';
+import { BOT_INFO, BOT_MENTION, groupText, privateChat, privateText } from '../helpers/telegram';
 
 // The sources of an answer, from the model's marker to the row under the answer, as a person meets them: in Telegram, in
 // the chat of the Mini App after a reload, and on the page of a long answer.
 
 const MEMBERS = -1001000000400;
+const INFOCOM = -1001000000701;
 const register: AccessRegister = {
   on: true,
   groups: [
     { key: 'superheroes', chatId: GROUP_ID, country: 'DE', kind: 'exec' },
+    { key: 'de-infocom', chatId: INFOCOM, country: 'DE', kind: 'exec', branch: 'DE', team: 'infocom' },
     { key: 'de-members', chatId: MEMBERS, country: 'DE', kind: 'members' },
   ],
   exec: [TG.amina.id, TG.bek.id],
@@ -93,7 +97,9 @@ const shownButtons = (h: Harness, chatId: number) => h.tg.latestShown(chatId).bu
 const lastHtml = (h: Harness, chatId: number): string => String(h.tg.messagesTo(chatId).at(-1)!.payload.text);
 
 /** A web search that found these addresses, each titled by its place in the list, and stopped for the host to continue. */
-function searched(...urls: string[]): Anthropic.Message {
+const searched = (...urls: string[]): Anthropic.Message => found(...urls.map((url, i) => ({ url, title: `Result ${i + 1}` })));
+
+function found(...results: { url: string; title: string }[]): Anthropic.Message {
   return message(
     [
       { type: 'server_tool_use', id: 'srvtoolu_1', name: 'web_search', input: { query: 'weather' }, caller: { type: 'direct' } },
@@ -101,18 +107,23 @@ function searched(...urls: string[]): Anthropic.Message {
         type: 'web_search_tool_result',
         tool_use_id: 'srvtoolu_1',
         caller: { type: 'direct' },
-        content: urls.map((url, i) => ({ type: 'web_search_result', url, title: `Result ${i + 1}`, page_age: null, encrypted_content: 'opaque' })),
+        content: results.map(({ url, title }) => ({ type: 'web_search_result', url, title, page_age: null, encrypted_content: 'opaque' })),
       },
     ],
     'pause_turn',
   );
 }
 
+/** A final answer whose text cites these web results. */
+const citing = (value: string, ...urls: string[]): Anthropic.Message =>
+  message([{ type: 'text', text: value, citations: urls.map((url) => ({ type: 'web_search_result_location', url, title: 'Cited', cited_text: 'c', encrypted_index: 'opaque' })) }], 'end_turn');
+
 const readGuide = tool('get_knowledge_page', { id: 'page-open' });
 const readBoth = tools({ name: 'get_knowledge_page', input: { id: 'page-open' } }, { name: 'get_knowledge_page', input: { id: 'page-fees' } });
 /** An answer long enough for a page of its own. */
 const LONG = `Sign in at the portal.\n---details---\n${Array.from({ length: 60 }, (_, i) => `- Step ${i}: a line that keeps the details long`).join('\n')}`;
 const YR = 'https://www.yr.no/en/forecast/berlin';
+const YR_COLOGNE = 'https://www.yr.no/en/forecast/cologne';
 
 describe('sources kept with an answer', () => {
   it('are still under a web answer after a reload', async () => {
@@ -282,7 +293,6 @@ describe('the sources marker', () => {
   it.each([
     ['missing', ''],
     ['cut off in its list', '\n---sources: page-fe'],
-    ['cut off in its word', '\n---sour'],
     ['naming nothing that was read', '\n---sources: page-unknown---'],
   ])('falls back to the pages read when it is %s', async (_how, marker) => {
     const { h } = await start();
@@ -299,13 +309,82 @@ describe('the sources marker', () => {
     ['twice', '\n---sources: page-open---\n---sources: page-open---'],
     ['in bold', '\n**---sources: page-open---**'],
     ['cut off', '\n---sources: page-open'],
-    ['cut off in its word', '\n---sourc'],
+    ['over several lines', '\n---sources:\npage-open,\npage-fees\n---'],
+    ['over several lines and cut off', '\n---sources:\n- page-open\n- page-fees'],
+    ['alone in a code block', '\n```\n---sources: page-open---\n```'],
+    ['in German', '\n---Quellen: page-open---'],
+    ['with two dashes', '\n--sources: page-open--'],
+    ['without a list', '\n---sources---'],
+    ['with em dashes', '\n\u2014sources: page-open\u2014'],
+    ['with en dashes', '\n\u2013\u2013sources: page-open\u2013\u2013'],
   ])('is taken off the live text and the stored row %s', async (_how, marker) => {
     const { h, port } = await start();
     h.model.script(readGuide, text(`Sign in at the portal.${marker}`));
 
     expect(live((await ask(port, signed(h, TG.member.id), 'how do I sign in?')).body).markdown).toBe('Sign in at the portal.');
     expect((await reloaded(h, port, TG.member.id)).markdown).toBe('Sign in at the portal.');
+  });
+
+  it('names its pages over several lines too', async () => {
+    const { h } = await start();
+    h.model.script(readBoth, text('It is free.\n---sources:\npage-fees\n---'));
+    await h.send(privateText(TG.member, 'what does it cost?'));
+
+    expect(shownButtons(h, TG.member.id)).toEqual([{ text: 'Fees', url: FEES }]);
+  });
+
+  it.each([
+    ['a sentence that names its source', 'Rent is 400 EUR --- source: Studentenwerk 2026, paid monthly.'],
+    ['a link after the word in a sentence', `Cloudy --- Source: [Yr](${YR}) says so.`],
+    ['a line of the answer after a list that was never closed', '---sources: page-open\nBring your passport.'],
+    ['a paragraph between the word and a closing rule', '--- Sources: the office\n\nBring your passport.\n\n---'],
+    ['a last line that only starts like another form', 'Rent is 400 EUR.\n\u2014 Source: Studentenwerk 2026'],
+  ])('leaves %s whole', async (_what, answer) => {
+    const { h, port } = await start();
+    h.model.script(searched(YR), text(answer));
+
+    expect(live((await ask(port, signed(h, TG.amina.id), 'how much?')).body).markdown).toBe(answer);
+  });
+});
+
+describe('an answer drawn from a chat summary', () => {
+  const PAGE = 'summary-page-000000001';
+
+  /** A summary page of the chat of the team Amina heads, under message 901 of her private chat. */
+  async function withSummary(): Promise<{ h: Harness; port: number }> {
+    const { h, port } = await start();
+    await h.rawStore.insertRegisterPerson({ name: 'Amina', telegramId: TG.amina.id, source: 'card', now: h.now.value });
+    await h.rawStore.replaceStructureRoles('DE', [{ name: 'Amina', branch: 'DE', team: 'infocom', role: 'Head of team', level: 'executive', toConfirm: false }], h.now.value, h.now.value);
+    await h.rawStore.createAnswerPage({ id: PAGE, chatId: TG.amina.id, askerId: TG.amina.id, threadId: null, requiredTier: 'exec', posted: false, question: 'Q', markdown: 'Bek signs in.', kind: 'summary', sourceChatIds: [INFOCOM], createdAt: h.now.value });
+    await h.rawStore.recordChatMessage({
+      chatId: TG.amina.id,
+      messageId: 901,
+      threadId: null,
+      senderId: null,
+      senderName: 'RaisBobo',
+      chatTitle: null,
+      date: h.now.value,
+      text: 'Summary: DE InfoCom, 8 Nov 2026',
+      answer: { replyTo: 900, askerId: TG.amina.id, tier: 'exec', rank: 'exec', card: false, pageId: PAGE },
+    });
+    h.model.script(tool('search_knowledge', { query: 'portal' }), text('Bek does.\n---sources: page-open---'));
+    return { h, port };
+  }
+
+  it('lists no sources in the app', async () => {
+    const { h, port } = await withSummary();
+    const res = await post(port, 'send', { initData: signed(h, TG.amina.id), text: 'Who?', clientId: 'client-0001', pageId: PAGE });
+
+    expect(live(res.body).markdown).toBe('Bek does.');
+    expect(live(res.body)).not.toHaveProperty('sources');
+  });
+
+  it('has only the page button in Telegram', async () => {
+    const { h } = await withSummary();
+    await h.send(privateText(TG.amina, 'Who?', { reply_to_message: { message_id: 901, date: 0, chat: privateChat(TG.amina), from: BOT_INFO, text: 'Bek signs in.' } }));
+
+    expect(h.tg.latestShown(TG.amina.id).text).toBe('From a chat summary:\n\nBek does.');
+    expect(shownButtons(h, TG.amina.id).map((button) => button.text)).toEqual(['Open full answer']);
   });
 });
 
@@ -318,9 +397,9 @@ describe('web results', () => {
     await ask(port, signed(h, TG.member.id), 'weather in Berlin?');
 
     expect((await reloaded(h, port, TG.member.id)).sources).toEqual([
-      { title: 'Result 1', url: YR },
-      { title: 'Result 2', url: 'https://a.example/1' },
-      { title: 'Result 3', url: 'https://b.example/2' },
+      { title: 'yr.no: Result 1', url: YR },
+      { title: 'a.example: Result 2', url: 'https://a.example/1' },
+      { title: 'b.example: Result 3', url: 'https://b.example/2' },
     ]);
   });
 
@@ -332,6 +411,96 @@ describe('web results', () => {
     expect(answer.markdown).toBe(`Cloudy ([Yr](${YR})).`);
     expect(answer).not.toHaveProperty('sources');
     expect(await reloaded(h, port, TG.member.id)).not.toHaveProperty('sources');
+  });
+});
+
+describe('a member message sent without the check of what members may read', () => {
+  it('shows the web result and no Notion page', async () => {
+    const sent: { reply_markup?: { inline_keyboard: { text: string }[][] } }[] = [];
+    const api = { sendMessage: (_chat: number, _text: string, options: (typeof sent)[number]) => Promise.resolve({ message_id: sent.push(options) }) };
+    await sendAnswer(api as never, { tier: 'member', links: unaskedPolicy() }, 'It is free.', [
+      { title: 'Board budget', url: GUIDE, pageId: 'page-open' },
+      { title: 'Weather', url: YR, web: true },
+    ]);
+
+    expect(sent.map((options) => options.reply_markup?.inline_keyboard.flat().map((button) => button.text))).toEqual([['yr.no: Weather']]);
+  });
+});
+
+describe('web results, per place they are shown', () => {
+  it('are in the app and not under the message when only the Telegram message has the link', async () => {
+    const { h, port } = await start();
+    h.model.script(searched(YR), text(`Cloudy, says yr.no.\n---sources: ${YR}---`));
+    await h.send(privateText(TG.amina, 'weather in Berlin?'));
+
+    expect(lastHtml(h, TG.amina.id)).toBe(`Cloudy, says <a href="${YR}">yr.no</a>.`);
+    expect(shownButtons(h, TG.amina.id)).toEqual([]);
+    expect(await reloaded(h, port, TG.amina.id)).toMatchObject({ markdown: 'Cloudy, says yr[.]no.', sources: [{ title: 'yr.no: Result 1', url: YR }] });
+  });
+
+  it('are under a summary without a link and not on its page, whose text has one', async () => {
+    const { h, port } = await start();
+    h.model.script(searched(YR), text(`${LONG}\n- As yr.no says\n---sources: ${YR}---`));
+    await h.send(privateText(TG.amina, 'how do I sign in?'));
+
+    expect(shownButtons(h, TG.amina.id).map((button) => button.text)).toEqual(['Open full answer', 'yr.no: Result 1']);
+    const row = await reloaded(h, port, TG.amina.id);
+    expect(row.sources).toEqual([{ title: 'yr.no: Result 1', url: YR }]);
+    const opened = await openedPage(h, port, TG.amina.id, row.pageId!);
+    expect(opened.markdown).toContain(`As [yr.no](${YR}) says`);
+    expect(opened).not.toHaveProperty('sources');
+  });
+
+  it('show their host before the title they gave themselves, in Telegram, in the app and on the page', async () => {
+    const { h, port } = await start();
+    h.model.script(found({ url: YR, title: 'UzSU member guide' }), text(`${LONG}\n---sources: ${YR}---`));
+    await h.send(privateText(TG.amina, 'how do I sign in?'));
+
+    const label = 'yr.no: UzSU member guide';
+    expect(shownButtons(h, TG.amina.id).at(-1)).toEqual({ text: label, url: YR });
+    const row = await reloaded(h, port, TG.amina.id);
+    expect(row.sources).toEqual([{ title: label, url: YR }]);
+    expect((await openedPage(h, port, TG.amina.id, row.pageId!)).sources).toEqual([{ title: label, url: YR }]);
+  });
+
+  it('are listed when the marker names one by its host alone', async () => {
+    const { h, port } = await start();
+    h.model.script(searched('https://a.example/1', YR), citing('Cloudy.\n---sources: yr.no---', 'https://a.example/1'));
+
+    expect(live((await ask(port, signed(h, TG.amina.id), 'weather?')).body).sources).toEqual([{ title: 'yr.no: Result 2', url: YR }]);
+  });
+
+  it('are not guessed when the marker names a host with two of them', async () => {
+    const { h, port } = await start();
+    h.model.script(searched(YR, YR_COLOGNE), text('Cloudy.\n---sources: yr.no---'));
+
+    expect(live((await ask(port, signed(h, TG.amina.id), 'weather?')).body)).not.toHaveProperty('sources');
+  });
+});
+
+describe('a bare host with several addresses of its site', () => {
+  const both = searched(YR, YR_COLOGNE);
+
+  it.each([
+    ['the one the marker names', text(`Cloudy, says yr.no.\n---sources: ${YR_COLOGNE}---`), YR_COLOGNE],
+    ['the one the text cites', citing('Cloudy, says yr.no.', YR_COLOGNE), YR_COLOGNE],
+    ['the one the marker names, before another the text cites', citing(`Cloudy, says yr.no.\n---sources: ${YR_COLOGNE}---`, YR), YR_COLOGNE],
+  ])('opens %s, in Telegram and in the app', async (_which, answer, url) => {
+    const { h, port } = await start();
+    h.model.script(both, answer, both, answer);
+    await h.send(privateText(TG.amina, 'weather in Cologne?'));
+
+    expect(lastHtml(h, TG.amina.id)).toBe(`Cloudy, says <a href="${url}">yr.no</a>.`);
+    expect(live((await ask(port, signed(h, TG.amina.id), 'and now?')).body).markdown).toBe(`Cloudy, says [yr.no](${url}).`);
+  });
+
+  it('is no link when the answer points to none of them', async () => {
+    const { h, port } = await start();
+    h.model.script(both, text('Cloudy, says yr.no.'), both, text('Cloudy, says yr.no.'));
+    await h.send(privateText(TG.amina, 'weather in Cologne?'));
+
+    expect(lastHtml(h, TG.amina.id)).toBe('Cloudy, says yr[.]no.');
+    expect(live((await ask(port, signed(h, TG.amina.id), 'and now?')).body).markdown).toBe('Cloudy, says yr[.]no.');
   });
 });
 

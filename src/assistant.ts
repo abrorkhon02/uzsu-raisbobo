@@ -71,7 +71,7 @@ export const REACTION_RULE = `You may react to the person's message below with o
 /** `record: false` keeps a fixed line out of chat memory. `code: true` marks the answer of `ask_code`, delivered under its output guard; `fixed` says it is a fixed line of the code, not an answer. */
 export type Reply =
   | { kind: 'fixed'; text: string; record?: false }
-  | { kind: 'model'; text: string; sources: AnswerSource[]; turnUrls: ReadonlySet<string>; reaction?: Reaction; code?: true; fixed?: true }
+  | { kind: 'model'; text: string; sources: AnswerSource[]; turnUrls: ReadonlySet<string>; pointedUrls?: readonly (readonly string[])[]; reaction?: Reaction; code?: true; fixed?: true }
   | SummaryReply
   | SummaryLine;
 
@@ -507,7 +507,7 @@ export class Assistant {
     let used: readonly string[] | undefined;
     const finish = (reply: string, fromModel: boolean, record?: false): Reply =>
       fromModel
-        ? { kind: 'model', text: reply, sources: sources.sources(used), turnUrls, ...(reaction === undefined ? {} : { reaction }) }
+        ? { kind: 'model', text: reply, sources: sources.sources(used), turnUrls, pointedUrls: sources.pointed(used), ...(reaction === undefined ? {} : { reaction }) }
         : record === false
           ? { kind: 'fixed', text: reply, record: false }
           : { kind: 'fixed', text: reply };
@@ -516,7 +516,8 @@ export class Assistant {
     let failedTools = 0;
     let freeGuardRoundUsed = false;
     let freeOpenRoundUsed = false;
-    // Set once the round limit is reached: the model gets one more call, in which no tool can run, to answer from what it has.
+    // Set when the model asks for tools past the round limit: it gets one more call, in which no tool can run, to answer from
+    // what it has. A web search that pauses there gets no such call, and the turn ends with the fixed line.
     let lastCall = false;
     for (;;) {
       if (!(await turn.stillServed())) return lost();
@@ -528,7 +529,8 @@ export class Assistant {
         model: turn.choice.model,
         max_tokens: turn.choice.maxTokens,
         // A 1 hour system cache entry, then the default 5 minute automatic cache on the conversation tail.
-        cache_control: { type: 'ephemeral' },
+        // The last call leaves the tail entry out: its other `tool_choice` makes the cached messages useless. The system entry still holds.
+        ...(lastCall ? {} : { cache_control: { type: 'ephemeral' as const } }),
         system: turn.system,
         // The last call keeps the turn's tools, since the model refuses a conversation whose tools changed, and may call none, a web search included.
         ...(tools.length > 0 ? { tools } : {}),

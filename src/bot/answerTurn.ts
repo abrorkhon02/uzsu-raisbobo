@@ -336,7 +336,7 @@ async function runTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: Path,
   const answerId = await store.allocateChatMessageId(userId);
   input.onRow?.(answerId);
   const answeredAt = clock();
-  if (reply.kind === 'model' || reply.kind === 'summary' || (reply.kind === 'fixed' && reply.record !== false)) await kept.record(answerId, shown.markdown, true);
+  if (reply.kind === 'model' || reply.kind === 'summary' || (reply.kind === 'fixed' && reply.record !== false)) await kept.record(answerId, shown.markdown, { page: true, sources: true });
   // Only a reply that discloses a chat's content or keys carries provenance; the fixed denial lines are ordinary replies.
   const summary = (reply.kind === 'summary' || reply.kind === 'summary_line') && reply.targetIds.length > 0 ? { summary: { askerId: reply.askerId, targetIds: reply.targetIds, rank: reply.rank } } : {};
   const ofSummary = 'summary' in summary || input.followUp?.kind === 'summary' ? { ofSummary: true as const } : {};
@@ -386,6 +386,7 @@ async function modelAnswer(
     telegram: withBotUsername(deps.linkTargets, deps.botUsername?.()),
     asker: input.text,
     turnUrls: reply.turnUrls,
+    ...(reply.pointedUrls === undefined ? {} : { pointedUrls: reply.pointedUrls }),
     ...(register ? { register } : {}),
   };
   const filtered = filterMarkdownLinks(reply.text, policy);
@@ -394,8 +395,12 @@ async function modelAnswer(
     const markdown = withholdAnswer(reply.text) || withholdAnswer(filtered) ? CODE_WITHHELD_NOTICE : filtered;
     return { shown: { markdown, sources: [] }, kept: await keepAnswer(deps, { ...keep, page: null }) };
   }
-  const chosen = chosenSources(reply.text, reply.sources, policy);
-  const sources = shownSources(storedSources(chosen), tier, deps.memberVisible);
+  // An answer drawn from a chat summary lists no sources, like the summary.
+  const chosen = keep.summary === undefined ? chosenSources(reply.sources, policy) : [];
+  const under = (markdown: string): Pick<AnswerTurnAnswer, 'markdown' | 'sources'> => ({
+    markdown,
+    sources: shownSources(storedSources(chosen), { tier, memberVisible: deps.memberVisible }, markdown),
+  });
   const kept = await keepAnswer(deps, {
     ...keep,
     sources: chosen,
@@ -404,9 +409,9 @@ async function modelAnswer(
         ? null
         : { markdown: reply.text, links: policy, chatId: input.userId, askerId: input.userId, threadId: null, posted: false, question: input.text || FILE_QUESTION, ...(input.followUp?.sourceChatIds === undefined ? {} : { sourceChatIds: input.followUp.sourceChatIds }) },
   });
-  if (kept.page !== null) return { shown: { markdown: kept.page.summary, pageId: kept.page.id, sources }, kept };
+  if (kept.page !== null) return { shown: { ...under(kept.page.summary), pageId: kept.page.id }, kept };
   const full = parseAnswer(filtered, tier, Infinity);
-  return { shown: { markdown: full.details === null ? full.summary : `${full.summary}\n\n${full.details}`, sources }, kept };
+  return { shown: under(full.details === null ? full.summary : `${full.summary}\n\n${full.details}`), kept };
 }
 
 /** A chat summary as the web chat shows it: the first part of its page, or the whole text when it could get no page. */

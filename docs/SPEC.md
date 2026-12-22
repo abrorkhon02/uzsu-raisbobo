@@ -449,17 +449,25 @@ Answers and Sources, option A). Code: `src/format/`.
 - Sources: the model ends an answer that rests on a knowledge page or a web result with
   the line `---sources: <ids and addresses>---`, or `---sources: none---`
   (`SOURCES_RULE`, `src/format/sources.ts`). The line is taken off before anything reads
-  the answer, also doubled, in bold or cut off. The answer lists what it names. Without a
+  the answer, also doubled, in bold, over several lines, with other dashes or as
+  `Quellen`, but only at the end of the text: the same words inside a sentence stay. The
+  answer lists what it names. Without a
   readable marker, or when it names nothing the turn was given, the pages opened with
   `get_knowledge_page` count, with none the top `search_knowledge` hits, and the web
   results the text cites. At most three, deduplicated by url, as buttons under the
   Telegram message and as the source row in the Mini App. A web result is listed only
-  when the text shows no link.
+  where the text shown holds no link, decided for each place: a Telegram message may
+  carry the link while the app, whose stored text has none, lists the result. A Notion
+  page is named by its title, a web result by its host first (`yr.no: Cologne weather`),
+  since a page chooses its own title. A bare host in the text opens the address the
+  answer names, then the one it cites, then the only one on that site; with several it
+  stays plain text.
 - Sources are stored with the answer's row (`chat_messages.sources`: title, address and
   Notion page id), apart from the text the model reads back. The chat history and the page
   of a long answer give them back through `shownSources`, judged at every read: anyone but
-  an exec gets only the pages members may read at that moment. A page posted to a group, a
-  summary and a row from before the column list none. Sources that cannot be read never
+  an exec gets only the pages members may read at that moment, and none when that cannot
+  be told. A page posted to a group, a summary, an answer to a question about a summary
+  and a row from before the column list none. Sources that cannot be read never
   keep a page from opening.
 - Details: they go out in the same message as the summary, after the sources line,
   inside an expandable quote (`<blockquote expandable>`), so nothing is held in
@@ -971,8 +979,9 @@ chat is in.
 - At most 6 tool rounds per user message. Past that the asked tools are not run and the
   model gets one last call, with the same tools and `tool_choice` `none`, to answer from
   what it has: at most 8 model calls, besides the free rounds. It counts against the budget
-  and the hourly limit like any call. The fixed line is sent only when that call asks for
-  tools again or pauses.
+  and the hourly limit like any call, and leaves out the cache entry at the end, which no
+  later call would read. The fixed line is sent when that call asks for tools again, and
+  when a web search pauses at or past the limit.
 - Member calls (the member tier): always `claude-haiku-5-5` at effort `low`,
   never the strong model. `max_tokens` is the register's `maxAnswerTokens`
   (default 600, at most 600). At most 2 tool rounds, plus one free round when a

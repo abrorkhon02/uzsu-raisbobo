@@ -246,7 +246,7 @@ async function pageSources({ store, access, memberVisible }: PagesDeps, userId: 
     const stored = await store.answerPageSources(page.chatId, page.id);
     if (stored.length === 0) return {};
     const { kind } = await access.tier(userId, page.chatId < 0 ? { chatId: page.chatId } : {});
-    const sources = shownSources(stored, kind === 'exec' ? 'exec' : 'member', memberVisible);
+    const sources = shownSources(stored, { tier: kind === 'exec' ? 'exec' : 'member', memberVisible }, page.markdown);
     return sources.length === 0 ? {} : { sources };
   } catch {
     return {};

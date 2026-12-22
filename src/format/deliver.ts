@@ -6,6 +6,7 @@ import { DETAILS_TITLE, OPEN_FULL_ANSWER_BUTTON } from '../copy';
 import { escapeText, expandableQuote, htmlToPlain, toPlainText, toTelegramHtml } from './html';
 import { splitMessage, truncate, visibleLength, TELEGRAM_MAX_TEXT } from '../text';
 import { filterLinks, filterPlainLinks, inertAddresses, type LinkPolicy } from './links';
+import { listedSources } from './sources';
 import { splitHtml } from './split';
 
 type SendApi = Pick<Api, 'sendMessage'>;
@@ -104,7 +105,7 @@ export async function editHtmlMessage(
 /** How a model answer is rendered into messages; see `renderAnswer`. */
 export interface AnswerRender {
   tier: AnswerTier;
-  /** For member answers: whether a Notion page may still be read by members; sources it refuses are dropped. */
+  /** For member answers: whether a Notion page may still be read by members; sources it refuses are dropped, and every page without it. */
   memberVisible?: (pageId: string) => boolean;
   /** The link rule of this answer: every part sent, HTML and plain, passes it. */
   links: LinkPolicy;
@@ -188,12 +189,8 @@ export function renderAnswer(render: AnswerRender, text: string, sources: readon
     });
     if (outgoing.some(refuses)) return { messages: [message(escapeText(withheld), withheld)], withheld: true };
   }
-  // A member answer shows only pages members can still read.
-  const readable = (list: readonly AnswerSource[]): AnswerSource[] =>
-    tier === 'member' && render.memberVisible
-      ? list.filter((source) => source.pageId === undefined || render.memberVisible!(source.pageId))
-      : [...list];
-  const keyboard = (): InlineKeyboard | undefined => sourceKeyboard(readable(sources), paged?.button);
+  const sent = [...lead, ...rest].map(linked).join('\n');
+  const keyboard = (): InlineKeyboard | undefined => sourceKeyboard(listedSources(sources, { tier, memberVisible: render.memberVisible }, sent), paged?.button);
   const messages = [
     ...lead.map((html) => message(linked(html), plainText(html))),
     ...rest.map((html, index) =>

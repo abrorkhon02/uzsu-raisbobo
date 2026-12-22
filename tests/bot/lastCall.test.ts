@@ -58,6 +58,16 @@ describe('the last call of a turn past its tool rounds', () => {
     expect(h.model.toolResults(7).at(-1)).toMatchObject({ content: NOT_RUN, is_error: true });
   });
 
+  it('caches the system text and no longer the conversation', async () => {
+    const h = await harness();
+    h.model.script(...times(7, teams), text('Two teams.'));
+
+    await h.send(privateText(TG.amina, 'compare all teams'));
+
+    expect(h.model.requests.map((request) => request.cache_control?.type)).toEqual([...Array<string>(7).fill('ephemeral'), undefined]);
+    expect((h.model.requests[7]!.system as Anthropic.TextBlockParam[]).at(-1)!.cache_control).toEqual({ type: 'ephemeral', ttl: '1h' });
+  });
+
   it('gives a member the answer, with the third lookup not run', async () => {
     const h = await harness();
     h.model.script(...times(3, () => tool('search_knowledge', { query: 'portal' })), text('Sign in at the portal.'));

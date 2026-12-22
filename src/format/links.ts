@@ -29,8 +29,8 @@ import { escapeAttribute, escapeText } from './html';
  * Rais's own tools returned as structured fields (`ToolOutcome.links`), never
  * addresses found in text a tool read.
  *
- * A bare host in the text ("yr.no") that is the host of a vouched address, www. aside, becomes a link to the first such
- * address: an `<a>` in HTML, a written link in the web chat's markdown. Plain text, which is also what a Telegram answer's
+ * A bare host in the text ("yr.no") that is the host of a vouched address, www. aside, becomes a link to the one the answer
+ * names or cites, or else to the only one on that site (`siteAddress`): an `<a>` in HTML, a written link in the web chat's markdown. Plain text, which is also what a Telegram answer's
  * row keeps for the model to read back, shows it inert like any other host. The
  * trusted sites and Telegram keep their own rules, and in code nothing changes.
  */
@@ -54,6 +54,8 @@ export interface LinkPolicy {
    * and structured tool links. A link whose normalized address is in the set stays clickable; absent outside an answer or a card result.
    */
   turnUrls?: ReadonlySet<string>;
+  /** Which of `turnUrls` the answer itself points to, best evidence first (`SourceCollector.pointed`): they decide what a bare host opens. */
+  pointedUrls?: readonly (readonly string[])[];
   /**
    * People an exec's answer may ping: those a ping-granting tool returned in this turn. Lowercase usernames without the @,
    * and Telegram user ids for `tg://user?id=` mentions. Absent for members and for every text outside an answer.
@@ -233,15 +235,30 @@ function trustedUrl(candidate: string, policy: LinkPolicy, hrefOnly: boolean, cu
   return host === TELEGRAM_HOST && port === undefined && trustedTelegramPath(rest, policy.telegram);
 }
 
-/** The first address the turn vouches for on the site a bare host names; null for any other text, for the trusted sites and for Telegram. */
+/**
+ * The address a bare host stands for: the only one on its site in the first tier that has any there. Null when no tier has
+ * one, or when that tier has several, since nothing says which was meant.
+ */
+export function siteAddress(host: string, tiers: readonly Iterable<string>[]): string | null {
+  const site = siteOf(host);
+  for (const tier of tiers) {
+    const found = new Set([...tier].filter((url) => siteOf(new URL(url).hostname) === site));
+    if (found.size > 0) return found.size === 1 ? [...found][0]! : null;
+  }
+  return null;
+}
+
+/** Whether a text the link rule has passed still holds a link: every other address is inert in it. */
+export const holdsLink = (filtered: string): boolean => filtered.includes('https://');
+
+/** The vouched address a bare host opens (`siteAddress`); null for any other text, for the trusted sites and for Telegram. */
 function vouchedAddress(candidate: string, policy: LinkPolicy): string | null {
-  if (policy.turnUrls === undefined || policy.turnUrls.size === 0) return null;
+  const { turnUrls, pointedUrls = [] } = policy;
+  if (turnUrls === undefined || turnUrls.size === 0) return null;
   const parsed = parsedCandidate(candidate);
   if (parsed === null || parsed.scheme !== undefined || parsed.port !== undefined || parsed.rest !== '' || isTelegramHost(parsed.host)) return null;
   if (trustedUrl(candidate, policy, false)) return null;
-  const site = siteOf(parsed.host);
-  for (const url of policy.turnUrls) if (siteOf(new URL(url).hostname) === site) return url;
-  return null;
+  return siteAddress(parsed.host, [...pointedUrls.map((tier) => tier.filter((url) => turnUrls.has(url))), turnUrls]);
 }
 
 /** The host of a piece of text that holds nothing else than a vouched site's name and the punctuation around it. */

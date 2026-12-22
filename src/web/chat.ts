@@ -400,9 +400,9 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     mark: await answer.memory.dmMark(userId, tier),
   });
 
-  /** The sources of a history row, judged for this reader on every read. */
+  /** The sources of a history row, judged for this reader and against the row's own text on every read. */
   const sourceFields = (row: ChatContextRow, reader: Exclude<Tier['kind'], 'none'>): { sources?: { title: string; url: string }[] } => {
-    const sources = shownSources(row.sources ?? [], reader === 'exec' ? 'exec' : 'member', answer.memberVisible);
+    const sources = shownSources(row.sources ?? [], { tier: reader === 'exec' ? 'exec' : 'member', memberVisible: answer.memberVisible }, row.text);
     return sources.length === 0 ? {} : { sources };
   };
 
