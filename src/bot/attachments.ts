@@ -134,6 +134,11 @@ export function isForwarded(message: Message): boolean {
   return message.forward_origin !== undefined || (message as { forward_from?: unknown }).forward_from !== undefined;
 }
 
+/** Someone else's words as one short line: control characters, line separators and bidi overrides could break out of the labelled line. */
+export function promptLabel(text: string): string {
+  return truncate(text.replace(/[\p{Cc}\p{Zl}\p{Zp}\u202a-\u202e\u2066-\u2069]+/gu, ' ').trim(), 60);
+}
+
 /** Who a forwarded message came from, as one short line safe to put in a prompt. */
 export function forwardLabel(message: Message): string {
   const origin = message.forward_origin;
@@ -144,13 +149,14 @@ export function forwardLabel(message: Message): string {
   else if (origin?.type === 'chat') name = origin.sender_chat.title;
   else if (origin?.type === 'channel') name = origin.chat.title;
   else if (legacy !== undefined) name = [legacy.first_name, legacy.last_name].filter((part): part is string => part !== undefined && part !== '').join(' ') || legacy.username;
-  // Control characters, line and paragraph separators and bidi overrides could break out of the labelled line.
-  const clean = (name ?? '').replace(/[\p{Cc}\p{Zl}\p{Zp}\u202a-\u202e\u2066-\u2069]+/gu, ' ').trim();
-  return clean === '' ? 'hidden sender' : truncate(clean, 60);
+  return promptLabel(name ?? '') || 'hidden sender';
 }
 
 /** What chat memory keeps of a recording before it is read: a marker, never the audio. */
 export const VOICE_MARKER = '[voice message]';
+
+const PHOTO_MARKER = '[photo]';
+const namedMarker = (kind: 'image' | 'pdf', name: string): string => (kind === 'pdf' ? `[PDF: ${name}]` : `[image: ${name}]`);
 
 function markerOf(message: Message): string | undefined {
   if (message.voice !== undefined || message.audio !== undefined || message.video_note !== undefined || isUploadedVideo(message)) {
@@ -161,12 +167,12 @@ function markerOf(message: Message): string | undefined {
     const emoji = stickerEmoji(message.sticker);
     return emoji === undefined ? '[sticker]' : `[sticker ${emoji}]`;
   }
-  if (message.photo !== undefined && message.photo.length > 0) return '[photo]';
+  if (message.photo !== undefined && message.photo.length > 0) return PHOTO_MARKER;
   const document = message.document;
   if (document === undefined) return undefined;
   const name = document.file_name ?? 'file';
-  if (document.mime_type === 'application/pdf') return `[PDF: ${name}]`;
-  if (isImageType(document.mime_type)) return `[image: ${name}]`;
+  if (document.mime_type === 'application/pdf') return namedMarker('pdf', name);
+  if (isImageType(document.mime_type)) return namedMarker('image', name);
   return undefined;
 }
 
@@ -244,8 +250,7 @@ export function precheck(candidate: Candidate, deps: Pick<PrepareDeps, 'logger' 
   if (candidate.kind === 'unsupported') return { line: line('fileUnsupported', deps.pick) };
   // A GIF or sticker never refuses a turn: a picture that cannot be used is left out.
   if (isStill(candidate)) return null;
-  const limit = candidate.kind === 'image' ? MAX_IMAGE_BYTES : MAX_PDF_BYTES;
-  return candidate.size !== undefined && candidate.size > limit ? tooBigLine(candidate.kind, candidate.size, deps) : null;
+  return candidate.size !== undefined && candidate.size > maxFileBytes(candidate.kind) ? tooBigLine(candidate.kind, candidate.size, deps) : null;
 }
 
 /** Bytes the files of a turn declare: Telegram's size when it gives one, zero otherwise. */
@@ -287,6 +292,73 @@ async function downloadWithin(fileId: string, limit: number, deps: PrepareDeps):
   return bytes.byteLength > limit ? { over: bytes.byteLength } : { bytes };
 }
 
+/** What a file is taken for. */
+export type FileClaim = { kind: 'image'; mediaType: ImageType } | { kind: 'pdf' };
+
+/** Why a file is not accepted, with the figures that decided it. */
+export interface FileRefusal {
+  reason: 'type' | 'size' | 'pages' | 'pages_unknown' | 'empty' | 'count';
+  limit?: number;
+  bytes?: number;
+  /** Pages counted until the limit was passed; the file may have more. */
+  pages?: number;
+}
+
+/** A file that passed the check: what it was taken for, and a PDF's pages, 0 when the count cannot be trusted. */
+export type CheckedFile = { kind: 'image'; mediaType: ImageType } | { kind: 'pdf'; pages: number };
+
+/** The size limit of one file of a kind. */
+export const maxFileBytes = (kind: FileClaim['kind']): number => (kind === 'image' ? MAX_IMAGE_BYTES : MAX_PDF_BYTES);
+
+/** What the first bytes of a file show it to be; null for a kind the model does not read. */
+export function claimOf(bytes: Uint8Array): FileClaim | null {
+  const mediaType = imageTypeOf(bytes);
+  if (mediaType !== null) return { kind: 'image', mediaType };
+  return looksLikePdf(bytes) ? { kind: 'pdf' } : null;
+}
+
+/** Whether PDFs of these page counts may be asked about together in a tier; a count of 0 is unknown. */
+export function pagesRefusal(counts: readonly number[], tier: 'exec' | 'member'): FileRefusal | null {
+  if (tier === 'member' && counts.includes(0)) return { reason: 'pages_unknown' };
+  const pages = counts.reduce((sum, count) => sum + count, 0);
+  const limit = MAX_PDF_PAGES[tier];
+  return pages > limit ? { reason: 'pages', limit, pages } : null;
+}
+
+/** The one check of a whole file, sent in Telegram or uploaded in the web chat. */
+export function checkFile(claim: FileClaim | null, bytes: Uint8Array, tier: 'exec' | 'member'): CheckedFile | FileRefusal {
+  const size = bytes.byteLength;
+  if (size === 0) return { reason: 'empty' };
+  if (claim === null) return { reason: 'type' };
+  const limit = maxFileBytes(claim.kind);
+  if (size > limit) return { reason: 'size', limit, bytes: size };
+  if (claim.kind === 'image') return { kind: 'image', mediaType: claim.mediaType };
+  if (!looksLikePdf(bytes)) return { reason: 'type' };
+  const pages = countPdfPages(bytes, MAX_PDF_PAGES[tier]);
+  const refused = pagesRefusal([pages], tier);
+  return refused === null ? { kind: 'pdf', pages } : { ...refused, bytes: size };
+}
+
+/** A file uploaded in the web chat, checked. `name` is cleaned and cut, '' when the page sent none. */
+export type UploadedFile = { name: string; bytes: Buffer } & CheckedFile;
+
+/** An uploaded file as the model takes it: a second copy, a third larger, so it is made only for the model call. */
+export function attachUpload(file: UploadedFile): AttachedFile {
+  const data = file.bytes.toString('base64');
+  return file.kind === 'image' ? { kind: 'image', mediaType: file.mediaType, data } : { kind: 'pdf', pages: file.pages, data };
+}
+
+/** What chat memory keeps of an uploaded file: the placeholder a Telegram file of its kind and name gets. */
+export function uploadMarker(file: UploadedFile): string {
+  if (file.kind === 'image' && file.name === '') return PHOTO_MARKER;
+  return namedMarker(file.kind, file.name || 'file');
+}
+
+/** What the model is told about uploaded GIFs, of which it sees one frame only, as about a GIF sent in Telegram. */
+export function uploadNotes(files: readonly UploadedFile[]): string[] {
+  return files.flatMap((file) => (file.kind === 'image' && file.mediaType === 'image/gif' ? [stillNote({ kind: 'gif', picture: undefined }, true)] : []));
+}
+
 /**
  * Checks the limits, downloads the file and checks them again on the real
  * bytes. Logs carry the kind, size and pages only, never a name or a caption.
@@ -297,30 +369,36 @@ export async function prepareFile(candidate: Exclude<Candidate, Still>, tier: 'e
   if (refused !== null) return refused;
   // The precheck refuses an unsupported file; this narrows the type for the rest.
   if (candidate.kind === 'unsupported') throw new Error('unsupported file reached download');
-  const limit = candidate.kind === 'image' ? MAX_IMAGE_BYTES : MAX_PDF_BYTES;
 
-  const download = await downloadWithin(candidate.fileId, limit, deps);
+  const download = await downloadWithin(candidate.fileId, maxFileBytes(candidate.kind), deps);
   if ('over' in download) return tooBigLine(candidate.kind, download.over, deps);
-  if ('failed' in download || download.bytes.byteLength === 0) return { line: line('fileFailed', pick) };
+  if ('failed' in download) return { line: line('fileFailed', pick) };
   const { bytes } = download;
-
-  if (candidate.kind === 'image') {
-    logger.info({ event: 'file_read', kind: 'image', bytes: bytes.byteLength }, 'file read');
-    return { file: { kind: 'image', mediaType: candidate.mediaType, data: Buffer.from(bytes).toString('base64') }, bytes: bytes.byteLength };
+  const size = bytes.byteLength;
+  const checked = checkFile(candidate, bytes, tier);
+  if ('reason' in checked) {
+    switch (checked.reason) {
+      case 'empty':
+        return { line: line('fileFailed', pick) };
+      case 'size':
+        return tooBigLine(candidate.kind, size, deps);
+      case 'pages_unknown':
+        logger.info({ event: 'file_refused', kind: 'pdf', reason: 'pages_unknown', bytes: size }, 'file refused');
+        return { line: line('pdfPagesUnknown', pick) };
+      case 'pages':
+        logger.info({ event: 'file_refused', kind: 'pdf', reason: 'pages', bytes: size, pages: checked.pages }, 'file refused');
+        return { line: pdfTooLongLine(MAX_PDF_PAGES[tier]) };
+      default:
+        return { line: line('fileUnsupported', pick) };
+    }
   }
-  if (!looksLikePdf(bytes)) return { line: line('fileUnsupported', pick) };
-  const pages = countPdfPages(bytes);
-  const maxPages = MAX_PDF_PAGES[tier];
-  if (pages === 0 && tier === 'member') {
-    logger.info({ event: 'file_refused', kind: 'pdf', reason: 'pages_unknown', bytes: bytes.byteLength }, 'file refused');
-    return { line: line('pdfPagesUnknown', pick) };
+  const data = Buffer.from(bytes).toString('base64');
+  if (checked.kind === 'image') {
+    logger.info({ event: 'file_read', kind: 'image', bytes: size }, 'file read');
+    return { file: { kind: 'image', mediaType: checked.mediaType, data }, bytes: size };
   }
-  if (pages > maxPages) {
-    logger.info({ event: 'file_refused', kind: 'pdf', reason: 'pages', bytes: bytes.byteLength, pages }, 'file refused');
-    return { line: pdfTooLongLine(maxPages) };
-  }
-  logger.info({ event: 'file_read', kind: 'pdf', bytes: bytes.byteLength, pages }, 'file read');
-  return { file: { kind: 'pdf', data: Buffer.from(bytes).toString('base64'), pages }, bytes: bytes.byteLength };
+  logger.info({ event: 'file_read', kind: 'pdf', bytes: size, pages: checked.pages }, 'file read');
+  return { file: { kind: 'pdf', data, pages: checked.pages }, bytes: size };
 }
 
 /**

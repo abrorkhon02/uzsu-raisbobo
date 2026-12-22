@@ -5,10 +5,12 @@ import { MAX_SOURCES, parseAnswer, type AnswerSource, type AnswerTier } from '..
 import type { Reaction } from '../format/reactions';
 import { filterMarkdownLinks, linkAllowed, withBotUsername, type LinkPolicy } from '../format/links';
 import { errorSummary } from '../logger';
+import { FILE_QUESTION } from '../model/files';
 import type { Person } from '../people';
 import { safeUrl } from '../reminders/html';
 import type { AnswerRank, ChatReplyRef, MemberRequestOutcome, PageTier } from '../store/types';
 import { closePings, newTurnPings, type TurnFacts } from '../tools/runner';
+import { attachUpload, pagesRefusal, uploadMarker, uploadNotes, type FileRefusal, type UploadedFile } from './attachments';
 import { keepAnswer, type KeepInput, type KeptAnswer } from './keepAnswer';
 import type { LiveStatusHandle } from './liveStatus';
 import type { MessageHandlerOptions } from './messages';
@@ -60,7 +62,10 @@ export interface FollowUpContext {
 export interface AnswerTurnInput {
   userId: number;
   senderName: string;
+  /** The typed text; may be empty when there are files. */
   text: string;
+  /** The files of the question, in order, already checked one by one; never together with a follow-up. */
+  files?: readonly UploadedFile[];
   live?: LiveStatusHandle;
   /** The slot this send already holds, or will hold once a member turn takes it; without one every turn takes its own. */
   claim?: SlotClaim;
@@ -92,7 +97,11 @@ export type AnswerTurnResult =
       summary?: { askerId: number; targetIds: readonly number[]; rank: AnswerRank };
       /** `card_in_chat`: the answer is a card posted in the private chat. */
       notice?: 'card_in_chat';
+      /** The answer is a fixed line (busy, a limit, a failed model call): the question itself was not answered. */
+      unanswered?: true;
     }
+  /** The files do not fit one question of the tier it is answered in: nothing was stored, asked or counted. */
+  | { kind: 'file_refused'; rank: AnswerRank; refusal: FileRefusal }
   /** The details form comes first: nothing was stored, asked or counted. */
   | { kind: 'details'; rank: AnswerRank }
   /** The member's daily cap is used up: nothing was stored or asked, and there is no question. */
@@ -127,7 +136,8 @@ function replyBlock(quote: string): string {
  * chat, so the two never interleave. The question and the answer are stored as rows of the private chat with
  * allocated ids, the answer tied to the question. A model answer passes the code screen and the link rule before it
  * is returned or stored; a long one is stored whole as a page and returned as its summary. A follow-up to an answer
- * page carries the page as context, and its answer keeps a rank at least the page's own.
+ * page carries the page as context, and its answer keeps a rank at least the page's own. Files go to the model as in
+ * the private chat, and the stored question keeps only their placeholders.
  */
 export async function answerTurn(deps: AnswerTurnDeps, input: AnswerTurnInput): Promise<AnswerTurnResult> {
   const tier = await deps.access.tier(input.userId, { fresh: true });
@@ -163,6 +173,11 @@ function pathOf(tier: Exclude<Awaited<ReturnType<AnswerTurnDeps['access']['tier'
 async function runTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: Path, rank: AnswerRank): Promise<AnswerTurnResult> {
   const { userId, senderName, text } = input;
   const { memory, store, clock } = deps;
+  const files = input.files ?? [];
+  // Judged again in the tier of this turn, which may be lower than at the upload, and over all PDFs together, before a slot is taken.
+  const refusal = pagesRefusal(files.flatMap((file) => (file.kind === 'pdf' ? [file.pages] : [])), path.tier);
+  if (refusal !== null) return { kind: 'file_refused', rank, refusal };
+  const asked = text === '' && files.length > 0 ? FILE_QUESTION : text;
   // A member takes the day's request slot first, as the private chat does, and the model call carries it on. A slot the send
   // already holds is reused, never taken twice. The web chat shows its own limit, so the claim leaves Telegram's one-time
   // over-cap notice alone. Over the cap, or with the cap closed to this member, nothing is stored and no id is given out; a
@@ -191,13 +206,14 @@ async function runTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: Path,
       senderName,
       chatTitle: null,
       date: askedAt,
-      text,
+      text: [...files.map(uploadMarker), ...(text === '' ? [] : [text])].join('\n'),
       ...(input.reply === undefined ? {} : { reply: input.reply }),
       // The quote's rank is the asker's own at send time, never the client's word: history hides it from anyone below.
       ...(input.reply?.quote === undefined ? {} : { quoteRank: pathRank(path) }),
     });
   if (input.followUp === undefined) await recordQuestion();
-  const replyContext = input.reply?.quote === undefined ? undefined : replyBlock(input.reply.quote);
+  const contextBlocks = [...(input.reply?.quote === undefined ? [] : [replyBlock(input.reply.quote)]), ...uploadNotes(files)];
+  const replyContext = contextBlocks.length === 0 ? undefined : contextBlocks.join('\n');
 
   const stored: Promise<void>[] = [];
   const facts: TurnFacts = {
@@ -220,15 +236,15 @@ async function runTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: Path,
     path.tier === 'exec'
       ? await askAssistant(deps, {
           tier: 'exec',
-          question: { text, deep: false, reactions: true, files: [], ...(replyContext === undefined ? {} : { replyContext }), context: { tier: 'exec', asker: path.person, placement, chat, turn: facts } },
+          question: { text: asked, deep: false, reactions: true, files: files.map(attachUpload), ...(replyContext === undefined ? {} : { replyContext }), context: { tier: 'exec', asker: path.person, placement, chat, turn: facts } },
           live,
         })
       : await askAssistant(deps, {
           tier: 'member',
           question: {
-            text,
+            text: asked,
             reactions: true,
-            files: [],
+            files: files.map(attachUpload),
             ...(slot === undefined ? {} : { slot }),
             ...(replyContext === undefined ? {} : { replyContext }),
             context: { tier: 'member', askerId: userId, ...(path.officer ? { officer: true } : {}), placement, chat, turn: facts },
@@ -264,8 +280,8 @@ async function runTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: Path,
   // Only a reply that discloses a chat's content or keys carries provenance; the fixed denial lines are ordinary replies.
   const summary = reply.kind === 'summary' && reply.targetIds.length > 0 ? { summary: { askerId: reply.askerId, targetIds: reply.targetIds, rank: reply.rank } } : {};
   const reaction = reply.kind === 'model' && reply.reaction !== undefined && (await storeReaction(deps, userId, questionId, reply.reaction)) ? reply.reaction : undefined;
-  const asked = { ...question, ...(reaction === undefined ? {} : { reaction }) };
-  return { kind: 'answered', question: asked, answer: { id: answerId, at: answeredAt, ...shown }, rank, ...summary };
+  const askedQuestion = { ...question, ...(reaction === undefined ? {} : { reaction }) };
+  return { kind: 'answered', question: askedQuestion, answer: { id: answerId, at: answeredAt, ...shown }, rank, ...summary, ...(reply.kind === 'fixed' ? { unanswered: true as const } : {}) };
 }
 
 /** Stores Rais's reaction on the question's row; false when there is no row or the store failed, which costs no answer. */
@@ -323,7 +339,7 @@ async function modelAnswer(
     page:
       deps.pages === undefined
         ? null
-        : { markdown: reply.text, links: policy, chatId: input.userId, askerId: input.userId, threadId: null, posted: false, question: input.text },
+        : { markdown: reply.text, links: policy, chatId: input.userId, askerId: input.userId, threadId: null, posted: false, question: input.text || FILE_QUESTION },
   });
   if (kept.page !== null) return { shown: { markdown: kept.page.summary, pageId: kept.page.id, sources }, kept };
   const full = parseAnswer(filtered, tier, Infinity);

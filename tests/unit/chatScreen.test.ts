@@ -68,6 +68,8 @@ function fakeApi(replies: { history?: ChatReply[]; send?: ChatReply[]; targets?:
     targets: () => ((calls.targets += 1), Promise.resolve(next('targets'))),
     post: (answerId, chatId) => (calls.post.push({ answerId, chatId }), Promise.resolve(next('post'))),
     react: (messageId, emoji) => Promise.resolve(reply(200, { messageId, reaction: emoji })),
+    unload: () => Promise.resolve(reply(200, { state: 'unloaded' })),
+    upload: () => ({ done: Promise.resolve(reply(500, null)), abort: () => undefined }),
   };
   return { api, calls };
 }
@@ -202,6 +204,8 @@ describe('chat screen: history', () => {
     const { chat } = chatWith(api);
 
     expect(Object.keys(chat).sort()).toEqual([
+      'addFiles',
+      'cancelFile',
       'cancelReply',
       'clearCopied',
       'clearHighlight',
@@ -210,15 +214,18 @@ describe('chat screen: history', () => {
       'closePicker',
       'closeSheet',
       'dropPage',
+      'freeRoom',
       'jumpTo',
       'keep',
       'load',
       'loadOlder',
       'markCopied',
+      'onUpload',
       'openSheet',
       'pick',
       'post',
       'react',
+      'removeFile',
       'retry',
       'retryTargets',
       'select',
@@ -230,6 +237,7 @@ describe('chat screen: history', () => {
       'toggleMenu',
       'toggleMoreReactions',
       'togglePicker',
+      'unsent',
     ]);
   });
 

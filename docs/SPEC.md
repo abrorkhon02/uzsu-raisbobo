@@ -680,6 +680,60 @@ row and returned by `/api/chat/send` as `question.reaction`. Marker lines inside
 a code fence stay. The model sees a person's reaction in the recent-messages
 window as a label beside the answer, marked as data.
 
+**Files.** A question in the Mini App chat takes up to five images (PNG, JPEG,
+GIF, WebP) or PDFs, under the limits of the private chat: 5 MB an image, 20 MB
+and 30 pages a PDF, 20 MB and 30 PDF pages a question, and no PDF of unknown
+page count for a member. A file goes up first and the send names it. The code is
+`src/web/files.ts`; the check of a file is `checkFile` in
+`src/bot/attachments.ts`, shared with the private chat.
+
+`POST /api/chat/upload` takes the raw bytes as `application/octet-stream` with a
+`content-length`, the initData in `x-init-data`, the file's id in `x-file-id` (a
+UUID made by the page) and the percent-encoded name in `x-file-name`. It answers
+`{ fileId, kind, name, bytes, pages? }`: `fileId` is that id, `kind` is
+`image` or `pdf`, read from the bytes only, `name` is cleaned and cut to 60
+characters, and `pages` is missing for an image and an unknown count. Before the
+body is read it checks, in this order, the client's request limit, the sign-in,
+a fresh tier, the details form, 30 uploads per 10 minutes per person (refused
+ones included), the declared length and the room in memory.
+
+| Status | Body | When |
+|---|---|---|
+| 422 | `{ state: "file_refused", reason, limit?, bytes?, pages? }` | `type`, `size`, `pages`, `pages_unknown`, `empty`, or `count` for a sixth waiting file. `size` with a limit of 20 MB and more `bytes` than the file has means the person's waiting files together. `pages` over the limit is where the count stopped; the file may have more |
+| 413 | nginx's HTML page, not JSON | a file over 21 MB, refused before it reaches the bot; from 20 to 21 MB the bot answers the 422 |
+| 410 | `{ state: "files_gone" }` | the person gave up this file (`unload` with its id) or all their files (without one) while it was arriving |
+| 429 | `{ state: "rate_limited", notice: "limit" }` | over 30 uploads; without `notice`, over the client's request limit |
+| 503 | `{ state: "busy" }` | no room for everyone's files |
+| 409, 403 | as for a send | the details form comes first; no access |
+| 400, 411, 415 | `{ state: "bad_request" }` | a missing, malformed or already used `x-file-id`, a malformed name or a broken body; no declared length; another content type |
+
+Uploaded files wait in process memory only, bound to the person: five files and
+20 MB each, 80 MB for everyone, ten minutes, uploads still arriving included. A
+restart loses them. An upload that takes longer than five minutes is cut off.
+`POST /api/chat/unload { initData, fileId }` removes one early, also while it is
+still arriving, and answers `{ state: "unloaded" }`, also for an unknown id.
+Without `fileId` it removes all of the person's files and ends the uploads still
+arriving, for a page that no longer knows their ids. A file that a running
+question uses stays with that question and is gone afterwards. Without access it
+answers the common 403.
+
+A send names its files in `files`, a list of ids. The text may then be empty, and
+the model is asked "What is this?". An id that is unknown, expired or another
+person's answers 410 `{ state: "files_gone" }` before anything is stored, counted
+or asked. PDFs that together have too many pages answer the 422 above. `files`
+with `pageId` is a 400. The files are dropped once the question is answered.
+After a failed turn, a daily limit or a fixed line in place of an answer they
+stay until their ten minutes end. With a fixed line the body carries
+`filesKept: true` when all of them are still waiting. Asking again after
+`filesKept` needs a new client id, because the old one replays the fixed line. A
+replay of a client id needs no files. A turn with files runs under the same tool
+limits as in the private chat, and the model is told that it sees one frame of a GIF.
+
+The stored question holds one placeholder line per file in front of the text:
+`[PDF: name]`, `[image: name]`, or `[photo]` for an image without a name. Logs
+carry kind, bytes, pages, state and reason, never a name, a file id or the
+sign-in header.
+
 ## Cross-chat summaries
 
 Every tier (exec, member, linked and unlinked officer) has one tool, `summarize_chat`
