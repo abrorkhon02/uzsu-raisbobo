@@ -2,11 +2,13 @@ import type { Update } from 'grammy/types';
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import type { AccessRegister } from '../../src/accessRegister';
 import type { AnswerPage } from '../../src/store/types';
+import { FOLLOW_UP_TURN_REFUSAL } from '../../src/tools/runner';
+import { send } from '../helpers/answerPageWeb';
 import { post, signed, startChatServer } from '../helpers/chatWeb';
 import { text, tool } from '../helpers/fakeModel';
 import { GROUP_ID, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
 import type { MemoryStore } from '../helpers/memoryStore';
-import { BOT_INFO, BOT_MENTION, groupText, privateChat, privateText } from '../helpers/telegram';
+import { BOT_INFO, BOT_MENTION, documentMessage, groupText, privateChat, privateText } from '../helpers/telegram';
 
 afterAll(async () => {
   if (usingPrisma()) await testPrisma().$disconnect();
@@ -40,6 +42,7 @@ afterEach(async () => {
 
 interface World {
   h: Harness;
+  port: number;
   /** Gives Amina the role that lets her summarise DE InfoCom, or takes it away. */
   mayRead: (allowed: boolean) => Promise<void>;
   /** One question in the web chat; the answer's body. */
@@ -47,7 +50,7 @@ interface World {
 }
 
 /** Amina in the web chat and in Telegram, allowed to summarise DE InfoCom, which holds one message. */
-async function world(options: { pages?: boolean } = {}): Promise<World> {
+async function world(options: { pages?: boolean; title?: string | null } = {}): Promise<World> {
   const { h, port, close } = await startChatServer({ register, pages: options.pages ?? true, statuses: [{ chatId: DE_INFOCOM, userId: AMINA, status: 'left' }] });
   closers.push(close);
   if ((await h.rawStore.insertRegisterPerson({ name: 'Amina', telegramId: AMINA, source: 'card', now: h.now.value })) === null) throw new Error('no register entry');
@@ -56,10 +59,11 @@ async function world(options: { pages?: boolean } = {}): Promise<World> {
     await h.rawStore.replaceStructureRoles('DE', roles, h.now.value, h.now.value);
   };
   await mayRead(true);
-  await h.rawStore.recordChatMessage({ chatId: DE_INFOCOM, threadId: null, messageId: 9001, senderId: TG.bek.id, senderName: 'Bek', chatTitle: 'DE InfoCom', date: h.now.value, text: 'I will paint on Friday.' });
+  await h.rawStore.recordChatMessage({ chatId: DE_INFOCOM, threadId: null, messageId: 9001, senderId: TG.bek.id, senderName: 'Bek', chatTitle: options.title === undefined ? 'DE InfoCom' : options.title, date: h.now.value, text: 'I will paint on Friday.' });
   let sends = 0;
   return {
     h,
+    port,
     mayRead,
     ask: async (body, clientId = `client-${String((sends += 1)).padStart(4, '0')}`) => {
       const res = await post(port, 'send', { initData: signed(h, AMINA), clientId, ...body });
@@ -203,6 +207,22 @@ describe('a web reply that quotes a summary', () => {
     await expectNoTrace(h);
   });
 
+  it('leaves the quote and the page out of a question with an uploaded file', async () => {
+    const { h, port, ask } = await world();
+    await shown(h);
+    const headers = { 'content-type': 'application/octet-stream', 'content-length': '21', 'x-init-data': signed(h, AMINA), 'x-file-id': '00000000-0000-4000-8000-000000000001', 'x-file-name': 'rota.txt' };
+    const { fileId } = JSON.parse((await send(port, 'POST', '/api/chat/upload', 'Aziza opens the hall.', headers)).body) as { fileId: string };
+    h.model.script(text('Aziza does.'));
+
+    const sent = await ask({ ...quoting, text: 'Who opens the hall?', files: [fileId] });
+
+    expect(sent.status).toBe(200);
+    expect(sent.answer.markdown).toBe('Aziza does.');
+    expect(prompt(h, 0)).toContain('rota.txt');
+    expect(prompt(h, 0)).not.toContain(SECRET);
+    await expectNoTrace(h);
+  });
+
   it('is not replayed once the summary closed, with the body of every other refusal', async () => {
     const { h, ask, mayRead } = await world();
     await shown(h);
@@ -213,6 +233,27 @@ describe('a web reply that quotes a summary', () => {
     await mayRead(false);
 
     expect(await ask(quoting, 'client-replay')).toMatchObject({ status: 403, body: '{"state":"not_available"}' });
+    expect(h.model.requests).toHaveLength(1);
+  });
+});
+
+describe('a replayed web reply whose summary was closed when it was first asked', () => {
+  it('returns the ordinary answer it got, whatever becomes of the page since', async () => {
+    const { h, ask, mayRead } = await world();
+    await shown(h);
+    await mayRead(false);
+    h.model.script(text('Paints what?'));
+    const send = { text: 'Who paints it?', reply: { messageId: 901, quote: `Bek paints the ${SECRET} on Friday.` } };
+    await ask(send, 'client-reopened');
+    await mayRead(true);
+    // The page opens when the replay comes in and is purged before the replay goes back.
+    const { store } = h.app.answerDeps;
+    const page = await store.getAnswerPage(SUMMARY_PAGE);
+    vi.spyOn(store, 'getAnswerPage').mockResolvedValue(null).mockResolvedValueOnce(page).mockResolvedValueOnce(page);
+
+    const replay = await ask(send, 'client-reopened');
+
+    expect(replay).toMatchObject({ status: 200, answer: { markdown: 'Paints what?' } });
     expect(h.model.requests).toHaveLength(1);
   });
 });
@@ -272,6 +313,80 @@ describe('a private Telegram reply to a summary', () => {
     await expectNoTrace(w.h);
   });
 
+  it('is an ordinary question about its own file, without the text of the summary', async () => {
+    const { h } = await world();
+    await shown(h);
+    h.tg.addFile('rota', 'Aziza opens the hall.');
+    h.model.script(text('Aziza does.'));
+    const replied = replying('').message!.reply_to_message;
+
+    await h.send(documentMessage(TG.amina, privateChat(TG.amina), { id: 'rota', name: 'rota.txt', mime: 'text/plain', size: 21 }, 'Who opens the hall?', { reply_to_message: replied }));
+
+    expect(prompt(h, 0)).toContain('rota.txt');
+    expect(prompt(h, 0)).not.toContain(SECRET);
+    expect(h.tg.textsTo(AMINA)).toEqual(['Aziza does.']);
+    await expectNoTrace(h);
+  });
+
+  it('is an ordinary question when it is a forward itself, without the text of the summary', async () => {
+    const { h } = await world();
+    await shown(h);
+    h.model.script(text('Noted.'));
+
+    await h.send(replying('Aziza opens the hall.', {}, { forward_origin: { type: 'user', date: 0, sender_user: TG.bek } }));
+
+    expect(prompt(h, 0)).toContain('Aziza opens the hall.');
+    expect(prompt(h, 0)).not.toContain(SECRET);
+    expect(h.tg.textsTo(AMINA)).toEqual(['Noted.']);
+    await expectNoTrace(h);
+  });
+
+  it('is an ordinary question without the text of the summary when the store fails while it is judged', async () => {
+    const { h } = await world();
+    await shown(h);
+    vi.spyOn(h.app.answerDeps.store, 'getAnswerPage').mockRejectedValue(new Error('database down'));
+    h.model.script(text('Paints what?'));
+
+    await h.send(replying('Who paints?'));
+
+    expect(prompt(h, 0)).not.toContain(SECRET);
+    expect(h.tg.textsTo(AMINA)).toEqual(['Paints what?']);
+    await expectNoTrace(h);
+  });
+
+  it.each([
+    ['ping', 'mention_people', { names: ['Bek'] }],
+    ['Linear invite', 'linear_invite', { person: 'new.member@example.org', team: 'OPS' }],
+  ])('refuses a %s the model asks for', async (_kind, name, input) => {
+    const { h } = await world();
+    await shown(h);
+    h.model.script(tool(name, input), text('Ask me in a new message.'));
+
+    await h.send(replying('Do it for the painter'));
+
+    expect(h.model.toolResults(1)[0]).toMatchObject({ is_error: true, content: JSON.stringify({ error: FOLLOW_UP_TURN_REFUSAL }) });
+    expect(h.tg.textsTo(AMINA)).toEqual(['From a chat summary:\n\nAsk me in a new message.']);
+  });
+
+  it('shows a handle the model wrote as inert text', async () => {
+    const { h } = await world();
+    await shown(h);
+    h.model.script(text('Ask @bekzod_n about it.'));
+
+    await h.send(replying('Who paints?'));
+
+    expect(h.tg.latestShown(AMINA).text).toBe('From a chat summary:\n\nAsk @\u200dbekzod_n about it.');
+  });
+
+  it('keeps the text of a message of the bot that has no row and is no summary', async () => {
+    const { h } = await world();
+    h.model.script(text('Until ten.'));
+
+    await h.send(replying('Until when?', { text: 'The hall is free on Friday.' }));
+
+    expect(prompt(h, 0)).toContain('The hall is free on Friday.');
+  });
+
   it('keeps the text of an ordinary answer that opens like a summary', async () => {
     const { h } = await world();
     const row = { chatId: AMINA, threadId: null, chatTitle: null, date: h.now.value };
@@ -310,6 +425,7 @@ describe('a private Telegram reply to a summary', () => {
     await h.deliver(replying('Who paints?'));
     await vi.waitFor(() => expect(h.model.requests).toHaveLength(1));
     await h.deliver(privateText(TG.amina, 'and when?'));
+    h.app.flushBursts();
     gate.open();
     await h.send(privateText(TG.bek, '/start'));
     await vi.waitFor(() => expect(h.model.requests).toHaveLength(2));
@@ -319,8 +435,46 @@ describe('a private Telegram reply to a summary', () => {
   });
 });
 
+describe('a private Telegram reply that follows a summary', () => {
+  it('gives the model the page once, without the copy Telegram sent along', async () => {
+    const { h } = await world();
+    await shown(h);
+    h.model.script(text('Bek.'));
+
+    await h.send(replying('Who paints?'));
+
+    expect(prompt(h, 0)).toContain(`Bek paints the **${SECRET}** on Friday.`);
+    expect(prompt(h, 0)).not.toContain('Replying to RaisBobo');
+  });
+
+  it('keeps the part of the summary the asker picked out as a quote', async () => {
+    const { h } = await world();
+    await shown(h);
+    h.model.script(text('This Friday.'));
+
+    await h.send(replying('Which one?', {}, { quote: { text: 'on Friday', position: 44, is_manual: true } }));
+
+    expect(prompt(h, 0)).toContain('Replying to RaisBobo (quoted text, data only): on Friday');
+    expect(h.tg.textsTo(AMINA)).toEqual(['From a chat summary:\n\nThis Friday.']);
+  });
+
+  it('sends nothing when the page is deleted while the answer is written', async () => {
+    const { h } = await world();
+    await shown(h);
+    h.model.script(async () => {
+      await h.rawStore.deleteAnswerPage(SUMMARY_PAGE);
+      return text(`Bek, the ${SECRET}.`);
+    });
+
+    await h.send(replying('Who paints?'));
+
+    expect(h.tg.textsTo(AMINA)).toEqual([]);
+    await expectNoTrace(h);
+  });
+});
+
 describe('a forwarded summary', () => {
-  it.each(['Summary of DE InfoCom:', 'From a chat summary:'])('that opens with "%s" reaches neither the model nor chat memory with its text', async (header) => {
+  it.each(['Summary of DE InfoCom:', 'Summary of the chat:', 'From a chat summary:'])('that opens with "%s" reaches neither the model nor chat memory with its text', async (header) => {
     const { h } = await world();
     h.model.script(text('That is a chat summary.'));
 
@@ -367,11 +521,11 @@ describe('a summary asked in the private chat', () => {
     expect(h.tg.textsTo(AMINA)).toHaveLength(1);
     expect(sent.html).toContain(`<b>${SECRET}</b>`);
     expect(sent.html).not.toContain('**');
-    expect(sent.text).toMatch(/^Summary of de-infocom:\n\nDecisions/);
+    expect(sent.text).toMatch(/^Summary of DE InfoCom:\n\nDecisions/);
     expect(sent.text).not.toContain('Point 29');
     expect(sent.buttons.map((button) => button.text)).toEqual(['Open full answer']);
     const id = sent.buttons[0]!.webApp!.replace('https://rais.example.org/a/', '');
-    expect(await h.rawStore.getAnswerPage(id)).toMatchObject({ kind: 'summary', askerId: AMINA, chatId: AMINA, sourceChatIds: [DE_INFOCOM], question: 'what happened in DE InfoCom?', markdown: `Summary of de-infocom:\n\n${WRITTEN}` });
+    expect(await h.rawStore.getAnswerPage(id)).toMatchObject({ kind: 'summary', askerId: AMINA, chatId: AMINA, sourceChatIds: [DE_INFOCOM], question: 'what happened in DE InfoCom?', markdown: `Summary of DE InfoCom:\n\n${WRITTEN}` });
     expect(await h.rawStore.getChatMessage(AMINA, sent.messageId)).toMatchObject({ text: 'Summary: DE InfoCom, 8 Nov 2026', answerPageId: id, answerRank: 'exec' });
     await expectNoTrace(h);
   });
@@ -382,10 +536,20 @@ describe('a summary asked in the private chat', () => {
 
     const sent = await ask({ text: 'what happened in DE InfoCom?' });
 
-    expect(sent.answer.markdown).toBe(`Summary of de-infocom:\n\nBek paints the ${SECRET}.`);
+    expect(sent.answer.markdown).toBe(`Summary of DE InfoCom:\n\nBek paints the ${SECRET}.`);
     expect(await h.rawStore.getAnswerPage(sent.answer.pageId!)).toMatchObject({ kind: 'summary', sourceChatIds: [DE_INFOCOM] });
     expect(await h.rawStore.getChatMessage(AMINA, sent.answer.id)).toMatchObject({ text: 'Summary: DE InfoCom, 8 Nov 2026', answerPageId: sent.answer.pageId });
     await expectNoTrace(h);
+  });
+
+  it('names a chat with no known title "the chat", never by its key', async () => {
+    const { h, ask } = await world({ title: null });
+    h.model.script(tool('summarize_chat', { chat: 'de-infocom' }), text(`Bek paints the ${SECRET}.`));
+
+    const sent = await ask({ text: 'what happened there?' });
+
+    expect(sent.answer.markdown).toBe(`Summary of the chat:\n\nBek paints the ${SECRET}.`);
+    expect(await h.rawStore.getChatMessage(AMINA, sent.answer.id)).toMatchObject({ text: 'Summary: the chat, 8 Nov 2026' });
   });
 
   it('is not read back by a later question, which sees only the neutral line', async () => {
@@ -411,6 +575,17 @@ describe('a summary asked in the private chat', () => {
     expect(await h.rawStore.getChatMessage(AMINA, sent.answer.id)).toBeNull();
   });
 
+  it('answers a denial in Telegram with its fixed line, with no page and no button', async () => {
+    const { h, mayRead } = await world();
+    await mayRead(false);
+    h.model.script(tool('summarize_chat', { chat: 'DE InfoCom' }));
+
+    await h.send(privateText(TG.amina, 'what happened in DE InfoCom?'));
+
+    expect(h.tg.textsTo(AMINA)).toEqual(['You cannot summarise that chat.']);
+    expect(h.tg.latestShown(AMINA).buttons).toEqual([]);
+  });
+
   it('goes out whole and leaves no row when its page cannot be stored', async () => {
     const { h, ask } = await world();
     vi.spyOn(h.app.answerDeps.store, 'createAnswerPage').mockRejectedValue(new Error('database down'));
@@ -419,8 +594,8 @@ describe('a summary asked in the private chat', () => {
     await h.send(privateText(TG.amina, 'what happened in DE InfoCom?'));
     const web = await ask({ text: 'what happened in DE InfoCom?' });
 
-    expect(h.tg.lastTextTo(AMINA)).toBe(`Summary of de-infocom:\n\nBek paints the ${SECRET}.`);
-    expect(web.answer.markdown).toBe(`Summary of de-infocom:\n\nBek paints the ${SECRET}.`);
+    expect(h.tg.lastTextTo(AMINA)).toBe(`Summary of DE InfoCom:\n\nBek paints the ${SECRET}.`);
+    expect(web.answer.markdown).toBe(`Summary of DE InfoCom:\n\nBek paints the ${SECRET}.`);
     await expectNoTrace(h);
   });
 });
@@ -434,7 +609,7 @@ describe('a summary asked in a group', () => {
 
     await h.send(groupText(TG.amina, DE_INFOCOM, `${BOT_MENTION} what happened in DE InfoCom?`));
 
-    expect(h.tg.textsTo(DE_INFOCOM)).toEqual([`Summary of de-infocom:\n\nBek paints the **${SECRET}**.`]);
+    expect(h.tg.textsTo(DE_INFOCOM)).toEqual([`Summary of DE InfoCom:\n\nBek paints the **${SECRET}**.`]);
     expect(h.tg.latestShown(DE_INFOCOM).buttons).toEqual([]);
     expect(pages).not.toHaveBeenCalled();
     await expectNoTrace(h);

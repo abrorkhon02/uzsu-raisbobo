@@ -657,8 +657,8 @@ itself (`summaryEvidence` in `src/summaries/summaryAccess.ts`), the same check t
 decides the delivery of a summary: a role can open the page without membership, and
 membership without a role cannot. Every lookup is fresh, and a failed one keeps the page
 closed. The database refuses a summary page that names no chat or is marked as posted,
-and Post to chat refuses an answer shown on one. Storage and the access rule are in
-place; `summarize_chat` does not make these pages yet.
+and Post to chat refuses an answer shown on one. A summary asked in the asker's private
+chat, on Telegram or in the Mini App, always makes such a page; see "Cross-chat summaries".
 
 **Post to chat.** The poster picks a group they are in now. Only a plain
 member's member-rank answer may go to a members group. Officer or exec answers,
@@ -811,13 +811,29 @@ summary pages), `src/summaries/chatSummaries.ts` (target, roles, material) and
   at most 1,500 output tokens) is charged to the asker's hourly limit (one slot) and tier
   pool; the summary is redacted, cut to 3,800 characters and passed through the plain
   text link rule.
+- Header: a summary opens with `Summary of <title>:`, the title being the known or stored
+  chat title, or `Summary of the chat:` when there is none. The register key is never shown there.
 - Delivery: in the asker's private chat or in the summarised chat itself, the summary is
-  the final answer of the turn and is not stored in chat memory. In any other group the
+  the final answer of the turn and is not stored in chat memory. In the private chat it goes
+  out as its first part (600 characters, cut at a line or a word) with the
+  "Open full answer" button of its summary page, however short it is; in the summarised chat it stays
+  plain text without a page. In any other group the
   summary is sent to the asker privately and the group gets one fixed line
   (`I replied to you privately.`; `Start a private chat with me first, then ask again.`
   when the asker never started the bot). An ambiguous match asked in a group goes
   privately. A refusal is one plain line and never names a chat the asker may not read.
   Lost access at the final check ends the turn silently.
+- Storage: the text of a summary, or of an answer drawn from one, is stored only in
+  `answer_pages.markdown` of a page of kind `summary`. The chat row holds a neutral line
+  (`Summary: <title>, <days>`, or `Answer about a chat summary`). When no page can be stored, the
+  text is sent whole and leaves no row.
+- Follow-ups: a private reply to a summary, on Telegram or in the Mini App, is answered from its page while
+  the page opens for the asker. The answer is a summary page of the same chats and opens with
+  `From a chat summary:` on Telegram. The turn is read-only: no pings, no invites. When the page is closed or
+  gone, when the reply carries a file or is a forward, or when the store fails while the message is
+  judged, the question is an ordinary one and the model does not get the text of the summary.
+- A summary of the bot that someone forwards to it is kept in memory, and given to the model, only as
+  `[chat summary]`.
 
 ## Models and cost
 

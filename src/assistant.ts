@@ -21,7 +21,7 @@ import { CHECK_FIRST, claimsUnchecked } from './model/unchecked';
 import { maxRequestCostMicroUsd, type SpendLedger } from './model/spend';
 import { containsEmail } from './notion/write';
 import type { AnswerRank, MemberRequestOutcome, SpendPool, Store } from './store/types';
-import { canSummariseGroup, collectSummaryMaterial, loadSummaryRoles, redact, resolveSummaryTarget, SUMMARY_DENIED, SUMMARY_MAX_CHARS, SUMMARY_UNREACHABLE, type ResolvedSummaryTarget, type SummaryMaterial, type TargetResolution } from './summaries/chatSummaries';
+import { canSummariseGroup, collectSummaryMaterial, loadSummaryRoles, redact, resolveSummaryTarget, SUMMARY_DENIED, SUMMARY_MAX_CHARS, SUMMARY_UNREACHABLE, type SummaryMaterial, type TargetResolution } from './summaries/chatSummaries';
 import { summaryHeader, summaryPeriod, type SummaryAbout } from './summaries/summaryPage';
 import { summaryPlacement } from './summaries/scope';
 import { truncate, type Pick } from './text';
@@ -91,6 +91,9 @@ export interface ModelChoice {
   effort: 'low' | 'medium';
   maxTokens: number;
 }
+
+/** What a summary calls a chat no title is known of: its register key stays internal. */
+const UNTITLED_CHAT = 'the chat';
 
 /** Model calls per user over a rolling hour, in memory. Each call of a tool loop counts. */
 export class RateLimiter {
@@ -1007,10 +1010,10 @@ export class Assistant {
     const raw = await this.brief.summarize(material.text, { pool: turn.pool, userId: turn.userId });
     if (raw === null) return outcome(failedText, elsewhere);
     const summary = truncate(redact(raw).trim(), SUMMARY_MAX_CHARS);
-    const text = this.summaryText(target, summary);
+    const title = redact(target.title ?? (await this.storedTitle(target.chatId)) ?? UNTITLED_CHAT);
+    const text = this.summaryText(title, summary);
     if (containsEmail(text)) return outcome(failedText, elsewhere);
-    const title = target.title ?? (await this.storedTitle(target.chatId)) ?? target.key;
-    return summaryReply(text, placement, [target.chatId], { title: redact(title), period: summaryPeriod(material.from, material.to) });
+    return summaryReply(text, placement, [target.chatId], { title, period: summaryPeriod(material.from, material.to) });
   }
 
   /** The stored title of a chat; undefined when there is none or it cannot be read, which costs no summary. */
@@ -1043,8 +1046,8 @@ export class Assistant {
   }
 
   /** The delivered summary text: one plain first line naming the chat, then the summary, through the link filter. */
-  private summaryText(target: ResolvedSummaryTarget, summary: string): string {
-    return this.summaryFilter(`${summaryHeader(redact(target.title ?? target.key))}\n\n${summary}`);
+  private summaryText(title: string, summary: string): string {
+    return this.summaryFilter(`${summaryHeader(title)}\n\n${summary}`);
   }
 
   /**

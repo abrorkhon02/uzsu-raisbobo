@@ -1606,7 +1606,7 @@ function settleFollowUp(turn: Turn, answer: Reply | null): Reply | null {
  * as CODE_WITHHELD_NOTICE when refused.
  */
 function rememberExchange(turn: Turn, question: string, answer: Reply | null): void {
-  if (answer?.kind !== 'model' || turn.answered.length === 0 || turn.followed !== undefined) return;
+  if (answer?.kind !== 'model' || turn.answered.length === 0) return;
   const now = turn.options.clock().getTime();
   pruneExchanges(turn.exchanges, now);
   turn.exchanges.delete(turn.key);

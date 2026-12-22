@@ -3,14 +3,14 @@ import { keepAnswer } from '../../src/bot/keepAnswer';
 import { unaskedPolicy } from '../../src/format/links';
 import { createLogger } from '../../src/logger';
 import type { AnswerRow } from '../../src/memory/chatMemory';
-import { firstPart, hasSummaryHeader, summaryLine } from '../../src/summaries/summaryPage';
+import { firstPart, hasSummaryHeader, summaryHeader, summaryLine } from '../../src/summaries/summaryPage';
 import type { AnswerPage } from '../../src/store/types';
 
 const ASKER = 501;
 const CHAT = -1001000000701;
 
 /** Keeps one answer in a list of pages and a list of rows. */
-async function keep(options: { markdown: string; page?: boolean; storeFails?: boolean; sourceChatIds?: readonly number[] }) {
+async function keep(options: { markdown: string; page?: boolean; storeFails?: boolean; sourceChatIds?: readonly number[]; carriesPage?: boolean }) {
   const pages: AnswerPage[] = [];
   const rows: AnswerRow[] = [];
   const lines: string[] = [];
@@ -36,7 +36,7 @@ async function keep(options: { markdown: string; page?: boolean; storeFails?: bo
       row: { chatId: ASKER, threadId: null, chatTitle: null, replyTo: 7, askerId: ASKER },
     },
   );
-  await kept.record(8, options.markdown, true);
+  await kept.record(8, options.markdown, options.carriesPage ?? true);
   return { kept, pages, rows, logged: lines.join('') };
 }
 
@@ -55,6 +55,13 @@ describe('what is kept of a chat summary', () => {
     const { kept, rows } = await keep({ markdown: 'Amina paints the ladder.', storeFails: true });
 
     expect(kept.page).toBeNull();
+    expect(rows).toEqual([]);
+  });
+
+  it('keeps no row for a message that does not carry the page', async () => {
+    const { pages, rows } = await keep({ markdown: 'Amina paints the ladder.', carriesPage: false });
+
+    expect(pages).toHaveLength(1);
     expect(rows).toEqual([]);
   });
 
@@ -94,8 +101,13 @@ describe('the neutral line of a summary', () => {
 });
 
 describe('the header of a sent summary', () => {
+  it('is one line whatever the title holds, so it is found again', () => {
+    expect(summaryHeader(' Info\nCom ')).toBe('Summary of Info Com:');
+  });
+
   it('is found only on a first line of its own', () => {
     expect(hasSummaryHeader('Summary of DE InfoCom:\n\nAmina paints.')).toBe(true);
+    expect(hasSummaryHeader('Summary of the chat:\n\nAmina paints.')).toBe(true);
     expect(hasSummaryHeader('From a chat summary:\n\nAmina paints.')).toBe(true);
     expect(hasSummaryHeader('Summary of DE InfoCom: Amina paints.')).toBe(false);
     expect(hasSummaryHeader('Here it is.\nSummary of DE InfoCom:\n\nAmina paints.')).toBe(false);
