@@ -434,8 +434,9 @@ async function runTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: Path,
     if (!leftBehind(facts)) throw error;
     deps.logger.error({ event: 'web_turn_failed_after_change', err: error }, 'a step failed after the turn left something behind');
   }
-  // Nobody reads a conversation that was deleted meanwhile.
-  if (!(await conversationStands(deps, input))) return { kind: 'refused' };
+  // Nobody reads a conversation that was deleted meanwhile. A failed read ends nothing here: the store refuses a row of a deleted
+  // one, and the caller reads it again before it shows any of the answer.
+  if (!(await conversationStands(deps, input).catch(() => true))) return { kind: 'refused' };
   // Telegram is asked anew, which the memory goes by when it stores the answer. The caller reads the access again before it shows any of it.
   await deps.access.tier(userId, { fresh: true });
   // The final answer of a turn that left something behind and cannot go on: a retry gets it again and runs nothing twice.

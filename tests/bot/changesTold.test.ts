@@ -187,13 +187,13 @@ describe('a change made in a separate chat', () => {
     expect(told(server.h)).toEqual([]);
   });
 
-  it('stays told under the question that started the chat when the answer cannot be made ready to be stored', async () => {
+  it.each([1, 2])('stays told under the question that started the chat when the store fails %i times once the answer is there', async (times) => {
     server = await startChatServer({ register: REGISTER, pages: true });
     await withSummary(server.h);
     const h = server.h;
     h.model.script(call(REMINDER), tool('summarize_chat', { chat: 'DE Infocom' }), () => {
-      // The next read of the conversation is the one that decides whether the answer may be kept.
-      h.failStore('getConversation');
+      // The next read of the conversation decides whether the answer may be kept, the one after it whether the change can be told.
+      h.failStore('getConversation', times);
       return text('Bek found a hall.');
     });
 
