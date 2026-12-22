@@ -28,6 +28,15 @@ export const RECENT_MAX_CHARS = 60_000;
 /** The most characters of the older part of the window (beyond RECENT_MESSAGES): about 25k tokens at 4 characters a token. */
 export const WINDOW_MAX_CHARS = 100_000;
 
+/** The most tokens of a private conversation sent word for word while its prompt cache is alive (`estimateTokens`). */
+export const HISTORY_WARM_TOKENS = 50_000;
+/** What stays word for word after a cut, and the most that is sent once the cache is gone. */
+export const HISTORY_KEPT_TOKENS = 15_000;
+/** The most rows of it; so few tokens a row that it only bounds the read. */
+export const HISTORY_MAX_ROWS = 2000;
+/** The life of the cached history: after this long without a message of the person it is written anew. */
+export const HISTORY_QUIET_MS = 60 * 60 * 1000;
+
 /** The sender name stored with the bot's own rows. */
 export const BOT_NAME = 'RaisBobo';
 /** How the bot's own rows are labelled in a transcript; a person's label never carries "(bot)". */

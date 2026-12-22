@@ -3,6 +3,7 @@ import type Anthropic from '@anthropic-ai/sdk';
 import type { Message, Update } from 'grammy/types';
 import type { AccessRegister } from '../../src/accessRegister';
 import { BURST_QUIET_MS } from '../../src/bot/bursts';
+import { contextOf, turnContent } from '../helpers/context';
 import { text, tool, tools } from '../helpers/fakeModel';
 import { createHarness, GROUP_ID, HOUR, testPrisma, TG, usingPrisma, type Harness, type HarnessOptions } from '../helpers/harness';
 import { TOKEN, ask, post as webPost, signed } from '../helpers/chatWeb';
@@ -78,7 +79,7 @@ function fileBlocks(h: Harness, index: number): Anthropic.ContentBlockParam[] {
 
 /** The first message of a request as text. */
 function asked(h: Harness, index: number): string {
-  const content = h.model.requests[index]!.messages[0]!.content;
+  const content = turnContent(h.model.requests[index]!);
   return typeof content === 'string' ? content : content.flatMap((each) => (each.type === 'text' ? [each.text] : [])).join('\n');
 }
 
@@ -882,7 +883,7 @@ describe('a turn that opened a file', () => {
     expect(h.tg.textsTo(TG.amina.id)).toEqual([`Already done: your private reminder for 9 Nov 2026, 09:00 Berlin is set.\n${NO_ACCESS}`]);
     h.model.script(text('Yes.'));
     await h.send(privateText(TG.amina, 'and the reminder?'));
-    expect(JSON.stringify(h.model.requests.at(-1)!.messages[0])).toContain('Already done: your private reminder for 9 Nov 2026, 09:00 Berlin is set.');
+    expect(contextOf(h.model.requests.at(-1)!).recent.join('\n')).toContain('Already done: your private reminder for 9 Nov 2026, 09:00 Berlin is set.');
   });
 
   it('keeps the line on a step left off a card out once the chat of the file is lost', async () => {

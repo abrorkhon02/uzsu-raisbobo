@@ -47,6 +47,7 @@ import type {
   ChatMessageQuery,
   ChatContextQuery,
   ChatContextRow,
+  ChatRowCursor,
   ChatMessageRecord,
   StoredSource,
   ChatReplyRef,
@@ -1123,6 +1124,21 @@ export class PrismaStore extends PrismaReminderStore implements Store {
     }));
   }
 
+  async historyStart(chatId: number, conversationId: ConversationId): Promise<ChatRowCursor | null> {
+    const rows = await this.prisma.$queryRaw<{ from_sent_at: Date; from_message_id: number }[]>`
+      SELECT "from_sent_at", "from_message_id" FROM "conversation_memory" WHERE "chat_id" = ${BigInt(chatId)} AND "conversation_id" IS NOT DISTINCT FROM ${conversationId}::uuid`;
+    const row = rows[0];
+    return row === undefined ? null : { date: row.from_sent_at, messageId: row.from_message_id };
+  }
+
+  async setHistoryStart(chatId: number, conversationId: ConversationId, start: ChatRowCursor, at: Date): Promise<void> {
+    await this.prisma.$executeRaw`
+      INSERT INTO "conversation_memory" ("chat_id", "conversation_id", "from_sent_at", "from_message_id", "updated_at")
+      VALUES (${BigInt(chatId)}, ${conversationId}::uuid, ${start.date}, ${start.messageId}, ${at})
+      ON CONFLICT ("chat_id", (COALESCE("conversation_id", '00000000-0000-0000-0000-000000000000'::uuid)))
+      DO UPDATE SET "from_sent_at" = EXCLUDED."from_sent_at", "from_message_id" = EXCLUDED."from_message_id", "updated_at" = EXCLUDED."updated_at"`;
+  }
+
   async chatMark(chatId: number, conversationId: ConversationId, since: Date): Promise<string> {
     const rows = await this.prisma.$queryRaw<{ mark: string }[]>`
       SELECT md5(count(*)::text || ':' || coalesce(sum(hashtextextended("message_id"::text || ':' || "revision"::text || ':' || coalesce("reaction", ''), 0)::numeric), 0)::text) AS "mark"
@@ -1133,7 +1149,8 @@ export class PrismaStore extends PrismaReminderStore implements Store {
     return row.mark;
   }
 
-  purgeChatMessages(before: Date): Promise<number> {
+  async purgeChatMessages(before: Date): Promise<number> {
+    await this.prisma.$executeRaw`DELETE FROM "conversation_memory" WHERE "conversation_id" IS NULL AND "from_sent_at" < ${before}`;
     return this.prisma.$executeRaw`DELETE FROM "chat_messages" WHERE "conversation_id" IS NULL AND "sent_at" < ${before}`;
   }
 

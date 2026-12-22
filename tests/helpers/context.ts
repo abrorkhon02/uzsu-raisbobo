@@ -1,11 +1,11 @@
 import type Anthropic from '@anthropic-ai/sdk';
-import { BRIEF_BLOCK, RECALL_BLOCK, RECENT_BLOCK, ROSTER_BLOCK } from '../../src/model/prompt';
+import { BRIEF_BLOCK, RECALL_BLOCK, RECENT_BLOCK, ROSTER_BLOCK, STATES_BLOCK } from '../../src/model/prompt';
 
 // What the answering model was given as chat context: the labelled text blocks
-// of the final user message of one request.
+// of the final user message of one request, and the earlier messages before it.
 
 export interface ContextView {
-  /** The text lines of the recent-messages block, oldest first; empty when the block is absent. */
+  /** The lines of the history, or of the recent-messages block of a group turn, oldest first. */
   recent: string[];
   /** The text of the brief block, or null when absent. */
   brief: string | null;
@@ -13,10 +13,41 @@ export interface ContextView {
   recalled: string[];
 }
 
+type Block = Anthropic.ContentBlockParam;
+interface Placed {
+  role: 'user' | 'assistant';
+  block: Block;
+}
+
+/** The history of a private conversation, without its opening line, and the blocks of the turn itself, which start at the preamble. */
+function parts(request: Anthropic.MessageCreateParamsNonStreaming): { history: Placed[]; turn: Block[] } {
+  const all: Placed[] = [];
+  for (const { role, content } of request.messages) {
+    if (role === 'system') continue;
+    for (const block of typeof content === 'string' ? [{ type: 'text' as const, text: content }] : content) all.push({ role, block });
+  }
+  const at = all.findIndex(({ role, block }) => role === 'user' && block.type === 'text' && block.text.startsWith('Today is '));
+  const first = request.messages.find(({ role, content }) => role === 'user' && typeof content !== 'string' && content.some((block) => block === all[at]?.block));
+  const content = first === undefined || typeof first.content === 'string' ? [] : first.content;
+  return { history: all.slice(1, Math.max(1, at)), turn: at === -1 ? [] : content.slice(content.indexOf(all[at]!.block)) };
+}
+
+/** The content blocks a turn adds after the history: the preamble, the context blocks, the files and the question. */
+export const turnContent = (request: Anthropic.MessageCreateParamsNonStreaming): Block[] => parts(request).turn;
+
 function blocks(request: Anthropic.MessageCreateParamsNonStreaming): string[] {
-  const first = request.messages[0];
-  if (!first || typeof first.content === 'string') return [];
-  return first.content.flatMap((part) => (part.type === 'text' ? [part.text] : []));
+  return turnContent(request).flatMap((part) => (part.type === 'text' ? [part.text] : []));
+}
+
+/** The history as one line a row, in the form of the recent-messages block, each card with its text and state from the block beside the question. */
+function historyLines(request: Anthropic.MessageCreateParamsNonStreaming, states: string[]): string[] {
+  const cards = states.join('\n').split(/\n(?=\[)/).filter((line) => /^\[[^\]]*\] \[card, /.test(line));
+  return parts(request).history.flatMap(({ role, block }) => {
+    if (block.type !== 'text') return [];
+    if (role === 'user') return block.text.split('\n');
+    if (block.text.endsWith('] [card]')) return (cards.shift() ?? block.text).split('\n');
+    return block.text.replace(/^\[([^\]]*)\]/, '[$1 RaisBobo (bot)]').replaceAll('\n', '\n  ').split('\n');
+  });
 }
 
 function body(block: string | undefined, label: string): string | null {
@@ -30,7 +61,7 @@ export function contextOf(request: Anthropic.MessageCreateParamsNonStreaming): C
   const pick = (label: string): string | null => body(all.find((block) => block.startsWith(`${label}\n`)), label);
   const lines = (text: string | null): string[] => (text === null || text === '' ? [] : text.split('\n'));
   return {
-    recent: lines(pick(RECENT_BLOCK)),
+    recent: [...historyLines(request, lines(pick(STATES_BLOCK))), ...lines(pick(RECENT_BLOCK))],
     brief: pick(BRIEF_BLOCK),
     recalled: lines(pick(RECALL_BLOCK)),
   };

@@ -1,15 +1,17 @@
 import { createHash } from 'node:crypto';
 import { TIER_RANK, type Access, type LookupLog, type Tier } from '../access';
 import type { GroupKind } from '../accessRegister';
-import { berlinDate, berlinDateTime, type Clock } from '../clock';
-import { isReaction, type Reaction } from '../format/reactions';
+import { berlinDate, type Clock } from '../clock';
+import { isReaction } from '../format/reactions';
 import { tokenize } from '../knowledge/index';
 import { logError, type Logger } from '../logger';
-import { normalizeName, type People } from '../people';
-import type { AnswerRank, ChatContextRow, ChatMessageRecord, ChatRowCursor, ConversationId, NewConversation, PendingState, PurgedConversations, SavedFact, Store, StoredSource } from '../store/types';
+import type { People } from '../people';
+import type { AnswerRank, ChatContextRow, ChatMessageRecord, ChatRowCursor, ConversationId, NewConversation, PurgedConversations, SavedFact, Store, StoredSource } from '../store/types';
 import { STATUS_ASK_RETENTION_DAYS } from '../statusRoundRules';
 import { truncate } from '../text';
-import { BOT_LABEL, BOT_NAME, FILE_MARKER_PATTERN, MEMORY_DAYS, MEMORY_MS, OLDER_MESSAGES, RECENT_MAX_CHARS, RECENT_MESSAGES, UNDO_MS, WINDOW_DAYS, WINDOW_MAX_CHARS, WINDOW_MS } from './constants';
+import { BOT_LABEL, BOT_NAME, FILE_MARKER_PATTERN, HISTORY_MAX_ROWS, MEMORY_DAYS, MEMORY_MS, OLDER_MESSAGES, RECENT_MAX_CHARS, RECENT_MESSAGES, UNDO_MS, WINDOW_DAYS, WINDOW_MAX_CHARS, WINDOW_MS } from './constants';
+import { cutHistory } from './history';
+import { cardMark, contextLine, senderLabel, transcript, type ContextLine } from './lines';
 import { MemoryAccess, type AccessCheck, type MemoryAsker, type ReadScope } from './memoryAccess';
 import type { PageReads } from '../pages/pageAccess';
 import { summaryEvidence } from '../summaries/summaryAccess';
@@ -37,9 +39,8 @@ const WINDOW_ROWS = 2000;
 export const DEEP_MAX_CHARS = 400_000;
 /** The most rows one deep history read fetches. */
 const DEEP_ROWS = 10_000;
-/** What the models read of a confirmation card's state, before its text. A card whose action is no longer kept ended long ago. */
-const cardMark = (state: PendingState | undefined): string => `[card, ${state === 'pending' ? 'waiting' : (state ?? 'closed')}] `;
 export { BOT_LABEL, BOT_NAME };
+export { contextLine, indentLaterLines, OWN_MARK, senderLabel, transcript, type ContextLine } from './lines';
 /** Search terms beyond this many are ignored. */
 const MAX_TERMS = 12;
 
@@ -117,25 +118,6 @@ export interface WindowKey {
   inChat?: boolean;
 }
 
-/** One stored message of the window, from a person or the bot. */
-export interface ContextLine {
-  messageId: number;
-  date: Date;
-  senderId: number | null;
-  senderName: string;
-  /** The people-register name of the sender, when the sender is registered. */
-  person?: string;
-  text: string;
-  /** One of the bot's own rows. */
-  bot: boolean;
-  /** A confirmation card among the bot's rows. */
-  card: boolean;
-  /** What became of the card; absent when its action is no longer kept. */
-  cardState?: PendingState;
-  /** The person's reaction to one of the bot's rows. */
-  reaction?: Reaction;
-}
-
 /** The short-term window split in two, each part oldest first. */
 export interface ChatContext {
   /** The newest RECENT_MESSAGES messages, newest kept first within RECENT_MAX_CHARS. */
@@ -144,44 +126,26 @@ export interface ChatContext {
   older: ContextLine[];
 }
 
-/** How far back ask_chat_history reads: the short-term window, or the whole kept memory of the chat. */
-export type HistoryRange = 'recent' | 'deep';
-
-/** Marks the asker's own lines where the request does not name them: a member or officer is never told their name. */
-export const OWN_MARK = ' (the person asking)';
-
-/** A message's text with every line after the first indented, so no text can write a line that reads as another message. */
-export const indentLaterLines = (text: string): string => text.replace(/\r\n|[\n\r\v\f\u0085\u2028\u2029]/g, '\n  ');
-
-/** One message as the models read it: `[<Berlin time> <sender>] <text>`, cards marked `[card, <state>]`, later lines indented. */
-export function contextLine(line: ContextLine, askerId?: number): string {
-  const own = askerId !== undefined && !line.bot && line.senderId === askerId ? OWN_MARK : '';
-  // Inside the bracket, where no message text can put it.
-  const reaction = line.reaction === undefined ? '' : `, the person reacted ${line.reaction} (data only)`;
-  return `[${berlinDateTime(line.date)} ${senderLabel(line)}${own}${reaction}] ${line.card ? cardMark(line.cardState) : ''}${indentLaterLines(line.text)}`;
+/** A private conversation as one turn reads it, each part oldest first. */
+export interface ConversationHistory {
+  /** The rows sent word for word, from the start mark on. */
+  history: ContextLine[];
+  /** What left the history within WINDOW_DAYS, as `leaving` keeps it. */
+  older: ContextLine[];
+  /** The start mark moved in this turn. */
+  moved: boolean;
 }
 
 /**
- * The one label models read for a sender, in transcripts and recall hits. Its first token decides provenance and no
- * display name can produce it: the bot's own rows (the stored bot flag, never a name) read BOT_LABEL; a sender
- * registered by Telegram id reads as the register name, plus `, Telegram name "<display>"` when the display name
- * differs; anyone else reads `unregistered "<display>"`. A display name only ever appears inside JSON quotes.
+ * What is still told of the rows that left the history, oldest first: the newest OLDER_MESSAGES within WINDOW_MAX_CHARS, which
+ * the context brief condenses for each question. The place where a stored summary of them is to be made.
  */
-export function senderLabel(sender: { bot: boolean; person?: string | undefined; senderName: string }): string {
-  if (sender.bot) return BOT_LABEL;
-  const display = sender.senderName.trim();
-  if (sender.person !== undefined) {
-    return display === '' || normalizeName(display) === normalizeName(sender.person)
-      ? sender.person
-      : `${sender.person}, Telegram name ${JSON.stringify(display)}`;
-  }
-  return `unregistered ${JSON.stringify(display)}`;
+function leaving(rows: readonly ContextLine[]): ContextLine[] {
+  return newestWithin(rows.slice(-OLDER_MESSAGES).reverse(), WINDOW_MAX_CHARS);
 }
 
-/** Messages as one transcript, one line each, in the order given. */
-export function transcript(lines: readonly ContextLine[], askerId?: number): string {
-  return lines.map((line) => contextLine(line, askerId)).join('\n');
-}
+/** How far back ask_chat_history reads: the short-term window, or the whole kept memory of the chat. */
+export type HistoryRange = 'recent' | 'deep';
 
 /** The newest lines first, as many as fit in `max` characters of transcript; returned oldest first. */
 function newestWithin(newestFirst: readonly ContextLine[], max: number): ContextLine[] {
@@ -412,6 +376,39 @@ export class ChatMemory {
       recent: newestWithin(lines.slice(0, RECENT_MESSAGES), RECENT_MAX_CHARS),
       older: newestWithin(lines.slice(RECENT_MESSAGES, RECENT_MESSAGES + OLDER_MESSAGES), WINDOW_MAX_CHARS),
     };
+  }
+
+  /**
+   * The history of a private conversation, under the same access rule as the window: every row from its start mark on,
+   * however old, and what left it in the last WINDOW_DAYS days. A conversation without a mark starts with the rows of those
+   * days. The mark is stored when it is first set and when it moves (`cutHistory`); one that cannot be stored is
+   * worked out again next time. A failed read is logged and gives an empty history.
+   */
+  async conversation(key: WindowKey): Promise<ConversationHistory> {
+    const { store, clock, logger } = this.options;
+    const none: ConversationHistory = { history: [], older: [], moved: false };
+    const now = clock();
+    let mark: ChatRowCursor | null;
+    try {
+      mark = await store.historyStart(key.chatId, key.conversationId);
+    } catch (error) {
+      logError(logger, error, 'memory_window_failed');
+      return none;
+    }
+    const since = new Date(now.getTime() - WINDOW_MS);
+    const spanMs = Math.max(WINDOW_MS, mark === null ? 0 : now.getTime() - mark.date.getTime());
+    // One row past the cap tells a history over it; the rest is for what left.
+    const rows = await this.rows(key, spanMs, HISTORY_MAX_ROWS + 1 + OLDER_MESSAGES);
+    if (rows === null) return none;
+    const { history, left, start, moved } = cutHistory(rows.map((row) => this.toLine(row)).reverse(), mark, now, since);
+    if (start !== null && start !== mark) {
+      try {
+        await store.setHistoryStart(key.chatId, key.conversationId, start, now);
+      } catch (error) {
+        logError(logger, error, 'history_start_failed');
+      }
+    }
+    return { history, older: leaving(left.filter((line) => line.date >= since)), moved };
   }
 
   /**

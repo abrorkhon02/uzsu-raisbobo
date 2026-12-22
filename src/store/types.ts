@@ -1197,6 +1197,10 @@ export interface Store extends ReminderStore {
    * the exec tier.
    */
   chatContext(query: ChatContextQuery): Promise<ChatContextRow[]>;
+  /** Where the word for word history of a private conversation starts; null before its first turn. A place in the order, which may hold no message any more. */
+  historyStart(chatId: number, conversationId: ConversationId): Promise<ChatRowCursor | null>;
+  /** Sets that place. It goes with its conversation, and in the main chat once it is older than every kept message (`purgeChatMessages`). */
+  setHistoryStart(chatId: number, conversationId: ConversationId, start: ChatRowCursor, at: Date): Promise<void>;
   /**
    * An opaque mark of the rows of one conversation of the chat outside topics dated at or after `since`: it changes when a row is added, removed
    * or edited, or its reaction changes.

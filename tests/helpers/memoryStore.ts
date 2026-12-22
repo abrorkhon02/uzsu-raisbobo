@@ -34,6 +34,7 @@ import type {
   ChatMessageRecord,
   ChatContextQuery,
   ChatContextRow,
+  ChatRowCursor,
   Conversation,
   ConversationPurge,
   PurgedConversations,
@@ -831,6 +832,7 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     this.keepCards((key) => rows.includes(key));
     for (const key of rows) this.dropRow(key);
     for (const id of ids) this.conversations.delete(id);
+    for (const [key, row] of this.historyStarts) if (ids.has(row.conversationId ?? '')) this.historyStarts.delete(key);
     const pages = this.deletePages((page) => page.conversationId !== undefined && ids.has(page.conversationId), now);
     return Promise.resolve({ conversations: ids.size, messages: rows.length, pages });
   }
@@ -1065,6 +1067,18 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     return Promise.resolve(found);
   }
 
+  /** The start marks by chat and conversation, like conversation_memory. */
+  readonly historyStarts = new Map<string, { chatId: number; conversationId: ConversationId; start: ChatRowCursor }>();
+
+  historyStart(chatId: number, conversationId: ConversationId): Promise<ChatRowCursor | null> {
+    return Promise.resolve(this.historyStarts.get(`${chatId}:${conversationId}`)?.start ?? null);
+  }
+
+  setHistoryStart(chatId: number, conversationId: ConversationId, start: ChatRowCursor): Promise<void> {
+    this.historyStarts.set(`${chatId}:${conversationId}`, { chatId, conversationId, start });
+    return Promise.resolve();
+  }
+
   chatMark(chatId: number, conversationId: ConversationId, since: Date): Promise<string> {
     const rows = [...this.chatMessages]
       .filter(([, message]) => message.chatId === chatId && message.conversationId === rowConversation(chatId, conversationId) && message.threadId === null && message.date >= since)
@@ -1073,6 +1087,7 @@ export class MemoryStore extends MemoryReminderStore implements Store {
   }
 
   purgeChatMessages(before: Date): Promise<number> {
+    for (const [key, row] of this.historyStarts) if (row.conversationId === null && row.start.date < before) this.historyStarts.delete(key);
     let purged = 0;
     for (const [key, message] of this.chatMessages) {
       if (message.conversationId === null && message.date < before) {

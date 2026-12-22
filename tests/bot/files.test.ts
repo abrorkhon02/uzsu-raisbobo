@@ -3,6 +3,7 @@ import Anthropic from '@anthropic-ai/sdk';
 import { FILE_TURN_REFUSAL, PING_TURN_REFUSAL } from '../../src/tools/runner';
 import type { AccessRegister } from '../../src/accessRegister';
 import { FILE_QUESTION } from '../../src/model/files';
+import { turnContent } from '../helpers/context';
 import { createHarness as createDoor, join } from '../helpers/doorHarness';
 import { text, tool, tools, type Step } from '../helpers/fakeModel';
 import { createHarness, GROUP_ID, MEMBER_GROUP_ID, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
@@ -51,7 +52,7 @@ async function harness(): Promise<Harness> {
 }
 
 function userBlocks(h: Harness, index = 0): Anthropic.ContentBlockParam[] {
-  const content = h.model.requests[index]!.messages[0]!.content;
+  const content = turnContent(h.model.requests[index]!);
   return typeof content === 'string' ? [] : content;
 }
 

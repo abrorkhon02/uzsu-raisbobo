@@ -7,6 +7,7 @@ import { MAX_CODE_CALLS_PER_DAY } from '../../src/code/agent';
 import type { CodeSource } from '../../src/github/code';
 import { maxRequestCostMicroUsd } from '../../src/model/spend';
 import type { SpendPool } from '../../src/store/types';
+import { contextOf } from '../helpers/context';
 import { ask as askWeb, post, signed, startChatServer, type Started } from '../helpers/chatWeb';
 import { message, text, tool, tools, type Step } from '../helpers/fakeModel';
 import { createHarness, GROUP_ID, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
@@ -110,7 +111,7 @@ describe('a change beside a posted card', () => {
     await h.send(privateText(TG.amina, ASKED));
     await h.send(privateText(TG.amina, 'and the reminder?'));
 
-    expect(JSON.stringify(h.model.requests.at(-1)!.messages[0])).toContain(ALREADY);
+    expect(contextOf(h.model.requests.at(-1)!).recent.join('\n')).toContain(ALREADY);
   });
 });
 
@@ -123,7 +124,7 @@ describe('a change before a reply that ends the turn from inside a tool', () => 
 
     expect(told(h)).toEqual([ALREADY, 'Summary of DE InfoCom:\n\nBek found a hall.']);
     await h.send(privateText(TG.amina, 'and the reminder?'));
-    expect(JSON.stringify(h.model.requests.at(-1)!.messages[0])).toContain(ALREADY);
+    expect(contextOf(h.model.requests.at(-1)!).recent.join('\n')).toContain(ALREADY);
   });
 
   it('is told ahead of a line about a summary that was not made', async () => {

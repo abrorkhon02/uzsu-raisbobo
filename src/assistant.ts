@@ -8,16 +8,17 @@ import { afterChange, line, memberCappedLine } from './copy';
 import { logError, type Logger } from './logger';
 import { indentLaterLines, transcript, type ChatMemory, type ContextLine, type RecalledMessage, type WindowKey, OWN_MARK } from './memory/chatMemory';
 import { ContextBrief } from './memory/contextBrief';
+import { historyMessages, historyTokens, stateLines, withoutCopiedMark, withQuestion } from './memory/history';
 import type { MailAccess, MailChat } from './mail/access';
 import type { ModelClient } from './model/client';
-import { usageCost, webSearchRequests } from './model/cost';
+import { tokenCounts, usageCost, webSearchRequests } from './model/cost';
 import { fileBlock, type AttachedFile } from './model/files';
 import { parseAnswer, SourceCollector, type AnswerSource } from './format/answer';
 import { DETAILS_MARKER } from './format/html';
 import { normalizeTurnUrl } from './format/links';
 import { REACTIONS, takeReaction, type Reaction } from './format/reactions';
 import { takeSources } from './format/sources';
-import { BRIEF_BLOCK, currentMessageLabel, HISTORY_NOTICE, memberMessageLabel, memberPreamble, preamble, mailNote, NOT_DONE_PREFIX, PAGES_BLOCK, RECALL_BLOCK, RECENT_BLOCK, ROSTER_BLOCK, countryNote, newestCardBlock } from './model/prompt';
+import { BRIEF_BLOCK, currentMessageLabel, HISTORY_NOTICE, memberMessageLabel, memberPreamble, preamble, mailNote, HISTORY_INTRO, NOT_DONE_PREFIX, PAGES_BLOCK, RECALL_BLOCK, RECENT_BLOCK, ROSTER_BLOCK, STATES_BLOCK, countryNote, newestCardBlock } from './model/prompt';
 import { languageOf } from './language';
 import { namesOwnCard, NO_CARD_POSTED } from './model/cardClaims';
 import { takesBack } from './services/corrections';
@@ -247,6 +248,14 @@ export interface TurnLeft {
   cards?: TurnFacts['cards'];
   changed?: string[];
   sourceLost?: boolean;
+}
+
+/** The word for word history of a private conversation, as messages of the request, with the counts that are logged. */
+interface TurnHistory {
+  messages: Anthropic.MessageParam[];
+  rows: number;
+  tokens: number;
+  moved: boolean;
 }
 
 /** One run of the model loop, as answer() and answerMember() set it up. */
@@ -529,7 +538,7 @@ export class Assistant {
       logger.info({ event: 'access_lost' }, 'access lost while answering');
       return left.sourceLost === true ? { ...this.fixedEnding('chatFileNoAccess'), record: false } : null;
     };
-    const [{ blocks: context, cardWaits }, rosters, recentFiles, country, corrected] = await Promise.all([
+    const [{ blocks: context, cardWaits, history }, rosters, recentFiles, country, corrected] = await Promise.all([
       this.contextBlocks(turn),
       this.rosters(turn),
       chatFiles?.listing() ?? null,
@@ -539,28 +548,28 @@ export class Assistant {
     ]);
     const historyCalls = { count: 0 };
     const pages = await this.pagesFor(turn);
-    const messages: Anthropic.MessageParam[] = [
-      {
-        role: 'user',
-        content: [
-          { type: 'text', text: turn.preamble },
-          ...(country === null ? [] : [{ type: 'text' as const, text: countryNote(country) }]),
-          ...context.map((block) => ({ type: 'text' as const, text: block })),
-          ...(turn.replyContext === undefined ? [] : [{ type: 'text' as const, text: turn.replyContext }]),
-          ...(turn.context.turn?.statusContext === undefined ? [] : [{ type: 'text' as const, text: turn.context.turn.statusContext }]),
-          ...(turn.context.turn?.followUpContext === undefined ? [] : [{ type: 'text' as const, text: turn.context.turn.followUpContext }]),
-          ...(rosters.length === 0 ? [] : [{ type: 'text' as const, text: `${ROSTER_BLOCK}\n${rosters.join('\n')}` }]),
-          ...(recentFiles === null ? [] : [{ type: 'text' as const, text: recentFiles }]),
-          ...(pages === null ? [] : [{ type: 'text' as const, text: `${PAGES_BLOCK}\n${pages.content}` }]),
-          ...(turn.mailNote === undefined ? [] : [{ type: 'text' as const, text: turn.mailNote }]),
-          ...(turn.reactions === true ? [{ type: 'text' as const, text: REACTION_RULE }] : []),
-          ...(corrected === null ? [] : [{ type: 'text' as const, text: newestCardBlock(corrected) }]),
-          { type: 'text', text: turn.messageLabel },
-          ...turn.files.map(fileBlock),
-          { type: 'text', text: turn.followUpInstruction === undefined ? turn.text : `${turn.text}\n\n${turn.followUpInstruction}` },
-        ],
-      },
-    ];
+    const { messages, unmark } = withQuestion(
+      history?.messages ?? [],
+      [
+        { type: 'text', text: turn.preamble },
+        ...(country === null ? [] : [{ type: 'text' as const, text: countryNote(country) }]),
+        ...context.map((block) => ({ type: 'text' as const, text: block })),
+        ...(turn.replyContext === undefined ? [] : [{ type: 'text' as const, text: turn.replyContext }]),
+        ...(turn.context.turn?.statusContext === undefined ? [] : [{ type: 'text' as const, text: turn.context.turn.statusContext }]),
+        ...(turn.context.turn?.followUpContext === undefined ? [] : [{ type: 'text' as const, text: turn.context.turn.followUpContext }]),
+        ...(rosters.length === 0 ? [] : [{ type: 'text' as const, text: `${ROSTER_BLOCK}\n${rosters.join('\n')}` }]),
+        ...(recentFiles === null ? [] : [{ type: 'text' as const, text: recentFiles }]),
+        ...(pages === null ? [] : [{ type: 'text' as const, text: `${PAGES_BLOCK}\n${pages.content}` }]),
+        ...(turn.mailNote === undefined ? [] : [{ type: 'text' as const, text: turn.mailNote }]),
+        ...(turn.reactions === true ? [{ type: 'text' as const, text: REACTION_RULE }] : []),
+        ...(corrected === null ? [] : [{ type: 'text' as const, text: newestCardBlock(corrected) }]),
+        { type: 'text', text: turn.messageLabel },
+        ...turn.files.map(fileBlock),
+        { type: 'text', text: turn.followUpInstruction === undefined ? turn.text : `${turn.text}\n\n${turn.followUpInstruction}` },
+      ],
+      { type: 'ephemeral', ttl: '1h' },
+    );
+    const opening = messages.length;
 
     const sources = new SourceCollector(this.options.labelSources === true);
     // The addresses the turn vouches for, normalized: its web search results and the structured links its tools returned.
@@ -587,6 +596,7 @@ export class Assistant {
 
     // The question takes its slot of the hourly limit once, right before its first model call.
     let slotTaken = false;
+    let historyLogged = false;
     let rounds = 0;
     let failedTools = 0;
     let freeGuardRoundUsed = false;
@@ -618,8 +628,8 @@ export class Assistant {
       const request: Anthropic.MessageCreateParamsNonStreaming = {
         model: turn.choice.model,
         max_tokens: turn.choice.maxTokens,
-        // A 1 hour system cache entry, then the default 5 minute automatic cache on the conversation tail.
-        // The last call leaves the tail entry out: its other `tool_choice` makes the cached messages useless. The system entry still holds.
+        // A 1 hour system cache entry and one on the history of a private conversation, then the default 5 minute automatic cache on the conversation tail.
+        // The last call leaves the tail entry out: its other `tool_choice` makes the cached messages useless. The system entry still holds, and the mark of the history is gone by then (`unmark`).
         ...(lastCall ? {} : { cache_control: { type: 'ephemeral' as const } }),
         system: turn.system,
         // The last call keeps the turn's tools, since the model refuses a conversation whose tools changed, and may call none, a web search included.
@@ -664,6 +674,11 @@ export class Assistant {
         }
         await this.countSearches(turn.userId, response, turnUrls, search);
         sources.noteWeb(response.content);
+        if (history !== undefined && !historyLogged) {
+          historyLogged = true;
+          const { cacheReadTokens, cacheWriteTokens } = tokenCounts(response.usage);
+          logger.info({ event: 'history_built', rows: history.rows, estimated_tokens: history.tokens, moved: history.moved, cached_tokens: cacheReadTokens, written_tokens: cacheWriteTokens }, 'history built');
+        }
         if (!(await this.recordUsage(reservation.at, turn.pool, turn.userId, turn.choice.model, response.usage))) return noOther('failed');
       } finally {
         // The usage, once recorded, is counted as unrecorded or stored spend, so the hold can go.
@@ -703,6 +718,7 @@ export class Assistant {
             if (freeRound) freeGuardRoundUsed = true;
             else if (pastLast && !mayOpen) {
               lastCall = true;
+              unmark();
               failedTools += calls.length;
               logger.info({ event: 'last_call', rounds }, 'round limit reached, answering without tools');
               messages.push(
@@ -735,7 +751,7 @@ export class Assistant {
       }
 
       // The marker goes on every turn, before anything reads the answer; only a web chat turn keeps the reaction.
-      const marked = takeReaction(answerText(response.content));
+      const marked = takeReaction(history === undefined ? answerText(response.content) : withoutCopiedMark(answerText(response.content)));
       const sourced = takeSources(marked.text);
       const text = sourced.text;
       used = sourced.used;
@@ -755,7 +771,7 @@ export class Assistant {
       // The marker of a follow-up with nothing to add says nothing of what the turn did on the way to it.
       if (leftBehind(left) && turn.followUpInstruction !== undefined && text.split(NO_CHANGE).join('').trim() === '') return noOther('noAnswer');
       // The first response is already the answer, so no tool ran: it is sent back once when it states what only a lookup shows.
-      const noLookup = messages.length === 1 && !searchedInTurn && turn.files.length === 0 && turn.context.turn?.followUpContext === undefined;
+      const noLookup = messages.length === opening && !searchedInTurn && turn.files.length === 0 && turn.context.turn?.followUpContext === undefined;
       const unchecked = noLookup && claimsUnchecked(text, turn.text, rosters.length > 0);
       // The rows of cards stand in the main chat, so a separate chat asks for the newest card asked for in it.
       const noCard =
@@ -958,12 +974,15 @@ export class Assistant {
    * older part of the window (always condensed, never word for word), and the
    * newest RECENT_MESSAGES messages. Every block is labelled as quoted chat
    * data. The older part is left out when the brief is skipped by the spend guard or
-   * fails; the answer never waits on it.
+   * fails; the answer never waits on it. In a private conversation the newest messages are its `history` instead, sent as
+   * earlier messages of the request, and the blocks hold the state of its cards and reactions. A follow-up on a page
+   * keeps the one block.
    */
-  private async contextBlocks(turn: Turn): Promise<{ blocks: string[]; cardWaits: boolean }> {
+  private async contextBlocks(turn: Turn): Promise<{ blocks: string[]; cardWaits: boolean; history?: TurnHistory }> {
     const { memory, logger } = this.options;
     const key = windowKey(turn.context);
-    const { recent, older } = await memory.context(key);
+    const conversation = key.chatId > 0 && key.threadId === null && turn.context.turn?.followUpContext === undefined ? await memory.conversation(key) : undefined;
+    const { recent, older } = conversation === undefined ? await memory.context(key) : { recent: conversation.history, older: conversation.older };
     // An exec's request names the asker; a member's or officer's does not, so their own lines are marked.
     const askerId = key.tier === 'exec' ? undefined : key.askerId;
     const olderText = transcript(older, askerId);
@@ -983,12 +1002,19 @@ export class Assistant {
       blocks.push(`${BRIEF_BLOCK}\n${brief}`);
       noteMeetLinks(facts, people(older));
     }
-    if (recent.length > 0) blocks.push(`${RECENT_BLOCK}\n${transcript(recent, askerId)}`);
+    if (conversation === undefined) {
+      if (recent.length > 0) blocks.push(`${RECENT_BLOCK}\n${transcript(recent, askerId)}`);
+    } else {
+      const states = stateLines(recent);
+      if (states.length > 0) blocks.push(`${STATES_BLOCK}\n${states.join('\n')}`);
+    }
     logger.info(
       { event: 'context_built', recent: recent.length, older_chars: olderText.length, brief_used: brief !== null, recall_hits: recalled.length },
       'context built',
     );
-    return { blocks, cardWaits: [...older, ...recent].some((line) => line.card && line.cardState === 'pending') };
+    const cardWaits = [...older, ...recent].some((line) => line.card && line.cardState === 'pending');
+    if (conversation === undefined) return { blocks, cardWaits };
+    return { blocks, cardWaits, history: { messages: historyMessages(recent, HISTORY_INTRO, askerId), rows: recent.length, tokens: historyTokens(recent), moved: conversation.moved } };
   }
 
   /** The knowledge pages that cover the question; null when none does or this turn may not search them. */

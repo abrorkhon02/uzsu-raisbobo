@@ -459,3 +459,40 @@ describe('the table rules', () => {
     await expect(store.createConversation({ ...conversation, id: other, ...over })).rejects.toThrow(rule);
   });
 });
+
+describe('the start of the history', () => {
+  const at = (messageId: number, date = NOW) => ({ date, messageId });
+
+  it('is one place for the main chat and one for each conversation, and the last one set holds', async () => {
+    await store.createConversation(conversation, { chatId: AMINA, conversationId: TRIP, threadId: null, messageId: 1, senderId: AMINA, senderName: 'Amina', chatTitle: null, date: NOW, text: 'when?' });
+    expect(await store.historyStart(AMINA, null)).toBeNull();
+    await store.setHistoryStart(AMINA, null, at(5), NOW);
+    await store.setHistoryStart(AMINA, TRIP, at(-7), NOW);
+    await store.setHistoryStart(AMINA, null, at(6), NOW);
+    await store.setHistoryStart(AMINA, TRIP, at(-6), NOW);
+
+    expect(await store.historyStart(AMINA, null)).toEqual({ date: NOW, messageId: 6 });
+    expect(await store.historyStart(AMINA, TRIP)).toEqual({ date: NOW, messageId: -6 });
+    expect(await prisma.$queryRaw`SELECT count(*)::int AS "rows" FROM "conversation_memory"`).toEqual([{ rows: 2 }]);
+  });
+
+  it('goes with its conversation, and that of the main chat stays', async () => {
+    await store.createConversation(conversation, { chatId: AMINA, conversationId: TRIP, threadId: null, messageId: 1, senderId: AMINA, senderName: 'Amina', chatTitle: null, date: NOW, text: 'when?' });
+    await store.setHistoryStart(AMINA, null, at(5), NOW);
+    await store.setHistoryStart(AMINA, TRIP, at(1), NOW);
+    expect((await store.purgeConversations({ deletedUpTo: NOW, idleUpTo: NOW, now: NOW })).conversations).toBe(1);
+
+    expect(await store.historyStart(AMINA, TRIP)).toBeNull();
+    expect(await store.historyStart(AMINA, null)).toEqual({ date: NOW, messageId: 5 });
+  });
+
+  it('of the main chat goes with the purge once it is older than every kept message', async () => {
+    const BEK = 7002;
+    await store.setHistoryStart(AMINA, null, at(5, new Date(NOW.getTime() - 1)), NOW);
+    await store.setHistoryStart(BEK, null, at(5), NOW);
+    await store.purgeChatMessages(NOW);
+
+    expect(await store.historyStart(AMINA, null)).toBeNull();
+    expect(await store.historyStart(BEK, null)).toEqual({ date: NOW, messageId: 5 });
+  });
+});
