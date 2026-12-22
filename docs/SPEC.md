@@ -479,6 +479,28 @@ to a person (cards, reminders, mail summaries, alerts).
   it already sits in); a surrounding formatting tag is closed and reopened around the code
   span. An email split by a tag or inside a spoiler is made inert instead, and the plain
   text fallback makes every email inert.
+- Web chat and answer pages: `filterMarkdownLinks` applies the same rule to Markdown and
+  writes every link itself, in one form, `[label](https address)`; the pages show no other
+  link. An allowed Markdown link and a bare allowed https address (named by its site, such
+  as `weather25.com`) are written this way, with spaces, quotes, brackets, parentheses,
+  pipes and backslashes in the address percent-encoded. A refused link and an `http` link
+  keep only their label. Everything else passes the plain rule and keeps neither `](` nor
+  `://`. In code nothing is a link and every address is inert.
+- Labels on those pages: a label that holds an `@`, or an address that does not just name
+  the site the link opens, is replaced by that site. Look-alike dots count as dots, and
+  formatting does not hide an address. Links that touch, also with only formatting between
+  them, get a space, so two labels never read as one address.
+- Bare addresses on those pages: square brackets belong to the address. An address cut
+  short by a backtick or a backslash is not linked. An address that runs into a following
+  `[label](address)` is judged together with it, so usually neither is a link. A written
+  link longer than 1900 characters is not linked, because the pages read a label or an
+  address only up to 2000.
+- Web sources in a chat bubble: a group in parentheses that holds only links leaves the
+  sentence and its links join the source row under the answer, after the knowledge sources,
+  each address once. A group after a colon or inside another parenthesis stays in the
+  sentence, and a list item or table cell that holds nothing else keeps its links. The page
+  works this out from the stored text. A link that is part of a sentence stays there, and
+  on the answer page every link stays in the text.
 
 ### Live status while answering
 

@@ -557,7 +557,8 @@ Overrules: none.
 
 Decision: while Rais works, the app shows a moving mark with his playful verbs and, for a request with several steps, the list of steps. The composer opens a list of actions on a slash and a search for topics on a hash sign, both also in the plus menu. The server decides what is listed, and a choice never widens access.
 Why: owner, 2026-12-22.
-Status: idea approved, designs in work, nothing built.
+Refined the same day (owner, on the drawn screens): the plan stands on a card of its own; action cards are full width and come one at a time with a count, to swipe through or skip; a step that failed or was not done shows an icon and explains itself on a tap; an error offers Try again; a removed topic shows its icon only.
+Status: designs approved, nothing built.
 Overrules: none.
 
 ### D-076 2026-12-22 A changed group id is reported, not moved
