@@ -617,6 +617,55 @@ describe('PrismaStore usage and action log', () => {
   });
 });
 
+describe('PrismaStore steps of a card that are logged', () => {
+  it('names the steps of this card that hold an outcome of its run, and no refused press', async () => {
+    const CARD = '5d0c0b1e-7c39-4c52-9d5e-0a6d3f0c1a01';
+    const OTHER = '5d0c0b1e-7c39-4c52-9d5e-0a6d3f0c1a02';
+    const row = { at: T0, telegramUserId: BIG_USER, kind: 'linear_batch' as const, linearIdentifier: null };
+    await store.logAction({ ...row, actionId: CARD, outcome: 'refused' });
+    await store.logAction({ ...row, actionId: CARD, step: 1, outcome: 'done' });
+    await store.logAction({ ...row, actionId: CARD, step: 2, outcome: 'failed' });
+    await store.logAction({ ...row, actionId: CARD, step: 3, outcome: 'unconfirmed' });
+    await store.logAction({ ...row, actionId: CARD, step: 4, outcome: 'interrupted' });
+    await store.logAction({ ...row, actionId: OTHER, step: 5, outcome: 'done' });
+
+    expect(await store.loggedSteps(CARD)).toEqual([1, 2, 3, 4]);
+  });
+});
+
+describe('PrismaStore writes of unknown outcome', () => {
+  const FIRST = '0b8f6a52-52a1-4f0e-8b43-0f3f3a0f7a01';
+  const KEY = 'a'.repeat(64);
+  const row = (outcome: 'done' | 'failed' | 'unconfirmed' | 'interrupted', at = T0) => ({ at, telegramUserId: BIG_USER, kind: 'create_issue' as const, linearIdentifier: null, outcome, writeId: FIRST, writeKey: KEY });
+  const query = { telegramUserId: BIG_USER, writeKey: KEY, since: T0 };
+
+  it('counts an unconfirmed change like a done one, and a failed or interrupted one not', async () => {
+    for (const outcome of ['done', 'unconfirmed', 'failed', 'interrupted'] as const) await store.logAction(row(outcome));
+
+    expect(await store.countChanges({ telegramUserId: BIG_USER, since: T0, kinds: ['create_issue'] })).toBe(2);
+  });
+
+  it('gives back the id of an open write until a row says it is done', async () => {
+    await store.logAction(row('unconfirmed'));
+    expect(await store.openWriteId(query)).toBe(FIRST);
+    expect(await store.openWriteId({ ...query, telegramUserId: BIG_USER + 1 })).toBeNull();
+    expect(await store.openWriteId({ ...query, writeKey: 'b'.repeat(64) })).toBeNull();
+    expect(await store.openWriteId({ ...query, since: new Date(T0.getTime() + 1) })).toBeNull();
+
+    await store.logAction(row('done'));
+    expect(await store.openWriteId(query)).toBeNull();
+  });
+
+  it('closes an open id once Linear refused it, and opens it again when a later send of it is lost', async () => {
+    await store.logAction(row('unconfirmed'));
+    await store.logAction(row('failed'));
+    expect(await store.openWriteId(query)).toBeNull();
+
+    await store.logAction(row('unconfirmed'));
+    expect(await store.openWriteId(query)).toBe(FIRST);
+  });
+});
+
 describe('PrismaStore history purge', () => {
   it('deletes action log and usage rows before the cut-off and keeps the rest', async () => {
     const cut = new Date('2024-11-08T12:00:00.000Z');

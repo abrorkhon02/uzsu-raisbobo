@@ -203,10 +203,19 @@ export const cardStatus = {
   cancelled: 'Cancelled.',
   expired: '⏳ Expired',
   interrupted: '⚠️ Interrupted, nothing confirmed. Check Linear before asking again.',
+  /** The change was sent and Linear's answer was lost. */
+  unconfirmed: '⚠️ Not confirmed, it may already be in Linear. Check before asking again.',
 } as const;
 
 /** The status line of an officer's Linear card refused at the press, before any change. */
 export const linearStatus = {
+  /** A repeated new issue or comment that was found in Linear instead of made again. */
+  found: {
+    /** Linear refused the repeat: an earlier request of the same person, whose answer was lost, had made it. */
+    already: 'Already in Linear from your earlier request.',
+    /** The answer to the repeat was lost too, so either request may have made it. */
+    in_linear: 'In Linear.',
+  },
   rejected: {
     team: '⚠️ Not changed: that issue or team is not one of your Linear teams now.',
     assignee: "⚠️ Not changed: the new assignee is not a member of the issue's team.",
@@ -241,7 +250,7 @@ export const updateIssuesStatus = {
   cardPage: (page: number, pages: number): string => ` · page ${page} of ${pages}`,
   /** The line of a step that was sent and whose answer was lost: `target` is its title or issue, already escaped. */
   unknown: (target: string): string => `${target}: not confirmed, it may already be in Linear. Check before asking again.`,
-  /** The line that closes a result shown without its page buttons when `count` more steps did not succeed than fit under it. */
+  /** The line on the first page of a long result when `count` more steps did not succeed than fit on it. */
   moreNotDone: (count: number): string => `${count} more ${count === 1 ? 'step' : 'steps'} did not succeed.`,
   /** The button that shows the page before or after the one shown. */
   previous: '‹ Previous',

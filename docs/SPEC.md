@@ -155,12 +155,14 @@ person gets no tier.
   teams are the Linear teams that user is a member of (`OfficerScope`), cached
   per Linear user for 10 minutes. Every Linear read and write is limited to
   those teams; `me` resolves by the person's Linear email. A failed Linear
-  lookup refuses, never widens. At the press of a card the scope is read
-  fresh.
+  lookup refuses, never widens. After the press of a card the scope is read
+  fresh before a change starts and again right before every send of a write,
+  the log comment and the retry after a rate limit included.
 - Linear writes: an officer may propose `set_due_date`, `set_state`, `assign`,
   `update_issue`, `linear_batch`, `add_comment` and `create_issue`, each
   behind a confirmation card, at most 20 confirmed changes per Berlin day
-  (`OFFICER_DAILY_CHANGES`; a `linear_batch` card counts its steps). The
+  (`OFFICER_DAILY_CHANGES`; a `linear_batch` card counts its steps, and a change
+  whose outcome is unconfirmed counts like a done one). The
   cap is checked at the proposal and again at the press. An assignee must be
   a member of the issue's team.
 - `linear_batch`: one card, each step a create, an update or a comment (the tool
@@ -168,7 +170,8 @@ person gets no tier.
   for a member or an officer; the limit follows the asker's tier in the card builder,
   never the model's input. A step that does not resolve (unknown person, team or
   issue) is left off the card and named in the reply as "Not done: step N (...):
-  reason". Steps past the tier's limit are named as "N more steps are not on this
+  reason". These lines lead the reply and are never cut by the cap on an answer's details.
+  Steps past the tier's limit are named as "N more steps are not on this
   card; send them in your next message." An invite is never a step; it keeps its own
   `linear_invite` card.
 - The card shows everything each step writes: a create step's description and a
@@ -188,20 +191,38 @@ person gets no tier.
   Access is checked fresh before each step, and again as the last step before every
   write to Linear (issue change, create, comment, log comment), so a lapse between the
   check and the send sends nothing; the run keeps the role it started with, and any
-  other role ends it. An officer's scope is checked per step. A step refused
+  other role ends it. An officer's scope is checked at the same two moments. One rule
+  (`writeGate`, `src/services/linearWrites.ts`) answers whether a write may happen now
+  for single cards, batch steps, invites, grants and retries. A step refused
   before its write does not stop the others. A write that was sent and whose answer
   was lost (network, timeout, server error, an answer without a success flag) is shown
   as not confirmed ("<title>: not confirmed, it may already be in Linear") and stops
   the run, as does access lost mid-run; the remaining steps are not run, are listed as
   not changed, and each gets an `interrupted` audit row. A create reported as not
-  confirmed is never sent again by Rais, and a later card asking for the same issue is
-  not checked against it: nothing deduplicates two cards, so the person checks Linear
-  first. The press claim guarantees
+  confirmed is never sent again by that card. Its audit row is `unconfirmed`. Every new
+  issue and comment is sent under an id made when the card is proposed (`id` of
+  `IssueCreateInput` and `CommentCreateInput`). When a send fails, that id is looked up
+  once, and a hit counts as done; an issue found this way gets no log comment, since it may
+  have moved to another team by then. When the lookup itself fails, for any reason but "not
+  found", the step is not confirmed, also after a refusal. The exception is a create and a
+  lookup that Linear both refused for lack of access: this send wrote nothing, so the step
+  failed, and its id stays open because an earlier send may have landed. When the same person asks for the
+  same content again within 24 hours, on a single card or in a batch, the id of the open
+  write is sent again, so an issue or comment that did land is found instead of made twice,
+  and its line reads "OPS-101: Already in Linear from your earlier request." When the answer
+  to the repeat is lost too and the lookup finds the item, either request may have made it,
+  so the line reads "OPS-101: In Linear." Other content,
+  or a write known to be done, gets a new id. So does the request after a refusal whose
+  lookup found nothing under the id (an issue deleted in Linear since, for example): that
+  refusal closes the id. Any other failure leaves it open. The audit rows of a run, those
+  of crash recovery included, are written before the card is edited. The press claim guarantees
   that no step runs twice, so a second press does nothing. The card ends with one
-  result line per step and an Open button per finished step (at most 5 per page), and
-  every step writes its own audit row. A card of several pages shows "Running: N of M"
+  result line per step, the not-confirmed steps first, then the failed ones, then the done
+  ones, and an Open button per finished step (at most 5 per page), and
+  every step writes its own audit row with the card's id and the step number. A card of several pages shows "Running: N of M"
   after every 10 steps, at most one edit every 2 seconds, and ends on page 1 of its
-  results ("Page P of M" on each) with the same page buttons. The row keeps the
+  results ("Page P of M" on each) with the same page buttons. Page 1 also names every step
+  of a later page that did not succeed, and counts those that do not fit. The row keeps the
   finished pages (result lines only, never the comment or issue text of the payload),
   written in the same update that finishes the row, until the 24 hour purge of resolved actions deletes it. A card that ends without
   results (expired, interrupted by a restart) shows one line for all its changes. A
@@ -1073,7 +1094,8 @@ Write tools (never run by the model; they create a pending action):
   A failure after the send carries `mayHaveWritten` when the mutation was sent and its outcome is
   unknown: Linear unreachable, an HTTP 5xx, an unreadable answer, a reply without an explicit
   `success`, or a failure after a confirmed write (the read-back failed, or lacked the person: code
-  NOT_CONFIRMED). An explicit `success: false` or a GraphQL error is a refusal and is not marked. A
+  NOT_CONFIRMED). Such a target is shown as "<person> in team <T>: not confirmed, it may already be
+  in Linear" and logged `unconfirmed`. An explicit `success: false` or a GraphQL error is a refusal and is not marked. A
   failure of a read before a send (member lookup, team lookup) never counts as possibly written,
   whatever its code. When access lapses before anything was added or may have been written, nothing
   is written and the card ends the same way (cancelled, silent). When a team add landed first, or
@@ -1087,7 +1109,7 @@ Write tools (never run by the model; they create a pending action):
   rate limit), and the write is that list plus the one person. After the write the member list is read back: the add counts only
   when the person is in it, and members present before the write but missing after it are named
   on the result ("Also no longer in project <name>: <names>.", a name shaped like an address
-  masked). Linear has no atomic add, so a concurrent write by another Linear client can still
+  masked). Linear has no atomic add (none in the schema of `@linear/sdk` 104.3.0), so a concurrent write by another Linear client can still
   remove or be removed by this one; the read-back reports it but cannot prevent it.
 
   Before a workspace invite, the users of the workspace (deactivated included) and every page of
@@ -1103,11 +1125,11 @@ Write tools (never run by the model; they create a pending action):
 
   A card for a person with an account reports each target on its own line ("Added <person> to
   team <T>.", "<person> is already in project <P>.", "Could not add <person> to project <P>.")
-  and writes one `action_log` row per target with identifier `team:<name>` or `project:<name>`
+  (a lost answer reads as above) and writes one `action_log` row per target with identifier `team:<name>` or `project:<name>`
   cut to 32 characters and that target's outcome. The card fails only when every target failed (R6): the failed card then
   still shows one "Could not add ..." line per target (followed by the fixed no-admin line when
   the first error was a permission refusal) and each target gets its own `action_log` row marked
-  failed. A workspace invite keeps one row without an identifier.
+  failed or unconfirmed. A workspace invite keeps one row without an identifier.
 
   Accepted residual: `projectUpdate.memberIds` replaces the member list, so a member added by
   another Linear client between the locked read and the write is overwritten. The in-process lock
@@ -1123,7 +1145,8 @@ code from the validated input (not model text): a bold header ("Move due date to
 its https URL plus its key in `<code>`, and the person's own text (comment body,
 issue description) in an escaped `<blockquote>`, with buttons "✅ Do it" and
 "Cancel". The end states append one line: `✅ Done`, `✅ Created` (the title then links
-to the new issue), `⚠️ Linear did not confirm. Check the issue before retrying.`,
+to the new issue), `⚠️ Linear did not confirm. Check the issue before retrying.`, `⚠️ Not confirmed, it may
+already be in Linear. Check before asking again.` (the change was sent and the answer was lost),
 `✖️ Cancelled`, `⏳ Expired`, `⚠️ Interrupted, nothing confirmed. Check Linear before
 asking again.` Only the asker's press counts. A pending action runs at most once,
 expires after 10 minutes, and the card is edited to the outcome (done, failed,
@@ -1133,10 +1156,14 @@ before each send attempt, the retry after a rate limit included, and the role mu
 still be the one the press ran with. A lapse before the card's first write ends it
 silently as cancelled with nothing written (the card keeps its text, one `cancelled`
 audit row, event `action_dropped_access_lost`); a lapse after the change and before
-its log comment leaves the change done and sends no log. An action still running at startup, or
+its log comment leaves the change done and sends no log. An officer's log comment is also skipped when
+a check before it cannot be made (a failed scope, limit or role read); this is accepted, and the change stays done. An action still running at startup, or
 running for more than 5 minutes, is `interrupted`: its payload is cleared and
 the card reads "Interrupted, nothing confirmed. Check Linear before asking
-again." A comment RaisBobo writes on someone's behalf starts with "RaisBobo,
+again." Recovery writes an audit row only for a change that has none yet. A single Linear change,
+or the first step of a batch without a row, was possibly sent: its row is `unconfirmed` and counts
+toward an officer's daily limit. Later steps are `interrupted`. When the store cannot tell what is
+logged, the action stays running until the next sweep. A comment RaisBobo writes on someone's behalf starts with "RaisBobo,
 for <Name>:"; every issue change and every created issue gets a log comment
 ("Log: <Name> asked to update deadline from X to Y. Done."). Changes appear in Linear as the dedicated RaisBobo Linear user
 (`LINEAR_API_KEY`).
@@ -1312,7 +1339,11 @@ Prisma models (message content only in `ChatMessage` and `SavedFact`, see
 - `PendingAction`: id, telegram user id, chat id, card message id, kind,
   validated payload JSON, created at, expires at, claimed at, state.
 - `ActionLog`: at, telegram user id, kind, Linear identifier, outcome
-  (`done`, `failed`, `cancelled`, `expired`, `interrupted`, `refused`).
+  (`done`, `failed`, `cancelled`, `expired`, `interrupted`, `refused`,
+  `unconfirmed`), the card's id, the step number (from 1) of a `linear_batch`
+  row, and for a new issue or comment the id sent to Linear and a SHA-256 of
+  its content. A `failed` row carries the two only when Linear refused the id and holds
+  nothing under it; such a row closes the id for later requests.
   Rows older than 24 months are deleted by the minute sweep.
 - `UsageRecord`: at, telegram user id, model, the four token counts, cost in
   micro-USD. Rows older than 24 months are deleted by the minute sweep; the
@@ -2351,8 +2382,9 @@ Linear id). Each press edits the message to one line and removes the keyboard.
   team in the issue's own workspace, adds the comment
   `Marked done from Telegram by {name}.`, mutes the task as `DONE` with its due
   date at the press, and edits the message. A team without such a state gets an
-  alert and nothing changes. A Linear failure changes nothing and keeps the
-  buttons. A failed comment is only logged. Two presses write once.
+  alert and nothing changes. A Linear failure keeps the buttons: a refusal answers
+  that nothing was changed, a lost answer asks to check the task in Linear before
+  pressing again. A failed comment is only logged. Two presses write once.
 - Got it tells the group and changes nothing else.
 - Tomorrow schedules one `SNOOZE` reminder for the next Berlin day. It is
   dropped when the task is closed, in the done state, muted, reassigned, or

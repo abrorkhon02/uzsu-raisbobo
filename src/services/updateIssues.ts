@@ -2,15 +2,16 @@ import type { Clock } from '../clock';
 import { MAX_LABEL_NAME_CHARS, MAX_TITLE_CHARS } from '../tools/definitions';
 import { cardStatus, linearStatus, updateIssuesStatus } from '../copy';
 import { KeyedLock } from '../keyedLock';
-import { OFFICER_CHANGE_KINDS, OFFICER_DAILY_CHANGES, officerChangesToday, recordUnloggedOfficerSuccess, type OfficerScopes } from '../linear/officerScope';
-import { LinearError, priorityLabel, type LinearClient } from '../linear/types';
+import { recordUnloggedOfficerChange } from '../linear/officerScope';
+import { LinearError, priorityLabel, type Authorize, type LinearClient } from '../linear/types';
 import { logError, type Logger } from '../logger';
 import { formatDayMonth } from '../reminders/dates';
 import { safeUrl } from '../reminders/html';
-import type { ActionOutcome, PendingAction, Store } from '../store/types';
+import type { ActionLogEntry, PendingAction, Store } from '../store/types';
 import { escapeHtml, singleLine, truncate } from '../text';
-import { parsePayload, type ActionPayload, type CardNote, type CardState, type ExecutionResult, type IssuesItemResult, type LinearNote, type BatchPayload, type BatchStep, stepPayload } from '../tools/actions';
+import { parsePayload, type ActionPayload, type CardNote, type CardState, type ExecutionResult, type FoundNote, type IssuesItemResult, type LinearNote, type BatchPayload, type BatchStep, stepPayload } from '../tools/actions';
 import type { BatchPage, BatchResult, ShownResult } from './batchPages';
+import { failedIds, foundNote, LinearRejection, writeGate, writeIdsFor, type AskerRole, type WriteGateDeps, type WriteIds } from './linearWrites';
 
 /** An existing issue's title only identifies it on a card, so it may be shortened. */
 export const MAX_TITLE_ON_CARD = 120;
@@ -18,16 +19,6 @@ export const MAX_NAME_ON_CARD = 80;
 
 /** How many Open buttons a resolved linear_batch card may show. */
 export const MAX_RESULT_LINKS = 5;
-
-/** Who may run a card: an exec, or an officer for a Linear change only. */
-export type AskerRole = 'exec' | 'officer' | 'member';
-
-/** An officer's Linear card the press refuses before any change, with the reason its card shows. */
-export class LinearRejection extends Error {
-  constructor(readonly note: LinearNote) {
-    super(`linear card rejected: ${note}`);
-  }
-}
 
 /** A name or title from Linear or the config, as one card row may show it. */
 export function shown(text: string, max: number = MAX_NAME_ON_CARD): string {
@@ -96,8 +87,20 @@ function stepUrl(step: BatchStep, result?: IssuesItemResult): string | null {
   return url === undefined ? null : safeUrl(url);
 }
 
+/** The result line of a repeated new issue that was found in Linear. */
+export function issueFoundLine(identifier: string, note: FoundNote): string {
+  return `${escapeHtml(shown(identifier, 32))}: ${linearStatus.found[note]}`;
+}
+
+/** The result line of a repeated comment that was found in Linear. */
+export function commentFoundLine(identifier: string, note: FoundNote): string {
+  return `Comment on ${escapeHtml(shown(identifier, 32))}: ${linearStatus.found[note]}`;
+}
+
 /** The past-tense line of one step that ran. */
 function stepDoneLine(step: BatchStep, result: IssuesItemResult, today: string | undefined): string {
+  if (result.found !== undefined && step.action === 'comment') return commentFoundLine(step.identifier, result.found);
+  if (result.found !== undefined && result.identifier !== undefined) return issueFoundLine(result.identifier, result.found);
   switch (step.action) {
     case 'create':
       return result.identifier === undefined
@@ -119,23 +122,26 @@ function failedLine(step: BatchStep, result: IssuesItemResult | undefined): stri
     : `${stepTarget(step, result)}: ${result?.note === undefined ? cardStatus.failed : linearStatus.rejected[result.note]}`;
 }
 
-/** The lines of the steps from `from` on that did not succeed, the not-confirmed ones first, each as the result card words it. */
-export function batchUnconfirmedLines(payload: BatchPayload, results: readonly IssuesItemResult[], from: number): { unknown: string[]; failed: string[] } {
+/** The lines of the steps from `from` up to `to` that did not succeed, the not-confirmed ones apart; a step without a result counts as failed only when `ended`. */
+export function batchProblemLines(payload: BatchPayload, results: readonly IssuesItemResult[], from: number, to: number, ended = false): { unknown: string[]; failed: string[] } {
   const lines: { unknown: string[]; failed: string[] } = { unknown: [], failed: [] };
-  for (let index = from; index < payload.steps.length; index += 1) {
+  for (let index = from; index < to; index += 1) {
     const result = results[index];
     if (result?.state === 'unknown') lines.unknown.push(failedLine(payload.steps[index]!, result));
     else if (result?.state === 'failed') lines.failed.push(failedLine(payload.steps[index]!, result));
+    else if (ended && result?.state !== 'done') lines.failed.push(failedLine(payload.steps[index]!, undefined));
   }
   return lines;
 }
 
 /**
  * One line per step of a resolved linear_batch card: its done line, or its
- * failure reason with what it was about. A stopped run keeps the lines of the
+ * failure reason with what it was about. The not-confirmed steps come first,
+ * then the failed ones, then the done ones. A stopped run keeps the lines of the
  * steps already handled and names the unrun ones in the not-changed line. On a
  * card of several pages (`page` given) a result with a line for each step
- * shows the lines of that page under "Page N of M"; a card that ended without
+ * shows the lines of that page under "Page N of M", and the first page also the
+ * steps of later pages that did not succeed (`page.elsewhere`); a card that ended without
  * results (expired, interrupted by a restart) is too long to list step by step
  * and shows one line for all its changes.
  */
@@ -164,25 +170,20 @@ export function batchResultText(
     const total = escapeHtml(`${payload.steps.length} Linear changes`);
     return state === 'interrupted' ? `${updateIssuesStatus.interrupted} ${total}` : `${total}: ${cardStatus[state] ?? ''}`;
   }
-  if (state === 'interrupted') {
-    if (results === undefined) return interruptedLine(payload.steps);
-    const lines: string[] = [];
-    const remaining: BatchStep[] = [];
+  if (state === 'interrupted' && results === undefined) return interruptedLine(payload.steps);
+  if (results !== undefined && listed) {
+    const own = batchProblemLines(payload, results, from, to, state !== 'interrupted');
+    const elsewhere = page?.elsewhere;
+    const lines = [...own.unknown, ...(elsewhere?.unknown ?? []), ...own.failed, ...(elsewhere?.failed ?? [])];
+    if (elsewhere !== undefined && elsewhere.more > 0) lines.push(updateIssuesStatus.moreNotDone(elsewhere.more));
+    const unrun: string[] = [];
     for (let index = from; index < to; index += 1) {
       const step = payload.steps[index]!;
       const result = results[index];
       if (result?.state === 'done') lines.push(stepDoneLine(step, result, today));
-      else if (result?.state === 'failed' || result?.state === 'unknown') lines.push(failedLine(step, result));
-      else remaining.push(step);
+      else if (state === 'interrupted' && result?.state !== 'failed' && result?.state !== 'unknown') unrun.push(stepTarget(step));
     }
-    if (remaining.length > 0) lines.push(`${updateIssuesStatus.notChanged} ${remaining.map((step) => stepTarget(step)).join(', ')}`);
-    return [...pageLine, ...lines].join('\n');
-  }
-  if (results !== undefined && (state === 'done' || state === 'failed')) {
-    const lines = payload.steps.slice(from, to).map((step, offset) => {
-      const result = results[from + offset];
-      return result?.state === 'done' ? stepDoneLine(step, result, today) : failedLine(step, result?.state === 'failed' || result?.state === 'unknown' ? result : undefined);
-    });
+    if (unrun.length > 0) lines.push(`${updateIssuesStatus.notChanged} ${unrun.join(', ')}`);
     return [...pageLine, ...lines].join('\n');
   }
   if (state === 'cancelled') return cardStatus.cancelled;
@@ -219,63 +220,11 @@ function buttonTarget(step: BatchStep, result?: IssuesItemResult): string {
   return shown(step.action === 'create' ? (result?.identifier ?? step.title) : step.identifier, 32);
 }
 
-/** The officer check a linear_batch step needs at the press: Linear, the store, the clock and the logger. */
-export interface OfficerCheckDeps {
-  officers?: OfficerScopes | undefined;
-  linear: LinearClient;
-  store: Store;
-  clock: Clock;
-  logger: Logger;
-}
-
-/**
- * An officer's Linear change, checked again right before the change against
- * Linear as it is now, past every cache: the officer is still linked, under
- * the daily cap, a member of the issue's current team (or the new issue's
- * team), and a new assignee is a member of that team. Any refusal, or a
- * check that cannot be made, throws LinearRejection.
- */
-export async function checkOfficer(deps: OfficerCheckDeps, row: PendingAction, payload: ActionPayload): Promise<void> {
-  const { officers, linear, store, clock, logger } = deps;
-  try {
-    if (officers === undefined || !OFFICER_CHANGE_KINDS.includes(payload.kind)) throw new LinearRejection('team');
-    const scope = await officers.forTelegram(row.telegramUserId, { fresh: true });
-    if (scope === null) throw new LinearRejection('unlinked');
-    if ((await officerChangesToday(store, clock, row.telegramUserId, { excludeId: row.id, countRunning: false })) >= OFFICER_DAILY_CHANGES) throw new LinearRejection('limit');
-    let teamId: string;
-    let assigneeId: string | null | undefined;
-    if (payload.kind === 'create_issue') {
-      teamId = payload.teamId;
-      assigneeId = payload.assigneeId;
-    } else if ('issueId' in payload) {
-      const issue = await linear.getIssue(payload.issueId);
-      if (issue === null) throw new LinearRejection('team');
-      teamId = issue.team.id;
-      assigneeId = payload.kind === 'assign' || payload.kind === 'update_issue' ? payload.assigneeId : undefined;
-    } else {
-      throw new LinearRejection('team');
-    }
-    if (!scope.teamIds.has(teamId)) throw new LinearRejection('team');
-    if (typeof assigneeId === 'string' && !(await linear.teamMembers(teamId)).some((member) => member.id === assigneeId)) {
-      throw new LinearRejection('assignee');
-    }
-  } catch (error) {
-    if (error instanceof LinearRejection) {
-      logger.info({ event: 'officer_action_refused', kind: payload.kind, note: error.note }, 'officer action refused');
-      throw error;
-    }
-    logError(logger, error, 'officer_check_failed');
-    throw new LinearRejection('unchecked');
-  }
-}
-
 /** The dependencies of one linear_batch card run. */
-export interface UpdateIssuesDeps extends OfficerCheckDeps {
+export interface UpdateIssuesDeps extends WriteGateDeps {
   dispatched: Set<string>;
-  /** The same fresh authorization the start of a run used, asked again before every step and every write. */
-  authorize: () => Promise<AskerRole | null>;
   /** Runs one step's change; `authorize` is asked as the last step before every write to Linear. */
-  execute: (linear: LinearClient, payload: ActionPayload, authorize: () => Promise<boolean>) => Promise<ExecutionResult>;
+  execute: (linear: LinearClient, payload: ActionPayload, authorize: Authorize) => Promise<ExecutionResult>;
   /** The result pages of a card of several pages, rendered before its row is finished; null for a card of one page. */
   resultPages: (row: PendingAction, payload: BatchPayload, state: 'done' | 'failed' | 'interrupted', results: readonly IssuesItemResult[]) => BatchResult | null;
   /** Shows the card's outcome: the first of its result pages when it has several (`shown`), otherwise the usual result card. */
@@ -323,28 +272,21 @@ export async function dropCancelled(deps: CancelDeps, row: PendingAction, identi
     logError(deps.logger, error, 'payload_clear_failed');
   }
   try {
-    await deps.store.logAction({ at: deps.clock(), telegramUserId: row.telegramUserId, kind: row.kind, linearIdentifier: identifier, outcome: 'cancelled' });
+    await deps.store.logAction({ at: deps.clock(), telegramUserId: row.telegramUserId, kind: row.kind, linearIdentifier: identifier, outcome: 'cancelled', actionId: row.id });
   } catch (error) {
     logError(deps.logger, error, 'action_log_failed');
   }
   deps.logger.info({ event: 'action_dropped_access_lost', kind: row.kind }, 'action dropped, access lost');
 }
 
-/** One step's audit row, with the issue it changed or made (null when a create step made none); false when the store refused it. */
-export async function logIssue(
+/** The audit row of step `step` (counted from 1; none for a single card), with the issue it changed or made (null when a create step made none); false when the store refused it. */
+export async function logStep(
   deps: Pick<UpdateIssuesDeps, 'store' | 'clock' | 'logger'>,
   row: PendingAction,
-  identifier: string | null,
-  outcome: ActionOutcome,
+  entry: Pick<ActionLogEntry, 'linearIdentifier' | 'outcome' | 'step'> & WriteIds,
 ): Promise<boolean> {
   try {
-    await deps.store.logAction({
-      at: deps.clock(),
-      telegramUserId: row.telegramUserId,
-      kind: row.kind,
-      linearIdentifier: identifier,
-      outcome,
-    });
+    await deps.store.logAction({ at: deps.clock(), telegramUserId: row.telegramUserId, kind: row.kind, actionId: row.id, ...entry });
     return true;
   } catch (error) {
     logError(deps.logger, error, 'action_log_failed');
@@ -408,17 +350,16 @@ async function stillRunning(deps: Pick<UpdateIssuesDeps, 'store' | 'logger'>, id
 /**
  * Runs a confirmed linear_batch card step by step, in order. Each step runs
  * as its own single-change payload (create_issue, update_issue or
- * add_comment), after the fresh access check and, for an officer, the
- * officer check. A step refused before its write (LinearRejection) does not
+ * add_comment) behind the write gate (`writeGate`), asked before the step
+ * starts and as the last step before every write. A step refused before its write (LinearRejection) does not
  * stop the others; the card shows one line per step and only the succeeded
  * steps get an Open button. Each step's audit row is written right after it
  * is applied or fails. The asker's role must equal the one the run started
- * with, at the start of every step and as the last step before every write
- * (`authorize` of the client). When it does not before any step is sent the
+ * with. When it does not before any step is sent the
  * card ends silently as cancelled. When it does not later, an officer's audit
  * row cannot be written, or a write fails with an unknown outcome (any other
  * error: it may have reached Linear; one that was sent and unanswered is
- * recorded as `unknown` and never sent again), the remaining steps are not
+ * recorded as unconfirmed and never sent again by this card), the remaining steps are not
  * run, each gets an interrupted audit row, and the card ends as interrupted
  * with the results already obtained. Officer cards of one person run one at a time.
  */
@@ -429,7 +370,7 @@ export async function runIssues(
   role: AskerRole,
 ): Promise<void> {
   deps.dispatched.add(row.id);
-  let outcome: StepsOutcome = { state: 'done', done: 0, failed: 0 };
+  let outcome: StepsOutcome = { state: 'done', done: 0, failed: 0, unconfirmed: 0 };
   try {
     const work = async (): Promise<StepsOutcome> => applySteps(deps, row, payload, role);
     outcome = role === 'officer' ? await withOfficerLock(row.telegramUserId, work) : await work();
@@ -438,7 +379,7 @@ export async function runIssues(
   }
   if (outcome.state !== 'cancelled' && outcome.state !== 'dropped') {
     deps.logger.info(
-      { event: `action_${outcome.state}`, kind: payload.kind, steps: payload.steps.length, done: outcome.done, failed: outcome.failed },
+      { event: `action_${outcome.state}`, id: row.id, kind: payload.kind, steps: payload.steps.length, done: outcome.done, failed: outcome.failed, unconfirmed: outcome.unconfirmed },
       `action ${outcome.state}`,
     );
   }
@@ -449,11 +390,13 @@ interface StepsOutcome {
   state: IssuesOutcome;
   done: number;
   failed: number;
+  unconfirmed: number;
 }
 
 async function applySteps(deps: UpdateIssuesDeps, row: PendingAction, payload: BatchPayload, role: AskerRole): Promise<StepsOutcome> {
   const state = await applyStepsInOrder(deps, row, payload, role);
-  return { state: state.outcome, done: state.results.filter((result) => result.state === 'done').length, failed: state.results.filter((result) => result.state === 'failed').length };
+  const count = (wanted: IssuesItemResult['state']): number => state.results.filter((result) => result.state === wanted).length;
+  return { state: state.outcome, done: count('done'), failed: count('failed'), unconfirmed: count('unknown') };
 }
 
 async function applyStepsInOrder(
@@ -467,32 +410,29 @@ async function applyStepsInOrder(
     logger.info({ event: 'action_dropped_not_running', kind: payload.kind }, 'action dropped, no longer running');
     return { outcome: 'dropped', results: [] };
   }
-  // The role the run started with: a run never goes on under another one, so an exec run is never continued as an officer's.
-  const sameRole = async (): Promise<boolean> => (await deps.authorize()) === role;
   const results: IssuesItemResult[] = [];
   let stopped = false;
   let reportedAt: number | null = null;
   for (let index = 0; index < payload.steps.length; index += 1) {
     const step = payload.steps[index]!;
-    if (!(await sameRole())) {
-      if (index === 0) {
-        await dropCancelled(deps, row, null);
-        return { outcome: 'cancelled', results };
-      }
-      stopped = true;
-      break;
-    }
-    const change = stepPayload(payload.askerName, step);
+    const own = stepPayload(payload.askerName, step);
+    // The role the run started with: a run never goes on under another one, so an exec run is never continued as an officer's.
+    const authorize = writeGate(deps, row, own, role);
+    let ids: WriteIds = {};
     let result: IssuesItemResult;
     let outcomeUnknown = false;
     try {
-      if (role === 'officer') await checkOfficer(deps, row, change);
-      // The client asks `sameRole` as the last step before every write, so no read sits between that check and the send.
-      const executed = await deps.execute(deps.linear, change, sameRole);
-      result =
-        step.action === 'create' && executed.identifier !== null
-          ? { state: 'done', identifier: executed.identifier, ...(executed.url === undefined ? {} : { url: executed.url }) }
-          : { state: 'done' };
+      if (!(await authorize())) throw new LinearError('the asker no longer holds the role of this run', 'ACCESS_LAPSED');
+      ids = await writeIdsFor(deps, row, own);
+      const change = ids.writeId === undefined ? own : { ...own, writeId: ids.writeId };
+      // The client asks the gate again as the last step before every write, so no read sits between that check and the send.
+      const executed = await deps.execute(deps.linear, change, authorize);
+      const found = foundNote(own, ids, executed);
+      result = {
+        state: 'done',
+        ...(found === undefined ? {} : { found }),
+        ...(step.action === 'create' && executed.identifier !== null ? { identifier: executed.identifier, ...(executed.url === undefined ? {} : { url: executed.url }) } : {}),
+      };
     } catch (error) {
       if (error instanceof LinearError && error.code === 'ACCESS_LAPSED') {
         // Nothing of this step was sent: the run ends here, and this step is reported as not run with the rest.
@@ -511,11 +451,17 @@ async function applyStepsInOrder(
         result = { state: error instanceof LinearError && error.mayHaveWritten ? 'unknown' : 'failed' };
         outcomeUnknown = true;
       }
+      if (result.state === 'failed') ids = failedIds(ids, error);
     }
     results.push(result);
-    const logged = await logIssue(deps, row, step.action === 'create' ? (result.identifier ?? null) : step.identifier, result.state === 'done' ? 'done' : 'failed');
+    const logged = await logStep(deps, row, {
+      step: index + 1,
+      linearIdentifier: step.action === 'create' ? (result.identifier ?? null) : step.identifier,
+      outcome: result.state === 'done' ? 'done' : result.state === 'unknown' ? 'unconfirmed' : 'failed',
+      ...ids,
+    });
     if (!logged && role === 'officer') {
-      if (result.state === 'done') recordUnloggedOfficerSuccess(deps.store, deps.clock, row.telegramUserId);
+      if (result.state !== 'failed') recordUnloggedOfficerChange(deps.store, deps.clock, row.telegramUserId);
       stopped = true;
       break;
     }
@@ -533,10 +479,12 @@ async function applyStepsInOrder(
     }
   }
   if (stopped) {
-    const unrun = payload.steps.slice(results.length);
+    const handled = results.length;
     while (results.length < payload.steps.length) results.push({ state: 'not_run' });
     const shown = await finishRow(deps, row, payload, 'interrupted', results);
-    for (const step of unrun) await logIssue(deps, row, step.action === 'create' ? null : step.identifier, 'interrupted');
+    for (const [offset, step] of payload.steps.slice(handled).entries()) {
+      await logStep(deps, row, { step: handled + offset + 1, linearIdentifier: step.action === 'create' ? null : step.identifier, outcome: 'interrupted' });
+    }
     await deps.editCard(row, payload, 'interrupted', results, shown);
     if (shown?.kept !== true) await clearPayload(deps, row);
     return { outcome: 'interrupted', results };

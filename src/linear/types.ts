@@ -101,6 +101,8 @@ export interface IssueUpdate {
 }
 
 export interface NewIssue {
+  /** A UUID v4 of the caller's, made before the first attempt; a create repeated with it makes no second issue. */
+  id?: string;
   teamId: string;
   title: string;
   description?: string;
@@ -186,7 +188,7 @@ export interface WorkspaceInvite {
   authorize?: Authorize;
 }
 
-/** Whether the asker may still write to Linear, asked right before a mutation is sent. */
+/** Whether the asker may still write to Linear, asked right before a mutation is sent; it may throw to say why not. */
 export type Authorize = () => Promise<boolean>;
 
 /**
@@ -203,11 +205,19 @@ export interface ProjectAddResult {
 /** 'pending': an open invite for the address exists; 'existing': a user with the address exists. Neither sends a new invite. */
 export type InviteOutcome = 'invited' | 'pending' | 'existing';
 
+/**
+ * Why a new issue or comment was looked up under its id and found there. `refused`: Linear refused the create, so an
+ * earlier send had made it. `lost`: the answer to this send was lost, so this send or an earlier one made it.
+ */
+export type FoundAfter = 'refused' | 'lost';
+
 export interface CreatedIssue {
   /** Linear's UUID of the issue, for a comment on it. */
   id: string;
   identifier: string;
   url: string;
+  /** The create failed and the issue was found under its id; it may have changed since it was made. */
+  found?: FoundAfter;
 }
 
 /**
@@ -272,9 +282,15 @@ export interface LinearClient {
    * No invite is sent when the address already has a pending invite or a user.
    */
   inviteToWorkspace(invite: WorkspaceInvite): Promise<InviteOutcome>;
-  /** Issue mutations: with `authorize`, a fresh exec check runs right before every send attempt. */
+  /** Issue mutations: `authorize` is asked right before every send attempt; false, or an error it throws, stops the send. */
   updateIssue(issueId: string, update: IssueUpdate, authorize?: Authorize): Promise<void>;
-  addComment(issueId: string, body: string, authorize?: Authorize): Promise<void>;
+  /**
+   * With `id` (a UUID v4 made before the first attempt) a failed send is followed by one lookup of that id: when Linear
+   * holds the comment the call answers why it was looked up (FoundAfter), so a repeat after a lost answer adds nothing
+   * twice. When that lookup itself fails, the outcome is unknown (`mayHaveWritten`), unless both the send and the lookup
+   * were refused for lack of access: then this send wrote nothing. The same for `issue.id`, answered with `found`.
+   */
+  addComment(issueId: string, body: string, authorize?: Authorize, id?: string): Promise<'added' | FoundAfter>;
   createIssue(issue: NewIssue, authorize?: Authorize): Promise<CreatedIssue>;
 }
 
@@ -284,17 +300,20 @@ export interface LinearClient {
  * commentCreate) was sent and its outcome is unknown or it was applied:
  * Linear unreachable, an HTTP 5xx, an unreadable answer, an answer without an explicit `success`, or a failure after a
  * confirmed write. An explicit `success: false`, a GraphQL error, a lapsed exec check and any read before the send
- * leave it false.
+ * leave it false. `notLanded` is set where a create sent under an id of the caller's was refused and a completed lookup
+ * found nothing under that id: Linear will not take this id, so a repeat needs a new one.
  */
 export class LinearError extends Error {
   override readonly name = 'LinearError';
   readonly mayHaveWritten: boolean;
+  readonly notLanded: boolean;
   constructor(
     message: string,
     readonly code: string,
-    options: { mayHaveWritten?: boolean } = {},
+    options: { mayHaveWritten?: boolean; notLanded?: boolean } = {},
   ) {
     super(message);
     this.mayHaveWritten = options.mayHaveWritten === true;
+    this.notLanded = options.notLanded === true;
   }
 }
