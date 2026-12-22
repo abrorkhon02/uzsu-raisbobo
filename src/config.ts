@@ -39,7 +39,7 @@ const LINEAR_LABEL_PATTERN = /^[A-Z0-9_]{1,20}$/;
 const LINEAR_KEY_PATTERN = /^\S{20,}$/;
 
 const BRIEF_ID_RULE = 'must be a positive whole number';
-const REMINDER_HOUR_RULE = 'must be a whole number from 0 to 23';
+const REMINDER_HOUR_RULE = 'must be a whole number from 0 to 19, because no reminder goes out from 20:00 on';
 const BRIEF_HOUR_RULE = 'must be a whole number from 0 to 23';
 const NOTION_TOKEN_RULE = 'must be a Notion token without spaces';
 const MAIL_HOUR_RULE = 'must be a whole number from 0 to 23';
@@ -257,7 +257,7 @@ export const envSchema = z.object({
   /** Berlin hour at or after which the daily reminder run goes out. */
   REMINDER_HOUR: z
     .string()
-    .regex(/^([01]?\d|2[0-3])$/, REMINDER_HOUR_RULE)
+    .regex(/^[01]?\d$/, REMINDER_HOUR_RULE)
     .transform(Number)
     .optional()
     .default(9),

@@ -174,6 +174,17 @@ describe('REMINDERS_MODE', () => {
     expect(() => reminderOptions({ REMINDERS_MODE: 'owner', DONE_STATE_NAME: 'In Review', REMINDER_HOUR: 9, BRIEF_HOUR: 8 }, undefined, null, [])).toThrow(ConfigError);
   });
 
+  it('owner: writes to nobody when it starts without an owner', async () => {
+    const h = await createHarness({ mode: 'owner', started: EVERYBODY });
+    await h.app.poll();
+    assign(h, { id: 'a1', identifier: 'OPS-1', title: 'Pay the invoice', dueDate: TODAY });
+
+    await h.app.reminders.run();
+    await h.app.poll();
+
+    expect(triedChats(h.tg)).toEqual([]);
+  });
+
   it('off, the default: sends nothing and reads nothing from Linear, not even for a button of an old message', async () => {
     const linear = seedLinear(new FakeLinear());
     linear.setIssue(makeIssue({ id: 'a1', identifier: 'OPS-1', dueDate: TODAY, assigneeId: LINEAR_IDS.amina }));
@@ -291,6 +302,24 @@ describe('the first start ever', () => {
   });
 });
 
+describe('the first morning for everybody after a day for the owner alone', () => {
+  it("tells today's tasks and not those of the day before, though the owner's run failed on it", async () => {
+    const trial = await createHarness({ mode: 'owner', owner: TG.bek.id, started: EVERYBODY, now: new Date('2026-10-27T18:55:00.000Z') }); // 19:55 in Berlin
+    assign(trial, { id: 'b1', identifier: 'OPS-9', title: 'Print flyers', dueDate: '2026-10-27' }, LINEAR_IDS.bek);
+    trial.tg.failNext('sendMessage', 400, 'Bad Request: refused', TG.bek.id);
+    expect(await trial.app.reminders.runIfDue()).toMatchObject({ failures: 1 });
+
+    const h = await createHarness({ store: trial.store, firstStart: true, started: EVERYBODY, now: new Date('2026-10-28T07:55:00.000Z') }); // 08:55 in Berlin
+    assign(h, { id: 'a1', identifier: 'OPS-1', title: 'Book the hall', dueDate: '2026-10-30' });
+    assign(h, { id: 'a2', identifier: 'OPS-2', title: 'Pay the invoice', dueDate: TODAY });
+    expect(await h.app.reminders.runIfDue()).toBeNull();
+    h.now.value = NINE_BERLIN;
+    await h.app.reminders.runIfDue();
+
+    expect(h.tg.textsTo(TG.amina.id)).toEqual([`👴 PSST. Due today.\nOPS-2 Pay the invoice\nOperations · Wed 28 Oct${INTRO}`]);
+  });
+});
+
 describe('a task whose claim cannot be written', () => {
   /** Claims of these issues fail until the returned function is called. */
   function failClaims(h: Harness, ...ids: string[]): () => void {
@@ -397,6 +426,56 @@ describe('after 20:00 Berlin time', () => {
     h.now.value = NEXT_MORNING;
     expect(await h.app.reminders.runIfDue()).toMatchObject({ sent: 1 });
     expect(h.tg.textsTo(TG.amina.id)[0]).toContain('OPS-1 Book the hall');
+  });
+
+  it('a task due the next day is told then, though a group post of the person failed until the evening', async () => {
+    const h = await createHarness({ now: new Date('2026-10-28T18:55:00.000Z') }); // 19:55 in Berlin
+    assign(h, hall);
+    assign(h, { id: 'a2', identifier: 'OPS-2', title: 'Order the food', dueDate: '2026-10-31' });
+    assign(h, { id: 'a3', identifier: 'OPS-3', title: 'Pay the invoice', dueDate: '2026-10-29' });
+    // The first post goes out, the second is refused.
+    let posts = 0;
+    h.app.bot.api.config.use((prev, method, payload, signal) => {
+      if (method === 'sendMessage' && (payload as { chat_id?: unknown }).chat_id === GROUP.chatId && (posts += 1) === 2) {
+        return Promise.resolve({ ok: false, error_code: 400, description: 'Bad Request: refused' } as never);
+      }
+      return prev(method, payload, signal);
+    });
+    expect(await h.app.reminders.runIfDue()).toMatchObject({ posted: 1, failures: 1 });
+    const posted = h.tg.textsIn(GROUP.chatId, GROUP.opsTopic)[0]!;
+    const [told, refused] = posted.includes('OPS-1') ? ['OPS-1', 'OPS-2'] : ['OPS-2', 'OPS-1'];
+
+    h.tg.notStarted.clear();
+    h.now.value = NEXT_MORNING;
+    expect(await h.app.reminders.runIfDue()).toMatchObject({ sent: 1 });
+    const [text] = h.tg.textsTo(TG.amina.id);
+    expect(text).toContain('OPS-3 Pay the invoice');
+    expect(text).toContain(refused);
+    expect(text).not.toContain(told);
+  });
+
+  it('a task due the next day is told then, though the process stopped between claim and send and came back in the evening', async () => {
+    const h = await createHarness({ started: EVERYBODY });
+    assign(h, hall);
+    const claim = h.store.claimReminder.bind(h.store);
+    await new Promise<void>((claimed) => {
+      h.store.claimReminder = async (data) => {
+        await claim(data);
+        claimed();
+        return new Promise(() => undefined);
+      };
+      void h.app.reminders.runIfDue();
+    });
+    h.store.claimReminder = claim;
+    await h.store.releaseInterruptedJobRuns();
+
+    const back = await createHarness({ store: h.store, linear: h.linear, started: EVERYBODY, now: EVENING });
+    assign(back, { id: 'a3', identifier: 'OPS-3', title: 'Pay the invoice', dueDate: '2026-10-29' });
+    expect(await back.app.reminders.runIfDue()).toBeNull();
+    back.now.value = NEXT_MORNING;
+    await back.app.reminders.runIfDue();
+
+    expect(back.tg.textsTo(TG.amina.id)).toEqual([`👴 PSST. Due today.\nOPS-3 Pay the invoice\nOperations · Thu 29 Oct${INTRO}`]);
   });
 
   it('a run that began before it sends nothing, and the next morning tells the task', async () => {

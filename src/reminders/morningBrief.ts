@@ -59,6 +59,11 @@ export async function noteUnreached(store: Store, date: IsoDate, personId: strin
   await store.finishJobRuns([unreachedKey(date, personId)], now);
 }
 
+/** Takes the note of a day back, for a person who is tried again. */
+export async function forgetUnreached(store: Store, date: IsoDate, personId: string, now: Date): Promise<void> {
+  await store.pruneJobRuns(unreachedKey(date, personId), new Date(now.getTime() + 1));
+}
+
 /** The names of those noted as not reached in the last run: today's once it has run, else yesterday's. */
 export async function unreachedNames(store: Store, people: People, now: Date): Promise<string[]> {
   const today = berlinDate(now);

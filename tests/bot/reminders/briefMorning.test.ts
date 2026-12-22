@@ -258,6 +258,42 @@ describe('the people nobody could reach', () => {
     expect(body(toAmina(h)[0]!)).toBe('Linear, Health: all quiet\n\nCould not reach: Dilnoza Saidova');
   });
 
+  /** Bek has a task due and Telegram refuses the message to `chatId` at 19:45 and, unless `accepted`, at 19:55. */
+  async function refusedInTheEvening(chatId: number, started: { id: number }[], accepted = false): Promise<Harness> {
+    const h = await morning({ started, now: new Date('2026-10-28T18:45:00.000Z'), register: { ...REGISTER, brief: [TG.amina.id] } });
+    h.linear.issues.clear();
+    assign(h, { id: 'b1', identifier: 'OPS-2', title: 'Print flyers', dueDate: TODAY }, LINEAR_IDS.bek);
+    h.tg.failNext('sendMessage', 400, 'Bad Request: refused', chatId);
+    expect(await h.app.reminders.runIfDue()).toMatchObject({ failures: 1 });
+    h.now.value = new Date('2026-10-28T18:55:00.000Z');
+    if (!accepted) h.tg.failNext('sendMessage', 400, 'Bad Request: refused', chatId);
+    expect(await h.app.reminders.runIfDue()).toMatchObject({ failures: accepted ? 0 : 1 });
+    h.now.value = new Date('2026-10-28T19:05:00.000Z');
+    expect(await h.app.reminders.runIfDue()).toBeNull();
+    h.now.value = new Date('2026-10-29T07:00:00.000Z');
+    await briefTick(h);
+    return h;
+  }
+
+  it('include someone whose message Telegram refused until 20:00', async () => {
+    const h = await refusedInTheEvening(TG.bek.id, [TG.amina, TG.bek]);
+
+    expect(toAmina(h)[0]).toMatch(/\n\nCould not reach: Bekzod Nurov$/);
+  });
+
+  it('include someone whose group post Telegram refused until 20:00', async () => {
+    const h = await refusedInTheEvening(GROUP.chatId, [TG.amina]);
+
+    expect(toAmina(h)[0]).toMatch(/\n\nCould not reach: Bekzod Nurov$/);
+  });
+
+  it('leave out someone whose message was refused first and went out later that day', async () => {
+    const h = await refusedInTheEvening(TG.bek.id, [TG.amina, TG.bek], true);
+
+    expect(h.tg.textsTo(TG.bek.id)).toHaveLength(1);
+    expect(toAmina(h)[0]).not.toContain('Could not reach');
+  });
+
   it('include a register person with a Linear account and no e-mail', async () => {
     const h = await morning({ now: NINE, register: { ...REGISTER, members: { dailyRequests: 50, maxAnswerTokens: 400 } } });
     h.tg.setStatus(GROUP.chatId, 7500, 'member');

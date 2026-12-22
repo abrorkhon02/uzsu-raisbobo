@@ -2810,16 +2810,20 @@ converter (see "Answer format").
 ### Daily reminder run
 
 - The run ticks every minute (first tick at startup, which is the catch-up) and
-  runs once per Berlin day at or after `REMINDER_HOUR` (default 9). The day's
+  runs once per Berlin day at or after `REMINDER_HOUR` (default 9, at most 19). The day's
   `job_runs` row `reminders:<date>` is the guard: claimed once, retried only
   after a failed run, finished for good. A run with failures is not retried for
   10 minutes. Missed days are not back-filled. The first start ever in a mode, when
   it falls after the reminder hour, marks the day as done without sending, because
-  the previous bot has already written to people.
+  the previous bot has already written to people. For the same reason that first start
+  closes the day before, so a failed run of the mode before is not told again to everybody.
 - No reminder goes out at or after 20:00 Berlin time. Retries of the day end there
   and a claim not used by then lapses. A day on which the first chance to run comes
   after 20:00 is left open. The next morning then tells also what was due to be said
   on the day before.
+- The person is read from the register again when their turn comes. An e-mail changed
+  since the run began counts as a failure of this run. The next try tells the tasks,
+  with the pause, mutes and snoozes that moved to the new e-mail.
 - In `all` mode the recipients of the morning brief get no separate message on a
   day the brief brings their tasks (see "The shared morning of brief and
   reminder"). In `owner` mode the owner gets both.
@@ -2836,7 +2840,9 @@ converter (see "Answer format").
 - Claim, then send. The person's day (`reminders:<date>:<person id>`) is claimed
   first, then each task by person, issue, kind and due date; for `OVERDUE` and
   `SNOOZE` the day of sending takes the place of the due date. A crash between claim
-  and send loses that person's message of the day and never sends two. A task whose
+  and send loses that person's message of the day and never sends two. Only slots this
+  day itself would claim count as such a crash. An early reminder told the day before
+  is left out, and the other tasks go out. A task whose
   claim cannot be written is left out, counted as a failure and keeps its snooze,
   while the others go out; when no task could be claimed the person is tried again.
 - A refused send releases the claims and is tried again. A connection that broke
@@ -2879,7 +2885,9 @@ A person who got nothing at all in a run (not reachable in private and nothing
 posted for them in the group), a person with a task of another workspace than the
 group's who is not reachable in private, and a register person with a Linear id,
 a task to be told and no e-mail are noted for that day (`reminder-unreached:`, kept
-30 days). The owner's brief ends with `Could not reach: <names>`, in alphabetical
+30 days). So is a person whose message or group post Telegram refused; a later try
+that day takes the note back before it sends, so it stays only when the refusals
+last until 20:00. The owner's brief ends with `Could not reach: <names>`, in alphabetical
 order, from today's run once it has finished or failed, else from yesterday's.
 The line is absent when everybody was reached, and nobody but the register's
 `owner` sees it. An `uncertain` send is not counted as unreached. The logs carry

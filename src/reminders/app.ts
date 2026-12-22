@@ -114,8 +114,9 @@ export function createReminders(deps: RemindersDeps): Reminders {
 
   const users = new LinearUsers(deps.workspaces, clock);
   const composer = new Composer<BotContext>();
-  // In owner mode nobody else's update is looked at.
-  const served = mode === 'owner' ? composer.filter((ctx) => ctx.from?.id === owner) : composer;
+  // In owner mode nobody else is served; without an owner that is nobody at all, since no Telegram id is 0.
+  const only = mode === 'owner' ? (owner ?? 0) : undefined;
+  const served = only === undefined ? composer : composer.filter((ctx) => ctx.from?.id === only);
   served.use(actionsComposer({ ...shared, clock, departments, users, ...(execGate ? { mayUse } : {}) }));
   if (inGroup) served.use(groupCommands({ config: departments, boards, members, logger, details, mayUse, ...gate }));
   served.use(privateComposer({ ...shared, clock, reminderHour, departments, details, mayUse, ...gate }));
@@ -132,7 +133,7 @@ export function createReminders(deps: RemindersDeps): Reminders {
   const newTasks = new NewTaskService({
     ...shared, honks, api, clock, departments, botUsername, ...gate,
     users,
-    ...(mode === 'owner' && owner !== undefined ? { only: owner } : {}),
+    ...(only === undefined ? {} : { only }),
   });
 
   let polling: Promise<unknown> = Promise.resolve();

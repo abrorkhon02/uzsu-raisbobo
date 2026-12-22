@@ -107,7 +107,9 @@ export abstract class PrismaReminderStore implements ReminderStore {
    * already has state, that row stays: it takes the later pause and whatever it does not hold itself.
    */
   protected async moveReminderState(tx: Prisma.TransactionClient, fromEmail: string, toEmail: string): Promise<void> {
-    // The lock holds back a claim, mute or snooze being written for either row until the move is through.
+    // A claim, mute or snooze locks its own table first and then the person row. The move does the same: it waits for
+    // those under way before it holds anything they need, and keeps back the next ones until it is through.
+    await tx.$executeRaw`LOCK TABLE "sent_reminders", "issue_mutes", "snoozes", "seen_issues", "honks" IN SHARE ROW EXCLUSIVE MODE`;
     await tx.$queryRaw`SELECT "id"::text AS "id" FROM "reminder_people" WHERE "email" IN (${fromEmail}, ${toEmail}) ORDER BY "id" FOR UPDATE`;
     const from = await tx.reminderPerson.findUnique({ where: { email: fromEmail } });
     if (from === null) return;

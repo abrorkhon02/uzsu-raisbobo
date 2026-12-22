@@ -9,13 +9,13 @@ import type { Store } from '../store/types';
 import { inMessageOrder, privateReminderText, reminderText, type DueTask } from './copy';
 import { addDays, berlinDate, berlinMinutesOfDay, reminderKindFor } from './dates';
 import { departmentOf, isGroupTask, workspaceOf, type DepartmentEntry, type DepartmentsConfig } from './departments';
-import { reminderDirectory, type Directory, type Recipient } from './directory';
+import { personByTelegramId, reminderDirectory, type Directory, type Recipient } from './directory';
 import { DueReader, groupByAssignee, type DueRead } from './dueReads';
 import type { HonkService } from './honks';
 import { BOARD_ISSUE_LIMIT, isAssignedTo, isOpen, snapshotOf } from './issues';
 import { listKeyboard, reminderKeyboard } from './keyboards';
 import type { ExecGate, Member } from './members';
-import { morningOf, noteUnreached, runKey, takeOver } from './morningBrief';
+import { forgetUnreached, morningOf, noteUnreached, runKey, takeOver } from './morningBrief';
 import { endExpiredPause, isPaused, mentionOf } from './pauses';
 import { sendInGroup, sendPrivately } from './privateSend';
 
@@ -138,6 +138,8 @@ interface Claimed {
   tasks: DueTask[];
   /** Slots an earlier run already holds. */
   taken: number;
+  /** Those of them that only a run of this day can have claimed. */
+  takenToday: number;
   /** Ids of the issues whose claim could not be written. */
   failed: Set<string>;
 }
@@ -240,6 +242,10 @@ export class ReminderService {
         if ((await store.claimJobRun(key, now)) || (await store.retryJobRun(key, now))) await store.finishJobRun(key, now);
         logger.info({ event: 'reminders_start_tomorrow' }, 'first start after the reminder hour: reminders begin tomorrow');
       }
+      // Another mode left yesterday open, or the previous bot did its work: its tasks are not told again.
+      const before = runKey(addDays(berlinDate(now), -1));
+      await store.retryJobRun(before, now);
+      await store.finishJobRun(before, now);
       await store.finishJobRuns([startedKey(mode)], now);
     }
     this.started = true;
@@ -374,6 +380,11 @@ export class ReminderService {
     const { store, api, logger, departments, doneStateName, mayUse } = this.options;
     const { entry, assigneeEmail } = recipient;
     const known = await store.findPersonByEmail(entry.linearEmail);
+    // Asked after the state was read: a card may have moved it to another e-mail since the run read the register.
+    if (await this.emailChanged(entry)) {
+      summary.failures += 1;
+      return;
+    }
     const snoozed = known === null ? [] : await store.listSnoozes(known.id, today);
     const missed = day.yesterdayOpen && (await this.missedYesterday(known?.id, today));
     const regular = issues.flatMap((issue): DueTask[] => {
@@ -387,6 +398,11 @@ export class ReminderService {
     if (access !== 'allowed') {
       if (access === 'denied') summary.withheld += 1;
       else summary.failures += 1;
+      return;
+    }
+    // The access check takes a while, and a row written under an e-mail given up meanwhile would belong to nobody.
+    if (known === null && (await this.emailChanged(entry))) {
+      summary.failures += 1;
       return;
     }
     const person = known ?? (await store.ensurePerson(entry.linearEmail));
@@ -448,6 +464,12 @@ export class ReminderService {
     await store.finishJobRun(key, this.options.clock());
   }
 
+  /** Whether the person's reminder state is no longer kept under the e-mail this run knows. */
+  private async emailChanged(entry: Recipient['entry']): Promise<boolean> {
+    const { store, people } = this.options;
+    return (await personByTelegramId({ store, people }, entry.telegramId))?.linearEmail !== entry.linearEmail;
+  }
+
   /** Whether yesterday's message certainly never went out: its day was not claimed, or the claim was given back. */
   private async missedYesterday(personId: string | undefined, today: string): Promise<boolean> {
     if (personId === undefined) return true;
@@ -463,7 +485,7 @@ export class ReminderService {
 
   /** A task whose claim cannot be written is left out and counted; the person's other tasks still go out. */
   private async claimTasks(member: Member, all: DueTask[], today: string, summary: RunSummary): Promise<Claimed> {
-    const claimed: Claimed = { claims: [], tasks: [], taken: 0, failed: new Set() };
+    const claimed: Claimed = { claims: [], tasks: [], taken: 0, takenToday: 0, failed: new Set() };
     // The ids count up within the message, so its tasks can be read back in their order.
     const base = randomUUID().slice(0, -4);
     for (const [place, task] of all.entries()) {
@@ -471,6 +493,8 @@ export class ReminderService {
         const claim = await this.claimTask(member, task, today, member.entry.telegramId, `${base}${place.toString(16).padStart(4, '0')}`);
         if (claim === null) {
           claimed.taken += 1;
+          // The slot of an early reminder told a day late may be yesterday's; every other slot is dated today.
+          if (task.kind !== 'BEFORE' || reminderKindFor(today, task.issue.dueDate!) === 'BEFORE') claimed.takenToday += 1;
           continue;
         }
         claimed.claims.push(claim.id);
@@ -484,15 +508,15 @@ export class ReminderService {
     return claimed;
   }
 
-  private async deliver(member: Member, { claims, tasks, taken }: Claimed, { today, unread }: PersonDay, fresh: boolean, summary: RunSummary): Promise<Delivery> {
+  private async deliver(member: Member, { claims, tasks, taken, takenToday }: Claimed, { today, unread }: PersonDay, fresh: boolean, summary: RunSummary): Promise<Delivery> {
     const { store, logger, clock, departments } = this.options;
     const { person, entry } = member;
     const release = async (): Promise<void> => {
       for (const id of claims) await store.releaseReminder(id);
     };
     if (tasks.length === 0 && taken === 0) return 'retry';
-    // Slots taken under a fresh day claim are what a crash left behind: a message may be out, so no second one goes.
-    if (tasks.length === 0 || (fresh && taken > 0)) {
+    // Slots of today taken under a fresh day claim are what a crash left behind: a message may be out, so no second one goes.
+    if (tasks.length === 0 || (fresh && takenToday > 0)) {
       await release();
       summary.duplicates += 1;
       return 'done';
@@ -505,6 +529,9 @@ export class ReminderService {
       return 'retry';
     }
 
+    const note = (): Promise<void> => noteUnreached(store, today, person.id, clock()).catch((error: unknown) => logError(logger, error, 'reminder_unreached_failed'));
+    // An earlier try of the day may have noted the person; this one decides anew.
+    if (!fresh) await forgetUnreached(store, today, person.id, clock()).catch((error: unknown) => logError(logger, error, 'reminder_unreached_failed'));
     const only = tasks.length === 1 ? tasks[0]!.issue : undefined;
     const result = await sendPrivately(
       this.options,
@@ -530,6 +557,7 @@ export class ReminderService {
     await release();
     if (result.outcome === 'refused') {
       summary.failures += 1;
+      await note();
       return 'retry';
     }
     const department = departmentOf(departments, entry.linearEmail);
@@ -537,9 +565,10 @@ export class ReminderService {
     const before = summary.posted + summary.uncertain;
     const delivery = department === undefined || inGroup.length === 0 ? 'done' : await this.postInGroup(member, department, inGroup, today, summary);
     // A task that went neither to the person nor to the group: the owner's next brief names them.
-    if (delivery === 'done' && (inGroup.length < tasks.length || summary.posted + summary.uncertain === before)) {
+    if (delivery === 'retry') await note();
+    else if (inGroup.length < tasks.length || summary.posted + summary.uncertain === before) {
       summary.unreached += 1;
-      await noteUnreached(store, today, person.id, clock()).catch((error: unknown) => logError(logger, error, 'reminder_unreached_failed'));
+      await note();
     }
     return delivery;
   }
