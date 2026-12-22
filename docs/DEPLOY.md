@@ -192,28 +192,28 @@ chmod 600 config/departments.json
 ```
 
 - `chatId` must equal `GROUP_CHAT_ID`. RaisBobo stays in the Superheroes group only, and the department topics are in it. A different id stops the start.
-- Each department has `key` (2 to 32 lower-case characters, unique), `name`, `emoji`, `topicId` (the forum topic, unique) and `members`, the Linear emails of its people. A member may be in one department only, and should also be in `config/people.json`: new-task notices go only to people listed there, and a press is matched by the Telegram id in that file.
+- Each department has `key` (2 to 32 lower-case characters, unique), `name`, `emoji`, `topicId` (the forum topic, unique) and `members`, the Linear emails of its people. A member may be in one department only. New-task notices go only to people listed in `config/people.json`; reminders, the buttons, `/pause` and `/resume` use the people register, with that file as the addition for people the register does not hold.
 - Optional variables in `.env`: `DONE_STATE_NAME` (default `In Review`: the Linear state that the Done button moves a task to, matched by name ignoring case, and the board's "In review" section) and `REMINDER_HOUR` (Berlin hour of the daily run, default 9).
 - Linear is read as the union of every configured workspace, by each person's Linear email. Each Linear key must belong to a user with edit-issue and comment rights in every team that gets reminders. Done uses the state of the issue's own team, so every team needs a state named like `DONE_STATE_NAME`, otherwise the press answers with an alert and changes nothing.
 - Rights of the bot in the Superheroes group: administrator with **pin messages** and **delete messages** (the pin of the boards, the deletion of handled, replaced and closed messages, the removal of commands and of short answers). Without the pin right every board poll retries the pin and logs it; without the delete right Telegram refuses and the messages are cut to one line instead.
 - With the access register, the private message goes to anyone who may use RaisBobo right now. The posts in the topics and the new-task notices go only to execs in the reminders group.
 - A person presses Start in a private chat with the bot once. Until then Telegram refuses private messages (403) and the tasks are posted in the topic of their department with an `Open Rais` button; without a department they get nothing and the run counts them as `unreached`.
 
-**First for the owner.** Set `REMINDERS_MODE=owner` and restart RaisBobo before the reminder hour. The Goose keeps running for everybody else in the meantime; the owner hears from both. Leave it for one morning and check the message and the `reminder_run` log line (`sent` 1, `failures` 0).
+**The owner's trial morning.** Set `REMINDERS_MODE=owner` in `.env` and restart RaisBobo before the reminder hour. The Goose keeps running for everybody else; the owner hears from both, and in this mode gets the reminder besides the morning brief. Nothing is posted in the group. When the start falls after the reminder hour, the first message comes the next morning. Check after the hour: the private message, its buttons (`Go through them` on a message with several tasks) and the `reminder_run` log line (`sent` 1, `failures` 0).
 
-**The switch day, in this order, never both at once.** Finish before the reminder hour (`REMINDER_HOUR`, default 9, Berlin time), so that the Goose has not sent that day's reminders and RaisBobo does.
+**The switch to everybody, in this order, never both at once.** Stop the Goose the same morning as RaisBobo starts in `all` mode, before 09:00 Berlin time (or before `REMINDER_HOUR` when it is set otherwise), so that the Goose has not sent that day's reminders and RaisBobo does.
 
 1. Copy `config/departments.json` to RaisBobo, with `chatId` set to `GROUP_CHAT_ID`, and make RaisBobo an administrator of the group with the two rights above. Release RaisBobo (section 2) with its migrations.
 2. Stop the Goose: `pm2 stop uzsu-task-reminder-bot` as `taskreminderbot`, then `pm2 save` so a server restart does not bring it back. Confirm with `pm2 list` that it is stopped.
 3. Set `REMINDERS_MODE=all` in `.env` and restart RaisBobo (section 3). Its first poll records every person's current tasks silently (seeding), so nobody gets a flood of "new task" notices, and posts and pins the boards.
-4. After the reminder hour read the `reminder_run` log line: `sent` and `posted` are the messages, `unreached` got nothing, `failures` is 0 or falls to 0 in a run ten minutes later.
+4. After the reminder hour read the `reminder_run` log line: `sent` and `posted` are the messages, `unreached` got nothing, `briefed` had their tasks in the morning brief, `failures` is 0 or falls to 0 in a run ten minutes later. From the next morning the owner's brief names those not reached in the last run (`Could not reach: ...`). Brief recipients get one message in the morning, not two: the brief, or the reminder when the brief failed or is off.
 5. Check one board and one button press with the people concerned. The Goose's old boards and messages stay in the topics; delete them by hand once.
 
 When the first start in `all` mode falls after the reminder hour, RaisBobo marks the day as done and begins the next morning, so nobody hears twice. This protection works once per mode: on a later switch back to `all` after the hour, the day's reminders go out at once unless that day's run has already finished.
 
 The Goose's state is not imported: its sent reminders, mutes and snoozes stay in its own database (`uzsu_task_reminder`), which RaisBobo never reads. A task that someone had stopped or marked done in the Goose is reminded again under RaisBobo; tell the people concerned.
 
-**The way back.** Set `REMINDERS_MODE=off`, restart RaisBobo and confirm the log line `reminders_off`. Then start the Goose: `pm2 start uzsu-task-reminder-bot` and `pm2 save` as `taskreminderbot`. If RaisBobo has already sent that day's reminders, start the Goose the next morning before the reminder hour, because its start may send the day's reminders again. RaisBobo's reminder tables can stay, and the rest of RaisBobo keeps running.
+**The way back.** Set `REMINDERS_MODE=off`, restart RaisBobo and confirm the log line `reminders_off`; the morning brief keeps running. Then start the Goose: `pm2 start uzsu-task-reminder-bot` and `pm2 save` as `taskreminderbot`. If RaisBobo has already sent that day's reminders, start the Goose the next morning before the reminder hour, because its start may send the day's reminders again. RaisBobo's reminder tables can stay, and the rest of RaisBobo keeps running. Going back from `all` to `owner` works the same way, with the Goose started again for everybody else.
 
 ### Mailboxes
 
@@ -473,7 +473,7 @@ Every schema change is its own folder under `prisma/migrations`, and a migration
 
 - `20261108120000_init`: `pending_actions`, `action_log` and `usage_records`.
 - `20261108130000_interrupted_actions`: the `interrupted` state and outcome and the `claimed_at` column of `pending_actions`.
-- `20261206120000_job_runs`: `job_runs`, the one claim table every scheduled job uses (`brief:<date>:<telegram id>`, `knowledge:<workspace>:<date>`, `mail:<date>@<HH>:<LABEL>`, `reminders:<date>`, `reminders:<date>:<person id>`, `reminders-started:<mode>`, `reminder-intro:<person id>`).
+- `20261206120000_job_runs`: `job_runs`, the one claim table every scheduled job uses (`brief:<date>:<telegram id>`, `knowledge:<workspace>:<date>`, `mail:<date>@<HH>:<LABEL>`, `reminders:<date>`, `reminders:<date>:<person id>`, `reminders-started:<mode>`, `reminder-intro:<person id>`, `brief:<date>:<telegram id>:tasks-open`, `reminder-unreached:<date>:<person id>`).
 - `20261206130000_knowledge_pages`: `knowledge_pages`, the synced Notion pages behind the search index.
 - `20261215180000_knowledge_page_workspace`: adds `workspace` (`VARCHAR(2)`, not null, default `DE`) to `knowledge_pages`; existing rows become `DE`. Run `npx prisma migrate deploy` before the start. Today's `knowledge:<date>` claim of the old release is not reused: after the deploy each workspace claims `knowledge:<workspace>:<date>`, so the Germany sync runs once more that day.
 - `20261206140000_mail`: `mail_cursors`, the last read position per mailbox.

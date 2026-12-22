@@ -108,13 +108,16 @@ answer the recheck is the exec rule in the chat of the question (`execIn`), so
 an exec who asked in a group is rechecked against that group's kind, not only
 against the exec list.
 
-The Goose features follow the same exec rule when the register is on, except for
-the private morning message. A button
-press is accepted only from an exec in the chat the button sits in (a failed
-lookup included) and anyone else gets an empty answer before any Linear read;
-`/pause`, `/resume`, `/tasks` and the other commands, in the group and in
-private chat, work only for an exec, and a non-exec private message goes on to
-the question path. The daily reminder run writes in private to anyone who may use
+The Goose features follow the exec rule when the register is on, except for
+the private morning message, the reminder buttons and `/pause` and `/resume`.
+A button press is accepted from the person whose task it is while they may use
+RaisBobo at all (`useStatus`), in a private chat or in the reminders group.
+Whoever may not use RaisBobo, a failed lookup included, gets an empty answer
+before any Linear read, and Done asks again right before it writes.
+`/pause` and `/resume`, in private and in the group, work for everyone the
+people register knows who may use RaisBobo right now. `/tasks`, `/help` and
+`/board` work only for an exec, and in a private chat anyone else goes on to the
+question path. The daily reminder run writes in private to anyone who may use
 RaisBobo at all right now (`useStatus`, asked past the cache, before any stored
 state is created), because a person reads only their own tasks there. A post in
 the group, and the roster of the new-task notices, keep the exec rule in the
@@ -1711,8 +1714,10 @@ Prisma models (message content only in `ChatMessage` and `SavedFact`, see
   `brief:<date>` row from before per-recipient briefs is still honoured),
   `knowledge:<workspace>:<date>`, `mail:<date>@<HH>:<LABEL>`, `reminders:<date>` (the day's run),
   `reminders:<date>:<person id>` (one person's message of that day),
-  `reminders-started:<mode>` (the first start in a mode, kept for good) or
-  `reminder-intro:<person id>` (the explaining line was sent, kept for good). A key is
+  `reminders-started:<mode>` (the first start in a mode, kept for good),
+  `brief:<date>:<telegram id>:tasks-open` (the brief went out without the tasks),
+  `reminder-unreached:<date>:<person id>` (got nothing in that day's run, kept 30
+  days) or `reminder-intro:<person id>` (the explaining line was sent, kept for good). A key is
   absent, `running`, `failed` or `finished`, and only four transitions exist:
   an insert makes it `running`; one conditional update moves `failed` back to
   `running` (the same-day retry, true for exactly one caller); one update moves
@@ -2025,7 +2030,11 @@ single Linear line when a workspace label names no country); a recipient with no
 entry matches none. Nobody else's issues are ever shown in their place. A failed
 workspace read makes the whole section "could not be read". Overdue issues have a `dueDate` before today (Berlin), due-today
 issues have today's date, and stuck issues are in a `started` state with an
-`updatedAt` more than 7 days old. Teams are sorted by name; overdue and stuck
+`updatedAt` more than 7 days old. Issues due in three days, and those the
+recipient put off until today with Tomorrow (`Back from yesterday`), are listed
+too; an issue appears in one of these date lists only. For the register's `owner`
+the message can end with `Could not reach: <names>` (see "Reminders, notices and
+boards"). Teams are sorted by name; overdue and stuck
 lines are oldest first. A line carries the identifier, the title cut to 60
 characters and, for overdue issues, the days late (for stuck issues, the days
 stuck). A team shows at most 8 lines per section; the rest becomes
@@ -2767,8 +2776,10 @@ converter (see "Answer format").
   person of `config/people.json` whom the register does not hold is added. Two people
   who match one Linear user with the same strength, and a Telegram id known only
   through a username, are left out and counted as `unproven`.
-- The new-task notices, the buttons and the commands know the people of
-  `config/people.json`. A button press is matched by Telegram id only. The mention
+- The buttons, `/pause` and `/resume` find people the same way, register first and
+  `config/people.json` second; a Telegram id known only through a username is not
+  accepted. The new-task notices and `/help` and `/tasks` in private know the people
+  of `config/people.json`. A button press is matched by Telegram id only. The mention
   in the group is a `tg://user?id=` link with the first name.
 - `config/departments.json` has `chatId` (it must equal `GROUP_CHAT_ID`) and
   departments `{ key, name, emoji, topicId, members }`. `members` are Linear
@@ -2794,8 +2805,9 @@ converter (see "Answer format").
   10 minutes. Missed days are not back-filled. The first start ever in a mode, when
   it falls after the reminder hour, marks the day as done without sending, because
   the previous bot has already written to people.
-- In `all` mode the recipients of the morning brief get no separate message: the
-  brief takes its place. In `owner` mode the owner gets both.
+- In `all` mode the recipients of the morning brief get no separate message on a
+  day the brief brings their tasks (see "The shared morning of brief and
+  reminder"). In `owner` mode the owner gets both.
 - Eligible tasks: assigned to the person, with a due date, not completed,
   canceled, trashed or archived, not in the `DONE_STATE_NAME` state (default
   `In Review`, by name, ignoring case) and not muted. Kinds: `BEFORE` (3 days
@@ -2804,7 +2816,7 @@ converter (see "Answer format").
 - One private message per person and day, with sound. One task: its line, link, team
   and date, with the four buttons and `Open in Linear`. Several tasks: the sections
   `Today`, `In 3 days`, `Late` and `Back from yesterday`, at most 15 tasks, then
-  `and N more in Linear`, without buttons. The first message a person ever gets ends
+  `and N more in Linear`, with the one button `Go through them`. The first message a person ever gets ends
   with one line that says why it comes and that `/pause` stops it.
 - Claim, then send. The person's day (`reminders:<date>:<person id>`) is claimed
   first, then each task by person, issue, kind and due date; for `OVERDUE` and
@@ -2821,16 +2833,51 @@ converter (see "Answer format").
   403 of the group itself is not a failure and closes the person's day.
 - The run summary is logged in counts only: `people` (with something due, allowed and
   not paused), `sent`, `posted`, `unreached`, `uncertain`, `duplicates`, `paused`,
-  `withheld`, `waiting`, `unproven`, `failures`.
+  `withheld`, `briefed`, `waiting`, `unproven`, `failures`.
 - A paused person is skipped, and a snooze that falls into a pause is deleted.
+
+### The shared morning of brief and reminder
+
+This applies in `all` mode to the recipients of the morning brief. The brief
+holds their overdue tasks, those due today, those due in three days and those put
+off with Tomorrow, so the reminder stands back when the brief went out.
+
+- Brief sent: the reminder is not sent, the run counts the person as `briefed`,
+  and the snoozes of that day are dropped.
+- Brief being sent, or not yet sent less than 30 minutes after `BRIEF_HOUR`: the
+  reminder waits (`waiting`, and the run is tried again after 10 minutes).
+- Brief failed, withheld or switched off 30 minutes after `BRIEF_HOUR`: the
+  reminder goes out. When it has something to send it first takes the morning, by
+  finishing the recipient's brief claim of the day, so no brief follows it: the
+  other parts of that brief (GitHub, health, mail) are not sent that day. With
+  nothing to send, the brief stays free to come later.
+- Brief sent but its Linear part could not be read, or no Linear user matched: the
+  recipient's `brief:<date>:<telegram id>:tasks-open` row is written and the
+  reminder brings the tasks.
+
+`/brief` on demand writes no claim and does not count.
+
+### Could not reach
+
+A person who got nothing at all in a run (not reachable in private and nothing
+posted for them in the group) is noted for that day (`reminder-unreached:`, kept
+30 days). The owner's brief ends with `Could not reach: <names>`, in alphabetical
+order, from today's run once it has finished or failed, else from yesterday's.
+The line is absent when everybody was reached, and nobody but the register's
+`owner` sees it. An `uncertain` send is not counted as unreached. The logs carry
+counts only.
 
 ### Buttons
 
-Only the person the task is assigned to may press. Anyone else gets
-`Only {first name} can do this.` and nothing changes. The buttons are
+Only the person the task is assigned to may press, and they must be allowed to use
+RaisBobo at that moment; an officer may press on a task of their own. Anyone else
+gets `Only {first name} can do this.` and nothing changes. A press in a chat that
+is neither private nor the reminders group answers that the button is out of date.
+The buttons are
 `✅ Done`, `👍 Got it`, `💤 Tomorrow` and `🔕 Stop for this task`, with callback
 data `d:`, `g:`, `z:`, `m:` and the composite issue id (workspace label, colon,
-Linear id). Each press edits the message to one line and removes the keyboard.
+Linear id). Each press edits the message to one line and removes the keyboard; in a
+message that lists several tasks the next task follows under that line.
 
 - Done moves the issue to the state named `DONE_STATE_NAME` of the issue's own
   team in the issue's own workspace, adds the comment
@@ -2848,6 +2895,20 @@ Linear id). Each press edits the message to one line and removes the keyboard.
   state) with a different due date, including gaining or losing a date. The daily
   run and the 5 minute poll of the new-task notices both check it, so a task reopened
   without a date is reminded again once it gets one. A `STOPPED` mute is never touched.
+
+**Go through them.** A private message that lists several tasks has this one
+button. The same message then shows one task at a time, headed `1 of 3`, with the
+four buttons, `Open in Linear`, `Next` while there are more, and `Back to the
+list` (callback data `w:<place>` and `l:`). The tasks are the reminders delivered in
+that message, read from the database, and the place is in the button, so a restart
+changes nothing. Each task is read from Linear when it comes up. One that is done,
+closed, gone, moved to another date, no longer assigned to the person, stopped or
+put off is skipped with a line that says so (a reassigned task keeps the morning's
+title); at most five such lines show, the rest are counted. After the last one the
+message says `That was the last one.` `Back to the list` shows the tasks still
+open. Only the owner of the message may press. When Linear does not answer, the
+message stays and the press says so; after a press that already took effect, the
+line of that press stays with `Next`. Two presses of one button carry it out once.
 
 ### New-task notices
 
@@ -2898,7 +2959,8 @@ no assignee, or with an assignee in no department, are counted and ignored.
 
 - In the Superheroes group, in any topic: `/pause`, `/resume`, `/tasks`,
   `/board` and `/help`, also as `/cmd@botname`. They act on the sender only. A
-  person not in `people.json` is ignored without an answer. The command message
+  person neither the people register nor `people.json` knows is ignored without an
+  answer, and so is a sender without the right the command needs. The command message
   is deleted at once, and a failed delete is ignored. Answers are silent, in the
   topic of the command, and removed by an in-memory timer: 20 seconds for
   confirmations, the `/board` hint and usage errors, 60 seconds for `/tasks`
@@ -2911,8 +2973,12 @@ no assignee, or with an assignee in no department, are counted and ignored.
 - `/board` refreshes the board of the topic it is sent in and answers nothing
   there. Elsewhere it answers `Use /board in a department topic.`
 - In private: `/tasks` (open tasks, soonest first, at most 15), `/pause`,
-  `/resume` and `/help`. A person not in `people.json` gets
-  `This bot is for UzSU Germany executives only.` for these four commands. Every
+  `/resume` and `/help`. With the access register, `/pause` and `/resume` serve
+  everyone of the people register who may use RaisBobo, and `/tasks` and `/help`
+  execs; anyone else goes on to the question path. A sender these rules let
+  through who is not known gets `This bot is for UzSU Germany executives only.`:
+  for `/pause` and `/resume` somebody neither the people register nor
+  `people.json` knows, for `/tasks` and `/help` somebody not in `people.json`. Every
   other message, and `/start`, stays with RaisBobo's question path.
 - Command menus are synced at startup where they differ. Every exec gets a private
   menu `start, deep, brief (brief recipients only), tasks, whatsnew, help`, with or without

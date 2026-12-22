@@ -102,6 +102,18 @@ describe('private commands with the register (invariant 1)', () => {
     expect(await h.store.listPeople()).toEqual([]);
   });
 
+  it.each(['/pause', '/resume'])('%s from a member who is not in the register reaches member Q&A', async (command) => {
+    const h = await registered();
+    h.tg.setStatus(DE_MEMBERS, TG.stranger.id, 'member');
+    h.model.script(text('A member answer.'));
+
+    await h.send(privateText(TG.stranger, command));
+
+    expect(h.tg.textsTo(TG.stranger.id)).toEqual(['A member answer.']);
+    expect(h.linear.calls).toEqual([]);
+    expect(await h.store.listPeople()).toEqual([]);
+  });
+
   it.each(PRIVATE_COMMANDS)('%s from a stranger gets the greeting, not the polite line', async (command) => {
     const h = await registered();
 

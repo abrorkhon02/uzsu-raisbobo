@@ -87,6 +87,24 @@ describe('reminders', () => {
     expect(await prisma.sentReminder.count()).toBe(1);
   });
 
+  it('lists the reminders of one message of one person in the order of their ids', async () => {
+    const owner = await person('a@example.org');
+    const other = await person('b@example.org');
+    const sent = async (personId: string, id: string, issueId: string, chatId: number, messageId: number): Promise<void> => {
+      await store.claimReminder(reminder(personId, { id, issueId, chatId }));
+      await store.markReminderSent(id, messageId, new Date('2026-10-28T08:00:00Z'));
+    };
+    const id = (place: number): string => `00000000-0000-4000-8000-00000000000${place}`;
+    await sent(owner.id, id(3), 'issue-b', 7001, 900);
+    await sent(owner.id, id(1), 'issue-c', 7001, 900);
+    await sent(owner.id, id(2), 'issue-a', 7001, 900);
+    await sent(owner.id, id(4), 'other-message', 7001, 901);
+    await sent(owner.id, id(5), 'other-chat', 7002, 900);
+    await sent(other.id, id(6), 'other-person', 7001, 900);
+
+    expect((await store.listMessageReminders(owner.id, 7001, 900)).map((row) => row.issueId)).toEqual(['issue-c', 'issue-a', 'issue-b']);
+  });
+
   it('keys a reminder by person, issue, kind and due date', async () => {
     const owner = await person();
     expect(await store.claimReminder(reminder(owner.id))).not.toBeNull();
