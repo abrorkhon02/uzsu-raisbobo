@@ -459,3 +459,26 @@ Decision, names: a register entry with an email or a role no longer follows the 
 Why: each is the reversible option. Decided by: Personal Agent stand-in (D-186).
 Status: Linear and web chat rulings live since 2026-12-22; the names ruling is live with its release.
 Overrules: none.
+
+### D-061 2026-12-22 Rais's reaction shows only the emoji
+
+Decision: the chip of a reaction Rais puts on a person's message in the web chat shows the emoji without his name. The name stays in the label a screen reader reads.
+Why: owner, 2026-12-22, "if rais sends an emoji, no need to show that it was from him, there's no one else there".
+Status: live with its release.
+Overrules: the chip drawn on the board for D-058.
+
+### D-062 2026-12-22 More file types, read as text
+
+Decision: Rais also reads TXT, MD, CSV, TSV, LOG and RTF; XLSX, DOCX and PPTX; ODT, ODS and ODP; JSON, XML, YAML, HTML, ICS, VCF and EML; and HEIC photos, converted to JPEG. This holds in Telegram and in the web chat. Google Docs, Sheets and Slides stay readable by link. Refused: the old DOC, XLS and PPT, Apple's Pages, Numbers and Keynote (the person is asked for a PDF or the newer format), Office files with macros, archives, programs, scripts, and key or `.env` files.
+Safety: the kind is decided from the content, not from the name alone. Only text is taken out; formulas, macros and links never run, and nothing outside the file is loaded. Limits on size and unpacking stop files built to exhaust the server. The file is not stored.
+Limit: charts, pictures and layout inside Office files are not read; a PDF is better for those.
+Why: owner, 2026-12-22, "allow all safe and sanitizable files including txt, sheets, gdocs, xlsx, csv etc", and "approved, go" to the list and the safety rules.
+Status: approved, in build. Voice, audio and video in the web chat are a later step.
+Overrules: the file kinds of D-056 and D-059.
+
+### D-063 2026-12-22 Group rollout after beta, no recorder for now
+
+Decision: Rais joins the remaining groups after beta testing. The group post that asks existing members to fill in the form is not sent yet. No meeting recorder is rented or built.
+Why: owner, 2026-12-22, "let's get out of beta testing first", "not yet" and "hm, no".
+Status: active.
+Overrules: the meeting recorder step of D-051.
