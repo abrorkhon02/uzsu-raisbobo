@@ -65,6 +65,11 @@ function pictureOf(file: { file_id: string; file_size?: number } | undefined): P
   return file === undefined ? undefined : { fileId: file.file_id, size: file.file_size };
 }
 
+/** A sticker's emoji; an empty one counts as none. */
+function stickerEmoji(sticker: { emoji?: string }): string | undefined {
+  return sticker.emoji?.trim() || undefined;
+}
+
 /**
  * The file of a message: a GIF's or sticker's still picture, the largest photo size within the image limit (the
  * smallest one when none fits, so the limit refuses it), an image or PDF
@@ -77,7 +82,7 @@ export function candidateOf(message: FileBearer): Candidate | null {
   if (sticker !== undefined) {
     // An animated or video sticker is not an image the model reads; its thumbnail is.
     const moving = sticker.is_animated || sticker.is_video;
-    return { kind: 'sticker', emoji: sticker.emoji, picture: pictureOf(moving ? sticker.thumbnail : sticker) };
+    return { kind: 'sticker', emoji: stickerEmoji(sticker), picture: pictureOf(moving ? sticker.thumbnail : sticker) };
   }
   const photo = message.photo;
   if (photo !== undefined && photo.length > 0) {
@@ -152,7 +157,10 @@ function markerOf(message: Message): string | undefined {
     return VOICE_MARKER;
   }
   if (message.animation !== undefined) return '[GIF]';
-  if (message.sticker !== undefined) return message.sticker.emoji === undefined ? '[sticker]' : `[sticker ${message.sticker.emoji}]`;
+  if (message.sticker !== undefined) {
+    const emoji = stickerEmoji(message.sticker);
+    return emoji === undefined ? '[sticker]' : `[sticker ${emoji}]`;
+  }
   if (message.photo !== undefined && message.photo.length > 0) return '[photo]';
   const document = message.document;
   if (document === undefined) return undefined;
@@ -260,6 +268,26 @@ export function totalBytesRefusal(total: number, deps: Pick<PrepareDeps, 'logger
 }
 
 /**
+ * A file's bytes, fetched only while every size Telegram reports and the length
+ * itself stay within the limit: `over` is the size that broke it. A failed
+ * download is logged.
+ */
+async function downloadWithin(fileId: string, limit: number, deps: PrepareDeps): Promise<{ bytes: Uint8Array } | { over: number } | { failed: true }> {
+  let bytes: Uint8Array;
+  try {
+    const info = await deps.api.getFile(fileId);
+    if (info.file_size !== undefined && info.file_size > limit) return { over: info.file_size };
+    if (info.file_path === undefined) throw new Error('getFile returned no path');
+    bytes = await deps.fetchFile(info.file_path, limit);
+  } catch (error) {
+    if (error instanceof DownloadTooLarge) return { over: limit + 1 };
+    logError(deps.logger, error, 'file_download_failed');
+    return { failed: true };
+  }
+  return bytes.byteLength > limit ? { over: bytes.byteLength } : { bytes };
+}
+
+/**
  * Checks the limits, downloads the file and checks them again on the real
  * bytes. Logs carry the kind, size and pages only, never a name or a caption.
  */
@@ -270,21 +298,11 @@ export async function prepareFile(candidate: Exclude<Candidate, Still>, tier: 'e
   // The precheck refuses an unsupported file; this narrows the type for the rest.
   if (candidate.kind === 'unsupported') throw new Error('unsupported file reached download');
   const limit = candidate.kind === 'image' ? MAX_IMAGE_BYTES : MAX_PDF_BYTES;
-  const tooBig = (bytes: number): Prepared => tooBigLine(candidate.kind, bytes, deps);
 
-  let bytes: Uint8Array;
-  try {
-    const info = await deps.api.getFile(candidate.fileId);
-    if (info.file_size !== undefined && info.file_size > limit) return tooBig(info.file_size);
-    if (info.file_path === undefined) throw new Error('getFile returned no path');
-    bytes = await deps.fetchFile(info.file_path, limit);
-  } catch (error) {
-    if (error instanceof DownloadTooLarge) return tooBig(limit + 1);
-    logError(logger, error, 'file_download_failed');
-    return { line: line('fileFailed', pick) };
-  }
-  if (bytes.byteLength > limit) return tooBig(bytes.byteLength);
-  if (bytes.byteLength === 0) return { line: line('fileFailed', pick) };
+  const download = await downloadWithin(candidate.fileId, limit, deps);
+  if ('over' in download) return tooBigLine(candidate.kind, download.over, deps);
+  if ('failed' in download || download.bytes.byteLength === 0) return { line: line('fileFailed', pick) };
+  const { bytes } = download;
 
   if (candidate.kind === 'image') {
     logger.info({ event: 'file_read', kind: 'image', bytes: bytes.byteLength }, 'file read');
@@ -320,18 +338,10 @@ export async function prepareStill(still: Still, deps: PrepareDeps): Promise<{ f
   };
   if (picture.size !== undefined && picture.size > MAX_IMAGE_BYTES) return refused('size', picture.size);
 
-  let bytes: Uint8Array;
-  try {
-    const info = await deps.api.getFile(picture.fileId);
-    if (info.file_size !== undefined && info.file_size > MAX_IMAGE_BYTES) return refused('size', info.file_size);
-    if (info.file_path === undefined) throw new Error('getFile returned no path');
-    bytes = await deps.fetchFile(info.file_path, MAX_IMAGE_BYTES);
-  } catch (error) {
-    if (error instanceof DownloadTooLarge) return refused('size', MAX_IMAGE_BYTES + 1);
-    logError(logger, error, 'file_download_failed');
-    return null;
-  }
-  if (bytes.byteLength > MAX_IMAGE_BYTES) return refused('size', bytes.byteLength);
+  const download = await downloadWithin(picture.fileId, MAX_IMAGE_BYTES, deps);
+  if ('over' in download) return refused('size', download.over);
+  if ('failed' in download) return null;
+  const { bytes } = download;
   // A wrong media type makes the model API refuse the whole turn.
   const mediaType = imageTypeOf(bytes);
   if (mediaType === null) return refused('format', bytes.byteLength);

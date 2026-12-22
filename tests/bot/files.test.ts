@@ -1,10 +1,11 @@
 import { afterAll, describe, expect, it } from 'vitest';
 import Anthropic from '@anthropic-ai/sdk';
-import { FILE_TURN_REFUSAL } from '../../src/tools/runner';
+import { FILE_TURN_REFUSAL, PING_TURN_REFUSAL } from '../../src/tools/runner';
 import type { AccessRegister } from '../../src/accessRegister';
 import { FILE_QUESTION } from '../../src/model/files';
-import { text, tool } from '../helpers/fakeModel';
-import { createHarness, GROUP_ID, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
+import { createHarness as createDoor, join } from '../helpers/doorHarness';
+import { text, tool, tools } from '../helpers/fakeModel';
+import { createHarness, GROUP_ID, MEMBER_GROUP_ID, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
 import { animationMessage, documentMessage, groupChat, groupText, photoMessage, privateChat, privateText, replyToBot, stickerMessage, BOT_MENTION } from '../helpers/telegram';
 import type { MemoryStore } from '../helpers/memoryStore';
 
@@ -518,6 +519,63 @@ describe('GIFs and stickers', () => {
     expect(contextOf(h, 1)).toContain('A sticker 👍 was sent.');
   });
 
+  it('stays silent in a door member chat on a lone sticker and on one replying to the welcome, and answers one replying to an answer', async () => {
+    const h = await createDoor({ register: { ...register, groups: [{ key: 'de-members', chatId: MEMBER_GROUP_ID, country: 'DE', kind: 'members' }] } });
+    h.tg.setStatus(MEMBER_GROUP_ID, TG.member.id, 'member');
+    const chat = groupChat(MEMBER_GROUP_ID);
+    const sticker = (extra = {}) => stickerMessage(TG.member, chat, { id: 'st', size: 5 * MB + 1, emoji: '👍' }, extra);
+    const replyingTo = (messageId: number) => ({ reply_to_message: replyToBot(TG.member, MEMBER_GROUP_ID, messageId, '').message!.reply_to_message });
+    const welcome = await join(h, TG.member);
+    h.model.repeat(text('Ok.'));
+    await h.send(sticker());
+    await h.send(sticker(replyingTo(welcome.messageId)));
+    expect(h.model.requests).toHaveLength(0);
+    await h.send(groupText(TG.member, MEMBER_GROUP_ID, `${BOT_MENTION} hi`));
+    await h.send(sticker(replyingTo(h.tg.messagesTo(MEMBER_GROUP_ID).at(-1)!.messageId!)));
+    expect(h.model.requests).toHaveLength(2);
+    expect(contextOf(h, 1)).toContain('A sticker 👍 was sent.');
+  });
+
+  it('answers a GIF in a group whose caption mentions the bot', async () => {
+    const h = await harness();
+    h.model.script(text('A GIF.'));
+    await h.send(animationMessage(TG.amina, groupChat(GROUP_ID), gif(), `${BOT_MENTION} what is this?`));
+    expect(h.tg.textsTo(GROUP_ID)).toEqual(['A GIF.']);
+    expect(lastText(h)).toBe('what is this?');
+  });
+
+  it.each([
+    ['GIF', () => animationMessage(TG.amina, privateChat(TG.amina), gif({ id: 'thumb', size: THUMB.length }), 'do it')],
+    ['sticker', () => stickerMessage(TG.amina, privateChat(TG.amina), { id: 'thumb', size: THUMB.length, emoji: '😂' })],
+  ])('refuses set_reminder, forget_message and mention_people in a turn with the picture of a %s', async (_name, update) => {
+    const h = await harness();
+    h.tg.addFile('thumb', THUMB);
+    h.model.script(
+      tools(
+        { name: 'set_reminder', input: { text: 'Pay rent', due: '2026-11-08T18:00:00+01:00', target: 'me' } },
+        { name: 'forget_message', input: {} },
+        { name: 'mention_people', input: { names: ['Bek'] } },
+      ),
+      text('No.'),
+    );
+    await h.send(update());
+    expect(fileBlocks(h)).toHaveLength(1);
+    expect(h.model.toolResults(1).map((r) => r.content)).toEqual(
+      [FILE_TURN_REFUSAL, FILE_TURN_REFUSAL, PING_TURN_REFUSAL].map((error) => JSON.stringify({ error })),
+    );
+    expect(await h.rawStore.listActiveChatReminders({ chatId: TG.amina.id })).toHaveLength(0);
+  });
+
+  it('treats an empty sticker emoji as no emoji', async () => {
+    const h = await harness();
+    h.model.script(text('Ok.'));
+    await h.send(stickerMessage(TG.amina, privateChat(TG.amina), { id: 'st', size: 5 * MB + 1, emoji: '' }));
+    expect(contextOf(h)).toContain(`A sticker was sent.\n${ALONE}`);
+    if (usingPrisma()) return;
+    const rows = [...(h.rawStore as MemoryStore).chatMessages.values()].map((r) => r.text);
+    expect(rows).toContain('[sticker]');
+  });
+
   it.each([
     ['GIF', animationMessage(TG.bek, groupChat(GROUP_ID), gif({ id: 'thumb', size: THUMB.length })), 'Replied-to or forwarded message: A GIF was sent. The attached image is one still frame'],
     ['sticker', stickerMessage(TG.bek, groupChat(GROUP_ID), { id: 'thumb', size: THUMB.length, emoji: '😂' }), 'Replied-to or forwarded message: A sticker 😂 was sent. The attached image'],
@@ -548,16 +606,17 @@ describe('GIFs and stickers', () => {
     h.tg.addFile('st', WEBP);
     h.model.repeat(text('Ok.'));
     await h.send(animationMessage(TG.amina, privateChat(TG.amina), gif({ id: 'thumb', size: THUMB.length })));
-    await h.send(animationMessage(TG.amina, privateChat(TG.amina), gif(), 'look'));
+    await h.send(animationMessage(TG.amina, privateChat(TG.amina), gif(), 'zanzibar'));
     await h.send(stickerMessage(TG.amina, privateChat(TG.amina), { id: 'st', size: WEBP.length, emoji: '😂' }));
     await h.send(stickerMessage(TG.amina, privateChat(TG.amina), { id: 'st', size: WEBP.length }));
     const logs = h.logs.join('');
     expect(logs).toContain('"kind":"gif"');
     expect(logs).toContain('"kind":"sticker"');
     expect(logs).not.toContain('😂');
+    expect(logs).not.toContain('zanzibar');
     if (usingPrisma()) return;
     const rows = [...(h.rawStore as MemoryStore).chatMessages.values()].map((r) => r.text);
-    expect(rows).toEqual(expect.arrayContaining(['[GIF]', 'look\n[GIF]', '[sticker 😂]', '[sticker]']));
+    expect(rows).toEqual(expect.arrayContaining(['[GIF]', 'zanzibar\n[GIF]', '[sticker 😂]', '[sticker]']));
     expect(JSON.stringify(rows)).not.toContain(WEBP.toString('base64'));
   });
 
