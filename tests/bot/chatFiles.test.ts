@@ -12,6 +12,7 @@ import { post, signed, startChatServer, type ChatServerOptions, type Started } f
 import { FILE_TURN_REFUSAL } from '../../src/tools/runner';
 import { text, tool } from '../helpers/fakeModel';
 import { GROUP_ID, testPrisma, TG, usingPrisma } from '../helpers/harness';
+import { padded as paddedHeic, shownIn, SMALL_HEIC } from '../helpers/heicFiles';
 import { docx, paragraph, xlsx } from '../helpers/officeFiles';
 
 afterAll(async () => {
@@ -54,8 +55,15 @@ const HIDDEN_PAGES = Buffer.from('%PDF-1.5\n/ObjStm\n%%EOF', 'latin1');
 
 let server: Started | null = null;
 
+/** Reads that hold the file reader; each is given up after its test, a failed one too, so no later test waits for it. */
+const readsAhead: Array<{ giveUp: AbortController; read: Promise<unknown> }> = [];
+
 afterEach(async () => {
   vi.useRealTimers();
+  for (const { giveUp, read } of readsAhead.splice(0)) {
+    giveUp.abort();
+    await read;
+  }
   await server?.close();
   server = null;
 });
@@ -172,9 +180,15 @@ async function arriving(started: Started, userId: number, fileId = newFileId()):
   return socket;
 }
 
+/**
+ * Frees what nothing refers to any more, so it leaves the count of held memory. The buffers a collection frees are
+ * released by a background thread after it has returned, late on a slow machine; the second one first waits for that.
+ */
 function collectGarbage(): void {
   setFlagsFromString('--expose-gc');
-  (runInNewContext('gc') as () => void)();
+  const collect = runInNewContext('gc') as () => void;
+  collect();
+  collect();
 }
 
 describe('uploading a file', () => {
@@ -196,6 +210,27 @@ describe('uploading a file', () => {
     const res = await upload(await start(), MEMBER, PNG, 'report.pdf');
 
     expect(JSON.parse(res.body)).toMatchObject({ kind: 'image', name: 'report.pdf', bytes: 22 });
+  });
+
+  it('shows the model a HEIC photo as a JPEG and answers and logs what it was', async () => {
+    const started = await start();
+    started.h.model.script(text('Four fields.'));
+
+    const res = await upload(started, MEMBER, SMALL_HEIC, 'holiday.heic');
+    const { fileId, ...body } = JSON.parse(res.body) as { fileId: string };
+    await send(started, MEMBER, 'What is it?', [fileId]);
+
+    expect(body).toEqual({ kind: 'image', name: 'holiday.heic', bytes: 669, format: 'HEIC' });
+    expect(filesSeen(started).map(([type, bytes]) => [type, shownIn(bytes)])).toEqual([['image/jpeg', { width: 96, height: 64, quarters: ['red', 'green', 'blue', 'white'] }]]);
+    const lines = started.h.logs.filter((line) => line.includes('"bytes":669')).map((line) => JSON.parse(line) as object);
+    expect(lines).toEqual([expect.objectContaining({ kind: 'image', format: 'HEIC', bytes: 669, pixels: 6144, status: 200 })]);
+    expect(started.h.logs.join('')).not.toContain('holiday');
+  });
+
+  it('takes a HEIC photo of exactly 20 MB, four times what another image may have', async () => {
+    const res = await upload(await start(), MEMBER, paddedHeic(SMALL_HEIC, 20 * MB), 'photo.heic');
+
+    expect(JSON.parse(res.body)).toMatchObject({ kind: 'image', format: 'HEIC', bytes: 20_971_520 });
   });
 
   it('refuses bytes that are not what the name of an image says', async () => {
@@ -404,6 +439,33 @@ describe('files waiting in memory', () => {
     expect(outcome(await upload(started, MEMBER, Buffer.from('x')))).toEqual([422, { state: 'file_refused', reason: 'size', limit: 20971520, bytes: 20971521 }]);
   });
 
+  it('needs 2 MB of a person’s 20 for a small HEIC photo, as its JPEG may grow to that, and keeps only what the photo takes', async () => {
+    const started = await start();
+    await uploaded(started, MEMBER, padded(pdf(1), 18 * MB));
+    await uploaded(started, MEMBER, paddedHeic(SMALL_HEIC, MB));
+
+    // Its JPEG is smaller than the photo of 1 MB, so 1 MB of the 20 is left.
+    expect((await upload(started, MEMBER, padded(pdf(1), MB))).status).toBe(200);
+  });
+
+  it('refuses a small HEIC photo when one byte of the 2 MB for its JPEG is missing', async () => {
+    const started = await start();
+    await uploaded(started, MEMBER, padded(pdf(1), 18 * MB + 1));
+
+    expect(outcome(await upload(started, MEMBER, SMALL_HEIC))).toEqual([422, { state: 'file_refused', reason: 'size', limit: 20971520, bytes: 20971521 }]);
+  });
+
+  it('answers busy to a small HEIC photo when everyone’s 80 MB have less than 2 MB left', async () => {
+    const started = await start();
+    for (const userId of CROWD.slice(1)) await uploaded(started, userId, FULL);
+    await uploaded(started, CROWD[0]!, padded(pdf(1), 18 * MB));
+    await uploaded(started, MEMBER, SMALL_HEIC);
+
+    // The JPEG that is kept leaves less than 2 MB.
+    expect(outcome(await upload(started, MEMBER, SMALL_HEIC))).toEqual([503, { state: 'busy' }]);
+    expect((await upload(started, MEMBER, PNG)).status).toBe(200);
+  });
+
   it('answers busy once everyone together holds 80 MB, and takes files again when those are gone', async () => {
     const started = await start();
     for (const userId of CROWD) await uploaded(started, userId, padded(pdf(1), 20 * MB));
@@ -508,6 +570,7 @@ describe('files read into text, waiting in memory', () => {
     const controller = new AbortController();
     const ahead = readFileText(ENDLESS, { person: OUTSIDER, signal: controller.signal, timeoutMs: 60_000 });
     const release = (): void => controller.abort();
+    readsAhead.push({ giveUp: controller, read: ahead });
     const body = Readable.from((function* () {
       for (let sent = 0; sent < 20; sent += 1) yield Buffer.alloc(MB, 'a,b\n');
     })());
@@ -535,6 +598,16 @@ describe('files read into text, waiting in memory', () => {
     expect(waiting.reserve(waiting.open(MEMBER, newFileId(), null)!, 20 * MB)).toBe(null);
   });
 
+  it('count a converted photo with the size of its JPEG when that is larger than what was sent', () => {
+    const waiting = new WaitingFiles(() => 0);
+    const photo = waiting.open(MEMBER, newFileId(), null)!;
+    waiting.reserve(photo, 2 * MB);
+    waiting.fill(photo, { kind: 'image', name: 'IMG_0001.HEIC', mediaType: 'image/jpeg', bytes: Buffer.alloc(3000) }, 1000);
+
+    expect(waiting.reserve(waiting.open(MEMBER, newFileId(), null)!, 20 * MB - 2999)).toEqual({ reason: 'size', limit: 20971520, bytes: 20971521 });
+    expect(waiting.reserve(waiting.open(MEMBER, newFileId(), null)!, 20 * MB - 3000)).toBe(null);
+  });
+
   it('leave the memory when they are given up while they wait to be read', async () => {
     const held = (): number => {
       collectGarbage();
@@ -543,7 +616,7 @@ describe('files read into text, waiting in memory', () => {
     const waiting = new WaitingFiles(() => 0);
     const fileId = newFileId();
     const before = held();
-    const { upload, ahead, release } = await queued(waiting, fileId);
+    const { upload, ahead } = await queued(waiting, fileId);
     let isAheadRead = false;
     void ahead.then(() => (isAheadRead = true));
 
@@ -553,8 +626,6 @@ describe('files read into text, waiting in memory', () => {
     const after = held();
     expect(isAheadRead).toBe(false);
     expect(after - before).toBeLessThan(10 * MB);
-    release();
-    await ahead;
   });
 });
 
@@ -1052,7 +1123,7 @@ describe('the upload on the wire', () => {
     h.model.script(text('A plan.'));
     await send(started, MEMBER, 'read it', [fileId]);
     const pageId = await uploaded(started, MEMBER, Buffer.from('<p>Anna</p>'), 'salaries.html');
-    await upload(started, MEMBER, Buffer.from('x'), 'salaries.heic');
+    await upload(started, MEMBER, Buffer.from('x'), 'salaries.avif');
     await upload(started, MEMBER, Buffer.from('x'), 'salaries.pem');
 
     const lines = h.logs.join('');

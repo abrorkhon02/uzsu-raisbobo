@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FakeDocument, FakeElement, fire } from '../helpers/fakeDom';
+import { stubPageWindow } from '../helpers/miniApp';
 
 // The real chat module booted from its shell on the fake DOM and driven the way a reader does: fetch is stubbed per
 // route, timers are fake and the clock only moves when a test moves it.
@@ -92,7 +93,7 @@ async function mountChat(options: MountOptions = {}): Promise<Mounted> {
 
   const reduced = options.reduced === true;
   vi.stubGlobal('document', doc);
-  vi.stubGlobal('window', globalThis);
+  stubPageWindow();
   vi.stubGlobal('location', { hash: '', assign() {}, replace() {} });
   vi.stubGlobal('Element', FakeElement);
   vi.stubGlobal('HTMLElement', FakeElement);
@@ -106,8 +107,6 @@ async function mountChat(options: MountOptions = {}): Promise<Mounted> {
   vi.stubGlobal('getComputedStyle', () => ({ maxHeight: '144px' }));
   // Frames and the frame clock run on the fake timers, so a test moves them with the rest of the time.
   vi.stubGlobal('performance', { now: () => Date.now() });
-  vi.stubGlobal('requestAnimationFrame', (run: (at: number) => void) => setTimeout(() => run(Date.now()), 16));
-  vi.stubGlobal('cancelAnimationFrame', (frame: ReturnType<typeof setTimeout>) => clearTimeout(frame));
   vi.stubGlobal('navigator', {
     language: 'en-US',
     clipboard: options.clipboard === false ? undefined : { writeText: () => Promise.resolve() },

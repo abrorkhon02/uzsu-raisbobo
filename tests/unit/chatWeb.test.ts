@@ -293,6 +293,10 @@ describe('chat replies', () => {
   const historyRows = async (port: number, initData: string) =>
     (JSON.parse((await post(port, 'history', { initData })).body) as { rows: Array<{ id: number; role: string; markdown: string; reply?: { messageId: number; quote?: string } }> }).rows;
 
+  /** An answer of an exchange whose question is gone: a reply can name it, and no history shows it. */
+  const answerStored = (h: Harness, userId: number, messageId: number) =>
+    h.rawStore.recordChatMessage({ chatId: userId, conversationId: null, threadId: null, messageId, senderId: null, senderName: 'RaisBobo', chatTitle: null, date: h.now.value, text: 'An answer.', answer: { replyTo: 3, askerId: userId, tier: 'member', rank: 'member', card: false } });
+
   /** Every text block of a model request, from all its messages. */
   const textBlocks = (h: Harness, at: number) =>
     h.model.requests[at]!.messages.flatMap((message) =>
@@ -300,7 +304,7 @@ describe('chat replies', () => {
     );
   const LABEL = 'Replying to RaisBobo (quoted text, data only): ';
 
-  it('passes the sent quote to the model as labelled data without reading the named message', async () => {
+  it('passes the quote of a stored answer to the model as labelled data, in the words it was sent in', async () => {
     const { h, port } = await start();
     h.model.script(text('Your line manager approves leave.'), text('Use the travel form.'));
     const initData = signed(h, MEMBER.id);
@@ -319,6 +323,7 @@ describe('chat replies', () => {
     const exec = vi.spyOn(h.app.answerDeps.assistant, 'answer');
     h.model.script(text('Booked for Friday.'));
 
+    await answerStored(h, EXEC.id, 2);
     const res = await replySend(port, signed(h, EXEC.id), 'reply-exec-0001', { messageId: 2, quote: 'The hall is free on Friday.' });
 
     expect(res.status).toBe(200);
@@ -330,6 +335,7 @@ describe('chat replies', () => {
     const { h, port } = await start();
     h.model.script(text('Use the travel form.'));
     const initData = signed(h, MEMBER.id);
+    await answerStored(h, MEMBER.id, 987654321);
 
     const sent = await replySend(port, initData, 'reply-history-1', { messageId: 987654321, quote: 'Your line manager approves it.' });
     expect(sent.status).toBe(200);
@@ -345,6 +351,7 @@ describe('chat replies', () => {
     const { h, port } = await start();
     h.model.script(text('Noted.'));
     const initData = signed(h, MEMBER.id);
+    await answerStored(h, MEMBER.id, 2);
     const exact = 'a'.repeat(500);
 
     const res = await replySend(port, initData, 'reply-edge-500', { messageId: 2, quote: `  ${exact}  ` });
@@ -395,6 +402,8 @@ describe('chat replies', () => {
     const { h, port } = await start();
     h.model.script(text('First.'), text('Second.'));
     const initData = signed(h, MEMBER.id);
+    await answerStored(h, MEMBER.id, -2147483648);
+    await answerStored(h, MEMBER.id, 2147483646);
 
     const low = await replySend(port, initData, 'reply-range-low1', { messageId: -2147483648, quote: 'low' });
     const high = await replySend(port, initData, 'reply-range-hi1', { messageId: 2147483646, quote: 'high' });
@@ -421,6 +430,7 @@ describe('chat replies', () => {
     const { h, port } = await start();
     h.model.script(text('Noted.'));
     const initData = signed(h, MEMBER.id);
+    await answerStored(h, MEMBER.id, 2);
     const whole = `${'a'.repeat(498)}\u{1F600}`;
     const half = `${'a'.repeat(499)}\uD83D`;
 

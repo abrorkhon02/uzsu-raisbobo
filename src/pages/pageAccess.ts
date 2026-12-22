@@ -1,17 +1,21 @@
 import { TIER_RANK, type Access, type LookupLog } from '../access';
-import type { AnswerPage, PageTier } from '../store/types';
+import type { AnswerPage, PageOrigin, PageTier } from '../store/types';
 import type { SourceReads } from '../memory/memoryAccess';
 import { pageExpired } from './answerPages';
 
 /** What a stored answer page needs to decide who may open it. */
-export interface PageGate {
+export type PageGate = PageOrigin & {
   chatId: number;
   askerId: number;
   requiredTier: PageTier;
   /** Created by Post to chat: the page opens for its group, not only its asker. */
   posted: boolean;
-  /** The chats whose files the answer was drawn from. */
-  sourceChatIds?: readonly number[];
+};
+
+/** The checks of the chats a page was drawn from. */
+export interface PageReads extends SourceReads {
+  /** Whether this person may summarise every one of these chats right now, on fresh lookups. */
+  summarisesAll(personId: number, chatIds: readonly number[], log?: LookupLog): Promise<boolean>;
 }
 
 /**
@@ -22,24 +26,25 @@ export interface PageGate {
  * it was posted there with Post to chat, then for any current member of that
  * group holding, under the one access rule, at least its tier. A page drawn from
  * files of chats opens, besides, only while this reader may read all of those
- * chats (`reads`; without it such a page never opens). Any failure denies.
+ * chats (`reads`; without it such a page never opens). A summary page opens only for its asker, while they may
+ * summarise every chat it names; reading those chats is not enough. Any failure denies.
  */
-export async function mayOpenPage(access: Access, userId: number, page: PageGate, reads?: SourceReads): Promise<boolean> {
+export async function mayOpenPage(access: Access, userId: number, page: PageGate, reads?: PageReads): Promise<boolean> {
   return (await judgePage(access, userId, page, reads)) === 'open';
 }
 
 /** The rule of `mayOpenPage`, a refusal told apart by whether every lookup behind it was answered (`closed`) or one failed (`unknown`). */
-async function judgePage(access: Access, userId: number, page: PageGate, reads?: SourceReads): Promise<'open' | 'closed' | 'unknown'> {
+async function judgePage(access: Access, userId: number, page: PageGate, reads?: PageReads): Promise<'open' | 'closed' | 'unknown'> {
   const log: LookupLog = { failed: false };
   try {
-    if (await opens(access, userId, page, reads, log)) return 'open';
+    if (await (page.kind === 'summary' ? opensSummary(access, userId, page, reads, log) : opens(access, userId, page, reads, log))) return 'open';
     return log.failed ? 'unknown' : 'closed';
   } catch {
     return 'unknown';
   }
 }
 
-async function opens(access: Access, userId: number, page: PageGate, reads: SourceReads | undefined, log: LookupLog): Promise<boolean> {
+async function opens(access: Access, userId: number, page: PageGate, reads: PageReads | undefined, log: LookupLog): Promise<boolean> {
   const sources = page.sourceChatIds ?? [];
   if (sources.length > 0 && !(reads !== undefined && (await reads.readsAll(userId, page.requiredTier, sources, log)))) return false;
   if (page.chatId > 0) {
@@ -50,6 +55,27 @@ async function opens(access: Access, userId: number, page: PageGate, reads: Sour
   if (!(await access.inGroup(userId, page.chatId, { fresh: true, log }))) return false;
   const tier = await access.tier(userId, { chatId: page.chatId, fresh: true, log });
   return TIER_RANK[tier.kind] >= TIER_RANK[page.requiredTier];
+}
+
+/**
+ * The rule of a summary page, on fresh lookups that prove what they allow: the asker themselves, the scope of every chat
+ * the page names, and the page's rank where the page was made. A page that names no chat never opens. One of the two
+ * proven gone closes the page, whatever failed for the other.
+ */
+async function opensSummary(access: Access, userId: number, page: PageGate & { kind: 'summary' }, reads: PageReads | undefined, log: LookupLog): Promise<boolean> {
+  const sources = page.sourceChatIds;
+  if (reads === undefined || sources.length === 0 || page.posted || userId !== page.askerId) return false;
+  const scope: LookupLog = { failed: false };
+  const rank: LookupLog = { failed: false };
+  const [scoped, standing] = await Promise.all([reads.summarisesAll(userId, sources, scope), holdsRankIn(access, userId, page, rank)]);
+  log.failed = (scoped || scope.failed) && (standing || rank.failed);
+  return scoped && standing;
+}
+
+/** Whether fresh lookups prove the page's rank in the chat it was made in: the asker's private chat, or a group they are in. */
+async function holdsRankIn(access: Access, userId: number, page: PageGate, log: LookupLog): Promise<boolean> {
+  if (page.chatId > 0) return page.chatId === userId && (await access.provesRank(userId, page.requiredTier, new Map(), log));
+  return TIER_RANK[(await access.admitTurn(userId, page.chatId, undefined, log)).kind] >= TIER_RANK[page.requiredTier];
 }
 
 /** What opening one stored answer page found: missing, past its end, not open to this reader, or open. */
@@ -71,7 +97,7 @@ export async function openAnswerPage(
   userId: number,
   id: string,
   now: () => Date,
-  reads?: SourceReads,
+  reads?: PageReads,
 ): Promise<PageOpening> {
   const page = await store.getAnswerPage(id, userId);
   if (page === null) return { kind: 'missing' };

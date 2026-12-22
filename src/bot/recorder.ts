@@ -1,6 +1,7 @@
 import type { Message } from 'grammy/types';
 import type { Middleware } from 'grammy';
 import type { ChatMemory } from '../memory/chatMemory';
+import { isForwardedSummary, SUMMARY_FORWARD_MARKER } from '../summaries/summaryPage';
 import { forwardLabel, isForwarded, memoryText } from './attachments';
 import type { BotContext } from './context';
 
@@ -29,9 +30,12 @@ export function messageRecorded(ctx: BotContext): Promise<void> {
   return recordings.get(ctx) ?? Promise.resolve();
 }
 
-/** What memory keeps of a message; a forward is marked with where it came from, so it never reads as the sender's own words. */
-function textOf(message: Message): string | undefined {
-  const text = memoryText(message);
+/**
+ * What memory keeps of a message; a forward is marked with where it came from, so it never reads as the sender's own
+ * words, and a forwarded chat summary of the bot leaves only its marker.
+ */
+function textOf(message: Message, botId: number): string | undefined {
+  const text = isForwardedSummary(message, botId) ? SUMMARY_FORWARD_MARKER : memoryText(message);
   return text !== undefined && isForwarded(message) ? `[forwarded from ${forwardLabel(message)}] ${text}` : text;
 }
 
@@ -76,7 +80,7 @@ export function recorder(options: RecorderOptions): Middleware<BotContext> {
     const edited = ctx.editedMessage;
     let recorded: Promise<void> | null = null;
     if (message !== undefined) {
-      const text = textOf(message);
+      const text = textOf(message, ctx.me.id);
       if (text !== undefined) {
         const title = 'title' in message.chat && typeof message.chat.title === 'string' ? message.chat.title : null;
         recorded = memory.record({
@@ -93,7 +97,7 @@ export function recorder(options: RecorderOptions): Middleware<BotContext> {
         });
       }
     } else if (edited !== undefined) {
-      recorded = memory.recordEdit(edited.chat.id, null, edited.message_id, textOf(edited) ?? '');
+      recorded = memory.recordEdit(edited.chat.id, null, edited.message_id, textOf(edited, ctx.me.id) ?? '');
     }
     if (recorded === null) return Promise.resolve();
     const settled = recorded.catch(() => undefined);

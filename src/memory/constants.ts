@@ -27,3 +27,8 @@ export const OLDER_MESSAGES = 100;
 export const RECENT_MAX_CHARS = 60_000;
 /** The most characters of the older part of the window (beyond RECENT_MESSAGES): about 25k tokens at 4 characters a token. */
 export const WINDOW_MAX_CHARS = 100_000;
+
+/** The sender name stored with the bot's own rows. */
+export const BOT_NAME = 'RaisBobo';
+/** How the bot's own rows are labelled in a transcript; a person's label never carries "(bot)". */
+export const BOT_LABEL = `${BOT_NAME} (bot)`;

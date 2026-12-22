@@ -12,6 +12,9 @@ export const PACKAGE_FORMATS: ReadonlyMap<string, string> = new Map(Object.entri
   xlsx: 'XLSX', xltx: 'XLSX', docx: 'DOCX', dotx: 'DOCX', pptx: 'PPTX', potx: 'PPTX', ppsx: 'PPTX', ods: 'ODS', odt: 'ODT', odp: 'ODP',
 }));
 
+/** Photos of an iPhone, turned into JPEG. */
+export const HEIC_ENDINGS: ReadonlySet<string> = new Set(['heic', 'heif']);
+
 /** Pages, Numbers and Keynote. */
 export const APPLE_ENDINGS: ReadonlySet<string> = new Set(['pages', 'numbers', 'key']);
 /** Keynote and key files share an ending: by name alone `.key` is a key file. */
@@ -37,7 +40,7 @@ export function endingOf(name: string): string {
   return /\.([^.\s]{1,20})\s*$/.exec(name.slice(-40))?.[1]?.toLowerCase() ?? '';
 }
 
-/** What a file of this name is read as; null when its ending is none the reader knows. */
+/** What a file of this name is read into text as; null when its ending is none the reader knows. */
 export function readFormatOf(name: string): string | null {
   const ending = endingOf(name);
   return TEXT_FORMATS.get(ending) ?? PACKAGE_FORMATS.get(ending) ?? null;

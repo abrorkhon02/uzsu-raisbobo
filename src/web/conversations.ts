@@ -1,9 +1,8 @@
 import { createHash } from 'node:crypto';
 import { TIER_RANK, type Tier } from '../access';
-import type { AnswerTurnDeps, ConversationStart, FollowUpContext } from '../bot/answerTurn';
+import { openFollowUp, type AnswerTurnDeps, type ConversationStart, type FollowUpContext, type Shut } from '../bot/answerTurn';
 import { MEMORY_MS } from '../memory/constants';
-import { isPageId, pageExpired } from '../pages/answerPages';
-import { openAnswerPage } from '../pages/pageAccess';
+import { isPageId } from '../pages/answerPages';
 import type { AnswerRank, ChatContextRow, ChatMessageRecord, Conversation, ConversationId } from '../store/types';
 
 /** Message ids are stored as 32-bit integers; the visibility read looks one id past the answer. */
@@ -44,9 +43,6 @@ export interface NewConversationTarget {
   start: Omit<ConversationStart, 'title'>;
   origin?: FollowUpContext;
 }
-
-/** Why an answer does not open: proven gone or closed to the person, or a lookup that failed. */
-type Shut = 'closed' | 'unknown';
 
 /** One of the bot's own answers as its person's history shows it. */
 interface ShownAnswer {
@@ -118,28 +114,6 @@ export class Conversations {
     return { id: idOf(pageId ?? null, messageId ?? null, parent.id), start, origin };
   }
 
-  /** The page a follow-up names as its context, while it exists, has not expired and the user may open it; null otherwise. */
-  async pageContext(userId: number, pageId: string): Promise<FollowUpContext | null> {
-    const context = await this.pageOrigin(userId, pageId);
-    return typeof context === 'string' ? null : context;
-  }
-
-  /** The page as the context of a question, or why it does not open for this person now. */
-  private async pageOrigin(userId: number, pageId: string): Promise<FollowUpContext | Shut> {
-    const { store, access, memory } = this.answer;
-    const opening = await openAnswerPage(store, access, userId, pageId, this.now, memory);
-    if (opening.kind !== 'open') return opening.kind === 'refused' && opening.unproven ? 'unknown' : 'closed';
-    const { page } = opening;
-    return {
-      question: page.question,
-      markdown: page.markdown,
-      requiredTier: page.requiredTier,
-      ...(page.sourceChatIds === undefined ? {} : { sourceChatIds: page.sourceChatIds }),
-      stillOpen: async () => typeof (await this.pageOrigin(userId, pageId)) === 'object',
-      expired: () => pageExpired(page, this.now()),
-    };
-  }
-
   /**
    * One of the user's own Rais answers in a conversation as its history shows it to a holder of `kind`, never a card.
    * Null for anything else.
@@ -175,21 +149,22 @@ export class Conversations {
    */
   private async origin(userId: number, thread: Pick<Conversation, 'originPageId' | 'originMessageId' | 'parentConversationId'>): Promise<FollowUpContext | Shut> {
     const { originPageId, originMessageId, parentConversationId } = thread;
-    if (originPageId !== null) return this.pageOrigin(userId, originPageId);
+    if (originPageId !== null) return openFollowUp(this.answer, userId, originPageId, this.now);
     if (originMessageId === null) return 'closed';
     const parent = await this.open(userId, parentConversationId ?? undefined);
     if ('kind' in parent) return parent.kind === 'busy' ? 'unknown' : 'closed';
     const shown = await this.ownAnswer(userId, parent.id, originMessageId);
     if (typeof shown === 'string') return shown;
     const { record, row, rank } = shown;
-    const sourceChatIds = parent.origin?.sourceChatIds;
+    const { origin } = parent;
     return {
+      // Inside a thread the answer was drawn from what the thread's own answer was: a summary stays one.
+      ...(origin?.kind === 'summary' ? { kind: origin.kind, sourceChatIds: origin.sourceChatIds } : origin?.sourceChatIds === undefined ? {} : { sourceChatIds: origin.sourceChatIds }),
       markdown: row.text,
       requiredTier: rank,
-      ...(sourceChatIds === undefined ? {} : { sourceChatIds }),
       stillOpen: async () => typeof (await this.origin(userId, thread)) === 'object',
       // A message of the main chat goes by its own age, one of a conversation with the conversation.
-      expired: () => (parent.id === null && this.now().getTime() - record.date.getTime() > MEMORY_MS) || parent.origin?.expired() === true,
+      expired: () => (parent.id === null && this.now().getTime() - record.date.getTime() > MEMORY_MS) || origin?.expired() === true,
     };
   }
 }

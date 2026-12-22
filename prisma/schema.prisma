@@ -815,7 +815,10 @@ model AnswerPage {
   markdown     String
   // Set only by Post to chat: the page opens for the target group, not only its asker.
   posted       Boolean          @default(false)
-  // The chats whose content the answer was drawn from; null for every other page. The page opens only for a reader of them all.
+  // answer or summary (CHECK in the migration): a summary page names the chats it summarises and is never posted.
+  kind         String           @default("answer") @db.VarChar(8)
+  // The chats whose content the answer was drawn from; null for every other page. The page opens only for a reader of them
+  // all, a summary page only for its asker while they may summarise them all.
   sourceChatIds BigInt[]        @map("source_chat_ids")
   // The conversation whose answer the page holds; null for the main chat and groups. No foreign key: a page a thread
   // started from outlives the conversation it was made in.

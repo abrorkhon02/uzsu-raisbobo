@@ -1,6 +1,6 @@
 // The composer's two parts for files: the tray of chosen files and the menu of the plus button.
 
-import { trayItem } from './files.js?v=fd2420573105';
+import { trayItem } from './files.js?v=52c59550b398';
 
 /** Draws the tray for the files given; chips are kept from one draw to the next, so only a new one enters. */
 export function trayDrawing({ tray, trayslot, add, build, reduced, focusField }) {
@@ -27,7 +27,7 @@ export function trayDrawing({ tray, trayslot, add, build, reduced, focusField })
     const old = new Map([...tray.children].map((node) => [node.dataset.id, node]));
     let added = false;
     const nodes = files.map((file) => {
-      const drawn = `${file.status} ${file.pages ?? ''}`;
+      const drawn = `${file.status} ${file.pages ?? ''} ${file.url ?? ''}`;
       const kept = old.get(file.key);
       if (kept !== undefined && drawnAs.get(kept) === drawn) {
         kept.classList.remove('enter');

@@ -262,7 +262,7 @@ export interface ChatReplyRef {
 
 /** The exchange one of the bot's own rows belongs to: the question it answered and who asked it. */
 export interface ChatAnswerOf {
-  /** The id of the asker's message the bot answered, in the same chat. */
+  /** The id of the asker's message the bot answered, in the same chat; the row's own id when it answers none there. */
   replyTo: number;
   askerId: number;
   /** The key space of the exchange: an exec's conversation and a member's are kept apart. */
@@ -811,7 +811,13 @@ export type AnswerRank = 'exec' | 'officer' | 'member';
 export type PageTier = AnswerRank;
 
 /** A long model answer stored as a page; the id is the only public handle. */
-export interface AnswerPage {
+/**
+ * What a page holds and the chats it was drawn from. A page drawn from files of chats opens only while its reader may
+ * read them all; a summary page names every chat it summarises and opens only while its asker may summarise them all.
+ */
+export type PageOrigin = { kind?: undefined; sourceChatIds?: readonly number[] } | { kind: 'summary'; sourceChatIds: readonly number[] };
+
+export type AnswerPage = PageOrigin & {
   /** 128 random bits in base64url (22 characters). */
   id: string;
   chatId: number;
@@ -824,14 +830,12 @@ export interface AnswerPage {
   question: string;
   /** The full model answer, summary and details. */
   markdown: string;
-  /** The chats whose files the answer was drawn from, when there are any: the page opens only while its reader may read them all. */
-  sourceChatIds?: readonly number[];
   /** The conversation whose answer it holds; absent for the main chat and groups. Set by writes, left out by reads. */
   conversationId?: string;
   /** Set by a read for a reader: the newest last message date of that reader's own standing threads that started from the page. */
   threadAt?: Date;
   createdAt: Date;
-}
+};
 
 /** What is left of a deleted page: its id, its gate (the page's chat, asker and required tier) and when it went. */
 export interface AnswerPageTombstone {
@@ -1361,6 +1365,8 @@ export interface Store extends ReminderStore {
   createAnswerPage(page: AnswerPage): Promise<void>;
   /** The page; `threadAt` is that of the reader named. */
   getAnswerPage(id: string, readerId?: number): Promise<AnswerPage | null>;
+  /** The pages of chat summaries among these ids, in no order; other pages and unknown ids are left out. */
+  listSummaryPages(ids: readonly string[]): Promise<AnswerPage[]>;
   /** Deletes a page no one was given a link to (a post that did not go out); leaves no tombstone. */
   deleteAnswerPage(id: string): Promise<void>;
   /** The record of a deleted page, or null when the id was never deleted or its record is gone. */

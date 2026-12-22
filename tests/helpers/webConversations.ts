@@ -187,7 +187,7 @@ export function page(h: Harness, over: Partial<AnswerPage> = {}): AnswerPage {
     markdown: 'Two keepers.\n\n- Nilufar at night\n- Otabek by day',
     createdAt: new Date(h.now.value.getTime() - 2 * DAY),
     ...over,
-  };
+  } as AnswerPage;
 }
 
 /** Which of the seeded texts a model call was given. */

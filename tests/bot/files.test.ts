@@ -8,6 +8,7 @@ import { text, tool, tools } from '../helpers/fakeModel';
 import { createHarness, GROUP_ID, MEMBER_GROUP_ID, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
 import { animationMessage, documentMessage, groupChat, groupText, photoMessage, privateChat, privateText, replyToBot, stickerMessage, BOT_MENTION } from '../helpers/telegram';
 import type { MemoryStore } from '../helpers/memoryStore';
+import { padded, shownIn, SMALL_HEIC } from '../helpers/heicFiles';
 import { docxParts, paragraph, pptx, shape, xlsx } from '../helpers/officeFiles';
 import { zip } from '../helpers/zip';
 
@@ -209,7 +210,7 @@ describe('photos and PDFs', () => {
     await h.send(documentMessage(TG.amina, privateChat(TG.amina), zip, 'archive'));
     expect(h.model.requests).toHaveLength(0);
     expect(h.tg.downloads).toEqual([]);
-    expect(h.tg.textsTo(TG.amina.id)).toEqual(['I read photos, images (JPEG, PNG, GIF, WebP), PDFs, spreadsheets, documents, slides and text files. That file is none of these.']);
+    expect(h.tg.textsTo(TG.amina.id)).toEqual(['I read photos, images (JPEG, PNG, GIF, WebP, HEIC), PDFs, spreadsheets, documents, slides and text files. That file is none of these.']);
   });
 
   it('answers with a fixed line when the download or the model fails, without crashing', async () => {
@@ -431,7 +432,7 @@ describe('files read into text', () => {
     ['a Pages document', 'plan.pages', '📄 I cannot read Pages, Numbers or Keynote files. Export it as a PDF.'],
     ['an environment file', '.env.production', '🔑 That looks like a file with keys or passwords, and I never read those. Better delete the message.'],
     ['a key file', 'server.key', '🔑 That looks like a file with keys or passwords, and I never read those. Better delete the message.'],
-    ['a program', 'setup.exe', 'I read photos, images (JPEG, PNG, GIF, WebP), PDFs, spreadsheets, documents, slides and text files. That file is none of these.'],
+    ['a program', 'setup.exe', 'I read photos, images (JPEG, PNG, GIF, WebP, HEIC), PDFs, spreadsheets, documents, slides and text files. That file is none of these.'],
   ])('refuses %s by its name, without a download', async (_, name, answer) => {
     const h = await harness();
     await h.send(sent(h, TG.amina, name, Buffer.from('content'), 'read'));
@@ -448,10 +449,11 @@ describe('files read into text', () => {
   });
 
   it.each([
+    ['a photo that is HEIC by its name only', 'photo.heic', 'content', '📄 That file is damaged, so I cannot read it. Save it again or send it as a PDF.'],
     ['a damaged workbook', 'list.xlsx', 'no package', '📄 That file is damaged, so I cannot read it. Save it again or send it as a PDF.'],
     ['a text without a word', 'a.txt', ' \n ', '📄 There is no text in that file.'],
     ['a text with a private key', 'notes.txt', '-----BEGIN PRIVATE KEY-----\nabc', '🔑 That looks like a file with keys or passwords, and I never read those. Better delete the message.'],
-    ['a kind that is not known', 'photo.heic', 'content', 'I read photos, images (JPEG, PNG, GIF, WebP), PDFs, spreadsheets, documents, slides and text files. That file is none of these.'],
+    ['a kind that is not known', 'photo.avif', 'content', 'I read photos, images (JPEG, PNG, GIF, WebP, HEIC), PDFs, spreadsheets, documents, slides and text files. That file is none of these.'],
     ['a file of no bytes', 'a.txt', '', '⚠️ I could not get that file from Telegram. Send it again.'],
   ])('answers %s with its line after the download, without a model call', async (_, name, content, answer) => {
     const h = await harness();
@@ -459,6 +461,69 @@ describe('files read into text', () => {
     expect(h.tg.downloads).toEqual([`files/${name}`]);
     expect(h.model.requests).toHaveLength(0);
     expect(h.tg.textsTo(TG.amina.id)).toEqual([answer]);
+  });
+
+  /** The one picture the model got, by its type and what it shows. */
+  function pictureSeen(h: Harness) {
+    const [block, ...more] = fileBlocks(h);
+    if (block?.type !== 'image' || block.source.type !== 'base64' || more.length > 0) throw new Error('not one picture');
+    return [block.source.media_type, shownIn(Buffer.from(block.source.data, 'base64'))];
+  }
+  const DRAWN = { width: 96, height: 64, quarters: ['red', 'green', 'blue', 'white'] };
+
+  it.each([
+    ['a HEIC photo', 'IMG_1.HEIC', 'image/heic'],
+    ['a HEIC photo without a type', 'IMG_1.heic', 'application/octet-stream'],
+    ['a HEIC photo named as a JPEG', 'IMG_1.jpg', 'image/jpeg'],
+  ])('shows the model %s as a JPEG', async (_, name, mime) => {
+    const h = await harness();
+    h.model.script(text('Four fields.'));
+
+    await h.send(sent(h, TG.amina, name, SMALL_HEIC, 'What is it?', { mime }));
+
+    expect(pictureSeen(h)).toEqual(['image/jpeg', DRAWN]);
+    expect(h.tg.lastTextTo(TG.amina.id)).toBe('Four fields.');
+  });
+
+  it('gives the model a JPEG that is named as HEIC unchanged', async () => {
+    const h = await harness();
+    h.model.script(text('A photo.'));
+    const jpeg = Buffer.from('\xff\xd8\xff a picture', 'latin1');
+
+    await h.send(sent(h, TG.amina, 'IMG_1.heic', jpeg, 'look', { mime: 'image/heic' }));
+
+    expect(fileBlocks(h)).toEqual([{ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: jpeg.toString('base64') } }]);
+  });
+
+  it('takes a HEIC photo of exactly 20 MB and refuses one byte more before the download', async () => {
+    const h = await harness();
+    h.model.script(text('Four fields.'));
+
+    await h.send(sent(h, TG.amina, 'a.heic', padded(SMALL_HEIC, 20 * MB), 'look', { mime: 'image/heic' }));
+    await h.send(sent(h, TG.amina, 'b.heic', padded(SMALL_HEIC, 20 * MB + 1), 'look', { mime: 'image/heic' }));
+
+    expect(h.tg.textsTo(TG.amina.id)).toEqual(['Four fields.', '📄 That file is over 20 MB. Send a smaller one.']);
+    expect(h.tg.downloads).toEqual(['files/a.heic']);
+  });
+
+  it('logs the format, bytes and pixels of a HEIC photo and not its name', async () => {
+    const h = await harness();
+    h.model.script(text('Four fields.'));
+
+    await h.send(sent(h, TG.amina, 'holiday.heic', SMALL_HEIC, 'look', { mime: 'image/heic' }));
+
+    const lines = h.logs.filter((each) => each.includes('"event":"file_read"')).map((each) => JSON.parse(each) as object);
+    expect(lines).toEqual([expect.objectContaining({ kind: 'image', format: 'HEIC', bytes: 669, pixels: 6144 })]);
+    expect(h.logs.join('')).not.toContain('holiday');
+  });
+
+  it.skipIf(usingPrisma())('remembers a HEIC photo as an image with its name', async () => {
+    const h = await harness();
+    h.model.script(text('Four fields.'));
+
+    await h.send(sent(h, TG.amina, 'IMG_1.heic', SMALL_HEIC, 'look', { mime: 'image/heic' }));
+
+    expect(rowsOf(h)[0]).toBe('look\n[image: IMG_1.heic]');
   });
 
   it('takes an image and a PDF sent as plain bytes for what they are', async () => {
@@ -572,9 +637,9 @@ describe('files read into text', () => {
 
   it.skipIf(usingPrisma())('leaves no marker for a kind that is not read, and keeps the one of a damaged workbook', async () => {
     const h = await harness();
-    await h.send(sent(h, TG.amina, 'photo.heic', Buffer.from('heic'), 'heic'));
+    await h.send(sent(h, TG.amina, 'photo.avif', Buffer.from('avif'), 'avif'));
     await h.send(sent(h, TG.amina, 'list.xlsx', Buffer.from('not a workbook'), 'damaged'));
-    expect(rowsOf(h)).toEqual(['heic', 'damaged\n[file: list.xlsx]']);
+    expect(rowsOf(h)).toEqual(['avif', 'damaged\n[file: list.xlsx]']);
   });
 
   const APPLICATION = 'application/vnd.openxmlformats-officedocument.';

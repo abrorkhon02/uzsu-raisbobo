@@ -1,6 +1,7 @@
 import type Anthropic from '@anthropic-ai/sdk';
+import { systemClock, type Clock } from '../clock';
 import { DEFAULT_MODEL } from '../config';
-import { logError, type Logger } from '../logger';
+import { errorSummary, type Logger } from '../logger';
 import type { ModelClient } from '../model/client';
 import { usageCost } from '../model/cost';
 import { maxRequestCostMicroUsd, type SpendLedger } from '../model/spend';
@@ -44,6 +45,8 @@ export interface ContextBriefOptions {
   logger: Logger;
   /** Injectable for tests; BRIEF_TIMEOUT_MS otherwise. */
   timeoutMs?: number;
+  /** Injectable for tests; measures how long a failed call took. */
+  clock?: Clock;
 }
 
 /** Who pays for a call: the pool of the turn and the person asking. */
@@ -54,6 +57,10 @@ export interface Payer {
 
 class CallSkipped extends Error {
   override readonly name = 'CallSkipped';
+}
+
+class CallTimedOut extends Error {
+  override readonly name = 'CallTimedOut';
 }
 
 export class ContextBrief {
@@ -85,6 +92,8 @@ export class ContextBrief {
       messages: [{ role: 'user', content }],
       output_config: { effort: 'low' },
     };
+    const clock = this.options.clock ?? systemClock;
+    const startedAt = clock().getTime();
     try {
       const response = await this.call(request, payer);
       const text = response.content
@@ -95,7 +104,7 @@ export class ContextBrief {
       return text.length === 0 ? null : text;
     } catch (error) {
       if (error instanceof CallSkipped) this.options.logger.info({ event, reason: error.message }, 'chat context call skipped');
-      else logError(this.options.logger, error, event);
+      else this.options.logger.error({ err: errorSummary(error), elapsedMs: clock().getTime() - startedAt }, event);
       return null;
     }
   }
@@ -130,7 +139,7 @@ export class ContextBrief {
     call.catch(() => undefined);
     let timer: ReturnType<typeof setTimeout> | undefined;
     const timeout = new Promise<never>((_, reject) => {
-      timer = setTimeout(() => reject(new Error('chat context call timed out')), this.options.timeoutMs ?? BRIEF_TIMEOUT_MS);
+      timer = setTimeout(() => reject(new CallTimedOut('chat context call timed out')), this.options.timeoutMs ?? BRIEF_TIMEOUT_MS);
     });
     try {
       return await Promise.race([call, timeout]);

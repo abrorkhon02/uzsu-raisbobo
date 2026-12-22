@@ -8,6 +8,7 @@ import { createHarness, GROUP_ID, HOUR, testPrisma, TG, usingPrisma, type Harnes
 import { TOKEN, ask, post as webPost, signed } from '../helpers/chatWeb';
 import { send as request, type Raw } from '../helpers/answerPageWeb';
 import { startWebServer, type WebServer } from '../../src/web/server';
+import { shownIn, SMALL_HEIC } from '../helpers/heicFiles';
 import { BOT_INFO, BOT_MENTION, documentMessage, groupChat, groupText, photoMessage, privateChat, privateText } from '../helpers/telegram';
 
 afterAll(async () => {
@@ -186,6 +187,19 @@ describe('a file posted in a group', () => {
 
     expect(fileBlocks(h, 2)).toEqual([{ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: 'cG9zdGVyLWJ5dGVz' } }]);
     expect(h.tg.lastTextTo(TG.amina.id)).toBe('A green poster.');
+  });
+
+  it('is opened as a JPEG when it is a HEIC photo', async () => {
+    const h = await harness();
+    h.tg.addFile('IMG_1.heic', SMALL_HEIC);
+    const ref = await post(h, documentMessage(TG.bek, star, { id: 'IMG_1.heic', name: 'IMG_1.heic', mime: 'image/heic', size: SMALL_HEIC.length }, 'Spring poster draft'));
+    h.model.script(search('spring poster'), open(ref), text('Four fields.'));
+
+    await h.send(privateText(TG.amina, 'what is on the spring poster?'));
+
+    const pictures = fileBlocks(h, 2).flatMap((each) => (each.type === 'image' && each.source.type === 'base64' ? [[each.source.media_type, shownIn(Buffer.from(each.source.data, 'base64'))]] : []));
+    expect(pictures).toEqual([['image/jpeg', { width: 96, height: 64, quarters: ['red', 'green', 'blue', 'white'] }]]);
+    expect(h.tg.lastTextTo(TG.amina.id)).toBe('Four fields.');
   });
 
   it('is listed by files_only without a word, and messages without a file are not', async () => {

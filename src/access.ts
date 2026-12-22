@@ -232,15 +232,15 @@ export class Access {
    * someone without access from someone it could not check. A group the bot is not in, or a user Telegram does not find
    * in it, is an answer and gives no access, so one such group never leaves everybody unchecked for good.
    */
-  async provenTier(userId: number, options: { fresh?: boolean } = {}): Promise<Tier | null> {
+  async provenTier(userId: number, options: { fresh?: boolean; retry?: boolean } = {}): Promise<Tier | null> {
     const person = this.execPerson(userId);
     const membersOn = this.options.register.members !== null;
     if (!person && !membersOn) return { kind: 'none' };
-    const inExecGroup = await this.provenStatus(this.execGroups, userId, options.fresh);
+    const inExecGroup = await this.provenStatus(this.execGroups, userId, options);
     if (inExecGroup === 'unknown') return null;
     if (inExecGroup === 'allowed') return person ? { kind: 'exec', person } : { kind: 'officer' };
     if (!membersOn) return { kind: 'none' };
-    const inMembersGroup = await this.provenStatus(this.memberGroups, userId, options.fresh);
+    const inMembersGroup = await this.provenStatus(this.memberGroups, userId, options);
     return inMembersGroup === 'unknown' ? null : { kind: inMembersGroup === 'allowed' ? 'member' : 'none' };
   }
 
@@ -255,14 +255,14 @@ export class Access {
    * another group: denied or failed admits nothing; allowed gives the rank of that group's audience, exec for a registered
    * exec in an exec group.
    */
-  async admitTurn(userId: number, originId: number, lookups?: DecisionLookups): Promise<Tier> {
-    if (originId > 0) return this.tier(userId, { fresh: true, ...(lookups === undefined ? {} : { lookups }) });
+  async admitTurn(userId: number, originId: number, lookups?: DecisionLookups, log?: LookupLog): Promise<Tier> {
+    if (originId > 0) return this.tier(userId, { fresh: true, ...(lookups === undefined ? {} : { lookups }), ...(log === undefined ? {} : { log }) });
     const group = this.group(originId);
     if (group === undefined) return { kind: 'none' };
     const person = this.execPerson(userId);
     const membersOn = this.options.register.members !== null;
     if (!membersOn && (group.kind === 'members' || !person)) return { kind: 'none' };
-    if ((await this.memberOf(group.chatId, userId, true, lookups)) !== 'allowed') return { kind: 'none' };
+    if ((await this.memberOf(group.chatId, userId, true, lookups, log)) !== 'allowed') return { kind: 'none' };
     if (group.kind === 'members') return { kind: 'member' };
     return person ? { kind: 'exec', person } : { kind: 'officer' };
   }
@@ -277,17 +277,17 @@ export class Access {
    * A failed lookup proves nothing, and only the rank asked for needs proof, so a member-rank answer rests on member
    * standing alone, whatever an exec-group lookup did.
    */
-  async provesRank(userId: number, rank: AnswerRank, lookups: DecisionLookups): Promise<boolean> {
+  async provesRank(userId: number, rank: AnswerRank, lookups: DecisionLookups, log?: LookupLog): Promise<boolean> {
     const person = this.execPerson(userId);
     const membersOn = this.options.register.members !== null;
-    const inExecGroup = async (): Promise<boolean> => (await this.membershipStatus(this.execGroups, userId, true, lookups)) === 'allowed';
+    const inExecGroup = async (): Promise<boolean> => (await this.membershipStatus(this.execGroups, userId, true, lookups, log)) === 'allowed';
     if (person !== undefined) {
       if (await inExecGroup()) return true;
-      return rank === 'member' && membersOn && (await this.membershipStatus(this.memberGroups, userId, true, lookups)) === 'allowed';
+      return rank === 'member' && membersOn && (await this.membershipStatus(this.memberGroups, userId, true, lookups, log)) === 'allowed';
     }
     if (!membersOn || rank === 'exec') return false;
     if (await inExecGroup()) return true;
-    return rank === 'member' && (await this.membershipStatus(this.memberGroups, userId, true, lookups)) === 'allowed';
+    return rank === 'member' && (await this.membershipStatus(this.memberGroups, userId, true, lookups, log)) === 'allowed';
   }
 
   /**
@@ -325,12 +325,12 @@ export class Access {
   }
 
   /** `membershipStatus` for `provenTier`: a refusal counts as denied, and is not asked again for as long as an answer is cached. */
-  private async provenStatus(groups: readonly AccessGroup[], userId: number, fresh = false): Promise<AccessStatus> {
+  private async provenStatus(groups: readonly AccessGroup[], userId: number, { fresh = false, retry = true }): Promise<AccessStatus> {
     const isRefused = (chatId: number): boolean => this.isRefused(`${chatId}:${userId}`);
     let failed = false;
     for (const { chatId } of groups) {
       if (!fresh && isRefused(chatId)) continue;
-      const answer = await this.lookUp(chatId, userId, fresh);
+      const answer = await this.lookUp(chatId, userId, fresh, retry);
       if (answer === 'allowed') return 'allowed';
       if (answer === 'unknown' && !isRefused(chatId)) failed = true;
     }
@@ -358,14 +358,16 @@ export class Access {
     return answer;
   }
 
-  private async lookUp(chatId: number, userId: number, fresh: boolean): Promise<AccessStatus> {
+  /** With `retry` false a 429 is passed on at once, never waited out. */
+  private async lookUp(chatId: number, userId: number, fresh: boolean, retry = true): Promise<AccessStatus> {
     const key = `${chatId}:${userId}`;
     const now = this.options.clock().getTime();
     const cached = this.cache.get(key);
     if (!fresh && cached && cached.until > now) return cached.member ? 'allowed' : 'denied';
     let member: boolean;
     try {
-      const answer = await this.options.api.getChatMember(chatId, userId);
+      const signal = retry ? undefined : (withoutRetry(new AbortController().signal) as unknown as Parameters<Api['getChatMember']>[2]);
+      const answer = await this.options.api.getChatMember(chatId, userId, signal);
       member =
         MEMBER_STATUSES.has(answer.status) ||
         (answer.status === 'restricted' && (answer as { is_member?: boolean }).is_member === true);
@@ -373,7 +375,7 @@ export class Access {
       this.cache.delete(key);
       if (botNotInChat(error) || userNotInChat(error)) this.refused.set(key, now + MEMBERSHIP_TTL_MS);
       else this.refused.delete(key);
-      if (chatNotFound(error)) {
+      if (botNotInChat(error)) {
         const last = this.unreachableLogged.get(chatId);
         if (last === undefined || now - last >= UNREACHABLE_LOG_MS) {
           this.unreachableLogged.set(chatId, now);

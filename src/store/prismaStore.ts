@@ -1683,31 +1683,25 @@ export class PrismaStore extends PrismaReminderStore implements Store {
 
   async createAnswerPage(page: AnswerPage): Promise<void> {
     await this.prisma.$executeRaw`
-      INSERT INTO "answer_pages" ("id", "chat_id", "asker_id", "thread_id", "required_tier", "posted", "question", "markdown", "created_at", "source_chat_ids", "conversation_id")
+      INSERT INTO "answer_pages" ("id", "chat_id", "asker_id", "thread_id", "required_tier", "posted", "question", "markdown", "created_at", "source_chat_ids", "conversation_id", "kind")
       VALUES (${page.id}, ${BigInt(page.chatId)}, ${BigInt(page.askerId)}, ${page.threadId}, ${page.requiredTier}, ${page.posted}, ${page.question}, ${page.markdown}, ${page.createdAt},
-        ${page.sourceChatIds === undefined ? null : page.sourceChatIds.map((id) => BigInt(id))}::bigint[], ${page.conversationId ?? null}::uuid)`;
+        ${page.sourceChatIds === undefined ? null : page.sourceChatIds.map((id) => BigInt(id))}::bigint[], ${page.conversationId ?? null}::uuid, ${page.kind ?? 'answer'})`;
   }
 
   async getAnswerPage(id: string, readerId?: number): Promise<AnswerPage | null> {
-    const rows = await this.prisma.$queryRaw<AnswerPageRow[]>`
-      SELECT "id", "chat_id", "asker_id", "thread_id", "required_tier", "posted", "question", "markdown", "created_at", "source_chat_ids",
+    const rows = await this.prisma.$queryRaw<(AnswerPageRow & { thread_at: Date | null })[]>`
+      SELECT ${ANSWER_PAGE_COLUMNS},
         (SELECT max(c."last_message_at") FROM "conversations" c WHERE c."user_id" = ${readerId === undefined ? null : BigInt(readerId)}::bigint AND c."origin_page_id" = p."id" AND c."deleted_at" IS NULL) AS "thread_at"
       FROM "answer_pages" p WHERE "id" = ${id}`;
     const row = rows[0];
-    if (row === undefined) return null;
-    return {
-      id: row.id,
-      chatId: Number(row.chat_id),
-      askerId: Number(row.asker_id),
-      threadId: row.thread_id,
-      requiredTier: row.required_tier,
-      posted: row.posted,
-      question: row.question,
-      markdown: row.markdown,
-      createdAt: row.created_at,
-      ...(row.thread_at === null ? {} : { threadAt: row.thread_at }),
-      ...(row.source_chat_ids === null || row.source_chat_ids.length === 0 ? {} : { sourceChatIds: row.source_chat_ids.map(Number) }),
-    };
+    return row === undefined ? null : { ...toAnswerPage(row), ...(row.thread_at === null ? {} : { threadAt: row.thread_at }) };
+  }
+
+  async listSummaryPages(ids: readonly string[]): Promise<AnswerPage[]> {
+    if (ids.length === 0) return [];
+    const rows = await this.prisma.$queryRaw<AnswerPageRow[]>`
+      SELECT ${ANSWER_PAGE_COLUMNS} FROM "answer_pages" WHERE "id" = ANY(${[...ids]}::varchar[]) AND "kind" = 'summary'`;
+    return rows.map(toAnswerPage);
   }
 
   async deleteAnswerPage(id: string): Promise<void> {
@@ -2462,7 +2456,25 @@ interface AnswerPageRow {
   markdown: string;
   created_at: Date;
   source_chat_ids: bigint[] | null;
-  thread_at: Date | null;
+  kind: 'answer' | 'summary';
+}
+
+const ANSWER_PAGE_COLUMNS = Prisma.sql`"id", "chat_id", "asker_id", "thread_id", "required_tier", "posted", "question", "markdown", "created_at", "source_chat_ids", "kind"`;
+
+function toAnswerPage(row: AnswerPageRow): AnswerPage {
+  const sourceChatIds = (row.source_chat_ids ?? []).map(Number);
+  return {
+    id: row.id,
+    chatId: Number(row.chat_id),
+    askerId: Number(row.asker_id),
+    threadId: row.thread_id,
+    requiredTier: row.required_tier,
+    posted: row.posted,
+    question: row.question,
+    markdown: row.markdown,
+    createdAt: row.created_at,
+    ...(row.kind === 'summary' ? { kind: 'summary', sourceChatIds } : sourceChatIds.length === 0 ? {} : { sourceChatIds }),
+  };
 }
 
 interface LinkRequestRow {

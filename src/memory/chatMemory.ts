@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { TIER_RANK, type Access, type LookupLog, type Tier } from '../access';
+import { TIER_RANK, type Access, type DecisionLookups, type LookupLog, type Tier } from '../access';
 import type { GroupKind } from '../accessRegister';
 import { berlinDate, berlinDateTime, type Clock } from '../clock';
 import { isReaction, type Reaction } from '../format/reactions';
@@ -9,8 +9,9 @@ import { normalizeName, type People } from '../people';
 import type { AnswerRank, ChatContextRow, ChatMessageRecord, ChatRowCursor, ConversationId, NewConversation, PurgedConversations, SavedFact, Store } from '../store/types';
 import { STATUS_ASK_RETENTION_DAYS } from '../statusRoundRules';
 import { truncate } from '../text';
-import { FILE_MARKER_PATTERN, MEMORY_DAYS, MEMORY_MS, OLDER_MESSAGES, RECENT_MAX_CHARS, RECENT_MESSAGES, UNDO_MS, WINDOW_DAYS, WINDOW_MAX_CHARS, WINDOW_MS } from './constants';
+import { BOT_LABEL, BOT_NAME, FILE_MARKER_PATTERN, MEMORY_DAYS, MEMORY_MS, OLDER_MESSAGES, RECENT_MAX_CHARS, RECENT_MESSAGES, UNDO_MS, WINDOW_DAYS, WINDOW_MAX_CHARS, WINDOW_MS } from './constants';
 import { MemoryAccess, type AccessCheck, type MemoryAsker, type ReadScope } from './memoryAccess';
+import { summaryEvidence } from '../summaries/summaryAccess';
 
 export { MEMORY_DAYS, MEMORY_MS, OLDER_MESSAGES, RECENT_MAX_CHARS, RECENT_MESSAGES, WINDOW_DAYS, WINDOW_MAX_CHARS, WINDOW_MS };
 
@@ -37,10 +38,7 @@ export const DEEP_MAX_CHARS = 400_000;
 const DEEP_ROWS = 10_000;
 /** Marks a confirmation card among the bot's lines of an exchange. */
 export const CARD_PREFIX = '[card] ';
-/** The sender name stored with the bot's own rows. */
-export const BOT_NAME = 'RaisBobo';
-/** How the bot's own rows are labelled in a transcript; a person's label never carries "(bot)". */
-export const BOT_LABEL = `${BOT_NAME} (bot)`;
+export { BOT_LABEL, BOT_NAME };
 /** Search terms beyond this many are ignored. */
 const MAX_TERMS = 12;
 
@@ -193,8 +191,8 @@ export interface AnswerRow {
   messageId: number;
   chatTitle: string | null;
   text: string;
-  /** The id of the asker's message it answers. */
-  replyTo: number;
+  /** The id of the asker's message it answers; null when that message is in another chat, and the row then stands alone. */
+  replyTo: number | null;
   askerId: number;
   tier: 'exec' | 'member';
   /** The access rank of the answer: who may still read or post it. */
@@ -350,7 +348,8 @@ export class ChatMemory {
         date: this.options.clock(),
         text: row.text,
         answer: {
-          replyTo: row.replyTo,
+          // A row whose question is gone is hidden; one that never had a question in its chat names itself.
+          replyTo: row.replyTo ?? row.messageId,
           askerId: row.askerId,
           tier: row.tier,
           rank: row.rank,
@@ -526,6 +525,11 @@ export class ChatMemory {
   /** Whether the chat is excluded from memory: nothing of it is stored or read. */
   excluded(chatId: number): boolean {
     return this.policy.excluded(chatId);
+  }
+
+  /** `summaryEvidence`: whether this person may summarise every one of these chats right now, on fresh lookups or those of the decision it is part of. */
+  async summarisesAll(personId: number, chatIds: readonly number[], log?: LookupLog, lookups: DecisionLookups = new Map()): Promise<boolean> {
+    return (await summaryEvidence(this.options, personId, chatIds, lookups, log))();
   }
 
   /** `MemoryAccess.readsAll`: whether an answer that drew from these chats may be shown to this person now. */

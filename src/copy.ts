@@ -24,6 +24,10 @@ export const DETAILS_TITLE = 'Details:';
 export const OPEN_FULL_ANSWER_BUTTON = 'Open full answer';
 export const OPEN_IN_ADMIN = 'Open in admin';
 
+/** The private line to the owner when a registered group got a new Telegram id. */
+export const groupIdChanged = (name: string, key: string, oldId: number, newId: number): string =>
+  `The Telegram id of the group "${name}" (${key}) changed from ${oldId} to ${newId}. Replace the old id everywhere in config/access.json and .env, the excluded chats included, then restart me. After a restart without it I leave the new group.`;
+
 /** First line of every comment the bot writes in Linear for an add_comment action. */
 export const commentPrefix = (name: string): string => `RaisBobo, for ${name}:`;
 
@@ -64,6 +68,12 @@ export const actionLogClauses = {
     const previous = before === undefined ? null : priorityLabel(before);
     return previous === null || previous === next ? `change the priority to ${next}` : `change the priority from ${previous} to ${next}`;
   },
+};
+
+/** What a person Rais does not know reads in private (`src/bot/strangers.ts`). */
+export const stranger = {
+  text: "Hey! I don't think we know each other yet.\n\nAlready in UzSU? Ask your team to add you to their group, and we'll get properly acquainted.\n\nNot a member yet? You're welcome to join us.",
+  button: { text: 'Join UzSU', url: 'https://studentsunion.uz/join' },
 };
 
 export const lines = {
@@ -119,7 +129,7 @@ export const lines = {
     '📄 I could not count the pages of that PDF, so I cannot read it. Send a plainer one.',
   ],
   fileUnsupported: [
-    'I read photos, images (JPEG, PNG, GIF, WebP), PDFs, spreadsheets, documents, slides and text files. That file is none of these.',
+    'I read photos, images (JPEG, PNG, GIF, WebP, HEIC), PDFs, spreadsheets, documents, slides and text files. That file is none of these.',
   ],
   fileTooBig: [
     `📄 That file is over ${MAX_TEXT_FILE_BYTES / (1024 * 1024)} MB. Send a smaller one.`,
