@@ -275,6 +275,15 @@ async function markStatusAnswered(facts: TurnFacts | undefined): Promise<void> {
   await mark();
 }
 
+/** The web searches a response brought back, each a step that has ended: they ran inside the model call. */
+function noteSearches(live: LiveStatus, content: readonly Anthropic.ContentBlock[]): void {
+  for (const block of content) {
+    if (block.type !== 'web_search_tool_result') continue;
+    live.plan([{ id: block.tool_use_id, tool: 'web_search' }]);
+    live.end(block.tool_use_id, Array.isArray(block.content) ? 'done' : 'failed');
+  }
+}
+
 const recallLine = (hit: RecalledMessage): string => `[${berlinDateTime(hit.date)} ${hit.chatTitle ?? (hit.chatId > 0 ? 'private chat' : 'group')}, ${hit.senderName}] ${hit.text}`;
 
 export class Assistant {
@@ -586,6 +595,7 @@ export class Assistant {
         }
         await this.countSearches(turn.userId, response, turnUrls, search);
         sources.noteWeb(response.content);
+        noteSearches(turn.live, response.content);
         if (!(await this.recordUsage(reservation.at, turn.pool, turn.userId, turn.choice.model, response.usage))) return finish(this.fixed('failed'), false);
       } finally {
         // The usage, once recorded, is counted as unrecorded or stored spend, so the hold can go.
@@ -622,10 +632,13 @@ export class Assistant {
             // A member's round that opens a file is not counted, once per turn; past the last round it is let through to try.
             const mayOpen = !freeRound && !freeOpenRoundUsed && turn.context.tier === 'member' && calls.slice(0, turn.maxCallsPerRound).some((call) => call.name === 'open_chat_file');
             const pastLast = rounds >= turn.maxRounds;
+            // Changes sent back to be asked for as one card are no steps: the model asks for them again.
+            turn.live.plan(calls.filter((_, index) => !freeRound || !refusedLinear.has(index)).map((call) => ({ id: call.id, tool: call.name })));
             if (freeRound) freeGuardRoundUsed = true;
             else if (pastLast && !mayOpen) {
               lastCall = true;
               failedTools += calls.length;
+              for (const call of calls) turn.live.end(call.id, 'not_run');
               logger.info({ event: 'last_call', rounds }, 'round limit reached, answering without tools');
               messages.push(
                 { role: 'assistant', content: response.content },
@@ -822,9 +835,10 @@ export class Assistant {
       // The round's cap admits calls by position first; an ask_code past it gets the limit notice below like any call.
       if (call.name !== 'ask_code' || (turn.maxCallsPerRound !== undefined && index >= turn.maxCallsPerRound)) continue;
       if (!(await turn.stillServed())) return null;
-      turn.live.step(call.name);
+      turn.live.step(call.name, call.id);
       const outcome = await this.options.tools.run(call.name, call.input, toolContext());
       if (outcome === null) return null;
+      turn.live.end(call.id, outcome.isError ? 'failed' : 'done');
       if (outcome.codeAnswer !== undefined) return { code: outcome.codeAnswer, ...(outcome.codeFixed ? { fixed: true as const } : {}) };
       askedCode.set(index, outcome);
     }
@@ -838,6 +852,7 @@ export class Assistant {
         continue;
       }
       if (refusedLinear.has(index)) {
+        turn.live.end(call.id, 'not_run');
         results.push({
           type: 'tool_result',
           tool_use_id: call.id,
@@ -847,11 +862,13 @@ export class Assistant {
         continue;
       }
       if (turn.maxCallsPerRound !== undefined && index >= turn.maxCallsPerRound) {
+        turn.live.end(call.id, 'not_run');
         results.push({ type: 'tool_result', tool_use_id: call.id, content: TOOL_LIMIT_NOTICE, is_error: true });
         continue;
       }
       if (!(await turn.stillServed())) return null;
-      turn.live.step(call.name);
+      turn.live.step(call.name, call.id);
+      const cardsBefore = turn.context.turn?.cards?.posted ?? 0;
       const offered = turn.tools.some((tool) => tool.name === 'ask_chat_history');
       const summaryOffered = turn.tools.some((tool) => tool.name === 'summarize_chat');
       const outcome =
@@ -862,6 +879,7 @@ export class Assistant {
             : await this.options.tools.run(call.name, call.input, toolContext());
       if (outcome === null) return null;
       if ('summary' in outcome) return { summary: outcome.summary };
+      turn.live.end(call.id, outcome.isError ? 'failed' : (turn.context.turn?.cards?.posted ?? 0) > cardsBefore ? 'waiting_for_you' : 'done');
       if (outcome.fixedReply !== undefined) return { final: outcome.fixedReply, record: false };
       if (outcome.file !== undefined) turn.files.push(outcome.file);
       if (!outcome.isError) sources.note(call.name, outcome.content, call.input);

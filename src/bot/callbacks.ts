@@ -66,7 +66,7 @@ export function callbackComposer(options: CallbackHandlerOptions): Composer<BotC
       }
     }
     const after = result.after;
-    if (after && parsed) options.background(() => options.lock.run(`action:${parsed.id}`, after));
+    if (after && parsed) options.background(async () => void (await options.lock.run(`action:${parsed.id}`, after)));
     await ctx
       .answerCallbackQuery(result.toast === undefined ? {} : { text: result.toast })
       .catch((error: unknown) => logError(options.logger, error, 'press_answer_failed'));

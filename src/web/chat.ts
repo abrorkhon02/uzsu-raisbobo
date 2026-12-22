@@ -2,6 +2,7 @@ import { TIER_RANK, type LookupLog, type Tier } from '../access';
 import { answerTurn, drawnFrom, openFollowUp, privateTurnKey, type AnswerTurnDeps, type AnswerTurnResult, type ConversationStart, type FollowUpContext, type SlotClaim } from '../bot/answerTurn';
 import { keepAnswer } from '../bot/keepAnswer';
 import type { AnswerDelivery } from '../bot/answerDelivery';
+import type { ShownWork } from '../bot/liveWork';
 import type { FileRefusal } from '../bot/attachments';
 import { BURST_MAX_FILES } from '../bot/bursts';
 import { DETAILS_MARKER, toPlainText } from '../format/html';
@@ -13,6 +14,7 @@ import { isPageId, pageEnd, pageExpired, pageLink } from '../pages/answerPages';
 import { inOriginGroup, newDecision, type Decision } from '../pages/pageAccess';
 import type { AnswerPage, ChatContextRow, ChatReplyRef, ChatRowCursor, Conversation, ConversationId, PageOrigin, StoredSource } from '../store/types';
 import { summaryRowParts, type SummaryRowPart } from '../summaries/summaryRows';
+import type { ConfirmOutcome } from '../services/confirmCards';
 import { conversationTitle } from '../conversationTitle';
 import { conversationCalls, conversationName, type ConversationAction } from './conversationCalls';
 import { Conversations, holds, isMessageId, parseConversation, type NewConversationTarget, type OpenConversation } from './conversations';
@@ -25,12 +27,14 @@ export interface ChatDeps {
   answer: AnswerTurnDeps;
   /** The only path a post's answer takes to Telegram. */
   delivery: Pick<AnswerDelivery, 'deliver' | 'summaryAllowed'>;
+  /** Runs the named cards of the person's private chat, as a press on each would. */
+  confirmCards: (userId: number, ids: readonly string[]) => Promise<ConfirmOutcome>;
   botToken: string;
   /** The clock for sign-in age, the rate limit and the replay window; defaults to the system clock. */
   now?: () => Date;
 }
 
-export type ChatAction = 'send' | 'history' | 'changes' | 'targets' | 'post' | 'react' | 'unload' | ConversationAction;
+export type ChatAction = 'send' | 'history' | 'changes' | 'targets' | 'post' | 'confirm' | 'react' | 'unload' | ConversationAction;
 
 /** The result of one chat call: a body to send, a refusal that answers the one 403 body, the details form that comes first, a request over a limit, a reader whose access could not be checked, a thread whose answer no longer opens, files or a transcript no longer waiting, files refused, or a malformed request. */
 export type ChatOutcome = { kind: 'ok'; body: unknown; count?: number } | { kind: 'partial'; count: number } | { kind: 'refused' } | { kind: 'details' } | { kind: 'limited' } | { kind: 'busy' } | { kind: 'removed' } | { kind: 'files_gone' } | { kind: 'voice_gone' } | { kind: 'file_refused'; refusal: FileRefusal } | { kind: 'bad_request' };
@@ -49,6 +53,7 @@ export const MAX_TEXT_CHARS = 4000;
 /** The longest quote a web chat reply carries, measured after trimming. */
 export const MAX_QUOTE_CHARS = 500;
 const CLIENT_ID = /^[A-Za-z0-9_-]{8,64}$/;
+const CARD_ID = /^[0-9a-f-]{36}$/;
 const REPLAY_MS = 10 * 60 * 1000;
 const REPLAY_MAX = 1000;
 /** Posts one person may make into groups within LIMIT_WINDOW_MS. */
@@ -486,13 +491,19 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     return { kind: 'ok', body: { state: 'unloaded' } };
   };
 
+  const workShown = (userId: number, conversationId: ConversationId): { work?: ShownWork } => {
+    const work = answer.work.of(userId, conversationId);
+    return work === null ? {} : { work };
+  };
+
   /**
    * What an open conversation compares to learn of a change: the mark of its newest state, and whether a turn of this
-   * conversation, for the main chat from Telegram or the web, is under way. The turn is read first, so one that ends in between already
+   * conversation, for the main chat from Telegram or the web, is under way, with the work it shows. The turn is read first, so one that ends in between already
    * has its rows in the mark.
    */
-  const chatState = async (userId: number, conversationId: ConversationId, tier: Exclude<Tier['kind'], 'none'>): Promise<{ answering?: true; mark: string }> => ({
+  const chatState = async (userId: number, conversationId: ConversationId, tier: Exclude<Tier['kind'], 'none'>): Promise<{ answering?: true; work?: ShownWork; mark: string }> => ({
     ...(answer.lock.busy(privateTurnKey(userId, conversationId)) ? { answering: true } : {}),
+    ...workShown(userId, conversationId),
     mark: await answer.memory.dmMark(userId, conversationId, tier),
   });
 
@@ -609,6 +620,14 @@ export function createChatApi(deps: ChatDeps): ChatApi {
       count: joined.length,
       body: joined.map((group) => ({ chatId: group.chatId, title: titles.get(group.chatId) ?? group.key })),
     };
+  };
+
+  /** Runs several waiting cards on one press; each answers for itself. */
+  const confirm = async (userId: number, { cards }: Record<string, unknown>): Promise<ChatOutcome> => {
+    if (!Array.isArray(cards) || cards.length === 0 || !cards.every((id): id is string => typeof id === 'string' && CARD_ID.test(id)) || new Set(cards).size !== cards.length) return { kind: 'bad_request' };
+    const outcome = await deps.confirmCards(userId, cards);
+    if (outcome.kind === 'too_many') return { kind: 'bad_request' };
+    return outcome.kind === 'ok' ? { kind: 'ok', count: outcome.cards.length, body: { cards: outcome.cards } } : outcome;
   };
 
   /** Sets or, with a null emoji, removes the user's one reaction on an answer of theirs, at most REACT_LIMIT times in LIMIT_WINDOW_MS. */
@@ -759,6 +778,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
       if (action === 'history') return history(userId, body);
       if (action === 'changes') return changes(userId, body);
       if (action === 'post') return post(userId, body);
+      if (action === 'confirm') return confirm(userId, body);
       if (action === 'react') return react(userId, body);
       if (action === 'targets') return targets(userId);
       return calls[action](userId, body);

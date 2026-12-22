@@ -31,6 +31,7 @@ import { truncate, type Pick, type Sleep, safeFirstName } from '../text';
 import { closePings, newTurnPings, noteMeetLinks, type TurnFacts } from '../tools/runner';
 import type { KeyedLock } from '../keyedLock';
 import { createLiveStatus, type LiveStatusHandle } from './liveStatus';
+import { bothStatuses, type LiveWork } from './liveWork';
 import type { GroupAnswers } from './answers';
 import { askAssistant, followUpBlock, SILENT_STATUS } from './answerTurn';
 import type { AnswerDelivery } from './answerDelivery';
@@ -92,6 +93,8 @@ export interface MessageHandlerOptions {
   linkTargets: TelegramTargets;
   /** Answer pages: the public host and the Mini App short name. Absent or without a host, long answers stay chat messages. */
   pages?: { origin: string; shortName?: string };
+  /** The running answers the Mini App shows. */
+  work: LiveWork;
 }
 
 /** The bot's own mentions in a text: whether there is one, and the handles to cut from the text. */
@@ -1025,7 +1028,9 @@ function briefPart(turn: Turn): (html: string, keyboard: InlineKeyboard | undefi
 
 function liveStatus(turn: Turn): LiveStatusHandle {
   if (mayStaySilent(turn)) return SILENT_STATUS;
-  return createLiveStatus({ api: turn.ctx.api, logger: turn.options.logger, placement: turn.placement, pick: turn.options.pick });
+  const status = createLiveStatus({ api: turn.ctx.api, logger: turn.options.logger, placement: turn.placement, pick: turn.options.pick });
+  // The private chat is the main chat of the Mini App; a private chat has the id of its person.
+  return turn.isPrivate && turn.placement.threadId === undefined ? bothStatuses(status, turn.options.work.open(turn.placement.chatId, null)) : status;
 }
 
 /**

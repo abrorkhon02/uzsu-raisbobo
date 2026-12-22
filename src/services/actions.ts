@@ -228,10 +228,13 @@ export interface CardQuestion {
   words?: string;
 }
 
-/** The toast for a press, and the work that follows once the press is answered. */
+/** How a card ended: `changed` when what it showed is no longer so, `refused` when the asker may not run it any more. */
+export type CardEnd = 'done' | 'failed' | 'changed' | 'refused';
+
+/** The toast for a press, and the work that follows once the press is answered: for "Do it", with how the card ended. */
 export interface PressResult {
   toast?: string;
-  after?: () => Promise<void>;
+  after?: () => Promise<CardEnd | undefined>;
 }
 
 export interface ActionServiceOptions {
@@ -504,6 +507,7 @@ export class ActionService {
         after: async () => {
           await this.editCard(row, payload, 'cancelled');
           await this.log(row.telegramUserId, row, payload, 'cancelled');
+          return undefined;
         },
       };
     }
@@ -527,18 +531,18 @@ export class ActionService {
    * bot forget from there; otherwise it ends as cancelled and the card says
    * so. Every check here asks Telegram past the membership cache.
    */
-  private async run(row: PendingAction, payload: ActionPayload): Promise<void> {
+  private async run(row: PendingAction, payload: ActionPayload): Promise<CardEnd> {
     const { store, clock, logger } = this.options;
     const role = await this.role(row.telegramUserId, row.chatId, row.kind, true);
     if (role === null) {
       await dropCancelled(this.cancelDeps(), row, payloadIdentifier(payload));
-      return;
+      return 'refused';
     }
     // A card of more steps than the asker's tier may run (an exec demoted since it was posted) runs nothing.
     if (!withinTier(payload, role === 'exec')) {
       await dropCancelled(this.cancelDeps(), row, payloadIdentifier(payload));
       await this.editCard(row, payload, 'cancelled');
-      return;
+      return 'refused';
     }
     // The asker is still an exec here, so the card may say it was cancelled.
     if (!(await this.sourceReadable(row, payload))) {
@@ -547,12 +551,12 @@ export class ActionService {
       await this.quietly('payload_clear_failed', () => store.clearPayload(row.id));
       await this.log(row.telegramUserId, row, payload, 'cancelled');
       logger.info({ event: 'action_dropped_source_unreadable', kind: payload.kind }, 'action dropped, source unreadable');
-      return;
+      return 'changed';
     }
     const current = await this.currentRun(row.id);
     if (!current) {
       logger.info({ event: 'action_dropped_not_running', kind: payload.kind }, 'action dropped, no longer running');
-      return;
+      return 'failed';
     }
     // Recovery takes a claim this old for stranded, so its Linear call must never start.
     if (current.claimedAt === null || clock().getTime() - current.claimedAt.getTime() >= STRANDED_AFTER_MS) {
@@ -560,18 +564,16 @@ export class ActionService {
       if (await this.interrupt(current, clock())) {
         logger.info({ event: 'action_interrupted_before_dispatch', kind: payload.kind }, 'claim too old, action interrupted');
       }
-      return;
+      return 'failed';
     }
     if (payload.kind === 'save_fact') {
-      await this.runSave(row, payload);
-      return;
+      return this.runSave(row, payload);
     }
     if (payload.kind === 'update_person') {
-      await this.runPerson(row, payload);
-      return;
+      return this.runPerson(row, payload);
     }
     if (payload.kind === 'linear_batch') {
-      await runIssues(
+      const ended = await runIssues(
         {
           ...this.gateDeps(row),
           ...this.cancelDeps(),
@@ -589,9 +591,9 @@ export class ActionService {
         payload,
         role,
       );
-      return;
+      return ended === 'done' ? 'done' : ended === 'cancelled' ? 'refused' : 'failed';
     }
-    const executeCard = async (): Promise<void> => {
+    const executeCard = async (): Promise<CardEnd> => {
       let outcome: 'done' | 'failed' | 'unconfirmed' = 'done';
       let ids: WriteIds = {};
       let created: CreatedIssue | undefined;
@@ -601,7 +603,7 @@ export class ActionService {
       if (role === 'officer') {
         if ((await this.currentRun(row.id)) === null) {
           logger.info({ event: 'action_dropped_not_running', kind: payload.kind }, 'action dropped, no longer running');
-          return;
+          return 'failed';
         }
       }
       let lapsed = false;
@@ -634,7 +636,7 @@ export class ActionService {
       // Access ended right before the card's first Linear write: nothing was written, and it ends like any other lapsed press.
       if (lapsed) {
         await dropCancelled(this.cancelDeps(), row, identifier);
-        return;
+        return 'refused';
       }
       try {
         await store.finishPending(row.id, outcome === 'unconfirmed' ? 'failed' : outcome, clock());
@@ -651,11 +653,11 @@ export class ActionService {
       await this.editCard(row, payload, outcome, created, note, undefined, targets);
       await this.quietly('payload_clear_failed', () => store.clearPayload(row.id));
       logger.info({ event: `action_${outcome}`, id: row.id, kind: payload.kind }, `action ${outcome}`);
+      return outcome === 'done' ? 'done' : note === 'field' || note === 'page' ? 'changed' : 'failed';
     };
     this.dispatched.add(row.id);
     try {
-      if (role === 'officer') await withOfficerLock(row.telegramUserId, executeCard);
-      else await executeCard();
+      return role === 'officer' ? await withOfficerLock(row.telegramUserId, executeCard) : await executeCard();
     } finally {
       this.dispatched.delete(row.id);
     }
@@ -1099,7 +1101,7 @@ export class ActionService {
    * decides: a commit that landed shows saved or cancelled, a row still
    * running ends failed, and a state that cannot be read shows interrupted.
    */
-  private async runSave(row: PendingAction, payload: Extract<ActionPayload, { kind: 'save_fact' }>): Promise<void> {
+  private async runSave(row: PendingAction, payload: Extract<ActionPayload, { kind: 'save_fact' }>): Promise<CardEnd> {
     const { store, logger } = this.options;
     let outcome: 'done' | 'failed' | 'cancelled' | 'interrupted';
     this.dispatched.add(row.id);
@@ -1107,7 +1109,7 @@ export class ActionService {
       const saved = await this.save(row, payload);
       if (saved === 'not_running') {
         logger.info({ event: 'action_dropped_not_running', kind: payload.kind }, 'action dropped, no longer running');
-        return;
+        return 'failed';
       }
       outcome = saved;
       await this.editCard(row, payload, outcome);
@@ -1117,13 +1119,14 @@ export class ActionService {
     }
     await this.log(row.telegramUserId, row, payload, outcome, null);
     logger.info({ event: `action_${outcome}`, kind: payload.kind }, `action ${outcome}`);
+    return outcome === 'done' ? 'done' : outcome === 'cancelled' ? 'changed' : 'failed';
   }
 
   /**
    * Applies a confirmed register card in one transaction with the action's running -> done. A clash, a vanished
    * entry or a field changed since the card showed it leaves the register untouched and the card failed with its reason.
    */
-  private async runPerson(row: PendingAction, payload: Extract<ActionPayload, { kind: 'update_person' }>): Promise<void> {
+  private async runPerson(row: PendingAction, payload: Extract<ActionPayload, { kind: 'update_person' }>): Promise<CardEnd> {
     const { store, clock, logger } = this.options;
     let outcome: 'done' | 'failed' | 'interrupted' = 'failed';
     let note: PersonNote | undefined;
@@ -1145,7 +1148,7 @@ export class ActionService {
           const applied = await store.applyRegisterChange({ actionId: row.id, personId: payload.personId, before, after, updatedBy: row.telegramUserId, now: clock() });
           if (applied === 'not_running') {
             logger.info({ event: 'action_dropped_not_running', kind: payload.kind }, 'action dropped, no longer running');
-            return;
+            return 'failed';
           }
           if (applied === 'done') outcome = 'done';
           else note = applied;
@@ -1159,7 +1162,7 @@ export class ActionService {
           }
           if (state === 'done') outcome = 'done';
           else if (state === null) outcome = 'interrupted';
-          else if (state !== 'running') return;
+          else if (state !== 'running') return 'failed';
         }
         if (outcome === 'failed') await this.quietly('pending_finish_failed', () => store.finishPending(row.id, 'failed', clock()));
       }
@@ -1170,6 +1173,7 @@ export class ActionService {
     }
     await this.log(row.telegramUserId, row, payload, outcome, null);
     logger.info({ event: `action_${outcome}`, kind: payload.kind }, `action ${outcome}`);
+    return outcome === 'done' ? 'done' : note === 'stale' || note === 'missing' ? 'changed' : 'failed';
   }
 
   /** Writes a confirmed save card through the fact sink, with the visibility its press chose; the card's outcome. */
@@ -1245,6 +1249,7 @@ export class ActionService {
         after: async () => {
           await this.editCard(row, payload, 'expired');
           await this.log(row.telegramUserId, row, payload, 'expired');
+          return undefined;
         },
       };
     }

@@ -20,8 +20,8 @@ import { SUMMARY_FOLLOW_UP_LINE, summaryLine } from '../summaries/summaryPage';
 import { openSummaryPages } from '../summaries/summaryRows';
 import type { MessageHandlerOptions } from './messages';
 
-/** A live status that shows nothing, for a follow-up that may end without a word and for a turn outside Telegram. */
-export const SILENT_STATUS: LiveStatusHandle = { begin: () => undefined, step: () => undefined, stop: () => Promise.resolve() };
+/** A live status that shows nothing, for a follow-up that may end without a word. */
+export const SILENT_STATUS: LiveStatusHandle = { begin: () => undefined, plan: () => undefined, step: () => undefined, end: () => undefined, stop: () => Promise.resolve() };
 
 /** One question for the model, in the tier it is answered in, with the live status the call reports to. */
 export type AssistantAsk =
@@ -37,7 +37,7 @@ export async function askAssistant(deps: Pick<MessageHandlerOptions, 'assistant'
   }
 }
 
-export type AnswerTurnDeps = Pick<MessageHandlerOptions, 'access' | 'details' | 'assistant' | 'lock' | 'logger' | 'store' | 'memory' | 'clock' | 'linkTargets' | 'memberVisible' | 'pages' | 'spend' | 'transcribe'> & {
+export type AnswerTurnDeps = Pick<MessageHandlerOptions, 'access' | 'details' | 'assistant' | 'lock' | 'logger' | 'store' | 'memory' | 'clock' | 'linkTargets' | 'memberVisible' | 'pages' | 'spend' | 'transcribe' | 'work'> & {
   /** The bot's own username, once known: t.me links to it stay clickable, as in the chat. */
   botUsername?: () => string | undefined;
 };
@@ -355,7 +355,7 @@ async function runTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: Path,
   if (input.followUp !== undefined) closePings(facts.pings);
   const placement = { chatId: userId };
   const chat = { id: userId, type: 'private' as const };
-  const live = input.live ?? SILENT_STATUS;
+  const live = input.live ?? deps.work.open(userId, conversationId);
   const reply =
     path.tier === 'exec'
       ? await askAssistant(deps, {

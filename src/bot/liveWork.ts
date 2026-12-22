@@ -1,0 +1,121 @@
+import type { Clock } from '../clock';
+import { statusToolVerbs, statusVerbs, workNotes, workStep } from '../copy';
+import type { ConversationId } from '../store/types';
+import type { Pick } from '../text';
+import { STATUS_ROTATE_MS, type LiveStatusHandle, type StepEnd } from './liveStatus';
+
+/** The longest a running answer is shown as work, whatever became of it. */
+export const WORK_SHOWN_MS = 2 * 60 * 1000;
+/** The fewest steps shown as a list; under it only the verb is shown. */
+export const STEPS_SHOWN_FROM = 3;
+
+export interface WorkStep {
+  id: string;
+  /** What the step does, by its tool alone: never a word of the question or of what was found. */
+  text: string;
+  state: 'waiting' | 'running' | 'done' | 'failed' | 'waiting_for_you';
+  /** On a failed step: what happened, in a fixed sentence. */
+  note?: string;
+}
+
+/** A running answer as its asker sees it. */
+export interface ShownWork {
+  verb: string;
+  startedAt: string;
+  steps?: WorkStep[];
+}
+
+interface Work {
+  startedAt: number;
+  verbs: readonly string[];
+  /** The place in `verbs` the rotation started at, and when. */
+  first: number;
+  since: number;
+  /** By the id of the tool call. */
+  steps: Map<string, WorkStep>;
+}
+
+const keyOf = (userId: number, conversationId: ConversationId): string => `${userId}:${conversationId ?? ''}`;
+
+/**
+ * The answers being made now, by person and conversation, for the Mini App. Fed by the calls that feed the status
+ * message in Telegram, with the same verbs. Held in memory only and never logged; an entry leaves with its turn, and is
+ * shown for WORK_SHOWN_MS at most.
+ */
+export class LiveWork {
+  private readonly running = new Map<string, Work>();
+
+  constructor(
+    private readonly clock: Clock,
+    private readonly pick: Pick,
+  ) {}
+
+  /** The running answer of this person in this conversation, null when there is none to show. */
+  of(userId: number, conversationId: ConversationId): ShownWork | null {
+    const key = keyOf(userId, conversationId);
+    const work = this.running.get(key);
+    if (work === undefined) return null;
+    const now = this.clock().getTime();
+    if (now - work.startedAt >= WORK_SHOWN_MS) {
+      this.running.delete(key);
+      return null;
+    }
+    const turns = Math.floor((now - work.since) / STATUS_ROTATE_MS);
+    return {
+      verb: work.verbs[(work.first + turns) % work.verbs.length]!,
+      startedAt: new Date(work.startedAt).toISOString(),
+      ...(work.steps.size < STEPS_SHOWN_FROM ? {} : { steps: [...work.steps.values()].map((step) => ({ ...step })) }),
+    };
+  }
+
+  /** The live status of one turn; the turn's `stop` ends what it showed. */
+  open(userId: number, conversationId: ConversationId): LiveStatusHandle {
+    const key = keyOf(userId, conversationId);
+    let work: Work | undefined;
+    const say = (verbs: readonly string[]): void => {
+      if (work === undefined) return;
+      work.verbs = verbs;
+      work.first = Math.max(0, verbs.indexOf(this.pick(verbs)));
+      work.since = this.clock().getTime();
+    };
+    return {
+      begin: () => {
+        if (work === undefined) {
+          work = { startedAt: this.clock().getTime(), verbs: statusVerbs, first: 0, since: 0, steps: new Map() };
+          this.running.set(key, work);
+        }
+        say(statusVerbs);
+      },
+      plan: (calls) => {
+        for (const { id, tool } of calls) work?.steps.set(id, { id: String(work.steps.size + 1), text: workStep(tool), state: 'waiting' });
+      },
+      step: (tool, id) => {
+        say(statusToolVerbs(tool));
+        const step = work?.steps.get(id);
+        if (step !== undefined) step.state = 'running';
+      },
+      end: (id, end: StepEnd) => {
+        const step = work?.steps.get(id);
+        if (step === undefined) return;
+        step.state = end === 'not_run' ? 'failed' : end;
+        if (end === 'failed' || end === 'not_run') step.note = workNotes[end];
+      },
+      stop: () => {
+        if (work !== undefined && this.running.get(key) === work) this.running.delete(key);
+        return Promise.resolve();
+      },
+    };
+  }
+}
+
+/** One live status that reports to both. */
+export function bothStatuses(one: LiveStatusHandle, two: LiveStatusHandle): LiveStatusHandle {
+  const all = [one, two];
+  return {
+    begin: () => all.forEach((live) => live.begin()),
+    plan: (calls) => all.forEach((live) => live.plan(calls)),
+    step: (tool, id) => all.forEach((live) => live.step(tool, id)),
+    end: (id, end) => all.forEach((live) => live.end(id, end)),
+    stop: async () => void (await Promise.all(all.map((live) => live.stop()))),
+  };
+}

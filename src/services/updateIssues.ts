@@ -359,13 +359,14 @@ type IssuesOutcome = 'done' | 'failed' | 'interrupted' | 'cancelled' | 'dropped'
  * recorded as unconfirmed and never sent again by this card), the remaining steps are not
  * run, each gets an interrupted audit row, and the card ends as interrupted
  * with the results already obtained. Officer cards of one person run one at a time.
+ * Returns how the card ended.
  */
 export async function runIssues(
   deps: UpdateIssuesDeps,
   row: PendingAction,
   payload: BatchPayload,
   role: AskerRole,
-): Promise<void> {
+): Promise<IssuesOutcome> {
   deps.dispatched.add(row.id);
   let outcome: StepsOutcome = { state: 'done', done: 0, failed: 0, unconfirmed: 0 };
   try {
@@ -380,6 +381,7 @@ export async function runIssues(
       `action ${outcome.state}`,
     );
   }
+  return outcome.state;
 }
 
 /** How a card run ended, with the counts its log line carries. */

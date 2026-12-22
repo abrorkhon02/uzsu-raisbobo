@@ -1,6 +1,7 @@
 import { expandableQuote } from './format/html';
 import { splitHtml } from './format/split';
 import { formatNoteDate, noteByVersion, PATCH_NOTES, type PatchNote } from './patchNotes';
+import type { ToolName } from './tools/definitions';
 import { priorityLabel } from './linear/types';
 import { escapeHtml, TELEGRAM_MAX_TEXT, visibleLength, type Pick } from './text';
 import { MAX_IMAGE_BYTES, MAX_PDF_BYTES, MAX_TEXT_FILE_BYTES } from './model/files';
@@ -546,6 +547,21 @@ export function statusToolVerbs(tool: string): readonly string[] {
       return tool.startsWith('notion_') ? notionVerbs : statusVerbs;
   }
 }
+
+/** What a step of a running answer does, by its tool. Shown in every state of the step, so it reads as a plan and a record alike. */
+const workSteps: Readonly<Record<ToolName | 'web_search', string>> = {
+};
+
+/** The text of a step in the Mini App; a tool nobody knows is named by the model alone and never shown. */
+export function workStep(tool: string): string {
+  return Object.prototype.hasOwnProperty.call(workSteps, tool) ? workSteps[tool as keyof typeof workSteps] : 'Look something up';
+}
+
+/** What happened to a step that did not work, and what it means. */
+export const workNotes = {
+  failed: 'This did not work. The answer goes on without it.',
+  not_run: 'Rais did not get to this. The answer goes on without it.',
+} as const;
 
 /** One fixed line, picked among its variants. */
 export function line(name: keyof typeof lines, pick: Pick): string {
