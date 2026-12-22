@@ -515,6 +515,8 @@ export function navigation({ root, store, webApp, avatar, ctx, reduced, current,
         setToast(mine);
         notify(UNDO_FAILED);
         draw();
+        // The toast back on screen reads itself out again, so the failure is said after it.
+        announce.textContent = UNDO_FAILED;
       },
     };
     // The row or title the delete was asked at is gone, so there is nothing to go back to.
@@ -522,6 +524,8 @@ export function navigation({ root, store, webApp, avatar, ctx, reduced, current,
     if (await gone.done) return;
     if (toast === mine) setToast(null);
     notify(DELETE_FAILED);
+    // The screen reader line still holds the toast's words.
+    announce.textContent = DELETE_FAILED;
     listChanged();
     draw();
     // A delete whose reply was lost may have happened.

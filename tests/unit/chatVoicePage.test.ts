@@ -797,7 +797,7 @@ describe('voice messages: the details form flag', () => {
 
   it('is read again when the page returns from the back cache', async () => {
     const back = pageEvents();
-    const page = await open({ replies: { '/api/chat/history': [ok({ rows: ROWS }), ok({ rows: ROWS, details: true })], '/api/chat/unload': [ok()] } });
+    const page = await open({ replies: { '/api/chat/history': [ok({ rows: ROWS, mark: 'a' }), ok({ rows: ROWS, mark: 'a', details: true })], '/api/chat/changes': [ok({ mark: 'a' })], '/api/chat/unload': [ok()] } });
 
     await back('pageshow', { persisted: true });
     await page.click(page.byId('mic'));

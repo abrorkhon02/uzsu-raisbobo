@@ -198,6 +198,19 @@ export function threadViews({ root, msgs, stage, composer, store, avatar, ctx, b
     if (current() === entry) redraw();
   };
 
+  /**
+   * A thread not stored yet has no history, so its page says whether the reader may still see it. What is held stays
+   * on screen for any answer but a refusal.
+   */
+  const recheck = async () => {
+    const entry = current();
+    if (!isThread(entry) || entry.id !== null || entry.source?.state !== 'ready') return;
+    const { status } = await answer(entry.pageId);
+    if (status !== 410 && status !== 403) return;
+    entry.source = { state: 'gone' };
+    entry.chat.refuse(status);
+  };
+
   /** The chat whose message a thread not stored yet follows, when it has no page to show instead; else null. */
   const source = (entry) => (entry.id !== null || entry.pageId !== undefined || entry.origin !== undefined ? null : entry.parent === undefined ? store.main : store.known(entry.parent));
 
@@ -322,5 +335,5 @@ export function threadViews({ root, msgs, stage, composer, store, avatar, ctx, b
     return true;
   };
 
-  return { of, home, open, openAnswer, back, paint, place, lines, head, isThread, awaits };
+  return { of, home, open, openAnswer, back, paint, place, lines, head, isThread, awaits, recheck };
 }

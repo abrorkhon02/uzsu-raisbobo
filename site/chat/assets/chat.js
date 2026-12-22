@@ -9,8 +9,8 @@ import { bubbleFiles, fileRecord, goesAlong, HEIC, paintProgress, refusalLine, r
 import { longTexts } from './fold.js?v=5fe9abe2e44e';
 import { attachMenu, trayDrawing } from './attach.js?v=109283f3cbbb';
 import { chatCalls, conversationStore } from './conversations.js?v=d4f4deacd4f8';
-import { threadViews } from './thread.js?v=999404a36df6';
-import { DELETE_FAILED, navigation } from './menu.js?v=a018c7e8efb3';
+import { threadViews } from './thread.js?v=d3b79c59f78c';
+import { DELETE_FAILED, navigation } from './menu.js?v=575ca1504265';
 import { asksElsewhere, byAge, mergeRows, printed, watchChanges } from './sync.js?v=13618a238380';
 import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=967311102858';
 
@@ -29,6 +29,8 @@ const PAGE_SIZE = 50;
 const DELETE_KEY = 'rais.delete';
 /** How long Telegram's sign-in serves the checks of an open chat: the 24 hours the server accepts, less room for a phone clock that is off. */
 const SIGN_IN_MS = (24 * 60 - 5) * 60 * 1000;
+/** How close together the events of one return to the page arrive. */
+const ONE_RETURN_MS = 1000;
 const SUGGESTIONS = ['Remind my team about Friday', 'What can you help me with?', 'Draft the weekly report'];
 const GAP_MS = 6 * 60 * 60 * 1000;
 
@@ -248,6 +250,16 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
   const bars = new WeakMap();
   /** The mark of the state the rows were last read in, as the history gave it; null has the next check read again. */
   let mark = null;
+  /** How often the reader has opened this chat or come back to it. */
+  let visits = 0;
+  /**
+   * The reader opened the chat or came back to it: the next check reads the history whatever the mark says, since
+   * losing access to a summary or its thread is no change of the conversation.
+   */
+  const reread = () => {
+    visits += 1;
+    mark = null;
+  };
   const set = (patch, anchor = 'keep') => {
     const { pending, failed } = state;
     state = { ...state, ...patch, anchor };
@@ -363,11 +375,14 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     }
     const { rows, reactions } = state;
     const { at, id } = rows.find((row) => row.local !== true) ?? { at: new Date(0).toISOString(), id: 0 };
+    const asked = visits;
     const news = await api.news({ at, id });
     const { status, body } = news;
     if (state.phase !== 'ready' || locks(news)) return true;
     if (status !== 200 || !Array.isArray(body?.rows)) return false;
     if (state.rows === rows && state.reactions === reactions && !busy()) merge(body);
+    // A read asked before the reader came back does not count for that visit.
+    if (asked !== visits) mark = null;
     return true;
   };
 
@@ -705,13 +720,6 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     return state.details;
   };
 
-  /** Whether the details form is still owed, read again for a page the browser's history brought back. */
-  const readDetails = async () => {
-    if (state.phase !== 'ready') return;
-    const { status, body } = await api.history();
-    if (status === 200 && body !== null) set({ details: body.details === true });
-  };
-
   /** Sends a recording, null when finishing it failed: its bubble shows at once, the words follow once Rais has heard it. */
   const sendVoice = async (recorded) => {
     set({ sealing: false });
@@ -939,7 +947,7 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     sendVoice,
     holdSend,
     detailsFirst,
-    readDetails,
+    reread,
     voiceNote,
     clearVoiceNote,
     retry,
@@ -2825,6 +2833,20 @@ function boot() {
 
   /** A new chat nothing was ever said in. */
   const isBlank = (item) => !item.main && item.id === null && item.chat.state.rows.length === 0 && !item.chat.state.sealing;
+  /** Reads the conversation on screen again, as it was just opened or come back to. */
+  const readNewest = () => {
+    chat.reread();
+    void threads.recheck();
+    watch.check();
+  };
+  let cameBack = -Infinity;
+  /** A way back to the page. One return raises several events, which read once; a page still hidden reads nothing. */
+  const comeBack = () => {
+    if (hidden() || Date.now() - cameBack < ONE_RETURN_MS) return watch.check();
+    cameBack = Date.now();
+    readNewest();
+  };
+
   /** Puts away what belongs to the conversation on screen: what is open over it, its typed text and its place. */
   const leaveConversation = ({ exact = false } = {}) => {
     // What was deleted here is asked of the server before the reader goes elsewhere.
@@ -2886,7 +2908,7 @@ function boot() {
     menu?.draw();
     if (!quiet) msgs.animate?.([{ opacity: 0 }, { opacity: 1 }], reduced() ? { duration: 120, easing: 'linear' } : { duration: 160, easing: 'cubic-bezier(.2,.8,.2,1)' });
     if (made || chat.state.phase === 'failed') return chat.load();
-    watch.check();
+    readNewest();
     return Promise.resolve();
   };
   /** An empty chat with its suggestions; the one already open is used again while nothing was said in it. */
@@ -3075,6 +3097,7 @@ function boot() {
         if (!done) {
           restore();
           chat.notify(DELETE_FAILED);
+          announce.textContent = DELETE_FAILED;
           return;
         }
         for (const item of under) store.forget(item);
@@ -3329,22 +3352,22 @@ function boot() {
     if (event.persisted !== true) return;
     leaving = false;
     takeDraft(storage);
-    void chat.readDetails();
-    watch.check();
+    comeBack();
     // Telegram's Back was hidden for the restored page; a thread on screen asks for it again.
     menu?.draw();
   });
 
   // The page may have missed news while it was away: each way back catches up at once, and a hidden page asks nothing.
-  document.addEventListener('visibilitychange', watch.check);
+  document.addEventListener('visibilitychange', comeBack);
   // A delete still waiting is asked as the page goes: a closing app may get no later chance.
   globalThis.addEventListener?.('pagehide', () => {
     leaving = true;
     menu?.settle(true);
   });
   document.addEventListener('visibilitychange', () => document.visibilityState === 'hidden' && menu?.settle(true));
-  for (const type of ['online', 'focus']) globalThis.addEventListener?.(type, watch.check);
-  webApp?.onEvent?.('activated', watch.check);
+  globalThis.addEventListener?.('online', watch.check);
+  globalThis.addEventListener?.('focus', comeBack);
+  webApp?.onEvent?.('activated', comeBack);
   for (const type of ['pointerdown', 'keydown']) document.addEventListener(type, watch.touch);
 
   // The list says which conversations have news, so it is read on the way in and on every way back.

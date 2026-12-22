@@ -172,6 +172,8 @@ export interface ChatController {
   notify(text: string): void;
   /** The answer this thread follows is gone (410) or, with 403, no longer open to the reader. */
   refuse(status: number): void;
+  /** The reader opened the chat or came back to it: the next `sync` reads the history, also with an unchanged mark. */
+  reread(): void;
   loadOlder(): Promise<void>;
   send(text: string, pageId?: string | null): Promise<void>;
   holdSend(): void;

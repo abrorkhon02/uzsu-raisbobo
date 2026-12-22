@@ -396,6 +396,12 @@ p.note{position:absolute;z-index:6;left:0;right:0;bottom:100%;margin-inline:auto
 .sugs::-webkit-scrollbar{display:none}
 .sug{flex:none;scroll-snap-align:start;width:172px;min-height:64px;padding:10px 14px;border:0;border-radius:20px;background:var(--surface);color:var(--text);font:500 15px/22px var(--sans);text-align:left;text-wrap:balance;cursor:pointer;transition:transform .12s ease-out}
 .sug:active{transform:scale(.97)}
+/* On a wide page the suggestions share the composer's column; a passing line stands above them, not on them. */
+@container vp (min-width:480px){
+  .sugs{margin-inline:-4px;padding:0}
+  .sug{flex:1 1 0;width:auto;min-width:0}
+}
+#root:has(.msgs.empty) p.note{bottom:calc(100% + 84px)}
 
 /* Centred states: not available, failed to load */
 .msgs.center{justify-content:center;align-items:center;text-align:center;padding-top:var(--hh)}

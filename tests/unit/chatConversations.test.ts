@@ -240,7 +240,8 @@ describe('a new chat', () => {
     await page.click(page.find('[data-nav="main"]', drawer(page)));
     await openMenu(page);
     expect(rowTitles(page)).toEqual(['Budget']);
-    expect(page.requests.map((request) => request.path).filter((path) => path === SEND || path === HISTORY)).toEqual([HISTORY]);
+    // The second read is of the main chat, on the way back to it; the new chat asks for nothing.
+    expect(page.requests.map((request) => request.path).filter((path) => path === SEND || path === HISTORY)).toEqual([HISTORY, HISTORY]);
   });
 
   it('is stored with its first message under the title the server gives, and the next question goes into it', async () => {
@@ -545,6 +546,7 @@ describe('deleting', () => {
     expect(rowTitles(page)).toEqual(['Budget', 'Venue', 'Stall fees']);
     expect(toast(page)).toBeNull();
     expect(note(page)).toBe('Couldn’t delete. Try again.');
+    expect(page.byId('announce').textContent).toBe('Couldn’t delete. Try again.');
   });
 
   it('reads the list again after a failed delete, so a chat the server did delete goes', async () => {
@@ -894,6 +896,17 @@ describe('the Undo toast', () => {
     expect([exit.frames.at(-1), exit.options.duration]).toEqual([{ opacity: 0, transform: 'translateY(8px)' }, 160]);
     await exit.finish();
     expect(toastNodes(page)).toEqual([]);
+  });
+
+  it('leaves a screen reader with the failed undo, not with the toast that came back', async () => {
+    const moves = animations();
+    const server = budget();
+    server.restore = () => DOWN;
+    const page = await deleted(server, moves);
+
+    await page.click(page.find('.undo', toastNodes(page)[0]));
+
+    expect([toast(page), page.byId('announce').textContent]).toEqual(['Chat deleted', 'Couldn’t undo. Try again.']);
   });
 
   it('comes back as a new element when the undo fails while the old one is still leaving', async () => {

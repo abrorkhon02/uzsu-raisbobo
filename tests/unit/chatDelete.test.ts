@@ -237,6 +237,7 @@ describe('deleting a message', () => {
 
     expect(shown(page)).toEqual([Q1, A1, Q2, A2]);
     expect(note(page)).toBe('Couldn’t delete. Try again.');
+    expect(page.byId('announce').textContent).toBe('Couldn’t delete. Try again.');
   });
 
   it('asks for the first delete when a second one is made, which Undo still takes back', async () => {
