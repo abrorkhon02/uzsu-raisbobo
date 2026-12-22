@@ -2771,11 +2771,12 @@ converter (see "Answer format").
 - Eligible tasks: assigned to the person, with a due date, not completed,
   canceled, trashed or archived, not in the `DONE_STATE_NAME` state (default
   `In Review`, by name, ignoring case) and not muted. Kinds: `BEFORE` (3 days
-  ahead), `DUE` (today), `OVERDUE` (yesterday, sent once). Days are Berlin
-  calendar days.
+  ahead), `DUE` (today), `OVERDUE` (the day after the due date, then every third
+  day while the task stays open). Days are Berlin calendar days.
 - One message per task in the topic of the person's department, silent, with a
   mention, the task link, the team and the due date, and four buttons. The
-  dedup key is person, issue, kind and due date. The claim is written before
+  dedup key is person, issue, kind and due date; for `OVERDUE` and `SNOOZE` the
+  day of sending takes the place of the due date. The claim is written before
   sending and released when the send fails. A 403 releases the claim and is not
   a failure.
 - A paused person is skipped, and a snooze that falls into a pause is deleted.

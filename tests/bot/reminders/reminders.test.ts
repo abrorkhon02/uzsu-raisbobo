@@ -74,7 +74,8 @@ describe('which day sends which reminder', () => {
     ['2 days ahead', '2026-10-30'],
     ['tomorrow', '2026-10-29'],
     ['2 days ago', '2026-10-26'],
-    ['a week ago', '2026-10-21'],
+    ['3 days ago', '2026-10-25'],
+    ['5 days ago', '2026-10-23'],
     ['next month', '2026-11-28'],
   ])('sends nothing for a task due %s', async (_label, dueDate) => {
     assign({ id: 'i1', dueDate });
@@ -91,6 +92,19 @@ describe('which day sends which reminder', () => {
     h.now.value = new Date('2026-10-28T23:30:00Z');
     expect(await h.app.reminders.run()).toMatchObject({ date: '2026-10-29', sent: 1 });
     expect(texts()[0]).toContain('Due today');
+  });
+
+  it('asks about an open overdue task the day after and then every third day, once per day', async () => {
+    assign({ id: 'i1', identifier: 'OPS-1', dueDate: DUE_TODAY });
+    const sent: number[] = [];
+    for (let day = 0; day <= 8; day += 1) {
+      const first = await h.app.reminders.run();
+      const second = await h.app.reminders.run();
+      expect(second.sent).toBe(0);
+      if (first.sent === 1) sent.push(day);
+      advanceDays(1);
+    }
+    expect(sent).toEqual([0, 1, 4, 7]);
   });
 
   it('follows a due date at the end of a month', async () => {

@@ -84,8 +84,8 @@ export interface ReminderServiceOptions {
 /**
  * The daily reminder run. A run looks at the Berlin date of its start and
  * posts, for each person of config/people.json, one message per open Linear
- * issue whose due date is three days away, today, or was yesterday, in the
- * topic of the person's department, mentioning them. Sending is
+ * issue whose due date is three days away, today, or was yesterday (and then
+ * every third day while it stays open), in the topic of the person's department, mentioning them. Sending is
  * claim-then-send: the (person, issue, kind, due date) slot is written first,
  * so a restart or a second run can never send the same reminder again, and is
  * released when the message was not delivered. A crash between the claim and
@@ -210,7 +210,8 @@ export class ReminderService {
       if (!kind) continue;
       regular.add(issue.id);
       try {
-        await this.remind(member, department, chatId, issue, kind, issue.dueDate, issue.dueDate, summary);
+        // An overdue task is asked about more than once, so its slot is the day of asking, not the due date.
+        await this.remind(member, department, chatId, issue, kind, kind === 'OVERDUE' ? today : issue.dueDate, issue.dueDate, summary);
       } catch (error) {
         // One task that cannot be recorded must not stop the person's other reminders.
         logError(logger, error, 'reminder_failed');
@@ -243,7 +244,7 @@ export class ReminderService {
     chatId: number,
     issue: LinearIssue,
     kind: ReminderKind,
-    /** The date of the dedup slot: the due date, or for a snooze the day it is sent. */
+    /** The date of the dedup slot: the due date, or for an overdue or snoozed task the day it is sent. */
     slotDate: string,
     /** The due date the message shows; null when the task has none. */
     shownDue: string | null,
