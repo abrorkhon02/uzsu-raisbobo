@@ -130,13 +130,22 @@ describe('an answer that names a card nobody posted', () => {
     expect(said(TG.amina.id)).toContain('Press the button below.');
   });
 
-  it('says only that there is no card when a private reminder was set in the turn', async () => {
-    const claim = 'Friday at 9.\n\nConfirm the card.';
+  it('keeps the line of what was not done under a claim that is replaced', async () => {
+    const claim = 'The team gets it. Confirm the card.\nNot done: the poster, no page names it.';
+    h.model.script(text(claim), text(claim));
+
+    await h.send(privateText(TG.amina, 'set up the receipts and the poster'));
+
+    expect(said(TG.amina.id)).toBe('Nothing is set up yet, no card was posted.\nNot done: the poster, no page names it.');
+  });
+
+  it('drops only the claim when a private reminder was set in the turn, and keeps the time beside it', async () => {
+    const claim = 'Friday at 9. Confirm the card.';
     h.model.script(tool('set_reminder', { text: 'Send the receipts', due: DUE, target: 'me' }), text(claim), text(claim));
 
     await h.send(privateText(TG.amina, 'remind me on Friday at 9 to send the receipts'));
 
-    expect(said(TG.amina.id)).toBe('Friday at 9.\n\nThere is no card to confirm.');
+    expect(said(TG.amina.id)).toBe('Friday at 9.');
   });
 
   it('lets an answer name the card of an earlier message that still waits', async () => {

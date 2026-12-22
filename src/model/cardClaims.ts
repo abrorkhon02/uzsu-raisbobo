@@ -84,16 +84,22 @@ const NO_CARD: Record<Language, string> = {
   uz: 'Tasdiqlash uchun karta yo‘q.',
 };
 
-/** Paragraphs and what parts them, in turn: blank lines, and the line above the details. */
-const PARAGRAPH_BREAK = /(\n(?:[ \t]*\n)+|^---details---$)/mu;
+/** Paragraphs and what parts them, in turn: blank lines, the line above the details, and the start of a line of what was not done. */
+const PARAGRAPH_BREAK = /(\n(?:[ \t]*\n)+|^---details---$|\n(?=[*_]*Not done))/mu;
 
 /**
  * The answer with the first paragraph that names a missing card replaced by a plain sentence, and any further such
- * paragraph left out. The whole paragraph goes, since the sentences beside the claim lean on it.
+ * paragraph left out. The whole paragraph goes, since the sentences beside the claim lean on it. After a change that
+ * needs no card those sentences are true, so only the claims go.
  */
 export function withoutCardClaims(answer: string, asked: string, changed: boolean): string {
   const plain = (changed ? NO_CARD : NOTHING_SET)[languageOf(answer)];
   const otherCard = OTHER_CARD.test(answer) || OTHER_CARD.test(asked);
+  if (changed) {
+    const rest = pieces(answer).filter((piece) => !claims(piece, otherCard)).join('').trim();
+    // Bold cut in half with a claim would show its stars.
+    return rest === '' ? plain : (rest.match(/\*\*/g) ?? []).length % 2 === 0 ? rest : rest.replaceAll('**', '');
+  }
   let said = false;
   return answer
     .split(PARAGRAPH_BREAK)
