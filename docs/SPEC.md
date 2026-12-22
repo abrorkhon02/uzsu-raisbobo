@@ -798,6 +798,14 @@ hidden page asks nothing, and checks end five minutes before the sign-in is 24 h
 until the reader's next action. The merge waits while text is selected, older messages load or a reaction is on its
 way.
 
+What the history gives replaces what the page held: the sources under an answer are those of the newest read, and none
+there means none on the page. A reply being written loses its quote once the message it names is gone from the history or
+closed, and the typed words stay; so does the bubble of a question that was not sent, a reply kept for the details form,
+and one an Undo brings back. While older messages that may hold the named one are not loaded, the quote stays.
+
+Older messages that load on the way up leave the first message in view where it is on the screen, in a thread also while
+a part of the full answer is in view above it. With no message in view the lines of the answer keep their place.
+
 A group lookup that fails is no refusal: both calls answer 503 `{"state":"busy"}` and the page keeps what it shows.
 A group the bot is not in, or a user Telegram does not find in it, is an answer (no access through that group), kept for
 one minute.
@@ -809,8 +817,15 @@ Known limit: the client ids are held in memory for 24 hours, 10,000 rows at most
 question whose reply was lost may show twice, once with Retry, until the page is reloaded. The code is
 `site/chat/assets/sync.js`, `sync` in `site/chat/assets/chat.js` and `src/web/chat.ts`.
 
-**Separate conversations.** The page itself has no list of conversations yet; the
-routes take them. Code: `src/web/conversations.ts`.
+The question itself is stored once: a send takes over the stored question it repeats and answers that one. This holds
+when the newest row of the conversation is the person's own question from the Mini App with the same words and the same
+reply, and it has no answer, no reaction and no card, in whichever chat the card stands. The client id does not matter,
+so a retry from another device counts too. A question with files or a recording and one from Telegram are never taken
+over: two photos with one caption are two questions, and a Telegram turn may still answer its own. The code is
+`standingQuestion` in `src/bot/answerTurn.ts`.
+
+**Separate conversations.** Code: `src/web/conversations.ts`, and in the page
+`conversations.js`, `menu.js` and `thread.js` under `site/chat/assets`.
 
 - `send`, `history`, `changes`, `react`, `post` and `unload` take an optional
   `conversation` (a UUID in lower case), `upload` and `voice` the header
@@ -821,6 +836,12 @@ routes take them. Code: `src/web/conversations.ts`.
   `messageId` or both it starts a thread from that answer, and `conversation` is
   then the one the answer is in. `new: "chat"` with any of the three is a 400, and
   so is `messageId` without `new`, or `pageId` with `conversation` without `new`.
+- A thread that names a conversation starts only from a page of it: one made in that
+  conversation, or in a thread for which `/api/answers/<page>` names it to this
+  person. A page of the main chat, another chat, a group, another person or a deleted
+  thread gets the common 403, before the model is asked and a daily request is taken.
+  The same rule (`pageBelongsTo` in `src/store/types.ts`) is checked again as the
+  thread is stored. Without `conversation` any page that opens for the person will do.
 - The answer to a first send carries `conversation: { id, kind, title }`. The
   title of a chat is the first words of its question, at most 60 characters. A
   thread is titled the same way with the question its answer replied to: the
@@ -841,8 +862,9 @@ routes take them. Code: `src/web/conversations.ts`.
   The conversation is stored together with its question. A first send that is refused,
   fails, is over the daily limit or waits for the details form leaves none.
 - The id follows from the person, the client id and what is started, so a retry
-  comes back to the same conversation, also after a restart. Once that is deleted
-  the retry gets the common 403.
+  comes back to the same conversation, also after a restart and while the person has
+  a newer thread of the same page. Once that is deleted the retry gets the common 403
+  and does not go into the newer thread.
 - `history` of a conversation adds `conversation: { id, kind, title, parent?,
   pageId?, messageId?, origin? }`, `origin` being the Markdown of the answer a
   thread started from. Reading the newest page marks the conversation as seen; a
@@ -867,8 +889,11 @@ routes take them. Code: `src/web/conversations.ts`.
   Post to chat refuses all of them. In a separate chat a reply to a summary follows
   that summary. The thread says removed once the summary's 30 days are over.
 - One question runs at a time per person and conversation, so two conversations
-  answer side by side, in at most three at once, the main chat included. A send to
-  a fourth gets the 503 `busy` before anything is taken from the day. Daily requests and all other limits count per person.
+  answer side by side, in at most three at once, the main chat included. A send or a
+  recording for a fourth gets the 503 `{ state: "busy", reason: "crowded" }` before
+  anything is taken from the day; every other busy has no `reason`. The page then says
+  under the question that three others are still being answered, and keeps Retry.
+  Daily requests and all other limits count per person.
 - A file or a recording is used only in the conversation it was sent for. One for
   a conversation not started yet is sent without `x-conversation`, and after a
   fixed line its files belong to the conversation that send started.
@@ -898,6 +923,20 @@ except the list, which takes the known one:
   Telegram chat, only the Mini App and Rais's memory lose it. A confirmation card
   stays a message of the main chat after its question or conversation is gone, and
   what was already done (a reminder, a meeting) stays done.
+- When the reply to a delete is lost, Undo asks for the restore all the same. A
+  restore that is refused or lost is settled by the list: the chat stays when it is
+  listed. When the list cannot be read either, it stays unless the delete was
+  confirmed.
+- A thread nothing was asked in yet has no history of its own. When the reader comes
+  back to it, its page says whether it still opens; for a short answer the page reads
+  the chat the answer is in again, takes the answer as it stands there, and shows the
+  thread as removed or not available when the answer or that chat is. A read that
+  fails keeps what is shown and is repeated while the thread is on screen.
+- A reload opens the conversation that was open. The page notes it in
+  `sessionStorage` under `rais.open`, by ids only and never a word of it; for a
+  thread also the page, the message and the chat it starts from. The main chat and a
+  chat without a question are not noted, and one that is gone or refused opens the
+  main chat without a notice.
 
 **Post to chat.** The poster picks a group they are in now. Only a plain
 member's member-rank answer may go to a members group. Officer or exec answers,
@@ -909,7 +948,7 @@ per 10 minutes per person.
 **Logs.** Logs carry ids, status and counts, never answer text, initData or
 tokens.
 
-**Follow-ups.** An answer page in the `answer` state shows a follow-up composer docked at the bottom, matching the Mini App chat's composer, with the placeholder "Ask a follow-up". Submitting 1 to 4000 trimmed characters stores `{ pageId, text }` in `sessionStorage` under `rais.followup` and opens `/app` with the Telegram launch hash; the question never goes into a URL or a log. The chat reads and removes that entry on boot, opens the thread of that page and sends it there: into the thread the person has, named by `conversation`, else as the first send of a new one with `new: "thread"` and the page id. A group's reader starts their own thread. The server checks the page fresh on every send, replays included: a missing page, a page past 30 days, or a reader who fails the page's access check gets the common 403. When allowed, the model receives the page's question and Markdown as the earlier answer the follow-up continues, and the stored question row stays the user's text only. The follow-up answer's rank is at least the page's required tier. In Telegram the page shows the WebApp back button: the chat marks the answer page it opens in `sessionStorage` under `rais.fromChat`, and the page returns to the chat through history when this visit carries that mark for its own page id, otherwise it replaces the location with `/app` and the launch hash. The footer under an answer reads "Kept until <date>".
+**Follow-ups.** An answer page in the `answer` state shows a follow-up composer docked at the bottom, matching the Mini App chat's composer, with the placeholder "Ask a follow-up". Submitting 1 to 4000 trimmed characters stores `{ pageId, text }` in `sessionStorage` under `rais.followup` and opens `/app` with the Telegram launch hash; the question never goes into a URL or a log. The chat reads and removes that entry on boot, opens the thread of that page and sends it there: into the thread the person has, named by `conversation`, else as the first send of a new one with `new: "thread"` and the page id. A group's reader starts their own thread. When the answer is in one of the reader's own separate chats, or in a thread of one, `POST /api/answers/<page>` names that chat as `conversation`; a new thread is started in it, and Back from the thread leads there. Otherwise a new thread leads back to the main chat. A reader who went to another conversation while the follow-up waited stays there: the thread answers off screen and is marked as new. The server checks the page fresh on every send, replays included: a missing page, a page past 30 days, or a reader who fails the page's access check gets the common 403. When allowed, the model receives the page's question and Markdown as the earlier answer the follow-up continues, and the stored question row stays the user's text only. The follow-up answer's rank is at least the page's required tier. In Telegram the page shows the WebApp back button: the chat marks the answer page it opens in `sessionStorage` under `rais.fromChat`, and the page returns to the chat through history when this visit carries that mark for its own page id, otherwise it replaces the location with `/app` and the launch hash. The footer under an answer reads "Kept until <date>".
 
 **Reactions.** A message of the Mini App chat holds at most one emoji from one
 server list (`src/format/reactions.ts`): 👍 ❤️ 😂 🎉 🤔 🙏 🔥 👏 😍 😮 😢 👎 👀 💯 ✅ 🤝.

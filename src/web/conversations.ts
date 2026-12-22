@@ -127,6 +127,8 @@ export class Conversations {
     const start = { kind, originPageId, originMessageId: messageId ?? null, parentConversationId: parent.id } as const;
     const origin = await this.origin(userId, start, decision);
     if (typeof origin === 'string') return { kind: origin === 'unknown' ? 'busy' : 'refused' };
+    // Checked again as the thread is stored; here a refusal comes before a request slot and the model call.
+    if (originPageId !== null && !(await this.answer.store.answerPageIn(userId, originPageId, parent.id))) return { kind: 'refused' };
     // The title stays in the list when the answer closes, so only the person's own question may name the thread.
     let title: string | undefined;
     if (originPageId !== null) title = origin.kind === 'summary' || origin.ownQuestion !== true || origin.question === undefined ? undefined : conversationTitle(origin.question);

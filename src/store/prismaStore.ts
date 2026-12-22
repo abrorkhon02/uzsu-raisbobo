@@ -11,7 +11,7 @@ import { fieldsAllowed, normalizeEmail, normalizeUsername } from '../register/fi
 import { planRegisterSync, type RegisterSyncPerson } from '../register/sync';
 import { isUniqueViolation } from './uniqueViolation';
 import { titleOfStored, UNTITLED } from '../conversationTitle';
-import { FIRST_ALLOCATED_CHAT_MESSAGE_ID, PAGE_ROW_MS, REMINDER_CLAIM_LEASE_MS, rowConversation } from './types';
+import { FIRST_ALLOCATED_CHAT_MESSAGE_ID, PAGE_ROW_MS, pageBelongsTo, REMINDER_CLAIM_LEASE_MS, rowConversation } from './types';
 import type {
   ActionLogEntry,
   AnswerPage,
@@ -1030,16 +1030,12 @@ export class PrismaStore extends PrismaReminderStore implements Store {
     return parseStoredSources(rows[0]?.sources);
   }
 
-  async answerPageChat(userId: number, pageId: string): Promise<string | null> {
-    const rows = await this.prisma.$queryRaw<{ id: string }[]>`
-      WITH RECURSIVE up AS (
-        SELECT c."id", c."kind", c."parent_conversation_id" FROM "chat_messages" m JOIN "conversations" c ON c."id" = m."conversation_id"
-        WHERE m."chat_id" = ${BigInt(userId)} AND m."page_id" = ${pageId} AND c."user_id" = ${BigInt(userId)} AND c."deleted_at" IS NULL
-        UNION
-        SELECT c."id", c."kind", c."parent_conversation_id" FROM up JOIN "conversations" c ON c."id" = up."parent_conversation_id"
-        WHERE up."kind" = 'thread' AND c."user_id" = ${BigInt(userId)} AND c."deleted_at" IS NULL)
-      SELECT "id" FROM up WHERE "kind" = 'chat' LIMIT 1`;
-    return rows[0]?.id ?? null;
+  answerPageChat(userId: number, pageId: string): Promise<string | null> {
+    return chatOfPage(this.prisma, userId, pageId);
+  }
+
+  answerPageIn(userId: number, pageId: string, conversationId: ConversationId): Promise<boolean> {
+    return pageIn(this.prisma, userId, pageId, conversationId);
   }
 
   async chatMessageAnswered(chatId: number, messageId: number): Promise<boolean> {
@@ -2275,11 +2271,31 @@ async function lockConversation(tx: Prisma.TransactionClient, userId: number, id
   return rows.length > 0;
 }
 
+/** `answerPageChat`, also inside a transaction. */
+async function chatOfPage(db: Prisma.TransactionClient, userId: number, pageId: string): Promise<string | null> {
+  const rows = await db.$queryRaw<{ id: string }[]>`
+    WITH RECURSIVE up AS (
+      SELECT c."id", c."kind", c."parent_conversation_id" FROM "chat_messages" m JOIN "conversations" c ON c."id" = m."conversation_id"
+      WHERE m."chat_id" = ${BigInt(userId)} AND m."page_id" = ${pageId} AND c."user_id" = ${BigInt(userId)} AND c."deleted_at" IS NULL
+      UNION
+      SELECT c."id", c."kind", c."parent_conversation_id" FROM up JOIN "conversations" c ON c."id" = up."parent_conversation_id"
+      WHERE up."kind" = 'thread' AND c."user_id" = ${BigInt(userId)} AND c."deleted_at" IS NULL)
+    SELECT "id" FROM up WHERE "kind" = 'chat' LIMIT 1`;
+  return rows[0]?.id ?? null;
+}
+
+/** `answerPageIn`, also inside a transaction. */
+async function pageIn(db: Prisma.TransactionClient, userId: number, pageId: string, conversationId: ConversationId): Promise<boolean> {
+  const [page] = await db.$queryRaw<{ conversation_id: string | null }[]>`SELECT "conversation_id" FROM "answer_pages" WHERE "id" = ${pageId}`;
+  return page !== undefined && pageBelongsTo(conversationId, page.conversation_id, () => chatOfPage(db, userId, pageId));
+}
+
 /**
  * Whether what a conversation starts from still stands, held until the commit: the conversation above it, those its page
  * and its answer were made in, then the answer and the page. A delete or a removal comes wholly before this and is seen,
  * or after it and takes the new thread. The page is read under the lock of its conversation, so one whose
- * conversation was purged meanwhile is gone. A page followed inside a named conversation must have been made in it.
+ * conversation was purged meanwhile is gone. A page must belong to the conversation the thread names
+ * (`pageBelongsTo`); the threads between the two need no lock of their own, a delete of one reaches the locked one below.
  */
 async function holdOrigin(tx: Prisma.TransactionClient, { userId, originPageId, originMessageId, parentConversationId }: NewConversation): Promise<boolean> {
   if (parentConversationId === null && originPageId === null && originMessageId === null) return true;
@@ -2297,8 +2313,8 @@ async function holdOrigin(tx: Prisma.TransactionClient, { userId, originPageId, 
     if (answer.length === 0) return false;
   }
   if (originPageId === null) return true;
-  const [page] = await tx.$queryRaw<{ conversation_id: string | null }[]>`SELECT "conversation_id" FROM "answer_pages" WHERE "id" = ${originPageId} FOR KEY SHARE`;
-  return page !== undefined && (parentConversationId === null || page.conversation_id === parentConversationId);
+  const page = await tx.$queryRaw<unknown[]>`SELECT 1 FROM "answer_pages" WHERE "id" = ${originPageId} FOR KEY SHARE`;
+  return page.length > 0 && pageIn(tx, userId, originPageId, parentConversationId);
 }
 
 /**

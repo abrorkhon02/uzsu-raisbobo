@@ -172,6 +172,14 @@ export interface DueDeletion {
  */
 export type ConversationId = string | null;
 
+/**
+ * Whether a thread that names the conversation `parentId` may start from a page made in `madeIn`: made there, or in a
+ * thread for which `chatOfPage` (`answerPageChat` of the person) names that chat. The main chat holds back no page.
+ */
+export async function pageBelongsTo(parentId: ConversationId, madeIn: ConversationId, chatOfPage: () => Promise<string | null>): Promise<boolean> {
+  return parentId === null || madeIn === parentId || (await chatOfPage()) === parentId;
+}
+
 /** The conversation the rows of a chat are looked up under when asked from `conversationId`: a group's rows carry none. */
 export const rowConversation = (chatId: number, conversationId: ConversationId): ConversationId => (chatId > 0 ? conversationId : null);
 
@@ -1104,7 +1112,8 @@ export interface Store extends ReminderStore {
    * Stores a conversation, its last message dated at its start, and with `first` its first message in the same
    * transaction. One that stands already under this id stays as it is and takes the message. False, with nothing
    * stored, when the id is a deleted conversation or another person's, or what a thread starts from is gone: its
-   * parent, its page or its answer, or the conversation one of these is in is deleted.
+   * parent, its page or its answer, or the conversation one of these is in is deleted. False too for a page that is not
+   * of the parent (`answerPageIn`).
    */
   createConversation(conversation: NewConversation, first?: ChatMessageRecord): Promise<boolean>;
   /** Removes the person's conversation for good when it holds no message. A deleted one stays, so its id starts nothing again. */
@@ -1163,6 +1172,8 @@ export interface Store extends ReminderStore {
    * thread belongs to. Null for an answer of the main chat, one of another person, and one whose conversation is deleted.
    */
   answerPageChat(userId: number, pageId: string): Promise<string | null>;
+  /** Whether this person's thread that names the conversation may start from the page, by `pageBelongsTo`; `createConversation` holds to the same. */
+  answerPageIn(userId: number, pageId: string, conversationId: ConversationId): Promise<boolean>;
   /** Whether a stored answer or card replies to this message, in whichever conversation of the chat it stands. */
   chatMessageAnswered(chatId: number, messageId: number): Promise<boolean>;
   /** True when a row was deleted. A conversation whose first question it was takes its title from the next one, unless the person chose it. */

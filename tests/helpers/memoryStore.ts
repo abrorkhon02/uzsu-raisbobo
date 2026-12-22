@@ -9,7 +9,7 @@ import { FILE_MARKER_PATTERN } from '../../src/memory/constants';
 import type { MailWatchState } from '../../src/mail/types';
 import type { BatchResult } from '../../src/services/batchPages';
 import { titleOfStored, UNTITLED } from '../../src/conversationTitle';
-import { FIRST_ALLOCATED_CHAT_MESSAGE_ID, PAGE_ROW_MS, REMINDER_CLAIM_LEASE_MS, rowConversation } from '../../src/store/types';
+import { FIRST_ALLOCATED_CHAT_MESSAGE_ID, PAGE_ROW_MS, pageBelongsTo, REMINDER_CLAIM_LEASE_MS, rowConversation } from '../../src/store/types';
 import type {
   CalendarAccount,
   CalendarLinkRequest,
@@ -707,7 +707,7 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     const answer = originMessageId === null ? undefined : this.chatMessages.get(`${userId}:${originMessageId}`);
     if ((originPageId !== null && page === undefined) || (originMessageId !== null && answer === undefined)) return false;
     if (parentConversationId !== null && !this.conversations.has(parentConversationId)) return false;
-    if (parentConversationId !== null && page !== undefined && page.conversationId !== parentConversationId) return false;
+    if (originPageId !== null && !(await this.answerPageIn(userId, originPageId, parentConversationId))) return false;
     if ([parentConversationId, page?.conversationId, answer?.conversationId].some((id) => this.isDeleted(id))) return false;
     const standing = this.conversations.get(conversation.id);
     if (standing === undefined) this.conversations.set(conversation.id, { ...conversation, lastMessageAt: conversation.createdAt, seenAt: null, deletedAt: null, deletedWith: null, titleChosen: false });
@@ -972,6 +972,11 @@ export class MemoryStore extends MemoryReminderStore implements Store {
       id = row.parentConversationId;
     }
     return Promise.resolve(id);
+  }
+
+  answerPageIn(userId: number, pageId: string, conversationId: ConversationId): Promise<boolean> {
+    const page = this.answerPages.get(pageId);
+    return page === undefined ? Promise.resolve(false) : pageBelongsTo(conversationId, page.conversationId ?? null, () => this.answerPageChat(userId, pageId));
   }
 
   chatMessageAnswered(chatId: number, messageId: number): Promise<boolean> {

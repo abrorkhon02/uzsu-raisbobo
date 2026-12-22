@@ -7,7 +7,7 @@ import { text, tool } from '../helpers/fakeModel';
 import { GROUP_ID, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
 import type { MemoryStore } from '../helpers/memoryStore';
 import { privateText } from '../helpers/telegram';
-import { MEMBERS, AMINA, BEK, MEMBER, TRIP, BOAT, BEKS, GONE, UNKNOWN, PAGE_ID, DAY, MAIN_ROW, TRIP_ROW, BOAT_ROW, REFUSED, REMOVED, BUSY, CROWDED, failLookups, register, start, outcome, call, ask, type Answered, answered, started, textsIn, raw, uploaded, speak, heard, exchange, seed, remove, conversations, conversation, page, given, slow, open, long } from '../helpers/webConversations';
+import { MEMBERS, AMINA, BEK, MEMBER, TRIP, BOAT, BEKS, GONE, UNKNOWN, PAGE_ID, DAY, MAIN_ROW, TRIP_ROW, BOAT_ROW, REFUSED, REMOVED, BUSY, CROWDED, failLookups, register, start, outcome, call, ask, type Answered, answered, started, textsIn, raw, uploaded, speak, heard, exchange, seed, remove, chat, conversations, conversation, page, given, slow, open, long } from '../helpers/webConversations';
 
 // The separate conversations of the web chat, over its HTTP routes: which one a call reaches, how one is started, what a
 // thread reads, and two of them at once.
@@ -539,6 +539,7 @@ describe('two questions of one person at once', () => {
 });
 
 describe('a thread from a full answer', () => {
+  const UNDER_BOAT = '55555555-5555-4555-8555-555555555555';
   const thread = (s: Started, question = 'who at night?', body: object = {}) => started(s, question, { new: 'thread', pageId: PAGE_ID, ...body });
 
   it('is titled with the question of its page, cut as a chat title is, and keeps it when its first question goes', async () => {
@@ -552,16 +553,29 @@ describe('a thread from a full answer', () => {
     expect((await conversation(s.h, made!.id)).title).toBe('Please tell me who runs the lighthouse on the north pier');
   });
 
-  it.each([['the main chat', {}], ['another chat', { conversationId: BOAT }]])('is not started in a chat that names a page made in %s', async (_name, madeIn) => {
+  it.each([
+    ['in the main chat', null, {}],
+    ['in another chat', BOAT, {}],
+    ['in a thread of another chat', UNDER_BOAT, {}],
+    ['in a group', null, { chatId: MEMBERS, askerId: BEK, posted: true }],
+  ] as [string, string | null, Partial<AnswerPage>][])('is refused in a chat that names a page made %s, before the model is asked and a request is taken', async (_name, madeIn, over) => {
     const s = await start();
-    await seed(s.h);
-    await s.h.rawStore.createAnswerPage(page(s.h, madeIn));
-    s.h.model.script(text('Nilufar.'));
-    const before = await conversations(s.h);
+    await chat(s.h, TRIP, MEMBER, 'Harbour trip');
+    await chat(s.h, BOAT, MEMBER, 'Boat hire');
+    await exchange(s.h, BOAT, BOAT_ROW, 'ferry boat', MEMBER, { rank: 'member' });
+    await s.h.rawStore.createConversation({ id: UNDER_BOAT, userId: MEMBER, kind: 'thread', title: 'Keepers', originPageId: null, originMessageId: BOAT_ROW + 1, parentConversationId: BOAT, createdAt: s.h.now.value });
+    await s.h.rawStore.createAnswerPage(page(s.h, { chatId: MEMBER, askerId: MEMBER, requiredTier: 'member', ...(madeIn === null ? {} : { conversationId: madeIn }), ...over }));
+    if (over.chatId === undefined) await exchange(s.h, madeIn, 900_011, 'keeper', MEMBER, { rank: 'member', pageId: PAGE_ID });
+    s.h.model.repeat(text('Nilufar.'));
+    const naming = (conversation: string, clientId: string) => ask(s, 'who at night?', { new: 'thread', pageId: PAGE_ID, conversation, clientId }, MEMBER);
 
-    const res = await ask(s, 'who at night?', { new: 'thread', pageId: PAGE_ID, conversation: TRIP });
+    expect([outcome(await naming(TRIP, 'client-0001')), outcome(await naming(TRIP, 'client-0002'))]).toEqual([REFUSED, REFUSED]);
 
-    expect([outcome(res), await conversations(s.h) - before]).toEqual([REFUSED, 0]);
+    expect([s.h.model.requests.length, await conversations(s.h)]).toEqual([0, 3]);
+    // The same page without a chat named is answered, with the first of the two requests of the day.
+    expect(answered(await ask(s, 'who at night?', { new: 'thread', pageId: PAGE_ID, clientId: 'client-0003' }, MEMBER)).answer?.markdown).toBe('Nilufar.');
+    expect(answered(await ask(s, 'and by day?', { clientId: 'client-0004' }, MEMBER)).answer?.markdown).toBe('Nilufar.');
+    expect(answered(await ask(s, 'and at noon?', { clientId: 'client-0005' }, MEMBER)).notice).toBe('limit');
   });
 
   it('from a short answer is titled with the question that answer replied to', async () => {

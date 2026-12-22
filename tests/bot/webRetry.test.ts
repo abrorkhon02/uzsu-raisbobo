@@ -293,6 +293,38 @@ describe('an open answer page', () => {
     expect(await holder(s)).toBe(TRIP);
   });
 
+  /** The page is the answer in a thread of TRIP; the reader follows up on it with the chat the page names. */
+  const followed = async (s: Started) => {
+    await seed(s.h);
+    await s.h.rawStore.createConversation({ id: THREAD, userId: AMINA, kind: 'thread', title: 'Keepers', originPageId: null, originMessageId: TRIP_ROW + 1, parentConversationId: TRIP, createdAt: s.h.now.value });
+    await answerIn(s, THREAD);
+    const conversation = await holder(s);
+    return () => ask(s, 'who at night?', { new: 'thread', pageId: PAGE_ID, conversation });
+  };
+
+  it('of a thread starts its own thread in the chat it names', async () => {
+    const s = await start_();
+    const send = await followed(s);
+    s.h.model.script(text('Nilufar.'));
+
+    const { answer, conversation: made } = answered(await send());
+
+    expect([answer?.markdown, made?.kind]).toEqual(['Nilufar.', 'thread']);
+    expect(await s.h.rawStore.getConversation(AMINA, made!.id)).toMatchObject({ originPageId: PAGE_ID, parentConversationId: TRIP });
+    expect(await textsIn(s, made!.id)).toEqual(['who at night?', 'Nilufar.']);
+  });
+
+  it('of a thread deleted since starts none', async () => {
+    const s = await start_();
+    const send = await followed(s);
+    s.h.model.script(text('never asked'));
+    expect((await call(s, 'delete', { conversation: THREAD })).status).toBe(200);
+
+    expect(outcome(await send())).toEqual(REFUSED);
+
+    expect(s.h.model.requests).toEqual([]);
+  });
+
   it('names none for an answer of the main chat', async () => {
     const s = await start_();
     await seed(s.h);
