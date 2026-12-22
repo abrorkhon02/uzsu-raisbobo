@@ -12,7 +12,8 @@ import type { MailAccess } from './mail/access';
 import type { ModelClient } from './model/client';
 import { usageCost, webSearchRequests } from './model/cost';
 import { fileBlock, type AttachedFile } from './model/files';
-import { SourceCollector, type AnswerSource } from './format/answer';
+import { parseAnswer, SourceCollector, type AnswerSource } from './format/answer';
+import { DETAILS_MARKER } from './format/html';
 import { normalizeTurnUrl } from './format/links';
 import { REACTIONS, takeReaction, type Reaction } from './format/reactions';
 import { BRIEF_BLOCK, currentMessageLabel, HISTORY_NOTICE, memberMessageLabel, memberPreamble, preamble, NOT_DONE_PREFIX, RECALL_BLOCK, RECENT_BLOCK, ROSTER_BLOCK } from './model/prompt';
@@ -597,7 +598,7 @@ export class Assistant {
       const onlyRestatesCard = restatesCard(text, failedTools);
       // Steps a linear_batch card left off are named by code, first, so the reply is never silent about them.
       const cardNotes = turn.context.turn?.cards?.notes ?? [];
-      const withNotes = (reply: string): string => [...cardNotes, ...(reply.length === 0 ? [] : [reply])].join('\n');
+      const withNotes = (reply: string): string => leadWithNotes(cardNotes, reply);
       if (cardsPosted > 0) {
         const { notDone, rest } = splitNotDone(text);
         const restWithheld = rest.length === 0 || restatesCard(rest, failedTools);
@@ -1028,6 +1029,16 @@ function isSearchBlock(block: Anthropic.ContentBlock): boolean {
 /** A short one-paragraph note with no question and no failed tool: it only restates the posted card. */
 function restatesCard(text: string, failedTools: number): boolean {
   return failedTools === 0 && !text.includes('?') && !text.includes('\n') && text.length <= CARD_NOTE_MAX_CHARS;
+}
+
+/**
+ * The reply led by code-built notes. The notes and the reply's own summary (its first paragraph, or what it marks) stay
+ * in front: the marker line after them keeps the tier's cap on the details from cutting a note off.
+ */
+function leadWithNotes(notes: readonly string[], reply: string): string {
+  if (notes.length === 0) return reply;
+  const { summary, details } = parseAnswer(reply, 'exec', Infinity);
+  return [...notes, summary, DETAILS_MARKER, details ?? ''].filter((part) => part.length > 0).join('\n');
 }
 
 /** "Not done:" with its bold or underscore closing marker before the colon. */

@@ -11,15 +11,15 @@ export const OFFICER_DAILY_CHANGES = 20;
 /** The card kinds an officer may propose and run: the Linear changes, never an archive, poll, Notion or register card. */
 export const OFFICER_CHANGE_KINDS: readonly PendingKind[] = ['set_due_date', 'set_state', 'assign', 'update_issue', 'update_issues', 'linear_batch', 'add_comment', 'create_issue'];
 
-/** Officer Linear successes whose audit row failed to write, counted in this process per store, user and Berlin day. */
+/** Officer Linear writes, done or unconfirmed, whose audit row failed to write, counted in this process per store, user and Berlin day. */
 const unloggedSuccesses = new WeakMap<Store, Map<string, number>>();
 
 function unloggedKey(clock: Clock, telegramUserId: number): string {
   return `${telegramUserId}:${berlinDate(clock())}`;
 }
 
-/** Counts one officer Linear write that succeeded although its audit row could not be stored. */
-export function recordUnloggedOfficerSuccess(store: Store, clock: Clock, telegramUserId: number): void {
+/** Counts one officer Linear write that landed, or may have, although its audit row could not be stored. */
+export function recordUnloggedOfficerChange(store: Store, clock: Clock, telegramUserId: number): void {
   let byKey = unloggedSuccesses.get(store);
   if (byKey === undefined) {
     byKey = new Map();
@@ -43,8 +43,8 @@ export interface OfficerChangesOptions {
 }
 
 /**
- * The officer's Linear changes counted against the daily cap: done today
- * (Berlin day), including unlogged in-process successes, plus still running
+ * The officer's Linear changes counted against the daily cap: done or
+ * unconfirmed today (Berlin day), including unlogged in-process ones, plus still running
  * rows unless `countRunning` is false, except the action `excludeId`.
  */
 export async function officerChangesToday(

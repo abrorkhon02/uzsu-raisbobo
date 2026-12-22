@@ -7,6 +7,7 @@ import {
   LinearError,
   type Authorize,
   type CreatedIssue,
+  type FoundAfter,
   type InviteOutcome,
   type IssueQuery,
   type IssueUpdate,
@@ -67,6 +68,11 @@ type GrantVariables = Record<string, unknown> | 'already';
 /** A send failure after which Linear may have applied the mutation: the answer was lost, cut or unreadable. */
 function outcomeUnknown(code: string): boolean {
   return code === 'NETWORK' || code === 'BAD_RESPONSE' || /^HTTP_5\d\d$/.test(code);
+}
+
+/** Whether Linear refused the call because the key may not make it, so nothing of it was applied. */
+function accessRefused(error: unknown): boolean {
+  return error instanceof LinearError && !error.mayHaveWritten && (error.code === 'UNAUTHORIZED' || error.code === 'FORBIDDEN');
 }
 
 /** The same failure, marked as one after which the grant may have been written. */
@@ -612,45 +618,97 @@ export class HttpLinearClient implements LinearClient {
     settle('issueUpdate', data.issueUpdate?.success);
   }
 
-  async addComment(issueId: string, body: string, authorize?: Authorize): Promise<void> {
-    const data = await this.mutate<{ commentCreate?: { success?: boolean } }>(
-      `mutation AddComment($issueId: String!, $body: String!) {
-         commentCreate(input: { issueId: $issueId, body: $body }) { success }
-       }`,
-      { issueId, body },
-      authorize,
+  async addComment(issueId: string, body: string, authorize?: Authorize, id?: string): Promise<'added' | FoundAfter> {
+    return this.orLanded(
+      id,
+      async () => {
+        const data = await this.mutate<{ commentCreate?: { success?: boolean } }>(
+          `mutation AddComment($input: CommentCreateInput!) {
+             commentCreate(input: $input) { success }
+           }`,
+          { input: { ...(id === undefined ? {} : { id }), issueId, body } },
+          authorize,
+        );
+        settle('commentCreate', data.commentCreate?.success);
+        return 'added' as const;
+      },
+      async (sentId, found) => {
+        const data = await this.request<{ comment?: unknown }>('query LandedComment($id: String!) { comment(id: $id) { id } }', { id: sentId });
+        if (data.comment === null) return null;
+        if (str(asObject(data.comment)?.id) !== sentId) throw new LinearError('unexpected comment answer', 'BAD_RESPONSE');
+        return found;
+      },
     );
-    settle('commentCreate', data.commentCreate?.success);
+  }
+
+  /**
+   * Runs a create sent under an id of the caller's. When it fails after a send, `landed` looks that id up once: found
+   * means this attempt or an earlier one reached Linear (which refuses an id it holds already), so the call succeeds.
+   * A completed lookup that finds nothing leaves a lost answer as it was and marks a refusal `notLanded`. A lookup that
+   * fails tells nothing, so the first failure is thrown as one after which the create may have been written. Only when
+   * Linear refused both for lack of access is it thrown as it was: this send wrote nothing, and since an earlier one
+   * under the id may have landed, it is not `notLanded` either.
+   */
+  private async orLanded<T extends CreatedIssue | 'added' | FoundAfter>(id: string | undefined, create: () => Promise<T>, landed: (id: string, found: FoundAfter) => Promise<T | null>): Promise<T> {
+    try {
+      return await create();
+    } catch (error) {
+      if (id === undefined || !(error instanceof LinearError) || error.code === 'ACCESS_LAPSED' || error.code === 'RATE_LIMITED') throw error;
+      let found: T | null;
+      try {
+        found = await landed(id, error.mayHaveWritten ? 'lost' : 'refused');
+      } catch (lookupError) {
+        if (accessRefused(error) && accessRefused(lookupError)) throw error;
+        if (!(lookupError instanceof LinearError && lookupError.code === 'NOT_FOUND')) throw markWritten(error);
+        found = null;
+      }
+      if (found !== null) return found;
+      throw error.mayHaveWritten ? error : new LinearError(error.message, error.code, { notLanded: true });
+    }
   }
 
   async createIssue(issue: NewIssue, authorize?: Authorize): Promise<CreatedIssue> {
-    const input: Record<string, unknown> = { teamId: issue.teamId, title: issue.title };
+    const input: Record<string, unknown> = { ...(issue.id === undefined ? {} : { id: issue.id }), teamId: issue.teamId, title: issue.title };
     if (issue.description !== undefined) input.description = issue.description;
     if (issue.labelIds !== undefined) input.labelIds = issue.labelIds;
     if (issue.assigneeId !== undefined) input.assigneeId = issue.assigneeId;
     if (issue.dueDate !== undefined) input.dueDate = issue.dueDate;
     if (issue.priority !== undefined) input.priority = issue.priority;
-    const data = await this.mutate<{ issueCreate?: { success?: boolean; issue?: unknown } }>(
-      `mutation CreateIssue($input: IssueCreateInput!) {
-         issueCreate(input: $input) { success issue { id identifier url } }
-       }`,
-      { input },
-      authorize,
+    return this.orLanded<CreatedIssue>(
+      issue.id,
+      async () => {
+        const data = await this.mutate<{ issueCreate?: { success?: boolean; issue?: unknown } }>(
+          `mutation CreateIssue($input: IssueCreateInput!) {
+             issueCreate(input: $input) { success issue { id identifier url } }
+           }`,
+          { input },
+          authorize,
+        );
+        settle('issueCreate', data.issueCreate?.success);
+        const created = asObject(data.issueCreate?.issue);
+        const id = str(created?.id);
+        const identifier = str(created?.identifier);
+        const url = str(created?.url);
+        // Linear confirmed the create: the issue exists even when its reference came back unreadable.
+        if (!id || !identifier || !url) throw new LinearError('issueCreate answered without the issue', 'BAD_RESPONSE', { mayHaveWritten: true });
+        return { id, identifier, url };
+      },
+      async (sentId, found) => {
+        const data = await this.request<{ issue?: unknown }>('query LandedIssue($id: String!) { issue(id: $id) { id identifier url trashed archivedAt } }', { id: sentId });
+        const node = asObject(data.issue);
+        // A deleted issue keeps its id in the trash, and counts as not there.
+        if (data.issue === null || node?.trashed === true || str(node?.archivedAt)) return null;
+        const identifier = str(node?.identifier);
+        const url = str(node?.url);
+        if (str(node?.id) !== sentId || !identifier || !url) throw new LinearError('unexpected issue answer', 'BAD_RESPONSE');
+        return { id: sentId, identifier, url, found };
+      },
     );
-    settle('issueCreate', data.issueCreate?.success);
-    const created = asObject(data.issueCreate?.issue);
-    const id = str(created?.id);
-    const identifier = str(created?.identifier);
-    const url = str(created?.url);
-    // Linear confirmed the create: the issue exists even when its reference came back unreadable.
-    if (!id || !identifier || !url) throw new LinearError('issueCreate answered without the issue', 'BAD_RESPONSE', { mayHaveWritten: true });
-    return { id, identifier, url };
   }
 
   /**
-   * One issue mutation (issueCreate, issueUpdate, commentCreate). With `authorize`, the exec check is the last await
-   * before every send attempt, the retry after a rate limit included; a false answer throws ACCESS_LAPSED with nothing
-   * sent. A failure after the send whose outcome is unknown carries `mayHaveWritten`.
+   * One issue mutation (issueCreate, issueUpdate, commentCreate). `authorize` is the last await before every send
+   * attempt, the retry after a rate limit included; a false answer throws ACCESS_LAPSED with nothing sent. A failure after the send whose outcome is unknown carries `mayHaveWritten`.
    */
   private async mutate<T>(query: string, variables: Record<string, unknown>, authorize: Authorize | undefined): Promise<T> {
     for (let attempt = 0; ; attempt += 1) {

@@ -2,6 +2,7 @@ import {
   type Authorize,
   LinearError,
   type CreatedIssue,
+  type FoundAfter,
   type IssueQuery,
   type IssueUpdate,
   type LinearClient,
@@ -328,9 +329,9 @@ export class WorkspaceLinearClient implements LinearClient {
     await target.workspace.client.updateIssue(target.rawId, scoped, authorize);
   }
 
-  async addComment(issueId: string, body: string, authorize?: Authorize): Promise<void> {
+  async addComment(issueId: string, body: string, authorize?: Authorize, id?: string): Promise<'added' | FoundAfter> {
     const target = this.decode(issueId);
-    await target.workspace.client.addComment(target.rawId, body, authorize);
+    return target.workspace.client.addComment(target.rawId, body, authorize, id);
   }
 
   async createIssue(issue: NewIssue, authorize?: Authorize): Promise<CreatedIssue> {

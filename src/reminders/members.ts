@@ -12,10 +12,11 @@ import type { PersonRecord } from './types';
  * count `unknown` as a failure so the run is tried again. With `replay`, for
  * a command that waited, the person is admitted as for a new message: asked of
  * Telegram past the cached answer and, in a group, in that very group; a failed
- * lookup is `denied`. Present only while config/access.json exists; without it
+ * lookup is `denied`. `fresh` asks Telegram past the cached answer and keeps
+ * `unknown`. Present only while config/access.json exists; without it
  * the people.json rules stand.
  */
-export type ExecGate = (userId: number, chatId: number, options?: { replay?: boolean }) => Promise<AccessStatus>;
+export type ExecGate = (userId: number, chatId: number, options?: { replay?: boolean; fresh?: boolean }) => Promise<AccessStatus>;
 
 /** A person of config/people.json with their stored reminder state. */
 export interface Member {

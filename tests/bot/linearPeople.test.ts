@@ -901,7 +901,7 @@ describe('team and project grants check exec access again right before each writ
     expect(linear.projectMembers['proj-hall']).toEqual(['lu-amina', 'lu-olim']);
     expect(await h.actionLog()).toEqual([{ telegramUserId: TG.amina.id, kind: 'linear_invite', linearIdentifier: null, outcome: 'cancelled' }]);
   });
-  it('reports both targets as failed instead of cancelling when the team answer was lost and access lapses before the project add', async () => {
+  it('reports the team as not confirmed and the project as failed instead of cancelling when the team answer was lost and access lapses before the project add', async () => {
     const { h, linear } = await setup();
     await say(h, 'execPrivate', `add ${MALIKA.email} to OPS and Winter hall`, { name: 'linear_invite', input: { person: MALIKA.email, team: 'OPS', project: 'Winter hall' } });
     const card = h.tg.cardsIn(TG.amina.id)[0]!;
@@ -915,9 +915,9 @@ describe('team and project grants check exec access again right before each writ
     await h.press(TG.amina, card, '✅ Do it');
 
     expect(linear.projectMembers['proj-hall']).toEqual(['lu-amina', 'lu-olim']);
-    expect(h.tg.message(TG.amina.id, card.messageId).text).toBe(`Could not add Malika Yusupova (${MALIKA.email}) to team Operations.\nCould not add Malika Yusupova (${MALIKA.email}) to project Winter hall.`);
+    expect(h.tg.message(TG.amina.id, card.messageId).text).toBe(`Malika Yusupova (${MALIKA.email}) in team Operations: not confirmed, it may already be in Linear. Check before asking again.\nCould not add Malika Yusupova (${MALIKA.email}) to project Winter hall.`);
     expect(await h.actionLog()).toEqual([
-      { telegramUserId: TG.amina.id, kind: 'linear_invite', linearIdentifier: 'team:Operations', outcome: 'failed' },
+      { telegramUserId: TG.amina.id, kind: 'linear_invite', linearIdentifier: 'team:Operations', outcome: 'unconfirmed' },
       { telegramUserId: TG.amina.id, kind: 'linear_invite', linearIdentifier: 'project:Winter hall', outcome: 'failed' },
     ]);
   });
@@ -935,9 +935,9 @@ describe('team and project grants check exec access again right before each writ
     };
     await h.press(TG.amina, card, '✅ Do it');
 
-    expect(h.tg.message(TG.amina.id, card.messageId).text).toBe(`Could not add Malika Yusupova (${MALIKA.email}) to team Operations.\nCould not add Malika Yusupova (${MALIKA.email}) to project Winter hall.`);
+    expect(h.tg.message(TG.amina.id, card.messageId).text).toBe(`Malika Yusupova (${MALIKA.email}) in team Operations: not confirmed, it may already be in Linear. Check before asking again.\nCould not add Malika Yusupova (${MALIKA.email}) to project Winter hall.`);
     expect(await h.actionLog()).toEqual([
-      { telegramUserId: TG.amina.id, kind: 'linear_invite', linearIdentifier: 'team:Operations', outcome: 'failed' },
+      { telegramUserId: TG.amina.id, kind: 'linear_invite', linearIdentifier: 'team:Operations', outcome: 'unconfirmed' },
       { telegramUserId: TG.amina.id, kind: 'linear_invite', linearIdentifier: 'project:Winter hall', outcome: 'failed' },
     ]);
   });
