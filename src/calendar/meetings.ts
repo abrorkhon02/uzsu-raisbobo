@@ -25,6 +25,9 @@ const STRANDED_AFTER_MS = 5 * 60 * 1000;
 const LATE_INSERT_MS = 30 * 60 * 1000;
 const BASE32HEX = '0123456789abcdefghijklmnopqrstuv';
 
+/** What a card that must not show an address calls a guest neither the register nor a details form knows. */
+export const OUTSIDE_GUEST = 'a guest outside the register';
+
 /**
  * Why a Google step did not complete: no connected account, the event is gone, the event changed since it was read
  * (a refused If-Match), Google's answer about the event could not be read (no JSON object, no etag), or Google refused

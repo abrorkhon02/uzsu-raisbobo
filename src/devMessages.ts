@@ -17,7 +17,7 @@ export const devCopy = {
   unsupported: 'That kind of message cannot be passed on.',
 } as const;
 
-const DEV_COMMAND = /^\/dev(?:@(\w+))?(?=\s|$)/i;
+const COMMAND = /^\/(\w+)(?:@(\w+))?(?=\s|$)/;
 /** How the messages sent from the development session start; a reply to one needs no command. */
 const SESSION_PREFIX = 'Dev: ';
 
@@ -33,15 +33,21 @@ function fileOf(message: Message): NewDevMessage['file'] {
   return null;
 }
 
-/** How an owner's message is meant for the session, if it is; null when it is not, a `/dev` for another bot included. */
+/** How an owner's message reads to the session. */
 function forSession(message: Message, me: UserFromGetMe) {
   const written = message.text ?? message.caption ?? '';
-  const command = DEV_COMMAND.exec(written);
-  if (command?.[1] !== undefined && command[1].toLowerCase() !== me.username.toLowerCase()) return null;
+  const [command = '', name, bot] = COMMAND.exec(written) ?? [];
+  const isDev = name?.toLowerCase() === 'dev';
   const replied = message.reply_to_message;
   const repliedText = replied?.text ?? replied?.caption;
-  const answersSession = replied?.from?.id === me.id && repliedText?.startsWith(SESSION_PREFIX) === true;
-  return { written, command, replied, repliedText, answersSession };
+  return {
+    isDev,
+    /** The message starts with a command addressed to another bot. */
+    forOtherBot: bot !== undefined && bot.toLowerCase() !== me.username.toLowerCase(),
+    text: written.slice(isDev ? command.length : 0).trim(),
+    repliedText,
+    answersSession: replied?.from?.id === me.id && repliedText?.startsWith(SESSION_PREFIX) === true,
+  };
 }
 
 export interface DevMessagesComposerOptions {
@@ -55,8 +61,8 @@ export interface DevMessagesComposerOptions {
 /**
  * `/dev`, and a reply to a "Dev: " message of the bot, in the owner's private chat: the message is stored for the
  * development session and goes no further, neither to the model nor to chat memory. An edit that reads the same way
- * goes no further either and changes nothing stored. Anything else, and `/dev` from anyone else or in a group, passes
- * on as if the command did not exist.
+ * goes no further either and changes nothing stored. Such a reply that starts with a command for another bot is
+ * ignored. Anything else, and `/dev` from anyone else or in a group, passes on as if the command did not exist.
  */
 export function devMessagesComposer(options: DevMessagesComposerOptions): MiddlewareFn<BotContext> {
   const { store, logger, clock, ownerId } = options;
@@ -67,28 +73,33 @@ export function devMessagesComposer(options: DevMessagesComposerOptions): Middle
     if (message === undefined || message.chat.type !== 'private' || message.from?.id !== ownerId || message.from.is_bot) return next();
     // Someone else's words are never the owner's instruction, even when they start with /dev.
     if (isForwarded(message)) return next();
-    const meant = forSession(message, ctx.me);
-    if (meant === null) return next();
-    const { written, command, replied, repliedText, answersSession } = meant;
+    const { isDev, forOtherBot, text, repliedText, answersSession } = forSession(message, ctx.me);
+    // Written to another bot: neither the session's nor a question to Rais.
+    if (forOtherBot && answersSession) {
+      keepOutOfMemory(ctx);
+      return;
+    }
+    if (forOtherBot && isDev) return next();
     if (ctx.message === undefined) {
-      if (command === null && !answersSession) return next();
+      if (!isDev && !answersSession) return next();
       keepOutOfMemory(ctx);
       return;
     }
     const laterAlbumPart = message.media_group_id !== undefined && message.media_group_id === albumId;
-    if (command === null && !answersSession && !laterAlbumPart) return next();
+    if (!isDev && !answersSession && !laterAlbumPart) return next();
     if (message.media_group_id !== undefined) albumId = message.media_group_id;
     keepOutOfMemory(ctx);
 
-    const text = written.slice(command?.[0].length ?? 0).trim();
     const ownFile = fileOf(message);
     // A sticker and the like: the replied-to file must not stand in for what was sent.
-    if (command === null && text === '' && ownFile === null) {
+    if (!isDev && text === '' && ownFile === null) {
       await ctx.reply(devCopy.unsupported);
       return;
     }
+    const replied = message.reply_to_message;
     const file = ownFile ?? (replied === undefined ? null : fileOf(replied));
-    if (text === '' && file === null && replied === undefined) {
+    // Nothing to pass on, a reply to a sticker included.
+    if (text === '' && file === null && repliedText === undefined) {
       await ctx.reply(devCopy.empty);
       return;
     }

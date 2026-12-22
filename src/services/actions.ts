@@ -18,7 +18,7 @@ import { containsEmail, propertyBody, textToBlocks } from '../notion/write';
 import { MEMORY_MS, type ChatMemory } from '../memory/chatMemory';
 import { pollTotalsOf } from './pollSnapshot';
 import { storeFactSink, type FactSink } from '../memory/factSink';
-import { REGISTER_COUNTRIES, type ActionOutcome, type AnswerRank, type PendingAction, type PendingKind, type RegisterFields, type SavedFactVisibility, type Store } from '../store/types';
+import { REGISTER_COUNTRIES, type ActionLogEntry, type ActionOutcome, type AnswerRank, type PendingAction, type PendingKind, type RegisterFields, type SavedFactVisibility, type Store } from '../store/types';
 import {
   cardText,
   cardPlain,
@@ -55,7 +55,7 @@ import {
 import { MAX_CHAT_REMINDERS, MAX_MEETING_INVITEES, MAX_MEMBER_MEETINGS_PER_DAY } from '../tools/definitions';
 import { BatchPages, callbackData, notModified, pageCallbackData, pendingKeyboard, withinTier, type BatchPage } from './batchPages';
 import { failedIds, foundNote, LinearRejection, withWriteIds, writeGate, writeIdsFor, type AskerRole, type WriteGateDeps, type WriteIds } from './linearWrites';
-import { dropCancelled, logStep, runIssues, withOfficerLock } from './updateIssues';
+import { dropCancelled, runIssues, withOfficerLock } from './updateIssues';
 
 /** A Notion card the press refuses before writing: the page or the field is no longer what the card showed. */
 class NotionRejection extends Error {
@@ -114,6 +114,11 @@ interface UnloggedChange {
   step?: number;
   linearIdentifier: string | null;
   ids: WriteIds;
+}
+
+/** The audit row recovery writes for one of them. */
+function interruptedEntry(row: PendingAction, at: Date, { step, linearIdentifier, ids }: UnloggedChange, outcome: 'interrupted' | 'unconfirmed'): ActionLogEntry {
+  return { at, telegramUserId: row.telegramUserId, kind: row.kind, actionId: row.id, ...(step === undefined ? {} : { step }), linearIdentifier, outcome, ...ids };
 }
 
 /** action_log.linear_identifier is VarChar(32). */
@@ -262,6 +267,8 @@ export class ActionService {
   private readonly newId: () => string;
   /** Actions whose Linear call this process has started and not finished; recovery leaves them alone. */
   private readonly dispatched = new Set<string>();
+  /** Actions still running in the store whose run ended here before anything was sent; recovery logs none of them as possibly sent. */
+  private readonly unsent = new Set<string>();
   private readonly saveFact: FactSink;
   private readonly pages: BatchPages;
 
@@ -501,7 +508,8 @@ export class ActionService {
     }
     // Recovery takes a claim this old for stranded, so its Linear call must never start.
     if (current.claimedAt === null || clock().getTime() - current.claimedAt.getTime() >= STRANDED_AFTER_MS) {
-      if (await this.interrupt(current, clock(), false)) {
+      this.unsent.add(row.id);
+      if (await this.interrupt(current, clock())) {
         logger.info({ event: 'action_interrupted_before_dispatch', kind: payload.kind }, 'claim too old, action interrupted');
       }
       return;
@@ -1141,13 +1149,17 @@ export class ActionService {
     return 'failed';
   }
 
-  /** The stored row while it is still running with a payload; null otherwise or when it cannot be read. */
+  /**
+   * The stored row while it is still running with a payload; null otherwise or when it cannot be read. The run asks
+   * before it sends anything and ends on null, so a failed read marks the action as unsent.
+   */
   private async currentRun(id: string): Promise<PendingAction | null> {
     try {
       const current = await this.options.store.getPending(id);
       return current?.state === 'running' && parsePayload(current.payload) !== null ? current : null;
     } catch (error) {
       logError(this.options.logger, error, 'pending_read_failed');
+      this.unsent.add(id);
       return null;
     }
   }
@@ -1210,7 +1222,7 @@ export class ActionService {
     let count = 0;
     for (const row of await this.options.store.runningClaimedBefore(cutoff)) {
       if (this.dispatched.has(row.id)) continue;
-      if (await this.interrupt(row, this.options.clock(), true)) count += 1;
+      if (await this.interrupt(row, this.options.clock())) count += 1;
     }
     return count;
   }
@@ -1218,27 +1230,37 @@ export class ActionService {
   /**
    * running -> interrupted, with the card edit and the audit rows the run did not get to write; false when the row was
    * no longer running, or when the store could not tell what is logged already, so that the next sweep tries again.
-   * `maybeSent`: the change the run stopped at was possibly sent, so it is logged unconfirmed and counts toward an
-   * officer's daily limit.
+   * Unless the run is known to have sent nothing, the change it stopped at was possibly sent, so it is logged
+   * unconfirmed and counts toward an officer's daily limit.
    */
-  private async interrupt(row: PendingAction, now: Date, maybeSent: boolean): Promise<boolean> {
+  private async interrupt(row: PendingAction, now: Date): Promise<boolean> {
+    const { store, logger } = this.options;
     // A cleared payload means the run got as far as editing the card with its real outcome.
     const payload = parsePayload(row.payload);
     let missing: UnloggedChange[];
     try {
       missing = await this.unlogged(row, payload);
     } catch (error) {
-      logError(this.options.logger, error, 'interrupt_read_failed');
+      logError(logger, error, 'interrupt_read_failed');
       return false;
     }
     // The run may have started its Linear call while the store was read.
     if (this.dispatched.has(row.id)) return false;
-    if (!(await this.options.store.interruptPending(row.id, now))) return false;
     const [stoppedAt, ...later] = missing;
+    const stoppedOutcome = OFFICER_CHANGE_KINDS.includes(row.kind) && !this.unsent.has(row.id) ? 'unconfirmed' : 'interrupted';
     // The change that was possibly sent is logged last: `Store.openWriteId` takes the latest open id, and among steps
     // of equal content that must be the id Linear may hold.
-    for (const change of later) await this.logInterrupted(row, change, 'interrupted');
-    if (stoppedAt !== undefined) await this.logInterrupted(row, stoppedAt, maybeSent && OFFICER_CHANGE_KINDS.includes(row.kind) ? 'unconfirmed' : 'interrupted');
+    const audit = later.map((change) => interruptedEntry(row, now, change, 'interrupted'));
+    if (stoppedAt !== undefined) audit.push(interruptedEntry(row, now, stoppedAt, stoppedOutcome));
+    let ended: boolean;
+    try {
+      ended = await store.interruptPending(row.id, now, audit);
+    } catch (error) {
+      logError(logger, error, 'interrupt_write_failed');
+      return false;
+    }
+    this.unsent.delete(row.id);
+    if (!ended) return false;
     if (payload && (await this.ownerAllowed(row))) await this.editCard(row, payload, 'interrupted');
     return true;
   }
@@ -1253,6 +1275,8 @@ export class ActionService {
       if (logged.length > 0) return [];
       return [{ linearIdentifier: payload ? payloadIdentifier(payload) : null, ids: payload ? await writeIdsFor(this.options, row, payload) : {} }];
     }
+    // A row without a step is about the whole card: it was cancelled before its first step.
+    if (logged.includes(null)) return [];
     const missing: UnloggedChange[] = [];
     for (const [index, step] of payload.steps.entries()) {
       if (logged.includes(index + 1)) continue;
@@ -1260,10 +1284,6 @@ export class ActionService {
       missing.push({ step: index + 1, linearIdentifier: step.action === 'create' ? null : step.identifier, ids });
     }
     return missing;
-  }
-
-  private async logInterrupted(row: PendingAction, { step, linearIdentifier, ids }: UnloggedChange, outcome: 'interrupted' | 'unconfirmed'): Promise<void> {
-    await logStep(this.options, row, { ...(step === undefined ? {} : { step }), linearIdentifier, outcome, ...ids });
   }
 
   private async ownerAllowed(row: PendingAction): Promise<boolean> {

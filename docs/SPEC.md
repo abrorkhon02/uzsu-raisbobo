@@ -697,8 +697,9 @@ access rule), `src/summaries/chatSummaries.ts` (target, roles, material) and
   entry and the register's `globalRoles` at request time, plus a live Telegram membership
   probe. A Structure role is matched to a register entry by normalized name, only when
   exactly one entry carries that name; entries of source `telegram` take their name from
-  the person's own Telegram profile and follow its renames, so they never match a role and
-  never make a name ambiguous. A chairperson role (not `toConfirm`) allows every chat, tagged or not. Otherwise
+  the person's own Telegram profile, so they never match a role and never make a name
+  ambiguous. Such an entry follows profile renames only while it has neither an email nor a
+  role; afterwards only its username still follows, and its source stays `telegram`. A chairperson role (not `toConfirm`) allows every chat, tagged or not. Otherwise
   the target must carry both `branch` and `team`, and the asker must hold a current
   (not `toConfirm`, not `head-of-office`, not `officer`) role that grants it: a Global
   executive for their team in any branch; a same-branch `branch-leadership` role whose
@@ -1106,10 +1107,13 @@ its log comment leaves the change done and sends no log. An officer's log commen
 a check before it cannot be made (a failed scope, limit or role read); this is accepted, and the change stays done. An action still running at startup, or
 running for more than 5 minutes, is `interrupted`: its payload is cleared and
 the card reads "Interrupted, nothing confirmed. Check Linear before asking
-again." Recovery writes an audit row only for a change that has none yet. A single Linear change,
+again." Recovery writes an audit row only for a change that has none yet (a `cancelled` row counts as one),
+in one transaction with the end of the action. A single Linear change,
 or the first step of a batch without a row, was possibly sent: its row is `unconfirmed` and counts
-toward an officer's daily limit. Later steps are `interrupted`. When the store cannot tell what is
-logged, the action stays running until the next sweep. A comment RaisBobo writes on someone's behalf starts with "RaisBobo,
+toward an officer's daily limit. Later steps are `interrupted`, and so is the first when this process
+knows that the run ended before anything was sent (its claim was too old, or its row could not be read).
+When the store cannot tell what is logged or cannot store the end, the action stays running until the
+next sweep. A comment RaisBobo writes on someone's behalf starts with "RaisBobo,
 for <Name>:"; every issue change and every created issue gets a log comment
 ("Log: <Name> asked to update deadline from X to Y. Done."). Changes appear in Linear as the dedicated RaisBobo Linear user
 (`LINEAR_API_KEY`).
@@ -1405,9 +1409,14 @@ the database and sets `read_at`; Rais does not answer them.
 - Taken: a message in the owner's private chat whose text or caption starts
   with `/dev` (also `/dev@<bot username>`), or a reply to a message of Rais that
   starts with "Dev: " in its text or caption, also when the reply itself starts
-  with another command. Everything else, `/dev` from anyone else, in a group,
+  with another command of Rais. Such a reply that starts with a command for
+  another bot (`/dev@<other bot>`) is ignored: not stored, not answered and not
+  kept in chat memory. Everything else, `/dev` from anyone else, in a group,
   over a business connection, forwarded or addressed to another bot, passes on
   as if the command did not exist.
+- An ordinary reply to a `/dev` message (no command, and the message is the
+  owner's own) is a question to Rais, and like any reply it quotes the
+  replied-to text to the model, the `/dev` text included.
 - One Telegram message is taken. The rest of a text Telegram splits (over 4096
   characters) and a forward sent along with a `/dev` comment are ordinary
   messages; to pass on another message, reply to it with `/dev`.
@@ -1420,7 +1429,8 @@ the database and sets `read_at`; Rais does not answer them.
   in memory only, so a part that arrives before the `/dev` part, or after a
   restart, is handled as an ordinary message.
 - Answer: "Passed on."; "Send /dev and your text in one message." for `/dev`
-  with no text, file or reply, which stores nothing; "That kind of message cannot be passed on." for
+  with no text or file, also as a reply to a message without text, caption or
+  file such as a sticker, which stores nothing; "That kind of message cannot be passed on." for
   a reply to a "Dev: " message with no command, text or file of its own, such as
   a sticker, which stores nothing; "That could not be passed on. Try again." when
   the write fails. A Telegram message delivered twice is stored and answered
@@ -1901,7 +1911,8 @@ with its own key, `mail:<date>@<HH>:<LABEL>`, in `JobRun`, so a healthy mailbox
 runs once per slot and one failing mailbox never blocks the others. A failed
 mailbox marks its claim `failed`: a later tick inside the same Berlin hour
 retries it with one conditional update, and after that hour the failed row
-stays and blocks the slot, so a failed slot is never caught up. A slot whose
+stays and blocks the slot, so a failed slot is never caught up. Each tick deletes `mail:` rows older than
+30 days. A slot whose
 hour has passed and whose mailbox was never claimed is claimed once, so a late
 restart fills it. A reader whose membership lookup failed rather than being
 refused fails the whole mailbox attempt before any fetch and before the cursor
@@ -2031,7 +2042,9 @@ that mail is alerted or passed and its cursor recorded, the fixed budget line is
 posted once per mailbox and Berlin month (`mail-alert-budget:<LABEL>:<YYYY-MM>`),
 and only the unclassified rest stays ahead of the cursor until the budget can pay
 for it. The cursor is recorded before the budget line is posted, so a failed post
-loses no settled progress. After the budget line, each tick first tries to reserve the
+loses no settled progress. A pool that other calls in flight hold in the middle of a
+batch keeps the verdicts already paid for in the same way, without the budget line; the
+run counts as failed and the rest is sorted by a later one. After the budget line, each tick first tries to reserve the
 cost of the smallest possible alert request; while that fails, the waiting mail is
 neither listed nor reread. The alerts tick
 deletes `mail-alerts:` job rows older than 30 days and budget-notice rows of past
@@ -2123,6 +2136,10 @@ Meet link is shown there too, and to an exec in any exec group, so a meeting set
 team; member groups never see it unless the meeting was asked for there. Elsewhere invitees cannot be changed: the request is refused with one answer before Google is read, so
 no reply tells whether an address is invited. A title that holds an email address or a link (a Meet link among
 them) is refused when proposed and again at the press, because titles are listed in other chats.
+
+The card that cancels a meeting names each invitee from the register, else from the details form. Next to the name it
+shows the address only to an executive in a private chat. Everyone else, a member in a private chat included, sees a
+guest neither source knows as "a guest outside the register", several as "2 guests outside the register".
 
 **Accepted residual.** An event deleted directly in Google stays in `list_meetings` until an update or cancel
 touches it; that read finds it gone and marks the row cancelled. Only the Rais account can edit its events, so

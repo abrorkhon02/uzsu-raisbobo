@@ -43,7 +43,7 @@ REVOKE ALL ON DATABASE raisbobo FROM PUBLIC;
 \q
 ```
 
-The role owns its database and nothing else. The database holds chat message text (`chat_messages`, 180 days), saved facts and reminder text, and the text of a proposed comment or issue in `pending_actions` until the action resolves (rows older than 48 hours are deleted by the sweep, and a missed sweep can keep them longer), plus the action log and token usage (both kept 24 months, then deleted by the sweep).
+The role owns its database and nothing else. The database holds chat message text (`chat_messages`, 180 days), the owner's messages to the development session (`dev_messages`, until 30 days after they were read), saved facts and reminder text, and the text of a proposed comment or issue in `pending_actions` until the action resolves (rows older than 48 hours are deleted by the sweep, and a missed sweep can keep them longer), plus the action log and token usage (both kept 24 months, then deleted by the sweep).
 
 ### Anthropic workspace
 

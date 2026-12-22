@@ -203,6 +203,20 @@ function upsertDeletion(db: Pick<Prisma.TransactionClient, 'scheduledDeletion'>,
   });
 }
 
+function actionLogData(entry: ActionLogEntry): Prisma.ActionLogCreateManyInput {
+  return {
+    at: entry.at,
+    telegramUserId: BigInt(entry.telegramUserId),
+    kind: entry.kind,
+    linearIdentifier: entry.linearIdentifier,
+    outcome: entry.outcome,
+    actionId: entry.actionId ?? null,
+    step: entry.step ?? null,
+    writeId: entry.writeId ?? null,
+    writeKey: entry.writeKey ?? null,
+  };
+}
+
 const PENDING_MEMBER: Prisma.MemberWhereInput = { doneAt: null, leftAt: null };
 
 export class PrismaStore extends PrismaReminderStore implements Store {
@@ -246,12 +260,16 @@ export class PrismaStore extends PrismaReminderStore implements Store {
     return result.count === 1;
   }
 
-  async interruptPending(id: string, now: Date): Promise<boolean> {
-    const result = await this.prisma.pendingAction.updateMany({
-      where: { id, state: 'running' },
-      data: { state: 'interrupted', resolvedAt: now, payload: CLEARED },
+  async interruptPending(id: string, now: Date, audit: readonly ActionLogEntry[] = []): Promise<boolean> {
+    return this.prisma.$transaction(async (tx) => {
+      const result = await tx.pendingAction.updateMany({
+        where: { id, state: 'running' },
+        data: { state: 'interrupted', resolvedAt: now, payload: CLEARED },
+      });
+      if (result.count !== 1) return false;
+      if (audit.length > 0) await tx.actionLog.createMany({ data: audit.map(actionLogData) });
+      return true;
     });
-    return result.count === 1;
   }
 
   async runningClaimedBefore(cutoff: Date): Promise<PendingAction[]> {
@@ -322,19 +340,7 @@ export class PrismaStore extends PrismaReminderStore implements Store {
   }
 
   async logAction(entry: ActionLogEntry): Promise<void> {
-    await this.prisma.actionLog.create({
-      data: {
-        at: entry.at,
-        telegramUserId: BigInt(entry.telegramUserId),
-        kind: entry.kind,
-        linearIdentifier: entry.linearIdentifier,
-        outcome: entry.outcome,
-        actionId: entry.actionId ?? null,
-        step: entry.step ?? null,
-        writeId: entry.writeId ?? null,
-        writeKey: entry.writeKey ?? null,
-      },
-    });
+    await this.prisma.actionLog.create({ data: actionLogData(entry) });
   }
 
   async countChanges(query: { telegramUserId: number; since: Date; kinds: readonly PendingKind[]; excludeId?: string; countRunning?: boolean }): Promise<number> {
@@ -367,7 +373,7 @@ export class PrismaStore extends PrismaReminderStore implements Store {
 
   async loggedSteps(actionId: string): Promise<(number | null)[]> {
     const rows = await this.prisma.actionLog.findMany({
-      where: { actionId, outcome: { in: ['done', 'failed', 'unconfirmed', 'interrupted'] } },
+      where: { actionId, outcome: { in: ['done', 'failed', 'unconfirmed', 'interrupted', 'cancelled'] } },
       orderBy: { id: 'asc' },
       select: { step: true },
     });
@@ -1638,6 +1644,8 @@ export class PrismaStore extends PrismaReminderStore implements Store {
       telegramId: row.telegramId === null ? null : Number(row.telegramId),
       telegramUsername: row.telegramUsername,
       linearId: row.linearId,
+      email: row.email,
+      role: row.role,
       source: row.source,
     });
     const existingRow = await tx.registerPerson.findUnique({ where: { telegramId: BigInt(telegramId) } });

@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { PrismaClient } from '@prisma/client';
 import { PrismaStore } from '../../src/store/prismaStore';
-import type { NewPendingAction } from '../../src/store/types';
+import type { ActionLogEntry, NewPendingAction } from '../../src/store/types';
 import { testPrisma, truncateAll } from '../helpers/harness';
 
 const prisma = testPrisma();
@@ -617,6 +617,41 @@ describe('PrismaStore usage and action log', () => {
   });
 });
 
+describe('PrismaStore audit rows of an interrupted action', () => {
+  const entry = (id: string, step: number, over: Partial<ActionLogEntry> = {}): ActionLogEntry => ({ at: T0, telegramUserId: BIG_USER, kind: 'linear_batch', actionId: id, step, linearIdentifier: null, outcome: 'interrupted', ...over });
+
+  it('writes them with the interruption, in the order given', async () => {
+    const a = action();
+    await store.createPending(a);
+    await store.claimPending(a.id, T0);
+
+    expect(await store.interruptPending(a.id, T0, [entry(a.id, 3), entry(a.id, 2), entry(a.id, 1, { outcome: 'unconfirmed' })])).toBe(true);
+
+    const rows = await prisma.actionLog.findMany({ orderBy: { id: 'asc' } });
+    expect(rows.map((row) => [row.actionId, row.step, row.outcome])).toEqual([[a.id, 3, 'interrupted'], [a.id, 2, 'interrupted'], [a.id, 1, 'unconfirmed']]);
+  });
+
+  it('leaves the action running with its payload, and no row, when one row is refused', async () => {
+    const a = action();
+    await store.createPending(a);
+    await store.claimPending(a.id, T0);
+
+    await expect(store.interruptPending(a.id, T0, [entry(a.id, 2), entry(a.id, 1, { linearIdentifier: 'X'.repeat(33) })])).rejects.toThrow();
+
+    expect(await store.getPending(a.id)).toMatchObject({ state: 'running', payload: a.payload });
+    expect(await prisma.actionLog.count()).toBe(0);
+  });
+
+  it('writes none for an action that is no longer running', async () => {
+    const a = action();
+    await store.createPending(a);
+
+    expect(await store.interruptPending(a.id, T0, [entry(a.id, 1)])).toBe(false);
+
+    expect(await prisma.actionLog.count()).toBe(0);
+  });
+});
+
 describe('PrismaStore steps of a card that are logged', () => {
   it('names the steps of this card that hold an outcome of its run, and no refused press', async () => {
     const CARD = '5d0c0b1e-7c39-4c52-9d5e-0a6d3f0c1a01';
@@ -627,9 +662,10 @@ describe('PrismaStore steps of a card that are logged', () => {
     await store.logAction({ ...row, actionId: CARD, step: 2, outcome: 'failed' });
     await store.logAction({ ...row, actionId: CARD, step: 3, outcome: 'unconfirmed' });
     await store.logAction({ ...row, actionId: CARD, step: 4, outcome: 'interrupted' });
+    await store.logAction({ ...row, actionId: CARD, outcome: 'cancelled' });
     await store.logAction({ ...row, actionId: OTHER, step: 5, outcome: 'done' });
 
-    expect(await store.loggedSteps(CARD)).toEqual([1, 2, 3, 4]);
+    expect(await store.loggedSteps(CARD)).toEqual([1, 2, 3, 4, null]);
   });
 });
 

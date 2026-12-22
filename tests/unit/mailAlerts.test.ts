@@ -534,6 +534,38 @@ describe('mail alerts', () => {
     expect((await store.getMailCursor('INFO_DE'))!.lastUid).toBe(9n);
   });
 
+  it('keeps the verdicts already paid for when other calls hold the rest of the pool in the middle of a batch, and sorts only the rest later', async () => {
+    const mails: Record<number, MailText> = {};
+    for (let uid = 1; uid <= 9; uid += 1) mails[uid] = mail({ subject: `S${uid}` });
+    const { tick, store, model, sent, options } = setup(mails, { execBudgetUsd: 1 });
+    let hold: Exclude<Awaited<ReturnType<SpendLedger['reserve']>>, string> | undefined;
+    const reserve = options.spend.reserve.bind(options.spend);
+    let calls = 0;
+    options.spend.reserve = async (pool, max) => {
+      calls += 1;
+      if (calls === 2) {
+        // Between the two chunks another caller takes all that is left of the pool.
+        const taken = await reserve('exec', 1_000_000 - (await store.costSince(new Date(0), 'exec')));
+        if (typeof taken === 'string') throw new Error(`the hold was refused: ${taken}`);
+        hold = taken;
+      }
+      return reserve(pool, max);
+    };
+    model.script(text(verdicts({ id: 1, kind: 'application' }, ...[2, 3, 4, 5, 6, 7, 8].map((id) => ({ id, kind: 'drop' })))));
+
+    await tick();
+
+    expect(model.requests).toHaveLength(1);
+    expect(subjects(sent)).toEqual(['Subject: S1']);
+    expect(await store.getMailCursor('INFO_DE')).toEqual({ uidValidity: 5n, lastUid: 8n, failedUids: {}, owedAfter: 0n });
+
+    hold!.release();
+    model.script(text(verdicts({ id: 9, kind: 'application' })));
+    await tick();
+    expect(model.requests).toHaveLength(2);
+    expect(subjects(sent)).toEqual(['Subject: S1', 'Subject: S9']);
+  });
+
   it('spends the mail budget by Berlin month: December spend is spent at 23:30 on 31 December and gone at 00:00 on 1 January', async () => {
     const { tick, store, model, sent } = setup({ 1: mail({ subject: 'One' }) }, { execBudgetUsd: 1, startAt: new Date('2026-12-31T22:15:00.000Z') });
     await store.recordUsage({ at: new Date('2026-12-31T20:00:00.000Z'), pool: 'exec', telegramUserId: 7001, model: 'claude-haiku-5-5', costMicroUsd: 1_000_000, inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 });

@@ -5,7 +5,7 @@ import { berlinDate, berlinMonthStart, type Clock } from '../clock';
 import { filterLinks, type TelegramTargets } from '../format/links';
 import type { ModelClient } from '../model/client';
 import { usageCost } from '../model/cost';
-import { maxRequestCostMicroUsd, type SpendLedger } from '../model/spend';
+import { maxRequestCostMicroUsd, type ReservationRefusal, type SpendLedger } from '../model/spend';
 import type { Store } from '../store/types';
 import { escapeHtml, TELEGRAM_MAX_TEXT, truncate } from '../text';
 import type { Mailbox } from './config';
@@ -47,7 +47,8 @@ import {
 // sorted" line and passed, so one poison mail cannot pin the mailbox. A spent
 // exec pool keeps the verdicts of the chunks already classified, posts the
 // budget line once per mailbox and month, and leaves only the unclassified
-// rest waiting ahead of the cursor.
+// rest waiting ahead of the cursor. A pool held by other calls in the middle of
+// a batch keeps them the same way, without the line; the run then counts as failed.
 //
 // Residual risks. Mail text is untrusted input to the model. Chunks are small
 // and the prompt forbids one message from changing another's verdict, but a
@@ -378,9 +379,10 @@ async function alertMailbox(options: MailAlertsOptions, mailbox: Mailbox, pacer:
   };
 
   // Classification first: a model or store failure posts nothing and moves nothing.
-  // A spent exec pool keeps the verdicts of chunks already classified; only the
+  // An exec pool that runs out keeps the verdicts of chunks already classified; only the
   // unclassified rest stays ahead of the cursor and waits for the budget to return.
-  const { verdicts, spent } = await classify(options, mails);
+  const { verdicts, stopped } = await classify(options, mails);
+  const spent = stopped === 'spent';
 
   let posted = 0;
   let dropped = 0;
@@ -390,7 +392,7 @@ async function alertMailbox(options: MailAlertsOptions, mailbox: Mailbox, pacer:
   for (const [index, uid] of plan.covered.entries()) {
     const mail = mails.get(uid);
     const verdict = verdicts.get(uid);
-    // A readable message without a verdict was left unclassified by a spent pool.
+    // A readable message without a verdict was left unclassified by a pool that ran out.
     if (mail !== undefined && verdict === undefined) break;
     if (verdict === 'unsortable') {
       if (mail !== undefined) unsortable += 1;
@@ -428,7 +430,7 @@ async function alertMailbox(options: MailAlertsOptions, mailbox: Mailbox, pacer:
   try {
     for (const notice of notices) await post(`Correspondence · ${mailbox.label}: ${notice}`);
     // Settled progress is saved before the budget line, so a failed budget post cannot lose it.
-    if (spent) await options.store.setMailCursor(mailbox.label, progressState(stored, listing, plan, processed));
+    if (stopped !== null) await options.store.setMailCursor(mailbox.label, progressState(stored, listing, plan, processed));
     // A spent pool is said once per mailbox and month; classified mail is settled, the rest waits.
     if (spent && (await claimBudgetNotice(options, budgetKey, now))) {
       try {
@@ -453,8 +455,8 @@ async function alertMailbox(options: MailAlertsOptions, mailbox: Mailbox, pacer:
     }
     throw error;
   }
-  // A spent run already saved its settled progress before the budget line.
-  if (!spent) await options.store.setMailCursor(mailbox.label, plan.next);
+  // A stopped run already saved its settled progress above.
+  if (stopped === null) await options.store.setMailCursor(mailbox.label, plan.next);
   if (spent) {
     options.logger.warn(
       { event: 'mail_alerts_budget_spent', label: mailbox.label, covered: plan.covered.length, classified: processed, waiting: plan.covered.length - processed },
@@ -477,6 +479,7 @@ async function alertMailbox(options: MailAlertsOptions, mailbox: Mailbox, pacer:
       'mail alerts run',
     );
   }
+  if (stopped === 'held') throw new MailAlertsBudgetHeld();
   if (plan.retry) throw new Error('mail_body_read_failed');
 }
 
@@ -514,6 +517,13 @@ class MailAlertsBudgetSpent extends Error {
   }
 }
 
+/** Other calls in flight hold the rest of the exec pool: the batch fits once they finish. */
+class MailAlertsBudgetHeld extends Error {
+  constructor() {
+    super('mail_alerts_budget_held');
+  }
+}
+
 function toItem(uid: number, mail: MailText): ClassifyItem {
   return {
     id: uid,
@@ -528,14 +538,15 @@ function toItem(uid: number, mail: MailText): ClassifyItem {
 /**
  * One model call per chunk of the batch. An invalid or cut-off reply to a
  * chunk of several messages sends each of them through on its own; a single
- * message that fails twice is "unsortable". A spent exec pool stops the
- * batch and returns the verdicts of the chunks already classified; other
- * infrastructure failures (the model call itself, usage storage) fail the
- * whole batch with nothing returned.
+ * message that fails twice is "unsortable". An exec pool that runs out stops
+ * the batch and returns the verdicts already paid for; one held by other calls
+ * before the first verdict, like any other infrastructure failure (the model
+ * call itself, usage storage), fails the whole batch with nothing returned.
  */
 interface ClassifyOutcome {
   verdicts: Map<number, AlertVerdict | 'unsortable'>;
-  spent: boolean;
+  /** Why the pool refused a call before every message had a verdict; null when all have one. */
+  stopped: ReservationRefusal | null;
 }
 
 async function classify(options: MailAlertsOptions, mails: ReadonlyMap<number, MailText>): Promise<ClassifyOutcome> {
@@ -558,10 +569,11 @@ async function classify(options: MailAlertsOptions, mails: ReadonlyMap<number, M
       for (const item of items) verdicts.set(item.id, await classifyAlone(options, item));
     }
   } catch (error) {
-    if (error instanceof MailAlertsBudgetSpent) return { verdicts, spent: true };
+    if (error instanceof MailAlertsBudgetSpent) return { verdicts, stopped: 'spent' };
+    if (error instanceof MailAlertsBudgetHeld && verdicts.size > 0) return { verdicts, stopped: 'held' };
     throw error;
   }
-  return { verdicts, spent: false };
+  return { verdicts, stopped: null };
 }
 
 async function classifyAlone(options: MailAlertsOptions, item: ClassifyItem): Promise<AlertVerdict | 'unsortable'> {
@@ -585,7 +597,7 @@ async function classifyCall(options: MailAlertsOptions, items: readonly Classify
   if (!(await options.spend.flush('exec'))) throw new Error('mail_alerts_usage_unrecorded');
   const request = alertRequest(options.defaultModel, items);
   const reservation = await options.spend.reserve('exec', maxRequestCostMicroUsd(request));
-  if (reservation === 'held') throw new Error('mail_alerts_budget_held');
+  if (reservation === 'held') throw new MailAlertsBudgetHeld();
   if (reservation === 'spent') throw new MailAlertsBudgetSpent();
   try {
     const response = await options.model.createMessage(request);

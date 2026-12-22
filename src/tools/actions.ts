@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { actionLog, actionLogClauses, cardStatus, commentPrefix, createIssueLog, forgetStatus, ideaStatus, inviteStatus, linearStatus, meetingDone, meetingStatus, notionStatus, personStatus, pollStatus, reminderStatus, SAVE_QUESTION, saveStatus, updateIssuesStatus } from '../copy';
-import { normalMeetLink } from '../calendar/meetings';
+import { normalMeetLink, OUTSIDE_GUEST } from '../calendar/meetings';
 import { REGISTER_FIELDS, type RegisterField } from '../register/fields';
 import { berlinDateTime } from '../clock';
 import { LinearError, priorityLabel, type IssueUpdate, type FoundAfter, type LinearClient, type LinearIssue } from '../linear/types';
@@ -500,9 +500,12 @@ function emailList(emails: readonly string[]): string {
   return emails.length === 0 ? 'none' : emails.join(', ');
 }
 
-/** The invitees as the card shows them: the labels when there is one per email, else the emails. */
+/** The invitees as the card shows them: the labels when there is one per email, else the emails. Guests nobody known is are counted together, last. */
 function inviteeList(emails: readonly string[], labels: readonly string[] | undefined): string {
-  return emailList(labels !== undefined && labels.length === emails.length ? labels : emails);
+  if (labels === undefined || labels.length !== emails.length) return emailList(emails);
+  const named = labels.filter((label) => label !== OUTSIDE_GUEST);
+  const outside = labels.length - named.length;
+  return emailList(outside === 0 ? named : [...named, outside === 1 ? OUTSIDE_GUEST : `${outside} guests outside the register`]);
 }
 
 /** How many people are invited, for a card that must not show their emails. */
