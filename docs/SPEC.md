@@ -175,7 +175,9 @@ person gets no tier.
   reason". These lines lead the reply and are never cut by the cap on an answer's details.
   Steps past the tier's limit are named as "N more steps are not on this
   card; send them in your next message." A line of the model's own answer that names that
-  number and the card again is dropped, so the note stands once. An invite is never a step; it keeps its own
+  number of steps as left and the card again is dropped, so the note stands once; a line that only holds the number
+  ("OPS-3 is not on the card") and any "Not done:" line stay. What the model may call to put a step right (`hints`) is
+  in the tool result only, never in the reply. An invite is never a step; it keeps its own
   `linear_invite` card.
 - The card shows everything each step writes: a create step's description and a
   comment in full, as on their single cards, and "from the replied message" when a
@@ -365,7 +367,9 @@ bursts alike.
 - Never held, run at once and alone as before: a command other than `/deep`
   (`/start`, `/help`, `/brief`, `/whatsnew`, `/access`, any other), a reply in a
   private chat, a reply to a message that carries buttons (a card or a button
-  flow), and a reply in a group while the sender has another burst pending.
+  flow), and a reply in a group while the sender has another burst pending. A reply to
+  a message of the sender's own pending burst is the exception: it joins that burst, and
+  when the burst holds several forwards the model is told which one it replies to.
 - The question is the sender's own words in arrival order (a `/deep` anywhere
   opens the question once). At most five files, recordings included, go to the
   model; the rest are dropped. Every message of the burst is stored before the
@@ -390,7 +394,7 @@ bursts alike.
   repeating what was said. Silence is possible only when the application finds
   nothing to answer in it: all its messages together hold at most 3 words, no
   question mark, no command, no file and no recording. Only then the instruction
-  is to reply only when the new message changes, corrects or adds to the answer,
+  is to reply only when the new message asks anything, or changes, corrects or adds to the answer,
   and otherwise to reply with the exact sentinel `[[no-change]]`, and an answer
   that is only the sentinel sends nothing at all (no text, no typing indicator,
   no status message). In any other follow-up a bare sentinel is answered with the
@@ -465,7 +469,8 @@ Answers and Sources, option A). Code: `src/format/`.
   answer lists what it names. Without a
   readable marker, or when it names nothing the turn was given, the pages opened with
   `get_knowledge_page` count, with none the top `search_knowledge` hits, and the web
-  results the text cites. At most three, deduplicated by url, as buttons under the
+  results the text cites. A page given with the question before any search counts only when
+  the marker names it. At most three, deduplicated by url, as buttons under the
   Telegram message and as the source row in the Mini App. A web result is listed only
   where the text shown holds no link, decided for each place: a Telegram message may
   carry the link while the app, whose stored text has none, lists the result. A Notion
@@ -1195,9 +1200,12 @@ Read tools (run immediately):
   the question's words, and at least two of them, are sent with the message as quoted data. They come from the scope
   `search_knowledge` has in that turn: published pages for a member, an officer and anyone in a members group, all
   pages for leadership in private and in exec groups. A follow-up on an answer page and a turn without the knowledge
-  tools get none. They count as search hits for the sources of the answer.
-- Nothing found: the second lookup of one tool that finds nothing in a turn, or the fourth of all tools together,
-  carries a note that tells the model to stop searching and say that the thing does not exist here. It counts
+  tools get none. They are sources of the answer only when it names them.
+- Nothing found (`src/tools/emptyLookups.ts`): the second time the same lookup (tool and input, whatever its case,
+  punctuation and `limit`) finds nothing in a turn, its result carries a note not to repeat it. The fourth empty
+  result of one text search (`search_knowledge` or `search_chat_memory`), whatever the wording, carries a note to stop
+  searching and say that the thing does not exist here. Lookups of different people, teams or issues never add up. A
+  meeting the person is a guest of is a result, and a list with `not_checked` is never counted. It covers
   `search_knowledge`, `search_chat_memory`, `list_issues`, `list_projects`, `find_people`, `search_mail` and
   `list_meetings`.
 - An exec who may read no mailbox has no mail tools. In the private chat the message then carries a line that no
@@ -1374,11 +1382,15 @@ expires after 10 minutes, and the card is edited to the outcome (done, failed,
 cancelled, expired, interrupted). A new card that corrects a waiting one takes its place
 (`src/services/corrections.ts`): the old action is cancelled in the store, so a press on it is refused with
 "Already handled.", and its card loses its buttons and reads "Replaced by the card below." The application
-decides, never the model. Both cards must be of the same asker, chat and topic and answer different messages, and either
-the new one writes everything the old one would on the same target, or the asker's words read as a
-correction ("no, ...", "I meant ...", "instead") and the asker's last turn with a card left exactly one waiting card
-of the same kind. Words that ask for one more thing ("also", "another") never replace a card for a new thing.
-Unrelated cards stay alive side by side. The list of waiting cards is kept in memory: after a restart older
+decides, never the model. Both cards must be of the same asker, chat and topic and answer different messages, and one of these must hold.
+(a) The new one writes everything the old one would on the same existing issue, meeting, person or page.
+(b) Both are for a new thing of the same title (task, meeting, reminder, poll, page, idea) or are texts for the same
+issue or page, and the words are a correction. Then only the last turn that left such a card is meant.
+(c) The message opens as a correction ("no, ...", "sorry, ...", "I meant ...") and the asker's last turn with a card
+left exactly one waiting card of the same kind.
+A pronoun or a negation ("make it Friday", "infocom not events") is a correction for (b) only while no word of the new
+card's title stands in the message, so "new task: order badges, put it in UK OPS" is a request of its own. Words that
+ask for one more thing ("also", "another") are never a correction. When in doubt both cards stay. The list of waiting cards is kept in memory: after a restart older
 cards stay pressable until they expire. Every Linear write of a single card (the change,
 the comment, the create and each log comment) asks for the asker's role fresh right
 before each send attempt, the retry after a rate limit included, and the role must
@@ -2071,10 +2083,12 @@ after every sync. Text is tokenized on Unicode letters and digits, lowercased,
 tokens of one character dropped, English words reduced to their base form
 ("hours" finds "hour"), and scored with BM25 (k1 1.2, b 0.75); a
 match in the title counts three times a match in the body. Question words and
-fillers of a query are left out, unless it has nothing else. A page that has
+fillers of a query and of a title are left out, unless it has nothing else; "IT", "US", "May" and "Will" are no
+fillers. A page that has
 only a related word (`RELATED_WORDS`: guest and family, event and gala) counts
 half. A page whose whole title is in the query gains up to its own score again,
-by how much the title's rarest word weighs against the query's rarest.
+by how much the title's rarest word weighs against the query's rarest, and half
+again when the title is the query word for word. Only the pages returned get an excerpt.
 
 The HTTP client calls `https://api.notion.com/v1` with `Notion-Version:
 2022-06-28`, a 15 second timeout per request, at most three requests per

@@ -1669,6 +1669,30 @@ describe('a guest asks about a meeting someone else scheduled', () => {
     expect(JSON.stringify(result)).not.toContain('@example.org');
   });
 
+  it('never says that nothing was found to a guest who looks twice', async () => {
+    const r = await invited();
+    const start = r.h.model.requests.length;
+    r.h.model.script(tool('list_meetings', {}), tool('list_meetings', {}), text('You are invited.'));
+    await r.h.send(privateText(GUEST, 'which meetings do I have?'));
+    const second = parsed(r.h.model.toolResults(start + 2).at(-1)!);
+    expect((second.invited_to as { title: string }[]).map(({ title }) => title)).toEqual(['Stage and sound']);
+    expect(second).not.toHaveProperty('note');
+  });
+
+  it('never says that nothing was found when Google could not be asked twice', async () => {
+    const r = await invited();
+    const start = r.h.model.requests.length;
+    const listWhileBroken = () => {
+      r.google.breakNextRead = 'json';
+      return tool('list_meetings', {});
+    };
+    r.h.model.script(listWhileBroken, listWhileBroken, text('Could not check.'));
+    await r.h.send(privateText(GUEST, 'which meetings do I have?'));
+    const second = parsed(r.h.model.toolResults(start + 2).at(-1)!);
+    expect(second.not_checked).toBe(NOT_CHECKED);
+    expect(second).not.toHaveProperty('note');
+  });
+
   it('tells a guest who asks to cancel that they are invited and who can cancel, and changes nothing', async () => {
     const r = await invited();
     const result = await ask(r.h, GUEST, 'cancel_meeting', { meeting: 'stage and sound' });

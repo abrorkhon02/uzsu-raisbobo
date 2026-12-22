@@ -52,6 +52,17 @@ describe('pages given with the question', () => {
     expect(asked()).not.toContain('Staff working hours');
   });
 
+  it('lists the page as a source only when the answer names it', async () => {
+    const buttonsAfter = async (answer: string) => {
+      h.model.script(text(answer));
+      await h.send(privateText(TG.member, 'how many hours can i work during term?'));
+      return h.tg.visible(TG.member.id).at(-1)!.buttons.map((button) => button.text);
+    };
+
+    expect(await buttonsAfter('Up to 20 hours a week.')).toEqual([]);
+    expect(await buttonsAfter('Up to 20 hours a week.\n---sources: visa---')).toEqual(['UK · Student visa questions']);
+  });
+
   it('gives a member no page when only an unpublished one covers the question', async () => {
     h.model.script(text('I do not know.'));
 
@@ -87,32 +98,115 @@ describe('pages given with the question', () => {
   });
 });
 
+describe('what search_knowledge finds', () => {
+  /** The titles the model gets for `query`, best first, when these pages are the whole knowledge base. */
+  async function found(pages: [title: string, text: string][], query: string): Promise<string[]> {
+    const knowledgeIndex = new KnowledgeIndex(['DE']);
+    knowledgeIndex.load(pages.map(([title, body], index) => knowledgePage({ id: `p${index}`, workspace: 'DE', title, text: body })));
+    const target = await createHarness({ notion: true, knowledgeIndex });
+    target.model.script(tool('search_knowledge', { query }), text('Here it is.'));
+    await target.send(privateText(TG.amina, 'please look it up'));
+    const { results } = JSON.parse(target.model.toolResults(1)[0]!.content as string) as { results: { title: string }[] };
+    return results.map(({ title }) => title);
+  }
+
+  it('reads IT, US and May as words of the question', async () => {
+    const teams: [string, string][] = [
+      ['Events team', 'Who is in the team: Bek leads the team.'],
+      ['Culture team', 'Who is in the team: Olim leads the team.'],
+      ['IT team', 'Members and leads: Kamola, Timur and Nodir run the accounts, the site, the mail and the bots of every branch.'],
+    ];
+    expect((await found(teams, 'who is in the IT team'))[0]).toBe('IT team');
+    const trips: [string, string][] = [
+      ['Trips', 'Plan of trips. Plan of trips for students.'],
+      ['Partners', 'A longer page that names partners in the US and what each of them does for students abroad during the year.'],
+      ['Spring', 'A longer page of what happens in May and who prepares it, with the rooms, the food and the music for the students.'],
+    ];
+    expect(await found(trips, 'us')).toEqual(['Partners']);
+    expect(await found(trips, 'plan for may')).toContain('Spring');
+  });
+
+  it('puts the page whose title is the question first, and still boosts a title with fillers inside a longer one', async () => {
+    const pages: [string, string][] = [
+      ['Join', 'Join.'],
+      ['How to join', 'Fill in the form, then wait for the interview with a lead of the team.'],
+      ['Notes', 'People join late. Others join online. Some join by phone.'],
+    ];
+    expect((await found(pages, 'how to join'))[0]).toBe('How to join');
+    expect((await found(pages.slice(1), 'join the student union in Berlin'))[0]).toBe('How to join');
+  });
+
+  it('finds a page that has only a related word for housing', async () => {
+    const pages: [string, string][] = [
+      ['Rooms', 'A flat near the campus costs more.'],
+      ['Gala', 'Bring chairs.'],
+    ];
+    expect(await found(pages, 'housing')).toEqual(['Rooms']);
+  });
+
+  it.each([
+    ['German', 'Wann ist die Winter Gala am 6. Dezember in Hamburg?', 'Winter Gala'],
+    ['German', 'Wer bekommt den DAAD Zuschuss von Kamola?', 'DAAD grant'],
+    ['Uzbek', "Winter Gala 6-dekabr kuni Hamburgda bo'ladimi?", 'Winter Gala'],
+    ['Uzbek', 'DAAD granti haqida Kamola nima degan?', 'DAAD grant'],
+    ['Russian', 'Когда будет Winter Gala, 6 декабря в Hamburg?', 'Winter Gala'],
+    ['Russian', 'Кто получает DAAD, спросить у Kamola?', 'DAAD grant'],
+  ])('finds the English page for a question in %s by its names, dates and terms: %s', async (_language, query, title) => {
+    const pages: [string, string][] = [
+      ['Housing help', 'Finding a room is the hardest part of the first months. In Hamburg ask early.'],
+      ['Winter Gala', 'The gala is on 6 December 2026 in Hamburg. Doors open at six.'],
+      ['DAAD grant', 'Kamola answers questions about the grant. Apply before 15 January.'],
+      ['Board', 'Bek leads the board. The board meets in winter.'],
+    ];
+    expect((await found(pages, query))[0]).toBe(title);
+  });
+});
+
 describe('a lookup that finds nothing', () => {
-  it('tells the model to stop searching the second time, not the first', async () => {
-    h.model.script(tool('list_issues', { query: 'flyer' }), tool('list_issues', { query: 'leaflet' }), text('There is no flyer task.'));
+  /** The note each scripted lookup got, in order. */
+  const notes = (count: number) =>
+    Array.from({ length: count }, (_, index) => (JSON.parse(h.model.toolResults(index + 1).at(-1)!.content as string) as { note?: string }).note);
+
+  it('tells the model not to repeat a lookup that found nothing, whatever its case', async () => {
+    h.model.script(tool('list_issues', { query: 'flyer' }), tool('list_issues', { query: 'Flyer ' }), text('There is no flyer task.'));
 
     await h.send(privateText(TG.amina, 'push the flyer task to next monday'));
 
-    const notes = [1, 2].map((request) => (JSON.parse(h.model.toolResults(request).at(-1)!.content as string) as { note?: string }).note);
-    expect(notes).toEqual([
+    expect(notes(2)).toEqual([
       undefined,
-      'Nothing found again. Do not search again with other words: tell the person now that this does not exist here, naming what was looked for and where.',
+      'This same lookup found nothing before. Do not repeat it: say that nothing was found for it, and still look up anything else the person asked about.',
     ]);
   });
 
-  it('counts empty lookups of different tools together and stops at the fourth', async () => {
+  it('gives no note while different people and tasks are looked up one after another', async () => {
+    h.model.script(...['Nodir', 'Olim', 'Kamola', 'Timur', 'Rustam'].map((query) => tool('list_issues', { query })), text('None of them.'));
+
+    await h.send(privateText(TG.amina, 'who has open tasks: Nodir, Olim, Kamola, Timur, Rustam?'));
+
+    expect(notes(5)).toEqual([undefined, undefined, undefined, undefined, undefined]);
+  });
+
+  it('tells the model to stop at the fourth wording of one text search, not at lookups of other tools', async () => {
     h.model.script(
-      tool('list_issues', { query: 'culture' }),
-      tool('find_people', { query: 'culture lead' }),
-      tool('search_knowledge', { query: 'culture' }),
-      tool('list_projects', { query: 'culture' }),
-      text('There is no culture lead.'),
+      tool('search_knowledge', { query: 'zebra' }),
+      tool('find_people', { query: 'zebra' }),
+      tool('search_knowledge', { query: 'zebra keeper' }),
+      tool('list_projects', { query: 'zebra' }),
+      tool('search_knowledge', { query: 'zebra stripes' }),
+      tool('search_knowledge', { query: 'zebra crossing' }),
+      text('There is no zebra.'),
     );
 
-    await h.send(privateText(TG.amina, 'who is the lead of culture'));
+    await h.send(privateText(TG.amina, 'who keeps the zebra'));
 
-    const noted = [1, 2, 3, 4].map((request) => 'note' in (JSON.parse(h.model.toolResults(request).at(-1)!.content as string) as object));
-    expect(noted).toEqual([false, false, false, true]);
+    expect(notes(6)).toEqual([
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      'Nothing found again. Do not search again with other words: tell the person now that this does not exist here, naming what was looked for and where.',
+    ]);
   });
 });
 

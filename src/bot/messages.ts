@@ -314,7 +314,7 @@ export function messageComposer(options: MessageHandlerOptions): { composer: Com
       if (!isPrivate && (carriesFile(message) || carriesVoice(message))) bursts.join(owner, part);
       return;
     }
-    if (holds(message, addressed, isPrivate, bursts.has(owner))) {
+    if (holds(message, addressed, isPrivate, owner)) {
       // Nobody without access opens a burst. One already pending is joined at once: a lookup here would let its quiet time run out first.
       if (bursts.has(owner) || (await tierOf(message)) !== null) bursts.add(owner, part);
     } else await answerBurst({ parts: [part], followUp: false });
@@ -322,16 +322,18 @@ export function messageComposer(options: MessageHandlerOptions): { composer: Com
 
   /**
    * Whether an addressed message waits for the others of its burst. A command
-   * other than /deep runs at once and alone, and so does a reply in a private
-   * chat, a reply to a message with buttons (a card or a button flow) and a
-   * reply in a group while another burst of the sender is pending.
+   * other than /deep runs at once and alone. A reply to a message of the
+   * sender's pending burst joins it. Any other reply in a private chat runs
+   * at once too, as does a reply to a message with buttons (a card or a button
+   * flow) and a reply in a group while another burst of the sender is pending.
    */
-  function holds(message: Message, addressed: string, isPrivate: boolean, pending: boolean): boolean {
+  function holds(message: Message, addressed: string, isPrivate: boolean, owner: string): boolean {
     const { command } = splitCommand(addressed);
     if (command !== null && command !== 'deep') return false;
     const reply = message.reply_to_message;
     if (reply === undefined || reply.forum_topic_created !== undefined) return true;
-    return !(isPrivate || reply.reply_markup !== undefined || pending);
+    if (bursts.holds(owner, reply.message_id)) return true;
+    return !(isPrivate || reply.reply_markup !== undefined || bursts.has(owner));
   }
 
   /**
@@ -537,6 +539,10 @@ export function messageComposer(options: MessageHandlerOptions): { composer: Com
       else if (file !== null) candidates.push(from === undefined ? file : { ...file, replied: true, forwarded: true });
     }
     if (forwardsDropped > 0) forwarded.push(`${forwardsDropped} more forwarded ${forwardsDropped === 1 ? 'message was' : 'messages were'} dropped (too much text, data only).`);
+    // Which of several forwards the question is about; their order here is the order of the blocks and transcripts.
+    const forwards = parts.filter((part) => isForwarded(part.message)).map((part) => part.message.message_id);
+    const pointed = [...new Set(own.map((part) => forwards.indexOf(part.message.reply_to_message?.message_id ?? -1)))].filter((index) => index >= 0);
+    if (forwards.length > 1 && pointed.length > 0) forwarded.push(`The person's own words reply to forwarded message ${pointed.map((index) => index + 1).join(' and ')} of ${forwards.length}, in the order sent.`);
     // A reply to a recording or a file stands in for the one the sender did not send.
     if (candidates.length === 0 && voices.length === 0) {
       const replied = requestVoice(anchor.message, false);
@@ -1409,7 +1415,7 @@ function followUpFrame(turn: Turn, question: string, context: string | null): { 
   return {
     text: question,
     instruction: mayStaySilent(turn)
-      ? `This message arrived while you were still answering the earlier one. Reply only if it changes, corrects or adds to that answer. Otherwise reply with exactly ${NO_CHANGE} and nothing else.`
+      ? `This message arrived while you were still answering the earlier one. Reply only if it asks anything, or changes, corrects or adds to that answer. Otherwise reply with exactly ${NO_CHANGE} and nothing else.`
       : 'This message arrived while you were still answering the earlier one. Answer it now, without repeating what you already said.',
     replyContext: context === null ? earlier : `${earlier}\n${context}`,
   };

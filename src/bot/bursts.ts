@@ -87,6 +87,11 @@ export class BurstCollector {
     return this.pending.has(key);
   }
 
+  /** Whether the burst pending for `key` holds the message `messageId`. */
+  holds(key: string, messageId: number): boolean {
+    return this.pending.get(key)?.parts.some((part) => part.message.message_id === messageId) ?? false;
+  }
+
   /** Runs every pending burst at once, as at shutdown, when no timer may be waited for. */
   flushAll(): void {
     for (const [key, burst] of [...this.pending]) this.run(key, burst);

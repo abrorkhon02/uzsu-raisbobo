@@ -505,7 +505,7 @@ export class Assistant {
     // The addresses the turn vouches for, normalized: its web search results and the structured links its tools returned.
     const turnUrls = new Set<string>();
     if (pages !== null) {
-      sources.note('search_knowledge', pages.content, { query: turn.text });
+      sources.offer(pages.content);
       for (const url of pages.links ?? []) addTurnUrl(turnUrls, url);
     }
     // Searches of this turn the store did not take; they still count against the cap in the turn's later rounds.
@@ -672,7 +672,7 @@ export class Assistant {
       const onlyRestatesCard = restatesCard(text, failedTools);
       // Steps a linear_batch card left off are named by code, first, so the reply is never silent about them.
       const cardNotes = turn.context.turn?.cards?.notes ?? [];
-      const withNotes = (reply: string): string => leadWithNotes(cardNotes, reply);
+      const withNotes = (reply: string): string => leadWithNotes(cardNotes, turn.context.turn?.cards?.stepsLeft ?? [], reply);
       if (cardsPosted > 0) {
         const { notDone, rest } = splitNotDone(text);
         const restWithheld = rest.length === 0 || restatesCard(rest, failedTools);
@@ -1123,16 +1123,22 @@ function restatesCard(text: string, failedTools: number): boolean {
   return failedTools === 0 && !text.includes('?') && !text.includes('\n') && text.length <= CARD_NOTE_MAX_CHARS;
 }
 
-/** The number of steps in the code-built line about steps past the card's limit. */
-const STEPS_LEFT = /^(\d+) more steps? (?:is|are) not on this card;/;
 /** "card" in the languages Rais answers in. */
 const CARD_WORD = /(?<!\p{L})(?:cards?|karten?|kart\p{L}*|карт\p{L}*)(?!\p{L})/iu;
+/** What a card holds, and words for what remains, in the same languages. */
+const STEP_WORD = '(?:step|task|issue|change|item|ticket|schritt|aufgabe|änderung|qadam|vazifa|topshiriq|шаг|задач|изменени)\\p{L}*';
+const REST_WORD = '(?:more|others?|remaining|left|weitere\\p{L}*|übrig\\p{L}*|restlich\\p{L}*|qolgan\\p{L}*|остал\\p{L}*|ещё|еще)';
 
-/** The reply without the lines that tell the code-built note about steps past the card's limit a second time: a line with that number and the card, no question in it. */
-function withoutStepsLeft(notes: readonly string[], reply: string): string {
-  const left = notes.flatMap((note) => STEPS_LEFT.exec(note)?.[1] ?? []);
-  if (left.length === 0) return reply;
-  const repeats = (line: string): boolean => !line.includes('?') && CARD_WORD.test(line) && left.some((count) => new RegExp(`(?<!\\d)${count}(?!\\d)`).test(line));
+/** Whether a line says that `count` steps are left: the number counts steps ("4 tasks", "the other 4"), and is no part of a key or a name ("OPS-4", "task 4"). */
+function saysStepsLeft(line: string, count: number): boolean {
+  const number = `(?<![\\p{L}\\p{N}.:-])${count}(?![\\p{L}\\p{N}]|[.:-]\\p{N})`;
+  return new RegExp(`${number}\\s+(?:\\p{L}+\\s+){0,2}?(?:${STEP_WORD}|${REST_WORD})(?!\\p{L})|(?<!\\p{L})${REST_WORD}\\s+${number}`, 'iu').test(line);
+}
+
+/** The reply without the lines that tell the code-built note about steps past the card's limit a second time. A "Not done:" line gives a reason of its own and always stays. */
+function withoutStepsLeft(stepsLeft: readonly number[], reply: string): string {
+  if (stepsLeft.length === 0) return reply;
+  const repeats = (line: string): boolean => !line.includes('?') && !isNotDone(line) && CARD_WORD.test(line) && stepsLeft.some((count) => saysStepsLeft(line, count));
   return reply
     .split('\n')
     .filter((line) => !repeats(line))
@@ -1144,9 +1150,9 @@ function withoutStepsLeft(notes: readonly string[], reply: string): string {
  * The reply led by code-built notes. The notes and the reply's own summary (its first paragraph, or what it marks) stay
  * in front: the marker line after them keeps the tier's cap on the details from cutting a note off.
  */
-function leadWithNotes(notes: readonly string[], reply: string): string {
+function leadWithNotes(notes: readonly string[], stepsLeft: readonly number[], reply: string): string {
   if (notes.length === 0) return reply;
-  const { summary, details } = parseAnswer(withoutStepsLeft(notes, reply), 'exec', Infinity);
+  const { summary, details } = parseAnswer(withoutStepsLeft(stepsLeft, reply), 'exec', Infinity);
   return [...notes, summary, DETAILS_MARKER, details ?? ''].filter((part) => part.length > 0).join('\n');
 }
 
@@ -1154,18 +1160,19 @@ function leadWithNotes(notes: readonly string[], reply: string): string {
 const NOT_DONE_BOLD = `${NOT_DONE_PREFIX.slice(0, -1)}**:`;
 const NOT_DONE_UNDERSCORE = `${NOT_DONE_PREFIX.slice(0, -1)}__:`;
 
-/**
- * The answer split into its "Not done:" lines and the rest. A line counts when, trimmed and without a leading
- * list marker or surrounding bold markers, it starts with "Not done:". Not-done lines are kept as written.
- */
+/** Whether a line, trimmed and without a leading list marker or surrounding bold markers, starts with "Not done:". */
+function isNotDone(line: string): boolean {
+  const bare = line.trim().replace(/^[-*]\s+/, '').replace(/^(\*\*|__)/, '');
+  return bare.startsWith(NOT_DONE_PREFIX) || bare.startsWith(NOT_DONE_BOLD) || bare.startsWith(NOT_DONE_UNDERSCORE);
+}
+
+/** The answer split into its "Not done:" lines (`isNotDone`), kept as written, and the rest. */
 function splitNotDone(text: string): { notDone: string; rest: string } {
   const notDone: string[] = [];
   const rest: string[] = [];
   for (const raw of text.split('\n')) {
     const line = raw.trim();
-    const bare = line.replace(/^[-*]\s+/, '').replace(/^(\*\*|__)/, '');
-    const isNotDone = bare.startsWith(NOT_DONE_PREFIX) || bare.startsWith(NOT_DONE_BOLD) || bare.startsWith(NOT_DONE_UNDERSCORE);
-    (isNotDone ? notDone : rest).push(line);
+    (isNotDone(line) ? notDone : rest).push(line);
   }
   return { notDone: notDone.join('\n'), rest: rest.join('\n').trim() };
 }

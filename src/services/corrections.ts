@@ -2,8 +2,9 @@ import type { PendingKind } from '../store/types';
 import { stepPayload, type ActionPayload } from '../tools/actions';
 
 // Which waiting card a new card corrects. Decided here from the two payloads and the asker's own words, never by the
-// model: a card takes the place of an earlier one when it writes everything the earlier one would, on the same target,
-// or when the asker's message is worded as a correction and the earlier turn left one waiting card of the same kind.
+// model: a card takes the place of an earlier one when it writes everything the earlier one would on the same existing
+// thing, or when the asker's words correct it for certain. When in doubt both cards stay: an extra card costs a press, a
+// lost one costs the request.
 
 /** One thing a card writes: what it is about, and which parts of it the card sets. */
 interface Write {
@@ -98,41 +99,96 @@ function familyOf(kind: PendingKind): string {
 }
 
 const word = (alternatives: string): string => `(?<![\\p{L}])(?:${alternatives})(?![\\p{L}])`;
+/** "no, ...", "sorry, ...", "i meant ...": the message starts by taking the last thing back. A bare "no" or "not" before more words does not count. */
 const OPENS_CORRECTION = new RegExp(
-  `^[^\\p{L}]*(?!${word('no (?:problem|worries|rush|thanks|thank you)')})${word("no|nope|not|wait|sorry|oops|actually|correction|wrong|i meant?|nein|falsch|ich meine|нет|не|yo[ʻʼ'‘’`]?q|йўқ|xato")}`,
+  `^[^\\p{L}\\p{N}]*(?!${word('no[,.!]? (?:problem|worries|rush|thanks|thank you)')})` +
+    `(?:${word("no|nope|sorry|oops|correction|wrong|nein|falsch|нет|не|yo[ʻʼ'‘’`]?q|йўқ|xato")}\\s*(?:[^\\p{L}\\s]|$)|` +
+    `(?:${word("no|sorry|oops|wait|actually|nein|нет|yo[ʻʼ'‘’`]?q|йўқ")}[^\\p{L}]+)?${word('i meant?|ich meinte?|я имела? в виду')})`,
   'iu',
 );
-const HOLDS_CORRECTION = new RegExp(
-  word('instead|i meant?|(?:make|change|move|set|put|push|switch|rename|call) (?:it|that|this|them)|stattdessen|lieber|вместо|лучше'),
+/** Wording that may point back at a card, or belong to a request of its own ("new task: order badges, put it in UK OPS"). */
+const POINTS_BACK = new RegExp(
+  word("instead|(?:make|change|move|set|put|push|switch|rename|call|assign) (?:it|that|this|them)|not|wait|no|actually|stattdessen|lieber|nicht|вместо|лучше|не|emas"),
   'iu',
 );
-const NEGATION = new RegExp(word('not|nicht|не|emas'), 'iu');
 const ADDS = new RegExp(word("also|another|too|as well|one more|second one|auch|noch|zusätzlich|yana|ham|тоже|ещё|еще|также"), 'iu');
-/** Longest message in which a bare "not" ("infocom not events") reads as a correction. */
-const SHORT_WORDS = 6;
+/** Shortest title word that tells what a message is about. */
+const SUBJECT_LETTERS = 3;
+/** Two words that start with this many equal letters are one word in another form ("flyer", "flyers"). */
+const SAME_STEM_LETTERS = 4;
 
-/** Whether the asker's words correct what came before rather than ask for one thing more. */
-export function readsAsCorrection(words: string): boolean {
-  if (ADDS.test(words)) return false;
-  return OPENS_CORRECTION.test(words) || HOLDS_CORRECTION.test(words) || (NEGATION.test(words) && words.trim().split(/\s+/).length <= SHORT_WORDS);
+/** What a card for a new thing is called, or the text it adds: the subject a message has when it asks for that thing. */
+function subjectsOf(payload: ActionPayload): string[] {
+  switch (payload.kind) {
+    case 'linear_batch':
+      return payload.steps.flatMap((step) => subjectsOf(stepPayload(payload.askerName, step)));
+    case 'create_issue':
+    case 'notion_create_page':
+    case 'send_idea':
+    case 'meeting_create':
+      return [payload.title];
+    case 'create_poll':
+      return [payload.question];
+    case 'add_comment':
+      return [payload.body];
+    case 'chat_reminder':
+    case 'notion_append':
+      return [payload.text];
+    default:
+      return [];
+  }
+}
+
+const sameWord = (a: string, b: string): boolean =>
+  a === b || (a.length >= SAME_STEM_LETTERS && b.length >= SAME_STEM_LETTERS && a.slice(0, SAME_STEM_LETTERS) === b.slice(0, SAME_STEM_LETTERS));
+
+/** Whether the message itself names the thing the card is for, so it reads as a request of its own. */
+function namesSubject(words: string, payload: ActionPayload): boolean {
+  const said = plain(words).split(' ');
+  return subjectsOf(payload).some((subject) => plain(subject).split(' ').some((part) => part.length >= SUBJECT_LETTERS && said.some((heard) => sameWord(heard, part))));
+}
+
+/** Whether the asker's words take an earlier request back; `certain` when the message opens that way. */
+function correction(words: string, next: ActionPayload): 'certain' | 'pointing' | null {
+  if (ADDS.test(words)) return null;
+  if (OPENS_CORRECTION.test(words)) return 'certain';
+  return POINTS_BACK.test(words) && !namesSubject(words, next) ? 'pointing' : null;
 }
 
 /** Whether `next` writes everything `old` would, on the same targets, so `old` pressed later could only undo it. */
-function covers(next: ActionPayload, old: ActionPayload, words: string): boolean {
+function covers(next: ActionPayload, old: ActionPayload): { named: boolean } | null {
   const before = writesOf(old);
   const after = writesOf(next);
-  if (before === null || after === null) return false;
-  if (before.named && ADDS.test(words)) return false;
-  return before.writes.every((write) => after.writes.some((other) => other.target === write.target && write.parts.every((part) => other.parts.includes(part))));
+  if (before === null || after === null) {
+    // Two texts for one place are two writes; words that point back make the second one a new version of the first.
+    const samePlace =
+      (old.kind === 'add_comment' && next.kind === 'add_comment' && old.issueId === next.issueId) ||
+      (old.kind === 'notion_append' && next.kind === 'notion_append' && old.targetId === next.targetId);
+    return samePlace ? { named: true } : null;
+  }
+  const all = before.writes.every((write) => after.writes.some((other) => other.target === write.target && write.parts.every((part) => other.parts.includes(part))));
+  return all ? { named: before.named } : null;
 }
 
 /** The waiting cards, oldest first, that a new card of the turn `questionId` takes the place of. */
 export function correctedCards(waiting: readonly PostedCard[], next: ActionPayload, questionId: number, words: string): PostedCard[] {
   const earlier = waiting.filter((card) => card.questionId !== questionId);
-  const covered = earlier.filter((card) => covers(next, card.payload, words));
-  if (covered.length > 0 || !readsAsCorrection(words)) return covered;
-  // Worded as a correction: it means the last turn with a card, and only when that turn left one card of this kind.
-  const lastTurn = earlier.at(-1)?.questionId;
-  const meant = earlier.filter((card) => card.questionId === lastTurn && familyOf(card.payload.kind) === familyOf(next.kind));
-  return meant.length === 1 ? meant : [];
+  const same = earlier.flatMap((card) => {
+    const covered = covers(next, card.payload);
+    return covered === null ? [] : [{ card, named: covered.named }];
+  });
+  const covered = same.filter(({ named }) => !named).map(({ card }) => card);
+  if (covered.length > 0) return covered;
+  const wording = correction(words, next);
+  if (wording === null) return [];
+  // A title alone does not make two cards one request, so only the last turn that left such a card is meant, and only
+  // when it left one. Without a card of that title, words that open as a correction mean the last card of this kind.
+  const lastOnly = (cards: readonly PostedCard[], turn: number | undefined): PostedCard[] => {
+    const meant = cards.filter((card) => card.questionId === turn);
+    return meant.length === 1 ? meant : [];
+  };
+  const titled = same.map(({ card }) => card);
+  if (titled.length > 0) return lastOnly(titled, titled.at(-1)!.questionId);
+  if (wording !== 'certain') return [];
+  return lastOnly(earlier.filter((card) => familyOf(card.payload.kind) === familyOf(next.kind)), earlier.at(-1)?.questionId);
 }

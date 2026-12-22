@@ -636,7 +636,7 @@ describe('steps that did not go through are never out of sight', () => {
     await h.send(privateText(TG.amina, 'please'));
 
     const reply = h.tg.textsTo(TG.amina.id).find((sent) => sent.startsWith('Not done: step 3'))!;
-    expect(reply.split('\n').slice(0, 4)).toEqual(['Not done: step 3 (create "Homework"): no person "Zorro Nobody"; call list_people for the names', 'Two deadlines are on the card.', '', 'Details:']);
+    expect(reply.split('\n').slice(0, 4)).toEqual(['Not done: step 3 (create "Homework"): no person "Zorro Nobody"', 'Two deadlines are on the card.', '', 'Details:']);
   });
 
   it('names every step left off the card of an officer, past the 1200 characters their details may have', async () => {

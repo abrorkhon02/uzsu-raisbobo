@@ -81,6 +81,17 @@ const quietForwards = async (h: Harness): Promise<void> => {
   await h.app.idle();
 };
 
+/** Moves the fake clock until `work` ends. A timer set after a database answer is then still reached, whenever the answer comes. */
+async function runUntilDone(work: Promise<unknown>): Promise<void> {
+  let done = false;
+  const ended = work.finally(() => (done = true));
+  while (!done) {
+    await vi.advanceTimersByTimeAsync(100);
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+  await ended;
+}
+
 describe('a burst of messages', () => {
   it('answers a text and the voice message forwarded 300 ms later once, with the transcript', async () => {
     const h = await harness();
@@ -128,6 +139,29 @@ describe('a burst of messages', () => {
     expect(h.tg.textsTo(TG.amina.id)).toEqual(['Bek needs chairs.']);
   });
 
+  it('joins a reply to one of the pending forwards to them and answers once', async () => {
+    const h = await harness();
+    h.model.script(text('He needs chairs.'), text('A second answer.'));
+    const forwards = ['The gala moves to the 6th', 'Bring forty chairs', 'Doors open at six'].map((words) => dated(h, privateText(TG.amina, words, fromBek)));
+    for (const forward of forwards) await h.deliver(forward);
+    await vi.advanceTimersByTimeAsync(3000);
+    await h.deliver(dated(h, privateText(TG.amina, 'what does he need?', { reply_to_message: { ...forwards[1]!.message!, reply_to_message: undefined } })));
+    await quietForwards(h);
+    expect(h.tg.textsTo(TG.amina.id)).toEqual(['He needs chairs.']);
+    expect(questionOf(h)).toBe('what does he need?');
+    expect(blocksOf(h).join('\n')).toContain("The person's own words reply to forwarded message 2 of 3, in the order sent.");
+  });
+
+  it('still answers a reply to an older message at once while forwards are pending', async () => {
+    const h = await harness();
+    h.model.script(text('At six.'), text('A note about the gala.'));
+    const older = dated(h, privateText(TG.amina, 'when do doors open?')).message!;
+    await h.deliver(dated(h, privateText(TG.amina, 'The gala moves to the 6th', fromBek)));
+    await h.deliver(dated(h, privateText(TG.amina, 'any news on this?', { reply_to_message: { ...older, reply_to_message: undefined } })));
+    await quietForwards(h);
+    expect(h.tg.textsTo(TG.amina.id)).toEqual(['At six.', 'A note about the gala.']);
+  });
+
   it('answers forwards alone after five quiet seconds, not before', async () => {
     const h = await harness();
     h.model.script(text('A note about the gala.'));
@@ -141,16 +175,23 @@ describe('a burst of messages', () => {
 
   it('joins a message to the pending burst while the access lookup is slow', async () => {
     const h = await harness();
-    h.model.script(text('Yes, family is welcome.'));
+    h.model.script(text('Yes, family is welcome.'), text('A second answer.'));
     await h.deliver(dated(h, privateText(TG.member, 'hi')));
     await vi.advanceTimersByTimeAsync(1000);
     // The next lookup of the member's groups takes longer than the quiet time that is left.
     h.now.value = new Date(h.now.value.getTime() + MEMBERSHIP_TTL_MS + 1);
-    h.tg.onCall = (method) => (method === 'getChatMember' ? new Promise<void>((resolve) => setTimeout(resolve, 700)) : undefined);
+    let lookup!: () => void;
+    const lookedUp = new Promise<void>((resolve) => (lookup = resolve));
+    h.tg.onCall = (method) => {
+      if (method !== 'getChatMember') return undefined;
+      const answered = new Promise<void>((resolve) => setTimeout(resolve, 700));
+      lookup();
+      return answered;
+    };
+    // The fake clock stands still while the database works: it moves once the message has joined, or waits on a lookup.
     const second = h.deliver(dated(h, privateText(TG.member, 'can family come to the gala?')));
-    await vi.advanceTimersByTimeAsync(BURST_QUIET_MS + 5000);
-    await second;
-    await quiet(h);
+    await Promise.race([second, lookedUp]);
+    await runUntilDone(second.then(() => h.app.idle()));
     expect(h.model.requests).toHaveLength(1);
     expect(questionOf(h)).toBe('hi\ncan family come to the gala?');
   });

@@ -107,6 +107,19 @@ describe('KnowledgeIndex', () => {
     expect(built.search('work hours in term', 'all')[0]!.excerpt).toContain('Students may work 20 hours in term.');
   });
 
+  it('reads the text of the pages it returns only, not of every page that matches', () => {
+    const read: string[] = [];
+    const pages = Array.from({ length: 6 }, (_, index) => {
+      const page = knowledgePage({ id: `p${index}`, title: `Gala ${index}`, text: 'gala '.repeat(index + 1) });
+      return Object.defineProperty(page, 'text', { get: () => (read.push(page.id), 'gala '.repeat(index + 1)) });
+    });
+    const built = index(pages);
+    read.length = 0;
+    const hits = built.search('gala', 'all', 2).map((hit) => hit.id);
+    expect(hits).toHaveLength(2);
+    expect([...new Set(read)].sort()).toEqual([...hits].sort());
+  });
+
   it('does not let a one-word title match beat a page matching several query terms', () => {
     const built = index([
       knowledgePage({ id: 'team', title: 'Team', text: 'Team overview and contacts.' }),

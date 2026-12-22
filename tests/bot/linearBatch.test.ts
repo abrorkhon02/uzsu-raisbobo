@@ -129,8 +129,11 @@ describe('linear_batch for an exec', () => {
     expect(card.text).toBe(
       ['2 Linear changes', '', '1. Create in Operations: Homework for Bek, Bek', '2. Create in Operations: Homework for Amina, Amina'].join('\n'),
     );
-    expect(h.tg.textsTo(TG.amina.id)[1]).toBe('Not done: step 2 (create "Homework for Zorro"): no person "Zorro Nobody"; call list_people for the names');
-    expect((JSON.parse(h.model.toolResults(1)[0]!.content as string) as { not_on_card: string[] }).not_on_card).toEqual(['Not done: step 2 (create "Homework for Zorro"): no person "Zorro Nobody"; call list_people for the names']);
+    expect(h.tg.textsTo(TG.amina.id)[1]).toBe('Not done: step 2 (create "Homework for Zorro"): no person "Zorro Nobody"');
+    expect(JSON.parse(h.model.toolResults(1)[0]!.content as string)).toMatchObject({
+      not_on_card: ['Not done: step 2 (create "Homework for Zorro"): no person "Zorro Nobody"'],
+      hints: ['call list_people for the names'],
+    });
   });
 
   it('creates every issue once when Do it is pressed twice', async () => {
@@ -327,6 +330,19 @@ describe('linear_batch card limit by tier', () => {
     await target.send(groupText(officer, GROUP_ID, `${BOT_MENTION} please`));
 
     expect(target.tg.textsTo(GROUP_ID).at(-1)).toBe('4 more steps are not on this card; send them in your next message.\nThe festival is on 14 March.');
+  });
+
+  it.each([
+    'Not done: OPS-3 is not on the card, you have no access.',
+    'Not done: 3 tasks are not on the card, they have no team.',
+    'Task 3 is not on the card because it has no title.',
+    'I left OPS-3 off the card: you have no access.',
+  ])('keeps a reason that only shares the number of steps that wait: %s', async (line) => {
+    const { target, officer } = await officerHarness();
+    target.model.script(tool('linear_batch', { steps: tasks(13) }), text(`${line}\n\nThe other 3 are not on the card.`));
+    await target.send(groupText(officer, GROUP_ID, `${BOT_MENTION} please`));
+
+    expect(target.tg.textsTo(GROUP_ID).at(-1)).toBe(`3 more steps are not on this card; send them in your next message.\n${line}`);
   });
 
   it('puts 10 of 100 steps on an officer card and says 90 wait', async () => {
