@@ -277,7 +277,7 @@ describe('list_meetings', () => {
     r.h.model.script(tool('list_meetings', {}), text(`Join at ${MEET_LINK}`));
     await r.h.send(privateText(TG.amina, 'which meetings are coming?'));
 
-    expect(String(r.h.tg.messagesTo(TG.amina.id).at(-1)!.payload.text)).toBe(`Join at ${MEET_LINK}`);
+    expect(String(r.h.tg.messagesTo(TG.amina.id).at(-1)!.payload.text)).toBe(`Join at <a href="${MEET_LINK}">${MEET_LINK}</a>`);
   });
 
   it('lists a member only their own meetings and an exec every upcoming one', async () => {

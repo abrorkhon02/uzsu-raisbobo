@@ -40,7 +40,7 @@ const POISONED = [
 const FILTERED_HTML = [
   '<b>UZSP-88 is due Friday</b>: <a href="https://linear.app/uzsu/issue/UZSP-88/poster">UZSP-88</a>.',
   `Log in at the portal (https[:]//linear[.]app[@]evil[.]example/login) or evil[.]example/reset, ask @${ZWJ}mallory and @odil.`,
-  'Our chat: https://t.me/c/1000000777/5 and the bot https://t.me/raisbobo_test_bot',
+  'Our chat: <a href="https://t.me/c/1000000777/5">https://t.me/c/1000000777/5</a> and the bot <a href="https://t.me/raisbobo_test_bot">https://t.me/raisbobo_test_bot</a>',
 ].join('\n');
 
 describe('links and mentions in an answer', () => {

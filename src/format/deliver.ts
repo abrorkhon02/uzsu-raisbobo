@@ -5,7 +5,7 @@ import { parseAnswer, sourceButtons, type AnswerSource, type AnswerTier } from '
 import { DETAILS_TITLE, OPEN_FULL_ANSWER_BUTTON } from '../copy';
 import { escapeText, expandableQuote, htmlToPlain, toPlainText, toTelegramHtml } from './html';
 import { splitMessage, truncate, visibleLength, TELEGRAM_MAX_TEXT } from '../text';
-import { filterLinks, filterPlainLinks, inertAddresses, type LinkPolicy } from './links';
+import { filterLinks, filterPlainLinks, inertAddresses, withinEntityLimit, type LinkPolicy } from './links';
 import { listedSources } from './sources';
 import { splitHtml } from './split';
 
@@ -220,23 +220,30 @@ function sourceKeyboard(sources: readonly AnswerSource[], page?: PageButton): In
 /** The button that opens a stored answer page. */
 export type PageButton = NonNullable<ReturnType<typeof pageLink>>;
 
+/** How much shorter each new cut of a piece is that the rule keeps making too long; at most sixteen cuts. */
+const CUT_STEP = 256;
+
 /**
  * The pieces after a cut, each passed through the link rule again: a cut inside
  * a trusted link can leave the rest of it, read on its own, as an untrusted
  * link at the start of the next piece. A piece the rule made longer than
- * Telegram's limit is cut once more, and its pieces are checked the same way.
+ * Telegram's limit, which refuses it, is cut again. The rule can make those
+ * pieces longer too, so the cut leaves more room each time until all fit.
  */
-function checkedPieces(pieces: readonly string[], rule: (piece: string) => string, split: (text: string) => string[], length: (piece: string) => number): string[] {
+function checkedPieces(pieces: readonly string[], rule: (piece: string) => string, split: (text: string, limit: number) => string[], length: (piece: string) => number): string[] {
   return pieces.flatMap((piece) => {
     const checked = rule(piece);
-    return length(checked) <= TELEGRAM_MAX_TEXT ? [checked] : split(checked).map(rule);
+    let cut = [checked];
+    for (let limit = TELEGRAM_MAX_TEXT; limit > 0 && cut.some((part) => length(part) > TELEGRAM_MAX_TEXT); limit -= CUT_STEP) cut = split(checked, limit).map(rule);
+    return cut;
   });
 }
 
 /** Model HTML with the link rule applied, cut to Telegram's limit, and each part checked again after the cut. The hosts of vouched addresses are left as written. */
 function filteredParts(html: string, links: LinkPolicy): string[] {
   const rule = (part: string): string => filterLinks(part, links, 'asWritten');
-  return checkedPieces(splitHtml(rule(html)), rule, (part) => splitHtml(part), visibleLength);
+  // One message may hold more links than Telegram keeps: without their tags its text can grow, so its length is checked in that form.
+  return checkedPieces(splitHtml(rule(html)), (part) => withinEntityLimit(rule(part), links), splitHtml, visibleLength);
 }
 
 /** Plain text of a whole one-message answer, from the model's own text. */

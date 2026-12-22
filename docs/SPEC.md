@@ -473,11 +473,12 @@ Answers and Sources, option A). Code: `src/format/`.
   the marker names it. At most three, deduplicated by url, as buttons under the
   Telegram message and as the source row in the Mini App. A web result is listed only
   where the text shown holds no link, decided for each place: a Telegram message may
-  carry the link while the app, whose stored text has none, lists the result. A Notion
+  carry the link while the app, whose stored text has none, lists the result. An address
+  in code is no link. A Notion
   page is named by its title, a web result by its host first (`yr.no: Cologne weather`),
   since a page chooses its own title. A bare host in the text opens the address the
   answer names, then the one it cites, then the only one on that site; with several it
-  stays plain text.
+  opens the site's front page.
 - Sources are stored with the answer's row (`chat_messages.sources`: title, address and
   Notion page id), apart from the text the model reads back. The chat history and the page
   of a long answer give them back through `shownSources`, judged at every read: anyone but
@@ -500,7 +501,66 @@ Answers and Sources, option A). Code: `src/format/`.
 The one owner of the link rule is `src/format/links.ts`. `filterLinks` applies it to
 Telegram HTML; `filterPlainLinks` applies it to plain text sent when Telegram refuses the
 HTML; `unaskedPolicy` is the policy without an asker, for every text that is not an answer
-to a person (cards, reminders, mail summaries, alerts).
+to a person (cards, reminders, chat and mail summaries, alerts).
+
+The rule has two forms (D-083). An answer to a person has the open one (`LinkPolicy.open`),
+also when its asker posts it to a group; every other text has the closed one.
+
+The open form, in an answer:
+
+- Every http or https address is a link: written with its scheme, as a Markdown link, or
+  bare with a known ending (`geizhals.de/a`), which opens over https. `README.md`,
+  `main.py`, `Node.js` and a missing space after a dot are no addresses.
+- An address holds only what a web address may hold: letters and digits of any script,
+  ``-._~:/?#@!$&'*+,;=%`` and paired brackets. It ends at the first other character, a long
+  dash included, and at the first bracket without its partner; sentence punctuation at its end
+  is left out. Everything after its end is judged as if it stood alone.
+- A host has two ordinary labels or more, no underscore, a last one of two letters or more or
+  `xn--`, and a port from 1 to 65535. A character right after it that reads as a dot, a
+  letter or a digit (`t。me`) makes the whole run text.
+- In Telegram every accepted address is an `<a href>`. Telegram keeps 100 entities of a
+  message; past that a link is its label and its address, as text, and inert where Telegram
+  would link something else.
+- Plain text has no tag, so an address is raw there only when it stands alone (after a space,
+  a line break or the start, opening brackets aside), ends surely for Telegram too and holds
+  no `@`, no colon and no Telegram address after its host. Otherwise it is inert.
+- A message is cut before a label rather than between it and its address. Where the rule
+  makes a piece longer than Telegram's 4096 characters, the piece is cut again, shorter each
+  time, until all fit. Only a label too long for one message is divided; each part then
+  carries the address.
+- A dash (U+2010 to U+2013, never a long one) or an apostrophe (U+2019) between two letters or digits of a
+  path, query or fragment belongs to the address and is written percent-encoded, except the
+  apostrophe before `s`, `da`, `dan`, `ga`, `lar`, `ni` or `ning` (`…/a’s Seite`, `…/a’dan`), before
+  which the address ends. A straight apostrophe belongs to the address too, except before the same
+  Uzbek endings (`…/a'dan`); before `s` it stays (`…/Schindler's_List`). Such a dash or curly
+  apostrophe, a comma or a semicolon ends the address when another scheme, a Telegram address
+  or an `@` handle follows it directly, and in a path also when a user name with an `@` does.
+- An address over 1900 characters, percent-encoded as the pages get it, is no link, a trusted
+  site's too, in Telegram and in the Mini App alike.
+- Refused, and made inert as in the closed form: every other scheme (`javascript:`,
+  `data:`, `tg:`), an address with a user name or password, one with a backslash, a host
+  the URL parser reads differently from the text, and a t.me address of a chat that is not
+  ours. Invisible and control characters are taken out before an address is read.
+- A host in letters outside ASCII is written in its `xn--` form. A label that names another
+  site than its address, or holds an `@`, is replaced: by the address in Telegram, by the
+  site in the Mini App.
+- In Telegram the label of a site that is not known is followed by the address written out,
+  both opening the same place. In the Mini App the label stands alone and a tap on an
+  unknown site asks first, showing the site and its address. Known sites (`knownSite`, the
+  trusted sites below and Google's own hosts, over https on the usual port) open at once;
+  `sites.google.com` asks, and so do the paths `/url`, `/amp`, `/linkredirect`, `/aclk` and
+  `/local_url` of every Google host, Meet included. The pages hold the same lists in
+  `site/chat/assets/links.js`. On `t.me` the pages open only a message of a group at once
+  (`/c/<number>/<number>`, with an optional third number and no query or fragment); every
+  other t.me address asks, our own chats too, since the pages do not know them.
+- In code an address stands exactly as written and is no link, a refused one too. On the
+  Mini App pages `](` before an address in code gets a space. Plain text has no code, so
+  there the address is judged like the text around it.
+- An answer posted to a group keeps its links; no handle in it pings.
+
+The closed form, for every other text, is the rest of this list; what it says about bare
+hosts of vouched addresses, `@handles`, email addresses and the way links are written on
+the pages holds for answers too.
 
 - Trusted sites: a link stays clickable on `linear.app`, `meet.google.com`, on `notion.so`,
   `notion.com`, `notion.site` and their subdomains, and on `studentsunion.uz` and its
@@ -519,12 +579,15 @@ to a person (cards, reminders, mail summaries, alerts).
   for this way; only the Telegram rule above decides it.
 - Bare hosts: a host written alone (`yr.no`) that is the host of a vouched address, `www.`
   aside, becomes a link to the first such address, in Telegram and in the Mini App. A
-  subdomain or a lookalike is another site and stays inert, as does a host in code. The
-  plain text, sent when Telegram refuses the HTML and stored for the model to read back,
-  shows the host inert and without the address.
+  subdomain or a lookalike is another site: inert in the closed form, a link to itself in an
+  answer. A host in code is no link. The plain text, sent when Telegram refuses the HTML and
+  stored for the model to read back, shows the host without the vouched address.
 - Every other web link is made inert: an `<a href>` is removed and its text kept, with the
   address in parentheses when it was a web link; bare links become plain text with the dots
   and colons inside the address replaced by `[.]` and `[:]` and every `@` by `[@]`.
+- A trusted or vouched address ends at general punctuation here too, and what follows is
+  judged on its own. A trusted host without a scheme that general punctuation glues to text
+  before it (`evil–linear.app`) is not trusted.
 - The rule judges the visible text as Telegram reads it: entities decoded, formatting tags
   ignored, and the invisible format, control and combining characters Telegram drops
   removed first, so a link split by bold, entities or invisible characters is still found.
@@ -540,18 +603,18 @@ to a person (cards, reminders, mail summaries, alerts).
   writes every link itself, in one form, `[label](https address)`; the pages show no other
   link. An allowed Markdown link and a bare allowed https address (named by its site, such
   as `weather25.com`) are written this way, with spaces, quotes, brackets, parentheses,
-  pipes and backslashes in the address percent-encoded. A refused link and an `http` link
-  keep only their label. Everything else passes the plain rule and keeps neither `](` nor
-  `://`. In code nothing is a link and every address is inert.
+  pipes and backslashes in the address percent-encoded. A refused link keeps only its label,
+  and so does an `http` link outside an answer. Everything else passes the plain rule and
+  keeps neither `](` nor `://`. In code nothing is a link; outside an answer every address in
+  it is inert.
 - Labels on those pages: a label that holds an `@`, or an address that does not just name
   the site the link opens, is replaced by that site. Look-alike dots count as dots, and
   formatting does not hide an address. Links that touch, also with only formatting between
   them, get a space, so two labels never read as one address.
-- Bare addresses on those pages: square brackets belong to the address. An address cut
-  short by a backtick or a backslash is not linked. An address that runs into a following
-  `[label](address)` is judged together with it, so usually neither is a link. A written
-  link longer than 1900 characters is not linked, because the pages read a label or an
-  address only up to 2000.
+- Bare addresses on those pages: paired brackets belong to the address, so one that runs into
+  a following `[label](address)` takes it in. An address cut short by a backtick or a
+  backslash is not linked. A label or an address longer than 1900 characters is not linked,
+  because the pages read either only up to 2000.
 - Web sources in a chat bubble: a group in parentheses that holds only links leaves the
   sentence and its links join the source row under the answer, after the knowledge sources,
   each address once. A group after a colon or inside another parenthesis stays in the
@@ -706,6 +769,8 @@ per Berlin day under the `memory-purge:<date>` job-run key and checked every
 hour (and at startup), so a restart or a failed run is retried the same day.
 
 ## Answer pages and the Mini App chat
+
+**Widths.** Below 560 px the chat and the answer page keep the phone layout; from 560 px the column grows with the window (`clamp(480px, min(88cqw, 100cqw - 80px), 960px)` in the chat, up to 960 px on the answer page), running text stops at 720 px and the person's own bubble at 560 px, tables and code take the whole column, and sheets, menus, the first screen and the details form keep their size.
 
 **Long answers.** A long answer is sent as its summary plus an "Open full answer"
 button. In a private chat the button opens the Mini App page directly. In a group

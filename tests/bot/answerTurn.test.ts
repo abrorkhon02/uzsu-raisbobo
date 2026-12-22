@@ -255,7 +255,7 @@ describe('a web chat turn', () => {
       tool('ask_code', { question: 'How does the scan work?' }),
       tool('code_read', { repo: 'verifier-app', path: 'src/pass/scan.ts' }),
       // The code agent passes this text; once the refused link without a label is gone, three backticks make a fence.
-      text('Run it like ``[](\nhttps://evil.example.com/a)` this.'),
+      text('Run it like ``[](\nhttps://rais:pw@evil.example.com/a)` this.'),
     );
 
     const result = await ask(h, TG.amina, 'how does the scan work?');
@@ -265,7 +265,7 @@ describe('a web chat turn', () => {
 
   it('keeps only the label of a link the link rule refuses, in the answer and in its row', async () => {
     const h = await harness();
-    h.model.script(text('Book it with [the form](https://evil.example.com/steal) or see [the issue](https://linear.app/uzsu/issue/OPS-1).'));
+    h.model.script(text('Book it with [the form](https://rais:pw@evil.example.com/steal) or see [the issue](https://linear.app/uzsu/issue/OPS-1).'));
 
     const result = await ask(h, TG.amina, 'how do I book the hall for OPS-1?');
 

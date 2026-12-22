@@ -349,6 +349,16 @@ export const PATCH_NOTES: readonly PatchNote[] = [
       'Invited to a meeting? Ask Rais when it is and who can cancel it.',
     ],
   },
+  {
+    id: '2026-12-22-14',
+    version: '0.31',
+    date: '2026-12-22',
+    title: 'Links that open and wider screens',
+    items: [
+      'Links in answers open again, in Telegram and in the app. Before a site Rais does not know, the app shows you the full address and asks.',
+      'The app uses the room on tablets and computers. The wider the window, the wider the chat.',
+    ],
+  },
 ];
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] as const;
