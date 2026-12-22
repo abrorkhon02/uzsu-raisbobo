@@ -112,6 +112,9 @@ describe('a card that corrects a waiting one', () => {
     ['one more day of the same meeting', event('Board call', '2026-11-19T19:00'), 'make it Friday too', event('Board call', '2026-11-20T19:00')],
     ['a second comment on one task', comment('Hall is booked'), 'comment on OPS-12 that the caterer is not coming', comment('Caterer is not coming')],
     ['another part of the same issue', ['set_state', { identifier: 'OPS-12', state: 'done' }], 'set it to the 30th', ['set_due_date', { identifier: 'OPS-12', due_date: '2026-11-30' }]],
+    ['a forgotten task after "sorry"', task('Book the hall'), 'sorry, forgot: create a task to order badges', task('Order badges')],
+    ['a new task after a "no" to something else', task('Book the hall'), 'no, that one is fine. now create a task to order badges', task('Order badges')],
+    ['another part of another issue after "sorry"', ['set_due_date', { identifier: 'OPS-12', due_date: '2026-11-30' }], 'sorry, and close OPS-13', ['set_state', { identifier: 'OPS-13', state: 'done' }]],
   ])('keeps both cards alive: %s', async (_case, first, words, second) => {
     const h = await withCalendar();
     await propose(h, 'add buy flyers to events', ...first);
@@ -123,6 +126,7 @@ describe('a card that corrects a waiting one', () => {
     ['another time', event('Board call', '2026-11-20T19:00'), 'no, 20:00', event('Board call', '2026-11-20T20:00')],
     ['another day', event('Board call', '2026-11-19T19:00'), 'make it Friday', event('Board call', '2026-11-20T19:00')],
     ['a new wording of a comment', comment('The hall is booked for us'), 'make it shorter', comment('Hall booked')],
+    ['another title', task('Order badges'), 'no, order banners', task('Order banners')],
     ['another team', task('Buy flyers'), 'sorry, I meant events not infocom', task('Buy flyers for events')],
   ])('replaces the card of a new thing: %s', async (_case, first, words, second) => {
     const h = await withCalendar();

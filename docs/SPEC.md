@@ -1387,7 +1387,8 @@ decides, never the model. Both cards must be of the same asker, chat and topic a
 (b) Both are for a new thing of the same title (task, meeting, reminder, poll, page, idea) or are texts for the same
 issue or page, and the words are a correction. Then only the last turn that left such a card is meant.
 (c) The message opens as a correction ("no, ...", "sorry, ...", "I meant ...") and the asker's last turn with a card
-left exactly one waiting card of the same kind.
+left exactly one waiting card of the same kind that sets the same part (a due date for a due date). Words that ask
+for something new ("create", "new", "forgot") rule this out.
 A pronoun or a negation ("make it Friday", "infocom not events") is a correction for (b) only while no word of the new
 card's title stands in the message, so "new task: order badges, put it in UK OPS" is a request of its own. Words that
 ask for one more thing ("also", "another") are never a correction. When in doubt both cards stay. The list of waiting cards is kept in memory: after a restart older

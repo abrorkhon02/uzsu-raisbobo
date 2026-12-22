@@ -112,6 +112,11 @@ const POINTS_BACK = new RegExp(
   'iu',
 );
 const ADDS = new RegExp(word("also|another|too|as well|one more|second one|auch|noch|zusätzlich|yana|ham|тоже|ещё|еще|также"), 'iu');
+/** Wording of a request of its own, whatever the message opens with: "sorry, forgot: create a task ...", "no, that one is fine. now create ...". */
+const ASKS_ANEW = new RegExp(
+  word("create|new|forgot|forgotten|erstell\\p{L}*|neue?[rsn]?|vergessen|созда\\p{L}*|нов\\p{L}*|забыл\\p{L}*|yarat\\p{L}*|yangi|unut\\p{L}*"),
+  'iu',
+);
 /** Shortest title word that tells what a message is about. */
 const SUBJECT_LETTERS = 3;
 /** Two words that start with this many equal letters are one word in another form ("flyer", "flyers"). */
@@ -170,6 +175,14 @@ function covers(next: ActionPayload, old: ActionPayload): { named: boolean } | n
   return all ? { named: before.named } : null;
 }
 
+/** Whether both cards set one and the same part, on whatever target; cards without parts always do. A new state for one task does not correct a due date of another. */
+function sharesPart(next: ActionPayload, old: ActionPayload): boolean {
+  const partsOf = (payload: ActionPayload): string[] => writesOf(payload)?.writes.flatMap((write) => write.parts) ?? [];
+  const before = partsOf(old);
+  const after = partsOf(next);
+  return before.length === 0 || after.length === 0 || after.some((part) => before.includes(part));
+}
+
 /** The waiting cards, oldest first, that a new card of the turn `questionId` takes the place of. */
 export function correctedCards(waiting: readonly PostedCard[], next: ActionPayload, questionId: number, words: string): PostedCard[] {
   const earlier = waiting.filter((card) => card.questionId !== questionId);
@@ -189,6 +202,6 @@ export function correctedCards(waiting: readonly PostedCard[], next: ActionPaylo
   };
   const titled = same.map(({ card }) => card);
   if (titled.length > 0) return lastOnly(titled, titled.at(-1)!.questionId);
-  if (wording !== 'certain') return [];
-  return lastOnly(earlier.filter((card) => familyOf(card.payload.kind) === familyOf(next.kind)), earlier.at(-1)?.questionId);
+  if (wording !== 'certain' || ASKS_ANEW.test(words)) return [];
+  return lastOnly(earlier.filter((card) => familyOf(card.payload.kind) === familyOf(next.kind) && sharesPart(next, card.payload)), earlier.at(-1)?.questionId);
 }
