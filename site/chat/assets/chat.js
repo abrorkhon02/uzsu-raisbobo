@@ -219,13 +219,6 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
   const filesOn = (id) => rowOf(id)?.files ?? [];
   /** The files of the question that waits for its answer. */
   const sentFiles = () => (state.pending === null ? [] : filesOn(state.pending.localId));
-  const newestRais = () => {
-    for (let at = state.rows.length - 1; at >= 0; at -= 1) {
-      if (state.rows[at].role === 'rais') return state.rows[at];
-    }
-    return undefined;
-  };
-
   /** The text the history last gave for each row on the page; a row without one is known from the reply to a send alone. */
   let readAs = new Map();
 
@@ -669,7 +662,7 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
   const select = (id) => {
     const row = rowOf(id);
     if (row === undefined || row.local === true) return;
-    if (row.role === 'rais' && newestRais()?.id === row.id) return;
+    if (row.role === 'rais' && answerWithRow(state)?.id === row.id) return;
     // A question of files alone has no text, so it has no action to offer.
     if (row.role === 'user' && row.markdown === '') return;
     set({ selected: state.selected === row.id ? null : row.id, copied: null, menu: null, picker: null });
@@ -946,13 +939,6 @@ export function formatStamp(iso, ctx) {
   return clock(sameYear ? { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' } : { year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 }
 
-function newestRaisRow(rows) {
-  for (let at = rows.length - 1; at >= 0; at -= 1) {
-    if (rows[at].role === 'rais') return rows[at];
-  }
-  return undefined;
-}
-
 function moreMenu(row, state) {
   const posted = row.id in state.posted;
   return el(
@@ -1104,7 +1090,7 @@ function sourceLinks(row, taken) {
   return [...shown.values()];
 }
 
-function answerBubble(row, state, newest) {
+function answerBubble(row, state, withRow) {
   const taken = [];
   const blocks = takeSources(readBlocks(row.markdown).map((block) => (block.opener === undefined ? block.node : el('p', null, el('b', null, ...parseInline(block.opener))))), taken);
   const wide = blocks.some((node) => node.tag === 'div' && node.attrs?.class === 'tbl');
@@ -1112,11 +1098,11 @@ function answerBubble(row, state, newest) {
   if (row.pageId !== undefined) children.push(el('a', { class: 'open', href: `/a/${row.pageId}` }, 'Open full answer', icon('chevron', 16, '2.25')));
   const sources = sourceLinks(row, taken);
   if (sources.length > 0) children.push(el('div', { class: 'src' }, ...sources));
-  if (!newest) children.push(toolbar(row, state));
+  if (!withRow) children.push(toolbar(row, state));
   const classes = ['ai'];
   if (wide) classes.push('wide');
   if (state.highlight === row.id) classes.push('hl');
-  return el('div', { class: classes.join(' '), 'data-id': String(row.id), ...(newest ? {} : { 'data-action': 'select', tabindex: '0' }) }, ...children);
+  return el('div', { class: classes.join(' '), 'data-id': String(row.id), ...(withRow ? {} : { 'data-action': 'select', tabindex: '0' }) }, ...children);
 }
 
 function failedBlock(row, state) {
@@ -1146,9 +1132,24 @@ const THINKING = () =>
 const thinks = (state) =>
   state.pending !== null ? state.pending.uploading !== true : state.answering === true && asksElsewhere(state.rows, null);
 
+/**
+ * The answer with the action row under it: the newest one, until a question sent here, or one that waits for its answer,
+ * follows it. The row goes with the question, so the answer to come moves nothing when it arrives. A question that was not
+ * sent does not count.
+ */
+function answerWithRow(state) {
+  for (let at = state.rows.length - 1; at >= 0; at -= 1) {
+    const row = state.rows[at];
+    if (row.role === 'rais') return row;
+    if (state.failed?.localId === row.id) continue;
+    if (row.local === true || row.localId !== undefined || thinks(state)) break;
+  }
+  return undefined;
+}
+
 function messageNodes(state, ctx) {
   const nodes = [];
-  const newest = newestRaisRow(state.rows);
+  const acted = answerWithRow(state);
   let lastUser = null;
   for (let at = state.rows.length - 1; at >= 0; at -= 1) {
     const row = state.rows[at];
@@ -1174,9 +1175,9 @@ function messageNodes(state, ctx) {
       const bubble = userBubble(row, state);
       nodes.push(lastUser !== null && lastUser.id === row.id ? el('div', { class: 'mrow' }, jumpButton(), bubble) : bubble, ...chip, ...wordsUnder(row));
     } else {
-      const isNewest = newest !== undefined && newest.id === row.id;
-      nodes.push(answerBubble(row, state, isNewest), ...chip);
-      if (isNewest) nodes.push(actsBar(row, state));
+      const withRow = acted !== undefined && acted.id === row.id;
+      nodes.push(answerBubble(row, state, withRow), ...chip);
+      if (withRow) nodes.push(actsBar(row, state));
     }
   }
   // While its files go up the question is not with Rais yet.
@@ -2178,14 +2179,14 @@ function boot() {
   };
   /** Draws the chip of each answer whose reaction changed, without drawing the list again. */
   const syncChips = (was, state) => {
-    const newest = newestRaisRow(state.rows);
+    const acted = answerWithRow(state);
     for (const row of state.rows) {
       const reaction = reactionIn(state, row);
       if (reaction === reactionIn(was, row)) continue;
       const bubble = msgs.querySelector(`.ai[data-id="${String(row.id)}"]`);
       if (bubble === null) continue;
       const top = msgs.scrollTop;
-      const under = newest?.id === row.id;
+      const under = acted?.id === row.id;
       // A short thread stands at its end by its first child's auto margin. An older answer keeps its place under the
       // reader's hand, so that margin is pinned until the next full draw and what follows the answer gives way.
       const first = msgs.firstElementChild;
@@ -2203,14 +2204,14 @@ function boot() {
         const siblings = [...msgs.children];
         msgs.insertBefore(chip, siblings[siblings.indexOf(bubble) + 1] ?? null);
       }
-      // The newest answer's action row sits under the chip and stays where the finger is.
+      // The action row sits under the chip and stays where the finger is.
       const want = under ? top + (msgs.scrollHeight - height) : top;
       // A chip that goes at the end of the list leaves too little to scroll for the place to hold: what the place needs of
       // that room stays.
       if (pinned) {
         const room = msgs.clientHeight - (msgs.scrollHeight - msgs.clientHeight - want);
         end.style.marginBottom = room > 0 && want > 0 ? `${room}px` : '';
-        // With nothing left to scroll, the newest answer's action row is held from above.
+        // With nothing left to scroll, the action row is held from above.
         if (want < 0) first.style.marginTop = `${(Number.parseFloat(first.style.marginTop) || 0) - want}px`;
       }
       msgs.scrollTop = want;
@@ -2334,7 +2335,7 @@ function boot() {
     for (const more of msgs.querySelectorAll('[data-action="more"]')) more.setAttribute('aria-haspopup', 'menu');
     for (const react of msgs.querySelectorAll('[data-action="react"]')) react.setAttribute('aria-haspopup', 'dialog');
     for (const id of popping) msgs.querySelector(`.rxs[data-id="${id}"]`)?.querySelector('.rx')?.classList.add('pop');
-    // The newest answer cannot be selected, so it is no Tab stop; the jump to latest still focuses it. The mount allows only tabindex 0.
+    // The answer with the action row cannot be selected, so it is no Tab stop; the jump to latest still focuses it. The mount allows only tabindex 0.
     for (const node of msgs.querySelectorAll('.ai[data-id]')) if (node.dataset.action === undefined) node.setAttribute('tabindex', '-1');
     if (animated.size > 0) {
       for (const node of msgs.querySelectorAll('.me[data-id], .ai[data-id]')) {

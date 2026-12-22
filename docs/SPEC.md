@@ -671,6 +671,11 @@ with Telegram. History and the model's context show only rows at or below the
 reader's current rank. Send checks access fresh at the start and again before
 returning an answer.
 
+An own message, typed or a voice transcript, of more than 12 lines shows its first 9 with `Show more`, which opens it
+in place until a reload; the whole text stays in the page (`site/chat/assets/fold.js`). The action row under the last
+answer goes as a question is sent from the chat, or while one asked elsewhere waits for its answer, and returns if the
+send fails.
+
 **Staying current.** An open, visible chat shows what is asked, answered, edited, reacted to or forgotten elsewhere
 within about five seconds. `POST /api/chat/changes { initData }` returns an opaque `mark` of the newest state and
 `answering: true` while a turn of the private chat runs, from Telegram or the web; the page then shows the thinking
