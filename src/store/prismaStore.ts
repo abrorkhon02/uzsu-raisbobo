@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { Prisma, type PrismaClient } from '@prisma/client';
+import { Prisma, type Conversation as PrismaConversation, type PrismaClient } from '@prisma/client';
 import type { MailWatchState } from '../mail/types';
 import { FILE_MARKER_PATTERN } from '../memory/constants';
 import type { BatchResult } from '../services/batchPages';
@@ -9,7 +9,7 @@ import { PrismaReminderStore } from '../reminders/prismaReminderStore';
 import { fieldsAllowed, normalizeEmail, normalizeUsername } from '../register/fields';
 import { planRegisterSync, type RegisterSyncPerson } from '../register/sync';
 import { isUniqueViolation } from './uniqueViolation';
-import { FIRST_ALLOCATED_CHAT_MESSAGE_ID, REMINDER_CLAIM_LEASE_MS } from './types';
+import { FIRST_ALLOCATED_CHAT_MESSAGE_ID, REMINDER_CLAIM_LEASE_MS, rowConversation } from './types';
 import type {
   ActionLogEntry,
   AnswerPage,
@@ -47,6 +47,8 @@ import type {
   ChatContextRow,
   ChatMessageRecord,
   ChatReplyRef,
+  Conversation,
+  ConversationId,
   DueDeletion,
   GroupMembership,
   GroupMembershipEvent,
@@ -60,6 +62,7 @@ import type {
   MemberRequestOutcome,
   MembershipProfile,
   NewApplicationDelivery,
+  NewConversation,
   NewMemberJoin,
   NewPendingAction,
   NewRegisterPerson,
@@ -849,28 +852,46 @@ export class PrismaStore extends PrismaReminderStore implements Store {
     await this.prisma.scheduledDeletion.deleteMany({ where: { messageId } });
   }
 
+  async createConversation(conversation: NewConversation): Promise<Conversation> {
+    const { userId, ...rest } = conversation;
+    return toConversation(await this.prisma.conversation.create({ data: { ...rest, userId: BigInt(userId), lastMessageAt: conversation.createdAt } }));
+  }
+
+  async getConversation(userId: number, id: string): Promise<Conversation | null> {
+    const row = await this.prisma.conversation.findFirst({ where: { id, userId: BigInt(userId), deletedAt: null } });
+    return row ? toConversation(row) : null;
+  }
+
+  async touchConversation(userId: number, id: string, at: Date): Promise<boolean> {
+    const touched = await this.prisma.$executeRaw`
+      UPDATE "conversations" SET "last_message_at" = GREATEST("last_message_at", ${at})
+      WHERE "id" = ${id}::uuid AND "user_id" = ${BigInt(userId)} AND "deleted_at" IS NULL`;
+    return touched > 0;
+  }
+
   async recordChatMessage(message: ChatMessageRecord): Promise<boolean> {
     const written = await this.prisma.$executeRaw`
       INSERT INTO "chat_messages" ("chat_id", "message_id", "thread_id", "sender_id", "sender_name", "chat_title", "sent_at", "text",
-        "reply_to", "asker_id", "tier", "card", "answer_rank", "page_id", "quoted_message_id", "quote_text", "quote_rank")
+        "reply_to", "asker_id", "tier", "card", "answer_rank", "page_id", "quoted_message_id", "quote_text", "quote_rank", "conversation_id")
       VALUES (${BigInt(message.chatId)}, ${message.messageId}, ${message.threadId}, ${message.senderId === null ? null : BigInt(message.senderId)},
         ${message.senderName}, ${message.chatTitle}, ${message.date}, ${message.text},
         ${message.answer?.replyTo ?? null}, ${message.answer ? BigInt(message.answer.askerId) : null}, ${message.answer?.tier ?? null},
         ${message.answer?.card ?? false}, ${message.answer?.rank ?? null}, ${message.answer?.pageId ?? null},
-        ${message.reply?.messageId ?? null}, ${message.reply?.quote ?? null}, ${message.reply?.quote === undefined ? null : (message.quoteRank ?? null)})
+        ${message.reply?.messageId ?? null}, ${message.reply?.quote ?? null}, ${message.reply?.quote === undefined ? null : (message.quoteRank ?? null)},
+        ${message.conversationId}::uuid)
       ON CONFLICT ("chat_id", "message_id") DO NOTHING`;
     return written > 0;
   }
 
-  async editChatMessage(chatId: number, messageId: number, text: string): Promise<boolean> {
+  async editChatMessage(chatId: number, conversationId: ConversationId, messageId: number, text: string): Promise<boolean> {
     const changed = await this.prisma.$executeRaw`
-      UPDATE "chat_messages" SET "text" = ${text}, "revision" = "revision" + 1 WHERE "chat_id" = ${BigInt(chatId)} AND "message_id" = ${messageId}`;
+      UPDATE "chat_messages" SET "text" = ${text}, "revision" = "revision" + 1 WHERE "chat_id" = ${BigInt(chatId)} AND "message_id" = ${messageId} AND ${inConversation(chatId, conversationId)}`;
     return changed > 0;
   }
 
-  async getChatMessage(chatId: number, messageId: number): Promise<ChatMessageRecord | null> {
+  async getChatMessage(chatId: number, conversationId: ConversationId, messageId: number): Promise<ChatMessageRecord | null> {
     const rows = await this.prisma.$queryRaw<(ChatMessageRow & { tier: 'exec' | 'member' | null; answer_rank: AnswerRank | null; page_id: string | null })[]>`
-      SELECT ${CHAT_MESSAGE_COLUMNS}, "tier", "answer_rank", "page_id" FROM "chat_messages" WHERE "chat_id" = ${BigInt(chatId)} AND "message_id" = ${messageId}`;
+      SELECT ${CHAT_MESSAGE_COLUMNS}, "tier", "answer_rank", "page_id" FROM "chat_messages" WHERE "chat_id" = ${BigInt(chatId)} AND "message_id" = ${messageId} AND ${inConversation(chatId, conversationId)}`;
     const row = rows[0];
     if (!row) return null;
     return {
@@ -879,15 +900,15 @@ export class PrismaStore extends PrismaReminderStore implements Store {
     };
   }
 
-  async deleteChatMessage(chatId: number, messageId: number): Promise<boolean> {
+  async deleteChatMessage(chatId: number, conversationId: ConversationId, messageId: number): Promise<boolean> {
     const deleted = await this.prisma.$executeRaw`
-      DELETE FROM "chat_messages" WHERE "chat_id" = ${BigInt(chatId)} AND "message_id" = ${messageId}`;
+      DELETE FROM "chat_messages" WHERE "chat_id" = ${BigInt(chatId)} AND "message_id" = ${messageId} AND ${inConversation(chatId, conversationId)}`;
     return deleted > 0;
   }
 
-  async setChatReaction(chatId: number, messageId: number, reaction: string | null): Promise<boolean> {
+  async setChatReaction(chatId: number, conversationId: ConversationId, messageId: number, reaction: string | null): Promise<boolean> {
     const changed = await this.prisma.$executeRaw`
-      UPDATE "chat_messages" SET "reaction" = ${reaction} WHERE "chat_id" = ${BigInt(chatId)} AND "message_id" = ${messageId}`;
+      UPDATE "chat_messages" SET "reaction" = ${reaction} WHERE "chat_id" = ${BigInt(chatId)} AND "message_id" = ${messageId} AND ${inConversation(chatId, conversationId)}`;
     return changed > 0;
   }
 
@@ -903,7 +924,8 @@ export class PrismaStore extends PrismaReminderStore implements Store {
     const files = query.filesOnly === true ? Prisma.sql`AND "reply_to" IS NULL AND "text" ~ ${FILE_MARKER_PATTERN}` : Prisma.empty;
     const rows = await this.prisma.$queryRaw<(ChatMessageRow & { bot: boolean })[]>`
       SELECT ${CHAT_MESSAGE_COLUMNS}, ("reply_to" IS NOT NULL) AS "bot" FROM "chat_messages"
-      WHERE "chat_id" = ANY(${chatIds}::bigint[]) AND "sent_at" >= ${query.since} ${until} ${tier} ${rank} ${senders} ${text} ${files}
+      WHERE "chat_id" = ANY(${chatIds}::bigint[]) AND "sent_at" >= ${query.since}
+        AND ("chat_id" < 0 OR ${conversationIs(query.conversationId)}) ${until} ${tier} ${rank} ${senders} ${text} ${files}
         AND ("reply_to" IS NULL OR EXISTS (
           SELECT 1 FROM "chat_messages" q WHERE q."chat_id" = "chat_messages"."chat_id" AND q."message_id" = "chat_messages"."reply_to"))
       ORDER BY "sent_at" DESC, "message_id" DESC
@@ -925,7 +947,7 @@ export class PrismaStore extends PrismaReminderStore implements Store {
       SELECT m."message_id", m."sent_at", m."sender_id", m."sender_name", m."text", (m."reply_to" IS NOT NULL) AS "bot", m."card", m."page_id", m."answer_rank", m."reaction",
         m."quoted_message_id", CASE WHEN m."quote_rank" = ANY(${quoteRanks}::text[]) THEN m."quote_text" END AS "quote_text"
       FROM "chat_messages" m
-      WHERE m."chat_id" = ${BigInt(query.chatId)} AND m."thread_id" IS NOT DISTINCT FROM ${query.threadId}
+      WHERE m."chat_id" = ${BigInt(query.chatId)} AND ${inConversation(query.chatId, query.conversationId, Prisma.sql`m.`)} AND m."thread_id" IS NOT DISTINCT FROM ${query.threadId}
         AND m."sent_at" >= ${query.since} AND m."text" <> ''
         AND (${query.excludeMessageId}::integer IS NULL OR m."message_id" <> ${query.excludeMessageId}::integer)
         AND (m."reply_to" IS NULL OR EXISTS (
@@ -947,11 +969,11 @@ export class PrismaStore extends PrismaReminderStore implements Store {
     }));
   }
 
-  async chatMark(chatId: number, since: Date): Promise<string> {
+  async chatMark(chatId: number, conversationId: ConversationId, since: Date): Promise<string> {
     const rows = await this.prisma.$queryRaw<{ mark: string }[]>`
       SELECT md5(count(*)::text || ':' || coalesce(sum(hashtextextended("message_id"::text || ':' || "revision"::text || ':' || coalesce("reaction", ''), 0)::numeric), 0)::text) AS "mark"
       FROM "chat_messages"
-      WHERE "chat_id" = ${BigInt(chatId)} AND "thread_id" IS NULL AND "sent_at" >= ${since}`;
+      WHERE "chat_id" = ${BigInt(chatId)} AND ${inConversation(chatId, conversationId)} AND "thread_id" IS NULL AND "sent_at" >= ${since}`;
     const row = rows[0];
     if (!row) throw new Error('chat_mark_not_returned');
     return row.mark;
@@ -983,7 +1005,7 @@ export class PrismaStore extends PrismaReminderStore implements Store {
   }
 
   async saveFactForAction(save: ActionFactSave): Promise<ActionFactOutcome> {
-    const { actionId, fact, sourceRevision, sourceSince, now } = save;
+    const { actionId, fact, sourceConversationId, sourceRevision, sourceSince, now } = save;
     return this.prisma.$transaction(async (tx) => {
       const finished = await tx.pendingAction.updateMany({ where: { id: actionId, state: 'running' }, data: { state: 'done', resolvedAt: now } });
       if (finished.count !== 1) return 'not_running';
@@ -996,6 +1018,7 @@ export class PrismaStore extends PrismaReminderStore implements Store {
         WHERE EXISTS (
           SELECT 1 FROM "chat_messages"
           WHERE "chat_id" = ${BigInt(fact.sourceChatId)} AND "message_id" = ${fact.sourceMessageId}
+            AND ${inConversation(fact.sourceChatId, sourceConversationId)}
             AND "revision" = ${sourceRevision} AND "sent_at" >= ${sourceSince}
           FOR SHARE)`;
       if (inserted === 1) return 'saved';
@@ -2042,10 +2065,36 @@ interface ChatMessageRow {
   sent_at: Date;
   text: string;
   revision: number;
+  conversation_id: string | null;
+}
+
+/** The rows of exactly this conversation. Never IS NOT DISTINCT FROM, which no index serves. */
+function conversationIs(conversationId: ConversationId, alias = Prisma.empty): Prisma.Sql {
+  return conversationId === null ? Prisma.sql`${alias}"conversation_id" IS NULL` : Prisma.sql`${alias}"conversation_id" = ${conversationId}::uuid`;
+}
+
+/** The condition every read or change of the rows of one chat carries. */
+function inConversation(chatId: number, conversationId: ConversationId, alias = Prisma.empty): Prisma.Sql {
+  return conversationIs(rowConversation(chatId, conversationId), alias);
+}
+
+function toConversation(row: PrismaConversation): Conversation {
+  return {
+    id: row.id,
+    userId: Number(row.userId),
+    kind: row.kind as Conversation['kind'],
+    title: row.title,
+    originPageId: row.originPageId,
+    originMessageId: row.originMessageId,
+    parentConversationId: row.parentConversationId,
+    createdAt: row.createdAt,
+    lastMessageAt: row.lastMessageAt,
+    seenAt: row.seenAt,
+  };
 }
 
 // Quotes are left out: only chatContext, which applies the reader's rank, returns them.
-const CHAT_MESSAGE_COLUMNS = Prisma.sql`"chat_id", "message_id", "thread_id", "sender_id", "sender_name", "chat_title", "sent_at", "text", "revision"`;
+const CHAT_MESSAGE_COLUMNS = Prisma.sql`"chat_id", "message_id", "thread_id", "sender_id", "sender_name", "chat_title", "sent_at", "text", "revision", "conversation_id"`;
 
 /** The reply of a question row from its two columns, mapped in one place for every read. */
 function replyOf(row: { quoted_message_id: number | null; quote_text: string | null }): { reply?: ChatReplyRef } {
@@ -2061,6 +2110,7 @@ function visibleQuoteRanks(query: Pick<ChatContextQuery, 'includeExecRows' | 'in
 function toChatMessage(row: ChatMessageRow): ChatMessageRecord {
   return {
     chatId: Number(row.chat_id),
+    conversationId: row.conversation_id,
     threadId: row.thread_id,
     messageId: row.message_id,
     senderId: row.sender_id === null ? null : Number(row.sender_id),

@@ -60,7 +60,7 @@ const ANSWER_ID = FIRST_ALLOCATED_CHAT_MESSAGE_ID + 1;
 const PAGES = { origin: 'rais.example.org', shortName: 'rais_app' };
 
 function ask(h: Harness, who: (typeof TG)[keyof typeof TG], question: string, claim?: SlotClaim): ReturnType<typeof answerTurn> {
-  const input: AnswerTurnInput = { userId: who.id, senderName: who.first_name, text: question, ...(claim === undefined ? {} : { claim }) };
+  const input: AnswerTurnInput = { userId: who.id, conversationId: null, senderName: who.first_name, text: question, ...(claim === undefined ? {} : { claim }) };
   return answerTurn(h.app.answerDeps, input);
 }
 
@@ -106,7 +106,7 @@ describe('a web chat turn', () => {
 
     expect(result).toEqual({ kind: 'refused' });
     expect(h.model.requests).toHaveLength(0);
-    expect(await h.rawStore.getChatMessage(TG.stranger.id, QUESTION_ID)).toBeNull();
+    expect(await h.rawStore.getChatMessage(TG.stranger.id, null, QUESTION_ID)).toBeNull();
     // No message id was given out for the refused turn: the first one is still free.
     expect(await h.rawStore.allocateChatMessageId(TG.stranger.id)).toBe(QUESTION_ID);
   });
@@ -121,8 +121,8 @@ describe('a web chat turn', () => {
     const result = await ask(h, TG.amina, 'what is on the agenda?');
 
     expect(result).toEqual({ kind: 'refused' });
-    expect(await h.rawStore.getChatMessage(TG.amina.id, QUESTION_ID)).toBeNull();
-    expect(await h.rawStore.getChatMessage(TG.amina.id, ANSWER_ID)).toBeNull();
+    expect(await h.rawStore.getChatMessage(TG.amina.id, null, QUESTION_ID)).toBeNull();
+    expect(await h.rawStore.getChatMessage(TG.amina.id, null, ANSWER_ID)).toBeNull();
   });
 
   it('counts a web turn toward the member daily cap and gives the limit notice once it is used up', async () => {
@@ -148,8 +148,8 @@ describe('a web chat turn', () => {
     const third = await ask(h, TG.member, 'question three');
 
     expect(third).toEqual({ kind: 'limit', rank: 'officer' });
-    expect(await h.rawStore.getChatMessage(TG.member.id, QUESTION_ID + 4)).toBeNull();
-    expect((await h.rawStore.getChatMessage(TG.member.id, QUESTION_ID + 2))?.text).toBe('question two');
+    expect(await h.rawStore.getChatMessage(TG.member.id, null, QUESTION_ID + 4)).toBeNull();
+    expect((await h.rawStore.getChatMessage(TG.member.id, null, QUESTION_ID + 2))?.text).toBe('question two');
     // The refused turn took no id: the next one still to be given out follows the answer to the second question.
     expect(await h.rawStore.allocateChatMessageId(TG.member.id)).toBe(QUESTION_ID + 4);
   });
@@ -167,7 +167,7 @@ describe('a web chat turn', () => {
     const result = await ask(h, TG.member, 'question two');
 
     expect(result).toEqual({ kind: 'limit', rank: 'officer' });
-    expect(await h.rawStore.getChatMessage(TG.member.id, QUESTION_ID + 2)).toBeNull();
+    expect(await h.rawStore.getChatMessage(TG.member.id, null, QUESTION_ID + 2)).toBeNull();
     expect(h.model.requests).toHaveLength(1);
   });
 
@@ -178,7 +178,7 @@ describe('a web chat turn', () => {
 
     expect(await ask(h, TG.member, 'question one')).toMatchObject({ kind: 'failed' });
 
-    expect(await h.rawStore.getChatMessage(TG.member.id, QUESTION_ID)).toBeNull();
+    expect(await h.rawStore.getChatMessage(TG.member.id, null, QUESTION_ID)).toBeNull();
     expect(h.model.requests).toHaveLength(0);
     expect(await h.rawStore.allocateChatMessageId(TG.member.id)).toBe(QUESTION_ID);
   });
@@ -271,7 +271,7 @@ describe('a web chat turn', () => {
 
     const shown = 'Book it with the form or see [the issue](https://linear.app/uzsu/issue/OPS-1).';
     expect(result).toMatchObject({ kind: 'answered', answer: { markdown: shown } });
-    expect((await h.rawStore.getChatMessage(TG.amina.id, ANSWER_ID))?.text).toBe(shown);
+    expect((await h.rawStore.getChatMessage(TG.amina.id, null, ANSWER_ID))?.text).toBe(shown);
   });
 
   it('stores a long answer as a page and returns its summary and page id, which the answer row carries', async () => {
@@ -294,7 +294,7 @@ describe('a web chat turn', () => {
       question: 'who is on the Bonn team?',
       markdown: `${summary}\n\n${details}`,
     });
-    const rows = await h.app.memory.dmHistory(TG.amina.id, 'exec');
+    const rows = await h.app.memory.dmHistory(TG.amina.id, null, 'exec');
     expect(rows.find((row) => row.messageId === ANSWER_ID)?.pageId).toBe(pageId);
   });
 
@@ -304,14 +304,14 @@ describe('a web chat turn', () => {
 
     await ask(h, TG.amina, 'when is the hall booked?');
 
-    const rows = await h.app.memory.dmHistory(TG.amina.id, 'exec');
+    const rows = await h.app.memory.dmHistory(TG.amina.id, null, 'exec');
     expect(rows.map(({ messageId, senderId, senderName, text: body, bot }) => ({ messageId, senderId, senderName, text: body, bot }))).toEqual([
       { messageId: QUESTION_ID, senderId: TG.amina.id, senderName: 'Amina', text: 'when is the hall booked?', bot: false },
       { messageId: ANSWER_ID, senderId: null, senderName: 'RaisBobo', text: 'The hall is booked for Friday.', bot: true },
     ]);
     // An answer row is shown only while the question it answers is stored: removing the question hides it.
-    await h.rawStore.deleteChatMessage(TG.amina.id, QUESTION_ID);
-    expect(await h.app.memory.dmHistory(TG.amina.id, 'exec')).toEqual([]);
+    await h.rawStore.deleteChatMessage(TG.amina.id, null, QUESTION_ID);
+    expect(await h.app.memory.dmHistory(TG.amina.id, null, 'exec')).toEqual([]);
   });
 
   it('waits for a private chat turn of the same user to finish before it starts', async () => {
@@ -334,7 +334,7 @@ describe('a web chat turn', () => {
     await new Promise<void>((resolve) => setImmediate(resolve));
 
     expect(h.model.requests).toHaveLength(1);
-    expect(await h.rawStore.getChatMessage(TG.amina.id, QUESTION_ID)).toBeNull();
+    expect(await h.rawStore.getChatMessage(TG.amina.id, null, QUESTION_ID)).toBeNull();
 
     release();
     const result = await web;

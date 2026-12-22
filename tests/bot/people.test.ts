@@ -134,7 +134,7 @@ describe('find_people', () => {
     await seedRegisterFromPeople(h.rawStore, PEOPLE, NOW);
     await h.rawStore.insertRegisterPerson({ name: 'Malika Yusupova', email: 'malika@example.com', telegramId: 88001, team: 'Leadership', role: 'Chair', source: 'card', now: NOW });
     await h.rawStore.insertRegisterPerson({ name: 'Gone Person', telegramId: 88003, source: 'card', now: NOW });
-    await h.rawStore.recordChatMessage({ chatId: CHAMBER, messageId: 1, threadId: null, senderId: TG.amina.id, senderName: 'Amina', chatTitle: 'The Star Chamber', date: h.now.value, text: 'hello' });
+    await h.rawStore.recordChatMessage({ chatId: CHAMBER, conversationId: null, messageId: 1, threadId: null, senderId: TG.amina.id, senderName: 'Amina', chatTitle: 'The Star Chamber', date: h.now.value, text: 'hello' });
     for (const [telegramId, status] of [[TG.amina.id, 'member'], [88001, 'member'], [88002, 'member'], [88003, 'left']] as const) {
       await h.rawStore.recordGroupMembership({ chatId: CHAMBER, telegramId, status, source: 'import', at: NOW, allowNewPerson: false });
     }
@@ -211,7 +211,7 @@ describe('find_people', () => {
   it('takes a one-word title as a group only in a question about who is there', async () => {
     const h = await createHarness();
     await chamber(h);
-    await h.rawStore.recordChatMessage({ chatId: CHAMBER, messageId: 2, threadId: null, senderId: TG.amina.id, senderName: 'Amina', chatTitle: 'UzSU Germany', date: new Date(h.now.value.getTime() + 1000), text: 'hello' });
+    await h.rawStore.recordChatMessage({ chatId: CHAMBER, conversationId: null, messageId: 2, threadId: null, senderId: TG.amina.id, senderName: 'Amina', chatTitle: 'UzSU Germany', date: new Date(h.now.value.getTime() + 1000), text: 'hello' });
     expect(await givenFor(h, 'Check the visa rules in Germany')).toEqual([]);
     expect(await givenFor(h, 'members of Germany?')).toEqual([['Amina', 'Malika Yusupova']]);
   });

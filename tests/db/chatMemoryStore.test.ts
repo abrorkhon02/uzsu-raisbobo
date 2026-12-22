@@ -21,6 +21,7 @@ const OTHER_CHAT = -1009876543210;
 function msg(messageId: number, text: string, over: Partial<ChatMessageRecord> = {}): ChatMessageRecord {
   return {
     chatId: CHAT,
+    conversationId: null,
     threadId: null,
     messageId,
     senderId: 5_123_456_789,
@@ -34,7 +35,7 @@ function msg(messageId: number, text: string, over: Partial<ChatMessageRecord> =
 }
 
 function query(over: Partial<ChatMessageQuery> = {}): ChatMessageQuery {
-  return { chatIds: [CHAT], terms: [], match: 'all', since: at(-10_000), limit: 50, includeExecRows: true, ...over };
+  return { chatIds: [CHAT], conversationId: null, terms: [], match: 'all', since: at(-10_000), limit: 50, includeExecRows: true, ...over };
 }
 
 const ids = (rows: ChatMessageRecord[]) => rows.map((row) => row.messageId);
@@ -43,43 +44,43 @@ describe('recordChatMessage', () => {
   it('inserts a message and reads it back with every field', async () => {
     const stored = msg(7, 'The budget is approved', { threadId: 12, chatTitle: null });
     expect(await store.recordChatMessage(stored)).toBe(true);
-    expect(await store.getChatMessage(CHAT, 7)).toEqual(stored);
-    expect(await store.getChatMessage(CHAT, 8)).toBeNull();
+    expect(await store.getChatMessage(CHAT, null, 7)).toEqual(stored);
+    expect(await store.getChatMessage(CHAT, null, 8)).toBeNull();
   });
 
   it('ignores a duplicate insert and keeps the first text', async () => {
     expect(await store.recordChatMessage(msg(1, 'first text'))).toBe(true);
     expect(await store.recordChatMessage(msg(1, 'second text'))).toBe(false);
-    expect((await store.getChatMessage(CHAT, 1))?.text).toBe('first text');
+    expect((await store.getChatMessage(CHAT, null, 1))?.text).toBe('first text');
   });
 
   it('keys by chat and message id together', async () => {
     await store.recordChatMessage(msg(1, 'in chat one'));
     expect(await store.recordChatMessage(msg(1, 'in chat two', { chatId: OTHER_CHAT }))).toBe(true);
-    expect((await store.getChatMessage(OTHER_CHAT, 1))?.text).toBe('in chat two');
+    expect((await store.getChatMessage(OTHER_CHAT, null, 1))?.text).toBe('in chat two');
   });
 });
 
 describe('editChatMessage', () => {
   it('updates the text of an existing row and keeps the other fields', async () => {
     await store.recordChatMessage(msg(1, 'old budget'));
-    expect(await store.editChatMessage(CHAT, 1, 'new schedule')).toBe(true);
-    expect(await store.getChatMessage(CHAT, 1)).toEqual(msg(1, 'new schedule', { revision: 1 }));
+    expect(await store.editChatMessage(CHAT, null, 1, 'new schedule')).toBe(true);
+    expect(await store.getChatMessage(CHAT, null, 1)).toEqual(msg(1, 'new schedule', { revision: 1 }));
     expect(ids(await store.searchChatMessages(query({ terms: ['sched'] })))).toEqual([1]);
     expect(await store.searchChatMessages(query({ terms: ['budg'] }))).toEqual([]);
   });
 
   it('adds one to the revision on every edit, and a write never sets it', async () => {
     await store.recordChatMessage(msg(1, 'first', { revision: 7 }));
-    expect((await store.getChatMessage(CHAT, 1))?.revision).toBe(0);
-    await store.editChatMessage(CHAT, 1, 'second');
-    await store.editChatMessage(CHAT, 1, 'third');
-    expect((await store.getChatMessage(CHAT, 1))?.revision).toBe(2);
+    expect((await store.getChatMessage(CHAT, null, 1))?.revision).toBe(0);
+    await store.editChatMessage(CHAT, null, 1, 'second');
+    await store.editChatMessage(CHAT, null, 1, 'third');
+    expect((await store.getChatMessage(CHAT, null, 1))?.revision).toBe(2);
   });
 
   it('never inserts a missing row', async () => {
-    expect(await store.editChatMessage(CHAT, 99, 'ghost')).toBe(false);
-    expect(await store.getChatMessage(CHAT, 99)).toBeNull();
+    expect(await store.editChatMessage(CHAT, null, 99, 'ghost')).toBe(false);
+    expect(await store.getChatMessage(CHAT, null, 99)).toBeNull();
     expect(await store.searchChatMessages(query())).toEqual([]);
   });
 });
@@ -88,32 +89,32 @@ describe('deleteChatMessage', () => {
   it('deletes one row and reports whether it existed', async () => {
     await store.recordChatMessage(msg(1, 'a'));
     await store.recordChatMessage(msg(2, 'b'));
-    expect(await store.deleteChatMessage(CHAT, 1)).toBe(true);
-    expect(await store.deleteChatMessage(CHAT, 1)).toBe(false);
+    expect(await store.deleteChatMessage(CHAT, null, 1)).toBe(true);
+    expect(await store.deleteChatMessage(CHAT, null, 1)).toBe(false);
     expect(ids(await store.searchChatMessages(query()))).toEqual([2]);
   });
 });
 
 describe('setChatReaction', () => {
-  const window: ChatContextQuery = { chatId: CHAT, threadId: null, since: at(-10_000), excludeMessageId: null, limit: 10, includeExecRows: true };
+  const window: ChatContextQuery = { chatId: CHAT, conversationId: null, threadId: null, since: at(-10_000), excludeMessageId: null, limit: 10, includeExecRows: true };
   const read = async () => (await store.chatContext(window)).map((row) => [row.messageId, row.reaction ?? null]);
 
   it('stores one emoji on one row, replaces and removes it, and leaves the revision', async () => {
     await store.recordChatMessage(msg(1, 'a'));
     await store.recordChatMessage(msg(2, 'b'));
 
-    expect(await store.setChatReaction(CHAT, 1, '❤️')).toBe(true);
+    expect(await store.setChatReaction(CHAT, null, 1, '❤️')).toBe(true);
     expect(await read()).toEqual([[2, null], [1, '❤️']]);
-    await store.setChatReaction(CHAT, 1, '🤝');
+    await store.setChatReaction(CHAT, null, 1, '🤝');
     expect(await read()).toEqual([[2, null], [1, '🤝']]);
-    await store.setChatReaction(CHAT, 1, null);
+    await store.setChatReaction(CHAT, null, 1, null);
     expect(await read()).toEqual([[2, null], [1, null]]);
-    expect((await store.getChatMessage(CHAT, 1))?.revision).toBe(0);
+    expect((await store.getChatMessage(CHAT, null, 1))?.revision).toBe(0);
   });
 
   it('reports a missing row and stores nothing', async () => {
-    expect(await store.setChatReaction(CHAT, 9, '👍')).toBe(false);
-    expect(await store.getChatMessage(CHAT, 9)).toBeNull();
+    expect(await store.setChatReaction(CHAT, null, 9, '👍')).toBe(false);
+    expect(await store.getChatMessage(CHAT, null, 9)).toBeNull();
   });
 });
 
@@ -303,7 +304,7 @@ describe('purgeChatMessages', () => {
     await store.recordChatMessage(msg(1, 'other chat old', { chatId: OTHER_CHAT, date: at(1) }));
     expect(await store.purgeChatMessages(at(3))).toBe(3);
     expect(ids(await store.searchChatMessages(query()))).toEqual([4, 3]);
-    expect(await store.getChatMessage(OTHER_CHAT, 1)).toBeNull();
+    expect(await store.getChatMessage(OTHER_CHAT, null, 1)).toBeNull();
     expect(await store.purgeChatMessages(at(3))).toBe(0);
   });
 });
@@ -363,7 +364,7 @@ describe('saved facts', () => {
     expect(await store.claimPending(id, at(95))).toBe(true);
   }
   function actionSave(over: Partial<ActionFactSave> = {}): ActionFactSave {
-    return { actionId: ACTION, fact: { ...fact('Gala budget is 900'), sourceMessageId: 42 }, sourceRevision: 0, sourceSince: at(-10), now: at(100), ...over };
+    return { actionId: ACTION, sourceConversationId: null, fact: { ...fact('Gala budget is 900'), sourceMessageId: 42 }, sourceRevision: 0, sourceSince: at(-10), now: at(100), ...over };
   }
 
   it('saveFactForAction saves the fact and ends the action done in one step', async () => {
@@ -381,7 +382,7 @@ describe('saved facts', () => {
       async () => {},
       async () => {
         await store.recordChatMessage(msg(42, 'The gala budget is 900'));
-        await store.editChatMessage(CHAT, 42, 'The gala budget is 1200');
+        await store.editChatMessage(CHAT, null, 42, 'The gala budget is 1200');
       },
       async () => store.recordChatMessage(msg(42, 'The gala budget is 900', { date: at(-11) })),
     ].entries()) {
@@ -431,10 +432,10 @@ describe('reply columns', () => {
     await store.recordChatMessage(msg(1, 'plain question', { reply: { messageId: 77, quote: 'zebraquote forbidden' }, quoteRank: 'member' }));
 
     expect(await store.searchChatMessages(query({ terms: ['zebraquote'] }))).toEqual([]);
-    const read = [...(await store.searchChatMessages(query({ terms: ['plain'] }))), await store.getChatMessage(CHAT, 1)];
+    const read = [...(await store.searchChatMessages(query({ terms: ['plain'] }))), await store.getChatMessage(CHAT, null, 1)];
     expect(read.map((row) => row?.text)).toEqual(['plain question', 'plain question']);
     expect(JSON.stringify(read)).not.toContain('zebraquote');
-    expect(await store.chatContext({ chatId: CHAT, threadId: null, since: at(-10_000), excludeMessageId: null, limit: 50, includeExecRows: true })).toEqual([
+    expect(await store.chatContext({ chatId: CHAT, conversationId: null, threadId: null, since: at(-10_000), excludeMessageId: null, limit: 50, includeExecRows: true })).toEqual([
       {
         messageId: 1,
         date: at(1),
@@ -454,7 +455,7 @@ describe('reply columns', () => {
     await store.recordChatMessage(msg(3, 'member reply', { reply: { messageId: 73, quote: 'member quote' }, quoteRank: 'member' }));
     await store.recordChatMessage(msg(4, 'unranked reply', { reply: { messageId: 74, quote: 'unranked quote' } }));
     const replies = async (includeExecRows: boolean, includeOfficerRows: boolean) =>
-      (await store.chatContext({ chatId: CHAT, threadId: null, since: at(-10_000), excludeMessageId: null, limit: 50, includeExecRows, includeOfficerRows })).map(
+      (await store.chatContext({ chatId: CHAT, conversationId: null, threadId: null, since: at(-10_000), excludeMessageId: null, limit: 50, includeExecRows, includeOfficerRows })).map(
         (row) => row.reply,
       );
 
@@ -469,7 +470,7 @@ describe('chatContext', () => {
   const BOT = { senderId: null, senderName: 'RaisBobo' };
   const answered = (replyTo: number, over: Partial<ChatAnswerOf> = {}): ChatAnswerOf => ({ replyTo, askerId: ASKER, tier: 'exec', rank: 'exec', card: false, ...over });
   const context = (over: Partial<ChatContextQuery> = {}) =>
-    store.chatContext({ chatId: CHAT, threadId: null, since: at(-10_000), excludeMessageId: null, limit: 50, includeExecRows: true, ...over });
+    store.chatContext({ chatId: CHAT, conversationId: null, threadId: null, since: at(-10_000), excludeMessageId: null, limit: 50, includeExecRows: true, ...over });
   const ids = async (over: Partial<ChatContextQuery> = {}) => (await context(over)).map((row) => row.messageId);
   const question = (id: number, text: string, over: Partial<ChatMessageRecord> = {}) => store.recordChatMessage(msg(id, text, { senderId: ASKER, ...over }));
   const reply = (id: number, text: string, replyTo: number, over: Partial<ChatMessageRecord> = {}, answer: Partial<ChatAnswerOf> = {}) =>
@@ -491,7 +492,7 @@ describe('chatContext', () => {
     await question(1, 'q');
     await reply(2, 'a', 1);
 
-    expect(await store.getChatMessage(CHAT, 2)).toEqual({ ...msg(2, 'a', BOT), answerTier: 'exec', answerRank: 'exec' });
+    expect(await store.getChatMessage(CHAT, null, 2)).toEqual({ ...msg(2, 'a', BOT), answerTier: 'exec', answerRank: 'exec' });
     expect((await store.searchChatMessages(query({ terms: ['a'] }))).map((row) => row.answer)).toEqual([undefined]);
   });
 
@@ -581,7 +582,7 @@ describe('chatContext', () => {
   it('marks card rows, and shows a card at its edited text', async () => {
     await question(1, 'move it');
     await reply(2, 'Move due date', 1, {}, { card: true });
-    await store.editChatMessage(CHAT, 2, 'Move due date\n\nDone');
+    await store.editChatMessage(CHAT, null, 2, 'Move due date\n\nDone');
 
     expect((await context()).map((row) => ({ id: row.messageId, text: row.text, bot: row.bot, card: row.card }))).toEqual([
       { id: 2, text: 'Move due date\n\nDone', bot: true, card: true },
@@ -592,7 +593,7 @@ describe('chatContext', () => {
   it('drops the answers when the question is deleted', async () => {
     await question(1, 'q');
     await reply(2, 'a', 1);
-    await store.deleteChatMessage(CHAT, 1);
+    await store.deleteChatMessage(CHAT, null, 1);
 
     expect(await ids()).toEqual([]);
   });
@@ -604,7 +605,7 @@ describe('chatContext', () => {
 });
 
 describe('chatMark', () => {
-  const mark = (since = at(0)) => store.chatMark(CHAT, since);
+  const mark = (since = at(0)) => store.chatMark(CHAT, null, since);
 
   it('stays the same while nothing in the chat changes', async () => {
     await store.recordChatMessage(msg(1, 'one'));
@@ -623,7 +624,7 @@ describe('chatMark', () => {
   it('changes when one row goes and another comes', async () => {
     await store.recordChatMessage(msg(1, 'one'));
     const before = await mark();
-    await store.deleteChatMessage(CHAT, 1);
+    await store.deleteChatMessage(CHAT, null, 1);
     await store.recordChatMessage(msg(2, 'two'));
 
     expect(await mark()).not.toBe(before);
@@ -632,7 +633,7 @@ describe('chatMark', () => {
   it('changes for an edited text', async () => {
     await store.recordChatMessage(msg(1, 'one'));
     const before = await mark();
-    await store.editChatMessage(CHAT, 1, 'one, edited');
+    await store.editChatMessage(CHAT, null, 1, 'one, edited');
 
     expect(await mark()).not.toBe(before);
   });
@@ -640,9 +641,9 @@ describe('chatMark', () => {
   it('changes for a reaction, and returns to the old mark when it is taken off', async () => {
     await store.recordChatMessage(msg(1, 'one'));
     const before = await mark();
-    await store.setChatReaction(CHAT, 1, '👍');
+    await store.setChatReaction(CHAT, null, 1, '👍');
     const reacted = await mark();
-    await store.setChatReaction(CHAT, 1, null);
+    await store.setChatReaction(CHAT, null, 1, null);
 
     expect(reacted).not.toBe(before);
     expect(await mark()).toBe(before);

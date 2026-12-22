@@ -40,7 +40,7 @@ export interface KeepPage {
 }
 
 /** Where the bot's answer rows go and which exchange they belong to. */
-export type KeepRow = Pick<AnswerRow, 'chatId' | 'threadId' | 'chatTitle' | 'replyTo' | 'askerId'>;
+export type KeepRow = Pick<AnswerRow, 'chatId' | 'conversationId' | 'threadId' | 'chatTitle' | 'replyTo' | 'askerId'>;
 
 export interface KeepInput {
   tier: AnswerTier;

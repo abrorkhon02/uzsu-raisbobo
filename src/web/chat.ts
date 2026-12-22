@@ -9,7 +9,7 @@ import { unaskedPolicy, withBotUsername } from '../format/links';
 import { isReaction } from '../format/reactions';
 import { isPageId, pageExpired, pageLink } from '../pages/answerPages';
 import { openAnswerPage } from '../pages/pageAccess';
-import type { AnswerPage, AnswerRank, ChatReplyRef, ChatRowCursor } from '../store/types';
+import type { AnswerPage, AnswerRank, ChatReplyRef, ChatRowCursor, ConversationId } from '../store/types';
 import { uploadCall, WaitingFiles, type HeldFiles, type UploadInput, type UploadOutcome } from './files';
 import { HeldVoices, voiceCall, type VoiceInput, type VoiceOutcome } from './voice';
 
@@ -203,7 +203,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
   };
 
   const runSend = ({ key, userId, clientId, text, claim, held, pageId, followUp, reply, voice }: Turn): Promise<AnswerTurnResult> => {
-    const sent = answerTurn(answer, { userId, senderName: '', text, claim, files: held.files, onRow: (messageId) => cameFrom(userId, clientId, messageId), ...(voice ? { voice: true as const } : {}), ...(followUp === undefined ? {} : { followUp }), ...(reply === undefined ? {} : { reply }) });
+    const sent = answerTurn(answer, { userId, conversationId: null, senderName: '', text, claim, files: held.files, onRow: (messageId) => cameFrom(userId, clientId, messageId), ...(voice ? { voice: true as const } : {}), ...(followUp === undefined ? {} : { followUp }), ...(reply === undefined ? {} : { reply }) });
     const entry: ReplayEntry = { at: now().getTime(), claim, sent, pageId, reply, voice };
     // Deleted first so the entry moves to the newest position, which the pruning relies on.
     replays.delete(key);
@@ -350,13 +350,13 @@ export function createChatApi(deps: ChatDeps): ChatApi {
   };
 
   /**
-   * What an open chat compares to learn of a change: the mark of its newest state, and whether a turn of the user's
+   * What an open conversation compares to learn of a change: the mark of its newest state, and whether a turn of the user's
    * private chat, from Telegram or the web, is under way. The turn is read first, so one that ends in between already
    * has its rows in the mark.
    */
-  const chatState = async (userId: number, tier: Exclude<Tier['kind'], 'none'>): Promise<{ answering?: true; mark: string }> => ({
+  const chatState = async (userId: number, conversationId: ConversationId, tier: Exclude<Tier['kind'], 'none'>): Promise<{ answering?: true; mark: string }> => ({
     ...(answer.lock.busy(privateTurnKey(userId)) ? { answering: true } : {}),
-    mark: await answer.memory.dmMark(userId, tier),
+    mark: await answer.memory.dmMark(userId, conversationId, tier),
   });
 
   const history = async (userId: number, body: Record<string, unknown>): Promise<ChatOutcome> => {
@@ -369,8 +369,8 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     if (tier === null) return { kind: 'busy' };
     if (tier.kind === 'none') return { kind: 'refused' };
     // The state is read before the rows: a change in between leaves it old, and the next check reads again.
-    const state = before === undefined ? await chatState(userId, tier.kind) : {};
-    const { rows, more } = from === undefined ? { rows: await answer.memory.dmHistory(userId, tier.kind, before), more: false } : await answer.memory.dmHistoryFrom(userId, tier.kind, from);
+    const state = before === undefined ? await chatState(userId, null, tier.kind) : {};
+    const { rows, more } = from === undefined ? { rows: await answer.memory.dmHistory(userId, null, tier.kind, before), more: false } : await answer.memory.dmHistoryFrom(userId, null, tier.kind, from);
     // A member or officer who has used today's cap opens the chat locked, as a send over it would leave it; an exec has no cap.
     // The page opens the form before it asks for the microphone, so no recording is made that the form would lose. Only
     // the first page asks, and a question that fails leaves the flag out: the history loads without it.
@@ -411,7 +411,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     const tier = await answer.access.provenTier(userId);
     if (tier === null) return { kind: 'busy' };
     if (tier.kind === 'none') return { kind: 'refused' };
-    return { kind: 'ok', body: await chatState(userId, tier.kind) };
+    return { kind: 'ok', body: await chatState(userId, null, tier.kind) };
   };
 
   const targets = async (userId: number): Promise<ChatOutcome> => {
@@ -433,13 +433,13 @@ export function createChatApi(deps: ChatDeps): ChatApi {
   };
 
   /**
-   * One of the user's own Rais answers as their history shows it to a holder of `kind`, never a card: the stored record
+   * One of the user's own Rais answers in a conversation as its history shows it to a holder of `kind`, never a card: the stored record
    * and its history row. Null for anything else.
    */
-  const shownAnswer = async (userId: number, kind: Exclude<Tier['kind'], 'none'>, messageId: number) => {
-    const record = await answer.store.getChatMessage(userId, messageId);
+  const shownAnswer = async (userId: number, conversationId: ConversationId, kind: Exclude<Tier['kind'], 'none'>, messageId: number) => {
+    const record = await answer.store.getChatMessage(userId, conversationId, messageId);
     if (record === null || record.threadId !== null || record.answerTier === undefined) return null;
-    const [row] = await answer.memory.dmHistory(userId, kind, { date: record.date, messageId: messageId + 1 }, 1);
+    const [row] = await answer.memory.dmHistory(userId, conversationId, kind, { date: record.date, messageId: messageId + 1 }, 1);
     if (row === undefined || row.messageId !== messageId || !row.bot || row.card) return null;
     return { record, row, answerTier: record.answerTier };
   };
@@ -452,8 +452,8 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     if (!mayReact(userId, now().getTime())) return { kind: 'limited' };
     const tier = await answer.access.tier(userId, { fresh: true, conclusive: true });
     if (tier.kind === 'none') return { kind: 'refused' };
-    if ((await shownAnswer(userId, tier.kind, messageId)) === null) return { kind: 'refused' };
-    if (!(await answer.store.setChatReaction(userId, messageId, emoji))) return { kind: 'refused' };
+    if ((await shownAnswer(userId, null, tier.kind, messageId)) === null) return { kind: 'refused' };
+    if (!(await answer.store.setChatReaction(userId, null, messageId, emoji))) return { kind: 'refused' };
     return { kind: 'ok', body: { messageId, reaction: emoji } };
   };
 
@@ -477,7 +477,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     const tier = await access.tier(userId, { fresh: true, conclusive: true });
     if (tier.kind === 'none') return { kind: 'refused' };
 
-    const shown = await shownAnswer(userId, tier.kind, answerId);
+    const shown = await shownAnswer(userId, null, tier.kind, answerId);
     if (shown === null) return { kind: 'refused' };
     const { record, row, answerTier } = shown;
     let rank: AnswerRank = record.answerRank ?? (answerTier === 'exec' ? 'exec' : 'officer');

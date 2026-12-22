@@ -6,7 +6,7 @@ import { isReaction, type Reaction } from '../format/reactions';
 import { tokenize } from '../knowledge/index';
 import { logError, type Logger } from '../logger';
 import { normalizeName, type People } from '../people';
-import type { AnswerRank, ChatContextRow, ChatMessageRecord, ChatRowCursor, SavedFact, Store } from '../store/types';
+import type { AnswerRank, ChatContextRow, ChatMessageRecord, ChatRowCursor, ConversationId, SavedFact, Store } from '../store/types';
 import { STATUS_ASK_RETENTION_DAYS } from '../statusRoundRules';
 import { truncate } from '../text';
 import { FILE_MARKER_PATTERN, MEMORY_DAYS, MEMORY_MS, OLDER_MESSAGES, RECENT_MAX_CHARS, RECENT_MESSAGES, WINDOW_DAYS, WINDOW_MAX_CHARS, WINDOW_MS } from './constants';
@@ -99,9 +99,10 @@ export function mayForget(facts: ForgetFacts): boolean {
   return facts.chatKind === 'exec' && facts.execInChat && facts.memberOfChat;
 }
 
-/** Where the short-term window is read: one chat and thread, for one asker at one tier. */
+/** Where the short-term window is read: one chat, conversation and thread, for one asker at one tier. */
 export interface WindowKey {
   chatId: number;
+  conversationId: ConversationId;
   threadId: number | null;
   askerId: number;
   tier: 'exec' | 'member';
@@ -187,6 +188,7 @@ function newestWithin(newestFirst: readonly ContextLine[], max: number): Context
 /** One thing the bot sent to answer an asker: where it went, its plain text and the question it answers. */
 export interface AnswerRow {
   chatId: number;
+  conversationId: ConversationId;
   threadId: number | null;
   messageId: number;
   chatTitle: string | null;
@@ -327,6 +329,7 @@ export class ChatMemory {
       if (!chats.includes(row.chatId)) return;
       await this.insert({
         chatId: row.chatId,
+        conversationId: row.conversationId,
         threadId: row.threadId,
         messageId: row.messageId,
         senderId: null,
@@ -353,15 +356,15 @@ export class ChatMemory {
    * chat that may not be stored now (a private chat of someone without a
    * tier). Never throws.
    */
-  recordEdit(chatId: number, messageId: number, text: string): Promise<void> {
+  recordEdit(chatId: number, conversationId: ConversationId, messageId: number, text: string): Promise<void> {
     return this.inOrder(chatId, messageId, async () => {
       if (!(await this.policy.storable(chatId))) return;
-      await this.options.store.editChatMessage(chatId, messageId, text.trim() === '' ? '' : text);
+      await this.options.store.editChatMessage(chatId, conversationId, messageId, text.trim() === '' ? '' : text);
     });
   }
 
   /**
-   * The short-term window of a turn: the stored messages of this chat and thread from every participant, people
+   * The short-term window of a turn: the stored messages of this chat, conversation and thread from every participant, people
    * and the bot, over the last WINDOW_DAYS days, without the message being answered. The newest RECENT_MESSAGES,
    * newest kept first within RECENT_MAX_CHARS, are `recent`; the next OLDER_MESSAGES, newest kept first within WINDOW_MAX_CHARS, are `older`; nothing
    * further back is returned. A chat the asker may not read
@@ -381,7 +384,7 @@ export class ChatMemory {
 
   /**
    * The messages ask_chat_history hands the history model, oldest first, under the same access rule as the window.
-   * `recent` reads the short-term window, `deep` every message of the chat and thread kept for MEMORY_DAYS. Both
+   * `recent` reads the short-term window, `deep` every message of the chat, conversation and thread kept for MEMORY_DAYS. Both
    * keep at most DEEP_MAX_CHARS of transcript. When the chat holds more, the messages a recall of `question` finds
    * in this chat and thread go in first, then the newest messages up to the cap. A failed read gives nothing.
    */
@@ -392,7 +395,7 @@ export class ChatMemory {
     if (transcript(lines).length <= DEEP_MAX_CHARS) return lines.reverse();
     let found: RecalledMessage[] = [];
     try {
-      found = await this.recall(askerOf(key), key.chatId, { query: question, ...(key.inChat === true ? { inChat: true } : {}) });
+      found = await this.recall(askerOf(key), key.chatId, key.conversationId, { query: question, ...(key.inChat === true ? { inChat: true } : {}) });
     } catch (error) {
       logError(this.options.logger, error, 'memory_window_failed');
     }
@@ -416,7 +419,7 @@ export class ChatMemory {
   }
 
   /**
-   * One page of the user's private chat with the bot, oldest first: every stored row of that chat outside a thread,
+   * One page of one conversation of the user's private chat with the bot, oldest first: every stored row of it outside a topic,
    * whether it came through Telegram or the web chat, kept for MEMORY_DAYS. The page holds the newest `limit` rows
    * after `before` in the newest-first order (the oldest row of the previous page), or the newest rows without it.
    * The rows are scoped by the user's own tier as the access cache holds it now (a route that must be current reads
@@ -424,29 +427,37 @@ export class ChatMemory {
    * The bot's exec rows come back only to an exec, its officer answers only to an officer or an exec, and rows written
    * before ranks by the tier they were stored under. No tier or an excluded chat gives nothing. A failed read throws.
    */
-  async dmHistory(userId: number, upTo: Exclude<Tier['kind'], 'none'>, before?: ChatRowCursor, limit = DM_HISTORY_PAGE): Promise<ChatContextRow[]> {
-    return this.dmRows(userId, upTo, new Date(this.options.clock().getTime() - MEMORY_MS), limit, before);
+  async dmHistory(userId: number, conversationId: ConversationId, upTo: Exclude<Tier['kind'], 'none'>, before?: ChatRowCursor, limit = DM_HISTORY_PAGE): Promise<ChatContextRow[]> {
+    return this.dmRows(userId, conversationId, upTo, new Date(this.options.clock().getTime() - MEMORY_MS), limit, before);
   }
 
   /**
    * Every row `dmHistory` would page through down to and including the place `from`, oldest first: what an open chat
    * holds, read again in one go. `more` says that the newest DM_CATCH_UP_ROWS rows did not reach that far.
    */
-  async dmHistoryFrom(userId: number, upTo: Exclude<Tier['kind'], 'none'>, from: ChatRowCursor): Promise<{ rows: ChatContextRow[]; more: boolean }> {
+  async dmHistoryFrom(userId: number, conversationId: ConversationId, upTo: Exclude<Tier['kind'], 'none'>, from: ChatRowCursor): Promise<{ rows: ChatContextRow[]; more: boolean }> {
     const since = new Date(Math.max(from.date.getTime(), this.options.clock().getTime() - MEMORY_MS));
-    const rows = await this.dmRows(userId, upTo, since, DM_CATCH_UP_ROWS + 1);
+    const rows = await this.dmRows(userId, conversationId, upTo, since, DM_CATCH_UP_ROWS + 1);
     const more = rows.length > DM_CATCH_UP_ROWS;
     const newest = more ? rows.slice(1) : rows;
     return { rows: newest.filter((row) => row.date.getTime() !== from.date.getTime() || row.messageId >= from.messageId), more };
   }
 
-  private async dmRows(userId: number, upTo: Exclude<Tier['kind'], 'none'>, since: Date, limit: number, before?: ChatRowCursor): Promise<ChatContextRow[]> {
+  private async dmRows(
+    userId: number,
+    conversationId: ConversationId,
+    upTo: Exclude<Tier['kind'], 'none'>,
+    since: Date,
+    limit: number,
+    before?: ChatRowCursor,
+  ): Promise<ChatContextRow[]> {
     const { store, access } = this.options;
     if (this.policy.excluded(userId)) return [];
     const rank = Math.min(TIER_RANK[upTo], TIER_RANK[(await access.tier(userId, {})).kind]);
     if (rank === TIER_RANK.none) return [];
     const rows = await store.chatContext({
       chatId: userId,
+      conversationId,
       threadId: null,
       since,
       excludeMessageId: null,
@@ -459,16 +470,16 @@ export class ChatMemory {
   }
 
   /**
-   * An opaque mark of the newest state of the user's private chat as someone of `tier` reads it: it changes whenever a
+   * An opaque mark of the newest state of one conversation of the user's private chat as someone of `tier` reads it: it changes whenever a
    * `dmHistory` read may. A failed read throws.
    */
-  async dmMark(userId: number, tier: Exclude<Tier['kind'], 'none'>): Promise<string> {
+  async dmMark(userId: number, conversationId: ConversationId, tier: Exclude<Tier['kind'], 'none'>): Promise<string> {
     const { store, clock } = this.options;
-    const rows = this.policy.excluded(userId) ? '' : await store.chatMark(userId, new Date(clock().getTime() - MEMORY_MS));
+    const rows = this.policy.excluded(userId) ? '' : await store.chatMark(userId, conversationId, new Date(clock().getTime() - MEMORY_MS));
     return createHash('sha256').update(`${tier}:${rows}`).digest('base64url').slice(0, 22);
   }
 
-  /** The rows of the key's chat and thread over the last `spanMs`, newest first, or null when the asker may not read them or the read failed. */
+  /** The rows of the key's chat, conversation and thread over the last `spanMs`, newest first, or null when the asker may not read them or the read failed. */
   private async rows(key: WindowKey, spanMs: number, limit: number): Promise<ChatContextRow[] | null> {
     const { store, clock, logger } = this.options;
     try {
@@ -480,6 +491,7 @@ export class ChatMemory {
       const siblings = new Set(key.siblingIds ?? []);
       const found = await store.chatContext({
         chatId: key.chatId,
+        conversationId: key.conversationId,
         threadId: key.threadId,
         since: new Date(clock().getTime() - spanMs),
         excludeMessageId: key.messageId,
@@ -514,7 +526,8 @@ export class ChatMemory {
 
   /**
    * Messages matching the query from the chats the asker may recall, at most
-   * RECALL_LIMIT, newest first, none older than MEMORY_DAYS. The bot's rows
+   * RECALL_LIMIT, newest first, none older than MEMORY_DAYS; of the asker's
+   * private chat, only the conversation the recall is asked in. The bot's rows
    * answering the exec tier are left out unless the request and the live
    * tier are both exec. Every term must match; when that finds nothing, any
    * term may. A query without a usable term finds nothing, and a message
@@ -522,7 +535,7 @@ export class ChatMemory {
    * registered person (by name or @username), that person's newest messages in
    * the same chats and range follow the text matches, whatever their words.
    */
-  async recall(asker: MemoryAsker, askedIn: number, query: RecallQuery): Promise<RecalledMessage[]> {
+  async recall(asker: MemoryAsker, askedIn: number, conversationId: ConversationId, query: RecallQuery): Promise<RecalledMessage[]> {
     const terms = [...new Set(tokenize(query.query))].slice(0, MAX_TERMS);
     const named = this.namedPeople(query.query);
     const everyFile = query.filesOnly === true && query.query.trim() === '';
@@ -534,6 +547,7 @@ export class ChatMemory {
     if (query.to !== undefined && query.to < since) return [];
     const base = {
       chatIds: chats,
+      conversationId,
       terms,
       since,
       // Excluded rows can take slots of the limit, so each query reads that many more and the result is still full.
@@ -575,23 +589,37 @@ export class ChatMemory {
   }
 
   /**
-   * One stored message the asker may recall, asked in `askedIn`: its chat is
-   * in the asker's scope right now, it is not one of the bot's rows stored
+   * One stored message the asker may recall, asked in `askedIn` and its
+   * conversation: its chat is in the asker's scope right now, a message of the
+   * private chat is in that same conversation, it is not one of the bot's rows stored
    * under the exec tier unless the scope allows exec rows, and it is younger
    * than MEMORY_DAYS. Null otherwise, and for a message that is not stored.
    */
-  async readable(asker: MemoryAsker, askedIn: number, chatId: number, messageId: number, opts: AccessCheck = { fresh: false }): Promise<ChatMessageRecord | null> {
-    return (await this.readableAll(asker, askedIn, [{ chatId, messageId }], opts))[0] ?? null;
+  async readable(
+    asker: MemoryAsker,
+    askedIn: number,
+    conversationId: ConversationId,
+    chatId: number,
+    messageId: number,
+    opts: AccessCheck = { fresh: false },
+  ): Promise<ChatMessageRecord | null> {
+    return (await this.readableAll(asker, askedIn, conversationId, [{ chatId, messageId }], opts))[0] ?? null;
   }
 
   /** `readable` for several messages, in their order, on one check of the asker's scope. */
-  async readableAll(asker: MemoryAsker, askedIn: number, messages: readonly { chatId: number; messageId: number }[], opts: AccessCheck): Promise<(ChatMessageRecord | null)[]> {
+  async readableAll(
+    asker: MemoryAsker,
+    askedIn: number,
+    conversationId: ConversationId,
+    messages: readonly { chatId: number; messageId: number }[],
+    opts: AccessCheck,
+  ): Promise<(ChatMessageRecord | null)[]> {
     const scope = await this.policy.scope(asker, askedIn, opts);
     const floor = new Date(this.options.clock().getTime() - MEMORY_MS);
     return Promise.all(
       messages.map(async ({ chatId, messageId }) => {
         if (!scope.chats.includes(chatId)) return null;
-        const row = await this.options.store.getChatMessage(chatId, messageId);
+        const row = await this.options.store.getChatMessage(chatId, conversationId, messageId);
         return row && rankReadable(row, scope) && row.date >= floor ? row : null;
       }),
     );
@@ -614,20 +642,28 @@ export class ChatMemory {
   /**
    * The stored message when the asker may make the bot forget it, asked in
    * `askedIn`; null otherwise. From a group, only a message of that group.
-   * From a private chat, only the asker's own. The message's chat must be in
+   * From a private chat, only the asker's own, and of its messages only those
+   * of the conversation asked from. The message's chat must be in
    * the asker's scope right now, own message or not, and one of the bot's
    * rows stored under the exec tier needs a scope that allows exec rows. The
    * member tier never reaches an exec group, asked there or named from
    * elsewhere, and forgets only its own messages. Then `mayForget` decides.
    * Checks that refuse need no store call come first.
    */
-  async forgettable(asker: MemoryAsker, askedIn: number, chatId: number, messageId: number, opts: AccessCheck = { fresh: false }): Promise<ChatMessageRecord | null> {
+  async forgettable(
+    asker: MemoryAsker,
+    askedIn: number,
+    conversationId: ConversationId,
+    chatId: number,
+    messageId: number,
+    opts: AccessCheck = { fresh: false },
+  ): Promise<ChatMessageRecord | null> {
     const { store, access } = this.options;
     if (askedIn < 0 ? chatId !== askedIn : askedIn !== asker.id) return null;
     if (asker.tier === 'member' && (this.policy.isExecGroup(askedIn) || this.policy.isExecGroup(chatId))) return null;
     const scope = await this.policy.scope(asker, askedIn, opts);
     if (!scope.chats.includes(chatId)) return null;
-    const message = await store.getChatMessage(chatId, messageId);
+    const message = await store.getChatMessage(chatId, conversationId, messageId);
     if (!message || !rankReadable(message, scope)) return null;
     const own = message.senderId !== null && message.senderId === asker.id;
     if (asker.tier === 'member' && !own) return null;
@@ -649,9 +685,16 @@ export class ChatMemory {
    * message and a refused one give the same answer, so a refusal never tells
    * whether the message exists.
    */
-  async forget(asker: MemoryAsker, askedIn: number, chatId: number, messageId: number, opts: AccessCheck = { fresh: false }): Promise<ForgetResult> {
-    if (!(await this.forgettable(asker, askedIn, chatId, messageId, opts))) return 'not_found';
-    return (await this.options.store.deleteChatMessage(chatId, messageId)) ? 'forgotten' : 'not_found';
+  async forget(
+    asker: MemoryAsker,
+    askedIn: number,
+    conversationId: ConversationId,
+    chatId: number,
+    messageId: number,
+    opts: AccessCheck = { fresh: false },
+  ): Promise<ForgetResult> {
+    if (!(await this.forgettable(asker, askedIn, conversationId, chatId, messageId, opts))) return 'not_found';
+    return (await this.options.store.deleteChatMessage(chatId, conversationId, messageId)) ? 'forgotten' : 'not_found';
   }
 
   /**

@@ -165,11 +165,41 @@ export interface DueDeletion {
 }
 
 /**
+ * Which conversation of a person's private chat with the bot: the id of a separate one, or null for the main chat,
+ * which is the Telegram private chat. Every call that reads or writes stored messages takes it, so rows of one
+ * conversation never reach another. It scopes private chats only: rows of a group never carry a conversation, and a
+ * read of a group finds them whatever conversation it is asked from.
+ */
+export type ConversationId = string | null;
+
+/** The conversation the rows of a chat are looked up under when asked from `conversationId`: a group's rows carry none. */
+export const rowConversation = (chatId: number, conversationId: ConversationId): ConversationId => (chatId > 0 ? conversationId : null);
+
+/** A separate conversation of one person's private chat: started empty (chat) or from an answer (thread). */
+export interface Conversation {
+  id: string;
+  userId: number;
+  kind: 'chat' | 'thread';
+  title: string;
+  /** Only on a thread, at least one of the two: the page and the message of the answer it started from. */
+  originPageId: string | null;
+  originMessageId: number | null;
+  /** Only on a thread: the conversation that answer is in. */
+  parentConversationId: ConversationId;
+  createdAt: Date;
+  lastMessageAt: Date;
+  seenAt: Date | null;
+}
+
+export type NewConversation = Omit<Conversation, 'lastMessageAt' | 'seenAt'>;
+
+/**
  * One stored chat message: a text or caption RaisBobo received, or one of
  * its own answers, kept word for word until the daily purge.
  */
 export interface ChatMessageRecord {
   chatId: number;
+  conversationId: ConversationId;
   /** The forum topic, when the message was in one. */
   threadId: number | null;
   messageId: number;
@@ -258,6 +288,7 @@ export const FIRST_ALLOCATED_CHAT_MESSAGE_ID = -2147483647;
 /** The messages of one chat and thread since a date, from every sender, newest first, up to `limit` rows. */
 export interface ChatContextQuery {
   chatId: number;
+  conversationId: ConversationId;
   threadId: number | null;
   since: Date;
   /** The message being answered right now; it is left out. */
@@ -277,6 +308,8 @@ export type TextMatch = 'all' | 'any';
 /** A chat memory search. Only messages of `chatIds` dated at or after `since` qualify. */
 export interface ChatMessageQuery {
   chatIds: readonly number[];
+  /** Of the private chats among `chatIds`, only the rows of this conversation; the groups among them are searched as ever. */
+  conversationId: ConversationId;
   /** Lowercase letter and digit tokens, each matched as a word prefix; empty matches every text. */
   terms: readonly string[];
   match: TextMatch;
@@ -321,6 +354,7 @@ export type NewSavedFact = Omit<SavedFact, 'id'>;
 export interface ActionFactSave {
   actionId: string;
   fact: NewSavedFact & { sourceMessageId: number };
+  sourceConversationId: ConversationId;
   sourceRevision: number;
   sourceSince: Date;
   now: Date;
@@ -1011,43 +1045,53 @@ export interface Store extends ReminderStore {
   findDeletion(messageId: number): Promise<DueDeletion | null>;
   dueDeletions(now: Date): Promise<DueDeletion[]>;
   removeDeletion(messageId: number): Promise<void>;
-  /** Stores a new chat message; a message already stored (same chat and message id) is left as it is. True when inserted. */
+  /** Stores a new conversation, its last message dated at its start. */
+  createConversation(conversation: NewConversation): Promise<Conversation>;
+  /** The person's conversation; null for one that is unknown, deleted or another person's. `id` is a UUID. */
+  getConversation(userId: number, id: string): Promise<Conversation | null>;
+  /** Moves the last message date of the person's conversation forward to `at`, never back. True when the conversation exists and is not deleted. */
+  touchConversation(userId: number, id: string, at: Date): Promise<boolean>;
+  /**
+   * Stores a new chat message; a message already stored (same chat and message id) is left as it is. True when inserted.
+   * Rejects a conversation that is not one of the private chat's person, and any conversation on a group row.
+   */
   recordChatMessage(message: ChatMessageRecord): Promise<boolean>;
   /**
    * Replaces the text of a stored message after a Telegram edit. Never
    * inserts, so an edit cannot bring back a forgotten or purged message.
    * Every edit adds one to the row's revision. True when a row changed.
    */
-  editChatMessage(chatId: number, messageId: number, text: string): Promise<boolean>;
+  editChatMessage(chatId: number, conversationId: ConversationId, messageId: number, text: string): Promise<boolean>;
   /** The stored message, with `answerTier` when it is one of the bot's own answers. */
-  getChatMessage(chatId: number, messageId: number): Promise<ChatMessageRecord | null>;
+  getChatMessage(chatId: number, conversationId: ConversationId, messageId: number): Promise<ChatMessageRecord | null>;
   /** True when a row was deleted. */
-  deleteChatMessage(chatId: number, messageId: number): Promise<boolean>;
+  deleteChatMessage(chatId: number, conversationId: ConversationId, messageId: number): Promise<boolean>;
   /** Sets the one reaction of a stored message, or removes it with null; the revision stays. True when the row exists. */
-  setChatReaction(chatId: number, messageId: number, reaction: string | null): Promise<boolean>;
+  setChatReaction(chatId: number, conversationId: ConversationId, messageId: number, reaction: string | null): Promise<boolean>;
   /**
    * Messages of the query's chats dated within its range whose text matches its terms, newest first; without
    * `includeExecRows`, none of the bot's rows stored under the exec tier.
    */
   searchChatMessages(query: ChatMessageQuery): Promise<ChatMessageRecord[]>;
   /**
-   * The stored messages of the chat and thread dated at or after `since`, from every sender, newest first, with
+   * The stored messages of the chat, conversation and thread dated at or after `since`, from every sender, newest first, with
    * empty texts left out. One of the bot's rows whose question is gone (forgotten or purged) is left out too, so
    * forgetting a question drops the answers to it. Without `includeExecRows`, none of the bot's rows stored under
    * the exec tier.
    */
   chatContext(query: ChatContextQuery): Promise<ChatContextRow[]>;
   /**
-   * An opaque mark of the chat's rows outside topics dated at or after `since`: it changes when a row is added, removed
+   * An opaque mark of the rows of one conversation of the chat outside topics dated at or after `since`: it changes when a row is added, removed
    * or edited, or its reaction changes.
    */
-  chatMark(chatId: number, since: Date): Promise<string>;
+  chatMark(chatId: number, conversationId: ConversationId, since: Date): Promise<string>;
   /** Deletes every message dated before `before`; returns the count. */
   purgeChatMessages(before: Date): Promise<number>;
   /**
    * The next message id of the chat for a message that does not come through Telegram, in one atomic step: the first
    * is FIRST_ALLOCATED_CHAT_MESSAGE_ID, each later one is one higher, and concurrent calls never get the same id.
-   * Rejects once the next id would reach zero.
+   * Rejects once the next id would reach zero. One counter for all conversations of a private chat, so an id names one
+   * row of the person whatever conversation it is in.
    */
   allocateChatMessageId(chatId: number): Promise<number>;
   saveFact(fact: NewSavedFact): Promise<SavedFact>;

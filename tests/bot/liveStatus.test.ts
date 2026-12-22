@@ -259,7 +259,7 @@ describe('live status while Rais answers', () => {
     last.release();
     await done;
 
-    expect(await h.rawStore.getChatMessage(chatId, statusId)).toBeNull();
+    expect(await h.rawStore.getChatMessage(chatId, null, statusId)).toBeNull();
     const log = h.logs.join('');
     for (const phrase of [...statusIntro, ...statusToolVerbs('search_knowledge')]) expect(log).not.toContain(phrase);
     expect(log).toContain('status_posted');

@@ -388,6 +388,8 @@ export class ActionService {
         // edit behind this insert. It never rejects.
         const recorded = this.options.memory.recordAnswer({
           chatId: placement.chatId,
+          // A card is a Telegram message, so its row is in the main chat whatever conversation asked for it.
+          conversationId: null,
           threadId: placement.threadId ?? null,
           messageId,
           chatTitle: question.chatTitle,
@@ -912,9 +914,9 @@ export class ActionService {
       // Waits for the source's queued writes, but never long: a stalled edit must not hold the card.
       await Promise.race([memory.settled(sourceChat, sourceMessage), new Promise((resolve) => setTimeout(resolve, SOURCE_WAIT_MS).unref?.())]);
       if (payload.kind === 'forget_message') {
-        return (await memory.forgettable(asker, row.chatId, payload.chatId, payload.messageId, { fresh: true })) !== null;
+        return (await memory.forgettable(asker, row.chatId, payload.conversationId, payload.chatId, payload.messageId, { fresh: true })) !== null;
       }
-      return (await memory.readable(asker, row.chatId, payload.sourceChatId, payload.sourceMessageId, { fresh: true })) !== null;
+      return (await memory.readable(asker, row.chatId, payload.sourceConversationId, payload.sourceChatId, payload.sourceMessageId, { fresh: true })) !== null;
     } catch (error) {
       logError(this.options.logger, error, payload.kind === 'forget_message' ? 'forget_check_failed' : 'save_source_check_failed');
       return false;
@@ -1028,7 +1030,7 @@ export class ActionService {
   private async forget(row: PendingAction, payload: Extract<ActionPayload, { kind: 'forget_message' }>): Promise<ExecutionResult> {
     const memory = this.options.memory;
     if (!memory) throw new Error('a forget card runs only with chat memory');
-    const result = await memory.forget({ id: row.telegramUserId, tier: 'exec' }, row.chatId, payload.chatId, payload.messageId, { fresh: true });
+    const result = await memory.forget({ id: row.telegramUserId, tier: 'exec' }, row.chatId, payload.conversationId, payload.chatId, payload.messageId, { fresh: true });
     if (result !== 'forgotten') throw new Error('the message was not forgotten');
     return { identifier: null };
   }
@@ -1135,6 +1137,7 @@ export class ActionService {
           savedAt: now,
           visibility: payload.visibility,
         },
+        sourceConversationId: payload.sourceConversationId,
         sourceRevision: payload.sourceRevision,
         sourceSince: new Date(now.getTime() - MEMORY_MS),
         now,
@@ -1366,7 +1369,7 @@ export class ActionService {
       try {
         const card = this.shownCard(payload, state, today, created, note);
         const shown = await editHtmlMessage(this.options.api, this.options.logger, row.chatId, row.cardMessageId, card.html, card.plain);
-        await this.options.memory?.recordEdit(row.chatId, row.cardMessageId, inviteMemoryText(payload, shown));
+        await this.options.memory?.recordEdit(row.chatId, null, row.cardMessageId, inviteMemoryText(payload, shown));
       } catch (error) {
         logError(this.options.logger, error, 'card_edit_failed');
       }
@@ -1377,13 +1380,13 @@ export class ActionService {
     const replyMarkup = links.length === 0 ? undefined : { reply_markup: resultKeyboard(links) };
     try {
       const shown = await editHtmlMessage(this.options.api, this.options.logger, row.chatId, row.cardMessageId, card.html, card.plain, replyMarkup);
-      await this.options.memory?.recordEdit(row.chatId, row.cardMessageId, inviteMemoryText(payload, shown));
+      await this.options.memory?.recordEdit(row.chatId, null, row.cardMessageId, inviteMemoryText(payload, shown));
     } catch (error) {
       if (notModified(error)) return;
       logError(this.options.logger, error, 'card_edit_failed');
       try {
         const sentId = await sendHtmlPart(this.options.api, this.options.logger, row.chatId, card.html, replyMarkup ?? {}, card.plain);
-        await this.options.memory?.recordEdit(row.chatId, sentId, inviteMemoryText(payload, card.plain));
+        await this.options.memory?.recordEdit(row.chatId, null, sentId, inviteMemoryText(payload, card.plain));
       } catch (sendError) {
         logError(this.options.logger, sendError, 'card_result_send_failed');
       }

@@ -606,7 +606,7 @@ describe('find_people with typed details', () => {
     await entry(h, 'Lola Nazarova', { telegramUsername: 'taken_handle', role: 'Treasurer', team: 'Legal', country: 'UK' });
     await joins(h, UK, OTHER, { firstName: 'Someone', username: 'taken_handle' });
     await form(h, OTHER, 'Mirza Aliev', 'mirza@example.org', 'Designer');
-    await h.rawStore.recordChatMessage({ chatId: UK, messageId: 1, threadId: null, senderId: TG.amina.id, senderName: 'Amina', chatTitle: 'Star Chamber', date: h.now.value, text: 'hello' });
+    await h.rawStore.recordChatMessage({ chatId: UK, conversationId: null, messageId: 1, threadId: null, senderId: TG.amina.id, senderName: 'Amina', chatTitle: 'Star Chamber', date: h.now.value, text: 'hello' });
     await joins(h, UK, TG.amina.id);
     h.model.script(text('One person.'));
 
@@ -620,7 +620,7 @@ describe('find_people with typed details', () => {
 
   it('gives the model the typed names of a group the message names, without emails', async () => {
     const { h } = await rig();
-    await h.rawStore.recordChatMessage({ chatId: UK, messageId: 1, threadId: null, senderId: TG.amina.id, senderName: 'Amina', chatTitle: 'Star Chamber', date: h.now.value, text: 'hello' });
+    await h.rawStore.recordChatMessage({ chatId: UK, conversationId: null, messageId: 1, threadId: null, senderId: TG.amina.id, senderName: 'Amina', chatTitle: 'Star Chamber', date: h.now.value, text: 'hello' });
     await joins(h, UK, TG.amina.id);
     await form(h, TG.amina.id, 'Amina Karimova', 'amina@example.org', 'Chair');
     h.model.script(text('One person.'));

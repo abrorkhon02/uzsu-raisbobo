@@ -241,6 +241,7 @@ export async function collectSummaryMaterial(
   const [rows, facts] = await Promise.all([
     store.searchChatMessages({
       chatIds: [target.chatId],
+      conversationId: null,
       terms: [],
       match: 'all',
       since,

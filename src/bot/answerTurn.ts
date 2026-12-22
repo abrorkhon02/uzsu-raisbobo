@@ -8,7 +8,7 @@ import { errorSummary } from '../logger';
 import { FILE_QUESTION, fitTexts } from '../model/files';
 import type { Person } from '../people';
 import { safeUrl } from '../reminders/html';
-import type { AnswerRank, ChatReplyRef, MemberRequestOutcome, PageTier } from '../store/types';
+import type { AnswerRank, ChatReplyRef, ConversationId, MemberRequestOutcome, PageTier } from '../store/types';
 import { closePings, newTurnPings, type TurnFacts } from '../tools/runner';
 import { attachUpload, cutNotes, leftOutLine, pagesRefusal, uploadMarker, uploadNotes, VOICE_MARKER, type FileRefusal, type UploadedFile } from './attachments';
 import { keepAnswer, type KeepInput, type KeptAnswer } from './keepAnswer';
@@ -71,6 +71,8 @@ export interface FollowUpContext {
 
 export interface AnswerTurnInput {
   userId: number;
+  /** The conversation the question is asked in: its rows are stored there, and the model reads only that conversation of the private chat. */
+  conversationId: ConversationId;
   senderName: string;
   /** The person's own words: the typed text, which may be empty when there are files, or with `voice` the transcript of their recording. */
   text: string;
@@ -188,7 +190,7 @@ function pathOf(tier: Exclude<Awaited<ReturnType<AnswerTurnDeps['access']['tier'
 }
 
 async function runTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: Path, rank: AnswerRank): Promise<AnswerTurnResult> {
-  const { userId, senderName, text } = input;
+  const { userId, conversationId, senderName, text } = input;
   const { memory, store, clock } = deps;
   const files = input.files ?? [];
   // Judged again in the tier of this turn, which may be lower than at the upload, and over all PDFs together, before a slot is taken.
@@ -214,6 +216,7 @@ async function runTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: Path,
   const recordQuestion = () =>
     memory.record({
       chatId: userId,
+      conversationId,
       threadId: null,
       messageId: questionId,
       senderId: userId,
@@ -258,7 +261,7 @@ async function runTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: Path,
     path.tier === 'exec'
       ? await askAssistant(deps, {
           tier: 'exec',
-          question: { text: asked, deep: false, reactions: true, files: attached, ...(replyContext === undefined ? {} : { replyContext }), context: { tier: 'exec', asker: path.person, placement, chat, turn: facts } },
+          question: { text: asked, deep: false, reactions: true, files: attached, ...(replyContext === undefined ? {} : { replyContext }), context: { tier: 'exec', asker: path.person, placement, conversationId, chat, turn: facts } },
           live,
         })
       : await askAssistant(deps, {
@@ -269,7 +272,7 @@ async function runTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: Path,
             files: attached,
             ...(slot === undefined ? {} : { slot }),
             ...(replyContext === undefined ? {} : { replyContext }),
-            context: { tier: 'member', askerId: userId, ...(path.officer ? { officer: true } : {}), placement, chat, turn: facts },
+            context: { tier: 'member', askerId: userId, ...(path.officer ? { officer: true } : {}), placement, conversationId, chat, turn: facts },
           },
           live,
         });
@@ -284,14 +287,14 @@ async function runTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: Path,
     if (!(await followUpStillHolds(deps, userId, rank, followUp))) return { kind: 'refused' };
     await recordQuestion();
   } else if (!(await stillAllowed(deps, userId, path))) {
-    await store.deleteChatMessage(userId, questionId);
+    await store.deleteChatMessage(userId, conversationId, questionId);
     return { kind: 'refused' };
   }
 
   if (reply === null) return { kind: 'answered', question, answer: null, rank, ...(path.tier === 'exec' && facts.cards!.posted > 0 ? { notice: 'card_in_chat' as const } : {}) };
 
   const answerTier: AnswerTier = path.tier;
-  const keep = { tier: answerTier, rank, row: { chatId: userId, threadId: null, chatTitle: null, replyTo: questionId, askerId: userId } };
+  const keep = { tier: answerTier, rank, row: { chatId: userId, conversationId, threadId: null, chatTitle: null, replyTo: questionId, askerId: userId } };
   const { shown, kept } =
     reply.kind !== 'model'
       ? { shown: { markdown: reply.text, sources: [] }, kept: await keepAnswer(deps, { ...keep, page: null }) }
@@ -302,15 +305,15 @@ async function runTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: Path,
   if (reply.kind === 'model' || (reply.kind === 'fixed' && reply.record !== false)) await kept.record(answerId, shown.markdown, true);
   // Only a reply that discloses a chat's content or keys carries provenance; the fixed denial lines are ordinary replies.
   const summary = reply.kind === 'summary' && reply.targetIds.length > 0 ? { summary: { askerId: reply.askerId, targetIds: reply.targetIds, rank: reply.rank } } : {};
-  const reaction = reply.kind === 'model' && reply.reaction !== undefined && (await storeReaction(deps, userId, questionId, reply.reaction)) ? reply.reaction : undefined;
+  const reaction = reply.kind === 'model' && reply.reaction !== undefined && (await storeReaction(deps, userId, conversationId, questionId, reply.reaction)) ? reply.reaction : undefined;
   const askedQuestion = { ...question, ...(reaction === undefined ? {} : { reaction }) };
   return { kind: 'answered', question: askedQuestion, answer: { id: answerId, at: answeredAt, ...shown }, rank, ...summary, ...(reply.kind === 'fixed' ? { unanswered: true as const } : {}) };
 }
 
 /** Stores Rais's reaction on the question's row; false when there is no row or the store failed, which costs no answer. */
-async function storeReaction(deps: AnswerTurnDeps, userId: number, messageId: number, reaction: Reaction): Promise<boolean> {
+async function storeReaction(deps: AnswerTurnDeps, userId: number, conversationId: ConversationId, messageId: number, reaction: Reaction): Promise<boolean> {
   try {
-    return await deps.store.setChatReaction(userId, messageId, reaction);
+    return await deps.store.setChatReaction(userId, conversationId, messageId, reaction);
   } catch (error) {
     deps.logger.warn({ event: 'chat_reaction_failed', err: errorSummary(error) }, 'reaction not stored');
     return false;

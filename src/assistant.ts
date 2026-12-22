@@ -881,7 +881,7 @@ export class Assistant {
     if (text.trim().split(/\s+/).filter((word) => word.length > 0).length < AUTO_RECALL_MIN_WORDS) return [];
     try {
       const exclude = new Set([key.messageId, ...(key.siblingIds ?? []), ...given.map((line) => line.messageId)].map((id) => `${key.chatId}:${id}`));
-      const found = await this.options.memory.recall({ id: key.askerId, tier: key.tier, ...(key.officer === true ? { officer: true } : {}) }, key.chatId, {
+      const found = await this.options.memory.recall({ id: key.askerId, tier: key.tier, ...(key.officer === true ? { officer: true } : {}) }, key.chatId, key.conversationId, {
         query: text,
         exclude,
         fill: true,
@@ -1099,10 +1099,11 @@ function addTurnUrl(urls: Set<string>, raw: string): void {
   if (normalized !== null) urls.add(normalized);
 }
 
-/** Where the short-term window of a turn is read: this chat and thread, for the asker at the turn's tier. */
+/** Where the short-term window of a turn is read: this chat, conversation and thread, for the asker at the turn's tier. */
 function windowKey(context: ToolContext): WindowKey {
   return {
     chatId: context.placement.chatId,
+    conversationId: context.conversationId,
     threadId: context.placement.threadId ?? null,
     askerId: context.tier === 'exec' ? context.asker.telegramId : context.askerId,
     tier: context.tier,

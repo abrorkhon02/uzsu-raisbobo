@@ -100,6 +100,7 @@ describe('save card status', () => {
   it('says an interrupted save was not confirmed, in save wording without Linear', () => {
     const save: ActionPayload = {
       kind: 'save_fact',
+      sourceConversationId: null,
       askerName: 'Amina',
       text: 'The gala budget is 900 EUR.',
       sourceChatId: -1001000000100,
@@ -176,6 +177,7 @@ describe('the Open button of a pending card', () => {
     expect(
       singleIssueLink({
         kind: 'save_fact',
+        sourceConversationId: null,
         askerName: 'Amina',
         text: 'Fact',
         sourceChatId: 1,

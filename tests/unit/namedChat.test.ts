@@ -11,7 +11,7 @@ async function storeWith(groups: Record<number, string>): Promise<MemoryStore> {
   const store = new MemoryStore();
   for (const [id, title] of Object.entries(groups)) {
     const chatId = Number(id);
-    await store.recordChatMessage({ chatId, messageId: 1, threadId: null, senderId: ASKER, senderName: 'Asker', chatTitle: title, date: AT, text: 'hello' });
+    await store.recordChatMessage({ chatId, conversationId: null, messageId: 1, threadId: null, senderId: ASKER, senderName: 'Asker', chatTitle: title, date: AT, text: 'hello' });
     await store.recordGroupMembership({ chatId, telegramId: ASKER, status: 'member', source: 'import', at: AT, allowNewPerson: false });
   }
   return store;
