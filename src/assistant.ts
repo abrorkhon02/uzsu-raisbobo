@@ -55,7 +55,7 @@ export const ESCALATION_CHARS = 800;
 const HOUR_MS = 60 * 60 * 1000;
 
 /** Said only in a web chat turn: how Rais puts an emoji on the person's message, and how seldom. */
-export const REACTION_RULE = `You may react to the person's message below with one emoji: begin your answer with a line of its own, ---react:<emoji>---, then the answer. Use only one of ${REACTIONS.join(' ')}. Do it rarely, only when a person would react (thanks, good news, a joke), never for a plain question, a problem or bad news.`;
+export const REACTION_RULE = `You may react to the person's message below with one emoji: begin your answer with a line of its own, ---react:<emoji>---, then the answer. Never send that line alone: an answer always follows it. Use only one of ${REACTIONS.join(' ')}. Do it rarely, only when a person would react (thanks, good news, a joke), never for a plain question, a problem or bad news.`;
 
 /** What goes back to the asker: a fixed line (plain text) or the model's answer with the pages it drew on. */
 /** `record: false` keeps a fixed line out of chat memory. `code: true` marks the answer of `ask_code`, delivered under its output guard; `fixed` says it is a fixed line of the code, not an answer. */

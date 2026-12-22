@@ -1594,10 +1594,16 @@ function boot() {
       trigger.parentElement.appendChild(panel);
       if (trigger.parentElement.classList.contains('pick')) trigger.parentElement.classList.add('open');
     } else if (panel !== null) {
-      // The plus adds or takes the second rows in place, so it keeps its focus.
-      for (const node of panel.querySelectorAll('.xtra')) node.remove();
-      if (picker.more) for (const node of build(reactionButtons(row, state, QUICK_REACTIONS))) panel.appendChild(node);
-      panel.querySelector('.plus').setAttribute('aria-expanded', String(picker.more));
+      // The plus adds or takes the second rows in place, so it keeps its focus; a reaction only moves the pressed state.
+      if (was.picker.more !== picker.more) {
+        for (const node of panel.querySelectorAll('.xtra')) node.remove();
+        if (picker.more) for (const node of build(reactionButtons(row, state, QUICK_REACTIONS))) panel.appendChild(node);
+        panel.querySelector('.plus').setAttribute('aria-expanded', String(picker.more));
+      }
+      const current = reactionIn(state, row);
+      for (const node of panel.querySelectorAll('.emo-b')) {
+        if (!node.classList.contains('plus')) node.setAttribute('aria-pressed', String(node.textContent === current));
+      }
       panel.classList.add('still');
     }
     if (panel !== null) placePicker(panel);
@@ -1611,12 +1617,17 @@ function boot() {
       const bubble = msgs.querySelector(`.ai[data-id="${String(row.id)}"]`);
       if (bubble === null) continue;
       const top = msgs.scrollTop;
-      const height = msgs.scrollHeight;
       const under = newest?.id === row.id;
       // A short thread stands at its end by its first child's auto margin. An older answer keeps its place under the
       // reader's hand, so that margin is pinned until the next full draw and what follows the answer gives way.
       const first = msgs.firstElementChild;
       if (!under && first !== null) first.style.marginTop = globalThis.getComputedStyle(first).marginTop;
+      // A pinned thread is measured with a full view of room at its end, so free space never hides what a chip takes and
+      // the room an earlier change left there is not counted.
+      const pinned = !under || first.style.marginTop !== '';
+      const end = msgs.lastElementChild;
+      if (pinned) end.style.marginBottom = `${msgs.clientHeight}px`;
+      const height = msgs.scrollHeight;
       msgs.querySelector(`.rxs[data-id="${String(row.id)}"]`)?.remove();
       if (reaction !== undefined) {
         const [chip] = build([chipRow(row, reaction)]);
@@ -1626,12 +1637,15 @@ function boot() {
       }
       // The newest answer's action row sits under the chip and stays where the finger is.
       const want = under ? top + (msgs.scrollHeight - height) : top;
-      msgs.scrollTop = want;
-      // A chip that goes at the end of the list leaves too little to scroll for the place to hold: the end makes it up.
-      if (!under && msgs.scrollTop < want) {
-        msgs.lastElementChild.style.marginBottom = `${want - msgs.scrollTop}px`;
-        msgs.scrollTop = want;
+      // A chip that goes at the end of the list leaves too little to scroll for the place to hold: what the place needs of
+      // that room stays.
+      if (pinned) {
+        const room = msgs.clientHeight - (msgs.scrollHeight - msgs.clientHeight - want);
+        end.style.marginBottom = room > 0 && want > 0 ? `${room}px` : '';
+        // With nothing left to scroll, the newest answer's action row is held from above.
+        if (want < 0) first.style.marginTop = `${(Number.parseFloat(first.style.marginTop) || 0) - want}px`;
       }
+      msgs.scrollTop = want;
     }
   };
 
@@ -1654,8 +1668,9 @@ function boot() {
     // A picker or a reaction is patched in place: a redraw would replay the toolbar's entry and end a running reveal.
     const changed = was === null ? [] : Object.keys(state).filter((key) => key !== 'anchor' && state[key] !== was[key]);
     if ((changed.includes('picker') || changed.includes('reactions')) && changed.every((key) => ['picker', 'reactions', 'note'].includes(key))) {
-      syncPicker(was, state);
+      // The chips go first: the picker then records where the list stands, so their scroll does not close it.
       syncChips(was, state);
+      syncPicker(was, state);
       syncNote(state, view(state, ctx()));
       syncEnd();
       fadeStamps();

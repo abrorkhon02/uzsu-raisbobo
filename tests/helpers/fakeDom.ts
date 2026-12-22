@@ -16,6 +16,8 @@ export interface FakeEvent {
 class Style {
   private props = new Map<string, string>();
   height = '';
+  marginTop = '';
+  marginBottom = '';
   opacity = '';
   animation = '';
   animationDelay = '';
