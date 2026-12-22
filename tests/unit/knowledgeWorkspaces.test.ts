@@ -165,12 +165,12 @@ describe('every page read refused', () => {
     const { store, de, index, common } = await synced();
     de.pages = [notionPage('de1', '2026-11-05T10:00:00.000Z', 'Hall booking', true)];
     de.readErrors.set('de1', new NotionError('gone', 403));
-    expect(index.memberVisibleId('de1')).toBe(true);
+    expect(index.memberPage('de1')).not.toBeNull();
 
     await expect(syncKnowledge({ ...common, workspace: 'DE', notion: de })).rejects.toThrow('knowledge_sync_all_refused');
 
     expect(await ids(store, 'DE')).toEqual(['de1', 'de2']);
-    expect(index.memberVisibleId('de1')).toBe(false);
+    expect(index.memberPage('de1')).toBeNull();
   });
 });
 
@@ -206,8 +206,8 @@ describe('the index over both workspaces', () => {
       ['de-open', 'DE'],
       ['uk-open', 'UK'],
     ]);
-    expect(index.memberVisibleId('uk-open')).toBe(true);
-    expect(index.memberVisibleId('uk-closed')).toBe(false);
+    expect(index.memberPage('uk-open')).not.toBeNull();
+    expect(index.memberPage('uk-closed')).toBeNull();
   });
 
   it('hides a UK page from members once the UK listing shows it unpublished, leaving DE alone', () => {
@@ -216,8 +216,8 @@ describe('the index over both workspaces', () => {
       { id: 'uk-open', publicUrl: null },
       { id: 'uk-closed', publicUrl: null },
     ]);
-    expect(index.memberVisibleId('uk-open')).toBe(false);
-    expect(index.memberVisibleId('de-open')).toBe(true);
+    expect(index.memberPage('uk-open')).toBeNull();
+    expect(index.memberPage('de-open')).not.toBeNull();
     expect(index.search('hall', 'public').map((hit) => hit.id)).toEqual(['de-open']);
   });
 
@@ -234,7 +234,7 @@ describe('the index over both workspaces', () => {
   it('forgets a page of one workspace only', () => {
     const index = built();
     index.forget('UK', ['uk-open', 'de-open']);
-    expect(index.memberVisibleId('uk-open')).toBe(false);
-    expect(index.memberVisibleId('de-open')).toBe(true);
+    expect(index.memberPage('uk-open')).toBeNull();
+    expect(index.memberPage('de-open')).not.toBeNull();
   });
 });

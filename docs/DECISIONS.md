@@ -626,3 +626,17 @@ Status: built, not released. The question uses Telegram's own pop-up. The drawn 
 Overrules: the limit of D-080 to the Mini App, and for answers the rule that only trusted sites and addresses the turn found are links. Mail alerts (D-024) stay as they are.
 
 How it is written: every accepted address is its own anchor in Telegram, and Telegram's own link detection does not decide what is a link. Where that detection starts and stops is not documented, so a raw address could be read together with what follows it, such as a handle, a chat of another owner or a second host. An anchor fixes both ends. Where no anchor is possible (the plain fallback, and links past the 100 entities Telegram keeps in one message), an address stays raw only when it stands alone with a sure end and holds no handle or Telegram address, and is inert otherwise. Telegram links most raw addresses itself, not all; one it leaves out is harmless text.
+
+### D-084 2026-12-22 An answer promises only what happened
+
+Decision: an answer that names Rais's own card when none was posted and none waits goes back to the model once, with a note. Code never cuts or replaces what a person gets: the second answer goes out as it is, and the first one when the second is empty or fails. This and the rule for unchecked claims together add at most one model call to a turn. A reminder with the target `team` is not set in private: Rais says so and names the group to ask in. A reminder for the asker says that only they get it; code does not guess from their words whom they mean. A refused summary costs the same Telegram lookups whether the chat exists or not. Pages of the asker's own country rank first. A page that is not found is never said not to exist, only that it is not among the pages the person may read.
+Why: user test 3, 2026-12-22, answers told people to confirm a card that was not there, set a reminder for the asker alone and called it the team's, sent UK members to German pages and denied pages that exist.
+Status: built, not released.
+Overrules: none.
+
+### D-085 2026-12-22 A posted answer shows the sources its whole group may read
+
+Decision: an answer posted to a group lists its sources in the group text and on the posted page. A source shows only if every member of the group may read it: a web result, or a Notion page members may read. It is judged at posting for the group text and at every reading for the page, and a Notion page is listed by its published address, also when an exec posts. A page only execs may read never shows in a group, whatever the group's rank, and the poster is not told that one was left out.
+Why: user test 3, 2026-12-22, posted answers carried no sources, so the group could not check them.
+Status: built, not released. Needs the additive migration `20261222200000_posted_page_sources`.
+Overrules: the part of D-082 by which a page posted to a group lists no sources. A summary and an answer drawn from one still list none.

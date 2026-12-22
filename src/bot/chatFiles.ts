@@ -2,7 +2,7 @@ import { GrammyError, type Api } from 'grammy';
 import type { Message } from 'grammy/types';
 import type { Clock } from '../clock';
 import { berlinDateTime } from '../clock';
-import { line, pdfTooLongLine } from '../copy';
+import { afterChange, line, pdfTooLongLine } from '../copy';
 import { logError, type Logger } from '../logger';
 import { noteCarriesFile, type ChatMemory } from '../memory/chatMemory';
 import { askerAt } from '../memory/memoryAccess';
@@ -210,7 +210,7 @@ export class ChatTurnFiles implements TurnFiles {
     const tier = input.rank === 'exec' ? 'exec' : 'member';
     const reading = { api: input.api, fetchFile: deps.fetchFile, logger: deps.logger, pick: deps.pick, person: input.personId };
     const prepared = await prepareFile(file.candidate, tier, reading);
-    if ('line' in prepared) return { kind: 'line', line: prepared.line };
+    if ('line' in prepared) return { kind: 'line', ...prepared };
     // What the turn holds keeps its room, so the file being opened is the one left out.
     let over: TurnLimit | undefined;
     const entries: LoadedFile[] = [...attached.map((each) => ({ file: each, bytes: attachedBytes(each) })), { ...prepared, replied: true }];
@@ -251,6 +251,6 @@ export class ChatTurnFiles implements TurnFiles {
   }
 
   private refused(source: { chatId: number; messageId: number }, outcome: string, name: Parameters<typeof line>[0]): OpenedChatFile {
-    return { kind: 'line', line: this.refuse(source, outcome, name) };
+    return { kind: 'line', line: this.refuse(source, outcome, name), ...afterChange(name) };
   }
 }

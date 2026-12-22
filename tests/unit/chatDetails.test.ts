@@ -128,7 +128,7 @@ describe('chat and the details form', () => {
 
     await back.click(back.find('[data-action="suggest"]'));
 
-    expect(sent(back)).toEqual([{ text: 'Remind my team about Friday' }]);
+    expect(sent(back)).toEqual([{ text: 'Remind me about Friday at 9' }]);
   });
 
   it('forgets the answer page once the kept follow-up is erased', async () => {

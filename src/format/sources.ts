@@ -9,7 +9,7 @@ import { truncate } from '../text';
 
 /** Said in both system prompts: how an answer names the sources it rests on. */
 export const SOURCES_RULE =
-  'Sources: when a knowledge tool or a web search gave you anything for this answer, end the answer with a line of its own, ---sources: <list>---, and nothing after it. The line is always in English and on one line, whatever language the answer is in. The list names only what the answer really rests on, at most 3, separated by commas: the id of a knowledge page, the full address of a web result. Write ---sources: none--- when nothing you were given supports the answer, also when you say that you could not find it. The line is taken off before the person sees the answer: never mention it.';
+  'Sources: when a knowledge tool or a web search gave you anything for this answer, end the answer with a line of its own, ---sources: <list>---, and nothing after it. The line is always in English and on one line, whatever language the answer is in. The list names only what the answer really rests on, at most 3, separated by commas: the id of a knowledge page, the full address of a web result. Write ---sources: none--- when nothing you were given supports the answer, also when you say that you could not find it, even if you name the pages you looked in. Example: "I can\'t find a dress code in the pages you may read, the FAQ says nothing on it." ends with ---sources: none---. The line is taken off before the person sees the answer: never mention it.';
 
 /** What the model may wrap the marker in. */
 const WRAP = /(?:\*\*|__|`{1,3})?/.source;
@@ -147,20 +147,31 @@ export const chosenSources = (sources: readonly AnswerSource[], policy: LinkPoli
 export const storedSources = (sources: readonly AnswerSource[]): StoredSource[] =>
   sources.map(({ title, url, pageId }) => ({ title: truncate(title, MAX_TITLE_CHARS), url, ...(pageId === undefined ? {} : { pageId }) }));
 
-/** Who reads a list of sources, and whether members may read a Notion page now; without that check a member sees no page. */
+/** The title and published address of a Notion page members may read now; null for any other page. */
+export type MemberPage = (pageId: string) => { title: string; url: string } | null;
+
+/** Who reads a list of sources; without `memberPage` a member sees no Notion page. */
 export interface SourceReader {
   tier: AnswerTier;
-  memberVisible: ((pageId: string) => boolean) | undefined;
+  memberPage: MemberPage | undefined;
+  /**
+   * A post, which a whole group reads: judged as a member whatever the tier, and a page shows the title and address members
+   * know it by, since an exec's answer stores the workspace address.
+   */
+  posted?: boolean | undefined;
 }
 
 /**
- * Whether this reader may see this source now: an exec every one, a member web results and the pages members may read.
+ * A source as this reader may see it now, or none: an exec every one, a member web results and the pages members may read.
  * A Notion page found by the web search is a Notion page: without an id that can be asked for, no member sees it.
  */
-function maySee({ url, pageId }: StoredSource, { tier, memberVisible }: SourceReader): boolean {
-  if (tier === 'exec') return true;
-  const page = pageId ?? notionPageOnWeb(url);
-  return page === undefined || memberVisible?.(page) === true;
+function seen<S extends StoredSource>(source: S, { tier, memberPage, posted = false }: SourceReader): S[] {
+  if (tier === 'exec' && !posted) return [source];
+  const pageId = source.pageId ?? notionPageOnWeb(source.url);
+  if (pageId === undefined) return [source];
+  const page = memberPage?.(pageId) ?? null;
+  if (page === null) return [];
+  return [posted ? { ...source, title: truncate(page.title, MAX_TITLE_CHARS), url: page.url } : source];
 }
 
 /**
@@ -169,7 +180,10 @@ function maySee({ url, pageId }: StoredSource, { tier, memberVisible }: SourceRe
  */
 export function listedSources<S extends StoredSource>(sources: readonly S[], reader: SourceReader, text: string): S[] {
   const linked = holdsLink(text);
-  return sources.filter((source) => maySee(source, reader) && !(linked && source.pageId === undefined)).slice(0, MAX_SOURCES);
+  return sources
+    .filter((source) => !(linked && source.pageId === undefined))
+    .flatMap((source) => seen(source, reader))
+    .slice(0, MAX_SOURCES);
 }
 
 /** The listed sources as the pages of the Mini App get them: `title` is the finished label. */

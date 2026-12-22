@@ -74,7 +74,7 @@ async function start(pageStore: (store: Store) => Store = (store) => store): Pro
     port: 0,
     logger: h.logger,
     calendar: null,
-    pages: { store: pageStore(h.rawStore), access: h.app.access, reads: deps.memory, memberVisible: deps.memberVisible!, botToken: TOKEN, now: () => h.now.value },
+    pages: { store: pageStore(h.rawStore), access: h.app.access, reads: deps.memory, memberPage: deps.memberPage!, botToken: TOKEN, now: () => h.now.value },
     chat: { answer: { ...deps, botUsername: () => h.app.bot.botInfo.username }, delivery: h.app.delivery, botToken: TOKEN, now: () => h.now.value },
   });
   return { h, port: server.port };
@@ -147,6 +147,13 @@ describe('sources kept with an answer', () => {
 
     expect(shownButtons(h, TG.member.id)).toEqual([{ text: 'Member guide', url: GUIDE }]);
     expect(await reloaded(h, port, TG.member.id)).toMatchObject({ markdown: 'Sign in at the portal.', sources: [{ title: 'Member guide', url: GUIDE }] });
+  });
+
+  it('are those of the first answer when it goes out because the second one is empty', async () => {
+    const { h, port } = await start();
+    h.model.script(readBoth, text('Confirm the card at the portal.\n---sources: page-fees---'), text('---sources: page-open---'));
+
+    expect(live((await ask(port, signed(h, TG.member.id), 'what does it cost?')).body)).toMatchObject({ markdown: 'Confirm the card at the portal.', sources: [{ title: 'Fees', url: FEES }] });
   });
 
   it('disappear for a member once the page is closed to members, and only that page', async () => {
@@ -256,7 +263,7 @@ describe('sources on the page of a long answer', () => {
     expect(opened).not.toHaveProperty('sources');
   });
 
-  it('are not listed on a page posted to a group', async () => {
+  it('are not listed on a posted page from before posted pages kept them', async () => {
     const { h, port } = await start();
     const id = 'postpostpostpostpost_-';
     await h.rawStore.createAnswerPage({ id, chatId: TG.member.id, askerId: TG.member.id, threadId: null, requiredTier: 'member', posted: true, question: 'Q', markdown: 'Body', createdAt: h.now.value });
@@ -275,6 +282,90 @@ describe('sources on the page of a long answer', () => {
     const opened = await openedPage(h, port, TG.member.id, id);
     expect(opened.markdown).toBe('Body');
     expect(opened).not.toHaveProperty('sources');
+  });
+});
+
+describe('sources of an answer posted to a group', () => {
+  /** Asks in the Mini App, posts the answer to the group and returns what the group reads. */
+  async function posted(h: Harness, port: number, userId: number, targetChatId: number): Promise<{ text: string; buttons: { text: string; url?: string }[] }> {
+    const { answer } = JSON.parse((await ask(port, signed(h, userId), 'how do I sign in?')).body) as { answer: { id: number } };
+    const res = await post(port, 'post', { initData: signed(h, userId), answerId: answer.id, targetChatId });
+    expect(res.status).toBe(200);
+    expect(Object.keys(JSON.parse(res.body) as object)).toEqual(['messageId']);
+    return { text: lastHtml(h, targetChatId), buttons: shownButtons(h, targetChatId) };
+  }
+
+  const pageOf = (buttons: { url?: string }[]): string => /startapp=([A-Za-z0-9_-]{22})$/.exec(buttons[0]!.url!)![1]!;
+
+  /** The server, and a plain member: no exec group holds them, so their answer may go to the members group. */
+  async function startWithPlainMember(): Promise<{ h: Harness; port: number }> {
+    const started = await start();
+    started.h.tg.setStatus(GROUP_ID, TG.member.id, 'left');
+    return started;
+  }
+
+  it('stand under the short text when members may read them', async () => {
+    const { h, port } = await startWithPlainMember();
+    h.model.script(readGuide, text('Sign in at the portal.\n---sources: page-open---'));
+
+    expect(await posted(h, port, TG.member.id, MEMBERS)).toEqual({ text: 'Sign in at the portal.', buttons: [{ text: 'Member guide', url: GUIDE }] });
+  });
+
+  it('leave a page closed to members out of an exec group, under the text and on the page', async () => {
+    const { h, port } = await start();
+    publish('page-open');
+    h.model.script(readBoth, text(`${LONG}\n---sources: page-open, page-fees---`));
+
+    const { buttons } = await posted(h, port, TG.amina.id, GROUP_ID);
+    expect(buttons.map((button) => button.text)).toEqual(['Open full answer', 'Member guide']);
+    expect((await openedPage(h, port, TG.bek.id, pageOf(buttons))).sources).toEqual([{ title: 'Member guide', url: GUIDE }]);
+  });
+
+  it('carry the published address under the short text when an exec posts', async () => {
+    const { h, port } = await start();
+    h.model.script(readGuide, text('Sign in at the portal.\n---sources: page-open---'));
+
+    expect((await posted(h, port, TG.amina.id, GROUP_ID)).buttons).toEqual([{ text: 'Member guide', url: GUIDE }]);
+  });
+
+  it('carry the published address of a page published only after the post', async () => {
+    const { h, port } = await start();
+    publish();
+    h.model.script(readBoth, text(`${LONG}\n---sources: page-open---`));
+    const { buttons } = await posted(h, port, TG.amina.id, GROUP_ID);
+    expect(buttons.map((button) => button.text)).toEqual(['Open full answer']);
+
+    publish('page-open');
+
+    expect((await openedPage(h, port, TG.bek.id, pageOf(buttons))).sources).toEqual([{ title: 'Member guide', url: GUIDE }]);
+  });
+
+  it('carry on the posted page the title the Notion page has now', async () => {
+    const { h, port } = await start();
+    h.model.script(readBoth, text(`${LONG}\n---sources: page-open---`));
+    const { buttons } = await posted(h, port, TG.amina.id, GROUP_ID);
+
+    index.load(pages.map((page) => (page.id === 'page-open' ? { ...page, title: 'Guide for members' } : page)));
+
+    expect((await openedPage(h, port, TG.bek.id, pageOf(buttons))).sources).toEqual([{ title: 'Guide for members', url: GUIDE }]);
+  });
+
+  it('are judged again whenever the posted page is opened', async () => {
+    const { h, port } = await startWithPlainMember();
+    h.model.script(readBoth, text(`${LONG}\n---sources: page-open, page-fees---`));
+    const id = pageOf((await posted(h, port, TG.member.id, MEMBERS)).buttons);
+    expect((await openedPage(h, port, TG.member.id, id)).sources).toEqual([{ title: 'Member guide', url: GUIDE }, { title: 'Fees', url: FEES }]);
+
+    publish('page-fees');
+
+    expect((await openedPage(h, port, TG.member.id, id)).sources).toEqual([{ title: 'Fees', url: FEES }]);
+  });
+
+  it('list a web result by its site', async () => {
+    const { h, port } = await start();
+    h.model.script(searched(YR), text(`It rains.\n---sources: ${YR}---`));
+
+    expect((await posted(h, port, TG.amina.id, GROUP_ID)).buttons).toEqual([{ text: 'yr.no: Result 1', url: YR }]);
   });
 });
 

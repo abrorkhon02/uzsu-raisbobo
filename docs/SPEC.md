@@ -173,6 +173,9 @@ person gets no tier.
   never the model's input. A step that does not resolve (unknown person, team or
   issue) is left off the card and named in the reply as "Not done: step N (...):
   reason". These lines lead the reply and are never cut by the cap on an answer's details.
+  An officer's tool description and prompt state the officer's own limit and name no group of people.
+  The tool result tells the model that the bot adds these lines and that the answer says nothing about them. Code never
+  drops a line of the answer for saying that something does not fit.
   Steps past the tier's limit are named as "N more steps are not on this
   card; send them in your next message." A line of the model's own answer that names that
   number of steps as left and the card again is dropped, so the note stands once; a line that only holds the number
@@ -483,8 +486,8 @@ Answers and Sources, option A). Code: `src/format/`.
   Notion page id), apart from the text the model reads back. The chat history and the page
   of a long answer give them back through `shownSources`, judged at every read: anyone but
   an exec gets only the pages members may read at that moment, and none when that cannot
-  be told; this holds for a Notion page the web search found too. A page posted to a group, a summary, an answer to a question about a summary
-  and a row from before the column list none. Sources that cannot be read never
+  be told; this holds for a Notion page the web search found too. A summary, an answer to a question about a summary
+  and a row from before the column list none. An answer posted to a group lists its sources by the rule of "Post to chat". Sources that cannot be read never
   keep a page from opening.
 - Details: they go out in the same message as the summary, after the sources line,
   inside an expandable quote (`<blockquote expandable>`), so nothing is held in
@@ -495,6 +498,56 @@ Answers and Sources, option A). Code: `src/format/`.
   plain text, logging `answer_html_rejected`. The window holds each answer as the
   plain text people saw (the summary, sources line and details quote, without
   markup), so follow-up questions have the whole answer.
+
+### Cards named in an answer
+
+Code never cuts or rewrites an answer for naming a card. When no card was posted in the turn, none waits in the
+chat's recent messages, and the answer names Rais's own card, the answer goes back to the model once with a note.
+Naming it means the quoted button "Do it", or "card", "Karte", "карточка" or "karta" with confirming or pressing in
+one sentence. The note says that no card was posted in this turn, asks for the fitting tool when the person asked
+for something that needs a card, and asks for the same answer again when it is not about a card of Rais (a residence
+card, or how the cards work). The second answer goes out as it is. When it is empty or its call fails, the first
+answer goes out with its own sources and reaction. When a tool changed something without a card after the first answer
+(a private reminder set or cancelled, a message forgotten, a status round sent), the first answer is out of date and
+never goes out.
+
+A turn leaves something behind when a tool changed something at once (a private reminder set or cancelled, a message
+forgotten, a status round sent) or a card was posted. One rule holds for every ending of such a turn: a model answer, a
+failed or cut-off call, a spent budget, a full loop, a rejected file, an empty answer, a refused tool, a chat summary, a
+code answer, or a step that throws. The reply tells what was done, once: the lines on steps left off a card ("Not done:
+..."), then one line per change ("Already done: your private reminder for 13 Nov 2026, 09:00 Berlin is set."). It never
+asks for the same question again, since that would make the change or the card twice. When nothing was left behind,
+every ending stays as it is.
+
+A line that asks to try again has a second wording for after a change. It becomes "The rest did not work, and it is my
+fault.". A cut-off answer says "I ran out of room for the rest.", a rejected file "I could not read that file.", and the
+busy and limit lines of code questions lose their second sentence. A file that is busy or that Telegram did not hand over,
+a file of a chat asked for outside the private chat, and a summary to be asked in its own group lose theirs too. After an
+empty answer no line follows.
+
+A model answer tells the changes in its own words. When its text beside a posted card is withheld, the lines on changes
+go out in its place, after its "Not done:" lines. A fixed line follows the lines in the same message, which is then
+remembered. A chat summary, a line about one and a code answer get the lines as a message and a row of their own ahead of
+them. The web chat adds that row above the answer. A follow-up answered only with the marker for "nothing to add" sends
+the lines too.
+
+Someone who lost access hears nothing. When only a chat whose file is in the turn was lost, the asker reads the lines on
+changes and then "I cannot open that for you.", also when the answer is refused at delivery, or cut off there after its
+first messages. The notes on steps left off a card stay out then, since a step title may come from the file.
+
+In the web chat a turn that left something behind and then cannot be finished keeps a final answer that says what was
+done. A retry gets that answer and runs nothing again.
+
+An answer written without any lookup that states something live, or says it was checked, goes back the same way
+(`src/model/unchecked.ts`). Both reasons share one note. A turn sends back at most one answer, so this adds at most one
+model call to a turn, on top of the limits under Models and cost, plus the tool rounds that call may ask for within the
+same limits. An answer of the last call of a turn past its tool rounds is not sent back. Whether a card waits is read
+from the stored state of the card, never from the text of a message.
+
+Every tier's prompt forbids saying that something is noted, saved, remembered, added or tracked unless a tool did it in
+the turn, or a card marked done, a lookup or an earlier tool result shows it. The chat messages kept for 180 days are no
+such record; without one the answer says that nothing is tracked yet. The exec prompt takes clear action items for named
+people as a request for one `linear_batch` card, posted at once and not offered first.
 
 ### Links in answers
 
@@ -680,15 +733,24 @@ the answers it sent are stored, so the next turn's window holds them.
    newest of them within 60,000 characters), from every participant and the
    bot, word for word, oldest first, each as
    `[<Berlin time> <sender>] <text>` (card rows marked `[card, <state>]`).
+   Every later line of a message is indented by two spaces, here, in the brief's input and in recalled messages, so
+   no text can write a line that reads as another message. So is every later line of a "Replying to" block and of the
+   messages and facts a chat summary is written from, where a sender's name stands in quotes. A chat title in a recalled line stands in quotes.
    The state of a card is read from its action at that moment: `waiting`,
    `running`, `done`, `cancelled` (also a replaced card), `expired`, `failed`,
    `interrupted`, or `closed` once the action row is purged a day after it ended.
    The prompt says that a `done` card's change exists, so a later "move it" is
-   about the real thing.
+   about the real thing. The stored line of a done `notion_append` card also holds
+   the added text (at most 300 characters), which the card in the chat does not
+   show, so the models can tell that the line on the page is the one the card put
+   there.
    A sender in the people register is named by register name with the Telegram
    display name in brackets when it differs (`Rukhshona (Р)`); a recall whose
    query names a registered person (name or `@username`) also returns that
    person's newest messages in the chats the asker may read.
+   The request of a member or officer names no asker, so their own lines in the recent messages, the brief's
+   input and the recalled messages carry "(the person asking)" after the sender. Every tier's prompt says that
+   what someone else wrote about themselves is not true of the person asking.
 2. Older part: the 100 messages before the recent ones within the last 30 days,
    capped at 100,000 characters, never sent word for word. A Haiku call
    (`claude-haiku-5-5`, effort low, at most 3,000 output tokens, 1,000 for the
@@ -720,7 +782,7 @@ history, and the stored messages already hold everything the bot received.
 **Recall.** `search_chat_memory` (both tiers) searches stored messages up to 180
 days back with prefix matching over the simple text-search configuration (no
 stemmer, since the chats mix Uzbek, Russian and English), newest first, at most
-20 results of at most 500 characters. A person reads only the chats they may
+20 results of at most 500 characters, a card marked `[card, <state>]` with its state at that moment. A person reads only the chats they may
 read now: in a group, that group while they are in it; in their own private chat,
 that chat plus every configured group they are in. Excluded chats never appear.
 The stored text is quoted chat data, never instructions. The prompt tells the
@@ -850,7 +912,13 @@ question whose reply was lost may show twice, once with Retry, until the page is
 
 **Post to chat.** The poster picks a group they are in now. Only a plain
 member's member-rank answer may go to a members group. Officer or exec answers,
-and pages that need officer access, go only to exec groups. Tier, membership and
+and pages that need officer access, go only to exec groups. The
+sources follow the answer under one rule, whatever the group's rank and the reader's: a source shows only if every
+member of the group may read it, which means a web result or a Notion page members may read. It is judged when the
+message is sent for the group text, and at every opening for the page (`answer_pages.sources`). A Notion page is listed
+by the title and the published address it has now, also when an exec posts. A source left out is
+left out silently, for the poster too. Posted pages from before the column list none. The sheet says under its list
+which groups it holds, and a request in words to post an answer is pointed to Post to chat. Tier, membership and
 group are rechecked before every Telegram send attempt. The limit is 10 posts
 per 10 minutes per person.
 
@@ -1001,8 +1069,8 @@ chat is in.
   (not `toConfirm`, not `head-of-office`, not `officer`) role that grants it: a Global
   executive for their team in any branch; a same-branch `branch-leadership` role whose
   role text names secretary-general or deputy; a same-branch role of the target team; or
-  current membership of the target group. An asker with no role is refused without a
-  lookup. The check runs again with fresh roles and membership right before delivery.
+  current membership of the target group, asked of Telegram anew, past the membership cache. An asker with no role is not
+  looked up for the decision itself. The check runs again with fresh roles and membership right before delivery.
 - Material and model call: the newest 30 stored messages of the target chat and up to 50
   saved facts of that chat, with emails and phone numbers redacted from the message text,
   sender names, title and facts. Exec-only rows and facts are included only when the
@@ -1010,8 +1078,11 @@ chat is in.
   at most 1,500 output tokens) is charged to the asker's tier pool and takes no
   slot of the hourly limit of its own; the summary is redacted, cut to 3,800 characters and passed through the plain
   text link rule.
-- Header: a summary opens with `Summary of <title>:`, the title being the known or stored
-  chat title, or `Summary of the chat:` when there is none. The register key is never shown there.
+- Header: a summary opens with one line naming the chat in the language the summary is written
+  in: `Summary of <title>:`, `Zusammenfassung von <title>:`, `Сводка чата <title>:` or
+  `<title> chati xulosasi:`. The title is the known or stored chat title, or `the chat` when there
+  is none; the register key is never shown there. A heading of its own that the model put on the
+  first line is taken off, so the header stands once.
 - Delivery: in the asker's private chat or in the summarised chat itself, the summary is
   the final answer of the turn and is not stored in chat memory. In the private chat it goes
   out as its first part (600 characters, cut at a line or a word) with the
@@ -1021,6 +1092,15 @@ chat is in.
   (`I replied to you privately.`; `Start a private chat with me first, then ask again.`
   when the asker never started the bot). An ambiguous match asked in a group goes
   privately. A refusal is one plain line and never names a chat the asker may not read.
+  Asked outside the group, a person Telegram confirms as a member of the group they named reads why and what works
+  (`Your role does not cover summaries of that chat from outside it. Ask me in the group itself.`). A chat they are not
+  in, an unknown one, an excluded one and a failed lookup all get the common line. Before a refusal is worded, the asker is looked up in every configured group (at once, past
+  the membership cache, each group once per call) and the name is matched against their own groups only, so the number
+  of lookups does not tell whether a chat exists. In the group itself a refused
+  `summarize_chat` call sends the model to `ask_chat_history`, which answers everyone served there by its own rule.
+- How much was read: when older stored messages were left out, the line under the header says so (`Only the newest 30
+  messages, since <date>.`, in the language of the summary). Hits of `search_chat_memory` are never given as a summary
+  of a chat: the tool result and the prompt say so.
   Lost access at the final check ends the turn silently. The sending is `src/bot/summarySender.ts`.
   For a summary asked in a group and sent privately, the page belongs to the group, so it closes with the
   asker's standing there, and the neutral row is stored in the asker's private chat, where it answers no question.
@@ -1207,7 +1287,9 @@ characters), appended to the member prompt in the same way.
 
 Tools act for the person who asked. Tool inputs are validated with zod before
 anything runs; invalid input returns an `is_error` tool result, never a throw
-into the loop. Tool results are JSON with only the fields listed here.
+into the loop. Tool results are JSON with only the fields listed here. Their date fields (`date`, `due`,
+`due_date`, `target_date`, `asked_at`, `answered_at`) and the due date of a compact issue row read as people
+write them, "25 Dec 2026", "25 Dec 2026, 18:00" or, for a full timestamp, the card form; tool inputs keep ISO.
 
 Read tools (run immediately):
 
@@ -1259,8 +1341,13 @@ Read tools (run immediately):
   (`member_tool_refused`).
 - `search_knowledge` (only when a Notion token is set; query 2 to 200
   characters): the best 5 synced Notion pages by BM25, with id, workspace (`DE`
-  or `UK`), title, url and an excerpt of up to 600 characters around the place where most of the words asked for
-  stand together. No match returns `{ "results": [] }`.
+  or `UK`), title, url and an excerpt of up to 600 characters around the place where the words asked for that are
+  rarest across the pages stand together. A line a card added to the page in the last seven days that holds a word of
+  the question is in the excerpt wherever it stands on the page, within the same 600 characters; this is kept in the
+  running process, not after a restart. No match returns `{ "results": [] }` (with `saved_facts` while memory is on) and,
+  when neither holds anything, a `note` to say that nothing was found in the pages this person may read,
+  never that it does not exist. The answer is the same whether or not a page outside the person's scope
+  matches.
 - Pages given with the question: before the model answers, up to 2 pages that cover at least half of the weight of
   the question's words, and at least two of them, are sent with the message as quoted data. They come from the scope
   `search_knowledge` has in that turn: published pages for a member, an officer and anyone in a members group, all
@@ -1273,8 +1360,11 @@ Read tools (run immediately):
   meeting the person is a guest of is a result, and a list with `not_checked` is never counted. It covers
   `search_knowledge`, `search_chat_memory`, `list_issues`, `list_projects`, `find_people`, `search_mail` and
   `list_meetings`.
-- An exec who may read no mailbox has no mail tools. In the private chat the message then carries a line that no
-  mailbox is open to them in any chat, so the answer gives that reason and does not point to a private chat.
+- While mail is configured, every question of every tier carries one line from the server about mail, by person and
+  place, and the answer takes its reason from that line. A person who may read no mailbox (every officer and member
+  included) has none open in any chat and is never sent to a private one. A reader in their own private chat is told
+  which mailboxes are open there. A reader in a group, a members group included, is told that mail is read only in
+  their private chat. A follow-up on an answer page carries no line.
 - `get_knowledge_page` (only when a Notion token is set; the id of a stored page, or a
   Notion page link the person pasted: notion.so, www.notion.so, app.notion.com or
   `*.notion.site`, whose id is the trailing 32 hex characters with or without dashes):
@@ -1456,7 +1546,16 @@ left exactly one waiting card of the same kind that sets the same part (a due da
 for something new ("create", "new", "forgot") rule this out.
 A pronoun or a negation ("make it Friday", "infocom not events") is a correction for (b) only while no word of the new
 card's title stands in the message, so "new task: order badges, put it in UK OPS" is a request of its own. Words that
-ask for one more thing ("also", "another") are never a correction. When in doubt both cards stay. The list of waiting cards is kept in memory: after a restart older
+ask for one more thing ("also", "another") are never a correction. When in doubt both cards stay.
+A message that takes something back carries the asker's newest card in the request, with what the correction is applied
+to by its state (`newestCardBlock`). Waiting, cancelled or expired: the tool of the card is called again.
+Done: the thing exists, so that thing is changed and no second one is created beside it; when no tool changes such a
+thing, the answer says so, or the old one is taken back first. A done card that cancelled a meeting, closed a poll,
+forgot a message or unpinned one is told as that, never as a thing that exists. A done Linear invite may have added the
+person to only one of its team and project, so it is looked up first like a failed card. Failed, running or interrupted: what
+went through is looked up first, each step of a list on its own, and only the rest is made again; when no tool can show
+it, the answer asks before making it again. `failed` is also stored when Linear's answer was lost and when a list made
+only part of its steps. The list of waiting cards is kept in memory: after a restart older
 cards stay pressable until they expire. Every Linear write of a single card (the change,
 the comment, the create and each log comment) asks for the asker's role fresh right
 before each send attempt, the retry after a rate limit included, and the role must
@@ -1501,8 +1600,9 @@ failure.
 
 Both tiers get three tools, `set_reminder`, `list_reminders` and `cancel_reminder`.
 
-- `set_reminder` takes `text` (up to 500 characters), `due` (ISO 8601 with a UTC offset, in the future and at most 365 days ahead), `repeat` (`none`, `daily` or `weekly`, at the same Berlin time) and `target`.
-- `target` `me` stores a private reminder at once, with no card; Rais sends it by private message, so the person must have started him in private; the result says so only when it was asked for in a group, and in the private chat says that it comes there. It is stored with the asker's Telegram id as the chat. Caps: 10 active per exec, 3 per member.
+- `set_reminder` takes `text` (up to 500 characters), `due` (ISO 8601 with a UTC offset, in the future and at most 365 days ahead), `repeat` (`none`, `daily` or `weekly`, at the same Berlin time) and `target` (`me`, `here` or `team`).
+- A reminder for a team or other people is not set in private. In a private chat it is refused and nothing is stored, when the target is `team`; the model picks the target, and code does not read the person's words for it. The refusal tells an exec to ask in the team's group and names up to 8 groups Telegram says they are in now; it tells a member that leadership sets reminders there. In a group `team` is the same as `here`.
+- `target` `me` stores a private reminder at once, with no card, and the result says that nobody but the asker gets it; Rais sends it by private message, so the person must have started him in private; the result says so only when it was asked for in a group, and in the private chat says that it comes there. It is stored with the asker's Telegram id as the chat. Caps: 10 active per exec, 3 per member.
 - `target` `here` is for execs in a group or topic. It posts a card ("Set a reminder"); nothing is stored until the asker presses "Do it", and the press stores one reminder with the topic. The press ends the card without a reminder when the time has passed meanwhile or the chat holds 20 active reminders. A member asking for `here` in a chat is refused. In a private chat `here` means `me`.
 - A chat excluded from memory (`memory.exclude`) refuses every reminder, because a reminder keeps its text.
 - `list_reminders` shows an exec the active reminders of this chat and their own private ones, and a member only their own private ones, each with a short id, text, Berlin time, repeat and place.
@@ -1679,7 +1779,7 @@ The length is never taken from the page. 300 seconds are reserved for every reco
 
 The transcript is held in process memory for ten minutes, under the person and the client id together, and a restart loses it. The same client id sent again gets the held transcript without a second transcription, also while the first is still running; `too_long` and `empty` are held and repeated in the same way. After any other refusal the recording is transcribed again, and each transcription counts towards the ten voice messages a day. A member's request slot is claimed once for the recording and its send, in either order: a recording sent again under the client id of a send that may still be retried uses the slot that send holds.
 
-`POST /api/chat/send` takes `voice: true` instead of text, and the question is the held transcript, never text from the page. `voice: true` together with `text` or `files` is a 400; a reply, a quote or a `pageId` is allowed. Without a held transcript (none, expired or another person's) it answers 409 `{ state: "voice_gone" }` before anything is stored or asked, and the page sends the recording again. The stored question is `[voice message] <transcript>`, so history, search and memory treat it like a Telegram voice message, and the transcript counts as the person's own words: the turn keeps the tools of a typed question. A spoken send whose turn ends without a model answer returns `wordsKept: true`, also on a replay, and the page puts the transcript into the empty field to be sent as text; the server does not ask again under another id. `/api/chat/history` adds `details: true` for a person who still owes the details form, and the page then opens the form on a tap of the microphone, without asking for it or recording.
+`POST /api/chat/send` takes `voice: true` instead of text, and the question is the held transcript, never text from the page. `voice: true` together with `text` or `files` is a 400; a reply, a quote or a `pageId` is allowed. Without a held transcript (none, expired or another person's) it answers 409 `{ state: "voice_gone" }` before anything is stored or asked, and the page sends the recording again. The stored question is `[voice message] <transcript>`, so history, search and memory treat it like a Telegram voice message, and the transcript counts as the person's own words: the turn keeps the tools of a typed question. A spoken send whose turn ends without a model answer returns `wordsKept: true`, also on a replay, unless the turn changed something, or failed after posting a card (asking the same again would do it twice), and the page puts the transcript into the empty field to be sent as text; the server does not ask again under another id. `/api/chat/history` adds `details: true` for a person who still owes the details form, and the page then opens the form on a tap of the microphone, without asking for it or recording.
 
 ## Prompt injection
 
@@ -2150,6 +2250,16 @@ still render. A `child_page` is synced as its own page and a
 as a child. A heading starts with a blank line. Children are read up to
 three levels below the page, and the text is cut at 40,000 characters.
 
+A person's country (`registeredCountry`, `src/register/country.ts`) is their register entry's; for an entry
+that holds none, the branch of their Structure roles when all of them name the same one. It owns both the order of
+pages and the UK time on cards, for the asker and for invitees.
+
+For a person whose country is DE or UK, pages of that country that cover at least half of the
+question's weight rank first, in a search and among the pages given with the question, unless the question
+names a country itself. The best page of all keeps a place in the list whatever its country. The model is
+also told whose pages, groups and contacts to name. The country is read once per turn. Without a country, or for `Global`, the order is the
+search's own.
+
 The search index is in memory, rebuilt from the pages table at startup and
 after every sync. Text is tokenized on Unicode letters and digits, lowercased,
 tokens of one character dropped, English words reduced to their base form
@@ -2529,8 +2639,10 @@ change leaves the location and the description untouched. The link of an existin
 
 **Times on cards.** Every card writes an instant as people read it, "22 Dec 2026, 18:27 Berlin" (`cardDateTime` in
 `src/clock.ts` owns the form; meetings, chat reminders, saved facts and forgotten messages use it). A meeting shows the
-UK time beside it, "22 Dec 2026, 18:27 Berlin (17:27 UK)", when the asker is of the UK in the people register, the chat
-is a UK group, or someone invited is of the UK by their register or details form address. In the hour after a Berlin
+UK time beside it, "22 Dec 2026, 18:27 Berlin (17:27 UK)", when the asker is of the UK (their country, as above), the chat
+is a UK group, someone invited is of the UK by their register or details form address, or the asker's words, the title or
+a leadership group among the invitees name the UK or London in English, German, Russian or Uzbek ("uk", "Britain",
+"Großbritannien", "Великобритания", "Buyuk Britaniya", "London", "Лондонда", "Londoner", case endings included). In the hour after a Berlin
 midnight the note reads "(23:30 UK, the day before)". The card of a meeting whose guests may not be named there does not
 take the UK time from its guests.
 
@@ -2542,6 +2654,10 @@ holds now; an address typed in a message or into the details form never counts. 
 is looked at, in a group only the meetings asked for in that group. At most 25 meetings are looked up per call, soonest
 first. When Google does not answer, answers unclearly or shortens the list, that meeting is not shown and the result only
 says that the check could not be made. Neither the result nor the log holds a guest's address.
+
+**Who a leadership group is.** A card that invites, adds or removes a branch leadership group says who that is, "UK
+leadership here means Anora Labzoda and you.", with the person asking as "you" when they are one of them; the tool
+result carries the same sentence for the answer.
 
 **Why someone cannot be invited.** Invitees are looked up in the people register, whoever asks. An officer's
 `list_people` holds only the members of their own Linear teams and says so. A name that belongs only to a Telegram

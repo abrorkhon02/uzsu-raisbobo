@@ -25,10 +25,11 @@ const UNLOAD_LIMIT_MS = 5000;
 const SIGN_IN_MS = (24 * 60 - 5) * 60 * 1000;
 /** How long a background call may take before it counts as failed: the server's proxy gives up after 20 s. */
 const CHECK_LIMIT_MS = 20000;
-const SUGGESTIONS = ['Remind my team about Friday', 'What can you help me with?', 'Draft the weekly report'];
+const SUGGESTIONS = ['Remind me about Friday at 9', 'What can you help me with?', 'Draft the weekly report'];
 const GAP_MS = 6 * 60 * 60 * 1000;
 
 const LIMIT_NOTE = 'You’ve reached today’s question limit.';
+const POST_GROUPS_NOTE = 'Only groups we share, where you may post.';
 const POST_LIMIT_NOTE = 'Too many posts. Try again in a few minutes.';
 const POST_REFUSED_NOTE = 'You can’t post this answer there.';
 const POST_FAILED_NOTE = 'Couldn’t post. Try again.';
@@ -575,11 +576,13 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     if (!ok) return fail();
     const reaction = REACTIONS.has(body.question.reaction) ? { reaction: body.question.reaction } : {};
     const answered = isRow({ ...body.answer, role: 'rais' });
+    // What the turn did before its answer is a row of its own above it, as in the history.
+    const replies = [body.told, body.answer].map((row) => ({ ...row, role: 'rais' })).filter(isRow);
     // A check may have read this send already, after a lost reply or on a retry: its rows never show twice.
     const known = answered && state.rows.some((row) => row.id === body.answer.id);
-    const stored = new Set([body.question.id, ...(answered ? [body.answer.id] : [])]);
+    const stored = new Set([body.question.id, ...replies.map((row) => row.id)]);
     const rows = state.rows.filter((row) => !stored.has(row.id)).map((row) => (row.id === localId ? { id: body.question.id, localId, role: 'user', at: body.question.at, markdown: voice?.words ?? text, ...(voice === undefined ? {} : { voice }), ...(row.files?.length > 0 ? { files: row.files } : {}), ...(row.reply === undefined ? {} : { reply: row.reply }), ...reaction } : row));
-    if (answered) rows.push(rowFrom({ ...body.answer, role: 'rais' }));
+    rows.push(...replies.map(rowFrom));
     // A question from elsewhere may have come in between: the rows stand in the history's order.
     rows.sort(byAge);
     // `answered` counts the sends whose result added a Rais row; the screen announces on each increase.
@@ -1276,6 +1279,7 @@ function sheetTree(sheet) {
           ),
         ),
       ),
+      el('p', { class: 'sh-line' }, POST_GROUPS_NOTE),
       footer,
     );
   }

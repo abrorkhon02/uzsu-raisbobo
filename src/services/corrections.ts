@@ -153,6 +153,9 @@ function namesSubject(words: string, payload: ActionPayload): boolean {
   return subjectsOf(payload).some((subject) => plain(subject).split(' ').some((part) => part.length >= SUBJECT_LETTERS && said.some((heard) => sameWord(heard, part))));
 }
 
+/** Whether the message may take an earlier request back: then the asker's newest card is named to the model with it. */
+export const takesBack = (words: string): boolean => !ADDS.test(words) && (OPENS_CORRECTION.test(words) || POINTS_BACK.test(words));
+
 /** Whether the asker's words take an earlier request back; `certain` when the message opens that way. */
 function correction(words: string, next: ActionPayload): 'certain' | 'pointing' | null {
   if (ADDS.test(words)) return null;

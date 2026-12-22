@@ -248,6 +248,18 @@ describe('status_round', () => {
     expect(message.text).not.toContain('OPS-13');
   });
 
+  it('names the round that was sent when the model fails after it, and not the earlier answer that asked for a press', async () => {
+    await setupTwoTeams(h);
+    h.model.script(text('Nobody was asked. Confirm the card.'), tool('status_round', { issues: ['OPS-12', 'OPS-13'] }), new Error('boom'));
+
+    await h.send(topicText(TG.amina, GROUP_ID, ASK_TOPIC, `${BOT_MENTION} ask for status`));
+
+    const texts = h.tg.textsTo(GROUP_ID);
+    expect(texts).toHaveLength(2);
+    expect(texts[0]).toContain('OPS-12');
+    expect(texts[1]).toBe('Already done: the status round was sent, 1 message.\n⚠️ The rest did not work, and it is my fault.');
+  });
+
   it('refuses a call with neither issues nor a filter', async () => {
     h.model.script(tool('status_round', {}), text('Nothing sent.'));
     await h.send(topicText(TG.amina, GROUP_ID, ASK_TOPIC, `${BOT_MENTION} ask`));

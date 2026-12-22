@@ -4,7 +4,7 @@ import { capDetails, parseAnswer } from '../format/answer';
 import { toPlainText } from '../format/html';
 import { filterPlainLinks, unaskedPolicy, withBotUsername, type LinkPolicy } from '../format/links';
 import { pageLink } from '../pages/answerPages';
-import { SUMMARY_PRIVATELY, SUMMARY_SEND_FAILED } from '../summaries/chatSummaries';
+import { SUMMARY_PRIVATELY, SUMMARY_SEND_FAILED, SUMMARY_SEND_FAILED_AFTER } from '../summaries/chatSummaries';
 import { SUMMARY_FOLLOW_UP_HEADER, SUMMARY_FOLLOW_UP_LINE, summaryLine } from '../summaries/summaryPage';
 import { TELEGRAM_MAX_TEXT } from '../text';
 import type { DeliveryRequest, DeliveryResult, PrivateAudience } from './answerDelivery';
@@ -123,6 +123,7 @@ export async function summarySender(turn: Turn, reply: SummaryReply | SummaryLin
   }
   const note = sender(turn, false);
   if (result.state === 'complete' && result.acknowledged.length > 0) return note(SUMMARY_PRIVATELY);
-  if (result.state === 'failed') return note(result.error instanceof GrammyError && result.error.error_code === 403 ? SUMMARY_SEND_FAILED : reply.failedText);
-  if (result.state === 'unknown') return note(reply.failedText);
+  const blocked = result.state === 'failed' && result.error instanceof GrammyError && result.error.error_code === 403;
+  if (blocked) return note(reply.changed === true ? SUMMARY_SEND_FAILED_AFTER : SUMMARY_SEND_FAILED);
+  if (result.state === 'failed' || result.state === 'unknown') return note(reply.failedText);
 }

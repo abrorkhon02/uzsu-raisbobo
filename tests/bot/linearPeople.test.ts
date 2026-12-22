@@ -144,7 +144,7 @@ describe('exec reads of members, projects and views', () => {
       name: 'Winter hall',
       status: 'In Progress',
       lead: 'Amina K.',
-      target_date: '2026-12-20',
+      target_date: '20 Dec 2026',
       progress_percent: 40,
       teams: ['Operations'],
       url: 'https://linear.app/example/project/winter-hall',
@@ -159,7 +159,7 @@ describe('exec reads of members, projects and views', () => {
     expect(result(h, 5)).toMatchObject({
       name: 'Winter hall',
       members: ['Amina', 'Olim Linear'],
-      milestones: [{ name: 'Book venue', target_date: '2026-11-30' }, { name: 'Send invites' }],
+      milestones: [{ name: 'Book venue', target_date: '30 Nov 2026' }, { name: 'Send invites' }],
       description: 'Plan the hall for the winter meetup.',
     });
     expect(h.model.toolResults(5)[0]!.content as string).not.toContain('@');
@@ -173,6 +173,33 @@ describe('exec reads of members, projects and views', () => {
     expect(all.map((view) => view.name)).toEqual(['Ops board', 'IT backlog', 'Company roadmap']);
     expect(all[0]).toEqual({ name: 'Ops board', description: 'Everything open in Operations', owner: 'Amina K.', shared: true, team: 'Operations', url: 'https://linear.app/example/view/ops-board' });
     expect((JSON.parse(h.model.toolResults(1)[1]!.content as string) as { views: { name: string }[] }).views.map((view) => view.name)).toEqual(['IT backlog']);
+  });
+});
+
+describe('what the model is told about keeping things', () => {
+  const systemOf = (h: Harness): string => JSON.stringify(h.model.requests[0]!.system);
+
+  it.each([
+    ['an exec', () => privateText(TG.amina, 'please')],
+    ['an officer', () => groupText(OFFICER, GROUP_ID, `${BOT_MENTION} please`)],
+    ['a member', () => privateText(TG.member, 'please')],
+  ] as const)('forbids saying that something is noted when no tool saved it: %s', async (_, asks) => {
+    const { h } = await setup();
+    h.model.script(text('Nothing is tracked yet.'));
+    await h.send(asks());
+
+    expect(systemOf(h)).toContain('never say that something is noted, saved, remembered, added or tracked, in any language, unless a tool did it in this turn');
+    expect(systemOf(h)).toContain('or a card marked done, a lookup or an earlier tool result shows it. What one of those shows you may confirm.');
+    expect(systemOf(h)).toContain('Chat messages are kept for a while and can be searched, but that saves or tracks nothing for anyone');
+    expect(systemOf(h)).toContain('say plainly that nothing is tracked yet');
+  });
+
+  it('tells an exec turn to put clear action items on one card at once', async () => {
+    const { h } = await setup();
+    h.model.script(text('Nothing is tracked yet.'));
+    await h.send(privateText(TG.amina, 'please'));
+
+    expect(systemOf(h)).toContain('call linear_batch at once with one create step per item, never offer to do it or ask whether to');
   });
 });
 

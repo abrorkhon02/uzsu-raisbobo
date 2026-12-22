@@ -25,6 +25,9 @@ export const MAX_RUNNING_ASKS = 2;
 
 export const CODE_LIMIT_NOTICE = 'The code questions of today are used up. Try again tomorrow.';
 export const CODE_BUSY_NOTICE = 'Another code question is still being answered. Try again in a minute.';
+/** The same two lines without the invitation to ask again, for a turn that changed something first. */
+export const CODE_LIMIT_AFTER = 'The code questions of today are used up.';
+export const CODE_BUSY_AFTER = 'Another code question is still being answered.';
 export const CODE_FAILED_NOTICE = 'The code could not be read right now.';
 export const CODE_EMPTY_NOTICE = 'No answer could be found in the code.';
 /** Sent in place of an answer the guard withholds. */

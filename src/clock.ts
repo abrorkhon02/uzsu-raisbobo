@@ -133,6 +133,21 @@ export function isIsoDate(value: string): boolean {
   return back.getUTCFullYear() === y && back.getUTCMonth() === m - 1 && back.getUTCDate() === d;
 }
 
+const DATE_AND_TIME = /^(\d{4}-\d{2}-\d{2})(?: (\d{2}:\d{2}))?$/;
+const TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})$/;
+
+/**
+ * A date as people read it, "25 Dec 2026", from "2026-12-25", "2026-12-25 18:00" (Berlin) or a timestamp. Anything
+ * else stays as it is.
+ */
+export function readableDate(value: string): string {
+  if (TIMESTAMP.test(value)) return cardDateTime(new Date(value));
+  const match = DATE_AND_TIME.exec(value);
+  if (!match || !isIsoDate(match[1]!)) return value;
+  const [y, m, d] = match[1]!.split('-').map(Number) as [number, number, number];
+  return `${d} ${MONTHS[m - 1]} ${y}${match[2] === undefined ? '' : `, ${match[2]}`}`;
+}
+
 /** The date `days` after a date. */
 export function addDays(date: IsoDate, days: number): IsoDate {
   const [y, m, d] = date.split('-').map(Number) as [number, number, number];

@@ -161,7 +161,7 @@ describe('a private reminder', () => {
     const h = await harness();
     const result = await ask(h, 'set_reminder', { text: 'Call the bank', due: DUE, target: 'me' });
 
-    expect(parsed(result)).toMatchObject({ status: 'set', due: '2026-11-08 18:00', repeat: 'none', delivery: 'private message from Rais', note: 'It comes by private message: the person must have started Rais in private. Say so.' });
+    expect(parsed(result)).toMatchObject({ status: 'set', due: '8 Nov 2026, 18:00', repeat: 'none', reminds: 'only the person asking: no team and nobody else gets it, so never say that they do', arrives: 'as a private message from you', note: 'It comes by private message: the person must have started Rais in private. Say so.' });
     expect(h.tg.cardsIn(GROUP_ID)).toEqual([]);
     const stored = await h.rawStore.listActiveChatReminders({ createdBy: TG.amina.id });
     expect(stored.map((r) => [r.chatId, r.text, r.dueAt.toISOString()])).toEqual([[TG.amina.id, 'Call the bank', '2026-11-08T17:00:00.000Z']]);
@@ -170,7 +170,7 @@ describe('a private reminder', () => {
   it('is stored at once for a member, with no card, and a reminder for a chat is refused', async () => {
     const h = await harness();
     const own = await asMember(h, 'set_reminder', { text: 'Submit the form', due: DUE, target: 'me' });
-    expect(parsed(own)).toEqual({ status: 'set', id: expect.any(String) as string, due: '2026-11-08 18:00', repeat: 'none', delivery: 'here, in this chat' });
+    expect(parsed(own)).toEqual({ status: 'set', id: expect.any(String) as string, due: '8 Nov 2026, 18:00', repeat: 'none', reminds: 'only the person asking: no team and nobody else gets it, so never say that they do', arrives: 'here, in this chat' });
     expect(h.tg.cardsIn(TG.member.id)).toEqual([]);
 
     const chat = await ask(h, 'set_reminder', { text: 'For everyone', due: DUE, target: 'here' }, () => groupText(TG.member, DE_MEMBERS, `${BOT_MENTION} please`));
@@ -240,8 +240,8 @@ describe('list_reminders', () => {
     const content = parsed(await ask(h, 'list_reminders', {})) as { reminders: { text: string; where: string; due: string }[]; total: number };
 
     expect(content.reminders.map((r) => [r.text, r.where, r.due])).toEqual([
-      ['In this chat', 'this chat', '2026-11-08 18:00'],
-      ['Amina personal', 'private message to you', '2026-11-08 18:01'],
+      ['In this chat', 'this chat', '8 Nov 2026, 18:00'],
+      ['Amina personal', 'private message to you', '8 Nov 2026, 18:01'],
     ]);
     expect(content.total).toBe(2);
   });
@@ -409,12 +409,12 @@ describe('the tool lists and the context line', () => {
     expect(stored.map((r) => r.dueAt.toISOString())).toEqual(['2026-11-08T14:00:00.000Z']);
   });
 
-  it('gives a member the same time line, with no name', async () => {
+  it('gives an officer the same time line, with no name', async () => {
     const h = await harness();
     h.model.script(text('Hi.'));
     await h.send(privateText(TG.member, 'hello'));
 
     const blocks = h.model.requests[0]!.messages[0]!.content as { text: string }[];
-    expect(blocks[0]!.text).toBe('Today is 2026-11-08, 13:00, UTC+01:00 (Europe/Berlin). The person asking is a member of UzSU. Model joke for this turn: GPT 6.3 Astra.');
+    expect(blocks[0]!.text).toBe('Today is 2026-11-08, 13:00, UTC+01:00 (Europe/Berlin). The person asking is a UzSU officer. Model joke for this turn: GPT 6.3 Astra.');
   });
 });

@@ -360,6 +360,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
       kind: 'ok',
       body: {
         question: { id: result.question.id, at: result.question.at.toISOString(), ...(result.question.reaction === undefined ? {} : { reaction: result.question.reaction }) },
+        ...(result.told === undefined ? {} : { told: { ...result.told, at: result.told.at.toISOString() } }),
         answer:
           answerRow === null
             ? null
@@ -402,7 +403,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
 
   /** The sources of a history row, judged for this reader and against the row's own text on every read. */
   const sourceFields = (row: ChatContextRow, reader: Exclude<Tier['kind'], 'none'>): { sources?: { title: string; url: string }[] } => {
-    const sources = shownSources(row.sources ?? [], { tier: reader === 'exec' ? 'exec' : 'member', memberVisible: answer.memberVisible }, row.text);
+    const sources = shownSources(row.sources ?? [], { tier: reader === 'exec' ? 'exec' : 'member', memberPage: answer.memberPage }, row.text);
     return sources.length === 0 ? {} : { sources };
   };
 
@@ -513,8 +514,8 @@ export function createChatApi(deps: ChatDeps): ChatApi {
    * when it was stored as an exec answer), any answer from an officer or an exec, and an answer whose page needs more
    * than a member go only to exec groups; only a plain member's member answer goes into a members group. The poster must
    * hold the answer's rank. Tier, group membership and the group's configuration are read fresh and conclusively before
-   * every message Telegram is asked to send, the plain-text fallback included. The text keeps no sources, no
-   * handle in it pings, and the group's memory keeps no copy.
+   * every message Telegram is asked to send, the plain-text fallback included. The sources listed are those every member
+   * of the group may read, no handle in the text pings, and the group's memory keeps no copy.
    */
   const post = async (userId: number, body: Record<string, unknown>): Promise<ChatOutcome> => {
     const { answerId, targetChatId } = body;
@@ -553,6 +554,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     // An answer stays an answer in the group: its links open, while no one asked there, so nothing pings.
     const links: LinkPolicy = { ...unaskedPolicy(withBotUsername(answer.linkTargets, botUsername)), open: true };
     const { pages } = answer;
+    const sources = row.sources ?? [];
     // The group gets its own page of a paged answer, and the group's memory keeps no copy: no rows are recorded.
     const kept = await keepAnswer(
       { store, logger: answer.logger, clock: answer.clock },
@@ -569,6 +571,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
                 threadId: null,
                 posted: true,
                 question: page.question,
+                sources,
                 ...(page.sourceChatIds === undefined ? {} : { sourceChatIds: page.sourceChatIds }),
                 link: (id) => pageLink({ origin: pages.origin, shortName: pages.shortName, botUsername, id, isPrivate: false }),
               }
@@ -586,7 +589,10 @@ export function createChatApi(deps: ChatDeps): ChatApi {
         links,
         ...(kept.page?.button === undefined ? {} : { paged: { summary: kept.page.telegramSummary, button: kept.page.button, newGroupPage: kept.page.id } }),
         text,
-        sources: [],
+        // Judged as a member at every send, whatever the group's kind: a page some of the group may not read is left out, silently.
+        sources,
+        posted: true,
+        ...(answer.memberPage === undefined ? {} : { memberPage: answer.memberPage }),
       },
       placement: {},
     });

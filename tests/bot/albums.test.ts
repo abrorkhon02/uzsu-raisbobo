@@ -144,8 +144,8 @@ describe('albums', () => {
     expect(h.tg.textsTo(TG.amina.id)).toEqual(['Two photos.']);
     await h.send(privateText(TG.amina, 'and now?'));
     const recent = recentOf(h);
-    expect(recent).toContain('first one\n[photo]');
-    expect(recent).toContain('second one\n[photo]');
+    expect(recent).toContain('first one\n  [photo]');
+    expect(recent).toContain('second one\n  [photo]');
     expect(recent).toContain('compare them');
     expect(recent).toContain('Two photos.');
   });
@@ -204,8 +204,8 @@ describe('albums', () => {
     expect(h.model.requests).toHaveLength(1);
     h.model.script(text('Asked.'));
     await h.send(groupText(TG.member, MEMBER_GROUP_ID, `${BOT_MENTION} what did I post?`));
-    expect(recentOf(h)).toContain('holiday\n[photo]');
-    expect(recentOf(h)).toContain('more holiday\n[photo]');
+    expect(recentOf(h)).toContain('holiday\n  [photo]');
+    expect(recentOf(h)).toContain('more holiday\n  [photo]');
   });
 
   it('does not answer a member chat album that replies to a door message', async () => {

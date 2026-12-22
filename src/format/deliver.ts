@@ -6,7 +6,7 @@ import { DETAILS_TITLE, OPEN_FULL_ANSWER_BUTTON } from '../copy';
 import { escapeText, expandableQuote, htmlToPlain, toPlainText, toTelegramHtml } from './html';
 import { splitMessage, truncate, visibleLength, TELEGRAM_MAX_TEXT } from '../text';
 import { filterLinks, filterPlainLinks, inertAddresses, withinEntityLimit, type LinkPolicy } from './links';
-import { listedSources } from './sources';
+import { listedSources, type MemberPage } from './sources';
 import { splitHtml } from './split';
 
 type SendApi = Pick<Api, 'sendMessage'>;
@@ -105,8 +105,10 @@ export async function editHtmlMessage(
 /** How a model answer is rendered into messages; see `renderAnswer`. */
 export interface AnswerRender {
   tier: AnswerTier;
-  /** For member answers: whether a Notion page may still be read by members; sources it refuses are dropped, and every page without it. */
-  memberVisible?: (pageId: string) => boolean;
+  /** For member answers and posts: the Notion pages members may read now; other pages are left out of the sources, and every page without it. */
+  memberPage?: MemberPage;
+  /** A post, which a whole group reads: its sources are judged as a member's; see `SourceReader`. */
+  posted?: boolean;
   /** The link rule of this answer: every part sent, HTML and plain, passes it. */
   links: LinkPolicy;
   /** The output screen of this answer, when it has one; see `renderAnswer`. */
@@ -190,7 +192,7 @@ export function renderAnswer(render: AnswerRender, text: string, sources: readon
     if (outgoing.some(refuses)) return { messages: [message(escapeText(withheld), withheld)], withheld: true };
   }
   const sent = [...lead, ...rest].map(linked).join('\n');
-  const keyboard = (): InlineKeyboard | undefined => sourceKeyboard(listedSources(sources, { tier, memberVisible: render.memberVisible }, sent), paged?.button);
+  const keyboard = (): InlineKeyboard | undefined => sourceKeyboard(listedSources(sources, { tier, memberPage: render.memberPage, posted: render.posted }, sent), paged?.button);
   const messages = [
     ...lead.map((html) => message(linked(html), plainText(html))),
     ...rest.map((html, index) =>
