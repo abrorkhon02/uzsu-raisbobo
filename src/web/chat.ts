@@ -9,6 +9,7 @@ import { unaskedPolicy, withBotUsername } from '../format/links';
 import { isReaction } from '../format/reactions';
 import { isPageId, pageExpired, pageLink } from '../pages/answerPages';
 import type { AnswerPage, AnswerRank, ChatReplyRef, ChatRowCursor } from '../store/types';
+import { summaryRowParts, type SummaryRowPart } from '../summaries/summaryRows';
 import { uploadCall, WaitingFiles, type HeldFiles, type UploadInput, type UploadOutcome } from './files';
 import { HeldVoices, voiceCall, type VoiceInput, type VoiceOutcome } from './voice';
 
@@ -129,6 +130,12 @@ function parseFiles(value: unknown): string[] | null {
   if (value === undefined) return [];
   if (!Array.isArray(value) || value.length > BURST_MAX_FILES || !value.every((id) => typeof id === 'string')) return null;
   return new Set(value).size === value.length ? value : null;
+}
+
+/** What a history row says of a summary: that it is one, and the first part of its page, or that the page does not open. */
+function summaryFields(part: SummaryRowPart | undefined): { summary?: true; firstPart?: string; closed?: true } {
+  if (part === undefined) return {};
+  return { summary: true, ...(part.state === 'open' ? { firstPart: part.firstPart } : { closed: true }) };
 }
 
 /** Whether someone holding `now` may see again an answer given at `rank`. */
@@ -335,6 +342,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
                 at: answerRow.at.toISOString(),
                 markdown: answerRow.markdown,
                 ...(answerRow.pageId === undefined ? {} : { pageId: answerRow.pageId }),
+                ...(answerRow.ofSummary === true ? { summary: true } : {}),
                 ...(answerRow.sources.length === 0 ? {} : { sources: answerRow.sources }),
               },
         ...(result.notice === undefined ? {} : { notice: result.notice }),
@@ -378,9 +386,10 @@ export function createChatApi(deps: ChatDeps): ChatApi {
         answer.logger.warn({ event: 'history_details_failed', err: { name: (error as Error).name } }, 'details check failed');
         return false;
       });
-    const [limit, details] = await Promise.all([
+    const [limit, details, summaries] = await Promise.all([
       tier.kind !== 'exec' && answer.assistant.memberCapReached(userId),
       before === undefined && owes(),
+      summaryRowParts(answer, userId, rows, now),
     ]);
     return {
       kind: 'ok',
@@ -397,6 +406,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
           ...(row.reply === undefined ? {} : { reply: row.reply }),
           ...(row.reaction === undefined ? {} : { reaction: row.reaction }),
           ...(row.card ? { card: true } : {}),
+          ...summaryFields(summaries.get(row.messageId)),
         })),
       },
     };

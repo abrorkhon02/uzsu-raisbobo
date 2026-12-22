@@ -212,7 +212,7 @@ export interface ChatReplyRef {
 
 /** The exchange one of the bot's own rows belongs to: the question it answered and who asked it. */
 export interface ChatAnswerOf {
-  /** The id of the asker's message the bot answered, in the same chat. */
+  /** The id of the asker's message the bot answered, in the same chat; the row's own id when it answers none there. */
   replyTo: number;
   askerId: number;
   /** The key space of the exchange: an exec's conversation and a member's are kept apart. */
@@ -1259,6 +1259,8 @@ export interface Store extends ReminderStore {
   /** Stores a new answer page; rejects when the id is taken. */
   createAnswerPage(page: AnswerPage): Promise<void>;
   getAnswerPage(id: string): Promise<AnswerPage | null>;
+  /** The pages of chat summaries among these ids, in no order; other pages and unknown ids are left out. */
+  listSummaryPages(ids: readonly string[]): Promise<AnswerPage[]>;
   /** Deletes a page no one was given a link to (a post that did not go out); leaves no tombstone. */
   deleteAnswerPage(id: string): Promise<void>;
   /** The record of a deleted page, or null when the id was never deleted or its record is gone. */

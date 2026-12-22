@@ -1,4 +1,4 @@
-import { TIER_RANK, type Access, type Tier } from '../access';
+import { TIER_RANK, type Access, type DecisionLookups, type Tier } from '../access';
 import type { GroupKind } from '../accessRegister';
 import { berlinDate, berlinDateTime, type Clock } from '../clock';
 import { isReaction, type Reaction } from '../format/reactions';
@@ -188,8 +188,8 @@ export interface AnswerRow {
   messageId: number;
   chatTitle: string | null;
   text: string;
-  /** The id of the asker's message it answers. */
-  replyTo: number;
+  /** The id of the asker's message it answers; null when that message is in another chat, and the row then stands alone. */
+  replyTo: number | null;
   askerId: number;
   tier: 'exec' | 'member';
   /** The access rank of the answer: who may still read or post it. */
@@ -330,7 +330,8 @@ export class ChatMemory {
         date: this.options.clock(),
         text: row.text,
         answer: {
-          replyTo: row.replyTo,
+          // A row whose question is gone is hidden; one that never had a question in its chat names itself.
+          replyTo: row.replyTo ?? row.messageId,
           askerId: row.askerId,
           tier: row.tier,
           rank: row.rank,
@@ -468,9 +469,9 @@ export class ChatMemory {
     return this.policy.excluded(chatId);
   }
 
-  /** `summaryEvidence`: whether this person may summarise every one of these chats right now, on fresh lookups. */
-  async summarisesAll(personId: number, chatIds: readonly number[]): Promise<boolean> {
-    return (await summaryEvidence(this.options, personId, chatIds, new Map()))();
+  /** `summaryEvidence`: whether this person may summarise every one of these chats right now, on fresh lookups or those of the decision it is part of. */
+  async summarisesAll(personId: number, chatIds: readonly number[], lookups: DecisionLookups = new Map()): Promise<boolean> {
+    return (await summaryEvidence(this.options, personId, chatIds, lookups))();
   }
 
   /** `MemoryAccess.readsAll`: whether an answer that drew from these chats may be shown to this person now. */

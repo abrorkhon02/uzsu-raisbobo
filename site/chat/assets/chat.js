@@ -29,6 +29,8 @@ const POST_PARTIAL_NOTE = 'Posted in part.';
 const ANSWERED = 'Rais answered';
 const CARD_NOTE = 'Rais sent the answer to your Telegram chat.';
 const FILES_GONE_NOTE = 'Add your files again.';
+/** What a chat summary shows once its page no longer opens for the reader; an answer page says the same. */
+const SUMMARY_CLOSED = 'This answer isn’t available to you.';
 const REACT_FAILED_NOTE = 'Couldn’t react. Try again.';
 const REACT_LIMIT_NOTE = 'Too many reactions. Try again in a few minutes.';
 /** The emojis a reaction may be, as the server lists them, with their spoken names; the first six are the quick row. */
@@ -75,6 +77,15 @@ function rowFrom(value) {
   }
   if (REACTIONS.has(value.reaction)) row.reaction = value.reaction;
   if (value.role === 'rais' && value.card === true) row.card = true;
+  if (value.role === 'rais' && value.summary === true) {
+    // The history row of a summary holds a neutral line; its text comes beside it, and only while its page opens.
+    row.summary = true;
+    if (typeof value.firstPart === 'string') row.markdown = value.firstPart;
+    if (value.closed === true) {
+      row.markdown = SUMMARY_CLOSED;
+      delete row.pageId;
+    }
+  }
   if (value.role === 'user') {
     const spoken = storedVoice(value.markdown);
     if (spoken !== null) {
@@ -584,11 +595,14 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     set({ selected: state.selected === row.id ? null : row.id, copied: null, menu: null, picker: null });
   };
 
+  /** Marks a reply that quotes a summary, so its quote stays out of the browser's storage. */
+  const ofSummary = (row) => (row.summary === true ? { summary: true } : {});
+
   const startReply = (id, text) => {
     const row = rowOf(id);
     if (state.limit || row === undefined || row.role !== 'rais' || row.local === true || typeof row.id !== 'number') return;
     const quote = quoteOf(text === undefined ? plainTextOf(row.markdown) : text);
-    set({ reply: { messageId: row.id, quote, label: 'Replying to Rais', icon: 'reply' }, menu: null, picker: null, selected: null, highlight: null });
+    set({ reply: { messageId: row.id, quote, label: 'Replying to Rais', icon: 'reply', ...ofSummary(row) }, menu: null, picker: null, selected: null, highlight: null });
   };
 
   const startQuote = (id, text) => {
@@ -596,7 +610,7 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     if (state.limit || row === undefined || row.role !== 'rais' || row.local === true || typeof row.id !== 'number') return;
     const quote = quoteOf(text);
     if (quote === '') return;
-    set({ reply: { messageId: row.id, quote, label: 'Quoting', icon: 'quote' }, menu: null, picker: null, selected: null, highlight: null });
+    set({ reply: { messageId: row.id, quote, label: 'Quoting', icon: 'quote', ...ofSummary(row) }, menu: null, picker: null, selected: null, highlight: null });
   };
 
   const cancelReply = () => state.reply !== null && set({ reply: null });
@@ -686,7 +700,7 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
 
   const openSheet = async (id) => {
     const row = rowOf(id);
-    if (row === undefined || row.role !== 'rais') return;
+    if (row === undefined || row.role !== 'rais' || row.summary === true) return;
     set({ sheet: { answerId: row.id, subtitle: titleOf(row.markdown), stage: 'loading', targets: [], chosen: null, busy: false, error: false }, menu: null, picker: null });
     await fetchTargets(row.id);
   };
@@ -923,8 +937,9 @@ function answerTools(row, state, cls) {
     el('button', { class: cls, type: 'button', 'aria-label': 'Copy', 'data-action': 'copy', 'data-id': String(row.id) }, copyIcon(copied)),
     ...(row.card === true ? [] : [action('React', 'react', 'smile', { 'aria-expanded': String(picking) })]),
     action('Reply', 'reply', 'reply'),
-    action('More', 'more', 'dots', { 'aria-expanded': String(open) }),
-    ...(open ? [moreMenu(row, state)] : []),
+    // Post to chat is all that More holds, and a summary stays with its asker.
+    ...(row.summary === true ? [] : [action('More', 'more', 'dots', { 'aria-expanded': String(open) })]),
+    ...(open && row.summary !== true ? [moreMenu(row, state)] : []),
     ...(picking ? [reactPicker(row, state)] : []),
   ];
 }
@@ -1279,10 +1294,14 @@ export async function deliverFollowUp(chat, entry, field) {
   return null;
 }
 
-/** Keeps a message that is not sent yet while the details form is open or its files go up: its text, quoted reply and answer page. */
+/**
+ * Keeps a message that is not sent yet while the details form is open or its files go up: its text, quoted reply and
+ * answer page. The words of a chat summary are never stored: a reply to one keeps only the message it names.
+ */
 function keepDraft(storage, draft) {
+  const reply = draft.reply?.summary === true ? { ...draft.reply, quote: '' } : draft.reply;
   try {
-    storage?.setItem(DRAFT_KEY, JSON.stringify(draft));
+    storage?.setItem(DRAFT_KEY, JSON.stringify({ ...draft, reply }));
   } catch {
     // Storage refuses: the message stays in this page only.
   }

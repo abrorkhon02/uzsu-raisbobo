@@ -41,6 +41,13 @@ export function summaryLine({ title, period }: SummaryAbout): string {
   return `Summary: ${truncate(title.replace(/[\p{Cc}\p{Zl}\p{Zp}]+/gu, ' ').trim(), MAX_TITLE_CHARS)}, ${period}`;
 }
 
+const LINE = /^Summary: .+, (?:no messages|\d{1,2} \p{L}+ \d{4}(?: to \d{1,2} \p{L}+ \d{4})?)$/u;
+
+/** Whether a row's text is the neutral line of a summary, or of an answer drawn from one: what still tells it once its page is gone. */
+export function isSummaryLine(text: string): boolean {
+  return text === SUMMARY_FOLLOW_UP_LINE || LINE.test(text);
+}
+
 /** The first line of a summary's own text. */
 export function summaryHeader(title: string): string {
   return `Summary of ${title.replace(/\s+/g, ' ').trim()}:`;

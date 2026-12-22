@@ -15,6 +15,7 @@ afterAll(async () => {
 });
 
 const DE_INFOCOM = -1001000000701;
+const DE_OPS = -1001000000703;
 const AMINA = TG.amina.id;
 const SUMMARY_PAGE = 'summary-page-000000001';
 const PLAIN_PAGE = 'plain-page-00000000001';
@@ -27,6 +28,7 @@ const register: AccessRegister = {
   groups: [
     { key: 'superheroes', chatId: GROUP_ID, country: 'DE', kind: 'exec', branch: 'DE', team: 'leadership' },
     { key: 'de-infocom', chatId: DE_INFOCOM, country: 'DE', kind: 'exec', branch: 'DE', team: 'infocom' },
+    { key: 'de-ops', chatId: DE_OPS, country: 'DE', kind: 'exec', branch: 'DE', team: 'operations' },
   ],
   exec: [AMINA, TG.bek.id],
   brief: [],
@@ -612,6 +614,83 @@ describe('a summary asked in a group', () => {
     expect(h.tg.textsTo(DE_INFOCOM)).toEqual([`Summary of DE InfoCom:\n\nBek paints the **${SECRET}**.`]);
     expect(h.tg.latestShown(DE_INFOCOM).buttons).toEqual([]);
     expect(pages).not.toHaveBeenCalled();
+    await expectNoTrace(h);
+  });
+
+  /** Amina asks in DE Ops about DE InfoCom; the summary goes to her private chat. */
+  async function askedInOps(w: World): Promise<ReturnType<Harness['tg']['latestShown']>> {
+    const { h } = w;
+    h.tg.setStatus(DE_OPS, AMINA, 'member');
+    h.model.script(tool('summarize_chat', { chat: 'DE InfoCom' }), text(`Bek paints the **${SECRET}**.`));
+    await h.send(groupText(TG.amina, DE_OPS, `${BOT_MENTION} what happened in DE InfoCom?`));
+    return h.tg.latestShown(AMINA);
+  }
+
+  it('goes to the private chat with the button of its page and a neutral row, and the group reads only that it was sent', async () => {
+    const w = await world();
+    const { h } = w;
+
+    const sent = await askedInOps(w);
+
+    expect(sent.html).toContain(`<b>${SECRET}</b>`);
+    expect(sent.buttons.map((button) => button.text)).toEqual(['Open full answer']);
+    const id = sent.buttons[0]!.webApp!.replace('https://rais.example.org/a/', '');
+    expect(await h.rawStore.getAnswerPage(id)).toMatchObject({ kind: 'summary', askerId: AMINA, sourceChatIds: [DE_INFOCOM] });
+    expect(await h.rawStore.getChatMessage(AMINA, sent.messageId)).toMatchObject({ text: 'Summary: DE InfoCom, 8 Nov 2026', answerPageId: id });
+    expect(h.tg.textsTo(DE_OPS)).toEqual(['I replied to you privately.']);
+    await expectNoTrace(h);
+  });
+
+  it('is in the context of the next private question and in a search, as its neutral line', async () => {
+    const w = await world();
+    const { h } = w;
+    await askedInOps(w);
+    h.model.script(text('Noted.'));
+
+    await h.send(privateText(TG.amina, 'thanks'));
+
+    expect(prompt(h, h.model.requests.length - 1)).toContain('Summary: DE InfoCom, 8 Nov 2026');
+    expect(prompt(h, h.model.requests.length - 1)).not.toContain(SECRET);
+    const found = await h.app.answerDeps.memory.recall({ id: AMINA, tier: 'exec' }, AMINA, { query: 'summary' });
+    expect(found.map((hit) => hit.text)).toEqual(['Summary: DE InfoCom, 8 Nov 2026']);
+  });
+
+  it('is followed up by a private reply to it', async () => {
+    const w = await world();
+    const { h } = w;
+    const sent = await askedInOps(w);
+    h.model.script(text(`Bek does, the ${SECRET} is his.`));
+
+    await h.send(replying('Who paints?', { message_id: sent.messageId }));
+
+    expect(prompt(h, h.model.requests.length - 1)).toContain('The earlier answer this question follows up on');
+    expect(h.tg.lastTextTo(AMINA)).toContain(`Bek does, the ${SECRET} is his.`);
+    await expectNoTrace(h);
+  });
+
+  it('goes out as plain text with no row when its page cannot be stored, and the group still reads that it was sent', async () => {
+    const w = await world();
+    const { h } = w;
+    vi.spyOn(h.app.answerDeps.store, 'createAnswerPage').mockRejectedValue(new Error('database down'));
+
+    const sent = await askedInOps(w);
+
+    expect(sent.text).toBe(`Summary of DE InfoCom:\n\nBek paints the **${SECRET}**.`);
+    expect(await h.rawStore.getChatMessage(AMINA, sent.messageId)).toBeNull();
+    expect(h.tg.textsTo(DE_OPS)).toEqual(['I replied to you privately.']);
+    await expectNoTrace(h);
+  });
+
+  it('tells the group to start a private chat when Telegram refuses the message with the page', async () => {
+    const { h } = await world();
+    h.tg.setStatus(DE_OPS, AMINA, 'member');
+    h.tg.failNext('sendMessage', 403, "Forbidden: bot can't initiate conversation with a user", AMINA);
+    h.model.script(tool('summarize_chat', { chat: 'DE InfoCom' }), text(`Bek paints the ${SECRET}.`));
+
+    await h.send(groupText(TG.amina, DE_OPS, `${BOT_MENTION} what happened in DE InfoCom?`));
+
+    expect(h.tg.textsTo(AMINA)).toEqual([]);
+    expect(h.tg.textsTo(DE_OPS)).toEqual(['Start a private chat with me first, then ask again.']);
     await expectNoTrace(h);
   });
 });

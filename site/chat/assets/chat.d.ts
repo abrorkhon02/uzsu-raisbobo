@@ -18,6 +18,8 @@ export interface ChatRow {
   reaction?: string;
   /** A confirmation card: no reaction is offered on it. */
   card?: boolean;
+  /** Text of a chat summary: it is never offered to Post to chat, nor kept in the browser's storage. */
+  summary?: boolean;
   local?: boolean;
   /** The id a question of this visit had on the page before the server gave it its own. */
   localId?: string;
@@ -85,6 +87,8 @@ export interface ChatReplyDraft {
   quote: string;
   label: string;
   icon: 'reply' | 'quote';
+  /** The quote is text of a chat summary. */
+  summary?: true;
 }
 
 export interface ChatState {

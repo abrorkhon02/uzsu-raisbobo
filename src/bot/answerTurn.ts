@@ -117,6 +117,8 @@ export interface AnswerTurnAnswer {
   markdown: string;
   /** The page holding the whole answer, when the answer is long enough for one; `markdown` is then its summary. */
   pageId?: string;
+  /** Holds the text of a chat summary, or of an answer drawn from one: it stays with its asker. */
+  ofSummary?: true;
   sources: { title: string; url: string }[];
 }
 
@@ -328,9 +330,10 @@ async function runTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: Path,
   if (reply.kind === 'model' || (reply.kind === 'summary' && reply.about !== undefined) || (reply.kind === 'fixed' && reply.record !== false)) await kept.record(answerId, shown.markdown, true);
   // Only a reply that discloses a chat's content or keys carries provenance; the fixed denial lines are ordinary replies.
   const summary = reply.kind === 'summary' && reply.targetIds.length > 0 ? { summary: { askerId: reply.askerId, targetIds: reply.targetIds, rank: reply.rank } } : {};
+  const ofSummary = 'summary' in summary || input.followUp?.kind === 'summary' ? { ofSummary: true as const } : {};
   const reaction = reply.kind === 'model' && reply.reaction !== undefined && (await storeReaction(deps, userId, questionId, reply.reaction)) ? reply.reaction : undefined;
   const askedQuestion = { ...question, ...(reaction === undefined ? {} : { reaction }) };
-  return { kind: 'answered', question: askedQuestion, answer: { id: answerId, at: answeredAt, ...shown }, rank, ...summary, ...(reply.kind === 'fixed' ? { unanswered: true as const } : {}) };
+  return { kind: 'answered', question: askedQuestion, answer: { id: answerId, at: answeredAt, ...shown, ...ofSummary }, rank, ...summary, ...(reply.kind === 'fixed' ? { unanswered: true as const } : {}) };
 }
 
 /** Stores Rais's reaction on the question's row; false when there is no row or the store failed, which costs no answer. */

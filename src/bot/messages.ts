@@ -1008,8 +1008,10 @@ interface SummaryMessage {
 }
 
 /**
- * Sends a summary to its asker's private chat as the first part of its page with the page button, re-checking the summary
- * scope on every attempt. Without a page the text goes out as one plain message and leaves no row.
+ * Sends a summary to its asker's private chat, wherever it was asked, as the first part of its page with the page button,
+ * re-checking the summary scope on every attempt. Without a page the text goes out as one plain message and leaves no row.
+ * The page belongs to the chat the question was asked in, so it closes with the asker's standing there; the row is one of
+ * the private chat, and stands alone there when the question is in a group. The caller judges the outcome.
  */
 async function sendSummary(turn: Turn, message: SummaryMessage): Promise<DeliveryResult> {
   const { ctx, options, placement, asker } = turn;
@@ -1032,7 +1034,7 @@ async function sendSummary(turn: Turn, message: SummaryMessage): Promise<Deliver
             question: turn.text,
             link: (id) => pageLink({ origin: pages.origin, shortName: pages.shortName, botUsername: ctx.me.username, id, isPrivate: true }),
           },
-    row: keepRow(turn),
+    row: turn.isPrivate ? keepRow(turn) : { chatId: asker.id, threadId: null, chatTitle: null, replyTo: null, askerId: asker.id },
   });
   const page = kept.page;
   const result = await options.delivery.deliver({
@@ -1049,10 +1051,9 @@ async function sendSummary(turn: Turn, message: SummaryMessage): Promise<Deliver
             links,
             paged: { summary: message.header === undefined ? page.summary : `${message.header}\n\n${page.summary}`, button: page.button },
           },
-    placement: placementOf(turn),
+    placement: turn.isPrivate ? placementOf(turn) : {},
   });
   if (result.button.state === 'sent') storeRow(turn, kept.record(result.button.messageId, '', true));
-  rethrow(result);
   return result;
 }
 
@@ -1069,6 +1070,7 @@ async function sendSummaryAnswer(turn: Turn, followed: FollowUpContext, text: st
     links,
     sources,
   });
+  rethrow(result);
   return result.state === 'complete';
 }
 
@@ -1076,17 +1078,20 @@ async function sendSummaryAnswer(turn: Turn, followed: FollowUpContext, text: st
  * Sends a chat summary, or a line about one, through the delivery authority with its provenance: a summary or a list of
  * keys goes under a summary audience, which re-checks the asker's standing and summary scope on every attempt; a line that
  * discloses no chat goes to the origin or to the asker privately. A private send is announced in the asking group only
- * once Telegram confirmed it. A stopped delivery says nothing. A summary asked in the private chat goes out with its page
- * (`sendSummary`); the text of a summary is never kept in chat memory.
+ * once Telegram confirmed it. A stopped delivery says nothing. A summary that goes to the private chat goes out with its
+ * page (`sendSummary`); one shown in the group it is about is plain text and leaves no row anywhere. The text of a summary
+ * is never kept in chat memory.
  */
 async function summarySender(turn: Turn, reply: SummaryReply): Promise<void> {
   const { options } = turn;
   const here = reply.placement === 'here';
-  if (turn.isPrivate && here && reply.about !== undefined) {
+  const { about } = reply;
+  const paged = about !== undefined && (turn.isPrivate || !here);
+  const send = (): Promise<DeliveryResult> => {
+    if (!paged) return options.delivery.deliver(request());
     const links = unaskedPolicy(withBotUsername(options.linkTargets, turn.ctx.me.username));
-    await sendSummary(turn, { markdown: reply.text, plain: reply.text, keep: { line: summaryLine(reply.about), sourceChatIds: reply.targetIds }, links, sources: [] });
-    return;
-  }
+    return sendSummary(turn, { markdown: reply.text, plain: reply.text, keep: { line: summaryLine(about), sourceChatIds: reply.targetIds }, links, sources: [] });
+  };
   const request = (): DeliveryRequest => {
     const placement = here ? placementOf(turn) : {};
     if (reply.targetIds.length > 0) {
@@ -1095,7 +1100,7 @@ async function summarySender(turn: Turn, reply: SummaryReply): Promise<void> {
     const audience = here ? audienceOf(turn) : ({ kind: 'private', userId: reply.askerId, rank: reply.rank } satisfies PrivateAudience);
     return { audience, payload: { kind: 'text', text: reply.text }, placement };
   };
-  const result = await options.delivery.deliver(request());
+  const result = await send();
   if (here) {
     for (const { messageId } of result.acknowledged) if (!turn.isPrivate) options.answers?.add(turn.placement.chatId, messageId);
     rethrow(result);
