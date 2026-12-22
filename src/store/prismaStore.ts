@@ -923,12 +923,10 @@ export class PrismaStore extends PrismaReminderStore implements Store {
   restoreConversation(userId: number, id: string, deletedAfter: Date): Promise<boolean> {
     return this.prisma.$transaction(async (tx) => {
       // Held until the commit, so a delete of the chat above comes wholly before this and is seen, or after it and takes the thread.
-      const above = await tx.$queryRaw<{ deleted: boolean }[]>`
-        SELECT a."deleted_at" IS NOT NULL AS "deleted" FROM "conversations" a
-        WHERE a."user_id" = ${BigInt(userId)} AND a."id" IN (
+      const above = await holdInOrder(tx, Prisma.sql`
+        SELECT a."id" FROM "conversations" a WHERE a."user_id" = ${BigInt(userId)} AND a."id" IN (
           SELECT c."parent_conversation_id" FROM "conversations" c WHERE c."id" = ${id}::uuid
-          UNION ALL SELECT p."conversation_id" FROM "conversations" c JOIN "answer_pages" p ON p."id" = c."origin_page_id" WHERE c."id" = ${id}::uuid)
-        ORDER BY a."id" FOR SHARE`;
+          UNION ALL SELECT p."conversation_id" FROM "conversations" c JOIN "answer_pages" p ON p."id" = c."origin_page_id" WHERE c."id" = ${id}::uuid)`);
       if (above.some((row) => row.deleted)) return false;
       // Locked before their messages are read: a question withdrawn meanwhile leaves its conversation empty, which stays deleted.
       const taken = Prisma.sql`"user_id" = ${BigInt(userId)} AND "deleted_with" = ${id}::uuid AND "deleted_at" > ${deletedAfter}`;
@@ -2259,10 +2257,12 @@ async function deletePages(tx: Prisma.TransactionClient, which: Prisma.Sql, now:
 
 // Locks of conversations. A turn holds its turn lock (KeyedLock, in this process) before any row lock; a delete, a
 // restore, a removal and a purge take row locks only, so they never wait for a running turn, whose late rows are refused
-// instead. Row locks go from a conversation to the threads under it, level by level and by id within a level
-// (`downThreads`), then to messages, then to pages; the purge skips a conversation that is locked and takes it on its
-// next run. In the main chat a removal holds its question, the answers and their pages instead, before it looks for the
-// threads under them.
+// instead. A transaction that locks more than one conversation locks each one after every other above it that it locks
+// too, and by id where neither is above the other; then messages, then pages. A thread can have two conversations right
+// above it, the one it names and the one its page was made in, which may be a thread under the first. `downThreads` keeps
+// this order for a delete, a removal and a restore, `holdInOrder` for what a new or restored thread starts from. The
+// purge locks by id, but skips a conversation that is locked and takes it on its next run, so it never waits for one. In
+// the main chat a removal holds its question, the answers and their pages instead, before it looks for the threads under them.
 
 /** Holds the person's standing conversation until the commit; false when there is none. */
 async function lockConversation(tx: Prisma.TransactionClient, userId: number, id: string): Promise<boolean> {
@@ -2290,6 +2290,21 @@ async function pageIn(db: Prisma.TransactionClient, userId: number, pageId: stri
   return page !== undefined && pageBelongsTo(conversationId, page.conversation_id, () => chatOfPage(db, userId, pageId));
 }
 
+/** Holds the conversations `ids` selects until the commit, each after those above it, against a delete; whether each is deleted. */
+function holdInOrder(tx: Prisma.TransactionClient, ids: Prisma.Sql): Promise<{ id: string; deleted: boolean }[]> {
+  // Whatever is above a conversation has fewer above itself, so the count puts it first.
+  return tx.$queryRaw`
+    WITH RECURSIVE "up" ("held", "over") AS (
+      SELECT "id", "id" FROM "conversations" WHERE "id" IN (${ids})
+      UNION
+      SELECT up."held", o."over" FROM "up" JOIN "conversations" c ON c."id" = up."over"
+        CROSS JOIN LATERAL (SELECT c."parent_conversation_id" UNION ALL SELECT p."conversation_id" FROM "answer_pages" p WHERE p."id" = c."origin_page_id") o ("over")
+      WHERE o."over" IS NOT NULL)
+    SELECT a."id", a."deleted_at" IS NOT NULL AS "deleted" FROM "conversations" a
+      JOIN (SELECT "held", count(*) AS "above" FROM "up" GROUP BY "held") n ON n."held" = a."id"
+    ORDER BY n."above", a."id" FOR SHARE OF a`;
+}
+
 /**
  * Whether what a conversation starts from still stands, held until the commit: the conversation above it, those its page
  * and its answer were made in, then the answer and the page. A delete or a removal comes wholly before this and is seen,
@@ -2299,13 +2314,10 @@ async function pageIn(db: Prisma.TransactionClient, userId: number, pageId: stri
  */
 async function holdOrigin(tx: Prisma.TransactionClient, { userId, originPageId, originMessageId, parentConversationId }: NewConversation): Promise<boolean> {
   if (parentConversationId === null && originPageId === null && originMessageId === null) return true;
-  const above = await tx.$queryRaw<{ id: string; deleted: boolean }[]>`
-    SELECT a."id", a."deleted_at" IS NOT NULL AS "deleted" FROM "conversations" a
-    WHERE a."id" IN (
-      SELECT ${parentConversationId}::uuid
-      UNION ALL SELECT p."conversation_id" FROM "answer_pages" p WHERE p."id" = ${originPageId}
-      UNION ALL SELECT m."conversation_id" FROM "chat_messages" m WHERE m."chat_id" = ${BigInt(userId)} AND m."message_id" = ${originMessageId}::integer)
-    ORDER BY a."id" FOR SHARE`;
+  const above = await holdInOrder(tx, Prisma.sql`
+    SELECT ${parentConversationId}::uuid
+    UNION ALL SELECT p."conversation_id" FROM "answer_pages" p WHERE p."id" = ${originPageId}
+    UNION ALL SELECT m."conversation_id" FROM "chat_messages" m WHERE m."chat_id" = ${BigInt(userId)} AND m."message_id" = ${originMessageId}::integer`);
   if (above.some((row) => row.deleted) || (parentConversationId !== null && !above.some((row) => row.id === parentConversationId))) return false;
   if (originMessageId !== null) {
     const answer = await tx.$queryRaw<unknown[]>`
@@ -2319,20 +2331,23 @@ async function holdOrigin(tx: Prisma.TransactionClient, { userId, originPageId, 
 
 /**
  * Walks from these conversations of the person down to the threads under them, started in one of them or from a page of
- * its answers, as far as `which` holds. `take` locks one level by id and returns the ids it took; everything that locks
- * conversations with their threads goes this way, so no two of them wait for each other. All ids taken.
+ * its answers, as far as `which` holds. `take` locks one level by id and returns the ids it took. A thread waits for the
+ * level after the last conversation above it that is still to come. All ids taken.
  */
 async function downThreads(tx: Prisma.TransactionClient, userId: number, roots: readonly string[], which: Prisma.Sql, take: (level: string[]) => Promise<{ id: string }[]>): Promise<string[]> {
   const taken: string[] = [];
   let level = [...roots];
   while (level.length > 0) {
-    const ids = (await take(level)).map((row) => row.id);
-    taken.push(...ids);
+    taken.push(...(await take(level)).map((row) => row.id));
     // Read after the lock above: a thread stored just before it is found, and none is stored under a deleted one.
     const below = await tx.$queryRaw<{ id: string }[]>`
-      SELECT "id" FROM "conversations"
-      WHERE "user_id" = ${BigInt(userId)} AND "id" <> ALL(${taken}::uuid[]) AND ${which}
-        AND ("parent_conversation_id" = ANY(${ids}::uuid[]) OR "origin_page_id" IN (SELECT "id" FROM "answer_pages" WHERE "conversation_id" = ANY(${ids}::uuid[])))`;
+      WITH RECURSIVE "under" ("over", "depth") AS (
+        SELECT unnest(${taken}::uuid[]), 0
+        UNION
+        SELECT "id", "depth" + 1 FROM "under" JOIN "conversations"
+          ON "parent_conversation_id" = "over" OR "origin_page_id" IN (SELECT p."id" FROM "answer_pages" p WHERE p."conversation_id" = "over")
+        WHERE "user_id" = ${BigInt(userId)} AND "id" <> ALL(${taken}::uuid[]) AND ${which})
+      SELECT "over" AS "id" FROM "under" GROUP BY "over" HAVING max("depth") = 1`;
     level = below.map((row) => row.id);
   }
   return taken;
