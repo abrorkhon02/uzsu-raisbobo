@@ -1,7 +1,9 @@
+import type Anthropic from '@anthropic-ai/sdk';
 import { notionPageIdFromLink } from '../notion/link';
 import { safeUrl } from '../reminders/html';
 import { truncate } from '../text';
 import { DETAILS_MARKER, hasOpenFence, isClosingFence, isOpeningFence } from './html';
+import { siteAddress, turnLinkSet } from './links';
 
 /** The summary of an answer and, when there is more to say, its details; both still Markdown. */
 export interface AnswerParts {
@@ -115,6 +117,8 @@ export interface AnswerSource {
   pageId?: string;
   /** The page's country, DE or UK; set only when more than one workspace is configured, and then shown before the title. */
   workspace?: string;
+  /** A web search result; listed only under a text that shows no link (`listedSources`). */
+  web?: true;
 }
 
 export const MAX_SOURCES = 3;
@@ -122,12 +126,15 @@ export const MAX_SOURCES = 3;
 export const MAX_SOURCE_BUTTON_CHARS = 30;
 
 /**
- * The pages the knowledge tools returned during one answer. Pages opened with
- * get_knowledge_page win; the top search hits count only when no page was opened.
+ * The pages the knowledge tools returned during one answer, and its web search results. When the answer names the ones it
+ * used, only those count. Otherwise pages opened with get_knowledge_page win, the top search hits count only when no page
+ * was opened, and a web result counts when the answer cites it.
  */
 export class SourceCollector {
   private readonly opened = new Map<string, AnswerSource>();
   private readonly hits = new Map<string, AnswerSource>();
+  private readonly web = new Map<string, AnswerSource>();
+  private readonly cited = new Map<string, AnswerSource>();
 
   /** `labelled`: the sources carry their workspace, because more than one is configured. */
   constructor(private readonly labelled = false) {}
@@ -164,10 +171,48 @@ export class SourceCollector {
     into.set(url, { title, url, ...(pageId === undefined ? {} : { pageId }), ...(label === undefined ? {} : { workspace: label }) });
   }
 
-  sources(): AnswerSource[] {
-    return [...(this.opened.size > 0 ? this.opened : this.hits).values()].slice(0, MAX_SOURCES);
+  /** Notes the web search results of one model response, and those its text cites. */
+  noteWeb(content: readonly Anthropic.ContentBlock[]): void {
+    const add = (into: Map<string, AnswerSource>, url: string, title: string | null): void => {
+      if (/^https?:\/\//.test(url) && URL.canParse(url) && !into.has(url)) into.set(url, { title: title ?? '', url, web: true });
+    };
+    for (const block of content) {
+      if (block.type === 'web_search_tool_result' && Array.isArray(block.content)) for (const result of block.content) add(this.web, result.url, result.title);
+      if (block.type === 'text') for (const citation of block.citations ?? []) if (citation.type === 'web_search_result_location') add(this.cited, citation.url, citation.title);
+    }
+  }
+
+  /**
+   * The sources of the answer, knowledge pages first, each kind at most MAX_SOURCES. `used` holds the page ids and
+   * addresses the answer named, a bare host standing for one address of its site (`siteAddress`); a list that names none
+   * of the given sources counts as no list.
+   */
+  sources(used?: readonly string[]): AnswerSource[] {
+    const pages = new Map([...this.opened, ...this.hits]);
+    const web = new Map([...this.web, ...this.cited]);
+    if (used !== undefined) {
+      const wanted = new Set(used.map((ref) => sourceKey((BARE_HOST.test(ref) ? siteAddress(ref, [this.cited.keys(), web.keys()]) : null) ?? ref)));
+      const named = [...pages.values(), ...web.values()].filter(({ url, pageId }) => wanted.has(sourceKey(url)) || (pageId !== undefined && wanted.has(sourceKey(pageId))));
+      if (named.length > 0 || used.length === 0) return capped(named.filter((source) => source.web !== true), named.filter((source) => source.web === true));
+    }
+    return capped([...(this.opened.size > 0 ? this.opened : this.hits).values()], [...this.cited.values()]);
+  }
+
+  /** The addresses the answer points to, for the link rule (`LinkPolicy.pointedUrls`): those it named, then those it cites. */
+  pointed(used: readonly string[] = []): string[][] {
+    const refs = new Set(used.map(sourceKey));
+    const results = [...this.web.keys(), ...this.cited.keys()].filter((url) => refs.has(sourceKey(url)));
+    return [[...turnLinkSet([...used, ...results])], [...turnLinkSet(this.cited.keys())]];
   }
 }
+
+/** A host written alone, as the answer may name a web result. */
+const BARE_HOST = /^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/i;
+
+const capped = (pages: readonly AnswerSource[], web: readonly AnswerSource[]): AnswerSource[] => [...pages.slice(0, MAX_SOURCES), ...web.slice(0, MAX_SOURCES)];
+
+/** A page id or an address as the model may write it: a page id with or without its dashes, an address with or without its last slash. */
+const sourceKey = (ref: string): string => (/^[0-9a-f-]{32,36}$/i.test(ref) ? ref.replaceAll('-', '').toLowerCase() : ref.replace(/\/$/, ''));
 
 /** One URL button of the sources keyboard. */
 export interface SourceButton {
@@ -176,8 +221,19 @@ export interface SourceButton {
 }
 
 /**
- * The source buttons under an answer: one per source, its page title with the
- * DE/UK prefix when present, cut to about 30 characters, and its https URL. A
+ * How a source is named wherever sources are listed: a Notion page by its title, with the DE/UK prefix when present, and
+ * anything else by its host first, since a web page chooses its own title and could call itself one of ours.
+ */
+export function sourceLabel({ title, url, pageId, workspace }: AnswerSource): string {
+  const name = title.replace(/[\p{Cc}\p{Cf}]/gu, ' ').replace(/\s+/g, ' ').trim();
+  const host = new URL(url).hostname.replace(/^www\./, '');
+  if (pageId === undefined) return name === '' ? host : `${host}: ${name}`;
+  return `${workspace === undefined ? '' : `${workspace} · `}${name || host}`;
+}
+
+/**
+ * The source buttons under an answer: one per source, its label (`sourceLabel`)
+ * cut to about 30 characters, and its https URL. A
  * source without a safe URL is dropped; at most MAX_SOURCES buttons.
  */
 export function sourceButtons(sources: readonly AnswerSource[]): SourceButton[] {
@@ -186,9 +242,7 @@ export function sourceButtons(sources: readonly AnswerSource[]): SourceButton[] 
     if (buttons.length >= MAX_SOURCES) break;
     const url = safeUrl(source.url);
     if (url === null) continue;
-    const title = source.title.replace(/[\p{Cc}\p{Cf}]/gu, ' ').replace(/\s+/g, ' ').trim();
-    const country = source.workspace === undefined ? '' : `${source.workspace} · `;
-    buttons.push({ text: truncate(`${country}${title || url}`, MAX_SOURCE_BUTTON_CHARS), url });
+    buttons.push({ text: truncate(sourceLabel(source), MAX_SOURCE_BUTTON_CHARS), url });
   }
   return buttons;
 }

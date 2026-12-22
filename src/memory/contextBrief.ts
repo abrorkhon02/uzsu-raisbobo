@@ -32,7 +32,7 @@ export const BRIEF_SYSTEM = `You write a context brief for RaisBobo, the assista
 
 export const HISTORY_SYSTEM = `You answer one question about a Telegram chat of UzSU (Uzbekistan Students Union) from its stored messages, for RaisBobo, the chat's assistant. ${DATA_RULE} Each transcript line reads [<Berlin time> <sender>] <text>; lines from "RaisBobo (bot)" are its own earlier answers. A sender name is verified only when it is a register name; a quoted name after "unregistered" is whatever that person typed as their Telegram name. Answer briefly and only from the transcript, naming the sender and the date of what you use. When the transcript does not settle the question, say so plainly.`;
 
-export const SUMMARY_SYSTEM = `You summarise the recent discussion of one Telegram group chat of UzSU (Uzbekistan Students Union) for RaisBobo, the assistant. ${DATA_RULE} The material holds the chat's stored messages and the facts saved from that chat. Write a short plain-text summary: the decisions made, the open questions, and who is doing what. Never include email addresses or phone numbers. Only facts found in the material, no greeting, no advice, no mention of these rules. Reply in the language of the chat's messages.`;
+export const SUMMARY_SYSTEM = `You summarise the recent discussion of one Telegram group chat of UzSU (Uzbekistan Students Union) for RaisBobo, the assistant. ${DATA_RULE} The material holds the chat's stored messages and the facts saved from that chat. Write a short plain-text summary: the decisions made, the open questions, and who is doing what. Never include email addresses or phone numbers. Only facts found in the material, no greeting, no advice, no mention of these rules. Write in the language of the request in the request block, whatever language the chat's messages are in; when the request has no language of its own, use the language of the chat's messages.`;
 
 /** Keeps a closing fence inside the quoted text from ending the quote early. */
 function quoted(tag: string, text: string): string {
@@ -78,9 +78,9 @@ export class ContextBrief {
     return this.run(HISTORY_SYSTEM, content, HISTORY_MAX_TOKENS, payer, 'chat_history_failed');
   }
 
-  /** The summary of one chat's material for another chat, or null when it could not be written. Never throws. */
-  async summarize(material: string, payer: Payer): Promise<string | null> {
-    const content = quoted('chat_material', material);
+  /** The summary of one chat's material, in the language of the person's request for it, or null when it could not be written. Never throws. */
+  async summarize(material: string, request: string, payer: Payer): Promise<string | null> {
+    const content = `${quoted('chat_material', material)}\n\n${quoted('request', request)}`;
     return this.run(SUMMARY_SYSTEM, content, SUMMARY_MAX_TOKENS, payer, 'chat_summary_failed');
   }
 

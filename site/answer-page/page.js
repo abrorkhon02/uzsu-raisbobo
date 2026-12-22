@@ -2,7 +2,7 @@
 // (the shared Markdown module) and mounted with createElement, createElementNS, setAttribute and
 // createTextNode only: answer text is never handed to an HTML parser, so it cannot become markup.
 
-import { hostOf, mount as mountTree, parseInline, readBlocks, textOf } from './markdown.js?v=363430f8be31';
+import { hostOf, link, mount as mountTree, parseInline, readBlocks, textOf } from './markdown.js?v=363430f8be31';
 import { FOLLOWUP_KEY, followUpEntry, takeFromChat } from './handoff.js?v=3732c1d73aec';
 
 export { FOLLOWUP_KEY, FROM_CHAT_KEY, followUpEntry, takeFromChat } from './handoff.js?v=3732c1d73aec';
@@ -125,6 +125,15 @@ const REMOVED = () =>
 const FAILED = () =>
   centered('⚠️', 'Couldn’t load this answer', [{ tag: 'button', attrs: { type: 'button', class: 'btn' }, children: ['Try again'] }]);
 
+/** The sources under the answer, as the chat's source row shows them: `title` is the label the server made. */
+function sourceRow(sources) {
+  if (!Array.isArray(sources)) return null;
+  const links = sources
+    .filter((source) => typeof source?.url === 'string' && typeof source.title === 'string' && URL.canParse(source.url) && new URL(source.url).protocol === 'https:')
+    .map((source) => link(source.url, [source.title]));
+  return links.length === 0 ? null : { tag: 'div', attrs: { class: 'src' }, children: links };
+}
+
 /** The tree of the answer screen: the title, the date, the cards and the footer saying how long the answer is kept. */
 export function answerTree(answer, locale, timeZone) {
   const tree = [
@@ -132,6 +141,8 @@ export function answerTree(answer, locale, timeZone) {
     { tag: 'p', attrs: { class: 'by' }, children: [{ tag: 'time', attrs: { datetime: answer.createdAt }, children: [formatDate(answer.createdAt, locale, timeZone, false)] }] },
     ...parse(answer.markdown),
   ];
+  const sources = sourceRow(answer.sources);
+  if (sources !== null) tree.push(sources);
   const keptUntil = formatDate(answer.removeAt, locale, timeZone, true);
   if (keptUntil !== '') {
     tree.push({
