@@ -328,6 +328,16 @@ server {
         proxy_pass http://127.0.0.1:3390;
         proxy_read_timeout 120s;
     }
+    location = /api/chat/upload {
+        limit_except POST { deny all; }
+        client_max_body_size 21m;
+        proxy_request_buffering off;
+        proxy_http_version 1.1;
+        client_body_timeout 60s;
+        proxy_send_timeout 60s;
+        proxy_read_timeout 60s;
+        proxy_pass http://127.0.0.1:3390;
+    }
     location /api/details/ {
         limit_except POST { deny all; }
         client_max_body_size 16k;
@@ -351,7 +361,7 @@ server {
 }
 ```
 
-The answer pages, the Mini App chat and the details form post their Telegram sign-in to `/api/answers/`, `/api/chat/` and `/api/details/`; nothing else accepts a POST. `/api/chat/send` waits for the model, so it alone gets 120 seconds. The bot keys its request limit on `X-Real-IP`, which nginx sets from the connecting address and overwrites whatever the client sent.
+The answer pages, the Mini App chat and the details form post their Telegram sign-in to `/api/answers/`, `/api/chat/` and `/api/details/`; nothing else accepts a POST. `/api/chat/send` waits for the model, so it alone gets 120 seconds. `/api/chat/upload` takes one file of up to 20 MB, so it alone gets a larger body limit; unbuffered, the bot refuses a file on its headers before the file has arrived and nginx writes no copy to disk. The 60 seconds are the longest pause between two reads, for a phone on a slow connection; the bot ends an upload after five minutes in all. The bot keys its request limit on `X-Real-IP`, which nginx sets from the connecting address and overwrites whatever the client sent.
 
 ### Mini App registration
 
@@ -431,6 +441,12 @@ Then restart (section 3) and check that the request reaches the bot. The answer 
 
 ```sh
 curl -si -X POST -H 'content-type: application/json' -d '{}' https://rais.studentsunion.uz/api/details/get
+```
+
+Before the restart of a release that brings files in the web chat, nginx must have the `location = /api/chat/upload` block of the same section. Without it every file over 16 KB is refused by nginx with an HTML `413`. After the reload and the restart, this answers the API's JSON `403`:
+
+```sh
+head -c 100000 /dev/zero | curl -si -X POST -H 'content-type: application/octet-stream' --data-binary @- https://rais.studentsunion.uz/api/chat/upload
 ```
 
 `npm ci` keeps the dev dependencies, because the build needs TypeScript and `migrate deploy` needs the Prisma CLI.

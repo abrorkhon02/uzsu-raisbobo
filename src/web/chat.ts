@@ -2,12 +2,15 @@ import { TIER_RANK, type Tier } from '../access';
 import { answerTurn, type AnswerTurnDeps, type AnswerTurnResult, type FollowUpContext, type SlotClaim } from '../bot/answerTurn';
 import { keepAnswer } from '../bot/keepAnswer';
 import type { AnswerDelivery } from '../bot/answerDelivery';
+import type { FileRefusal } from '../bot/attachments';
+import { BURST_MAX_FILES } from '../bot/bursts';
 import { DETAILS_MARKER } from '../format/html';
 import { unaskedPolicy, withBotUsername } from '../format/links';
 import { isReaction } from '../format/reactions';
 import { isPageId, pageExpired, pageLink } from '../pages/answerPages';
 import { openAnswerPage } from '../pages/pageAccess';
 import type { AnswerPage, AnswerRank, ChatReplyRef, ChatRowCursor } from '../store/types';
+import { uploadCall, WaitingFiles, type HeldFiles, type UploadInput, type UploadOutcome } from './files';
 
 /** What the web chat routes need; without it they answer 404. */
 export interface ChatDeps {
@@ -20,13 +23,15 @@ export interface ChatDeps {
   now?: () => Date;
 }
 
-export type ChatAction = 'send' | 'history' | 'targets' | 'post' | 'react';
+export type ChatAction = 'send' | 'history' | 'targets' | 'post' | 'react' | 'unload';
 
-/** The result of one chat call: a body to send, a refusal that answers the one 403 body, the details form that comes first, a request over a limit, or a malformed request. */
-export type ChatOutcome = { kind: 'ok'; body: unknown; count?: number } | { kind: 'partial'; count: number } | { kind: 'refused' } | { kind: 'details' } | { kind: 'limited' } | { kind: 'bad_request' };
+/** The result of one chat call: a body to send, a refusal that answers the one 403 body, the details form that comes first, a request over a limit, files that are no longer waiting, files refused, or a malformed request. */
+export type ChatOutcome = { kind: 'ok'; body: unknown; count?: number } | { kind: 'partial'; count: number } | { kind: 'refused' } | { kind: 'details' } | { kind: 'limited' } | { kind: 'files_gone' } | { kind: 'file_refused'; refusal: FileRefusal } | { kind: 'bad_request' };
 
 export interface ChatApi {
   handle(action: ChatAction, userId: number, body: Record<string, unknown>): Promise<ChatOutcome>;
+  /** Takes one file for a later send of the same person. */
+  upload(userId: number, input: UploadInput): Promise<UploadOutcome>;
 }
 
 export const MAX_TEXT_CHARS = 4000;
@@ -42,6 +47,8 @@ const MAX_MESSAGE_ID = 2147483646;
 export const POST_LIMIT = 10;
 /** Reactions one person may set or remove within LIMIT_WINDOW_MS. */
 export const REACT_LIMIT = 60;
+/** Files one person may upload within LIMIT_WINDOW_MS, refused ones included. */
+export const UPLOAD_LIMIT = 30;
 const LIMIT_WINDOW_MS = 10 * 60 * 1000;
 
 interface ReplayEntry {
@@ -77,6 +84,13 @@ function sameReply(one: ChatReplyRef | undefined, two: ChatReplyRef | undefined)
   return one === two || (one !== undefined && two !== undefined && one.messageId === two.messageId && one.quote === two.quote);
 }
 
+/** The ids of a send's files, none when the field is missing; null when it is malformed. */
+function parseFiles(value: unknown): string[] | null {
+  if (value === undefined) return [];
+  if (!Array.isArray(value) || value.length > BURST_MAX_FILES || !value.every((id) => typeof id === 'string')) return null;
+  return new Set(value).size === value.length ? value : null;
+}
+
 /** Whether someone holding `now` may see again an answer given at `rank`. */
 const holds = (now: Tier['kind'], rank: AnswerRank): boolean => TIER_RANK[now] >= TIER_RANK[rank];
 
@@ -104,6 +118,7 @@ function perPerson(limit: number): (userId: number, at: number) => boolean {
  * that fresh read, before any failure of the turn is reported. A send takes at most one daily request slot, whatever
  * its retries. A send that names a page it follows up on checks the page's own access rule fresh on every call, replays
  * included, and hands the page's question and Markdown to the model as context; the stored question stays the typed text.
+ * Uploaded files wait in memory for the send that names them and leave when it is answered; a replay needs none.
  */
 export function createChatApi(deps: ChatDeps): ChatApi {
   const { answer } = deps;
@@ -111,6 +126,8 @@ export function createChatApi(deps: ChatDeps): ChatApi {
   const replays = new Map<string, ReplayEntry>();
   const mayPost = perPerson(POST_LIMIT);
   const mayReact = perPerson(REACT_LIMIT);
+  const mayUpload = perPerson(UPLOAD_LIMIT);
+  const waiting = new WaitingFiles(() => now().getTime());
 
   const prune = (at: number): void => {
     for (const [key, entry] of replays) {
@@ -138,8 +155,9 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     pageId: string | undefined,
     followUp: FollowUpContext | undefined,
     reply: ChatReplyRef | undefined,
+    held: HeldFiles,
   ): Promise<AnswerTurnResult> => {
-    const sent = answerTurn(answer, { userId, senderName: '', text, claim, ...(followUp === undefined ? {} : { followUp }), ...(reply === undefined ? {} : { reply }) });
+    const sent = answerTurn(answer, { userId, senderName: '', text, claim, files: held.files, ...(followUp === undefined ? {} : { followUp }), ...(reply === undefined ? {} : { reply }) });
     const entry: ReplayEntry = { at: now().getTime(), claim, sent, pageId, reply };
     // Deleted first so the entry moves to the newest position, which the pruning relies on.
     replays.delete(key);
@@ -148,9 +166,16 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     const release = (): void => {
       if (replays.get(key) === entry) entry.sent = undefined;
     };
-    sent.then((outcome) => {
-      if (outcome.kind === 'refused' || outcome.kind === 'details' || outcome.kind === 'failed') release();
-    }, release);
+    sent.then(
+      (outcome) => {
+        if (outcome.kind === 'refused' || outcome.kind === 'details' || outcome.kind === 'failed' || outcome.kind === 'file_refused') release();
+        held.release(outcome.kind === 'answered' && outcome.unanswered !== true);
+      },
+      () => {
+        release();
+        held.release(false);
+      },
+    );
     return sent;
   };
 
@@ -160,8 +185,10 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     if (pageId !== undefined && (typeof pageId !== 'string' || !isPageId(pageId))) return { kind: 'bad_request' };
     const reply = parseReply(body.reply);
     if (reply === null) return { kind: 'bad_request' };
+    const fileIds = parseFiles(body.files);
+    if (fileIds === null || (fileIds.length > 0 && pageId !== undefined)) return { kind: 'bad_request' };
     const question = text.trim();
-    if (question.length === 0 || question.length > MAX_TEXT_CHARS) return { kind: 'bad_request' };
+    if ((question.length === 0 && fileIds.length === 0) || question.length > MAX_TEXT_CHARS) return { kind: 'bad_request' };
     // A follow-up names the answer page it continues: the page's own access rule decides, fresh on every send, replays included.
     let followUp: FollowUpContext | undefined;
     if (pageId !== undefined) {
@@ -179,9 +206,11 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     const replayed = current?.sent;
     // A replay is checked at entry like a new send, before it waits on the turn it repeats.
     if (replayed !== undefined && (await answer.access.tier(userId, { fresh: true })).kind === 'none') return { kind: 'refused' };
+    const held = replayed === undefined ? waiting.hold(userId, fileIds) : null;
+    if (replayed === undefined && held === null) return (await answer.access.tier(userId, { fresh: true })).kind === 'none' ? { kind: 'refused' } : { kind: 'files_gone' };
     let result: AnswerTurnResult;
     try {
-      result = await (replayed ?? runSend(key, userId, question, current?.claim ?? { counted: false }, pageId, followUp, reply));
+      result = await (replayed ?? runSend(key, userId, question, current?.claim ?? { counted: false }, pageId, followUp, reply, held!));
     } catch (error) {
       // A caller who lost access gets the refusal, not the server error of the turn that failed on the way.
       if ((await answer.access.tier(userId, { fresh: true })).kind === 'none') return { kind: 'refused' };
@@ -206,6 +235,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     // The refusal above is decided first: a turn that failed is a server error only for a caller who still holds its rank.
     if (result.kind === 'failed') throw result.error;
     if (result.kind === 'details') return { kind: 'details' };
+    if (result.kind === 'file_refused') return { kind: 'file_refused', refusal: result.refusal };
     // Over the daily cap: nothing was stored, so there is no question to show, only the limit.
     if (result.kind === 'limit') return { kind: 'ok', body: { answer: null, notice: 'limit' } };
     const answerRow = result.answer;
@@ -224,6 +254,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
                 ...(answerRow.sources.length === 0 ? {} : { sources: answerRow.sources }),
               },
         ...(result.notice === undefined ? {} : { notice: result.notice }),
+        ...(result.unanswered === true && fileIds.length > 0 ? { filesKept: true } : {}),
       },
     };
   };
@@ -393,7 +424,13 @@ export function createChatApi(deps: ChatDeps): ChatApi {
   };
 
   return {
-    handle(action, userId, body) {
+    upload: (userId, input) => uploadCall({ access: answer.access, details: answer.details, waiting, mayUpload: () => mayUpload(userId, now().getTime()) }, userId, input),
+    async handle(action, userId, body) {
+      if (action === 'unload') {
+        if (typeof body.fileId !== 'string') return { kind: 'bad_request' };
+        waiting.remove(userId, body.fileId);
+        return { kind: 'ok', body: { state: 'unloaded' } };
+      }
       if (action === 'send') return send(userId, body);
       if (action === 'history') return history(userId, body);
       if (action === 'post') return post(userId, body);

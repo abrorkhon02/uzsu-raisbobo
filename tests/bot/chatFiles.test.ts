@@ -1,0 +1,571 @@
+import { request as httpRequest } from 'node:http';
+import { connect } from 'node:net';
+import { Readable } from 'node:stream';
+import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
+import type { AccessRegister } from '../../src/accessRegister';
+import { createChatApi } from '../../src/web/chat';
+import type { Raw } from '../helpers/answerPageWeb';
+import { post, signed, startChatServer, TOKEN, type ChatServerOptions, type Started } from '../helpers/chatWeb';
+import { text } from '../helpers/fakeModel';
+import { GROUP_ID, testPrisma, TG, usingPrisma } from '../helpers/harness';
+
+afterAll(async () => {
+  if (usingPrisma()) await testPrisma().$disconnect();
+});
+
+const MEMBERS = -1001000000400;
+const register: AccessRegister = {
+  on: true,
+  groups: [
+    { key: 'superheroes', chatId: GROUP_ID, country: 'DE', kind: 'exec' },
+    { key: 'de-members', chatId: MEMBERS, country: 'DE', kind: 'members' },
+  ],
+  exec: [TG.amina.id, TG.bek.id],
+  brief: [],
+  mail: new Map(),
+  owner: TG.amina.id,
+  members: { dailyRequests: 2, maxAnswerTokens: 400 },
+};
+
+const EXEC = TG.bek.id;
+const MEMBER = TG.stranger.id;
+/** Plain members with no other role in the tests. */
+const CROWD = [9101, 9102, 9103, 9104];
+const OUTSIDER = 9199;
+
+const MB = 1024 * 1024;
+const MINUTE = 60_000;
+const PNG = Buffer.from('\x89PNG\r\n\x1a\n first picture', 'latin1');
+const JPEG = Buffer.from('\xff\xd8\xff second picture', 'latin1');
+const GIF = Buffer.from('GIF89a third picture', 'latin1');
+const WEBP = Buffer.from('RIFF\x01\x02\x03\x04WEBP fourth picture', 'latin1');
+
+const pdf = (pages: number): Buffer => Buffer.from(`%PDF-1.4\n/Type /Pages\n${'/Type /Page\n'.repeat(pages)}%%EOF`, 'latin1');
+/** `head` padded with zeros to `size` bytes. */
+const padded = (head: Buffer, size: number): Buffer => Buffer.concat([head], size);
+const HIDDEN_PAGES = Buffer.from('%PDF-1.5\n/ObjStm\n%%EOF', 'latin1');
+
+let server: Started | null = null;
+
+afterEach(async () => {
+  vi.useRealTimers();
+  await server?.close();
+  server = null;
+});
+
+async function start(options: Partial<ChatServerOptions> = {}): Promise<Started> {
+  server = await startChatServer({
+    register,
+    statuses: [MEMBER, ...CROWD].map((userId) => ({ chatId: MEMBERS, userId, status: 'member' as const })),
+    ...options,
+  });
+  return server;
+}
+
+/** Uploads as the page does; `headers` replaces or, with undefined, leaves out a header. */
+function upload({ h, port }: Started, userId: number, bytes: Buffer, name = 'file', headers: Record<string, string | undefined> = {}): Promise<Raw> {
+  const all = {
+    'content-type': 'application/octet-stream',
+    'content-length': String(bytes.length),
+    'x-init-data': signed(h, userId),
+    'x-file-name': encodeURIComponent(name),
+    ...headers,
+  };
+  const sent = Object.fromEntries(Object.entries(all).filter((entry): entry is [string, string] => entry[1] !== undefined));
+  return new Promise((resolve, reject) => {
+    const req = httpRequest({ host: '127.0.0.1', port, method: 'POST', path: '/api/chat/upload', headers: { connection: 'close', ...sent } }, (res) => {
+      const chunks: Buffer[] = [];
+      res.on('data', (chunk: Buffer) => chunks.push(chunk));
+      res.on('end', () => resolve({ status: res.statusCode ?? 0, headers: res.headers, body: Buffer.concat(chunks).toString('utf8') }));
+    });
+    req.on('error', reject);
+    req.end(bytes);
+  });
+}
+
+const outcome = (res: Raw): [number, unknown] => [res.status, JSON.parse(res.body)];
+
+async function uploaded(started: Started, userId: number, bytes: Buffer, name?: string): Promise<string> {
+  const res = await upload(started, userId, bytes, name);
+  expect(res.status).toBe(200);
+  return (JSON.parse(res.body) as { fileId: string }).fileId;
+}
+
+const send = ({ h, port }: Started, userId: number, question: string, files: unknown, clientId = 'client-0001', more: object = {}): Promise<Raw> =>
+  post(port, 'send', { initData: signed(h, userId), text: question, clientId, files, ...more });
+
+const answerOf = (res: Raw): string => (JSON.parse(res.body) as { answer: { markdown: string } }).answer.markdown;
+
+/** The user's messages as the page's history shows them. */
+async function questions({ h, port }: Started, userId: number): Promise<string[]> {
+  const res = await post(port, 'history', { initData: signed(h, userId) });
+  const { rows } = JSON.parse(res.body) as { rows: { role: string; markdown: string }[] };
+  return rows.filter((row) => row.role === 'user').map((row) => row.markdown);
+}
+
+/** Type and bytes of every file block the model got in a request, in order. */
+function filesSeen({ h }: Started, request = 0): [string, Buffer][] {
+  return h.model.requests[request]!.messages.flatMap(({ content }) =>
+    typeof content === 'string'
+      ? []
+      : content.flatMap((block): [string, Buffer][] =>
+          (block.type === 'image' || block.type === 'document') && block.source.type === 'base64' ? [[block.source.media_type, Buffer.from(block.source.data, 'base64')]] : [],
+        ),
+  );
+}
+
+const promptOf = ({ h }: Started, request = 0): string => JSON.stringify(h.model.requests[request]!.messages);
+
+const REFUSED: [number, unknown] = [403, { state: 'not_available' }];
+const GONE: [number, unknown] = [410, { state: 'files_gone' }];
+
+/** Sends raw request bytes and resolves with everything the server answers once `until` appears in it. */
+function rawRequest(port: number, bytes: string, until: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const socket = connect(port, '127.0.0.1', () => socket.write(bytes, 'latin1'));
+    let answer = '';
+    socket.on('data', (chunk) => {
+      answer += chunk.toString('latin1');
+      if (!answer.includes(until)) return;
+      socket.destroy();
+      resolve(answer);
+    });
+    socket.on('error', reject);
+    socket.on('close', () => resolve(answer));
+  });
+}
+
+const uploadHead = ({ h }: Started, userId: number, length: number): string =>
+  `POST /api/chat/upload HTTP/1.1\r\nhost: x\r\ncontent-type: application/octet-stream\r\nx-init-data: ${signed(h, userId)}\r\ncontent-length: ${length}\r\n\r\n`;
+
+describe('uploading a file', () => {
+  it('answers what the file is, with its cleaned name and size', async () => {
+    const started = await start();
+
+    const res = await upload(started, MEMBER, pdf(3), 'Übersicht\n2026.pdf');
+
+    expect(outcome(res)).toEqual([200, { fileId: expect.stringMatching(/^[A-Za-z0-9_-]{22}$/) as string, kind: 'pdf', name: 'Übersicht 2026.pdf', bytes: 63, pages: 3 }]);
+  });
+
+  it('cuts a long name to 60 characters', async () => {
+    const res = await upload(await start(), MEMBER, PNG, 'n'.repeat(61));
+
+    expect((JSON.parse(res.body) as { name: string }).name).toBe(`${'n'.repeat(59)}…`);
+  });
+
+  it('takes the kind from the bytes when the name says otherwise', async () => {
+    const res = await upload(await start(), MEMBER, PNG, 'report.pdf');
+
+    expect(JSON.parse(res.body)).toMatchObject({ kind: 'image', name: 'report.pdf', bytes: 22 });
+  });
+
+  it('refuses bytes that are no image or PDF, whatever the name says', async () => {
+    const res = await upload(await start(), MEMBER, Buffer.from('<html>'), 'photo.png');
+
+    expect(outcome(res)).toEqual([422, { state: 'file_refused', reason: 'type' }]);
+  });
+
+  it('refuses an empty file', async () => {
+    expect(outcome(await upload(await start(), MEMBER, Buffer.alloc(0)))).toEqual([422, { state: 'file_refused', reason: 'empty' }]);
+  });
+
+  it('takes an image of exactly 5 MB and refuses one byte more', async () => {
+    const started = await start();
+
+    expect((await upload(started, MEMBER, padded(PNG, 5 * MB))).status).toBe(200);
+    expect(outcome(await upload(started, MEMBER, padded(PNG, 5 * MB + 1)))).toEqual([422, { state: 'file_refused', reason: 'size', limit: 5242880, bytes: 5242881 }]);
+  });
+
+  it('refuses a large image on its first bytes, while the rest is still on its way', async () => {
+    const started = await start();
+
+    const answer = await rawRequest(started.port, `${uploadHead(started, MEMBER, 6 * MB)}${PNG.toString('latin1')}`, 'file_refused');
+
+    expect(answer).toContain('{"state":"file_refused","reason":"size","limit":5242880,"bytes":6291456}');
+  });
+
+  it('takes a PDF of exactly 20 MB', async () => {
+    const res = await upload(await start(), MEMBER, padded(pdf(1), 20 * MB));
+
+    expect(JSON.parse(res.body)).toMatchObject({ kind: 'pdf', bytes: 20971520, pages: 1 });
+  });
+
+  it('refuses a declared length one byte over 20 MB before any of the body is sent', async () => {
+    const started = await start();
+
+    const answer = await rawRequest(started.port, uploadHead(started, MEMBER, 20 * MB + 1), 'file_refused');
+
+    expect(answer).toContain('HTTP/1.1 422');
+    expect(answer).toContain('{"state":"file_refused","reason":"size","limit":20971520,"bytes":20971521}');
+  });
+
+  it('takes a PDF of 30 pages and refuses one of 31', async () => {
+    const started = await start();
+
+    expect((await upload(started, MEMBER, pdf(30))).status).toBe(200);
+    expect(outcome(await upload(started, MEMBER, pdf(31)))).toEqual([422, { state: 'file_refused', reason: 'pages', limit: 30, pages: 31, bytes: 399 }]);
+  });
+
+  it('refuses a PDF whose pages cannot be counted for a member and takes it for an exec', async () => {
+    const started = await start();
+
+    expect(outcome(await upload(started, MEMBER, HIDDEN_PAGES))).toEqual([422, { state: 'file_refused', reason: 'pages_unknown', bytes: 22 }]);
+    const { fileId: _, ...rest } = JSON.parse((await upload(started, EXEC, HIDDEN_PAGES, 'plan.pdf')).body) as Record<string, unknown>;
+    expect(rest).toEqual({ kind: 'pdf', name: 'plan.pdf', bytes: 22 });
+  });
+
+  it.each([
+    ['another content type', { 'content-type': 'image/png' }, 415],
+    ['no declared length', { 'content-length': undefined, 'transfer-encoding': 'chunked' }, 411],
+    ['a name that is not percent-encoded', { 'x-file-name': '%E0%A4%A' }, 400],
+  ])('refuses %s', async (_name, headers, status) => {
+    expect(outcome(await upload(await start(), MEMBER, PNG, 'a.png', headers))).toEqual([status, { state: 'bad_request' }]);
+  });
+
+  it('refuses a body that runs past its declared length and frees its room', async () => {
+    const { h } = await start();
+    const api = createChatApi({ answer: h.app.answerDeps, delivery: h.app.delivery, botToken: TOKEN, now: () => h.now.value });
+    const call = (length: number, ...chunks: Buffer[]) =>
+      api.upload(MEMBER, { contentType: 'application/octet-stream', contentLength: String(length), name: 'a.png', body: Readable.from(chunks) });
+
+    expect(await call(PNG.length, PNG, Buffer.from('x'))).toEqual({ kind: 'bad_request', status: 400 });
+    // The whole of the person's 20 MB is free again.
+    expect(await call(20 * MB, padded(pdf(1), 20 * MB))).toMatchObject({ kind: 'ok' });
+  });
+
+  it('frees the room of an upload the person cancels', async () => {
+    const started = await start();
+    const { h, port } = started;
+    const socket = connect(port, '127.0.0.1', () => socket.write(`${uploadHead(started, MEMBER, 20 * MB)}%PDF-1.4`));
+    // A junk probe keeps no room of its own: refused for its type until the upload above has taken the person's 20 MB.
+    await vi.waitFor(async () => expect((JSON.parse((await upload(started, MEMBER, Buffer.from('x'))).body) as { reason: string }).reason).toBe('size'));
+
+    socket.destroy();
+    await vi.waitFor(() => expect(h.logs.some((line) => line.includes('"status":400'))).toBe(true));
+
+    expect((await upload(started, MEMBER, PNG)).status).toBe(200);
+  });
+});
+
+describe('who may upload', () => {
+  it('refuses a bad sign-in with the common 403', async () => {
+    const started = await start();
+
+    expect(outcome(await upload(started, MEMBER, PNG, 'a.png', { 'x-init-data': signed(started.h, MEMBER, 'another-token') }))).toEqual(REFUSED);
+  });
+
+  it('refuses a person without a tier with the common 403, also when their send names a file', async () => {
+    const started = await start();
+
+    expect(outcome(await upload(started, OUTSIDER, PNG))).toEqual(REFUSED);
+    expect(outcome(await send(started, OUTSIDER, 'what is this?', ['unknown']))).toEqual(REFUSED);
+  });
+
+  it('asks a newcomer for the details form first', async () => {
+    expect(outcome(await upload(await start({ pages: true, newcomers: true }), MEMBER, PNG))).toEqual([409, { state: 'details' }]);
+  });
+
+  it('takes 30 uploads of a person in ten minutes, refuses the next and takes one again after that', async () => {
+    const started = await start();
+    for (let n = 0; n < 30; n += 1) expect((await upload(started, MEMBER, Buffer.alloc(0))).status).toBe(422);
+
+    expect(outcome(await upload(started, MEMBER, PNG))).toEqual([429, { state: 'rate_limited', notice: 'limit' }]);
+    started.h.now.value = new Date(started.h.now.value.getTime() + 10 * MINUTE);
+    expect((await upload(started, MEMBER, PNG)).status).toBe(200);
+  });
+
+  it('refuses a client over 60 requests a minute before the sign-in is read', async () => {
+    const started = await start();
+    for (let n = 0; n < 60; n += 1) await upload(started, MEMBER, PNG, 'a.png', { 'x-init-data': '' });
+
+    expect(outcome(await upload(started, MEMBER, PNG, 'a.png', { 'x-init-data': '' }))).toEqual([429, { state: 'rate_limited' }]);
+  });
+});
+
+describe('files waiting in memory', () => {
+  it('takes five files of a person and refuses the sixth until one is unloaded', async () => {
+    const started = await start();
+    const { h, port } = started;
+    const first = await uploaded(started, MEMBER, PNG);
+    for (let n = 0; n < 4; n += 1) await uploaded(started, MEMBER, PNG);
+
+    expect(outcome(await upload(started, MEMBER, PNG))).toEqual([422, { state: 'file_refused', reason: 'count', limit: 5 }]);
+    expect(outcome(await post(port, 'unload', { initData: signed(h, MEMBER), fileId: first }))).toEqual([200, { state: 'unloaded' }]);
+    expect((await upload(started, MEMBER, PNG)).status).toBe(200);
+  });
+
+  it('refuses the byte that takes a person over 20 MB', async () => {
+    const started = await start();
+    await uploaded(started, MEMBER, padded(pdf(1), 20 * MB - PNG.length));
+    await uploaded(started, MEMBER, PNG);
+
+    expect(outcome(await upload(started, MEMBER, Buffer.from('x')))).toEqual([422, { state: 'file_refused', reason: 'size', limit: 20971520, bytes: 20971521 }]);
+  });
+
+  it('answers busy once everyone together holds 80 MB, and takes files again when those are gone', async () => {
+    const started = await start();
+    for (const userId of CROWD) await uploaded(started, userId, padded(pdf(1), 20 * MB));
+
+    expect(outcome(await upload(started, MEMBER, PNG))).toEqual([503, { state: 'busy' }]);
+    started.h.now.value = new Date(started.h.now.value.getTime() + 10 * MINUTE);
+    expect((await upload(started, MEMBER, PNG)).status).toBe(200);
+  });
+
+  it('counts the files of a question that is being answered against the 80 MB, also past their ten minutes', async () => {
+    const started = await start();
+    const { h } = started;
+    const large = padded(pdf(1), 20 * MB);
+    const fileId = await uploaded(started, CROWD[0]!, large);
+    const during: number[] = [];
+    h.model.script(async () => {
+      h.now.value = new Date(h.now.value.getTime() + 10 * MINUTE);
+      for (const userId of CROWD.slice(1)) during.push((await upload(started, userId, large)).status);
+      during.push((await upload(started, MEMBER, PNG)).status);
+      return text('A long plan.');
+    });
+
+    expect(answerOf(await send(started, CROWD[0]!, 'read it', [fileId]))).toBe('A long plan.');
+
+    expect(during).toEqual([200, 200, 200, 503]);
+    expect((await upload(started, MEMBER, PNG)).status).toBe(200);
+  });
+
+  it('still has a file a moment before ten minutes', async () => {
+    const started = await start();
+    const fileId = await uploaded(started, MEMBER, PNG);
+    started.h.now.value = new Date(started.h.now.value.getTime() + 10 * MINUTE - 1);
+    started.h.model.script(text('A picture.'));
+
+    expect(answerOf(await send(started, MEMBER, 'what is this?', [fileId]))).toBe('A picture.');
+  });
+
+  it('has lost a file after ten minutes, and nothing of the question is stored, counted or asked', async () => {
+    const started = await start();
+    const { h } = started;
+    const fileId = await uploaded(started, MEMBER, PNG);
+    h.now.value = new Date(h.now.value.getTime() + 10 * MINUTE);
+
+    expect(outcome(await send(started, MEMBER, 'what is this?', [fileId]))).toEqual(GONE);
+    expect(await questions(started, MEMBER)).toEqual([]);
+    expect(h.model.requests).toHaveLength(0);
+    // Both of the day's two requests are still there.
+    h.model.script(text('One.'), text('Two.'));
+    expect(answerOf(await send(started, MEMBER, 'first', undefined, 'client-0002'))).toBe('One.');
+    expect(answerOf(await send(started, MEMBER, 'second', undefined, 'client-0003'))).toBe('Two.');
+  });
+
+  it('answers the same for another person’s file and an unknown one, and the owner keeps theirs', async () => {
+    const started = await start();
+    const fileId = await uploaded(started, MEMBER, PNG);
+
+    expect(outcome(await send(started, EXEC, 'what is this?', [fileId]))).toEqual(GONE);
+    expect(outcome(await send(started, EXEC, 'what is this?', ['AAAAAAAAAAAAAAAAAAAAAA']))).toEqual(GONE);
+    started.h.model.script(text('A picture.'));
+    expect(answerOf(await send(started, MEMBER, 'what is this?', [fileId]))).toBe('A picture.');
+  });
+
+  it('answers 200 to unloading an unknown id or another person’s, whose file stays', async () => {
+    const started = await start();
+    const { h, port } = started;
+    const fileId = await uploaded(started, MEMBER, PNG);
+
+    expect(outcome(await post(port, 'unload', { initData: signed(h, EXEC), fileId }))).toEqual([200, { state: 'unloaded' }]);
+    expect(outcome(await post(port, 'unload', { initData: signed(h, EXEC), fileId: 'nothing' }))).toEqual([200, { state: 'unloaded' }]);
+    h.model.script(text('A picture.'));
+    expect(answerOf(await send(started, MEMBER, 'what is this?', [fileId]))).toBe('A picture.');
+  });
+});
+
+describe('asking about files', () => {
+  it('hands the assistant the exact bytes in the order the send names them', async () => {
+    const started = await start();
+    const report = pdf(2);
+    const ids = [];
+    for (const bytes of [PNG, report, JPEG, GIF, WEBP]) ids.push(await uploaded(started, MEMBER, bytes));
+    started.h.model.script(text('Five files.'));
+
+    const res = await send(started, MEMBER, 'compare', ids.reverse());
+
+    expect(answerOf(res)).toBe('Five files.');
+    expect(filesSeen(started)).toEqual([
+      ['image/webp', WEBP],
+      ['image/gif', GIF],
+      ['image/jpeg', JPEG],
+      ['application/pdf', report],
+      ['image/png', PNG],
+    ]);
+  });
+
+  it('asks "What is this?" for files without text and stores only their placeholders', async () => {
+    const started = await start();
+    const fileId = await uploaded(started, MEMBER, pdf(1), 'plan.pdf');
+    started.h.model.script(text('A plan.'));
+
+    await send(started, MEMBER, '  ', [fileId]);
+
+    expect(promptOf(started)).toContain('What is this?');
+    expect(await questions(started, MEMBER)).toEqual(['[PDF: plan.pdf]']);
+  });
+
+  it('shows the kind and name of each file in front of the text in history', async () => {
+    const started = await start();
+    const ids = [await uploaded(started, MEMBER, PNG, ''), await uploaded(started, MEMBER, JPEG, 'team.jpg'), await uploaded(started, MEMBER, pdf(1), 'plan\u202e.pdf')];
+    started.h.model.script(text('Three files.'));
+
+    await send(started, MEMBER, 'compare these', ids);
+
+    expect(await questions(started, MEMBER)).toEqual(['[photo]\n[image: team.jpg]\n[PDF: plan .pdf]\ncompare these']);
+  });
+
+  it('tells the model that it sees one frame of a GIF', async () => {
+    const started = await start();
+    const fileId = await uploaded(started, EXEC, GIF);
+    started.h.model.script(text('A cat.'));
+
+    await send(started, EXEC, 'what happens here?', [fileId]);
+
+    expect(promptOf(started)).toContain('The attached image is one still frame of it');
+  });
+
+  it('refuses PDFs that together have more than 30 pages, and neither stores nor counts the question', async () => {
+    const started = await start();
+    const { h } = started;
+    const [first, second, third] = [await uploaded(started, MEMBER, pdf(20)), await uploaded(started, MEMBER, pdf(11)), await uploaded(started, MEMBER, pdf(10))];
+
+    expect(outcome(await send(started, MEMBER, 'compare', [first, second]))).toEqual([422, { state: 'file_refused', reason: 'pages', limit: 30, pages: 31 }]);
+    expect(await questions(started, MEMBER)).toEqual([]);
+    h.model.script(text('Same.'), text('Two.'));
+    expect(answerOf(await send(started, MEMBER, 'compare', [first, third]))).toBe('Same.');
+    expect(answerOf(await send(started, MEMBER, 'next', undefined, 'client-0002'))).toBe('Two.');
+  });
+
+  it('refuses a PDF of unknown length when an exec who uploaded it is a member by the time of the question', async () => {
+    const started = await start();
+    const { h } = started;
+    const fileId = await uploaded(started, EXEC, HIDDEN_PAGES);
+    h.tg.setStatus(MEMBERS, EXEC, 'member');
+    h.revoke(TG.bek);
+
+    expect(outcome(await send(started, EXEC, 'read it', [fileId]))).toEqual([422, { state: 'file_refused', reason: 'pages_unknown' }]);
+    expect(h.model.requests).toHaveLength(0);
+  });
+
+  it.each([
+    ['the same file twice', ['a', 'a'], {}],
+    ['six files', ['a', 'b', 'c', 'd', 'e', 'f'], {}],
+    ['a file id that is not text', [7], {}],
+    ['files that are not a list', 'a', {}],
+    ['files with a follow-up to an answer page', ['a'], { pageId: 'A'.repeat(22) }],
+  ])('answers 400 for %s', async (_name, files, more) => {
+    expect(outcome(await send(await start(), MEMBER, 'what is this?', files, 'client-0001', more))).toEqual([400, { state: 'bad_request' }]);
+  });
+
+  it('answers 400 for no text and no files', async () => {
+    expect(outcome(await send(await start(), MEMBER, ' ', []))).toEqual([400, { state: 'bad_request' }]);
+  });
+});
+
+describe('after the answer', () => {
+  it('drops the files once the question is answered', async () => {
+    const started = await start();
+    const fileId = await uploaded(started, EXEC, PNG);
+    started.h.model.script(text('A picture.'));
+    await send(started, EXEC, 'what is this?', [fileId]);
+
+    expect(outcome(await send(started, EXEC, 'and this?', [fileId], 'client-0002'))).toEqual(GONE);
+  });
+
+  it('keeps the files of a turn that failed for the next try', async () => {
+    const started = await start();
+    const { h } = started;
+    const fileId = await uploaded(started, EXEC, PNG);
+    h.failStore('allocateChatMessageId');
+    expect((await send(started, EXEC, 'what is this?', [fileId])).status).toBe(500);
+    h.model.script(text('A picture.'));
+
+    expect(answerOf(await send(started, EXEC, 'what is this?', [fileId]))).toBe('A picture.');
+    expect(filesSeen(started)).toEqual([['image/png', PNG]]);
+  });
+
+  it('keeps the files, and says so, when the model call failed and a fixed line is the answer', async () => {
+    const started = await start();
+    const { h } = started;
+    const fileId = await uploaded(started, EXEC, PNG);
+    h.model.script(new Error('model down'));
+
+    expect(JSON.parse((await send(started, EXEC, 'what is this?', [fileId])).body)).toMatchObject({ filesKept: true });
+    h.model.script(text('A picture.'));
+    expect(answerOf(await send(started, EXEC, 'what is this?', [fileId], 'client-0002'))).toBe('A picture.');
+  });
+
+  it('keeps the files of a member over the daily limit', async () => {
+    const started = await start();
+    const { h } = started;
+    h.model.script(text('One.'), text('Two.'), text('A picture.'));
+    await send(started, MEMBER, 'first', undefined, 'client-0002');
+    await send(started, MEMBER, 'second', undefined, 'client-0003');
+    // Five minutes before midnight in Berlin.
+    h.now.value = new Date(`${h.now.value.toISOString().slice(0, 10)}T22:55:00.000Z`);
+    const fileId = await uploaded(started, MEMBER, PNG);
+
+    const capped = outcome(await send(started, MEMBER, 'what is this?', [fileId], 'client-0004'));
+    h.now.value = new Date(h.now.value.getTime() + 6 * MINUTE);
+
+    expect(capped).toEqual([200, { answer: null, notice: 'limit' }]);
+    expect(answerOf(await send(started, MEMBER, 'what is this?', [fileId], 'client-0005'))).toBe('A picture.');
+  });
+
+  it('replays the first answer for the same client id although the files are gone', async () => {
+    const started = await start();
+    const fileId = await uploaded(started, EXEC, PNG);
+    started.h.model.script(text('A picture.'));
+    const first = await send(started, EXEC, 'what is this?', [fileId]);
+
+    const again = await send(started, EXEC, 'what is this?', [fileId]);
+
+    expect(outcome(again)).toEqual([200, JSON.parse(first.body)]);
+    expect(started.h.model.requests).toHaveLength(1);
+  });
+});
+
+describe('the upload on the wire', () => {
+  it('lets an upload take longer than the 15 seconds any other request has', async () => {
+    const started = await start();
+    const { port } = started;
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const slow = connect(port, '127.0.0.1');
+    const other = connect(port, '127.0.0.1');
+    let answer = '';
+    slow.on('data', (chunk) => (answer += chunk.toString('latin1')));
+    const dropped = new Promise<string>((resolve) => other.once('close', () => resolve('dropped')));
+    other.on('error', () => undefined);
+    slow.write(uploadHead(started, MEMBER, PNG.length) + PNG.subarray(0, 10).toString('latin1'), 'latin1');
+    other.write('POST /api/chat/history HTTP/1.1\r\nhost: x\r\ncontent-type: application/json\r\ncontent-length: 50\r\n\r\n{');
+    // One more whole request on the same loop: by its answer the two above have reached the server.
+    await upload(started, MEMBER, Buffer.alloc(0));
+
+    vi.advanceTimersByTime(15_000);
+
+    expect(await dropped).toBe('dropped');
+    slow.write(PNG.subarray(10));
+    await vi.waitFor(() => expect(answer).toContain('"kind":"image"'));
+    slow.destroy();
+  });
+
+  it('logs the kind, bytes and pages and never the name, the id or the sign-in', async () => {
+    const started = await start();
+    const { h } = started;
+    const fileId = await uploaded(started, MEMBER, pdf(2), 'salaries.pdf');
+    h.model.script(text('A plan.'));
+    await send(started, MEMBER, 'read it', [fileId]);
+    await upload(started, MEMBER, Buffer.from('<html>'), 'salaries.html');
+
+    const lines = h.logs.join('');
+    expect(lines).toContain('"action":"upload"');
+    expect(lines).toContain('"kind":"pdf","bytes":51,"pages":2,"status":200');
+    expect(lines).toContain('"state":"file_refused","reason":"type","status":422');
+    expect(lines).not.toContain('salaries');
+    expect(lines).not.toContain(fileId);
+    expect(lines).not.toContain('auth_date');
+  });
+});
