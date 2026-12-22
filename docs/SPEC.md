@@ -1509,12 +1509,15 @@ entry with the form of its account, an entry alone, and a form alone. An entry
 tied to an account by username alone and the form of that account are two people;
 the account's side carries the entry's name, never its role, team or country.
 
-A typed name only adds a candidate and never outranks a register name. A form
-without a register entry, that of an account tied to an entry by username alone
-included, is a candidate only when no register name matches and the person is a
-stored member of a team group (kind `exec`) now. It never makes a register name
-ambiguous. The card then says "<name> (not in the register)", or "(registered as
-<register name>)" for the tied account.
+A typed name only adds a candidate and never outranks a register name. A form is a
+candidate only when no register name matches and the person is a stored member of a
+team group (kind `exec`) now, in three cases: without a register entry, beside an
+entry that is only a self-named Telegram profile (source `telegram`, no email), and
+for an account tied to an entry by username alone. It never makes a register name
+ambiguous. Whoever is invited, by name or through a chat, shows on the card as
+"<name> (name not confirmed)" in the first two cases, and as "(registered as
+<register name>)" for the tied account and wherever the typed name does not name the
+register's. The asker's own name carries no mark.
 
 A name that only typed names match is settled only when one of them holds every
 word asked for, so a person who typed a first name alone never takes the place of a
@@ -1549,8 +1552,8 @@ claim, not a proof. Two people may give the same email and are never merged.
 
 **Logs.** `details_off`, `details_required` (state `asked`, `quiet` or
 `unsent`), `details_resumed`, `details_note` (state), `details_welcome` (state
-and count) and `details_request` (action, status and the Telegram id of the
-sign-in); failures as `details_note_failed` and `details_welcome_failed` with the
+and count) and `details_request` (action and status, the
+Telegram id redacted); failures as `details_note_failed` and `details_welcome_failed` with the
 error class. Never a name, email, position or question text.
 
 ## Morning brief

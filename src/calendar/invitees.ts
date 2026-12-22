@@ -1,4 +1,4 @@
-import { formsOf, holdersOf, knownPeople, markedName, teamMembersOf, tellApart, type KnownPerson } from '../details/people';
+import { formsOf, holdersOf, knownPeople, teamMembersOf, tellApart, type KnownPerson } from '../details/people';
 import type { RegisterCountry, RegisterPerson, Store } from '../store/types';
 import { chatRoster, NAMED_CHAT_PROBLEMS, resolveNamedChat, type NamedChatContext } from '../membership/namedChat';
 import { nameWords } from '../text';
@@ -82,10 +82,10 @@ export function matchByName<T extends { name: string; country: RegisterCountry |
 /**
  * The people a name given by the asker leaves, matched by the register name or by the name typed into the details form.
  * Anyone can type any name, so a form only ever adds a candidate: it never outranks a register name, by a fuller match
- * or by the branch. A form without a register entry counts only for a member of a team group and never beside a register
- * name. Without a register match a claim must hold every given word, or a person who typed only "Sardor" would take the
- * invitation of a misspelled "Sardor Aliyev"; and the name stays ambiguous as long as anyone else known could carry it,
- * whether or not that person can be invited by name.
+ * or by the branch. A form with no register entry, or beside an entry that is only a self-named Telegram profile, counts
+ * only for a member of a team group and never beside a register name. Without a register match a claim must hold every
+ * given word, or a person who typed only "Sardor" would take the invitation of a misspelled "Sardor Aliyev"; and the
+ * name stays ambiguous as long as anyone else known could carry it, whether or not that person can be invited by name.
  */
 function matchByNameOrForm(given: string, people: readonly KnownPerson[], branch: RegisterCountry | null, teamMembers: ReadonlySet<number>): KnownPerson[] {
   const entries = people.flatMap((person) => (person.entry !== null && nameable(person.entry) ? [{ name: person.entry.name, country: person.country, person }] : []));
@@ -95,7 +95,7 @@ function matchByNameOrForm(given: string, people: readonly KnownPerson[], branch
   const named = people.filter((person) => carries(given, person, whole));
   const claimed = named.filter((person) => {
     if (person.form === null) return false;
-    if (person.entry === null) return registered.length === 0 && teamMembers.has(person.form.telegramId);
+    if (person.entry === null || !nameable(person.entry)) return registered.length === 0 && teamMembers.has(person.form.telegramId);
     return !registered.some((match) => match.person === person) && (!inBranch || person.country === branch);
   });
   if (registered.length > 0) return [...registered.map((match) => match.person), ...claimed];
@@ -148,11 +148,6 @@ export async function resolveInvitees(raw: readonly string[], context: InviteeCo
   const labels: string[] = [];
   /** By lowercased email: its place in the lists and the people it was added for, none when it was given as an address. */
   const seen = new Map<string, { index: number; people: KnownPerson[] }>();
-  /**
-   * What the card says of a person beyond the name they typed: of those found by a @username or through a chat, whose
-   * name the asker never wrote, and of those found by their form alone.
-   */
-  const cardNames: { person: KnownPerson; name: string }[] = [];
   const add = (email: string, people: readonly KnownPerson[]): void => {
     const earlier = seen.get(email.toLowerCase());
     if (earlier?.people.length === 0) return;
@@ -163,8 +158,7 @@ export async function resolveInvitees(raw: readonly string[], context: InviteeCo
     seen.set(email.toLowerCase(), { index, people: all });
     const told = tellApart(all).map((name, at) => {
       const person = all[at]!;
-      if (name !== person.name) return name;
-      return cardNames.find((card) => card.name !== name && samePerson(card.person, person))?.name ?? name;
+      return name === person.name && person.account !== context.askerTelegramId ? cardName(person) : name;
     });
     const shown = [...new Set(told)].map((name) => (context.showEmails ? `${name} (${email})` : name));
     labels[index] = all.length === 0 ? email : shown.join(', ');
@@ -233,11 +227,7 @@ export async function resolveInvitees(raw: readonly string[], context: InviteeCo
     } else if (entry.kind === 'username') {
       const holder = entry.username === '' ? null : await store.findRegisterPersonByContact({ telegramUsername: entry.username.toLowerCase() });
       if (holder === null) refuse(`"@${entry.username}" is not in the people register.`);
-      else {
-        const person = await personOfEntry(holder, store);
-        cardNames.push({ person, name: withRegisterName(person) });
-        await invite(`@${entry.username}`, person);
-      }
+      else await invite(`@${entry.username}`, await personOfEntry(holder, store));
     } else if (entry.kind === 'name') {
       const people = await knownNow();
       if (people === null) {
@@ -245,9 +235,7 @@ export async function resolveInvitees(raw: readonly string[], context: InviteeCo
         continue;
       }
       const person = single(entry.name, matchByNameOrForm(entry.name, people, await preferred(), await inTeam()));
-      if (person === null) continue;
-      if (person.entry === null) cardNames.push({ person, name: markedName(person) });
-      await invite(entry.name, person);
+      if (person !== null) await invite(entry.name, person);
     } else if (entry.kind === 'group') {
       const group = `group:${entry.branch} leadership`;
       // Every workspace: the Global chair may be stored under either branch's structure page.
@@ -296,18 +284,15 @@ export async function resolveInvitees(raw: readonly string[], context: InviteeCo
       refuse(`"${asked}" has no stored members.`);
       return;
     }
-    for (const person of roster.people) {
-      cardNames.push({ person, name: withRegisterName(person) });
-      await invite(`${asked}: ${person.name}`, person);
-    }
+    for (const person of roster.people) await invite(`${asked}: ${person.name}`, person);
     if (roster.notInRegister > 0) refuse(`"${asked}": ${roster.notInRegister} ${roster.notInRegister === 1 ? 'member is' : 'members are'} not in the people register.`);
   }
 }
 
-/** The name of a person, with the register's beside it when the one they typed into the details form does not name it. */
-function withRegisterName({ name, registerName }: KnownPerson): string {
-  if (registerName === null) return `${name} (not in the register)`;
-  return namesMatch(name, registerName) ? name : `${name} (registered as ${registerName})`;
+/** The name a card shows, with what the asker cannot know from it: that nobody confirmed it, or whom the register holds. */
+function cardName({ name, registerName, entry }: KnownPerson): string {
+  if (registerName === null || (entry !== null && !nameable(entry))) return `${name} (name not confirmed)`;
+  return entry !== null && namesMatch(name, registerName) ? name : `${name} (registered as ${registerName})`;
 }
 
 /** Self-named Telegram profiles without an email are left out of register name matching: they cannot be invited, and their names must not make a real name ambiguous. */

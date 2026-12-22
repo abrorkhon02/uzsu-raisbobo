@@ -122,7 +122,7 @@ describe('resolveInvitees', () => {
 
     const resolved = await resolveInvitees(['Zarina', 'Mirza'], { ...privateAsk, teamChats: [TEAM] }, counted);
 
-    expect(resolved).toEqual({ ok: true, emails: ['p7101@example.org', 'p7102@example.org'], labels: ['Zarina Usmonova (not in the register)', 'Mirza Aliev (not in the register)'] });
+    expect(resolved).toEqual({ ok: true, emails: ['p7101@example.org', 'p7102@example.org'], labels: ['Zarina Usmonova (name not confirmed)', 'Mirza Aliev (name not confirmed)'] });
     expect(reads).toBe(1);
   });
 
