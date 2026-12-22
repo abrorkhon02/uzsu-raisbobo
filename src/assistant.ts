@@ -26,10 +26,10 @@ import { CHECK_FIRST, claimsUnchecked } from './model/unchecked';
 import { maxRequestCostMicroUsd, type SpendLedger } from './model/spend';
 import { containsEmail } from './notion/write';
 import type { AnswerRank, MemberRequestOutcome, SpendPool, Store } from './store/types';
-import { canSummariseGroup, collectSummaryMaterial, loadSummaryRoles, redact, resolveSummaryTarget, SUMMARY_ASK_THERE, SUMMARY_ASK_THERE_AFTER, SUMMARY_DENIED, SUMMARY_OWN_CHAT, SUMMARY_MAX_CHARS, SUMMARY_UNREACHABLE, summaryNoMessages, summaryRange, summaryRefusal, type SummaryMaterial, type SummaryRange, type TargetResolution } from './summaries/chatSummaries';
+import { canSummariseGroup, collectSummaryMaterial, fitSummary, loadSummaryRoles, redact, resolveSummaryTarget, SUMMARY_ASK_THERE, SUMMARY_ASK_THERE_AFTER, SUMMARY_DENIED, SUMMARY_OWN_CHAT, SUMMARY_WRONG_DAYS, SUMMARY_UNREACHABLE, summaryNoMessages, summaryRange, summaryRefusal, type SummaryMaterial, type SummaryRange, type TargetResolution } from './summaries/chatSummaries';
 import { summaryDays, summaryExtent, summaryHeader, summaryPeriod, withoutOwnHeading, type SummaryAbout } from './summaries/summaryPage';
 import { summaryPlacement } from './summaries/scope';
-import { truncate, type Pick } from './text';
+import type { Pick } from './text';
 import { CALENDAR_TOOL_NAMES, FOLLOW_UP_TOOLS, inputSchemas, isToolName, LINEAR_WRITE_TOOLS, mailTools, TOOLS } from './tools/definitions';
 import { closePings, noteMeetLinks, noteRecalledMeetLinks, type ExecToolContext, type FileTurn, type MemberToolContext, type ToolContext, type ToolOutcome, type ToolRunner, type TurnFacts } from './tools/runner';
 
@@ -1140,7 +1140,7 @@ export class Assistant {
     if ((register.memory?.exclude ?? []).includes(target.chatId)) return outcome(SUMMARY_DENIED, elsewhere);
     // Judged only now, so a refused asker learns nothing about dates.
     const days = summaryRange(parsed.data.from, parsed.data.to, clock());
-    if ('error' in days) return fail(days.error);
+    if ('error' in days) return elsewhere ? outcome(SUMMARY_WRONG_DAYS, true, [target.chatId]) : fail(days.error);
     const reachable = this.options.probeChat === undefined ? true : await this.options.probeChat(target.chatId).catch(() => false);
     if (!reachable) return { summary: { kind: 'summary_line', text: SUMMARY_UNREACHABLE, targetIds: [target.chatId], placement, ...concerns } };
     const includeExec = isExec && (placement === 'private' || currentChatId === askerId);
@@ -1159,13 +1159,13 @@ export class Assistant {
     const titled = async (): Promise<string> => redact(target.title ?? (await this.storedTitle(target.chatId)) ?? UNTITLED_CHAT);
     if (days.range !== undefined && material.messages === 0) {
       const newest = material.newestOutside === undefined ? undefined : berlinDate(material.newestOutside);
-      const line = this.summaryFilter(summaryNoMessages(await titled(), newest === undefined ? undefined : spokenDays(newest, newest, clock(), 'en')));
+      const line = this.summaryFilter(summaryNoMessages(await titled(), spokenDays(days.range.first, days.range.last, clock(), 'en'), newest === undefined ? undefined : spokenDays(newest, newest, clock(), 'en')));
       if (containsEmail(line)) return failed(elsewhere);
       return { summary: { kind: 'summary_line', text: line, targetIds: [target.chatId], placement, ...concerns } };
     }
     const raw = await this.brief.summarize(material.text, turn.text, { pool: turn.pool, userId: turn.userId });
     if (raw === null) return failed(elsewhere);
-    const summary = truncate(redact(raw).trim(), SUMMARY_MAX_CHARS);
+    const summary = fitSummary(redact(raw).trim());
     const title = await titled();
     const text = this.summaryText(title, summary, material, days.range);
     if (containsEmail(text)) return failed(elsewhere);

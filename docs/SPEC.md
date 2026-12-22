@@ -1271,14 +1271,14 @@ chat is in.
   either may stand alone. The model turns words such as "since Saturday" or "last week" into days
   from today's date. The days are judged only after the asker is allowed the chat, so a refusal
   says nothing about them. A future `from`, `from` after `to`, and a `to` older than the 180 days
-  kept are tool errors the model can correct; an older `from` is cut to the oldest day kept, and a
+  kept are tool errors the model can correct (asked in a third group, one fixed private line instead); an older `from` is cut to the oldest day kept, and a
   later `to` to today. Within the days the newest 200 messages and the 60,000 character limit
   apply as above, and only saved facts whose source date lies in them are read (the 50 newest of
   those, out of the chat's 1,000 newest facts). A line under the header names the days read, in the
   language of the summary (`Days: 20 to 22 Dec`, `Tage: 20. bis 22. Dez.`, `Дни: с 20 по 22 дек.`,
   `Kunlar: 20-dekabrdan 22-dekabrgacha`), with the year when it is not the current one. When the
   days hold no message, no model call is made and the fixed line is `No messages in <chat> on these
-  days. The newest is from <date>.`, without the second sentence when the chat holds none.
+  days: <days>. The newest is from <date>.`, without the second sentence when the chat holds none.
 - How much was read: when older stored messages were left out, the line under the header says so (`Only the newest 200
   messages, since <date>.`, in the language of the summary). The date is Berlin time as
   people read it (`22 Dec, 16:54`, `22. Dez., 16:54`, `22 дек., 16:54`, `22-dekabr, 16:54`),

@@ -10,6 +10,7 @@ import { MEMORY_DAYS, MEMORY_MS } from '../memory/constants';
 import { redactEmails } from '../notion/write';
 import type { People } from '../people';
 import type { Store } from '../store/types';
+import { truncate } from '../text';
 import { summaryScope, type AskerRole, type SummaryBranch, type SummaryTarget, type SummaryTeam } from './scope';
 
 /** The newest stored messages handed to the summary model. */
@@ -41,8 +42,18 @@ export const SUMMARY_SEND_FAILED = 'Start a private chat with me first, then ask
 export const SUMMARY_SEND_FAILED_AFTER = 'I can write to you only once you start a private chat with me.';
 
 /** The fixed line for asked days that hold no message; `newest` is absent when the chat holds none at all. */
-export function summaryNoMessages(title: string, newest: string | undefined): string {
-  return `No messages in ${title} on these days.${newest === undefined ? '' : ` The newest is from ${newest}.`}`;
+export function summaryNoMessages(title: string, days: string, newest: string | undefined): string {
+  return `No messages in ${title} on these days: ${days}.${newest === undefined ? '' : ` The newest is from ${newest}.`}`;
+}
+
+/** The private answer in place of a tool error about the days, so the group it was asked in learns nothing. */
+export const SUMMARY_WRONG_DAYS = `I cannot read those days. Ask for days within the last ${MEMORY_DAYS}, up to today.`;
+
+/** A summary within SUMMARY_MAX_CHARS, cut after its last whole line. */
+export function fitSummary(summary: string): string {
+  if (summary.length <= SUMMARY_MAX_CHARS) return summary;
+  const lines = summary.slice(0, summary.lastIndexOf('\n', SUMMARY_MAX_CHARS)).trim();
+  return lines.includes('\n') ? lines : truncate(summary, SUMMARY_MAX_CHARS);
 }
 
 /** The days a summary reads: the Berlin days it names, both included, and the instants they span. */

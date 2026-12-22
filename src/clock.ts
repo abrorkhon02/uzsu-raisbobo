@@ -149,7 +149,7 @@ export function spokenDays(first: IsoDate, last: IsoDate, now: Date, language: L
     case 'de':
       return `${start} bis ${withYear(end, endYear, language)}`;
     case 'ru':
-      return `с ${start} по ${withYear(end, endYear, language)}`;
+      return `${from.day === 2 ? 'со' : 'с'} ${start} по ${withYear(end, endYear, language)}`;
     case 'uz': {
       // The year of a span within one year leads it and is said once.
       const span = `${start}dan ${crosses ? withYear(end, endYear, language) : end}gacha`;

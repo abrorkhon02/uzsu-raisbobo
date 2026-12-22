@@ -700,7 +700,7 @@ describe('a summary of asked days', () => {
     h.model.script(tool('summarize_chat', { chat: 'DE Infocom', from: '2026-12-20', to: '2026-12-22' }));
     await h.send(privateText(TG.amina, 'what happened in DE Infocom?'));
 
-    expect(days(h)).toBe('No messages in the chat on these days. The newest is from 18 Dec.');
+    expect(days(h)).toBe('No messages in the chat on these days: 20 to 22 Dec. The newest is from 18 Dec.');
     expect(summaryRequests(h)).toHaveLength(0);
   });
 
@@ -710,7 +710,7 @@ describe('a summary of asked days', () => {
     h.model.script(tool('summarize_chat', { chat: 'DE Infocom', from: '2026-12-20' }));
     await h.send(privateText(TG.amina, 'what happened in DE Infocom?'));
 
-    expect(days(h)).toBe('No messages in the chat on these days.');
+    expect(days(h)).toBe('No messages in the chat on these days: 20 to 23 Dec.');
   });
 
   it.each([
@@ -728,18 +728,38 @@ describe('a summary of asked days', () => {
   });
 
   it.each([
-    { from: '2026-12-23' },
-    { from: '2026-12-21', to: '2026-12-21' },
-    { to: '2026-06-26' },
-  ])('refuses no days at the edge: %j', async (input) => {
+    [{ from: '2026-12-23' }, ['talk today']],
+    [{ from: '2026-12-21', to: '2026-12-21' }, ['talk on the 21st']],
+    [{ to: '2026-06-26' }, ['kept edge']],
+  ])('refuses no days at the edge: %j', async (input, read) => {
     const h = await onDecember23();
     await said(h, 'kept edge', '2026-06-26T12:00:00Z');
-    await said(h, 'talk', '2026-12-21T09:00:00Z');
+    await said(h, 'talk on the 21st', '2026-12-21T09:00:00Z');
     await said(h, 'talk today', '2026-12-23T09:00:00Z');
 
     await ask(h, input);
 
-    expect(summaryRequests(h)).toHaveLength(1);
+    expect(['kept edge', 'talk on the 21st', 'talk today'].filter((line) => summaryInput(h).includes(line))).toEqual(read);
+  });
+
+  it('answers wrong days asked in another group privately', async () => {
+    const h = await onDecember23();
+    await said(h, 'talk', '2026-12-21T09:00:00Z');
+    h.model.script(tool('summarize_chat', { chat: 'DE Infocom', from: '2026-12-24' }));
+
+    await askGroup(h, TG.amina, DE_OPS, 'what happened in DE Infocom tomorrow?');
+
+    expect(h.tg.textsTo(DE_OPS)).toEqual(['I replied to you privately.']);
+    expect(days(h)).toBe('I cannot read those days. Ask for days within the last 180, up to today.');
+  });
+
+  it('says "со" before the 2nd in Russian', async () => {
+    const h = await onDecember23();
+    await said(h, 'talk', '2026-12-03T09:00:00Z');
+
+    await ask(h, { from: '2026-12-02', to: '2026-12-05' }, 'Плакат готов, зал забронирован.');
+
+    expect(days(h)!.split('\n')[1]).toBe('Дни: со 2 по 5 дек.');
   });
 
   it('tells a refused asker nothing about the days', async () => {
@@ -769,6 +789,17 @@ describe('a summary the model could not finish', () => {
     const sent = await summaryOf(cut, 'max_tokens');
     expect(sent).toContain('Print it by Friday.');
     expect(sent).not.toContain('Whether Ami');
+  });
+
+  it('ends after a whole line when it is longer than a page takes', async () => {
+    const lines = Array.from({ length: 100 }, (_, i) => `- Point ${i + 1} of the talk was settled by the team.`).join('\n');
+    const h = await createHarness({ register: register() });
+    await aminaInfocomExec(h);
+    await seedMessage(h, DE_INFOCOM, 'the poster is ready');
+    h.model.script(tool('summarize_chat', { chat: 'DE Infocom' }), text(lines));
+    await h.send(privateText(TG.amina, 'what happened in DE Infocom today?'));
+    const sent = h.tg.textsTo(TG.amina.id).at(-1)!;
+    expect(sent.split('\n').at(-1)).toBe('- Point 79 of the talk was settled by the team.');
   });
 });
 
@@ -1522,7 +1553,7 @@ describe('the date a partial summary names', () => {
   it.each([
     ['The poster is ready and the hall is booked.', 'Only the newest 200 messages, since 22 Dec, 16:54.'],
     ['Das Plakat ist fertig und der Raum ist gebucht.', 'Nur die neuesten 200 Nachrichten, seit 22. Dez., 16:54.'],
-    ['Плакат готов, зал забронирован.', 'Только последние 200 сообщений, с 22 дек., 16:54.'],
+    ['Плакат готов, зал забронирован.', 'Только самые новые сообщения (200), с 22 дек., 16:54.'],
     ['Plakat tayyor va zal band qilindi, uchrashuv ertaga bo‘ladi.', 'Faqat oxirgi 200 ta xabar, 22-dekabr, 16:54 dan beri.'],
   ])('reads as people write it: %s', async (body, expected) => {
     // The first of 201 messages is left out, so the oldest one read was sent at 15:54 UTC.

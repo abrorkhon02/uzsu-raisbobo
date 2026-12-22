@@ -70,7 +70,7 @@ export function summaryExtent(messages: number, since: string, language: Languag
     case 'de':
       return `Nur die neuesten ${messages} Nachrichten, seit ${since}.`;
     case 'ru':
-      return `Только последние ${messages} сообщений, с ${since}.`;
+      return `Только самые новые сообщения (${messages}), с ${since}.`;
     case 'uz':
       return `Faqat oxirgi ${messages} ta xabar, ${since} dan beri.`;
     case 'en':
