@@ -68,7 +68,7 @@ describe('search_knowledge', () => {
 
     await h.send(privateText(TG.amina, 'tell me about zebras'));
 
-    expect(result(1).content).toEqual({ results: [], saved_facts: [] });
+    expect(result(1).content).toEqual({ results: [], saved_facts: [], note: 'Nothing found in the pages this person may read. Say it in those words, never that it does not exist.' });
   });
 
   it('turns invalid input into an is_error result', async () => {

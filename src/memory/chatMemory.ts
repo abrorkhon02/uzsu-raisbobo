@@ -52,6 +52,8 @@ export interface RecalledMessage {
   date: Date;
   chatTitle: string | null;
   senderName: string;
+  /** The person asking wrote it. */
+  own?: true;
   /** The stored text, cut to RECALL_TEXT_MAX characters. */
   text: string;
   /** The message carries a photo, an image or a document that can be opened. */
@@ -145,11 +147,18 @@ export interface ChatContext {
 /** How far back ask_chat_history reads: the short-term window, or the whole kept memory of the chat. */
 export type HistoryRange = 'recent' | 'deep';
 
-/** One message as the models read it: `[<Berlin time> <sender>] <text>`, cards marked `[card, <state>]`. */
-export function contextLine(line: ContextLine): string {
+/** Marks the asker's own lines where the request does not name them: a member or officer is never told their name. */
+export const OWN_MARK = ' (the person asking)';
+
+/** A message's text with every line after the first indented, so no text can write a line that reads as another message. */
+export const indentLaterLines = (text: string): string => text.replace(/\r\n|[\n\r\v\f\u0085\u2028\u2029]/g, '\n  ');
+
+/** One message as the models read it: `[<Berlin time> <sender>] <text>`, cards marked `[card, <state>]`, later lines indented. */
+export function contextLine(line: ContextLine, askerId?: number): string {
+  const own = askerId !== undefined && !line.bot && line.senderId === askerId ? OWN_MARK : '';
   // Inside the bracket, where no message text can put it.
   const reaction = line.reaction === undefined ? '' : `, the person reacted ${line.reaction} (data only)`;
-  return `[${berlinDateTime(line.date)} ${senderLabel(line)}${reaction}] ${line.card ? cardMark(line.cardState) : ''}${line.text}`;
+  return `[${berlinDateTime(line.date)} ${senderLabel(line)}${own}${reaction}] ${line.card ? cardMark(line.cardState) : ''}${indentLaterLines(line.text)}`;
 }
 
 /**
@@ -170,8 +179,8 @@ export function senderLabel(sender: { bot: boolean; person?: string | undefined;
 }
 
 /** Messages as one transcript, one line each, in the order given. */
-export function transcript(lines: readonly ContextLine[]): string {
-  return lines.map(contextLine).join('\n');
+export function transcript(lines: readonly ContextLine[], askerId?: number): string {
+  return lines.map((line) => contextLine(line, askerId)).join('\n');
 }
 
 /** The newest lines first, as many as fit in `max` characters of transcript; returned oldest first. */
@@ -632,7 +641,9 @@ export class ChatMemory {
         date: row.date,
         chatTitle: row.chatTitle,
         senderName: senderLabel({ bot: row.bot === true, person: row.bot === true ? undefined : this.personOf(row.senderId), senderName: row.senderName }),
-        text: truncate(row.text, RECALL_TEXT_MAX),
+        ...(row.bot !== true && row.senderId === asker.id ? { own: true as const } : {}),
+        // A card says what became of it wherever it is read, a search of the memory included.
+        text: `${row.card === true ? cardMark(row.cardState) : ''}${truncate(row.text, RECALL_TEXT_MAX)}`,
         ...(row.bot !== true && noteCarriesFile(row) ? { file: true as const } : {}),
       }));
   }

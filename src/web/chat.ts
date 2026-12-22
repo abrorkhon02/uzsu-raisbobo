@@ -5,7 +5,7 @@ import type { AnswerDelivery } from '../bot/answerDelivery';
 import type { FileRefusal } from '../bot/attachments';
 import { BURST_MAX_FILES } from '../bot/bursts';
 import { DETAILS_MARKER, toPlainText } from '../format/html';
-import { unaskedPolicy, withBotUsername } from '../format/links';
+import { unaskedPolicy, withBotUsername, type LinkPolicy } from '../format/links';
 import { isReaction } from '../format/reactions';
 import { shownSources } from '../format/sources';
 import { logError } from '../logger';
@@ -495,7 +495,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
 
   /** Stored sources judged for this reader and against the text above them, as every read returns them. */
   const sourcesFor = (stored: readonly StoredSource[], reader: Exclude<Tier['kind'], 'none'>, text: string): { title: string; url: string }[] =>
-    shownSources(stored, { tier: reader === 'exec' ? 'exec' : 'member', memberVisible: answer.memberVisible }, text);
+    shownSources(stored, { tier: reader === 'exec' ? 'exec' : 'member', memberPage: answer.memberPage }, text);
 
   /** The sources of the rows of one read, by message id; an answer bound to a group lists them only for someone in that group now. */
   const rowSources = async (userId: number, rows: readonly ChatContextRow[], reader: Exclude<Tier['kind'], 'none'>, { access }: Decision): Promise<Map<number, { title: string; url: string }[]>> => {
@@ -630,8 +630,8 @@ export function createChatApi(deps: ChatDeps): ChatApi {
    * when it was stored as an exec answer), any answer from an officer or an exec, and an answer whose page needs more
    * than a member go only to exec groups; only a plain member's member answer goes into a members group. The poster must
    * hold the answer's rank. Tier, group membership and the group's configuration are read fresh and conclusively before
-   * every message Telegram is asked to send, the plain-text fallback included. The text keeps no sources, untrusted
-   * links are dropped, and the group's memory keeps no copy.
+   * every message Telegram is asked to send, the plain-text fallback included. The sources listed are those every member
+   * of the group may read, no handle in the text pings, and the group's memory keeps no copy.
    */
   const post = async (userId: number, body: Record<string, unknown>): Promise<ChatOutcome> => {
     const { answerId, targetChatId } = body;
@@ -679,8 +679,10 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     const text = page === null ? row.text : page.markdown.startsWith(lead) ? `${row.text}\n${DETAILS_MARKER}\n${page.markdown.slice(lead.length)}` : page.markdown;
 
     const botUsername = answer.botUsername?.();
-    const links = unaskedPolicy(withBotUsername(answer.linkTargets, botUsername));
+    // An answer stays an answer in the group: its links open, while no one asked there, so nothing pings.
+    const links: LinkPolicy = { ...unaskedPolicy(withBotUsername(answer.linkTargets, botUsername)), open: true };
     const { pages } = answer;
+    const sources = row.sources ?? [];
     // The group gets its own page of a paged answer, and the group's memory keeps no copy: no rows are recorded.
     const kept = await keepAnswer(
       { store, logger: answer.logger, clock: answer.clock },
@@ -697,6 +699,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
                 threadId: null,
                 posted: true,
                 question: page.question,
+                sources,
                 ...(page.sourceChatIds === undefined ? {} : { sourceChatIds: page.sourceChatIds }),
                 link: (id) => pageLink({ origin: pages.origin, shortName: pages.shortName, botUsername, id, isPrivate: false }),
               }
@@ -714,7 +717,10 @@ export function createChatApi(deps: ChatDeps): ChatApi {
         links,
         ...(kept.page?.button === undefined ? {} : { paged: { summary: kept.page.telegramSummary, button: kept.page.button, newGroupPage: kept.page.id } }),
         text,
-        sources: [],
+        // Judged as a member at every send, whatever the group's kind: a page some of the group may not read is left out, silently.
+        sources,
+        posted: true,
+        ...(answer.memberPage === undefined ? {} : { memberPage: answer.memberPage }),
       },
       placement: {},
     });

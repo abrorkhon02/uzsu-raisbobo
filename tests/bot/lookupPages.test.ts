@@ -199,13 +199,14 @@ describe('a lookup that finds nothing', () => {
 
     await h.send(privateText(TG.amina, 'who keeps the zebra'));
 
+    const none = 'Nothing found in the pages this person may read. Say it in those words, never that it does not exist.';
     expect(notes(6)).toEqual([
+      none,
       undefined,
+      none,
       undefined,
-      undefined,
-      undefined,
-      undefined,
-      'Nothing found again. Do not search again with other words: tell the person now that this does not exist here, naming what was looked for and where.',
+      none,
+      `${none} Nothing found again. Do not search again with other words: tell the person now that you cannot find it in what they may read here, naming what was looked for and where, and never that it does not exist.`,
     ]);
   });
 });

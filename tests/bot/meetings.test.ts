@@ -277,7 +277,7 @@ describe('list_meetings', () => {
     r.h.model.script(tool('list_meetings', {}), text(`Join at ${MEET_LINK}`));
     await r.h.send(privateText(TG.amina, 'which meetings are coming?'));
 
-    expect(String(r.h.tg.messagesTo(TG.amina.id).at(-1)!.payload.text)).toBe(`Join at ${MEET_LINK}`);
+    expect(String(r.h.tg.messagesTo(TG.amina.id).at(-1)!.payload.text)).toBe(`Join at <a href="${MEET_LINK}">${MEET_LINK}</a>`);
   });
 
   it('lists a member only their own meetings and an exec every upcoming one', async () => {
@@ -1152,10 +1152,84 @@ describe('invitees by name', () => {
     );
     const result = await askInGroup(r.h, TG.amina, UK_LEADERS, 'create_meeting', { title: 'Leads', start: START, invitees: ['group:UK leadership'] });
 
-    expect(parsed(result)).toEqual({ status: 'awaiting_confirmation' });
-    expect(r.h.tg.cardsIn(UK_LEADERS).at(-1)!.text).toContain('Invitees: Lola, Timur, Zarina');
+    expect(parsed(result)).toEqual({
+      status: 'awaiting_confirmation',
+      group_note: 'UK leadership here means Lola, Timur and Zarina.',
+      group_note_rule: 'Say "group_note" to the person as written, so they know who is invited; name nobody else as part of that group.',
+    });
+    expect(r.h.tg.cardsIn(UK_LEADERS).at(-1)!.text).toContain('Invitees: Lola, Timur, Zarina\nUK leadership here means Lola, Timur and Zarina.');
     await r.h.press(TG.amina, r.h.tg.cardsIn(UK_LEADERS).at(-1)!, DO_IT);
     expect((await attendeesOfOnlyMeeting(r)).sort()).toEqual(['lola@example.org', 'timur@example.org', 'zarina@example.org']);
+  });
+
+  it('says who a leadership group is with the person asking as "you", on the card and in the result', async () => {
+    const r = await rig();
+    await seedPeople(r.h);
+    await person(r.h, 'Anora Example', { email: 'anora@example.org', country: 'UK' });
+    await r.h.rawStore.replaceStructureRoles(
+      'UK',
+      [
+        { name: 'Amina', branch: 'UK', team: 'leadership', role: 'Head', level: 'branch-leadership', toConfirm: false },
+        { name: 'Anora Example', branch: 'Global', team: 'leadership', role: 'Chair', level: 'chairperson', toConfirm: false },
+      ],
+      r.h.now.value,
+      r.h.now.value,
+    );
+    const result = await askInGroup(r.h, TG.amina, UK_LEADERS, 'create_meeting', { title: 'Leads', start: START, invitees: ['group:UK leadership'] });
+
+    expect(parsed(result)).toMatchObject({ group_note: 'UK leadership here means Anora Example and you.' });
+    expect(r.h.tg.cardsIn(UK_LEADERS).at(-1)!.text).toContain('\nUK leadership here means Anora Example and you.');
+  });
+
+  it.each([
+    ['the words name the UK', 'set up a call with the uk people', 'Planning', '9 Nov 2026, 10:00 Berlin (09:00 UK)'],
+    ['the title names the UK', 'set up a call', 'UK plans', '9 Nov 2026, 10:00 Berlin (09:00 UK)'],
+    ['the words name London', 'set up a call for the London trip', 'Planning', '9 Nov 2026, 10:00 Berlin (09:00 UK)'],
+    ['German words name the UK', 'ein Treffen mit dem Team in Großbritannien', 'Planning', '9 Nov 2026, 10:00 Berlin (09:00 UK)'],
+    ['German words name the United Kingdom', 'ein Treffen mit dem Vereinigten Königreich', 'Planning', '9 Nov 2026, 10:00 Berlin (09:00 UK)'],
+    ['Russian words name the UK', 'созвон с командой из Великобритании', 'Planning', '9 Nov 2026, 10:00 Berlin (09:00 UK)'],
+    ['Russian words name London', 'созвон с ребятами в Лондоне', 'Planning', '9 Nov 2026, 10:00 Berlin (09:00 UK)'],
+    ['Uzbek words name the UK', 'Buyuk Britaniyadagi jamoa bilan uchrashuv', 'Planning', '9 Nov 2026, 10:00 Berlin (09:00 UK)'],
+    ['an Uzbek ending follows UK', 'UKdagi jamoa bilan uchrashuv', 'Planning', '9 Nov 2026, 10:00 Berlin (09:00 UK)'],
+    ['Cyrillic Uzbek words say in London', 'Лондонда учрашув', 'Planning', '9 Nov 2026, 10:00 Berlin (09:00 UK)'],
+    ['Cyrillic Uzbek words say from London', 'Лондондан келганлар билан учрашув', 'Planning', '9 Nov 2026, 10:00 Berlin (09:00 UK)'],
+    ['Cyrillic Uzbek words say to London', 'Лондонга сафар ҳақида учрашув', 'Planning', '9 Nov 2026, 10:00 Berlin (09:00 UK)'],
+    ['Cyrillic Uzbek words say in Britain', 'Британияда ўқийдиганлар билан учрашув', 'Planning', '9 Nov 2026, 10:00 Berlin (09:00 UK)'],
+    ['Cyrillic Uzbek words say in England', 'Англияда ўқийдиганлар билан учрашув', 'Planning', '9 Nov 2026, 10:00 Berlin (09:00 UK)'],
+    ['the words name a Londoner', 'set up a call with a Londoner', 'Planning', '9 Nov 2026, 10:00 Berlin (09:00 UK)'],
+    ['nothing names the UK', 'set up a call about Ukraine', 'Planning', '9 Nov 2026, 10:00 Berlin ·'],
+    ['Russian words name the English language', 'созвон про урок английского', 'Planning', '9 Nov 2026, 10:00 Berlin ·'],
+  ])('shows the UK time beside Berlin when %s, with no register entry of the UK', async (_case, words, title, shown) => {
+    const r = await rig();
+    r.h.model.script(tool('create_meeting', { title, start: START }), text('On it.'));
+    await r.h.send(privateText(TG.amina, words));
+    expect(lastCard(r.h, TG.amina).text).toContain(shown);
+  });
+
+  const ukRole = { name: 'Amina', branch: 'UK', team: 'leadership', role: 'Head of UK', level: 'branch-leadership', toConfirm: false } as const;
+
+  it.each([
+    ['roles of the UK alone', [ukRole], '9 Nov 2026, 10:00 Berlin (09:00 UK)', true],
+    ['roles of both branches', [ukRole, { ...ukRole, branch: 'DE', role: 'Deputy' } as const], '9 Nov 2026, 10:00 Berlin ·', false],
+  ])('counts an asker with no country in the register for the branch of their %s', async (_case, roles, shown, uk) => {
+    const r = await rig();
+    await person(r.h, 'Amina', { email: 'amina@example.org', telegramId: TG.amina.id });
+    await r.h.rawStore.replaceStructureRoles('UK', roles, r.h.now.value, r.h.now.value);
+    r.h.model.script(tool('create_meeting', { title: 'Planning', start: START }), text('On it.'));
+
+    await r.h.send(privateText(TG.amina, 'set up a call'));
+
+    expect(lastCard(r.h, TG.amina).text).toContain(shown);
+    expect(JSON.stringify(r.h.model.requests[0]!.messages).includes('The person belongs to UzSU UK.')).toBe(uk);
+  });
+
+  it('shows the UK time for an invitee with no country whose Structure role is of the UK', async () => {
+    const r = await rig();
+    await person(r.h, 'Malika', { email: 'malika@example.org' });
+    await r.h.rawStore.replaceStructureRoles('UK', [{ ...ukRole, name: 'Malika' }], r.h.now.value, r.h.now.value);
+    await ask(r.h, TG.amina, 'create_meeting', { title: 'Planning', start: START, invitees: ['Malika'] });
+
+    expect(lastCard(r.h, TG.amina).text).toContain('9 Nov 2026, 10:00 Berlin (09:00 UK)');
   });
 
   it('invites the current members of this chat from the stored membership rows, not those who left', async () => {
@@ -1247,7 +1321,7 @@ describe('invitees by name', () => {
     await r.h.rawStore.replaceStructureRoles('UK', [{ name: 'Nodira Example', branch: 'Global', team: 'leadership', role: 'Chair', level: 'chairperson', toConfirm: false }], r.h.now.value, r.h.now.value);
     const result = await askInGroup(r.h, TG.amina, GROUP_ID, 'create_meeting', { title: 'Leads', start: START, invitees: ['group:DE leadership'] });
 
-    expect(parsed(result)).toEqual({ status: 'awaiting_confirmation' });
+    expect(parsed(result)).toMatchObject({ group_note: 'DE leadership here means Nodira Example and Rustam Example.' });
     await r.h.press(TG.amina, r.h.tg.cardsIn(GROUP_ID).at(-1)!, DO_IT);
     expect((await attendeesOfOnlyMeeting(r)).sort()).toEqual(['nodira@example.org', 'rustam@example.org']);
   });

@@ -578,6 +578,13 @@ describe('chat screen: post to chat sheet', () => {
     expect(postButton()?.attrs?.disabled).toBeUndefined();
   });
 
+  it('says under the list which groups it holds, and says nothing of it without a list', async () => {
+    const lines = async (targets: ChatReply) => withClass(view((await opened(targets)).chat.state, CTX).sheet ?? [], 'sh-line').map(textIn);
+
+    expect(await lines(reply(200, [{ chatId: -1001, title: 'Berlin Team' }]))).toEqual(['Only groups we share, where you may post.']);
+    expect(await lines(reply(200, []))).toEqual(['No groups to post to.']);
+  });
+
   it('posts the answer to the picked group, closes the sheet and confirms with the group name', async () => {
     const { chat, calls } = await opened(reply(200, [{ chatId: -1001, title: 'Berlin Team' }, { chatId: -1002, title: 'Leads' }]), { post: [reply(200, { messageId: 55 })] });
 

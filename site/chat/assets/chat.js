@@ -3,15 +3,16 @@
 // page through the shared Markdown module's mount (createElement and textContent), never through an HTML parser.
 
 import { applyTheme, centered, el, icon } from './common.js?v=4c3843422647';
-import { link, mount as mountTree, parseInline, readBlocks, takeSources, textOf } from './markdown.js?v=00a5a3f0bd25';
+import { linkOf, openLink, webAddress } from './links.js?v=52288b8c5115';
+import { link, mount as mountTree, parseInline, readBlocks, takeSources, textOf } from './markdown.js?v=8bae4ea4b20c';
 import { DRAFT_KEY, MAX_MESSAGE_ID, MAX_QUOTE_CHARS, MAX_TEXT_CHARS, MIN_MESSAGE_ID, PAGE_ID, STARTED_KEY, sessionStore, takeFollowUp } from './handoff.js?v=3732c1d73aec';
 import { bubbleFiles, fileRecord, goesAlong, HEIC, paintProgress, refusalLine, refusalOf, splitStored, uploadLine } from './files.js?v=54dca3ed000a';
 import { longTexts } from './fold.js?v=5fe9abe2e44e';
 import { attachMenu, trayDrawing } from './attach.js?v=7c655e803d25';
 import { chatCalls, conversationStore } from './conversations.js?v=b26e2b133401';
-import { threadViews } from './thread.js?v=3fa3705ea340';
+import { threadViews } from './thread.js?v=cb75909ce081';
 import { announcer, backSteps, pageHold } from './layers.js?v=0c31afa6e647';
-import { DELETE_FAILED, navigation } from './menu.js?v=fa782620f747';
+import { DELETE_FAILED, navigation } from './menu.js?v=acf62c1d02e5';
 import { asksElsewhere, byAge, mergeRows, printed, watchChanges } from './sync.js?v=614a4d6f7f8a';
 import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=a9c07502c854';
 
@@ -32,10 +33,11 @@ const DELETE_KEY = 'rais.delete';
 const SIGN_IN_MS = (24 * 60 - 5) * 60 * 1000;
 /** How close together the events of one return to the page arrive. */
 const ONE_RETURN_MS = 1000;
-const SUGGESTIONS = ['Remind my team about Friday', 'What can you help me with?', 'Draft the weekly report'];
+const SUGGESTIONS = ['Remind me about Friday at 9', 'What can you help me with?', 'Draft the weekly report'];
 const GAP_MS = 6 * 60 * 60 * 1000;
 
 const LIMIT_NOTE = 'You’ve reached today’s question limit.';
+const POST_GROUPS_NOTE = 'Only groups we share, where you may post.';
 const POST_LIMIT_NOTE = 'Too many posts. Try again in a few minutes.';
 const POST_REFUSED_NOTE = 'You can’t post this answer there.';
 const POST_FAILED_NOTE = 'Couldn’t post. Try again.';
@@ -89,7 +91,7 @@ function rowFrom(value) {
   const row = { id: value.id, role: value.role, at: value.at, markdown: value.markdown };
   if (typeof value.pageId === 'string' && PAGE_ID.test(value.pageId)) row.pageId = value.pageId;
   if (Array.isArray(value.sources)) {
-    const sources = value.sources.filter((source) => source !== null && typeof source === 'object' && typeof source.url === 'string' && isHttps(source.url));
+    const sources = value.sources.filter((source) => source !== null && typeof source === 'object' && typeof source.url === 'string' && webAddress(source.url) !== null);
     if (sources.length > 0) row.sources = sources.map((source) => ({ title: typeof source.title === 'string' ? source.title : '', url: source.url }));
   }
   if (REACTIONS.has(value.reaction)) row.reaction = value.reaction;
@@ -121,16 +123,6 @@ function rowFrom(value) {
     else if (idOk && typeof quote === 'string' && quote !== '' && quote === quote.trim() && quote.length <= MAX_QUOTE_CHARS) row.reply = { messageId, quote };
   }
   return row;
-}
-
-function isHttps(href) {
-  if (/[\s\p{Cc}]/u.test(href)) return false;
-  try {
-    const url = new URL(href);
-    return url.protocol === 'https:' && url.username === '' && url.password === '' && url.hostname !== '';
-  } catch {
-    return false;
-  }
 }
 
 /** The first line of an answer, shortened: the subtitle of the target sheet. */
@@ -1425,6 +1417,7 @@ function sheetTree(sheet) {
           ),
         ),
       ),
+      el('p', { class: 'sh-line' }, POST_GROUPS_NOTE),
       footer,
     );
   }
@@ -3363,7 +3356,7 @@ function boot() {
       finishReveal();
       syncEnd();
     }
-    const anchor = origin.closest('a[href]');
+    const anchor = origin.closest('a[href], a[data-url]');
     if (anchor instanceof globalThis.HTMLAnchorElement) {
       event.preventDefault();
       const href = anchor.getAttribute('href') ?? '';
@@ -3371,8 +3364,7 @@ function boot() {
         const id = anchor.closest('.ai')?.dataset.id;
         const row = chat.state.rows.find((item) => String(item.id) === id);
         if (row !== undefined) void followIn(threads.openAnswer(row), event.detail === 0);
-      } else if (typeof webApp?.openLink === 'function') webApp.openLink(anchor.href);
-      else window.open(anchor.href, '_blank', 'noopener,noreferrer');
+      } else void openLink(webApp, linkOf(event));
       return;
     }
     if (origin.closest('.pick, .acts, .moremenu, .popmenu') !== null && origin.closest('button') === null) return;
@@ -3402,6 +3394,12 @@ function boot() {
     }
   });
   document.addEventListener('keydown', (event) => {
+    const address = linkOf(event);
+    if (address !== null) {
+      event.preventDefault();
+      void openLink(webApp, address);
+      return;
+    }
     if (plusMenu.key(event)) return;
     if ((event.key === 'ArrowLeft' || event.key === 'ArrowRight') && ['voice-play', 'voice-seek'].includes(event.target?.dataset?.action)) {
       event.preventDefault();

@@ -333,6 +333,46 @@ describe('linear_batch card limit by tier', () => {
   });
 
   it.each([
+    'Not done: OPS-5, the label "Events" does not fit that task.',
+    'Not done: Schritt 3, der Status passt nicht zum Team.',
+    'Задача «Забронировать зал»: исполнитель не местный.',
+    'Not done: 3-qadam, nomi 200 belgiga sig‘madi.',
+    'Tasks 11 to 14 did not fit on the card.',
+    'Not done: 4 tasks are not on the card, they have no team.',
+  ])('keeps a line that says something does not fit beside the note on the steps left: %s', async (line) => {
+    const { target, officer } = await officerHarness();
+    target.model.script(tool('linear_batch', { steps: tasks(14) }), text(`${line}\n\nThe festival is on 14 March.`));
+    await target.send(groupText(officer, GROUP_ID, `${BOT_MENTION} please`));
+
+    // A "Not done:" line may go out alone, without the text beside it.
+    expect(target.tg.textsTo(GROUP_ID).at(-1)!.split('\n').slice(0, 2)).toEqual(['4 more steps are not on this card; send them in your next message.', line]);
+  });
+
+  it('tells the model that the bot adds the note on the steps left and that the answer must not mention them', async () => {
+    const { target, officer } = await officerHarness();
+    target.model.script(tool('linear_batch', { steps: tasks(14) }), text(''));
+    await target.send(groupText(officer, GROUP_ID, `${BOT_MENTION} please`));
+
+    expect(JSON.parse(target.model.toolResults(1)[0]!.content as string)).toEqual({
+      status: 'awaiting_confirmation',
+      not_on_card: ['4 more steps are not on this card; send them in your next message.'],
+      note: 'The lines in not_on_card are added in front of your answer by the bot. Do not mention them: write nothing about steps that are not on the card, did not fit or were not done, how many they are, or how many steps a card holds. Something you did not put in the call yourself still gets its own "Not done:" line.',
+    });
+  });
+
+  it('tells an officer the card limit without naming a group of people anywhere in the request', async () => {
+    const { target, officer } = await officerHarness();
+    target.model.script(text('Ready.'));
+    await target.send(groupText(officer, GROUP_ID, `${BOT_MENTION} please`));
+
+    const request = JSON.stringify(target.model.requests[0]);
+    expect(request).toContain('The card holds the first 10 steps; the reply names any step');
+    expect(request).toContain('You are talking with a UzSU officer');
+    expect(request).toContain('Tell a limit as the limit itself, without saying what kind of person or account this is.');
+    expect(request).not.toMatch(/for anyone else|ordinary UzSU member|is a member of UzSU|the member asking/);
+  });
+
+  it.each([
     'Not done: OPS-3 is not on the card, you have no access.',
     'Not done: 3 tasks are not on the card, they have no team.',
     'Task 3 is not on the card because it has no title.',

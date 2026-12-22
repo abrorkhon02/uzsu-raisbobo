@@ -310,6 +310,9 @@ export function htmlToPlain(html: string): string {
     // A pre keeps its line breaks, indentation and spaces; only its tags come off with the rest.
     .replace(/<pre>(.*?)<\/pre>/gs, (_whole, pre: string) => pre)
     .replace(/<blockquote(?: expandable)?>(.*?)<\/blockquote>/gs, (_whole, quoted: string) => quoted.split('\n').map((line) => `> ${line}`).join('\n'))
+    // An address stands once: after the label it follows already, or alone where it is its own label.
+    .replace(/<a href="([^"]*)">([^<]*)<\/a> \(<a href="\1">\1<\/a>\)/g, '$2 ($1)')
+    .replace(/<a href="([^"]*)">\1<\/a>/g, '$1')
     .replace(/<a href="([^"]*)">(.*?)<\/a>/gs, (_whole, url: string, title: string) => `${title} (${url})`)
     .replace(/<[^>]*>/g, '')
     .replace(/&lt;/g, '<')

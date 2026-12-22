@@ -349,6 +349,29 @@ export const PATCH_NOTES: readonly PatchNote[] = [
       'Invited to a meeting? Ask Rais when it is and who can cancel it.',
     ],
   },
+  {
+    id: '2026-12-22-14',
+    version: '0.31',
+    date: '2026-12-22',
+    title: 'Links that open and wider screens',
+    items: [
+      'Links in answers open again, in Telegram and in the app. Before a site Rais does not know, the app shows you the full address and asks.',
+      'The app uses the room on tablets and computers. The wider the window, the wider the chat.',
+    ],
+  },
+  {
+    id: '2026-12-22-15',
+    version: '0.32',
+    date: '2026-12-22',
+    title: 'Straighter answers',
+    items: [
+      'Rais says that something is noted, saved or tracked only when it really is.',
+      'If a change only partly worked, Rais tells you what was done and checks first, so nothing is created twice.',
+      'Correct yourself after pressing Do it and Rais changes the existing task instead of making a second one.',
+      'Answers posted to a group carry their sources, and summaries say how many messages were read.',
+      'People in the UK see UK time beside Berlin time and get UK pages and groups first.',
+    ],
+  },
 ];
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] as const;

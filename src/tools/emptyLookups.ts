@@ -18,7 +18,7 @@ const WORDED_SEARCHES: ReadonlySet<string> = new Set(['search_knowledge', 'searc
 /** Empty results for one subject, and for all wordings of one text search, after which the result carries a note. */
 const EMPTY_PER_SUBJECT = 2;
 const EMPTY_WORDINGS = 4;
-export const NOTHING_FOUND_NOTE = 'Nothing found again. Do not search again with other words: tell the person now that this does not exist here, naming what was looked for and where.';
+export const NOTHING_FOUND_NOTE = 'Nothing found again. Do not search again with other words: tell the person now that you cannot find it in what they may read here, naming what was looked for and where, and never that it does not exist.';
 export const SAME_LOOKUP_NOTE = 'This same lookup found nothing before. Do not repeat it: say that nothing was found for it, and still look up anything else the person asked about.';
 
 /** What a lookup asked for, the same whatever the case, punctuation and order of its fields, and whatever number of results it wanted. */

@@ -246,7 +246,7 @@ function howText(tier: GuideTier): string {
 /** The guide text for the system prompt of a tier. */
 export function guideText(tier: GuideTier, config: GuideConfig): string {
   const abilities = [...baseAbilities(tier), ...guideLines(tier, config)];
-  const mailRule = tier === 'exec' && config.mail.length > 0 ? ' The mail abilities are for a private chat only: asked in a group, leave them out and say mail stays in private chats.' : '';
+  const mailRule = tier === 'exec' && config.mail.length > 0 ? ' The mail abilities depend on who asks and where, as the "Mail:" note sent with the question says: name them only where it says mailboxes are open here. In a group chat of a person who reads mail, leave them out and say mail stays in private chats; for a person with no mailbox, leave them out without a word about mail.' : '';
   const topics = sections(tier, abilities).map((section) => SUMMARY_NAMES[section.group]);
   const lead = `Guide to yourself: when someone asks you to introduce yourself, what you can do or how you work, answer with a one-line summary in Rais's voice that names every one of these, none left out: ${topics.join(', ')}${tier === 'exec' ? ', and that changes wait on a card for a press' : ''}. Then the line ---details---, then the guide below copied as written: every bold section title, one "- " line per ability with its example in italics, a blank line between sections, then the How it works section. Never shortened, never merged into paragraphs.${mailRule} The abilities and limits are exact; only the wording around them is yours. Offer nothing that is not in the guide.`;
   return `${lead}\n\n${render(tier, abilities)}\n\n**⚙️ How it works**\n${howText(tier)}`;

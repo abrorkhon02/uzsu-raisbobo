@@ -96,7 +96,7 @@ describe('linear_batch', () => {
     h.model.script(text('ok'));
     await h.send(privateText(TG.amina, 'and now?'));
     const history = contextOf(h.model.requests.at(-1)!).recent.join('\n');
-    expect(history).toContain('[card, done] UZSP-112 moved to Done.\nDue date of UZSP-91 moved to 22 Nov.\nDue date of UZSP-92 moved to 22 Nov.');
+    expect(history).toContain('[card, done] UZSP-112 moved to Done.\n  Due date of UZSP-91 moved to 22 Nov.\n  Due date of UZSP-92 moved to 22 Nov.');
   });
 
   it('refuses every Linear write when one model response holds several, and the follow-up linear_batch card posts', async () => {

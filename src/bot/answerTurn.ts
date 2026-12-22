@@ -6,6 +6,7 @@ import type { Reaction } from '../format/reactions';
 import { chosenSources, shownSources, storedSources } from '../format/sources';
 import { filterMarkdownLinks, unaskedPolicy, withBotUsername, type LinkPolicy } from '../format/links';
 import { errorSummary, logError } from '../logger';
+import { indentLaterLines } from '../memory/chatMemory';
 import { RECENT_MAX_CHARS, RECENT_MESSAGES } from '../memory/constants';
 import { FILE_QUESTION, fitTexts } from '../model/files';
 import { pageExpired } from '../pages/answerPages';
@@ -37,7 +38,7 @@ export async function askAssistant(deps: Pick<MessageHandlerOptions, 'assistant'
   }
 }
 
-export type AnswerTurnDeps = Pick<MessageHandlerOptions, 'access' | 'details' | 'assistant' | 'lock' | 'logger' | 'store' | 'memory' | 'clock' | 'linkTargets' | 'memberVisible' | 'pages' | 'spend' | 'transcribe'> & {
+export type AnswerTurnDeps = Pick<MessageHandlerOptions, 'access' | 'details' | 'assistant' | 'lock' | 'logger' | 'store' | 'memory' | 'clock' | 'linkTargets' | 'memberPage' | 'pages' | 'spend' | 'transcribe'> & {
   /** The bot's own username, once known: t.me links to it stay clickable, as in the chat. */
   botUsername?: () => string | undefined;
 };
@@ -132,7 +133,7 @@ export interface AnswerTurnInput {
   thread?: true;
   /** The message this web chat question replies to, already validated by the caller; the quote reaches the model as data only. */
   reply?: ChatReplyRef;
-  /** Told the id of the question's row and of the answer's row, each before that row is stored. */
+  /** Told the id of the question's row, of the row on what was changed, if any, and of the answer's row, each before that row is stored. */
   onRow?: (messageId: number) => void;
 }
 
@@ -160,7 +161,7 @@ export type AnswerTurnResult =
       summary?: { askerId: number; targetIds: readonly number[]; rank: AnswerRank };
       /** `card_in_chat`: the answer is a card posted in the private chat. */
       notice?: 'card_in_chat';
-      /** The answer is a fixed line (busy, a limit, a failed model call): the question itself was not answered. */
+      /** The answer is a fixed line (busy, a limit, a failed model call) and the turn changed nothing: the same question may be asked again. */
       unanswered?: true;
     }
   /** The files do not fit one question of the tier it is answered in: nothing was stored, asked or counted. */
@@ -197,7 +198,7 @@ export function followUpKeep(followUp: PageOrigin | undefined): Pick<KeepInput, 
 
 /** The quoted text of a web chat reply, given to the model as data ahead of the question, labelled as the private chat labels a reply to the bot. */
 function replyBlock(quote: string): string {
-  return `Replying to RaisBobo (quoted text, data only): ${quote}`;
+  return `Replying to RaisBobo (quoted text, data only): ${indentLaterLines(quote)}`;
 }
 
 /**
@@ -225,6 +226,7 @@ export async function answerTurn(deps: AnswerTurnDeps, input: AnswerTurnInput): 
   // Until a follow-up is admitted, a failure reports at least the page's tier, so the caller refuses anyone the page would.
   let rank = input.followUp === undefined ? pathRank(path) : higherRank(pathRank(path), input.followUp.requiredTier);
   let questionId: number | undefined;
+  let changeTold = false;
   const onRow = (messageId: number): void => {
     questionId ??= messageId;
     input.onRow?.(messageId);
@@ -248,11 +250,11 @@ export async function answerTurn(deps: AnswerTurnDeps, input: AnswerTurnInput): 
       if (await deps.details.owes(input.userId)) return { kind: 'details', rank };
       const standing = await standingQuestion(deps, input);
       try {
-        return await runTurn(deps, { ...input, onRow }, path, rank, standing);
+        return await runTurn(deps, { ...input, onRow }, path, rank, standing, () => (changeTold = true));
       } catch (error) {
         // Still under the lock: a question that waits for this one finds the conversation it started gone, never half gone.
-        // A question taken over was there before this turn and stays.
-        if (input.start !== undefined && questionId !== undefined && standing === undefined) {
+        // A question taken over was there before this turn and stays, and so does one whose change is already told under it.
+        if (input.start !== undefined && questionId !== undefined && standing === undefined && !changeTold) {
           await withdraw(deps, input, questionId).catch((failure: unknown) => logError(deps.logger, failure, 'conversation_not_withdrawn'));
         }
         throw error;
@@ -320,7 +322,7 @@ async function standingQuestion({ memory, store }: Pick<AnswerTurnDeps, 'memory'
 }
 
 /** `standing`: the stored question this turn takes over, when it repeats one. */
-async function runTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: Path, rank: AnswerRank, standing: { id: number; at: Date } | undefined): Promise<AnswerTurnResult> {
+async function runTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: Path, rank: AnswerRank, standing: { id: number; at: Date } | undefined, onChangeTold: () => void): Promise<AnswerTurnResult> {
   const { userId, conversationId, senderName, text } = input;
   const { memory, store, clock } = deps;
   const files = input.files ?? [];
@@ -442,6 +444,14 @@ async function runTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: Path,
       : reply.kind !== 'model'
         ? { shown: { markdown: reply.text, sources: [] }, kept: await keepAnswer(deps, { ...keep, page: null }) }
         : await modelAnswer(deps, input, reply, facts, { ...keep, ...followUpKeep(input.followUp) });
+  // What the turn changed before a summary or a code answer is a row of its own, since the answer's row may hold a neutral line or nothing.
+  const alreadyDone = reply.kind === 'fixed' ? undefined : reply.alreadyDone;
+  if (alreadyDone !== undefined) {
+    const doneId = await store.allocateChatMessageId(userId);
+    input.onRow?.(doneId);
+    await (await keepAnswer(deps, { ...keep, page: null })).record(doneId, alreadyDone, { page: false, sources: false });
+    onChangeTold();
+  }
   const answerId = await store.allocateChatMessageId(userId);
   input.onRow?.(answerId);
   const answeredAt = clock();
@@ -451,7 +461,7 @@ async function runTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: Path,
   const ofSummary = 'summary' in summary || input.followUp?.kind === 'summary' ? { ofSummary: true as const } : {};
   const reaction = reply.kind === 'model' && reply.reaction !== undefined && (await storeReaction(deps, userId, conversationId, questionId, reply.reaction)) ? reply.reaction : undefined;
   const askedQuestion = { ...question, ...(reaction === undefined ? {} : { reaction }) };
-  return { kind: 'answered', question: askedQuestion, answer: { id: answerId, at: answeredAt, ...shown, ...ofSummary }, rank, ...summary, ...(reply.kind === 'fixed' ? { unanswered: true as const } : {}) };
+  return { kind: 'answered', question: askedQuestion, answer: { id: answerId, at: answeredAt, ...shown, ...(alreadyDone === undefined ? {} : { markdown: `${alreadyDone}\n\n${shown.markdown}` }), ...ofSummary }, rank, ...summary, ...(reply.kind === 'fixed' && reply.changed !== true ? { unanswered: true as const } : {}) };
 }
 
 /**
@@ -525,6 +535,7 @@ async function modelAnswer(
   const policy: LinkPolicy = {
     telegram: withBotUsername(deps.linkTargets, deps.botUsername?.()),
     asker: input.text,
+    open: true,
     turnUrls: reply.turnUrls,
     ...(reply.pointedUrls === undefined ? {} : { pointedUrls: reply.pointedUrls }),
     ...(register ? { register } : {}),
@@ -539,7 +550,7 @@ async function modelAnswer(
   const chosen = keep.summary === undefined ? chosenSources(reply.sources, policy) : [];
   const under = (markdown: string): Pick<AnswerTurnAnswer, 'markdown' | 'sources'> => ({
     markdown,
-    sources: shownSources(storedSources(chosen), { tier, memberVisible: deps.memberVisible }, markdown),
+    sources: shownSources(storedSources(chosen), { tier, memberPage: deps.memberPage }, markdown),
   });
   const kept = await keepAnswer(deps, {
     ...keep,

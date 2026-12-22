@@ -1057,7 +1057,11 @@ export class MemoryStore extends MemoryReminderStore implements Store {
       .filter((m) => (query.senderIds === undefined ? (query.filesOnly === true && query.terms.length === 0) || textMatches(m.text, query.terms, query.match) : m.senderId !== null && query.senderIds.includes(m.senderId) && m.text !== ''))
       .sort((a, b) => b.date.getTime() - a.date.getTime() || b.messageId - a.messageId)
       .slice(0, Math.max(0, query.limit))
-      .map((m) => ({ ...withoutQuote(m), bot: this.chatAnswers.has(`${m.chatId}:${m.messageId}`) }));
+      .map((m) => {
+        const answer = this.chatAnswers.get(`${m.chatId}:${m.messageId}`);
+        const card = answer?.card === true ? { card: true, ...cardStateOf(this.pending.values(), m) } : {};
+        return { ...withoutQuote(m), bot: answer !== undefined, ...card };
+      });
     return Promise.resolve(found);
   }
 

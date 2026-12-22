@@ -71,6 +71,20 @@ describe('rows written without naming a conversation', () => {
   });
 });
 
+describe('a page of an answer in a conversation', () => {
+  it('is stored in that conversation and comes back with its sources', async () => {
+    const sources = [{ title: 'Guide', url: 'https://uzsu.notion.site/guide', pageId: 'page-open' }, { title: 'Forecast', url: 'https://www.yr.no/en' }];
+    await store.createAnswerPage({ id: PAGE, chatId: AMINA, askerId: AMINA, conversationId: TRIP, threadId: null, requiredTier: 'exec', posted: false, question: 'when?', markdown: 'At noon.', sources, createdAt: NOW });
+
+    // Reads leave the conversation out, so its column is read here.
+    expect(await prisma.$queryRaw`SELECT "conversation_id" FROM "answer_pages"`).toEqual([{ conversation_id: '11111111-1111-4111-8111-111111111111' }]);
+    expect((await store.getAnswerPage(PAGE))?.sources).toEqual([
+      { title: 'Guide', url: 'https://uzsu.notion.site/guide', pageId: 'page-open' },
+      { title: 'Forecast', url: 'https://www.yr.no/en' },
+    ]);
+  });
+});
+
 describe('a conversation that still holds messages', () => {
   it('cannot be deleted, so its messages never fall back to the main chat', async () => {
     await put(TRIP, 1, 'trip row');

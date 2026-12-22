@@ -1,5 +1,6 @@
 import type { Message } from 'grammy/types';
 import { capDetails } from '../format/answer';
+import type { Language } from '../language';
 import { truncate } from '../text';
 
 // A chat summary holds other people's messages: its text stands on its answer page only. This module owns what
@@ -25,7 +26,7 @@ export const SUMMARY_FOLLOW_UP_HEADER = 'From a chat summary:';
 const FIRST_PART_CHARS = 600;
 const MAX_TITLE_CHARS = 60;
 
-const HEADER = /^(?:Summary of [^\n]+:|From a chat summary:)[ \t]*(?:\n|$)/;
+const HEADER = /^(?:Summary of [^\n]+:|Zusammenfassung von [^\n]+:|Сводка чата [^\n]+:|[^\n]+ chati xulosasi:|From a chat summary:)[ \t]*(?:\n|$)/;
 
 const dayFormatter = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Berlin', day: 'numeric', month: 'short', year: 'numeric' });
 
@@ -48,9 +49,52 @@ export function isSummaryLine(text: string): boolean {
   return text === SUMMARY_FOLLOW_UP_LINE || LINE.test(text);
 }
 
-/** The first line of a summary's own text. */
-export function summaryHeader(title: string): string {
-  return `Summary of ${title.replace(/\s+/g, ' ').trim()}:`;
+/** The first line of a summary's own text, in the language of the summary. HEADER knows each of them. */
+export function summaryHeader(title: string, language: Language): string {
+  const name = title.replace(/\s+/g, ' ').trim();
+  switch (language) {
+    case 'de':
+      return `Zusammenfassung von ${name}:`;
+    case 'ru':
+      return `Сводка чата ${name}:`;
+    case 'uz':
+      return `${name} chati xulosasi:`;
+    case 'en':
+      return `Summary of ${name}:`;
+  }
+}
+
+/** The line under the header of a summary that left older messages out: how much of the chat was read. */
+export function summaryExtent(messages: number, since: string, language: Language): string {
+  switch (language) {
+    case 'de':
+      return `Nur die neuesten ${messages} Nachrichten, seit ${since}.`;
+    case 'ru':
+      return `Только последние ${messages} сообщений, с ${since}.`;
+    case 'uz':
+      return `Faqat oxirgi ${messages} ta xabar, ${since} dan beri.`;
+    case 'en':
+      return `Only the newest ${messages} messages, since ${since}.`;
+  }
+}
+
+const SUMMARY_WORD = /(?<!\p{L})(?:summary|zusammenfassung|сводка|резюме|итоги|xulosa(?:si)?)(?!\p{L})/iu;
+const HEADING_WORDS = 5;
+
+/**
+ * A summary without the heading its writer gave it, since code puts one above it: a first line on its own that names a
+ * summary and hardly anything besides the chat. A first line that says something, after a colon or as a sentence, stays.
+ */
+export function withoutOwnHeading(summary: string, title: string): string {
+  const [first = '', ...rest] = summary.split('\n');
+  const line = first.replace(/[*_#]/g, '').replace(/\([^)]*\)/g, ' ').replace(/\s+/g, ' ').trim();
+  const body = rest.join('\n').trim();
+  if (body === '' || !SUMMARY_WORD.test(line) || /[.!?]$|:\s*\S/.test(line)) return summary;
+  const name = title.replace(/\s+/g, ' ').trim().toLowerCase();
+  const named = name !== '' && line.toLowerCase().includes(name);
+  if (!named && line.search(SUMMARY_WORD) !== 0) return summary;
+  const others = line.toLowerCase().replace(named ? name : '', ' ').match(/[\p{L}\p{N}]+/gu) ?? [];
+  return others.length <= HEADING_WORDS ? body : summary;
 }
 
 /** Whether a text opens with the header line of a summary, or of an answer drawn from one. */

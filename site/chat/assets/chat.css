@@ -25,8 +25,13 @@ html[data-scheme="dark"] .ui{--bg:#121212;--ground:#000000;--text:#ededed;--surf
 
 .vp{position:relative;height:100%;display:flex;flex-direction:column;overflow:hidden;background:var(--ground);color:var(--text);font-family:var(--sans);container:vp/inline-size}
 .msgs,.composer,.sheet,.stage{--pad:16px}
+.msgs,.composer,.sheet,.stage{--col:480px}
 @container vp (min-width:480px){
-  .msgs,.composer,.stage{--pad:calc((100cqw - 448px) / 2)}
+  .msgs,.composer,.stage{--pad:calc((100cqw - var(--col) + 32px) / 2)}
+}
+/* The column. From 560 px it grows with the window: 40 px stay at each side until 88 % leaves more, and it stops at 960 px. */
+@container vp (min-width:560px){
+  .msgs,.composer,.stage{--col:clamp(480px,min(88cqw,100cqw - 80px),960px)}
 }
 
 /* Header: the assistant floats at the top centre over the messages */
@@ -112,6 +117,7 @@ html[data-scheme="dark"] .ui{--bg:#121212;--ground:#000000;--text:#ededed;--surf
 .ai :is(ul,ol)+:is(ul,ol){margin-top:var(--s3)}
 .ai ul li::marker{color:var(--muted)}
 .ai ol li::marker{font-weight:600}
+.ai a[data-url],.ans a[data-url]{cursor:pointer}
 .ai a{color:var(--ink);text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:3px}
 .ai code{font:400 15px/22px ui-monospace,SFMono-Regular,Menlo,monospace}
 .ai pre{margin:var(--s3) 0 0;padding:10px 14px;overflow-x:auto;border-radius:14px;background:color-mix(in srgb,var(--text) 6%,var(--surface));overscroll-behavior-x:contain}
@@ -737,3 +743,21 @@ p.note{position:absolute;z-index:6;left:0;right:0;bottom:100%;margin-inline:auto
 .tghost{position:absolute;left:0;right:0;top:0;z-index:1;display:flex;flex-direction:column;overflow:hidden;background:var(--ground);pointer-events:none}
 .tghost.over{z-index:4}
 @media (prefers-reduced-motion:reduce){.ttl,.kk{transition:none}.tline:active,.way:active{transform:none}}
+
+/* Wider windows: Rais's running text stops at 720 px and the person's own bubble at 560 px; tables and code take the whole
+   column, pictures grow with it. Sheets, menus and the first screen keep their size. */
+@container vp (min-width:560px){
+  .ai{max-width:min(88%,760px)}
+  .ai.wide{width:fit-content;min-width:min(94%,760px)}
+  .ai.wide,.ai:has(pre){max-width:min(100%,88% + 100cqw - 560px)}
+  .ai>:is(p,ul,ol,h3,.src),.ans :is(p,ul,ol,h1,h2,h3,.src){max-width:720px}
+  .me,.mrow{max-width:min(80%,560px)}
+  .fl .me{max-width:min(100% - 28px,560px)}
+  .tr{max-width:min(84%,560px)}
+  .photo,.photos{width:clamp(220px,(var(--col) - 32px) * .45,360px)}
+  .composer>p.note{max-width:calc(var(--col) - 32px)}
+  /* The live waveform keeps its pitch beside the send button, where its newest bar is */
+  .rwave{max-width:320px;margin-inline-start:auto}
+  .sug:first-child{margin-inline-start:auto}
+  .sug:last-child{margin-inline-end:auto}
+}

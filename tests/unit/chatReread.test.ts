@@ -316,7 +316,7 @@ describe('the sources under an answer, come back to', () => {
       .find('.ai[data-id="4"]', msgs(page))
       .querySelectorAll('.src')
       .flatMap((node) => node.querySelectorAll('a'))
-      .map((node) => node.getAttribute('href'));
+      .map((node) => node.getAttribute('data-url'));
 
   it.each([
     ['go once the history lists none', [plan], undefined, []],

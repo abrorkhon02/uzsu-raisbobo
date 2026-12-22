@@ -71,9 +71,9 @@ describe('the web link rule: allowed links', () => {
     expect(rule('See https://linear.app/x?filter=[a]&team=ops.')).toBe('See [linear.app](https://linear.app/x?filter=%5Ba%5D&team=ops).');
   });
 
-  it('writes a link of 1900 characters and none of 1901', () => {
-    const start = '[a](https://linear.app/';
-    const link = (length: number): string => `${start}${'x'.repeat(length - start.length - 1)})`;
+  it('writes a link to an address of 1900 characters and none to one of 1901', () => {
+    const start = 'https://linear.app/';
+    const link = (length: number): string => `[a](${start}${'x'.repeat(length - start.length)})`;
     expect(rule(link(1900))).toBe(link(1900));
     expect(page(link(1901)).links).toEqual([]);
   });
@@ -129,10 +129,10 @@ describe('the web link rule: hostile text', () => {
     expect(rule(`[a [b](${W25}) c](https://evil.example/x)`)).toBe(`[a [b](${W25}) c] (https[:]//evil[.]example/x)`);
   });
 
-  it('links nothing in an unfinished link whose address runs into another link', () => {
+  it('links only the allowed address where an unfinished link runs into another link', () => {
     expect(page(`[a](${WIKI}[t](${W25} "t"))`)).toEqual({
-      links: [],
-      text: '[a] (https[:]//en[.]wikipedia[.]org/wiki/Berlin_(city)[t] (https[:]//www.weather25.com/europe/germany/berlin?page=today "t"))',
+      links: [['weather25.com', W25]],
+      text: '[a] (https[:]//en[.]wikipedia[.]org/wiki/Berlin_(city)[t] (weather25.com "t"))',
     });
   });
 

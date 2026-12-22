@@ -2,6 +2,7 @@ import { systemClock, type Clock } from '../clock';
 import type { GitHubClient } from '../github/types';
 import type { HealthChecker } from '../health/checks';
 import type { LinearClient } from '../linear/types';
+import type { People } from '../people';
 import type { Pick } from '../text';
 import { readGitHub, readHealth, readLinear } from './collect';
 import { formatBrief } from './format';
@@ -10,6 +11,8 @@ import type { BriefCounts, BriefData, BriefProvider, BriefResult } from './types
 
 export interface BriefBuilderOptions {
   linear: LinearClient;
+  /** Gives the recipient's Linear email by Telegram id. */
+  people: People;
   /** Null when GitHub is not configured. */
   github: GitHubClient | null;
   repos: readonly string[];
@@ -31,7 +34,7 @@ export function createBriefBuilder(options: BriefBuilderOptions): BriefProvider 
     async build(recipientId: number): Promise<BriefResult> {
       const now = clock();
       const [linear, github, health, mail] = await Promise.all([
-        readLinear(options.linear, now),
+        readLinear(options.linear, options.people.byTelegramId(recipientId)?.linearEmail ?? null, now),
         readGitHub(options.github, options.repos, now),
         readHealth(options.health, now),
         options.mail ? readMail(options.mail, recipientId) : Promise.resolve(null),

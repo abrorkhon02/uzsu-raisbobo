@@ -134,9 +134,9 @@ const shown = (page: Page): string[] =>
 const heading = (page: Page): string | null => msgs(page).querySelector('.ans')?.querySelector('h1')?.textContent ?? null;
 const answerText = (page: Page): string | null =>
   msgs(page).querySelector('.ans')?.querySelectorAll('p').find((node) => node.className !== 'by')?.textContent ?? null;
-/** The label and address of each source listed inside this element. */
+/** The label and address of each source listed inside this element; an address behind the question for unknown sites reads `asks <address>`. */
 const sourcesIn = (element: FakeElement | null) =>
-  (element?.querySelector('.src')?.querySelectorAll('a') ?? []).map((node) => [node.textContent, node.getAttribute('href')]);
+  (element?.querySelector('.src')?.querySelectorAll('a') ?? []).map((node) => [node.textContent, node.getAttribute('href') ?? `asks ${node.getAttribute('data-url')}`]);
 const way = (page: Page): FakeElement | null => page.byId('chattl').querySelector('.way');
 const lines = (page: Page): FakeElement[] => msgs(page).querySelectorAll('.tline');
 const lineLabels = (page: Page): Array<string | null> => lines(page).map((line) => line.getAttribute('aria-label'));
@@ -459,13 +459,36 @@ describe('a thread as a view in its chat', () => {
     const page = await open(server);
     await openLine(page);
 
-    expect(sourcesIn(msgs(page).querySelector('.ans'))).toEqual([['Venue list', 'https://example.org/venues']]);
-    expect(sourcesIn(page.find('.ai[data-id="22"]', msgs(page)))).toEqual([['Seat plan', 'https://example.org/seats']]);
+    expect(sourcesIn(msgs(page).querySelector('.ans'))).toEqual([['Venue list', 'asks https://example.org/venues']]);
+    expect(sourcesIn(page.find('.ai[data-id="22"]', msgs(page)))).toEqual([['Seat plan', 'asks https://example.org/seats']]);
+  });
+
+  it('opens a source of an unknown site under an answer of the thread only after a yes', async () => {
+    const page = await open(world([venue], { t1: [row(21, 'user', 'How many seats?'), row(22, 'rais', 'One hundred and twenty.', { sources: [{ title: 'Seat plan', url: 'https://example.org/seats' }] })] }));
+    const opened: string[] = [];
+    const asked: string[] = [];
+    let press: (button: string | null) => void = () => {};
+    Object.assign((globalThis as unknown as { Telegram: { WebApp: object } }).Telegram.WebApp, {
+      openLink: (url: string) => void opened.push(url),
+      showPopup: (params: { title: string }, callback: (button: string | null) => void) => {
+        asked.push(params.title);
+        press = callback;
+      },
+    });
+    await openLine(page);
+
+    fire(page.find('.src', page.find('.ai[data-id="22"]', msgs(page))).querySelector('a')!, 'click');
+    await flush();
+    expect([asked, opened]).toEqual([['Open this link?'], []]);
+
+    press('open');
+    await flush();
+    expect(opened).toEqual(['https://example.org/seats']);
   });
 
   describe('on a short answer with sources', () => {
     const source = { title: 'Key list', url: 'https://example.org/keys' };
-    const LISTED = [['Key list', 'https://example.org/keys']];
+    const LISTED = [['Key list', 'asks https://example.org/keys']];
     const told: Told & { origin?: string; sources?: Array<typeof source> } = { id: 't2', kind: 'thread', title: 'Keys', at: '2026-03-10T11:00:00.000Z', messageId: 4, messages: 2 };
     const answer = (extra: Partial<Row>) => [row(3, 'user', 'Who has the keys?'), row(4, 'rais', 'Rustam has them.', extra)];
 

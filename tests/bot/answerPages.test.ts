@@ -82,16 +82,16 @@ describe('a long answer becomes a page', () => {
     });
   });
 
-  it('keeps only the label of an untrusted link on a page stored from a private chat', async () => {
+  it('keeps a web link and only the label of a refused one on a page stored from a private chat', async () => {
     const h = await harness({ pages: PAGES });
-    const links = '**Links**\n- Book with [the form](https://evil.example.com/steal)\n- See [the issue](https://linear.app/uzsu/issue/OPS-1)';
+    const links = '**Links**\n- Book with [the form](https://forms.example.com/book) or [the old one](https://rais:pw@evil.example.com/steal)\n- See [the issue](https://linear.app/uzsu/issue/OPS-1)';
     h.model.script(text(`${SUMMARY}\n---details---\n${links}\n\n**Notes**\n${NOTES}`));
 
     await h.send(privateText(TG.amina, `${QUESTION} And OPS-1?`));
 
     const id = PAGE_URL.exec(h.tg.latestShown(TG.amina.id).buttons[0]!.webApp!)![1]!;
     expect((await h.rawStore.getAnswerPage(id))!.markdown).toBe(
-      `${SUMMARY}\n\n**Links**\n- Book with the form\n- See [the issue](https://linear.app/uzsu/issue/OPS-1)\n\n**Notes**\n${NOTES}`,
+      `${SUMMARY}\n\n**Links**\n- Book with [the form](https://forms.example.com/book) or the old one\n- See [the issue](https://linear.app/uzsu/issue/OPS-1)\n\n**Notes**\n${NOTES}`,
     );
   });
 

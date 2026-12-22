@@ -5,7 +5,7 @@
 import { centered, el, icon } from './common.js?v=4c3843422647';
 import { cutTitle } from './conversations.js?v=b26e2b133401';
 import { byAge } from './sync.js?v=614a4d6f7f8a';
-import { cards, sourceRow } from './markdown.js?v=00a5a3f0bd25';
+import { cards, sourceRow } from './markdown.js?v=8bae4ea4b20c';
 
 const CURVE = 'cubic-bezier(.2,.8,.2,1)';
 const IN_MS = 320;

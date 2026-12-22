@@ -112,6 +112,10 @@ export const lines = {
   failed: [
     '⚠️ That did not work, and it is my fault. Try again in a bit.',
   ],
+  /** Follows what the turn did already, so it never asks for all of it again. */
+  restFailed: [
+    '⚠️ The rest did not work, and it is my fault.',
+  ],
   refusal: [
     "That one I won't answer. Ask me something else.",
     'Rais passes on that one. Ask me something else.',
