@@ -1059,7 +1059,7 @@ function replySender(turn: Turn, tier: 'exec' | 'member'): (reply: Reply | null)
         // A code answer is judged on the text that goes out and is recorded; the one owner of the rule is `withholdAnswer`.
         ...(reply.code === true ? { screen: { refuses: withholdAnswer, withheld: CODE_WITHHELD_NOTICE } } : {}),
         // A group page whose button message is known not to have gone out is deleted by the delivery.
-        ...(kept.page?.button === undefined ? {} : { paged: { summary: kept.page.summary, button: kept.page.button, ...(turn.isPrivate ? {} : { newGroupPage: kept.page.id }) } }),
+        ...(kept.page?.button === undefined ? {} : { paged: { summary: kept.page.telegramSummary, button: kept.page.button, ...(turn.isPrivate ? {} : { newGroupPage: kept.page.id }) } }),
         links,
       },
       placement: placementOf(turn),

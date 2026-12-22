@@ -254,8 +254,8 @@ describe('a web chat turn', () => {
     h.model.script(
       tool('ask_code', { question: 'How does the scan work?' }),
       tool('code_read', { repo: 'verifier-app', path: 'src/pass/scan.ts' }),
-      // The code agent passes this text; once the refused link keeps only its label, three backticks make a fence.
-      text('Run it like ``[`](https://evil.example.com/a) this.'),
+      // The code agent passes this text; once the refused link without a label is gone, three backticks make a fence.
+      text('Run it like ``[](\nhttps://evil.example.com/a)` this.'),
     );
 
     const result = await ask(h, TG.amina, 'how does the scan work?');

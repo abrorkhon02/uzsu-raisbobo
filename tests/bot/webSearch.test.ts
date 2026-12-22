@@ -1,5 +1,6 @@
 import type Anthropic from '@anthropic-ai/sdk';
 import { afterAll, describe, expect, it, vi } from 'vitest';
+import { answerTurn } from '../../src/bot/answerTurn';
 import { FILE_TURN_REFUSAL } from '../../src/tools/runner';
 import { message, text, tool } from '../helpers/fakeModel';
 import { createHarness, GROUP_ID, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
@@ -188,6 +189,24 @@ describe('links in an answer after a web search', () => {
     'Plain http: [insecure](http://example.org/paper?id=1).',
   ].join('\n');
 
+  it('links the web results in the summary of a paged answer as in a short one', async () => {
+    const h = await createHarness({ webSearchDailyPerUser: 50, pages: { origin: 'rais.example.org', shortName: 'rais_app' } });
+    const results = ['https://en.wikipedia.org/wiki/Berlin_(city)', 'https://www.weather25.com/europe/germany'];
+    const summary = `See ${results[0]} or [the forecast](${results[1]}), not [this](https://evil.example.com/a).`;
+    const details = Array.from({ length: 24 }, (_, i) => `- Note ${i}: padding that keeps the details long enough for a page`).join('\n');
+    h.model.script(searched(results, 1), text(summary), searched(results, 1), text(`${summary}\n---details---\n${details}`));
+
+    await h.send(privateText(TG.amina, 'how is the weather?'));
+    await h.send(privateText(TG.amina, 'how is the weather?'));
+
+    const [short, paged] = h.tg.messagesTo(TG.amina.id).map((sent) => sent.payload.text);
+    expect(h.tg.latestShown(TG.amina.id).buttons[0]).toMatchObject({ text: 'Open full answer' });
+    expect(paged).toBe(
+      'See https[:]//en[.]wikipedia[.]org/wiki/Berlin_(city) or <a href="https://www.weather25.com/europe/germany">the forecast</a>, not this (https[:]//evil[.]example[.]com/a).',
+    );
+    expect(paged).toBe(short);
+  });
+
   it('keeps a returned address clickable and defangs every other address', async () => {
     const h = await harness();
     h.model.script(searched(['https://example.org/paper?id=1'], 1), text(ANSWER));
@@ -201,6 +220,21 @@ describe('links in an answer after a web search', () => {
         'Plain http: insecure (http[:]//example[.]org/paper?id=1).',
       ].join('\n'),
     ]);
+  });
+
+  it('keeps returned addresses clickable in the web chat, bare and in parentheses too, and stores the same text for a reload', async () => {
+    const h = await harness();
+    const wmo = 'https://worldweather.wmo.int/en/city.html?cityId=57';
+    const weather25 = 'https://www.weather25.com/europe/germany/berlin?page=today';
+    const answer = `Berlin is cloudy, 4 °C ([WMO](${wmo}), [Weather25](${weather25})). More (${wmo}).`;
+    h.model.script(searched([wmo, weather25], 1), text(answer));
+
+    const result = await answerTurn(h.app.answerDeps, { userId: TG.amina.id, senderName: 'Amina', text: 'weather in Berlin?' });
+
+    if (result.kind !== 'answered' || result.answer === null) throw new Error('expected an answer');
+    const shown = `Berlin is cloudy, 4 °C ([WMO](${wmo}), [Weather25](${weather25})). More ([worldweather.wmo.int](${wmo})).`;
+    expect(result.answer.markdown).toBe(shown);
+    expect((await h.rawStore.getChatMessage(TG.amina.id, result.answer.id))?.text).toBe(shown);
   });
 
   it('does not carry a returned address into a later turn that searched nothing', async () => {
