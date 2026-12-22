@@ -145,7 +145,7 @@ export async function answerTurn(deps: AnswerTurnDeps, input: AnswerTurnInput): 
         if (TIER_RANK[pathRank(path)] < TIER_RANK[input.followUp.requiredTier]) return { kind: 'refused' } as const;
         rank = pathRank(path);
       }
-      if ((await deps.details.need(input.userId)) === 'required') return { kind: 'details', rank };
+      if (await deps.details.owes(input.userId)) return { kind: 'details', rank };
       return runTurn(deps, input, path, rank);
     });
   } catch (error) {

@@ -140,9 +140,9 @@ describe('the RaisBobo guide', () => {
   });
 
   it('is part of the system prompts of both tiers', () => {
-    expect(systemBlocks(null, true, true).map((block) => block.text).join('\n')).toContain(guideText('exec', FULL).split('\n')[0]);
-    expect(memberSystemBlocks(null, true).map((block) => block.text).join('\n')).toContain(guideText('member', FULL).split('\n')[0]);
-    expect(memberSystemBlocks(null, true).map((block) => block.text).join('\n')).not.toContain('Do it');
+    expect(systemBlocks(null, { notion: true, mail: true }).map((block) => block.text).join('\n')).toContain(guideText('exec', FULL).split('\n')[0]);
+    expect(memberSystemBlocks(null, { notion: true }).map((block) => block.text).join('\n')).toContain(guideText('member', FULL).split('\n')[0]);
+    expect(memberSystemBlocks(null, { notion: true }).map((block) => block.text).join('\n')).not.toContain('Do it');
   });
 });
 

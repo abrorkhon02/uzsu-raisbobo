@@ -678,12 +678,23 @@ export const OFFICER_TOOLS: ReadonlySet<string> = new Set<string>([...MEMBER_TOO
  */
 export const FOLLOW_UP_TOOLS: ReadonlySet<ToolName> = new Set<ToolName>(['search_knowledge', 'search_chat_memory', 'find_people', 'whats_new', 'list_reminders']);
 
+/** What one configuration offers; every part is off unless named. */
+export interface ToolFeatures {
+  /** Notion is configured. */
+  knowledge?: boolean;
+  calendar?: boolean;
+  code?: boolean;
+  ideas?: boolean;
+  /** The details form is on. */
+  details?: boolean;
+}
+
 /**
  * The tools offered to a member: the knowledge tools when Notion is
  * configured, otherwise search_knowledge over the saved facts alone, then the
  * member memory tools.
  */
-export function memberToolList(knowledge: boolean, calendar = false, code = false, ideas = false, details = false): Anthropic.Tool[] {
+export function memberToolList({ knowledge = false, calendar = false, code = false, ideas = false, details = false }: ToolFeatures = {}): Anthropic.Tool[] {
   const memory = MEMORY_TOOLS.filter((tool) => MEMBER_TOOLS.has(tool.name));
   return [...knowledgeTools(knowledge).filter((tool) => MEMBER_TOOLS.has(tool.name)), ...memory, ...REMINDER_TOOLS, ...(ideas ? IDEA_TOOLS : []), ...(details ? OWN_DETAILS_TOOLS : []), ...WHATS_NEW_TOOLS, ...GOOGLE_FILE_TOOLS, ...(calendar ? MEETING_TOOLS : []), ...(code ? CODE_TOOLS : [])];
 }
@@ -695,8 +706,9 @@ export function memberToolList(knowledge: boolean, calendar = false, code = fals
  * linked: the member tools alone. Linked officers can ask people about their
  * issues (status rounds); never a poll, pin, Notion edit, register write or save.
  */
-export function officerToolList(knowledge: boolean, linked = true, calendar = false, code = false, ideas = false, details = false): Anthropic.Tool[] {
-  if (!linked) return memberToolList(knowledge, calendar, code, ideas, details);
+export function officerToolList({ linked = true, ...features }: ToolFeatures & { linked?: boolean } = {}): Anthropic.Tool[] {
+  if (!linked) return memberToolList(features);
+  const { knowledge = false, calendar = false, code = false, ideas = false, details = false } = features;
   const linear = TOOLS.filter((tool) => OFFICER_LINEAR_TOOLS.has(tool.name));
   const memory = MEMORY_TOOLS.filter((tool) => MEMBER_TOOLS.has(tool.name));
   return [...linear, ...knowledgeTools(knowledge).filter((tool) => MEMBER_TOOLS.has(tool.name)), ...memory, ...REMINDER_TOOLS, ...(ideas ? IDEA_TOOLS : []), ...(details ? OWN_DETAILS_TOOLS : []), ...GOOGLE_FILE_TOOLS, ...(calendar ? MEETING_TOOLS : []), ...(code ? CODE_TOOLS : [])];
@@ -1474,7 +1486,7 @@ function knowledgeTools(notion: boolean): Anthropic.Tool[] {
  * read in this chat. The same configuration always gets the same list, in the
  * same order, so the tool block stays cacheable.
  */
-export function toolList(knowledge: boolean, mail: readonly string[] = [], calendar = false, code = false, ideas = false, details = false): Anthropic.Tool[] {
+export function toolList({ knowledge = false, mail = [], calendar = false, code = false, ideas = false, details = false }: ToolFeatures & { mail?: readonly string[] } = {}): Anthropic.Tool[] {
   const base = [...TOOLS, ...knowledgeTools(knowledge), ...MEMORY_TOOLS, ...PEOPLE_TOOLS, ...(knowledge ? NOTION_EDIT_TOOLS : []), ...POLL_TOOLS, ...REMINDER_TOOLS, ...(ideas ? IDEA_TOOLS : []), ...(details ? [...OWN_DETAILS_TOOLS, ...MISSING_DETAILS_TOOLS] : []), ...WHATS_NEW_TOOLS, ...GOOGLE_FILE_TOOLS, ...(calendar ? MEETING_TOOLS : []), ...(code ? CODE_TOOLS : [])];
   return mail.length === 0 ? base : [...base, ...mailTools(mail)];
 }

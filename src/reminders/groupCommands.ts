@@ -1,6 +1,7 @@
 import { Composer, type InlineKeyboard } from 'grammy';
 import type { BotContext } from '../bot/context';
 import type { DetailsService } from '../details/service';
+import { tasksAfterDetails } from './tasksGate';
 import { logError, type Logger } from '../logger';
 import type { BoardService } from './boards';
 import * as copy from './copy';
@@ -98,18 +99,13 @@ export function groupCommands(options: GroupCommandOptions): Composer<BotContext
     answerPauseCommand(ctx, await members.pause(ctx, member, typeof ctx.match === 'string' ? ctx.match : '')),
   );
   command('resume', async (ctx, member) => answerPauseCommand(ctx, await members.resume(ctx, member)));
-  command('tasks', async function answerTasks(ctx, member): Promise<void> {
-    const askerId = ctx.from!.id;
+  command('tasks', async (ctx, member) => {
     const threadId = ctx.message?.message_thread_id;
-    // A held /tasks may run hours later, so the exec rule is asked again past the cache.
-    const resume = async (): Promise<void> => {
-      if (execGate && (await execGate(askerId, config.chatId, { fresh: true })) !== 'allowed') return;
-      await answerTasks(ctx, member);
-    };
-    const request = { audience: { kind: 'origin', askerId, chatId: config.chatId, rank: 'exec' }, placement: threadId === undefined ? {} : { threadId }, resume } as const;
-    if (!(await details.admit(request))) return;
-    const reply = await members.tasks(member);
-    await answer(ctx, reply.text, LIST_LIFETIME_MS, reply.keyboard);
+    const target = { audience: { kind: 'origin', askerId: ctx.from!.id, chatId: config.chatId, rank: 'exec' }, placement: threadId === undefined ? {} : { threadId } } as const;
+    await tasksAfterDetails({ details, execGate }, target, async () => {
+      const reply = await members.tasks(member);
+      await answer(ctx, reply.text, LIST_LIFETIME_MS, reply.keyboard);
+    });
   });
   command('help', async (ctx) => answer(ctx, copy.groupHelp, LIST_LIFETIME_MS));
   command('board', async (ctx) => {

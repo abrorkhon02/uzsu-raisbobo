@@ -3,10 +3,9 @@ import { TIER_RANK, type Access } from '../access';
 import type { AnswerDelivery, DeliveryPlacement, OriginAudience, PrivateAudience } from '../bot/answerDelivery';
 import type { GroupAnswers } from '../bot/answers';
 import type { Clock } from '../clock';
-import { safeFirstName } from '../bot/messages';
 import { logError, type Logger } from '../logger';
 import type { AnswerRank, Store } from '../store/types';
-import { escapeHtml } from '../text';
+import { escapeHtml, safeFirstName } from '../text';
 import {
   ADD_DETAILS_BUTTON,
   COMPLETE_DETAILS_BUTTON,
@@ -26,8 +25,10 @@ export type DetailsNeed = 'required' | 'missing' | 'none';
 
 /** How long a question waits for the form. */
 export const HELD_MS = 24 * 60 * 60 * 1000;
-/** The most questions held at once, one per person; the oldest is dropped for a new one. */
+/** The most people with something held at once; the one who wrote longest ago is dropped for a new one. */
 export const MAX_HELD = 500;
+/** The most messages held for one person; the oldest stay and later ones are dropped. */
+export const MAX_HELD_MESSAGES = 10;
 /** The request for the form is not repeated to one person in one chat for this long. */
 export const ASK_AGAIN_MS = 10 * 60 * 1000;
 /** The most person and chat pairs remembered for ASK_AGAIN_MS, and for ONE_JOIN_MS. */
@@ -61,12 +62,16 @@ export function groupFormUrl(botUsername: string, shortName: string): string {
 }
 
 /** A request of an admitted person, before anything is spent on it. */
-export interface DetailsRequest {
+export interface DetailsRequest<T = never> {
   /** Where the request came from: the form is asked for there. */
   audience: PrivateAudience | OriginAudience;
   placement: DeliveryPlacement;
-  /** Runs the request again with a fresh admission of its own; called at most once. */
-  resume: () => Promise<void>;
+  /** What waits under one value is resumed together, once. */
+  conversation: string;
+  /** What the request holds and how many messages that is; absent for a command that runs once however often it was sent. */
+  held?: { item: T; messages: number };
+  /** Runs what waited, oldest first, with a fresh admission of its own; called at most once. */
+  resume: (items: readonly T[]) => Promise<void>;
 }
 
 export interface DetailsDeps {
@@ -77,69 +82,136 @@ export interface DetailsDeps {
   logger: Logger;
   background: (work: () => Promise<void>) => void;
   answers: GroupAnswers;
+  /** False switches the rule, the note, the greeting and the tools off; the pages stay. */
+  enabled: boolean;
   /** The public host and the Mini App short name; the rule is off unless both are set, since nobody could open the form. */
   pages: { origin: string; shortName?: string } | undefined;
   botUsername: () => string | undefined;
 }
 
-interface Held {
-  at: number;
-  resume: () => Promise<void>;
+/** What waits for the form in one conversation. */
+interface Waiting {
+  resume: (items: readonly unknown[]) => Promise<void>;
+  held: { at: number; item: unknown; messages: number }[];
 }
 
 /**
  * The details form's one rule and what follows from it: who has to fill in the form before an answer, the request for
- * it, and the question that waits for it. Every path that answers a person asks here after its own admission. It never
- * grants or changes access. Held questions live in memory only and are gone after a restart.
+ * it, and the messages that wait for it. Every path that answers a person asks here after its own admission. It never
+ * grants or changes access. Held messages live in memory only and are gone after a restart.
  */
 export class DetailsService {
-  private readonly held = new Map<number, Held>();
+  /** By Telegram id, then by conversation in the order each was first held. */
+  private readonly held = new Map<number, Map<string, Waiting>>();
   /** When the form was last asked for, by "<chat id>:<telegram id>". */
   private readonly asked = new Map<string, number>();
   /** When a join was last taken for a greeting, by "<chat id>:<telegram id>". */
   private readonly joined = new Map<string, number>();
   private readonly joining = new Map<number, Joining>();
   private notes = 0;
-  readonly on: boolean;
+  private active: boolean;
 
   constructor(private readonly deps: DetailsDeps) {
-    this.on = formConfigured(deps.pages);
-    if (!this.on) deps.logger.info({ event: 'details_off' }, 'details form off: no pages origin or Mini App short name');
+    this.active = deps.enabled && formConfigured(deps.pages);
+    if (!this.active) deps.logger.info({ event: 'details_off' }, deps.enabled ? 'details form off: no pages origin or Mini App short name' : 'details form off: switched off');
+  }
+
+  /**
+   * Starts the web server that serves the form; none when `start` is null. Without one that listens the rule is off, since
+   * nobody could load the form.
+   */
+  async servedBy<T>(start: (() => Promise<T>) | null): Promise<T | null> {
+    const web =
+      start === null
+        ? null
+        : await start().catch((error: unknown) => {
+            logError(this.deps.logger, error, 'http_listen_failed');
+            return null;
+          });
+    if (web === null && this.active) {
+      this.active = false;
+      this.deps.logger.info({ event: 'details_off' }, 'details form off: the web server is not listening');
+    }
+    return web;
   }
 
   /** Rejects when the store fails, so a caller never answers on a guess. */
   async need(telegramId: number): Promise<DetailsNeed> {
-    if (!this.on) return 'none';
+    if (!this.active) return 'none';
     const { submitted, register } = await this.deps.store.detailsStanding(telegramId);
     if (submitted) return 'none';
     if (register === null || !register.beforeDetails) return 'required';
     return register.email && register.role ? 'none' : 'missing';
   }
 
+  /** Whether the form still comes first. Once it does not, a person who writes again takes nothing held with them. */
+  async owes(telegramId: number): Promise<boolean> {
+    if ((await this.need(telegramId)) === 'required') return true;
+    this.held.delete(telegramId);
+    return false;
+  }
+
   /**
-   * Whether the request may go on now. When the form comes first it is held, in place of the person's earlier one, the
-   * form is asked for, and the caller stops.
+   * Whether the request may go on now. When the form comes first it is held behind what already waits, the form is asked
+   * for, and the caller stops. When it no longer does, whatever waited in this conversation goes along with this request
+   * in a resume of its own, and the rest is dropped.
    */
-  async admit(request: DetailsRequest): Promise<boolean> {
+  async admit<T = never>(request: DetailsRequest<T>): Promise<boolean> {
     const { audience } = request;
     const telegramId = audience.kind === 'private' ? audience.userId : audience.askerId;
-    if ((await this.need(telegramId)) !== 'required') return true;
-    const held: Held = { at: this.now(), resume: request.resume };
-    setNewest(this.held, telegramId, held, MAX_HELD);
-    // A form saved since the first read found nothing to resume: the request goes on here unless `submitted` took it meanwhile.
-    if ((await this.need(telegramId)) !== 'required') return this.held.get(telegramId) === held && this.held.delete(telegramId);
+    if ((await this.need(telegramId)) !== 'required') return this.takeAlong(telegramId, request);
+    const kept = this.hold(telegramId, request);
+    // A form saved since the first read found nothing of this request to resume.
+    if ((await this.need(telegramId)) !== 'required') {
+      if (!kept) return true;
+      this.submitted(telegramId);
+      return false;
+    }
     await this.ask(request, telegramId);
     return false;
   }
 
-  /** The person's form was saved: their held question is taken, once, and resumed in the background. Whether there was one. */
+  /** The person's form was saved: what they wrote is taken, once, and each conversation resumed in the background. Whether anything waited. */
   submitted(telegramId: number): boolean {
     this.evictExpired();
-    const held = this.held.get(telegramId);
-    if (held === undefined) return false;
+    const conversations = this.held.get(telegramId);
+    if (conversations === undefined) return false;
     this.held.delete(telegramId);
-    this.deps.logger.info({ event: 'details_resumed' }, 'held question resumed after the details form');
-    this.deps.background(held.resume);
+    for (const { resume, held } of conversations.values()) {
+      this.deps.logger.info({ event: 'details_resumed' }, 'held question resumed after the details form');
+      this.deps.background(() => resume(itemsOf(held)));
+    }
+    return true;
+  }
+
+  private takeAlong<T>(telegramId: number, request: DetailsRequest<T>): boolean {
+    if (!this.held.has(telegramId)) return true;
+    this.evictExpired();
+    const waiting = this.held.get(telegramId)?.get(request.conversation);
+    this.held.delete(telegramId);
+    const own = request.held;
+    if (waiting === undefined || own === undefined) return true;
+    const items = [...(itemsOf(waiting.held) as T[]), own.item];
+    this.deps.background(() => request.resume(items));
+    return false;
+  }
+
+  /** Puts the request behind what waits of the person; false when they already hold the most messages. */
+  private hold<T>(telegramId: number, { conversation, held, resume }: DetailsRequest<T>): boolean {
+    this.evictExpired();
+    const conversations = this.held.get(telegramId) ?? new Map<string, Waiting>();
+    const waiting = held === undefined ? [] : (conversations.get(conversation)?.held ?? []);
+    const messages = held?.messages ?? 1;
+    let others = 0;
+    for (const [key, entry] of conversations) {
+      if (held === undefined && key === conversation) continue;
+      for (const each of entry.held) others += each.messages;
+    }
+    // The first request is held whole, however many messages its burst has.
+    if (others > 0 && others + messages > MAX_HELD_MESSAGES) return false;
+    waiting.push({ at: this.now(), item: held?.item, messages });
+    conversations.set(conversation, { resume: resume as Waiting['resume'], held: waiting });
+    setNewest(this.held, telegramId, conversations, MAX_HELD);
     return true;
   }
 
@@ -148,7 +220,7 @@ export class DetailsService {
    * once in NOTE_AGAIN_MS over all chats. The claim is taken before the send. Never rejects.
    */
   async note({ audience, placement }: DetailsTarget): Promise<void> {
-    if (!this.on) return;
+    if (!this.active) return;
     try {
       const telegramId = audience.kind === 'private' ? audience.userId : audience.askerId;
       const keyboard = this.formButton(audience.kind === 'private', COMPLETE_DETAILS_BUTTON);
@@ -162,16 +234,16 @@ export class DetailsService {
     }
   }
 
-  /** Posts the button that opens the person's own details where they asked for it; whether it went out. */
-  async open(target: DetailsTarget): Promise<boolean> {
-    if (!this.on) return false;
+  /** Posts the button that opens the person's own details where they asked for it. */
+  async open(target: DetailsTarget): Promise<'sent' | 'failed' | 'off'> {
+    if (!this.active) return 'off';
     const keyboard = this.formButton(target.audience.kind === 'private', OWN_DETAILS_BUTTON);
-    return keyboard !== null && (await this.post(target, OWN_DETAILS_TEXT, keyboard)) === 'complete';
+    return keyboard !== null && (await this.post(target, OWN_DETAILS_TEXT, keyboard)) === 'complete' ? 'sent' : 'failed';
   }
 
   /** A person joined a group. Only team groups greet, after WELCOME_QUIET_MS without a further join. */
   join(chatId: number, telegramId: number, firstName: string): void {
-    if (!this.on || this.deps.access.group(chatId)?.kind !== 'exec') return;
+    if (!this.active || this.deps.access.group(chatId)?.kind !== 'exec') return;
     const key = `${chatId}:${telegramId}`;
     const now = this.now();
     const last = this.joined.get(key);
@@ -186,7 +258,9 @@ export class DetailsService {
 
   /** A person left a group: they are not greeted, and a later join is a new one. */
   leave(chatId: number, telegramId: number): void {
-    this.joined.delete(`${chatId}:${telegramId}`);
+    const key = `${chatId}:${telegramId}`;
+    this.joined.delete(key);
+    this.asked.delete(key);
     this.joining.get(chatId)?.names.delete(telegramId);
   }
 
@@ -195,28 +269,31 @@ export class DetailsService {
     for (const chatId of [...this.joining.keys()]) this.greet(chatId);
   }
 
-  /** Drops the questions held too long and the request times no longer needed; returns how many questions. The app's sweep calls it. */
+  /** Drops the messages held too long and the request times no longer needed; returns how many held requests. The app's sweep calls it. */
   evictExpired(): number {
     const now = this.now();
     for (const [key, at] of this.asked) if (now - at >= ASK_AGAIN_MS) this.asked.delete(key);
     for (const [key, at] of this.joined) if (now - at >= ONE_JOIN_MS) this.joined.delete(key);
     let evicted = 0;
-    for (const [telegramId, { at }] of this.held) {
-      if (now - at < HELD_MS) continue;
-      this.held.delete(telegramId);
-      evicted += 1;
+    for (const [telegramId, conversations] of this.held) {
+      for (const [conversation, waiting] of conversations) {
+        const fresh = waiting.held.filter(({ at }) => now - at < HELD_MS);
+        evicted += waiting.held.length - fresh.length;
+        waiting.held = fresh;
+        if (fresh.length === 0) conversations.delete(conversation);
+      }
+      if (conversations.size === 0) this.held.delete(telegramId);
     }
     return evicted;
   }
 
   /** Asks for the form where the request came from. A message that did not go out does not count as asked. */
-  private async ask({ audience, placement }: DetailsRequest, telegramId: number): Promise<void> {
+  private async ask({ audience, placement }: DetailsTarget, telegramId: number): Promise<void> {
     const isPrivate = audience.kind === 'private';
     const chatId = isPrivate ? audience.userId : audience.chatId;
     const key = `${chatId}:${telegramId}`;
-    const last = this.asked.get(key);
     const now = this.now();
-    if (last !== undefined && now - last < ASK_AGAIN_MS) return this.logRequired('quiet');
+    if (this.askedLately(key)) return this.logRequired('quiet');
     const keyboard = this.formButton(isPrivate, ADD_DETAILS_BUTTON);
     if (keyboard === null) return this.logRequired('unsent');
     // Marked before the send, so two questions at once in one chat ask once.
@@ -246,6 +323,7 @@ export class DetailsService {
     const greeted: { telegramId: number; rank: AnswerRank; name: string }[] = [];
     for (const [telegramId, firstName] of joiners) {
       try {
+        if (this.askedLately(`${chatId}:${telegramId}`)) continue;
         const tier = await this.deps.access.admitTurn(telegramId, chatId);
         if (tier.kind === 'none' || (await this.need(telegramId)) === 'none') continue;
         greeted.push({ telegramId, rank: tier.kind, name: escapeHtml(safeFirstName(firstName)) });
@@ -258,9 +336,19 @@ export class DetailsService {
     // The delivery checks one person's standing per attempt: the lowest rank among them asks the least of the chat.
     const lowest = greeted.reduce((a, b) => (TIER_RANK[b.rank] < TIER_RANK[a.rank] ? b : a));
     const audience: OriginAudience = { kind: 'origin', askerId: lowest.telegramId, chatId, rank: lowest.rank };
-    const html = welcomeText(greeted.slice(0, MAX_GREETED).map(({ name }) => name));
+    const named = greeted.slice(0, MAX_GREETED);
+    const html = welcomeText(named.map(({ name }) => name));
+    // Marked before the send, as a request for the form is, so a question meanwhile does not ask a second time.
+    const keys = named.map(({ telegramId }) => `${chatId}:${telegramId}`);
+    for (const key of keys) setNewest(this.asked, key, this.now(), MAX_ASKED);
     const state = await this.post({ audience, placement: {} }, html, keyboard);
+    if (state !== 'complete') for (const key of keys) this.asked.delete(key);
     this.deps.logger.info({ event: 'details_welcome', state, count: greeted.length }, 'newcomers greeted');
+  }
+
+  private askedLately(key: string): boolean {
+    const last = this.asked.get(key);
+    return last !== undefined && this.now() - last < ASK_AGAIN_MS;
   }
 
   /** The button that opens the form: a Mini App button in a private chat, a link that opens the Mini App in a group. */
@@ -278,6 +366,11 @@ export class DetailsService {
   private now(): number {
     return this.deps.clock().getTime();
   }
+}
+
+/** The held items, oldest first; a command that runs once holds none. */
+function itemsOf(held: Waiting['held']): unknown[] {
+  return held.flatMap(({ item }) => (item === undefined ? [] : [item]));
 }
 
 /** Sets an entry as the map's newest and drops the oldest over `max`. */

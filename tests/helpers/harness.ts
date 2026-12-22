@@ -223,6 +223,8 @@ export interface HarnessOptions {
   ideasOwner?: number | null;
   /** Turns the answer pages on: the public host and the Mini App short name. */
   pages?: { origin: string; shortName?: string };
+  /** False switches the details form's rule off, as RAIS_DETAILS=off does. */
+  detailsForm?: boolean;
   /** Leaves everyone without a submitted details form; by default every TG account submitted one, so the form never gates a test about something else. */
   newcomers?: boolean;
 }
@@ -297,6 +299,7 @@ export async function createHarness(options: HarnessOptions = {}): Promise<Harne
     ...(options.code ? { code: options.code } : {}),
     ideasOwner: options.ideasOwner === undefined ? TG.amina.id : options.ideasOwner,
     ...(options.pages ? { pages: options.pages } : {}),
+    ...(options.detailsForm === undefined ? {} : { detailsForm: options.detailsForm }),
   });
   // bot.handleUpdate rethrows middleware errors; the polling loop of
   // bot.start() hands them to the installed error handler instead. The

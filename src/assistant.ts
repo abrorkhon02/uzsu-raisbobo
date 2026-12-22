@@ -54,10 +54,10 @@ export const ESCALATION_CHARS = 800;
 const HOUR_MS = 60 * 60 * 1000;
 
 /** What goes back to the asker: a fixed line (plain text) or the model's answer with the pages it drew on. */
-/** `record: false` keeps a fixed line out of chat memory. `code: true` marks the answer of `ask_code`, delivered under its output guard. */
+/** `record: false` keeps a fixed line out of chat memory. `code: true` marks the answer of `ask_code`, delivered under its output guard; `fixed` says it is a fixed line of the code, not an answer. */
 export type Reply =
   | { kind: 'fixed'; text: string; record?: false }
-  | { kind: 'model'; text: string; sources: AnswerSource[]; turnUrls: ReadonlySet<string>; code?: true }
+  | { kind: 'model'; text: string; sources: AnswerSource[]; turnUrls: ReadonlySet<string>; code?: true; fixed?: true }
   | SummaryReply;
 
 /**
@@ -558,7 +558,7 @@ export class Assistant {
               if ('final' in results) return finish(results.final, false, results.record);
               logger.info({ event: 'answered', tier: turn.context.tier, model: turn.choice.model, rounds }, 'answered');
               // The code answer goes out like any answer, with no sources and no link the turn vouched for, and under its output guard.
-              return { kind: 'model', text: results.code, sources: [], turnUrls: new Set<string>(), code: true };
+              return { kind: 'model', text: results.code, sources: [], turnUrls: new Set<string>(), code: true, ...(results.fixed ? { fixed: true as const } : {}) };
             }
             failedTools += results.filter((result, index) => result.is_error === true && (!refusedLinear.has(index) || guardRefusalCounts)).length;
             messages.push({ role: 'assistant', content: response.content });
@@ -719,7 +719,7 @@ export class Assistant {
     searched: boolean,
     refusedLinear: ReadonlySet<number>,
     turnUrls: Set<string>,
-  ): Promise<Anthropic.ToolResultBlockParam[] | { final: string; record?: false } | { summary: SummaryReply } | { code: string } | null> {
+  ): Promise<Anthropic.ToolResultBlockParam[] | { final: string; record?: false } | { summary: SummaryReply } | { code: string; fixed?: true } | null> {
     const results: Anthropic.ToolResultBlockParam[] = [];
     const toolContext = turn.files.length === 0 && !searched ? turn.context : { ...turn.context, fileTurn: true };
     const askedCode = new Map<number, ToolOutcome>();
@@ -730,7 +730,7 @@ export class Assistant {
       turn.live.step(call.name);
       const outcome = await this.options.tools.run(call.name, call.input, toolContext);
       if (outcome === null) return null;
-      if (outcome.codeAnswer !== undefined) return { code: outcome.codeAnswer };
+      if (outcome.codeAnswer !== undefined) return { code: outcome.codeAnswer, ...(outcome.codeFixed ? { fixed: true as const } : {}) };
       askedCode.set(index, outcome);
     }
     const refusal = calls.some((call, index) => refusedLinear.has(index) && (call.name === 'create_issue' || call.name === 'add_comment'))

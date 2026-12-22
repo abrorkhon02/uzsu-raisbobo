@@ -417,7 +417,7 @@ describe('pin_message and unpin_message', () => {
 
 describe('the member tool list', () => {
   it('holds no poll or pin tool', () => {
-    expect(memberToolList(true).map((t) => t.name).filter((name) => /poll|pin/.test(name))).toEqual([]);
+    expect(memberToolList({ knowledge: true }).map((t) => t.name).filter((name) => /poll|pin/.test(name))).toEqual([]);
   });
 });
 

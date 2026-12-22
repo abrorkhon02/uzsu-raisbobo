@@ -8,7 +8,7 @@ import type { BriefProvider } from '../brief/types';
 import { berlinDate, type Clock } from '../clock';
 import { assistantHelp, line, pdfTooLongLine, whatsNewPageFor } from '../copy';
 import { FILE_QUESTION, MAX_PDF_PAGES, MAX_TURN_BYTES, type AttachedFile } from '../model/files';
-import { CODE_BUSY_NOTICE, CODE_EMPTY_NOTICE, CODE_FAILED_NOTICE, CODE_LIMIT_NOTICE, CODE_WITHHELD_NOTICE, withholdAnswer } from '../code/agent';
+import { CODE_WITHHELD_NOTICE, withholdAnswer } from '../code/agent';
 import { sendHtmlPart } from '../format/deliver';
 import { askerLinkSet, withBotUsername, type LinkPolicy, type TelegramTargets } from '../format/links';
 import { splitHtml } from '../format/split';
@@ -26,7 +26,7 @@ import type { AnswerRank, MemberRequestOutcome, Store } from '../store/types';
 import type { SpendLedger } from '../model/spend';
 import { MEMBER_VOICE_PER_DAY, type Transcriber } from '../model/transcribe';
 import { SUMMARY_PRIVATELY, SUMMARY_SEND_FAILED } from '../summaries/chatSummaries';
-import { truncate, type Pick, type Sleep } from '../text';
+import { truncate, type Pick, type Sleep, safeFirstName } from '../text';
 import { closePings, newTurnPings, type TurnFacts } from '../tools/runner';
 import type { KeyedLock } from '../keyedLock';
 import { createLiveStatus, type LiveStatusHandle } from './liveStatus';
@@ -135,17 +135,6 @@ export function repliedBotMessage(message: Message, me: UserFromGetMe): Message[
 
 /** Longest replied-to or quoted text handed to the model. */
 export const MAX_REPLY_CONTEXT_CHARS = 1000;
-
-/** A first name as a label: control, invisible and bidi characters, @ and brackets removed, spaces collapsed, at most 64 characters. */
-export function safeFirstName(name: string): string {
-  const clean = name
-    .replace(/[\p{Cc}\p{Cf}\u2028\u2029@()]/gu, ' ')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .slice(0, 64)
-    .trim();
-  return clean === '' ? 'Someone' : clean;
-}
 
 /**
  * What the asker replied to, as a labelled block for the model: the quoted
@@ -445,9 +434,17 @@ export function messageComposer(options: MessageHandlerOptions): { composer: Com
     return withStoredAnswers(turn, async () => {
       const fixed = fixedCommand(turn, person);
       if (fixed !== null) return htmlSender(turn)(await fixed());
-      // The details form comes before any download, transcription, quota or model call. A held question runs again as an ordinary turn, admitted afresh.
-      const resume = (): Promise<void> => options.lock.run(key, () => runTurn({ ...launch, followUp: false }, key));
-      if (!(await options.details.admit({ audience: audienceOf(turn), placement: placementOf(turn), resume }))) return;
+      // The details form comes before any download, transcription, quota or model call. What is held runs again as one ordinary turn, admitted afresh.
+      // A command acts on its own words, so it never joins a question; /deep is only a way of asking.
+      const { command } = splitCommand(launch.text);
+      const admitted = await options.details.admit<Launch>({
+        audience: audienceOf(turn),
+        placement: placementOf(turn),
+        conversation: command === null || command === 'deep' ? key : `${key}:/${command}`,
+        held: { item: launch, messages: 1 + launch.siblingIds.length },
+        resume: (launches) => options.lock.run(key, () => runTurn({ ...mergeLaunches(launches), followUp: false }, key)),
+      });
+      if (!admitted) return;
       if (person !== null) return handle(turn, person);
       return handleMember(turn, turn.asker.id, tier.kind === 'officer');
     });
@@ -574,7 +571,7 @@ function hasReplyAnchor(message: Message): boolean {
   return reply !== undefined && reply.forum_topic_created === undefined;
 }
 
-/** Joins the launches of follow-ups that piled up behind a running turn into one: their words, files and recordings together, answered under the last message. */
+/** Joins the launches of follow-ups that piled up behind a running turn, or of questions that waited for the details form, into one: their words, files and recordings together, answered under the last message. */
 function mergeLaunches(launches: readonly Launch[]): Launch {
   const last = launches.at(-1)!;
   const allCandidates = launches.flatMap((launch) => launch.candidates);
@@ -590,8 +587,7 @@ function mergeLaunches(launches: readonly Launch[]): Launch {
     askerLinks: new Set(launches.flatMap((launch) => [...launch.askerLinks])),
     candidates,
     voices,
-    // Only trusted launches (no forward, no forwarded caption) ever join a queued entry.
-    forwarded: [],
+    forwarded: launches.flatMap((launch) => launch.forwarded),
     alsoStored: launches.flatMap((launch) => launch.alsoStored),
     siblingIds: [...ids],
     inviteEligible: !mediaDropped && launches.every((launch) => launch.inviteEligible),
@@ -939,11 +935,9 @@ function htmlSender(turn: Turn): (html: string) => Promise<void> {
   };
 }
 
-const CODE_FIXED_LINES: ReadonlySet<string> = new Set([CODE_WITHHELD_NOTICE, CODE_FAILED_NOTICE, CODE_EMPTY_NOTICE, CODE_BUSY_NOTICE, CODE_LIMIT_NOTICE]);
-
 /** The note about missing details that may follow a delivered model answer; a /brief or /tasks answer gets none. */
 function noteMissingDetails(turn: Turn, command: string | null): Promise<void> {
-  if (command === 'brief' || command === 'tasks') return Promise.resolve();
+  if (command === 'brief' || command === 'tasks' || turn.facts.formButtonPosted === true) return Promise.resolve();
   return turn.options.details.note({ audience: audienceOf(turn), placement: placementOf(turn) });
 }
 
@@ -1011,7 +1005,7 @@ function replySender(turn: Turn, tier: 'exec' | 'member'): (reply: Reply | null)
     }
     rethrow(result);
     // A fixed line of a code question, or a withheld code answer, is not the model's answer.
-    return result.state === 'complete' && !(reply.code === true && (CODE_FIXED_LINES.has(reply.text) || withholdAnswer(reply.text)));
+    return result.state === 'complete' && reply.fixed !== true && !(reply.code === true && withholdAnswer(reply.text));
   };
 }
 

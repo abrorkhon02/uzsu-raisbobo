@@ -2,6 +2,7 @@ import { Composer, type InlineKeyboard } from 'grammy';
 import type { BotContext } from '../bot/context';
 import type { Clock } from '../clock';
 import type { DetailsService } from '../details/service';
+import { tasksAfterDetails } from './tasksGate';
 import type { LinearClient } from '../linear/types';
 import type { Logger } from '../logger';
 import type { People } from '../people';
@@ -74,21 +75,16 @@ export function privateComposer(options: PrivateOptions): Composer<BotContext> {
     await say(ctx, copy.help(reminderHour, doneStateName));
   });
 
-  priv.command('tasks', async function answerTasks(ctx): Promise<void> {
+  priv.command('tasks', async (ctx) => {
     const member = await identify(ctx, store, people);
     if (!member) {
       await say(ctx, copy.notForYou);
       return;
     }
-    const userId = ctx.from.id;
-    // A held /tasks may run hours later, so the exec rule is asked again past the cache.
-    const resume = async (): Promise<void> => {
-      if (execGate && (await execGate(userId, ctx.chat.id, { fresh: true })) !== 'allowed') return;
-      await answerTasks(ctx);
-    };
-    if (!(await details.admit({ audience: { kind: 'private', userId, rank: 'exec' }, placement: {}, resume }))) return;
-    const reply = await commandsFor.tasks(member);
-    await say(ctx, reply.text, reply.keyboard);
+    await tasksAfterDetails({ details, execGate }, { audience: { kind: 'private', userId: ctx.from.id, rank: 'exec' }, placement: {} }, async () => {
+      const reply = await commandsFor.tasks(member);
+      await say(ctx, reply.text, reply.keyboard);
+    });
   });
 
   if (!execGate) return composer;

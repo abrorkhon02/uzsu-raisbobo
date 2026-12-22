@@ -637,7 +637,7 @@ describe('member tier', () => {
     const refused = JSON.stringify({ error: MEMBER_TOOL_REFUSAL });
     expect(h.model.toolResults(1).map((r) => r.content)).toEqual([refused, refused]);
     expect((await register_(h)).map((r) => r.name)).toEqual(['Malika']);
-    expect(memberToolList(true).map((t) => t.name)).not.toContain('find_people');
-    expect(memberToolList(true).map((t) => t.name)).not.toContain('update_person');
+    expect(memberToolList({ knowledge: true }).map((t) => t.name)).not.toContain('find_people');
+    expect(memberToolList({ knowledge: true }).map((t) => t.name)).not.toContain('update_person');
   });
 });
