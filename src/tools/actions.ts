@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { actionLog, actionLogClauses, cardStatus, commentPrefix, createIssueLog, forgetStatus, ideaStatus, inviteStatus, linearStatus, meetingDone, meetingStatus, notionStatus, personStatus, pollStatus, reminderStatus, SAVE_QUESTION, saveStatus, updateIssuesStatus } from '../copy';
 import { REGISTER_FIELDS, type RegisterField } from '../register/fields';
 import { berlinDateTime } from '../clock';
-import { LinearError, priorityLabel, type IssueUpdate, type LinearClient, type LinearIssue } from '../linear/types';
+import { LinearError, priorityLabel, type IssueUpdate, type FoundAfter, type LinearClient, type LinearIssue } from '../linear/types';
 import { WRITABLE_PROPERTY_TYPES } from '../notion/types';
 import { MAX_LABEL_NAME_CHARS, MAX_MEETING_DESCRIPTION_CHARS, MAX_MEETING_INVITEES, MAX_MEETING_TITLE_CHARS, MAX_MEETING_MINUTES, MIN_MEETING_MINUTES, MAX_LABELS, MAX_POLL_OPTION_CHARS, MAX_POLL_OPTIONS, MAX_POLL_QUESTION_CHARS, MAX_REMINDER_TEXT_CHARS, MAX_BATCH_CARD_STEPS, MAX_IDEA_SUMMARY_CHARS, MAX_IDEA_TITLE_CHARS, MAX_TITLE_CHARS, MIN_POLL_OPTIONS, REMINDER_REPEATS } from './definitions';
 import { safeUrl } from '../reminders/html';
@@ -16,8 +16,8 @@ import {
   shown,
   batchResultLinks,
   batchResultText,
-  commentAlreadyLine,
-  issueAlreadyLine,
+  commentFoundLine,
+  issueFoundLine,
   type IssueChangeFields,
 } from '../services/updateIssues';
 import type { BatchPage } from '../services/batchPages';
@@ -370,8 +370,8 @@ export interface IssuesItemResult {
   state: 'done' | 'failed' | 'unknown' | 'not_run';
   /** Why an officer's step was refused at the press, when it was. */
   note?: LinearNote;
-  /** The issue or comment was in Linear already, from an earlier request whose answer was lost. */
-  already?: true;
+  /** The step repeated an earlier request, and its issue or comment was found in Linear instead of made again. */
+  found?: FoundNote;
   /** The key and page of the issue a create step made. */
   identifier?: string;
   url?: string;
@@ -879,12 +879,12 @@ export function cardResultText(
     case 'assign':
     case 'update_issue':
     case 'add_comment': {
-      if (note === 'already') return commentAlreadyLine(payload.identifier);
+      if (isFoundNote(note)) return commentFoundLine(payload.identifier, note);
       const lines = linearDoneLines(payload, today);
       return lines.length === 0 ? sentence(`Updated ${escapeHtml(shown(payload.identifier, 32))}`) : lines.join('\n');
     }
     case 'create_issue':
-      if (note === 'already' && created !== undefined) return issueAlreadyLine(created.identifier);
+      if (isFoundNote(note) && created !== undefined) return issueFoundLine(created.identifier, note);
       return created === undefined ? 'Issue created.' : `Created ${escapeHtml(shown(created.identifier, 32))}.`;
     case 'linear_invite': {
       const person = escapeHtml(shown(payload.personLabel, MAX_TITLE_ON_CARD));
@@ -1114,10 +1114,12 @@ export type LinearNote = keyof typeof linearStatus.rejected;
 export type MeetingNote = keyof typeof meetingStatus.rejected | 'not_open' | 'late';
 /**
  * Why a Linear invite card ended: the key cannot invite, the person was in already and nothing changed, or a new
- * address already had an open invite or an account, so no invite was sent. A new issue or comment that an earlier
- * request had made ends with `already` too.
+ * address already had an open invite or an account, so no invite was sent.
  */
 export type InviteNote = 'no_admin' | 'already' | 'pending' | 'existing';
+
+/** What the card of a repeated new issue or comment says when it was found in Linear. */
+export type FoundNote = keyof typeof linearStatus.found;
 
 /** The outcome of one target (the team or the project) of an invite card for a person with an account. */
 export interface InviteTargetResult {
@@ -1128,7 +1130,9 @@ export interface InviteTargetResult {
   /** Project members missing from the read-back after the write, by name. */
   dropped?: string[];
 }
-export type CardNote = InviteNote | PersonNote | NotionNote | PollNote | ReminderNote | LinearNote | MeetingNote;
+export type CardNote = InviteNote | FoundNote | PersonNote | NotionNote | PollNote | ReminderNote | LinearNote | MeetingNote;
+
+const isFoundNote = (note: CardNote | undefined): note is FoundNote => note === 'already' || note === 'in_linear';
 
 const LINEAR_NOTES: readonly string[] = Object.keys(linearStatus.rejected);
 const isLinearNote = (note: CardNote | undefined): note is LinearNote => note !== undefined && LINEAR_NOTES.includes(note);
@@ -1217,8 +1221,8 @@ export interface ExecutionResult {
   url?: string;
   /** A Notion write that landed in part: the page to check (the created page, or the target of an append). */
   partial?: { id: string; url: string };
-  /** The new issue or comment was found in Linear under its id after its create failed. */
-  found?: true;
+  /** The new issue or comment was found in Linear under its id after its create failed, and how that failed. */
+  found?: FoundAfter;
   /** What the done card adds to its outcome, when the action finished with a caveat. */
   note?: CardNote;
   /** An invite card's outcome per target, when the person has an account; each target is reported and audited alone. */
@@ -1357,8 +1361,10 @@ export async function executeAction(linear: LinearClient, payload: ActionPayload
         ...(payload.assigneeId === undefined ? {} : { assigneeId: payload.assigneeId }),
         ...(payload.priority === undefined ? {} : { priority: payload.priority }),
       }, authorize);
-    case 'add_comment':
-      return { identifier: payload.identifier, ...((await linear.addComment(payload.issueId, payload.body, authorize, payload.writeId)) === 'found' ? { found: true as const } : {}) };
+    case 'add_comment': {
+      const added = await linear.addComment(payload.issueId, payload.body, authorize, payload.writeId);
+      return { identifier: payload.identifier, ...(added === 'added' ? {} : { found: added }) };
+    }
     case 'create_issue': {
       const created = await linear.createIssue({
         ...(payload.writeId === undefined ? {} : { id: payload.writeId }),
@@ -1371,7 +1377,7 @@ export async function executeAction(linear: LinearClient, payload: ActionPayload
         ...(payload.priority ? { priority: payload.priority } : {}),
       }, authorize);
       // A found issue may have been moved to another team since it was made, so nothing more is written to it.
-      if (created.found) return { identifier: created.identifier, url: created.url, found: true };
+      if (created.found) return { identifier: created.identifier, url: created.url, found: created.found };
       try {
         await linear.addComment(created.id, createIssueLog(payload.askerName), authorize);
       } catch {

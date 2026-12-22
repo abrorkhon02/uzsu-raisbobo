@@ -610,7 +610,7 @@ describe('linear_batch for an officer', () => {
     const id = parseCallbackData(card.buttons[0]!.data!)!.id;
     // The process claimed the card and applied the first item, then stopped.
     expect(await target.store.claimPending(id, target.now.value)).toBe(true);
-    await target.rawStore.logAction({ at: target.now.value, telegramUserId: OFFICER.id, kind: 'linear_batch', linearIdentifier: 'OPS-12', outcome: 'done' });
+    await target.rawStore.logAction({ at: target.now.value, telegramUserId: OFFICER.id, kind: 'linear_batch', linearIdentifier: 'OPS-12', outcome: 'done', actionId: id, step: 1 });
 
     await target.app.recover();
 
@@ -622,10 +622,10 @@ describe('linear_batch for an officer', () => {
       ],
     });
     expect(await target.store.getPending(id)).toMatchObject({ state: 'interrupted', payload: {} });
-    const interrupted = (await target.actionLog()).filter((entry) => entry.outcome === 'interrupted');
-    expect(interrupted.map((entry) => entry.linearIdentifier)).toEqual(['OPS-12', 'OPS-13']);
+    const ofCard = (await target.auditIds()).filter((entry) => entry.actionId === id);
+    expect(ofCard.map((entry) => [entry.step, entry.outcome])).toEqual([[1, 'done'], [2, 'unconfirmed']]);
 
-    // 18 done before the card plus the 1 applied before the stop leaves room for no 2-item card today.
+    // 18 done before the card, the 1 applied before the stop and the 1 possibly sent leave room for no change today.
     await askOfficer(target, {
       name: 'linear_batch',
       input: {

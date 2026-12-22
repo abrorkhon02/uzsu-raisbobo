@@ -365,6 +365,15 @@ export class PrismaStore extends PrismaReminderStore implements Store {
     return null;
   }
 
+  async loggedSteps(actionId: string): Promise<(number | null)[]> {
+    const rows = await this.prisma.actionLog.findMany({
+      where: { actionId, outcome: { in: ['done', 'failed', 'unconfirmed', 'interrupted'] } },
+      orderBy: { id: 'asc' },
+      select: { step: true },
+    });
+    return rows.map((row) => row.step);
+  }
+
   async recordUsage(entry: UsageEntry): Promise<void> {
     await this.prisma.usageRecord.create({
       data: {

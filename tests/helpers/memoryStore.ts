@@ -256,6 +256,11 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     return Promise.resolve(null);
   }
 
+  loggedSteps(actionId: string): Promise<(number | null)[]> {
+    const rows = this.actionLog.filter((e) => e.actionId === actionId && ['done', 'failed', 'unconfirmed', 'interrupted'].includes(e.outcome));
+    return Promise.resolve(rows.map((e) => e.step ?? null));
+  }
+
   recordUsage(entry: UsageEntry): Promise<void> {
     this.usage.push({ ...entry });
     return Promise.resolve();

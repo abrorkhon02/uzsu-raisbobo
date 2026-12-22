@@ -54,7 +54,7 @@ import {
 } from '../tools/actions';
 import { MAX_CHAT_REMINDERS, MAX_MEETING_INVITEES, MAX_MEMBER_MEETINGS_PER_DAY } from '../tools/definitions';
 import { BatchPages, callbackData, notModified, pageCallbackData, pendingKeyboard, withinTier, type BatchPage } from './batchPages';
-import { failedIds, isRepeat, LinearRejection, withWriteIds, writeGate, writeIdsFor, type AskerRole, type WriteGateDeps, type WriteIds } from './linearWrites';
+import { failedIds, foundNote, LinearRejection, withWriteIds, writeGate, writeIdsFor, type AskerRole, type WriteGateDeps, type WriteIds } from './linearWrites';
 import { dropCancelled, logStep, runIssues, withOfficerLock } from './updateIssues';
 
 /** A Notion card the press refuses before writing: the page or the field is no longer what the card showed. */
@@ -108,6 +108,13 @@ const EMAIL_IN_TEXT = /[^\s<>(),;:"\\@]+(?:@|\[@\])[^\s<>(),;:"\\@]+/g;
 const redactEmails = (text: string): string => text.replace(EMAIL_IN_TEXT, '[email]');
 /** What memory keeps of an invite card's later text: addresses redacted, as in the first post. */
 const inviteMemoryText = (payload: ActionPayload, text: string): string => (payload.kind === 'linear_invite' ? redactEmails(text) : text);
+
+/** A change of a stopped run without an audit row: its step on a batch card, and the ids of a new issue or comment. */
+interface UnloggedChange {
+  step?: number;
+  linearIdentifier: string | null;
+  ids: WriteIds;
+}
 
 /** action_log.linear_identifier is VarChar(32). */
 const MAX_LOGGED_IDENTIFIER_CHARS = 32;
@@ -494,7 +501,7 @@ export class ActionService {
     }
     // Recovery takes a claim this old for stranded, so its Linear call must never start.
     if (current.claimedAt === null || clock().getTime() - current.claimedAt.getTime() >= STRANDED_AFTER_MS) {
-      if (await this.interrupt(current, clock())) {
+      if (await this.interrupt(current, clock(), false)) {
         logger.info({ event: 'action_interrupted_before_dispatch', kind: payload.kind }, 'claim too old, action interrupted');
       }
       return;
@@ -546,7 +553,7 @@ export class ActionService {
         identifier = result.identifier;
         if (result.url !== undefined) created = { url: result.url, identifier: result.identifier ?? '' };
         if (result.note !== undefined) note = result.note;
-        if (result.found && isRepeat(payload, ids)) note = 'already';
+        note = foundNote(payload, ids, result) ?? note;
         if (result.targets !== undefined) targets = result.targets;
         if (result.partial) {
           note = 'partial';
@@ -1203,36 +1210,60 @@ export class ActionService {
     let count = 0;
     for (const row of await this.options.store.runningClaimedBefore(cutoff)) {
       if (this.dispatched.has(row.id)) continue;
-      if (await this.interrupt(row, this.options.clock())) count += 1;
+      if (await this.interrupt(row, this.options.clock(), true)) count += 1;
     }
     return count;
   }
 
-  /** running -> interrupted, with the card edit and the audit row; false when the row was no longer running. */
-  private async interrupt(row: PendingAction, now: Date): Promise<boolean> {
-    if (!(await this.options.store.interruptPending(row.id, now))) return false;
+  /**
+   * running -> interrupted, with the card edit and the audit rows the run did not get to write; false when the row was
+   * no longer running, or when the store could not tell what is logged already, so that the next sweep tries again.
+   * `maybeSent`: the change the run stopped at was possibly sent, so it is logged unconfirmed and counts toward an
+   * officer's daily limit.
+   */
+  private async interrupt(row: PendingAction, now: Date, maybeSent: boolean): Promise<boolean> {
     // A cleared payload means the run got as far as editing the card with its real outcome.
     const payload = parsePayload(row.payload);
-    if (payload?.kind === 'linear_batch') {
-      for (const [index, step] of payload.steps.entries()) {
-        const ids = await this.openIds(row, stepPayload(payload.askerName, step));
-        await logStep(this.options, row, { step: index + 1, linearIdentifier: step.action === 'create' ? null : step.identifier, outcome: 'interrupted', ...ids });
-      }
-    } else {
-      await this.log(row.telegramUserId, row, payload, 'interrupted', payload ? payloadIdentifier(payload) : null, payload === null ? {} : await this.openIds(row, payload));
+    let missing: UnloggedChange[];
+    try {
+      missing = await this.unlogged(row, payload);
+    } catch (error) {
+      logError(this.options.logger, error, 'interrupt_read_failed');
+      return false;
     }
+    // The run may have started its Linear call while the store was read.
+    if (this.dispatched.has(row.id)) return false;
+    if (!(await this.options.store.interruptPending(row.id, now))) return false;
+    const [stoppedAt, ...later] = missing;
+    // The change that was possibly sent is logged last: `Store.openWriteId` takes the latest open id, and among steps
+    // of equal content that must be the id Linear may hold.
+    for (const change of later) await this.logInterrupted(row, change, 'interrupted');
+    if (stoppedAt !== undefined) await this.logInterrupted(row, stoppedAt, maybeSent && OFFICER_CHANGE_KINDS.includes(row.kind) ? 'unconfirmed' : 'interrupted');
     if (payload && (await this.ownerAllowed(row))) await this.editCard(row, payload, 'interrupted');
     return true;
   }
 
-  /** The ids the interrupted run sent, or would have sent, this change with; empty when the store cannot tell. Never rejects. */
-  private async openIds(row: PendingAction, change: ActionPayload): Promise<WriteIds> {
-    try {
-      return await writeIdsFor(this.options, row, change);
-    } catch (error) {
-      logError(this.options.logger, error, 'write_ids_failed');
-      return {};
+  /**
+   * The changes of a stopped run that have no audit row yet, in order, with the ids they were sent with or would have
+   * been. All ids are resolved before a row of the recovery is written, so no step takes the id of another one.
+   */
+  private async unlogged(row: PendingAction, payload: ActionPayload | null): Promise<UnloggedChange[]> {
+    const logged = await this.options.store.loggedSteps(row.id);
+    if (payload?.kind !== 'linear_batch') {
+      if (logged.length > 0) return [];
+      return [{ linearIdentifier: payload ? payloadIdentifier(payload) : null, ids: payload ? await writeIdsFor(this.options, row, payload) : {} }];
     }
+    const missing: UnloggedChange[] = [];
+    for (const [index, step] of payload.steps.entries()) {
+      if (logged.includes(index + 1)) continue;
+      const ids = await writeIdsFor(this.options, row, stepPayload(payload.askerName, step));
+      missing.push({ step: index + 1, linearIdentifier: step.action === 'create' ? null : step.identifier, ids });
+    }
+    return missing;
+  }
+
+  private async logInterrupted(row: PendingAction, { step, linearIdentifier, ids }: UnloggedChange, outcome: 'interrupted' | 'unconfirmed'): Promise<void> {
+    await logStep(this.options, row, { ...(step === undefined ? {} : { step }), linearIdentifier, outcome, ...ids });
   }
 
   private async ownerAllowed(row: PendingAction): Promise<boolean> {

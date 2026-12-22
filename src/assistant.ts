@@ -12,7 +12,7 @@ import type { MailAccess } from './mail/access';
 import type { ModelClient } from './model/client';
 import { usageCost, webSearchRequests } from './model/cost';
 import { fileBlock, type AttachedFile } from './model/files';
-import { SourceCollector, type AnswerSource } from './format/answer';
+import { parseAnswer, SourceCollector, type AnswerSource } from './format/answer';
 import { DETAILS_MARKER } from './format/html';
 import { normalizeTurnUrl } from './format/links';
 import { BRIEF_BLOCK, currentMessageLabel, HISTORY_NOTICE, memberMessageLabel, memberPreamble, preamble, NOT_DONE_PREFIX, RECALL_BLOCK, RECENT_BLOCK, ROSTER_BLOCK } from './model/prompt';
@@ -1008,14 +1008,13 @@ function restatesCard(text: string, failedTools: number): boolean {
 }
 
 /**
- * The reply led by code-built notes, which all belong to its summary: the marker line after them keeps the tier's cap
- * on the details from cutting one off. A reply that marks its own details keeps its mark.
+ * The reply led by code-built notes. The notes and the reply's own summary (its first paragraph, or what it marks) stay
+ * in front: the marker line after them keeps the tier's cap on the details from cutting a note off.
  */
 function leadWithNotes(notes: readonly string[], reply: string): string {
   if (notes.length === 0) return reply;
-  const lead = notes.join('\n');
-  if (reply.split('\n').some((line) => line.trim() === DETAILS_MARKER)) return `${lead}\n${reply}`;
-  return `${lead}\n${DETAILS_MARKER}${reply.length === 0 ? '' : `\n${reply}`}`;
+  const { summary, details } = parseAnswer(reply, 'exec', Infinity);
+  return [...notes, summary, DETAILS_MARKER, details ?? ''].filter((part) => part.length > 0).join('\n');
 }
 
 /** "Not done:" with its bold or underscore closing marker before the colon. */

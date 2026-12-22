@@ -2,6 +2,7 @@ import { Composer } from 'grammy';
 import type { Clock } from '../clock';
 import type { BotContext } from '../bot/context';
 import { KeyedLock } from '../keyedLock';
+import type { AccessStatus } from '../access';
 import { LinearError, type LinearClient, type LinearIssue } from '../linear/types';
 import { logError, type Logger } from '../logger';
 import type { People } from '../people';
@@ -151,12 +152,19 @@ export function actionsComposer(options: ActionOptions): Composer<BotContext> {
         return;
       }
       // With the access register, the client asks the exec rule again, past the cache, right before each send and retry.
-      const authorize = execGate ? async (): Promise<boolean> => (await execGate(owner.entry.telegramId, where.chatId, { fresh: true })) === 'allowed' : undefined;
+      let access: AccessStatus | undefined;
+      const authorize = execGate
+        ? async (): Promise<boolean> => {
+            access = await execGate(owner.entry.telegramId, where.chatId, { fresh: true });
+            return access === 'allowed';
+          }
+        : undefined;
       try {
         await linear.updateIssue(issue.id, { stateId: target.id }, authorize);
       } catch (error) {
         if (error instanceof LinearError && error.code === 'ACCESS_LAPSED') {
-          await ctx.answerCallbackQuery();
+          // Someone who lost access is told nothing; a check that could not be made is a failure the presser hears of.
+          await ctx.answerCallbackQuery(access === 'unknown' ? { text: copy.toast.failed } : undefined);
           return;
         }
         logError(logger, error, 'done_update_failed');

@@ -50,7 +50,7 @@ export type PendingKind = 'set_due_date' | 'set_state' | 'assign' | 'add_comment
  */
 export type PendingState = 'pending' | 'running' | 'done' | 'failed' | 'cancelled' | 'expired' | 'interrupted';
 
-/** `unconfirmed`: a write was sent and its answer was lost, so it may have landed. */
+/** `unconfirmed`: a write was sent, or possibly sent before its process stopped, and its answer is not known, so it may have landed. */
 export type ActionOutcome = 'done' | 'failed' | 'cancelled' | 'expired' | 'refused' | 'interrupted' | 'unconfirmed';
 
 export interface PendingAction {
@@ -840,6 +840,11 @@ export interface Store extends ReminderStore {
    * the id and holds nothing under it). Null when there is none.
    */
   openWriteId(query: { telegramUserId: number; writeKey: string; since: Date }): Promise<string | null>;
+  /**
+   * The step (null for a single card) of every audit row that holds the outcome of a run of this card: done, failed,
+   * unconfirmed or interrupted. A refused press is no outcome of a run.
+   */
+  loggedSteps(actionId: string): Promise<(number | null)[]>;
   recordUsage(entry: UsageEntry): Promise<void>;
   /** Sum of `costMicroUsd` of the usage of one pool recorded at or after `since`. */
   costSince(since: Date, pool: SpendPool): Promise<number>;

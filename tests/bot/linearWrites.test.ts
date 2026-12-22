@@ -160,7 +160,7 @@ describe('the audit row is there before the card is edited', () => {
 
     await h.app.recover();
 
-    expect(seen).toEqual([['interrupted']]);
+    expect(seen).toEqual([['unconfirmed']]);
   });
 });
 
@@ -257,7 +257,7 @@ describe('a new issue or comment asked for again', () => {
 
     await h.app.recover();
 
-    expect(await h.auditIds()).toEqual([{ actionId: id, step: null, writeId, outcome: 'interrupted' }]);
+    expect(await h.auditIds()).toEqual([{ actionId: id, step: null, writeId, outcome: 'unconfirmed' }]);
     expect(await run('create_issue', { team: 'OPS', title: 'Print posters' })).toBe('OPS-101: Already in Linear from your earlier request.');
     expect(created()).toBe(1);
   });
@@ -298,7 +298,7 @@ describe('a new issue or comment asked for again', () => {
 
   it('calls an issue created when the lookup of its own first send finds it', async () => {
     const create = h.linear.createIssue.bind(h.linear);
-    h.linear.createIssue = async (issue, authorize) => ({ ...(await create(issue, authorize)), found: true });
+    h.linear.createIssue = async (issue, authorize) => ({ ...(await create(issue, authorize)), found: 'lost' });
 
     expect(await run('create_issue', POSTERS)).toBe('Created OPS-101.');
   });
@@ -341,6 +341,42 @@ describe('a new issue or comment asked for again', () => {
     expect(created()).toBe(1);
   });
 
+  it('credits no earlier request when the answer to the repeat of an issue is lost too', async () => {
+    h.linear.loseNextAnswer = true;
+    expect(await run('create_issue', POSTERS)).toBe(LOST);
+    h.linear.loseNextAnswer = true;
+
+    expect(await run('create_issue', POSTERS)).toBe('OPS-101: In Linear.');
+    expect(created()).toBe(1);
+  });
+
+  it('credits no earlier request when the answer to the repeat of a comment is lost too, in a batch', async () => {
+    const comment = { identifier: 'OPS-12', text: 'The hall is booked.' };
+    h.linear.loseNextAnswer = true;
+    await run('add_comment', comment);
+    h.linear.loseNextAnswer = true;
+
+    expect(await run('linear_batch', { steps: [{ action: 'comment', ...comment }, { action: 'update', identifier: 'OPS-13', due_date: '2026-11-30' }] })).toBe(
+      'Comment on OPS-12: In Linear.\nDue date of OPS-13 moved to 30 Nov.',
+    );
+    expect(comments().filter((issueId) => issueId === 'issue-OPS-12')).toHaveLength(1);
+  });
+
+  it('gives a card from before the ids an id, so its lost issue is found by the same request again', async () => {
+    const store = h.rawStore.createPending.bind(h.rawStore);
+    h.rawStore.createPending = (action) => {
+      const payload = { ...(action.payload as Record<string, unknown>) };
+      delete payload.writeId;
+      return store({ ...action, payload });
+    };
+    h.linear.loseNextAnswer = true;
+    expect(await run('create_issue', POSTERS)).toBe(LOST);
+    h.rawStore.createPending = store;
+
+    expect(await run('create_issue', POSTERS)).toBe('OPS-101: Already in Linear from your earlier request.');
+    expect(created()).toBe(1);
+  });
+
   it('finds the issue when asked again exactly 24 hours later', async () => {
     h.linear.loseNextAnswer = true;
     await run('create_issue', POSTERS);
@@ -355,6 +391,131 @@ describe('a new issue or comment asked for again', () => {
     await h.advance(24 * 60 * 60 * 1000 + 1);
 
     expect(await run('create_issue', POSTERS)).toBe('Created OPS-102.');
+  });
+});
+
+describe('crash recovery', () => {
+  const POSTERS = { action: 'create', team: 'OPS', title: 'Print posters' };
+  const DUE = { action: 'update', identifier: 'OPS-12', due_date: '2026-11-30' };
+  type Logged = { step: number; outcome: 'done' | 'failed'; linearIdentifier: string | null };
+
+  /** A batch card whose process stopped: `logged` are the audit rows it wrote, and the create of step `landed` had reached Linear. */
+  async function crashedBatch(h: Harness, steps: unknown[], logged: Logged[], landed: number): Promise<{ id: string; writeIds: (string | undefined)[] }> {
+    h.model.script(tool('linear_batch', { steps }), text('Card is waiting.'));
+    await h.send(privateText(TG.amina, 'please'));
+    const id = cardId(h.tg.cardsIn(TG.amina.id).at(-1)!);
+    await h.store.claimPending(id, h.now.value);
+    for (const entry of logged) await h.rawStore.logAction({ at: h.now.value, telegramUserId: TG.amina.id, kind: 'linear_batch', actionId: id, ...entry });
+    const writeIds = ((await h.store.getPending(id))!.payload as { steps: { writeId?: string }[] }).steps.map((step) => step.writeId);
+    await h.linear.createIssue({ id: writeIds[landed - 1]!, teamId: 'team-ops', title: 'Print posters' });
+    return { id, writeIds };
+  }
+
+  async function run(h: Harness, name: string, input: unknown): Promise<string> {
+    h.model.script(tool(name, input), text('Card is waiting.'));
+    await h.send(privateText(TG.amina, 'please'));
+    const card = h.tg.cardsIn(TG.amina.id).at(-1)!;
+    await h.press(TG.amina, card, DO_IT);
+    return h.tg.message(TG.amina.id, card.messageId).text;
+  }
+
+  const created = (h: Harness): number => h.linear.mutations.filter((mutation) => mutation.method === 'createIssue').length;
+
+  it('keeps the id of a batch step that landed, so the same batch again makes no second issue', async () => {
+    const h = await createHarness();
+    const { id, writeIds } = await crashedBatch(h, [DUE, POSTERS], [{ step: 1, outcome: 'done', linearIdentifier: 'OPS-12' }], 2);
+
+    await h.app.recover();
+
+    expect((await h.auditIds()).slice(1)).toEqual([{ actionId: id, step: 2, writeId: writeIds[1], outcome: 'unconfirmed' }]);
+    expect(await run(h, 'linear_batch', { steps: [DUE, POSTERS] })).toBe('Due date of OPS-12 moved to 30 Nov.\nOPS-101: Already in Linear from your earlier request.');
+    expect(created(h)).toBe(1);
+  });
+
+  it('logs no step twice, so the second of two equal steps keeps its own id', async () => {
+    const h = await createHarness();
+    const { id, writeIds } = await crashedBatch(h, [POSTERS, POSTERS], [{ step: 1, outcome: 'failed', linearIdentifier: null }], 2);
+
+    await h.app.recover();
+
+    expect((await h.auditIds()).slice(1)).toEqual([{ actionId: id, step: 2, writeId: writeIds[1], outcome: 'unconfirmed' }]);
+    expect(await run(h, 'create_issue', { team: 'OPS', title: 'Print posters' })).toBe('OPS-101: Already in Linear from your earlier request.');
+    expect(created(h)).toBe(1);
+  });
+
+  it('resolves the ids of equal steps before it logs one, so each step without a row keeps its own', async () => {
+    const h = await createHarness();
+    const { id, writeIds } = await crashedBatch(h, [POSTERS, POSTERS], [], 1);
+
+    await h.app.recover();
+
+    expect(writeIds[0]).not.toBe(writeIds[1]);
+    const rows = (await h.auditIds()).sort((a, b) => a.step! - b.step!);
+    expect(rows).toEqual([
+      { actionId: id, step: 1, writeId: writeIds[0], outcome: 'unconfirmed' },
+      { actionId: id, step: 2, writeId: writeIds[1], outcome: 'interrupted' },
+    ]);
+  });
+
+  it('offers the id that was possibly sent before that of an equal later step', async () => {
+    const h = await createHarness();
+    await crashedBatch(h, [POSTERS, POSTERS], [], 1);
+
+    await h.app.recover();
+
+    expect(await run(h, 'create_issue', { team: 'OPS', title: 'Print posters' })).toBe('OPS-101: Already in Linear from your earlier request.');
+    expect(created(h)).toBe(1);
+  });
+
+  it('logs a card on which someone else had pressed a button in vain', async () => {
+    const h = await createHarness();
+    h.model.script(tool('create_issue', { team: 'OPS', title: 'Print posters' }), text('Card is waiting.'));
+    await h.send(privateText(TG.amina, 'please'));
+    const id = cardId(h.tg.cardsIn(TG.amina.id)[0]!);
+    await h.rawStore.logAction({ at: h.now.value, telegramUserId: TG.bek.id, kind: 'create_issue', linearIdentifier: null, outcome: 'refused', actionId: id });
+    await h.store.claimPending(id, h.now.value);
+
+    await h.app.recover();
+
+    expect((await h.auditIds()).map((row) => row.outcome)).toEqual(['refused', 'unconfirmed']);
+  });
+
+  it('leaves a card running while its audit rows cannot be read, and ends it at a later sweep', async () => {
+    const h = await createHarness();
+    const { id } = await crashedBatch(h, [DUE, POSTERS], [{ step: 1, outcome: 'done', linearIdentifier: 'OPS-12' }], 2);
+    h.failStore('loggedSteps', 1);
+
+    await h.app.recover();
+    expect(await h.store.getPending(id)).toMatchObject({ state: 'running' });
+
+    await h.advance(5 * 60 * 1000);
+    expect(await h.store.getPending(id)).toMatchObject({ state: 'interrupted' });
+    expect((await h.auditIds()).map((row) => [row.step, row.outcome])).toEqual([[1, 'done'], [2, 'unconfirmed']]);
+  });
+
+  /** An officer with `before` changes today whose card was running when the process stopped, and who then asks for another change. */
+  async function officerAfterCrash(before: number): Promise<Harness> {
+    const { h, propose } = await officer();
+    for (let i = 0; i < before; i += 1) {
+      await h.rawStore.logAction({ at: h.now.value, telegramUserId: OFFICER.id, kind: 'set_state', linearIdentifier: 'OPS-13', outcome: 'done' });
+    }
+    const card = await propose('set_due_date', { identifier: 'OPS-12', due_date: '2026-11-30' });
+    await h.store.claimPending(cardId(card), h.now.value);
+    await h.app.recover();
+    await propose('set_due_date', { identifier: 'OPS-13', due_date: '2026-12-01' });
+    return h;
+  }
+
+  it('counts the change that was possibly sent as the 20th of an officer and refuses the next', async () => {
+    const h = await officerAfterCrash(19);
+
+    expect(h.model.toolResults(3)[0]).toMatchObject({ is_error: true, content: JSON.stringify({ error: OFFICER_DAILY_LIMIT }) });
+  });
+
+  it('counts it once, so an officer with 18 changes before it may make one more', async () => {
+    const h = await officerAfterCrash(18);
+
+    expect(h.tg.cardsIn(GROUP_ID).at(-1)!.text).toContain('OPS-13');
   });
 });
 
@@ -379,7 +540,12 @@ describe('audit rows name their card and step', () => {
 
     await h.app.recover();
 
-    expect(await h.auditIds()).toEqual([1, 2, 3].map((step) => ({ actionId: id, step, writeId: null, outcome: 'interrupted' })));
+    // The step the run may have sent is logged last, so that its id is the latest open one.
+    expect(await h.auditIds()).toEqual([
+      { actionId: id, step: 2, writeId: null, outcome: 'interrupted' },
+      { actionId: id, step: 3, writeId: null, outcome: 'interrupted' },
+      { actionId: id, step: 1, writeId: null, outcome: 'unconfirmed' },
+    ]);
   });
 
   it('when a run stops at a step whose answer was lost', async () => {
@@ -458,6 +624,19 @@ describe('steps that did not go through are never out of sight', () => {
     ]);
     await h.press(OFFICER, first, 'Next ›');
     expect(starts(h.tg.message(GROUP_ID, card.messageId))).toEqual(['Page 2 of 2', 'Task 8', 'Task 9', 'Task 10']);
+  });
+
+  it('keeps the first paragraph of a long reply in sight after the step left off the card', async () => {
+    const h = await createHarness();
+    h.model.script(
+      tool('linear_batch', { steps: [{ action: 'update', identifier: 'OPS-12', due_date: '2026-11-30' }, { action: 'update', identifier: 'OPS-13', due_date: '2026-11-30' }, { action: 'create', team: 'OPS', title: 'Homework', assignee: 'Zorro Nobody' }] }),
+      text(`Two deadlines are on the card.\n\n${'The hall opens at nine and closes at six. '.repeat(20)}`),
+    );
+
+    await h.send(privateText(TG.amina, 'please'));
+
+    const reply = h.tg.textsTo(TG.amina.id).find((sent) => sent.startsWith('Not done: step 3'))!;
+    expect(reply.split('\n').slice(0, 4)).toEqual(['Not done: step 3 (create "Homework"): no person "Zorro Nobody"; call list_people for the names', 'Two deadlines are on the card.', '', 'Details:']);
   });
 
   it('names every step left off the card of an officer, past the 1200 characters their details may have', async () => {

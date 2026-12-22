@@ -9,9 +9,9 @@ import { formatDayMonth } from '../reminders/dates';
 import { safeUrl } from '../reminders/html';
 import type { ActionLogEntry, PendingAction, Store } from '../store/types';
 import { escapeHtml, singleLine, truncate } from '../text';
-import { parsePayload, type ActionPayload, type CardNote, type CardState, type ExecutionResult, type IssuesItemResult, type LinearNote, type BatchPayload, type BatchStep, stepPayload } from '../tools/actions';
+import { parsePayload, type ActionPayload, type CardNote, type CardState, type ExecutionResult, type FoundNote, type IssuesItemResult, type LinearNote, type BatchPayload, type BatchStep, stepPayload } from '../tools/actions';
 import type { BatchPage, BatchResult, ShownResult } from './batchPages';
-import { failedIds, isRepeat, LinearRejection, writeGate, writeIdsFor, type AskerRole, type WriteGateDeps, type WriteIds } from './linearWrites';
+import { failedIds, foundNote, LinearRejection, writeGate, writeIdsFor, type AskerRole, type WriteGateDeps, type WriteIds } from './linearWrites';
 
 /** An existing issue's title only identifies it on a card, so it may be shortened. */
 export const MAX_TITLE_ON_CARD = 120;
@@ -87,20 +87,20 @@ function stepUrl(step: BatchStep, result?: IssuesItemResult): string | null {
   return url === undefined ? null : safeUrl(url);
 }
 
-/** The result line of a new issue that an earlier request had made already. */
-export function issueAlreadyLine(identifier: string): string {
-  return `${escapeHtml(shown(identifier, 32))}: ${linearStatus.already}`;
+/** The result line of a repeated new issue that was found in Linear. */
+export function issueFoundLine(identifier: string, note: FoundNote): string {
+  return `${escapeHtml(shown(identifier, 32))}: ${linearStatus.found[note]}`;
 }
 
-/** The result line of a comment that an earlier request had added already. */
-export function commentAlreadyLine(identifier: string): string {
-  return `Comment on ${escapeHtml(shown(identifier, 32))}: ${linearStatus.already}`;
+/** The result line of a repeated comment that was found in Linear. */
+export function commentFoundLine(identifier: string, note: FoundNote): string {
+  return `Comment on ${escapeHtml(shown(identifier, 32))}: ${linearStatus.found[note]}`;
 }
 
 /** The past-tense line of one step that ran. */
 function stepDoneLine(step: BatchStep, result: IssuesItemResult, today: string | undefined): string {
-  if (result.already && step.action === 'comment') return commentAlreadyLine(step.identifier);
-  if (result.already && result.identifier !== undefined) return issueAlreadyLine(result.identifier);
+  if (result.found !== undefined && step.action === 'comment') return commentFoundLine(step.identifier, result.found);
+  if (result.found !== undefined && result.identifier !== undefined) return issueFoundLine(result.identifier, result.found);
   switch (step.action) {
     case 'create':
       return result.identifier === undefined
@@ -279,11 +279,11 @@ export async function dropCancelled(deps: CancelDeps, row: PendingAction, identi
   deps.logger.info({ event: 'action_dropped_access_lost', kind: row.kind }, 'action dropped, access lost');
 }
 
-/** The audit row of step `step` (counted from 1), with the issue it changed or made (null when a create step made none); false when the store refused it. */
+/** The audit row of step `step` (counted from 1; none for a single card), with the issue it changed or made (null when a create step made none); false when the store refused it. */
 export async function logStep(
   deps: Pick<UpdateIssuesDeps, 'store' | 'clock' | 'logger'>,
   row: PendingAction,
-  entry: Pick<ActionLogEntry, 'linearIdentifier' | 'outcome'> & { step: number } & WriteIds,
+  entry: Pick<ActionLogEntry, 'linearIdentifier' | 'outcome' | 'step'> & WriteIds,
 ): Promise<boolean> {
   try {
     await deps.store.logAction({ at: deps.clock(), telegramUserId: row.telegramUserId, kind: row.kind, actionId: row.id, ...entry });
@@ -427,9 +427,10 @@ async function applyStepsInOrder(
       const change = ids.writeId === undefined ? own : { ...own, writeId: ids.writeId };
       // The client asks the gate again as the last step before every write, so no read sits between that check and the send.
       const executed = await deps.execute(deps.linear, change, authorize);
+      const found = foundNote(own, ids, executed);
       result = {
         state: 'done',
-        ...(executed.found && isRepeat(own, ids) ? { already: true as const } : {}),
+        ...(found === undefined ? {} : { found }),
         ...(step.action === 'create' && executed.identifier !== null ? { identifier: executed.identifier, ...(executed.url === undefined ? {} : { url: executed.url }) } : {}),
       };
     } catch (error) {

@@ -4,7 +4,7 @@ import { OFFICER_CHANGE_KINDS, OFFICER_DAILY_CHANGES, officerChangesToday, type 
 import { LinearError, type Authorize, type LinearClient } from '../linear/types';
 import { logError, type Logger } from '../logger';
 import type { ActionLogEntry, PendingAction, Store } from '../store/types';
-import type { ActionPayload, BatchPayload, BatchStep, LinearNote } from '../tools/actions';
+import type { ActionPayload, BatchPayload, BatchStep, ExecutionResult, FoundNote, LinearNote } from '../tools/actions';
 
 // The one owner of two rules about a confirmed Linear change: whether it may be
 // written now, and under which id a new issue or comment is sent. Single cards,
@@ -128,9 +128,15 @@ export async function writeIdsFor(deps: { store: Store; clock: Clock }, row: Pen
   return { writeId: open ?? own ?? randomUUID(), writeKey };
 }
 
-/** Whether a new issue or comment is sent under the open id of an earlier request with the same content, not under its own. */
-export function isRepeat(change: ActionPayload, ids: WriteIds): boolean {
-  return (change.kind === 'create_issue' || change.kind === 'add_comment') && change.writeId !== undefined && ids.writeId !== change.writeId;
+/**
+ * What a card says of a new issue or comment that was sent under the open id of an earlier request with the same
+ * content and found in Linear; undefined when it was made now, or found under the card's own id. An earlier request is
+ * credited only when Linear refused this send: when its answer was lost, this send may have made it.
+ */
+export function foundNote(change: ActionPayload, ids: WriteIds, result: Pick<ExecutionResult, 'found'>): FoundNote | undefined {
+  if (result.found === undefined || (change.kind !== 'create_issue' && change.kind !== 'add_comment')) return undefined;
+  if (change.writeId === undefined || ids.writeId === change.writeId) return undefined;
+  return result.found === 'refused' ? 'already' : 'in_linear';
 }
 
 /**

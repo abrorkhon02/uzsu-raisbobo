@@ -204,10 +204,14 @@ person gets no tier.
   `IssueCreateInput` and `CommentCreateInput`). When a send fails, that id is looked up
   once, and a hit counts as done; an issue found this way gets no log comment, since it may
   have moved to another team by then. When the lookup itself fails, for any reason but "not
-  found", the step is not confirmed, also after a refusal. When the same person asks for the
+  found", the step is not confirmed, also after a refusal. The exception is a create and a
+  lookup that Linear both refused for lack of access: this send wrote nothing, so the step
+  failed, and its id stays open because an earlier send may have landed. When the same person asks for the
   same content again within 24 hours, on a single card or in a batch, the id of the open
   write is sent again, so an issue or comment that did land is found instead of made twice,
-  and its line reads "OPS-101: Already in Linear from your earlier request." Other content,
+  and its line reads "OPS-101: Already in Linear from your earlier request." When the answer
+  to the repeat is lost too and the lookup finds the item, either request may have made it,
+  so the line reads "OPS-101: In Linear." Other content,
   or a write known to be done, gets a new id. So does the request after a refusal whose
   lookup found nothing under the id (an issue deleted in Linear since, for example): that
   refusal closes the id. Any other failure leaves it open. The audit rows of a run, those
@@ -1075,10 +1079,14 @@ before each send attempt, the retry after a rate limit included, and the role mu
 still be the one the press ran with. A lapse before the card's first write ends it
 silently as cancelled with nothing written (the card keeps its text, one `cancelled`
 audit row, event `action_dropped_access_lost`); a lapse after the change and before
-its log comment leaves the change done and sends no log. An action still running at startup, or
+its log comment leaves the change done and sends no log. An officer's log comment is also skipped when
+a check before it cannot be made (a failed scope, limit or role read); this is accepted, and the change stays done. An action still running at startup, or
 running for more than 5 minutes, is `interrupted`: its payload is cleared and
 the card reads "Interrupted, nothing confirmed. Check Linear before asking
-again." A comment RaisBobo writes on someone's behalf starts with "RaisBobo,
+again." Recovery writes an audit row only for a change that has none yet. A single Linear change,
+or the first step of a batch without a row, was possibly sent: its row is `unconfirmed` and counts
+toward an officer's daily limit. Later steps are `interrupted`. When the store cannot tell what is
+logged, the action stays running until the next sweep. A comment RaisBobo writes on someone's behalf starts with "RaisBobo,
 for <Name>:"; every issue change and every created issue gets a log comment
 ("Log: <Name> asked to update deadline from X to Y. Done."). Changes appear in Linear as the dedicated RaisBobo Linear user
 (`LINEAR_API_KEY`).

@@ -2,6 +2,7 @@ import {
   CLOSED_STATE_TYPES,
   type Authorize,
   type CreatedIssue,
+  type FoundAfter,
   type InviteOutcome,
   type IssueQuery,
   type IssueUpdate,
@@ -152,9 +153,16 @@ export class FakeLinear implements LinearClient {
   private readonly landed = new Map<string, CreatedIssue | null>();
   /** Identifiers of created issues somebody deleted in Linear since. */
   readonly deletedIssues = new Set<string>();
-  /** While set, the next create or comment lands and its answer is lost. */
+  /** While set, the answer to the next create or comment is lost; one that is new lands. */
   loseNextAnswer = false;
   private nextNumber = 100;
+
+  /** How the send of an id Linear holds failed: with its answer lost while `loseNextAnswer` is set, else refused. */
+  private foundAfter(): FoundAfter {
+    const lost = this.loseNextAnswer;
+    this.loseNextAnswer = false;
+    return lost ? 'lost' : 'refused';
+  }
 
   private lose(): void {
     if (!this.loseNextAnswer) return;
@@ -364,10 +372,10 @@ export class FakeLinear implements LinearClient {
     }
   }
 
-  async addComment(issueId: string, body: string, authorize?: Authorize, id?: string): Promise<'added' | 'found'> {
+  async addComment(issueId: string, body: string, authorize?: Authorize, id?: string): Promise<'added' | FoundAfter> {
     if (authorize !== undefined && !(await authorize())) throw new LinearError('the asker is no longer an exec', 'ACCESS_LAPSED');
     if (id !== undefined) this.sentIds.push(id);
-    if (id !== undefined && this.landed.has(id)) return 'found';
+    if (id !== undefined && this.landed.has(id)) return this.foundAfter();
     this.mutations.push({ method: 'addComment', args: [issueId, body] });
     this.check();
     await this.gate;
@@ -382,7 +390,7 @@ export class FakeLinear implements LinearClient {
     const earlier = id === undefined ? undefined : this.landed.get(id);
     // Like the HTTP client: Linear refuses an id it has held, and the lookup finds nothing once the issue is deleted.
     if (earlier && this.deletedIssues.has(earlier.identifier)) throw new LinearError('issueCreate was not successful', 'REJECTED', { notLanded: true });
-    if (earlier) return { ...earlier, found: true };
+    if (earlier) return { ...earlier, found: this.foundAfter() };
     this.mutations.push({ method: 'createIssue', args: [input] });
     this.check();
     await this.gate;

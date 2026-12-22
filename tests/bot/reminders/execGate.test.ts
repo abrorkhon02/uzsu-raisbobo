@@ -449,6 +449,23 @@ describe('the Done button asks the exec rule again right before the write', () =
   });
 });
 
+describe('the Done button when the fresh exec check cannot be made', () => {
+  it('says that nothing was changed, and changes nothing in Linear', async () => {
+    const h = await registered();
+    assign(h, { id: 'a1', identifier: 'OPS-1', title: 'Pay the invoice', dueDate: TODAY }, LINEAR_IDS.amina);
+    const read = h.linear.listTeamStates.bind(h.linear);
+    h.linear.listTeamStates = (teamId) => {
+      failLookups(h);
+      return read(teamId);
+    };
+
+    await h.send(callback(TG.amina, GROUP.chatId, `d:${qid('a1')}`, 77));
+
+    expect(h.linear.writes).toEqual([]);
+    expect(h.tg.answers.map((answer) => answer.text)).toEqual(['Something went wrong. Nothing was changed. Please try again later.']);
+  });
+});
+
 describe('the Done button when the answer of Linear is lost', () => {
   it('says to check the task first, and does not claim that nothing was changed', async () => {
     const h = await registered();

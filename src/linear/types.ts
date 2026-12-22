@@ -205,13 +205,19 @@ export interface ProjectAddResult {
 /** 'pending': an open invite for the address exists; 'existing': a user with the address exists. Neither sends a new invite. */
 export type InviteOutcome = 'invited' | 'pending' | 'existing';
 
+/**
+ * Why a new issue or comment was looked up under its id and found there. `refused`: Linear refused the create, so an
+ * earlier send had made it. `lost`: the answer to this send was lost, so this send or an earlier one made it.
+ */
+export type FoundAfter = 'refused' | 'lost';
+
 export interface CreatedIssue {
   /** Linear's UUID of the issue, for a comment on it. */
   id: string;
   identifier: string;
   url: string;
-  /** The create failed and the issue was found under its id: this send or an earlier one made it, and it may have changed since. */
-  found?: true;
+  /** The create failed and the issue was found under its id; it may have changed since it was made. */
+  found?: FoundAfter;
 }
 
 /**
@@ -280,10 +286,11 @@ export interface LinearClient {
   updateIssue(issueId: string, update: IssueUpdate, authorize?: Authorize): Promise<void>;
   /**
    * With `id` (a UUID v4 made before the first attempt) a failed send is followed by one lookup of that id: when Linear
-   * holds the comment the call answers 'found', so a repeat after a lost answer adds nothing twice. When that lookup
-   * itself fails, the outcome is unknown (`mayHaveWritten`). The same for `issue.id`, answered with `found`.
+   * holds the comment the call answers why it was looked up (FoundAfter), so a repeat after a lost answer adds nothing
+   * twice. When that lookup itself fails, the outcome is unknown (`mayHaveWritten`), unless both the send and the lookup
+   * were refused for lack of access: then this send wrote nothing. The same for `issue.id`, answered with `found`.
    */
-  addComment(issueId: string, body: string, authorize?: Authorize, id?: string): Promise<'added' | 'found'>;
+  addComment(issueId: string, body: string, authorize?: Authorize, id?: string): Promise<'added' | FoundAfter>;
   createIssue(issue: NewIssue, authorize?: Authorize): Promise<CreatedIssue>;
 }
 
