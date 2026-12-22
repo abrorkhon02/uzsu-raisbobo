@@ -377,10 +377,11 @@ describe('summaries of other chats: access', () => {
 
     await setRoles(h, 'DE', []);
     h.model.script(tool('summarize_chat', { chat: 'DE Infocom' }));
-    await askGroup(h, TG.amina, DE_INFOCOM, 'what happened in DE Infocom?');
+    await askGroup(h, TG.amina, DE_OPS, 'what happened in DE Infocom?');
 
     expect(summaryRequests(h)).toHaveLength(1);
-    expect(h.tg.textsTo(DE_INFOCOM).at(-1)).toBe(SUMMARY_DENIED);
+    expect(h.tg.textsTo(DE_OPS).at(-1)).toBe(SUMMARY_PRIVATELY);
+    expect(h.tg.textsTo(TG.amina.id)).toEqual([SUMMARY_DENIED]);
   });
 
   it('denies a chat listed in memory.exclude with the same line as an unknown name', async () => {
@@ -404,6 +405,84 @@ describe('summaries of other chats: access', () => {
     expect(excludedPrivate).toBe(SUMMARY_DENIED);
     expect(unknownPrivate).toBe(SUMMARY_DENIED);
     expect(excludedPrivate).toBe(unknownPrivate);
+  });
+});
+
+describe('a member without a role asks about a group', () => {
+  /** What the member reads in private after asking for a summary of this chat. */
+  async function askedPrivately(h: Harness, chat: string): Promise<string> {
+    h.model.script(tool('summarize_chat', { chat }));
+    await h.send(privateText(TG.member, `summarise ${chat} from today`));
+    return h.tg.textsTo(TG.member.id).at(-1)!;
+  }
+
+  async function memberOf(chatId: number, over: Partial<AccessRegister> = {}): Promise<Harness> {
+    const h = await createHarness({ register: register(over) });
+    h.tg.setStatus(UNTAGGED, TG.member.id, 'member');
+    h.tg.setStatus(chatId, TG.member.id, 'member');
+    return h;
+  }
+
+  it('is told in private why it is refused and to ask in the group they sit in', async () => {
+    const h = await memberOf(UNTAGGED);
+    await seedMessage(h, UNTAGGED, 'the picnic moved to Sunday');
+
+    expect(await askedPrivately(h, 'untagged')).toBe('Your role does not cover summaries of that chat from outside it. Ask me in the group itself.');
+    expect(summaryRequests(h)).toHaveLength(0);
+  });
+
+  it('reads the same words for a group they are not in as for one that does not exist', async () => {
+    const h = await memberOf(UNTAGGED);
+
+    expect(await askedPrivately(h, 'DE Infocom')).toBe('You cannot summarise that chat.');
+    expect(await askedPrivately(h, 'No Such Chat')).toBe('You cannot summarise that chat.');
+  });
+
+  it('is not sent to a group whose messages are never kept', async () => {
+    const h = await memberOf(UNTAGGED, { memory: { exclude: [UNTAGGED] } });
+
+    expect(await askedPrivately(h, 'untagged')).toBe('You cannot summarise that chat.');
+  });
+
+  it('gets the common words when Telegram cannot confirm that they are in the group', async () => {
+    const h = await memberOf(DE_INFOCOM);
+    h.tg.onCall = (method, payload) => {
+      if (method === 'getChatMember' && (payload as { chat_id: number }).chat_id === DE_INFOCOM) throw new Error('down');
+      return undefined;
+    };
+
+    expect(await askedPrivately(h, 'DE Infocom')).toBe('You cannot summarise that chat.');
+  });
+
+  it('gets an answer from the history of the group when they ask in the group itself', async () => {
+    const h = await memberOf(UNTAGGED);
+    await seedMessage(h, UNTAGGED, 'the picnic moved to Sunday');
+    h.model.script(tool('summarize_chat', { chat: 'untagged' }), tool('ask_chat_history', { question: 'What happened today?' }), text('Bek: the picnic is on Sunday.'), text('The picnic moved to Sunday.'));
+
+    await askGroup(h, TG.member, UNTAGGED, 'what happened in this group today?');
+
+    expect(h.tg.textsTo(UNTAGGED).at(-1)).toBe('The picnic moved to Sunday.');
+    expect(summaryRequests(h)).toHaveLength(0);
+  });
+});
+
+describe('how much of a chat a summary read', () => {
+  async function summaryOf(count: number): Promise<string> {
+    const h = await createHarness({ register: register() });
+    await aminaInfocomExec(h);
+    const start = h.now.value.getTime() - 60 * 60_000;
+    for (let i = 1; i <= count; i += 1) await seedMessage(h, DE_INFOCOM, `message ${i}`, { date: new Date(start + i * 60_000) });
+    h.model.script(tool('summarize_chat', { chat: 'DE Infocom' }), text('The poster is ready.'));
+    await h.send(privateText(TG.amina, 'what happened in DE Infocom today?'));
+    return h.tg.textsTo(TG.amina.id).at(-1)!;
+  }
+
+  it('is not mentioned when all 30 messages of the chat were read', async () => {
+    expect(await summaryOf(30)).toBe('Summary of the chat:\n\nThe poster is ready.');
+  });
+
+  it('is said under the title once an older message was left out', async () => {
+    expect(await summaryOf(31)).toBe('Summary of the chat:\nOnly the newest 30 messages, since XX.\n\nThe poster is ready.');
   });
 });
 

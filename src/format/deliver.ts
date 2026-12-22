@@ -107,6 +107,8 @@ export interface AnswerRender {
   tier: AnswerTier;
   /** For member answers: whether a Notion page may still be read by members; sources it refuses are dropped, and every page without it. */
   memberVisible?: (pageId: string) => boolean;
+  /** Whose rights decide the sources listed, when not the answer's own tier: `member` for a post, which a whole group reads. */
+  sourceTier?: AnswerTier;
   /** The link rule of this answer: every part sent, HTML and plain, passes it. */
   links: LinkPolicy;
   /** The output screen of this answer, when it has one; see `renderAnswer`. */
@@ -190,7 +192,7 @@ export function renderAnswer(render: AnswerRender, text: string, sources: readon
     if (outgoing.some(refuses)) return { messages: [message(escapeText(withheld), withheld)], withheld: true };
   }
   const sent = [...lead, ...rest].map(linked).join('\n');
-  const keyboard = (): InlineKeyboard | undefined => sourceKeyboard(listedSources(sources, { tier, memberVisible: render.memberVisible }, sent), paged?.button);
+  const keyboard = (): InlineKeyboard | undefined => sourceKeyboard(listedSources(sources, { tier: render.sourceTier ?? tier, memberVisible: render.memberVisible }, sent), paged?.button);
   const messages = [
     ...lead.map((html) => message(linked(html), plainText(html))),
     ...rest.map((html, index) =>

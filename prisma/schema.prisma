@@ -788,6 +788,9 @@ model AnswerPage {
   // The chats whose content the answer was drawn from; null for every other page. The page opens only for a reader of them
   // all, a summary page only for its asker while they may summarise them all.
   sourceChatIds BigInt[]        @map("source_chat_ids")
+  // Only on a posted page, whose group keeps no answer row: its sources, [{title, url, pageId}]. A read shows an entry only
+  // when members may read its page then.
+  sources      Json?
   createdAt    DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
 
   @@index([createdAt])

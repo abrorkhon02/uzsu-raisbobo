@@ -237,16 +237,16 @@ async function pageApiReply(id: string, request: IncomingMessage, pages: PagesDe
 }
 
 /**
- * The sources of an open page for this reader, judged now by the rule of the chat's source row. A summary and a page
- * posted to a group list none, and a failed read costs the sources, never the page.
+ * The sources of an open page for this reader, judged now by the rule of the chat's source row. A summary lists none, a
+ * page posted to a group the same to every reader, those members may read, and a failed read costs the sources, never the page.
  */
 async function pageSources({ store, access, memberVisible }: PagesDeps, userId: number, page: AnswerPage): Promise<{ sources?: { title: string; url: string }[] }> {
-  if (page.kind === 'summary' || page.posted) return {};
+  if (page.kind === 'summary') return {};
   try {
-    const stored = await store.answerPageSources(page.chatId, page.id);
+    const stored = page.posted ? (page.sources ?? []) : await store.answerPageSources(page.chatId, page.id);
     if (stored.length === 0) return {};
-    const { kind } = await access.tier(userId, page.chatId < 0 ? { chatId: page.chatId } : {});
-    const sources = shownSources(stored, { tier: kind === 'exec' ? 'exec' : 'member', memberVisible }, page.markdown);
+    const exec = !page.posted && (await access.tier(userId, page.chatId < 0 ? { chatId: page.chatId } : {})).kind === 'exec';
+    const sources = shownSources(stored, { tier: exec ? 'exec' : 'member', memberVisible }, page.markdown);
     return sources.length === 0 ? {} : { sources };
   } catch {
     return {};

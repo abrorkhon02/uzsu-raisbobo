@@ -64,6 +64,20 @@ export function summaryHeader(title: string, language: Language): string {
   }
 }
 
+/** The line under the header of a summary that left older messages out: how much of the chat was read. */
+export function summaryExtent(messages: number, since: string, language: Language): string {
+  switch (language) {
+    case 'de':
+      return `Nur die neuesten ${messages} Nachrichten, seit ${since}.`;
+    case 'ru':
+      return `Только последние ${messages} сообщений, с ${since}.`;
+    case 'uz':
+      return `Faqat oxirgi ${messages} ta xabar, ${since} dan beri.`;
+    case 'en':
+      return `Only the newest ${messages} messages, since ${since}.`;
+  }
+}
+
 const SUMMARY_WORD = /(?<!\p{L})(?:summary|zusammenfassung|сводка|резюме|итоги|xulosa(?:si)?)(?!\p{L})/iu;
 const HEADING_WORDS = 5;
 

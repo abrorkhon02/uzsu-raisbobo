@@ -789,6 +789,8 @@ export type AnswerPage = PageOrigin & {
   question: string;
   /** The full model answer, summary and details. */
   markdown: string;
+  /** The sources of a posted page, not yet judged for a reader. Any other page has them on its answer's row (`answerPageSources`). */
+  sources?: readonly StoredSource[];
   createdAt: Date;
 };
 

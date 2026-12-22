@@ -24,8 +24,8 @@ import { CHECK_FIRST, claimsUnchecked } from './model/unchecked';
 import { maxRequestCostMicroUsd, type SpendLedger } from './model/spend';
 import { containsEmail } from './notion/write';
 import type { AnswerRank, MemberRequestOutcome, SpendPool, Store } from './store/types';
-import { canSummariseGroup, collectSummaryMaterial, loadSummaryRoles, redact, resolveSummaryTarget, SUMMARY_DENIED, SUMMARY_MAX_CHARS, SUMMARY_UNREACHABLE, type SummaryMaterial, type TargetResolution } from './summaries/chatSummaries';
-import { summaryHeader, summaryPeriod, withoutOwnHeading, type SummaryAbout } from './summaries/summaryPage';
+import { canSummariseGroup, collectSummaryMaterial, loadSummaryRoles, redact, resolveSummaryTarget, SUMMARY_DENIED, SUMMARY_OWN_CHAT, SUMMARY_MAX_CHARS, SUMMARY_UNREACHABLE, summaryRefusal, type SummaryMaterial, type TargetResolution } from './summaries/chatSummaries';
+import { summaryExtent, summaryHeader, summaryPeriod, withoutOwnHeading, type SummaryAbout } from './summaries/summaryPage';
 import { summaryPlacement } from './summaries/scope';
 import { truncate, type Pick } from './text';
 import { CALENDAR_TOOL_NAMES, FOLLOW_UP_TOOLS, inputSchemas, isToolName, LINEAR_WRITE_TOOLS, mailTools, TOOLS } from './tools/definitions';
@@ -1051,7 +1051,17 @@ export class Assistant {
       return outcome(failedText, await this.askInOtherGroup(parsed.data.chat, currentChatId));
     }
     if (resolution.kind === 'none') {
-      return outcome(SUMMARY_DENIED, await this.askInOtherGroup(parsed.data.chat, currentChatId));
+      const elsewhere = await this.askInOtherGroup(parsed.data.chat, currentChatId);
+      if (currentChatId < 0 && !elsewhere) {
+        // In the named group itself its history answers everyone served there, by that tool's own access rule.
+        const readable = !(register.memory?.exclude ?? []).includes(currentChatId) && turn.tools.some((tool) => tool.name === 'ask_chat_history');
+        return readable ? fail(SUMMARY_OWN_CHAT) : outcome(SUMMARY_DENIED, false);
+      }
+      const refusal = await summaryRefusal(parsed.data.chat, register, store, askerId, this.options.probeMember).catch((error: unknown) => {
+        logError(logger, error, 'summary_resolve_failed');
+        return SUMMARY_DENIED;
+      });
+      return outcome(refusal, elsewhere);
     }
     if (resolution.kind === 'ambiguous') {
       const list = this.summaryFilter(
@@ -1084,7 +1094,7 @@ export class Assistant {
     if (raw === null) return outcome(failedText, elsewhere);
     const summary = truncate(redact(raw).trim(), SUMMARY_MAX_CHARS);
     const title = redact(target.title ?? (await this.storedTitle(target.chatId)) ?? UNTITLED_CHAT);
-    const text = this.summaryText(title, summary);
+    const text = this.summaryText(title, summary, material);
     if (containsEmail(text)) return outcome(failedText, elsewhere);
     return { summary: { kind: 'summary', text, about: { title, period: summaryPeriod(material.from, material.to) }, targetIds: [target.chatId], placement, ...concerns } };
   }
@@ -1118,10 +1128,12 @@ export class Assistant {
     return this.options.filterSummary(text);
   }
 
-  /** The delivered summary text: one plain first line naming the chat in the summary's language, then the summary, through the link filter. */
-  private summaryText(title: string, summary: string): string {
+  /** The delivered summary text: one plain first line naming the chat in the summary's language, a line on how much was read when older messages were left out, then the summary, through the link filter. */
+  private summaryText(title: string, summary: string, { messages, partial, from }: SummaryMaterial): string {
     const body = withoutOwnHeading(summary, title);
-    return this.summaryFilter(`${summaryHeader(title, languageOf(body))}\n\n${body}`);
+    const language = languageOf(body);
+    const extent = partial && from !== undefined ? `\n${summaryExtent(messages, berlinDateTime(from), language)}` : '';
+    return this.summaryFilter(`${summaryHeader(title, language)}${extent}\n\n${body}`);
   }
 
   /**

@@ -18,6 +18,10 @@ export const SUMMARY_MAX_CHARS = 3800;
 
 /** One plain line for any refusal: no content and no hint of what the chat holds. */
 export const SUMMARY_DENIED = 'You cannot summarise that chat.';
+/** The refusal for a group the asker is in: they know the group, so the line says why and what works. Everyone served in a group may ask there. */
+export const SUMMARY_ASK_THERE = 'Your role does not cover summaries of that chat from outside it. Ask me in the group itself.';
+/** Told to the model in place of a refusal in the named group itself, where the chat history tool reads the same chat for everyone in it. */
+export const SUMMARY_OWN_CHAT = 'This is the chat you are in. Answer with ask_chat_history instead, and say which days or how much it covers.';
 /** One plain line when Telegram cannot reach the target chat right now. */
 export const SUMMARY_UNREACHABLE = 'I cannot reach that chat right now, so I cannot summarise it.';
 /** The one line posted in a third group for every outcome, whose real answer goes to the asker privately. */
@@ -166,6 +170,24 @@ export async function loadSummaryRoles(store: Pick<Store, 'findRegisterPersonByC
 }
 
 /**
+ * The refusal of a summary asked outside the chat it names. Only an asker whom Telegram confirms as a member of a named
+ * group learns more than the common line, so a refusal never tells anyone else that a chat exists.
+ */
+export async function summaryRefusal(
+  query: string,
+  register: AccessRegister,
+  store: Store,
+  askerId: number,
+  probeMember?: (chatId: number, userId: number) => Promise<boolean>,
+): Promise<string> {
+  const excluded = register.memory?.exclude ?? [];
+  const sitsIn = async (group: AccessGroup): Promise<boolean> =>
+    !excluded.includes(group.chatId) && probeMember !== undefined && (await probeMember(group.chatId, askerId).catch(() => false));
+  const { kind } = await resolveSummaryTarget(query, register, store, sitsIn);
+  return kind === 'none' ? SUMMARY_DENIED : SUMMARY_ASK_THERE;
+}
+
+/**
  * Whether the asker may summarise one group right now. summaryScope is the
  * only access decision. Telegram membership of the group is probed only when
  * the group is tagged, the asker has a role and no role grants the group; an
@@ -217,6 +239,8 @@ export function redact(text: string): string {
 
 export interface SummaryMaterial {
   messages: number;
+  /** Older stored messages were left out: the chat holds more than SUMMARY_MESSAGE_LIMIT. */
+  partial: boolean;
   facts: number;
   /** When its oldest and newest messages were sent; absent without messages. */
   from?: Date;
@@ -246,7 +270,8 @@ export async function collectSummaryMaterial(
       terms: [],
       match: 'all',
       since,
-      limit: SUMMARY_MESSAGE_LIMIT + excluded.size,
+      // One more than is read tells whether older ones were left out.
+      limit: SUMMARY_MESSAGE_LIMIT + excluded.size + 1,
       includeExecRows: include.exec,
       includeOfficerRows: include.officer,
     }),
@@ -258,10 +283,8 @@ export async function collectSummaryMaterial(
       sourceChatId: target.chatId,
     }),
   ]);
-  const messages = rows
-    .filter((row) => !excluded.has(row.messageId) && row.text.trim() !== '')
-    .slice(0, SUMMARY_MESSAGE_LIMIT)
-    .reverse();
+  const readable = rows.filter((row) => !excluded.has(row.messageId) && row.text.trim() !== '');
+  const messages = readable.slice(0, SUMMARY_MESSAGE_LIMIT).reverse();
   const lines = messages.map((row) => {
     const sender = row.bot === true ? BOT_LABEL : row.senderName.trim() === '' ? 'unknown' : redact(row.senderName.trim());
     return `[${berlinDateTime(row.date)} ${sender}] ${redact(row.text)}`;
@@ -273,5 +296,5 @@ export async function collectSummaryMaterial(
     factLines.length === 0 ? 'Saved facts: none' : `Saved facts of this chat:\n${factLines.join('\n')}`,
   ];
   const [first, last] = [messages[0], messages.at(-1)];
-  return { messages: messages.length, facts: facts.length, ...(first === undefined || last === undefined ? {} : { from: first.date, to: last.date }), text: blocks.join('\n\n') };
+  return { messages: messages.length, partial: readable.length > messages.length, facts: facts.length, ...(first === undefined || last === undefined ? {} : { from: first.date, to: last.date }), text: blocks.join('\n\n') };
 }

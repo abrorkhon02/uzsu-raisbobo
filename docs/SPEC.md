@@ -482,8 +482,8 @@ Answers and Sources, option A). Code: `src/format/`.
   Notion page id), apart from the text the model reads back. The chat history and the page
   of a long answer give them back through `shownSources`, judged at every read: anyone but
   an exec gets only the pages members may read at that moment, and none when that cannot
-  be told; this holds for a Notion page the web search found too. A page posted to a group, a summary, an answer to a question about a summary
-  and a row from before the column list none. Sources that cannot be read never
+  be told; this holds for a Notion page the web search found too. A summary, an answer to a question about a summary
+  and a row from before the column list none. An answer posted to a group lists its sources by the rule of "Post to chat". Sources that cannot be read never
   keep a page from opening.
 - Details: they go out in the same message as the summary, after the sources line,
   inside an expandable quote (`<blockquote expandable>`), so nothing is held in
@@ -800,7 +800,12 @@ question whose reply was lost may show twice, once with Retry, until the page is
 
 **Post to chat.** The poster picks a group they are in now. Only a plain
 member's member-rank answer may go to a members group. Officer or exec answers,
-and pages that need officer access, go only to exec groups. Tier, membership and
+and pages that need officer access, go only to exec groups. The
+sources follow the answer under one rule, whatever the group's rank and the reader's: a source shows only if every
+member of the group may read it, which means a web result or a Notion page members may read. It is judged when the
+message is sent for the group text, and at every opening for the page (`answer_pages.sources`). A source left out is
+left out silently, for the poster too. Posted pages from before the column list none. The sheet says under its list
+which groups it holds, and a request in words to post an answer is pointed to Post to chat. Tier, membership and
 group are rechecked before every Telegram send attempt. The limit is 10 posts
 per 10 minutes per person.
 
@@ -974,6 +979,13 @@ chat is in.
   (`I replied to you privately.`; `Start a private chat with me first, then ask again.`
   when the asker never started the bot). An ambiguous match asked in a group goes
   privately. A refusal is one plain line and never names a chat the asker may not read.
+  Asked outside the group, a person Telegram confirms as a member of the group they named reads why and what works
+  (`Your role does not cover summaries of that chat from outside it. Ask me in the group itself.`). A chat they are not
+  in, an unknown one, an excluded one and a failed lookup all get the common line. In the group itself a refused
+  `summarize_chat` call sends the model to `ask_chat_history`, which answers everyone served there by its own rule.
+- How much was read: when older stored messages were left out, the line under the header says so (`Only the newest 30
+  messages, since <date>.`, in the language of the summary). Hits of `search_chat_memory` are never given as a summary
+  of a chat: the tool result and the prompt say so.
   Lost access at the final check ends the turn silently. The sending is `src/bot/summarySender.ts`.
   For a summary asked in a group and sent privately, the page belongs to the group, so it closes with the
   asker's standing there, and the neutral row is stored in the asker's private chat, where it answers no question.
