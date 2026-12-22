@@ -50,6 +50,7 @@ import type {
   NewChatReminder,
   Idea,
   IdeaFilter,
+  NewDevMessage,
   NewIdea,
   ChatReminder,
   ReminderFilter,
@@ -97,6 +98,7 @@ export class MemoryStore extends MemoryReminderStore implements Store {
   readonly telegramIdByUsername = new Set<string>();
   readonly polls = new Map<string, Poll>();
   readonly chatReminders = new Map<string, ChatReminder>();
+  readonly devMessages = new Map<string, NewDevMessage & { id: string; readAt: Date | null }>();
   readonly ideas = new Map<string, Idea>();
   readonly ideaProposals = new Map<string, { day: string; proposals: number }>();
   /** Current votes by "<poll id>:<telegram user id>". */
@@ -1255,6 +1257,24 @@ export class MemoryStore extends MemoryReminderStore implements Store {
       }
     }
     return Promise.resolve(purged);
+  }
+
+  createDevMessage(message: NewDevMessage): Promise<string | null> {
+    if ([...this.devMessages.values()].some((row) => row.telegramMessageId === message.telegramMessageId)) return Promise.resolve(null);
+    const id = randomUUID();
+    this.devMessages.set(id, { id, ...structuredClone(message), readAt: null });
+    return Promise.resolve(id);
+  }
+
+  pruneDevMessages(before: Date): Promise<number> {
+    let pruned = 0;
+    for (const [id, row] of this.devMessages) {
+      if (row.readAt !== null && row.readAt < before) {
+        this.devMessages.delete(id);
+        pruned += 1;
+      }
+    }
+    return Promise.resolve(pruned);
   }
 
   createIdea(idea: NewIdea): Promise<Idea> {

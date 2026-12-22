@@ -1,6 +1,8 @@
 // Data model of RaisBobo. Chat messages are stored word for word in ChatMessage
 // for 180 days; no other table holds message content, except the text a person asked
-// Rais to remind them of, kept in ChatReminder until the reminder is finished plus 180 days.
+// Rais to remind them of, kept in ChatReminder until the reminder is finished plus 180 days,
+// and the owner's messages for the development session, kept in DevMessage until 30 days
+// after the session reads them.
 //
 // Polls Rais created and the votes cast on them live in Poll and PollAnswer and are
 // deleted after the same 180 days as the messages.
@@ -596,6 +598,22 @@ model Idea {
 
   @@index([status, createdAt])
   @@map("ideas")
+}
+
+// A message the owner sent for the development session, which reads it and sets read_at. Read rows are deleted after 30 days.
+model DevMessage {
+  id                String    @id @db.Uuid
+  createdAt         DateTime  @map("created_at") @db.Timestamptz(3)
+  telegramMessageId BigInt    @unique @map("telegram_message_id")
+  text              String    @db.VarChar(4096)
+  replyText         String?   @map("reply_text") @db.VarChar(4096)
+  fileId            String?   @map("file_id") @db.VarChar(255)
+  // photo, document, voice, audio or video
+  fileKind          String?   @map("file_kind") @db.VarChar(16)
+  readAt            DateTime? @map("read_at") @db.Timestamptz(3)
+
+  @@index([readAt, createdAt])
+  @@map("dev_messages")
 }
 
 // Who is in which known UzSU group, recorded from joins, leaves, messages and the one-time import.

@@ -376,7 +376,8 @@ Overrules: none.
 
 Decision: Rais sends the owner a private message when a piece of work he asked about is live or blocked. In the other direction, a private message starting with `/dev`, from the owner's verified Telegram id only, is stored for the development session instead of being answered. Approvals for deploys, deletions and spending stay in the development chat.
 Why: owner, 2026-12-21, "can we set up Raisbobo as a communication channel between us?" and "yes" to the `/dev` replies after the chat design and the animations.
-Status: partial. Outgoing messages work by a manual server call; `/dev` is not built.
+Both directions carry anything he wants to send, ideas and files included (owner, 2026-12-21, "send you stuff and ideas from there directly to you here ... and the other way around too").
+Status: `/dev` and replies to a message starting with `Dev: ` are stored for the development session; live with its release.
 Overrules: none.
 
 ### D-051 2026-12-21 Order of Rais work until 3 January
@@ -384,6 +385,7 @@ Overrules: none.
 Decision: first the PRs in review (meeting guests, final chat design, larger files), then chat stage 2 (reactions and files), then making a replied-to message a Linear task. Alongside, a scope only, no build, for a UzSU meeting recorder connected to Rais. The nightly roster check, the status round, polls and reminders are not approved to start in this window.
 Why: owner approval of the plan, 2026-12-21, relayed ("I fully approve all of that").
 Status: meeting guests live; the rest in progress or not started. Making a task from a reply already exists as `create_issue` with `from_reply` and needs a check, not a build.
+Changed by D-053: the get-to-know-you form comes right after `/dev`, before chat stage 2.
 Overrules: the start of the nightly check and the gap report in D-046, which wait until after the window.
 
 ### D-052 2026-12-21 Rais checks a claim before he makes it, and runs on Sonnet 5.6
@@ -394,3 +396,26 @@ How: the rule stands right before the person's message. In code, an answer writt
 Cost: the price per token is the same as Sonnet 5.5. One extra model call only when an answer is sent back.
 Status: built, live with its release.
 Overrules: Sonnet 5.5 as the strong model.
+
+### D-053 2026-12-21 Every member's email belongs in the register, and the form collects what is missing
+
+Decision: the server register holds an email for every person of the UK, Germany and global teams, because meeting invites depend on it. Emails already known from membership applications, Linear and calendar invites are filled in once by hand. The form of D-047 collects the rest and moves ahead of chat stage 2. It also shows who has not answered yet, lets a person open it again to change an answer, and matches the answer to the existing entry by Telegram account. The owner sees the group message before it is posted.
+Why: owner, 2026-12-21, "We need all those emails in the mapping and the registry", and that invites were built without asking where the addresses come from.
+Status: the one-time fill is done on production, a few people without a known address remain; the form is not built yet.
+Overrules: the order of D-051.
+
+### D-054 2026-12-21 The form comes before Rais
+
+Decision: a person fills in the get-to-know-you form of D-047 before Rais answers them, newcomers and existing members alike. Later changes are made by opening the form again or by asking Rais, who opens it.
+Why: owner, 2026-12-21, "we're going to make them fill out the form first before using the bot. If they want to change something, they can do it, or prompt the agent to open up the form and edit some things".
+Follows from it: the form shows what the register already holds, so most people only confirm and add their position. On the day of the decision 54 of 62 people with a Telegram account had an email in the register and 4 had a team and a role. A question asked before the form is kept and answered after it. A position typed into the form is information only and never grants access, which still comes from group membership.
+Status: not built yet.
+Overrules: none; extends D-047 and D-053.
+
+### D-055 2026-12-22 Known people are answered and teased, newcomers fill in the form first
+
+Decision: a newcomer Rais knows nothing about fills in the form before he answers. A person already in the register on the day the form goes live is answered as before; when details are missing, Rais adds a short, funny note with a button, at most once in three days for each person. The form design and its four Telegram messages are approved.
+Why: owner, 2026-12-22, "if we don't have information about the user, newcomer, okay, fill in the form ... concerning the users that are already there, how about Rais will be still answering them ... a button or a short note ... in a funny way". The three days are a choice of the build, so that the note stays funny.
+Storage: what a person types about themselves is kept apart from the register. The Linear sync links accounts by the register's email and roles are matched by the register's name, so a typed value there could widen access.
+Status: in progress.
+Overrules: D-054 for people already in the register.

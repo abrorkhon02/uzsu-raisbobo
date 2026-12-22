@@ -56,4 +56,18 @@ describe('syncPrivateMenus', () => {
     expect(commandsFor(111)).toContain('ideas');
     expect(commandsFor(222)).not.toContain('ideas');
   });
+
+  it('lists /dev in the idea owner\'s private menu and in no other exec\'s', async () => {
+    const { logger } = fakeLogger();
+    const api = apiFailingFor(0, telegramError('unused'));
+
+    await syncPrivateMenus(api as never, logger, { exec: [111, 222], brief: [], reminders: false, ideasOwner: 111 });
+
+    const commandsFor = (chatId: number): string[] => {
+      const call = api.setMyCommands.mock.calls.find((args) => (args[1] as { scope?: { chat_id?: number } } | undefined)?.scope?.chat_id === chatId);
+      return (call![0] as { command: string }[]).map((entry) => entry.command);
+    };
+    expect(commandsFor(111)).toContain('dev');
+    expect(commandsFor(222)).not.toContain('dev');
+  });
 });
