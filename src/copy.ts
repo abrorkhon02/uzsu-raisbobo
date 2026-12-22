@@ -112,10 +112,6 @@ export const lines = {
   failed: [
     '⚠️ That did not work, and it is my fault. Try again in a bit.',
   ],
-  /** Follows what the turn did already, so it never asks for all of it again. */
-  restFailed: [
-    '⚠️ The rest did not work, and it is my fault.',
-  ],
   refusal: [
     "That one I won't answer. Ask me something else.",
     'Rais passes on that one. Ask me something else.',
@@ -554,6 +550,28 @@ export function statusToolVerbs(tool: string): readonly string[] {
 /** One fixed line, picked among its variants. */
 export function line(name: keyof typeof lines, pick: Pick): string {
   return pick(lines[name]);
+}
+
+const REST_FAILED = '⚠️ The rest did not work, and it is my fault.';
+
+/** The lines that ask for the same question again, each with what stands in its place once the turn changed something or posted a card: asking again would do that twice. */
+const AFTER_CHANGE: Partial<Record<keyof typeof lines, string>> = {
+  failed: REST_FAILED,
+  busy: REST_FAILED,
+  budgetHeld: REST_FAILED,
+  memberBudgetReached: REST_FAILED,
+  tooManySteps: REST_FAILED,
+  cutOff: '✂️ I ran out of room for the rest.',
+  fileRejected: '⚠️ I could not read that file.',
+  fileBusy: '⏳ I could not read that file just now.',
+  // An empty answer leaves nothing known to have failed.
+  noAnswer: '',
+};
+
+/** The words for after a change, given beside a line where the line is made; nothing for a line that may stand as it is. */
+export function afterChange(name: keyof typeof lines): { after?: string } {
+  const after = AFTER_CHANGE[name];
+  return after === undefined ? {} : { after };
 }
 
 /** The line for a PDF with more pages than the tier reads. */

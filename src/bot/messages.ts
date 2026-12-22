@@ -1005,7 +1005,9 @@ function replySender(turn: Turn, tier: 'exec' | 'member'): (reply: Reply | null)
     rethrow(result);
     // Access to a file's chat ended while the answer was made: the asker hears that, and nothing of the file.
     // What the turn changed stands whatever became of the answer, so it is told in front of that line and remembered.
-    if (result.state === 'refused' && sourced(turn).sourceChats !== undefined) {
+    // A long answer refused after its first messages may have been cut off before its words on the changes.
+    const cut = result.state === 'refused' || (result.state === 'partial' && reply.tells !== undefined);
+    if (cut && sourced(turn).sourceChats !== undefined) {
       const refusal = line('chatFileNoAccess', options.pick);
       await (reply.tells === undefined ? sender(turn, false)(refusal) : sender(turn)(`${reply.tells}\n${refusal}`));
     }

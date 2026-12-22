@@ -1,6 +1,6 @@
 import type { Api } from 'grammy';
 import type { Message } from 'grammy/types';
-import { line, pdfTooLongLine } from '../copy';
+import { afterChange, line, pdfTooLongLine } from '../copy';
 import { endingOf, HEIC_ENDINGS, isHeic, readFileText, readFormatOf, refusedByName, type FileRefusal as ReadRefusal, type ReadOptions } from '../files';
 import {
   countPdfPages,
@@ -287,7 +287,7 @@ export interface PrepareDeps {
 }
 
 /** The file ready for the model, or the fixed line to send instead; no model call follows a line. */
-export type Prepared = { file: AttachedFile; bytes: number } | { line: string };
+export type Prepared = { file: AttachedFile; bytes: number } | { line: string; after?: string };
 
 /** A fixed line to send instead of going on. */
 export interface Refusal {
@@ -505,7 +505,7 @@ export async function prepareFile(candidate: Exclude<Candidate, Still>, tier: 'e
         throw new Error('the check of one file counted files');
       default:
         logger.info({ event: 'file_refused', kind: claim.kind, reason: checked.reason, bytes: size, ...(checked.pixels === undefined ? {} : { pixels: checked.pixels }) }, 'file refused');
-        return { line: line(READ_REFUSAL_LINES[checked.reason], pick) };
+        return { line: line(READ_REFUSAL_LINES[checked.reason], pick), ...afterChange(READ_REFUSAL_LINES[checked.reason]) };
     }
   }
   if (checked.kind === 'text') {

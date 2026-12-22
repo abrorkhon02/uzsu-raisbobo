@@ -1,5 +1,6 @@
 import { TIER_RANK } from '../access';
-import type { Question, MemberQuestion, Reply } from '../assistant';
+import { endTurn, leftBehind, type Question, type MemberQuestion, type Reply } from '../assistant';
+import { afterChange } from '../copy';
 import { CODE_WITHHELD_NOTICE, withholdAnswer } from '../code/agent';
 import { parseAnswer, type AnswerTier } from '../format/answer';
 import type { Reaction } from '../format/reactions';
@@ -134,6 +135,8 @@ export type AnswerTurnResult =
       /** `reaction`: the emoji Rais put on the question, once it is stored. */
       question: { id: number; at: Date; reaction?: Reaction };
       answer: AnswerTurnAnswer | null;
+      /** What the turn did before a summary or a code answer: a row of its own ahead of the answer's, which may hold a neutral line or nothing. */
+      told?: { id: number; at: Date; markdown: string };
       /** The access rank the turn was answered in: a caller shows the result only to someone who holds it now. */
       rank: AnswerRank;
       /** Set when the answer is a chat summary: whom it discloses, for the caller to judge its scope again before showing it. */
@@ -240,7 +243,10 @@ async function runTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: Path,
     if (claimed !== 'counted') return { kind: 'limit', rank };
     slot = claimed;
   }
+  // Every id of the turn is given out before the model works: nothing may fail once a tool has changed something.
   const questionId = await store.allocateChatMessageId(userId);
+  const toldId = await store.allocateChatMessageId(userId);
+  const answerId = await store.allocateChatMessageId(userId);
   input.onRow?.(questionId);
   const askedAt = clock();
   const question = { id: questionId, at: askedAt };
@@ -309,6 +315,40 @@ async function runTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: Path,
           },
           live,
         });
+  try {
+    const result = await concludeTurn(deps, input, path, { reply, rank, facts, stored, question, toldId, answerId, recordQuestion });
+    // Access may have been lost for a moment only: then what was changed is still to be told, and the caller reads the access again.
+    const untold = result.kind === 'answered' && result.answer === null && (facts.changed ?? []).length > 0;
+    if (!untold && (result.kind !== 'refused' || !leftBehind(facts))) return result;
+  } catch (error) {
+    if (!leftBehind(facts)) throw error;
+    deps.logger.error({ event: 'web_turn_failed_after_change', err: errorSummary(error) }, 'a step failed after the turn left something behind');
+  }
+  // The final answer of a turn that left something behind and cannot go on: a retry gets it again and runs nothing twice.
+  const markdown = endTurn({ kind: 'fixed', text: '', ...afterChange('failed') }, facts)?.text ?? '';
+  const at = clock();
+  input.onRow?.(answerId);
+  await memory.recordAnswer({ chatId: userId, threadId: null, chatTitle: null, replyTo: questionId, askerId: userId, messageId: answerId, text: markdown, tier: path.tier, rank });
+  return { kind: 'answered', question, answer: { id: answerId, at, markdown, sources: [] }, rank };
+}
+
+/** What a turn holds once the model is done. */
+interface Worked {
+  reply: Reply | null;
+  rank: AnswerRank;
+  facts: TurnFacts;
+  stored: Promise<void>[];
+  question: { id: number; at: Date };
+  toldId: number;
+  answerId: number;
+  recordQuestion: () => Promise<void>;
+}
+
+/** Decides whether the reply may be kept, stores it and makes it the turn's result. */
+async function concludeTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: Path, { reply, rank, facts, stored, question, toldId, answerId, recordQuestion }: Worked): Promise<AnswerTurnResult> {
+  const { store, clock } = deps;
+  const { userId } = input;
+  const questionId = question.id;
   // A card the turn posted is stored before the turn ends, as in the chat.
   await Promise.all(stored);
   // Access lost while the model worked ends the answer without a word, as the chat checks before every message, and the question row goes too.
@@ -334,14 +374,12 @@ async function runTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: Path,
       : reply.kind !== 'model'
         ? { shown: { markdown: reply.text, sources: [] }, kept: await keepAnswer(deps, { ...keep, page: null }) }
         : await modelAnswer(deps, input, reply, facts, { ...keep, ...followUpKeep(input.followUp) });
-  // What the turn changed before a summary or a code answer is a row of its own, since the answer's row may hold a neutral line or nothing.
   const alreadyDone = reply.kind === 'fixed' ? undefined : reply.alreadyDone;
-  if (alreadyDone !== undefined) {
-    const doneId = await store.allocateChatMessageId(userId);
-    input.onRow?.(doneId);
-    await (await keepAnswer(deps, { ...keep, page: null })).record(doneId, alreadyDone, { page: false, sources: false });
+  const told = alreadyDone === undefined ? {} : { told: { id: toldId, at: clock(), markdown: alreadyDone } };
+  if (told.told !== undefined) {
+    input.onRow?.(toldId);
+    await (await keepAnswer(deps, { ...keep, page: null })).record(toldId, told.told.markdown, { page: false, sources: false });
   }
-  const answerId = await store.allocateChatMessageId(userId);
   input.onRow?.(answerId);
   const answeredAt = clock();
   if (reply.kind === 'model' || reply.kind === 'summary' || (reply.kind === 'fixed' && reply.record !== false)) await kept.record(answerId, shown.markdown, { page: true, sources: true });
@@ -350,7 +388,7 @@ async function runTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: Path,
   const ofSummary = 'summary' in summary || input.followUp?.kind === 'summary' ? { ofSummary: true as const } : {};
   const reaction = reply.kind === 'model' && reply.reaction !== undefined && (await storeReaction(deps, userId, questionId, reply.reaction)) ? reply.reaction : undefined;
   const askedQuestion = { ...question, ...(reaction === undefined ? {} : { reaction }) };
-  return { kind: 'answered', question: askedQuestion, answer: { id: answerId, at: answeredAt, ...shown, ...(alreadyDone === undefined ? {} : { markdown: `${alreadyDone}\n\n${shown.markdown}` }), ...ofSummary }, rank, ...summary, ...(reply.kind === 'fixed' && reply.changed !== true ? { unanswered: true as const } : {}) };
+  return { kind: 'answered', question: askedQuestion, ...told, answer: { id: answerId, at: answeredAt, ...shown, ...ofSummary }, rank, ...summary, ...(reply.kind === 'fixed' && reply.changed !== true ? { unanswered: true as const } : {}) };
 }
 
 /** Stores Rais's reaction on the question's row; false when there is no row or the store failed, which costs no answer. */

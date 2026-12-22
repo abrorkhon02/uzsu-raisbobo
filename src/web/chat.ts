@@ -360,6 +360,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
       kind: 'ok',
       body: {
         question: { id: result.question.id, at: result.question.at.toISOString(), ...(result.question.reaction === undefined ? {} : { reaction: result.question.reaction }) },
+        ...(result.told === undefined ? {} : { told: { ...result.told, at: result.told.at.toISOString() } }),
         answer:
           answerRow === null
             ? null

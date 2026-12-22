@@ -576,11 +576,13 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     if (!ok) return fail();
     const reaction = REACTIONS.has(body.question.reaction) ? { reaction: body.question.reaction } : {};
     const answered = isRow({ ...body.answer, role: 'rais' });
+    // What the turn did before its answer is a row of its own above it, as in the history.
+    const replies = [body.told, body.answer].map((row) => ({ ...row, role: 'rais' })).filter(isRow);
     // A check may have read this send already, after a lost reply or on a retry: its rows never show twice.
     const known = answered && state.rows.some((row) => row.id === body.answer.id);
-    const stored = new Set([body.question.id, ...(answered ? [body.answer.id] : [])]);
+    const stored = new Set([body.question.id, ...replies.map((row) => row.id)]);
     const rows = state.rows.filter((row) => !stored.has(row.id)).map((row) => (row.id === localId ? { id: body.question.id, localId, role: 'user', at: body.question.at, markdown: voice?.words ?? text, ...(voice === undefined ? {} : { voice }), ...(row.files?.length > 0 ? { files: row.files } : {}), ...(row.reply === undefined ? {} : { reply: row.reply }), ...reaction } : row));
-    if (answered) rows.push(rowFrom({ ...body.answer, role: 'rais' }));
+    rows.push(...replies.map(rowFrom));
     // A question from elsewhere may have come in between: the rows stand in the history's order.
     rows.sort(byAge);
     // `answered` counts the sends whose result added a Rais row; the screen announces on each increase.

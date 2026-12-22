@@ -29,6 +29,8 @@ export const SUMMARY_UNREACHABLE = 'I cannot reach that chat right now, so I can
 export const SUMMARY_PRIVATELY = 'I replied to you privately.';
 /** The fixed line in the asking chat when the private message could not be sent because the asker has not started the bot. */
 export const SUMMARY_SEND_FAILED = 'Start a private chat with me first, then ask again.';
+/** The same line without the invitation to ask again, for a turn that changed something first. */
+export const SUMMARY_SEND_FAILED_AFTER = 'I can write to you only once you start a private chat with me.';
 
 /** The target chat a request named, with its key and stored title when known. */
 export interface ResolvedSummaryTarget extends SummaryTarget {
