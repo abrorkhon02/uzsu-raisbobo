@@ -24,6 +24,8 @@ export interface ChatRow {
   summary?: boolean;
   /** The page of this summary does not open for the reader: `markdown` says so in place of its text. */
   closed?: boolean;
+  /** The server could not tell just now whether the page of the row opens. */
+  unproven?: boolean;
   local?: boolean;
   /** The id a question of this visit had on the page before the server gave it its own. */
   localId?: string;

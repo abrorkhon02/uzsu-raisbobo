@@ -11,10 +11,10 @@ import { bubbleFiles, fileRecord, goesAlong, HEIC, paintProgress, refusalLine, r
 import { longTexts } from './fold.js?v=5fe9abe2e44e';
 import { attachMenu, trayDrawing } from './attach.js?v=7c655e803d25';
 import { chatCalls, conversationStore } from './conversations.js?v=ea5610872c30';
-import { threadViews } from './thread.js?v=413477b9c908';
+import { threadViews } from './thread.js?v=35de9795ef02';
 import { announcer, backSteps, pageHold } from './layers.js?v=0c31afa6e647';
 import { DELETE_FAILED, navigation } from './menu.js?v=d113631d6875';
-import { asksElsewhere, byAge, mergeRows, printed, watchChanges } from './sync.js?v=485be2051388';
+import { asksElsewhere, byAge, mergeRows, printed, watchChanges } from './sync.js?v=64f868c4331a';
 import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=a2c23c4922a9';
 
 export { DRAFT_KEY, FOLLOWUP_KEY, FROM_CHAT_KEY, MAX_QUOTE_CHARS, STARTED_KEY, markFromChat, takeFollowUp } from './handoff.js?v=3566f8853dde';
@@ -112,6 +112,8 @@ function rowFrom(value) {
   }
   // In a thread an answer comes with the text of its whole page beside the first part.
   if (value.role === 'rais' && row.closed !== true && typeof value.whole === 'string') Object.assign(row, { markdown: value.whole, whole: true });
+  // Whether its page opens could not be told just now: what the page shows of it already stays.
+  if (value.role === 'rais' && value.unproven === true) row.unproven = true;
   if (value.role === 'user') {
     const spoken = storedVoice(value.markdown);
     if (spoken !== null) {
@@ -303,7 +305,7 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     if (status !== 200 || body === null || !Array.isArray(body.rows)) return set({ phase: 'failed', busy: status === 503 });
     const rows = body.rows.filter(isRow).map(rowFrom);
     const hasMore = body.rows.length >= PAGE_SIZE;
-    mark = body.mark;
+    mark = body.mark ?? null;
     readAs = new Map(rows.map((row) => [row.id, row.markdown]));
     noteLost(rows, hasMore);
     // The limit is set from every read, so a reload of a chat that was locked unlocks it once the day has a free request again.
@@ -323,6 +325,7 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     if (status !== 200 || body === null || !Array.isArray(body.rows)) return set({ olderBusy: false, olderFailed: true });
     const older = body.rows.filter(isRow).map(rowFrom);
     for (const row of older) readAs.set(row.id, row.markdown);
+    if (older.some((row) => row.unproven === true)) mark = null;
     const page = { hasMore: body.rows.length >= PAGE_SIZE, rows: [...older, ...state.rows] };
     return set({ olderBusy: false, olderFailed: false, ...page, reply: barOn(state.reply, page) }, 'top');
   };
@@ -363,7 +366,7 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
         reply: barOn(state.reply, { rows, hasMore }),
       });
     }
-    mark = body.mark;
+    mark = body.mark ?? null;
   };
 
   /** Locks the chat on the server's refusal of a reader who lost access; says whether `status` was one. */
@@ -402,7 +405,8 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     if (state.rows === rows && state.reactions === reactions && !busy(offScreen)) merge(body);
     // A read asked before the reader came back does not count for that visit.
     if (asked !== visits) mark = null;
-    return true;
+    // A page of a row could not be judged: read again, later each time.
+    return typeof body.mark === 'string';
   };
   /** Reads this chat again for a thread on screen that shows one of its answers; false when no read of it landed. */
   const lookAgain = async () => {
@@ -585,19 +589,20 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     set({ rows: state.rows.map((row) => (row.id === state.pending.localId ? { ...row, files } : row)) });
   };
 
-  /** Puts the words of a quote known by its place alone on the question that waits for them. */
+  /** Puts the words of a quote known by its place alone on the question that waits for them; its bar keeps the place. */
   const withWords = (reply, quote) => {
     const named = quote === '' ? undefined : { quote };
-    if (named !== undefined) bars.set(named, { ...bars.get(reply), quote });
+    if (named !== undefined) bars.set(named, bars.get(reply));
     const put = ({ reply: _place, ...rest }) => ({ ...rest, ...(named === undefined ? {} : { reply: named }) });
     set({ pending: put(state.pending), rows: state.rows.map((row) => (row.id === state.pending.localId ? put(row) : row)) }, 'end');
     return named;
   };
 
   const dispatch = async (clientId, text, pageId, reply, localId = `l-${clientId}`) => {
-    const bar = bars.get(reply);
-    if (bar?.at !== undefined && bar.quote === '') {
-      const quote = await placed(bar.at);
+    // The one spot where a place becomes words: a bar, a draft and a handed over question hold the place alone.
+    const at = bars.get(reply)?.at;
+    if (at !== undefined && reply.quote === undefined) {
+      const quote = await placed(at);
       if (state.pending?.clientId !== clientId) return;
       // The answer could not be read just now: the question waits with its quote and never goes without it.
       if (quote === null) return set({ pending: null, failed: { clientId, text, localId, ...(pageId === undefined ? {} : { pageId }), reply } }, 'end');
@@ -849,8 +854,8 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     set({ reply: { messageId: row.id, ...quoting(quote), ...ofSummary(row) }, menu: null, picker: null, selected: null, highlight: null });
   };
 
-  /** Puts a quote of the answer a thread follows into the bar. `bar.at` is its place in that answer, all that storage ever keeps of it. */
-  const quoteAnswer = (bar) => !state.limit && bar.quote !== '' && set({ reply: bar, menu: null, picker: null, selected: null, highlight: null });
+  /** Puts a quote of the answer a thread follows into the bar: `bar.at` is its place in that answer, and its words stay out of the state. */
+  const quoteAnswer = (bar) => !state.limit && set({ reply: { ...bar, quote: '' }, menu: null, picker: null, selected: null, highlight: null });
 
   const cancelReply = () => state.reply !== null && set({ reply: null });
 
@@ -1643,7 +1648,7 @@ export async function deliverFollowUp(chat, entry, field) {
   if (chat.state.phase !== 'ready') return entry;
   if (chat.state.limit) {
     restoreDraft(field, { text: entry.text });
-    if (entry.reply !== undefined && entry.reply.quote !== '') chat.keep({ reply: entry.reply, pageId: chat.state.draftPage });
+    if (entry.reply !== undefined) chat.keep({ reply: entry.reply, pageId: chat.state.draftPage });
     return null;
   }
   if (chat.state.pending !== null) return entry;
@@ -1656,11 +1661,11 @@ const OPEN_KEY = 'rais.open';
 
 /**
  * Keeps a message that is not sent yet while the details form is open or its files go up: its text, quoted reply and
- * answer page. The words of a chat summary are never stored: a reply to one keeps only the message it names. A quote of
- * the answer a thread follows keeps only its place in it.
+ * answer page. The words of a chat summary are never stored: a reply to one keeps only the message it names. The bar of
+ * a quote of the answer a thread follows holds only its place in it.
  */
 function keepDraft(storage, draft) {
-  const reply = draft.reply?.summary === true || draft.reply?.at !== undefined ? { ...draft.reply, quote: '' } : draft.reply;
+  const reply = draft.reply?.summary === true ? { ...draft.reply, quote: '' } : draft.reply;
   try {
     storage?.setItem(DRAFT_KEY, JSON.stringify({ ...draft, reply }));
   } catch {
@@ -2192,8 +2197,6 @@ function boot() {
     if (waiting === undefined || state.phase !== 'ready' || state.pending !== null || state.sealing) return;
     delete item.followUp;
     if (!state.limit) item.asks = waiting.text;
-    // Kept for the composer by its place alone, it gets its words once the answer shows.
-    else if (waiting.reply?.quote === '') item.quoted = waiting.reply;
     const field = item === entry ? text : { value: item.draft };
     await deliverFollowUp(item.chat, waiting, field);
     if (field !== text) item.draft = field.value;
@@ -2214,8 +2217,14 @@ function boot() {
     else if (item.followUp !== undefined) globalThis.queueMicrotask(() => void deliver(item));
     else if (state.pending === null && state.failed === null && !state.sealing) delete item.asks;
   };
-  /** The quote at a place in an answer page just read; empty when it does not fit or the page is closed, null when the read failed. */
-  const quoteIn = ({ status, body }, at) => {
+  /**
+   * The quote at a place in the answer a thread follows: of the text the thread shows, else of its page read now. Empty
+   * when the place does not fit or the page is closed, null when the answer cannot be read.
+   */
+  const quoteIn = async (item, at) => {
+    if (item.block !== undefined) return quoteAt(item.block.text, at);
+    if (item.pageId === undefined) return null;
+    const { status, body } = await calls.answer(item.pageId);
     if (status === 200 && typeof body?.markdown === 'string') return quoteAt(answerText(body.markdown), at);
     return status === 403 || status === 404 || status === 410 ? '' : null;
   };
@@ -2224,15 +2233,11 @@ function boot() {
     // The list says whether the page has a thread already.
     await store.refresh((item) => item === entry);
     const row = store.main.chat.state.rows.find((item) => item.role === 'rais' && item.pageId === waiting.pageId) ?? { role: 'rais', pageId: waiting.pageId };
-    const page = row.id === undefined || waiting.quote !== undefined ? await calls.answer(waiting.pageId) : undefined;
-    // The answer page hands over where the quote stands and never its words, so they are taken from the page itself. A read
-    // that failed leaves the place alone, and the send reads the page again.
-    const quote = waiting.quote === undefined ? '' : quoteIn(page, waiting.quote);
     // An answer the main chat does not show may be one of a separate chat: Back from its thread then leads there.
-    const holder = row.id === undefined ? page.body?.conversation : undefined;
+    const holder = row.id === undefined ? (await calls.answer(waiting.pageId)).body?.conversation : undefined;
     // A reader who went elsewhere while this waited stays there: the thread answers off screen and is marked as new.
     const thread = threads.openFrom(row, typeof holder === 'string' ? store.known(holder) : undefined, { onScreen: entry.main });
-    thread.followUp = { pageId: waiting.pageId, text: waiting.text, ...(quote === '' ? {} : { reply: { ...quoting(quote ?? ''), at: waiting.quote } }) };
+    thread.followUp = { pageId: waiting.pageId, text: waiting.text, ...(waiting.quote === undefined ? {} : { reply: { ...quoting(''), at: waiting.quote } }) };
     await deliver(thread);
   };
   const loadChat = async () => {
@@ -2284,7 +2289,7 @@ function boot() {
       if (host.classList.contains('ans')) {
         const answer = threads.textIn(host);
         const at = answer === undefined ? null : placeOf(host, range, answer);
-        return at === null ? null : { at, words: quoteAt(answer, at) };
+        return at === null || quoteAt(answer, at) === '' ? null : { at };
       }
       const { id } = host.dataset;
       // Quote and Reply both name the stored message.
@@ -2417,10 +2422,11 @@ function boot() {
   };
   const syncReply = (state, screen) => {
     const draft = state.reply;
-    const key = draft === null ? null : `${draft.messageId}\u0001${draft.label}\u0001${draft.quote}`;
+    const quote = draft === null ? '' : takeQuoted(state, draft);
+    const key = draft === null ? null : `${draft.messageId}\u0001${draft.label}\u0001${quote}`;
     if (key === replyKey) return;
     replyKey = key;
-    replySlot.replaceChildren(...(screen.reply === null ? [] : build([screen.reply])));
+    replySlot.replaceChildren(...(draft === null ? [] : build([draft.at === undefined ? screen.reply : replyBar({ ...draft, quote })])));
   };
 
   const settleScroll = () => {
@@ -2701,7 +2707,6 @@ function boot() {
     msgs.replaceChildren(...build(screen.msgs.nodes));
     if (spent !== null) toolbarOf(spent)?.classList.add('spent');
     threads.paint(state);
-    takeQuoted(state);
     if (background) for (const node of msgs.querySelectorAll('.moremenu, .pick.on')) node.classList.add('still');
     player.paint();
     // Before anything reads a height or sets the scroll: a long message is never drawn in full first.
@@ -2788,7 +2793,7 @@ function boot() {
       formAsked = state.form;
       // The unsent text goes ahead of anything typed since; storage carries it over to the chat loaded after the form.
       if (state.form.text !== '') text.value = text.value.trim() === '' ? state.form.text : `${state.form.text}\n${text.value}`;
-      keepDraft(storage, { text: text.value, reply: chat.state.reply ?? entry.quoted ?? null, pageId: chat.state.draftPage, ...whereOf(entry) });
+      keepDraft(storage, { text: text.value, reply: chat.state.reply, pageId: chat.state.draftPage, ...whereOf(entry) });
       autosize();
       syncSend();
       location.assign(`${DETAILS_PATH}${location.hash}`);
@@ -2847,15 +2852,15 @@ function boot() {
 
     if (state.phase === 'ready' && state.hasMore && !state.olderBusy && !state.olderFailed && msgs.scrollHeight <= msgs.clientHeight) void chat.loadOlder();
   };
-  /** Puts back a quote kept by its place alone, once the answer it is of shows again. */
-  const takeQuoted = (state) => {
-    const { quoted } = entry;
-    const answer = quoted === undefined || state.phase !== 'ready' ? undefined : threads.textIn();
-    if (answer === undefined) return;
-    delete entry.quoted;
+  /** The text the bar shows. A quote known by its place gets it from the answer on screen, and none until that shows; one that does not fit it goes. */
+  const takeQuoted = (state, draft) => {
+    if (draft.at === undefined) return draft.quote;
+    const answer = state.phase === 'ready' ? threads.textIn() : undefined;
+    if (answer === undefined) return '';
+    const quote = quoteAt(answer, draft.at);
     const own = chat;
-    const quote = quoteAt(answer, quoted.at);
-    if (quote !== '') globalThis.queueMicrotask(() => own.state.reply === null && own.keep({ reply: { ...quoted, quote }, pageId: own.state.draftPage }));
+    if (quote === '') globalThis.queueMicrotask(() => own.state.reply === draft && own.cancelReply());
+    return quote;
   };
   /** The conversation whose waiting question the one kept draft belongs to. */
   let draftOwner = null;
@@ -2949,7 +2954,7 @@ function boot() {
     // A chat that is not on screen has its typed text kept on its entry.
     const field = () => (item === entry ? text : { value: item.draft });
     const seed = () => ({ limit: store.main.chat.state.limit, details: store.main.chat.state.details });
-    const made = createChat({ api: calls.forEntry(item, seed), newId, now: () => new Date(), fits: (value) => joined(field(), value) !== null, blank: () => field().value.trim() === '', held: () => item !== entry || hidden() || selecting(), sending: () => menu?.settle(), gone: () => item.removed || item.restoring === true, placed: async (at) => quoteIn(await calls.answer(item.pageId), at), fileKey: () => (fileKeys += 1) });
+    const made = createChat({ api: calls.forEntry(item, seed), newId, now: () => new Date(), fits: (value) => joined(field(), value) !== null, blank: () => field().value.trim() === '', held: () => item !== entry || hidden() || selecting(), sending: () => menu?.settle(), gone: () => item.removed || item.restoring === true, placed: (at) => quoteIn(item, at), fileKey: () => (fileKeys += 1) });
     item.chat = made;
     made.subscribe((state) => {
       if (item.kind === 'thread') follows(item, state);
@@ -3386,7 +3391,7 @@ function boot() {
     else if (action === 'quote-sel' || action === 'reply-sel') {
       const picked = selPop.take();
       if (picked === null) return;
-      if (picked.at !== undefined) chat.quoteAnswer({ ...(action === 'quote-sel' ? quoting : replying)(picked.words), at: picked.at });
+      if (picked.at !== undefined) chat.quoteAnswer({ ...(action === 'quote-sel' ? quoting : replying)(''), at: picked.at });
       else if (action === 'quote-sel') chat.startQuote(picked.id, picked.words);
       else chat.startReply(picked.id, picked.words);
       text.focus();
@@ -3528,9 +3533,7 @@ function boot() {
       void show(kindOf(kept));
     }
     text.value = kept.text;
-    const placed = kept.reply?.at;
-    if (placed !== undefined) entry.quoted = kept.reply;
-    chat.keep(placed === undefined ? kept : { ...kept, reply: null });
+    chat.keep(kept);
     autosize();
     syncSend();
   } else if (wasOpen !== null && followUp === null) {

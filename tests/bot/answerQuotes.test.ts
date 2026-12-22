@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { plainTextOf, quoteOf } from '../../site/chat/assets/chat.js';
 import { text } from '../helpers/fakeModel';
 import type { Harness } from '../helpers/harness';
 import { answered, ask, AMINA, call, chat, outcome, page, PAGE_ID, REFUSED, slow, start, textsIn, TRIP } from '../helpers/webConversations';
@@ -88,6 +89,40 @@ describe('a quote of the answer a thread follows', () => {
     expect(plain).toEqual(REFUSED);
     expect(quoted).toEqual(REFUSED);
     expect(s.h.model.requests).toHaveLength(0);
+  });
+});
+
+describe('a quote as the page takes it from an answer with a list, a table and a link', () => {
+  const RICH = 'The *hall* plan:\n\n- **Nilufar** at night\n- Otabek by day\n\n| Day | Room |\n|---|---|\n| Friday | Hall B |\n\nSee [the plan](https://example.org/plan).';
+  const WORDS = 'The hall plan: Nilufar at night Otabek by day Day Room Friday Hall B See the plan.';
+
+  it('is kept with a reply to that answer in a thread', async () => {
+    const s = await start({ pages: true });
+    await s.h.rawStore.createAnswerPage(page(s.h, { markdown: RICH }));
+    s.h.model.script(text('Until six.'), text('Noted.'));
+    const first = answered(await ask(s, 'Until when?', { new: 'thread', pageId: PAGE_ID }));
+    const thread = first.conversation!.id;
+    const other = 'Zbcd1234Efgh5678Ijkl_-';
+    await s.h.rawStore.createAnswerPage(page(s.h, { id: other, markdown: RICH, conversationId: thread }));
+    const [asked, shown] = [await s.h.rawStore.allocateChatMessageId(AMINA), await s.h.rawStore.allocateChatMessageId(AMINA)];
+    const row = { chatId: AMINA, conversationId: thread, threadId: null, chatTitle: null, date: s.h.now.value };
+    await s.h.rawStore.recordChatMessage({ ...row, messageId: asked, senderId: AMINA, senderName: '', text: 'The plan?' });
+    await s.h.rawStore.recordChatMessage({ ...row, messageId: shown, senderId: null, senderName: 'RaisBobo', text: 'The hall plan', answer: { replyTo: asked, askerId: AMINA, tier: 'exec', rank: 'exec', card: false, pageId: other } });
+    expect(quoteOf(plainTextOf(RICH))).toBe(WORDS);
+
+    const later = answered(await ask(s, 'And then?', { clientId: 'client-0002', conversation: thread, reply: { messageId: shown, quote: quoteOf(plainTextOf(RICH)) } }));
+
+    expect((await questions(s, thread)).at(-1)).toEqual({ id: later.question.id, markdown: 'And then?', reply: { messageId: shown, quote: WORDS } });
+  });
+
+  it('is kept with the question that starts a thread under it', async () => {
+    const s = await start({ pages: true });
+    await s.h.rawStore.createAnswerPage(page(s.h, { markdown: RICH }));
+    s.h.model.script(text('Until six.'));
+
+    const sent = answered(await ask(s, 'Until when?', { new: 'thread', pageId: PAGE_ID, reply: { quote: quoteOf(plainTextOf(RICH)) } }));
+
+    expect(await questions(s, sent.conversation!.id)).toEqual([{ id: sent.question.id, markdown: 'Until when?', reply: { quote: WORDS } }]);
   });
 });
 

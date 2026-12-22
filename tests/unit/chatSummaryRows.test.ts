@@ -148,3 +148,35 @@ describe('an open chat: a summary whose page closes', () => {
     expect([bubble(page).querySelector('p')!.textContent, links(page)]).toEqual([CLOSED, []]);
   });
 });
+
+describe('a summary whose page could not be judged just now', () => {
+  it('keeps what the page shows of it, and shows its new state once that is known', async () => {
+    let mark = 'm1';
+    let reply: object = { rows: historyWith({ firstPart: FIRST_PART }), mark: 'm1' };
+    const reads: number[] = [];
+    const page = await openPage('index.html', {
+      serve: {
+        '/api/chat/history': () => (reads.push(1), ok(reply)),
+        '/api/chat/changes': () => ok({ mark }),
+      },
+    });
+    expect(bubble(page).textContent).toContain(FIRST_PART);
+
+    // Another message arrives while the lookup behind the page fails: the answer comes without a mark.
+    mark = 'm2';
+    const unproven = { id: 2, role: 'rais', at: at(2), markdown: LINE, pageId: PAGE_ID, summary: true, unproven: true };
+    reply = { rows: [question(1, 'What happened there?'), unproven, question(3, 'Thanks'), question(4, 'Anyone?')] };
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(page.byId('msgs').textContent).toContain('Anyone?');
+    expect(bubble(page).textContent).toContain(FIRST_PART);
+    expect(links(page).length).toBeGreaterThan(0);
+
+    // Nothing changes in the chat, yet the next check reads again.
+    const before = reads.length;
+    reply = { rows: historyWith({ closed: true }), mark: 'm2' };
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(reads.length).toBe(before + 1);
+    expect(bubble(page).textContent).toContain(CLOSED);
+    expect(bubble(page).textContent).not.toContain(FIRST_PART);
+  });
+});

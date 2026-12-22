@@ -242,6 +242,19 @@ describe('a reply to a summary', () => {
     await expectNoTrace(s.h);
   });
 
+  it('asked again after a stop is a question of its own, as the standing one no longer says what it quoted', async () => {
+    const s = await world();
+    await shown(s.h, TRIP);
+    const id = await s.h.rawStore.allocateChatMessageId(AMINA);
+    await s.h.rawStore.recordChatMessage({ chatId: AMINA, conversationId: TRIP, threadId: null, messageId: id, senderId: AMINA, senderName: '', chatTitle: null, date: new Date(s.h.now.value.getTime() - MINUTE), text: 'Which one?', reply: { messageId: SHOWN + 1 } });
+    s.h.model.script(text(`The ${SECRET}.`));
+
+    const sent = await asks(s, 'Which one?', { conversation: TRIP, reply: { messageId: SHOWN + 1, quote: QUOTE } });
+
+    expect(sent.question.id).not.toBe(id);
+    expect(await textsIn(s, TRIP)).toEqual(['What happened?', LINE, 'Which one?', 'Which one?', FOLLOW_UP_LINE]);
+  });
+
   it('that names it from another conversation follows nothing and loses the quote', async () => {
     const s = await world();
     await shown(s.h, TRIP);

@@ -102,6 +102,11 @@ export class FakeNode {
     }
     return child;
   }
+  cloneNode(deep = false): FakeNode {
+    const copy = Object.assign(Object.create(Object.getPrototypeOf(this) as object) as FakeNode, this, { parentNode: null, childNodes: [] });
+    if (deep) for (const child of this.childNodes) copy.appendChild(child.cloneNode(true));
+    return copy;
+  }
   replaceChildren(...nodes: FakeNode[]): void {
     for (const child of this.childNodes) child.parentNode = null;
     this.childNodes = [];

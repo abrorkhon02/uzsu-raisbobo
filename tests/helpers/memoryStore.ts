@@ -803,8 +803,17 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     for (const { id, chatId, askerId, requiredTier, posted } of gone) {
       this.answerPages.delete(id);
       this.answerPageTombstones.set(id, { id, chatId, askerId, requiredTier, posted, deletedAt: now });
+      this.clearPageQuotes(id);
     }
     return gone.length;
+  }
+
+  private clearPageQuotes(pageId: string): void {
+    for (const row of this.chatMessages.values()) {
+      if (row.reply === undefined || row.reply.messageId !== undefined || this.conversations.get(row.conversationId ?? '')?.originPageId !== pageId) continue;
+      delete row.reply;
+      delete row.quoteRank;
+    }
   }
 
   private keepCards(question: (key: string) => boolean): void {
@@ -909,9 +918,10 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     }
     if (message.conversationId !== null && this.liveConversation(message.chatId, message.conversationId) === null) return Promise.resolve(false);
     const { answer, reply: named, quoteRank, ...row } = message;
-    // A quote without a message is of the answer its thread follows, and goes with the thread.
-    const quoted = named?.quote !== undefined && (named.messageId === undefined || this.chatMessages.get(`${message.chatId}:${named.messageId}`)?.conversationId === repliesIn);
-    const reply = named === undefined || quoted ? named : { messageId: named.messageId };
+    // A quote without a message is of the page its thread started from, or of a short answer, and goes with that.
+    const originPageId = this.conversations.get(message.conversationId ?? '')?.originPageId ?? null;
+    const stands = named?.messageId === undefined ? originPageId === null || this.answerPages.has(originPageId) : this.chatMessages.get(`${message.chatId}:${named.messageId}`)?.conversationId === repliesIn;
+    const reply = named === undefined || stands ? named : named.messageId === undefined ? undefined : { messageId: named.messageId };
     if (answer !== undefined && !answer.card && message.chatId > 0 && answer.replyTo < 0 && !this.chatMessages.has(`${message.chatId}:${answer.replyTo}`)) return Promise.resolve(false);
     // As the table: the rank is kept only with a quote.
     this.chatMessages.set(key, {
@@ -1020,7 +1030,7 @@ export class MemoryStore extends MemoryReminderStore implements Store {
         ...(answer === undefined ? {} : { rank: answer.rank }),
         ...(answer?.originChatId === undefined ? {} : { originChatId: answer.originChatId }),
         ...(answer?.sources === undefined || answer.sources.length === 0 ? {} : { sources: answer.sources.map((source) => ({ ...source })) }),
-        ...(message.reply === undefined || (message.reply.messageId === undefined && quote === undefined) ? {} : { reply: { ...(message.reply.messageId === undefined ? {} : { messageId: message.reply.messageId }), ...(quote === undefined ? {} : { quote }) } }),
+        ...(message.reply?.messageId !== undefined ? { reply: { messageId: message.reply.messageId, ...(quote === undefined ? {} : { quote }) } } : quote === undefined ? {} : { reply: { quote } }),
         ...(reaction === undefined ? {} : { reaction }),
       });
     }
@@ -1985,6 +1995,7 @@ export class MemoryStore extends MemoryReminderStore implements Store {
 
   deleteAnswerPage(id: string): Promise<void> {
     this.answerPages.delete(id);
+    this.clearPageQuotes(id);
     return Promise.resolve();
   }
 

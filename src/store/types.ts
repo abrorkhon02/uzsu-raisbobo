@@ -270,10 +270,7 @@ export interface ChatMessageRecord {
  * prompt or a history) and the text the asker quoted, trimmed and at most 500 characters. The quote is untrusted user
  * text, kept apart from the question's `text`. Without an id the quote is of the answer the question's thread follows.
  */
-export interface ChatReplyRef {
-  messageId?: number;
-  quote?: string;
-}
+export type ChatReplyRef = { messageId: number; quote?: string } | { messageId?: undefined; quote: string };
 
 /** The exchange one of the bot's own rows belongs to: the question it answered and who asked it. */
 export interface ChatAnswerOf {

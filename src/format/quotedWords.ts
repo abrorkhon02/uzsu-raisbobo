@@ -14,6 +14,9 @@ const BOLD_TITLE = /^\s*\*\*([^*\n]+?)\s*:?\*\*\s*:?\s*$/;
 const INLINE =
   /`([^`\n]+)`|\\([\\`*_[\]()#+\-.!|{}>~])|\[((?:[^[\]\n]|\[[^[\]\n]*\])*)\]\((https?:(?:[^\s()]|\([^\s()]*\))*)\)|\*\*(?![\s*])(.+?)(?<!\s)\*\*(?!\*)|\*(?![\s*])(.+?)(?<![\s*])\*(?!\*)/g;
 
+/** White space within a line; the two separators a dot does not match either stay as they are. */
+const SPACES = /[^\S\r\n\u2028\u2029]+/g;
+
 const isBlank = (line: string | undefined): boolean => line === undefined || line.trim() === '';
 const isItem = (line: string): boolean => ITEM_MARKER.test(line) && !RULE.test(line);
 const startsTable = (line: string, next: string | undefined): boolean => line.includes('|') && next !== undefined && next.includes('|') && TABLE_RULE.test(next);
@@ -75,5 +78,6 @@ const startsBlock = (line: string, next: string | undefined): boolean => FENCE_O
 /** Whether a stored answer shows the quoted words, whatever its Markdown and line breaks. */
 export function holdsQuote(markdown: string, quote: string): boolean {
   const words = bare(quote);
-  return words !== '' && bare(shownWords(markdown)).includes(words);
+  // A long run of spaces shows as one, and several of the patterns above would go back and forth over it.
+  return words !== '' && bare(shownWords(markdown.replace(SPACES, ' '))).includes(words);
 }

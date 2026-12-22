@@ -45,6 +45,7 @@ interface Row {
   summary?: true;
   firstPart?: string;
   closed?: true;
+  unproven?: true;
 }
 
 interface World {
@@ -84,7 +85,7 @@ const pageId = (n: number): string => `summary-page-${String(n).padStart(9, '0')
 async function shown(h: Harness, n: number, over: Partial<AnswerPage> = {}, rowText = LINE): Promise<Row> {
   const page = { id: pageId(n), chatId: AMINA, askerId: AMINA, threadId: null, requiredTier: 'exec', posted: false, question: 'What happened?', markdown: BODY, kind: 'summary', sourceChatIds: [DE_INFOCOM], createdAt: h.now.value, ...over } as AnswerPage;
   await h.rawStore.createAnswerPage(page);
-  const row = { chatId: AMINA, conversationId: null, threadId: null, chatTitle: null, date: h.now.value };
+  const row = { chatId: AMINA, conversationId: page.conversationId ?? null, threadId: null, chatTitle: null, date: h.now.value };
   await h.rawStore.recordChatMessage({ ...row, messageId: 900 + 2 * n, senderId: AMINA, senderName: 'Amina', text: 'What happened?' });
   await h.rawStore.recordChatMessage({ ...row, messageId: 901 + 2 * n, senderId: null, senderName: 'RaisBobo', text: rowText, answer: { replyTo: 900 + 2 * n, askerId: AMINA, tier: 'exec', rank: 'exec', card: false, pageId: page.id } });
   return { id: 901 + 2 * n, role: 'rais', at: h.now.value.toISOString(), markdown: rowText, pageId: page.id };
@@ -150,22 +151,22 @@ describe('a chat summary in the web history', () => {
     expect(await answers()).toEqual([{ ...summary, summary: true, closed: true }, { ...followUp, summary: true, closed: true }, ordinary]);
   });
 
-  it('is closed while the roles of its reader cannot be read, and the rest of the history loads', async () => {
+  it('is neither open nor closed while the roles of its reader cannot be read, and the rest of the history loads', async () => {
     const { h, answers } = await world();
     const summary = await shown(h, 1);
     const ordinary = await shown(h, 2, plain, 'The ladder is in the cellar.');
     vi.spyOn(h.app.answerDeps.store, 'listStructureRoles').mockRejectedValue(new Error('database down'));
 
-    expect(await answers()).toEqual([{ ...summary, summary: true, closed: true }, ordinary]);
+    expect(await answers()).toEqual([{ ...summary, summary: true, unproven: true }, ordinary]);
   });
 
-  it('is closed while the summary pages cannot be read, and the rest of the history loads', async () => {
+  it('is neither open nor closed while the summary pages cannot be read, and the rest of the history loads', async () => {
     const { h, answers } = await world();
     const summary = await shown(h, 1);
     const ordinary = await shown(h, 2, plain, 'The ladder is in the cellar.');
     vi.spyOn(h.app.answerDeps.store, 'listSummaryPages').mockRejectedValue(new Error('database down'));
 
-    expect(await answers()).toEqual([{ ...summary, summary: true, closed: true }, ordinary]);
+    expect(await answers()).toEqual([{ ...summary, summary: true, unproven: true }, ordinary]);
   });
 
   it('asked in a group closes when its asker leaves that group', async () => {
@@ -177,6 +178,39 @@ describe('a chat summary in the web history', () => {
     h.tg.setStatus(DE_OPS, AMINA, 'left');
 
     expect(await answers()).toEqual([{ ...row, summary: true, closed: true }]);
+  });
+});
+
+describe('a history with a page that could not be judged', () => {
+  it('comes without its mark, and with it once the lookup answers again', async () => {
+    const { h, call } = await world();
+    await shown(h, 1);
+    const roles = vi.spyOn(h.app.answerDeps.store, 'listStructureRoles').mockRejectedValue(new Error('database down'));
+    expect((await call('history')).body.mark).toBeUndefined();
+
+    roles.mockRestore();
+    const { body } = await call('history');
+
+    expect(body.mark).toBe((await call('changes')).body.mark);
+    expect(body.rows.at(-1)!.firstPart).toContain('Bek paints');
+  });
+});
+
+describe('an answer and a summary drawn from the same chat', () => {
+  it('are judged apart in a thread: reading that chat opens the answer, and only summarising it opens the summary', async () => {
+    const { h, roleIn, call } = await world();
+    h.tg.setStatus(DE_INFOCOM, AMINA, 'member');
+    await roleIn(null);
+    const root = pageId(9);
+    await h.rawStore.createAnswerPage({ id: root, chatId: AMINA, askerId: AMINA, threadId: null, requiredTier: 'exec', posted: false, question: 'Where?', markdown: 'In the cellar.', createdAt: h.now.value });
+    const conversation = '11111111-1111-4111-8111-111111111111';
+    await h.rawStore.createConversation({ id: conversation, userId: AMINA, kind: 'thread', title: 'Where?', originPageId: root, originMessageId: null, parentConversationId: null, createdAt: h.now.value });
+    const answer = await shown(h, 1, { ...plain, sourceChatIds: [DE_INFOCOM], conversationId: conversation } as Partial<AnswerPage>, 'The ladder is in the cellar.');
+    const summary = await shown(h, 2, { conversationId: conversation });
+
+    const { rows } = (await call('history', { conversation })).body;
+
+    expect(rows.filter((row) => row.role === 'rais')).toEqual([{ ...answer, whole: plain.markdown }, { ...summary, summary: true, closed: true }]);
   });
 });
 

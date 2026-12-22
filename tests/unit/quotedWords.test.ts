@@ -52,4 +52,12 @@ describe('a quote of an answer', () => {
     expect(text.length).toBeGreaterThan(20);
     expect(refused.slice(0, 3)).toEqual([]);
   });
+
+  it('is found around a very long run of spaces without going back and forth over it', () => {
+    const spaces = ' '.repeat(20_000);
+    const began = performance.now();
+
+    expect(holdsQuote(`# Hall${spaces}B is booked\n\n**Nilufar${spaces}at night`, 'Hall B is booked **Nilufar at night')).toBe(true);
+    expect(performance.now() - began).toBeLessThan(300);
+  });
 });

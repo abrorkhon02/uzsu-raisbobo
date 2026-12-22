@@ -156,10 +156,10 @@ function parseFiles(value: unknown): string[] | null {
   return new Set(value).size === value.length ? value : null;
 }
 
-/** What a history row says of a summary: that it is one, and the first part of its page, or that the page does not open. */
+/** What a history row says of a summary: that it is one, and the first part of its page, or that the page is closed; neither when that could not be told. */
 function summaryFields(part: SummaryRowPart | undefined): { summary?: true; firstPart?: string; closed?: true } {
   if (part === undefined) return {};
-  return { summary: true, ...(part.state === 'open' ? { firstPart: part.firstPart } : { closed: true }) };
+  return { summary: true, ...(part.state === 'open' ? { firstPart: part.firstPart } : part.state === 'closed' ? { closed: true } : {}) };
 }
 
 /** Counts one call by a person; false once `limit` of them fall within the last LIMIT_WINDOW_MS. */
@@ -571,8 +571,8 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     // Seen up to the last message date read before the rows: a row is stored before it moves the conversation's date, so a
     // message that arrives during the read stays new.
     const row = before === undefined ? target.row : undefined;
-    const paged = target.row?.kind === 'thread' ? threadRowParts(answer, userId, rows, now) : summaryRowParts(answer, userId, rows, now).then((summaries) => ({ summaries, whole: new Map<number, string>() }));
-    const [limit, details, { summaries, whole }, sources] = await Promise.all([
+    const paged = (target.row?.kind === 'thread' ? threadRowParts : summaryRowParts)(answer, userId, rows, now);
+    const [limit, details, { summaries, whole, unproven }, sources] = await Promise.all([
       tier.kind !== 'exec' && answer.assistant.memberCapReached(userId),
       before === undefined && owes(),
       paged,
@@ -586,6 +586,8 @@ export function createChatApi(deps: ChatDeps): ChatApi {
         ...(limit ? { limit: true } : {}),
         ...(details ? { details: true } : {}),
         ...state,
+        // Without the mark the next check reads these rows again.
+        ...(unproven.size === 0 ? {} : { mark: undefined }),
         ...(row === undefined ? {} : { conversation: { ...conversationName(row), ...(target.origin === undefined ? {} : { origin: target.origin.markdown }), ...(originSources.length === 0 ? {} : { sources: originSources }), ...(target.origin?.kind === 'summary' ? { summary: true } : {}) } }),
         ...(more ? { more: true } : {}),
         rows: rows.map((row) => ({
@@ -599,6 +601,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
           ...(sources.has(row.messageId) ? { sources: sources.get(row.messageId) } : {}),
           ...(row.card ? { card: true } : {}),
           ...summaryFields(summaries.get(row.messageId)),
+          ...(unproven.has(row.messageId) ? { unproven: true } : {}),
           ...(whole.has(row.messageId) ? { whole: whole.get(row.messageId) } : {}),
           clientId: origins.get(`${userId}:${row.messageId}`)?.clientId,
         })),

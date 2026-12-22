@@ -4,7 +4,7 @@
 
 import { centered, el, icon } from './common.js?v=4c3843422647';
 import { cutTitle } from './conversations.js?v=ea5610872c30';
-import { byAge } from './sync.js?v=485be2051388';
+import { byAge } from './sync.js?v=64f868c4331a';
 import { cards, sourceRow } from './markdown.js?v=8bae4ea4b20c';
 import { answerText } from './quote.js?v=844811d11d52';
 
