@@ -3,7 +3,7 @@ import type { Update } from 'grammy/types';
 import type { AccessRegister } from '../../src/accessRegister';
 import { berlinDate } from '../../src/clock';
 import { line, memberCappedLine } from '../../src/copy';
-import { SUMMARY_SYSTEM } from '../../src/memory/contextBrief';
+import { HISTORY_SYSTEM, SUMMARY_SYSTEM } from '../../src/memory/contextBrief';
 import {
   canSummariseGroup,
   loadSummaryRoles,
@@ -367,7 +367,7 @@ describe('summaries of other chats: access', () => {
     expect(denied.tg.textsTo(TG.amina.id)).toEqual([SUMMARY_DENIED]);
   });
 
-  it('denies the next request once the Structure role is removed', async () => {
+  it('refuses the next request once the Structure role is removed, and sends a member of the group to ask there', async () => {
     const h = await createHarness({ register: register() });
     await aminaInfocomExec(h);
     await seedMessage(h, DE_INFOCOM, 'the plan');
@@ -381,7 +381,7 @@ describe('summaries of other chats: access', () => {
 
     expect(summaryRequests(h)).toHaveLength(1);
     expect(h.tg.textsTo(DE_OPS).at(-1)).toBe(SUMMARY_PRIVATELY);
-    expect(h.tg.textsTo(TG.amina.id)).toEqual([SUMMARY_DENIED]);
+    expect(h.tg.textsTo(TG.amina.id)).toEqual(['Your role does not cover summaries of that chat from outside it. Ask me in the group itself.']);
   });
 
   it('denies a chat listed in memory.exclude with the same line as an unknown name', async () => {
@@ -446,10 +446,7 @@ describe('a member without a role asks about a group', () => {
 
   it('gets the common words when Telegram cannot confirm that they are in the group', async () => {
     const h = await memberOf(DE_INFOCOM);
-    h.tg.onCall = (method, payload) => {
-      if (method === 'getChatMember' && (payload as { chat_id: number }).chat_id === DE_INFOCOM) throw new Error('down');
-      return undefined;
-    };
+    h.tg.failNext('getChatMember', 400, 'Bad Request: member list is inaccessible', DE_INFOCOM);
 
     expect(await askedPrivately(h, 'DE Infocom')).toBe('You cannot summarise that chat.');
   });
@@ -463,6 +460,24 @@ describe('a member without a role asks about a group', () => {
 
     expect(h.tg.textsTo(UNTAGGED).at(-1)).toBe('The picnic moved to Sunday.');
     expect(summaryRequests(h)).toHaveLength(0);
+  });
+
+  it('hands the history model only the messages of the group the asker could already read there', async () => {
+    const h = await memberOf(UNTAGGED);
+    await seedMessage(h, UNTAGGED, 'the picnic moved to Sunday');
+    await seedExecAnswer(h, UNTAGGED, 'what does the hall cost?', 'EXEC-ONLY-ROW');
+    await seedMessage(h, DE_INFOCOM, 'OTHER-GROUP-ROW');
+    h.model.script(tool('summarize_chat', { chat: 'untagged' }), tool('ask_chat_history', { question: 'What happened today?' }), text('Bek: the picnic is on Sunday.'), text('The picnic moved to Sunday.'));
+
+    await askGroup(h, TG.member, UNTAGGED, 'what happened in this group today?');
+
+    const read = h.model.requests.filter((request) => request.system === HISTORY_SYSTEM).map((request) => JSON.stringify(request.messages));
+    expect(read).toHaveLength(1);
+    expect(read[0]).toContain('the picnic moved to Sunday');
+    // No request of the turn holds them, the refusal the model reads included.
+    const all = JSON.stringify(h.model.requests);
+    expect(all).not.toContain('EXEC-ONLY-ROW');
+    expect(all).not.toContain('OTHER-GROUP-ROW');
   });
 });
 
@@ -482,7 +497,7 @@ describe('how much of a chat a summary read', () => {
   });
 
   it('is said under the title once an older message was left out', async () => {
-    expect(await summaryOf(31)).toBe('Summary of the chat:\nOnly the newest 30 messages, since XX.\n\nThe poster is ready.');
+    expect(await summaryOf(31)).toBe('Summary of the chat:\nOnly the newest 30 messages, since 2026-11-08 12:02.\n\nThe poster is ready.');
   });
 });
 
@@ -976,7 +991,7 @@ describe('summaries of other chats: material and redaction', () => {
     expect(execInput).toContain('members visible fact');
     expect(execInput).toContain('exec only fact');
     expect(execInput).not.toContain('other chat fact');
-    expect(h.tg.textsTo(TG.amina.id)).toEqual(['Summary of the chat:\n\nExec summary.']);
+    expect(h.tg.textsTo(TG.amina.id)).toEqual(['Summary of the chat:\nOnly the newest 30 messages, since 2026-11-08 11:25.\n\nExec summary.']);
 
     const officer = await createHarness({ register: register() });
     await addPerson(officer, 'Member', TG.member.id, 'plain_member');
@@ -1155,7 +1170,7 @@ describe('the heading of a summary', () => {
 });
 
 describe('summaries of other chats: resolution cost', () => {
-  it('makes zero membership probes and loads the register entry and roles once when the asker has no roles', async () => {
+  it('probes only the named group and loads the register entry and roles once when the asker has no roles', async () => {
     const h = await createHarness({ register: register() });
     await addPerson(h, 'Member', TG.member.id, 'plain_member');
     await seedMessage(h, DE_INFOCOM, 'secret infocom plan');
@@ -1165,11 +1180,12 @@ describe('summaries of other chats: resolution cost', () => {
 
     expect(h.tg.textsTo(UNTAGGED).at(-1)).toBe(SUMMARY_PRIVATELY);
     expect(h.tg.textsTo(TG.member.id)).toEqual([SUMMARY_DENIED]);
-    // The lookups are of the asker alone: the turn's admission, the proof of their rank before the private denial, and the
-    // check before the reply in the group. The summary probes none.
+    // The lookups are of the asker alone: the turn's admission, whether they sit in the group they named, the proof of their
+    // rank before the private denial, and the check before the reply in the group.
     const origin = { chat_id: UNTAGGED, user_id: TG.member.id };
+    const named = { chat_id: DE_INFOCOM, user_id: TG.member.id };
     const members = { chat_id: GROUP_ID, user_id: TG.member.id };
-    expect(h.tg.callsOf('getChatMember').map((call) => call.payload)).toEqual([origin, members, origin]);
+    expect(h.tg.callsOf('getChatMember').map((call) => call.payload)).toEqual([origin, named, members, origin]);
     // Once for the asker's country at the start of the turn, once for their roles.
     expect(h.storeCalls.filter((call) => call === 'findRegisterPersonByContact')).toHaveLength(2);
     expect(h.storeCalls.filter((call) => call === 'listStructureRoles')).toHaveLength(1);

@@ -82,6 +82,8 @@ export interface MessageHandlerOptions {
   memory: ChatMemory;
   /** Whether members may still read a Notion page; absent without the knowledge base. */
   memberVisible?: (pageId: string) => boolean;
+  /** The published address of a page members may read now; absent without the knowledge base. */
+  memberUrl?: (pageId: string) => string | undefined;
   /** Downloads the file of a photo, image or PDF question from Telegram. */
   fetchFile: FileFetcher;
   /** The spend guard, so the cost of a transcription counts against the month's pool. */

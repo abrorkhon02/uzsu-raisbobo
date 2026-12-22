@@ -518,6 +518,7 @@ export function createApp(options: AppOptions): App {
   // /whatsnew paging works for anyone in the chat, and buttons of answers sent before details became a quote are stale for everyone, ahead of the door and the exec gate.
   bot.use(earlyCallbacksComposer(logger));
   const memberVisible = options.knowledgeIndex ? (pageId: string): boolean => options.knowledgeIndex!.memberVisibleId(pageId) : undefined;
+  const memberUrl = options.knowledgeIndex ? (pageId: string): string | undefined => options.knowledgeIndex!.memberUrl(pageId) : undefined;
   if (doorOptions && doorService) {
     bot.use(doorComposer({ service: doorService, store: options.store, logger, memberChatId: doorOptions.memberChatId, pick, memberQuestions, answers }));
   }
@@ -598,6 +599,6 @@ export function createApp(options: AppOptions): App {
 
   return {
     bot, actions, recover, sweep, idle, flushBursts: messages.flushBursts, shutdown, mailAccess: mail?.access ?? null, spend, access, delivery, memory, reminders, door: doorService, linkTargets, calendar, google, details,
-    answerDeps: { access, details, assistant, lock, logger, store: options.store, memory, clock, linkTargets, spend, ...(options.transcribe ? { transcribe: options.transcribe } : {}), ...(memberVisible ? { memberVisible } : {}), ...(options.pages ? { pages: options.pages } : {}) },
+    answerDeps: { access, details, assistant, lock, logger, store: options.store, memory, clock, linkTargets, spend, ...(options.transcribe ? { transcribe: options.transcribe } : {}), ...(memberVisible ? { memberVisible } : {}), ...(memberUrl ? { memberUrl } : {}), ...(options.pages ? { pages: options.pages } : {}) },
   };
 }

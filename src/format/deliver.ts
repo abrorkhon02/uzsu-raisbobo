@@ -109,6 +109,8 @@ export interface AnswerRender {
   memberVisible?: (pageId: string) => boolean;
   /** Whose rights decide the sources listed, when not the answer's own tier: `member` for a post, which a whole group reads. */
   sourceTier?: AnswerTier;
+  /** For a post: the published address of a page members may read, listed in place of the stored one. */
+  memberUrl?: (pageId: string) => string | undefined;
   /** The link rule of this answer: every part sent, HTML and plain, passes it. */
   links: LinkPolicy;
   /** The output screen of this answer, when it has one; see `renderAnswer`. */
@@ -192,7 +194,7 @@ export function renderAnswer(render: AnswerRender, text: string, sources: readon
     if (outgoing.some(refuses)) return { messages: [message(escapeText(withheld), withheld)], withheld: true };
   }
   const sent = [...lead, ...rest].map(linked).join('\n');
-  const keyboard = (): InlineKeyboard | undefined => sourceKeyboard(listedSources(sources, { tier: render.sourceTier ?? tier, memberVisible: render.memberVisible }, sent), paged?.button);
+  const keyboard = (): InlineKeyboard | undefined => sourceKeyboard(listedSources(sources, { tier: render.sourceTier ?? tier, memberVisible: render.memberVisible, memberUrl: render.memberUrl }, sent), paged?.button);
   const messages = [
     ...lead.map((html) => message(linked(html), plainText(html))),
     ...rest.map((html, index) =>

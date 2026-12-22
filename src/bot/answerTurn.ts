@@ -35,7 +35,7 @@ export async function askAssistant(deps: Pick<MessageHandlerOptions, 'assistant'
   }
 }
 
-export type AnswerTurnDeps = Pick<MessageHandlerOptions, 'access' | 'details' | 'assistant' | 'lock' | 'logger' | 'store' | 'memory' | 'clock' | 'linkTargets' | 'memberVisible' | 'pages' | 'spend' | 'transcribe'> & {
+export type AnswerTurnDeps = Pick<MessageHandlerOptions, 'access' | 'details' | 'assistant' | 'lock' | 'logger' | 'store' | 'memory' | 'clock' | 'linkTargets' | 'memberVisible' | 'memberUrl' | 'pages' | 'spend' | 'transcribe'> & {
   /** The bot's own username, once known: t.me links to it stay clickable, as in the chat. */
   botUsername?: () => string | undefined;
 };

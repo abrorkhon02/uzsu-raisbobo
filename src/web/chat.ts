@@ -591,6 +591,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
         sources,
         sourceTier: 'member',
         ...(answer.memberVisible === undefined ? {} : { memberVisible: answer.memberVisible }),
+        ...(answer.memberUrl === undefined ? {} : { memberUrl: answer.memberUrl }),
       },
       placement: {},
     });

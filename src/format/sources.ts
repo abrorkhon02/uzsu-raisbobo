@@ -152,6 +152,8 @@ export const storedSources = (sources: readonly AnswerSource[]): StoredSource[] 
 export interface SourceReader {
   tier: AnswerTier;
   memberVisible: ((pageId: string) => boolean) | undefined;
+  /** The published address of a page members may read now, for a post: an exec's answer stores the workspace address, which members cannot open. */
+  memberUrl?: ((pageId: string) => string | undefined) | undefined;
 }
 
 /**
@@ -170,7 +172,10 @@ function maySee({ url, pageId }: StoredSource, { tier, memberVisible }: SourceRe
  */
 export function listedSources<S extends StoredSource>(sources: readonly S[], reader: SourceReader, text: string): S[] {
   const linked = holdsLink(text);
-  return sources.filter((source) => maySee(source, reader) && !(linked && source.pageId === undefined)).slice(0, MAX_SOURCES);
+  return sources
+    .filter((source) => maySee(source, reader) && !(linked && source.pageId === undefined))
+    .slice(0, MAX_SOURCES)
+    .map((source) => ({ ...source, url: (source.pageId === undefined ? undefined : reader.memberUrl?.(source.pageId)) ?? source.url }));
 }
 
 /** The listed sources as the pages of the Mini App get them: `title` is the finished label. */

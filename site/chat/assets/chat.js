@@ -28,7 +28,7 @@ const SUGGESTIONS = ['Remind me about Friday at 9', 'What can you help me with?'
 const GAP_MS = 6 * 60 * 60 * 1000;
 
 const LIMIT_NOTE = 'You’ve reached today’s question limit.';
-const POST_GROUPS_NOTE = 'Only groups you and I are both in, where you may post.';
+const POST_GROUPS_NOTE = 'Only groups we share, where you may post.';
 const POST_LIMIT_NOTE = 'Too many posts. Try again in a few minutes.';
 const POST_REFUSED_NOTE = 'You can’t post this answer there.';
 const POST_FAILED_NOTE = 'Couldn’t post. Try again.';

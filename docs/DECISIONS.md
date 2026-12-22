@@ -627,7 +627,7 @@ Overrules: none.
 
 ### D-085 2026-12-22 A posted answer shows the sources its whole group may read
 
-Decision: an answer posted to a group lists its sources in the group text and on the posted page. A source shows only if every member of the group may read it: a web result, or a Notion page members may read. It is judged at posting for the group text and at every reading for the page. A page only execs may read never shows in a group, whatever the group's rank, and the poster is not told that one was left out.
+Decision: an answer posted to a group lists its sources in the group text and on the posted page. A source shows only if every member of the group may read it: a web result, or a Notion page members may read. It is judged at posting for the group text and at every reading for the page, and a Notion page is listed by its published address, also when an exec posts. A page only execs may read never shows in a group, whatever the group's rank, and the poster is not told that one was left out.
 Why: user test 3, 2026-12-22, posted answers carried no sources, so the group could not check them.
-Status: built, not released. Needs the additive migration `20261222190000_posted_page_sources`.
+Status: built, not released. Needs the additive migration `20261222200000_posted_page_sources`.
 Overrules: the part of D-082 by which a page posted to a group lists no sources. A summary and an answer drawn from one still list none.

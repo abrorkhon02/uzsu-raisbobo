@@ -803,7 +803,8 @@ member's member-rank answer may go to a members group. Officer or exec answers,
 and pages that need officer access, go only to exec groups. The
 sources follow the answer under one rule, whatever the group's rank and the reader's: a source shows only if every
 member of the group may read it, which means a web result or a Notion page members may read. It is judged when the
-message is sent for the group text, and at every opening for the page (`answer_pages.sources`). A source left out is
+message is sent for the group text, and at every opening for the page (`answer_pages.sources`). A Notion page is listed
+by its published address, also when an exec posts. A source left out is
 left out silently, for the poster too. Posted pages from before the column list none. The sheet says under its list
 which groups it holds, and a request in words to post an answer is pointed to Post to chat. Tier, membership and
 group are rechecked before every Telegram send attempt. The limit is 10 posts

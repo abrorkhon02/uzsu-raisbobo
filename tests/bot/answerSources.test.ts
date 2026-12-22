@@ -74,7 +74,7 @@ async function start(pageStore: (store: Store) => Store = (store) => store): Pro
     port: 0,
     logger: h.logger,
     calendar: null,
-    pages: { store: pageStore(h.rawStore), access: h.app.access, reads: deps.memory, memberVisible: deps.memberVisible!, botToken: TOKEN, now: () => h.now.value },
+    pages: { store: pageStore(h.rawStore), access: h.app.access, reads: deps.memory, memberVisible: deps.memberVisible!, memberUrl: deps.memberUrl!, botToken: TOKEN, now: () => h.now.value },
     chat: { answer: { ...deps, botUsername: () => h.app.bot.botInfo.username }, delivery: h.app.delivery, botToken: TOKEN, now: () => h.now.value },
   });
   return { h, port: server.port };
@@ -285,13 +285,20 @@ describe('sources of an answer posted to a group', () => {
     const res = await post(port, 'post', { initData: signed(h, userId), answerId: answer.id, targetChatId });
     expect(res.status).toBe(200);
     expect(Object.keys(JSON.parse(res.body) as object)).toEqual(['messageId']);
-    return { text: lastHtml(h, targetChatId), buttons: shownButtons(h, targetChatId) as { text: string; url?: string }[] };
+    return { text: lastHtml(h, targetChatId), buttons: shownButtons(h, targetChatId) };
   }
 
   const pageOf = (buttons: { url?: string }[]): string => /startapp=([A-Za-z0-9_-]{22})$/.exec(buttons[0]!.url!)![1]!;
 
+  /** The server, and a plain member: no exec group holds them, so their answer may go to the members group. */
+  async function startWithPlainMember(): Promise<{ h: Harness; port: number }> {
+    const started = await start();
+    started.h.tg.setStatus(GROUP_ID, TG.member.id, 'left');
+    return started;
+  }
+
   it('stand under the short text when members may read them', async () => {
-    const { h, port } = await start();
+    const { h, port } = await startWithPlainMember();
     h.model.script(readGuide, text('Sign in at the portal.\n---sources: page-open---'));
 
     expect(await posted(h, port, TG.member.id, MEMBERS)).toEqual({ text: 'Sign in at the portal.', buttons: [{ text: 'Member guide', url: GUIDE }] });
@@ -304,11 +311,30 @@ describe('sources of an answer posted to a group', () => {
 
     const { buttons } = await posted(h, port, TG.amina.id, GROUP_ID);
     expect(buttons.map((button) => button.text)).toEqual(['Open full answer', 'Member guide']);
-    expect((await openedPage(h, port, TG.bek.id, pageOf(buttons))).sources).toEqual([{ title: 'Member guide', url: GUIDE_EXEC }]);
+    expect((await openedPage(h, port, TG.bek.id, pageOf(buttons))).sources).toEqual([{ title: 'Member guide', url: GUIDE }]);
+  });
+
+  it('carry the published address under the short text when an exec posts', async () => {
+    const { h, port } = await start();
+    h.model.script(readGuide, text('Sign in at the portal.\n---sources: page-open---'));
+
+    expect((await posted(h, port, TG.amina.id, GROUP_ID)).buttons).toEqual([{ text: 'Member guide', url: GUIDE }]);
+  });
+
+  it('carry the published address of a page published only after the post', async () => {
+    const { h, port } = await start();
+    publish();
+    h.model.script(readBoth, text(`${LONG}\n---sources: page-open---`));
+    const { buttons } = await posted(h, port, TG.amina.id, GROUP_ID);
+    expect(buttons.map((button) => button.text)).toEqual(['Open full answer']);
+
+    publish('page-open');
+
+    expect((await openedPage(h, port, TG.bek.id, pageOf(buttons))).sources).toEqual([{ title: 'Member guide', url: GUIDE }]);
   });
 
   it('are judged again whenever the posted page is opened', async () => {
-    const { h, port } = await start();
+    const { h, port } = await startWithPlainMember();
     h.model.script(readBoth, text(`${LONG}\n---sources: page-open, page-fees---`));
     const id = pageOf((await posted(h, port, TG.member.id, MEMBERS)).buttons);
     expect((await openedPage(h, port, TG.member.id, id)).sources).toEqual([{ title: 'Member guide', url: GUIDE }, { title: 'Fees', url: FEES }]);

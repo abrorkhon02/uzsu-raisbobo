@@ -577,7 +577,7 @@ describe('chat screen: post to chat sheet', () => {
   it('says under the list which groups it holds, and says nothing of it without a list', async () => {
     const lines = async (targets: ChatReply) => withClass(view((await opened(targets)).chat.state, CTX).sheet ?? [], 'sh-line').map(textIn);
 
-    expect(await lines(reply(200, [{ chatId: -1001, title: 'Berlin Team' }]))).toEqual(['Only groups you and I are both in, where you may post.']);
+    expect(await lines(reply(200, [{ chatId: -1001, title: 'Berlin Team' }]))).toEqual(['Only groups we share, where you may post.']);
     expect(await lines(reply(200, []))).toEqual(['No groups to post to.']);
   });
 

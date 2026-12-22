@@ -268,6 +268,11 @@ export class KnowledgeIndex {
     return this.corpora.public.byId.has(id);
   }
 
+  /** The published web link of a page members may read right now; undefined for any other page. */
+  memberUrl(id: string): string | undefined {
+    return this.corpora.public.byId.get(id)?.publicUrl ?? undefined;
+  }
+
   /** The best `limit` pages of the scope for the query, best first; empty when nothing matches. Pages of `country`, the asker's own, that cover the question come first unless it names a country itself. */
   search(query: string, scope: KnowledgeScope, limit = MAX_SEARCH_RESULTS, country: KnowledgeWorkspace | null = null): KnowledgeHit[] {
     return this.ranked(query, scope, limit, country);
