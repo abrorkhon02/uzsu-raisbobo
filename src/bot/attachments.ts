@@ -1,7 +1,7 @@
 import type { Api } from 'grammy';
 import type { Message } from 'grammy/types';
 import { line, pdfTooLongLine } from '../copy';
-import { readFileText, refusedByName, type FileRefusal as ReadRefusal } from '../files';
+import { readFileText, refusedByName, type FileInput, type FileRefusal as ReadRefusal, type FileText } from '../files';
 import {
   countPdfPages,
   imageTypeOf,
@@ -361,8 +361,27 @@ export function pagesRefusal(counts: readonly number[], tier: 'exec' | 'member')
   return pages > limit ? { reason: 'pages', limit, pages } : null;
 }
 
-/** The one check of a whole file, sent in Telegram or uploaded in the web chat. A file claimed as text is read here. */
-export async function checkFile(claim: FileClaim | null, bytes: Uint8Array, tier: 'exec' | 'member', logger?: Logger): Promise<CheckedFile | FileRefusal> {
+/**
+ * The text of a file. An aborted `signal` ends the wait at once as `timeout`, and the read lets go of the bytes, which
+ * it would otherwise keep in memory for as long as it is queued behind other files.
+ */
+async function readUntil(input: FileInput, logger: Logger | undefined, signal: AbortSignal | undefined): Promise<FileText> {
+  let giveUp = (): void => undefined;
+  const givenUp = new Promise<FileText>((resolve) => {
+    giveUp = () => resolve({ ok: false, reason: 'timeout' });
+  });
+  signal?.addEventListener('abort', giveUp);
+  try {
+    if (signal?.aborted === true) giveUp();
+    return await Promise.race([givenUp, readFileText(input, { logger })]);
+  } finally {
+    signal?.removeEventListener('abort', giveUp);
+    input.bytes = new Uint8Array(0);
+  }
+}
+
+/** The one check of a whole file, sent in Telegram or uploaded in the web chat. A file claimed as text is read here, until `signal` aborts. */
+export async function checkFile(claim: FileClaim | null, bytes: Uint8Array, tier: 'exec' | 'member', logger?: Logger, signal?: AbortSignal): Promise<CheckedFile | FileRefusal> {
   const size = bytes.byteLength;
   if (size === 0) return { reason: 'empty' };
   if (claim === null) return { reason: 'type' };
@@ -370,7 +389,7 @@ export async function checkFile(claim: FileClaim | null, bytes: Uint8Array, tier
   if (size > limit) return { reason: 'size', limit, bytes: size };
   if (claim.kind === 'image') return { kind: 'image', mediaType: claim.mediaType };
   if (claim.kind === 'text') {
-    const read = await readFileText({ bytes, name: claim.name }, { logger });
+    const read = await readUntil({ bytes, name: claim.name }, logger, signal);
     return read.ok ? { kind: 'text', format: read.format, text: read.text, truncated: read.truncated } : { reason: read.reason, bytes: size };
   }
   if (!looksLikePdf(bytes)) return { reason: 'type' };
@@ -379,8 +398,12 @@ export async function checkFile(claim: FileClaim | null, bytes: Uint8Array, tier
   return refused === null ? { kind: 'pdf', pages } : { ...refused, bytes: size };
 }
 
-/** A file uploaded in the web chat, checked. `name` is cleaned and cut, '' when the page sent none. */
-export type UploadedFile = { name: string; bytes: Buffer } & CheckedFile;
+/** A file uploaded in the web chat, checked. `name` is cleaned and cut, '' when the page sent none. Of a file read into text only the text is kept. */
+export type UploadedFile = { name: string } & ((Exclude<CheckedFile, { kind: 'text' }> & { bytes: Buffer }) | Extract<CheckedFile, { kind: 'text' }>);
+
+export function uploadedFile(checked: CheckedFile, name: string, bytes: Buffer): UploadedFile {
+  return checked.kind === 'text' ? { ...checked, name } : { ...checked, name, bytes };
+}
 
 /** An uploaded file as the model takes it: a second copy, a third larger, so it is made only for the model call. */
 export function attachUpload(file: UploadedFile): AttachedFile {

@@ -178,7 +178,7 @@ export interface Question {
   replyContext?: string;
   /** A web chat turn: Rais may react to the person's message. */
   reactions?: true;
-  /** The photos, images or PDFs sent with the question. */
+  /** The files sent with the question. */
   files?: AttachedFile[];
   context: ExecToolContext;
   /** Live state of the answer: typing and the status message; never throws. */
@@ -194,7 +194,7 @@ export interface MemberQuestion {
   replyContext?: string;
   /** A web chat turn: Rais may react to the person's message. */
   reactions?: true;
-  /** The photos, images or PDFs sent with the question. */
+  /** The files sent with the question. */
   files?: AttachedFile[];
   /** The outcome of the daily request slot when the turn claimed it earlier (a recording is not transcribed without it); absent means answerMember claims it. */
   slot?: MemberRequestOutcome | 'failed';

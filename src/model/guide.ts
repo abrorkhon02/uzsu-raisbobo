@@ -179,9 +179,9 @@ export function guideLines(tier: GuideTier, config: GuideConfig): GuideLine[] {
 }
 
 const EXEC_BASE: GuideLine = { group: 'uzsu', ability: 'How UzSU works, from the fact sheet', example: 'How does UzSU work?' };
-const FILE_LINE: GuideLine = { group: 'uzsu', ability: 'Send a photo or PDF and ask about it', example: 'What does this say?' };
+const FILE_LINE: GuideLine = { group: 'uzsu', ability: 'Ask about a photo, PDF, sheet or doc', example: 'What does this say?' };
 const MEMBER_BASE: GuideLine[] = [
-  { group: 'uzsu', ability: 'Questions about UzSU, photos, PDFs', example: 'What is UzSU?' },
+  { group: 'uzsu', ability: 'Ask about UzSU, photos, docs, sheets', example: 'What is UzSU?' },
   { group: 'uzsu', ability: 'Life in Germany and the UK: visas, housing, banking, jobs', example: 'How do I register in Berlin?' },
   { group: 'uzsu', ability: 'Student life and events', example: 'How do I plan an event?' },
   { group: 'uzsu', ability: 'How to use Linear (guidance only)', example: 'How do I create a task?' },

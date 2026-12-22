@@ -13,14 +13,38 @@ export const MAX_TOGETHER_BYTES = 20 * MB;
 const IMAGE_TYPES = new Map([['image/png', 'PNG'], ['image/jpeg', 'JPEG'], ['image/gif', 'GIF'], ['image/webp', 'WebP']]);
 const IMAGE_NAME = /\.(png|jpe?g|gif|webp)$/i;
 const PDF_NAME = /\.pdf$/i;
+/** The kinds the server reads into text, by ending (src/files/extract.ts): a browser gives many of them no type or an odd one. */
+const TEXT_FORMATS = new Map([
+  ...['xlsx', 'docx', 'pptx', 'ods', 'odt', 'odp', 'csv', 'tsv', 'txt', 'md', 'log', 'json', 'xml', 'yaml', 'ics', 'vcf', 'html', 'rtf', 'eml'].map((ending) => [ending, ending.toUpperCase()]),
+  ['yml', 'YAML'],
+  ['htm', 'HTML'],
+]);
+/** The names the server never reads (src/files/names.ts), so such a file stays on the device. Programs need no line: their endings are no kind that is read. */
+const REFUSED_NAMES = [
+  ['secret', /^\.env(?:$|\.)|^id_(?:rsa|dsa|ecdsa|ed25519)(?:$|\.)|\.(?:env|pem|key|ppk|p12|pfx|jks|keystore)$/i],
+  ['old_office', /\.(?:doc|dot|xls|xlt|ppt|pot|pps)$/i],
+  ['macros', /\.(?:xlsm|xlsb|xltm|xlam|docm|dotm|pptm|potm|ppsm|ppam)$/i],
+  ['apple', /\.(?:pages|numbers)$/i],
+  ['archive', /\.(?:zip|rar|7z|tar|gz|tgz|bz2|xz|zst|iso|dmg|jar)$/i],
+];
 /** The name a browser gives a pasted picture, which says nothing about it. */
 const PASTED_NAME = /^image\.(png|jpe?g|gif|webp)$/i;
 const RING_LENGTH = 2 * Math.PI * 16;
 
-/** 'image', 'pdf' or null, by the declared type and, without one, by the name; the server decides by the bytes. */
+/** The ending of a name in lower case, '' without one; a name cut by the server has none. */
+const endingOf = (name) => /\.([a-z0-9]{1,8})\s*$/i.exec(name)?.[1].toLowerCase() ?? '';
+
+/** Why a file of this name is never read, null when only its content can tell. Keynote and key files share an ending, which the type tells apart. */
+function refusedName({ name, type }) {
+  if (/\.key\s*$/i.test(name) && /keynote/i.test(type)) return 'apple';
+  return REFUSED_NAMES.find(([, pattern]) => pattern.test(name.trim()))?.[0] ?? null;
+}
+
+/** 'image', 'pdf', 'text' or null, by the declared type, then the ending of a kind read into text, then, without a type, the name; the server decides by the bytes. */
 function kindOf(file) {
   if (IMAGE_TYPES.has(file.type)) return 'image';
   if (file.type === 'application/pdf') return 'pdf';
+  if (TEXT_FORMATS.has(endingOf(file.name))) return 'text';
   if (file.type !== '') return null;
   if (IMAGE_NAME.test(file.name)) return 'image';
   return PDF_NAME.test(file.name) ? 'pdf' : null;
@@ -28,6 +52,7 @@ function kindOf(file) {
 
 function formatOf(file, kind) {
   if (kind === 'pdf') return 'PDF';
+  if (kind === 'text') return TEXT_FORMATS.get(endingOf(file.name));
   return IMAGE_TYPES.get(file.type) ?? (IMAGE_NAME.exec(file.name)?.[1]?.toUpperCase() ?? 'Image');
 }
 
@@ -60,6 +85,7 @@ export function fileRecord(file, key, pasted) {
     name: unnamed ? 'Pasted image' : file.name || 'File',
     sendName: unnamed ? '' : file.name,
     kind: kind ?? 'other',
+    refused: refusedName(file),
     format: kind === null ? '' : formatOf(file, kind),
     size: file.size,
     blob: file,
@@ -70,7 +96,8 @@ export function fileRecord(file, key, pasted) {
 
 /** Why the page will not take this file next to `held`, in the server's shape of a refusal; null when it may go up. */
 export function refusalOf(record, held) {
-  const { kind, size } = record;
+  const { kind, size, refused } = record;
+  if (refused !== null) return { reason: refused };
   if (size === 0) return { reason: 'empty' };
   if (kind === 'other') return { reason: 'type' };
   const limit = kind === 'image' ? MAX_IMAGE_BYTES : MAX_PDF_BYTES;
@@ -85,16 +112,29 @@ export const goesAlong = (file) => file.status === 'up' || file.status === 'read
 
 export const UPLOAD_FAILED_LINE = 'Couldn’t upload';
 
+const REFUSAL_LINES = new Map([
+  ['type', 'Can’t read this kind of file'],
+  ['old_office', 'Old or locked. Save as a PDF'],
+  ['apple', 'Export it as a PDF'],
+  ['macros', 'Has macros. Save as a PDF'],
+  ['secret', 'Key files are never read'],
+  ['archive', 'Can’t open archives'],
+  ['broken', 'Damaged. Save it again'],
+  ['too_big', 'Too big once unpacked'],
+  ['timeout', 'Couldn’t read it. Try again'],
+  ['busy', 'Couldn’t read it. Try again'],
+  ['pages_unknown', 'Page count unreadable'],
+  ['count', `Up to ${MAX_FILES} files at once`],
+]);
+
 /** The line of an error row. `pages` is where counting stopped, so the page limit is named rather than a count. */
 export function refusalLine(refusal, size) {
   const { reason, limit, bytes } = refusal;
   if (reason === 'size' && Number.isFinite(limit) && Number.isFinite(bytes)) return `${sizeText(bytes, true)}${bytes > size ? ' together' : ''} · limit ${sizeText(limit)}`;
   if (reason === 'pages' && Number.isFinite(limit)) return `More than ${limit} pages`;
-  if (reason === 'pages_unknown') return 'Page count unreadable';
-  if (reason === 'type') return 'Not an image or PDF';
-  if (reason === 'empty') return 'Empty file';
-  if (reason === 'count') return `Up to ${MAX_FILES} files at once`;
-  return UPLOAD_FAILED_LINE;
+  // The server names the size of a file that has bytes and no text.
+  if (reason === 'empty') return bytes > 0 ? 'No text in it' : 'Empty file';
+  return REFUSAL_LINES.get(reason) ?? UPLOAD_FAILED_LINE;
 }
 
 /** The line of an upload the server did not take; an answer that is not JSON has no reason to read. */
@@ -106,11 +146,15 @@ export function uploadLine(status, body, size) {
 }
 
 /** One line per file of a stored question, as the server writes them (uploadMarker and memoryText). */
-const MARKER = /^\[(?:(PDF|image): (.+)|photo)\]$/;
+const MARKER = /^\[(?:(PDF|image|file): (.+)|photo)\]$/;
 
 function storedFile(line) {
   const match = MARKER.exec(line);
   if (match === null) return null;
+  if (match[1] === 'file') {
+    const ending = endingOf(match[2]);
+    return { kind: 'text', name: match[2], format: TEXT_FORMATS.get(ending) ?? (ending.toUpperCase() || 'File'), status: 'stored' };
+  }
   return match[1] === 'PDF' ? { kind: 'pdf', name: match[2], format: 'PDF', status: 'stored' } : { kind: 'image', name: match[2] ?? 'Photo', format: 'Image', status: 'stored' };
 }
 
@@ -161,6 +205,8 @@ function ring(file) {
   ];
 }
 
+const kindTile = (file) => el('span', { class: 'tile', 'aria-hidden': 'true' }, icon(file.kind === 'image' ? 'photo' : 'file'));
+
 const names = (file) => el('span', { class: 'file-t' }, el('span', { class: 'file-n' }, file.name), el('span', { class: 'file-m' }, metaLine(file, false)));
 
 const thumb = (file) => el('img', { class: 'thumb', src: file.url, alt: '' });
@@ -182,11 +228,11 @@ export function trayItem(file) {
   const picture = file.url !== undefined;
   let lead;
   if (picture) lead = el('span', { class: 'thumbw' }, thumb(file), ...(up ? ring(file) : []));
-  else lead = up ? el('span', { class: 'ringw' }, ...ring(file)) : el('span', { class: 'tile', 'aria-hidden': 'true' }, icon(file.kind === 'pdf' ? 'file' : 'photo'));
+  else lead = up ? el('span', { class: 'ringw' }, ...ring(file)) : kindTile(file);
   return el('span', { class: picture ? 'pend pic' : 'pend', role: 'listitem', 'data-id': file.key }, lead, names(file), ...(up ? [] : [removeButton(file)]));
 }
 
-/** The files of a sent question: pictures the page still holds, and a tile for a PDF or a file of which only the name is left. */
+/** The files of a sent question: pictures the page still holds, and a tile for any other file or one of which only the name is left. */
 export function bubbleFiles(files) {
   const nodes = [];
   let pictures = [];
@@ -202,7 +248,7 @@ export function bubbleFiles(files) {
       continue;
     }
     flush();
-    const lead = up ? el('span', { class: 'ringw' }, ...ring(file)) : el('span', { class: 'tile', 'aria-hidden': 'true' }, icon(file.kind === 'pdf' ? 'file' : 'photo'));
+    const lead = up ? el('span', { class: 'ringw' }, ...ring(file)) : kindTile(file);
     nodes.push(el('div', { class: 'fchip fx', ...(up ? { 'data-id': file.key } : {}) }, lead, el('span', { class: 'file-t' }, el('span', { class: 'file-n' }, file.name), el('span', { class: 'file-m' }, metaLine(file, true)))));
   }
   flush();

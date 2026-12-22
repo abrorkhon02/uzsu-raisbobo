@@ -1,7 +1,8 @@
 import type { Readable } from 'node:stream';
 import type { AnswerTurnDeps } from '../bot/answerTurn';
-import { checkFile, claimOf, maxFileBytes, promptLabel, type CheckedFile, type FileRefusal, type UploadedFile } from '../bot/attachments';
+import { checkFile, claimOf, maxFileBytes, promptLabel, uploadedFile, type CheckedFile, type FileRefusal, type UploadedFile } from '../bot/attachments';
 import { BURST_MAX_FILES } from '../bot/bursts';
+import { refusedByName } from '../files';
 import { MAX_IMAGE_BYTES, MAX_PDF_BYTES, MAX_TURN_BYTES } from '../model/files';
 
 /** How long an uploaded file waits for its question. */
@@ -12,8 +13,10 @@ export const WAITING_MAX_BYTES = 80 * 1024 * 1024;
 interface Waiting {
   userId: number;
   fileId: string;
-  /** The room it takes; 0 until `reserve`. */
+  /** Size of the file as it was sent, which counts towards the person's limit; 0 until `reserve`. */
   bytes: number;
+  /** The memory it takes, which counts towards everyone's cap: all of the file until it is read, then what is kept of it. */
+  room: number;
   /** Null while the file is still arriving: its room is taken before its first byte is read. */
   file: UploadedFile | null;
   /** Aborted when the file is given up while it is still arriving. */
@@ -45,7 +48,7 @@ export class WaitingFiles {
     this.prune();
     const key = keyOf(userId, fileId);
     if (this.entries.has(key)) return null;
-    const entry: Waiting = { userId, fileId, bytes: 0, file: null, arrival: new AbortController(), until: Infinity, holds: 0 };
+    const entry: Waiting = { userId, fileId, bytes: 0, room: 0, file: null, arrival: new AbortController(), until: Infinity, holds: 0 };
     this.entries.set(key, entry);
     return entry;
   }
@@ -58,7 +61,7 @@ export class WaitingFiles {
     let count = 1;
     for (const entry of this.entries.values()) {
       if (entry.bytes === 0) continue;
-      everyone += entry.bytes;
+      everyone += entry.room;
       if (entry.userId !== upload.userId) continue;
       own += entry.bytes;
       count += 1;
@@ -67,12 +70,15 @@ export class WaitingFiles {
     if (own > MAX_TURN_BYTES) return { reason: 'size', limit: MAX_TURN_BYTES, bytes: own };
     if (everyone > WAITING_MAX_BYTES) return 'busy';
     upload.bytes = bytes;
+    upload.room = bytes;
     return null;
   }
 
-  /** Puts the arrived file in the room taken for it and starts its wait. */
+  /** Puts the arrived file in the room taken for it, gives back what it does not need and starts its wait. */
   fill(upload: Waiting, file: UploadedFile): void {
     upload.file = file;
+    // A character of a string takes up to two bytes.
+    upload.room = file.kind === 'text' ? file.text.length * 2 : file.bytes.byteLength;
     upload.until = this.now() + WAIT_MS;
     // The timer frees the memory when no later call does; the clock alone decides whether a file is gone.
     setTimeout(() => this.prune(), WAIT_MS + 1000).unref();
@@ -161,11 +167,13 @@ interface FileFacts {
   kind: CheckedFile['kind'];
   bytes: number;
   pages?: number;
+  /** What a file read into text is, such as XLSX. */
+  format?: string;
 }
 
 /** What an upload came to. */
 export type UploadOutcome =
-  | { kind: 'ok'; body: FileFacts & { fileId: string; name: string }; file: FileFacts }
+  | { kind: 'ok'; body: FileFacts & { fileId: string; name: string }; file: FileFacts & { characters?: number } }
   | { kind: 'refused' }
   | { kind: 'details' }
   | { kind: 'limited' }
@@ -176,7 +184,7 @@ export type UploadOutcome =
   /** The request is malformed, or broke off before the whole file arrived. */
   | { kind: 'bad_request'; status: 400 | 411 | 415 };
 
-export interface UploadDeps extends Pick<AnswerTurnDeps, 'access' | 'details'> {
+export interface UploadDeps extends Pick<AnswerTurnDeps, 'access' | 'details' | 'logger'> {
   waiting: WaitingFiles;
   /** Counts this upload; false once the person is over the limit. */
   mayUpload: () => boolean;
@@ -186,8 +194,9 @@ const FILE_ID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 
 /**
  * One file for a later question, from a user already verified from initData. Everything the headers can decide is
- * decided before the body is read: a fresh tier, the details form, the person's upload limit, the declared length and
- * the room in memory. What the file is comes from its bytes only, never from its name or content type.
+ * decided before the body is read: a fresh tier, the details form, the person's upload limit, a name that is
+ * never read, the declared length and the room in memory. Images and PDFs are told by their bytes only; the name says
+ * which kind of text any other file is.
  */
 export async function uploadCall(deps: UploadDeps, userId: number, input: UploadInput): Promise<UploadOutcome> {
   const { waiting } = deps;
@@ -208,8 +217,11 @@ async function admitUpload(deps: UploadDeps, userId: number, input: UploadInput,
 
   if (input.contentType?.split(';')[0]?.trim().toLowerCase() !== 'application/octet-stream') return { kind: 'bad_request', status: 415 };
   if (input.contentLength === undefined) return { kind: 'bad_request', status: 411 };
-  const name = decodedName(input.name);
-  if (upload === null || name === null || !/^\d+$/.test(input.contentLength)) return { kind: 'bad_request', status: 400 };
+  const sentName = decodedName(input.name);
+  if (upload === null || sentName === null || !/^\d+$/.test(input.contentLength)) return { kind: 'bad_request', status: 400 };
+  // The whole name: the shown one may be cut before its ending.
+  const byName = refusedByName(sentName);
+  if (byName !== null) return { kind: 'file_refused', refusal: { reason: byName } };
   const length = Number(input.contentLength);
   if (length > MAX_PDF_BYTES) return { kind: 'file_refused', refusal: { reason: 'size', limit: MAX_PDF_BYTES, bytes: length } };
 
@@ -222,17 +234,26 @@ async function admitUpload(deps: UploadDeps, userId: number, input: UploadInput,
   if (signal.aborted) return { kind: 'files_gone' };
   if (bytes === null) return { kind: 'bad_request', status: 400 };
   if ('reason' in bytes) return { kind: 'file_refused', refusal: bytes };
-  const checked = await checkFile(claimOf(bytes), bytes, tier === 'exec' ? 'exec' : 'member');
+  const claim = claimOf(bytes) ?? { kind: 'text' as const, name: sentName };
+  const checked = await checkFile(claim, bytes, tier === 'exec' ? 'exec' : 'member', deps.logger, signal);
+  if (signal.aborted) return { kind: 'files_gone' };
   if ('reason' in checked) return { kind: 'file_refused', refusal: checked };
-  deps.waiting.fill(upload, { ...checked, name, bytes });
-  const file: FileFacts = { kind: checked.kind, bytes: length, ...(checked.kind !== 'pdf' || checked.pages === 0 ? {} : { pages: checked.pages }) };
-  return { kind: 'ok', body: { fileId: upload.fileId, name, ...file }, file };
+  const name = promptLabel(sentName);
+  deps.waiting.fill(upload, uploadedFile(checked, name, bytes));
+  const file: FileFacts = {
+    kind: checked.kind,
+    bytes: length,
+    ...(checked.kind === 'pdf' && checked.pages > 0 ? { pages: checked.pages } : {}),
+    ...(checked.kind === 'text' ? { format: checked.format } : {}),
+  };
+  const logged = checked.kind === 'text' ? { ...file, characters: checked.text.length } : file;
+  return { kind: 'ok', body: { fileId: upload.fileId, name, ...file }, file: logged };
 }
 
-/** The name as it is shown and stored, '' without one; null when the header is not percent-encoded text. */
+/** The name as the page sent it, '' without one; null when the header is not percent-encoded text. */
 function decodedName(header: string | undefined): string | null {
   try {
-    return promptLabel(decodeURIComponent(header ?? ''));
+    return decodeURIComponent(header ?? '');
   } catch {
     return null;
   }

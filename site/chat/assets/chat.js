@@ -5,8 +5,8 @@
 import { applyTheme, caller, centered, el, icon } from './common.js?v=591fdc922a10';
 import { hostOf, link, mount as mountTree, readBlocks, textOf } from './markdown.js?v=0efc8466e400';
 import { DRAFT_KEY, MAX_MESSAGE_ID, MAX_QUOTE_CHARS, MAX_TEXT_CHARS, MIN_MESSAGE_ID, PAGE_ID, STARTED_KEY, markFromChat, sessionStore, takeFollowUp } from './handoff.js?v=3732c1d73aec';
-import { bubbleFiles, fileRecord, goesAlong, paintProgress, refusalLine, refusalOf, splitStored, uploadLine, uploadRequest } from './files.js?v=7fd7ba2e7456';
-import { attachMenu, trayDrawing } from './attach.js?v=36e4b50612da';
+import { bubbleFiles, fileRecord, goesAlong, paintProgress, refusalLine, refusalOf, splitStored, uploadLine, uploadRequest } from './files.js?v=9fb1a1e1fb34';
+import { attachMenu, trayDrawing } from './attach.js?v=426c23b16c49';
 
 export { DRAFT_KEY, FOLLOWUP_KEY, FROM_CHAT_KEY, MAX_QUOTE_CHARS, STARTED_KEY, markFromChat, takeFollowUp } from './handoff.js?v=3732c1d73aec';
 export { icon } from './common.js?v=591fdc922a10';
@@ -300,7 +300,8 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     file.blob = null;
     if (status === 200 && body !== null && typeof body === 'object' && typeof body.fileId === 'string') {
       Object.assign(file, { status: 'ready', progress: 1 });
-      if (body.kind === 'image' || body.kind === 'pdf') file.kind = body.kind;
+      if (body.kind === 'image' || body.kind === 'pdf' || body.kind === 'text') file.kind = body.kind;
+      if (typeof body.format === 'string') file.format = body.format;
       if (Number.isInteger(body.pages) && body.pages > 0) file.pages = body.pages;
       set(waiting ? { rows: [...state.rows] } : { tray: [...state.tray] });
       if (!uploadRuns()) tell('done');
