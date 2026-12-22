@@ -232,7 +232,7 @@ describe('photos and PDFs', () => {
     const steps = [{ action: 'create', team: 'OPS', title: 'Order badges' }, { action: 'create', team: 'OPS', title: 'Order lanyards', assignee: 'Zorro Nobody' }];
     h.model.script(tool('linear_batch', { steps }), new Anthropic.BadRequestError(400, { type: 'error' }, 'bad request', new Headers()));
     await h.send(photoMessage(TG.amina, privateChat(TG.amina), [{ id: 'f1', size: JPEG.length, width: 100 }], 'make these tasks'));
-    expect(h.tg.lastTextTo(TG.amina.id)).toBe('Not done: step 2 (create "Order lanyards"): no person "Zorro Nobody"\n⚠️ I could not read that file. Try another one.');
+    expect(h.tg.lastTextTo(TG.amina.id)).toBe('Not done: step 2 (create "Order lanyards"): no person "Zorro Nobody"\n⚠️ I could not read that file.');
   });
 
   it('answers a file turn with the fixed file-rejected line when the API returns HTTP 413', async () => {
@@ -728,7 +728,7 @@ describe('tools in a turn that carries a file', () => {
     h.model.script(text('Read.'));
     const messageId = await replyToOwnDocument(h, 'forget this', [new Anthropic.BadRequestError(400, { type: 'error' }, 'bad request', new Headers())]);
     expect(await h.rawStore.getChatMessage(GROUP_ID, null, messageId)).toBeNull();
-    expect(h.tg.lastTextTo(GROUP_ID)).toBe('Already done: the message was deleted from my memory.\n⚠️ The rest did not work, and it is my fault.');
+    expect(h.tg.lastTextTo(GROUP_ID)).toBe('Already done: the message was deleted from my memory.\n⚠️ I could not read that file.');
   });
 
   it('forgets a document that is replied to with "forget this", and still refuses a reminder', async () => {

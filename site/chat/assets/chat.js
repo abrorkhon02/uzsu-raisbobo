@@ -9,12 +9,12 @@ import { DRAFT_KEY, MAX_MESSAGE_ID, MAX_QUOTE_CHARS, MAX_TEXT_CHARS, MIN_MESSAGE
 import { bubbleFiles, fileRecord, goesAlong, HEIC, paintProgress, refusalLine, refusalOf, splitStored, uploadLine } from './files.js?v=54dca3ed000a';
 import { longTexts } from './fold.js?v=5fe9abe2e44e';
 import { attachMenu, trayDrawing } from './attach.js?v=7c655e803d25';
-import { chatCalls, conversationStore } from './conversations.js?v=b26e2b133401';
-import { threadViews } from './thread.js?v=cb75909ce081';
+import { chatCalls, conversationStore } from './conversations.js?v=f1bed7d9679b';
+import { threadViews } from './thread.js?v=6bae0c670bbb';
 import { announcer, backSteps, pageHold } from './layers.js?v=0c31afa6e647';
-import { DELETE_FAILED, navigation } from './menu.js?v=acf62c1d02e5';
+import { DELETE_FAILED, navigation } from './menu.js?v=777bfb020475';
 import { asksElsewhere, byAge, mergeRows, printed, watchChanges } from './sync.js?v=614a4d6f7f8a';
-import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=a9c07502c854';
+import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=a2c23c4922a9';
 
 export { DRAFT_KEY, FOLLOWUP_KEY, FROM_CHAT_KEY, MAX_QUOTE_CHARS, STARTED_KEY, markFromChat, takeFollowUp } from './handoff.js?v=3732c1d73aec';
 export { icon } from './common.js?v=4c3843422647';
@@ -96,6 +96,8 @@ function rowFrom(value) {
   }
   if (REACTIONS.has(value.reaction)) row.reaction = value.reaction;
   if (value.role === 'rais' && value.card === true) row.card = true;
+  // An answer the server holds no row of: only its text can be used.
+  if (value.role === 'rais' && value.unsaved === true) row.unsaved = true;
   if (value.role === 'rais' && value.summary === true) {
     // The history row of a summary holds a neutral line; its text comes beside it, and only while its page opens.
     row.summary = true;
@@ -657,11 +659,13 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     }
     const reaction = REACTIONS.has(body.question.reaction) ? { reaction: body.question.reaction } : {};
     const answered = isRow({ ...body.answer, role: 'rais' });
+    // What the turn did before its answer is a row of its own above it, as in the history.
+    const replies = [body.told, body.answer].map((row) => ({ ...row, role: 'rais' })).filter(isRow);
     // A check may have read this send already, after a lost reply or on a retry: its rows never show twice.
     const known = answered && state.rows.some((row) => row.id === body.answer.id);
-    const stored = new Set([body.question.id, ...(answered ? [body.answer.id] : [])]);
+    const stored = new Set([body.question.id, ...replies.map((row) => row.id)]);
     const rows = state.rows.filter((row) => !stored.has(row.id)).map((row) => (row.id === localId ? { id: body.question.id, localId, role: 'user', at: body.question.at, markdown: voice?.words ?? text, ...(voice === undefined ? {} : { voice }), ...(row.files?.length > 0 ? { files: row.files } : {}), ...(row.reply === undefined ? {} : { reply: row.reply }), ...reaction } : row));
-    if (answered) rows.push(rowFrom({ ...body.answer, role: 'rais' }));
+    rows.push(...replies.map(rowFrom));
     // A question from elsewhere may have come in between: the rows stand in the history's order.
     rows.sort(byAge);
     // `answered` counts the sends whose result added a Rais row; the screen announces on each increase.
@@ -788,14 +792,14 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
 
   const startReply = (id, text) => {
     const row = rowOf(id);
-    if (state.limit || row === undefined || row.role !== 'rais' || row.local === true || typeof row.id !== 'number') return;
+    if (state.limit || row === undefined || row.role !== 'rais' || row.unsaved === true || row.local === true || typeof row.id !== 'number') return;
     const quote = quoteOf(text === undefined ? plainTextOf(row.markdown) : text);
     set({ reply: { messageId: row.id, quote, label: 'Replying to Rais', icon: 'reply', ...ofSummary(row) }, menu: null, picker: null, selected: null, highlight: null });
   };
 
   const startQuote = (id, text) => {
     const row = rowOf(id);
-    if (state.limit || row === undefined || row.role !== 'rais' || row.local === true || typeof row.id !== 'number') return;
+    if (state.limit || row === undefined || row.role !== 'rais' || row.unsaved === true || row.local === true || typeof row.id !== 'number') return;
     const quote = quoteOf(text);
     if (quote === '') return;
     set({ reply: { messageId: row.id, quote, label: 'Quoting', icon: 'quote', ...ofSummary(row) }, menu: null, picker: null, selected: null, highlight: null });
@@ -818,7 +822,7 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
   const closeMenu = () => state.menu !== null && set({ menu: null });
 
   /** Only an answer the server knows takes a reaction, and never a confirmation card. */
-  const reactable = (row) => row !== undefined && row.role === 'rais' && row.card !== true && row.local !== true && typeof row.id === 'number';
+  const reactable = (row) => row !== undefined && row.role === 'rais' && isMessage(row);
 
   const togglePicker = (id) => {
     const row = rowOf(id);
@@ -888,7 +892,7 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
 
   const openSheet = async (id) => {
     const row = rowOf(id);
-    if (row === undefined || row.role !== 'rais' || row.summary === true) return;
+    if (row === undefined || row.role !== 'rais' || row.summary === true || row.unsaved === true) return;
     set({ sheet: { answerId: row.id, subtitle: titleOf(row.markdown), stage: 'loading', targets: [], chosen: null, busy: false, error: false }, menu: null, picker: null });
     await fetchTargets(row.id);
   };
@@ -930,7 +934,8 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     if (row === undefined || !isMessage(row)) return null;
     const taken = [row];
     for (let next = at + 1; row.role === 'user' && next < rows.length && rows[next].role === 'rais'; next += 1) {
-      if (isMessage(rows[next])) taken.push(rows[next]);
+      // An answer without a row leaves the page with its question; the server has nothing to remove of it.
+      if (isMessage(rows[next]) || rows[next].unsaved === true) taken.push(rows[next]);
     }
     const ids = taken.map((item) => item.id);
     const pages = taken.flatMap((item) => (item.pageId === undefined ? [] : [item.pageId]));
@@ -947,7 +952,7 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
         const { status, body } = await call;
         removing.delete(call);
         if (status !== 200 || !Array.isArray(body?.removed)) return false;
-        const gone = new Set(body.removed);
+        const gone = new Set([...body.removed, ...taken.filter((item) => item.unsaved === true).map((item) => item.id)]);
         set({ rows: without(state.rows, gone), hidden: shownAgain(), reply: state.reply !== null && gone.has(state.reply.messageId) ? null : state.reply });
         return true;
       },
@@ -1102,7 +1107,7 @@ export function formatStamp(iso, ctx) {
 }
 
 /** A stored message of the person or of Rais, which can be deleted and, as an answer, start a thread. */
-const isMessage = (row) => typeof row.id === 'number' && row.local !== true && row.card !== true;
+const isMessage = (row) => typeof row.id === 'number' && row.local !== true && row.card !== true && row.unsaved !== true;
 
 /** What More holds for an answer. `thread` says the list is a thread's; `started` that the answer already has one. */
 function moreItems(row, state, { thread, started }) {
@@ -1111,7 +1116,7 @@ function moreItems(row, state, { thread, started }) {
   // A thread starts from an answer outside one; a summary is followed through its page.
   if (!thread && isMessage(row) && (row.summary !== true || row.pageId !== undefined)) items.push(item('thread-start', 'thread', started(row) ? 'Open thread' : 'Start thread'));
   // A summary stays with its asker.
-  if (row.summary !== true) {
+  if (row.summary !== true && row.unsaved !== true) {
     items.push(
       row.id in state.posted
         ? el('button', { class: 'posted', role: 'menuitem', type: 'button', disabled: '', 'aria-disabled': 'true' }, icon('check', 18), el('span', null, 'Posted'))
@@ -1174,8 +1179,8 @@ function answerTools(row, state, cls, options) {
   const more = moreItems(row, state, options);
   return [
     el('button', { class: cls, type: 'button', 'aria-label': 'Copy', 'data-action': 'copy', 'data-id': String(row.id) }, copyIcon(copied)),
-    ...(row.card === true ? [] : [action('React', 'react', 'smile', { 'aria-expanded': String(picking) })]),
-    action('Reply', 'reply', 'reply'),
+    ...(row.card === true || row.unsaved === true ? [] : [action('React', 'react', 'smile', { 'aria-expanded': String(picking) })]),
+    ...(row.unsaved === true ? [] : [action('Reply', 'reply', 'reply')]),
     ...(more.length === 0 ? [] : [action('More', 'more', 'dots', { 'aria-expanded': String(open) })]),
     ...(open && more.length > 0 ? [el('div', { class: 'moremenu', role: 'menu', 'aria-label': 'More' }, ...more)] : []),
     ...(picking ? [reactPicker(row, state)] : []),
@@ -2242,7 +2247,8 @@ function boot() {
       return;
     }
     const id = bubble.dataset.id;
-    if (id === undefined) {
+    // Quote and Reply both name the stored message.
+    if (id === undefined || chat.state.rows.some((row) => String(row.id) === id && row.unsaved === true)) {
       clearSelPop();
       return;
     }

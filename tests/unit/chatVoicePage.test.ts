@@ -729,6 +729,29 @@ describe('voice messages: what else ends a recording', () => {
     expect([FakeRecorder.made[0]!.state, tracks[0]!.stopped]).toEqual(['inactive', true]);
   });
 
+  it('draws the newest bars from the sound, a quiet voice included, and wakes a sleeping meter', async () => {
+    const heard = [128, 130, 192];
+    let woken = 0;
+    vi.stubGlobal(
+      'AudioContext',
+      class {
+        state = 'suspended';
+        resume = () => ((woken += 1), Promise.resolve());
+        close = () => Promise.resolve();
+        createMediaStreamSource = () => ({ connect: () => undefined });
+        createAnalyser = () => ({ fftSize: 0, getByteTimeDomainData: (samples: Uint8Array) => samples.fill(heard.shift() ?? 128) });
+      },
+    );
+    const page = await open();
+    await page.click(page.byId('mic'));
+
+    await vi.advanceTimersByTimeAsync(300);
+
+    const heights = page.byId('rwave').children.map((bar) => bar.style.height);
+    expect([heights.length, heights.slice(-4)]).toEqual([34, ['4px', '4px', '13px', '28px']]);
+    expect(woken).toBe(4);
+  });
+
   it('closes the audio context of the level meter', async () => {
     let closed = 0;
     vi.stubGlobal(

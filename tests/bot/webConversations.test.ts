@@ -268,21 +268,29 @@ describe('a new chat', () => {
 
     it('failed after its question was stored', async () => {
       const s = await start();
-      s.h.model.script(text('Two events, then.'));
-      // The first id is the question's, the second the answer's.
-      s.h.onStore('allocateChatMessageId', (n) => {
-        if (n === 2) throw new Error('store unavailable');
-      });
+      const failsAfterTheModel = () => {
+        // The bot's name is read while the answer is made ready to be stored.
+        vi.spyOn(s.h.app.bot, 'botInfo', 'get').mockImplementationOnce(() => {
+          throw new Error('store unavailable');
+        });
+        return text('Two events, then.');
+      };
+      s.h.model.script(failsAfterTheModel);
       expect((await ask(s, 'plan January', { new: 'chat' })).status).toBe(500);
+      expect(s.h.model.requests).toHaveLength(1);
       expect(await conversations(s.h)).toBe(0);
     });
 
     it('failed, and is still being answered until it is taken back', async () => {
       const s = await start();
-      s.h.model.script(text('Two events, then.'));
-      s.h.onStore('allocateChatMessageId', (n) => {
-        if (n === 2) throw new Error('store unavailable');
-      });
+      const failsAfterTheModel = () => {
+        // The bot's name is read while the answer is made ready to be stored.
+        vi.spyOn(s.h.app.bot, 'botInfo', 'get').mockImplementationOnce(() => {
+          throw new Error('store unavailable');
+        });
+        return text('Two events, then.');
+      };
+      s.h.model.script(failsAfterTheModel);
       let state: unknown;
       s.h.onStore('discardEmptyConversation', async () => {
         const [left] = await s.h.rawStore.listConversations(AMINA, 10);
@@ -1144,12 +1152,28 @@ describe('a conversation deleted while its question is answered', () => {
     expect((await s.h.app.answerDeps.memory.dmHistory(AMINA, TRIP, 'exec')).map((row) => row.text)).toEqual(['ferry trip question', 'ferry trip answer']);
   });
 
+  it('writes no answer row for a turn that had already set a reminder', async () => {
+    const s = await start();
+    await seed(s.h);
+    s.h.model.script(tool('set_reminder', { text: 'Receipts', due: '2026-11-13T09:00:00+01:00', target: 'me' }), async () => {
+      await s.h.rawStore.deleteConversation(AMINA, TRIP, s.h.now.value);
+      return text('never kept');
+    });
+
+    expect(outcome(await ask(s, 'remind me on Friday', { conversation: TRIP }))).toEqual(REFUSED);
+
+    expect((await s.h.rawStore.listActiveChatReminders({ createdBy: AMINA })).map((row) => row.text)).toEqual(['Receipts']);
+    // Brought back, the conversation shows everything that was written to it.
+    expect(outcome(await call(s, 'restore', { conversation: TRIP }))).toEqual([200, { state: 'restored' }]);
+    expect(await textsIn(s, TRIP)).toEqual(['ferry trip question', 'ferry trip answer', 'remind me on Friday']);
+  });
+
   it('neither stores nor returns an answer that was ready just before', async () => {
     const s = await start();
     await seed(s.h);
     s.h.model.script(text('never kept'));
-    // The first id is the question's, the second the answer's.
-    s.h.onStore('allocateChatMessageId', async (n) => {
+    // The first row is the question's, the second the answer's.
+    s.h.onStore('recordChatMessage', async (n) => {
       if (n === 2) await remove(s.h, TRIP);
     });
     expect(outcome(await ask(s, 'when?', { conversation: TRIP }))).toEqual(REFUSED);

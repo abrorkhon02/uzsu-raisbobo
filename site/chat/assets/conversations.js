@@ -5,7 +5,7 @@
 
 import { caller } from './common.js?v=4c3843422647';
 import { uploadRequest } from './files.js?v=54dca3ed000a';
-import { voiceRequest } from './voice.js?v=a9c07502c854';
+import { voiceRequest } from './voice.js?v=a2c23c4922a9';
 
 const UNLOAD_LIMIT_MS = 5000;
 const CHECK_LIMIT_MS = 20000;

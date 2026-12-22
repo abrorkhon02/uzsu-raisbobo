@@ -3,13 +3,14 @@ import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vites
 import type { AccessRegister } from '../../src/accessRegister';
 import { NO_CHANGE } from '../../src/assistant';
 import { BURST_QUIET_MS } from '../../src/bot/bursts';
+import { MAX_CODE_CALLS_PER_DAY } from '../../src/code/agent';
 import type { CodeSource } from '../../src/github/code';
 import { maxRequestCostMicroUsd } from '../../src/model/spend';
 import type { SpendPool } from '../../src/store/types';
 import { ask as askWeb, post, signed, startChatServer, type Started } from '../helpers/chatWeb';
 import { message, text, tool, tools, type Step } from '../helpers/fakeModel';
 import { createHarness, GROUP_ID, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
-import { BOT_MENTION, groupText, privateText } from '../helpers/telegram';
+import { BOT_MENTION, documentMessage, groupChat, groupText, photoMessage, privateChat, privateText } from '../helpers/telegram';
 
 // However a turn ends, a change it made is told exactly once, and nothing asks for the same thing again.
 
@@ -131,8 +132,7 @@ describe('a change before a reply that ends the turn from inside a tool', () => 
 
     await h.send(privateText(TG.amina, 'remind me on Friday about receipts and summarise DE Infocom'));
 
-    expect(told(h)[0]).toBe(ALREADY);
-    expect(told(h)).toHaveLength(2);
+    expect(told(h)).toEqual([ALREADY, '⚠️ The rest did not work, and it is my fault.']);
   });
 
   it('is told ahead of a code answer', async () => {
@@ -158,7 +158,8 @@ describe('a change before a reply that ends the turn from inside a tool', () => 
 
     const { body } = await askWeb(server.port, signed(server.h, TG.amina.id), 'remind me on Friday about receipts and summarise DE Infocom');
 
-    expect((JSON.parse(body) as { answer: { markdown: string } }).answer.markdown).toBe(`${ALREADY}\n\nSummary of DE InfoCom:\n\nBek found a hall.`);
+    const sent = JSON.parse(body) as { told: { markdown: string }; answer: { markdown: string } };
+    expect([sent.told.markdown, sent.answer.markdown]).toEqual([ALREADY, 'Summary of DE InfoCom:\n\nBek found a hall.']);
     const history = JSON.parse((await post(server.port, 'history', { initData: signed(server.h, TG.amina.id) })).body) as { rows: { role: string; markdown: string; firstPart?: string }[] };
     expect(history.rows.filter((row) => row.role === 'rais').map((row) => row.firstPart ?? row.markdown)).toEqual([ALREADY, 'Summary of DE InfoCom:\n\nBek found a hall.']);
   });
@@ -186,20 +187,23 @@ describe('a change made in a separate chat', () => {
     expect(told(server.h)).toEqual([]);
   });
 
-  it('stays told under the question that started the chat when the answer after it cannot be stored', async () => {
+  it('stays told under the question that started the chat when the answer cannot be made ready to be stored', async () => {
     server = await startChatServer({ register: REGISTER, pages: true });
     await withSummary(server.h);
-    server.h.model.script(call(REMINDER), tool('summarize_chat', { chat: 'DE Infocom' }), text('Bek found a hall.'));
-    // The ids of the turn, in order: the question, the line that tells the change, the answer.
-    server.h.onStore('allocateChatMessageId', (n) => {
-      if (n === 3) throw new Error('store unavailable');
+    const h = server.h;
+    h.model.script(call(REMINDER), tool('summarize_chat', { chat: 'DE Infocom' }), () => {
+      // The next read of the conversation is the one that decides whether the answer may be kept.
+      h.failStore('getConversation');
+      return text('Bek found a hall.');
     });
 
-    expect((await startsChat(server)).status).toBe(500);
+    expect((await startsChat(server)).status).toBe(200);
+    expect((await startsChat(server)).status).toBe(200);
 
+    expect(await reminders(h)).toEqual(['Receipts']);
     const chats = await server.h.rawStore.listConversations(TG.amina.id, 10);
     expect(chats).toHaveLength(1);
-    expect(await rowsIn(server, chats[0]!.id)).toEqual([WORDS, ALREADY]);
+    expect(await rowsIn(server, chats[0]!.id)).toEqual([WORDS, `${ALREADY}\n${REST_FAILED}`]);
   });
 });
 
@@ -325,4 +329,143 @@ it('tells a change of a follow-up that the model answers with nothing to add', a
 
   expect(h.model.requests).toHaveLength(3);
   expect(told(h)).toEqual(['The ladder is in the cellar.', ALREADY]);
+});
+
+// Every ending of a turn, after a change, after nothing but a posted card, and with nothing left behind.
+type Left = 'change' | 'card' | 'nothing';
+const before = (left: Left): Step[] => (left === 'change' ? [call(REMINDER)] : left === 'card' ? [call(BATCH)] : []);
+const SUMMARY = 'Summary of DE InfoCom:\n\nBek found a hall.';
+const FAILED = '⚠️ That did not work, and it is my fault. Try again in a bit.';
+const INVITES = 'Invites work in a private chat with me.';
+const rejected = () => new Anthropic.BadRequestError(400, { type: 'error' }, 'bad request', new Headers());
+const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4]);
+const REMINDER_ASKED = 'remind me on Friday about receipts';
+
+/** Asks in Amina's private chat for what the script does, and gives what she got as text. */
+async function inPrivate(...script: Step[]): Promise<string[]> {
+  h.model.script(...script);
+  await h.send(privateText(TG.amina, ASKED));
+  return told(h);
+}
+
+/** Runs a turn whose model calls end as named, and gives the texts it brought the chat, cards apart. */
+const ENDINGS: Record<string, (left: Left) => Promise<string[]>> = {
+  failed: (left) => inPrivate(...before(left), new Error('boom')),
+  busy: (left) => inPrivate(...before(left), new Anthropic.APIConnectionError({ message: 'down' })),
+  'too many steps': (left) => inPrivate(...before(left), ...Array.from({ length: 20 }, () => message([], 'pause_turn'))),
+  'cut off': (left) => inPrivate(...before(left), { ...text('Your rem'), stop_reason: 'max_tokens' }),
+  'empty answer': (left) => inPrivate(...before(left), text('')),
+  'summary made': async (left) => {
+    await withSummary(h);
+    return inPrivate(...before(left), tool('summarize_chat', { chat: 'DE Infocom' }), text('Bek found a hall.'));
+  },
+  'summary failed': async (left) => {
+    await withSummary(h);
+    return inPrivate(...before(left), tool('summarize_chat', { chat: 'DE Infocom' }), new Error('boom'));
+  },
+  'code limit': async (left) => {
+    for (let index = 0; index < MAX_CODE_CALLS_PER_DAY; index += 1) {
+      h.model.script(tool('ask_code', { question: `Question ${index}?` }), text(`Answer ${index}.`));
+      await h.send(privateText(TG.amina, `question ${index}?`));
+    }
+    const earlier = told(h).length;
+    return (await inPrivate(...before(left), tool('ask_code', { question: 'One more?' }))).slice(earlier);
+  },
+  'code busy': async (left) => {
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    // Amina's own code question in the group holds her one slot while her private chat asks another.
+    h.model.script(tool('ask_code', { question: 'First?' }), async () => {
+      await gate;
+      return text('First answer.');
+    });
+    await h.deliver(groupText(TG.amina, GROUP_ID, `${BOT_MENTION} first?`));
+    h.app.flushBursts();
+    await vi.waitFor(() => expect(h.model.requests).toHaveLength(2));
+    h.model.script(...before(left), tool('ask_code', { question: 'Second?' }));
+    await h.deliver(privateText(TG.amina, ASKED));
+    h.app.flushBursts();
+    await vi.waitFor(() => expect(told(h).at(-1)).toMatch(/code question/));
+    release();
+    await h.app.idle();
+    return told(h);
+  },
+  thrown: async (left) => {
+    const throwing = (): void => h.failStore('costSince');
+    if (left === 'nothing') {
+      throwing();
+      return inPrivate();
+    }
+    const [step] = before(left) as [Anthropic.Message];
+    return inPrivate(() => {
+      throwing();
+      return step;
+    });
+  },
+  'refused tool': async (left) => {
+    h.model.script(...before(left), tool('linear_invite', { person: 'new@example.test', team: 'OPS' }));
+    await h.send(groupText(TG.amina, GROUP_ID, `${BOT_MENTION} ${REMINDER_ASKED} and invite new@example.test`));
+    const cards = new Set(h.tg.cardsIn(GROUP_ID).map((card) => card.text));
+    return h.tg.textsTo(GROUP_ID).filter((sent) => !cards.has(sent));
+  },
+  // A file turn may set no reminder: the change there is a message forgotten from a reply to the person's own document.
+  'file rejected': async (left) => {
+    if (left !== 'change') {
+      h.tg.addFile('f1', JPEG);
+      h.model.script(...before(left), rejected());
+      await h.send(photoMessage(TG.amina, privateChat(TG.amina), [{ id: 'f1', size: JPEG.length, width: 100 }], 'make these tasks'));
+      return told(h);
+    }
+    h.tg.addFile('d1', 'Hello');
+    const first = documentMessage(TG.amina, groupChat(GROUP_ID), { id: 'd1', name: 'a.txt', mime: 'text/plain', size: 5 }, `${BOT_MENTION} read`);
+    h.model.script(text('Read.'));
+    await h.send(first);
+    h.model.script(tool('forget_message', {}), rejected());
+    await h.send(
+      groupText(TG.amina, GROUP_ID, `${BOT_MENTION} forget this`, {
+        reply_to_message: { message_id: first.message!.message_id, date: 0, chat: groupChat(GROUP_ID), from: TG.amina, document: { file_id: 'd1', file_unique_id: 'd1', file_name: 'a.txt', mime_type: 'text/plain', file_size: 5 } },
+      }),
+    );
+    return h.tg.textsTo(GROUP_ID).slice(1);
+  },
+};
+
+const BUSY = '🫖 Too many questions at once. Try again in a minute.';
+const CODE_BUSY = 'Another code question is still being answered.';
+const CODE_LIMIT = 'The code questions of today are used up.';
+const after = (line: string): [string[], string[]] => [[`${ALREADY}\n${line}`], [`${LEFT_OFF}\n${line}`]];
+const beside = (line: string): [string[], string[]] => [[ALREADY, line], [LEFT_OFF, line]];
+
+describe('every ending of a turn', () => {
+  it.each<[string, [string[], string[]], string[]]>([
+    ['failed', after(REST_FAILED), [FAILED]],
+    ['busy', after(REST_FAILED), [BUSY]],
+    ['too many steps', after(REST_FAILED), ['I went around in circles on that one. Try asking it more simply.']],
+    ['cut off', after('✂️ I ran out of room for the rest.'), ['✂️ I ran out of room. Ask a narrower question.']],
+    ['file rejected', [['Already done: the message was deleted from my memory.\n⚠️ I could not read that file.'], [`${LEFT_OFF}\n⚠️ I could not read that file.`]], ['⚠️ I could not read that file. Try another one.']],
+    ['empty answer', [[ALREADY], [LEFT_OFF]], ['I have nothing useful to say to that. Try asking differently.']],
+    ['refused tool', after(INVITES), [INVITES]],
+    ['summary made', beside(SUMMARY), [SUMMARY]],
+    ['summary failed', beside(REST_FAILED), [FAILED]],
+    ['code busy', beside(CODE_BUSY), [`${CODE_BUSY} Try again in a minute.`]],
+    ['code limit', beside(CODE_LIMIT), [`${CODE_LIMIT} Try again tomorrow.`]],
+    // With nothing left behind, a throw brings no text, as before: the chat only logs it.
+    ['thrown', after(REST_FAILED), []],
+  ])('%s: tells what was left behind and never asks for it again', async (ending, [changed, carded], plain) => {
+    const got: Record<Left, string[]> = { change: [], card: [], nothing: [] };
+    for (const left of ['change', 'card', 'nothing'] as const) {
+      h = await createHarness({ register: REGISTER, monthlyBudgetUsd: 1, memberMonthlyBudgetUsd: 1, code });
+      got[left] = await ENDINGS[ending]!(left);
+    }
+
+    expect(got).toEqual({ change: changed, card: carded, nothing: plain });
+  });
+
+  it('logs the class of an error thrown after a change, never its message', async () => {
+    await ENDINGS.thrown!('change');
+
+    const lines = h.logs.join('').split('\n').filter((entry) => entry.includes('turn_failed_after_change'));
+    expect(lines.map((entry) => (JSON.parse(entry) as { err: unknown }).err)).toEqual([{ name: 'Error' }]);
+    expect(lines.join('')).not.toContain('store unavailable');
+  });
 });

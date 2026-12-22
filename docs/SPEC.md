@@ -514,20 +514,32 @@ answer goes out with its own sources and reaction. When a tool changed something
 (a private reminder set or cancelled, a message forgotten, a status round sent), the first answer is out of date and
 never goes out.
 
-However a turn ends, a change it made is told once, and nothing asks for it again. An answer that goes out tells it in the
-model's words. A turn that ends without an answer after such a change, whether or not one was held back, says what was
-done: the lines on steps left off a card, one line per change made in the turn ("Already done: your private reminder for
-13 Nov 2026, 09:00 Berlin is set."), then the fixed line. This holds for a step that throws as well. A fixed line
-that asks for the same question again is replaced by "The rest did not work, and it is my fault.", since asking again would make the change twice. After an empty answer no line follows.
-When the model's text beside a posted card is withheld, the lines on changes go out in its place, after its "Not done:"
-lines. A line that ends the turn from inside a tool (a refused invite, a file that does not open) follows the lines on
-changes in the same message, which is then remembered. Before a chat summary, a line about one, or a code answer they are
-a message and a row of their own; the web chat shows them on top of that answer. A follow-up answered only with the
-marker for "nothing to add" sends them too. Someone who lost access hears nothing. When only a chat whose file is in the
-turn was lost, the asker reads the lines on changes and then "I cannot open that for you.", also when the answer is
-refused at delivery, and the message is remembered. When nothing was changed but a card was posted, a failure after it
-names the steps left off it, then "The rest did not work" in place of a line that asks for the same question again, also
-when the step throws.
+A turn leaves something behind when a tool changed something at once (a private reminder set or cancelled, a message
+forgotten, a status round sent) or a card was posted. One rule holds for every ending of such a turn: a model answer, a
+failed or cut-off call, a spent budget, a full loop, a rejected file, an empty answer, a refused tool, a chat summary, a
+code answer, or a step that throws. The reply tells what was done, once: the lines on steps left off a card ("Not done:
+..."), then one line per change ("Already done: your private reminder for 13 Nov 2026, 09:00 Berlin is set."). It never
+asks for the same question again, since that would make the change or the card twice. When nothing was left behind,
+every ending stays as it is.
+
+A line that asks to try again has a second wording for after a change. It becomes "The rest did not work, and it is my
+fault.". A cut-off answer says "I ran out of room for the rest.", a rejected file "I could not read that file.", and the
+busy and limit lines of code questions lose their second sentence. A file that is busy or that Telegram did not hand over,
+a file of a chat asked for outside the private chat, and a summary to be asked in its own group lose theirs too. After an
+empty answer no line follows.
+
+A model answer tells the changes in its own words. When its text beside a posted card is withheld, the lines on changes
+go out in its place, after its "Not done:" lines. A fixed line follows the lines in the same message, which is then
+remembered. A chat summary, a line about one and a code answer get the lines as a message and a row of their own ahead of
+them. The web chat adds that row above the answer. A follow-up answered only with the marker for "nothing to add" sends
+the lines too.
+
+Someone who lost access hears nothing. When only a chat whose file is in the turn was lost, the asker reads the lines on
+changes and then "I cannot open that for you.", also when the answer is refused at delivery, or cut off there after its
+first messages. The notes on steps left off a card stay out then, since a step title may come from the file.
+
+In the web chat a turn that left something behind and then cannot be finished keeps a final answer that says what was
+done. A retry gets that answer and runs nothing again.
 
 An answer written without any lookup that states something live, or says it was checked, goes back the same way
 (`src/model/unchecked.ts`). Both reasons share one note. A turn sends back at most one answer, so this adds at most one
@@ -917,6 +929,9 @@ What the history gives replaces what the page held: the sources under an answer 
 there means none on the page. A reply being written loses its quote once the message it names is gone from the history or
 closed, and the typed words stay; so does the bubble of a question that was not sent, a reply kept for the details form,
 and one an Undo brings back. While older messages that may hold the named one are not loaded, the quote stays.
+
+A send response marks an answer no row holds with `unsaved: true` (a fixed line kept out of chat memory, a refused
+summary line, a summary without a page); the page offers only Copy on it, and deleting its question takes it off the page.
 
 Older messages that load on the way up leave the first message in view where it is on the screen, in a thread also while
 a part of the full answer is in view above it. With no message in view the lines of the answer keep their place.

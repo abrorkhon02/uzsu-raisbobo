@@ -18,6 +18,7 @@ export interface ChatRow {
   reaction?: string;
   /** A confirmation card: no reaction is offered on it. */
   card?: boolean;
+  unsaved?: boolean;
   /** Text of a chat summary: it is never offered to Post to chat, nor kept in the browser's storage. */
   summary?: boolean;
   /** The page of this summary does not open for the reader: `markdown` says so in place of its text. */

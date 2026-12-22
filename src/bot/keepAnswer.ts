@@ -101,6 +101,8 @@ export interface KeptAnswer {
    * `text` is. Never throws.
    */
   record(messageId: number, text: string, carries: RowCarries): Promise<void>;
+  /** Whether the message that carries the page gets a row from `record`. */
+  rowKept: boolean;
 }
 
 /**
@@ -113,6 +115,7 @@ export async function keepAnswer(deps: KeepDeps, input: KeepInput): Promise<Kept
   const { row, summary, originChatId } = input;
   return {
     page,
+    rowKept: row !== null && deps.memory !== undefined && (summary === undefined || page !== null),
     record: async (messageId, text, carries) => {
       if (row === null || deps.memory === undefined) return;
       if (summary !== undefined && (page === null || !carries.page)) return;

@@ -825,3 +825,22 @@ describe('what stays of a recording', () => {
     expect(['ladder', 'client-000', signed(started.h, MEMBER)].filter((secret) => all.includes(secret))).toEqual([]);
   });
 });
+
+describe('a spoken question whose turn posted a card and then met a refused tool', () => {
+  it('does not offer the words to be sent again', async () => {
+    const started = await start(stt({ text: 'create the two tasks and open the file', seconds: 3 }).transcribe);
+    await speak(started, EXEC);
+    const steps = [{ action: 'create', team: 'OPS', title: 'Order badges' }, { action: 'create', team: 'OPS', title: 'Order lanyards', assignee: 'Zorro Nobody' }];
+    started.h.model.script(tool('linear_batch', { steps }), tool('open_chat_file', { ref: '1:1' }));
+
+    const res = await send(started, EXEC);
+
+    const body = JSON.parse(res.body) as { answer: { markdown: string }; wordsKept?: boolean };
+    expect([res.status, body.answer.markdown, body.wordsKept]).toEqual([
+      200,
+      'Not done: step 2 (create "Order lanyards"): no person "Zorro Nobody"\n📎 I open files from chats only in our private chat on Telegram.',
+      undefined,
+    ]);
+    expect(started.h.tg.cardsIn(EXEC)).toHaveLength(1);
+  });
+});

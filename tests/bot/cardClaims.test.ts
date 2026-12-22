@@ -88,7 +88,7 @@ describe('an answer that names a card when none was posted', () => {
 
   it.each([
     ['fails', new Error('boom'), '⚠️ The rest did not work, and it is my fault.'],
-    ['is cut off', { ...text('Your rem'), stop_reason: 'max_tokens' as const }, '✂️ I ran out of room. Ask a narrower question.'],
+    ['is cut off', { ...text('Your rem'), stop_reason: 'max_tokens' as const }, '✂️ I ran out of room for the rest.'],
   ])('never goes out once the second pass set a reminder, when the call after it %s', async (_, next, line) => {
     h.model.script(text('Nothing is set. Confirm the card.'), tool('set_reminder', { text: 'Receipts', due: DUE, target: 'me' }), next);
 

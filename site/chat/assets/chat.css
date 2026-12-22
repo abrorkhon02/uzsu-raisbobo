@@ -356,7 +356,7 @@ p.note{position:absolute;z-index:6;left:0;right:0;bottom:100%;margin-inline:auto
 .stopped .rdot{animation:none}
 @keyframes rdot{0%,100%{opacity:.45}50%{opacity:1}}
 .rwave{flex:1;min-width:0;display:flex;align-items:center;justify-content:space-between;gap:2px;height:32px;padding-inline:var(--s2);overflow:hidden}
-.rwave i{flex:0 1 3px;min-width:2px;height:8px;border-radius:2px;background:color-mix(in srgb,var(--text) 62%,var(--surface))}
+.rwave i{flex:0 1 3px;min-width:2px;height:4px;transition:height .1s linear;border-radius:2px;background:color-mix(in srgb,var(--text) 62%,var(--surface))}
 .me.voice{width:286px;max-width:82%;padding:8px 14px 8px 8px}
 .mrow>.me.voice{max-width:100%}
 .fl .me.voice{max-width:calc(100% - 28px)}
@@ -756,8 +756,6 @@ p.note{position:absolute;z-index:6;left:0;right:0;bottom:100%;margin-inline:auto
   .tr{max-width:min(84%,560px)}
   .photo,.photos{width:clamp(220px,(var(--col) - 32px) * .45,360px)}
   .composer>p.note{max-width:calc(var(--col) - 32px)}
-  /* The live waveform keeps its pitch beside the send button, where its newest bar is */
-  .rwave{max-width:320px;margin-inline-start:auto}
   .sug:first-child{margin-inline-start:auto}
   .sug:last-child{margin-inline-end:auto}
 }
