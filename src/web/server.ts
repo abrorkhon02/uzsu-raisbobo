@@ -621,8 +621,8 @@ export function createWebHandler(
     else response.end(reply.body);
     if (route === 'chatApi' && chatCall !== undefined) {
       const { file, ...call } = chatCall;
-      // Every open chat checks for news every few seconds: only a failed check is logged.
-      if (call.action !== 'changes' || reply.status !== 200) logger.info({ event: 'chat_request', ...call, ...file, status: reply.status }, 'chat request');
+      // An open chat checks for news every few seconds, and the "@" list asks at each pause in typing: a call of either is logged only when it is not answered.
+      if ((call.action !== 'changes' && call.action !== 'mentions') || reply.status !== 200) logger.info({ event: 'chat_request', ...call, ...file, status: reply.status }, 'chat request');
     } else if (route === 'detailsApi' && chatCall !== undefined) {
       logger.info({ event: 'details_request', ...chatCall, status: reply.status }, 'details request');
     } else if (route === 'page' || route === 'pageApi') {

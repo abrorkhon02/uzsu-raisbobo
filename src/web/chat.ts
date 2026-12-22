@@ -648,7 +648,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     if (typeof query !== 'string' || (kind !== undefined && !isMentionKind(kind))) return { kind: 'bad_request' };
     return fieldList(userId, async (rank) => {
       const list = await answer.mentions.list({ userId, rank }, query, kind);
-      return list === null ? { kind: 'bad_request' } : { kind: 'ok', count: list.rows.length, body: list };
+      return list === null ? { kind: 'bad_request' } : { kind: 'ok', body: list };
     });
   };
 

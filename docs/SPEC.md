@@ -1026,6 +1026,68 @@ the bubble goes, after `failed` it stays with Retry under the same client id. On
 no audio: its bubble says `Voice message`, shows its caption and the transcript,
 and copy takes the words. A forwarded recording stays plain text.
 
+**The "@" list and the "/" list.** Two calls serve the message field, and `send` takes what was picked. The code is
+`src/mentions/` (the one owner of who may name what), `src/web/chat.ts` and `src/bot/answerTurn.ts`. The page does not
+use them yet.
+
+| Call | Body | Answer |
+| --- | --- | --- |
+| `mentions` | `query`, `kind?` | `{ rows: [{ kind, id, name, second? }], kinds, search? }`, at most 8 rows and kinds together. `query` is a string of at most 100 characters; `kind` is `person`, `page`, `runbook`, `team` or `group`. Anything else is a 400. |
+| `skills` | none | `{ skills: [{ id, title, line, run }] }` or with `start` in place of `run`: `run` is a message sent as it is, `start` a text put into the field to be finished. |
+
+- With no word and no kind, `rows` holds up to 3 things the person picked in their last 10 questions with picks and may
+  still name, and `kinds` the kinds in which they have anything.
+- With a word, `rows` is ranked: the start of a name, the start of its words, anywhere in it, then a small typing
+  mistake (one from four letters on, two from eight); the person's own team and country first among equals; rows of one
+  kind together, the kind of the best row first. Latin and Cyrillic spellings of one name match. `kinds` holds the kinds
+  whose own name is being typed, and `search` is the pick of the last row, "Search for ...".
+- A kind that is not open to the person answers `{ rows: [], kinds: [] }`.
+- A runbook is a page whose title holds runbook, guide, playbook or "how to". A page without text is not listed.
+- Teams are those the register names. People are the register's, and the form of a team group member without an entry.
+
+Who may name what is what the tools allow, read per call:
+
+| Person | Page, runbook | Person, team | Group |
+| --- | --- | --- | --- |
+| member, officer | pages published to members | no | no |
+| exec | every page | yes | a group they are in |
+
+The call takes its tier and group memberships from the one-minute cache, so it can offer what was lost within the last
+minute. `send` judges every pick by the tier of its turn and asks Telegram again about a picked group. A tier or list
+that cannot be read is 503 `{"state":"busy"}`, never an empty list.
+
+`skills` lists what the person's next question could do, by the tools it would be offered:
+
+| Skill | Tool | Given |
+| --- | --- | --- |
+| My tasks | `list_issues` | sent as it is |
+| Summarize a chat | `summarize_chat` | into the field; only when at least one group is in the person's summary scope |
+| Schedule a meeting | `create_meeting` | into the field; only while a Google account is connected |
+| Set a reminder | `set_reminder` | into the field |
+| Find a person | `find_people` | into the field |
+| Create a Linear issue | `create_issue` | into the field |
+| What's new | `whats_new` | sent as it is |
+
+**Picks.** `send` takes `mentions`, at most 5, each `{ kind, id }` or `{ search, kind? }`; a repeated pick, more than 5
+or a malformed one is a 400, and so is a send of picks with no text, file or recording. Only `kind`, `id` and `search`
+are read, never a name from the page.
+
+- Each pick is read again before anything is stored. One that is unknown or that the person may not name is left out, and
+  the answer carries `dropped`, the places from 0, never why. A read that fails fails the send, and its retry reads again.
+- The model gets one block for the question, ahead of its words: one JSON line per pick with the server's name and what its
+  tools need (a page's id; a person's or team's details), or `look_for` with the words and `among` with the kind. The block is labelled quoted data, never
+  instructions, and says that a pick is no request to ping or message anyone. An "@" in a Telegram message stays text.
+- The question's row keeps kind and id, or the words searched for and their kind (`chat_messages.mentions`), never a name.
+- The send answer's `question.mentions` and the `mentions` of a question in `history` are read at that moment:
+  `{ kind, id, name, second?, url?, role?, team? }`, `{ kind?, search }`, or `{ kind, id, gone: true }` without a name for
+  what the reader may no longer name. When the names cannot be read, the messages come without them.
+- A retry of a send goes with the picks of the first one, whatever it names.
+
+Limits: 240 `mentions` calls a minute per person, counted apart from every other limit (`skills` counts with the other
+calls); calls that fail sign-in count per
+address, 60 a minute. Logs carry counts and kinds only, never the words typed, a name or a picked id. A `mentions` call
+that is answered writes no log line; a refused, limited or failed one is logged.
+
 ## Cross-chat summaries
 
 Every tier (exec, member, linked and unlinked officer) has one tool, `summarize_chat`

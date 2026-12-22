@@ -148,14 +148,48 @@ describe('the "@" list call', () => {
     expect((await ask(server, 'is the hall free?', {}, MEMBER)).status).toBe(200);
   });
 
-  it('logs how many rows it gave and nothing of what was typed or found', async () => {
+  it('writes no log line for a list it gave', async () => {
+    const server = await world();
+    server.h.logs.length = 0;
+    await call(server, 'mentions', { query: 'karimova' });
+    expect(server.h.logs).toEqual([]);
+  });
+
+  it.each([
+    ['refused', 403, (server: World) => call(server, 'mentions', { query: 'karimova' }, TG.dilnoza.id)],
+    ['malformed', 400, (server: World) => call(server, 'mentions', { query: 'karimova', kind: 'secret' })],
+    [
+      'failed',
+      503,
+      (server: World) => {
+        server.h.failStore('listGroupMemberships');
+        return call(server, 'mentions', { query: 'karimova' });
+      },
+    ],
+  ])('logs a list that was %s, without the typed text', async (_, status, ask) => {
+    const server = await world();
+    server.h.logs.length = 0;
+    await ask(server);
+    const lines = server.h.logs.map((line) => JSON.parse(line) as Record<string, unknown>);
+    expect(lines.filter((line) => line.event === 'chat_request')).toMatchObject([{ action: 'mentions', status }]);
+    expect(server.h.logs.join('')).not.toMatch(/karimova/i);
+  });
+
+  it('logs a list over the limit', async () => {
+    const server = await world();
+    for (let calls = 0; calls < 240; calls += 1) await call(server, 'mentions', { query: 'karimova' }, MEMBER);
+    server.h.logs.length = 0;
+    await call(server, 'mentions', { query: 'karimova' }, MEMBER);
+    expect(server.h.logs.map((line) => JSON.parse(line) as Record<string, unknown>)).toMatchObject([{ event: 'chat_request', action: 'mentions', status: 429 }]);
+    expect(server.h.logs.join('')).not.toMatch(/karimova/i);
+  });
+
+  it('logs how many picks of which kind a question took, and never which', async () => {
     const server = await world();
     server.h.model.script(text('Yes.'));
     server.h.logs.length = 0;
-    await call(server, 'mentions', { query: 'karimova' });
     await ask(server, 'who is she?', { mentions: [{ kind: 'person', id: server.person }, { kind: 'page', id: 'no-such-page' }, { search: 'ladders' }] });
     const lines = server.h.logs.map((line) => JSON.parse(line) as Record<string, unknown>);
-    expect(lines.find((line) => line.event === 'chat_request' && line.action === 'mentions')).toMatchObject({ count: 1, status: 200 });
     expect(lines.find((line) => line.event === 'mentions_read')).toMatchObject({ kinds: ['person', 'search'], dropped: 1 });
     for (const secret of ['karimova', 'Karimova', server.person, 'no-such-page', 'ladders']) expect(server.h.logs.join('')).not.toContain(secret);
   });
@@ -164,8 +198,8 @@ describe('the "@" list call', () => {
 describe('the "/" list call', () => {
   const ids = async (server: Started, userId: number): Promise<string[]> => (JSON.parse((await call(server, 'skills', {}, userId)).body) as { skills: { id: string }[] }).skills.map((skill) => skill.id);
 
-  it('gives an exec the skills of the exec tools', async () => {
-    expect(await ids(await world(), AMINA)).toEqual(['tasks', 'summary', 'reminder', 'person', 'issue', 'news']);
+  it('gives an exec without a leading role the exec skills but no chat summary', async () => {
+    expect(await ids(await world(), AMINA)).toEqual(['tasks', 'reminder', 'person', 'issue', 'news']);
   });
 
   it('gives a member only what a member may ask for, ready to send or to finish', async () => {
@@ -274,7 +308,7 @@ describe('a question with picks', () => {
     const server = await world(heard('when is it?'));
     server.h.model.script(text('In March.'));
     expect((await speak(server)).status).toBe(200);
-    expect(answered(await call(server, 'send', { clientId: 'client-0001', voice: true, mentions: [OPEN] }))).toMatchObject({ question: { mentions: [OPEN_SHOWN] } });
+    expect(answered(await call(server, 'send', { clientId: 'client-0001', voice: true, mentions: [OPEN] }))).toMatchObject({ question: { mentions: [OPEN_EXEC] } });
     expect(blockOf(server)).toEqual([OPEN_BLOCK]);
   });
 

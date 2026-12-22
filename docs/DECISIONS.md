@@ -617,3 +617,10 @@ Decision: an answer names the sources it rests on, and they are stored with it. 
 Why: the first user test, 2026-12-22. Sources were gone after a reload, and pages the answer did not use were listed.
 Status: built, not released.
 Overrules: none.
+
+### D-086 2026-12-22 "@" selects anything in the Mini App chat
+
+Decision: one sign, "@", selects people, pages, runbooks, teams and groups, or a search for typed words. The server decides the list per person, by the rights of the tools that read the same things. A pick carries kind and id only, never a name, and is judged fresh at sending; one that does not stand is left out without saying why. An "@" pick never pings anyone. "/" lists what the person may ask Rais to do.
+Why: owner, 2026-12-22, "@" for every kind of thing with a suggestion list, instead of "#", and a search still possible when nothing is found.
+Status: server built, not released; the page is not built.
+Overrules: none.
