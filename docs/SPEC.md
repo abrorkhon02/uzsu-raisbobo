@@ -1232,16 +1232,17 @@ chat is in.
   looked up for the decision itself. The check runs again with fresh roles and membership right before delivery.
 - Material and model call: the newest 30 stored messages of the target chat and up to 50
   saved facts of that chat, with emails and phone numbers redacted from the message text,
-  sender names, title and facts. A sender is written as in the chat context (register name,
+  sender names, title and facts. A sender is written in the form of the chat context (register name,
   plus `, Telegram name "<display>"` when it differs; anyone else `unregistered "<display>"`,
   or `unknown` without a display name). The register name is read from the people register
   by Telegram id, one read for all senders, then from `people.json`; a failed read is logged
-  and the summary goes on with `people.json`. A register name that starts with "unregistered"
+  and the summary goes on with `people.json`. An entry that is only a Telegram profile, and
+  an account tied to its entry by username alone, give no name. A register name that starts with "unregistered"
   or the bot name, or holds a square bracket or double quote, is not used. The model is told
   to call a registered person by register name only, and to leave out headings without an
   item, unread media, greetings and jokes. Exec-only rows and facts are included only when the
   delivery is private to an exec. One helper model call (`claude-haiku-5-5`, effort low,
-  at most 1,500 output tokens) is charged to the asker's tier pool and takes no
+  at most 4,000 output tokens) is charged to the asker's tier pool and takes no
   slot of the hourly limit of its own; the summary is redacted, cut to 3,800 characters and passed through the plain
   text link rule.
 - Header: a summary opens with one line naming the chat in the language the summary is written

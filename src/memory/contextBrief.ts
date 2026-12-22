@@ -20,9 +20,11 @@ export const BRIEF_MAX_TOKENS = 3000;
 export const MEMBER_BRIEF_MAX_TOKENS = 1000;
 /** The longest ask_chat_history answer, in tokens. */
 export const HISTORY_MAX_TOKENS = 1500;
-/** The longest summarize_chat summary, in tokens. */
-export const SUMMARY_MAX_TOKENS = 1500;
-/** How long an answer waits for either call before going on without it. */
+/** The longest summarize_chat summary, in tokens, with room for the thinking that counts against the same limit. */
+export const SUMMARY_MAX_TOKENS = 4000;
+/** How long an answer waits for a summary, which is the answer itself and nothing goes on without it. */
+export const SUMMARY_TIMEOUT_MS = 25_000;
+/** How long an answer waits for a brief or a history answer before going on without it. */
 export const BRIEF_TIMEOUT_MS = 8000;
 
 const DATA_RULE =
@@ -81,10 +83,10 @@ export class ContextBrief {
   /** The summary of one chat's material, in the language of the person's request for it, or null when it could not be written. Never throws. */
   async summarize(material: string, request: string, payer: Payer): Promise<string | null> {
     const content = `${quoted('chat_material', material)}\n\n${quoted('request', request)}`;
-    return this.run(SUMMARY_SYSTEM, content, SUMMARY_MAX_TOKENS, payer, 'chat_summary_failed');
+    return this.run(SUMMARY_SYSTEM, content, SUMMARY_MAX_TOKENS, payer, 'chat_summary_failed', SUMMARY_TIMEOUT_MS);
   }
 
-  private async run(system: string, content: string, maxTokens: number, payer: Payer, event: string): Promise<string | null> {
+  private async run(system: string, content: string, maxTokens: number, payer: Payer, event: string, timeoutMs = BRIEF_TIMEOUT_MS): Promise<string | null> {
     const request: Anthropic.MessageCreateParamsNonStreaming = {
       model: BRIEF_MODEL,
       max_tokens: maxTokens,
@@ -95,13 +97,15 @@ export class ContextBrief {
     const clock = this.options.clock ?? systemClock;
     const startedAt = clock().getTime();
     try {
-      const response = await this.call(request, payer);
+      const response = await this.call(request, payer, timeoutMs);
       const text = response.content
         .filter((block): block is Anthropic.TextBlock => block.type === 'text')
         .map((block) => block.text)
         .join('\n')
         .trim();
-      return text.length === 0 ? null : text;
+      // A text cut at the limit ends in the middle of a line: it goes out without that line.
+      const whole = response.stop_reason === 'max_tokens' ? text.slice(0, Math.max(0, text.lastIndexOf('\n'))).trim() : text;
+      return whole.length === 0 ? null : whole;
     } catch (error) {
       if (error instanceof CallSkipped) this.options.logger.info({ event, reason: error.message }, 'chat context call skipped');
       else this.options.logger.error({ err: errorSummary(error), elapsedMs: clock().getTime() - startedAt }, event);
@@ -114,7 +118,7 @@ export class ContextBrief {
    * timeout; a call that runs past it still has its usage recorded and its
    * hold released when it ends.
    */
-  private async call(request: Anthropic.MessageCreateParamsNonStreaming, payer: Payer): Promise<Anthropic.Message> {
+  private async call(request: Anthropic.MessageCreateParamsNonStreaming, payer: Payer, timeoutMs: number): Promise<Anthropic.Message> {
     const { spend, model } = this.options;
     if (!(await spend.flush(payer.pool))) throw new CallSkipped('usage_unrecorded');
     const reservation = await spend.reserve(payer.pool, maxRequestCostMicroUsd(request));
@@ -139,7 +143,7 @@ export class ContextBrief {
     call.catch(() => undefined);
     let timer: ReturnType<typeof setTimeout> | undefined;
     const timeout = new Promise<never>((_, reject) => {
-      timer = setTimeout(() => reject(new CallTimedOut('chat context call timed out')), this.options.timeoutMs ?? BRIEF_TIMEOUT_MS);
+      timer = setTimeout(() => reject(new CallTimedOut('chat context call timed out')), this.options.timeoutMs ?? timeoutMs);
     });
     try {
       return await Promise.race([call, timeout]);

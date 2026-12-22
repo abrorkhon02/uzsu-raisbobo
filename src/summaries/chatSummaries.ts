@@ -264,7 +264,7 @@ const FORGED_NAME = /^\s*(?:unregistered|raisbobo)\b|["[\]]/iu;
 /** The register names of the senders, in one read; none when it fails, which costs no summary. */
 async function registerNames(store: Store, senderIds: readonly number[], logger: Logger): Promise<Map<number, string>> {
   try {
-    return await store.registerNamesByTelegramId(senderIds);
+    return await store.registerNamesByTelegramId(senderIds, { confirmed: true });
   } catch (error) {
     logError(logger, error, 'summary_names_failed');
     return new Map();
@@ -273,7 +273,9 @@ async function registerNames(store: Store, senderIds: readonly number[], logger:
 
 /** A sender as the other transcripts write one, by register name where there is one, with emails and phone numbers removed. */
 function materialSender(row: { bot?: boolean; senderId: number | null; senderName: string }, names: ReadonlyMap<number, string>, people: People): string {
-  const registered = row.senderId === null ? undefined : names.get(row.senderId);
+  // Judged as it will be written: removing addresses also undoes look-alike and encoded characters.
+  const held = row.senderId === null ? undefined : names.get(row.senderId);
+  const registered = held === undefined ? undefined : redact(held);
   const person = registered !== undefined && !FORGED_NAME.test(registered) ? registered : row.senderId === null ? undefined : people.byTelegramId(row.senderId)?.name;
   const display = row.senderName.trim();
   if (row.bot !== true && person === undefined && display === '') return 'unknown';
