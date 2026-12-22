@@ -161,6 +161,24 @@ export class TelegramStub {
   /** Downloads fail while this is set. */
   failDownloads = false;
 
+  /** Messages of people that can be forwarded, by "<chatId>:<messageId>". */
+  private readonly held = new Map<string, Record<string, unknown>>();
+  /** Chats that forbid forwarding. */
+  readonly protectedChats = new Set<number>();
+
+  /** Telegram holds this message of a person, so forwardMessage can copy it. */
+  holdMessage(message: { chat: { id: number }; message_id: number }): void {
+    this.held.set(`${message.chat.id}:${message.message_id}`, structuredClone(message) as Record<string, unknown>);
+  }
+
+  /** Why Telegram refuses to forward this message, or null. */
+  private forwardProblem(payload: Record<string, unknown>): string | null {
+    const from = payload.from_chat_id as number;
+    const key = `${from}:${payload.message_id as number}`;
+    if (this.isGone(key) || !this.held.has(key)) return 'Bad Request: message to forward not found';
+    return this.protectedChats.has(from) ? "Bad Request: message can't be forwarded" : null;
+  }
+
   /** Makes a file available to getFile and the download. */
   addFile(fileId: string, bytes: Uint8Array | string, reportedSize?: number): void {
     this.files.set(fileId, { bytes: typeof bytes === 'string' ? Buffer.from(bytes, 'latin1') : bytes, reportedSize });
@@ -291,6 +309,10 @@ export class TelegramStub {
         return this.fail(call, 400, 'Bad Request: message is not modified');
       }
     }
+    if (method === 'forwardMessage') {
+      const problem = this.forwardProblem(plain);
+      if (problem !== null) return this.fail(call, 400, problem);
+    }
     if (method === 'deleteMessage') {
       const key = `${plain.chat_id as number}:${plain.message_id as number}`;
       if (this.isGone(key)) return this.fail(call, 400, 'Bad Request: message to delete not found');
@@ -311,7 +333,7 @@ export class TelegramStub {
       } as never);
     }
     const result = this.result(method, plain);
-    if (method === 'sendMessage' || method === 'sendPoll') {
+    if (method === 'sendMessage' || method === 'sendPoll' || method === 'forwardMessage') {
       call.messageId = (result as { message_id: number }).message_id;
       if (this.clock !== null) this.sentAt.set(`${plain.chat_id as number}:${call.messageId}`, this.clock().getTime());
     }
@@ -413,6 +435,11 @@ export class TelegramStub {
         const file = this.files.get(id);
         if (!file) return { file_id: id, file_unique_id: id };
         return { file_id: id, file_unique_id: id, file_size: file.reportedSize ?? file.bytes.byteLength, file_path: `files/${id}` };
+      }
+      case 'forwardMessage': {
+        this.world.nextMessageId += 1;
+        const { chat: _chat, from, message_id: _id, reply_to_message: _reply, message_thread_id: _thread, ...content } = this.held.get(`${payload.from_chat_id as number}:${payload.message_id as number}`)!;
+        return { ...content, message_id: this.world.nextMessageId, date: 0, chat, from: BOT_INFO, forward_origin: { type: 'user', sender_user: from, date: 0 } };
       }
       case 'getMyCommands':
         return this.commands[scopeKey(payload.scope)] ?? [];

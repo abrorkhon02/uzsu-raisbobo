@@ -62,8 +62,8 @@ const GROUP_TITLES: Record<GuideTier, Record<GuideGroup, string>> = {
   },
 };
 
-/** The guide is built without the idea inbox and the details form: their tools have no line. */
-export const GUIDE_LINES: Record<Exclude<ToolName, 'propose_idea' | 'open_my_details' | 'list_missing_details'>, GuideLine> = {
+/** The guide is built without the idea inbox and the details form: their tools have no line. open_chat_file has none either: the introduction is full. */
+export const GUIDE_LINES: Record<Exclude<ToolName, 'propose_idea' | 'open_my_details' | 'list_missing_details' | 'open_chat_file'>, GuideLine> = {
   list_issues: { group: 'linear', ability: 'Tasks and deadlines for you, a person or a team', example: 'What is due this week for me?' },
   get_issue: { group: 'linear', ability: 'One issue in full', example: 'What is the status of OPS-12?' },
   list_teams: { group: 'linear', ability: 'The Linear teams', example: 'Which teams do we have?' },
@@ -91,7 +91,6 @@ export const GUIDE_LINES: Record<Exclude<ToolName, 'propose_idea' | 'open_my_det
   search_mail: { group: 'mail', ability: 'Search the mailboxes you may read', example: 'Find the latest mail from the university about the room booking.' },
   get_mail: { group: 'mail', ability: 'Read one mail in full', example: 'Open that mail and tell me what they ask for.' },
   search_chat_memory: { group: 'memory', ability: `Recall the chats I am in, up to ${MEMORY_DAYS} days back`, example: 'What did we decide on the venue?' },
-  open_chat_file: { group: 'memory', ability: 'Open a photo or document posted in a chat you may read, in our private chat', example: 'Find the budget PDF from the events chat and summarise it.' },
   ask_chat_history: { group: 'memory', ability: 'Catch up on this chat before answering', example: 'What was asked here yesterday?' },
   summarize_chat: { group: 'memory', ability: 'Summarise another UzSU chat you may read', example: 'What happened in DE Infocom lately?' },
   forget_message: { group: 'memory', ability: 'Forget a message of yours, the one you reply to', example: 'Forget this.' },
@@ -154,6 +153,8 @@ export function guideLines(tier: GuideTier, config: GuideConfig): GuideLine[] {
   for (const name of offeredToolNames(tier, config)) {
     // The model calls it unprompted; the introduction does not list it.
     if (name === 'propose_idea' || name === 'open_my_details' || name === 'list_missing_details') continue;
+    // The introduction is at the length of one message.
+    if (name === 'open_chat_file') continue;
     if (name === 'search_knowledge' && !config.notion) {
       lines.push(SAVED_FACTS_LINE);
       continue;

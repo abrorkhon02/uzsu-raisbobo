@@ -86,7 +86,7 @@ describe('member tool boundary (invariant 2)', () => {
     expect(h.tg.textsTo(TG.member.id)).toEqual(['Done.']);
   });
 
-  it('sends the default model, max_tokens 400, the saved-fact search and the two member memory tools while Notion is off', async () => {
+  it('sends the default model, max_tokens 400, the saved-fact search and the member memory tools while Notion is off', async () => {
     const h = await memberHarness();
     h.model.script(text('Short answer.'));
 
@@ -94,7 +94,7 @@ describe('member tool boundary (invariant 2)', () => {
 
     const request = h.model.requests[0]!;
     expect(request.max_tokens).toBe(400);
-    expect(((request.tools ?? []) as { name: string }[]).map((entry) => entry.name)).toEqual(['search_knowledge', 'search_chat_memory', 'ask_chat_history', 'summarize_chat', 'forget_message', 'set_reminder', 'list_reminders', 'cancel_reminder', 'propose_idea', 'whats_new', 'read_google_file']);
+    expect(((request.tools ?? []) as { name: string }[]).map((entry) => entry.name)).toEqual(['search_knowledge', 'search_chat_memory', 'open_chat_file', 'ask_chat_history', 'summarize_chat', 'forget_message', 'set_reminder', 'list_reminders', 'cancel_reminder', 'propose_idea', 'whats_new', 'read_google_file']);
     expect(request.model).not.toBe('');
     const exec = await memberHarness();
     exec.model.script(text('Full answer.'));
@@ -348,7 +348,7 @@ describe('in-chat access and officers', () => {
 
     expect(h.tg.textsTo(DE_MEMBERS)).toEqual(['Group member answer.']);
     expect(h.model.requests).toHaveLength(1);
-    expect(toolNames(h, 0)).toEqual(['search_knowledge', 'search_chat_memory', 'ask_chat_history', 'summarize_chat', 'forget_message', 'set_reminder', 'list_reminders', 'cancel_reminder', 'propose_idea', 'whats_new', 'read_google_file']);
+    expect(toolNames(h, 0)).toEqual(['search_knowledge', 'search_chat_memory', 'open_chat_file', 'ask_chat_history', 'summarize_chat', 'forget_message', 'set_reminder', 'list_reminders', 'cancel_reminder', 'propose_idea', 'whats_new', 'read_google_file']);
     expect(h.model.requests[0]!.max_tokens).toBe(400);
     expect(await h.store.memberRequestsUsed(TG.member.id, '2026-11-08')).toBe(1);
   });
@@ -383,7 +383,7 @@ describe('in-chat access and officers', () => {
 
     await h.send(groupText(TG.member, GROUP_ID, `${BOT_MENTION} what teams are there?`));
 
-    expect(toolNames(h, 0)).toEqual(['search_knowledge', 'search_chat_memory', 'ask_chat_history', 'summarize_chat', 'forget_message', 'set_reminder', 'list_reminders', 'cancel_reminder', 'propose_idea', 'whats_new', 'read_google_file']);
+    expect(toolNames(h, 0)).toEqual(['search_knowledge', 'search_chat_memory', 'open_chat_file', 'ask_chat_history', 'summarize_chat', 'forget_message', 'set_reminder', 'list_reminders', 'cancel_reminder', 'propose_idea', 'whats_new', 'read_google_file']);
     expect((h.model.requests[0]!.tools ?? []).some((entry) => (entry as { type?: string }).type === 'web_search_20250305')).toBe(false);
     expect(JSON.stringify(h.model.requests[0]!.system)).toContain('tell them to ask leadership to link their Linear account');
     const results = h.model.toolResults(1);
@@ -408,7 +408,7 @@ describe('in-chat access and officers', () => {
     expect(names).not.toContain('get_issue');
     expect(names).not.toContain('list_teams');
     expect(names).not.toContain('list_people');
-    expect(names).toEqual(['search_knowledge', 'search_chat_memory', 'ask_chat_history', 'summarize_chat', 'forget_message', 'set_reminder', 'list_reminders', 'cancel_reminder', 'propose_idea', 'whats_new', 'read_google_file']);
+    expect(names).toEqual(['search_knowledge', 'search_chat_memory', 'open_chat_file', 'ask_chat_history', 'summarize_chat', 'forget_message', 'set_reminder', 'list_reminders', 'cancel_reminder', 'propose_idea', 'whats_new', 'read_google_file']);
   });
 
   it('answers nothing for a message in a chat the register does not list', async () => {
