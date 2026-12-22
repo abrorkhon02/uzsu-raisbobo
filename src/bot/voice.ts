@@ -2,10 +2,11 @@ import type { Api } from 'grammy';
 import type { Message } from 'grammy/types';
 import { line } from '../copy';
 import { MAX_MESSAGE_CHARS } from '../assistant';
+import { berlinDate, type Clock } from '../clock';
 import { logError, type Logger } from '../logger';
-import { MAX_VIDEO_BYTES, MAX_VOICE_BYTES, MAX_VOICE_SECONDS, STT_MODEL, SttIndeterminate, sttCostMicroUsd, voiceReservationSeconds, type Transcriber, type Transcript } from '../model/transcribe';
+import { MAX_VIDEO_BYTES, MAX_VOICE_BYTES, MAX_VOICE_SECONDS, MEMBER_VOICE_PER_DAY, STT_MODEL, SttIndeterminate, sttCostMicroUsd, voiceReservationSeconds, type Audio, type Transcriber, type Transcript } from '../model/transcribe';
 import type { SpendLedger } from '../model/spend';
-import type { MemberRequestOutcome, SpendPool } from '../store/types';
+import type { MemberRequestOutcome, SpendPool, Store } from '../store/types';
 import { truncate, type Pick as PickLine } from '../text';
 import { DownloadTooLarge, isForwarded, isUploadedVideo, type FileFetcher } from './attachments';
 
@@ -95,87 +96,97 @@ export interface VoiceGate {
   take(): Promise<boolean>;
 }
 
-export interface VoiceDeps {
-  api: Pick<Api, 'getFile'>;
-  fetchFile: FileFetcher;
+/** Whose recording it is: the spend pool that pays, and a member's caps. */
+export interface VoiceAsker {
+  pool: SpendPool;
+  userId: number;
+  gate?: VoiceGate;
+}
+
+/** What a transcription needs, wherever the recording comes from. */
+export interface HearDeps {
   /** Absent without an ElevenLabs key. */
-  transcribe: Transcriber | undefined;
+  transcribe?: Transcriber | undefined;
   spend: SpendLedger;
   logger: Logger;
+}
+
+export interface VoiceDeps extends HearDeps {
+  api: Pick<Api, 'getFile'>;
+  fetchFile: FileFetcher;
   pick: PickLine;
 }
+
+/**
+ * Why a recording was not heard: no transcriber, over the size or the length, the member's daily voice cap, the budget
+ * held by calls in flight or spent, no speech in it, or a failure.
+ */
+export type VoiceRefusal = 'off' | 'size' | 'duration' | 'cap' | 'held' | 'spent' | 'empty' | 'failed';
 
 /** The transcript of a recording, or the fixed line to send instead; no model call follows a line. */
 export type Heard = { transcript: string } | { line: string } | { overCap: true };
 
-/**
- * Checks the limits, claims the member's request slot, downloads the
- * recording, has it transcribed and records the cost. Everything that can be
- * refused is refused before the download. The size cap is hard; the length is
- * Telegram's declared duration, reserved as declared (300 seconds when none). `overCap` means the
- * request slot was refused: the turn goes on to its answer, which sends the
- * cap line (or nothing) without a model call. Logs carry the event, seconds,
- * bytes and the keyterm count only, never audio or text.
- */
-export async function hearVoice(
-  candidate: VoiceCandidate,
-  who: { pool: SpendPool; userId: number; gate?: VoiceGate },
-  deps: VoiceDeps,
-): Promise<Heard> {
-  const { logger, pick, transcribe, spend } = deps;
-  if (transcribe === undefined) return { line: line('voiceOff', pick) };
-  const refused = (reason: 'duration' | 'size' | 'cap', extra: Record<string, number>): Heard => {
-    logger.info({ event: 'voice_refused', reason, ...extra }, 'voice refused');
-    return { line: line(reason === 'cap' ? 'voiceCapped' : candidate.kind === 'video' ? (reason === 'duration' ? 'videoTooLong' : 'videoTooBig') : reason === 'duration' ? 'voiceTooLong' : 'voiceTooBig', pick) };
+/** A member's daily voice cap, over the store, and the caller's claim of the daily request slot. */
+export function memberVoiceGate(deps: { store: Pick<Store, 'memberVoiceUsed' | 'takeMemberVoice'>; clock: Clock }, userId: number, claimRequest: VoiceGate['claimRequest']): VoiceGate {
+  const day = (): string => berlinDate(deps.clock());
+  return {
+    claimRequest,
+    capped: async () => (await deps.store.memberVoiceUsed(userId, day())) >= MEMBER_VOICE_PER_DAY,
+    take: () => deps.store.takeMemberVoice(userId, day(), MEMBER_VOICE_PER_DAY),
   };
-  const seconds = voiceReservationSeconds(candidate.duration);
-  const limit = candidate.maxBytes;
-  if (candidate.size !== undefined && candidate.size > limit) return refused('size', { bytes: candidate.size });
-  if (seconds > MAX_VOICE_SECONDS) return refused('duration', { seconds });
-  if (who.gate !== undefined && (await peekCapped(who.gate, logger))) return refused('cap', { seconds });
+}
 
-  if (who.gate !== undefined) {
-    let claimed: MemberRequestOutcome | 'failed';
-    try {
-      claimed = await who.gate.claimRequest();
-    } catch (error) {
-      logError(logger, error, 'member_cap_failed');
-      claimed = 'failed';
-    }
-    if (claimed !== 'counted') return { overCap: true };
-  }
+function refuse(logger: Logger, reason: 'duration' | 'size' | 'cap', extra: Record<string, number>): VoiceRefusal {
+  logger.info({ event: 'voice_refused', reason, ...extra }, 'voice refused');
+  return reason;
+}
 
-  let bytes: Uint8Array;
+/** Refuses what can be refused before a recording is fetched, counting nothing; null when it may go on. `bytes` and `seconds` are what is declared. */
+export async function precheckVoice(recording: { bytes: number | undefined; maxBytes: number; seconds: number }, gate: VoiceGate | undefined, deps: HearDeps): Promise<VoiceRefusal | null> {
+  const { bytes, maxBytes, seconds } = recording;
+  if (deps.transcribe === undefined) return 'off';
+  if (bytes !== undefined && bytes > maxBytes) return refuse(deps.logger, 'size', { bytes });
+  if (seconds > MAX_VOICE_SECONDS) return refuse(deps.logger, 'duration', { seconds });
+  if (gate !== undefined && (await peekCapped(gate, deps.logger))) return refuse(deps.logger, 'cap', { seconds });
+  return null;
+}
+
+/** Claims the turn's request slot; `counted` for someone without a cap. A store failure is `failed`, never a free turn. */
+export async function claimVoiceSlot(gate: VoiceGate | undefined, logger: Logger): Promise<MemberRequestOutcome | 'failed'> {
+  if (gate === undefined) return 'counted';
   try {
-    const info = await deps.api.getFile(candidate.fileId);
-    if (info.file_size !== undefined && info.file_size > limit) return refused('size', { bytes: info.file_size });
-    if (info.file_path === undefined) throw new Error('getFile returned no path');
-    bytes = await deps.fetchFile(info.file_path, limit);
+    return await gate.claimRequest();
   } catch (error) {
-    if (error instanceof DownloadTooLarge) return refused('size', { bytes: limit + 1 });
-    logError(logger, error, 'voice_download_failed');
-    return { line: line('voiceFailed', pick) };
+    logError(logger, error, 'member_cap_failed');
+    return 'failed';
   }
-  if (bytes.byteLength > limit) return refused('size', { bytes: bytes.byteLength });
-  if (bytes.byteLength === 0) return { line: line('voiceFailed', pick) };
+}
 
+/**
+ * Has a recording transcribed, whose request slot is already claimed: counts it against the member's voice cap,
+ * reserves the cost of `seconds` and books the cost of the length the transcriber reports. With `strictLength` a
+ * reported length over the limit is refused after it is booked, for a recording whose length nobody declared. Logs
+ * carry the event, seconds, bytes and the keyterm count only, never audio or text.
+ */
+export async function hearAudio(audio: Audio, seconds: number, who: VoiceAsker, deps: HearDeps, options: { strictLength?: boolean } = {}): Promise<{ transcript: string } | { refused: VoiceRefusal }> {
+  const { logger, spend, transcribe } = deps;
+  if (transcribe === undefined) return { refused: 'off' };
   if (who.gate !== undefined) {
     let taken: boolean;
     try {
       taken = await who.gate.take();
     } catch (error) {
       logError(logger, error, 'voice_cap_failed');
-      return { line: line('voiceFailed', pick) };
+      return { refused: 'failed' };
     }
-    if (!taken) return refused('cap', { seconds });
+    if (!taken) return { refused: refuse(logger, 'cap', { seconds }) };
   }
 
   const withKeyterms = (transcribe.keytermCount ?? 0) > 0;
   const maxCost = sttCostMicroUsd(seconds, withKeyterms);
-  if (!(await spend.flush(who.pool))) return { line: line('voiceFailed', pick) };
+  if (!(await spend.flush(who.pool))) return { refused: 'failed' };
   const reservation = await spend.reserve(who.pool, maxCost);
-  if (reservation === 'held') return { line: line('budgetHeld', pick) };
-  if (reservation === 'spent') return { line: line(who.pool === 'member' ? 'memberBudgetReached' : 'budgetReached', pick) };
+  if (reservation === 'held' || reservation === 'spent') return { refused: reservation };
   const book = (costMicroUsd: number): Promise<boolean> =>
     spend.record({
       at: reservation.at,
@@ -188,24 +199,84 @@ export async function hearVoice(
       cacheReadTokens: 0,
       costMicroUsd,
     });
+  const size = audio.bytes.byteLength;
   let heard: Transcript;
   try {
-    heard = await transcribe({ bytes, filename: candidate.filename, mimeType: candidate.mimeType });
+    heard = await transcribe(audio);
   } catch (error) {
     // The call may have been billed without an answer: book the whole reservation rather than nothing.
     if (error instanceof SttIndeterminate) await book(sttCostMicroUsd(seconds, error.keytermsSent));
     reservation.release();
     logError(logger, error, 'voice_transcribe_failed');
-    return { line: line('voiceFailed', pick) };
+    return { refused: 'failed' };
   }
   // The audio is billed once it was read, whatever the text turned out to be: by the length the API reports, else by the bound.
   // The price is the one of the request that was read, as that call reports it.
   await book(sttCostMicroUsd(heard.seconds ?? seconds, heard.withKeyterms === true));
   reservation.release();
-  logger.info({ event: 'voice_read', seconds: heard.seconds ?? seconds, bytes: bytes.byteLength, keyterms: heard.keytermCount ?? 0 }, 'voice read');
+  logger.info({ event: 'voice_read', seconds: heard.seconds ?? seconds, bytes: size, keyterms: heard.keytermCount ?? 0 }, 'voice read');
+  if (options.strictLength === true && heard.seconds !== undefined && heard.seconds > MAX_VOICE_SECONDS) return { refused: refuse(logger, 'duration', { seconds: heard.seconds }) };
   const transcript = heard.text.trim();
-  if (transcript === '') return { line: line('voiceEmpty', pick) };
+  if (transcript === '') return { refused: 'empty' };
   return { transcript: truncate(transcript, MAX_MESSAGE_CHARS) };
+}
+
+/** The fixed line the private chat and the groups send for a recording that was not heard. */
+function refusalLine(refusal: VoiceRefusal, kind: VoiceCandidate['kind'], pool: SpendPool, pick: PickLine): string {
+  switch (refusal) {
+    case 'off':
+      return line('voiceOff', pick);
+    case 'size':
+      return line(kind === 'video' ? 'videoTooBig' : 'voiceTooBig', pick);
+    case 'duration':
+      return line(kind === 'video' ? 'videoTooLong' : 'voiceTooLong', pick);
+    case 'cap':
+      return line('voiceCapped', pick);
+    case 'held':
+      return line('budgetHeld', pick);
+    case 'spent':
+      return line(pool === 'member' ? 'memberBudgetReached' : 'budgetReached', pick);
+    case 'empty':
+      return line('voiceEmpty', pick);
+    case 'failed':
+      return line('voiceFailed', pick);
+  }
+}
+
+/**
+ * Hears a recording Telegram holds: checks the limits, claims the member's
+ * request slot, downloads the recording and has it transcribed. Everything
+ * that can be refused is refused before the download. The size cap is hard;
+ * the length is Telegram's declared duration, reserved as declared (300
+ * seconds when none). `overCap` means the request slot was refused: the turn
+ * goes on to its answer, which sends the cap line (or nothing) without a
+ * model call.
+ */
+export async function hearVoice(candidate: VoiceCandidate, who: VoiceAsker, deps: VoiceDeps): Promise<Heard> {
+  const { logger } = deps;
+  const refused = (refusal: VoiceRefusal): Heard => ({ line: refusalLine(refusal, candidate.kind, who.pool, deps.pick) });
+  const seconds = voiceReservationSeconds(candidate.duration);
+  const limit = candidate.maxBytes;
+  const early = await precheckVoice({ bytes: candidate.size, maxBytes: limit, seconds }, who.gate, deps);
+  if (early !== null) return refused(early);
+  if ((await claimVoiceSlot(who.gate, logger)) !== 'counted') return { overCap: true };
+
+  let bytes: Uint8Array;
+  try {
+    const info = await deps.api.getFile(candidate.fileId);
+    if (info.file_size !== undefined && info.file_size > limit) return refused(refuse(logger, 'size', { bytes: info.file_size }));
+    if (info.file_path === undefined) throw new Error('getFile returned no path');
+    bytes = await deps.fetchFile(info.file_path, limit);
+  } catch (error) {
+    if (error instanceof DownloadTooLarge) return refused(refuse(logger, 'size', { bytes: limit + 1 }));
+    logError(logger, error, 'voice_download_failed');
+    return refused('failed');
+  }
+  if (bytes.byteLength > limit) return refused(refuse(logger, 'size', { bytes: bytes.byteLength }));
+  if (bytes.byteLength === 0) return refused('failed');
+
+  const heard = await hearAudio({ bytes, filename: candidate.filename, mimeType: candidate.mimeType }, seconds, who, deps);
+  return 'refused' in heard ? refused(heard.refused) : heard;
 }
 
 /** A store failure says no, and the counted take decides. */

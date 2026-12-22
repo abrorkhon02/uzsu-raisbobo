@@ -328,14 +328,14 @@ server {
         proxy_pass http://127.0.0.1:3390;
         proxy_read_timeout 120s;
     }
-    location = /api/chat/upload {
+    location ~ ^/api/chat/(upload|voice)$ {
         limit_except POST { deny all; }
         client_max_body_size 21m;
         proxy_request_buffering off;
         proxy_http_version 1.1;
         client_body_timeout 60s;
         proxy_send_timeout 60s;
-        proxy_read_timeout 60s;
+        proxy_read_timeout 150s;
         proxy_pass http://127.0.0.1:3390;
     }
     location /api/details/ {
@@ -361,7 +361,7 @@ server {
 }
 ```
 
-The answer pages, the Mini App chat and the details form post their Telegram sign-in to `/api/answers/`, `/api/chat/` and `/api/details/`; nothing else accepts a POST. `/api/chat/send` waits for the model, so it alone gets 120 seconds. `/api/chat/upload` takes one file of up to 20 MB, so it alone gets a larger body limit; unbuffered, the bot refuses a file on its headers before the file has arrived and nginx writes no copy to disk. The 60 seconds are the longest pause between two reads, for a phone on a slow connection; the bot ends an upload after five minutes in all. Waiting files hold at most 80 MB; when all of it is asked about at once, the base64 copies and request bodies for the model bring the estimated peak to 400 to 500 MB (not measured), which the server must have free. The bot keys its request limit on `X-Real-IP`, which nginx sets from the connecting address and overwrites whatever the client sent.
+The answer pages, the Mini App chat and the details form post their Telegram sign-in to `/api/answers/`, `/api/chat/` and `/api/details/`; nothing else accepts a POST. `/api/chat/send` waits for the model, so it alone gets 120 seconds. `/api/chat/upload` takes one file of up to 20 MB and `/api/chat/voice` one recording of up to 6 MB, so these two alone share a block with a larger body limit; unbuffered, the bot refuses a file or a recording on its headers before it has arrived and nginx writes no copy to disk. The 60 seconds of `client_body_timeout` and `proxy_send_timeout` are the longest pause between two reads, for a phone on a slow connection; the bot ends an upload after five minutes in all. `proxy_read_timeout` is 150 seconds because `/api/chat/voice` answers only after the transcription, which has a 60 second timeout and may be repeated once without keyterms. Waiting files hold at most 80 MB; when all of it is asked about at once, the base64 copies and request bodies for the model bring the estimated peak to 400 to 500 MB. Eight recordings of 6 MB may be heard at the same time: 48 MB as received and up to two copies of each on the way to ElevenLabs add about 150 MB, for an estimated peak of 550 to 650 MB (not measured), which the server must have free. The bot keys its request limit on `X-Real-IP`, which nginx sets from the connecting address and overwrites whatever the client sent.
 
 ### Mini App registration
 
@@ -443,10 +443,16 @@ Then restart (section 3) and check that the request reaches the bot. The answer 
 curl -si -X POST -H 'content-type: application/json' -d '{}' https://rais.studentsunion.uz/api/details/get
 ```
 
-Before the restart of a release that brings files in the web chat, nginx must have the `location = /api/chat/upload` block of the same section. Without it every file over 16 KB is refused by nginx with an HTML `413`. After the reload and the restart, this answers the API's JSON `403`:
+Before the restart of a release that brings files in the web chat, nginx must have the `location ~ ^/api/chat/(upload|voice)$` block of the same section. Without it every file over 16 KB is refused by nginx with an HTML `413`. After the reload and the restart, this answers the API's JSON `403`:
 
 ```sh
 head -c 100000 /dev/zero | curl -si -X POST -H 'content-type: application/octet-stream' --data-binary @- https://rais.studentsunion.uz/api/chat/upload
+```
+
+A release that brings voice messages in the web chat needs that block too: without `voice` in it, every recording over 16 KB is refused with the same HTML `413`, and a slow transcription ends after 20 seconds with a `504`. This answers the API's JSON `403` as well:
+
+```sh
+head -c 100000 /dev/zero | curl -si -X POST -H 'content-type: application/octet-stream' --data-binary @- https://rais.studentsunion.uz/api/chat/voice
 ```
 
 `npm ci` keeps the dev dependencies, because the build needs TypeScript and `migrate deploy` needs the Prisma CLI.

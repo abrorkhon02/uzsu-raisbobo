@@ -10,7 +10,7 @@ import type { Person } from '../people';
 import { safeUrl } from '../reminders/html';
 import type { AnswerRank, ChatReplyRef, MemberRequestOutcome, PageTier } from '../store/types';
 import { closePings, newTurnPings, type TurnFacts } from '../tools/runner';
-import { attachUpload, cutNotes, leftOutLine, pagesRefusal, uploadMarker, uploadNotes, type FileRefusal, type UploadedFile } from './attachments';
+import { attachUpload, cutNotes, leftOutLine, pagesRefusal, uploadMarker, uploadNotes, VOICE_MARKER, type FileRefusal, type UploadedFile } from './attachments';
 import { keepAnswer, type KeepInput, type KeptAnswer } from './keepAnswer';
 import type { LiveStatusHandle } from './liveStatus';
 import type { MessageHandlerOptions } from './messages';
@@ -32,7 +32,7 @@ export async function askAssistant(deps: Pick<MessageHandlerOptions, 'assistant'
   }
 }
 
-export type AnswerTurnDeps = Pick<MessageHandlerOptions, 'access' | 'details' | 'assistant' | 'lock' | 'logger' | 'store' | 'memory' | 'clock' | 'linkTargets' | 'memberVisible' | 'pages'> & {
+export type AnswerTurnDeps = Pick<MessageHandlerOptions, 'access' | 'details' | 'assistant' | 'lock' | 'logger' | 'store' | 'memory' | 'clock' | 'linkTargets' | 'memberVisible' | 'pages' | 'spend' | 'transcribe'> & {
   /** The bot's own username, once known: t.me links to it stay clickable, as in the chat. */
   botUsername?: () => string | undefined;
 };
@@ -43,6 +43,14 @@ export type AnswerTurnDeps = Pick<MessageHandlerOptions, 'access' | 'details' | 
  */
 export interface SlotClaim {
   counted: boolean;
+}
+
+/** Takes a member's request slot of the day, leaving the chat's over-cap notice unused, unless `claim` already holds it. */
+export async function takeSlot(assistant: Pick<AnswerTurnDeps['assistant'], 'claimMemberRequest'>, userId: number, claim: SlotClaim | undefined): Promise<MemberRequestOutcome | 'failed'> {
+  if (claim?.counted === true) return 'counted';
+  const outcome = await assistant.claimMemberRequest(userId, { quiet: true });
+  if (outcome === 'counted' && claim !== undefined) claim.counted = true;
+  return outcome;
 }
 
 /** The earlier answer page a follow-up question continues: quoted to the model as context and the floor of the answer's rank. */
@@ -62,8 +70,10 @@ export interface FollowUpContext {
 export interface AnswerTurnInput {
   userId: number;
   senderName: string;
-  /** The typed text; may be empty when there are files. */
+  /** The person's own words: the typed text, which may be empty when there are files, or with `voice` the transcript of their recording. */
   text: string;
+  /** `text` was spoken: it is stored behind the marker of a voice message, as in the private chat, and is otherwise treated as typed. */
+  voice?: true;
   /** The files of the question, in order, already checked one by one; never together with a follow-up. */
   files?: readonly UploadedFile[];
   live?: LiveStatusHandle;
@@ -184,14 +194,10 @@ async function runTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: Path,
   // store failure is a failed turn, never a free one.
   let slot: MemberRequestOutcome | undefined;
   if (path.tier === 'member') {
-    if (input.claim?.counted === true) slot = 'counted';
-    else {
-      const claimed = await deps.assistant.claimMemberRequest(userId, { quiet: true });
-      if (claimed === 'failed') return { kind: 'failed', rank, error: new Error('member request slot could not be claimed') };
-      if (claimed !== 'counted') return { kind: 'limit', rank };
-      if (input.claim !== undefined) input.claim.counted = true;
-      slot = claimed;
-    }
+    const claimed = await takeSlot(deps.assistant, userId, input.claim);
+    if (claimed === 'failed') return { kind: 'failed', rank, error: new Error('member request slot could not be claimed') };
+    if (claimed !== 'counted') return { kind: 'limit', rank };
+    slot = claimed;
   }
   const questionId = await store.allocateChatMessageId(userId);
   const askedAt = clock();
@@ -206,7 +212,7 @@ async function runTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: Path,
       senderName,
       chatTitle: null,
       date: askedAt,
-      text: [...files.map(uploadMarker), ...(text === '' ? [] : [text])].join('\n'),
+      text: [...files.map(uploadMarker), ...(text === '' ? [] : [input.voice === true ? `${VOICE_MARKER} ${text}` : text])].join('\n'),
       ...(input.reply === undefined ? {} : { reply: input.reply }),
       // The quote's rank is the asker's own at send time, never the client's word: history hides it from anyone below.
       ...(input.reply?.quote === undefined ? {} : { quoteRank: pathRank(path) }),

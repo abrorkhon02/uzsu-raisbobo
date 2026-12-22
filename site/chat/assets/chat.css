@@ -289,6 +289,50 @@ p.note{position:absolute;z-index:6;left:0;right:0;bottom:100%;margin-inline:auto
 .note svg{flex:none}
 .note.ok svg{color:var(--accent)}
 
+/* Voice: the microphone stands where send stands, and the recording pill takes the composer's place at the same height */
+.pill[hidden]{display:none}
+.pill>.mic{position:absolute;right:6px;bottom:6px}
+.pill>.mic[hidden]{display:none}
+/* A tap leaves the focus on the microphone; the composer is ringed for the keyboard only. */
+.pill:has(>.mic:focus:not(:focus-visible)){box-shadow:inset 0 0 0 1px var(--edge)}
+.pill.rec{align-items:center}
+.pill.rec:focus-within{box-shadow:inset 0 0 0 1px var(--edge)}
+.pill.rec .go:disabled{opacity:.4;cursor:default;transform:none}
+.rtime{flex:none;display:inline-flex;align-items:center;gap:6px;padding-left:2px;color:var(--text);font:500 15px/20px var(--sans);font-variant-numeric:tabular-nums}
+.rdot{display:block;width:8px;height:8px;border-radius:50%;background:var(--danger);animation:rdot 1s ease-in-out infinite}
+.stopped .rdot{animation:none}
+@keyframes rdot{0%,100%{opacity:.45}50%{opacity:1}}
+.rwave{flex:1;min-width:0;display:flex;align-items:center;justify-content:space-between;gap:2px;height:32px;padding-inline:var(--s2);overflow:hidden}
+.rwave i{flex:0 1 3px;min-width:2px;height:8px;border-radius:2px;background:color-mix(in srgb,var(--text) 62%,var(--surface))}
+.me.voice{width:286px;max-width:82%;padding:8px 14px 8px 8px}
+.mrow>.me.voice{max-width:100%}
+.fl .me.voice{max-width:calc(100% - 28px)}
+.me.voice.stored{width:fit-content}
+.me.voice>p{padding:6px 6px 2px 8px}
+.vrow{display:flex;align-items:center;gap:10px;min-width:0;min-height:40px}
+.play,.vmark{display:grid;place-items:center;flex:none;width:40px;height:40px;border-radius:50%;background:var(--me-tile);color:var(--me-tile-ink)}
+.play{position:relative;padding:0;border:0;cursor:pointer;transition:transform .12s ease-out}
+.play::after{content:"";position:absolute;inset:-2px}
+.play:active{transform:scale(.97)}
+.ui .play:focus-visible,.ui .vw:focus-visible{outline:2px solid #fff;outline-offset:2px}
+.vw{flex:1;min-width:0;display:flex;align-items:center;justify-content:space-between;gap:2px;height:28px;border-radius:4px;cursor:pointer}
+.vw i{flex:0 1 3px;min-width:1px;border-radius:2px;background:var(--you-ink);opacity:.92}
+.vw i.b1{height:8px}
+.vw i.b2{height:12px}
+.vw i.b3{height:16px}
+.vw i.b4{height:20px}
+.vw i.b5{height:24px}
+.vw i.b6{height:28px}
+.vw.on i{opacity:.45}
+.vw.on i.p{opacity:1}
+.vd{flex:none;font:500 14px/20px var(--sans);font-variant-numeric:tabular-nums}
+.vname{padding-right:6px;font:500 15px/20px var(--sans)}
+.tr{align-self:flex-end;max-width:84%;color:var(--muted);font:400 14px/20px var(--sans);text-align:right;text-wrap:pretty}
+.tr-l{font-weight:600}
+.msgs>.me+.tr,.msgs>.mrow+.tr{margin-top:8px}
+.msgs>.rxs+.tr{margin-top:6px}
+.msgs>.tr+*{margin-top:24px}
+
 /* Failed send: the bubble stays; a quiet icon beside it and a retry box under it */
 .mw{align-self:flex-end;max-width:100%;display:flex;flex-direction:column;align-items:flex-end;gap:var(--s1)}
 .fl{display:flex;align-items:center;gap:var(--s2);max-width:100%}
@@ -423,6 +467,9 @@ p.note{position:absolute;z-index:6;left:0;right:0;bottom:100%;margin-inline:auto
 @keyframes spin{to{transform:rotate(360deg)}}
 
 @media (prefers-reduced-motion:reduce){
+  .rdot{animation:none}
+  .play{transition:none}
+  .play:active{transform:none}
   .me.enter,.ai.enter{animation:msgFade .12s linear both}
   .ts.enter{animation:msgFade .12s linear backwards}
   .ai.rv .w,.ai.rv .rb{animation:none}

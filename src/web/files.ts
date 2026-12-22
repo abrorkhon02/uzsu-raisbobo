@@ -4,6 +4,7 @@ import { checkFile, claimOf, fileLabel, maxFileBytes, uploadedFile, type Checked
 import { BURST_MAX_FILES } from '../bot/bursts';
 import { refusedByName } from '../files';
 import { imageTypeOf, MAX_IMAGE_BYTES, MAX_PDF_BYTES, MAX_TURN_BYTES } from '../model/files';
+import { readBody } from './rawBody';
 
 /** How long an uploaded file waits for its question. */
 export const WAIT_MS = 10 * 60 * 1000;
@@ -230,7 +231,9 @@ async function admitUpload(deps: UploadDeps, userId: number, input: UploadInput,
   const noRoom = deps.waiting.reserve(upload, length);
   if (noRoom === 'busy') return { kind: 'busy' };
   if (noRoom !== null) return { kind: 'file_refused', refusal: noRoom };
-  const bytes = await readFile(input.body, length, signal);
+  // An image over its limit is refused on its first bytes.
+  const largeImage = (head: Buffer): FileRefusal | null => (length > MAX_IMAGE_BYTES && imageTypeOf(head) !== null ? { reason: 'size', limit: maxFileBytes('image'), bytes: length } : null);
+  const bytes = await readBody(input.body, length, largeImage, signal);
   if (signal.aborted) return { kind: 'files_gone' };
   if (bytes === null) return { kind: 'bad_request', status: 400 };
   if ('reason' in bytes) return { kind: 'file_refused', refusal: bytes };
@@ -256,45 +259,4 @@ function decodedName(header: string | undefined): string | null {
   } catch {
     return null;
   }
-}
-
-/** Bytes enough to recognise an image. */
-const IMAGE_HEAD_BYTES = 12;
-
-/**
- * Reads exactly `length` bytes into one buffer, so no second copy is made. Null when the body breaks off or the signal
- * aborts; the size refusal as soon as the first bytes show an image and the length is over an image's limit. Node's
- * HTTP parser never hands over more than the declared length. The stream itself is left open: destroying it would close
- * the connection before the answer. Every listener goes at the end, since each keeps the buffer in memory while the
- * rest of a refused body is still arriving.
- */
-function readFile(body: Readable, length: number, signal: AbortSignal): Promise<Buffer | FileRefusal | null> {
-  return new Promise((resolve) => {
-    if (body.destroyed) return resolve(null);
-    const bytes = Buffer.allocUnsafeSlow(length);
-    let size = 0;
-    const settle = (result: Buffer | FileRefusal | null): void => {
-      body.off('data', take);
-      body.off('end', ended);
-      body.off('error', broken);
-      body.off('close', broken);
-      signal.removeEventListener('abort', broken);
-      resolve(result);
-    };
-    const ended = (): void => settle(size === length ? bytes : null);
-    const broken = (): void => settle(null);
-    const take = (chunk: Buffer): void => {
-      const before = size;
-      size += chunk.length;
-      chunk.copy(bytes, before);
-      if (length > MAX_IMAGE_BYTES && before < IMAGE_HEAD_BYTES && size >= IMAGE_HEAD_BYTES && imageTypeOf(bytes.subarray(0, IMAGE_HEAD_BYTES)) !== null) {
-        settle({ reason: 'size', limit: maxFileBytes('image'), bytes: length });
-      }
-    };
-    body.on('data', take);
-    body.on('end', ended);
-    body.on('error', broken);
-    body.on('close', broken);
-    signal.addEventListener('abort', broken);
-  });
 }

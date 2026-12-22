@@ -285,6 +285,15 @@ export const PATCH_NOTES: readonly PatchNote[] = [
       'He reads the text only. For charts, pictures and layout, send a PDF.',
     ],
   },
+  {
+    id: '2026-12-22-7',
+    version: '0.24',
+    date: '2026-12-22',
+    title: 'Voice messages in the Rais chat',
+    items: [
+      'Rais now also takes voice messages in the Rais chat. Tap the microphone, speak and send, and the words show under your message.',
+    ],
+  },
 ];
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] as const;

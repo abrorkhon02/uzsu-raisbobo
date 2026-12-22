@@ -12,9 +12,8 @@ const SECOND_PAGE = whatsNewPageFromCallback('wn:2')!;
 const FIRST_HTML = FIRST_PAGE.html;
 const SECOND_HTML = SECOND_PAGE.html;
 const NEWEST_NOTE_HTML = [
-  '<b>Rais 0.23</b> · 22 Dec 2026 · Spreadsheets and documents',
-  '<blockquote expandable>• Rais now also reads spreadsheets, documents, slides and text files, such as XLSX, CSV, DOCX and PPTX. Send one in Telegram or in the Rais chat and ask about it.',
-  '• He reads the text only. For charts, pictures and layout, send a PDF.</blockquote>',
+  '<b>Rais 0.24</b> · 22 Dec 2026 · Voice messages in the Rais chat',
+  '<blockquote expandable>• Rais now also takes voice messages in the Rais chat. Tap the microphone, speak and send, and the words show under your message.</blockquote>',
 ].join('\n');
 
 const VERSION_0_1_HTML = [
@@ -132,10 +131,10 @@ describe('/whatsnew', () => {
     expect(h.tg.messagesTo(DE_MEMBERS)).toHaveLength(1);
     expect(h.tg.message(DE_MEMBERS, messageId).html).toBe(SECOND_HTML);
     expect(h.tg.message(DE_MEMBERS, messageId).html.startsWith(`${HEADER} · 2/5\n\n`)).toBe(true);
-    expect(h.tg.message(DE_MEMBERS, messageId).html).toContain('Rais 0.18');
-    expect(h.tg.message(DE_MEMBERS, messageId).html).toContain('Rais 0.14');
-    expect(h.tg.message(DE_MEMBERS, messageId).html).not.toContain('Rais 0.19');
-    expect(h.tg.message(DE_MEMBERS, messageId).html).not.toContain('Rais 0.13');
+    expect(h.tg.message(DE_MEMBERS, messageId).html).toContain('Rais 0.19');
+    expect(h.tg.message(DE_MEMBERS, messageId).html).toContain('Rais 0.15');
+    expect(h.tg.message(DE_MEMBERS, messageId).html).not.toContain('Rais 0.20');
+    expect(h.tg.message(DE_MEMBERS, messageId).html).not.toContain('Rais 0.14');
     expect(h.tg.message(DE_MEMBERS, messageId).html).not.toContain('Rais 0.9<');
     expect(h.tg.message(DE_MEMBERS, messageId).html).not.toContain('Rais 0.1<');
     expect(buttonsOf(h, DE_MEMBERS, messageId)).toEqual([
@@ -218,9 +217,9 @@ describe('the whats_new tool', () => {
 
     const result = toolResult(h, 1);
     expect(result.isError).toBe(false);
-    expect(result.content).toContain('"version":"0.21","date":"2026-12-22"');
+    expect(result.content).toContain('"version":"0.22","date":"2026-12-22"');
     expect(result.json.notes!.map((note) => note.id)).toEqual(latestNotes(3).map((note) => note.id));
-    expect(result.json.notes!.map((note) => note.version)).toEqual(['0.23', '0.22', '0.21']);
+    expect(result.json.notes!.map((note) => note.version)).toEqual(['0.24', '0.23', '0.22']);
     expect(result.json.notes![0]!.version).toBe(PATCH_NOTES.at(-1)!.version);
     expect(result.json.notes![0]!.date).toBe(PATCH_NOTES.at(-1)!.date);
     expect(result.json.notes![0]).toMatchObject({ title: PATCH_NOTES.at(-1)!.title, items: PATCH_NOTES.at(-1)!.items });
@@ -275,7 +274,7 @@ describe('the whats_new tool', () => {
     expect(offered).toContain('whats_new');
     const result = toolResult(h, 1);
     expect(result.isError).toBe(false);
-    expect(result.content).toContain('"version":"0.21","date":"2026-12-22"');
+    expect(result.content).toContain('"version":"0.22","date":"2026-12-22"');
     expect(result.json.notes!.map((note) => note.id)).toEqual(latestNotes(3).map((note) => note.id));
   });
 });
