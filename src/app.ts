@@ -332,6 +332,7 @@ export function createApp(options: AppOptions): App {
     ...(codeAgent ? { code: codeAgent } : {}),
     groupLinearTeams: (chatId) => register.groups.find((group) => group.chatId === chatId)?.linearTeams ?? null,
     groupCountry: (chatId) => register.groups.find((group) => group.chatId === chatId)?.country ?? null,
+    teamChats: register.groups.filter((group) => group.kind === 'exec').map((group) => group.chatId),
     ...(meetings ? { meetings } : {}),
     ...(options.knowledgeIndex ? { knowledge: options.knowledgeIndex } : {}),
     ...(options.notionSources ? { notionSources: options.notionSources } : {}),
@@ -458,7 +459,14 @@ export function createApp(options: AppOptions): App {
         reminderHour: options.reminders.reminderHour,
         details,
         // Without config/access.json the reminders keep their people.json rules.
-        ...(register.on ? { execGate: (userId: number, chatId: number, options?: { fresh?: boolean }) => access.execStatusIn(userId, chatId, options) } : {}),
+        ...(register.on
+          ? {
+              execGate: async (userId: number, chatId: number, options?: { replay?: boolean }) => {
+                if (options?.replay !== true) return access.execStatusIn(userId, chatId);
+                return (await access.admitTurn(userId, chatId)).kind === 'exec' ? 'allowed' : 'denied';
+              },
+            }
+          : {}),
       })
     : null;
 

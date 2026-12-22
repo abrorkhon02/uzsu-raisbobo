@@ -20,7 +20,7 @@ import { INVITEE_REGISTER_SCAN, attendeeLabels, resolveInvitees, type InviteeRes
 import { applyInvitees, findMeeting, mayManage, MeetingError, shortMeetingId, startProblem, titleProblem, type EventSnapshot, type Meetings } from '../calendar/meetings';
 import type { Mailbox } from '../mail/config';
 import type { MailClient } from '../mail/types';
-import { formsOf, knownPeople, type KnownPerson } from '../details/people';
+import { formsOf, knownPeople, teamMembersOf, type KnownPerson } from '../details/people';
 import { chatRoster, groupsNamedIn, NAMED_CHAT_PROBLEMS, resolveNamedChat, type NamedChatContext } from '../membership/namedChat';
 import { MEMORY_DAYS, MEMORY_MS, type ChatMemory, type RecalledMessage } from '../memory/chatMemory';
 import type { MemoryAsker } from '../memory/memoryAccess';
@@ -458,6 +458,8 @@ export interface ToolRunnerOptions {
   groupLinearTeams?: (chatId: number) => readonly string[] | null;
   /** The branch of a group chat in the access register; null or absent, a name is matched without a branch preference there. */
   groupCountry?: (chatId: number) => 'DE' | 'UK' | null;
+  /** The team groups of the access register; absent, nobody is found by their details form without a register entry. */
+  teamChats?: readonly number[];
   /** Reaches Google for read_google_file; tests pass a fake. Default: the global fetch. */
   googleFetch?: PublicFetch;
   /** Google Calendar meetings; absent while the calendar is off, and then the meeting tools answer that they are off. */
@@ -1216,7 +1218,8 @@ export class ToolRunner {
   /**
    * Register entries matching every filter, or the known members of one chat, shown as they typed themselves into the
    * details form first; the email only in a private chat. A search matches the typed or the register name and position,
-   * and lists the register's own matches first, so typed ones never push them over the limit.
+   * and lists the register's own matches first, so typed ones never push them over the limit. Members of a team group
+   * known by their form alone come last, marked, and not at all under a team or country filter: a form has neither.
    */
   private async findPeople(input: ToolInput<'find_people'>, context: ExecToolContext): Promise<ToolOutcome> {
     const { store } = this.options;
@@ -1260,14 +1263,21 @@ export class ToolRunner {
     const typedIds = [...forms.values()].filter((form) => named(form) || placed(form)).map((form) => form.telegramId);
     const listed = new Set(found.map((person) => person.id));
     const typed = typedIds.length === 0 ? [] : await store.findRegisterPeople({ ...within, telegramIds: typedIds, limit: typedIds.length });
-    const people = knownPeople([...found, ...typed.filter((person) => !listed.has(person.id))], forms).filter((person) => {
+    const known = knownPeople([...found, ...typed.filter((person) => !listed.has(person.id))], forms);
+    const people = known.filter((person) => {
       if (person.entry === null) return false;
       if (listed.has(person.entry.id)) return true;
       if (person.form === null) return false;
       const nameFits = query === undefined || named(person.form) || holds(person.registerName, query) || holds(person.telegramUsername, normalizeUsername(query));
       return nameFits && (role === undefined || placed(person.form) || holds(person.registerRole, role));
     });
-    return ok({ people: people.slice(0, MAX_PEOPLE_RESULTS).map(entry) });
+    const byForm =
+      typedIds.length === 0 || input.team !== undefined || input.country !== undefined
+        ? []
+        : known.filter((person) => person.entry === null && person.form !== null && (query === undefined || named(person.form)) && (role === undefined || placed(person.form)));
+    const teamMembers = byForm.length === 0 ? new Set<number>() : await teamMembersOf(store, this.options.teamChats ?? []);
+    const formOnly = byForm.filter(({ account }) => account !== null && teamMembers.has(account));
+    return ok({ people: [...people.map(entry), ...formOnly.map((person) => ({ ...entry(person), in_register: false }))].slice(0, MAX_PEOPLE_RESULTS) });
   }
 
   /**
@@ -1805,6 +1815,7 @@ export class ToolRunner {
       {
         ...this.namedChatContext(context, askerId),
         chatBranch: privateChat ? null : (this.options.groupCountry?.(chatId) ?? null),
+        teamChats: this.options.teamChats ?? [],
         showEmails: exec && privateChat,
         ...(removeFrom === undefined ? {} : { removeFrom }),
       },

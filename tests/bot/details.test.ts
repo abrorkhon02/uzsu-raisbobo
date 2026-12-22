@@ -794,6 +794,25 @@ describe('the held question', () => {
     expect(h.tg.textsTo(chatId)).toHaveLength(messages);
   });
 
+  it.each<[string, (h: Awaited<ReturnType<typeof createReminderHarness>>) => void, string[]]>([
+    ['is answered for an exec who is still in it', () => undefined, [GROUP_ASK, expect.stringContaining('Mend the ladder') as string]],
+    ['posts nothing for an exec who left it and is still in another team group', (h) => h.tg.setStatus(GROUP.chatId, R_TG.amina.id, 'left'), [GROUP_ASK]],
+    ['posts nothing when Telegram cannot say whether the exec is in it', (h) => h.tg.failNext('getChatMember', 500, 'Internal Server Error', GROUP.chatId), [GROUP_ASK]],
+  ])('/tasks held in a group %s', async (_name, change, texts) => {
+    const h = await createReminderHarness({ register: { ...exec, groups: [{ key: 'uk-leaders', chatId: -1001000000500, country: 'UK', kind: 'exec' }, ...exec.groups] }, pages: PAGES });
+    h.tg.setStatus(-1001000000500, R_TG.amina.id, 'member');
+    h.linear.setIssue(makeIssue({ id: 'ladder', identifier: 'OPS-77', title: 'Mend the ladder', assigneeId: LINEAR_IDS.amina }));
+    h.tg.reset();
+    await h.send(groupTasks());
+    change(h);
+    await submitDetails(h.store, R_TG.amina.id);
+
+    h.full.details.submitted(R_TG.amina.id);
+    await h.full.idle();
+
+    expect(h.tg.textsTo(GROUP.chatId)).toEqual(texts);
+  });
+
   it('lists the tasks once when /tasks was sent twice before the form', async () => {
     const h = await createReminderHarness({ register: exec, pages: PAGES });
     h.linear.setIssue(makeIssue({ id: 'ladder', identifier: 'OPS-77', title: 'Mend the ladder', assigneeId: LINEAR_IDS.amina }));

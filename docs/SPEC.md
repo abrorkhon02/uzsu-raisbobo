@@ -1426,7 +1426,8 @@ limits, in the chat and topic it was asked in; without access by then nothing is
 answered. Only neighbouring plain texts join into one turn: no file, recording,
 forward, reply or command, and together at most the length one question may
 have. A turn that is refused or fails does not stop the later ones. A held
-`/tasks` runs once and asks Telegram again for the exec status.
+`/tasks` runs once, for an exec whom Telegram, asked again, confirms: in a group,
+as a member of that very group. A failed lookup counts as no, and nothing is posted.
 
 **When the need ends.** The saved form, a register change seen at the next
 message and a save between two reads end the need alike: everything held is
@@ -1483,17 +1484,29 @@ turn, so it also holds when the web server turns out not to listen.
 rosters show and invite a person by what they typed, before what the register
 holds. All of them read one list of known people (`src/details/people.ts`): an
 entry with the form of its account, an entry alone, and a form alone. An entry
-tied to an account by username alone and the form of that account are two people.
+tied to an account by username alone and the form of that account are two people;
+the account's side carries the entry's name, never its role, team or country.
 
-A typed name only adds a candidate and never outranks a register name. A name
-that only typed names match is settled only when nobody else known could carry
-it: a form without a register entry, the form of an account tied to an entry by
-username alone and an entry without an email all make it ambiguous, by the name
-in the form when there is one, else by the register's, whole or in part. A
+A typed name only adds a candidate and never outranks a register name. A form
+without a register entry, that of an account tied to an entry by username alone
+included, is a candidate only when no register name matches and the person is a
+stored member of a team group (kind `exec`) now. It never makes a register name
+ambiguous. The card then says "<name> (not in the register)", or "(registered as
+<register name>)" for the tied account.
+
+A name that only typed names match is settled only when nobody else known could
+carry it: a form without a register entry, whether or not its person is in a team
+group, the form of an account tied to an entry by username alone and an entry
+without an email all make it ambiguous, by the name in the form when there is
+one, else by the register's, whole or in part. A
 Telegram profile name that holds every word asked for counts beside the form. A
 role holder found by name alone is taken from the register. A refusal for an
 ambiguous name puts the register's name or the @username beside equal names,
 never an email.
+
+`find_people` lists the same team group members by typed name, position or both,
+after the register's own matches and with `in_register: false`. A team or country
+filter leaves them out, since a form has neither. Emails show in private chats only.
 
 Where the typed position differs from the register's role, a lookup gives both
 (`register_role`, null when the register holds none), as it does for the name.

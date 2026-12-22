@@ -6,12 +6,13 @@ import { syncRegisterFromLinear } from '../../src/register/seed';
 import type { NewRegisterPerson } from '../../src/store/types';
 import { loadSummaryRoles } from '../../src/summaries/chatSummaries';
 import { OFFICER_UNLINKED } from '../../src/tools/runner';
+import { detailsCall } from '../../src/web/details';
 import { rostersOf } from '../helpers/context';
 import { ACCOUNT_EMAIL, ADMIN_ID, FakeGoogle, FULL_SCOPE, testSettings } from '../helpers/fakeGoogle';
 import { FakeLinear, USERS } from '../helpers/fakeLinear';
 import { text, tool } from '../helpers/fakeModel';
 import { createHarness, GROUP_ID, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
-import { BOT_MENTION, groupText, privateText } from '../helpers/telegram';
+import { BOT_MENTION, chatMemberUpdate, groupText, privateText, user } from '../helpers/telegram';
 
 afterAll(async () => {
   if (usingPrisma()) await testPrisma().$disconnect();
@@ -19,11 +20,13 @@ afterAll(async () => {
 
 /** The UK leadership group; every person, name and address here is invented. */
 const UK = -1001000000500;
+const DE_MEMBERS = -1001000000400;
 const REGISTER: AccessRegister = {
   on: true,
   groups: [
     { key: 'superheroes', chatId: GROUP_ID, country: 'DE', kind: 'exec', linearTeams: ['OPS', 'IT'] },
     { key: 'uk-leaders', chatId: UK, country: 'UK', kind: 'exec' },
+    { key: 'de-members', chatId: DE_MEMBERS, country: 'DE', kind: 'members' },
   ],
   exec: [TG.amina.id],
   brief: [],
@@ -74,6 +77,14 @@ async function entryTakenByUsername(h: Harness, name: string, email: string, tel
   expect((await h.rawStore.findRegisterPersonByContact({ telegramId }))?.name).toBe(name);
 }
 
+/** A person joins a group under a first name no register entry can be made of, and sends the form. */
+async function newcomer(h: Harness, chatId: number, telegramId: number, name: string, email: string, position = 'Volunteer'): Promise<void> {
+  h.tg.setStatus(chatId, telegramId, 'member');
+  await h.send(chatMemberUpdate(chatId, user(telegramId, '@flower'), 'left', 'member'));
+  expect(await detailsCall(h.app.answerDeps, 'save', telegramId, { name, email, position })).toEqual({ kind: 'ok', body: { state: 'saved', waiting: false } });
+  expect(await h.rawStore.findRegisterPersonByContact({ telegramId })).toBeNull();
+}
+
 const ukRole = (h: Harness, name: string): Promise<unknown> =>
   h.rawStore.replaceStructureRoles('UK', [{ name, branch: 'UK', team: 'leadership', role: 'Deputy', level: 'branch-leadership', toConfirm: false }], h.now.value, h.now.value);
 
@@ -97,14 +108,15 @@ async function invite(r: Rig, invitees: string[], chatId?: number): Promise<{ ca
   return { card: peopleLine(card.text), sent: (event.attendees as { email: string }[]).map((attendee) => attendee.email) };
 }
 
-type Found = { name: string; register_name?: string; role: string | null; register_role?: string | null; email: string | null };
+type Found = { name: string; register_name?: string; role: string | null; register_role?: string | null; email: string | null; in_register?: boolean };
 const found = async (h: Harness, input: unknown, chatId?: number): Promise<Found[]> =>
-  ((await ask(h, 'find_people', input, chatId)).people as Found[]).map(({ name, register_name, role, register_role, email }) => ({
+  ((await ask(h, 'find_people', input, chatId)).people as Found[]).map(({ name, register_name, role, register_role, email, in_register }) => ({
     name,
     ...(register_name === undefined ? {} : { register_name }),
     role,
     ...(register_role === undefined ? {} : { register_role }),
     email,
+    ...(in_register === undefined ? {} : { in_register }),
   }));
 
 describe('inviting people who filled in the details form', () => {
@@ -135,7 +147,7 @@ describe('inviting people who filled in the details form', () => {
     expect(await invite(r, ['Timur', 'Lola'])).toEqual({ card: 'Timur (timur@example.org), Lola Nazarova (lola@example.org)', sent: ['timur@example.org', 'lola@example.org'] });
   });
 
-  it('invites a person without a register entry as "me" and as a chat member, and never by name', async () => {
+  it('invites a person without a register entry as "me" and as a chat member', async () => {
     const r = await rig();
     await form(r.h, TG.amina.id, 'Amina Karimova', 'amina@example.org');
     await form(r.h, LOLA, 'Lola Nazarova', 'lola@example.org');
@@ -143,7 +155,6 @@ describe('inviting people who filled in the details form', () => {
 
     expect(await invite(r, ['me'], UK)).toEqual({ card: 'Amina Karimova', sent: ['amina@example.org'] });
     expect(await invite(r, ['chat:this'], UK)).toEqual({ card: 'Amina Karimova, Lola Nazarova', sent: ['amina@example.org', 'lola@example.org'] });
-    expect(await invite(r, ['Lola Nazarova'], UK)).toBe('"Lola Nazarova" is not in the people register.');
   });
 
   it('finds a person to remove under the address the invitation went to before the form', async () => {
@@ -182,6 +193,74 @@ describe('inviting people who filled in the details form', () => {
     await ask(r.h, 'cancel_meeting', { meeting: 'Planning' }, GROUP_ID);
 
     expect(peopleLine(lastCard(r.h, GROUP_ID).text)).toBe('Lola Nazarova');
+  });
+});
+
+describe('inviting a newcomer by the name in their form', () => {
+  const ZARINA = 'zarina@example.org';
+
+  it('sends to the typed address while they are in a team group, and the card says they are not in the register', async () => {
+    const r = await rig();
+    await newcomer(r.h, UK, LOLA, 'Zarina Usmonova', ZARINA);
+
+    expect(await invite(r, ['Zarina'], GROUP_ID)).toEqual({ card: 'Zarina Usmonova (not in the register)', sent: [ZARINA] });
+    expect(await invite(r, ['zarina usmonova'])).toEqual({ card: 'Zarina Usmonova (not in the register) (zarina@example.org)', sent: [ZARINA] });
+  });
+
+  it('does not find a person who is in a members group only', async () => {
+    const r = await rig();
+    await newcomer(r.h, DE_MEMBERS, LOLA, 'Zarina Usmonova', ZARINA);
+
+    expect(await invite(r, ['Zarina Usmonova'], GROUP_ID)).toBe('"Zarina Usmonova" is not in the people register.');
+  });
+
+  it('does not find a person who left the team group', async () => {
+    const r = await rig();
+    await newcomer(r.h, UK, LOLA, 'Zarina Usmonova', ZARINA);
+    await r.h.send(chatMemberUpdate(UK, user(LOLA, '@flower'), 'member', 'left'));
+
+    expect(await invite(r, ['Zarina Usmonova'], GROUP_ID)).toBe('"Zarina Usmonova" is not in the people register.');
+  });
+
+  it.each([
+    ['both in a team group', UK],
+    ['only one of them in a team group', DE_MEMBERS],
+  ])('refuses a name that two forms give, %s', async (_name, second) => {
+    const r = await rig();
+    await newcomer(r.h, UK, LOLA, 'Zarina Usmonova', ZARINA);
+    await newcomer(r.h, second, OTHER, 'Zarina Karimova', 'karimova@example.org');
+
+    expect(await invite(r, ['Zarina'], GROUP_ID)).toBe('"Zarina" matches several people: Zarina Usmonova, Zarina Karimova.');
+  });
+
+  it.each([
+    ['the exact name', 'Zarina Usmonova'],
+    ['a fuller name', 'Zarina'],
+  ])('never changes whom a register name reaches when the form gives %s', async (_name, registered) => {
+    const r = await rig();
+    await entry(r.h, registered, { email: 'real@example.org', country: 'DE' });
+    await newcomer(r.h, UK, LOLA, 'Zarina Usmonova', ZARINA);
+
+    // The newcomer's group is the UK one, and the register person is not of that branch.
+    expect(await invite(r, ['Zarina Usmonova'], UK)).toEqual({ card: registered, sent: ['real@example.org'] });
+    expect(await invite(r, ['Zarina'], UK)).toEqual({ card: registered, sent: ['real@example.org'] });
+  });
+
+  it('does not take the name of a register person without an email', async () => {
+    const r = await rig();
+    await entry(r.h, 'Zarina Usmonova', { source: 'telegram', telegramId: OTHER });
+    await newcomer(r.h, UK, LOLA, 'Zarina Usmonova', ZARINA);
+
+    expect(await invite(r, ['Zarina Usmonova'], GROUP_ID)).toBe('"Zarina Usmonova" matches several people: Zarina Usmonova, Zarina Usmonova (not in the register).');
+  });
+
+  it('finds an account that only a username ties to an entry by its typed name, and the entry by its own', async () => {
+    const r = await rig();
+    await entryTakenByUsername(r.h, 'Lola Nazarova', 'real@example.org', OTHER);
+    await form(r.h, OTHER, 'Mirza Aliev', 'mirza@example.org');
+
+    expect(await invite(r, ['Mirza'], GROUP_ID)).toEqual({ card: 'Mirza Aliev (registered as Lola Nazarova)', sent: ['mirza@example.org'] });
+    expect(await invite(r, ['Lola'], GROUP_ID)).toEqual({ card: 'Lola Nazarova', sent: ['real@example.org'] });
   });
 });
 
@@ -484,6 +563,23 @@ describe('find_people with typed details', () => {
     expect([answer.members_known, answer.not_in_register]).toEqual([4, 1]);
   });
 
+  it('gives the model no register role, team or country for an account that only a username ties to an entry', async () => {
+    const { h } = await rig();
+    await entry(h, 'Lola Nazarova', { telegramUsername: 'taken_handle', role: 'Treasurer', team: 'Legal', country: 'UK' });
+    await joins(h, UK, OTHER, { firstName: 'Someone', username: 'taken_handle' });
+    await form(h, OTHER, 'Mirza Aliev', 'mirza@example.org', 'Designer');
+    await h.rawStore.recordChatMessage({ chatId: UK, messageId: 1, threadId: null, senderId: TG.amina.id, senderName: 'Amina', chatTitle: 'Star Chamber', date: h.now.value, text: 'hello' });
+    await joins(h, UK, TG.amina.id);
+    h.model.script(text('One person.'));
+
+    await h.send(privateText(TG.amina, 'who is in Star Chamber?'));
+
+    const roster = JSON.parse(rostersOf(h.model.requests.at(-1)!)[0]!) as { people: Found[] };
+    expect(roster.people.find((person) => person.name === 'Mirza Aliev')).toMatchObject({ register_name: 'Lola Nazarova', role: 'Designer', register_role: null, team: null });
+    const listed = (await ask(h, 'find_people', { chat: 'this' }, UK)).people as Found[];
+    expect(listed.find((person) => person.name === 'Mirza Aliev')).toMatchObject({ register_role: null, team: null, country: null });
+  });
+
   it('gives the model the typed names of a group the message names, without emails', async () => {
     const { h } = await rig();
     await h.rawStore.recordChatMessage({ chatId: UK, messageId: 1, threadId: null, senderId: TG.amina.id, senderName: 'Amina', chatTitle: 'Star Chamber', date: h.now.value, text: 'hello' });
@@ -498,14 +594,47 @@ describe('find_people with typed details', () => {
     expect(roster).not.toContain('@example.org');
   });
 
-  it('does not search forms without a register entry or tied to one by a username alone', async () => {
+  it('lists newcomers of a team group after the register matches, marked, by name, position or both', async () => {
     const { h } = await rig();
-    await form(h, LOLA, 'Zarina Nobody', 'nobody@example.org');
-    await entryTakenByUsername(h, 'Lola Nazarova', 'lola@example.org', OTHER);
-    await form(h, OTHER, 'Zarina Claimed', 'claimed@example.org', 'Chair');
+    await newcomer(h, UK, LOLA, 'Zarina Aliyeva', 'aliyeva@example.org', 'Event lead');
+    await newcomer(h, DE_MEMBERS, THIRD, 'Zarina Member', 'member@example.org', 'Event lead');
+    await entry(h, 'Zarina Yusupova', { role: 'Event lead', email: 'yusupova@example.org', team: 'Legal', country: 'DE' });
+    const newcomerFound = { name: 'Zarina Aliyeva', role: 'Event lead', register_role: null, email: 'aliyeva@example.org', in_register: false };
+    const both = [{ name: 'Zarina Yusupova', role: 'Event lead', email: 'yusupova@example.org' }, newcomerFound];
 
-    expect(await found(h, { query: 'Zarina' })).toEqual([]);
-    expect(await found(h, { query: 'Lola' })).toEqual([{ name: 'Lola Nazarova', role: null, email: 'lola@example.org' }]);
+    expect(await found(h, { query: 'zarina' })).toEqual(both);
+    expect(await found(h, { role: 'event' })).toEqual(both);
+    expect(await found(h, { query: 'aliyeva', role: 'event' })).toEqual([newcomerFound]);
+    expect(await found(h, { query: 'aliyeva', role: 'chair' })).toEqual([]);
+  });
+
+  it('leaves newcomers out under a team or country filter', async () => {
+    const { h } = await rig();
+    await newcomer(h, UK, LOLA, 'Zarina Aliyeva', 'aliyeva@example.org');
+
+    expect(await found(h, { query: 'zarina', country: 'UK' })).toEqual([]);
+    expect(await found(h, { query: 'zarina', team: 'Legal' })).toEqual([]);
+  });
+
+  it('keeps the email of a newcomer out of a group', async () => {
+    const { h } = await rig();
+    await newcomer(h, UK, LOLA, 'Zarina Aliyeva', 'aliyeva@example.org');
+
+    expect(await found(h, { query: 'zarina' }, UK)).toEqual([{ name: 'Zarina Aliyeva', role: 'Volunteer', register_role: null, email: 'private chat only', in_register: false }]);
+    expect(JSON.stringify(h.model.requests)).not.toContain('aliyeva@example.org');
+  });
+
+  it('finds an account that only a username ties to an entry by its typed name, after the register matches', async () => {
+    const { h } = await rig();
+    await entryTakenByUsername(h, 'Lola Nazarova', 'lola@example.org', OTHER);
+    await form(h, OTHER, 'Lola Claimed', 'claimed@example.org', 'Chair');
+    await entry(h, 'Lola Yusupova');
+
+    expect(await found(h, { query: 'Lola' })).toEqual([
+      { name: 'Lola Nazarova', role: null, email: 'lola@example.org' },
+      { name: 'Lola Yusupova', role: null, email: null },
+      { name: 'Lola Claimed', register_name: 'Lola Nazarova', role: 'Chair', register_role: null, email: 'claimed@example.org', in_register: false },
+    ]);
   });
 });
 

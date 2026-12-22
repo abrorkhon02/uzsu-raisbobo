@@ -1,4 +1,4 @@
-import { formsOf, holdersOf, knownPeople, tellApart, type KnownPerson } from '../details/people';
+import { formsOf, holdersOf, knownPeople, markedName, teamMembersOf, tellApart, type KnownPerson } from '../details/people';
 import type { RegisterCountry, RegisterPerson, Store } from '../store/types';
 import { chatRoster, NAMED_CHAT_PROBLEMS, resolveNamedChat, type NamedChatContext } from '../membership/namedChat';
 import { nameWords } from '../text';
@@ -82,18 +82,21 @@ export function matchByName<T extends { name: string; country: RegisterCountry |
 /**
  * The people a name given by the asker leaves, matched by the register name or by the name typed into the details form.
  * Anyone can type any name, so a form only ever adds a candidate: it never outranks a register name, by a fuller match
- * or by the branch. A name matched through claims alone stays ambiguous as long as anyone else known could carry it,
- * whether or not that person can be invited by name.
+ * or by the branch. A form without a register entry counts only for a member of a team group and never beside a register
+ * name. A name matched through claims alone stays ambiguous as long as anyone else known could carry it, whether or not
+ * that person can be invited by name.
  */
-function matchByNameOrForm(given: string, people: readonly KnownPerson[], branch: RegisterCountry | null): KnownPerson[] {
+function matchByNameOrForm(given: string, people: readonly KnownPerson[], branch: RegisterCountry | null, teamMembers: ReadonlySet<number>): KnownPerson[] {
   const entries = people.flatMap((person) => (person.entry !== null && nameable(person.entry) ? [{ name: person.entry.name, country: person.country, person }] : []));
   const registered = matchByName(given, entries, branch);
   const whole = registered.some(({ name }) => holdsAll(given, name));
   const inBranch = branch !== null && registered.some(({ country }) => country === branch);
   const named = people.filter((person) => carries(given, person, whole));
-  const claimed = named.filter(
-    (person) => person.entry !== null && person.form !== null && !registered.some((match) => match.person === person) && (!inBranch || person.country === branch),
-  );
+  const claimed = named.filter((person) => {
+    if (person.form === null) return false;
+    if (person.entry === null) return registered.length === 0 && teamMembers.has(person.form.telegramId);
+    return !registered.some((match) => match.person === person) && (!inBranch || person.country === branch);
+  });
   if (registered.length > 0) return [...registered.map((match) => match.person), ...claimed];
   return claimed.length > 0 ? named : [];
 }
@@ -112,6 +115,8 @@ function carries(given: string, person: KnownPerson, whole: boolean): boolean {
 export interface InviteeContext extends NamedChatContext {
   /** The branch of a group chat, from the access register; null for a private chat or a group without one. */
   chatBranch: 'DE' | 'UK' | null;
+  /** The team groups of the access register: a member without a register entry is found by the name in their form. */
+  teamChats: readonly number[];
   /** Whether a resolved person shows as "Name (email)"; otherwise by name only. */
   showEmails: boolean;
   /**
@@ -142,8 +147,11 @@ export async function resolveInvitees(raw: readonly string[], context: InviteeCo
   const labels: string[] = [];
   /** By lowercased email: its place in the lists and the people it was added for, none when it was given as an address. */
   const seen = new Map<string, { index: number; people: KnownPerson[] }>();
-  /** Those found by a @username or through a chat: the asker never wrote the name the card shows them under. */
-  const unnamed: KnownPerson[] = [];
+  /**
+   * What the card says of a person beyond the name they typed: of those found by a @username or through a chat, whose
+   * name the asker never wrote, and of those found by their form alone.
+   */
+  const cardNames: { person: KnownPerson; name: string }[] = [];
   const add = (email: string, people: readonly KnownPerson[]): void => {
     const earlier = seen.get(email.toLowerCase());
     if (earlier?.people.length === 0) return;
@@ -154,7 +162,8 @@ export async function resolveInvitees(raw: readonly string[], context: InviteeCo
     seen.set(email.toLowerCase(), { index, people: all });
     const told = tellApart(all).map((name, at) => {
       const person = all[at]!;
-      return name === person.name && unnamed.some((other) => samePerson(person, other)) ? withRegisterName(person) : name;
+      if (name !== person.name) return name;
+      return cardNames.find((card) => card.name !== name && samePerson(card.person, person))?.name ?? name;
     });
     const shown = [...new Set(told)].map((name) => (context.showEmails ? `${name} (${email})` : name));
     labels[index] = all.length === 0 ? email : shown.join(', ');
@@ -174,6 +183,8 @@ export async function resolveInvitees(raw: readonly string[], context: InviteeCo
     const entries = await everyone();
     return entries === null ? null : (known ??= knownPeople(entries, await formsOf(store)));
   };
+  let teamMembers: ReadonlySet<number> | null = null;
+  const inTeam = async (): Promise<ReadonlySet<number>> => (teamMembers ??= await teamMembersOf(store, context.teamChats));
   // undefined until looked up; null is a looked-up answer and stays cached.
   let branch: RegisterCountry | null | undefined;
   const preferred = async (): Promise<RegisterCountry | null> => {
@@ -223,7 +234,7 @@ export async function resolveInvitees(raw: readonly string[], context: InviteeCo
       if (holder === null) refuse(`"@${entry.username}" is not in the people register.`);
       else {
         const person = await personOfEntry(holder, store);
-        unnamed.push(person);
+        cardNames.push({ person, name: withRegisterName(person) });
         await invite(`@${entry.username}`, person);
       }
     } else if (entry.kind === 'name') {
@@ -232,8 +243,10 @@ export async function resolveInvitees(raw: readonly string[], context: InviteeCo
         refuse(tooLarge);
         continue;
       }
-      const person = single(entry.name, matchByNameOrForm(entry.name, people, await preferred()));
-      if (person !== null) await invite(entry.name, person);
+      const person = single(entry.name, matchByNameOrForm(entry.name, people, await preferred(), await inTeam()));
+      if (person === null) continue;
+      if (person.entry === null) cardNames.push({ person, name: markedName(person) });
+      await invite(entry.name, person);
     } else if (entry.kind === 'group') {
       const group = `group:${entry.branch} leadership`;
       // Every workspace: the Global chair may be stored under either branch's structure page.
@@ -283,7 +296,7 @@ export async function resolveInvitees(raw: readonly string[], context: InviteeCo
       return;
     }
     for (const person of roster.people) {
-      unnamed.push(person);
+      cardNames.push({ person, name: withRegisterName(person) });
       await invite(`${asked}: ${person.name}`, person);
     }
     if (roster.notInRegister > 0) refuse(`"${asked}": ${roster.notInRegister} ${roster.notInRegister === 1 ? 'member is' : 'members are'} not in the people register.`);

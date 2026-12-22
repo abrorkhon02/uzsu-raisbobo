@@ -7,8 +7,9 @@ import { nameWords } from '../text';
  * register alone.
  */
 export interface KnownPerson extends Pick<RegisterPerson, 'name' | 'email' | 'role' | 'country' | 'team' | 'telegramUsername' | 'telegramId'> {
-  /** The register's name and role for this person; null without a register entry. */
+  /** The name of the register entry tied to this person, by a username alone included; null without one. */
   registerName: string | null;
+  /** The register's role for this person; null without an entry that is surely theirs. */
   registerRole: string | null;
   /** The register's address, which an earlier invitation may have gone to; null when it may be another person's. */
   registerEmail: string | null;
@@ -31,7 +32,8 @@ export async function formsOf(store: Pick<Store, 'listMemberDetails'>, telegramI
 /**
  * Everyone the given entries and forms tell of, each once: an entry with the form of its account, an entry alone, and a
  * form alone. An entry tied to its account by username alone may be someone else's, so once that account submitted a
- * form the two are two people: the entry as the register holds it, and the account as it typed itself.
+ * form the two are two people: the entry as the register holds it, and the account as it typed itself, with nothing of
+ * the entry but its name.
  */
 export function knownPeople(entries: readonly RegisterPerson[], forms: Forms): KnownPerson[] {
   const withEntry = new Set<number>();
@@ -40,7 +42,7 @@ export function knownPeople(entries: readonly RegisterPerson[], forms: Forms): K
     if (form === undefined) return [ofEntry(entry, null, entry.telegramId)];
     withEntry.add(form.telegramId);
     if (!entry.telegramIdByUsername) return [ofEntry(entry, form, form.telegramId)];
-    return [ofEntry(entry, null, null), { ...ofEntry(entry, form, form.telegramId), registerEmail: null, entry: null }];
+    return [ofEntry(entry, null, null), { ...ofForm(form), telegramUsername: entry.telegramUsername, registerName: entry.name }];
   });
   return [...people, ...[...forms.values()].filter((form) => !withEntry.has(form.telegramId)).map(ofForm)];
 }
@@ -90,10 +92,22 @@ export function holdersOf(email: string, people: readonly KnownPerson[]): KnownP
 /** The names to show for several people, in order: equal ones carry the register's name or the @username, never an email. */
 export function tellApart(people: readonly KnownPerson[]): string[] {
   const plain = people.map((person) => nameWords(person.name).join(' '));
-  return people.map((person, index) => {
-    const mark = plain.filter((name) => name === plain[index]).length > 1 ? markOf(person) : null;
-    return mark === null ? person.name : `${person.name} (${mark})`;
-  });
+  return people.map((person, index) => (plain.filter((name) => name === plain[index]).length > 1 ? markedName(person) : person.name));
+}
+
+/** The name with what tells the person from a namesake: no register entry, the register's name or the @username. */
+export function markedName(person: KnownPerson): string {
+  const mark = markOf(person);
+  return mark === null ? person.name : `${person.name} (${mark})`;
+}
+
+/**
+ * The accounts that are in a team group now, by the stored memberships: a form without a sure register entry is found
+ * by name only for them.
+ */
+export async function teamMembersOf(store: Pick<Store, 'listGroupMemberships'>, teamChats: readonly number[]): Promise<ReadonlySet<number>> {
+  const rows = await store.listGroupMemberships();
+  return new Set(rows.filter((row) => row.status === 'member' && teamChats.includes(row.chatId)).map((row) => row.telegramId));
 }
 
 function markOf(person: KnownPerson): string | null {
