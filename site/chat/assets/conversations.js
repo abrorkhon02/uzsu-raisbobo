@@ -123,6 +123,7 @@ export function chatCalls(initData, told = () => {}) {
       targets: () => call('/api/chat/targets', {}),
       post: (answerId, targetChatId) => call('/api/chat/post', { ...own(), answerId, targetChatId }),
       react: (messageId, emoji) => call('/api/chat/react', { ...own(), messageId, emoji }),
+      removeMessage: (message) => call('/api/chat/remove', { ...own(), message }),
     };
   };
 

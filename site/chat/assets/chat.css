@@ -408,7 +408,7 @@ p.note{position:absolute;z-index:6;left:0;right:0;bottom:100%;margin-inline:auto
 .act:active{transform:scale(.97)}
 
 /* Scrim and sheet */
-.vp.ui.gate{--ground:var(--bg)}
+.vp.ui.gate.blocked{--ground:var(--bg)}
 .composer[hidden]{display:none}
 .pb:not([hidden])~textarea{padding-inline:4px}
 .pb{position:relative;display:grid;place-items:center;flex:none;width:40px;height:40px;padding:0;border:0;border-radius:50%;background:none;color:var(--muted);cursor:pointer;transition:transform .12s ease-out}
@@ -507,6 +507,7 @@ p.note{position:absolute;z-index:6;left:0;right:0;bottom:100%;margin-inline:auto
 .radio{display:grid;place-items:center;flex:none;width:24px;height:24px;border-radius:50%;box-shadow:inset 0 0 0 1.5px var(--edge);color:var(--on-accent)}
 .gr.on .radio{background:var(--accent);box-shadow:none}
 .primary{position:relative;display:flex;align-items:center;justify-content:center;gap:8px;width:100%;height:48px;margin-top:var(--s2);padding:0 var(--s4);border:0;border-radius:24px;background:var(--accent);color:var(--on-accent);font:600 17px/24px var(--sans);cursor:pointer;transition:transform .12s ease-out}
+.ui .primary.danger{background:var(--danger);color:var(--on-danger)}
 .primary:active{transform:scale(.97)}
 .primary:disabled{opacity:.4;cursor:default;transform:none}
 .primary.busy{opacity:1}
@@ -637,7 +638,7 @@ p.note{position:absolute;z-index:6;left:0;right:0;bottom:100%;margin-inline:auto
 .kk{display:inline-flex;align-items:center;gap:2px;margin-left:-6px;color:var(--ink);font:500 13px/18px var(--sans);transition:transform .15s ease-out}
 /* The title fades in once the answer's heading has left; until then the way back stands in the middle. */
 .hdr:not(.titled) .kk{transform:translateY(10px)}
-.ttl{display:block;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:center;font:600 15px/20px var(--sans);opacity:0;transition:opacity .15s ease-out}
+.ttl{display:block;max-width:100%;min-height:20px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:center;font:600 15px/20px var(--sans);opacity:0;transition:opacity .15s ease-out}
 .hdr.titled .ttl{opacity:1}
 .msgs.inthread{--hh:56px;-webkit-mask-image:none;mask-image:none}
 .msgs.inthread.up{-webkit-mask-image:linear-gradient(to bottom,#000 calc(100% - 20px),transparent);mask-image:linear-gradient(to bottom,#000 calc(100% - 20px),transparent)}

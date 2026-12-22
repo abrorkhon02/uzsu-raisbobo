@@ -3,6 +3,7 @@
 // answer and the motion between the two views. chat.js holds the conversations; nothing of an answer is stored.
 
 import { centered, el, icon } from './common.js?v=591fdc922a10';
+import { cutTitle } from './conversations.js?v=35de46480076';
 import { cards } from './markdown.js?v=908ae5c2221c';
 
 const CURVE = 'cubic-bezier(.2,.8,.2,1)';
@@ -147,6 +148,12 @@ export function threadViews({ root, msgs, stage, composer, store, avatar, ctx, b
       ...(typeof row.id === 'number' ? { messageId: row.id } : {}),
       ...(here.id === null ? {} : { parent: here.id }),
     });
+    // An answer without a page is shown from its row, under the question it answered.
+    if (row.pageId === undefined) {
+      const rows = here.chat.state.rows;
+      const asked = rows.slice(0, rows.indexOf(row)).reverse().find((item) => item.role === 'user');
+      Object.assign(entry, { origin: row.markdown, heading: asked === undefined ? '' : cutTitle(asked.markdown) });
+    }
     return open(entry, { from: here, at: 'top' });
   };
 
@@ -189,13 +196,20 @@ export function threadViews({ root, msgs, stage, composer, store, avatar, ctx, b
     if (current() === entry) redraw();
   };
 
+  /** The answer a thread not stored yet follows, when the chat it is in holds its message; a reload keeps no text of it. */
+  const followed = (entry) => {
+    if (entry.id !== null || entry.pageId !== undefined) return undefined;
+    const parent = entry.parent === undefined ? store.main : store.known(entry.parent);
+    return parent.chat?.state.rows.find((row) => row.id === entry.messageId)?.markdown;
+  };
+
   /** The answer block of a thread: its node, null while it is being read, undefined when there is nothing to show. */
   const block = (entry) => {
     if (entry.pageId !== undefined && entry.source === undefined) void read(entry);
     const source = entry.source ?? {};
     if (source.state === 'loading') return null;
     // The history names the answer a stored thread follows; the page adds its heading and date.
-    const markdown = entry.origin ?? source.markdown;
+    const markdown = entry.origin ?? source.markdown ?? followed(entry);
     if (markdown === undefined) return entry.pageId === undefined && entry.id !== null && entry.chat.state.phase === 'loading' ? null : undefined;
     const print = `${source.state}\n${markdown}`;
     if (entry.block?.print !== print) {
@@ -249,8 +263,8 @@ export function threadViews({ root, msgs, stage, composer, store, avatar, ctx, b
     if (header === null) return;
     const thread = isThread(current());
     const heading = thread ? msgs.querySelector('.ans h1') : null;
-    // While the answer is read, and once it is gone, the way back stands alone in the middle.
-    const bare = msgs.querySelector('.skb') !== null || current().chat?.state.phase === 'removed';
+    // While the answer is read the way back stands alone in the middle; without a heading it stands where it does over a title.
+    const bare = msgs.querySelector('.skb') !== null;
     header.classList.toggle('titled', thread && (heading === null ? !bare : heading.getBoundingClientRect().bottom < header.getBoundingClientRect().bottom));
     header.classList.toggle('scrolled', thread && msgs.scrollTop > 2);
   };

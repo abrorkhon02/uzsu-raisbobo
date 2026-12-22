@@ -60,7 +60,7 @@ describe('a chat summary in the web chat', () => {
     const actions = (page: Page) => page.byId('msgs').querySelectorAll('button[data-id="2"]').map((node) => node.getAttribute('aria-label'));
 
     expect(actions(await open(historyWith({ closed: true })))).toEqual([]);
-    expect(actions(await open(historyWith({ firstPart: FIRST_PART })))).toEqual(['Copy', 'React', 'Reply']);
+    expect(actions(await open(historyWith({ firstPart: FIRST_PART })))).toEqual(['Copy', 'React', 'Reply', 'More']);
   });
 
   it('gives a closed summary neither a toolbar nor a place to tap, as the last answer and above another', async () => {
@@ -79,12 +79,15 @@ describe('a chat summary in the web chat', () => {
     expect(links(page)).toEqual([]);
   });
 
-  it('offers no More button on a summary, and one on an ordinary answer', async () => {
+  it('offers no Post to chat in the More menu of a summary, and keeps it on an ordinary answer', async () => {
     const page = await open([...historyWith({ firstPart: FIRST_PART }), { id: 4, role: 'rais', at: at(4), markdown: 'You are welcome.' }, question(5, 'Bye')]);
+    const menu = async (id: number) => {
+      await page.click(page.find(`[data-action="more"][data-id="${String(id)}"]`));
+      return page.find('.moremenu').querySelectorAll('button').map((node) => node.textContent);
+    };
 
-    const buttons = (id: number) => ['reply', 'more'].map((action) => page.doc.body.querySelectorAll(`[data-action="${action}"][data-id="${String(id)}"]`).length);
-
-    expect([buttons(2), buttons(4)]).toEqual([[1, 0], [1, 1]]);
+    expect(await menu(2)).toEqual(['Start thread', 'Delete']);
+    expect(await menu(4)).toEqual(['Start thread', 'Post to chat', 'Delete']);
   });
 
   it('opens no Post to chat sheet for a summary, and asks for no groups', async () => {

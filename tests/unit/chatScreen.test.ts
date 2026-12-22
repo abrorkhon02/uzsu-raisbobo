@@ -209,6 +209,7 @@ describe('chat screen: history', () => {
 
     expect(Object.keys(chat).sort()).toEqual([
       'addFiles',
+      'askDelete',
       'cancelFile',
       'cancelReply',
       'clearCopied',
@@ -218,6 +219,7 @@ describe('chat screen: history', () => {
       'closeMenu',
       'closePicker',
       'closeSheet',
+      'deleteMessage',
       'detailsFirst',
       'dropPage',
       'freeRoom',
@@ -330,13 +332,13 @@ describe('chat screen: toolbar', () => {
     expect(withClass(nodes, 'pick').filter((node) => node.attrs?.class === 'pick on').map((node) => labels([node]))).toEqual([['Copy', 'React', 'Reply', 'More']]);
   });
 
-  it('offers Copy only on the reader’s own selected message', async () => {
+  it('offers Copy and Delete on the reader’s own selected message', async () => {
     const chat = await ready();
 
     chat.select(1);
     const pick = withClass(view(chat.state, CTX).msgs.nodes, 'pick').find((node) => node.attrs?.class === 'pick on');
 
-    expect(pick === undefined ? null : labels([pick])).toEqual(['Copy']);
+    expect(pick === undefined ? null : labels([pick])).toEqual(['Copy', 'Delete']);
   });
 
   it('keeps the newest answer’s action row and hides an older answer’s pick until it is selected', async () => {
@@ -353,7 +355,7 @@ describe('chat screen: toolbar', () => {
     expect(withClass(view(chat.state, CTX).msgs.nodes, 'pick').map((node) => node.attrs?.class)).toEqual(['pick auto']);
   });
 
-  it('opens the More menu with Post to chat only, and marks a posted answer as Posted', async () => {
+  it('offers Start thread, Post to chat and Delete in the More menu, and marks a posted answer as Posted', async () => {
     const { api } = fakeApi({
       history: [reply(200, { rows: HISTORY })],
       targets: [reply(200, [{ chatId: -1001, title: 'Berlin Team' }])],
@@ -365,7 +367,7 @@ describe('chat screen: toolbar', () => {
     chat.toggleMenu(2);
     const menu = withClass(view(chat.state, CTX).msgs.nodes, 'moremenu');
     expect(menu.map((node) => allElements([node]).filter((item) => item.tag === 'button').map((item) => [textIn(item), item.attrs?.disabled]))).toEqual([
-      [['Post to chat', undefined]],
+      [['Start thread', undefined], ['Post to chat', undefined], ['Delete', undefined]],
     ]);
     expect(withClass(view(chat.state, CTX).msgs.nodes, 'acts')[0]?.attrs).toEqual({ class: 'acts', role: 'toolbar', 'aria-label': 'Message actions' });
 
@@ -376,7 +378,7 @@ describe('chat screen: toolbar', () => {
     chat.toggleMenu(2);
     const posted = withClass(view(chat.state, CTX).msgs.nodes, 'moremenu');
     expect(posted.map((node) => allElements([node]).filter((item) => item.tag === 'button').map((item) => [textIn(item), item.attrs?.disabled]))).toEqual([
-      [['Posted', '']],
+      [['Start thread', undefined], ['Posted', ''], ['Delete', undefined]],
     ]);
   });
 });
@@ -586,7 +588,7 @@ describe('chat screen: post to chat sheet', () => {
     expect(chat.state.sheet).toBeNull();
     expect(chat.state.note).toEqual({ kind: 'ok', text: 'Posted to Leads' });
     chat.toggleMenu(2);
-    expect(withClass(view(chat.state, CTX).msgs.nodes, 'moremenu').map(textIn)).toEqual(['Posted']);
+    expect(withClass(view(chat.state, CTX).msgs.nodes, 'moremenu').map(textIn)).toEqual(['Start threadPostedDelete']);
   });
 
   it('closes the sheet and notes “Posted in part.” when the server answers partial', async () => {
@@ -599,7 +601,7 @@ describe('chat screen: post to chat sheet', () => {
     expect(chat.state.note).toEqual({ kind: 'ok', text: 'Posted in part.' });
     expect(view(chat.state, CTX).note?.nodes.map(textIn)).toContain('Posted in part.');
     chat.toggleMenu(2);
-    expect(withClass(view(chat.state, CTX).msgs.nodes, 'moremenu').map(textIn)).toEqual(['Posted']);
+    expect(withClass(view(chat.state, CTX).msgs.nodes, 'moremenu').map(textIn)).toEqual(['Start threadPostedDelete']);
   });
 
   it('keeps the sheet open with an error line when the post fails', async () => {

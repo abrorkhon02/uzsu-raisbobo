@@ -8,9 +8,9 @@ import { DRAFT_KEY, MAX_MESSAGE_ID, MAX_QUOTE_CHARS, MAX_TEXT_CHARS, MIN_MESSAGE
 import { bubbleFiles, fileRecord, goesAlong, HEIC, paintProgress, refusalLine, refusalOf, splitStored, uploadLine } from './files.js?v=fd1ecf348cf0';
 import { longTexts } from './fold.js?v=4561ce9a8f6f';
 import { attachMenu, trayDrawing } from './attach.js?v=258a4d31968f';
-import { chatCalls, conversationStore } from './conversations.js?v=35de46480076';
-import { threadViews } from './thread.js?v=f926923023c1';
-import { navigation } from './menu.js?v=5813619752b3';
+import { chatCalls, conversationStore } from './conversations.js?v=45388ec31006';
+import { threadViews } from './thread.js?v=5f08976c1867';
+import { navigation } from './menu.js?v=e1c3ef56e6d0';
 import { asksElsewhere, byAge, mergeRows, printed, watchChanges } from './sync.js?v=13618a238380';
 import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=781510889d8b';
 
@@ -854,7 +854,35 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     set({ sheet: null, posted: { ...state.posted, [sheet.answerId]: target.title }, note: { kind: 'ok', text: `Posted to ${target.title}` } });
   };
 
+  /** Opens the question before a message is deleted. `words` are its title and what goes along. */
+  const askDelete = (id, words) => {
+    const row = rowOf(id);
+    if (row === undefined || !isMessage(row)) return;
+    set({ sheet: { stage: 'delete', answerId: row.id, ...words, busy: false, error: false }, menu: null, picker: null, selected: null });
+  };
+
+  /** Deletes the message asked about. Resolves to what went, the ids and the pages of those rows, or null. */
+  const deleteMessage = async () => {
+    const sheet = state.sheet;
+    if (sheet === null || sheet.stage !== 'delete' || sheet.busy) return null;
+    set({ sheet: { ...sheet, busy: true, error: false } });
+    const { status, body } = await api.removeMessage(sheet.answerId);
+    const open = state.sheet?.stage === 'delete' && state.sheet.answerId === sheet.answerId;
+    if (status !== 200 || !Array.isArray(body?.removed)) {
+      set(open ? { sheet: { ...state.sheet, busy: false, error: true } } : { note: { kind: 'info', text: 'Couldn’t delete. Try again.', passing: true } });
+      return null;
+    }
+    const gone = new Set(body.removed);
+    const pages = state.rows.filter((row) => gone.has(row.id) && row.pageId !== undefined).map((row) => row.pageId);
+    // The quote of a deleted message goes with it, as on the server.
+    const rows = state.rows.filter((row) => !gone.has(row.id)).map((row) => (row.reply !== undefined && gone.has(row.reply.messageId) ? { ...row, reply: undefined } : row));
+    set({ sheet: open ? null : state.sheet, rows, reply: state.reply !== null && gone.has(state.reply.messageId) ? null : state.reply });
+    return { ids: body.removed, pages };
+  };
+
   return {
+    askDelete,
+    deleteMessage,
     get state() {
       return state;
     },
@@ -999,15 +1027,25 @@ export function formatStamp(iso, ctx) {
   return clock(sameYear ? { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' } : { year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 }
 
-function moreMenu(row, state) {
-  const posted = row.id in state.posted;
-  return el(
-    'div',
-    { class: 'moremenu', role: 'menu', 'aria-label': 'More' },
-    posted
-      ? el('button', { class: 'posted', role: 'menuitem', type: 'button', disabled: '', 'aria-disabled': 'true' }, icon('check', 18), el('span', null, 'Posted'))
-      : el('button', { role: 'menuitem', type: 'button', 'data-action': 'post-open', 'data-id': String(row.id) }, icon('post', 18), el('span', null, 'Post to chat')),
-  );
+/** A stored message of the person or of Rais, which can be deleted and, as an answer, start a thread. */
+const isMessage = (row) => typeof row.id === 'number' && row.local !== true && row.card !== true;
+
+/** What More holds for an answer. `thread` says the list is a thread's; `started` that the answer already has one. */
+function moreItems(row, state, { thread, started }) {
+  const item = (action, iconName, label, attrs = {}) => el('button', { ...attrs, role: 'menuitem', type: 'button', 'data-action': action, 'data-id': String(row.id) }, icon(iconName, 18), el('span', null, label));
+  const items = [];
+  // A thread starts from an answer outside one; a summary is followed through its page.
+  if (!thread && isMessage(row) && (row.summary !== true || row.pageId !== undefined)) items.push(item('thread-start', 'thread', started(row) ? 'Open thread' : 'Start thread'));
+  // A summary stays with its asker.
+  if (row.summary !== true) {
+    items.push(
+      row.id in state.posted
+        ? el('button', { class: 'posted', role: 'menuitem', type: 'button', disabled: '', 'aria-disabled': 'true' }, icon('check', 18), el('span', null, 'Posted'))
+        : item('post-open', 'post', 'Post to chat'),
+    );
+  }
+  if (isMessage(row)) items.push(item('delete-ask', 'trash', 'Delete', { class: 'del' }));
+  return items;
 }
 
 /** The copy button icon: a copy glyph and a check stacked, so the two cross-fade in place. */
@@ -1051,7 +1089,7 @@ function chipRow(row, emoji) {
   );
 }
 
-function answerTools(row, state, cls) {
+function answerTools(row, state, cls, options) {
   // A closed summary has nothing to copy, react to or reply to.
   if (row.closed === true) return [];
   const copied = state.copied === row.id;
@@ -1059,32 +1097,33 @@ function answerTools(row, state, cls) {
   const picking = state.picker?.id === row.id;
   const action = (label, name, iconName, extra = {}) =>
     el('button', { class: cls, type: 'button', 'aria-label': label, 'data-action': name, 'data-id': String(row.id), ...extra }, icon(iconName));
+  const more = moreItems(row, state, options);
   return [
     el('button', { class: cls, type: 'button', 'aria-label': 'Copy', 'data-action': 'copy', 'data-id': String(row.id) }, copyIcon(copied)),
     ...(row.card === true ? [] : [action('React', 'react', 'smile', { 'aria-expanded': String(picking) })]),
     action('Reply', 'reply', 'reply'),
-    // Post to chat is all that More holds, and a summary stays with its asker.
-    ...(row.summary === true ? [] : [action('More', 'more', 'dots', { 'aria-expanded': String(open) })]),
-    ...(open && row.summary !== true ? [moreMenu(row, state)] : []),
+    ...(more.length === 0 ? [] : [action('More', 'more', 'dots', { 'aria-expanded': String(open) })]),
+    ...(open && more.length > 0 ? [el('div', { class: 'moremenu', role: 'menu', 'aria-label': 'More' }, ...more)] : []),
     ...(picking ? [reactPicker(row, state)] : []),
   ];
 }
 
-function toolbar(row, state) {
+function toolbar(row, state, options) {
   if (row.role === 'rais') {
     const shown = state.selected === row.id ? 'pick on' : 'pick auto';
-    return el('div', { class: state.picker?.id === row.id || state.menu === row.id ? `${shown} open` : shown, role: 'toolbar', 'aria-label': 'Message actions' }, ...answerTools(row, state, 'ib'));
+    return el('div', { class: state.picker?.id === row.id || state.menu === row.id ? `${shown} open` : shown, role: 'toolbar', 'aria-label': 'Message actions' }, ...answerTools(row, state, 'ib', options));
   }
   const copied = state.copied === row.id;
   return el(
     'div',
     { class: 'pick on', role: 'toolbar', 'aria-label': 'Message actions' },
     el('button', { class: 'ib', type: 'button', 'aria-label': 'Copy', 'data-action': 'copy', 'data-id': String(row.id) }, copyIcon(copied)),
+    ...(isMessage(row) ? [el('button', { class: 'ib', type: 'button', 'aria-label': 'Delete', 'data-action': 'delete-ask', 'data-id': String(row.id) }, icon('trash'))] : []),
   );
 }
 
-function actsBar(row, state) {
-  return el('div', { class: 'acts', role: 'toolbar', 'aria-label': 'Message actions' }, ...answerTools(row, state, 'ab'));
+function actsBar(row, state, options) {
+  return el('div', { class: 'acts', role: 'toolbar', 'aria-label': 'Message actions' }, ...answerTools(row, state, 'ab', options));
 }
 
 function jumpButton() {
@@ -1153,7 +1192,7 @@ function sourceLinks(row, taken) {
   return [...shown.values()];
 }
 
-function answerBubble(row, state, withRow) {
+function answerBubble(row, state, withRow, options) {
   const taken = [];
   const blocks = takeSources(readBlocks(row.markdown).map((block) => (block.opener === undefined ? block.node : el('p', null, el('b', null, ...parseInline(block.opener))))), taken);
   const wide = blocks.some((node) => node.tag === 'div' && node.attrs?.class === 'tbl');
@@ -1163,7 +1202,7 @@ function answerBubble(row, state, withRow) {
   if (sources.length > 0) children.push(el('div', { class: 'src' }, ...sources));
   // A closed summary has no actions, so it is neither selected nor given an empty toolbar.
   const selectable = !withRow && row.closed !== true;
-  if (selectable) children.push(toolbar(row, state));
+  if (selectable) children.push(toolbar(row, state, options));
   const classes = ['ai'];
   if (wide) classes.push('wide');
   if (state.highlight === row.id) classes.push('hl');
@@ -1212,7 +1251,7 @@ function answerWithRow(state) {
   return undefined;
 }
 
-function messageNodes(state, ctx) {
+function messageNodes(state, ctx, options) {
   const nodes = [];
   const acted = answerWithRow(state);
   let lastUser = null;
@@ -1241,8 +1280,8 @@ function messageNodes(state, ctx) {
       nodes.push(lastUser !== null && lastUser.id === row.id ? el('div', { class: 'mrow' }, jumpButton(), bubble) : bubble, ...chip, ...wordsUnder(row));
     } else {
       const withRow = acted !== undefined && acted.id === row.id;
-      nodes.push(answerBubble(row, state, withRow), ...chip);
-      if (withRow && row.closed !== true) nodes.push(actsBar(row, state));
+      nodes.push(answerBubble(row, state, withRow, options), ...chip);
+      if (withRow && row.closed !== true) nodes.push(actsBar(row, state, options));
     }
   }
   // While its files go up the question is not with Rais yet.
@@ -1263,7 +1302,40 @@ export function initials(title) {
 
 const postError = (error) => (error === 'limit' ? POST_LIMIT_NOTE : error === 'refused' ? POST_REFUSED_NOTE : POST_FAILED_NOTE);
 
+/** The sheet around `body`: its title, an optional line under it and the close button. */
+function sheetFrame(title, subtitle, body) {
+  return [
+    el('div', { class: 'scrim', 'data-action': 'close-sheet' }),
+    el(
+      'section',
+      { class: 'sheet', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'sh-t' },
+      el('i', { class: 'grab' }),
+      el('header', { class: 'sh-h' }, el('div', { class: 'sh-tt' }, el('h2', { id: 'sh-t' }, title), ...(subtitle === '' ? [] : [el('p', null, subtitle)])), el('button', { class: 'sh-x', type: 'button', 'aria-label': 'Close', 'data-action': 'close-sheet' }, icon('close'))),
+      ...body,
+    ),
+  ];
+}
+
+/** Asks before a message is deleted: what goes with it, and the one button that does it. */
+function deleteTree(sheet) {
+  return sheetFrame(sheet.title, '', [
+    ...(sheet.line === '' ? [] : [el('p', { class: 'sh-line' }, sheet.line)]),
+    el(
+      'div',
+      { class: 'sh-f' },
+      sheet.error ? el('p', { class: 'sh-msg', role: 'alert' }, icon('alert', 16), 'Couldn’t delete. Try again.') : el('p', { class: 'sh-msg' }),
+      el(
+        'button',
+        { class: sheet.busy ? 'primary danger busy' : 'primary danger', type: 'button', 'data-action': 'delete-confirm', ...(sheet.busy ? { disabled: '', 'aria-busy': 'true' } : {}) },
+        ...(sheet.busy ? [el('span', { class: 'spin', 'aria-hidden': 'true' })] : []),
+        el('span', null, 'Delete'),
+      ),
+    ),
+  ]);
+}
+
 function sheetTree(sheet) {
+  if (sheet.stage === 'delete') return deleteTree(sheet);
   const body = [];
   const busy = sheet.busy;
   // The footer stays put: the list is the one scroller, the error has its own slot and the rows never move when it appears.
@@ -1303,16 +1375,7 @@ function sheetTree(sheet) {
       footer,
     );
   }
-  return [
-    el('div', { class: 'scrim', 'data-action': 'close-sheet' }),
-    el(
-      'section',
-      { class: 'sheet', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'sh-t' },
-      el('i', { class: 'grab' }),
-      el('header', { class: 'sh-h' }, el('div', { class: 'sh-tt' }, el('h2', { id: 'sh-t' }, 'Post to chat'), ...(sheet.subtitle === '' ? [] : [el('p', null, sheet.subtitle)])), el('button', { class: 'sh-x', type: 'button', 'aria-label': 'Close', 'data-action': 'close-sheet' }, icon('close'))),
-      ...body,
-    ),
-  ];
+  return sheetFrame('Post to chat', sheet.subtitle, body);
 }
 
 function replyBar(reply) {
@@ -1329,7 +1392,7 @@ function replyBar(reply) {
  * What the screen shows for a state: the message list (class and nodes), the note line, the reply bar, the composer
  * flags, the gate flag (the chat is not available: no composer) and the target sheet. ctx is { now, locale, timeZone }.
  */
-export function view(state, ctx, { thread = false } = {}) {
+export function view(state, ctx, { thread = false, started = () => false } = {}) {
   let className = 'msgs';
   let nodes = [];
   if (state.phase === 'blocked') {
@@ -1356,7 +1419,7 @@ export function view(state, ctx, { thread = false } = {}) {
       el('div', { class: 'sugs' }, ...SUGGESTIONS.map((text, at) => el('button', { class: 'sug', type: 'button', 'data-action': 'suggest', 'data-id': String(at) }, text))),
     ];
   } else if (state.phase === 'ready') {
-    nodes = messageNodes(state, ctx);
+    nodes = messageNodes(state, ctx, { thread, started });
     const last = state.rows[state.rows.length - 1];
     if (state.selected !== null && last !== undefined && last.id === state.selected) className = 'msgs selend';
     // The limit note stays on the screen: the list keeps clear of it from the start, so the note never moves it.
@@ -2329,7 +2392,7 @@ function boot() {
     // News from elsewhere draws the list again around the reader, so what was already open does not enter a second time.
     const background = (changed.includes('rows') || changed.includes('answering')) && changed.every((key) => ['rows', 'failed', 'reactions', 'answered', 'answering', 'details', 'hasMore'].includes(key));
     const inThread = threads.isThread(entry);
-    const screen = view(state, ctx(), { thread: inThread });
+    const screen = view(state, ctx(), { thread: inThread, started: (row) => threads.of(row) !== undefined });
     const key = focusKey();
     const hadModalFocus = layer.contains(document.activeElement);
     // A list that is still walking down an answer counts as being at its end.
@@ -2788,6 +2851,29 @@ function boot() {
     if (!onTrigger && !(active instanceof Element && active.closest('.rxp') !== null)) chat.closePicker();
   };
 
+  /** What the question before a delete says: a question goes with its answer, an answer with its thread. */
+  const deleteWords = (row) => {
+    const own = row.role === 'user';
+    const next = chat.state.rows[chat.state.rows.indexOf(row) + 1];
+    const answer = own ? (next !== undefined && next.role === 'rais' && isMessage(next) ? next : undefined) : row;
+    const threaded = answer !== undefined && threads.of(answer) !== undefined;
+    if (!own) return { title: 'Delete answer?', line: threaded ? 'Its thread is deleted too.' : '' };
+    return { title: 'Delete message?', line: answer === undefined ? '' : threaded ? 'The answer and its thread are deleted with it.' : 'The answer is deleted with it.' };
+  };
+  /** Deletes what was asked about, and with it the threads under the messages that went. */
+  const deleteAsked = async () => {
+    const gone = await chat.deleteMessage();
+    if (gone === null) return;
+    const under = store.all().filter((item) => item.kind === 'thread' && item !== entry && (gone.ids.includes(item.messageId) || gone.pages.includes(item.pageId)));
+    for (const item of under.flatMap((thread) => [thread, ...store.under(thread)])) {
+      item.removed = true;
+      store.forget(item);
+    }
+    redraw();
+    [...msgs.querySelectorAll('.ai[data-id]')].pop()?.focus({ preventScroll: true });
+    refreshList();
+  };
+
   const act = async (target) => {
     const { action, id } = target.dataset;
     if (action === 'select') chat.select(id);
@@ -2795,7 +2881,14 @@ function boot() {
       const row = chat.state.rows.find((item) => String(item.id) === id);
       const thread = row === undefined ? undefined : threads.of(row);
       if (thread !== undefined) await threads.open(thread, { from: entry, at: 'end' });
-    } else if (action === 'thread-retry') {
+    } else if (action === 'thread-start') {
+      const row = chat.state.rows.find((item) => String(item.id) === id);
+      if (row !== undefined) await threads.openAnswer(row);
+    } else if (action === 'delete-ask') {
+      const row = chat.state.rows.find((item) => String(item.id) === id);
+      if (row !== undefined) chat.askDelete(id, deleteWords(row));
+    } else if (action === 'delete-confirm') await deleteAsked();
+    else if (action === 'thread-retry') {
       delete entry.source;
       redraw();
     } else if (action === 'attach') {
@@ -3037,7 +3130,10 @@ function boot() {
   for (const type of ['pointerdown', 'keydown']) document.addEventListener(type, watch.touch);
 
   // The list says which conversations have news, so it is read on the way in and on every way back.
-  void loaded.then(refreshList);
+  void loaded.then(() => {
+    if (threads.isThread(entry)) redraw();
+    refreshList();
+  });
   document.addEventListener('visibilitychange', () => !hidden() && refreshList());
   webApp?.onEvent?.('activated', refreshList);
   store.main.chat.freeRoom();

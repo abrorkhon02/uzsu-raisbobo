@@ -228,7 +228,7 @@ export const AVATAR_SRC: string;
 /** The longest quote a reply carries, after trimming. */
 export const MAX_QUOTE_CHARS: number;
 export function createChat(deps: { api: ChatApi; newId: () => string; now: () => Date; urls?: { createObjectURL(blob: Blob): string; revokeObjectURL(url: string): void }; fits?: (text: string) => boolean; blank?: () => boolean; held?: () => boolean; fileKey?: () => number }): ChatController;
-export function view(state: ChatState, ctx: ViewContext, options?: { thread?: boolean }): Screen;
+export function view(state: ChatState, ctx: ViewContext, options?: { thread?: boolean; started?: (row: { id: unknown; pageId?: string }) => boolean }): Screen;
 export function formatStamp(iso: string, ctx: ViewContext): string;
 export function titleOf(markdown: string): string;
 /** The plain text of an answer, collapsed to single spaces, for the reply bar and quote. */
