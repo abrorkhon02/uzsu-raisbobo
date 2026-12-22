@@ -10,7 +10,7 @@ import { startWebServer } from '../../src/web/server';
 import { makeIssue } from '../helpers/reminderLinear';
 import { createHarness, GROUP_ID, submitDetails, testPrisma, TG, usingPrisma, type Harness, type HarnessOptions } from '../helpers/harness';
 import { createHarness as createReminderHarness, GROUP, LINEAR_IDS, TG as R_TG } from '../helpers/reminderHarness';
-import { BOT_MENTION, chatMemberUpdate, groupText, photoMessage, privateChat, privateText, topicText, user, voiceMessage, type ApiCall } from '../helpers/telegram';
+import { BOT_MENTION, chatMemberUpdate, documentMessage, groupText, photoMessage, privateChat, privateText, topicText, user, voiceMessage, type ApiCall } from '../helpers/telegram';
 import type { Update } from 'grammy/types';
 
 afterAll(async () => {
@@ -347,31 +347,170 @@ describe('a question held when the need for the form ends', () => {
     return h;
   }
 
-  it('goes to the model once, together with the next message, and the other conversation is dropped', async () => {
+  /** Answers each request by what it asks, so no order between two chats matters. */
+  function answerByQuestion(h: Harness): void {
+    h.model.repeat((params) => {
+      const content = params.messages[0]!.content;
+      const asked = typeof content === 'string' ? content : content.flatMap((b) => (b.type === 'text' ? [b.text] : [])).at(-1)!;
+      return text(asked.includes('crate') ? 'By the door.' : asked.includes('membership?') && !asked.includes('ladder') ? 'Twenty euros.' : 'In the cellar.');
+    });
+  }
+
+  const questions = (h: Harness): string[] => h.model.requests.map((_request, index) => question(h, index));
+
+  it('is resumed with the next message of its chat, and the other conversation is answered in its own', async () => {
     const h = await heldThenKnown();
-    h.model.script(text('In the cellar.'), text('Extra.'));
+    answerByQuestion(h);
 
     await h.send(privateText(TG.amina, 'How much is membership?'));
     expect(await submit(h, TG.amina.id)).toBe(false);
 
-    expect(h.model.requests).toHaveLength(1);
-    expect(question(h)).toContain('Where is the ladder?\nHow much is membership?');
+    expect(questions(h)).toHaveLength(2);
+    expect(questions(h).filter((each) => each.includes('Where is the ladder?\nHow much is membership?'))).toHaveLength(1);
+    expect(questions(h).filter((each) => each.includes('where is the crate?'))).toHaveLength(1);
     expect(h.tg.textsTo(TG.amina.id)).toEqual([PRIVATE_ASK, 'In the cellar.']);
-    expect(h.tg.textsTo(GROUP_ID)).toEqual([GROUP_ASK]);
+    expect(h.tg.textsTo(GROUP_ID)).toEqual([GROUP_ASK, 'By the door.']);
   });
 
-  it('is never answered later once a send from the web chat was answered', async () => {
+  it('is resumed in Telegram when a send from the web chat is answered itself', async () => {
     const h = await heldThenKnown();
-    h.model.script(text('Twenty euros.'), text('Extra.'));
+    answerByQuestion(h);
 
     const result = await answerTurn(h.app.answerDeps, { userId: TG.amina.id, senderName: 'Amina', text: 'How much is membership?' });
     await h.app.idle();
     expect(await submit(h, TG.amina.id)).toBe(false);
 
-    expect(result.kind).toBe('answered');
+    expect(result).toMatchObject({ kind: 'answered' });
+    expect(JSON.stringify(result)).toContain('Twenty euros.');
+    expect(h.model.requests).toHaveLength(3);
+    expect(h.tg.textsTo(TG.amina.id)).toEqual([PRIVATE_ASK, 'In the cellar.']);
+    expect(h.tg.textsTo(GROUP_ID)).toEqual([GROUP_ASK, 'By the door.']);
+  });
+});
+
+describe('what was held is answered as it would have been without the form', () => {
+  const chat = privateChat(TG.amina);
+
+  /** Everything the model was given to answer in one request. */
+  const given = (h: Harness, index: number): string => JSON.stringify(h.model.requests[index]!.messages.at(-1));
+
+  const hears =
+    (said: string): Transcriber =>
+    () =>
+      Promise.resolve({ text: said });
+
+  it('takes three questions of 1,500 characters in two requests', async () => {
+    const h = await newcomers();
+    const [a, b, c] = ['a'.repeat(1500), 'b'.repeat(1500), 'c'.repeat(1500)];
+    for (const words of [a, b, c]) await h.send(privateText(TG.amina, words));
+    h.model.script(text('One.'), text('Two.'));
+
+    await submit(h, TG.amina.id);
+
+    expect(h.model.requests).toHaveLength(2);
+    expect(question(h, 0)).toContain(`${a}\n${b}`);
+    expect(question(h, 0)).not.toContain(c);
+    expect(question(h, 1)).toContain(c);
+    expect(h.tg.textsTo(TG.amina.id)).toEqual([PRIVATE_ASK, 'One.', 'Two.']);
+  });
+
+  it.each([
+    ['joins two texts of exactly 4,000 characters together', 1999, 1],
+    ['keeps two texts of 4,001 characters together apart', 2000, 2],
+  ])('%s', async (_name, second, turns) => {
+    const h = await newcomers();
+    await h.send(privateText(TG.amina, 'a'.repeat(2000)));
+    await h.send(privateText(TG.amina, 'b'.repeat(second)));
+    h.model.repeat(text('Answer.'));
+
+    await submit(h, TG.amina.id);
+
+    expect(h.model.requests).toHaveLength(turns);
+    expect(h.tg.textsTo(TG.amina.id)).toEqual([PRIVATE_ASK, ...Array<string>(turns).fill('Answer.')]);
+  });
+
+  it('answers a text, an unsupported file and a voice message, each by itself and in order', async () => {
+    const h = await newcomers({ transcribe: hears('Who has the keys?') });
+    h.tg.addFile('fv', Buffer.from('OggS-fake-audio'));
+    await h.send(privateText(TG.amina, 'Where is the ladder?'));
+    await h.send(documentMessage(TG.amina, chat, { id: 'z1', name: 'a.zip', mime: 'application/zip', size: 100 }, 'archive'));
+    await h.send(voiceMessage(TG.amina, chat, { id: 'fv', duration: 4 }));
+    h.model.script(text('In the cellar.'), text('Bek has them.'));
+
+    await submit(h, TG.amina.id);
+
+    expect(h.model.requests).toHaveLength(2);
+    expect(question(h, 0)).toContain('Where is the ladder?');
+    expect(question(h, 1)).toContain('Who has the keys?');
+    expect(h.tg.textsTo(TG.amina.id)).toEqual([PRIVATE_ASK, 'In the cellar.', 'I read photos, images (JPEG, PNG, GIF, WebP) and PDFs. That file is none of these.', 'Bek has them.']);
+  });
+
+  it('answers five photos and then a voice question', async () => {
+    const h = await newcomers({ transcribe: hears('Who has the keys?') });
+    h.tg.addFile('fv', Buffer.from('OggS-fake-audio'));
+    for (let n = 1; n <= 5; n++) {
+      h.tg.addFile(`p${n}`, Buffer.from(`jpeg-${n}`));
+      await h.deliver(dated(h, photoMessage(TG.amina, chat, [{ id: `p${n}`, size: 6, width: 800 }], n === 1 ? 'What are these?' : undefined, { media_group_id: 'five' })));
+    }
+    h.app.flushBursts();
+    await h.app.idle();
+    await h.send(voiceMessage(TG.amina, chat, { id: 'fv', duration: 4 }));
+    h.model.script(text('Five ladders.'), text('Bek has them.'));
+
+    await submit(h, TG.amina.id);
+
+    expect(h.model.requests).toHaveLength(2);
+    const images = (index: number): number => (h.model.requests[index]!.messages.at(-1)!.content as { type: string }[]).filter((block) => block.type === 'image').length;
+    expect([images(0), images(1)]).toEqual([5, 0]);
+    expect(question(h, 0)).toContain('What are these?');
+    expect(question(h, 1)).toContain('Who has the keys?');
+    expect(h.tg.textsTo(TG.amina.id)).toEqual([PRIVATE_ASK, 'Five ladders.', 'Bek has them.']);
+  });
+
+  it('keeps the message a held reply quotes', async () => {
+    const h = await newcomers();
+    const quoted = { message_id: 900, date: 0, chat, from: TG.bek, text: 'The gala is on the 6th of May' };
+    await h.send(privateText(TG.amina, 'who is coming to it?', { reply_to_message: quoted }));
+    await h.send(privateText(TG.amina, 'Where is the ladder?'));
+    h.model.script(text('Everyone.'), text('In the cellar.'));
+
+    await submit(h, TG.amina.id);
+
+    expect(h.model.requests).toHaveLength(2);
+    expect(given(h, 0)).toContain('The gala is on the 6th of May');
+    expect(given(h, 0)).toContain('who is coming to it?');
+    expect(h.tg.textsTo(TG.amina.id)).toEqual([PRIVATE_ASK, 'Everyone.', 'In the cellar.']);
+  });
+
+  it('answers the later message when the turn of an earlier one throws', async () => {
+    const h = await newcomers();
+    await h.send(privateText(TG.amina, 'Where is the ladder?'));
+    await h.send(privateText(TG.amina, 'The gala moves to the 6th', { forward_origin: { type: 'user', sender_user: TG.bek, date: 0 } }));
+    h.model.script(text('Noted.'));
+    h.failStore('detailsStanding');
+
+    await submit(h, TG.amina.id);
+
     expect(h.model.requests).toHaveLength(1);
-    expect(h.tg.textsTo(TG.amina.id)).toEqual([PRIVATE_ASK]);
-    expect(h.tg.textsTo(GROUP_ID)).toEqual([GROUP_ASK]);
+    expect(given(h, 0)).toContain('The gala moves to the 6th');
+    expect(h.tg.textsTo(TG.amina.id).at(-1)).toBe('Noted.');
+    expect(h.logs.join('')).toContain('"msg":"answer_failed"');
+  });
+
+  it('still answers the next message when ten are held and the need has ended', async () => {
+    const h = await newcomers();
+    await registerRow(h, TG.amina.id, {}, false);
+    for (let n = 1; n <= 10; n++) await h.send(privateText(TG.amina, `held-${n}.`));
+    await learn(h, TG.amina.id, { email: 'amina@example.org', role: 'Chair' });
+    h.model.repeat(text('Answer.'));
+
+    await h.send(privateText(TG.amina, 'the eleventh'));
+
+    expect(h.model.requests).toHaveLength(2);
+    const asked = h.model.requests.map((_request, index) => question(h, index));
+    expect(asked.filter((each) => each.includes('the eleventh'))).toHaveLength(1);
+    expect(asked.filter((each) => each.includes('held-1.\nheld-2.') && each.includes('held-10.'))).toHaveLength(1);
+    expect(h.tg.textsTo(TG.amina.id)).toEqual([PRIVATE_ASK, 'Answer.', 'Answer.']);
   });
 });
 
@@ -395,6 +534,25 @@ describe('a web server that does not listen', () => {
     expect(h.tg.textsTo(TG.amina.id)).toEqual(['Not now.']);
     expect(JSON.parse(h.model.toolResults(1)[0]!.content as string)).toEqual({ error: 'The details form is not available just now.' });
     expect(h.logs.join('').includes('"msg":"http_listen_failed"')).toBe(taken);
+  });
+
+  it('offers no details tool and no prompt line to anyone once the server is known not to listen', async () => {
+    const UK = -1001000000500;
+    const officer = user(3005, 'Zarina');
+    const h = await newcomers({ register: { ...register, groups: [...register.groups, { key: 'uk-team', chatId: UK, country: 'UK', kind: 'exec' }] } });
+    h.tg.setStatus(UK, officer.id, 'member');
+    expect(await h.app.details.servedBy(null)).toBeNull();
+    h.model.repeat(text('Answer.'));
+
+    for (const who of [TG.amina, TG.member, officer]) await h.send(privateText(who, 'change my email'));
+
+    expect(h.model.requests).toHaveLength(3);
+    for (const request of h.model.requests) {
+      const names = (request.tools as { name: string }[]).map((entry) => entry.name);
+      expect(names).not.toContain('open_my_details');
+      expect(names).not.toContain('list_missing_details');
+      expect(JSON.stringify(request.system)).not.toContain('Own details:');
+    }
   });
 
   it('keeps asking while the server listens', async () => {
@@ -651,6 +809,25 @@ describe('the held question', () => {
     expect(texts).toHaveLength(2);
     expect(texts[1]).toContain('Your open tasks');
     expect(texts[1]).toContain('Mend the ladder');
+  });
+
+  it('answers a held question and then the /tasks sent after it', async () => {
+    const h = await createReminderHarness({ register: exec, pages: PAGES });
+    h.linear.setIssue(makeIssue({ id: 'ladder', identifier: 'OPS-77', title: 'Mend the ladder', assigneeId: LINEAR_IDS.amina }));
+    h.tg.reset();
+    await h.send(privateText(R_TG.amina, 'Where is the crate?'));
+    await h.send(privateTasks());
+    h.model.script(text('By the door.'));
+    await submitDetails(h.store, R_TG.amina.id);
+
+    h.full.details.submitted(R_TG.amina.id);
+    await h.full.idle();
+
+    const texts = h.tg.textsTo(R_TG.amina.id).slice(1);
+    expect(texts).toHaveLength(2);
+    expect(texts).toContain('By the door.');
+    expect(texts.filter((each) => each.includes('Mend the ladder'))).toHaveLength(1);
+    expect(h.model.requests).toHaveLength(1);
   });
 
   it('never puts the question into the logs', async () => {

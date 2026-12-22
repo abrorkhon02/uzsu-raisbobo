@@ -348,7 +348,22 @@ describe('a form that claims another person\'s name', () => {
     await form(r.h, OTHER, 'Mirza Aliev', CLAIMED);
     await form(r.h, TG.amina.id, 'Amina Karimova', 'amina@example.org');
 
-    expect(await invite(r, ['chat:this'], UK)).toEqual({ card: 'Amina Karimova, Mirza Aliev', sent: ['amina@example.org', CLAIMED] });
+    expect(await invite(r, ['chat:this'], UK)).toEqual({ card: 'Amina Karimova, Mirza Aliev (registered as Lola Nazarova)', sent: ['amina@example.org', CLAIMED] });
+  });
+});
+
+describe('a person the asker never named', () => {
+  it.each([
+    ['@username', ['@mirza_m'], 'Lola Nazarova (registered as Mirza)', ['lola@example.org']],
+    ['everyone in this chat', ['chat:this'], 'Amina Karimova, Lola Nazarova (registered as Mirza)', ['amina@example.org', 'lola@example.org']],
+  ])('is shown with the register name on a group card when invited by %s', async (_name, invitees, card, sent) => {
+    const r = await rig();
+    await entry(r.h, 'Mirza', { telegramId: OTHER, telegramUsername: 'mirza_m' });
+    await form(r.h, OTHER, 'Lola Nazarova', 'lola@example.org');
+    await form(r.h, TG.amina.id, 'Amina Karimova', 'amina@example.org');
+    await joins(r.h, UK, OTHER);
+
+    expect(await invite(r, invitees, UK)).toEqual({ card, sent });
   });
 });
 
