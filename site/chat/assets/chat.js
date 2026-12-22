@@ -18,6 +18,15 @@ const DETAILS_PATH = '/app/details';
 const DETAILS_PARAM = 'details';
 const PAGE_SIZE = 50;
 const UNLOAD_LIMIT_MS = 5000;
+/** How often an open chat checks for news, how much slower once the reader has been away, and how far failures stretch it. */
+const CHECK_MS = 4000;
+const IDLE_CHECK_MS = 15000;
+const IDLE_AFTER_MS = 2 * 60 * 1000;
+const MAX_CHECK_MS = 60000;
+/** How long a background call may take before it counts as failed: the server's proxy gives up after 20 s. */
+const CHECK_LIMIT_MS = 20000;
+/** How many older pages one catch-up reads to reach the rows the page already holds. */
+const GAP_READS = 4;
 const SUGGESTIONS = ['Remind my team about Friday', 'Who approves leave requests?', 'Draft the weekly report'];
 const GAP_MS = 6 * 60 * 60 * 1000;
 
@@ -104,6 +113,62 @@ function isHttps(href) {
   }
 }
 
+/** The history's order: by time, then by id. */
+const byAge = (one, two) => (one.at === two.at ? one.id - two.id : one.at < two.at ? -1 : 1);
+
+/**
+ * A row on the page brought up to date from the history. What only this visit holds stays: the time the row was drawn
+ * with, its local id, its recording, its files and, while the text is the same, its sources.
+ */
+function refreshed(row, next) {
+  const result = { ...row, markdown: next.markdown };
+  for (const key of ['pageId', 'reaction', 'card', 'reply']) {
+    if (next[key] === undefined) delete result[key];
+    else result[key] = next[key];
+  }
+  if (next.sources !== undefined) result.sources = next.sources;
+  else if (next.markdown !== row.markdown) delete result.sources;
+  if (row.files === undefined && next.files !== undefined) result.files = next.files;
+  if (row.voice === undefined && next.voice !== undefined) result.voice = next.voice;
+  return result;
+}
+
+/**
+ * The page's rows with the newest rows of the history merged in, matched by id. A row the history no longer has is
+ * removed when it falls within what was read (`whole`: the history holds nothing older). The page's own unsent rows
+ * stay where they are, and a new row never goes below the question that still waits for its files (`pendingId`).
+ */
+function mergeRows(rows, fresh, whole, pendingId) {
+  const coming = new Map(fresh.map((row) => [row.id, row]));
+  const oldest = fresh[0];
+  const merged = rows.flatMap((row) => {
+    if (row.local === true) return [row];
+    const next = coming.get(row.id);
+    if (next !== undefined) {
+      coming.delete(row.id);
+      return [refreshed(row, next)];
+    }
+    return !whole && oldest !== undefined && byAge(row, oldest) < 0 ? [row] : [];
+  });
+  for (const row of coming.values()) {
+    let at = merged.length;
+    while (at > 0 && (merged[at - 1].id === pendingId || (merged[at - 1].local !== true && byAge(merged[at - 1], row) > 0))) at -= 1;
+    merged.splice(at, 0, row);
+  }
+  return merged;
+}
+
+/** A row as text, so that two readings of it can be compared. */
+const printed = (row, reaction) =>
+  JSON.stringify(
+    Object.entries({ ...row, reaction })
+      .filter(([, value]) => value !== undefined)
+      .sort(([one], [two]) => (one < two ? -1 : 1)),
+  );
+
+/** Whether the last row is a stored question that nothing on this page is waiting for. */
+const asksElsewhere = (rows, pending) => pending === null && rows.length > 0 && rows[rows.length - 1].role === 'user' && rows[rows.length - 1].local !== true;
+
 /** The first line of an answer, shortened: the subtitle of the target sheet. */
 export function titleOf(markdown) {
   const first = readBlocks(markdown).find((block) => block.opener !== undefined || ['p', 'h3', 'ul', 'ol'].includes(block.node.tag));
@@ -149,7 +214,7 @@ const allFiles = ({ tray, rows }) => [...tray, ...rows.flatMap((row) => row.file
  * chosen pictures and recordings. `fits(text)` tells whether the composer can take a text back next to what was typed
  * since, `blank()` whether its field is empty.
  */
-export function createChat({ api, newId, now, urls = globalThis.URL, fits = () => true, blank = () => true }) {
+export function createChat({ api, newId, now, urls = globalThis.URL, fits = () => true, blank = () => true, held = () => false }) {
   let state = {
     phase: 'loading',
     rows: [],
@@ -177,6 +242,7 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     tray: [],
     details: false,
     sealing: false,
+    answering: false,
   };
   const listeners = new Set();
   const uploadListeners = new Set();
@@ -214,13 +280,16 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     return undefined;
   };
 
+  /** The mark of the newest state the rows were read in; null until the first check after a load. */
+  let mark = null;
+
   /**
-   * Reads the newest rows and today's limit. Together with loadOlder and the result of the reader's own send, this is
-   * the only thing that replaces rows: nothing refreshes a chat that is on screen, so a reader who wants a new day
-   * reopens the chat or presses the reload button.
+   * Reads the newest rows and today's limit, when the chat opens or is reloaded. A chat on screen is kept current by
+   * `sync`, which leaves the limit to a send.
    */
   const load = async () => {
-    set({ phase: 'loading' });
+    mark = null;
+    set({ phase: 'loading', answering: false });
     const { status, body } = await api.history();
     if (status === 403) return set({ phase: 'blocked' });
     if (status !== 200 || body === null || !Array.isArray(body.rows)) return set({ phase: 'failed' });
@@ -242,6 +311,100 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     if (status !== 200 || body === null || !Array.isArray(body.rows)) return set({ olderBusy: false, olderFailed: true });
     const older = body.rows.filter(isRow).map(rowFrom);
     return set({ olderBusy: false, olderFailed: false, hasMore: body.rows.length >= PAGE_SIZE, rows: [...older, ...state.rows] }, 'top');
+  };
+
+  /** Whether the reader's own question is on its way to Rais; one still waiting for its files is not sent yet. */
+  const sending = () => state.pending !== null && state.pending.uploading !== true;
+
+  /**
+   * The newest rows of the history, with older pages until they reach the newest stored row on the page (`gap` when
+   * they never do); 'blocked' for a lost access, null for a read that failed.
+   */
+  const readNewest = async () => {
+    const first = await api.history(undefined, true);
+    if (first.status === 403) return 'blocked';
+    if (first.status !== 200 || !Array.isArray(first.body?.rows)) return null;
+    const newest = state.rows.findLast((row) => row.local !== true);
+    let fresh = first.body.rows.filter(isRow).map(rowFrom);
+    let whole = first.body.rows.length < PAGE_SIZE;
+    let gap = false;
+    for (let reads = 0; !whole && newest !== undefined && fresh.length > 0 && byAge(fresh[0], newest) > 0; reads += 1) {
+      if (reads === GAP_READS) {
+        gap = true;
+        break;
+      }
+      const older = await api.history({ at: fresh[0].at, id: fresh[0].id }, true);
+      if (older.status === 403) return 'blocked';
+      if (older.status !== 200 || !Array.isArray(older.body?.rows)) return null;
+      fresh = [...older.body.rows.filter(isRow).map(rowFrom), ...fresh];
+      whole = older.body.rows.length < PAGE_SIZE;
+    }
+    return { fresh, whole, gap, details: first.body.details === true };
+  };
+
+  /** Takes what was read into the chat on screen, and changes nothing when it says nothing new. */
+  const merge = ({ fresh, whole, gap, details }, answering) => {
+    // Older pages that no read reaches would leave a hole above the new rows: they go, and load again on the way up.
+    const held = gap ? state.rows.filter((row) => row.local === true) : state.rows;
+    const rows = mergeRows(held, fresh, whole, state.pending?.localId);
+    // What the history holds replaces a reaction set on this visit, except one that is still on its way.
+    const read = new Set(fresh.map((row) => String(row.id)).filter((id) => !reacting.has(Number(id))));
+    const reactions = Object.fromEntries(Object.entries(state.reactions).filter(([id]) => !read.has(id)));
+    const hasMore = gap ? true : whole ? false : state.hasMore;
+    const asked = answering && asksElsewhere(rows, state.pending);
+    const same =
+      rows.length === state.rows.length &&
+      rows.every((row, at) => printed(row, reactionIn({ reactions }, row)) === printed(state.rows[at], reactionIn(state, state.rows[at])));
+    if (same && hasMore === state.hasMore && details === state.details && asked === state.answering) return;
+    const had = new Set(state.rows.map((row) => row.id));
+    const ids = new Set(rows.map((row) => row.id));
+    const still = (id) => (id !== null && ids.has(id) ? id : null);
+    set({
+      rows,
+      reactions,
+      hasMore,
+      details,
+      answering: asked,
+      answered: state.answered + (rows.some((row) => row.role === 'rais' && !had.has(row.id)) ? 1 : 0),
+      selected: still(state.selected),
+      menu: still(state.menu),
+      picker: still(state.picker?.id ?? null) === null ? null : state.picker,
+    });
+  };
+
+  /**
+   * Checks whether the chat changed elsewhere and, only then, reads the history and merges it in. Returns false for a
+   * check that failed. A read is dropped, and repeated by the next check, when the page changed while it ran or `held`
+   * says that drawing now would disturb the reader.
+   */
+  const sync = async () => {
+    if (state.phase !== 'ready') return true;
+    const check = await api.changes();
+    if (check.status === 403) {
+      set({ phase: 'blocked', pending: null });
+      return true;
+    }
+    if (check.status !== 200 || typeof check.body?.mark !== 'string') return false;
+    const next = check.body.mark;
+    const answering = check.body.answering === true;
+    if (state.phase !== 'ready' || sending()) return true;
+    if (next === mark) {
+      const asked = answering && asksElsewhere(state.rows, state.pending);
+      if (asked !== state.answering) set({ answering: asked });
+      return true;
+    }
+    if (held()) return true;
+    const { rows, reactions } = state;
+    const newest = await readNewest();
+    if (newest === 'blocked') {
+      set({ phase: 'blocked', pending: null });
+      return true;
+    }
+    if (newest === null) return false;
+    if (state.phase !== 'ready' || state.rows !== rows || state.reactions !== reactions || sending() || held()) return true;
+    mark = next;
+    merge(newest, answering);
+    return true;
   };
 
   let serial = 0;
@@ -462,12 +625,15 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     const ok = status === 200 && body !== null && typeof body === 'object' && body.question !== null && typeof body.question === 'object' && Number.isSafeInteger(body.question.id) && typeof body.question.at === 'string';
     if (!ok) return fail();
     const reaction = REACTIONS.has(body.question.reaction) ? { reaction: body.question.reaction } : {};
-    const rows = state.rows.map((row) => (row.id === localId ? { id: body.question.id, localId, role: 'user', at: body.question.at, markdown: voice?.words ?? text, ...(voice === undefined ? {} : { voice }), ...(row.files?.length > 0 ? { files: row.files } : {}), ...(row.reply === undefined ? {} : { reply: row.reply }), ...reaction } : row));
     const answered = isRow({ ...body.answer, role: 'rais' });
+    // A check may have read this send already, after a lost reply or on a retry: its rows never show twice.
+    const known = answered && state.rows.some((row) => row.id === body.answer.id);
+    const stored = new Set([body.question.id, ...(answered ? [body.answer.id] : [])]);
+    const rows = state.rows.filter((row) => !stored.has(row.id)).map((row) => (row.id === localId ? { id: body.question.id, localId, role: 'user', at: body.question.at, markdown: voice?.words ?? text, ...(voice === undefined ? {} : { voice }), ...(row.files?.length > 0 ? { files: row.files } : {}), ...(row.reply === undefined ? {} : { reply: row.reply }), ...reaction } : row));
     if (answered) rows.push(rowFrom({ ...body.answer, role: 'rais' }));
     // `answered` counts the sends whose result added a Rais row; the screen announces on each increase.
     // An answered send says that no details form is owed.
-    const patch = { rows, pending: null, details: false, answered: state.answered + (answered ? 1 : 0) };
+    const patch = { rows, pending: null, details: false, answering: false, answered: state.answered + (answered && !known ? 1 : 0) };
     if (body.notice === 'card_in_chat') Object.assign(patch, { note: { kind: 'info', text: CARD_NOTE } });
     // A fixed line in place of an answer: the files still wait, so they return to the tray to be sent again.
     if (body.filesKept === true) patch.tray = [...files, ...state.tray];
@@ -726,6 +892,7 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
       return () => listeners.delete(listener);
     },
     load,
+    sync,
     loadOlder,
     send,
     sendVoice,
@@ -1034,7 +1201,8 @@ const THINKING = () =>
     el('span', { class: 'tw' }),
   );
 
-const thinks = (state) => state.pending !== null && state.pending.uploading !== true;
+const thinks = (state) =>
+  state.pending !== null ? state.pending.uploading !== true : state.answering === true && asksElsewhere(state.rows, null);
 
 function messageNodes(state, ctx) {
   const nodes = [];
@@ -1200,17 +1368,23 @@ export function view(state, ctx) {
 
 function makeApi(initData) {
   const call = caller(initData);
+  /** A call that counts as a network failure once it has taken `ms`. */
+  const within = async (ms, path, body) => {
+    const limit = new globalThis.AbortController();
+    const timer = window.setTimeout(() => limit.abort(), ms);
+    const reply = await call(path, body, limit.signal);
+    window.clearTimeout(timer);
+    return reply;
+  };
   return {
-    history: (before) => call('/api/chat/history', before === undefined ? {} : { before }),
+    history: (before, background) => {
+      const body = before === undefined ? {} : { before };
+      return background === true ? within(CHECK_LIMIT_MS, '/api/chat/history', body) : call('/api/chat/history', body);
+    },
+    changes: () => within(CHECK_LIMIT_MS, '/api/chat/changes', {}),
     send: (text, clientId, pageId, reply, files) => call('/api/chat/send', { text, clientId, ...(pageId === undefined ? {} : { pageId }), ...(reply === undefined ? {} : { reply }), ...(files === undefined ? {} : { files }) }),
     // Uploads wait for an unload, so one that gets no answer ends as a network failure.
-    unload: async (fileId) => {
-      const limit = new globalThis.AbortController();
-      const timer = window.setTimeout(() => limit.abort(), UNLOAD_LIMIT_MS);
-      const reply = await call('/api/chat/unload', fileId === undefined ? {} : { fileId }, limit.signal);
-      window.clearTimeout(timer);
-      return reply;
-    },
+    unload: (fileId) => within(UNLOAD_LIMIT_MS, '/api/chat/unload', fileId === undefined ? {} : { fileId }),
     upload: uploadRequest(initData),
     voice: voiceRequest(initData),
     sendVoice: (clientId, pageId, reply) => call('/api/chat/send', { voice: true, clientId, ...(pageId === undefined ? {} : { pageId }), ...(reply === undefined ? {} : { reply }) }),
@@ -1343,6 +1517,56 @@ function bezierEase(x1, y1, x2, y2) {
   };
 }
 
+/**
+ * Keeps an open chat current: a check every few seconds while the page is visible, slower once the reader has been
+ * away and after failures. `check` catches up at once, `stop` ends the checks until the next one, `touch` notes that
+ * the reader or the chat did something.
+ */
+function watchChanges(chat, hidden) {
+  let timer = 0;
+  let running = false;
+  let again = false;
+  let failures = 0;
+  let active = Date.now();
+  const idle = () => Date.now() - active >= IDLE_AFTER_MS;
+  const stop = () => window.clearTimeout(timer);
+  const schedule = (ms) => {
+    stop();
+    if (!hidden()) timer = window.setTimeout(run, ms);
+  };
+  const run = async () => {
+    stop();
+    if (hidden()) return;
+    if (running) {
+      again = true;
+      return;
+    }
+    running = true;
+    const ok = await chat.sync().catch(() => false);
+    running = false;
+    failures = ok ? 0 : failures + 1;
+    if (again) {
+      again = false;
+      void run();
+      return;
+    }
+    const usual = idle() ? IDLE_CHECK_MS : CHECK_MS;
+    schedule(failures === 0 ? usual : Math.min(CHECK_MS * 2 ** failures, MAX_CHECK_MS));
+  };
+  return {
+    check() {
+      failures = 0;
+      void run();
+    },
+    stop,
+    touch() {
+      const was = idle();
+      active = Date.now();
+      if (was && failures === 0 && !running) schedule(CHECK_MS);
+    },
+  };
+}
+
 function boot() {
   const storage = sessionStore();
   // A follow-up waiting from an answer page runs in the chat even when the launch link also names a page to open.
@@ -1381,7 +1605,14 @@ function boot() {
   }
   applyTheme(webApp);
 
-  const chat = createChat({ api: makeApi(webApp?.initData ?? ''), newId, now: () => new Date(), fits: (value) => joined(text, value) !== null, blank: () => text.value.trim() === '' });
+  const hidden = () => document.visibilityState === 'hidden' || webApp?.isActive === false;
+  /** Text the reader has selected in the list: drawing the list again would drop it. */
+  const selecting = () => {
+    const selection = document.getSelection();
+    return selection !== null && !selection.isCollapsed && msgs.contains(selection.anchorNode);
+  };
+  const chat = createChat({ api: makeApi(webApp?.initData ?? ''), newId, now: () => new Date(), fits: (value) => joined(text, value) !== null, blank: () => text.value.trim() === '', held: () => hidden() || selecting() });
+  const watch = watchChanges(chat, hidden);
   const ctx = () => ({ now: new Date().toISOString(), locale: navigator.language, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone });
   /** The images a mounted tree may load: the avatar and the pictures the chat holds. */
   const sources = () => [AVATAR_SRC, ...allFiles(chat.state).flatMap((file) => (file.url === undefined ? [] : [file.url]))];
@@ -1691,6 +1922,7 @@ function boot() {
 
   const loadChat = async () => {
     await chat.load();
+    watch.check();
     if (followUp === null) return;
     const waiting = await deliverFollowUp(chat, followUp, text);
     followUp = waiting;
@@ -2111,6 +2343,8 @@ function boot() {
       fadeStamps();
       return;
     }
+    // News from elsewhere draws the list again around the reader, so what was already open does not enter a second time.
+    const background = (changed.includes('rows') || changed.includes('answering')) && changed.every((key) => ['rows', 'reactions', 'answered', 'answering', 'details', 'hasMore'].includes(key));
     const screen = view(state, ctx());
     const key = focusKey();
     const hadModalFocus = layer.contains(document.activeElement);
@@ -2171,6 +2405,7 @@ function boot() {
     if (screen.msgs.busy) msgs.setAttribute('aria-busy', 'true');
     else msgs.removeAttribute('aria-busy');
     msgs.replaceChildren(...build(screen.msgs.nodes));
+    if (background) for (const node of msgs.querySelectorAll('.moremenu, .pick.on')) node.classList.add('still');
     player.paint();
     // The mount allowlist has no aria-haspopup, so the More buttons get it here, after the tree is built.
     for (const more of msgs.querySelectorAll('[data-action="more"]')) more.setAttribute('aria-haspopup', 'menu');
@@ -2616,6 +2851,22 @@ function boot() {
     if (event.persisted !== true) return;
     takeDraft(storage);
     void chat.readDetails();
+    watch.check();
+  });
+
+  // The page may have missed news while it was away: each way back catches up at once, and a hidden page asks nothing.
+  document.addEventListener('visibilitychange', () => (hidden() ? watch.stop() : watch.check()));
+  globalThis.addEventListener?.('online', () => watch.check());
+  globalThis.addEventListener?.('focus', () => watch.check());
+  webApp?.onEvent?.('activated', () => watch.check());
+  webApp?.onEvent?.('deactivated', () => watch.stop());
+  for (const type of ['pointerdown', 'keydown']) document.addEventListener(type, () => watch.touch());
+  let newestRow;
+  chat.subscribe((state) => {
+    const id = state.rows[state.rows.length - 1]?.id;
+    if (id === newestRow) return;
+    newestRow = id;
+    watch.touch();
   });
 
   void loadChat();

@@ -59,6 +59,8 @@ const CHAT_CSP = PAGE_CSP.replace("img-src 'self' data:", "img-src 'self' data: 
 
 const PAGE_API_MAX_BODY_BYTES = 16 * 1024;
 const RATE_LIMIT_PER_MINUTE = 60;
+/** The open chat's check runs about 15 times a minute in each window, so it is counted on its own and never uses up the limit of the other calls. */
+const CHANGES_LIMIT_PER_MINUTE = 120;
 const RATE_WINDOW_MS = 60_000;
 const LOOPBACK = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
 const NOT_AVAILABLE_BODY = JSON.stringify({ state: 'not_available' });
@@ -135,6 +137,8 @@ export function clientKey(request: Pick<IncomingMessage, 'headers' | 'socket'>):
 class RateLimiter {
   private readonly windows = new Map<string, { start: number; count: number }>();
 
+  constructor(private readonly limit = RATE_LIMIT_PER_MINUTE) {}
+
   allow(key: string, nowMs: number): boolean {
     for (const [name, window] of this.windows) {
       if (nowMs - window.start >= RATE_WINDOW_MS) this.windows.delete(name);
@@ -145,7 +149,7 @@ class RateLimiter {
       return true;
     }
     window.count += 1;
-    return window.count <= RATE_LIMIT_PER_MINUTE;
+    return window.count <= this.limit;
   }
 }
 
@@ -231,7 +235,7 @@ type RawAction = 'upload' | 'voice';
 
 const isRaw = (action: string | null | undefined): action is RawAction => action === 'upload' || action === 'voice';
 
-const CHAT_ACTIONS: ReadonlySet<string> = new Set<ChatAction | RawAction>(['send', 'history', 'targets', 'post', 'react', 'unload', 'upload', 'voice']);
+const CHAT_ACTIONS: ReadonlySet<string> = new Set<ChatAction | RawAction>(['send', 'history', 'changes', 'targets', 'post', 'react', 'unload', 'upload', 'voice']);
 
 /** The chat action of a /api/chat/<action> URL, or null for any other path. */
 function matchChat(pathname: string): ChatAction | RawAction | null {
@@ -501,6 +505,7 @@ export function createWebHandler(
 ): (request: IncomingMessage, response: ServerResponse) => void {
   const { logger } = options;
   const limiter = new RateLimiter();
+  const changesLimiter = new RateLimiter(CHANGES_LIMIT_PER_MINUTE);
   const chatApi = options.chat === undefined ? null : createChatApi(options.chat);
   const handle = async (request: IncomingMessage, response: ServerResponse): Promise<void> => {
     let route: Route | undefined;
@@ -527,7 +532,7 @@ export function createWebHandler(
             isRaw(chatAction)
               ? await rawReply(chatAction, request, options.chat, chatApi, limiter)
               : chatAction !== null
-                ? await chatApiReply(chatAction, request, options.chat, chatApi, limiter)
+                ? await chatApiReply(chatAction, request, options.chat, chatApi, chatAction === 'changes' ? changesLimiter : limiter)
                 : await detailsApiReply(detailsAction!, request, options.chat, limiter);
           reply = answered;
           chatCall = { action, ...logged };
@@ -572,7 +577,8 @@ export function createWebHandler(
     else response.end(reply.body);
     if (route === 'chatApi' && chatCall !== undefined) {
       const { file, ...call } = chatCall;
-      logger.info({ event: 'chat_request', ...call, ...file, status: reply.status }, 'chat request');
+      // Every open chat checks for news every few seconds: only a failed check is logged.
+      if (call.action !== 'changes' || reply.status !== 200) logger.info({ event: 'chat_request', ...call, ...file, status: reply.status }, 'chat request');
     } else if (route === 'detailsApi' && chatCall !== undefined) {
       logger.info({ event: 'details_request', ...chatCall, status: reply.status }, 'details request');
     } else if (route === 'page' || route === 'pageApi') {

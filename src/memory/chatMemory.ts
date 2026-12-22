@@ -431,6 +431,13 @@ export class ChatMemory {
     return rows.reverse();
   }
 
+  /** A mark of the newest state of the user's private chat: it changes whenever a `dmHistory` read may. A failed read throws. */
+  async dmMark(userId: number): Promise<string> {
+    const { store, clock } = this.options;
+    if (this.policy.excluded(userId)) return '';
+    return store.chatMark(userId, new Date(clock().getTime() - MEMORY_MS));
+  }
+
   /** The rows of the key's chat and thread over the last `spanMs`, newest first, or null when the asker may not read them or the read failed. */
   private async rows(key: WindowKey, spanMs: number, limit: number): Promise<ChatContextRow[] | null> {
     const { store, clock, logger } = this.options;

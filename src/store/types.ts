@@ -1033,6 +1033,11 @@ export interface Store extends ReminderStore {
    * the exec tier.
    */
   chatContext(query: ChatContextQuery): Promise<ChatContextRow[]>;
+  /**
+   * An opaque mark of the chat's rows outside topics dated at or after `since`: it changes when a row is added, removed
+   * or edited, or its reaction changes.
+   */
+  chatMark(chatId: number, since: Date): Promise<string>;
   /** Deletes every message dated before `before`; returns the count. */
   purgeChatMessages(before: Date): Promise<number>;
   /**

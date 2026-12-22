@@ -1,5 +1,5 @@
 import { TIER_RANK, type Tier } from '../access';
-import { answerTurn, type AnswerTurnDeps, type AnswerTurnResult, type FollowUpContext, type SlotClaim } from '../bot/answerTurn';
+import { answerTurn, privateTurnKey, type AnswerTurnDeps, type AnswerTurnResult, type FollowUpContext, type SlotClaim } from '../bot/answerTurn';
 import { keepAnswer } from '../bot/keepAnswer';
 import type { AnswerDelivery } from '../bot/answerDelivery';
 import type { FileRefusal } from '../bot/attachments';
@@ -24,7 +24,7 @@ export interface ChatDeps {
   now?: () => Date;
 }
 
-export type ChatAction = 'send' | 'history' | 'targets' | 'post' | 'react' | 'unload';
+export type ChatAction = 'send' | 'history' | 'changes' | 'targets' | 'post' | 'react' | 'unload';
 
 /** The result of one chat call: a body to send, a refusal that answers the one 403 body, the details form that comes first, a request over a limit, files or a transcript no longer waiting, files refused, or a malformed request. */
 export type ChatOutcome = { kind: 'ok'; body: unknown; count?: number } | { kind: 'partial'; count: number } | { kind: 'refused' } | { kind: 'details' } | { kind: 'limited' } | { kind: 'files_gone' } | { kind: 'voice_gone' } | { kind: 'file_refused'; refusal: FileRefusal } | { kind: 'bad_request' };
@@ -370,6 +370,19 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     };
   };
 
+  /**
+   * The cheap check an open chat makes before it reads its history: the mark of the chat's newest state, and whether a
+   * turn of the user's private chat, from Telegram or the web, is under way. The tier may come from the cache, since
+   * nothing of the chat is returned.
+   */
+  const changes = async (userId: number): Promise<ChatOutcome> => {
+    if ((await answer.access.tier(userId, {})).kind === 'none') return { kind: 'refused' };
+    // Read before the mark, so a turn that ends in between already has its rows in the mark.
+    const answering = answer.lock.busy(privateTurnKey(userId));
+    const mark = await answer.memory.dmMark(userId);
+    return { kind: 'ok', body: { mark, ...(answering ? { answering: true } : {}) } };
+  };
+
   const targets = async (userId: number): Promise<ChatOutcome> => {
     const tier = await answer.access.tier(userId, { fresh: true });
     if (tier.kind === 'none') return { kind: 'refused' };
@@ -512,6 +525,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
       if (action === 'unload') return unload(userId, body);
       if (action === 'send') return send(userId, body);
       if (action === 'history') return history(userId, body);
+      if (action === 'changes') return changes(userId);
       if (action === 'post') return post(userId, body);
       if (action === 'react') return react(userId, body);
       return targets(userId);
