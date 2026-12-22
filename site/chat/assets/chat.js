@@ -4,19 +4,19 @@
 
 import { applyTheme, centered, el, icon } from './common.js?v=4c3843422647';
 import { linkOf, openLink, webAddress } from './links.js?v=52288b8c5115';
-import { link, mount as mountTree, parseInline, readBlocks, takeSources, textOf } from './markdown.js?v=8bae4ea4b20c';
+import { link, mount as mountTree, parseInline, readBlocks, takeSources, textOf } from './markdown.js?v=0b5d3016ae1f';
 import { DRAFT_KEY, MAX_MESSAGE_ID, MAX_QUOTE_CHARS, MAX_TEXT_CHARS, MIN_MESSAGE_ID, PAGE_ID, STARTED_KEY, sessionStore, takeFollowUp } from './handoff.js?v=3732c1d73aec';
 import { bubbleFiles, fileRecord, goesAlong, HEIC, paintProgress, refusalLine, refusalOf, splitStored, uploadLine } from './files.js?v=54dca3ed000a';
 import { longTexts } from './fold.js?v=5fe9abe2e44e';
 import { attachMenu, trayDrawing } from './attach.js?v=7c655e803d25';
-import { chatCalls, conversationStore } from './conversations.js?v=8c737298da78';
-import { threadViews } from './thread.js?v=328344911432';
+import { chatCalls, conversationStore } from './conversations.js?v=33fa819a21ed';
+import { threadViews } from './thread.js?v=4effacc93ac5';
 import { announcer, backSteps, pageHold } from './layers.js?v=0c31afa6e647';
-import { DELETE_FAILED, navigation } from './menu.js?v=0bc9239b1866';
+import { DELETE_FAILED, navigation } from './menu.js?v=4d3671ff4afe';
 import { asksElsewhere, byAge, mergeRows, printed, watchChanges } from './sync.js?v=2615553e8c3a';
 import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=a2c23c4922a9';
-import { answeredCards, cardsBusy, cardsView, changeCards, deckSpots, nextDecks, pressable, readCards, seenCards } from './cards.js?v=000000000000';
-import { nextRun, planOf, QUIET_MS, showsRun, workView } from './work.js?v=b689c26c915c';
+import { answeredCards, cardsBusy, cardsView, changeCards, deckSpots, nextDecks, pressable, readCards, seenCards } from './cards.js?v=ad79bc7e4dc4';
+import { nextRun, planOf, QUIET_MS, showsRun, workView } from './work.js?v=1872d09f4919';
 
 export { DRAFT_KEY, FOLLOWUP_KEY, FROM_CHAT_KEY, MAX_QUOTE_CHARS, STARTED_KEY, markFromChat, takeFollowUp } from './handoff.js?v=3732c1d73aec';
 export { icon } from './common.js?v=4c3843422647';

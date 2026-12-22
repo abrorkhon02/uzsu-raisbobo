@@ -3,7 +3,7 @@
 // createTextNode only: answer text is never handed to an HTML parser, so it cannot become markup.
 
 import { linkOf, openLink } from './links.js?v=52288b8c5115';
-import { cards, mount as mountTree, sourceRow } from './markdown.js?v=8bae4ea4b20c';
+import { cards, mount as mountTree, sourceRow } from './markdown.js?v=0b5d3016ae1f';
 import { FOLLOWUP_KEY, followUpEntry, takeFromChat } from './handoff.js?v=3732c1d73aec';
 
 export { FOLLOWUP_KEY, FROM_CHAT_KEY, followUpEntry, takeFromChat } from './handoff.js?v=3732c1d73aec';

@@ -365,6 +365,116 @@ div.qblock{cursor:inherit}
 .turn .whyt{display:flow-root}
 .ui .turn .whyt p{padding:0 0 var(--s3) 36px;color:var(--text);font:400 14px/20px var(--sans);text-wrap:pretty}
 
+/* The requests that wait for a yes: the same card, one request at a time and from four on as one list */
+.msgs>*+.turn.deckrow{margin-top:var(--s2)}
+.msgs>.me+.turn.deckrow,.msgs>.mrow+.turn.deckrow,.msgs>.ts+.turn.deckrow,.msgs>.tr+.turn.deckrow{margin-top:var(--s3)}
+.msgs>.turn.deckrow+.acts{margin-top:var(--s1)}
+/* A question whose turn broke: its card takes the whole width under it */
+.mw.broke{align-self:stretch}
+.mw.broke>.turn{align-self:stretch;margin-top:var(--s2)}
+.turn .kard.ask,.turn .kard.err{flex:none;overflow-wrap:break-word}
+.turn .vps{overflow:hidden;border-radius:20px;touch-action:pan-y}
+.turn .track{display:flex;transition:transform .32s cubic-bezier(.2,.8,.2,1)}
+.turn .slide{flex:0 0 100%;min-width:0;display:flex;flex-direction:column;padding:var(--s1) var(--s4) var(--s4);outline-offset:-4px!important;border-radius:20px}
+.ui .turn .slide h3{display:flex;align-items:center;min-height:44px;padding-block:var(--s1);font:600 16px/20px var(--sans);text-wrap:balance}
+.ui .turn .kard.multi .slide h3{padding-inline-end:124px}
+.ui .turn .slide .meta{margin:calc(-1 * var(--s1)) 0 var(--s3);color:var(--muted);font:400 14px/20px var(--sans)}
+.turn .slide .meta span{display:block}
+.turn .answer{margin-top:auto;height:96px}
+.turn .field{display:flex;align-items:center;height:44px;margin-bottom:var(--s2);border-radius:22px;background:var(--ground);box-shadow:inset 0 0 0 1px var(--edge)}
+.turn .field:focus-within{box-shadow:inset 0 0 0 2px var(--accent)}
+.ui .turn .field input{flex:1;min-width:0;width:100%;height:44px;padding:0 var(--s4);border:0;border-radius:22px;background:none;color:var(--text);font:400 16px/20px var(--sans);outline:0;caret-color:var(--accent)}
+.turn .field input::placeholder{color:var(--muted);opacity:1}
+.ui .turn .snd{position:relative;display:grid;place-items:center;flex:none;width:44px;height:44px;padding:0;border:0;border-radius:50%;background:none;cursor:pointer}
+.turn .snd[hidden]{display:none!important}
+.turn .snd span{display:grid;place-items:center;width:32px;height:32px;border-radius:50%;background:var(--accent);color:var(--on-accent)}
+.turn .btns{display:grid;grid-template-columns:1fr 1fr;gap:var(--s2)}
+.ui .turn .yes,.ui .turn .no{position:relative;height:44px;padding:0 var(--s4);border:0;border-radius:22px;font:600 15px/20px var(--sans);cursor:pointer;transition:transform .12s ease-out,opacity .15s ease-out}
+.ui .turn .yes{background:var(--accent);color:var(--on-accent)}
+.ui .turn .no{background:color-mix(in srgb,var(--text) 10%,var(--kard));color:var(--text)}
+.turn .yes:active,.turn .no:active{transform:scale(.97)}
+.ui .turn .kard button:disabled{cursor:default;opacity:.4;transform:none}
+.ui .turn .kard button[aria-busy="true"]{opacity:1;color:transparent}
+.turn .kard button[aria-busy="true"]::after{content:"";position:absolute;left:50%;top:50%;width:18px;height:18px;margin:-9px;border-radius:50%;border:2px solid var(--on-accent);border-right-color:transparent;animation:turn .8s linear infinite}
+.turn .kard .no[aria-busy="true"]::after{border-color:var(--text);border-right-color:transparent}
+.turn .outcome{display:flex;align-items:center;justify-content:center;gap:var(--s3);height:96px;padding:0 var(--s4)}
+.turn .outcome .tile{display:grid;place-items:center;flex:none;width:36px;height:36px;border-radius:50%;background:color-mix(in srgb,var(--text) 10%,var(--kard));color:var(--muted)}
+.turn .outcome.done .tile{color:var(--ink)}
+.turn .outcome b{display:block;font-weight:600}
+.turn .outcome small{display:block;color:var(--text);font:400 14px/20px var(--sans)}
+.turn .outcome.failed .tile,.turn .outcome.partly .tile,.turn .outcome.unconfirmed .tile,.turn .outcome.refused .tile{color:var(--bad)}
+.turn .outcome.changed .tile,.turn .outcome.ended .tile{color:var(--ink)}
+/* A card answered some other way than done or skipped keeps the height of the answer block */
+.turn .stood{display:grid;gap:var(--s2);height:96px}
+.turn .stood .outcome{height:44px}
+.ui .turn .stood button{width:100%}
+.turn .pager{position:absolute;z-index:1;top:var(--s1);right:var(--s1);display:flex;align-items:center;height:44px}
+.ui .turn .pager button{display:grid;place-items:center;width:44px;height:44px;padding:0;border:0;border-radius:50%;background:none;color:var(--text);cursor:pointer}
+.turn .pager button:active{background:var(--box)}
+.ui .turn .pager button:disabled{opacity:.3;cursor:default;background:none}
+.turn .pager span{min-width:36px;color:var(--muted);font:500 13px/18px var(--sans);font-variant-numeric:tabular-nums;text-align:center;white-space:nowrap}
+.turn .batch{overflow:hidden}
+.turn .bhead{display:flex;align-items:center;gap:var(--s2);min-height:44px;padding:var(--s1) var(--s4) 0}
+.ui .turn .bhead h3{flex:1;min-width:0;font:600 16px/20px var(--sans);text-wrap:balance}
+.turn .bhead .pos{color:var(--muted)}
+.turn .choose{padding:0 var(--s4) var(--s4)}
+.ui .turn .choose .meta{margin:calc(-1 * var(--s1)) 0 var(--s3);color:var(--muted);font:400 14px/20px var(--sans)}
+/* The list is the one part that scrolls, so the button under it never leaves the card. A cut row shows there is more. */
+.ui .turn .rows{list-style:none;margin:0;padding:0 var(--s1) 0 var(--s4);max-height:clamp(182px,calc(var(--room,700px) - 360px),338px);overflow-y:auto;scrollbar-width:none}
+.turn .rows::-webkit-scrollbar{display:none}
+.turn .rows.more{-webkit-mask-image:linear-gradient(#000 calc(100% - 32px),transparent);mask-image:linear-gradient(#000 calc(100% - 32px),transparent)}
+.turn .rline{display:flex;align-items:flex-start;gap:var(--s2);min-height:52px}
+.turn .rline>.slot{margin-top:7px;color:var(--muted)}
+.ui .turn .rtx{flex:1;min-width:0;min-height:52px;padding:7px 0;border:0;border-radius:10px;background:none;color:var(--text);font:400 15px/20px var(--sans);text-align:left;cursor:pointer}
+.ui .turn .rtx[tabindex="-1"]{cursor:default}
+.ui .turn .rtx:focus-visible{outline-offset:-2px}
+.turn .rt,.turn .rs{display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.turn .rs{color:var(--muted);font:400 13px/18px var(--sans)}
+.turn .full .rt,.turn .full .rs{overflow:visible;white-space:normal;overflow-wrap:anywhere}
+.ui .turn .rdrop{display:grid;place-items:center;flex:none;width:44px;height:44px;margin-top:4px;padding:0;border:0;border-radius:50%;background:none;color:var(--muted);cursor:pointer}
+.turn .rdrop:active{background:var(--box)}
+.turn .rend{display:grid;place-items:center;flex:none;width:44px;height:52px;color:var(--muted)}
+.turn .rows li[data-st="left"] .rt{color:var(--muted);text-decoration:line-through}
+.turn .rows li[data-st="done"] .rt,.turn .rows li[data-st="skipped"] .rt{color:var(--muted)}
+.turn .rows li[data-st="running"] .rt{font-weight:600}
+.turn .rows li:is([data-st="failed"],[data-st="partly"],[data-st="unconfirmed"],[data-st="refused"]) .rline>.slot,.turn .done-list li:is([data-st="failed"],[data-st="partly"],[data-st="unconfirmed"],[data-st="refused"]) .slot{color:var(--bad)}
+.turn .rows li:is([data-st="changed"],[data-st="ended"]) .rline>.slot,.turn .done-list li:is([data-st="changed"],[data-st="ended"]) .slot{color:var(--ink)}
+.ui .turn .rows .whyt p{padding-inline-end:44px}
+/* The way to ask again from a reason */
+.ui .turn .whyt .link{display:flex;align-items:center;min-height:44px;margin:0;padding:0;border:0;background:none;color:var(--ink);font:600 14px/20px var(--sans);cursor:pointer}
+.ui .turn .own{display:flex;align-items:center;gap:var(--s2);width:100%;min-height:44px;margin:0;padding:0 var(--s4);border:0;background:none;color:var(--muted);font:500 14px/20px var(--sans);text-align:left}
+.ui .turn button.own{cursor:pointer}
+.ui .turn button.own:active{background:var(--box)}
+.turn .own .sum{font-size:14px}
+.turn .own .rend{width:28px;height:44px;margin-inline-end:calc(-1 * var(--s2))}
+.turn .bfoot{display:grid;gap:var(--s2);padding:var(--s2) var(--s4) var(--s4)}
+.turn .bfoot:empty{padding:0 0 var(--s3)}
+.ui .turn .bfoot>.yes{width:100%}
+.turn .swap{display:flex;justify-content:center;padding-bottom:var(--s1)}
+.ui .turn .swap button{min-width:120px;height:44px;padding:0 var(--s4);border:0;border-radius:22px;background:none;color:var(--ink);font:600 14px/20px var(--sans);font-variant-numeric:tabular-nums;cursor:pointer}
+.turn .swap button:active{background:var(--box)}
+.turn .batch .swapped .slide{padding-bottom:var(--s1)}
+/* After the last request, and a single request once answered: one line in the same card */
+.turn .line{display:flex;align-items:center;gap:var(--s2);min-height:44px;padding:0 var(--s4);color:var(--muted);font:500 15px/20px var(--sans)}
+.turn .line .slot{color:var(--muted)}
+.ui .turn .done-list{list-style:none;margin:0;padding:0 var(--s4) var(--s2)}
+.turn .done-list[hidden]{display:none}
+.turn .done-list li{display:flex;align-items:center;gap:var(--s2);min-height:36px}
+.turn .done-list .slot{color:var(--muted)}
+/* The row is drawn as high as its neighbours and takes a 44 px tap */
+.ui .turn .done-list .row{display:flex;align-items:center;gap:var(--s2);width:100%;min-width:0;min-height:44px;margin:-4px 0;padding:0;border:0;border-radius:10px;background:none;color:inherit;font:400 15px/20px var(--sans);text-align:left;cursor:pointer}
+.turn .done-list li.has-why{display:block}
+.turn .done-list .row .chev{margin-inline-start:auto;color:var(--muted)}
+/* A title in the closing line of a list is whole: it takes a second line where one is not enough */
+.ui .turn .batch.closed .done-list .st{white-space:normal}
+.ui .turn .batch.closed .done-list{max-height:clamp(182px,calc(var(--room,700px) - 360px),338px);overflow-y:auto;scrollbar-width:none}
+/* The turn that broke */
+.turn .kard.err{padding:var(--s3) var(--s4) var(--s4)}
+.turn .errl{display:flex;gap:var(--s2);padding:var(--s1) 0 var(--s3)}
+.turn .errl .slot{color:var(--bad)}
+.ui .turn .errl p{flex:1;min-width:0;line-height:20px;text-wrap:pretty}
+.ui .turn .kard.err .yes{width:100%}
+
 /* Composer: one rounded pill pinned to the bottom */
 .composer{position:relative;flex:none;display:grid;grid-template-columns:minmax(0,1fr);gap:var(--s2);padding:var(--s2) calc(var(--pad) - 4px) calc(var(--s2) + var(--safe));background:var(--ground);font-family:var(--sans)}
 .pill{position:relative;display:flex;align-items:flex-end;gap:2px;min-height:52px;padding:6px;border-radius:26px;background:var(--surface);box-shadow:inset 0 0 0 1px var(--edge)}
@@ -674,7 +784,9 @@ p.note{position:absolute;z-index:6;left:0;right:0;bottom:100%;margin-inline:auto
   .turn .mk .run{display:none}
   .turn .mk .base,.turn .mk .temple{opacity:1}
   .turn .star,.turn .star g{animation:none}
-  .turn .chev{transition:none}
+  .turn .chev,.turn .track,.turn .yes,.turn .no{transition:none}
+  .turn .yes:active,.turn .no:active{transform:none}
+  .turn .kard button[aria-busy="true"]::after{animation:none}
   .skb,.skl,.gr.sk .tile.g,.gr.sk .radio{animation:none}
   .scrim.entering,.scrim.leaving,.sheet.entering,.sheet.leaving{animation:none}
   .sheet.entering,.sheet.leaving{transform:none}

@@ -1,7 +1,7 @@
 // The requests that wait for the person's own yes: what the page keeps of the cards a check or a read brings, what it
 // pressed itself, and the card that shows them, one at a time or, from four on, as one list. The first part is pure;
 // `cardsView` builds and patches the nodes, every word of them set as text.
-import { kit } from './work.js?v=000000000000';
+import { kit } from './work.js?v=1872d09f4919';
 
 /** From this many requests of one turn on, they can also be done together from a list. */
 const LIST_FROM = 4;
@@ -210,7 +210,7 @@ const markOf = (state) => {
 export function cardsView({ doc, reduced, say, grown, toggled, act }) {
   const records = new Map();
   const observer = typeof globalThis.ResizeObserver === 'function' ? new globalThis.ResizeObserver(() => grown()) : null;
-  const { make, words, shape, icon, chev, star, fade, grow, unfold } = kit(doc, reduced);
+  const { make, words, icon, chev, star, fade, grow, unfold } = kit(doc, reduced);
   let msgsNode = null;
 
   const svg = (name, size = '16', width = '2.4', cls = name) => icon(name, cls, size, width);
@@ -229,7 +229,7 @@ export function cardsView({ doc, reduced, say, grown, toggled, act }) {
     card.addEventListener('click', (event) => click(record, event));
     card.addEventListener('submit', (event) => submit(record, event));
     card.addEventListener('input', (event) => typed(record, event));
-    card.addEventListener('keydown', (event) => key_(record, event));
+    card.addEventListener('keydown', (event) => arrow(record, event));
     for (const type of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel']) card.addEventListener(type, (event) => drag(record, event));
     observer?.observe(record.node);
     records.set(key, record);
@@ -265,7 +265,7 @@ export function cardsView({ doc, reduced, say, grown, toggled, act }) {
       const send = button('snd', `send-${item.id}`, { 'aria-label': 'Send the change' }, make('span', {}, svg('up', '18')));
       send.setAttribute('type', 'submit');
       const yes = off(button('yes', `yes-${item.id}`, item.pending !== 'skip' && busy ? { 'aria-busy': 'true' } : {}, doc.createTextNode('Do it')), busy);
-      const no = off(button('no', `no-${item.id}`, {}, doc.createTextNode('Skip')), busy);
+      const no = off(button('no', `no-${item.id}`, item.pending === 'skip' ? { 'aria-busy': 'true' } : {}, doc.createTextNode('Skip')), busy);
       return [make('form', { class: 'field', novalidate: '' }, input, send), make('div', { class: 'btns' }, yes, no)];
     }
     if (item.state === 'done' || item.state === 'skipped') return [outcome(item.state, markOf(item.state), item.state === 'done' ? 'Done' : 'Skipped', '')];
@@ -396,7 +396,7 @@ export function cardsView({ doc, reduced, say, grown, toggled, act }) {
       const state = item.pending !== undefined && item !== current && item.state === 'waiting' ? 'queued' : item === current ? 'running' : item.state;
       const text = button('rtx', `t-${item.id}`, { 'data-id': item.id, 'aria-expanded': String(told ? record.why.has(item.id) : full), ...(told ? { 'data-why': 'yes' } : {}) }, words('span', { class: 'rt' }, item.title), words('span', { class: 'rs' }, item.lines.join(' · ')), ...(item.state === 'waiting' && item.pending === undefined ? [] : [words('span', { class: 'vh' }, `, ${state === 'queued' ? 'waiting' : WORDS[state]}`)]));
       const end = toggles
-        ? button('rx', `x-${item.id}`, { 'data-id': item.id, 'aria-label': `${item.state === 'left' ? 'Bring back' : 'Leave out'}: ${item.title}` }, item.state === 'left' ? svg('undo', '18', '2') : svg('x', '15', '2'))
+        ? button('rdrop', `x-${item.id}`, { 'data-id': item.id, 'aria-label': `${item.state === 'left' ? 'Bring back' : 'Leave out'}: ${item.title}` }, item.state === 'left' ? svg('undo', '18', '2') : svg('x', '15', '2'))
         : make('span', { class: 'rend' }, ...(told ? [chev()] : []));
       return make('li', { 'data-st': state, ...(full ? { class: 'full' } : {}) }, make('div', { class: 'rline' }, slot(rowMark(item, item === current)), text, end), ...(told ? [reasonRow(record, item, 'l-')] : []));
     });
@@ -404,18 +404,19 @@ export function cardsView({ doc, reduced, say, grown, toggled, act }) {
     const ownInner = () => [slot(svg('you', '16', '2')), words('span', { class: 'sum' }, `${count} ${count === 1 ? 'needs its' : 'need their'} own yes`)];
     const ownRow = ownOpen === 0 ? [] : [!running && (record.ran || open === 0) ? button('own', 'own', {}, ...ownInner(), make('span', { class: 'rend' }, chev())) : make('p', { class: 'own' }, ...ownInner())];
     const one = () => off(button('no one', 'one', {}, doc.createTextNode('One by one')), running);
-    const press = (cls, key, name, text, disabled) => off(button(cls, key, record.run?.by === name ? { 'aria-busy': 'true' } : {}, doc.createTextNode(text)), disabled || running);
+    const skipping = rows.some((item) => item.pending === 'skip');
+    const press = (cls, key, name, text, disabled) => off(button(cls, key, record.run?.by === name || (name === 'do' && skipping) ? { 'aria-busy': 'true' } : {}, doc.createTextNode(text)), disabled || running || skipping);
     const skipAll = !running && open === 0 && left;
     const doIt = () => press('yes do', 'do', 'do', skipAll ? 'Skip all' : `Do ${running ? record.run.label : open}`, open === 0 && !skipAll);
     const retry = () => press('yes retry', 'retry', 'retry', 'Try again', false);
-    const shape_ = running ? record.run.shape : failed > 0 && open > 0 ? 'both' : failed > 0 ? 'again' : open > 0 || left ? 'pick' : 'none';
+    const buttons = running ? record.run.buttons : failed > 0 && open > 0 ? 'both' : failed > 0 ? 'again' : open > 0 || left ? 'pick' : 'none';
     const foot = {
       both: () => [make('div', { class: 'btns' }, doIt(), retry()), one()],
       again: () => [make('div', { class: 'btns' }, retry(), one())],
       pick: () => [make('div', { class: 'btns' }, doIt(), one())],
       none: () => [],
-    }[shape_]();
-    record.shape = shape_;
+    }[buttons]();
+    record.buttons = buttons;
     const at = current === undefined ? 0 : record.run.ids.indexOf(current.id);
     const head = make('div', { class: 'bhead' }, words('h3', {}, `${deck.items.length} actions`), ...(running ? [words('span', { class: 'pos', 'aria-hidden': 'true' }, `${Math.max(0, at) + 1} of ${record.run.ids.length}`)] : []));
     const scroll = record.card.querySelector('.rows')?.scrollTop ?? 0;
@@ -485,7 +486,7 @@ export function cardsView({ doc, reduced, say, grown, toggled, act }) {
       done.hidden = !record.listOpen;
       record.card.replaceChildren(head, done);
     }
-    record.card.setAttribute('class', 'kard ask batch closed');
+    record.card.setAttribute('class', `kard ask${batch(record.deck) ? ' batch' : ''} closed`);
     for (const name of ['role', 'aria-roledescription', 'aria-label']) record.card.removeAttribute(name);
   };
 
@@ -519,8 +520,8 @@ export function cardsView({ doc, reduced, say, grown, toggled, act }) {
       if (shown === 'closed') say(tallyOf(record.deck.items));
     }
     if (held === null || record.card.contains(doc.activeElement)) return;
-    const same_ = held === '' ? null : record.card.querySelector(`[data-key="${held}"]:not(:disabled)`);
-    (same_ ?? (shown === 'closed' ? record.card.querySelector('.phead') : null) ?? (shown === 'cards' || shown === 'own' ? record.slides[record.at]?.node : null) ?? record.card).focus({ preventScroll: true });
+    const control = held === '' ? null : record.card.querySelector(`[data-key="${held}"]:not(:disabled)`);
+    (control ?? (shown === 'closed' ? record.card.querySelector('.phead') : null) ?? (shown === 'cards' || shown === 'own' ? record.slides[record.at]?.node : null) ?? record.card).focus({ preventScroll: true });
   };
 
   /** Once the card has shown its result, the next one comes; a card that did not go through stays in view. */
@@ -586,7 +587,7 @@ export function cardsView({ doc, reduced, say, grown, toggled, act }) {
   const runList = (record, rows, by) => {
     if (record.run !== null || rows.length === 0) return;
     const ids = rows.map((item) => item.id);
-    record.run = { by, ids, shape: record.shape, label: by === 'do' ? ids.length : openRows(record.deck).length };
+    record.run = { by, ids, buttons: record.buttons, label: by === 'do' ? ids.length : openRows(record.deck).length };
     record.why.clear();
     record.card.focus({ preventScroll: true });
     act.press(ids, 'cards');
@@ -625,7 +626,7 @@ export function cardsView({ doc, reduced, say, grown, toggled, act }) {
         act.press(left, 'skip');
       }
     } else if (has('retry')) runList(record, retryRows(record.deck), 'retry');
-    else if (has('rx')) act.leave(id);
+    else if (has('rdrop')) act.leave(id);
     else if (has('rtx')) open(record, target);
     else if (has('prev') || has('next')) {
       const had = doc.activeElement === target;
@@ -669,7 +670,7 @@ export function cardsView({ doc, reduced, say, grown, toggled, act }) {
     input.value = '';
     sync(record, record.slides[record.at], input);
   };
-  const key_ = (record, event) => {
+  const arrow = (record, event) => {
     if ((record.shown !== 'cards' && record.shown !== 'own') || (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') || event.target.tagName === 'INPUT' || slideItems(record).length < 2) return;
     event.preventDefault();
     go(record, record.at + (event.key === 'ArrowRight' ? 1 : -1), true);

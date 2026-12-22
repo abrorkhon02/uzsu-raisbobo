@@ -3,9 +3,9 @@
 // answer and the motion between the two views. chat.js holds the conversations; nothing of an answer is stored.
 
 import { centered, el, icon } from './common.js?v=4c3843422647';
-import { cutTitle } from './conversations.js?v=8c737298da78';
+import { cutTitle } from './conversations.js?v=33fa819a21ed';
 import { byAge } from './sync.js?v=2615553e8c3a';
-import { cards, sourceRow } from './markdown.js?v=8bae4ea4b20c';
+import { cards, sourceRow } from './markdown.js?v=0b5d3016ae1f';
 
 const CURVE = 'cubic-bezier(.2,.8,.2,1)';
 const IN_MS = 320;
