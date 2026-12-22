@@ -1109,7 +1109,7 @@ describe('linear_batch for a member', () => {
 
     const offered = ((target.model.requests[0]!.tools ?? []) as { name?: string }[]).map((entry) => entry.name ?? '');
     expect(offered).not.toContain('linear_batch');
-    expect(memberToolList(true).map((t) => t.name)).not.toContain('linear_batch');
+    expect(memberToolList({ knowledge: true }).map((t) => t.name)).not.toContain('linear_batch');
     expect(target.model.toolResults(1)[0]).toMatchObject({
       is_error: true,
       content: JSON.stringify({ error: MEMBER_TOOL_REFUSAL }),

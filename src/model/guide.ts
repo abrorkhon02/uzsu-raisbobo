@@ -124,7 +124,8 @@ export interface GuideConfig {
 
 /** The tool names offered to a tier in a configuration. */
 export function offeredToolNames(tier: GuideTier, config: GuideConfig): string[] {
-  const tools = tier === 'exec' ? toolList(config.notion, config.mail) : tier === 'officer' ? officerToolList(config.notion) : memberToolList(config.notion);
+  const features = { knowledge: config.notion };
+  const tools = tier === 'exec' ? toolList({ ...features, mail: config.mail }) : tier === 'officer' ? officerToolList(features) : memberToolList(features);
   return tools.map((tool) => tool.name);
 }
 

@@ -105,6 +105,8 @@ export interface ToolOutcome {
    * so the main model never reads it, and it goes out as an ordinary answer.
    */
   codeAnswer?: string;
+  /** `codeAnswer` is a fixed line of the code, not an answer. */
+  codeFixed?: true;
   /** A fixed line that ends the turn as the whole reply, bypassing the model's wording of the refusal. */
   fixedReply?: string;
 }
@@ -141,6 +143,8 @@ export interface MemberToolContext {
 
 /** The message being answered: what forget and save fall back to when no ref is given. */
 export interface TurnFacts {
+  /** open_my_details posted the form's button, so no note about missing details follows the answer. */
+  formButtonPosted?: boolean;
   messageId: number;
   date: Date;
   chatTitle: string | null;
@@ -1547,11 +1551,13 @@ export class ToolRunner {
     const userId = context.tier === 'exec' ? context.asker.telegramId : context.askerId;
     const rank = context.tier === 'exec' ? 'exec' : context.officer === true ? 'officer' : 'member';
     const { chatId, threadId, replyTo } = context.placement;
-    const sent = await details.open({
+    const state = await details.open({
       audience: context.chat.type === 'private' ? { kind: 'private', userId, rank } : { kind: 'origin', askerId: userId, chatId, rank },
       placement: { ...(threadId === undefined ? {} : { threadId }), ...(replyTo === undefined ? {} : { replyTo }) },
     });
-    return sent ? ok({ status: 'The button "Your details" is in their Telegram chat with Rais, or in this group.' }) : fail('The button could not be sent.');
+    if (state !== 'sent') return fail(state === 'off' ? DETAILS_OFF : 'The button could not be sent.');
+    if (context.turn) context.turn.formButtonPosted = true;
+    return ok({ status: 'The button "Your details" is in their Telegram chat with Rais, or in this group.' });
   }
 
   /**
@@ -1898,18 +1904,18 @@ export class ToolRunner {
     const repo = input.repo === undefined || input.repo === '' ? undefined : agent.repos.resolve(input.repo);
     if (repo === null) return fail(`Unknown repository. Use one of: ${agent.repos.shortNames.join(', ')}, rais.`);
     const userId = context.tier === 'exec' ? context.asker.telegramId : context.askerId;
-    const closeTurn = (text: string, isError: boolean): ToolOutcome => {
+    const closeTurn = (text: string, isError: boolean, fixed: boolean): ToolOutcome => {
       closePings(context.turn?.pings);
       if (context.turn) context.turn.untrusted = true;
-      return { content: JSON.stringify(isError ? { error: text } : { answer: text }), isError, codeAnswer: text };
+      return { content: JSON.stringify(isError ? { error: text } : { answer: text }), isError, codeAnswer: text, ...(fixed ? { codeFixed: true as const } : {}) };
     };
     // The slot comes first, so a busy ask does not use one of the day's questions.
     const release = agent.begin(userId);
-    if (release === null) return closeTurn(CODE_BUSY_NOTICE, true);
+    if (release === null) return closeTurn(CODE_BUSY_NOTICE, true, true);
     try {
-      if (!agent.take(userId)) return closeTurn(CODE_LIMIT_NOTICE, true);
+      if (!agent.take(userId)) return closeTurn(CODE_LIMIT_NOTICE, true, true);
       const outcome = await agent.answer({ question: input.question, ...(repo === undefined ? {} : { repo }), userId, pool: context.tier === 'exec' ? 'exec' : 'member' });
-      return closeTurn(outcome.text, !outcome.ok);
+      return closeTurn(outcome.text, !outcome.ok, outcome.fixed === true);
     } finally {
       release();
     }

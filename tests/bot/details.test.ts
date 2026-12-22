@@ -401,7 +401,7 @@ describe('the held question', () => {
 
   it('is dropped, oldest first, when the 501st person waits', async () => {
     const h = await newcomers();
-    const request = (userId: number): DetailsRequest => ({ audience: { kind: 'private', userId, rank: 'member' }, placement: {}, resume: () => Promise.resolve() });
+    const request = (userId: number): DetailsRequest => ({ audience: { kind: 'private', userId, rank: 'member' }, placement: {}, conversation: 'private', resume: () => Promise.resolve() });
     for (let userId = 1; userId <= 501; userId++) expect(await h.app.details.admit(request(userId))).toBe(false);
 
     expect(h.app.details.submitted(1)).toBe(false);

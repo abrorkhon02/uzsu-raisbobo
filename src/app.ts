@@ -159,6 +159,8 @@ export interface AppOptions {
   ideasOwner?: number | null;
   /** Answer pages: the public host and the Mini App short name; absent when the pages are off. */
   pages?: { origin: string; shortName?: string };
+  /** False switches the details form's rule, note, greeting and tools off; the pages stay. */
+  detailsForm?: boolean;
 }
 
 export interface App {
@@ -312,7 +314,8 @@ export function createApp(options: AppOptions): App {
       })
     : null;
   const ideasOn = options.ideasOwner != null;
-  const detailsOn = formConfigured(options.pages);
+  const detailsEnabled = options.detailsForm !== false;
+  const detailsOn = detailsEnabled && formConfigured(options.pages);
   const tools = new ToolRunner({
     ideasInbox: ideasOn,
     ...(detailsOn ? { details: { open: (target) => details.open(target) } } : {}),
@@ -335,6 +338,7 @@ export function createApp(options: AppOptions): App {
     ...(mail ? { mail: { access: mail.access, clientFor: mail.clientFor } } : {}),
   });
   const notion = options.notion === true;
+  const toolFeatures = { knowledge: notion, calendar: meetings !== null, code: codeAgent !== null, ideas: ideasOn, details: detailsOn };
   const webSearchDailyPerUser = options.webSearchDailyPerUser ?? DEFAULT_WEB_SEARCH_DAILY_PER_USER;
   const webSearchOn = webSearchDailyPerUser > 0;
   /** The bot's own username; undefined until the bot has started. */
@@ -354,21 +358,21 @@ export function createApp(options: AppOptions): App {
     ...(options.random ? { random: options.random } : {}),
     logger,
     pick,
-    system: systemBlocks(options.knowledge, notion, mail !== null, webSearchOn, ideasOn, detailsOn),
-    toolDefinitions: toolList(notion, [], meetings !== null, codeAgent !== null, ideasOn, detailsOn),
+    system: systemBlocks(options.knowledge, { notion, mail: mail !== null, webSearch: webSearchOn, ideas: ideasOn, details: detailsOn }),
+    toolDefinitions: toolList(toolFeatures),
     ...(mail ? { mail: mail.access } : {}),
     defaultModel: options.defaultModel ?? DEFAULT_MODEL,
     strongModel: options.strongModel ?? STRONG_MODEL,
     spend,
     webSearchDailyPerUser,
     members: register.members,
-    memberSystem: memberSystemBlocks(options.memberKnowledge ?? null, notion, webSearchOn, ideasOn, detailsOn),
-    memberTools: memberToolList(notion, meetings !== null, codeAgent !== null, ideasOn, detailsOn),
-    officerSystem: officerSystemBlocks(options.memberKnowledge ?? null, notion, true, ideasOn, detailsOn),
-    officerTools: officerToolList(notion, true, meetings !== null, codeAgent !== null, ideasOn, detailsOn),
+    memberSystem: memberSystemBlocks(options.memberKnowledge ?? null, { notion, webSearch: webSearchOn, ideas: ideasOn, details: detailsOn }),
+    memberTools: memberToolList(toolFeatures),
+    officerSystem: officerSystemBlocks(options.memberKnowledge ?? null, { notion, ideas: ideasOn, details: detailsOn }),
+    officerTools: officerToolList(toolFeatures),
     ...(meetings ? { calendarConnected: () => meetings.connected() } : {}),
-    officerUnlinkedSystem: officerSystemBlocks(options.memberKnowledge ?? null, notion, false, ideasOn, detailsOn),
-    officerUnlinkedTools: officerToolList(notion, false, meetings !== null, codeAgent !== null, ideasOn, detailsOn),
+    officerUnlinkedSystem: officerSystemBlocks(options.memberKnowledge ?? null, { notion, linked: false, ideas: ideasOn, details: detailsOn }),
+    officerUnlinkedTools: officerToolList({ ...toolFeatures, linked: false }),
     officerLinked: (telegramId) => officers.linked(telegramId),
     labelSources: options.knowledgeIndex?.multiWorkspace === true,
     register,
@@ -403,7 +407,7 @@ export function createApp(options: AppOptions): App {
   };
 
   const answers = new GroupAnswers();
-  const details = new DetailsService({ store: options.store, access, delivery, clock, logger, background, answers, pages: options.pages, botUsername });
+  const details = new DetailsService({ store: options.store, access, delivery, clock, logger, background, answers, enabled: detailsEnabled, pages: options.pages, botUsername });
 
   const reminders = options.reminders
     ? createReminders({

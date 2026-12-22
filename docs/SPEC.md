@@ -1376,10 +1376,13 @@ the database and sets `read_at`; Rais does not answer them.
 ## Details form
 
 Rais asks a newcomer for their details before he answers (D-055). The rule is on
-only while both the public host and the Mini App short name
-(`RAIS_WEBAPP_SHORTNAME`) are set, since nobody could open the form otherwise;
-the start logs `details_off` when it is off. The code is `src/details/`. The
-rule is asked after admission and never grants or changes access.
+only while the public host and the Mini App short name
+(`RAIS_WEBAPP_SHORTNAME`) are set and the web server that serves the form
+listens, since nobody could open the form otherwise. `RAIS_DETAILS=off`
+switches the rule, the note, the welcome and the two tools off and leaves the
+pages as they are; unset means on. The log says `details_off` when the rule is
+off. The code is `src/details/`. The rule is asked after admission and never
+grants or changes access.
 
 **Who.** For each person the need is one of:
 
@@ -1406,11 +1409,20 @@ Private: "Add your details and I'll answer that." with a Mini App button to
 "Add your details". It is not repeated to one person in one chat for ten
 minutes; a request that did not go out does not count.
 
-**The held question.** One per person, the latest, for 24 hours, at most 500
-people (the oldest is dropped), in memory only and gone after a restart. Saving
-the form resumes it once, with a fresh admission and the usual quotas, in the
-chat and topic it was asked in; without access by then nothing is answered. A
-held `/tasks` asks Telegram again for the exec status.
+**Held messages.** What a person writes while the form is owed is kept, in the
+order written and joined per conversation the way a burst is; a command other
+than `/deep` waits apart from the questions. At most 10 messages per person
+(the oldest stay, later ones are dropped; one first burst is held whole), for
+24 hours, at most 500 people (the one who wrote longest ago is dropped), in
+memory only and gone after a restart. Saving the form resumes each conversation
+once, with a fresh admission and the usual quotas, in the chat and topic it was
+asked in; without access by then nothing is answered. A held `/tasks` runs once
+and asks Telegram again for the exec status.
+
+**When the need ends.** If the person writes again after the form stopped being
+`required` without a save that resumed them, what waited in that conversation is
+answered together with the new message, once, and the rest is dropped. Nothing
+held is answered a second time later.
 
 **Web chat.** A send answers `409` with `{"state":"details"}`, and nothing is
 stored, asked or counted; the same client id works after the form. A caller
@@ -1424,21 +1436,24 @@ fills the form with what the person typed before, else with their register entry
 (an entry tied to the account by its username alone keeps its email back).
 `save` takes name and position (2 to 64 printable characters, no `@`) and one
 email, answers `422` with the fields that do not pass, and resumes the held
-question.
+messages.
 
 **The note.** After a delivered model answer in Telegram, a person whose need is
 `missing` gets one separate message with a "Complete your details" button, at
 most once in three days over all chats, with the texts taken in turn. It is
 claimed in one database step before the send. No note follows a refusal, a
 limit, a failed or silent turn, a fixed line (those of a code question and a
-withheld code answer included), a web chat answer, `/brief` or `/tasks`. A note
-that cannot be sent is logged and changes nothing.
+withheld code answer included), a turn in which `open_my_details` posted its
+button, a web chat answer, `/brief` or `/tasks`. A note that cannot be sent is
+logged and changes nothing.
 
 **Welcome.** A join of a known team group (kind `exec`; never a members group)
 is greeted with "Welcome, <first name>, tell us who you are." and the button,
 once ten seconds pass without a further join, all joiners in one message of at
-most 50 names. Bots, people without a tier, people who need nothing and people
-who left meanwhile are left out. The two update types Telegram sends for one
+most 50 names. Bots, people without a tier, people who need nothing, people
+asked for their details in that group within the last ten minutes and people
+who left meanwhile are left out. A greeted person counts as asked for those ten
+minutes; leaving the group clears that. The two update types Telegram sends for one
 join count once. A restart greets nobody already there; a shutdown greets at
 once whoever still waits.
 

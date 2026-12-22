@@ -92,3 +92,14 @@ export function nameWords(name: string): string[] {
     .split(/[^\p{L}\p{N}]+/u)
     .filter((word) => word !== '');
 }
+
+/** A first name as a label: control, invisible and bidi characters, @ and brackets removed, spaces collapsed, at most 64 characters. */
+export function safeFirstName(name: string): string {
+  const clean = name
+    .replace(/[\p{Cc}\p{Cf}\u2028\u2029@()]/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 64)
+    .trim();
+  return clean === '' ? 'Someone' : clean;
+}

@@ -357,7 +357,7 @@ The answer pages, the Mini App chat and the details form post their Telegram sig
 
 The answer pages and the chat open as a Telegram Mini App. In BotFather, send `/newapp`, pick the Rais bot, and give: title `Rais`, a one-line description, a 640x360 photo, no GIF, the web app URL `https://rais.studentsunion.uz/app`, and a short name (production uses `rais`). Set the same short name as `RAIS_WEBAPP_SHORTNAME` in the server `.env`, with `RAIS_PAGES_ORIGIN=https://rais.studentsunion.uz`, then restart the bot. Without the short name, a group gets the standard in-chat reply, details cut at the usual tier limits, and no page; private chats still open pages.
 
-The details form needs both `RAIS_PAGES_ORIGIN` and `RAIS_WEBAPP_SHORTNAME`; without either, nobody is asked for details, no note or welcome is sent and the two details tools are not offered. Its page is `/app/details`, and nginx needs the `location /api/details/` block above.
+The details form needs both `RAIS_PAGES_ORIGIN` and `RAIS_WEBAPP_SHORTNAME`; without either, nobody is asked for details, no note or welcome is sent and the two details tools are not offered. Its page is `/app/details`, and nginx needs the `location /api/details/` block above. `RAIS_DETAILS=off` in the server `.env`, then a restart, switches the rule, the note, the welcome and the two tools off without touching the pages; unset or `on` keeps them on, and any other value stops the start. The rule is also off while the web server does not listen (`http_listen_failed`, then `details_off`).
 
 The one post that asks the existing members of a group for their details is run per group, from the app directory: `npm run details:post -- <group chat id>` prints what would be sent and to which group, and the same command with `--send` sends it. It builds first and reads `.env`.
 
@@ -419,6 +419,18 @@ npm ci                        # also runs prisma generate
 npm run build
 pm2 stop uzsu-raisbobo        # only when the release applies a migration; skip on first install
 npx prisma migrate deploy     # applies prisma/migrations; never migrate dev here
+```
+
+Before the restart of a release that brings the details form, add the `location /api/details/` block of "Mini App registration" to the nginx site, then test and reload:
+
+```sh
+sudo nginx -t && sudo systemctl reload nginx
+```
+
+Then restart (section 3) and check that the request reaches the bot. The answer is the API's JSON `403`; an HTML page means nginx answered and the block is not in effect:
+
+```sh
+curl -si -X POST -H 'content-type: application/json' -d '{}' https://rais.studentsunion.uz/api/details/get
 ```
 
 `npm ci` keeps the dev dependencies, because the build needs TypeScript and `migrate deploy` needs the Prisma CLI.
