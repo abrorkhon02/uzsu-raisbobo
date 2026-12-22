@@ -2,7 +2,7 @@
 // own list and composer. Here: which thread an answer has, the way in and back, the answer block, the line under an
 // answer and the motion between the two views. chat.js holds the conversations; nothing of an answer is stored.
 
-import { centered, el, icon } from './common.js?v=591fdc922a10';
+import { centered, el, icon } from './common.js?v=4c3843422647';
 import { cutTitle } from './conversations.js?v=35de46480076';
 import { cards } from './markdown.js?v=908ae5c2221c';
 

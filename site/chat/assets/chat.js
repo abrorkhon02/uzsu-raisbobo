@@ -2,20 +2,20 @@
 // that turns the state into plain node trees, and the browser glue. Answer and history text is only ever put on the
 // page through the shared Markdown module's mount (createElement and textContent), never through an HTML parser.
 
-import { applyTheme, centered, el, icon } from './common.js?v=591fdc922a10';
+import { applyTheme, centered, el, icon } from './common.js?v=4c3843422647';
 import { hostOf, link, mount as mountTree, parseInline, readBlocks, takeSources, textOf } from './markdown.js?v=908ae5c2221c';
 import { DRAFT_KEY, MAX_MESSAGE_ID, MAX_QUOTE_CHARS, MAX_TEXT_CHARS, MIN_MESSAGE_ID, PAGE_ID, STARTED_KEY, sessionStore, takeFollowUp } from './handoff.js?v=3732c1d73aec';
-import { bubbleFiles, fileRecord, goesAlong, HEIC, paintProgress, refusalLine, refusalOf, splitStored, uploadLine } from './files.js?v=fd1ecf348cf0';
-import { longTexts } from './fold.js?v=4561ce9a8f6f';
-import { attachMenu, trayDrawing } from './attach.js?v=258a4d31968f';
-import { chatCalls, conversationStore } from './conversations.js?v=45388ec31006';
-import { threadViews } from './thread.js?v=5f08976c1867';
-import { navigation } from './menu.js?v=e1c3ef56e6d0';
+import { bubbleFiles, fileRecord, goesAlong, HEIC, paintProgress, refusalLine, refusalOf, splitStored, uploadLine } from './files.js?v=a51a1658e522';
+import { longTexts } from './fold.js?v=5fe9abe2e44e';
+import { attachMenu, trayDrawing } from './attach.js?v=109283f3cbbb';
+import { chatCalls, conversationStore } from './conversations.js?v=37f00af28227';
+import { threadViews } from './thread.js?v=9083b0d2a914';
+import { DELETE_FAILED, navigation } from './menu.js?v=35e7cebfb1a5';
 import { asksElsewhere, byAge, mergeRows, printed, watchChanges } from './sync.js?v=13618a238380';
-import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=781510889d8b';
+import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=967311102858';
 
 export { DRAFT_KEY, FOLLOWUP_KEY, FROM_CHAT_KEY, MAX_QUOTE_CHARS, STARTED_KEY, markFromChat, takeFollowUp } from './handoff.js?v=3732c1d73aec';
-export { icon } from './common.js?v=591fdc922a10';
+export { icon } from './common.js?v=4c3843422647';
 
 export const AVATAR_SRC = '/app/assets/rais-avatar.png?v=5aefdc30220a';
 /** The details form, a page of its own, and the start parameter that asks for it. */
@@ -25,6 +25,8 @@ const FOLLOW_UP = 'Ask a follow-up';
 const RETRY_MS = 4000;
 const MAX_RETRY_MS = 60000;
 const PAGE_SIZE = 50;
+/** Where the ids of a delete that can still be undone stand, so that it is made at the next opening if the app closes first. */
+const DELETE_KEY = 'rais.delete';
 /** How long Telegram's sign-in serves the checks of an open chat: the 24 hours the server accepts, less room for a phone clock that is off. */
 const SIGN_IN_MS = (24 * 60 - 5) * 60 * 1000;
 const SUGGESTIONS = ['Remind my team about Friday', 'Who approves leave requests?', 'Draft the weekly report'];
@@ -176,6 +178,12 @@ export function quoteOf(text) {
 /** Every file the chat holds: those of the tray and those on a question's row. */
 const allFiles = ({ tray, rows }) => [...tray, ...rows.flatMap((row) => row.files ?? [])];
 
+/** The rows without the messages in `gone`, and without the quotes of them, as the server keeps them. */
+const without = (rows, gone) => rows.filter((row) => !gone.has(row.id)).map((row) => (row.reply !== undefined && gone.has(row.reply.messageId) ? { ...row, reply: undefined } : row));
+
+/** The state the page shows: its rows without the messages whose delete can still be undone. */
+const shownState = (state) => (state.hidden === undefined || state.hidden.length === 0 ? state : { ...state, rows: without(state.rows, new Set(state.hidden)) });
+
 /**
  * The chat's state and its server calls. `api` has history(before), news(from), changes(), send(text, clientId, pageId, reply, fileIds),
  * targets(), post(answerId, chatId), react(messageId, emoji) and unload(fileId), each resolving to { status, body }
@@ -184,7 +192,7 @@ const allFiles = ({ tray, rows }) => [...tray, ...rows.flatMap((row) => row.file
  * chosen pictures and recordings. `fits(text)` tells whether the composer can take a text back next to what was typed
  * since, `blank()` whether its field is empty.
  */
-export function createChat({ api, newId, now, urls = globalThis.URL, fits = () => true, blank = () => true, held = () => false, fileKey }) {
+export function createChat({ api, newId, now, urls = globalThis.URL, fits = () => true, blank = () => true, held = () => false, sending = () => {}, fileKey }) {
   let state = {
     phase: 'loading',
     rows: [],
@@ -213,7 +221,10 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     details: false,
     sealing: false,
     answering: false,
+    hidden: [],
   };
+  /** The delete calls under way: a question goes out only after them, so Rais never reads a message taken out. */
+  const removing = new Set();
   const listeners = new Set();
   const uploadListeners = new Set();
   const tell = (type, value) => {
@@ -532,6 +543,11 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
   };
 
   const dispatch = async (clientId, text, pageId, reply, localId = `l-${clientId}`) => {
+    if (removing.size > 0) {
+      await Promise.all(removing);
+      // Withdrawn while it waited.
+      if (state.pending?.clientId !== clientId) return;
+    }
     let files = sentFiles();
     if (state.pending?.uploading === true) {
       await Promise.all(files.map((file) => file.done));
@@ -617,6 +633,7 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
    * which take nothing the composer holds. Returns the answer page and quoted reply the question goes with.
    */
   const startTurn = (clientId, { text = '', files = [], voice, pageId }) => {
+    sending();
     const own = pageId !== undefined;
     const spoken = voice === undefined ? {} : { voice };
     const bar = own ? null : state.reply;
@@ -699,6 +716,7 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
   const retry = async () => {
     const failed = state.failed;
     if (failed === null || state.pending !== null || state.sealing) return;
+    sending();
     const reply = failed.reply;
     const files = failed.withTray === true ? state.tray.filter(goesAlong) : filesOn(failed.localId);
     const waits = files.length > 0 ? { uploading: files.some((file) => file.status === 'up') } : {};
@@ -712,7 +730,7 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
   const select = (id) => {
     const row = rowOf(id);
     if (row === undefined || row.local === true || row.closed === true) return;
-    if (row.role === 'rais' && answerWithRow(state)?.id === row.id) return;
+    if (row.role === 'rais' && answerWithRow(shownState(state))?.id === row.id) return;
     // A question of files alone has no text, so it has no action to offer.
     if (row.role === 'user' && row.markdown === '') return;
     set({ selected: state.selected === row.id ? null : row.id, copied: null, menu: null, picker: null });
@@ -854,35 +872,43 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     set({ sheet: null, posted: { ...state.posted, [sheet.answerId]: target.title }, note: { kind: 'ok', text: `Posted to ${target.title}` } });
   };
 
-  /** Opens the question before a message is deleted. `words` are its title and what goes along. */
-  const askDelete = (id, words) => {
-    const row = rowOf(id);
-    if (row === undefined || !isMessage(row)) return;
-    set({ sheet: { stage: 'delete', answerId: row.id, ...words, busy: false, error: false }, menu: null, picker: null, selected: null });
-  };
-
-  /** Deletes the message asked about. Resolves to what went, the ids and the pages of those rows, or null. */
-  const deleteMessage = async () => {
-    const sheet = state.sheet;
-    if (sheet === null || sheet.stage !== 'delete' || sheet.busy) return null;
-    set({ sheet: { ...sheet, busy: true, error: false } });
-    const { status, body } = await api.removeMessage(sheet.answerId);
-    const open = state.sheet?.stage === 'delete' && state.sheet.answerId === sheet.answerId;
-    if (status !== 200 || !Array.isArray(body?.removed)) {
-      set(open ? { sheet: { ...state.sheet, busy: false, error: true } } : { note: { kind: 'info', text: 'Couldn’t delete. Try again.', passing: true } });
-      return null;
+  /**
+   * Takes a message off the page, a question with the answers after it, and asks nothing of the server until `commit`,
+   * which resolves to false when the server refused. `undo` shows all of it again. Returns null for anything else.
+   */
+  const takeOut = (id) => {
+    const { rows } = shownState(state);
+    const at = rows.findIndex((item) => String(item.id) === String(id));
+    const row = rows[at];
+    if (row === undefined || !isMessage(row)) return null;
+    const taken = [row];
+    for (let next = at + 1; row.role === 'user' && next < rows.length && rows[next].role === 'rais'; next += 1) {
+      if (isMessage(rows[next])) taken.push(rows[next]);
     }
-    const gone = new Set(body.removed);
-    const pages = state.rows.filter((row) => gone.has(row.id) && row.pageId !== undefined).map((row) => row.pageId);
-    // The quote of a deleted message goes with it, as on the server.
-    const rows = state.rows.filter((row) => !gone.has(row.id)).map((row) => (row.reply !== undefined && gone.has(row.reply.messageId) ? { ...row, reply: undefined } : row));
-    set({ sheet: open ? null : state.sheet, rows, reply: state.reply !== null && gone.has(state.reply.messageId) ? null : state.reply });
-    return { ids: body.removed, pages };
+    const ids = taken.map((item) => item.id);
+    const pages = taken.flatMap((item) => (item.pageId === undefined ? [] : [item.pageId]));
+    const bar = state.reply !== null && ids.includes(state.reply.messageId) ? state.reply : null;
+    const shownAgain = () => state.hidden.filter((item) => !ids.includes(item));
+    set({ hidden: [...state.hidden, ...ids], ...(bar === null ? {} : { reply: null }), menu: null, picker: null, selected: null });
+    return {
+      ids,
+      pages,
+      undo: () => set({ hidden: shownAgain(), reply: state.reply ?? bar }),
+      async commit(keepalive) {
+        const call = api.removeMessage(row.id, keepalive);
+        removing.add(call);
+        const { status, body } = await call;
+        removing.delete(call);
+        if (status !== 200 || !Array.isArray(body?.removed)) return false;
+        const gone = new Set(body.removed);
+        set({ rows: without(state.rows, gone), hidden: shownAgain(), reply: state.reply !== null && gone.has(state.reply.messageId) ? null : state.reply });
+        return true;
+      },
+    };
   };
 
   return {
-    askDelete,
-    deleteMessage,
+    takeOut,
     get state() {
       return state;
     },
@@ -1044,7 +1070,7 @@ function moreItems(row, state, { thread, started }) {
         : item('post-open', 'post', 'Post to chat'),
     );
   }
-  if (isMessage(row)) items.push(item('delete-ask', 'trash', 'Delete', { class: 'del' }));
+  if (isMessage(row)) items.push(item('delete', 'trash', 'Delete', { class: 'del' }));
   return items;
 }
 
@@ -1118,7 +1144,7 @@ function toolbar(row, state, options) {
     'div',
     { class: 'pick on', role: 'toolbar', 'aria-label': 'Message actions' },
     el('button', { class: 'ib', type: 'button', 'aria-label': 'Copy', 'data-action': 'copy', 'data-id': String(row.id) }, copyIcon(copied)),
-    ...(isMessage(row) ? [el('button', { class: 'ib', type: 'button', 'aria-label': 'Delete', 'data-action': 'delete-ask', 'data-id': String(row.id) }, icon('trash'))] : []),
+    ...(isMessage(row) ? [el('button', { class: 'ib', type: 'button', 'aria-label': 'Delete', 'data-action': 'delete', 'data-id': String(row.id) }, icon('trash'))] : []),
   );
 }
 
@@ -1302,40 +1328,7 @@ export function initials(title) {
 
 const postError = (error) => (error === 'limit' ? POST_LIMIT_NOTE : error === 'refused' ? POST_REFUSED_NOTE : POST_FAILED_NOTE);
 
-/** The sheet around `body`: its title, an optional line under it and the close button. */
-function sheetFrame(title, subtitle, body) {
-  return [
-    el('div', { class: 'scrim', 'data-action': 'close-sheet' }),
-    el(
-      'section',
-      { class: 'sheet', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'sh-t' },
-      el('i', { class: 'grab' }),
-      el('header', { class: 'sh-h' }, el('div', { class: 'sh-tt' }, el('h2', { id: 'sh-t' }, title), ...(subtitle === '' ? [] : [el('p', null, subtitle)])), el('button', { class: 'sh-x', type: 'button', 'aria-label': 'Close', 'data-action': 'close-sheet' }, icon('close'))),
-      ...body,
-    ),
-  ];
-}
-
-/** Asks before a message is deleted: what goes with it, and the one button that does it. */
-function deleteTree(sheet) {
-  return sheetFrame(sheet.title, '', [
-    ...(sheet.line === '' ? [] : [el('p', { class: 'sh-line' }, sheet.line)]),
-    el(
-      'div',
-      { class: 'sh-f' },
-      sheet.error ? el('p', { class: 'sh-msg', role: 'alert' }, icon('alert', 16), 'Couldn’t delete. Try again.') : el('p', { class: 'sh-msg' }),
-      el(
-        'button',
-        { class: sheet.busy ? 'primary danger busy' : 'primary danger', type: 'button', 'data-action': 'delete-confirm', ...(sheet.busy ? { disabled: '', 'aria-busy': 'true' } : {}) },
-        ...(sheet.busy ? [el('span', { class: 'spin', 'aria-hidden': 'true' })] : []),
-        el('span', null, 'Delete'),
-      ),
-    ),
-  ]);
-}
-
 function sheetTree(sheet) {
-  if (sheet.stage === 'delete') return deleteTree(sheet);
   const body = [];
   const busy = sheet.busy;
   // The footer stays put: the list is the one scroller, the error has its own slot and the rows never move when it appears.
@@ -1375,7 +1368,16 @@ function sheetTree(sheet) {
       footer,
     );
   }
-  return sheetFrame('Post to chat', sheet.subtitle, body);
+  return [
+    el('div', { class: 'scrim', 'data-action': 'close-sheet' }),
+    el(
+      'section',
+      { class: 'sheet', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'sh-t' },
+      el('i', { class: 'grab' }),
+      el('header', { class: 'sh-h' }, el('div', { class: 'sh-tt' }, el('h2', { id: 'sh-t' }, 'Post to chat'), ...(sheet.subtitle === '' ? [] : [el('p', null, sheet.subtitle)])), el('button', { class: 'sh-x', type: 'button', 'aria-label': 'Close', 'data-action': 'close-sheet' }, icon('close'))),
+      ...body,
+    ),
+  ];
 }
 
 function replyBar(reply) {
@@ -1392,7 +1394,8 @@ function replyBar(reply) {
  * What the screen shows for a state: the message list (class and nodes), the note line, the reply bar, the composer
  * flags, the gate flag (the chat is not available: no composer) and the target sheet. ctx is { now, locale, timeZone }.
  */
-export function view(state, ctx, { thread = false, started = () => false } = {}) {
+export function view(full, ctx, { thread = false, started = () => false } = {}) {
+  const state = shownState(full);
   let className = 'msgs';
   let nodes = [];
   if (state.phase === 'blocked') {
@@ -1439,6 +1442,46 @@ export function view(state, ctx, { thread = false, started = () => false } = {})
 }
 
 // Browser
+
+/** Storage that outlasts the page; a webview may refuse it, and a delete then waits on the page alone. */
+function lastingStore() {
+  try {
+    return globalThis.localStorage;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Lets go of a kept delete, unless a later one has taken its place. */
+function dropDelete(storage, value) {
+  try {
+    if (storage?.getItem(DELETE_KEY) === value) storage.removeItem(DELETE_KEY);
+  } catch {
+    // The delete is then asked once more at the next opening, which changes nothing.
+  }
+}
+
+/** Keeps the ids of a delete not asked yet, never any text. Returns how to let go of them. */
+function keepDelete(storage, message, conversation) {
+  const value = JSON.stringify(conversation === null ? { message } : { message, conversation });
+  try {
+    storage?.setItem(DELETE_KEY, value);
+  } catch {
+    // Full storage: the delete waits on the page alone.
+  }
+  return () => dropDelete(storage, value);
+}
+
+/** The delete the last visit did not get to ask for, or null. */
+function keptDelete(storage) {
+  try {
+    const value = storage?.getItem(DELETE_KEY) ?? null;
+    const { message, conversation = null } = JSON.parse(value) ?? {};
+    return Number.isInteger(message) ? { value, message, conversation } : null;
+  } catch {
+    return null;
+  }
+}
 
 /**
  * Where /app goes when a group's link opened it: the details form for the start_param that asks for it, or the answer
@@ -2305,7 +2348,7 @@ function boot() {
   };
   /** Draws the chip of each answer whose reaction changed, without drawing the list again. */
   const syncChips = (was, state) => {
-    const acted = answerWithRow(state);
+    const acted = answerWithRow(shownState(state));
     for (const row of state.rows) {
       const reaction = reactionIn(state, row);
       if (reaction === reactionIn(was, row)) continue;
@@ -2633,7 +2676,7 @@ function boot() {
   /** Counts the messages of a thread for the line under its answer, and reads a thread again that a busy server refused. */
   const follows = (item, state) => {
     if (state.phase === 'ready') {
-      const count = state.rows.filter((row) => row.local !== true).length;
+      const count = shownState(state).rows.filter((row) => row.local !== true).length;
       item.messages = state.hasMore ? Math.max(count, item.messages ?? 0) : count;
       item.tries = 0;
     } else if (state.phase === 'failed' && state.busy && item.retry === undefined) {
@@ -2649,7 +2692,7 @@ function boot() {
     // A chat that is not on screen has its typed text kept on its entry.
     const field = () => (item === entry ? text : { value: item.draft });
     const seed = () => ({ limit: store.main.chat.state.limit, details: store.main.chat.state.details });
-    const made = createChat({ api: calls.forEntry(item, seed), newId, now: () => new Date(), fits: (value) => joined(field(), value) !== null, blank: () => field().value.trim() === '', held: () => hidden() || selecting(), fileKey: () => (fileKeys += 1) });
+    const made = createChat({ api: calls.forEntry(item, seed), newId, now: () => new Date(), fits: (value) => joined(field(), value) !== null, blank: () => field().value.trim() === '', held: () => hidden() || selecting(), sending: () => menu?.settle(), fileKey: () => (fileKeys += 1) });
     item.chat = made;
     made.subscribe((state) => {
       if (item.kind === 'thread') follows(item, state);
@@ -2678,6 +2721,8 @@ function boot() {
   const isBlank = (item) => !item.main && item.id === null && item.chat.state.rows.length === 0 && !item.chat.state.sealing;
   /** Puts away what belongs to the conversation on screen: what is open over it, its typed text and its place. */
   const leaveConversation = ({ exact = false } = {}) => {
+    // What was deleted here is asked of the server before the reader goes elsewhere.
+    menu?.settle();
     if (recorder.active()) recorder.cancel();
     player.stop();
     plusMenu.close();
@@ -2851,30 +2896,55 @@ function boot() {
     if (!onTrigger && !(active instanceof Element && active.closest('.rxp') !== null)) chat.closePicker();
   };
 
-  /** What the question before a delete says: a question goes with its answer, an answer with its thread. */
-  const deleteWords = (row) => {
-    const own = row.role === 'user';
-    const next = chat.state.rows[chat.state.rows.indexOf(row) + 1];
-    const answer = own ? (next !== undefined && next.role === 'rais' && isMessage(next) ? next : undefined) : row;
-    const threaded = answer !== undefined && threads.of(answer) !== undefined;
-    if (!own) return { title: 'Delete answer?', line: threaded ? 'Its thread is deleted too.' : '' };
-    return { title: 'Delete message?', line: answer === undefined ? '' : threaded ? 'The answer and its thread are deleted with it.' : 'The answer is deleted with it.' };
-  };
-  /** Deletes what was asked about, and with it the threads under the messages that went. */
-  const deleteAsked = async () => {
-    const gone = await chat.deleteMessage();
-    if (gone === null) return;
-    const under = store.all().filter((item) => item.kind === 'thread' && item !== entry && (gone.ids.includes(item.messageId) || gone.pages.includes(item.pageId)));
-    for (const item of under.flatMap((thread) => [thread, ...store.under(thread)])) {
-      item.removed = true;
-      store.forget(item);
-    }
-    redraw();
-    [...msgs.querySelectorAll('.ai[data-id]')].pop()?.focus({ preventScroll: true });
-    refreshList();
+  /** Takes a message off the page with the threads under it, and offers Undo: the server is asked once that ends. */
+  const deleteMessage = (id, keyboard) => {
+    // One delete at a time can be undone, so the one before it is final now.
+    menu?.settle();
+    const owner = chat;
+    const row = owner.state.rows.find((item) => String(item.id) === id);
+    // The control goes with its message: left focused, the redraw would hand the focus to the field and call up the keyboard.
+    if (document.activeElement instanceof globalThis.HTMLElement) document.activeElement.blur();
+    const taken = owner.takeOut(id);
+    if (row === undefined || taken === null) return;
+    const threaded = owner.state.rows.some((item) => taken.ids.includes(item.id) && threads.of(item) !== undefined);
+    const under = store
+      .all()
+      .filter((item) => item.kind === 'thread' && item !== entry && (taken.ids.includes(item.messageId) || taken.pages.includes(item.pageId)))
+      .flatMap((thread) => [thread, ...store.under(thread)])
+      .filter((item) => !item.removed);
+    const mark = (removed) => {
+      for (const item of under) item.removed = removed;
+    };
+    mark(true);
+    const release = keepDelete(lastingStore(), row.id, entry.id);
+    const restore = () => {
+      mark(false);
+      taken.undo();
+    };
+    const offer = {
+      words: row.role === 'user' ? (threaded ? 'Message and thread deleted' : 'Message deleted') : threaded ? 'Answer and thread deleted' : 'Answer deleted',
+      undo: () => {
+        release();
+        restore();
+      },
+      async commit(keepalive) {
+        const done = await taken.commit(keepalive);
+        release();
+        if (!done) {
+          restore();
+          chat.notify(DELETE_FAILED);
+          return;
+        }
+        for (const item of under) store.forget(item);
+        menu?.draw();
+        refreshList();
+      },
+    };
+    if (menu === null) void offer.commit(false);
+    else menu.offer(offer, keyboard);
   };
 
-  const act = async (target) => {
+  const act = async (target, keyboard = false) => {
     const { action, id } = target.dataset;
     if (action === 'select') chat.select(id);
     else if (action === 'thread-open') {
@@ -2884,10 +2954,7 @@ function boot() {
     } else if (action === 'thread-start') {
       const row = chat.state.rows.find((item) => String(item.id) === id);
       if (row !== undefined) await threads.openAnswer(row);
-    } else if (action === 'delete-ask') {
-      const row = chat.state.rows.find((item) => String(item.id) === id);
-      if (row !== undefined) chat.askDelete(id, deleteWords(row));
-    } else if (action === 'delete-confirm') await deleteAsked();
+    } else if (action === 'delete') deleteMessage(id, keyboard);
     else if (action === 'thread-retry') {
       delete entry.source;
       redraw();
@@ -3015,7 +3082,8 @@ function boot() {
         const selection = document.getSelection();
         if (selection !== null && !selection.isCollapsed) return;
       }
-      void act(target);
+      // A click without a count of taps comes from the keyboard.
+      void act(target, event.detail === 0);
     }
   });
   document.addEventListener('keydown', (event) => {
@@ -3095,12 +3163,18 @@ function boot() {
     }
     if ((event.key === 'Enter' || event.key === ' ') && target instanceof globalThis.HTMLElement && target.dataset.action !== undefined && target.tagName !== 'BUTTON' && target.tagName !== 'A') {
       event.preventDefault();
-      void act(target);
+      void act(target, true);
     }
   });
 
   const kept = takeDraft(storage);
-  const loaded = loadChat();
+  // A delete the last visit left waiting is asked before the chat is read, so the message does not show again.
+  const left = keptDelete(lastingStore());
+  const finishDelete = async () => {
+    await calls.forEntry({ id: left.conversation, main: left.conversation === null }).removeMessage(left.message);
+    dropDelete(lastingStore(), left.value);
+  };
+  const loaded = left === null ? loadChat() : finishDelete().then(loadChat);
   if (kept !== null) {
     // The draft goes back to the conversation it was typed in; a follow-up from an answer page keeps the main chat.
     if (typeof kept.conversation === 'string' && followUp === null) {
@@ -3125,6 +3199,9 @@ function boot() {
 
   // The page may have missed news while it was away: each way back catches up at once, and a hidden page asks nothing.
   document.addEventListener('visibilitychange', watch.check);
+  // A delete still waiting is asked as the page goes: a closing app may get no later chance.
+  globalThis.addEventListener?.('pagehide', () => menu?.settle(true));
+  document.addEventListener('visibilitychange', () => document.visibilityState === 'hidden' && menu?.settle(true));
   for (const type of ['online', 'focus']) globalThis.addEventListener?.(type, watch.check);
   webApp?.onEvent?.('activated', watch.check);
   for (const type of ['pointerdown', 'keydown']) document.addEventListener(type, watch.touch);

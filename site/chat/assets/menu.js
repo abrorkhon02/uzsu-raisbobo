@@ -1,8 +1,8 @@
 // How the reader moves between conversations: the title at the top, the menu at the side, the two actions of a chat or
 // a thread, and the one Undo after a delete. It draws what the store holds; showing a conversation is chat.js's work.
 
-import { icon } from './common.js?v=591fdc922a10';
-import { isUsed, titleFor, whenLabel } from './conversations.js?v=45388ec31006';
+import { icon } from './common.js?v=4c3843422647';
+import { isUsed, titleFor, whenLabel } from './conversations.js?v=37f00af28227';
 import { mount } from './markdown.js?v=908ae5c2221c';
 
 const SEARCH_ABOVE = 8;
@@ -14,7 +14,9 @@ const FLICK_PX_PER_MS = 0.4;
 const AWAY = { drawer: { transform: 'translateX(-100%)', opacity: 1 }, scrim: { opacity: 0 } };
 const OUT = 'cubic-bezier(.2,.8,.2,1)';
 const IN = 'cubic-bezier(.4,0,1,1)';
-const DELETE_FAILED = 'Couldn’t delete. Try again.';
+export const DELETE_FAILED = 'Couldn’t delete. Try again.';
+/** How long a delete can be undone. */
+const UNDO_MS = 6000;
 const UNDO_FAILED = 'Couldn’t undo. Try again.';
 const RENAME_FAILED = 'Couldn’t rename. Try again.';
 
@@ -46,8 +48,9 @@ export function navigation({ root, store, webApp, avatar, ctx, reduced, current,
   let pop = null;
   /** The name being changed: the entry and where its field stands. */
   let renaming = null;
-  /** What was just deleted and how to bring it back. */
+  /** What was just deleted and how to bring it back. One with `commit` is not deleted on the server yet. */
   let toast = null;
+  let toastTimer = 0;
   /** Where the focus stood before the toast took it. */
   let cameFrom = null;
   let printedTitle = '';
@@ -423,7 +426,36 @@ export function navigation({ root, store, webApp, avatar, ctx, reduced, current,
     void animate(node, [{ opacity: 0, transform: 'translateY(8px)' }, { opacity: 1, transform: 'none' }], 200);
   };
 
+  /**
+   * Every change of the toast: the offer it replaces is over, so what that one held back is deleted now, and the new one
+   * stands for UNDO_MS.
+   */
+  const setToast = (next, keepalive = false) => {
+    const over = toast;
+    window.clearTimeout(toastTimer);
+    toast = next;
+    if (next !== null) toastTimer = window.setTimeout(() => dismiss(true), UNDO_MS);
+    if (over !== next) over?.commit?.(keepalive);
+  };
+
+  /** Offers to undo a delete; with the keyboard the focus goes to Undo, as what it stood on is gone. */
+  const offer = (next, keyboard) => {
+    setToast(next);
+    draw();
+    if (!keyboard) return;
+    cameFrom = null;
+    focus(toastslot.querySelector('.undo'));
+  };
+
+  /** Ends the offer for a delete that still waits, before anything that must not see what was deleted. */
+  const endOffer = (keepalive) => {
+    if (toast?.commit === undefined) return;
+    setToast(null, keepalive);
+    draw();
+  };
+
   const destroy = async (keyboard) => {
+    endOffer();
     const { entry, where } = pop;
     closePop();
     const here = current();
@@ -442,20 +474,15 @@ export function navigation({ root, store, webApp, avatar, ctx, reduced, current,
         draw();
         if (await back) return;
         if (inside && current() === here) show(rest);
-        toast = mine;
+        setToast(mine);
         notify(UNDO_FAILED);
         draw();
       },
     };
-    toast = mine;
-    draw();
-    if (keyboard) {
-      // The row or title the delete was asked at is gone, so there is nothing to go back to.
-      cameFrom = null;
-      focus(toastslot.querySelector('.undo'));
-    }
+    // The row or title the delete was asked at is gone, so there is nothing to go back to.
+    offer(mine, keyboard);
     if (await gone.done) return;
-    if (toast === mine) toast = null;
+    if (toast === mine) setToast(null);
     notify(DELETE_FAILED);
     draw();
   };
@@ -463,6 +490,8 @@ export function navigation({ root, store, webApp, avatar, ctx, reduced, current,
   const undo = () => {
     const mine = toast;
     if (mine === null) return;
+    // Taken back, so nothing is committed.
+    window.clearTimeout(toastTimer);
     toast = null;
     void mine.undo();
     draw();
@@ -471,7 +500,7 @@ export function navigation({ root, store, webApp, avatar, ctx, reduced, current,
 
   const dismiss = (keyboard) => {
     const held = toastslot.contains(document.activeElement);
-    toast = null;
+    setToast(null);
     draw();
     // Only for the keyboard: a tap must not call up the phone keyboard.
     if (keyboard && held) focus([cameFrom, open ? find(drawer, 'main') : text, menubtn].find(usable));
@@ -709,5 +738,5 @@ export function navigation({ root, store, webApp, avatar, ctx, reduced, current,
     new globalThis.ResizeObserver(keepInView).observe(drawer);
   }
 
-  return { draw, isOpen: () => open };
+  return { draw, isOpen: () => open, offer, settle: endOffer };
 }

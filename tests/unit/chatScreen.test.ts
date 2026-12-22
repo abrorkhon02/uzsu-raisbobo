@@ -209,7 +209,6 @@ describe('chat screen: history', () => {
 
     expect(Object.keys(chat).sort()).toEqual([
       'addFiles',
-      'askDelete',
       'cancelFile',
       'cancelReply',
       'clearCopied',
@@ -219,7 +218,6 @@ describe('chat screen: history', () => {
       'closeMenu',
       'closePicker',
       'closeSheet',
-      'deleteMessage',
       'detailsFirst',
       'dropPage',
       'freeRoom',
@@ -248,6 +246,7 @@ describe('chat screen: history', () => {
       'state',
       'subscribe',
       'sync',
+      'takeOut',
       'toggleMenu',
       'toggleMoreReactions',
       'togglePicker',

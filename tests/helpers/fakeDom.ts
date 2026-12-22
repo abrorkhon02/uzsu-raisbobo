@@ -313,6 +313,9 @@ export class FakeElement extends FakeNode {
     if (this.disabled) return;
     this.ownerDocument.activeElement = this;
   }
+  blur(): void {
+    if (this.ownerDocument.activeElement === this) this.ownerDocument.activeElement = this.ownerDocument.body;
+  }
   scrollTo(options: { top?: number } | number, y?: number): void {
     this.scrollTop = typeof options === 'number' ? (y ?? 0) : (options.top ?? this.scrollTop);
   }

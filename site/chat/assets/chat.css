@@ -507,7 +507,6 @@ p.note{position:absolute;z-index:6;left:0;right:0;bottom:100%;margin-inline:auto
 .radio{display:grid;place-items:center;flex:none;width:24px;height:24px;border-radius:50%;box-shadow:inset 0 0 0 1.5px var(--edge);color:var(--on-accent)}
 .gr.on .radio{background:var(--accent);box-shadow:none}
 .primary{position:relative;display:flex;align-items:center;justify-content:center;gap:8px;width:100%;height:48px;margin-top:var(--s2);padding:0 var(--s4);border:0;border-radius:24px;background:var(--accent);color:var(--on-accent);font:600 17px/24px var(--sans);cursor:pointer;transition:transform .12s ease-out}
-.ui .primary.danger{background:var(--danger);color:var(--on-danger)}
 .primary:active{transform:scale(.97)}
 .primary:disabled{opacity:.4;cursor:default;transform:none}
 .primary.busy{opacity:1}

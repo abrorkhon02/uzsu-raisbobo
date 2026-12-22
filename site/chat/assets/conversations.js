@@ -3,9 +3,9 @@
 // switching shows it again as it was left. Also the calls of the chat, each bound to its conversation. No DOM here, and
 // nothing of it is written to the browser's storage.
 
-import { caller } from './common.js?v=591fdc922a10';
-import { uploadRequest } from './files.js?v=fd1ecf348cf0';
-import { voiceRequest } from './voice.js?v=781510889d8b';
+import { caller } from './common.js?v=4c3843422647';
+import { uploadRequest } from './files.js?v=a51a1658e522';
+import { voiceRequest } from './voice.js?v=967311102858';
 
 const UNLOAD_LIMIT_MS = 5000;
 const CHECK_LIMIT_MS = 20000;
@@ -123,7 +123,7 @@ export function chatCalls(initData, told = () => {}) {
       targets: () => call('/api/chat/targets', {}),
       post: (answerId, targetChatId) => call('/api/chat/post', { ...own(), answerId, targetChatId }),
       react: (messageId, emoji) => call('/api/chat/react', { ...own(), messageId, emoji }),
-      removeMessage: (message) => call('/api/chat/remove', { ...own(), message }),
+      removeMessage: (message, keepalive) => call('/api/chat/remove', { ...own(), message }, undefined, keepalive),
     };
   };
 

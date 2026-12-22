@@ -2,7 +2,7 @@
 // two calls; the browser glue paints it into the static shell, so nothing on the page is built from a string of markup.
 // Typed values go into the bodies of the calls only: never into a URL, storage or the console.
 
-import { applyTheme, caller, centered, el, icon } from './common.js?v=591fdc922a10';
+import { applyTheme, caller, centered, el, icon } from './common.js?v=4c3843422647';
 import { DRAFT_KEY, sessionStore } from './handoff.js?v=3732c1d73aec';
 import { mount } from './markdown.js?v=908ae5c2221c';
 
