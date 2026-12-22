@@ -1,6 +1,6 @@
 # Test lab
 
-The lab is the real app with invented people, chats, tasks and pages, for testers. It cannot write to a real person or service, and every start begins with an empty database.
+The lab is the real app with invented people, chats, tasks and pages, for testers. It cannot write to a real person or service, and every start begins with an empty database. A database that holds anything and was not set up by the lab is refused, not emptied.
 
 ## Start
 
@@ -34,7 +34,7 @@ ssh -N -L 4310:127.0.0.1:4310 -L 4311:127.0.0.1:4311 <host>
 | --- | --- |
 | `http://127.0.0.1:4310/` | Everybody, each with a link that opens the app as them |
 | `http://127.0.0.1:4310/telegram` | The Telegram side: private chat and groups of a person, with files, voice, forwards and buttons |
-| `http://127.0.0.1:4310/cost` | The cost of the run so far, as JSON |
+| `http://127.0.0.1:4310/cost` | The cost of the day so far, as JSON |
 
 In a group Rais answers when `@rais_lab_bot` is mentioned.
 
@@ -49,11 +49,17 @@ In a group Rais answers when `@rais_lab_bot` is mentioned.
 
 Telegram, Linear, Notion, GitHub, mail and Google Calendar are stand-ins inside the lab. The app, its database code and its pages are the real ones. The app's pages get a stand-in for Telegram's script, and a link that leaves the lab shows its address instead of opening. Not shown: Telegram's own header and Back button, its native dialogs and how a phone's keyboard behaves.
 
+## What the copy does not run
+
+The scheduled brief, mail watch and alerts, application alerts, ideas digest, memory purge, roster sync, patch notes, page purge and the door.
+
 ## Limits
 
 - The lab refuses to start when the environment, `.env` or `prisma/.env` holds a setting of the real bot, or when the database is on another machine or has no word "lab" in its name.
 - It connects to its own ports only, and to the model and speech services only when their keys are given. Its servers listen on 127.0.0.1.
-- `limitUsd` ends model calls before the run can cost more, 20 at most. Voice is limited to 20 recordings per run.
+- `limitUsd` ends model calls before the spend can pass it, 20 at most. It counts per UTC day and settings file: the day's spend is kept next to that file (`<name>.spend.json`), a restart goes on counting, and `--fresh-budget` starts the day anew.
+- Speech is not counted in dollars; it is capped at 20 recordings per run.
+- The database is emptied at a start only when it was empty at the first one or carries the mark the lab wrote then (a comment on the database).
 
 ## Driver
 

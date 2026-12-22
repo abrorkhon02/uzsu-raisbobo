@@ -8,18 +8,20 @@ import { createHealthChecker } from '../src/health/checks';
 import { KnowledgeIndex } from '../src/knowledge/index';
 import { logError, type Logger } from '../src/logger';
 import type { Mailbox } from '../src/mail/config';
-import { anthropicModelClient, type ModelClient } from '../src/model/client';
+import type { ModelClient } from '../src/model/client';
 import { buildKeyterms, elevenLabsTranscriber, type Transcriber } from '../src/model/transcribe';
 import { syncKnowledge } from '../src/notion/sync';
 import { scheduleEvery } from '../src/scheduler';
 import { PrismaStore } from '../src/store/prismaStore';
+import type { Store } from '../src/store/types';
 import { runStructureRolesTick } from '../src/structure/roles';
 import { randomPick } from '../src/text';
 import { startWebServer } from '../src/web/server';
 import { FakeGoogle, testSettings } from '../tests/helpers/fakeGoogle';
-import { limitedModel, limitedTranscriber } from './budget';
+import { dayBook, limitedModel, limitedTranscriber } from './budget';
 import { openEmptyDatabase } from './database';
 import { startFront } from './front';
+import { labModelClient } from './model';
 import { allowLocalPort, networkGuarded } from './network';
 import { startLabPage } from './page';
 import { scriptedModel, scriptedTranscriber } from './scripted';
@@ -30,8 +32,6 @@ import { seedWorld } from './world/seed';
 import { LAB_REPOS, labCode, labGitHub, labMail, LabNotion } from './world/services';
 import { labLinear } from './world/tasks';
 
-/** Invented, and good for the lab's own Telegram only. */
-const LAB_TOKEN = '910000:LAB-not-a-telegram-token';
 const LAB_BOT = { id: 910000, name: 'Rais Lab', username: 'rais_lab_bot' };
 const RECORDINGS_PER_RUN = 20;
 const SWEEP_MS = 60_000;
@@ -46,19 +46,44 @@ export interface Lab {
   stop: () => Promise<void>;
 }
 
+interface LabStore {
+  store: Store;
+  close: () => Promise<void>;
+}
+
+/** What a test puts in place of the two parts that leave the process. */
+export interface LabParts {
+  /** The model below the spending limit; used when the settings hold a model key. */
+  inner?: ModelClient;
+  openStore?: () => Promise<LabStore>;
+}
+
+async function openLabStore(databaseUrl: string): Promise<LabStore> {
+  const prisma = await openEmptyDatabase(databaseUrl);
+  return { store: new PrismaStore(prisma), close: () => prisma.$disconnect() };
+}
+
 /** The real app and web server around the invented world. The process has to run under lab/preload.cjs. */
-export async function startLab(settings: LabSettings, logger: Logger): Promise<Lab> {
+export async function startLab(settings: LabSettings, logger: Logger, parts: LabParts = {}): Promise<Lab> {
   if (!networkGuarded()) throw new LabRefused('the network guard is not in place; start with npm run lab');
   const now = new Date();
-  const prisma = await openEmptyDatabase(settings.databaseUrl);
-  const store = new PrismaStore(prisma);
+  // Invented at every start, and good for the lab's own Telegram only.
+  const token = `910000:${randomBytes(24).toString('base64url')}`;
+  const { store, close: closeStore } = await (parts.openStore ?? (() => openLabStore(settings.databaseUrl)))();
   const recordedMicroUsd = async (): Promise<number> => (await store.costSince(now, 'exec')) + (await store.costSince(now, 'member'));
-  const paid = settings.anthropicKey === null ? null : limitedModel(anthropicModelClient(settings.anthropicKey), { limitUsd: settings.limitUsd, recordedMicroUsd });
+  const paid =
+    settings.anthropicKey === null
+      ? null
+      : limitedModel(parts.inner ?? labModelClient(settings.anthropicKey), {
+          limitUsd: settings.limitUsd,
+          recordedMicroUsd,
+          book: dayBook(settings.spendFile, { fresh: settings.freshBudget }),
+        });
   const model: ModelClient = paid ?? scriptedModel;
   const transcriber: Transcriber =
     settings.speechKey === null ? scriptedTranscriber : elevenLabsTranscriber(settings.speechKey, { keyterms: buildKeyterms(LAB_PEOPLE.map((person) => person.name)), logger });
 
-  const telegram = new LabTelegram({ token: LAB_TOKEN, bot: LAB_BOT, accounts: LAB_PEOPLE, groups: LAB_GROUPS });
+  const telegram = new LabTelegram({ token, bot: LAB_BOT, accounts: LAB_PEOPLE, groups: LAB_GROUPS });
   const telegramPort = await telegram.listen(settings.telegramPort);
   const linear = labLinear(now);
   const google = new FakeGoogle();
@@ -83,7 +108,7 @@ export async function startLab(settings: LabSettings, logger: Logger): Promise<L
   });
   const app = createApp({
     ideasOwner: lab('anora').id,
-    token: LAB_TOKEN,
+    token,
     apiRoot: `http://127.0.0.1:${telegramPort}`,
     store,
     logger,
@@ -134,8 +159,8 @@ export async function startLab(settings: LabSettings, logger: Logger): Promise<L
       port: 0,
       logger,
       calendar: app.calendar,
-      pages: { store, access: app.access, reads: app.answerDeps.memory, botToken: LAB_TOKEN },
-      chat: { answer: { ...app.answerDeps, botUsername: () => app.bot.botInfo.username }, delivery: app.delivery, botToken: LAB_TOKEN },
+      pages: { store, access: app.access, reads: app.answerDeps.memory, botToken: token },
+      chat: { answer: { ...app.answerDeps, botUsername: () => app.bot.botInfo.username }, delivery: app.delivery, botToken: token },
     }),
   );
   if (web === null) throw new LabRefused('the app has no server');
@@ -143,7 +168,7 @@ export async function startLab(settings: LabSettings, logger: Logger): Promise<L
   const page = await startLabPage({
     port: settings.labPort,
     appAddress: `http://${appHost}`,
-    token: LAB_TOKEN,
+    token,
     telegram,
     // A scripted run books invented usage; it costs nothing.
     cost: async () => ({ spentUsd: paid === null ? 0 : (await paid.spentMicroUsd()) / 1_000_000, limitUsd: settings.limitUsd, scripted: settings.scripted }),
@@ -175,7 +200,7 @@ export async function startLab(settings: LabSettings, logger: Logger): Promise<L
       await app.shutdown();
       await Promise.allSettled([polling, roles]);
       await telegram.close();
-      await prisma.$disconnect();
+      await closeStore();
     },
   };
 }

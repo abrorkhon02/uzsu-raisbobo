@@ -9,6 +9,9 @@ export const MODEL_HOST = 'api.anthropic.com';
 export const SPEECH_HOST = 'api.elevenlabs.io';
 const LOOPBACK = new Set(['127.0.0.1', '::1', 'localhost']);
 
+/** Whether a request was addressed to this machine: a name of another site that points here is not the lab. */
+export const localHost = (host: string | undefined): boolean => /^(127\.0\.0\.1|localhost)(:\d+)?$/.test(host ?? '');
+
 export class NetworkBlocked extends Error {
   override readonly name = 'NetworkBlocked';
   constructor() {

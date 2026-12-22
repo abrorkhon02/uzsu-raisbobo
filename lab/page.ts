@@ -5,6 +5,7 @@ import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import { z } from 'zod';
 import { escapeHtml } from '../src/text';
+import { localHost } from './network';
 import type { LabMessage, LabTelegram } from './telegram';
 import { LAB_PEOPLE, type LabPerson } from './world/people';
 
@@ -155,8 +156,6 @@ function parsed<T>(schema: z.ZodType<T>, body: unknown): T {
   return result.data;
 }
 
-const localHost = (host: string | undefined): boolean => /^(127\.0\.0\.1|localhost)(:\d+)?$/.test(host ?? '');
-
 /**
  * The lab's own pages: everybody with a link that opens the app as them, signed when it is pressed, the Telegram side
  * with what people see and do there, and the cost of the run.
@@ -201,7 +200,6 @@ export async function startLabPage(options: LabPageOptions): Promise<LabPage> {
     const html = (body: string): void => send(200, 'text/html; charset=utf-8', body);
     const json = (body: unknown): void => send(200, 'application/json; charset=utf-8', JSON.stringify(body));
     const redirect = (location: string): void => void response.writeHead(302, { location, 'cache-control': 'no-store' }).end();
-    // A name of another site that points at this machine is not the lab.
     if (!localHost(request.headers.host)) return send(403, 'text/plain', 'Not the lab\n');
     const url = new URL(request.url ?? '/', 'http://127.0.0.1');
     const ask = (name: string): string | null => url.searchParams.get(name);

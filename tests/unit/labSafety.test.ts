@@ -1,11 +1,12 @@
 import { execFile } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:net';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { limitedModel, limitedTranscriber } from '../../lab/budget';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { dayBook, limitedModel, limitedTranscriber } from '../../lab/budget';
+import { labModelClient } from '../../lab/model';
 import { loadSettings } from '../../lab/settings';
 import type { ModelClient } from '../../src/model/client';
 import { text } from '../helpers/fakeModel';
@@ -16,7 +17,8 @@ import { text } from '../helpers/fakeModel';
 
 const ROOT = path.resolve(__dirname, '../..');
 const PRELOAD = path.join(ROOT, 'lab/preload.cjs');
-const START = path.join(ROOT, 'lab/start.cjs');
+// Longer than the 30 s a child process is given, so a hung start is reported as that child's failure.
+vi.setConfig({ testTimeout: 40_000 });
 
 let folder: string;
 beforeEach(() => {
@@ -45,7 +47,16 @@ function settingsFile(databaseUrl: string): string {
   return file;
 }
 
-const start = (databaseUrl: string, env?: Record<string, string>): Promise<Run> => node(['--require', PRELOAD, START, '--scripted', '--settings', settingsFile(databaseUrl)], env);
+/** A checkout of its own for a spawned start: the lab's sources copied, everything else linked, and no .env. */
+function checkout(): string {
+  const root = path.join(folder, 'checkout');
+  cpSync(path.join(ROOT, 'lab'), path.join(root, 'lab'), { recursive: true });
+  for (const name of ['src', 'tests', 'node_modules']) symlinkSync(path.join(ROOT, name), path.join(root, name));
+  return path.join(root, 'lab/start.cjs');
+}
+
+const start = (databaseUrl: string, env?: Record<string, string>): Promise<Run> => node(['--require', PRELOAD, checkout(), '--scripted', '--settings', settingsFile(databaseUrl)], env);
+const load = (databaseUrl: string, env: Record<string, string> = {}) => () => loadSettings({ argv: ['--scripted', '--settings', settingsFile(databaseUrl)], env, root: folder });
 const LAB_DATABASE = 'postgresql://lab@127.0.0.1:1/rais_lab';
 
 /** Runs a script behind the network guard; it prints one JSON line. */
@@ -64,8 +75,27 @@ describe('settings of the real bot', () => {
   it.each(['.env', 'prisma/.env'])('refuses the start when %s holds one', (name) => {
     mkdirSync(path.join(folder, 'prisma'));
     writeFileSync(path.join(folder, name), 'LOG_LEVEL=info\nexport LINEAR_API_KEY_DE="lin_real"\n');
-    const load = () => loadSettings({ argv: ['--scripted', '--settings', settingsFile(LAB_DATABASE)], env: {}, root: folder });
-    expect(load).toThrow(/^settings of the real bot are present: LINEAR_API_KEY_DE$/);
+    expect(load(LAB_DATABASE)).toThrow(/^settings of the real bot are present: LINEAR_API_KEY_DE$/);
+  });
+});
+
+describe('every setting of the real bot', () => {
+  it.each([
+    'BOT_TOKEN',
+    'ALERT_TELEGRAM_ID',
+    'DATABASE_URL',
+    'GROUP_CHAT_ID',
+    'MEMBER_GROUP_CHAT_ID',
+    'VERIFY_DATABASE_URL',
+    'CALENDAR_TOKEN_KEY',
+    'CODE_REPOS',
+    'LINEAR_API_KEY',
+    'NOTION_TOKEN',
+    'GOOGLE_OAUTH_CLIENT_FILE',
+    'GITHUB_TOKEN',
+    'MAIL_PASSWORD_IT',
+  ])('refuses %s', (name) => {
+    expect(load(LAB_DATABASE, { [name]: 'x' })).toThrow(new RegExp(`^settings of the real bot are present: ${name}$`));
   });
 });
 
@@ -84,15 +114,18 @@ describe('the database', () => {
   });
   afterEach(() => new Promise((resolve) => server.close(resolve)));
 
-  it.each(['rais', 'collab'])('is refused before connecting when it is called %s', async (name) => {
-    const run = await start(`postgresql://lab@127.0.0.1:${port}/${name}`);
-    expect(run).toEqual({ code: 1, out: '', err: 'lab not started: the database name must contain "lab"\n' });
-    expect(connections).toBe(0);
+  it.each(['rais', 'collab'])('is refused when it is called %s', (name) => {
+    expect(load(`postgresql://lab@127.0.0.1/${name}`)).toThrow(/^the database name must contain "lab"$/);
   });
 
-  it.each(['postgresql://lab@db.invalid/rais_lab', 'postgresql://lab@127.0.0.1/rais_lab?host=db.invalid'])('is refused on another machine: %s', async (address) => {
-    const run = await start(address);
-    expect(run).toEqual({ code: 1, out: '', err: 'lab not started: the database must be on this machine\n' });
+  it.each(['postgresql://lab@db.invalid/rais_lab', 'postgresql://lab@127.0.0.1/rais_lab?host=db.invalid'])('is refused on another machine: %s', (address) => {
+    expect(load(address)).toThrow(/^the database must be on this machine$/);
+  });
+
+  it('is refused by the start before anything connects to it', async () => {
+    const run = await start(`postgresql://lab@127.0.0.1:${port}/rais`);
+    expect(run).toEqual({ code: 1, out: '', err: 'lab not started: the database name must contain "lab"\n' });
+    expect(connections).toBe(0);
   });
 });
 
@@ -171,6 +204,32 @@ describe('what a tester’s browser gets', () => {
   });
 });
 
+describe('a request under another site’s name', () => {
+  it('is refused by the front of the app, by the stand-in for Telegram and by the lab’s own pages', async () => {
+    const said = await guarded(`const http = require('node:http');
+      const { startFront } = require(${JSON.stringify(path.join(ROOT, 'lab/front.ts'))});
+      const { LabTelegram } = require(${JSON.stringify(path.join(ROOT, 'lab/telegram.ts'))});
+      const { startLabPage } = require(${JSON.stringify(path.join(ROOT, 'lab/page.ts'))});
+      const { allowLocalPort } = require(${JSON.stringify(path.join(ROOT, 'lab/network.ts'))});
+      const ask = (port, path, host) => new Promise((done) => http.request({ host: '127.0.0.1', port, path, headers: { host } }, (r) => { r.resume(); done(r.statusCode); }).end());
+      (async () => {
+        const front = await startFront({ port: 0, appPort: 1, labAddress: 'http://127.0.0.1:4310' });
+        allowLocalPort(front.port);
+        const telegram = new LabTelegram({ token: 't', bot: { id: 1, name: 'Lab', username: 'lab_bot' }, accounts: [], groups: [] });
+        const port = await telegram.listen(0);
+        const all = [];
+        for (const host of ['evil.invalid', '127.0.0.1:' + front.port]) all.push(await ask(front.port, '/lab/web-app.js', host));
+        for (const host of ['evil.invalid', 'localhost:' + port]) all.push(await ask(port, '/bott/getMe', host));
+        const pages = await startLabPage({ port: 0, appAddress: 'http://127.0.0.1:1', token: 't', telegram, cost: async () => ({}) });
+        allowLocalPort(pages.port);
+        for (const host of ['evil.invalid', '127.0.0.1:' + pages.port]) all.push(await ask(pages.port, '/', host));
+        console.log(JSON.stringify(all));
+        process.exit();
+      })();`);
+    expect(said).toEqual([403, 200, 403, 200, 403, 200]);
+  });
+});
+
 describe('the process', () => {
   it('prints neither a key nor the database password', async () => {
     const script = `const { hideInOutput, secretsOf } = require(${JSON.stringify(path.join(ROOT, 'lab/output.ts'))});
@@ -195,7 +254,7 @@ describe('the process', () => {
          return load.apply(this, arguments);
        };`,
     );
-    const args = ['--require', PRELOAD, '--require', probe, START, '--settings', settingsFile('postgresql://lab:pass@127.0.0.1:1/rais_lab')];
+    const args = ['--require', PRELOAD, '--require', probe, checkout(), '--settings', settingsFile('postgresql://lab:pass@127.0.0.1:1/rais_lab')];
     const { out, err } = await node(args, { ANTHROPIC_API_KEY: 'model-key', ELEVENLABS_API_KEY: 'speech-key', ANTHROPIC_BASE_URL: 'https://outside.invalid', AWS_SECRET: 'x' });
     expect({ out, err }).toEqual({ out: 'HOME,PATH [hidden] [hidden]\n', err: '' });
   });
@@ -242,5 +301,126 @@ describe('the limits of a run', () => {
     expect([(await transcribe(audio)).text, (await transcribe(audio)).text]).toEqual(['1', '2']);
     await expect(transcribe(audio)).rejects.toMatchObject({ status: 429 });
     expect(heard).toBe(2);
+  });
+});
+
+describe('files and the day’s spend', () => {
+  // The most this call can cost is 719 millionths of a dollar, and it costs 60 once answered.
+  const params: Parameters<ModelClient['createMessage']>[0] = { model: 'claude-haiku-5-5', max_tokens: 1000, messages: [{ role: 'user', content: 'Hello' }] };
+  const REFUSED = 'the spending limit of this lab run is reached';
+  const answering: ModelClient = { createMessage: () => Promise.resolve(text('Hi', { input_tokens: 100, output_tokens: 100 })) };
+  const nothingRecorded = () => Promise.resolve(0);
+  const limited = (limitUsd: number, options: { fresh?: boolean; today?: () => string } = {}, inner: ModelClient = answering) =>
+    limitedModel(inner, { limitUsd, recordedMicroUsd: nothingRecorded, book: dayBook(path.join(folder, 'settings.spend.json'), { today: () => '2026-12-22', ...options }) });
+
+  it('counts a finished call that was never recorded', async () => {
+    const model = limitedModel(answering, { limitUsd: 0.000778, recordedMicroUsd: nothingRecorded });
+    await model.createMessage(params);
+    expect(await model.spentMicroUsd()).toBe(60);
+    await expect(model.createMessage(params)).rejects.toThrow(REFUSED);
+  });
+
+  it('counts each file as 100,000 tokens at the long-prompt price', async () => {
+    const withFile: typeof params = { ...params, messages: [{ role: 'user', content: [{ type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'AAAA' } }] }] };
+    const at = (spent: number) => limitedModel(answering, { limitUsd: 0.11, recordedMicroUsd: () => Promise.resolve(spent) }).createMessage(withFile);
+    await expect(at(9267)).rejects.toThrow(REFUSED);
+    await expect(at(9266)).resolves.toBeDefined();
+  });
+
+  it('goes on counting after a restart', async () => {
+    await limited(1).createMessage(params);
+    const restarted = limited(0.000778);
+    expect(await restarted.spentMicroUsd()).toBe(60);
+    await expect(restarted.createMessage(params)).rejects.toThrow(REFUSED);
+  });
+
+  it('starts anew with a fresh budget, for the runs after it too', async () => {
+    await limited(1).createMessage(params);
+    expect(await limited(1, { fresh: true }).spentMicroUsd()).toBe(0);
+    expect(await limited(1).spentMicroUsd()).toBe(0);
+  });
+
+  it('starts anew on the next day, in a new run and in one that is still up', async () => {
+    let day = '2026-12-22';
+    const running = limited(1, { today: () => day });
+    await running.createMessage(params);
+    day = '2026-12-23';
+    expect(await running.spentMicroUsd()).toBe(0);
+    expect(await limited(1, { today: () => day }).spentMicroUsd()).toBe(0);
+  });
+
+  it('has counted a call that was still in flight when the run was killed', async () => {
+    let asked!: () => void;
+    const called = new Promise<void>((resolve) => (asked = resolve));
+    void limited(1, {}, { createMessage: () => (asked(), new Promise(() => undefined)) }).createMessage(params);
+    await called;
+    expect(await limited(1).spentMicroUsd()).toBe(719);
+  });
+
+  it('refuses a spend file it cannot read', () => {
+    writeFileSync(path.join(folder, 'settings.spend.json'), '{"day":');
+    expect(() => limited(1)).toThrow('the spend file next to the settings cannot be read; start with --fresh-budget');
+  });
+
+  it('keeps the spend next to the settings file, fresh only when asked', () => {
+    const file = settingsFile(LAB_DATABASE);
+    const read = (...extra: string[]) => loadSettings({ argv: ['--scripted', '--settings', file, ...extra], env: {}, root: folder });
+    expect(read()).toMatchObject({ spendFile: path.join(folder, 'settings.spend.json'), freshBudget: false });
+    expect(read('--fresh-budget')).toMatchObject({ freshBudget: true });
+  });
+
+  it('does not repeat a model request that failed', async () => {
+    let requests = 0;
+    const model = labModelClient('k', { fetch: () => Promise.resolve(((requests += 1), new Response('{}', { status: 500 }))) });
+    await expect(model.createMessage(params)).rejects.toMatchObject({ status: 500 });
+    expect(requests).toBe(1);
+  });
+});
+
+describe('the lab as it starts', () => {
+  /** Starts the real app twice over a store in memory, with a model that only counts its calls. */
+  const twice = () => {
+    const labFile = (name: string) => JSON.stringify(path.join(ROOT, name));
+    return guarded(`const diagnostics = require('node:diagnostics_channel');
+      const tokens = new Set();
+      const { allowLocalPort } = require(${labFile('lab/network.ts')});
+      const spendFile = ${JSON.stringify(path.join(folder, 'wired.spend.json'))};
+      // A quarter of a dollar spent earlier today, as an earlier run would have left it.
+      require('node:fs').writeFileSync(spendFile, JSON.stringify({ day: new Date().toISOString().slice(0, 10), microUsd: 250000 }));
+      diagnostics.subscribe('http.server.request.start', ({ request }) => { const found = /^\\/bot([^/]+)\\//.exec(request.url); if (found) tokens.add(found[1]); });
+      const { startLab } = require(${labFile('lab/lab.ts')});
+      const { MemoryStore } = require(${labFile('tests/helpers/memoryStore.ts')});
+      const { labLogger } = require(${labFile('lab/log.ts')});
+      const { lab: person } = require(${labFile('lab/world/people.ts')});
+      let asked = 0;
+      const inner = { createMessage: () => { asked += 1; return Promise.reject(new Error('the fake model has no answer')); } };
+      const settings = (spendFile) => ({ databaseUrl: 'postgresql://lab@127.0.0.1:1/rais_lab', labPort: 0, appPort: 0, telegramPort: 0, limitUsd: 0.000001, scripted: false, anthropicKey: 'k', speechKey: null, spendFile, freshBudget: false });
+      const write = process.stdout.write.bind(process.stdout);
+      process.stdout.write = () => true;
+      (async () => {
+        let answered = 0;
+        const spent = [];
+        for (let run = 0; run < 2; run += 1) {
+          const lab = await startLab(settings(spendFile), labLogger(), { inner, openStore: async () => ({ store: new MemoryStore(), close: async () => {} }) });
+          // A reply also shows that the bot is polling; a lab stopped before that ends the process.
+          const before = lab.telegram.messages.length;
+          const id = person('anora').id;
+          lab.telegram.say(id, id, 'What is on my plate?');
+          while (!lab.telegram.messages.slice(before).some((m) => m.from.bot && /[a-z]/i.test(m.text))) await new Promise((next) => setImmediate(next));
+          answered += 1;
+          allowLocalPort(Number(new URL(lab.address).port));
+          spent.push((await (await fetch(lab.address + '/cost')).json()).spentUsd);
+          await lab.stop();
+        }
+        write(JSON.stringify({ answered, asked, spent, tokens: [...tokens] }) + '\\n');
+        process.exit();
+      })();`) as Promise<{ answered: number; asked: number; spent: number[]; tokens: string[] }>;
+  };
+
+  it('puts the model behind the day’s spending limit and makes up a new bot token every time', async () => {
+    const said = await twice();
+    expect(said).toMatchObject({ answered: 2, asked: 0, spent: [0.25, 0.25] });
+    expect(said.tokens).toHaveLength(2);
+    for (const token of said.tokens) expect(token).toMatch(/^910000:[A-Za-z0-9_-]{32}$/);
   });
 });

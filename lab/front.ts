@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { createServer, request as forward, type IncomingMessage, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
+import { localHost } from './network';
 
 // The tester's side of the app. The app's own server names two places outside this machine: Telegram's script in its
 // pages and Google in the calendar redirect. This server stands in front of it and replaces both, so a browser that
@@ -59,6 +60,10 @@ export async function startFront(options: FrontOptions): Promise<Front> {
   };
 
   const server = createServer((request, response) => {
+    if (!localHost(request.headers.host)) {
+      response.writeHead(403, { 'content-type': 'text/plain' }).end('Not the lab\n');
+      return;
+    }
     if (request.url === STAND_IN) {
       response.writeHead(200, { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-store' }).end(script);
       return;

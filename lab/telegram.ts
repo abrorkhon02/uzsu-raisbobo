@@ -3,7 +3,7 @@ import type { AddressInfo } from 'node:net';
 import { htmlProblem, plainText } from '../tests/helpers/telegram';
 import { DownloadTooLarge } from '../src/bot/attachments';
 import { TELEGRAM_MAX_TEXT } from '../src/text';
-import { allowLocalPort } from './network';
+import { allowLocalPort, localHost } from './network';
 
 // The lab's own Telegram: a Bot API server on 127.0.0.1 that the bot polls and sends to, and the people's side of it
 // (messages, forwards, files, voice, presses, votes, joins). It refuses what Telegram refuses where the bot relies on it.
@@ -352,6 +352,7 @@ export class LabTelegram {
       response.writeHead(status, { 'content-type': 'application/json' });
       response.end(JSON.stringify(body));
     };
+    if (!localHost(request.headers.host)) return reply(403, { ok: false, error_code: 403, description: 'Not the lab' });
     try {
       const prefix = `/bot${this.options.token}/`;
       const url = request.url ?? '';

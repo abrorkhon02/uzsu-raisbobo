@@ -394,7 +394,7 @@ On the workstation, from the repository, for a tagged commit:
 git fetch --tags
 rm -rf /tmp/raisbobo-release && mkdir /tmp/raisbobo-release
 git archive <tag> | tar -x -C /tmp/raisbobo-release
-test ! -e /tmp/raisbobo-release/lab
+test ! -e /tmp/raisbobo-release/lab || exit 1
 git rev-parse <tag>^{commit} > /tmp/raisbobo-release/.release-commit
 rsync -rlptv --delete \
   --exclude .env \

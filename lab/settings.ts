@@ -26,6 +26,10 @@ const fileSchema = z.strictObject({
 
 export interface LabSettings extends z.infer<typeof fileSchema> {
   scripted: boolean;
+  /** Where the day's spend of this settings file is kept: next to the file. */
+  spendFile: string;
+  /** Starts the day's spend at zero. */
+  freshBudget: boolean;
   anthropicKey: string | null;
   speechKey: string | null;
 }
@@ -75,10 +79,12 @@ export interface SettingsSource {
 export function loadSettings({ argv, env, root }: SettingsSource): LabSettings {
   let file = path.join(root, 'lab/lab.config.json');
   let scripted = false;
+  let freshBudget = false;
   for (let at = 0; at < argv.length; at += 1) {
     if (argv[at] === '--scripted') scripted = true;
+    else if (argv[at] === '--fresh-budget') freshBudget = true;
     else if (argv[at] === '--settings' && argv[at + 1] !== undefined) file = path.resolve(argv[(at += 1)]!);
-    else throw new LabRefused('usage: npm run lab -- [--scripted] [--settings <file>]');
+    else throw new LabRefused('usage: npm run lab -- [--scripted] [--fresh-budget] [--settings <file>]');
   }
   const found = realSettings([...Object.keys(env).filter((name) => (env[name] ?? '') !== ''), ...['.env', 'prisma/.env'].flatMap((file) => dotenvNames(path.join(root, file)))]);
   if (found.length > 0) throw new LabRefused(`settings of the real bot are present: ${[...new Set(found)].join(', ')}`);
@@ -96,7 +102,8 @@ export function loadSettings({ argv, env, root }: SettingsSource): LabSettings {
   const anthropicKey = scripted ? null : (env.ANTHROPIC_API_KEY?.trim() ?? '');
   if (anthropicKey === '') throw new LabRefused('ANTHROPIC_API_KEY is not set; use --scripted for a run without the model');
   const speechKey = scripted ? null : env.ELEVENLABS_API_KEY?.trim() || null;
-  return { ...parsed.data, scripted, anthropicKey, speechKey };
+  const spendFile = `${file.replace(/\.json$/i, '')}.spend.json`;
+  return { ...parsed.data, scripted, spendFile, freshBudget, anthropicKey, speechKey };
 }
 
 /** Leaves only what a process needs, so no later code finds a key or a setting in the environment. */
