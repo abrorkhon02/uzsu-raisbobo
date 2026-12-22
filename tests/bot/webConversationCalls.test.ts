@@ -109,8 +109,8 @@ describe('the list of conversations', () => {
     s.h.tg.setStatus(MEMBERS, AMINA, 'left');
     expect((await call(s, 'history', { conversation: started.id })).status).toBe(410);
     const { body } = await call(s, 'conversations', {});
-    expect(JSON.parse(body)).toMatchObject({ conversations: [{ id: started.id, title: 'who at night?' }] });
-    expect(body).not.toMatch(/lighthouse|keepers|Nilufar|Otabek/);
+    expect(JSON.parse(body)).toMatchObject({ conversations: [{ id: started.id, title: 'Who runs the lighthouse?' }] });
+    expect(body).not.toMatch(/keepers|Nilufar|Otabek/);
   });
 
   it('shows one as unread from a new message until its history is read', async () => {

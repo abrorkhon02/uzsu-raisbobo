@@ -67,6 +67,8 @@ export async function takeSlot(assistant: Pick<AnswerTurnDeps['assistant'], 'cla
 export type FollowUpContext = PageOrigin & {
   /** The page's question; a short answer has none here. */
   question?: string;
+  /** Set when that question is the reader's own: a posted page is read by others too. */
+  ownQuestion?: boolean;
   /** The full earlier answer. */
   markdown: string;
   /** The earlier answer's own tier: the follow-up answer's rank is at least this. */
@@ -94,6 +96,7 @@ export async function openFollowUp(deps: Pick<FollowUpDeps, 'access' | 'store' |
   const originChatId = originGroupOf(page);
   return {
     question: page.question,
+    ownQuestion: page.askerId === userId,
     markdown: page.markdown,
     requiredTier: page.requiredTier,
     ...(page.kind === 'summary' ? { kind: page.kind, sourceChatIds: page.sourceChatIds } : page.sourceChatIds === undefined ? {} : { sourceChatIds: page.sourceChatIds }),

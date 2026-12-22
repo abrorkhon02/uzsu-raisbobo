@@ -1004,13 +1004,13 @@ export class PrismaStore extends PrismaReminderStore implements Store {
   }
 
   async getChatMessage(chatId: number, conversationId: ConversationId, messageId: number): Promise<ChatMessageRecord | null> {
-    const rows = await this.prisma.$queryRaw<(ChatMessageRow & { tier: 'exec' | 'member' | null; answer_rank: AnswerRank | null; page_id: string | null; origin_chat_id: bigint | null })[]>`
-      SELECT ${CHAT_MESSAGE_COLUMNS}, "tier", "answer_rank", "page_id", "origin_chat_id" FROM "chat_messages" WHERE "chat_id" = ${BigInt(chatId)} AND "message_id" = ${messageId} AND ${inConversation(chatId, conversationId)}`;
+    const rows = await this.prisma.$queryRaw<(ChatMessageRow & { tier: 'exec' | 'member' | null; answer_rank: AnswerRank | null; page_id: string | null; origin_chat_id: bigint | null; reply_to: number | null })[]>`
+      SELECT ${CHAT_MESSAGE_COLUMNS}, "tier", "answer_rank", "page_id", "origin_chat_id", "reply_to" FROM "chat_messages" WHERE "chat_id" = ${BigInt(chatId)} AND "message_id" = ${messageId} AND ${inConversation(chatId, conversationId)}`;
     const row = rows[0];
     if (!row) return null;
     return {
       ...toChatMessage(row),
-      ...(row.tier === null ? {} : { answerTier: row.tier, answerRank: row.answer_rank, ...(row.page_id === null ? {} : { answerPageId: row.page_id }), ...(row.origin_chat_id === null ? {} : { answerOriginChatId: Number(row.origin_chat_id) }) }),
+      ...(row.tier === null ? {} : { answerTier: row.tier, answerRank: row.answer_rank, ...(row.reply_to === null ? {} : { answerReplyTo: row.reply_to }), ...(row.page_id === null ? {} : { answerPageId: row.page_id }), ...(row.origin_chat_id === null ? {} : { answerOriginChatId: Number(row.origin_chat_id) }) }),
     };
   }
 
@@ -2316,13 +2316,16 @@ async function firstQuestion(tx: Prisma.TransactionClient, id: string): Promise<
   return row;
 }
 
-/** Runs a removal of messages in a conversation held by the caller, and gives it a new title when its first question went and the person chose none. */
+/**
+ * Runs a removal of messages in a conversation held by the caller. It gets a new title when its title came from its first
+ * question, that question went and the person chose none: a thread named by the question behind its answer keeps it.
+ */
 async function retitled<T>(tx: Prisma.TransactionClient, id: string, removal: () => Promise<T>): Promise<T> {
   const before = await firstQuestion(tx, id);
   const result = await removal();
   const after = await firstQuestion(tx, id);
   if (before !== undefined && after?.message_id !== before.message_id) {
-    await tx.$executeRaw`UPDATE "conversations" SET "title" = ${titleOfStored(after?.text)} WHERE "id" = ${id}::uuid AND NOT "title_chosen"`;
+    await tx.$executeRaw`UPDATE "conversations" SET "title" = ${titleOfStored(after?.text)} WHERE "id" = ${id}::uuid AND "title" = ${titleOfStored(before.text)} AND NOT "title_chosen"`;
   }
   return result;
 }

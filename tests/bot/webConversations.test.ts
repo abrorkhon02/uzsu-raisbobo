@@ -196,6 +196,13 @@ describe('a new chat', () => {
     expect((await started(s, question, { new: 'chat' })).title).toBe(title);
   });
 
+  it('keeps its own first question as the title when it is a separate chat', async () => {
+    const s = await start();
+    await seed(s.h);
+    s.h.model.script(text('At noon.'));
+    expect((await started(s, 'when is the harbour fair?', { new: 'chat' })).title).toBe('when is the harbour fair?');
+  });
+
   it('from a file alone has a fixed title', async () => {
     const s = await start();
     s.h.model.script(text('A plan.'));
@@ -532,13 +539,50 @@ describe('two questions of one person at once', () => {
 describe('a thread from a full answer', () => {
   const thread = (s: Started, question = 'who at night?', body: object = {}) => started(s, question, { new: 'thread', pageId: PAGE_ID, ...body });
 
+  it('is titled with the question of its page, cut as a chat title is, and keeps it when its first question goes', async () => {
+    const s = await start();
+    await s.h.rawStore.createAnswerPage(page(s.h, { question: 'Please tell me who runs the lighthouse on the north pier during the winter months' }));
+    s.h.model.script(text('Nilufar.'), text('Otabek.'));
+    const { conversation: made, question } = answered(await ask(s, 'who at night?', { new: 'thread', pageId: PAGE_ID }));
+    expect(made?.title).toBe('Please tell me who runs the lighthouse on the north pier');
+    answered(await ask(s, 'and by day?', { conversation: made!.id, clientId: 'client-0002' }));
+    expect((await call(s, 'remove', { conversation: made!.id, message: question.id })).status).toBe(200);
+    expect((await conversation(s.h, made!.id)).title).toBe('Please tell me who runs the lighthouse on the north pier');
+  });
+
+  it('from a short answer is titled with the question that answer replied to', async () => {
+    const s = await start();
+    await seed(s.h);
+    s.h.model.script(text('Nilufar.'));
+    const { title } = await started(s, 'who at night?', { new: 'thread', conversation: TRIP, messageId: TRIP_ROW + 1 });
+    expect(title).toBe('ferry trip question');
+  });
+
+  it('from an answer that replied to no question is titled with its own first question', async () => {
+    const s = await start();
+    const row = { chatId: AMINA, conversationId: null, threadId: null, chatTitle: null, messageId: MAIN_ROW, senderId: null, senderName: 'RaisBobo', date: s.h.now.value, text: 'The pier opens at eight.' };
+    await s.h.rawStore.recordChatMessage({ ...row, answer: { replyTo: MAIN_ROW, askerId: AMINA, tier: 'exec', rank: 'exec', card: false } });
+    s.h.model.script(text('Nilufar.'));
+    expect((await started(s, 'who at night?', { new: 'thread', messageId: MAIN_ROW })).title).toBe('who at night?');
+  });
+
+  it('keeps its title when its first send is repeated', async () => {
+    const s = await start();
+    await s.h.rawStore.createAnswerPage(page(s.h));
+    s.h.model.script(text('Nilufar.'));
+    const first = await thread(s);
+    const again = await thread(s);
+    expect([first.title, again.title, (await conversation(s.h, first.id)).title]).toEqual(['Who runs the lighthouse?', 'Who runs the lighthouse?', 'Who runs the lighthouse?']);
+    expect(s.h.model.requests).toHaveLength(1);
+  });
+
   it('reads that answer and its own rows at every question, and nothing of the chat it came from', async () => {
     const s = await start();
     await seed(s.h);
     await s.h.rawStore.createAnswerPage(page(s.h));
     s.h.model.script(text('Nilufar.'), text('Otabek.'));
     const { id, ...named } = await thread(s, 'which ferry keeper works at night?');
-    expect(named).toEqual({ kind: 'thread', title: 'which ferry keeper works at night?' });
+    expect(named).toEqual({ kind: 'thread', title: 'Who runs the lighthouse?' });
     answered(await ask(s, 'and which ferry keeper by day?', { conversation: id, clientId: 'client-0002' }));
     const [first, second] = s.h.model.requests.map((request) => JSON.stringify(request));
     for (const request of [first, second]) {
@@ -560,7 +604,7 @@ describe('a thread from a full answer', () => {
     const { id } = await thread(s, 'who at night?', { conversation: TRIP, messageId: 900_012 });
     expect(await conversation(s.h, id)).toMatchObject({ kind: 'thread', originPageId: PAGE_ID, originMessageId: 900_012, parentConversationId: TRIP });
     expect(JSON.parse((await call(s, 'history', { conversation: id })).body)).toMatchObject({
-      conversation: { id, kind: 'thread', title: 'who at night?', parent: TRIP, pageId: PAGE_ID, messageId: 900_012, origin: 'Two keepers.\n\n- Nilufar at night\n- Otabek by day' },
+      conversation: { id, kind: 'thread', title: 'Who runs the lighthouse?', parent: TRIP, pageId: PAGE_ID, messageId: 900_012, origin: 'Two keepers.\n\n- Nilufar at night\n- Otabek by day' },
     });
   });
 
@@ -618,7 +662,8 @@ describe('a thread from a full answer', () => {
     for (const id of [AMINA, BEK]) s.h.tg.setStatus(MEMBERS, id, 'member');
     await s.h.rawStore.createAnswerPage(page(s.h, { chatId: MEMBERS, askerId: BEK, posted: true, requiredTier: 'member' }));
     s.h.model.script(text('Nilufar.'), text('Otabek.'), text('never asked'));
-    const { id } = await thread(s);
+    const { id, title } = await thread(s);
+    expect(title).toBe('who at night?');
     answered(await ask(s, 'and by day?', { conversation: id, clientId: 'client-0002' }));
     expect(await textsIn(s, id)).toEqual(['who at night?', 'Nilufar.', 'and by day?', 'Otabek.']);
     expect(outcome(await call(s, 'history', { conversation: id }, BEK))).toEqual(REFUSED);

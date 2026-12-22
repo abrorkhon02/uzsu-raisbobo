@@ -243,6 +243,8 @@ export interface ChatMessageRecord {
   answerPageId?: string;
   /** Set by `getChatMessage` on the bot's own answers drawn from a page of a group: that group. Writes ignore it. */
   answerOriginChatId?: number;
+  /** Set by `getChatMessage` on the bot's own answers: the message it replied to, its own id when it answered none. */
+  answerReplyTo?: number;
   /** On a question row sent as a reply in the web chat: the message it replies to and the quoted text. */
   reply?: ChatReplyRef;
   /**

@@ -406,7 +406,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
       if (current?.followed !== undefined) return { kind: 'refused' };
       followUp = origin;
     }
-    const start = asked.replayed !== undefined ? asked.start : 'start' in target ? { ...target.start, title: conversationTitle(asked.text) } : undefined;
+    const start = asked.replayed !== undefined ? asked.start : 'start' in target ? { ...target.start, title: target.title ?? conversationTitle(asked.text) } : undefined;
     let result: AnswerTurnResult;
     try {
       result = await (asked.replayed ?? runSend({ key, userId, clientId, text: asked.text, claim: asked.claim, held: asked.held, conversationId, start, thread: origin !== undefined, pageId: followedPage, followed, followUp, reply, carried, voice }));

@@ -776,9 +776,17 @@ routes take them. Code: `src/web/conversations.ts`.
   then the one the answer is in. `new: "chat"` with any of the three is a 400, and
   so is `messageId` without `new`, or `pageId` with `conversation` without `new`.
 - The answer to a first send carries `conversation: { id, kind, title }`. The
-  title is the first words of the question, at most 60 characters. When that
-  question is removed or forgotten, the title comes from the next one; with none
-  left it is "New chat" until the next question. A title the person chose stays.
+  title of a chat is the first words of its question, at most 60 characters. A
+  thread is titled the same way with the question its answer replied to: the
+  stored question of the answer's page, or for a short answer the person's own
+  message in the same conversation that the answer replied to. It is read only
+  after the answer has opened for the person. A thread under a summary page or a
+  page somebody else asked for, or whose answer has no such question, takes its
+  title from its first question.
+  When the question a title came from is that first one and it is removed or
+  forgotten, the title comes from the next one; with none left it is "New chat"
+  until the next question. A title the person chose stays, and so does one taken
+  from the question behind a thread's answer.
   The conversation is stored together with its question. A first send that is refused,
   fails, is over the daily limit or waits for the details form leaves none.
 - The id follows from the person, the client id and what is started, so a retry

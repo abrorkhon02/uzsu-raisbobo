@@ -390,6 +390,17 @@ describe('a summary asked', () => {
     await expectNoTrace(s.h);
   });
 
+  it('gives a thread from its page the first question of the thread as its title', async () => {
+    const s = await world();
+    await shown(s.h, TRIP);
+    s.h.model.script(text('Bek does.'));
+
+    const conversation = await started(s, 'Who paints?', { new: 'thread', pageId: SUMMARY_PAGE });
+
+    expect(conversation).toMatchObject({ kind: 'thread', title: 'Who paints?' });
+    await expectNoTrace(s.h);
+  });
+
   it('in a group leaves its private row in the main chat', async () => {
     const s = await world();
     scriptSummary(s.h);

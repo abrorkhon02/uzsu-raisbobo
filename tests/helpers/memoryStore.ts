@@ -836,7 +836,7 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     const result = removal();
     const after = this.firstQuestion(id);
     const row = this.conversations.get(id);
-    if (row !== undefined && !row.titleChosen && before !== undefined && after?.messageId !== before.messageId) row.title = titleOfStored(after?.text);
+    if (row !== undefined && !row.titleChosen && before !== undefined && after?.messageId !== before.messageId && row.title === titleOfStored(before.text)) row.title = titleOfStored(after?.text);
     return result;
   }
 
@@ -927,7 +927,7 @@ export class MemoryStore extends MemoryReminderStore implements Store {
       row
         ? {
             ...withoutQuote(row),
-            ...(answer === undefined ? {} : { answerTier: answer.tier, answerRank: answer.rank, ...(answer.pageId === undefined ? {} : { answerPageId: answer.pageId }), ...(answer.originChatId === undefined ? {} : { answerOriginChatId: answer.originChatId }) }),
+            ...(answer === undefined ? {} : { answerTier: answer.tier, answerRank: answer.rank, answerReplyTo: answer.replyTo, ...(answer.pageId === undefined ? {} : { answerPageId: answer.pageId }), ...(answer.originChatId === undefined ? {} : { answerOriginChatId: answer.originChatId }) }),
           }
         : null,
     );

@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { TIER_RANK, type LookupLog, type Tier } from '../access';
 import { openFollowUp, type AnswerTurnDeps, type ConversationStart, type FollowUpContext, type Shut } from '../bot/answerTurn';
+import { conversationTitle, titleOfStored } from '../conversationTitle';
 import { MEMORY_MS } from '../memory/constants';
 import { isPageId } from '../pages/answerPages';
 import { inOriginGroup, newDecision, type Decision } from '../pages/pageAccess';
@@ -38,11 +39,13 @@ export interface OpenConversation extends NamedConversation {
   origin?: FollowUpContext;
 }
 
-/** A conversation to start with a question; its title comes from that question. */
+/** A conversation to start with a question; its title comes from that question unless `title` is set. */
 export interface NewConversationTarget {
   id: string;
   start: Omit<ConversationStart, 'title'>;
   origin?: FollowUpContext;
+  /** On a thread: the question its answer replied to, shortened; unset when there is none, and under a summary page. */
+  title?: string;
 }
 
 /** One of the bot's own answers as its person's history shows it. */
@@ -106,16 +109,25 @@ export class Conversations {
     const parent = await this.open(userId, conversation, decision);
     if ('kind' in parent) return parent;
     let originPageId = pageId ?? null;
+    let replyTo: number | undefined;
     if (messageId !== undefined) {
       const shown = await this.ownAnswer(userId, parent.id, messageId, decision);
       if (shown === 'unknown') return { kind: 'busy' };
       if (shown === 'closed' || (pageId !== undefined && shown.row.pageId !== pageId)) return { kind: 'refused' };
       originPageId = shown.row.pageId ?? null;
+      replyTo = shown.record.answerReplyTo;
     }
     const start = { kind, originPageId, originMessageId: messageId ?? null, parentConversationId: parent.id } as const;
     const origin = await this.origin(userId, start, decision);
     if (typeof origin === 'string') return { kind: origin === 'unknown' ? 'busy' : 'refused' };
-    return { id: idOf(pageId ?? null, messageId ?? null, parent.id), start, origin };
+    // The title stays in the list when the answer closes, so only the person's own question may name the thread.
+    let title: string | undefined;
+    if (originPageId !== null) title = origin.kind === 'summary' || origin.ownQuestion !== true || origin.question === undefined ? undefined : conversationTitle(origin.question);
+    else if (replyTo !== undefined) {
+      const asked = await this.ownQuestion(userId, parent.id, replyTo);
+      title = asked === null ? undefined : titleOfStored(asked.text);
+    }
+    return { id: idOf(pageId ?? null, messageId ?? null, parent.id), start, origin, ...(title === undefined ? {} : { title }) };
   }
 
   /**
