@@ -2,8 +2,8 @@
 // own list and composer. Here: which thread an answer has, the way in and back, the answer block, the line under an
 // answer and the motion between the two views. chat.js holds the conversations; nothing of an answer is stored.
 
-import { el, icon } from './common.js?v=000000000000';
-import { cards } from './markdown.js?v=000000000000';
+import { centered, el, icon } from './common.js?v=591fdc922a10';
+import { cards } from './markdown.js?v=908ae5c2221c';
 
 const CURVE = 'cubic-bezier(.2,.8,.2,1)';
 const IN_MS = 320;
@@ -210,52 +210,60 @@ export function threadViews({ root, msgs, stage, composer, store, avatar, ctx, b
   // The line under an answer that has a thread.
 
   const lines = (state) => {
-    for (const node of msgs.querySelectorAll('.tline')) node.remove();
     const entry = current();
     entry.lines = new Set();
-    if (state.phase !== 'ready') return;
-    for (const bubble of msgs.querySelectorAll('.ai[data-id]')) {
+    // A line that says the same stays the node it was, so the focus on it stays too.
+    const old = new Map([...msgs.querySelectorAll('.tline')].map((node) => [node.dataset.id, node]));
+    for (const bubble of state.phase === 'ready' ? msgs.querySelectorAll('.ai[data-id]') : []) {
       const row = state.rows.find((item) => String(item.id) === bubble.dataset.id);
       const thread = row === undefined ? undefined : of(row);
       const count = thread === undefined || thread === entry ? 0 : (thread.messages ?? 0);
       if (count === 0) continue;
       const words = `${count} ${count === 1 ? 'message' : 'messages'}`;
-      const [line] = build([
-        el(
-          'button',
-          { class: thread.unread ? 'tline new' : 'tline', type: 'button', 'data-action': 'thread-open', 'data-id': String(row.id), 'aria-label': `Thread, ${words}${thread.unread ? ', new reply' : ''}` },
-          ...(thread.unread ? [el('span', { class: 'nd', 'aria-hidden': 'true' })] : []),
-          icon('thread', 18),
-          el('span', null, `Thread · ${words}`),
-          icon('chevron', 16, '2.25'),
-        ),
-      ]);
+      const label = `Thread, ${words}${thread.unread ? ', new reply' : ''}`;
+      let line = old.get(bubble.dataset.id);
+      if (line?.getAttribute('aria-label') === label) old.delete(bubble.dataset.id);
+      else
+        [line] = build([
+          el(
+            'button',
+            { class: thread.unread ? 'tline new' : 'tline', type: 'button', 'data-action': 'thread-open', 'data-id': String(row.id), 'aria-label': label },
+            ...(thread.unread ? [el('span', { class: 'nd', 'aria-hidden': 'true' })] : []),
+            icon('thread', 18),
+            el('span', null, `Thread · ${words}`),
+            icon('chevron', 16, '2.25'),
+          ),
+        ]);
       const nodes = [...msgs.children];
       let at = nodes.indexOf(bubble) + 1;
       if (nodes[at]?.classList.contains('rxs')) at += 1;
-      msgs.insertBefore(line, nodes[at] ?? null);
+      if (nodes[at] !== line) msgs.insertBefore(line, nodes[at] ?? null);
       entry.lines.add(row.id);
     }
+    for (const node of old.values()) node.remove();
   };
 
   /** Fades the header's title in once the answer's heading has scrolled away, and lines the header off the list. */
   const head = () => {
     const header = root.querySelector('.hdr');
+    if (header === null) return;
     const thread = isThread(current());
     const heading = thread ? msgs.querySelector('.ans h1') : null;
-    header.classList.toggle('titled', thread && (heading === null || heading.getBoundingClientRect().bottom < header.getBoundingClientRect().bottom));
+    // While the answer is read, and once it is gone, the way back stands alone in the middle.
+    const bare = msgs.querySelector('.skb') !== null || current().chat?.state.phase === 'removed';
+    header.classList.toggle('titled', thread && (heading === null ? !bare : heading.getBoundingClientRect().bottom < header.getBoundingClientRect().bottom));
     header.classList.toggle('scrolled', thread && msgs.scrollTop > 2);
   };
 
   /** Takes a list just drawn for the view it is in: the lines, and on a thread its answer above the messages. */
   const paint = (state) => {
     const entry = current();
-    root.classList.toggle('inthread', isThread(entry));
+    root.querySelector('.hdr')?.classList.toggle('thdr', isThread(entry));
     lines(state);
     if (!isThread(entry) || state.phase === 'blocked' || state.phase === 'removed') return;
     const node = block(entry);
     if (node === null) {
-      msgs.className = 'msgs load';
+      msgs.className = 'msgs load inthread';
       msgs.replaceChildren(...build(skeleton()));
       return;
     }
@@ -263,6 +271,10 @@ export function threadViews({ root, msgs, stage, composer, store, avatar, ctx, b
     if (state.phase === 'loading' || (state.phase === 'failed' && state.busy)) msgs.replaceChildren();
     if (state.phase !== 'failed' || state.busy) msgs.className = 'msgs';
     if (node !== undefined) msgs.insertBefore(node, msgs.firstElementChild);
+    else if (entry.source?.state === 'failed' && entry.id === null && state.rows.length === 0) {
+      msgs.className = 'msgs center';
+      msgs.replaceChildren(...build(centered(icon('alert', 28), 'Couldn’t load this answer', [el('button', { class: 'act', type: 'button', 'data-action': 'thread-retry' }, icon('retry', 18), 'Try again')])));
+    }
     msgs.classList.add('inthread');
   };
 

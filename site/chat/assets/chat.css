@@ -64,7 +64,6 @@ html[data-scheme="dark"] .ui{--bg:#121212;--ground:#000000;--text:#ededed;--surf
 .hdr .who.chattl:active{transform:scale(.97)}
 .hdr .who.chattl.plain{cursor:default;transform:none}
 .who.chattl.plain .nm{padding:0 14px}
-.hdr #chattl:has(>.rin){align-self:center}
 .hdr .rin{width:100%;max-width:448px;height:36px;margin-top:4px}
 
 /* Copy icon: copy and check stacked, cross-fading in place on copy and on reset */
@@ -628,3 +627,101 @@ p.note{position:absolute;z-index:6;left:0;right:0;bottom:100%;margin-inline:auto
   .hdr .who.chattl:active{transform:none}
   .ib:active,.ab:active,.qp:active,.sug:active,.act:active,.primary:active,.qblock:active,.sh-x:active,.moremenu button:active,.ai a.open:active,.gr:not(.sk):active{transform:none}
 }
+
+/* The thread view: a compact header with the way back over the title, in the chat's own list and composer. */
+.hdr.thdr{--hh:56px;align-items:start;background:var(--ground);pointer-events:auto}
+.hdr.thdr.scrolled{box-shadow:0 1px 0 var(--line)}
+.way{display:flex;flex-direction:column;align-items:center;justify-content:center;min-width:0;max-width:100%;height:44px;padding:0 var(--s2);border:0;border-radius:12px;background:none;cursor:pointer}
+.ui .way{color:var(--text)}
+.way:active{background:var(--box);transform:scale(.97)}
+.kk{display:inline-flex;align-items:center;gap:2px;margin-left:-6px;color:var(--ink);font:500 13px/18px var(--sans);transition:transform .15s ease-out}
+/* The title fades in once the answer's heading has left; until then the way back stands in the middle. */
+.hdr:not(.titled) .kk{transform:translateY(10px)}
+.ttl{display:block;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:center;font:600 15px/20px var(--sans);opacity:0;transition:opacity .15s ease-out}
+.hdr.titled .ttl{opacity:1}
+.msgs.inthread{--hh:56px;-webkit-mask-image:none;mask-image:none}
+.msgs.inthread.up{-webkit-mask-image:linear-gradient(to bottom,#000 calc(100% - 20px),transparent);mask-image:linear-gradient(to bottom,#000 calc(100% - 20px),transparent)}
+.msgs>.ans:not(.short):first-child{margin-top:0}
+.msgs>.ans+*{margin-top:var(--s6)}
+
+/* The line under an answer: the only trace a thread leaves in its chat. */
+.msgs>.ai+.tline,.msgs>.rxs+.tline{margin-top:4px}
+.msgs>.tline+.acts{margin-top:0}
+.tline{position:relative;align-self:flex-start;display:inline-flex;align-items:center;gap:8px;min-height:36px;padding:0 8px 0 12px;border:0;border-radius:12px;background:none;font:500 14px/20px var(--sans);cursor:pointer;font-variant-numeric:tabular-nums}
+.ui .tline{color:var(--ink)}
+.tline::after{content:"";position:absolute;inset:-4px 0}
+.tline:active{background:var(--box);transform:scale(.97)}
+.ui .tline.new{font-weight:700}
+
+/* The full answer at the top of its thread, as the answer page shows it, on the chat's own ground. */
+.ans{padding-top:var(--s3)}
+.ans h1{font:600 24px/30px var(--sans);letter-spacing:-.015em;text-wrap:balance}
+.ans h2{font:600 20px/26px var(--sans);text-wrap:balance}
+.ans h3{font:600 14px/20px var(--sans);color:var(--muted)}
+.ans p{text-wrap:pretty}
+.ans strong{font-weight:600}
+.ans ul,.ans ol{list-style:none;padding:0}
+.ans li{position:relative;padding-left:20px}
+.ans li+li{margin-top:var(--s2)}
+.ans li::before{content:"";position:absolute;left:4px;top:11px;width:6px;height:6px;border-radius:50%;background:var(--accent)}
+.ans ul ul,.ans ol ul,.ans ul ol,.ans ol ol{margin-top:var(--s2)}
+.ans ul ul>li::before,.ans ol ul>li::before{background:none;box-shadow:inset 0 0 0 1.5px var(--accent)}
+.ans ol{counter-reset:n}
+.ans ol>li{counter-increment:n;padding-left:28px}
+.ans ol>li::before{content:counter(n) ".";left:0;top:0;width:auto;height:auto;border-radius:0;background:none;color:var(--accent);font-weight:600;font-variant-numeric:tabular-nums}
+.ans a{color:var(--ink);text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:3px}
+.ans :not(pre)>code{padding:1px 5px;border-radius:6px;background:var(--box);font:400 .85em ui-monospace,SFMono-Regular,Menlo,monospace}
+.ans .by{display:flex;flex-wrap:wrap;gap:var(--s2);margin-top:var(--s2);font:400 15px/22px var(--sans);color:var(--muted);font-variant-numeric:tabular-nums}
+.ans .rais{margin-top:var(--s5)}
+.ans .who{display:flex;align-items:center;justify-self:stretch;gap:var(--s2);height:auto;margin-bottom:var(--s3)}
+.ans .who .av{width:28px;height:28px;box-shadow:none}
+.ans .who b{font:600 15px/22px var(--sans)}
+.ans .lead{font-size:18px;line-height:28px}
+.ans .lead+.lead{margin-top:var(--s2)}
+.ans .rais>:not(.who)+:not(.lead){margin-top:var(--s3)}
+.ans .card{margin-top:var(--s4);padding:var(--s4);border-radius:16px;background:var(--card);box-shadow:0 0 0 1px color-mix(in srgb,var(--line) 55%,transparent)}
+.ans .card.hi,.ans .card.tip{background:color-mix(in srgb,var(--accent) 13%,var(--card))}
+.ans .card.warn{background:color-mix(in srgb,var(--danger) 16%,var(--card))}
+.ans .ch{display:flex;align-items:center;gap:var(--s3);margin-bottom:var(--s4)}
+.ans .card.tint .ch{margin-bottom:var(--s2)}
+.ans .ch-t{min-width:0}
+.ans .em{display:grid;place-items:center;flex:none;width:40px;height:40px;border-radius:12px;background:var(--ground);font:400 22px/1 var(--sans)}
+.ans .card>*+*{margin-top:var(--s3)}
+.ans .card>.ch+*{margin-top:0}
+.ans .card>p+p{margin-top:var(--s2)}
+.ans .card>h3{margin-top:var(--s5);margin-bottom:calc(var(--s1) - var(--s3))}
+.ans .card>.ch+h3{margin-top:0}
+.ans .card>h3+*{margin-top:var(--s1)}
+.ans .tbl{min-width:0;margin:0;border:0;border-radius:0}
+.ans .card>*+.tbl{margin-top:var(--s3)}
+.ans .card>.ch+.tbl{margin-top:0}
+.ans .tbl table{width:100%;min-width:0;border-collapse:separate;border-spacing:0;border:1px solid var(--line);border-radius:12px;overflow:hidden;background:var(--ground);font:400 15px/22px var(--sans);overflow-wrap:normal;word-break:normal}
+.ans .tbl th,.ans .tbl td{padding:var(--s3) 10px;border:0;text-align:left;vertical-align:top;white-space:normal}
+.ans .tbl thead th{padding-block:var(--s2);background:color-mix(in srgb,var(--accent) 12%,var(--ground));font:600 13px/18px var(--sans)}
+.ans .tbl tbody th{font-weight:600;white-space:nowrap}
+.ans .tbl tbody tr+tr>*{border-top:1px solid var(--line)}
+@media (max-width:350px){
+  .ans .tbl table,.ans .tbl tbody,.ans .tbl tr,.ans .tbl tbody th,.ans .tbl td{display:block}
+  .ans .tbl thead{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+  .ans .tbl tbody tr+tr{border-top:1px solid var(--line)}
+  .ans .tbl tbody tr+tr>*{border-top:0}
+  .ans .tbl tbody th{padding-bottom:0}
+  .ans .tbl td{display:flex;justify-content:space-between;gap:var(--s3);padding-block:var(--s1)}
+  .ans .tbl td:last-child{padding-bottom:var(--s3)}
+  .ans .tbl td::before{content:attr(data-l);color:var(--muted)}
+}
+.ans pre{margin:0;padding:var(--s4);overflow-x:auto;border-radius:12px;background:var(--ground);box-shadow:inset 0 0 0 1px var(--line);font:400 14px/22px ui-monospace,SFMono-Regular,Menlo,monospace;font-variant-ligatures:none;tab-size:2}
+.ans pre code{font:inherit}
+.ans .files{display:grid;gap:var(--s3)}
+.ans .file{display:flex;align-items:center;gap:var(--s3);min-width:0;padding:var(--s3);border-radius:12px;background:var(--ground)}
+.ans .file-n{overflow:hidden;font:500 15px/22px var(--sans);text-overflow:ellipsis;white-space:nowrap}
+.ans a.file-n{color:var(--text);text-decoration:none}
+.ans .tile{width:40px;height:40px;border-radius:12px;background:var(--card);color:var(--accent)}
+.ans .card .tile{background:var(--card)}
+@media (min-width:440px){.ans .card{padding:var(--s5)}}
+
+/* Into a thread and back: a still copy of the view left moves out under, or over, the one that moves in. */
+.ui.sliding .stage{z-index:2;background:var(--ground)}
+.tghost{position:absolute;left:0;right:0;top:0;z-index:1;display:flex;flex-direction:column;overflow:hidden;background:var(--ground);pointer-events:none}
+.tghost.over{z-index:4}
+@media (prefers-reduced-motion:reduce){.ttl,.kk{transition:none}.tline:active,.way:active{transform:none}}

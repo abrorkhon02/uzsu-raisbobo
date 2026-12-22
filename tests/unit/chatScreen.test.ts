@@ -234,6 +234,7 @@ describe('chat screen: history', () => {
       'post',
       'react',
       'readDetails',
+      'refuse',
       'removeFile',
       'retry',
       'retryTargets',

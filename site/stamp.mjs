@@ -32,6 +32,7 @@ const SYNC_JS = 'chat/assets/sync.js';
 const FOLD_JS = 'chat/assets/fold.js';
 const CONVERSATIONS_JS = 'chat/assets/conversations.js';
 const MENU_JS = 'chat/assets/menu.js';
+const THREAD_JS = 'chat/assets/thread.js';
 const CHAT_CSS = 'chat/assets/chat.css';
 const COMMON = 'chat/assets/common.js';
 const DETAILS_JS = 'chat/assets/details.js';
@@ -55,7 +56,8 @@ const voiceJs = stamped(read(VOICE_JS), leaves);
 const foldJs = stamped(read(FOLD_JS), leaves);
 const conversationsJs = stamped(read(CONVERSATIONS_JS), { ...leaves, 'files.js': hash(filesJs), 'voice.js': hash(voiceJs) });
 const menuJs = stamped(read(MENU_JS), { ...leaves, 'conversations.js': hash(conversationsJs) });
-const chatJs = stamped(read(CHAT_JS), { ...leaves, 'files.js': hash(filesJs), 'attach.js': hash(attachJs), 'voice.js': hash(voiceJs), 'fold.js': hash(foldJs), 'conversations.js': hash(conversationsJs), 'menu.js': hash(menuJs) });
+const threadJs = stamped(read(THREAD_JS), { ...leaves });
+const chatJs = stamped(read(CHAT_JS), { ...leaves, 'files.js': hash(filesJs), 'attach.js': hash(attachJs), 'voice.js': hash(voiceJs), 'fold.js': hash(foldJs), 'conversations.js': hash(conversationsJs), 'menu.js': hash(menuJs), 'thread.js': hash(threadJs) });
 const detailsJs = stamped(read(DETAILS_JS), leaves);
 const pageJs = stamped(read(PAGE_JS), leaves);
 const shell = stamped(read(SHELL), { 'chat.js': hash(chatJs), 'chat.css': hash(read(CHAT_CSS)), 'rais-avatar.png': leaves['rais-avatar.png'] });
@@ -69,7 +71,7 @@ const detailsShell = stamped(read(DETAILS_SHELL), {
   'rais-avatar.png': leaves['rais-avatar.png'],
 });
 
-const next = new Map([[FILES_JS, filesJs], [ATTACH_JS, attachJs], [VOICE_JS, voiceJs], [FOLD_JS, foldJs], [CONVERSATIONS_JS, conversationsJs], [MENU_JS, menuJs], [CHAT_JS, chatJs], [DETAILS_JS, detailsJs], [PAGE_JS, pageJs], [SHELL, shell], [DETAILS_SHELL, detailsShell], [PAGE_SHELL, pageShell]]);
+const next = new Map([[FILES_JS, filesJs], [ATTACH_JS, attachJs], [VOICE_JS, voiceJs], [FOLD_JS, foldJs], [CONVERSATIONS_JS, conversationsJs], [MENU_JS, menuJs], [THREAD_JS, threadJs], [CHAT_JS, chatJs], [DETAILS_JS, detailsJs], [PAGE_JS, pageJs], [SHELL, shell], [DETAILS_SHELL, detailsShell], [PAGE_SHELL, pageShell]]);
 const stale = [...next].filter(([name, text]) => read(name) !== text).map(([name]) => name);
 
 if (process.argv.includes('--check')) {

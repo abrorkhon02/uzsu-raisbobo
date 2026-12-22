@@ -3,14 +3,14 @@
 // page through the shared Markdown module's mount (createElement and textContent), never through an HTML parser.
 
 import { applyTheme, centered, el, icon } from './common.js?v=591fdc922a10';
-import { hostOf, link, mount as mountTree, parseInline, readBlocks, takeSources, textOf } from './markdown.js?v=363430f8be31';
-import { DRAFT_KEY, MAX_MESSAGE_ID, MAX_QUOTE_CHARS, MAX_TEXT_CHARS, MIN_MESSAGE_ID, PAGE_ID, STARTED_KEY, markFromChat, sessionStore, takeFollowUp } from './handoff.js?v=3732c1d73aec';
+import { hostOf, link, mount as mountTree, parseInline, readBlocks, takeSources, textOf } from './markdown.js?v=908ae5c2221c';
+import { DRAFT_KEY, MAX_MESSAGE_ID, MAX_QUOTE_CHARS, MAX_TEXT_CHARS, MIN_MESSAGE_ID, PAGE_ID, STARTED_KEY, sessionStore, takeFollowUp } from './handoff.js?v=3732c1d73aec';
 import { bubbleFiles, fileRecord, goesAlong, HEIC, paintProgress, refusalLine, refusalOf, splitStored, uploadLine } from './files.js?v=fd1ecf348cf0';
 import { longTexts } from './fold.js?v=4561ce9a8f6f';
 import { attachMenu, trayDrawing } from './attach.js?v=258a4d31968f';
-import { chatCalls, conversationStore } from './conversations.js?v=bd3c77483202';
-import { threadViews } from './thread.js?v=000000000000';
-import { navigation } from './menu.js?v=312f1efce5fb';
+import { chatCalls, conversationStore } from './conversations.js?v=35de46480076';
+import { threadViews } from './thread.js?v=f926923023c1';
+import { navigation } from './menu.js?v=5813619752b3';
 import { asksElsewhere, byAge, mergeRows, printed, watchChanges } from './sync.js?v=13618a238380';
 import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=781510889d8b';
 
@@ -21,6 +21,9 @@ export const AVATAR_SRC = '/app/assets/rais-avatar.png?v=5aefdc30220a';
 /** The details form, a page of its own, and the start parameter that asks for it. */
 const DETAILS_PATH = '/app/details';
 const DETAILS_PARAM = 'details';
+const FOLLOW_UP = 'Ask a follow-up';
+const RETRY_MS = 4000;
+const MAX_RETRY_MS = 60000;
 const PAGE_SIZE = 50;
 /** How long Telegram's sign-in serves the checks of an open chat: the 24 hours the server accepts, less room for a phone clock that is off. */
 const SIGN_IN_MS = (24 * 60 - 5) * 60 * 1000;
@@ -256,6 +259,8 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     mark = null;
     set({ phase: 'loading', answering: false, busy: false });
     const { status, body } = await api.history();
+    // A refusal of the answer a thread follows stands, whatever its own history says.
+    if (state.phase === 'removed' && state.access !== undefined) return;
     if (status === 403) return set({ phase: 'blocked' });
     if (isRemoved(status, body)) return set({ phase: 'removed' });
     if (status !== 200 || body === null || !Array.isArray(body.rows)) return set({ phase: 'failed', busy: status === 503 });
@@ -863,6 +868,8 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     send,
     /** A line above the composer that passes by itself. */
     notify: (text) => set({ note: { kind: 'info', text, passing: true } }),
+    /** The answer this thread follows is gone, or with 403 no longer open to the reader: the conversation closes. */
+    refuse: (status) => set({ phase: 'removed', pending: null, access: status === 403 }),
     sendVoice,
     holdSend,
     detailsFirst,
@@ -1595,6 +1602,16 @@ function boot() {
   /** Where the list stood when the picker was placed: a scroll away from it closes the picker. */
   let pickerTop = 0;
 
+  /** What the composer's field says outside a thread. */
+  const asked = { placeholder: text.placeholder, label: text.getAttribute('aria-label') };
+  /** Draws the chat on screen again, for news that is not in its state. */
+  const redraw = () => {
+    drawn = null;
+    render(chat.state);
+    menu?.draw();
+  };
+  const threads = threadViews({ root, msgs, stage, composer, store, avatar: AVATAR_SRC, ctx, build, reduced, current: () => entry, show: (next, how) => show(next, how), redraw, answer: calls.answer });
+
   const [latest] = build([el('button', { class: 'latest', type: 'button', 'aria-label': 'Jump to latest', 'data-action': 'latest' }, icon('down'), el('span', { class: 'udot', 'aria-hidden': 'true' }))]);
   stage.appendChild(latest);
 
@@ -1748,7 +1765,7 @@ function boot() {
     for (const file of allFiles(chat.state)) if (file.status === 'up') paintProgress(root, file);
   };
   /** Whether files may be added now: the plus is there and the field takes text. */
-  const takesFiles = () => chat.state.phase === 'ready' && !chat.state.limit && chat.state.draftPage === null && chat.state.sheet === null;
+  const takesFiles = () => !threads.isThread(entry) && chat.state.phase === 'ready' && !chat.state.limit && chat.state.draftPage === null && chat.state.sheet === null;
   /** The jump button shows once the newest message is more than a screen below, and takes over from the arrow beside the question. */
   const syncLatest = () => {
     const far = follow === null && msgs.scrollHeight - msgs.scrollTop - msgs.clientHeight > msgs.clientHeight;
@@ -2311,7 +2328,8 @@ function boot() {
     }
     // News from elsewhere draws the list again around the reader, so what was already open does not enter a second time.
     const background = (changed.includes('rows') || changed.includes('answering')) && changed.every((key) => ['rows', 'failed', 'reactions', 'answered', 'answering', 'details', 'hasMore'].includes(key));
-    const screen = view(state, ctx());
+    const inThread = threads.isThread(entry);
+    const screen = view(state, ctx(), { thread: inThread });
     const key = focusKey();
     const hadModalFocus = layer.contains(document.activeElement);
     // A list that is still walking down an answer counts as being at its end.
@@ -2374,6 +2392,7 @@ function boot() {
     if (screen.msgs.busy) msgs.setAttribute('aria-busy', 'true');
     else msgs.removeAttribute('aria-busy');
     msgs.replaceChildren(...build(screen.msgs.nodes));
+    threads.paint(state);
     if (background) for (const node of msgs.querySelectorAll('.moremenu, .pick.on')) node.classList.add('still');
     player.paint();
     // Before anything reads a height or sets the scroll: a long message is never drawn in full first.
@@ -2411,7 +2430,9 @@ function boot() {
 
     syncNote(state, screen);
     syncReply(state, screen);
-    add.hidden = state.draftPage !== null;
+    add.hidden = state.draftPage !== null || inThread;
+    text.placeholder = inThread ? FOLLOW_UP : asked.placeholder;
+    text.setAttribute('aria-label', inThread ? FOLLOW_UP : asked.label);
     add.disabled = screen.composer.locked;
     if (add.hidden || add.disabled || screen.gate) plusMenu.close();
     drawTray(state.tray);
@@ -2430,6 +2451,7 @@ function boot() {
     else if (state.anchor === 'end' || (state.anchor === 'keep' && before.atEnd)) msgs.scrollTop = msgs.scrollHeight;
     else if (state.anchor === 'top') msgs.scrollTop = before.top + (msgs.scrollHeight - before.height);
     else msgs.scrollTop = before.top;
+    threads.place(state);
     if (holdForAnswer) unread = true;
     if (walk) {
       startFollow(reveal.units);
@@ -2438,6 +2460,7 @@ function boot() {
       lastScrollTop = msgs.scrollTop;
       syncLatest();
     } else syncEnd();
+    threads.head();
     fadeStamps();
     const panel = openPanel();
     if (panel !== null) {
@@ -2508,7 +2531,8 @@ function boot() {
   };
   /** The conversation whose waiting question the one kept draft belongs to. */
   let draftOwner = null;
-  const whereOf = (item) => (item.main ? {} : { conversation: item.id ?? 'new' });
+  /** A thread keeps what it starts from, so it is a thread again after a reload, stored or not. */
+  const whereOf = (item) => (item.main ? {} : { conversation: item.id ?? 'new', ...(item.kind === 'thread' ? { thread: { pageId: item.pageId, messageId: item.messageId, parent: item.parent } } : {}) });
   /** A question waiting for its files is kept, so a reload before it is sent does not lose its text. */
   const keepWaiting = (item) => {
     const { pending } = item.chat.state;
@@ -2520,7 +2544,16 @@ function boot() {
       keepDraft(storage, { ...item.chat.unsent(), ...whereOf(item) });
     } else if (draftOwner === item) takeDraft(storage);
   };
-  const refreshList = () => void store.refresh((item) => item === entry).then(() => menu?.draw());
+  const refreshList = () =>
+    void store.refresh((item) => item === entry).then(() => {
+      menu?.draw();
+      // The lines under the answers follow the list; a reader at the very end stays there.
+      const atEnd = msgs.scrollHeight - msgs.scrollTop - msgs.clientHeight < 2;
+      threads.lines(chat.state);
+      if (follow !== null) return;
+      if (atEnd) msgs.scrollTop = msgs.scrollHeight;
+      syncEnd();
+    });
   /** Notes when a conversation was last written to, and marks one answered while it is not on screen. */
   const stamp = (item, state) => {
     if (state.pending !== null && state.pending.clientId !== item.asked) {
@@ -2534,6 +2567,20 @@ function boot() {
     item.unread = true;
     refreshList();
   };
+  /** Counts the messages of a thread for the line under its answer, and reads a thread again that a busy server refused. */
+  const follows = (item, state) => {
+    if (state.phase === 'ready') {
+      const count = state.rows.filter((row) => row.local !== true).length;
+      item.messages = state.hasMore ? Math.max(count, item.messages ?? 0) : count;
+      item.tries = 0;
+    } else if (state.phase === 'failed' && state.busy && item.retry === undefined) {
+      item.retry = window.setTimeout(() => {
+        item.retry = undefined;
+        if (item === entry && item.chat.state.phase === 'failed') void item.chat.load();
+      }, Math.min(RETRY_MS * 2 ** (item.tries ?? 0), MAX_RETRY_MS));
+      item.tries = (item.tries ?? 0) + 1;
+    }
+  };
   let fileKeys = 0;
   const chatFor = (item) => {
     // A chat that is not on screen has its typed text kept on its entry.
@@ -2542,6 +2589,7 @@ function boot() {
     const made = createChat({ api: calls.forEntry(item, seed), newId, now: () => new Date(), fits: (value) => joined(field(), value) !== null, blank: () => field().value.trim() === '', held: () => hidden() || selecting(), fileKey: () => (fileKeys += 1) });
     item.chat = made;
     made.subscribe((state) => {
+      if (item.kind === 'thread') follows(item, state);
       keepWaiting(item);
       stamp(item, state);
       if (item === entry) render(state);
@@ -2566,7 +2614,7 @@ function boot() {
   /** A new chat nothing was ever said in. */
   const isBlank = (item) => !item.main && item.id === null && item.chat.state.rows.length === 0 && !item.chat.state.sealing;
   /** Puts away what belongs to the conversation on screen: what is open over it, its typed text and its place. */
-  const leaveConversation = () => {
+  const leaveConversation = ({ exact = false } = {}) => {
     if (recorder.active()) recorder.cancel();
     player.stop();
     plusMenu.close();
@@ -2581,7 +2629,7 @@ function boot() {
     chat.clearHighlight();
     chat.clearNote();
     entry.draft = text.value;
-    entry.scroll = nearEnd() ? null : msgs.scrollTop;
+    entry.scroll = !exact && nearEnd() ? null : msgs.scrollTop;
     entry.restored = restored;
     // An unused new chat leaves no trace.
     if (!isBlank(entry)) return;
@@ -2589,9 +2637,10 @@ function boot() {
     store.forget(entry);
   };
 
-  const show = (next) => {
+  /** `exact` keeps the place left to the pixel; `quiet` leaves the change to the motion of the thread view. */
+  const show = (next, { exact = false, quiet = false } = {}) => {
     if (next === entry) return Promise.resolve();
-    leaveConversation();
+    leaveConversation({ exact });
     entry = next;
     const made = next.chat === null;
     chat = made ? chatFor(next) : next.chat;
@@ -2610,26 +2659,35 @@ function boot() {
     unread = false;
     syncSlow(false);
     text.value = next.draft;
+    const placed = threads.isThread(next) && next.place !== undefined;
     render(chat.state);
     autosize();
     syncSend();
-    msgs.scrollTop = next.scroll ?? msgs.scrollHeight;
+    if (!threads.place(chat.state) && !placed) msgs.scrollTop = next.scroll ?? msgs.scrollHeight;
     syncEnd();
+    threads.head();
     fadeStamps();
     menu?.draw();
-    msgs.animate?.([{ opacity: 0 }, { opacity: 1 }], reduced() ? { duration: 120, easing: 'linear' } : { duration: 160, easing: 'cubic-bezier(.2,.8,.2,1)' });
+    if (!quiet) msgs.animate?.([{ opacity: 0 }, { opacity: 1 }], reduced() ? { duration: 120, easing: 'linear' } : { duration: 160, easing: 'cubic-bezier(.2,.8,.2,1)' });
     if (made || chat.state.phase === 'failed') return chat.load();
     watch.check();
     return Promise.resolve();
   };
   /** An empty chat with its suggestions; the one already open is used again while nothing was said in it. */
   const fresh = () => {
-    if (isBlank(entry)) return text.focus({ preventScroll: true });
+    if (entry.kind === 'chat' && isBlank(entry)) return text.focus({ preventScroll: true });
     void show(store.fresh(new Date().toISOString())).then(() => text.focus({ preventScroll: true }));
   };
-  // A thread opens as a chat under its title until it has a view of its own; that view starts here.
-  const showThread = (item) => show(item);
-  menu = navigation({ root, store, webApp, avatar: AVATAR_SRC, ctx, reduced, current: () => entry, show, showThread, fresh, notify: (line) => chat.notify(line), opened: refreshList });
+  const showThread = (item) => threads.open(item, { from: undefined, at: 'end' });
+  /** The chat a thread leads back to is gone back to; any other one is switched to. */
+  const visit = (next) => (threads.isThread(entry) && next === threads.home(entry) ? threads.back() : show(next));
+  /** The one button back of a thread. */
+  const back = () => {
+    if (chat.state.sheet !== null) return chat.closeSheet();
+    void threads.back();
+    refreshList();
+  };
+  menu = navigation({ root, store, webApp, avatar: AVATAR_SRC, ctx, reduced, current: () => entry, show: visit, showThread, back, home: threads.home, fresh, notify: (line) => chat.notify(line), opened: refreshList });
   menu?.draw();
 
   // Files arrive from the menu's pickers, a paste or a drop.
@@ -2687,6 +2745,7 @@ function boot() {
     if (top < lastScrollTop - 2 && msgs.scrollHeight - top - msgs.clientHeight > 2) finishReveal();
     lastScrollTop = top;
     fadeStamps();
+    threads.head();
     if (chat.state.picker !== null && Math.abs(msgs.scrollTop - pickerTop) > 4) chat.closePicker();
     if (follow !== null) return;
     syncEnd();
@@ -2701,9 +2760,14 @@ function boot() {
     if (SCROLL_KEYS.has(event.key) && (event.target === document.body || msgs.contains(event.target))) yieldToReader();
   });
   if (typeof globalThis.ResizeObserver === 'function') {
+    let box = { thread: false, size: '' };
     new globalThis.ResizeObserver(() => {
       msgs.firstElementChild?.style.removeProperty('margin-top');
-      if (stuck) msgs.scrollTop = msgs.scrollHeight;
+      // Into a thread and back only the room under the header changes, and the reader's place stays.
+      const now = { thread: msgs.classList.contains('inthread'), size: `${msgs.clientWidth}x${msgs.clientHeight}` };
+      const switched = now.thread !== box.thread && now.size === box.size;
+      box = now;
+      if (stuck && !switched) msgs.scrollTop = msgs.scrollHeight;
       syncLatest();
     }).observe(msgs);
   }
@@ -2727,7 +2791,14 @@ function boot() {
   const act = async (target) => {
     const { action, id } = target.dataset;
     if (action === 'select') chat.select(id);
-    else if (action === 'attach') {
+    else if (action === 'thread-open') {
+      const row = chat.state.rows.find((item) => String(item.id) === id);
+      const thread = row === undefined ? undefined : threads.of(row);
+      if (thread !== undefined) await threads.open(thread, { from: entry, at: 'end' });
+    } else if (action === 'thread-retry') {
+      delete entry.source;
+      redraw();
+    } else if (action === 'attach') {
       if (plusMenu.isOpen()) plusMenu.close();
       else plusMenu.open();
     } else if (action === 'attach-photo' || action === 'attach-file' || action === 'attach-camera') {
@@ -2822,8 +2893,9 @@ function boot() {
       event.preventDefault();
       const href = anchor.getAttribute('href') ?? '';
       if (href.startsWith('/a/')) {
-        markFromChat(storage, href);
-        location.assign(href);
+        const id = anchor.closest('.ai')?.dataset.id;
+        const row = chat.state.rows.find((item) => String(item.id) === id);
+        if (row !== undefined) void threads.openAnswer(row);
       } else if (typeof webApp?.openLink === 'function') webApp.openLink(anchor.href);
       else window.open(anchor.href, '_blank', 'noopener,noreferrer');
       return;
@@ -2938,7 +3010,11 @@ function boot() {
   const loaded = loadChat();
   if (kept !== null) {
     // The draft goes back to the conversation it was typed in; a follow-up from an answer page keeps the main chat.
-    if (typeof kept.conversation === 'string' && followUp === null) void show(kept.conversation === 'new' ? store.fresh(new Date().toISOString()) : store.known(kept.conversation));
+    if (typeof kept.conversation === 'string' && followUp === null) {
+      const there = kept.conversation === 'new' ? store.fresh(new Date().toISOString()) : store.known(kept.conversation);
+      if (kept.thread !== undefined) Object.assign(there, { kind: 'thread' }, kept.thread);
+      void show(there);
+    }
     text.value = kept.text;
     chat.keep(kept);
     autosize();
@@ -2950,6 +3026,8 @@ function boot() {
     takeDraft(storage);
     void chat.readDetails();
     watch.check();
+    // Telegram's Back was hidden for the restored page; a thread on screen asks for it again.
+    menu?.draw();
   });
 
   // The page may have missed news while it was away: each way back catches up at once, and a hidden page asks nothing.

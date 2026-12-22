@@ -95,6 +95,10 @@ export interface ChatReplyDraft {
 
 export interface ChatState {
   phase: 'loading' | 'ready' | 'blocked' | 'removed' | 'failed';
+  /** A failed read that the server was too busy for. */
+  busy?: boolean;
+  /** Set by `refuse`: true when the answer a thread follows is no longer open to the reader, false when it is gone. */
+  access?: boolean;
   rows: ChatRow[];
   hasMore: boolean;
   olderBusy: boolean;
@@ -164,6 +168,8 @@ export interface ChatController {
   sync(): Promise<boolean>;
   /** A line above the composer that passes by itself. */
   notify(text: string): void;
+  /** The answer this thread follows is gone (410) or, with 403, no longer open to the reader. */
+  refuse(status: number): void;
   loadOlder(): Promise<void>;
   send(text: string, pageId?: string | null): Promise<void>;
   holdSend(): void;
@@ -222,7 +228,7 @@ export const AVATAR_SRC: string;
 /** The longest quote a reply carries, after trimming. */
 export const MAX_QUOTE_CHARS: number;
 export function createChat(deps: { api: ChatApi; newId: () => string; now: () => Date; urls?: { createObjectURL(blob: Blob): string; revokeObjectURL(url: string): void }; fits?: (text: string) => boolean; blank?: () => boolean; held?: () => boolean; fileKey?: () => number }): ChatController;
-export function view(state: ChatState, ctx: ViewContext): Screen;
+export function view(state: ChatState, ctx: ViewContext, options?: { thread?: boolean }): Screen;
 export function formatStamp(iso: string, ctx: ViewContext): string;
 export function titleOf(markdown: string): string;
 /** The plain text of an answer, collapsed to single spaces, for the reply bar and quote. */

@@ -2,8 +2,8 @@
 // a thread, and the one Undo after a delete. It draws what the store holds; showing a conversation is chat.js's work.
 
 import { icon } from './common.js?v=591fdc922a10';
-import { isUsed, titleFor, whenLabel } from './conversations.js?v=bd3c77483202';
-import { mount } from './markdown.js?v=363430f8be31';
+import { isUsed, titleFor, whenLabel } from './conversations.js?v=35de46480076';
+import { mount } from './markdown.js?v=908ae5c2221c';
 
 const SEARCH_ABOVE = 8;
 const HOLD_MS = 450;
@@ -28,14 +28,15 @@ function make(tag, attrs, ...children) {
 const glyph = (name, size, width) => mount(document, icon(name, size, width));
 
 /**
- * `current` is the entry on screen, `show` and `showThread` put another one there, `fresh` opens an empty chat and
- * `notify` writes a passing line above the composer. `avatar` is Rais's picture.
+ * `current` is the entry on screen, `show` and `showThread` put another one there, `back` leaves the thread on screen
+ * for the view `home` names, `fresh` opens an empty chat and `notify` writes a passing line above the composer.
+ * `avatar` is Rais's picture.
  */
-export function navigation({ root, store, webApp, avatar, ctx, reduced, current, show, showThread, fresh, notify, opened }) {
+export function navigation({ root, store, webApp, avatar, ctx, reduced, current, show, showThread, back, home, fresh, notify, opened }) {
   const byId = (id) => document.getElementById(id);
-  const parts = { menubtn: byId('menubtn'), who: byId('who'), chattl: byId('chattl'), newchat: byId('newchat'), renok: byId('renok'), scrim: byId('navscrim'), drawer: byId('drawer'), popslot: byId('navpop'), toastslot: byId('toastw'), stage: byId('stage'), composer: byId('composer'), text: byId('text') };
+  const parts = { menubtn: byId('menubtn'), who: byId('who'), chattl: byId('chattl'), newchat: byId('newchat'), thdots: byId('thdots'), renok: byId('renok'), scrim: byId('navscrim'), drawer: byId('drawer'), popslot: byId('navpop'), toastslot: byId('toastw'), stage: byId('stage'), composer: byId('composer'), text: byId('text') };
   if (Object.values(parts).includes(null)) return null;
-  const { menubtn, who, chattl, newchat, renok, scrim, drawer, popslot, toastslot, stage, composer, text } = parts;
+  const { menubtn, who, chattl, newchat, thdots, renok, scrim, drawer, popslot, toastslot, stage, composer, text } = parts;
 
   let open = false;
   /** Counts the openings and closings: a close that another one followed hides nothing. */
@@ -98,10 +99,10 @@ export function navigation({ root, store, webApp, avatar, ctx, reduced, current,
     void animate(drawer, [from.drawer, { transform: 'none', opacity: 1 }], 280);
   };
 
-  /** Telegram's Back button stands while there is something of the menu to close. */
+  /** Telegram's Back button stands while there is something of the menu to close, or a thread to leave. */
   const syncBack = () => {
     try {
-      if (open || pop !== null) webApp?.BackButton?.show?.();
+      if (open || pop !== null || current().kind === 'thread') webApp?.BackButton?.show?.();
       else webApp?.BackButton?.hide?.();
     } catch {
       // Older clients lack the calls; Escape and the scrim close it there.
@@ -112,10 +113,16 @@ export function navigation({ root, store, webApp, avatar, ctx, reduced, current,
 
   const drawTitle = () => {
     const entry = current();
-    const title = entry.main ? '' : entry.id === null && !isUsed(entry) ? 'New chat' : titleFor(entry);
+    const thread = entry.kind === 'thread';
+    const gone = entry.removed || entry.chat?.state.phase === 'removed';
+    // A thread is named by the server, or until then by the question of the answer it follows.
+    const title = entry.main ? '' : thread ? (gone ? '' : entry.title || entry.heading || '') : entry.id === null && !isUsed(entry) ? 'New chat' : titleFor(entry);
     const editing = renaming !== null && renaming.where === 'title' && renaming.entry === entry;
     const unread = store.unread(entry);
-    const print = JSON.stringify([entry.key, entry.main, entry.id, title, editing, unread, pop?.entry === entry && pop.where === 'title']);
+    const from = thread ? home(entry) : null;
+    const backTo = from === null ? '' : from.main ? 'Rais' : titleFor(from);
+    const held = gone || entry.id === null;
+    const print = JSON.stringify([entry.key, entry.main, entry.id, title, editing, unread, pop?.entry === entry && pop.where === 'title', thread, backTo, held]);
     if (print === printedTitle) return;
     printedTitle = print;
 
@@ -126,12 +133,24 @@ export function navigation({ root, store, webApp, avatar, ctx, reduced, current,
     const heldHere = chattl.contains(document.activeElement);
     who.hidden = !entry.main;
     chattl.hidden = entry.main;
-    newchat.hidden = editing;
+    newchat.hidden = editing || thread;
     renok.hidden = !editing;
+    thdots.hidden = editing || !thread || held;
+    thdots.setAttribute('data-key', entry.key);
+    thdots.setAttribute('aria-expanded', pop?.entry === entry && pop.where === 'title' ? 'true' : 'false');
     if (entry.main) chattl.replaceChildren();
     else if (editing) {
       // A field that is being typed in is left alone.
       if (chattl.querySelector('.rin') === null) chattl.replaceChildren(renameField(entry));
+    } else if (thread) {
+      const way = make(
+        'button',
+        { class: 'way', type: 'button', 'aria-label': `Thread, back to ${backTo}`, 'data-nav': 'back' },
+        make('span', { class: 'kk' }, glyph('back', 14, '2.5'), 'Thread'),
+        make('span', { class: 'ttl', title: title === '' ? undefined : title }, title),
+      );
+      chattl.replaceChildren(way);
+      if (heldHere) focus(way);
     } else if (entry.id === null) chattl.replaceChildren(make('div', { class: 'who chattl plain' }, make('span', { class: 'nm' }, make('span', {}, title))));
     else {
       const button = make(
@@ -238,7 +257,9 @@ export function navigation({ root, store, webApp, avatar, ctx, reduced, current,
     drawList();
   };
 
-  const anchorOf = ({ entry, where }) => (where === 'title' ? find(chattl, 'titlemenu') : find(drawer, 'rowmenu', entry.key));
+  /** What opens the actions of the conversation on screen: its title, on a thread the button beside it. */
+  const titleButton = (entry) => (entry.kind === 'thread' ? thdots : find(chattl, 'titlemenu'));
+  const anchorOf = ({ entry, where }) => (where === 'title' ? titleButton(entry) : find(drawer, 'rowmenu', entry.key));
 
   const placePop = () => {
     const menu = popslot.firstElementChild;
@@ -248,11 +269,12 @@ export function navigation({ root, store, webApp, avatar, ctx, reduced, current,
     const box = anchor.getBoundingClientRect();
     const up = box.top - frame.top - menu.offsetHeight - 6 > 8;
     const right = box.right - frame.left;
-    // The title's menu hangs from its middle, a row's from the right edge of its button.
-    const left = pop.where === 'title' ? box.left - frame.left + box.width / 2 - menu.offsetWidth / 2 : Math.max(8, Math.min(root.offsetWidth - menu.offsetWidth - 8, right - menu.offsetWidth));
+    // The title's menu hangs from its middle; a row's, and a thread's, from the right edge of its button.
+    const middle = pop.where === 'title' && pop.entry.kind !== 'thread';
+    const left = middle ? box.left - frame.left + box.width / 2 - menu.offsetWidth / 2 : Math.max(8, Math.min(root.offsetWidth - menu.offsetWidth - 8, right - menu.offsetWidth));
     menu.style.left = `${left}px`;
     menu.style.top = `${up ? box.top - frame.top - menu.offsetHeight - 6 : box.bottom - frame.top + 6}px`;
-    menu.style.transformOrigin = `${pop.where === 'title' ? '50%' : `${Math.round(right - left - 20)}px`} ${up ? '100%' : '0'}`;
+    menu.style.transformOrigin = `${middle ? '50%' : `${Math.round(right - left - 20)}px`} ${up ? '100%' : '0'}`;
   };
 
   const openPop = (entry, where) => {
@@ -356,7 +378,7 @@ export function navigation({ root, store, webApp, avatar, ctx, reduced, current,
     renaming = null;
     const saved = store.rename(entry, value);
     draw();
-    focus(where === 'title' ? find(chattl, 'titlemenu') : find(drawer, 'open', entry.key));
+    focus(where === 'title' ? titleButton(entry) : find(drawer, 'open', entry.key));
     if (!(await saved)) notify(RENAME_FAILED);
     draw();
   };
@@ -365,7 +387,7 @@ export function navigation({ root, store, webApp, avatar, ctx, reduced, current,
     const { entry, where } = renaming;
     renaming = null;
     draw();
-    focus(where === 'title' ? find(chattl, 'titlemenu') : find(drawer, 'open', entry.key));
+    focus(where === 'title' ? titleButton(entry) : find(drawer, 'open', entry.key));
   };
 
   /** One place on screen, the top edge of the composer, whether or not the menu is open. */
@@ -409,7 +431,9 @@ export function navigation({ root, store, webApp, avatar, ctx, reduced, current,
     const inside = goes.includes(here);
     if (where === 'row') await leave([...drawer.querySelectorAll('.trow')].find((node) => node.dataset.row === entry.key), [{ opacity: 1 }, { opacity: 0 }], 120);
     const gone = store.remove(entry);
-    if (inside) show(store.main);
+    // A thread gives way to what it came from, a chat to the main one.
+    const rest = !inside ? null : here.kind === 'thread' ? home(here, goes) : store.main;
+    if (inside) show(rest);
     const mine = {
       words: entry.kind === 'thread' ? 'Thread deleted' : gone.taken.length > 1 ? 'Chat and threads deleted' : 'Chat deleted',
       undo: async () => {
@@ -417,7 +441,7 @@ export function navigation({ root, store, webApp, avatar, ctx, reduced, current,
         if (inside) show(here);
         draw();
         if (await back) return;
-        if (inside && current() === here) show(store.main);
+        if (inside && current() === here) show(rest);
         toast = mine;
         notify(UNDO_FAILED);
         draw();
@@ -459,8 +483,9 @@ export function navigation({ root, store, webApp, avatar, ctx, reduced, current,
     drawTitle();
     if (open) drawDrawer();
     drawToast();
+    syncBack();
     // While the menu is open the rest of the page takes neither taps nor focus.
-    for (const node of [menubtn, who, chattl, newchat, renok]) node.inert = open;
+    for (const node of [menubtn, who, chattl, newchat, thdots, renok]) node.inert = open;
     // The list and the composer belong to the chat, which closes them for its own sheet; `closeMenu` gives them back.
     if (open) stage.inert = composer.inert = true;
   }
@@ -486,6 +511,10 @@ export function navigation({ root, store, webApp, avatar, ctx, reduced, current,
     const { nav, key } = target.dataset;
     if (nav === 'menu') openMenu();
     else if (nav === 'close') void closeMenu();
+    else if (nav === 'back') {
+      leaveForAnother();
+      back();
+    }
     else if (nav === 'new') {
       leaveForAnother();
       fresh();
@@ -665,6 +694,8 @@ export function navigation({ root, store, webApp, avatar, ctx, reduced, current,
     webApp?.BackButton?.onClick?.(() => {
       if (pop !== null) closePop(true);
       else if (open) void closeMenu();
+      else if (renaming !== null) cancelRename();
+      else if (current().kind === 'thread') back();
     });
   } catch {
     // Older clients lack the call.
