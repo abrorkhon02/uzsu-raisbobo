@@ -59,6 +59,8 @@ export interface KeepInput {
   tier: AnswerTier;
   /** The access rank of the answer: the rank of every row and the tier a page requires. */
   rank: AnswerRank;
+  /** The group whose page the answer was drawn from: its page and its rows are bound to it. */
+  originChatId?: number;
   /** Null stores no page: a fixed line, a code answer, or pages turned off. */
   page: KeepPage | null;
   /** Always a page of its own, however short, and never a row with its text: without a page there is no row. */
@@ -95,7 +97,7 @@ export interface KeptAnswer {
  */
 export async function keepAnswer(deps: KeepDeps, input: KeepInput): Promise<KeptAnswer> {
   const page = input.page === null ? null : await storePage(deps, input.page, input);
-  const { row, summary } = input;
+  const { row, summary, originChatId } = input;
   return {
     page,
     record: async (messageId, text, carriesPage) => {
@@ -108,6 +110,7 @@ export async function keepAnswer(deps: KeepDeps, input: KeepInput): Promise<Kept
         tier: input.tier,
         rank: input.rank,
         ...(carriesPage && page !== null ? { pageId: page.id } : {}),
+        ...(originChatId === undefined ? {} : { originChatId }),
       });
     },
   };
@@ -115,7 +118,7 @@ export async function keepAnswer(deps: KeepDeps, input: KeepInput): Promise<Kept
 
 const whole = ({ summary, details }: { summary: string; details: string | null }): string => (details === null ? summary : `${summary}\n\n${details}`);
 
-async function storePage(deps: KeepDeps, page: KeepPage, { tier, rank, summary }: KeepInput): Promise<KeptPage | null> {
+async function storePage(deps: KeepDeps, page: KeepPage, { tier, rank, summary, originChatId }: KeepInput): Promise<KeptPage | null> {
   const full = parseAnswer(filterMarkdownLinks(page.markdown, page.links), tier, Infinity);
   if (summary === undefined ? !needsPage(full.summary, full.details) : summary.sourceChatIds.length === 0) return null;
   const markdown = whole(full);
@@ -139,6 +142,7 @@ async function storePage(deps: KeepDeps, page: KeepPage, { tier, rank, summary }
       question: truncate(page.question, PAGE_QUESTION_CHARS),
       markdown,
       ...origin,
+      ...(originChatId === undefined ? {} : { originChatId }),
       createdAt: deps.clock(),
     });
   } catch (error) {

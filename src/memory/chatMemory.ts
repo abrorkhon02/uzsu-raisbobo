@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { TIER_RANK, type Access, type DecisionLookups, type LookupLog, type Tier } from '../access';
+import { TIER_RANK, type Access, type LookupLog, type Tier } from '../access';
 import type { GroupKind } from '../accessRegister';
 import { berlinDate, berlinDateTime, type Clock } from '../clock';
 import { isReaction, type Reaction } from '../format/reactions';
@@ -11,6 +11,7 @@ import { STATUS_ASK_RETENTION_DAYS } from '../statusRoundRules';
 import { truncate } from '../text';
 import { BOT_LABEL, BOT_NAME, FILE_MARKER_PATTERN, MEMORY_DAYS, MEMORY_MS, OLDER_MESSAGES, RECENT_MAX_CHARS, RECENT_MESSAGES, UNDO_MS, WINDOW_DAYS, WINDOW_MAX_CHARS, WINDOW_MS } from './constants';
 import { MemoryAccess, type AccessCheck, type MemoryAsker, type ReadScope } from './memoryAccess';
+import type { PageReads } from '../pages/pageAccess';
 import { summaryEvidence } from '../summaries/summaryAccess';
 
 export { MEMORY_DAYS, MEMORY_MS, OLDER_MESSAGES, RECENT_MAX_CHARS, RECENT_MESSAGES, WINDOW_DAYS, WINDOW_MAX_CHARS, WINDOW_MS };
@@ -200,6 +201,8 @@ export interface AnswerRow {
   card?: boolean;
   /** The answer page the answer was shown on, when it was. */
   pageId?: string;
+  /** The group whose page the answer was drawn from, as `PageOrigin.originChatId`. */
+  originChatId?: number;
 }
 
 /** How many rows one page of private chat history holds unless the caller asks for fewer or more. */
@@ -225,10 +228,12 @@ export class ChatMemory {
   private readonly policy: MemoryAccess;
 
   constructor(private readonly options: ChatMemoryOptions) {
-    this.policy = new MemoryAccess({
-      access: options.access,
-      ...(options.doorChatId === undefined ? {} : { doorChatId: options.doorChatId }),
-    });
+    this.policy = this.policyOn(options.access);
+  }
+
+  private policyOn(access: Access): MemoryAccess {
+    const { doorChatId } = this.options;
+    return new MemoryAccess({ access, ...(doorChatId === undefined ? {} : { doorChatId }) });
   }
 
   private personOf(senderId: number | null): string | undefined {
@@ -355,6 +360,7 @@ export class ChatMemory {
           rank: row.rank,
           card: row.card ?? false,
           ...(row.pageId === undefined ? {} : { pageId: row.pageId }),
+          ...(row.originChatId === undefined ? {} : { originChatId: row.originChatId }),
         },
       });
     });
@@ -527,14 +533,23 @@ export class ChatMemory {
     return this.policy.excluded(chatId);
   }
 
-  /** `summaryEvidence`: whether this person may summarise every one of these chats right now, on fresh lookups or those of the decision it is part of. */
-  async summarisesAll(personId: number, chatIds: readonly number[], log?: LookupLog, lookups: DecisionLookups = new Map()): Promise<boolean> {
-    return (await summaryEvidence(this.options, personId, chatIds, lookups, log))();
+  /** `summaryEvidence`: whether this person may summarise every one of these chats right now, on fresh lookups. */
+  summarisesAll(personId: number, chatIds: readonly number[], log?: LookupLog): Promise<boolean> {
+    return this.readsOn(this.options.access).summarisesAll(personId, chatIds, log);
   }
 
   /** `MemoryAccess.readsAll`: whether an answer that drew from these chats may be shown to this person now. */
   readsAll(personId: number, rank: AnswerRank, chatIds: readonly number[], log?: LookupLog): Promise<boolean> {
     return this.policy.readsAll(personId, rank, chatIds, log);
+  }
+
+  /** `readsAll` and `summarisesAll` on the lookups of one decision, `access` being its `Access.forDecision`. */
+  readsOn(access: Access): PageReads {
+    const policy = this.policyOn(access);
+    return {
+      readsAll: (personId, rank, chatIds, log) => policy.readsAll(personId, rank, chatIds, log),
+      summarisesAll: async (personId, chatIds, log) => (await summaryEvidence({ ...this.options, access }, personId, chatIds, new Map(), log))(),
+    };
   }
 
   /**

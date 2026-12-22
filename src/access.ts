@@ -308,6 +308,23 @@ export class Access {
     }
   }
 
+  /**
+   * This rule for one decision made of several checks: every fresh lookup is asked of Telegram once and its answer
+   * serves all of them. A later decision takes a new one.
+   */
+  forDecision(): Access {
+    const asked: DecisionLookups = new Map();
+    const view = Object.create(this) as Access;
+    view.lookUp = (chatId, userId, fresh, retry) => {
+      if (!fresh) return this.lookUp(chatId, userId, fresh, retry);
+      const key = `${chatId}:${userId}`;
+      const answer = asked.get(key) ?? this.lookUp(chatId, userId, fresh, retry);
+      asked.set(key, answer);
+      return answer;
+    };
+    return view;
+  }
+
   private execPerson(userId: number): Person | undefined {
     if (!this.execIds.has(userId)) return undefined;
     return this.options.people.byTelegramId(userId);

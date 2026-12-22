@@ -22,6 +22,8 @@ interface SummaryMessage {
   /** What goes out when there is no page: one plain message. */
   plain: string;
   keep: KeepSummary;
+  /** Of an answer drawn from a summary page: the group that page is bound to. */
+  originChatId?: number;
   links: LinkPolicy;
   sources: readonly AnswerSource[];
 }
@@ -34,12 +36,13 @@ interface SummaryMessage {
  */
 async function sendSummary(turn: Turn, message: SummaryMessage): Promise<DeliveryResult> {
   const { ctx, options, placement, asker } = turn;
-  const { keep, links, sources } = message;
+  const { keep, links, sources, originChatId } = message;
   const { pages } = options;
   const kept = await keepAnswer(keepDeps(turn), {
     tier: asker.tier,
     rank: asker.rank,
     summary: keep,
+    ...(originChatId === undefined ? {} : { originChatId }),
     page:
       pages === undefined
         ? null
@@ -86,6 +89,7 @@ export async function sendSummaryAnswer(turn: Turn, followed: SummaryFollowUp, t
     header: SUMMARY_FOLLOW_UP_HEADER,
     plain: `${SUMMARY_FOLLOW_UP_HEADER}\n\n${filterPlainLinks(toPlainText(whole), links)}`,
     keep: { line: SUMMARY_FOLLOW_UP_LINE, sourceChatIds: followed.sourceChatIds },
+    ...(followed.originChatId === undefined ? {} : { originChatId: followed.originChatId }),
     links,
     sources,
   });

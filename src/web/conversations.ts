@@ -1,8 +1,9 @@
 import { createHash } from 'node:crypto';
-import { TIER_RANK, type Tier } from '../access';
+import { TIER_RANK, type LookupLog, type Tier } from '../access';
 import { openFollowUp, type AnswerTurnDeps, type ConversationStart, type FollowUpContext, type Shut } from '../bot/answerTurn';
 import { MEMORY_MS } from '../memory/constants';
 import { isPageId } from '../pages/answerPages';
+import { inOriginGroup, newDecision, type Decision } from '../pages/pageAccess';
 import type { AnswerRank, ChatContextRow, ChatMessageRecord, Conversation, ConversationId } from '../store/types';
 
 /** Message ids are stored as 32-bit integers; the visibility read looks one id past the answer. */
@@ -53,7 +54,10 @@ interface ShownAnswer {
   rank: AnswerRank;
 }
 
-/** Which conversation a web chat request reaches, checked against the signed-in person at every call. */
+/**
+ * Which conversation a web chat request reaches, checked against the signed-in person at every call. A thread may stand
+ * under others: every level of one check is judged on the lookups of one decision, the caller's when it passes its own.
+ */
 export class Conversations {
   constructor(
     private readonly answer: Pick<AnswerTurnDeps, 'store' | 'access' | 'memory'>,
@@ -73,14 +77,14 @@ export class Conversations {
    * `find`, and for a thread also the answer it started from, under that answer's own access rule read fresh: a thread
    * whose answer is proven gone or closed is `removed` to its person, and `busy` while a lookup of it fails.
    */
-  async open(userId: number, value: unknown): Promise<OpenConversation | Closed> {
+  async open(userId: number, value: unknown, decision = this.decide()): Promise<OpenConversation | Closed> {
     const named = await this.find(userId, value);
     if (named === null) return { kind: 'refused' };
     if (named.row?.kind !== 'thread') return named;
-    const origin = await this.origin(userId, named.row);
+    const origin = await this.origin(userId, named.row, decision);
     if (typeof origin === 'object') return { ...named, origin };
     if (origin === 'unknown') return { kind: 'busy' };
-    const tier = await this.answer.access.provenTier(userId, { fresh: true });
+    const tier = await decision.access.provenTier(userId, { fresh: true });
     return { kind: tier === null ? 'busy' : tier.kind === 'none' ? 'refused' : 'removed' };
   }
 
@@ -89,7 +93,7 @@ export class Conversations {
    * A page must open for the person now, whoever asked for it; an answer named by its message must be their own. The id follows from the person, the client id and what is started,
    * so a send repeated at any time comes back to the conversation it started.
    */
-  async begin(userId: number, clientId: string, body: Record<string, unknown>): Promise<NewConversationTarget | Closed | { kind: 'bad_request' }> {
+  async begin(userId: number, clientId: string, body: Record<string, unknown>, decision = this.decide()): Promise<NewConversationTarget | Closed | { kind: 'bad_request' }> {
     const { new: kind, conversation, pageId, messageId } = body;
     const idOf = (...origin: unknown[]): string => conversationIdOf([userId, clientId, kind, ...origin]);
     if (kind === 'chat') {
@@ -99,17 +103,17 @@ export class Conversations {
     if (kind !== 'thread' || (pageId === undefined && messageId === undefined)) return { kind: 'bad_request' };
     if (pageId !== undefined && (typeof pageId !== 'string' || !isPageId(pageId))) return { kind: 'bad_request' };
     if (messageId !== undefined && !isMessageId(messageId)) return { kind: 'bad_request' };
-    const parent = await this.open(userId, conversation);
+    const parent = await this.open(userId, conversation, decision);
     if ('kind' in parent) return parent;
     let originPageId = pageId ?? null;
     if (messageId !== undefined) {
-      const shown = await this.ownAnswer(userId, parent.id, messageId);
+      const shown = await this.ownAnswer(userId, parent.id, messageId, decision);
       if (shown === 'unknown') return { kind: 'busy' };
       if (shown === 'closed' || (pageId !== undefined && shown.row.pageId !== pageId)) return { kind: 'refused' };
       originPageId = shown.row.pageId ?? null;
     }
     const start = { kind, originPageId, originMessageId: messageId ?? null, parentConversationId: parent.id } as const;
-    const origin = await this.origin(userId, start);
+    const origin = await this.origin(userId, start, decision);
     if (typeof origin === 'string') return { kind: origin === 'unknown' ? 'busy' : 'refused' };
     return { id: idOf(pageId ?? null, messageId ?? null, parent.id), start, origin };
   }
@@ -133,13 +137,23 @@ export class Conversations {
     return record !== null && record.threadId === null && record.answerTier === undefined && record.senderId === userId ? record : null;
   }
 
-  /** `shownAnswer` for the tier the person holds on a fresh read, which must be the answer's own at least. */
-  private async ownAnswer(userId: number, conversationId: ConversationId, messageId: number): Promise<ShownAnswer | Shut> {
-    const tier = await this.answer.access.provenTier(userId, { fresh: true });
+  private decide(): Decision {
+    return newDecision(this.answer);
+  }
+
+  /**
+   * `shownAnswer` for the tier the person holds on a fresh read, which must be the answer's own at least, while they are
+   * in the group whose page the answer was drawn from.
+   */
+  private async ownAnswer(userId: number, conversationId: ConversationId, messageId: number, { access }: Decision): Promise<ShownAnswer | Shut> {
+    const tier = await access.provenTier(userId, { fresh: true });
     if (tier === null) return 'unknown';
     if (tier.kind === 'none') return 'closed';
     const shown = await this.shownAnswer(userId, conversationId, tier.kind, messageId);
-    return shown !== null && holds(tier.kind, shown.rank) ? shown : 'closed';
+    if (shown === null || !holds(tier.kind, shown.rank)) return 'closed';
+    const log: LookupLog = { failed: false };
+    if (await inOriginGroup(access, userId, shown.record.answerOriginChatId, { log })) return shown;
+    return log.failed ? 'unknown' : 'closed';
   }
 
   /**
@@ -147,19 +161,21 @@ export class Conversations {
    * whoever may read it now: a group's reader too, not only the person who asked. A short answer has no page to carry the chats it was drawn from, so the conversation it is in must open too:
    * inside another thread it closes with that thread's answer.
    */
-  private async origin(userId: number, thread: Pick<Conversation, 'originPageId' | 'originMessageId' | 'parentConversationId'>): Promise<FollowUpContext | Shut> {
+  private async origin(userId: number, thread: Pick<Conversation, 'originPageId' | 'originMessageId' | 'parentConversationId'>, decision = this.decide()): Promise<FollowUpContext | Shut> {
     const { originPageId, originMessageId, parentConversationId } = thread;
-    if (originPageId !== null) return openFollowUp(this.answer, userId, originPageId, this.now);
+    if (originPageId !== null) return openFollowUp(this.answer, userId, originPageId, this.now, decision);
     if (originMessageId === null) return 'closed';
-    const parent = await this.open(userId, parentConversationId ?? undefined);
+    const parent = await this.open(userId, parentConversationId ?? undefined, decision);
     if ('kind' in parent) return parent.kind === 'busy' ? 'unknown' : 'closed';
-    const shown = await this.ownAnswer(userId, parent.id, originMessageId);
+    const shown = await this.ownAnswer(userId, parent.id, originMessageId, decision);
     if (typeof shown === 'string') return shown;
     const { record, row, rank } = shown;
     const { origin } = parent;
+    const originChatId = record.answerOriginChatId ?? origin?.originChatId;
     return {
       // Inside a thread the answer was drawn from what the thread's own answer was: a summary stays one.
       ...(origin?.kind === 'summary' ? { kind: origin.kind, sourceChatIds: origin.sourceChatIds } : origin?.sourceChatIds === undefined ? {} : { sourceChatIds: origin.sourceChatIds }),
+      ...(originChatId === undefined ? {} : { originChatId }),
       markdown: row.text,
       requiredTier: rank,
       stillOpen: async () => typeof (await this.origin(userId, thread)) === 'object',

@@ -1,4 +1,4 @@
-import { TIER_RANK, type Tier } from '../access';
+import { TIER_RANK, type LookupLog, type Tier } from '../access';
 import { answerTurn, drawnFrom, openFollowUp, privateTurnKey, type AnswerTurnDeps, type AnswerTurnResult, type ConversationStart, type FollowUpContext, type SlotClaim } from '../bot/answerTurn';
 import { keepAnswer } from '../bot/keepAnswer';
 import type { AnswerDelivery } from '../bot/answerDelivery';
@@ -9,6 +9,7 @@ import { unaskedPolicy, withBotUsername } from '../format/links';
 import { isReaction } from '../format/reactions';
 import { logError } from '../logger';
 import { isPageId, pageEnd, pageExpired, pageLink } from '../pages/answerPages';
+import { inOriginGroup, newDecision } from '../pages/pageAccess';
 import type { AnswerPage, ChatReplyRef, ChatRowCursor, Conversation, ConversationId, PageOrigin } from '../store/types';
 import { summaryRowParts, type SummaryRowPart } from '../summaries/summaryRows';
 import { conversationTitle } from '../conversationTitle';
@@ -359,7 +360,9 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     if (fileIds === null || (fileIds.length > 0 && pageId !== undefined)) return { kind: 'bad_request' };
     const typed = text.trim();
     if ((typed.length === 0 && fileIds.length === 0 && !voice) || typed.length > MAX_TEXT_CHARS) return { kind: 'bad_request' };
-    const target: OpenConversation | NewConversationTarget | ChatOutcome = starts ? await conversations.begin(userId, clientId, body) : await conversations.open(userId, body.conversation);
+    // Everything asked before the turn is one decision; the turn asks again when it begins and before it stores the answer.
+    const decision = newDecision(answer);
+    const target: OpenConversation | NewConversationTarget | ChatOutcome = starts ? await conversations.begin(userId, clientId, body, decision) : await conversations.open(userId, body.conversation, decision);
     if ('kind' in target) return target;
     const { id: conversationId, origin } = target;
     if (origin !== undefined && fileIds.length > 0) return { kind: 'bad_request' };
@@ -372,7 +375,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     // rule decides, fresh on every send, replays included.
     const followsSummary = summary !== undefined && origin === undefined && fileIds.length === 0 && (followedPage === undefined || followedPage === summary.id);
     const wanted = followedPage ?? (followsSummary ? summary.id : undefined);
-    const opening = wanted === undefined ? undefined : await openFollowUp(answer, userId, wanted, now);
+    const opening = wanted === undefined ? undefined : await openFollowUp(answer, userId, wanted, now, decision);
     const opened = typeof opening === 'string' ? undefined : opening;
     // Only a page the send names itself refuses it; a reply to a summary that no longer opens is an ordinary question without the quote.
     if (opened === undefined && followedPage !== undefined) return { kind: 'refused' };
@@ -493,10 +496,11 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     if (before === null || from === null || (before !== undefined && from !== undefined)) return { kind: 'bad_request' };
     // Read fresh: dmHistory scopes the rows by the tier this read leaves in the access cache. A chat already on screen
     // (`from`) is neither locked nor cut to a lower tier over a lookup that failed.
-    const tier = await (from === undefined ? answer.access.tier(userId, { fresh: true }) : answer.access.provenTier(userId, { fresh: true }));
+    const decision = newDecision(answer);
+    const tier = await (from === undefined ? decision.access.tier(userId, { fresh: true }) : decision.access.provenTier(userId, { fresh: true }));
     if (tier === null) return { kind: 'busy' };
     if (tier.kind === 'none') return { kind: 'refused' };
-    const target = await conversations.open(userId, body.conversation);
+    const target = await conversations.open(userId, body.conversation, decision);
     if ('kind' in target) return target;
     // The state is read before the rows: a change in between leaves it old, and the next check reads again.
     const state = before === undefined ? await chatState(userId, target.id, tier.kind) : {};
@@ -577,9 +581,10 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     if (!isMessageId(messageId)) return { kind: 'bad_request' };
     if (emoji !== null && !isReaction(emoji)) return { kind: 'bad_request' };
     if (!mayReact(userId, now().getTime())) return { kind: 'limited' };
-    const tier = await answer.access.tier(userId, { fresh: true, conclusive: true });
+    const decision = newDecision(answer);
+    const tier = await decision.access.tier(userId, { fresh: true, conclusive: true });
     if (tier.kind === 'none') return { kind: 'refused' };
-    const target = await conversations.open(userId, body.conversation);
+    const target = await conversations.open(userId, body.conversation, decision);
     if ('kind' in target) return target;
     if ((await conversations.shownAnswer(userId, target.id, tier.kind, messageId)) === null) return { kind: 'refused' };
     if (!(await answer.store.setChatReaction(userId, target.id, messageId, emoji))) return { kind: 'refused' };
@@ -600,19 +605,21 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     if (!isMessageId(answerId)) return { kind: 'bad_request' };
     if (typeof targetChatId !== 'number' || !Number.isSafeInteger(targetChatId)) return { kind: 'bad_request' };
     if (!mayPost(userId, now().getTime())) return { kind: 'limited' };
-    const { access, store } = answer;
+    const { store } = answer;
+    const decision = newDecision(answer);
+    const { access, reads } = decision;
     const target = access.register.groups.find((group) => group.chatId === targetChatId);
     if (target === undefined) return { kind: 'refused' };
     const tier = await access.tier(userId, { fresh: true, conclusive: true });
     if (tier.kind === 'none') return { kind: 'refused' };
 
-    const conversation = await conversations.open(userId, body.conversation);
+    const conversation = await conversations.open(userId, body.conversation, decision);
     if ('kind' in conversation) return conversation;
     // Whatever stands in a thread under a summary was said of the summary: all of it stays with its asker.
     if (conversation.origin?.kind === 'summary') return { kind: 'refused' };
     const shown = await conversations.shownAnswer(userId, conversation.id, tier.kind, answerId);
     if (shown === null) return { kind: 'refused' };
-    const { row, answerTier } = shown;
+    const { record, row, answerTier } = shown;
     let { rank } = shown;
 
     let page: AnswerPage | null = null;
@@ -622,10 +629,14 @@ export function createChatApi(deps: ChatDeps): ChatApi {
       if (page?.kind === 'summary') return { kind: 'refused' };
       if (page === null || page.chatId !== userId || page.askerId !== userId || pageExpired(page, now())) return { kind: 'refused' };
       if (TIER_RANK[page.requiredTier] > TIER_RANK[rank]) rank = page.requiredTier;
-      if (!(await answer.memory.readsAll(userId, rank, page.sourceChatIds ?? []))) return { kind: 'refused' };
+      if (!(await reads.readsAll(userId, rank, page.sourceChatIds ?? []))) return { kind: 'refused' };
     }
     // An answer of a thread was drawn from the thread's own answer, and so from the chats of that one, page or not.
     const sourceChats = [...new Set([...(page?.sourceChatIds ?? []), ...(conversation.origin?.sourceChatIds ?? [])])];
+    // One drawn from the page of a group goes out only while its poster is in that group, as the page itself would open.
+    const originChatId = record.answerOriginChatId ?? page?.originChatId ?? conversation.origin?.originChatId;
+    const log: LookupLog = { failed: false };
+    if (!(await inOriginGroup(access, userId, originChatId, { log }))) return { kind: log.failed ? 'busy' : 'refused' };
     /** Whether a poster holding `kind` may post this answer into the target group. */
     const fits = (kind: Tier['kind']): boolean => kind !== 'none' && holds(kind, rank) && target.kind === (rank !== 'member' || kind !== 'member' ? 'exec' : 'members');
     if (!fits(tier.kind) || !(await access.inGroup(userId, target.chatId, { fresh: true }))) return { kind: 'refused' };
@@ -663,7 +674,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     // The delivery deletes the group page only when the message carrying its button is known not to have gone out; a send
     // with an unknown outcome keeps it until the 30-day purge.
     const result = await deps.delivery.deliver({
-      audience: { kind: 'post', posterId: userId, targetId: target.chatId, rank, sourceEndsAt: page === null ? null : pageEnd(page), ...(sourceChats.length === 0 ? {} : { sourceChats }) },
+      audience: { kind: 'post', posterId: userId, targetId: target.chatId, rank, sourceEndsAt: page === null ? null : pageEnd(page), ...(sourceChats.length === 0 ? {} : { sourceChats }), ...(originChatId === undefined ? {} : { originChatId }) },
       payload: {
         kind: 'answer',
         tier: answerTier,

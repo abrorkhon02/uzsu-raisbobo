@@ -8,7 +8,7 @@ import { errorSummary, logError } from '../logger';
 import { RECENT_MAX_CHARS, RECENT_MESSAGES } from '../memory/constants';
 import { FILE_QUESTION, fitTexts } from '../model/files';
 import { pageExpired } from '../pages/answerPages';
-import { openAnswerPage } from '../pages/pageAccess';
+import { newDecision, openAnswerPage, originGroupOf, type Decision } from '../pages/pageAccess';
 import type { Person } from '../people';
 import { safeUrl } from '../reminders/html';
 import type { AnswerRank, ChatMessageRecord, ChatReplyRef, ConversationId, MemberRequestOutcome, NewConversation, PageOrigin, PageTier } from '../store/types';
@@ -61,7 +61,7 @@ export async function takeSlot(assistant: Pick<AnswerTurnDeps['assistant'], 'cla
 /**
 /**
  * The earlier answer a follow-up question continues, an answer page or a short answer without one: quoted to the model
- * as context and the floor of the new answer's rank. A page made of the follow-up's answer carries its chats on; after a
+ * as context and the floor of the new answer's rank. A page made of the follow-up's answer carries its chats and its group on; after a
  * summary the answer is a summary too, and no quote of it is stored.
  */
 export type FollowUpContext = PageOrigin & {
@@ -86,17 +86,19 @@ export type FollowUpDeps = Pick<MessageHandlerOptions, 'access' | 'store' | 'mem
 export type Shut = 'closed' | 'unknown';
 
 /** The page a question follows up on, while it exists, has not expired and opens for this person; otherwise why it does not. */
-export async function openFollowUp(deps: Pick<FollowUpDeps, 'access' | 'store' | 'memory'>, userId: number, pageId: string, now: () => Date): Promise<FollowUpContext | Shut> {
-  const open = () => openAnswerPage(deps.store, deps.access, userId, pageId, now, deps.memory);
-  const opening = await open();
+export async function openFollowUp(deps: Pick<FollowUpDeps, 'access' | 'store' | 'memory'>, userId: number, pageId: string, now: () => Date, decision = newDecision(deps)): Promise<FollowUpContext | Shut> {
+  const open = ({ access, reads }: Decision) => openAnswerPage(deps.store, access, userId, pageId, now, reads);
+  const opening = await open(decision);
   if (opening.kind !== 'open') return opening.kind === 'refused' && opening.unproven ? 'unknown' : 'closed';
   const { page } = opening;
+  const originChatId = originGroupOf(page);
   return {
     question: page.question,
     markdown: page.markdown,
     requiredTier: page.requiredTier,
     ...(page.kind === 'summary' ? { kind: page.kind, sourceChatIds: page.sourceChatIds } : page.sourceChatIds === undefined ? {} : { sourceChatIds: page.sourceChatIds }),
-    stillOpen: async () => (await open()).kind === 'open',
+    ...(originChatId === undefined ? {} : { originChatId }),
+    stillOpen: async () => (await open(newDecision(deps))).kind === 'open',
     expired: () => pageExpired(page, now()),
   };
 }
@@ -387,7 +389,8 @@ async function runTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: Path,
   if (reply === null) return { kind: 'answered', question, answer: null, rank, ...(path.tier === 'exec' && facts.cards!.posted > 0 ? { notice: 'card_in_chat' as const } : {}) };
 
   const answerTier: AnswerTier = path.tier;
-  const keep = { tier: answerTier, rank, row: { chatId: userId, conversationId, threadId: null, chatTitle: null, replyTo: questionId, askerId: userId } };
+  const originChatId = input.followUp?.originChatId;
+  const keep = { tier: answerTier, rank, ...(originChatId === undefined ? {} : { originChatId }), row: { chatId: userId, conversationId, threadId: null, chatTitle: null, replyTo: questionId, askerId: userId } };
   const { shown, kept } =
     reply.kind === 'summary'
       ? await summaryAnswer(deps, input, reply, { line: summaryLine(reply.about), sourceChatIds: reply.targetIds }, keep)
