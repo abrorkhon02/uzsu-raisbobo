@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
-import { vi } from 'vitest';
+import { onTestFinished, vi } from 'vitest';
 import { FakeDocument, FakeElement, fire } from './fakeDom';
 
 // Opens a Mini App page the way the WebView does: the real shell from site/chat is parsed into the fake DOM, the
@@ -44,6 +44,42 @@ export interface OpenOptions {
 }
 
 export type Shell = 'details.html' | 'index.html';
+
+/**
+ * Stubs the page's `window` and its frames: the global object, with timers that live no longer than the page. A timer
+ * of a page whose globals are gone, or belong to another page now, does nothing, and whatever is still pending is
+ * stopped when the test ends. Without this a check timer fires after the teardown and finds no `window`.
+ */
+export function stubPageWindow(): void {
+  const stops: Array<() => void> = [];
+  let isOpen = true;
+  const window: unknown = new Proxy(globalThis, {
+    get: (global, name): unknown => (name === 'setTimeout' ? later : name === 'setInterval' ? every : Reflect.get(global, name)),
+  });
+  const whileOpen = (run: () => void) => (): void => {
+    if (isOpen && Reflect.get(globalThis, 'window') === window) run();
+  };
+  // Read when called, since a test may have put fake timers in place of the real ones.
+  const later = (run: () => void, ms?: number) => {
+    const stop = globalThis.clearTimeout;
+    const timer = globalThis.setTimeout(whileOpen(run), ms);
+    stops.push(() => stop(timer));
+    return timer;
+  };
+  const every = (run: () => void, ms?: number) => {
+    const stop = globalThis.clearInterval;
+    const timer = globalThis.setInterval(whileOpen(run), ms);
+    stops.push(() => stop(timer));
+    return timer;
+  };
+  onTestFinished(() => {
+    isOpen = false;
+    for (const stop of stops) stop();
+  });
+  vi.stubGlobal('window', window);
+  vi.stubGlobal('requestAnimationFrame', (run: (at: number) => void) => later(() => run(Date.now()), 16));
+  vi.stubGlobal('cancelAnimationFrame', (frame: ReturnType<typeof setTimeout>) => clearTimeout(frame));
+}
 
 /** The shell's body as elements of `doc`. Attributes that are properties on a control are set on it as well. */
 function parse(doc: FakeDocument, shell: Shell): void {
@@ -101,7 +137,7 @@ export async function openPage(shell: Shell, options: OpenOptions = {}) {
   Object.assign(doc.documentElement, { clientHeight: options.layoutHeight ?? 752 });
 
   vi.stubGlobal('document', doc);
-  vi.stubGlobal('window', globalThis);
+  stubPageWindow();
   vi.stubGlobal('location', { hash: '#tgWebAppData=TEST', assign: (url: string) => navigations.push(url), replace: (url: string) => navigations.push(url) });
   vi.stubGlobal('Telegram', { WebApp: webApp });
   vi.stubGlobal('visualViewport', viewport);
@@ -116,8 +152,6 @@ export async function openPage(shell: Shell, options: OpenOptions = {}) {
   vi.stubGlobal('matchMedia', (query: string) => ({ matches: (query.includes('pointer:fine') && options.finePointer === true) || (query.includes('pointer:coarse') && options.coarsePointer === true), addEventListener() {}, removeEventListener() {} }));
   vi.stubGlobal('getComputedStyle', () => ({ maxHeight: '144px', scrollPaddingTop: '0px' }));
   vi.stubGlobal('performance', { now: () => Date.now() });
-  vi.stubGlobal('requestAnimationFrame', (run: (at: number) => void) => setTimeout(() => run(Date.now()), 16));
-  vi.stubGlobal('cancelAnimationFrame', (frame: ReturnType<typeof setTimeout>) => clearTimeout(frame));
   vi.stubGlobal('navigator', { language: 'en-US', ...options.navigator });
   vi.stubGlobal('fetch', (url: string, init: { body: string; signal?: AbortSignal }) => {
     const body = JSON.parse(init.body) as Record<string, unknown>;
