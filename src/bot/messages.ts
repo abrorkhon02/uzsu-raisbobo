@@ -1003,7 +1003,11 @@ function replySender(turn: Turn, tier: 'exec' | 'member'): (reply: Reply | null)
     }
     rethrow(result);
     // Access to a file's chat ended while the answer was made: the asker hears that, and nothing of the file.
-    if (result.state === 'refused' && sourced(turn).sourceChats !== undefined) await sender(turn, false)(line('chatFileNoAccess', options.pick));
+    // What the turn changed stands whatever became of the answer, so it is told in front of that line and remembered.
+    if (result.state === 'refused' && sourced(turn).sourceChats !== undefined) {
+      const refusal = line('chatFileNoAccess', options.pick);
+      await (reply.tells === undefined ? sender(turn, false)(refusal) : sender(turn)(`${reply.tells}\n${refusal}`));
+    }
     // A fixed line of a code question, or a withheld code answer, is not the model's answer.
     return result.state === 'complete' && reply.fixed !== true && !(reply.code === true && withholdAnswer(reply.text));
   };

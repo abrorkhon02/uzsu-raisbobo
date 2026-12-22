@@ -853,14 +853,20 @@ describe('a turn that opened a file', () => {
   });
 
 
-  it('tells a reminder set before the file was opened when the asker then leaves the chat of the file', async () => {
+  it.each([
+    ['the answer is made', text('The team agreed.')],
+    ['the model asks for another tool', search('hall')],
+  ])('tells a reminder set before the file was opened when the asker leaves the chat of the file while %s', async (_, last) => {
     const h = await harness();
     const ref = await postTranscript(h);
-    h.model.script(tool('set_reminder', { text: 'Pay rent', due: '2026-11-09T09:00', target: 'me' }), search('ops meeting transcript'), open(ref), afterLeaving(h, text('The team agreed.')));
+    h.model.script(tool('set_reminder', { text: 'Pay rent', due: '2026-11-09T09:00:00+01:00', target: 'me' }), search('ops meeting transcript'), open(ref), afterLeaving(h, last));
 
     await h.send(privateText(TG.amina, FIND));
 
     expect(h.tg.textsTo(TG.amina.id)).toEqual([`Already done: your private reminder for 9 Nov 2026, 09:00 Berlin is set.\n${NO_ACCESS}`]);
+    h.model.script(text('Yes.'));
+    await h.send(privateText(TG.amina, 'and the reminder?'));
+    expect(JSON.stringify(h.model.requests.at(-1)!.messages[0])).toContain('Already done: your private reminder for 9 Nov 2026, 09:00 Berlin is set.');
   });
 
   it('writes nothing without a card afterwards, in the same round and in the next', async () => {

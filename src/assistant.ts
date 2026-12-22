@@ -71,10 +71,10 @@ const HOUR_MS = 60 * 60 * 1000;
 export const REACTION_RULE = `You may react to the person's message below with one emoji: begin your answer with a line of its own, ---react:<emoji>---, then the answer. Never send that line alone: an answer always follows it. Use only one of ${REACTIONS.join(' ')}. Do it rarely, only when a person would react (thanks, good news, a joke), never for a plain question, a problem or bad news.`;
 
 /** What goes back to the asker: a fixed line (plain text) or the model's answer with the pages it drew on. */
-/** `record: false` keeps a fixed line out of chat memory; `changed: true` says its text tells what the turn changed. `code: true` marks the answer of `ask_code`, delivered under its output guard; `fixed` says it is a fixed line of the code, not an answer. */
+/** `record: false` keeps a fixed line out of chat memory; `changed: true` says the turn left a change or a card behind, so the same question is not to be asked again. `tells` holds the lines on changes of a model answer, for the case that the answer is refused at delivery. `code: true` marks the answer of `ask_code`, delivered under its output guard; `fixed` says it is a fixed line of the code, not an answer. */
 export type Reply =
   | { kind: 'fixed'; text: string; record?: false; changed?: true }
-  | { kind: 'model'; text: string; sources: AnswerSource[]; turnUrls: ReadonlySet<string>; pointedUrls?: readonly (readonly string[])[]; reaction?: Reaction; code?: true; fixed?: true; alreadyDone?: string }
+  | { kind: 'model'; text: string; sources: AnswerSource[]; turnUrls: ReadonlySet<string>; pointedUrls?: readonly (readonly string[])[]; reaction?: Reaction; code?: true; fixed?: true; alreadyDone?: string; tells?: string }
   | SummaryReply
   | SummaryLine;
 
@@ -480,15 +480,21 @@ export class Assistant {
     return [this.fixed(ASKS_AGAIN.has(name) ? 'restFailed' : name)];
   }
 
+  /** Whether the turn left something behind, a change or a posted card: asking the same again would make it twice. */
+  private leftBehind(turn: Turn, changed: readonly string[]): boolean {
+    return changed.length > 0 || (turn.context.turn?.cards?.posted ?? 0) > 0;
+  }
+
   /** The reply of a turn that ends without an answer: the steps left off a card, what was changed, then the fixed line. */
   private stopped(turn: Turn, changed: readonly string[], name: Parameters<typeof line>[0]): Extract<Reply, { kind: 'fixed' }> {
-    const rest = changed.length === 0 ? [this.fixed(name)] : this.restLine(name);
-    return { kind: 'fixed', text: [...(turn.context.turn?.cards?.notes ?? []), ...changeLines(changed), ...rest].join('\n'), ...(changed.length === 0 ? {} : { changed: true as const }) };
+    const done = this.leftBehind(turn, changed);
+    const rest = done ? this.restLine(name) : [this.fixed(name)];
+    return { kind: 'fixed', text: [...(turn.context.turn?.cards?.notes ?? []), ...changeLines(changed), ...rest].join('\n'), ...(done ? { changed: true as const } : {}) };
   }
 
   /**
-   * One turn of either tier. A step that throws after a change ends the turn with what was done: an error with no word
-   * about it would have the person ask again.
+   * One turn of either tier. A step that throws after a change or a posted card ends the turn with what was done: an error
+   * with no word about it would have the person ask again.
    */
   private async converse(asked: Turn): Promise<Reply | null> {
     // What the turn's tools changed at once, without a card, each as a code-built phrase.
@@ -496,7 +502,7 @@ export class Assistant {
     try {
       return await this.modelLoop(asked, changed);
     } catch (error) {
-      if (changed.length === 0) throw error;
+      if (!this.leftBehind(asked, changed)) throw error;
       logError(this.options.logger, error, 'turn_failed_after_change');
       return this.stopped(asked, changed, 'failed');
     }
@@ -574,7 +580,15 @@ export class Assistant {
     let reaction: Reaction | undefined;
     // The sources the answer's marker names; undefined without a readable marker.
     let used: readonly string[] | undefined;
-    const finish = (reply: string): Reply => ({ kind: 'model', text: reply, sources: sources.sources(used), turnUrls, pointedUrls: sources.pointed(used), ...(reaction === undefined ? {} : { reaction }) });
+    const finish = (reply: string): Reply => ({
+      kind: 'model',
+      text: reply,
+      sources: sources.sources(used),
+      turnUrls,
+      pointedUrls: sources.pointed(used),
+      ...(reaction === undefined ? {} : { reaction }),
+      ...(changed.length === 0 ? {} : { tells: changeLines(changed).join('\n') }),
+    });
 
     // The question takes its slot of the hourly limit once, right before its first model call.
     let slotTaken = false;

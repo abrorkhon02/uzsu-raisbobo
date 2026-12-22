@@ -240,7 +240,28 @@ it('keeps the line on a step left off a posted card when the next call fails and
 
   await h.send(privateText(TG.amina, 'create tasks for badges and lanyards'));
 
-  expect(told(h)).toEqual([`${LEFT_OFF}\n⚠️ That did not work, and it is my fault. Try again in a bit.`]);
+  expect(told(h)).toEqual([`${LEFT_OFF}\n${REST_FAILED}`]);
+});
+
+describe('a failure after a posted card when nothing was changed', () => {
+  it.each<[string, () => void]>([
+    ['the model call fails', () => h.model.script(call(CARD), new Error('boom'))],
+    [
+      'a store read throws',
+      () =>
+        h.model.script(() => {
+          h.failStore('costSince');
+          return call(CARD);
+        }),
+    ],
+  ])('does not ask for all of it again when %s', async (_, script) => {
+    script();
+
+    await h.send(privateText(TG.amina, 'create a task to order badges'));
+
+    expect(h.tg.cardsIn(TG.amina.id)).toHaveLength(1);
+    expect(told(h)).toEqual([REST_FAILED]);
+  });
 });
 
 it('tells a change of a follow-up that the model answers with nothing to add', async () => {

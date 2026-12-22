@@ -458,6 +458,17 @@ describe('a transcript waiting for its send', () => {
     expect(JSON.parse(sent.body)).not.toHaveProperty('wordsKept');
   });
 
+  it('hands no words back when the turn posted a card before the model failed', async () => {
+    const started = await start(stt().transcribe);
+    started.h.model.script(tool('create_issue', { team: 'OPS', title: 'Order badges' }), new Error('overloaded'));
+    await speak(started, EXEC);
+
+    const sent = await send(started, EXEC);
+
+    expect(answerOf(sent)).toBe('⚠️ The rest did not work, and it is my fault.');
+    expect(JSON.parse(sent.body)).not.toHaveProperty('wordsKept');
+  });
+
   it('hands no words back for a spoken question that was answered', async () => {
     const started = await start(stt().transcribe);
     started.h.model.script(text('In the cellar.'));
