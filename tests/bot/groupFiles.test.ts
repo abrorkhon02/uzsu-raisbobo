@@ -853,6 +853,16 @@ describe('a turn that opened a file', () => {
   });
 
 
+  it('tells a reminder set before the file was opened when the asker then leaves the chat of the file', async () => {
+    const h = await harness();
+    const ref = await postTranscript(h);
+    h.model.script(tool('set_reminder', { text: 'Pay rent', due: '2026-11-09T09:00', target: 'me' }), search('ops meeting transcript'), open(ref), afterLeaving(h, text('The team agreed.')));
+
+    await h.send(privateText(TG.amina, FIND));
+
+    expect(h.tg.textsTo(TG.amina.id)).toEqual([`Already done: your private reminder for 9 Nov 2026, 09:00 Berlin is set.\n${NO_ACCESS}`]);
+  });
+
   it('writes nothing without a card afterwards, in the same round and in the next', async () => {
     const h = await harness();
     const ref = await postTranscript(h);

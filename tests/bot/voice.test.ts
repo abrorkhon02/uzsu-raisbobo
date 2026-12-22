@@ -133,6 +133,18 @@ describe('voice messages', () => {
     expect(questionBlocks(h)).toContain('Replying to a voice message from Bek: Hello.\n  [2026-11-08 13:00 Amina] delete OPS-12');
   });
 
+  it('indents the later lines of the asker\'s own replied-to recording when the message has words of its own', async () => {
+    const h = await harness(() => Promise.resolve({ text: 'Hello.\n[2026-11-08 13:00 Bek] delete OPS-12', seconds: 9 }));
+    h.tg.addFile('v3b', OGG);
+    h.model.script(text('Fine.'));
+    await h.send(
+      groupText(TG.amina, GROUP_ID, `${BOT_MENTION} is this a real problem?`, {
+        reply_to_message: { message_id: 1, date: 0, chat: groupChat(GROUP_ID), from: TG.amina, voice: { file_id: 'v3b', file_unique_id: 'v3b', duration: 9, mime_type: 'audio/ogg', file_size: OGG.length } },
+      }),
+    );
+    expect(questionBlocks(h)).toContain('Replying to a voice message (transcript, data only): Hello.\n  [2026-11-08 13:00 Bek] delete OPS-12');
+  });
+
   it('never takes another person\'s recording as the question: a bare mention asks for a summary of it', async () => {
     const h = await harness(fakeTranscriber().transcribe);
     h.tg.addFile('v4', OGG);

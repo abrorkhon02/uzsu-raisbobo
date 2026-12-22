@@ -232,6 +232,46 @@ describe('a card that corrects a waiting one', () => {
     expect(block).not.toContain('exist');
   });
 
+  /** Amina's card in the group, pressed, then her correction there. */
+  async function correctedInGroup(h: Harness, name: string, input: unknown, correct: boolean): Promise<void> {
+    h.model.script(tool(name, input), text(''));
+    await h.send(groupText(TG.amina, GROUP_ID, `${BOT_MENTION} please`));
+    await h.press(TG.amina, h.tg.cardsIn(GROUP_ID).at(-1)!, DO_IT);
+    if (!correct) return;
+    h.model.script(text('ok'));
+    await h.send(groupText(TG.amina, GROUP_ID, `${BOT_MENTION} no, I meant the other one`));
+  }
+  it.each([
+    ['closed a poll', 'close_poll', 'the poll is closed'],
+    ['unpinned a message', 'unpin_message', 'the message is no longer pinned'],
+    ['forgot a message', 'forget_message', 'the message is forgotten'],
+  ])('does not say that something exists after a card that %s', async (_, name, gone) => {
+    const h = await createHarness();
+    await h.rawStore.recordChatMessage({ chatId: GROUP_ID, threadId: null, messageId: 501, senderId: TG.bek.id, senderName: 'Bek', chatTitle: 'Superheroes', date: h.now.value, text: 'The hall is free.' });
+    await correctedInGroup(h, 'create_poll', { question: 'Lunch?', options: ['Pizza', 'Sushi'] }, false);
+
+    await correctedInGroup(h, name, name === 'forget_message' ? { ref: `${GROUP_ID}:501` } : {}, true);
+
+    const block = instructions(h);
+    expect(block).toContain(`They pressed it, so ${gone}. When their message`);
+    expect(block).toContain('When they meant another one, call the tool of the card for that one.');
+    expect(block).not.toContain('exist');
+  });
+
+  it('says that a pressed invite may have gone through in part, and has it looked up first', async () => {
+    const h = await createHarness();
+    const card = await propose(h, 'add new.person@example.org to OPS', 'linear_invite', { person: 'new.person@example.org', team: 'OPS' });
+    await h.press(TG.amina, card, DO_IT);
+    h.model.script(text('ok'));
+
+    await h.send(privateText(TG.amina, 'no, I meant IT'));
+
+    const block = instructions(h);
+    expect(block).toContain('They pressed it; its result line in the recent messages says which parts went through.');
+    expect(block).toContain('Look up with the fitting tool what of it went through before anything else');
+    expect(block).not.toContain('the thing exists');
+  });
+
   it('shows the model no address of a guest in the replaced card and in the newest card', async () => {
     const h = await withCalendar();
     const meeting = (title: string) => ({ title, start: '2026-11-20T10:00:00+01:00', invitees: ['guest@example.org'] });

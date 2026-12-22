@@ -4,7 +4,7 @@ import { FILE_TURN_REFUSAL, PING_TURN_REFUSAL } from '../../src/tools/runner';
 import type { AccessRegister } from '../../src/accessRegister';
 import { FILE_QUESTION } from '../../src/model/files';
 import { createHarness as createDoor, join } from '../helpers/doorHarness';
-import { text, tool, tools } from '../helpers/fakeModel';
+import { text, tool, tools, type Step } from '../helpers/fakeModel';
 import { createHarness, GROUP_ID, MEMBER_GROUP_ID, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
 import { animationMessage, documentMessage, groupChat, groupText, photoMessage, privateChat, privateText, replyToBot, stickerMessage, BOT_MENTION } from '../helpers/telegram';
 import type { MemoryStore } from '../helpers/memoryStore';
@@ -224,6 +224,15 @@ describe('photos and PDFs', () => {
     h.model.script(new Anthropic.BadRequestError(400, { type: 'error' }, 'bad request', new Headers()));
     await h.send(photoMessage(TG.amina, privateChat(TG.amina), [{ id: 'f1', size: JPEG.length, width: 100 }], 'look'));
     expect(h.tg.lastTextTo(TG.amina.id)).toBe('⚠️ I could not read that file. Try another one.');
+  });
+
+  it('keeps the line on a step left off a posted card when the model then refuses the file', async () => {
+    const h = await harness();
+    h.tg.addFile('f1', JPEG);
+    const steps = [{ action: 'create', team: 'OPS', title: 'Order badges' }, { action: 'create', team: 'OPS', title: 'Order lanyards', assignee: 'Zorro Nobody' }];
+    h.model.script(tool('linear_batch', { steps }), new Anthropic.BadRequestError(400, { type: 'error' }, 'bad request', new Headers()));
+    await h.send(photoMessage(TG.amina, privateChat(TG.amina), [{ id: 'f1', size: JPEG.length, width: 100 }], 'make these tasks'));
+    expect(h.tg.lastTextTo(TG.amina.id)).toBe('Not done: step 2 (create "Order lanyards"): no person "Zorro Nobody"\n⚠️ I could not read that file. Try another one.');
   });
 
   it('answers a file turn with the fixed file-rejected line when the API returns HTTP 413', async () => {
@@ -699,12 +708,12 @@ describe('tools in a turn that carries a file', () => {
   });
 
   /** Amina sends a document to the group, then replies to that message with `ask`. */
-  async function replyToOwnDocument(h: Harness, ask: string): Promise<number> {
+  async function replyToOwnDocument(h: Harness, ask: string, after: readonly Step[] = [tool('set_reminder', { text: 'Pay rent', due: DUE, target: 'me' }), text('Done.')]): Promise<number> {
     h.tg.addFile('d1', 'Hello');
     const first = documentMessage(TG.amina, groupChat(GROUP_ID), { id: 'd1', name: 'a.txt', mime: 'text/plain', size: 5 }, `${BOT_MENTION} read`);
     await h.send(first);
     const messageId = first.message!.message_id;
-    h.model.script(tool('forget_message', {}), tool('set_reminder', { text: 'Pay rent', due: DUE, target: 'me' }), text('Done.'));
+    h.model.script(tool('forget_message', {}), ...after);
     await h.send(
       groupText(TG.amina, GROUP_ID, `${BOT_MENTION} ${ask}`, {
         reply_to_message: { message_id: messageId, date: 0, chat: groupChat(GROUP_ID), from: TG.amina, document: { file_id: 'd1', file_unique_id: 'd1', file_name: 'a.txt', mime_type: 'text/plain', file_size: 5 } },
@@ -713,6 +722,14 @@ describe('tools in a turn that carries a file', () => {
     return messageId;
   }
   const resultsOf = (h: Harness) => [h.model.requests.length - 2, h.model.requests.length - 1].map((at) => h.model.toolResults(at)[0]!.content);
+
+  it('tells that the message was forgotten, and does not ask for another file, when the model then refuses the file with a 400', async () => {
+    const h = await harness();
+    h.model.script(text('Read.'));
+    const messageId = await replyToOwnDocument(h, 'forget this', [new Anthropic.BadRequestError(400, { type: 'error' }, 'bad request', new Headers())]);
+    expect(await h.rawStore.getChatMessage(GROUP_ID, messageId)).toBeNull();
+    expect(h.tg.lastTextTo(GROUP_ID)).toBe('Already done: the message was deleted from my memory.\n⚠️ The rest did not work, and it is my fault.');
+  });
 
   it('forgets a document that is replied to with "forget this", and still refuses a reminder', async () => {
     const h = await harness();

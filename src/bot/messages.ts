@@ -2,7 +2,7 @@ import { Composer, type InlineKeyboard } from 'grammy';
 import type { Message, MessageEntity, UserFromGetMe } from 'grammy/types';
 import { TIER_RANK, type Access, type Tier } from '../access';
 import { accessSummary } from '../accessRegister';
-import { MAX_MESSAGE_CHARS, type Assistant, type Reply } from '../assistant';
+import { MAX_MESSAGE_CHARS, NO_CHANGE, type Assistant, type Reply } from '../assistant';
 import { sendBrief } from '../brief/send';
 import type { BriefProvider } from '../brief/types';
 import { berlinDate, type Clock } from '../clock';
@@ -785,9 +785,6 @@ interface QueuedFollowUp {
   launches: Launch[];
 }
 
-/** What a follow-up answers with when the new message changes nothing; nothing is sent. */
-export const NO_CHANGE = '[[no-change]]';
-
 /** The question of a burst that holds only what the sender forwarded. */
 export const FORWARD_QUESTION = 'What is this? Summarize what was forwarded.';
 
@@ -941,6 +938,8 @@ function replySender(turn: Turn, tier: 'exec' | 'member'): (reply: Reply | null)
   const { ctx, placement, options } = turn;
   return async (reply) => {
     if (reply === null) return false;
+    // On its own, so a summary still opens with its header and a withheld code answer takes nothing along.
+    if (reply.kind !== 'fixed' && reply.alreadyDone !== undefined) await sender(turn)(reply.alreadyDone);
     if (reply.kind !== 'model') {
       await (reply.kind === 'fixed' ? sender(turn, reply.record !== false)(reply.text) : summarySender(turn, reply));
       return false;

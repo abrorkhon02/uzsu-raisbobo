@@ -510,10 +510,17 @@ answer goes out with its own sources and reaction. When a tool changed something
 (a private reminder set or cancelled, a message forgotten, a status round sent), the first answer is out of date and
 never goes out.
 
-A turn that ends without an answer after such a change, whether or not one was held back, says what was done: the lines
-on steps left off a card, one line per change made in the turn ("Already done: your private reminder for 13 Nov 2026,
-09:00 Berlin is set."), then the fixed line. A fixed line that asks for the same question again is replaced by "The rest
-did not work, and it is my fault.", since asking again would make the change twice. After an empty answer no line follows.
+However a turn ends, a change it made is told once, and nothing asks for it again. An answer that goes out tells it in the
+model's words. A turn that ends without an answer after such a change, whether or not one was held back, says what was
+done: the lines on steps left off a card, one line per change made in the turn ("Already done: your private reminder for
+13 Nov 2026, 09:00 Berlin is set."), then the fixed line. This holds for a step that throws as well. A fixed line
+that asks for the same question again is replaced by "The rest did not work, and it is my fault.", since asking again would make the change twice. After an empty answer no line follows.
+When the model's text beside a posted card is withheld, the lines on changes go out in its place, after its "Not done:"
+lines. A line that ends the turn from inside a tool (a refused invite, a file that does not open) follows the lines on
+changes in the same message, which is then remembered. Before a chat summary, a line about one, or a code answer they are
+a message and a row of their own; the web chat shows them on top of that answer. A follow-up answered only with the
+marker for "nothing to add" sends them too. Someone who lost access hears nothing. When nothing was changed, a failure
+after a posted card still names the steps left off it, in front of the fixed line.
 
 An answer written without any lookup that states something live, or says it was checked, goes back the same way
 (`src/model/unchecked.ts`). Both reasons share one note. A turn sends back at most one answer, so this adds at most one
@@ -1464,7 +1471,8 @@ A message that takes something back carries the asker's newest card in the reque
 to by its state (`newestCardBlock`). Waiting, cancelled or expired: the tool of the card is called again.
 Done: the thing exists, so that thing is changed and no second one is created beside it; when no tool changes such a
 thing, the answer says so, or the old one is taken back first. A done card that cancelled a meeting, closed a poll,
-forgot a message or unpinned one is told as that, never as a thing that exists. Failed, running or interrupted: what
+forgot a message or unpinned one is told as that, never as a thing that exists. A done Linear invite may have added the
+person to only one of its team and project, so it is looked up first like a failed card. Failed, running or interrupted: what
 went through is looked up first, each step of a list on its own, and only the rest is made again; when no tool can show
 it, the answer asks before making it again. `failed` is also stored when Linear's answer was lost and when a list made
 only part of its steps. The list of waiting cards is kept in memory: after a restart older
@@ -1691,7 +1699,7 @@ The length is never taken from the page. 300 seconds are reserved for every reco
 
 The transcript is held in process memory for ten minutes, under the person and the client id together, and a restart loses it. The same client id sent again gets the held transcript without a second transcription, also while the first is still running; `too_long` and `empty` are held and repeated in the same way. After any other refusal the recording is transcribed again, and each transcription counts towards the ten voice messages a day. A member's request slot is claimed once for the recording and its send, in either order: a recording sent again under the client id of a send that may still be retried uses the slot that send holds.
 
-`POST /api/chat/send` takes `voice: true` instead of text, and the question is the held transcript, never text from the page. `voice: true` together with `text` or `files` is a 400; a reply, a quote or a `pageId` is allowed. Without a held transcript (none, expired or another person's) it answers 409 `{ state: "voice_gone" }` before anything is stored or asked, and the page sends the recording again. The stored question is `[voice message] <transcript>`, so history, search and memory treat it like a Telegram voice message, and the transcript counts as the person's own words: the turn keeps the tools of a typed question. A spoken send whose turn ends without a model answer returns `wordsKept: true`, also on a replay, and the page puts the transcript into the empty field to be sent as text; the server does not ask again under another id. `/api/chat/history` adds `details: true` for a person who still owes the details form, and the page then opens the form on a tap of the microphone, without asking for it or recording.
+`POST /api/chat/send` takes `voice: true` instead of text, and the question is the held transcript, never text from the page. `voice: true` together with `text` or `files` is a 400; a reply, a quote or a `pageId` is allowed. Without a held transcript (none, expired or another person's) it answers 409 `{ state: "voice_gone" }` before anything is stored or asked, and the page sends the recording again. The stored question is `[voice message] <transcript>`, so history, search and memory treat it like a Telegram voice message, and the transcript counts as the person's own words: the turn keeps the tools of a typed question. A spoken send whose turn ends without a model answer returns `wordsKept: true`, also on a replay, unless the turn changed something (asking the same again would change it twice), and the page puts the transcript into the empty field to be sent as text; the server does not ask again under another id. `/api/chat/history` adds `details: true` for a person who still owes the details form, and the page then opens the form on a tap of the microphone, without asking for it or recording.
 
 ## Prompt injection
 

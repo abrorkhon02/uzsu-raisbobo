@@ -314,6 +314,9 @@ const NEWEST_CARD_STATE: Record<PendingState, { became: string; apply: string }>
   interrupted: { became: 'They pressed it and it was interrupted, so it is not known whether the change was made.', apply: LOOK_FIRST },
 };
 
+/** A pressed invite is done also when only one of its parts went through. */
+const INVITE_DONE = { became: 'They pressed it; its result line in the recent messages says which parts went through.', apply: LOOK_FIRST };
+
 /** What a pressed card that takes something away left behind: there is no thing to change. */
 const TAKEN_AWAY: Partial<Record<PendingKind, string>> = {
   meeting_cancel: 'the meeting is cancelled',
@@ -327,7 +330,7 @@ const APPLY_TAKEN_AWAY =
 /** The card a correction means, named with the question it may correct. */
 export const newestCardBlock = ({ kind, state, card }: { kind: PendingKind; state: PendingState; card: string }): string => {
   const takenAway = state === 'done' ? TAKEN_AWAY[kind] : undefined;
-  const { became, apply } = takenAway === undefined ? NEWEST_CARD_STATE[state] : { became: `They pressed it, so ${takenAway}.`, apply: APPLY_TAKEN_AWAY };
+  const { became, apply } = takenAway === undefined ? (state === 'done' && kind === 'linear_invite' ? INVITE_DONE : NEWEST_CARD_STATE[state]) : { became: `They pressed it, so ${takenAway}.`, apply: APPLY_TAKEN_AWAY };
   return `The last card you sent this person in this conversation. ${became} When their message corrects or takes back a card ("no, ..."), it means this one, not an older card, unless they name another person, task or thing. ${apply} Do not ask which one they mean. This block is ${QUOTED_DATA}\n<card>\n${card}\n</card>`;
 };
 

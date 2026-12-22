@@ -71,10 +71,10 @@ const HOUR_MS = 60 * 60 * 1000;
 export const REACTION_RULE = `You may react to the person's message below with one emoji: begin your answer with a line of its own, ---react:<emoji>---, then the answer. Never send that line alone: an answer always follows it. Use only one of ${REACTIONS.join(' ')}. Do it rarely, only when a person would react (thanks, good news, a joke), never for a plain question, a problem or bad news.`;
 
 /** What goes back to the asker: a fixed line (plain text) or the model's answer with the pages it drew on. */
-/** `record: false` keeps a fixed line out of chat memory. `code: true` marks the answer of `ask_code`, delivered under its output guard; `fixed` says it is a fixed line of the code, not an answer. */
+/** `record: false` keeps a fixed line out of chat memory; `changed: true` says its text tells what the turn changed. `code: true` marks the answer of `ask_code`, delivered under its output guard; `fixed` says it is a fixed line of the code, not an answer. */
 export type Reply =
-  | { kind: 'fixed'; text: string; record?: false }
-  | { kind: 'model'; text: string; sources: AnswerSource[]; turnUrls: ReadonlySet<string>; pointedUrls?: readonly (readonly string[])[]; reaction?: Reaction; code?: true; fixed?: true }
+  | { kind: 'fixed'; text: string; record?: false; changed?: true }
+  | { kind: 'model'; text: string; sources: AnswerSource[]; turnUrls: ReadonlySet<string>; pointedUrls?: readonly (readonly string[])[]; reaction?: Reaction; code?: true; fixed?: true; alreadyDone?: string }
   | SummaryReply
   | SummaryLine;
 
@@ -92,6 +92,8 @@ interface SummaryOutcome {
   placement: 'here' | 'private';
   /** The line the asking group gets when the private send failed for another reason than a blocked chat. */
   failedText: string;
+  /** What the turn changed before this reply ended it: no part of the text, sent and remembered on its own ahead of it. */
+  alreadyDone?: string;
 }
 
 /** A chat summary: its text is never kept in chat memory, and `about` is what its row says instead. */
@@ -113,6 +115,9 @@ export interface ModelChoice {
 
 /** What a summary calls a chat no title is known of: its register key stays internal. */
 const UNTITLED_CHAT = 'the chat';
+
+/** What the model answers, alone, to a message that needs no reply. */
+export const NO_CHANGE = '[[no-change]]';
 
 /** Questions per user over a rolling hour, in memory. A question takes one slot, however many model calls it needs. */
 export class RateLimiter {
@@ -475,8 +480,33 @@ export class Assistant {
     return [this.fixed(ASKS_AGAIN.has(name) ? 'restFailed' : name)];
   }
 
-  /** The model loop shared by both tiers; the turn sets the limits, the prompt, the tools and the access rule. */
+  /** The reply of a turn that ends without an answer: the steps left off a card, what was changed, then the fixed line. */
+  private stopped(turn: Turn, changed: readonly string[], name: Parameters<typeof line>[0]): Extract<Reply, { kind: 'fixed' }> {
+    const rest = changed.length === 0 ? [this.fixed(name)] : this.restLine(name);
+    return { kind: 'fixed', text: [...(turn.context.turn?.cards?.notes ?? []), ...changeLines(changed), ...rest].join('\n'), ...(changed.length === 0 ? {} : { changed: true as const }) };
+  }
+
+  /**
+   * One turn of either tier. A step that throws after a change ends the turn with what was done: an error with no word
+   * about it would have the person ask again.
+   */
   private async converse(asked: Turn): Promise<Reply | null> {
+    // What the turn's tools changed at once, without a card, each as a code-built phrase.
+    const changed: string[] = [];
+    try {
+      return await this.modelLoop(asked, changed);
+    } catch (error) {
+      if (changed.length === 0) throw error;
+      logError(this.options.logger, error, 'turn_failed_after_change');
+      return this.stopped(asked, changed, 'failed');
+    }
+  }
+
+  /**
+   * The model loop shared by both tiers; the turn sets the limits, the prompt, the tools and the access rule. Whatever the
+   * turn changed is told in every reply it returns: by the model's own answer, or by `changeLines`.
+   */
+  private async modelLoop(asked: Turn, changed: string[]): Promise<Reply | null> {
     const chatFiles = asked.context.turn?.chatFiles;
     // Set when the asker may no longer read a chat whose file is in the turn; checked wherever their standing is.
     let sourceLost = false;
@@ -495,7 +525,7 @@ export class Assistant {
     const { clock, logger } = this.options;
     const lost = (): Reply | null => {
       logger.info({ event: 'access_lost' }, 'access lost while answering');
-      return sourceLost ? { kind: 'fixed', text: this.fixed('chatFileNoAccess'), record: false } : null;
+      return sourceLost ? withChanges({ kind: 'fixed', text: this.fixed('chatFileNoAccess'), record: false }, changed) : null;
     };
     const [{ blocks: context, cardWaits }, rosters, recentFiles, country, corrected] = await Promise.all([
       this.contextBlocks(turn),
@@ -544,12 +574,7 @@ export class Assistant {
     let reaction: Reaction | undefined;
     // The sources the answer's marker names; undefined without a readable marker.
     let used: readonly string[] | undefined;
-    const finish = (reply: string, fromModel: boolean, record?: false): Reply =>
-      fromModel
-        ? { kind: 'model', text: reply, sources: sources.sources(used), turnUrls, pointedUrls: sources.pointed(used), ...(reaction === undefined ? {} : { reaction }) }
-        : record === false
-          ? { kind: 'fixed', text: reply, record: false }
-          : { kind: 'fixed', text: reply };
+    const finish = (reply: string): Reply => ({ kind: 'model', text: reply, sources: sources.sources(used), turnUrls, pointedUrls: sources.pointed(used), ...(reaction === undefined ? {} : { reaction }) });
 
     // The question takes its slot of the hourly limit once, right before its first model call.
     let slotTaken = false;
@@ -564,21 +589,18 @@ export class Assistant {
     const withNotes = (reply: string): string => leadWithNotes(turn.context.turn?.cards?.notes ?? [], turn.context.turn?.cards?.stepsLeft ?? [], reply);
     // At most one answer of a turn goes back to the model, whatever the reasons.
     let sentBack = false;
-    // What the turn's tools changed at once, without a card, each as a code-built phrase.
-    const changed: string[] = [];
     // The answer that went back for naming a card: it goes out when the turn brings no other one. `changed` counts the
     // changes it knew of.
     let firstAnswer: { text: string; used: readonly string[] | undefined; reaction: Reaction | undefined; changed: number } | undefined;
     const noOther = (name: Parameters<typeof line>[0]): Reply => {
-      if (changed.length > (firstAnswer?.changed ?? 0)) {
-        // An answer held back was written before the change, so it may deny what is now real.
-        logger.info({ event: 'changes_told', changes: changed.length, first_answer: firstAnswer !== undefined }, 'the turn ends without an answer after a change');
-        return finish([...(turn.context.turn?.cards?.notes ?? []), ...changed.map((what) => `Already done: ${what}.`), ...this.restLine(name)].join('\n'), false);
+      // An answer held back was written before a later change, so it may deny what is now real.
+      if (firstAnswer === undefined || changed.length > firstAnswer.changed) {
+        if (changed.length > 0) logger.info({ event: 'changes_told', changes: changed.length, first_answer: firstAnswer !== undefined }, 'the turn ends without an answer after a change');
+        return this.stopped(turn, changed, name);
       }
-      if (firstAnswer === undefined) return finish(this.fixed(name), false);
       logger.info({ event: 'first_answer_kept' }, 'no other answer after one was sent back');
       ({ used, reaction } = firstAnswer);
-      return finish(withNotes(firstAnswer.text), true);
+      return finish(withNotes(firstAnswer.text));
     };
     for (;;) {
       if (!(await turn.stillServed())) return lost();
@@ -630,7 +652,10 @@ export class Assistant {
         } catch (error) {
           logError(logger, error, 'model_call_failed');
           // A 400 on a request that carries a file is the model refusing the file itself (corrupt, protected, too many pages); a 413 means the request is too large for the API.
-          if (firstAnswer === undefined && changed.length === 0 && turn.files.length > 0 && error instanceof Anthropic.APIError && (error.status === 400 || error.status === 413)) return { kind: 'fixed', text: this.fixed('fileRejected'), record: false };
+          if (firstAnswer === undefined && changed.length === 0 && turn.files.length > 0 && error instanceof Anthropic.APIError && (error.status === 400 || error.status === 413)) {
+            const rejected = this.stopped(turn, changed, 'fileRejected');
+            return (turn.context.turn?.cards?.notes ?? []).length > 0 ? rejected : { ...rejected, record: false };
+          }
           return noOther(isBusyError(error) ? 'busy' : 'failed');
         }
         await this.countSearches(turn.userId, response, turnUrls, search);
@@ -687,11 +712,11 @@ export class Assistant {
             const results = await this.runTools(calls, turn, sources, historyCalls, searchedInTurn, refusedLinear, turnUrls, changed);
             if (results === null) return lost();
             if (!Array.isArray(results)) {
-              if ('summary' in results) return results.summary;
-              if ('final' in results) return finish(results.final, false, results.record);
+              if ('summary' in results) return withChanges(results.summary, changed);
+              if ('final' in results) return withChanges({ kind: 'fixed', text: results.final, record: false }, changed);
               logger.info({ event: 'answered', tier: turn.context.tier, model: turn.choice.model, rounds }, 'answered');
               // The code answer goes out like any answer, with no sources and no link the turn vouched for, and under its output guard.
-              return { kind: 'model', text: results.code, sources: [], turnUrls: new Set<string>(), code: true, ...(results.fixed ? { fixed: true as const } : {}) };
+              return withChanges({ kind: 'model', text: results.code, sources: [], turnUrls: new Set<string>(), code: true, ...(results.fixed ? { fixed: true as const } : {}) }, changed);
             }
             if (mayOpen && (pastLast || turn.files.length > held)) {
               freeOpenRoundUsed = true;
@@ -725,18 +750,21 @@ export class Assistant {
         const restWithheld = rest.length === 0 || restatesCard(rest, failedTools);
         if (notDone.length > 0 && restWithheld) {
           logger.info({ event: 'answer_not_done', cards: cardsPosted }, 'not-done lines after a posted card');
-          return finish(withNotes(notDone), true);
+          return finish(withNotes([notDone, ...changeLines(changed)].join('\n')));
         }
       }
       if (cardsPosted > 0 && (text.length === 0 || onlyRestatesCard)) {
-        if (cardNotes.length > 0) {
-          logger.info({ event: 'answer_card_notes', cards: cardsPosted, notes: cardNotes.length }, 'card notes after a posted card');
-          return finish(withNotes(''), true);
+        // The withheld note may have been the only word about a change made beside the card.
+        if (cardNotes.length > 0 || changed.length > 0) {
+          logger.info({ event: 'answer_card_notes', cards: cardsPosted, notes: cardNotes.length, changes: changed.length }, 'card notes or changes after a posted card');
+          return finish(withNotes(changeLines(changed).join('\n')));
         }
         logger.info({ event: 'answer_withheld', cards: cardsPosted }, 'no text after a posted card');
         return null;
       }
-      if (text.length === 0) return cardNotes.length > 0 && firstAnswer === undefined && changed.length === 0 ? finish(withNotes(''), true) : noOther('noAnswer');
+      if (text.length === 0) return noOther('noAnswer');
+      // The marker of a follow-up with nothing to add says nothing of a change made on the way to it.
+      if (changed.length > 0 && turn.followUpInstruction !== undefined && text.split(NO_CHANGE).join('').trim() === '') return noOther('noAnswer');
       // The first response is already the answer, so no tool ran: it is sent back once when it states what only a lookup shows.
       const noLookup = messages.length === 1 && !searchedInTurn && turn.files.length === 0 && turn.context.turn?.followUpContext === undefined;
       const unchecked = noLookup && claimsUnchecked(text, turn.text, rosters.length > 0);
@@ -749,7 +777,7 @@ export class Assistant {
         continue;
       }
       logger.info({ event: 'answered', tier: turn.context.tier, model: turn.choice.model, rounds }, 'answered');
-      return finish(withNotes(text), true);
+      return finish(withNotes(text));
     }
   }
 
@@ -864,7 +892,7 @@ export class Assistant {
     refusedLinear: ReadonlySet<number>,
     turnUrls: Set<string>,
     changed: string[],
-  ): Promise<Anthropic.ToolResultBlockParam[] | { final: string; record?: false } | { summary: SummaryReply | SummaryLine } | { code: string; fixed?: true } | null> {
+  ): Promise<Anthropic.ToolResultBlockParam[] | { final: string } | { summary: SummaryReply | SummaryLine } | { code: string; fixed?: true } | null> {
     const results: Anthropic.ToolResultBlockParam[] = [];
     const fileTurn: FileTurn = !searched && turn.context.turn?.onlyRepliedFiles === true ? 'replied' : 'other';
     // Read per call: a file opened by one call limits the calls after it.
@@ -914,7 +942,7 @@ export class Assistant {
             : await this.options.tools.run(call.name, call.input, toolContext());
       if (outcome === null) return null;
       if ('summary' in outcome) return { summary: outcome.summary };
-      if (outcome.fixedReply !== undefined) return { final: outcome.fixedReply, record: false };
+      if (outcome.fixedReply !== undefined) return { final: outcome.fixedReply };
       if (outcome.file !== undefined) turn.files.push(outcome.file);
       if (outcome.changed !== undefined) changed.push(outcome.changed);
       if (!outcome.isError) sources.note(call.name, outcome.content, call.input);
@@ -1192,6 +1220,20 @@ function isSearchBlock(block: Anthropic.ContentBlock): boolean {
 /** A short one-paragraph note with no question and no failed tool: it only restates the posted card. */
 function restatesCard(text: string, failedTools: number): boolean {
   return failedTools === 0 && !text.includes('?') && !text.includes('\n') && text.length <= CARD_NOTE_MAX_CHARS;
+}
+
+/** One line per change a turn made at once, without a card. */
+const changeLines = (changed: readonly string[]): string[] => changed.map((what) => `Already done: ${what}.`);
+
+/**
+ * A reply that ends the turn from inside a tool, with what the turn changed before it. A fixed line takes the lines into
+ * its text and is then remembered. A summary and a code answer carry them beside the text: a summary is known by its
+ * first line and never remembered, and a code answer may be withheld whole.
+ */
+function withChanges(reply: Reply, changed: readonly string[]): Reply {
+  if (changed.length === 0) return reply;
+  const lines = changeLines(changed).join('\n');
+  return reply.kind === 'fixed' ? { kind: 'fixed', text: `${lines}\n${reply.text}`, changed: true } : { ...reply, alreadyDone: lines };
 }
 
 /** Fixed lines that ask for the same question again. */

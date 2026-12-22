@@ -112,7 +112,7 @@ export interface AnswerTurnInput {
   followUp?: FollowUpContext;
   /** The message this web chat question replies to, already validated by the caller; the quote reaches the model as data only. */
   reply?: ChatReplyRef;
-  /** Told the id of the question's row and of the answer's row, each before that row is stored. */
+  /** Told the id of the question's row, of the row on what was changed, if any, and of the answer's row, each before that row is stored. */
   onRow?: (messageId: number) => void;
 }
 
@@ -140,7 +140,7 @@ export type AnswerTurnResult =
       summary?: { askerId: number; targetIds: readonly number[]; rank: AnswerRank };
       /** `card_in_chat`: the answer is a card posted in the private chat. */
       notice?: 'card_in_chat';
-      /** The answer is a fixed line (busy, a limit, a failed model call): the question itself was not answered. */
+      /** The answer is a fixed line (busy, a limit, a failed model call) and the turn changed nothing: the same question may be asked again. */
       unanswered?: true;
     }
   /** The files do not fit one question of the tier it is answered in: nothing was stored, asked or counted. */
@@ -334,6 +334,13 @@ async function runTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: Path,
       : reply.kind !== 'model'
         ? { shown: { markdown: reply.text, sources: [] }, kept: await keepAnswer(deps, { ...keep, page: null }) }
         : await modelAnswer(deps, input, reply, facts, { ...keep, ...followUpKeep(input.followUp) });
+  // What the turn changed before a summary or a code answer is a row of its own, since the answer's row may hold a neutral line or nothing.
+  const alreadyDone = reply.kind === 'fixed' ? undefined : reply.alreadyDone;
+  if (alreadyDone !== undefined) {
+    const doneId = await store.allocateChatMessageId(userId);
+    input.onRow?.(doneId);
+    await (await keepAnswer(deps, { ...keep, page: null })).record(doneId, alreadyDone, { page: false, sources: false });
+  }
   const answerId = await store.allocateChatMessageId(userId);
   input.onRow?.(answerId);
   const answeredAt = clock();
@@ -343,7 +350,7 @@ async function runTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: Path,
   const ofSummary = 'summary' in summary || input.followUp?.kind === 'summary' ? { ofSummary: true as const } : {};
   const reaction = reply.kind === 'model' && reply.reaction !== undefined && (await storeReaction(deps, userId, questionId, reply.reaction)) ? reply.reaction : undefined;
   const askedQuestion = { ...question, ...(reaction === undefined ? {} : { reaction }) };
-  return { kind: 'answered', question: askedQuestion, answer: { id: answerId, at: answeredAt, ...shown, ...ofSummary }, rank, ...summary, ...(reply.kind === 'fixed' ? { unanswered: true as const } : {}) };
+  return { kind: 'answered', question: askedQuestion, answer: { id: answerId, at: answeredAt, ...shown, ...(alreadyDone === undefined ? {} : { markdown: `${alreadyDone}\n\n${shown.markdown}` }), ...ofSummary }, rank, ...summary, ...(reply.kind === 'fixed' && reply.changed !== true ? { unanswered: true as const } : {}) };
 }
 
 /** Stores Rais's reaction on the question's row; false when there is no row or the store failed, which costs no answer. */
