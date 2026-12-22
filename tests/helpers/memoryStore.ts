@@ -8,7 +8,7 @@ import { tokenize } from '../../src/knowledge/index';
 import { FILE_MARKER_PATTERN } from '../../src/memory/constants';
 import type { MailWatchState } from '../../src/mail/types';
 import type { BatchResult } from '../../src/services/batchPages';
-import { titleOfStored } from '../../src/conversationTitle';
+import { titleOfStored, UNTITLED } from '../../src/conversationTitle';
 import { FIRST_ALLOCATED_CHAT_MESSAGE_ID, PAGE_ROW_MS, REMINDER_CLAIM_LEASE_MS, rowConversation } from '../../src/store/types';
 import type {
   CalendarAccount,
@@ -874,6 +874,10 @@ export class MemoryStore extends MemoryReminderStore implements Store {
       revision: 0,
     });
     if (answer) this.chatAnswers.set(key, { ...answer });
+    const conversation = this.conversations.get(message.conversationId ?? '');
+    if (conversation?.title === UNTITLED && !conversation.titleChosen && answer === undefined && this.firstQuestion(conversation.id)?.messageId === message.messageId) {
+      conversation.title = titleOfStored(message.text);
+    }
     return Promise.resolve(true);
   }
 

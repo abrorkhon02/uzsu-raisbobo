@@ -2,12 +2,12 @@ import { describe, expect, it, vi } from 'vitest';
 import type { AnswerPage } from '../../src/store/types';
 import { FOLLOW_UP_TOOLS } from '../../src/tools/definitions';
 import type { Raw } from '../helpers/answerPageWeb';
-import { post, type Started } from '../helpers/chatWeb';
+import type { Started } from '../helpers/chatWeb';
 import { text, tool } from '../helpers/fakeModel';
 import { GROUP_ID, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
 import type { MemoryStore } from '../helpers/memoryStore';
 import { privateText } from '../helpers/telegram';
-import { MEMBERS, AMINA, BEK, MEMBER, TRIP, BOAT, BEKS, GONE, UNKNOWN, PAGE_ID, DAY, MAIN_ROW, TRIP_ROW, BOAT_ROW, REFUSED, REMOVED, start, outcome, call, ask, type Answered, answered, started, textsIn, raw, uploaded, speak, heard, chat, exchange, seed, remove, conversations, conversation, page, given, slow } from '../helpers/webConversations';
+import { MEMBERS, AMINA, BEK, MEMBER, TRIP, BOAT, BEKS, GONE, UNKNOWN, PAGE_ID, DAY, MAIN_ROW, TRIP_ROW, BOAT_ROW, REFUSED, REMOVED, start, outcome, call, ask, type Answered, answered, started, textsIn, raw, uploaded, speak, heard, exchange, seed, remove, conversations, conversation, page, given, slow } from '../helpers/webConversations';
 
 // The separate conversations of the web chat, over its HTTP routes: which one a call reaches, how one is started, what a
 // thread reads, and two of them at once.
@@ -101,7 +101,7 @@ describe('the conversation a call names', () => {
     expect([now[0] === trip, now[1] === boat, now[2] === main]).toEqual([false, true, true]);
   });
 
-  it('is dated by its newest message and seen up to it once its history is read', async () => {
+  it('is dated by its newest message and seen up to it once its answer or its newest history is read', async () => {
     const s = await start();
     await seed(s.h);
     s.h.now.value = new Date(s.h.now.value.getTime() + 60_000);
@@ -112,11 +112,13 @@ describe('the conversation a call names', () => {
     });
     answered(await ask(s, 'when?', { conversation: TRIP }));
     const answeredAt = new Date(asked.getTime() + 5_000);
-    expect(await conversation(s.h, TRIP)).toMatchObject({ lastMessageAt: answeredAt, seenAt: null });
-    await call(s, 'history', { conversation: TRIP, before: { at: answeredAt.toISOString(), id: 0 } });
-    expect((await conversation(s.h, TRIP)).seenAt).toBeNull();
-    await call(s, 'history', { conversation: TRIP });
+    expect(await conversation(s.h, TRIP)).toMatchObject({ lastMessageAt: answeredAt, seenAt: answeredAt });
+    const newer = new Date(answeredAt.getTime() + 60_000);
+    await s.h.rawStore.touchConversation(AMINA, TRIP, newer);
+    await call(s, 'history', { conversation: TRIP, before: { at: newer.toISOString(), id: 0 } });
     expect((await conversation(s.h, TRIP)).seenAt).toEqual(answeredAt);
+    await call(s, 'history', { conversation: TRIP });
+    expect((await conversation(s.h, TRIP)).seenAt).toEqual(newer);
     expect((await conversation(s.h, BOAT)).seenAt).toBeNull();
   });
 
@@ -130,13 +132,17 @@ describe('the conversation a call names', () => {
       return text('At noon.');
     });
     let shown: string[] = [];
+    let seenAt: Date | null = null;
     // The first row is the question's, the second the answer's.
     s.h.onStore('recordChatMessage', async (n) => {
-      if (n === 2) shown = await textsIn(s, TRIP);
+      if (n !== 2) return;
+      shown = await textsIn(s, TRIP);
+      ({ seenAt } = await conversation(s.h, TRIP));
     });
     answered(await ask(s, 'when?', { conversation: TRIP }));
     expect(shown).toEqual(['ferry trip question', 'ferry trip answer', 'when?']);
-    expect(await conversation(s.h, TRIP)).toMatchObject({ lastMessageAt: answeredAt, seenAt: asked });
+    expect(seenAt).toEqual(asked);
+    expect((await conversation(s.h, TRIP)).lastMessageAt).toEqual(answeredAt);
   });
 
   it('shows its history when it cannot be marked as seen', async () => {
@@ -528,7 +534,7 @@ describe('a thread from a full answer', () => {
 
     it.each([
       ['the asker left a group it was drawn from', { sourceChatIds: [MEMBERS] }, (h: Harness) => h.tg.setStatus(MEMBERS, AMINA, 'left')],
-      ['it expired', {}, (h: Harness) => (h.now.value = new Date(h.now.value.getTime() + 29 * DAY))],
+      ['it expired, drawn from other chats', { sourceChatIds: [MEMBERS] }, (h: Harness) => (h.now.value = new Date(h.now.value.getTime() + 29 * DAY))],
     ] as [string, Partial<AnswerPage>, (h: Harness) => void][])('since %s says so, asks no model and shows none of its rows', async (_name, over, close) => {
       const { s, id } = await closed(over, close);
       expect(outcome(await ask(s, 'and by day?', { conversation: id, clientId: 'client-0002' }))).toEqual(REMOVED);

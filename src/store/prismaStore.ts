@@ -9,7 +9,7 @@ import { PrismaReminderStore } from '../reminders/prismaReminderStore';
 import { fieldsAllowed, normalizeEmail, normalizeUsername } from '../register/fields';
 import { planRegisterSync, type RegisterSyncPerson } from '../register/sync';
 import { isUniqueViolation } from './uniqueViolation';
-import { titleOfStored } from '../conversationTitle';
+import { titleOfStored, UNTITLED } from '../conversationTitle';
 import { FIRST_ALLOCATED_CHAT_MESSAGE_ID, PAGE_ROW_MS, REMINDER_CLAIM_LEASE_MS, rowConversation } from './types';
 import type {
   ActionLogEntry,
@@ -868,7 +868,7 @@ export class PrismaStore extends PrismaReminderStore implements Store {
         ON CONFLICT ("id") DO UPDATE SET "last_message_at" = GREATEST("conversations"."last_message_at", EXCLUDED."last_message_at")
           WHERE "conversations"."user_id" = EXCLUDED."user_id" AND "conversations"."deleted_at" IS NULL`;
       if (live === 0) return false;
-      if (first !== undefined) await insertChatMessage(tx, first);
+      if (first !== undefined) await insertInConversation(tx, id, first);
       return true;
     });
   }
@@ -944,6 +944,8 @@ export class PrismaStore extends PrismaReminderStore implements Store {
     const chat = Prisma.sql`"chat_id" = ${BigInt(userId)} AND ${inConversation(userId, conversationId)}`;
     return this.prisma.$transaction(async (tx) => {
       if (conversationId !== null && !(await lockConversation(tx, userId, conversationId))) return null;
+      // An answer on its way to this question is stored before this lock, and read below, or finds the question gone.
+      await tx.$queryRaw`SELECT 1 FROM "chat_messages" WHERE ${chat} AND "message_id" = ${messageId} FOR UPDATE`;
       const rows = await tx.$queryRaw<{ message_id: number; page_id: string | null }[]>`
         SELECT "message_id", "page_id" FROM "chat_messages" WHERE ${chat} AND NOT "card" AND ("message_id" = ${messageId} OR "reply_to" = ${messageId})`;
       if (!rows.some((row) => row.message_id === messageId)) return null;
@@ -970,8 +972,8 @@ export class PrismaStore extends PrismaReminderStore implements Store {
     if (conversationId === null) return (await insertChatMessage(this.prisma, message)) > 0;
     return this.prisma.$transaction(async (tx) => {
       // The lock puts a deletion wholly before the message, which is then not stored, or wholly after it.
-      const [row] = await tx.$queryRaw<{ deleted: boolean }[]>`SELECT "deleted_at" IS NOT NULL AS "deleted" FROM "conversations" WHERE "id" = ${conversationId}::uuid FOR SHARE`;
-      return row?.deleted !== true && (await insertChatMessage(tx, message)) > 0;
+      const [row] = await tx.$queryRaw<{ deleted: boolean }[]>`SELECT "deleted_at" IS NOT NULL AS "deleted" FROM "conversations" WHERE "id" = ${conversationId}::uuid FOR UPDATE`;
+      return row?.deleted !== true && (await insertInConversation(tx, conversationId, message));
     });
   }
 
@@ -2196,7 +2198,7 @@ async function deletePages(tx: Prisma.TransactionClient, which: Prisma.Sql, now:
 // Locks of conversations. A turn holds its turn lock (KeyedLock, in this process) before any row lock; a delete, a
 // restore, a removal and a purge take row locks only, so they never wait for a running turn, whose late rows are refused
 // instead. Row locks go from a conversation to the threads under it, then to messages, then to pages; the purge
-// skips a conversation that is locked and takes it on its next run.
+// skips a conversation that is locked and takes it on its next run. In the main chat a removal holds its question instead.
 
 /** Holds the person's standing conversation until the commit; false when there is none. */
 async function lockConversation(tx: Prisma.TransactionClient, userId: number, id: string): Promise<boolean> {
@@ -2259,6 +2261,16 @@ async function retitled<T>(tx: Prisma.TransactionClient, id: string, removal: ()
   return result;
 }
 
+/** Stores a message in a conversation held by the caller. The first question of an emptied one gives it its title, unless the person chose one. */
+async function insertInConversation(tx: Prisma.TransactionClient, id: string, message: ChatMessageRecord): Promise<boolean> {
+  if ((await insertChatMessage(tx, message)) === 0) return false;
+  if (message.answer === undefined && (await firstQuestion(tx, id))?.message_id === message.messageId) {
+    await tx.$executeRaw`
+      UPDATE "conversations" SET "title" = ${titleOfStored(message.text)} WHERE "id" = ${id}::uuid AND "title" = ${UNTITLED} AND NOT "title_chosen"`;
+  }
+  return true;
+}
+
 /** Inserts a chat message unless its id is taken, or it answers a web chat question that is gone; the count of rows written. */
 function insertChatMessage(db: Prisma.TransactionClient, message: ChatMessageRecord): Promise<number> {
   // Web chat ids are negative and their question is stored before the model is asked, so a missing one was removed.
@@ -2266,7 +2278,7 @@ function insertChatMessage(db: Prisma.TransactionClient, message: ChatMessageRec
   const answered =
     answer === undefined || answer.card || message.chatId < 0 || answer.replyTo >= 0
       ? Prisma.empty
-      : Prisma.sql`WHERE EXISTS (SELECT 1 FROM "chat_messages" WHERE "chat_id" = ${BigInt(message.chatId)} AND "message_id" = ${answer.replyTo})`;
+      : Prisma.sql`WHERE EXISTS (SELECT 1 FROM "chat_messages" WHERE "chat_id" = ${BigInt(message.chatId)} AND "message_id" = ${answer.replyTo} FOR KEY SHARE)`;
   return db.$executeRaw`
     INSERT INTO "chat_messages" ("chat_id", "message_id", "thread_id", "sender_id", "sender_name", "chat_title", "sent_at", "text",
       "reply_to", "asker_id", "tier", "card", "answer_rank", "page_id", "quoted_message_id", "quote_text", "quote_rank", "conversation_id")

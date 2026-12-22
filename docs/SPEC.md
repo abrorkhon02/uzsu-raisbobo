@@ -641,9 +641,12 @@ private chat, which they can still read. The checks wait for the source's own
 insert to finish first, and a turn holds the conversation lock for its writes
 for at most five seconds.
 
-**Purge.** A daily job deletes every message older than 180 days, claimed once
-per Berlin day under the `memory-purge:<date>` job-run key and checked every
-hour (and at startup), so a restart or a failed run is retried the same day.
+**Purge.** A daily job deletes every message of the main chats and of groups older
+than 180 days, claimed once per Berlin day under the `memory-purge:<date>`
+job-run key and checked every hour (and at startup), so a restart or a failed run
+is retried the same day. A separate conversation goes as a whole, 180 days after
+its last message, with its title, messages and pages; until then none of its
+messages is too old to be read by its person.
 
 ## Answer pages and the Mini App chat
 
@@ -671,7 +674,11 @@ purge runs. A reader who would pass the page's checks then sees "The content has
 been redacted after 30 days for security reasons. If you need this again, ask
 Rais for an update." Anyone else gets the common 403. Tombstones are kept 180
 days. Chat history rows keep only the summary and the page id, never the
-details.
+details. A page a thread started from stays open and stored as long as the thread
+stands, and while a delete of the thread can be undone it stays stored; a page
+drawn from other chats keeps its 30 days whatever thread it has. A page of a
+separate conversation that neither a message nor a thread names is deleted an
+hour after it was made, by the same purge.
 
 **Mini App chat.** The Mini App chat (`/app`) opens the main chat, which shares
 its history with Telegram. History and the model's context show only
@@ -713,8 +720,10 @@ routes take them. Code: `src/web/conversations.ts`.
   then the one the answer is in. `new: "chat"` with any of the three is a 400, and
   so is `messageId` without `new`, or `pageId` with `conversation` without `new`.
 - The answer to a first send carries `conversation: { id, kind, title }`. The
-  title is the first words of the question, at most 60 characters. The
-  conversation is stored together with its question. A first send that is refused,
+  title is the first words of the question, at most 60 characters. When that
+  question is removed or forgotten, the title comes from the next one; with none
+  left it is "New chat" until the next question. A title the person chose stays.
+  The conversation is stored together with its question. A first send that is refused,
   fails, is over the daily limit or waits for the details form leaves none.
 - The id follows from the person, the client id and what is started, so a retry
   comes back to the same conversation, also after a restart. Once that is deleted
@@ -734,7 +743,30 @@ routes take them. Code: `src/web/conversations.ts`.
   a conversation not started yet is sent without `x-conversation`, and after a
   fixed line its files belong to the conversation that send started.
 - A conversation deleted while its question is answered stores no answer, and the
-  send gets the common 403.
+  send gets the common 403. If the delete is undone before the answer is ready,
+  the answer is stored as usual.
+
+The calls that keep them, in `src/web/conversationCalls.ts`, all with a fresh tier
+except the list, which takes the known one:
+
+| Call | Body | Answer |
+| --- | --- | --- |
+| `conversations` | none | the newest 200 by last message: `{ conversations: [{ id, kind, title, at, unread, parent?, pageId?, messageId? }] }`. A thread whose answer closed is listed and says so when opened. |
+| `rename` | `conversation`, `title` | `{ conversation, title }`. 1 to 60 characters on one line, control characters left out; anything else is a 400. |
+| `delete` | `conversation` | `{ state: "deleted" }`. Every thread under it goes with it. |
+| `restore` | `conversation` | `{ state: "restored" }` within 10 minutes of the delete: exactly what that delete took. Later the common 403. |
+| `remove` | `message`, `conversation?` | `{ removed: [ids] }`. An answer, or a question with its answers. |
+
+- A deleted conversation is out of every read at once. A sweep every minute removes
+  it for good, with its messages and pages, once the 10 minutes are over.
+- A removal is final. It takes the page of the answer, every quote of it and every
+  thread started from it, and works in the main chat too. A send still running for
+  a removed question stores nothing and gets the common 403, and so does a retry of
+  a send whose question or answer was removed.
+- Telegram is never changed: a message removed from the main chat stays in the
+  Telegram chat, only the Mini App and Rais's memory lose it. A confirmation card
+  stays a message of the main chat after its question or conversation is gone, and
+  what was already done (a reminder, a meeting) stays done.
 
 **Post to chat.** The poster picks a group they are in now. Only a plain
 member's member-rank answer may go to a members group. Officer or exec answers,
