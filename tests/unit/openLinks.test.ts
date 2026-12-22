@@ -17,20 +17,20 @@ const anchor = (url: string, label = url): string => `<a href="${url}">${label}<
 /** What was written, the text, its Telegram form, its Mini App form. */
 type Case = [what: string, text: string, telegram: string, app: string];
 
-// Telegram links an address written with its scheme by itself, so it stands there without a tag.
+// Telegram is never left to find an address by itself, so each one is a written link.
 const LINKED: Case[] = [
-  ['an https address', 'See https://example.org/a now', 'See https://example.org/a now', 'See [example.org](https://example.org/a) now'],
-  ['an http address', 'See http://example.org/a now', 'See http://example.org/a now', 'See [example.org](http://example.org/a) now'],
+  ['an https address', 'See https://example.org/a now', `See ${anchor('https://example.org/a')} now`, 'See [example.org](https://example.org/a) now'],
+  ['an http address', 'See http://example.org/a now', `See ${anchor('http://example.org/a')} now`, 'See [example.org](http://example.org/a) now'],
   ['a bare site', 'See example.org now', `See ${anchor('https://example.org/', 'example.org')} now`, 'See [example.org](https://example.org/) now'],
   ['a bare site with a path', 'See b-shop.de/x?id=2 now', `See ${anchor('https://b-shop.de/x?id=2', 'b-shop.de/x?id=2')} now`, 'See [b-shop.de/x?id=2](https://b-shop.de/x?id=2) now'],
-  ['a path, a query and a fragment', 'https://example.org/a/b?x=1&y=2#z', 'https://example.org/a/b?x=1&amp;y=2#z', '[example.org](https://example.org/a/b?x=1&y=2#z)'],
-  ['a shop address in brackets before a colon', `Shop (${SHOP}): 20 €`, `Shop (${SHOP}): 20 €`, `Shop ([geizhals.de](${SHOP})): 20 €`],
-  ['two addresses with a comma and a space', 'https://a.example/1, https://b.example/2', 'https://a.example/1, https://b.example/2', '[a.example](https://a.example/1), [b.example](https://b.example/2)'],
-  ['two addresses with only a comma', 'https://a.example/1,https://b.example/2', `${anchor('https://a.example/1')},https://b.example/2`, '[a.example](https://a.example/1),[b.example](https://b.example/2)'],
-  ['punctuation that ends a sentence', 'Really https://example.org/a?!', 'Really https://example.org/a?!', 'Really [example.org](https://example.org/a)?!'],
-  ['a closing dot', 'See https://example.org/a.', 'See https://example.org/a.', 'See [example.org](https://example.org/a).'],
-  ['a pair of parentheses in the path', '(https://example.org/a_(b))', '(https://example.org/a_(b))', '([example.org](https://example.org/a_%28b%29))'],
-  ['a table cell', '| Shop | Link |\n|---|---|\n| A | https://a.example/1 |', '• Shop · Link\n• A · https://a.example/1', '| Shop | Link |\n|---|---|\n| A | [a.example](https://a.example/1) |'],
+  ['a path, a query and a fragment', 'https://example.org/a/b?x=1&y=2#z', anchor('https://example.org/a/b?x=1&amp;y=2#z'), '[example.org](https://example.org/a/b?x=1&y=2#z)'],
+  ['a shop address in brackets before a colon', `Shop (${SHOP}): 20 €`, `Shop (${anchor(SHOP)}): 20 €`, `Shop ([geizhals.de](${SHOP})): 20 €`],
+  ['two addresses with a comma and a space', 'https://a.example/1, https://b.example/2', `${anchor('https://a.example/1')}, ${anchor('https://b.example/2')}`, '[a.example](https://a.example/1), [b.example](https://b.example/2)'],
+  ['two addresses with only a comma', 'https://a.example/1,https://b.example/2', `${anchor('https://a.example/1')},${anchor('https://b.example/2')}`, '[a.example](https://a.example/1),[b.example](https://b.example/2)'],
+  ['punctuation that ends a sentence', 'Really https://example.org/a?!', `Really ${anchor('https://example.org/a')}?!`, 'Really [example.org](https://example.org/a)?!'],
+  ['a closing dot', 'See https://example.org/a.', `See ${anchor('https://example.org/a')}.`, 'See [example.org](https://example.org/a).'],
+  ['a pair of parentheses in the path', '(https://example.org/a_(b))', `(${anchor('https://example.org/a_(b)')})`, '([example.org](https://example.org/a_%28b%29))'],
+  ['a table cell', '| Shop | Link |\n|---|---|\n| A | https://a.example/1 |', `• Shop · Link\n• A · ${anchor('https://a.example/1')}`, '| Shop | Link |\n|---|---|\n| A | [a.example](https://a.example/1) |'],
 ];
 
 const IN_CODE: Case[] = [
@@ -59,9 +59,9 @@ const REFUSED: Case[] = [
 const MIXED = 'https://\u0430pple.com/a';
 
 const REWRITTEN: Case[] = [
-  ['a host with a letter of another script in its xn-- form', `See ${MIXED} now`, 'See https://xn--pple-43d.com/a now', 'See [xn--pple-43d.com](https://xn--pple-43d.com/a) now'],
-  ['a host with an umlaut in its xn-- form', 'https://b\u00fccher.example/a', 'https://xn--bcher-kva.example/a', '[xn--bcher-kva.example](https://xn--bcher-kva.example/a)'],
-  ['an address without the control and invisible characters in it', 'https://exam\u0001p\u200ble.org/a', 'https://example.org/a', '[example.org](https://example.org/a)'],
+  ['a host with a letter of another script in its xn-- form', `See ${MIXED} now`, `See ${anchor('https://xn--pple-43d.com/a')} now`, 'See [xn--pple-43d.com](https://xn--pple-43d.com/a) now'],
+  ['a host with an umlaut in its xn-- form', 'https://b\u00fccher.example/a', anchor('https://xn--bcher-kva.example/a'), '[xn--bcher-kva.example](https://xn--bcher-kva.example/a)'],
+  ['an address without the control and invisible characters in it', 'https://exam\u0001p\u200ble.org/a', anchor('https://example.org/a'), '[example.org](https://example.org/a)'],
   ['the address in place of a label that names another site', '[linear.app](https://evil.example/a)', anchor('https://evil.example/a'), '[evil.example](https://evil.example/a)'],
   ['the address after the label of an unknown site in Telegram', '[the form](https://shop.example/a)', `${anchor('https://shop.example/a', 'the form')} (${anchor('https://shop.example/a')})`, '[the form](https://shop.example/a)'],
   ['a known site under its label alone', '[the board](https://linear.app/x)', anchor('https://linear.app/x', 'the board'), '[the board](https://linear.app/x)'],
@@ -124,7 +124,7 @@ const GENERAL_PUNCTUATION = [...range(0x2010, 0x2027), ...range(0x2030, 0x205e)]
 const NO_ADDRESS_CHARS = ['|', '^', '\u00B7', '\u2192', '\u3002', '\u3001', '\u20AC', '\u2705', '\u{1F517}'];
 /** The ASCII punctuation a web address holds: what follows it is part of the address. */
 const ADDRESS_PUNCTUATION = ['-', '.', '_', '~', ':', '/', '?', '#', '@', '!', '$', '&', "'", '*', '+', '=', '%'];
-/** Where Telegram surely ends an address too, so it needs no tag: the character and its form in Telegram HTML. */
+/** Where Telegram surely ends an address too, so it stays a link in plain text: the character and its form in Telegram HTML. */
 const SURE_ENDS: Array<[separator: string, html: string]> = [[' ', ' '], ['\n', '\n'], ['\u00A0', '\u00A0'], ['\u202F', '\u202F'], ['<', '&lt;'], ['>', '&gt;'], ['"', '"'], ['«', '«'], ['»', '»']];
 
 describe('what stands right after an address in an answer', () => {
@@ -145,14 +145,21 @@ describe('what stands right after an address in an answer', () => {
       expect(inApp(`https://shop.de/a${separator}${tail}`)).toBe(`[shop.de](https://shop.de/a)${separator}${alone}`);
     }
     for (const [separator, html] of SURE_ENDS) {
-      expect(inTelegram(`https://shop.de/a${separator}${tail}`)).toBe(`https://shop.de/a${html}${alone}`);
+      expect(inTelegram(`https://shop.de/a${separator}${tail}`)).toBe(`<a href="https://shop.de/a">https://shop.de/a</a>${html}${alone}`);
       expect(inApp(`https://shop.de/a${separator}${tail}`)).toBe(`[shop.de](https://shop.de/a)${separator}${alone}`);
     }
   });
 
   // Plain text shows `javascript:` raw in any case, so that tail proves nothing here.
   it.each(TAILS.filter(([tail]) => !tail.startsWith('javascript:')))('comes out as it does alone in the plain text of an answer: %s', (tail, alone) => {
+    // Without a tag Telegram may read the address on across the separator, so there the address is text too.
     for (const separator of [...GENERAL_PUNCTUATION, ...NO_ADDRESS_CHARS, ',', ';', ')', ']', '}', '(', '[', '{']) {
+      const dot = separator === '\u3002' ? '[.]' : separator;
+      // After a character that reads as a dot, a handle is inert as part of the same word.
+      const rest = ['\u2024', '\u3002'].includes(separator) && tail === '@victim' ? '[@]victim' : alone;
+      expect(filterPlainLinks(`https://shop.de/a${separator}${tail}`, answer)).toBe(`https[:]//shop[.]de/a${dot}${rest}`);
+    }
+    for (const [separator] of SURE_ENDS) {
       expect(filterPlainLinks(`https://shop.de/a${separator}${tail}`, answer)).toBe(`https://shop.de/a${separator}${alone}`);
     }
   });
@@ -172,7 +179,8 @@ describe('what stands right after an address in an answer', () => {
   it.each(TAILS)('is part of the address after a character an address holds: %s', (tail) => {
     for (const separator of ADDRESS_PUNCTUATION) {
       const address = `https://shop.de/a${separator}${tail}`;
-      expect(inTelegram(address)).toBe(address.replaceAll('&', '&amp;'));
+      const html = address.replaceAll('&', '&amp;');
+      expect(inTelegram(address)).toBe(`<a href="${html}">${html}</a>`);
       expect(filterPlainLinks(address, answer)).toBe(address);
       expect(inApp(address)).toBe(`[shop.de](${address.replaceAll("'", '%27').replaceAll('(', '%28').replaceAll(')', '%29')})`);
     }
@@ -187,7 +195,7 @@ describe('what stands right after an address in an answer', () => {
 
   it('is an address of its own right after a closing bracket', () => {
     expect(inApp('(https://shop.de/a)https://b.example/c')).toBe('([shop.de](https://shop.de/a))[b.example](https://b.example/c)');
-    expect(inTelegram('(https://shop.de/a)https://b.example/c')).toBe(`(${anchor('https://shop.de/a')})https://b.example/c`);
+    expect(inTelegram('(https://shop.de/a)https://b.example/c')).toBe(`(${anchor('https://shop.de/a')})${anchor('https://b.example/c')}`);
   });
 
   it('is judged alone from an opening bracket that another kind closes', () => {
@@ -207,7 +215,7 @@ describe('what stands right after an address in an answer', () => {
     ['a list in a query with an email address later', 'https://shop.de/?text=Treffen,Berlin;add=anna@uzsu.de', '[shop.de](https://shop.de/?text=Treffen,Berlin;add=anna@uzsu.de)'],
     ['a map position', 'https://www.google.com/maps/@52.5,13.4,15z', '[google.com](https://www.google.com/maps/@52.5,13.4,15z)'],
   ])('belongs to the address after a comma when it is %s', (_what, text, markdown) => {
-    expect(inTelegram(text)).toBe(text);
+    expect(inTelegram(text)).toBe(anchor(text));
     expect(inApp(text)).toBe(markdown);
   });
 
@@ -234,14 +242,14 @@ describe('what stands right after an address in an answer', () => {
 
 describe('an address in an answer that holds a character that could end it', () => {
   it.each([
-    ['a handle in its path', 'https://medium.com/@name/post', 'https://medium.com/@name/post', '[medium.com](https://medium.com/@name/post)'],
-    ['brackets in its path', 'https://de.wikipedia.org/wiki/Berlin_(Schiff)', 'https://de.wikipedia.org/wiki/Berlin_(Schiff)', '[de.wikipedia.org](https://de.wikipedia.org/wiki/Berlin_%28Schiff%29)'],
-    ['brackets in its path, in brackets', '(https://de.wikipedia.org/wiki/Berlin_(Schiff))', '(https://de.wikipedia.org/wiki/Berlin_(Schiff))', '([de.wikipedia.org](https://de.wikipedia.org/wiki/Berlin_%28Schiff%29))'],
-    ['a dash in a word', 'https://en.wikipedia.org/wiki/Uzbekistan\u2013Germany_relations', 'https://en.wikipedia.org/wiki/Uzbekistan%E2%80%93Germany_relations', '[en.wikipedia.org](https://en.wikipedia.org/wiki/Uzbekistan%E2%80%93Germany_relations)'],
-    ['an apostrophe in a word', 'https://fr.wikipedia.org/wiki/L\u2019Oise', 'https://fr.wikipedia.org/wiki/L%E2%80%99Oise', '[fr.wikipedia.org](https://fr.wikipedia.org/wiki/L%E2%80%99Oise)'],
-  ])('stays whole with %s', (_what, text, html, markdown) => {
+    ['a handle in its path', 'https://medium.com/@name/post', anchor('https://medium.com/@name/post'), 'https://medium.com/@name/post', '[medium.com](https://medium.com/@name/post)'],
+    ['brackets in its path', 'https://de.wikipedia.org/wiki/Berlin_(Schiff)', anchor('https://de.wikipedia.org/wiki/Berlin_(Schiff)'), 'https://de.wikipedia.org/wiki/Berlin_(Schiff)', '[de.wikipedia.org](https://de.wikipedia.org/wiki/Berlin_%28Schiff%29)'],
+    ['brackets in its path, in brackets', '(https://de.wikipedia.org/wiki/Berlin_(Schiff))', `(${anchor('https://de.wikipedia.org/wiki/Berlin_(Schiff)')})`, '(https://de.wikipedia.org/wiki/Berlin_(Schiff))', '([de.wikipedia.org](https://de.wikipedia.org/wiki/Berlin_%28Schiff%29))'],
+    ['a dash in a word', 'https://en.wikipedia.org/wiki/Uzbekistan\u2013Germany_relations', anchor('https://en.wikipedia.org/wiki/Uzbekistan%E2%80%93Germany_relations'), 'https://en.wikipedia.org/wiki/Uzbekistan%E2%80%93Germany_relations', '[en.wikipedia.org](https://en.wikipedia.org/wiki/Uzbekistan%E2%80%93Germany_relations)'],
+    ['an apostrophe in a word', 'https://fr.wikipedia.org/wiki/L\u2019Oise', anchor('https://fr.wikipedia.org/wiki/L%E2%80%99Oise'), 'https://fr.wikipedia.org/wiki/L%E2%80%99Oise', '[fr.wikipedia.org](https://fr.wikipedia.org/wiki/L%E2%80%99Oise)'],
+  ])('stays whole with %s', (_what, text, html, plain, markdown) => {
     expect(inTelegram(text)).toBe(html);
-    expect(filterPlainLinks(text, answer)).toBe(html);
+    expect(filterPlainLinks(text, answer)).toBe(plain);
     expect(inApp(text)).toBe(markdown);
   });
 
@@ -277,7 +285,7 @@ describe('the length of an address in an answer', () => {
 
   it('is a link up to 1900 characters, in Telegram and in the app', () => {
     const address = `https://shop.de/${'a'.repeat(1884)}`;
-    expect(inTelegram(ofLength(1900))).toBe(address);
+    expect(inTelegram(ofLength(1900))).toBe(anchor(address));
     expect(inApp(ofLength(1900))).toBe(`[shop.de](${address})`);
   });
 
@@ -287,7 +295,7 @@ describe('the length of an address in an answer', () => {
   });
 
   it('counts the characters outside ASCII as they are encoded in the address', () => {
-    expect(inTelegram(`https://shop.de/${'\u00E4'.repeat(314)}`)).toBe(`https://shop.de/${'\u00E4'.repeat(314)}`);
+    expect(inTelegram(`https://shop.de/${'\u00E4'.repeat(314)}`)).toBe(anchor(`https://shop.de/${'\u00E4'.repeat(314)}`));
     expect(inTelegram(`https://shop.de/${'\u00E4'.repeat(315)}`)).toBe(`https[:]//shop[.]de/${'\u00E4'.repeat(315)}`);
     expect(inApp(`https://shop.de/${'\u00E4'.repeat(315)}`)).toBe(`https[:]//shop[.]de/${'\u00E4'.repeat(315)}`);
   });

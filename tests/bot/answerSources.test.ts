@@ -644,7 +644,7 @@ describe('a web address nobody vouched for', () => {
     await h.send(privateText(TG.amina, 'where is it cheap?'));
     const stored = (await reloaded(h, port, TG.amina.id)).markdown;
 
-    expect(lastHtml(h, TG.amina.id)).toBe(`Cheapest (${SHOP}): 20 €. Test with <code>curl ${SHOP}</code>, and ask @\u200dbek_test.`);
+    expect(lastHtml(h, TG.amina.id)).toBe(`Cheapest (<a href="${SHOP}">${SHOP}</a>): 20 €. Test with <code>curl ${SHOP}</code>, and ask @\u200dbek_test.`);
     expect(stored).toBe(`Cheapest (${SHOP}): 20 €. Test with curl ${SHOP}, and ask @\u200dbek_test.`);
     expect(live((await ask(port, signed(h, TG.amina.id), 'and now?')).body).markdown).toBe(
       `Cheapest ([geizhals.de](${SHOP})): 20 €. Test with \`curl ${SHOP}\`, and ask @\u200dbek_test.`,

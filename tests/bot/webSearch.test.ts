@@ -202,7 +202,7 @@ describe('links in an answer after a web search', () => {
     const [short, paged] = h.tg.messagesTo(TG.amina.id).map((sent) => sent.payload.text);
     expect(h.tg.latestShown(TG.amina.id).buttons[0]).toMatchObject({ text: 'Open full answer' });
     expect(paged).toBe(
-      'See https://en.wikipedia.org/wiki/Berlin_(city) or <a href="https://www.weather25.com/europe/germany">the forecast</a> (<a href="https://www.weather25.com/europe/germany">https://www.weather25.com/europe/germany</a>), not <a href="https://evil.example.com/a">this</a> (<a href="https://evil.example.com/a">https://evil.example.com/a</a>).',
+      'See <a href="https://en.wikipedia.org/wiki/Berlin_(city)">https://en.wikipedia.org/wiki/Berlin_(city)</a> or <a href="https://www.weather25.com/europe/germany">the forecast</a> (<a href="https://www.weather25.com/europe/germany">https://www.weather25.com/europe/germany</a>), not <a href="https://evil.example.com/a">this</a> (<a href="https://evil.example.com/a">https://evil.example.com/a</a>).',
     );
     expect(paged).toBe(short);
   });
@@ -390,7 +390,7 @@ describe('links to Telegram and bare text after a web search', () => {
     await h.send(privateText(TG.amina, 'search for it'));
 
     expect(h.tg.messagesTo(TG.amina.id).map((m) => m.payload.text)).toEqual([
-      'Bare: <a href="https://example.org/paper?id=1">example.org/paper?id=1</a> and written: https://example.org/paper?id=1',
+      'Bare: <a href="https://example.org/paper?id=1">example.org/paper?id=1</a> and written: <a href="https://example.org/paper?id=1">https://example.org/paper?id=1</a>',
     ]);
   });
 });

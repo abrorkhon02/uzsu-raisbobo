@@ -5,7 +5,7 @@ import { parseAnswer, sourceButtons, type AnswerSource, type AnswerTier } from '
 import { DETAILS_TITLE, OPEN_FULL_ANSWER_BUTTON } from '../copy';
 import { escapeText, expandableQuote, htmlToPlain, toPlainText, toTelegramHtml } from './html';
 import { splitMessage, truncate, visibleLength, TELEGRAM_MAX_TEXT } from '../text';
-import { filterLinks, filterPlainLinks, inertAddresses, type LinkPolicy } from './links';
+import { filterLinks, filterPlainLinks, inertAddresses, withinEntityLimit, type LinkPolicy } from './links';
 import { listedSources } from './sources';
 import { splitHtml } from './split';
 
@@ -236,7 +236,8 @@ function checkedPieces(pieces: readonly string[], rule: (piece: string) => strin
 /** Model HTML with the link rule applied, cut to Telegram's limit, and each part checked again after the cut. The hosts of vouched addresses are left as written. */
 function filteredParts(html: string, links: LinkPolicy): string[] {
   const rule = (part: string): string => filterLinks(part, links, 'asWritten');
-  return checkedPieces(splitHtml(rule(html)), rule, (part) => splitHtml(part), visibleLength);
+  // One message may hold more links than Telegram keeps: without their tags its text can grow, so its length is checked in that form.
+  return checkedPieces(splitHtml(rule(html)), (part) => withinEntityLimit(rule(part), links), (part) => splitHtml(part), visibleLength);
 }
 
 /** Plain text of a whole one-message answer, from the model's own text. */

@@ -543,8 +543,9 @@ function urlEnds(text: string, ends: RegExp): (from: number) => number {
 /** What may follow a vouched bare address and still be cut off: only punctuation that ends a sentence. */
 const SENTENCE_TAIL = /^[.,;:!?]*$/;
 
-// The punctuation `withoutTail` cuts and the brackets an address ends at, up to where Telegram stops reading at the latest.
-const TAIL_ONLY = /[.,;:!?'*_)\]}]*(?:$|(?=[\s\p{Z}<>"\\«»]))/uy;
+// The punctuation Telegram cuts off an address too, then what follows a bracket the address ends at, up to where Telegram
+// stops reading at the latest. A * or _ right after the address is part of it for Telegram ("t.me/bot_").
+const TAIL_ONLY = /[.,;:!?']*(?:[)\]}][.,;:!?'*_)\]}]*)?(?:$|(?=[\s\p{Z}<>"\\«»]))/uy;
 /** Whether Telegram ends an address here too, however far it reads: only punctuation stands before the next sure end. */
 function endsForTelegram(text: string, at: number): boolean {
   TAIL_ONLY.lastIndex = at;
@@ -652,7 +653,8 @@ function inertChar(char: string, inside: boolean): string {
  * `linkHost` is asked the same way about each bare host of a vouched address,
  * and in an answer about every address. `open` is there for an answer: the
  * text of a link already written (`settled`) is left alone and ends every
- * address beside it, and an address in code stands as written, no link.
+ * address beside it, an address in code stands as written, no link, and `untagged`
+ * text gets no tag for a link, as in plain text.
  */
 function defangVisible(
   text: string,
@@ -660,7 +662,7 @@ function defangVisible(
   handles: Set<string>,
   keepAddress?: (from: number, to: number) => boolean,
   linkHost?: (from: number, to: number, url: string) => boolean,
-  open?: { settled: (at: number) => boolean; inCode: (from: number, to: number) => boolean },
+  open?: { settled: (at: number) => boolean; inCode: (from: number, to: number) => boolean; untagged: (at: number) => boolean },
 ): string[] {
   // Indexed by UTF-16 unit, like `text`; a replaced unit holds its new text.
   const chars = text.split('');
@@ -703,7 +705,7 @@ function defangVisible(
       const found = named === null || open.inCode(named.from, named.to) ? null : named;
       // Telegram is never trusted to read the address as it is meant: it is a written link, or in plain text beyond doubt one of its own.
       const href = found !== null && WRITTEN_SCHEME.test(found.written) ? found.written : found?.url.href;
-      if (found !== null && (linkHost === undefined ? linksItself(text, found) : linkHost(found.from, found.to, href!))) {
+      if (found !== null && (linkHost === undefined || open.untagged(found.from) ? linksItself(text, found) : linkHost(found.from, found.to, href!))) {
         defangMentions(piece.at, found.from, text.length);
         result.fill('', found.from, found.to);
         result[found.from] = found.written;
@@ -746,10 +748,23 @@ const ANCHOR_OPEN = /^<a\s[^>]*?href\s*=\s*"([^"]*)"[^>]*>$/i;
 type HostForm = 'anchor' | 'asWritten' | 'inert';
 
 /** A generated tag is one the code span of an address added: an empty pair it leaves is dropped. */
-type Token = { kind: 'tag'; html: string; generated?: boolean } | { kind: 'text'; text: string; settled?: boolean };
+type Token = { kind: 'tag'; html: string; generated?: boolean } | { kind: 'text'; text: string; settled?: boolean; untagged?: boolean };
 const isAnchorOpen = (token: Token | undefined): token is Token & { kind: 'tag' } => token?.kind === 'tag' && /^<a[\s>]/i.test(token.html);
 const isAnchorClose = (token: Token | undefined): boolean => token?.kind === 'tag' && /^<\/a\s*>$/i.test(token.html);
 const hrefOf = (html: string): string => decodeEntities(ANCHOR_OPEN.exec(html)?.[1] ?? '').trim();
+
+/** The tags and the decoded text between them, in order. */
+function tokensOf(html: string): Token[] {
+  const tokens: Token[] = [];
+  let last = 0;
+  for (const match of html.matchAll(TAG)) {
+    if (match.index > last) tokens.push({ kind: 'text', text: decodeEntities(html.slice(last, match.index)) });
+    tokens.push({ kind: 'tag', html: match[0] });
+    last = match.index + match[0].length;
+  }
+  if (last < html.length) tokens.push({ kind: 'text', text: decodeEntities(html.slice(last)) });
+  return tokens;
+}
 
 /**
  * The link an answer shows for the `<a>` at tokens[at], and the index after what it replaces; null when the address is
@@ -866,19 +881,13 @@ function balanced(tokens: readonly Token[]): boolean {
  * it already sits in), else it is made inert too. `hosts` says how a bare host
  * of a vouched address is shown. In an answer (`LinkPolicy.open`) every web
  * address is a link instead (`openAnchor`, `schemeAddress`, `bareAddress`).
+ * Text from `tagsEnd` on gets no tag for a link (`withinEntityLimit`).
  * Everything else, tags and text, is kept.
  */
-function applyLinkRule(html: string, policy: LinkPolicy, codeSpans: boolean, hosts: HostForm): string {
+function applyLinkRule(html: string, policy: LinkPolicy, codeSpans: boolean, hosts: HostForm, tagsEnd = html.length): string {
   const handles = askerHandles(policy.asker);
   for (const handle of policy.register?.handles ?? []) handles.add(handle);
-  const tokens: Token[] = [];
-  let last = 0;
-  for (const match of html.matchAll(TAG)) {
-    if (match.index > last) tokens.push({ kind: 'text', text: decodeEntities(html.slice(last, match.index)) });
-    tokens.push({ kind: 'tag', html: match[0] });
-    last = match.index + match[0].length;
-  }
-  if (last < html.length) tokens.push({ kind: 'text', text: decodeEntities(html.slice(last)) });
+  const tokens = [...tokensOf(html.slice(0, tagsEnd)), ...tokensOf(html.slice(tagsEnd)).map((token): Token => (token.kind === 'text' ? { ...token, untagged: true } : token))];
 
   // Refused anchors: their tags go, the address follows the text as plain text.
   const open: (string | null)[] = [];
@@ -943,7 +952,7 @@ function applyLinkRule(html: string, policy: LinkPolicy, codeSpans: boolean, hos
   // An address is kept only whole inside one text token: one split by a tag is made inert.
   const keepAddress = (from: number, to: number): boolean => {
     const entry = texts.find((candidate) => candidate.start <= from && to <= candidate.end);
-    const context = entry === undefined ? null : addressContext(opened.get(entry.index)!);
+    const context = entry === undefined || openText.untagged(from) ? null : addressContext(opened.get(entry.index)!);
     if (context === 'wrap') entry!.wraps.push({ from, to, open: '<code>', close: '</code>', splits: true });
     return context !== null;
   };
@@ -968,6 +977,7 @@ function applyLinkRule(html: string, policy: LinkPolicy, codeSpans: boolean, hos
   // The unit's text token: a link written above is settled, and one in a code tag is code.
   const units = policy.open === true ? texts.flatMap((entry) => Array<number>(entry.text.length).fill(entry.index)) : [];
   const openText = {
+    untagged: (at: number): boolean => units.length > 0 && (kept[units[at]!] as { untagged?: boolean }).untagged === true,
     settled: (at: number): boolean => (kept[units[at]!] as { settled?: boolean }).settled === true,
     // Plain text loses its code tags, so what stands in them is judged there like the text around it.
     inCode: (from: number, to: number): boolean => hosts !== 'inert' && [...new Set(units.slice(from, to))].some((index) => opened.get(index)!.some((tag) => CODE.has(tag.name))),
@@ -993,9 +1003,75 @@ function applyLinkRule(html: string, policy: LinkPolicy, codeSpans: boolean, hos
   return out.map((token) => (token.kind === 'tag' ? token.html : escapeText(token.text))).join('');
 }
 
-/** Applies the link rule to Telegram HTML; see `applyLinkRule`. */
+/** How many entities of one message Telegram keeps, in their order; it reads the text of a later one as if it had no tag. */
+const MAX_ENTITIES = 100;
+
+/**
+ * Where in the tokens the tags end that Telegram surely keeps, or null when it keeps all. Formatting around a link or code
+ * counts for the parts it falls into there. A label is not parted from the address written out after it.
+ */
+function lastTag(tokens: readonly Token[]): number | null {
+  const open: string[] = [];
+  let count = 0;
+  for (const [index, token] of tokens.entries()) {
+    const tag = token.kind === 'tag' ? tagName(token.html) : null;
+    if (tag === null) continue;
+    if (tag.closing) {
+      open.pop();
+      continue;
+    }
+    count += AROUND_CODE.has(tag.name) ? 1 : 1 + 2 * open.filter((name) => AROUND_CODE.has(name)).length;
+    open.push(tag.name);
+    if (count <= MAX_ENTITIES) continue;
+    const gap = tokens[index - 1];
+    if (!isAnchorOpen(token) || gap?.kind !== 'text' || gap.text !== ' (' || !isAnchorClose(tokens[index - 2])) return index;
+    return tokens.findLastIndex((before, at) => at < index && isAnchorOpen(before));
+  }
+  return null;
+}
+
+/**
+ * One message of an answer the rule has passed, without the tags past Telegram's limit: a link there is its label and its
+ * address, and the text is judged as plain text is, raw only where Telegram links exactly the address by itself.
+ */
+function withoutLateTags(html: string, policy: LinkPolicy): string {
+  const tokens = tokensOf(html);
+  const end = policy.open === true ? lastTag(tokens) : null;
+  if (end === null) return html;
+  const written = (token: Token): string => (token.kind === 'tag' ? token.html : escapeText(token.text));
+  const head = tokens.slice(0, end).map(written).join('');
+  let tail = '';
+  // The tags open around a place in the tail: one left open by the head closes as before.
+  const open: Token[] = [];
+  for (const [at, token] of tokens.entries()) {
+    if (at < end) continue;
+    if (token.kind === 'text') tail += escapeText(token.text);
+    else if (tagName(token.html)?.closing !== true) open.push(token);
+    else if (open.length === 0) tail += token.html;
+    else {
+      const link = open.pop()!;
+      const href = isAnchorOpen(link) ? hrefOf(link.html) : '';
+      const label = tokens.slice(tokens.lastIndexOf(link, at), at).map((part) => (part.kind === 'text' ? part.text : '')).join('');
+      const [gap, next] = tokens.slice(at + 1, at + 3);
+      const follows = gap?.kind === 'text' && gap.text === ' (' && isAnchorOpen(next) && hrefOf(next.html) === href;
+      const shown = label === href || openAddress(`https://${label}`)?.url.href === href;
+      if (WRITTEN_SCHEME.test(href) && !shown && !follows) tail += escapeText(` (${href})`);
+    }
+  }
+  return applyLinkRule(head + tail, policy, true, 'anchor', head.length);
+}
+
+/** Applies the link rule to Telegram HTML; see `applyLinkRule`. The default form is that of one whole message (`withoutLateTags`). */
 export function filterLinks(html: string, policy: LinkPolicy, hosts: HostForm = 'anchor'): string {
-  return applyLinkRule(html, policy, true, hosts);
+  const filtered = applyLinkRule(html, policy, true, hosts);
+  return hosts === 'anchor' ? withoutLateTags(filtered, policy) : filtered;
+}
+
+/** One message of an answer as the rule left it, or, with more tags than Telegram keeps, in the form it goes out in: that one may be longer. */
+export function withinEntityLimit(html: string, policy: LinkPolicy): string {
+  const linked = applyLinkRule(html, policy, true, 'anchor');
+  const kept = withoutLateTags(linked, policy);
+  return kept === linked ? html : kept;
 }
 
 /** The link rule for plain text, as sent when Telegram refuses the HTML: an email address is made inert too. */
