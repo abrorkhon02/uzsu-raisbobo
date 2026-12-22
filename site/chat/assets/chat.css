@@ -359,7 +359,7 @@ p.note{position:absolute;z-index:6;left:0;right:0;bottom:100%;margin-inline:auto
 .tile .rv{stroke:var(--accent)}
 .tile .tx{display:grid;place-items:center}
 .rm{position:absolute;top:-8px;right:-6px;display:grid;place-items:center;width:22px;height:22px;padding:0;border:0;border-radius:50%;background:var(--text);color:var(--ground);cursor:pointer}
-.rm::after{content:"";position:absolute;inset:-4px -8px -18px -14px}
+.rm::after{content:"";position:absolute;inset:-4px -6px -18px -16px}
 .me.media{display:grid;grid-template-columns:minmax(0,auto);gap:4px;min-width:0;padding:6px}
 .me.media>p{padding:8px 14px 6px}
 .fchip{display:flex;align-items:center;gap:var(--s3);min-width:0;max-width:100%;padding:var(--s2) var(--s4) var(--s2) var(--s2)}

@@ -248,8 +248,6 @@ interface CallReply {
   count?: number;
   /** An uploaded file: what it is and why it was refused, never its name or id. */
   file?: { kind?: string; bytes?: number; pages?: number; state?: string; reason?: string };
-  /** Called when the answer never went out. */
-  undelivered?: () => void;
 }
 
 /**
@@ -287,7 +285,7 @@ function outcomeReply(outcome: ChatOutcome | UploadOutcome, userId: number): Cal
   switch (outcome.kind) {
     case 'ok': {
       const reply = jsonReply(200, outcome.body);
-      if ('file' in outcome) return { reply, userId, file: outcome.file, undelivered: outcome.undelivered };
+      if ('file' in outcome) return { reply, userId, file: outcome.file };
       return { reply, userId, ...(outcome.count === undefined ? {} : { count: outcome.count }) };
     }
     case 'partial':
@@ -320,7 +318,7 @@ async function uploadReply(request: IncomingMessage, chat: ChatDeps, api: ChatAp
   const user = verifyInitData(header('x-init-data') ?? '', chat.botToken, now());
   if (user === null) return { reply: jsonReply(403, NOT_AVAILABLE_BODY) };
   const { userId } = user;
-  const input = { contentType: headers['content-type'], contentLength: headers['content-length'], name: header('x-file-name'), body: request };
+  const input = { contentType: headers['content-type'], contentLength: headers['content-length'], fileId: header('x-file-id'), name: header('x-file-name'), body: request };
   return outcomeReply(await api.upload(userId, input), userId);
 }
 
@@ -407,16 +405,6 @@ function answerEarly(request: IncomingMessage, response: ServerResponse, body: s
   request.resume();
 }
 
-/** Runs `undo` when the connection closes before the whole answer was written to it. */
-function onUndelivered(response: ServerResponse, undo: () => void): void {
-  const { socket } = response;
-  if (response.destroyed || socket === null) return undo();
-  response.once('close', () => {
-    // Node reports a response as finished also when its write failed; only the socket knows.
-    if (!response.writableFinished || socket.errored) undo();
-  });
-}
-
 /** The route of an answer page URL and its id, or for an asset its file name. */
 function matchPage(pathname: string): { route: 'page' | 'pageApi' | 'pageAsset'; id: string } | null {
   const asset = /^\/a\/assets\/([^/]+)$/.exec(pathname);
@@ -499,8 +487,7 @@ export function createWebHandler(
   const handle = async (request: IncomingMessage, response: ServerResponse): Promise<void> => {
     let route: Route | undefined;
     let pageId: string | undefined;
-    let chatCall: ({ action: ChatAction | 'upload' | DetailsAction } & Omit<CallReply, 'reply' | 'undelivered'>) | undefined;
-    let undelivered: (() => void) | undefined;
+    let chatCall: ({ action: ChatAction | 'upload' | DetailsAction } & Omit<CallReply, 'reply'>) | undefined;
     let reply: Reply;
     try {
       const url = new URL(request.url ?? '/', 'http://localhost');
@@ -518,14 +505,13 @@ export function createWebHandler(
         if (options.chat === undefined || chatApi === null) reply = { status: 404, body: PAGES.notFound() };
         else if (request.method !== 'POST') reply = { ...jsonReply(405, { state: 'method_not_allowed' }), headers: { allow: 'POST', 'cache-control': 'no-store' } };
         else {
-          const { reply: answered, undelivered: undo, ...logged } =
+          const { reply: answered, ...logged } =
             chatAction === 'upload'
               ? await uploadReply(request, options.chat, chatApi, limiter)
               : chatAction !== null
                 ? await chatApiReply(chatAction, request, options.chat, chatApi, limiter)
                 : await detailsApiReply(detailsAction!, request, options.chat, limiter);
           reply = answered;
-          undelivered = undo;
           chatCall = { action, ...logged };
         }
       } else if (pageMatch !== null) {
@@ -564,7 +550,6 @@ export function createWebHandler(
     if (route === 'start' || route === 'callback') response.setHeader('cache-control', 'no-store');
     for (const [name, value] of Object.entries(reply.headers ?? {})) response.setHeader(name, value);
     response.setHeader('content-type', reply.contentType ?? 'text/html; charset=utf-8');
-    if (undelivered !== undefined) onUndelivered(response, undelivered);
     if (chatCall?.action === 'upload' && !request.complete && !request.destroyed) answerEarly(request, response, reply.body);
     else response.end(reply.body);
     if (route === 'chatApi' && chatCall !== undefined) {

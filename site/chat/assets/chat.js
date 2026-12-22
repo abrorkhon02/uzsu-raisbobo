@@ -5,7 +5,7 @@
 import { applyTheme, caller, centered, el, icon } from './common.js?v=9cde3a8e56ab';
 import { hostOf, link, mount as mountTree, readBlocks, textOf } from './markdown.js?v=0efc8466e400';
 import { DRAFT_KEY, MAX_MESSAGE_ID, MAX_QUOTE_CHARS, MAX_TEXT_CHARS, MIN_MESSAGE_ID, PAGE_ID, STARTED_KEY, markFromChat, sessionStore, takeFollowUp } from './handoff.js?v=3732c1d73aec';
-import { bubbleFiles, fileRecord, goesAlong, paintProgress, refusalLine, refusalOf, splitStored, trayItem, uploadLine, uploadRequest } from './files.js?v=283ce71b8021';
+import { bubbleFiles, fileRecord, goesAlong, paintProgress, refusalLine, refusalOf, splitStored, trayItem, uploadLine, uploadRequest } from './files.js?v=e8e7af5ff164';
 
 export { DRAFT_KEY, FOLLOWUP_KEY, FROM_CHAT_KEY, MAX_QUOTE_CHARS, STARTED_KEY, markFromChat, takeFollowUp } from './handoff.js?v=3732c1d73aec';
 export { icon } from './common.js?v=9cde3a8e56ab';
@@ -133,10 +133,11 @@ export function quoteOf(text) {
 /**
  * The chat's state and its server calls. `api` has history(before), send(text, clientId, pageId, reply, fileIds),
  * targets(), post(answerId, chatId), react(messageId, emoji) and unload(fileId), each resolving to { status, body }
- * (status 0 for a network failure), and upload(blob, name, onProgress), which gives { done, abort }. `urls` makes and
- * releases the object URLs of chosen pictures.
+ * (status 0 for a network failure), and upload(blob, fileId, name, onProgress), which gives { done, abort }. `urls`
+ * makes and releases the object URLs of chosen pictures. `fits(text)` tells whether the composer can take a text back
+ * next to what was typed since.
  */
-export function createChat({ api, newId, now, urls = globalThis.URL }) {
+export function createChat({ api, newId, now, urls = globalThis.URL, fits = () => true }) {
   let state = {
     phase: 'loading',
     rows: [],
@@ -232,30 +233,52 @@ export function createChat({ api, newId, now, urls = globalThis.URL }) {
   const freeRoom = () => {
     cleared = api.unload();
   };
-  /** Gives up a file the chat no longer wants: an upload is aborted, a waiting one is unloaded. */
+  /** The ids given up whose room is not known to be free: the unload under way, or null after one that failed. */
+  const givenUp = new Map();
+  const giveUp = (fileId) => {
+    const call = api.unload(fileId).then(({ status }) => {
+      if (status === 200) givenUp.delete(fileId);
+      else givenUp.set(fileId, null);
+    });
+    givenUp.set(fileId, call);
+    return call;
+  };
+  /** Settles once the room of every file given up is free, as far as the server can be reached: a failed unload is tried once more. */
+  const roomFreed = async () => {
+    await Promise.all([cleared, ...givenUp.values()]);
+    await Promise.all([...givenUp].map(([fileId, call]) => call ?? giveUp(fileId)));
+  };
+  /** Gives up a file the chat no longer wants. An aborted upload may have arrived whole, so it is unloaded as well. */
   const drop = (file) => {
-    if (file.status === 'up') {
-      file.status = 'gone';
-      file.call?.abort();
-    } else if (file.status === 'ready') {
-      file.status = 'gone';
-      void api.unload(file.fileId);
-    }
+    if (!goesAlong(file)) return;
+    file.status = 'gone';
+    if (file.call === undefined) return;
+    file.call.abort();
+    void giveUp(file.fileId);
   };
   const uploadRuns = () => [...state.tray, ...state.rows.flatMap((row) => row.files ?? [])].some((file) => file.status === 'up');
 
   /** Gives the question that waits for its answer other files, on its bubble too. */
   const setSent = (files) => set({ pending: { ...state.pending, files }, rows: state.rows.map((row) => (row.id === state.pending.localId ? { ...row, files } : row)) });
 
-  /** Takes a question that was not sent out of the thread: its text and quoted reply return to the composer, `back` to the tray. */
+  /**
+   * Takes a question that was not sent out of the thread: its text and quoted reply return to the composer, `back` to
+   * the tray. A text the composer has no room for stays as a failed message, whose retry takes the tray's files along.
+   */
   const withdraw = ({ back = [], ...patch } = {}) => {
-    const { pending } = state;
-    const bar = bars.get(pending.reply);
-    set({
-      rows: state.rows.filter((row) => row.id !== pending.localId),
+    const { clientId, text, pageId, reply, localId } = state.pending;
+    const tray = [...back, ...state.tray];
+    if (patch.form === undefined && text !== '' && !fits(text)) {
+      const rows = state.rows.map((row) => (row.id === localId ? { ...row, files: [] } : row));
+      const failed = { clientId: newId(), text, localId, withTray: pageId === undefined, ...(pageId === undefined ? {} : { pageId }), ...(reply === undefined ? {} : { reply }) };
+      return set({ rows, pending: null, tray, failed, ...patch }, 'end');
+    }
+    const bar = bars.get(reply);
+    return set({
+      rows: state.rows.filter((row) => row.id !== localId),
       pending: null,
-      tray: [...back, ...state.tray],
-      draft: pending.text === '' ? null : { text: pending.text },
+      tray,
+      draft: text === '' ? null : { text },
       reply: state.reply ?? (bar === undefined ? null : { ...bar, kept: true }),
       ...patch,
     }, 'end');
@@ -271,7 +294,7 @@ export function createChat({ api, newId, now, urls = globalThis.URL }) {
     const waiting = state.pending?.files?.includes(file) === true;
     file.blob = null;
     if (status === 200 && body !== null && typeof body === 'object' && typeof body.fileId === 'string') {
-      Object.assign(file, { status: 'ready', fileId: body.fileId, progress: 1 });
+      Object.assign(file, { status: 'ready', progress: 1 });
       if (body.kind === 'image' || body.kind === 'pdf') file.kind = body.kind;
       if (Number.isInteger(body.pages) && body.pages > 0) file.pages = body.pages;
       set(waiting ? { rows: [...state.rows] } : { tray: [...state.tray] });
@@ -301,15 +324,21 @@ export function createChat({ api, newId, now, urls = globalThis.URL }) {
   };
 
   const upload = async (file) => {
-    await cleared;
+    await roomFreed();
     if (file.status !== 'up') return;
-    file.call = api.upload(file.blob, file.sendName, (part) => {
+    file.call = api.upload(file.blob, file.fileId, file.sendName, (part) => {
       file.progress = part;
       tell('progress', file);
     });
     const { status, body } = await file.call.done;
-    if (file.status === 'up') settle(file, status, body);
+    if (file.status !== 'up') return;
+    // Without an answer to read, the file may still have arrived and hold its room.
+    if (body === null) void giveUp(file.fileId);
+    settle(file, status, body);
   };
+
+  /** The question whose files still go up, as the composer's message it was; null when none waits. */
+  const unsent = () => (state.pending?.uploading === true ? { text: state.pending.text, reply: bars.get(state.pending.reply) ?? null, pageId: null } : null);
 
   /** Takes chosen, pasted or dropped files into the tray and starts their uploads; a refused one shows why. */
   const addFiles = (chosen, { pasted = false } = {}) => {
@@ -395,12 +424,12 @@ export function createChat({ api, newId, now, urls = globalThis.URL }) {
     }
     // Over today's limit nothing was kept: the bubble goes, the text returns to the field and the chat locks.
     if (status === 200 && body !== null && typeof body === 'object' && body.notice === 'limit' && (body.question === undefined || body.question === null)) {
-      return set({ rows: state.rows.filter((row) => row.id !== localId), pending: null, tray: [...files, ...state.tray], limit: true, draft: text === '' ? null : { text }, note: { kind: 'info', text: LIMIT_NOTE } }, 'end');
+      return withdraw({ back: files, limit: true, note: { kind: 'info', text: LIMIT_NOTE }, reply: state.reply });
     }
     const ok = status === 200 && body !== null && typeof body === 'object' && body.question !== null && typeof body.question === 'object' && Number.isSafeInteger(body.question.id) && typeof body.question.at === 'string';
     if (!ok) return set({ pending: null, failed: { clientId, text, localId, ...(pageId === undefined ? {} : { pageId }), ...(reply === undefined ? {} : { reply }) } }, 'end');
     const reaction = REACTIONS.has(body.question.reaction) ? { reaction: body.question.reaction } : {};
-    const rows = state.rows.map((row) => (row.id === localId ? { id: body.question.id, role: 'user', at: body.question.at, markdown: text, ...(row.files?.length > 0 ? { files: row.files } : {}), ...(row.reply === undefined ? {} : { reply: row.reply }), ...reaction } : row));
+    const rows = state.rows.map((row) => (row.id === localId ? { id: body.question.id, localId, role: 'user', at: body.question.at, markdown: text, ...(row.files?.length > 0 ? { files: row.files } : {}), ...(row.reply === undefined ? {} : { reply: row.reply }), ...reaction } : row));
     const answered = isRow({ ...body.answer, role: 'rais' });
     if (answered) rows.push(rowFrom({ ...body.answer, role: 'rais' }));
     // `answered` counts the sends whose result added a Rais row; the screen announces on each increase.
@@ -425,12 +454,12 @@ export function createChat({ api, newId, now, urls = globalThis.URL }) {
     // The files of a failed message this one replaces return to the tray, so they can still be sent.
     const returned = state.failed === null ? [] : (rowOf(state.failed.localId)?.files ?? []);
     const stay = own ? state.tray : state.tray.filter((file) => file.status !== 'error' && !files.includes(file));
-    const waits = files.length > 0 ? { localId: local.id, files, uploading: files.some((file) => file.status === 'up') } : {};
+    const waits = files.length > 0 ? { files, uploading: files.some((file) => file.status === 'up') } : {};
     const rows = state.rows.filter((row) => state.failed === null || row.id !== state.failed.localId);
     const followUp = (own ? pageId : state.draftPage) ?? undefined;
     set({
       rows: [...rows, local],
-      pending: { clientId, text, ...(followUp === undefined ? {} : { pageId: followUp }), ...(draftReply === undefined ? {} : { reply: draftReply }), ...waits },
+      pending: { clientId, localId: local.id, text, ...(followUp === undefined ? {} : { pageId: followUp }), ...(draftReply === undefined ? {} : { reply: draftReply }), ...waits },
       tray: [...returned, ...stay],
       failed: null,
       draft: null,
@@ -450,9 +479,10 @@ export function createChat({ api, newId, now, urls = globalThis.URL }) {
     const failed = state.failed;
     if (failed === null || state.pending !== null) return;
     const reply = failed.reply;
-    const files = rowOf(failed.localId)?.files ?? [];
-    const waits = files.length > 0 ? { localId: failed.localId, files, uploading: false } : {};
-    set({ failed: null, pending: { clientId: failed.clientId, text: failed.text, ...(failed.pageId === undefined ? {} : { pageId: failed.pageId }), ...(reply === undefined ? {} : { reply }), ...waits }, menu: null, picker: null }, 'end');
+    const files = failed.withTray === true ? state.tray.filter(goesAlong) : (rowOf(failed.localId)?.files ?? []);
+    const waits = files.length > 0 ? { files, uploading: files.some((file) => file.status === 'up') } : {};
+    const rows = state.rows.map((row) => (row.id === failed.localId && files.length > 0 ? { ...row, files } : row));
+    set({ failed: null, rows, tray: state.tray.filter((file) => !files.includes(file)), pending: { localId: failed.localId, clientId: failed.clientId, text: failed.text, ...(failed.pageId === undefined ? {} : { pageId: failed.pageId }), ...(reply === undefined ? {} : { reply }), ...waits }, menu: null, picker: null }, 'end');
     await dispatch(failed.clientId, failed.text, failed.pageId, reply, failed.localId);
   };
 
@@ -612,6 +642,7 @@ export function createChat({ api, newId, now, urls = globalThis.URL }) {
     retry,
     freeRoom,
     addFiles,
+    unsent,
     removeFile,
     cancelFile,
     onUpload(listener) {
@@ -666,6 +697,12 @@ export function submitFrom(chat, field) {
   return true;
 }
 
+/** What a field holds with `value` put ahead of anything typed in it, or null when that is more than the server takes. */
+function joined(field, value) {
+  const merged = field.value.trim() === '' ? value : `${value}\n${field.value}`;
+  return merged.length > MAX_TEXT_CHARS ? null : merged;
+}
+
 /**
  * Puts a text the chat gave back into the field of the composer, ahead of anything typed since, so neither is lost,
  * as long as the field then holds no more than the server takes. Otherwise the field stays exactly as typed.
@@ -673,8 +710,8 @@ export function submitFrom(chat, field) {
  */
 export function restoreDraft(field, draft) {
   if (draft === null) return false;
-  const merged = field.value.trim() === '' ? draft.text : `${draft.text}\n${field.value}`;
-  if (merged.length > MAX_TEXT_CHARS) return false;
+  const merged = joined(field, draft.text);
+  if (merged === null) return false;
   field.value = merged;
   return true;
 }
@@ -1125,7 +1162,7 @@ export async function deliverFollowUp(chat, entry, field) {
   return null;
 }
 
-/** Keeps the composer's message while the details form is open: its text, quoted reply and answer page. */
+/** Keeps a message that is not sent yet while the details form is open or its files go up: its text, quoted reply and answer page. */
 function keepDraft(storage, draft) {
   try {
     storage?.setItem(DRAFT_KEY, JSON.stringify(draft));
@@ -1225,7 +1262,7 @@ function boot() {
   }
   applyTheme(webApp);
 
-  const chat = createChat({ api: makeApi(webApp?.initData ?? ''), newId, now: () => new Date() });
+  const chat = createChat({ api: makeApi(webApp?.initData ?? ''), newId, now: () => new Date(), fits: (value) => joined(text, value) !== null });
   const ctx = () => ({ now: new Date().toISOString(), locale: navigator.language, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone });
   /** The images a mounted tree may load: the avatar and the pictures the chat holds. */
   const sources = () => [AVATAR_SRC, ...[...chat.state.tray, ...chat.state.rows.flatMap((row) => row.files ?? [])].flatMap((file) => (file.url === undefined ? [] : [file.url]))];
@@ -1249,6 +1286,7 @@ function boot() {
   let announced = 0;
   let restored = null;
   let formAsked = null;
+  let waitKept = null;
   let replyKey = null;
   let sheetOpen = false;
   let sheetEntering = false;
@@ -1282,8 +1320,8 @@ function boot() {
     if (action === undefined) return msgs.contains(active) && active.classList.contains('ai') ? { bubble: id } : null;
     // Several quotes can point to one message, so the key also says which of the matching controls had focus.
     const scope = msgs.contains(active) ? msgs : layer;
-    // A cancel button leaves with its upload, so the bubble it was in is kept too.
-    const home = action === 'file-cancel' ? active.closest('.me')?.dataset.id : undefined;
+    // A cancel button leaves with its upload and a question with its bubble, so the bubble is kept too.
+    const home = active.closest('.me')?.dataset.id;
     return { action, id, at: [...scope.querySelectorAll(controlSelector({ action, id }))].indexOf(active), ...(home === undefined ? {} : { home }) };
   };
   const focusMatch = (root, key) => {
@@ -1302,10 +1340,19 @@ function boot() {
     if (bubble instanceof globalThis.HTMLElement) bubble.focus({ preventScroll: true });
     node.focus({ preventScroll: true });
   };
+  /** Focuses the composer's field; while that is locked, the newest question, or else a file of the tray. */
+  const focusField = () => (text.disabled ? (msgs.querySelector('.mrow')?.querySelector('.me') ?? tray.querySelector('button')) : text)?.focus({ preventScroll: true });
+  /** The control of a question's bubble that takes focus: Retry on one that failed, else the bubble; null once it is gone. */
+  const questionNode = (id) => {
+    const row = chat.state.rows.find((item) => String(item.id) === id || item.localId === id);
+    if (row === undefined) return null;
+    return msgs.querySelector(chat.state.failed?.localId === row.id ? '[data-action="retry"]' : `.me[data-id="${row.id}"]`);
+  };
   const refocus = (key) => {
     if (key === null || document.activeElement !== document.body) return;
-    const target = focusMatch(msgs, key) ?? (key.home === undefined ? null : msgs.querySelector(`.me[data-id="${key.home}"]`));
+    const target = focusMatch(msgs, key) ?? (key.home === undefined ? null : questionNode(key.home));
     if (target !== null) focusControl(target);
+    else if (key.home !== undefined) focusField();
   };
   /** Gives focus back to the More button of an answer, or to the answer when the button is gone. */
   const focusTrigger = (id) => {
@@ -1374,9 +1421,14 @@ function boot() {
       // The chips stay while the tray closes over them.
       if (reduced()) tray.replaceChildren();
       else trayTimer = window.setTimeout(() => tray.replaceChildren(), 160);
-      if (heldKey !== null) add.focus({ preventScroll: true });
+      if (heldKey !== null) {
+        if (add.disabled) focusField();
+        else add.focus({ preventScroll: true });
+      }
       return;
     }
+    // A chip changes its width when its upload ends: a tray that stood at its end stays there, with the newest chip whole.
+    const atEnd = tray.scrollWidth - tray.clientWidth - tray.scrollLeft <= 2;
     const old = new Map([...tray.children].map((node) => [node.dataset.id, node]));
     let added = false;
     const nodes = state.tray.map((file) => {
@@ -1399,7 +1451,7 @@ function boot() {
       if (tray.children[at] !== node) tray.insertBefore(node, tray.children[at] ?? null);
     });
     trayslot.classList.add('on');
-    if (added) tray.scrollLeft = tray.scrollWidth;
+    if (added || atEnd) tray.scrollLeft = tray.scrollWidth;
     if (heldKey !== null && !tray.contains(document.activeElement)) {
       const next = nodes.find((node) => node.dataset.id === heldKey) ?? nodes[Math.min(heldAt, nodes.length - 1)];
       (next.querySelector('button') ?? add).focus({ preventScroll: true });
@@ -2104,6 +2156,13 @@ function boot() {
       placePicker(panel);
     }
 
+    // A question waiting for its files is kept, so closing the app before it is sent does not lose its text.
+    const waiting = state.pending?.uploading === true ? state.pending.clientId : null;
+    if (waiting !== waitKept) {
+      waitKept = waiting;
+      if (waiting === null) takeDraft(storage);
+      else keepDraft(storage, chat.unsent());
+    }
     if (state.draft !== null && state.draft !== restored) {
       restored = state.draft;
       restoreDraft(text, state.draft);
@@ -2273,12 +2332,7 @@ function boot() {
       add.focus({ preventScroll: true });
       pickers[action.slice('attach-'.length)].click();
     } else if (action === 'file-remove') chat.removeFile(id);
-    else if (action === 'file-cancel') {
-      const inBubble = msgs.contains(target);
-      chat.cancelFile(id);
-      // The bubble's button goes with its file, or with the whole question.
-      if (inBubble && document.activeElement === document.body) (msgs.querySelector('.mrow .me') ?? add).focus({ preventScroll: true });
-    }
+    else if (action === 'file-cancel') chat.cancelFile(id);
     else if (action === 'copy') {
       const row = chat.state.rows.find((item) => String(item.id) === id);
       if (row === undefined) return;
@@ -2393,11 +2447,10 @@ function boot() {
       add.focus({ preventScroll: true });
       return;
     }
-    // Tab leaves the menu; the arrows, Home and End move in it.
+    // Tab leaves the menu for what follows the plus; the arrows, Home and End move in it.
     if (attachOpen() && event.key === 'Tab') {
-      window.setTimeout(() => {
-        if (!attach.contains(document.activeElement) && document.activeElement !== add) closeAttach();
-      }, 0);
+      if (attach.contains(document.activeElement)) add.focus({ preventScroll: true });
+      closeAttach();
     }
     if (attachOpen() && ['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key) && (attach.contains(event.target) || event.target === add)) {
       const items = attachItems();

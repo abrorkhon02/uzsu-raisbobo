@@ -254,13 +254,13 @@ export function createChatApi(deps: ChatDeps): ChatApi {
                 ...(answerRow.sources.length === 0 ? {} : { sources: answerRow.sources }),
               },
         ...(result.notice === undefined ? {} : { notice: result.notice }),
-        // Held once more and let go: a replay is asked later than its turn, when the files may be gone.
-        ...(result.unanswered === true && fileIds.length > 0 && waiting.hold(userId, fileIds)?.release(false) === true ? { filesKept: true } : {}),
+        // Asked now and not at the turn: a replay comes later, when the files may be gone.
+        ...(result.unanswered === true && fileIds.length > 0 && waiting.has(userId, fileIds) ? { filesKept: true } : {}),
       },
     };
   };
 
-  /** Ends the wait of one of the user's files, or without an id of all of them that no turn is using. */
+  /** Gives up one of the user's files, or without an id all of them. */
   const unload = async (userId: number, body: Record<string, unknown>): Promise<ChatOutcome> => {
     const { fileId } = body;
     if (fileId !== undefined && typeof fileId !== 'string') return { kind: 'bad_request' };

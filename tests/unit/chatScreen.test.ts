@@ -237,6 +237,7 @@ describe('chat screen: history', () => {
       'toggleMenu',
       'toggleMoreReactions',
       'togglePicker',
+      'unsent',
     ]);
   });
 

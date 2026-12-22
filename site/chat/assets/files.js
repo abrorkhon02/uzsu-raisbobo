@@ -44,6 +44,8 @@ export function fileRecord(file, key, pasted) {
   const unnamed = pasted && PASTED_NAME.test(file.name);
   return {
     key,
+    // The page names the file for the server, so it can give up an upload whose answer never came.
+    fileId: globalThis.crypto.randomUUID(),
     // A pasted picture is stored as a photo without a name.
     name: unnamed ? 'Pasted image' : file.name || 'File',
     sendName: unnamed ? '' : file.name,
@@ -222,11 +224,11 @@ function headerName(name) {
 }
 
 /**
- * The upload of one file as raw bytes, through XMLHttpRequest for its progress: `done` resolves to { status, body },
+ * The upload of one file as raw bytes under the id the page gave it, through XMLHttpRequest for its progress: `done` resolves to { status, body },
  * status 0 for a network failure or an abort and body null when the answer is not JSON.
  */
 export function uploadRequest(initData) {
-  return (blob, name, onProgress) => {
+  return (blob, fileId, name, onProgress) => {
     const request = new globalThis.XMLHttpRequest();
     const done = new Promise((resolve) => {
       const lost = () => resolve({ status: 0, body: null });
@@ -249,6 +251,7 @@ export function uploadRequest(initData) {
         request.open('POST', '/api/chat/upload');
         request.setRequestHeader('content-type', 'application/octet-stream');
         request.setRequestHeader('x-init-data', initData);
+        request.setRequestHeader('x-file-id', fileId);
         request.setRequestHeader('x-file-name', headerName(name));
         request.send(blob);
       } catch {

@@ -12,6 +12,7 @@ class FakeXhr {
   upload: { onprogress?: (event: { lengthComputable: boolean; loaded: number; total: number }) => void } = {};
   onload?: () => void;
   onabort?: () => void;
+  onerror?: () => void;
   status = 0;
   responseText = '';
   request = '';
@@ -43,6 +44,12 @@ async function answer(at: number, status: number, body: unknown): Promise<void> 
   await flush();
 }
 
+/** The connection of the upload at `at` breaks. */
+async function lose(at: number): Promise<void> {
+  FakeXhr.sent[at]!.onerror!();
+  await flush();
+}
+
 const took = (at: number, extra: Record<string, unknown> = {}) => answer(at, 200, { fileId: `id-${at}`, kind: 'image', name: 'x', bytes: 1, ...extra });
 
 interface Chosen {
@@ -65,9 +72,12 @@ const answered = (more: Record<string, unknown> = {}): Reply =>
 
 let released: string[] = [];
 
-async function open({ send = [], rows = ROWS, ...options }: OpenOptions & { send?: Array<Reply | Promise<Reply>>; rows?: unknown[] } = {}): Promise<Page> {
+const UNLOADED = ok({ state: 'unloaded' });
+
+/** The first unload is the one the page makes on load. */
+async function open({ send = [], rows = ROWS, unload = [UNLOADED], ...options }: OpenOptions & { send?: Array<Reply | Promise<Reply>>; unload?: Array<Reply | Promise<Reply>>; rows?: unknown[] } = {}): Promise<Page> {
   return openPage('index.html', {
-    replies: { '/api/chat/history': [ok({ rows })], '/api/chat/send': send, '/api/chat/unload': [ok({ state: 'unloaded' })] },
+    replies: { '/api/chat/history': [ok({ rows })], '/api/chat/send': send, '/api/chat/unload': unload },
     ...options,
   });
 }
@@ -105,7 +115,10 @@ beforeEach(() => {
   FakeXhr.sent = [];
   released = [];
   let made = 0;
+  let named = 0;
   vi.stubGlobal('XMLHttpRequest', FakeXhr);
+  // The page's own file ids, in the order the files were chosen.
+  vi.spyOn(globalThis.crypto, 'randomUUID').mockImplementation(() => `id-${(named += 1) - 1}` as `${string}-${string}-${string}-${string}-${string}`);
   vi.spyOn(URL, 'createObjectURL').mockImplementation(() => `blob:test/${(made += 1)}`);
   vi.spyOn(URL, 'revokeObjectURL').mockImplementation((url) => void released.push(url));
 });
@@ -161,6 +174,20 @@ describe('chat files: the plus menu, paste and drop', () => {
     expect([first, second, page.byId('attach').hidden, plus.getAttribute('aria-expanded'), page.doc.activeElement === plus]).toEqual(['Photo', 'File', true, 'false', true]);
   });
 
+  it.each([
+    ['an item', false],
+    ['the plus', true],
+  ])('closes on Tab from %s at once, with the focus on the plus for the browser to move on from', async (_name, onPlus) => {
+    const page = await open();
+    const plus = page.byId('add');
+    await page.click(plus);
+    if (onPlus) plus.focus();
+
+    fire(page.doc.activeElement, 'keydown', { key: 'Tab' });
+
+    expect([plus.getAttribute('aria-expanded'), page.doc.activeElement === plus]).toEqual(['false', true]);
+  });
+
   const paste = (page: Page, files: Chosen[], text: string): boolean => {
     let taken = false;
     fire(page.byId('text'), 'paste', { clipboardData: { files, getData: () => text }, preventDefault: () => (taken = true) } as never);
@@ -210,7 +237,7 @@ describe('chat files: the tray', () => {
       [['Plan 2026.pdf', 'PDF · 3.4 MB']],
       'POST /api/chat/upload',
       true,
-      { 'content-type': 'application/octet-stream', 'x-init-data': 'query_id=TEST', 'x-file-name': 'Plan%202026.pdf' },
+      { 'content-type': 'application/octet-stream', 'x-init-data': 'query_id=TEST', 'x-file-id': 'id-0', 'x-file-name': 'Plan%202026.pdf' },
     ]);
     request.upload.onprogress!({ lengthComputable: true, loaded: 31, total: 50 });
     expect(page.find('[role="progressbar"]').getAttribute('aria-valuenow')).toBe('62');
@@ -228,13 +255,13 @@ describe('chat files: the tray', () => {
     expect(page.find('img', page.byId('tray')).getAttribute('src')).toBe('blob:test/1');
   });
 
-  it('aborts an upload that is cancelled and drops its chip', async () => {
+  it('aborts and unloads an upload that is cancelled and drops its chip', async () => {
     const page = await open();
     await choose(page, png());
 
     await press(page, 'Cancel upload of a.png');
 
-    expect([FakeXhr.sent[0]!.aborted, chips(page), unloaded(page)]).toEqual([true, [], [undefined]]);
+    expect([FakeXhr.sent[0]!.aborted, chips(page), unloaded(page)]).toEqual([true, [], [undefined, 'id-0']]);
   });
 
   it('unloads a removed file by its id', async () => {
@@ -258,6 +285,243 @@ describe('chat files: the tray', () => {
     await took(1);
 
     expect([page.byId('tray').getAttribute('role'), page.byId('tray').getAttribute('aria-label'), said]).toEqual(['list', 'Files', ['Uploading 2 files', 'Upload finished']]);
+  });
+});
+
+describe('chat files: room on the server', () => {
+  /** A reply that comes when the test wants it to. */
+  const later = () => {
+    let give: (reply: Reply) => void = () => undefined;
+    const reply = new Promise<Reply>((done) => (give = done));
+    return { reply, give: async (value: Reply) => (give(value), flush()) };
+  };
+
+  it.each<[string, () => Promise<void>]>([
+    ['whose connection broke', () => lose(0)],
+    ['answered with something else than JSON', () => answer(0, 502, '<html>')],
+  ])('unloads an upload %s, and the same file goes up again under a new id once that is done', async (_name, end) => {
+    const freed = later();
+    const page = await open({ unload: [UNLOADED, freed.reply] });
+    await choose(page, png());
+
+    await end();
+
+    expect([chips(page), unloaded(page)]).toEqual([[['a.png', 'Couldn’t upload']], [undefined, 'id-0']]);
+    await choose(page, png());
+    expect(FakeXhr.sent).toHaveLength(1);
+    await freed.give(UNLOADED);
+    expect(FakeXhr.sent.map((request) => request.headers['x-file-id'])).toEqual(['id-0', 'id-1']);
+  });
+
+  it('leaves an upload alone that the server refused with an answer', async () => {
+    const page = await open();
+    await choose(page, png());
+
+    await answer(0, 503, { state: 'busy' });
+
+    expect(unloaded(page)).toEqual([undefined]);
+  });
+
+  it('unloads again before the next upload when the first unload failed too', async () => {
+    const second = later();
+    const page = await open({ unload: [UNLOADED, { status: 0, body: null }, second.reply] });
+    await choose(page, png());
+    await lose(0);
+    expect(unloaded(page)).toEqual([undefined, 'id-0']);
+
+    await choose(page, png('b.png'), png('c.png'));
+
+    expect([unloaded(page), FakeXhr.sent.length]).toEqual([[undefined, 'id-0', 'id-0'], 1]);
+    await second.give(UNLOADED);
+    expect(FakeXhr.sent).toHaveLength(3);
+    await took(1);
+    await choose(page, png('d.png'));
+    expect(unloaded(page)).toEqual([undefined, 'id-0', 'id-0']);
+  });
+
+  it('starts the next upload only once a removed file is gone from the server', async () => {
+    const freed = later();
+    const page = await open({ unload: [UNLOADED, freed.reply] });
+    await choose(page, pdf('a.pdf', 20 * MB));
+    await took(0, { kind: 'pdf' });
+    await press(page, 'Remove a.pdf');
+
+    await choose(page, pdf('b.pdf', 20 * MB));
+
+    expect(FakeXhr.sent).toHaveLength(1);
+    await freed.give(UNLOADED);
+    expect(FakeXhr.sent).toHaveLength(2);
+  });
+});
+
+describe('chat files: a question that waits for its files', () => {
+  const draft = (page: Page) => (page.storage.has('rais.draft') ? (JSON.parse(page.storage.get('rais.draft')!) as unknown) : null);
+  const waits = async (value: string, files: Chosen[], options: Parameters<typeof open>[0] = {}) => {
+    const page = await open(options);
+    await choose(page, ...files);
+    await submit(page, value);
+    return page;
+  };
+
+  it('is kept as the draft with its reply, and a chat opened anew has it in the field', async () => {
+    const page = await open({ send: [new Promise<Reply>(() => undefined)] });
+    await page.click(page.find('[data-action="reply"]', list(page)));
+    await choose(page, png());
+    await submit(page, 'What is this?');
+
+    const reply = { messageId: 2, quote: 'Your line manager approves it.' };
+    expect(draft(page)).toMatchObject({ text: 'What is this?', reply, pageId: null });
+    const again = await open({ storage: new Map(page.storage) });
+    expect([again.byId('text').value, again.byId('reply').textContent.includes('Your line manager approves it.')]).toEqual(['What is this?', true]);
+  });
+
+  it('is no draft any more once its send starts', async () => {
+    const page = await waits('What is this?', [png()], { send: [new Promise<Reply>(() => undefined)] });
+    expect(draft(page)).toMatchObject({ text: 'What is this?' });
+
+    await took(0);
+
+    expect([sends(page).length, draft(page)]).toEqual([1, null]);
+  });
+
+  it('comes back with its files when one is refused, the refused one with its line', async () => {
+    const page = await waits('Compare these', [png('a.png'), pdf('b.pdf')]);
+    await took(0);
+
+    await answer(1, 422, { state: 'file_refused', reason: 'pages', limit: 30, pages: 31 });
+
+    expect([mine(page).length, page.byId('text').value, chips(page), sends(page), draft(page)]).toEqual([
+      1,
+      'Compare these',
+      [
+        ['a.png', 'PNG · 1 MB'],
+        ['b.pdf', 'More than 30 pages'],
+      ],
+      [],
+      null,
+    ]);
+  });
+
+  it('goes to the details form with its text when its upload answers 409', async () => {
+    const page = await waits('Compare these', [png()]);
+
+    await answer(0, 409, { state: 'details' });
+
+    expect([page.navigations, draft(page), sends(page)]).toEqual([['/app/details#tgWebAppData=TEST'], { text: 'Compare these', reply: null, pageId: null }, []]);
+  });
+
+  // 4000 characters are the most a question holds, the line break between the two texts included.
+  it.each([
+    [3995, 'comes back to the field', [1, 4000], []],
+    [3996, 'stays as a failed message', [2, 3996], ['Summ']],
+  ])('with %i characters typed since %s when its file is refused', async (typed, _name, expected, failed) => {
+    const page = await waits('Summ', [png('a.png'), png('b.png')], { send: [answered()] });
+    await page.type(page.byId('text'), 'x'.repeat(typed));
+    await took(0);
+
+    await answer(1, 422, { state: 'file_refused', reason: 'type' });
+
+    expect([mine(page).length, page.byId('text').value.length]).toEqual(expected);
+    expect(list(page).querySelectorAll('.mw').map((node) => words(node))).toEqual(failed);
+    expect(chips(page).map((chip) => chip[0])).toEqual(['a.png', 'b.png']);
+  });
+
+  it('is sent with the files of the tray when it stayed as a failed message and is tried again', async () => {
+    const page = await waits('Summ', [png('a.png'), png('b.png')], { send: [answered()] });
+    await page.type(page.byId('text'), 'x'.repeat(4000));
+    await took(0);
+    await answer(1, 422, { state: 'file_refused', reason: 'type' });
+
+    await page.click(page.find('[data-action="retry"]'));
+
+    expect([sends(page).map((body) => [body.text, body.files]), page.byId('text').value.length, chips(page).map((chip) => chip[0])]).toEqual([[['Summ', ['id-0']]], 4000, ['b.png']]);
+  });
+
+  it('stays as a failed message at today’s limit when the field has no room for it', async () => {
+    let limit: (reply: Reply) => void = () => undefined;
+    const page = await waits('Summ', [png()], { send: [new Promise<Reply>((done) => (limit = done))] });
+    await took(0);
+    await page.type(page.byId('text'), 'x'.repeat(4000));
+
+    limit(ok({ notice: 'limit' }));
+    await flush();
+
+    expect([list(page).querySelectorAll('.mw').map((node) => words(node)), chips(page).map((chip) => chip[0]), page.byId('text').value.length]).toEqual([['Summ'], ['a.png'], 4000]);
+  });
+});
+
+describe('chat files: focus on a question that waits for its files', () => {
+  const field = (page: Page) => page.doc.activeElement === page.byId('text');
+  const cancel = async (page: Page, name: string) => {
+    const button = page.find(`[aria-label="Cancel upload of ${name}"]`, list(page));
+    button.focus();
+    await page.click(button);
+  };
+
+  it.each([
+    ['its bubble', () => undefined],
+    ['its cancel button', (page: Page) => page.find('[data-action="file-cancel"]', list(page))],
+  ])('goes to the field when the question is withdrawn with the focus on %s', async (_name, inside) => {
+    const page = await open();
+    await choose(page, png());
+    await submit(page, 'Look');
+    (inside(page) ?? lastMine(page)).focus();
+    expect(field(page)).toBe(false);
+
+    await answer(0, 422, { state: 'file_refused', reason: 'type' });
+
+    expect([mine(page).length, field(page)]).toEqual([1, true]);
+  });
+
+  it('goes to the field when cancelling the only file takes the question away', async () => {
+    const page = await open();
+    await choose(page, png());
+    await submit(page);
+
+    await cancel(page, 'a.png');
+
+    expect([mine(page).length, field(page)]).toEqual([1, true]);
+  });
+
+  it.each([
+    ['still goes up', false],
+    ['has arrived', true],
+  ])('goes to the bubble when one of two files is cancelled and the other %s, and stays there after the answer', async (_name, arrived) => {
+    let reply: (value: Reply) => void = () => undefined;
+    const page = await open({ send: [new Promise<Reply>((done) => (reply = done))] });
+    await choose(page, png('a.png'), png('b.png'));
+    await submit(page, 'Look');
+    if (arrived) await took(1);
+
+    await cancel(page, 'a.png');
+    const during = page.doc.activeElement === lastMine(page);
+    if (!arrived) await took(1);
+    reply(answered());
+    await flush();
+
+    expect([during, page.doc.activeElement === lastMine(page), lastMine(page).dataset.id]).toEqual([true, true, '20']);
+  });
+
+  it('goes to Retry when the question fails', async () => {
+    const page = await open({ send: [{ status: 500, body: null }] });
+    await choose(page, png('a.png'), png('b.png'));
+    await submit(page, 'Look');
+    await took(1);
+
+    await cancel(page, 'a.png');
+
+    expect(page.doc.activeElement.dataset.action).toBe('retry');
+  });
+
+  it('goes to the newest question left when today’s limit locks the field', async () => {
+    const page = await open({ send: [ok({ notice: 'limit' })] });
+    await choose(page, png('a.png'), png('b.png'));
+    await submit(page, 'Look');
+    await took(1);
+
+    await cancel(page, 'a.png');
+
+    expect([page.byId('text').disabled, page.doc.activeElement === lastMine(page), words(lastMine(page))]).toEqual([true, true, 'Who approves leave?']);
   });
 });
 
@@ -364,6 +628,45 @@ describe('chat files: limits', () => {
   });
 });
 
+describe('chat files: the files of a question count towards the limits', () => {
+  const four = [png('a.png'), png('b.png'), png('c.png'), png('d.png')];
+  const addTwo = async (page: Page) => {
+    await choose(page, png('e.png'), png('f.png'));
+    return chips(page);
+  };
+  const FIFTH_ONLY = [
+    ['e.png', 'PNG · 1 MB'],
+    ['f.png', 'Up to 5 files at once'],
+  ];
+
+  it('while it waits for its answer', async () => {
+    const page = await open({ send: [new Promise<Reply>(() => undefined)] });
+    await choose(page, ...four);
+    await submit(page, 'Compare');
+
+    expect(await addTwo(page)).toEqual(FIFTH_ONLY);
+  });
+
+  it('after it failed', async () => {
+    const page = await open({ send: [{ status: 503, body: { state: 'busy' } }] });
+    await choose(page, ...four);
+    for (const at of four.keys()) await took(at);
+    await submit(page, 'Compare');
+    expect(chips(page)).toEqual([]);
+
+    expect(await addTwo(page)).toEqual(FIFTH_ONLY);
+  });
+
+  it('not any more once it is answered', async () => {
+    const page = await open({ send: [answered()] });
+    await choose(page, ...four);
+    for (const at of four.keys()) await took(at);
+    await submit(page, 'Compare');
+
+    expect((await addTwo(page)).map((chip) => chip[1])).toEqual(['PNG · 1 MB', 'PNG · 1 MB']);
+  });
+});
+
 describe('chat files: after the send', () => {
   const ready = async (send: Reply[], text = 'Read it') => {
     const page = await open({ send });
@@ -387,6 +690,20 @@ describe('chat files: after the send', () => {
 
     const [first, second] = sends(page);
     expect([second!.clientId === first!.clientId, second!.files]).toEqual([true, ['id-0']]);
+  });
+
+  it('puts the files of a failed message back in the tray when a new message takes its place', async () => {
+    const page = await ready([{ status: 503, body: { state: 'busy' } }, answered()]);
+
+    await submit(page, 'Something else');
+
+    expect([sends(page).map((body) => [body.text, body.files]), chips(page).map((chip) => chip[0])]).toEqual([
+      [
+        ['Read it', ['id-0']],
+        ['Something else', undefined],
+      ],
+      ['report.pdf'],
+    ]);
   });
 
   it('puts the files back after a fixed line and asks again with a new client id', async () => {
