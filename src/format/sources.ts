@@ -1,6 +1,7 @@
 import type { StoredSource } from '../store/types';
 import { MAX_SOURCES, sourceLabel, type AnswerSource, type AnswerTier } from './answer';
 import { holdsLink, linkAllowed, type LinkPolicy } from './links';
+import { notionPageOnWeb } from '../notion/link';
 import { safeUrl } from '../reminders/html';
 import { truncate } from '../text';
 
@@ -18,7 +19,13 @@ const DASHES = /(?:-{2,}|[\u2013\u2014]+)/.source;
 /** The start of a marker, up to its colon when it has one. */
 const OPENER = new RegExp(`${WRAP}(?<![-\\u2013\\u2014])(${DASHES})[ \\t]*(sources?|quellen?)\\b[ \\t]*(:?)`, 'gi');
 /** The first dashes after the opener that end a word: those that close the marker. */
-const CLOSER = new RegExp(`${DASHES}${WRAP}(?=\\s|$)`);
+const CLOSER = new RegExp(`(?<![-\\u2013\\u2014])${DASHES}${WRAP}(?=\\s|$)`);
+/** A line that opens with the marker the prompt asks for. */
+const ASKED_LINE = new RegExp(`^[ \\t]*${WRAP}-{3,}[ \\t]*sources?[ \\t]*:`, 'i');
+/** A name no reader would write in a sentence: a page id, an address, or none. */
+const PLAIN_NAME = /^(?:https?:\/\/\S+|[0-9a-f-]{32,36}|none)$/i;
+/** The longest list read; three addresses fit many times over. */
+const MAX_LIST_CHARS = 4000;
 /** A line of an unclosed list that holds words instead of names. */
 const PROSE_LINE = /[^\s,;]\s+[^\s,;]/;
 /** Between two names: white space, or a comma that no address continues after. */
@@ -27,11 +34,54 @@ const BETWEEN = /[\s;]+|,(?=\s|https?:|[0-9a-f]{8}-?[0-9a-f]{4}|$)/i;
 /** The names one marker holds, none for "none"; undefined when it holds nothing. */
 function namesOf(body: string): string[] | undefined {
   const names = body
+    .slice(0, MAX_LIST_CHARS)
     .split(BETWEEN)
     .map((name) => name.replace(/^[-*<[("'`]+|[>\])"'`.]+$/g, ''))
     .filter((name) => name !== '');
   if (names.length === 0) return undefined;
   return names.length === 1 && names[0]!.toLowerCase() === 'none' ? [] : names;
+}
+
+/** A line without the dashes that close it at its very end; undefined when none do. */
+function beforeClosing(line: string): string | undefined {
+  const rest = line.trimEnd().replace(/(?:\*\*|__|`{1,3})$/, '');
+  let end = rest.length;
+  while (rest[end - 1] === '-') end -= 1;
+  return rest.length - end < 2 ? undefined : rest.slice(0, end);
+}
+
+/** The list of a line that is one closed marker of the asked form and starts with a name no sentence would hold. */
+function markerLine(line: string): string | undefined {
+  const opener = ASKED_LINE.exec(line);
+  if (opener === null) return undefined;
+  const body = beforeClosing(line.slice(opener[0].length));
+  return body !== undefined && PLAIN_NAME.test(body.trim().slice(0, MAX_LIST_CHARS).split(BETWEEN)[0]!) ? body : undefined;
+}
+
+/** A text without the lines that are a closed marker, wherever they stand, and the rule or empty code block left of them; `body` is the list of the last one. */
+function withoutMarkerLines(text: string): { text: string; body?: string } {
+  const kept: string[] = [];
+  let body: string | undefined;
+  let after = false;
+  let inCode = false;
+  for (const line of text.split('\n')) {
+    const found = markerLine(line);
+    if (found !== undefined) {
+      body = found;
+      after = true;
+      continue;
+    }
+    if (after && line.trim() === '') {
+      kept.push(line);
+      continue;
+    }
+    const fence = /^[ \t]*```/.test(line);
+    if (fence) inCode = !inCode;
+    if (after && fence && !inCode && /^[ \t]*```[a-z]*[ \t]*$/i.test(kept.at(-1) ?? '')) kept.pop();
+    else if (!after || !/^[ \t]*-{3,}[ \t]*$/.test(line)) kept.push(line);
+    after = false;
+  }
+  return { text: kept.join('\n'), ...(body === undefined ? {} : { body }) };
 }
 
 /**
@@ -50,13 +100,20 @@ function trailingMarker(text: string): { before: string; used?: string[] } | nul
     before = before.replace(/```[a-z]*\s*$/i, '');
     rest = rest.slice(0, -3).trimEnd();
   }
-  const closer = CLOSER.exec(rest);
-  const closed = closer !== null;
-  if (closed && closer.index + closer[0].length < rest.length) return null;
-  const body = closed ? rest.slice(0, closer.index) : rest;
-  const oneLine = !body.includes('\n');
   const asked = /^-{3,}$/.test(opener[1]!) && /^sources?$/i.test(opener[2]!) && opener[3] === ':';
-  const placed = ownLine || (asked && closed && oneLine);
+  let list: string | undefined;
+  if (asked && !rest.includes('\n')) list = beforeClosing(rest);
+  else {
+    const closer = CLOSER.exec(rest);
+    if (closer !== null && closer.index + closer[0].length < rest.length) return null;
+    if (closer !== null) list = rest.slice(0, closer.index);
+  }
+  const closed = list !== undefined;
+  const body = list ?? rest;
+  const oneLine = !body.includes('\n');
+  // Only the prompt's own word, with nothing but names behind it: a sentence may end with one source and its address.
+  const named = /^sources$/i.test(opener[2]!) && body.trim().slice(0, MAX_LIST_CHARS).split(BETWEEN).every((name) => PLAIN_NAME.test(name));
+  const placed = ownLine || (asked && oneLine && (closed || named));
   const formed = asked || (closed && oneLine && (opener[3] === ':' || body === ''));
   const oneParagraph = !/\n[ \t]*\n/.test(body.trim());
   const listOnly = closed || !body.split('\n').slice(1).some((line) => PROSE_LINE.test(line.replace(/^\s*[-*]\s+/, '')));
@@ -65,12 +122,13 @@ function trailingMarker(text: string): { before: string; used?: string[] } | nul
   return { before: before.trimEnd(), ...(used === undefined ? {} : { used }) };
 }
 
-/** A model answer without the sources marker it ends with, also a doubled one, and what the last one names: undefined when there is none or it cannot be read. */
+/** A model answer without its sources marker, also a doubled one, and what the last one names: undefined when there is none or it cannot be read. */
 export function takeSources(text: string): { text: string; used?: readonly string[] } {
-  const last = trailingMarker(text);
-  if (last === null) return { text };
-  const { used } = last;
-  let { before } = last;
+  const lines = withoutMarkerLines(text);
+  const last = trailingMarker(lines.text);
+  if (last === null && lines.body === undefined) return { text };
+  const used = last === null ? namesOf(lines.body!) : last.used;
+  let before = last === null ? lines.text : last.before;
   for (let marker = trailingMarker(before); marker !== null; marker = trailingMarker(before)) before = marker.before;
   return { text: before.trim(), ...(used === undefined ? {} : { used }) };
 }
@@ -96,8 +154,15 @@ export interface SourceReader {
   memberVisible: ((pageId: string) => boolean) | undefined;
 }
 
-/** Whether this reader may see this source now: an exec every one, a member web results and the pages members may read. */
-const maySee = ({ pageId }: StoredSource, { tier, memberVisible }: SourceReader): boolean => tier === 'exec' || pageId === undefined || memberVisible?.(pageId) === true;
+/**
+ * Whether this reader may see this source now: an exec every one, a member web results and the pages members may read.
+ * A Notion page found by the web search is a Notion page: without an id that can be asked for, no member sees it.
+ */
+function maySee({ url, pageId }: StoredSource, { tier, memberVisible }: SourceReader): boolean {
+  if (tier === 'exec') return true;
+  const page = pageId ?? notionPageOnWeb(url);
+  return page === undefined || memberVisible?.(page) === true;
+}
 
 /**
  * The sources that stand under one text, as its reader may see them at this moment, at most MAX_SOURCES. `text` is what
@@ -119,6 +184,7 @@ export function parseStoredSources(value: unknown): StoredSource[] {
     if (typeof entry !== 'object' || entry === null) return [];
     const { title, url, pageId } = entry as Record<string, unknown>;
     if (typeof title !== 'string' || typeof url !== 'string' || safeUrl(url) === null) return [];
-    return [{ title, url, ...(typeof pageId === 'string' ? { pageId } : {}) }];
+    if (pageId === undefined) return [{ title, url }];
+    return typeof pageId === 'string' ? [{ title, url, pageId }] : [];
   });
 }
