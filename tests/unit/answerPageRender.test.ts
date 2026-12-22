@@ -249,6 +249,24 @@ describe('mount', () => {
 describe('answer page footer and follow-up', () => {
   const PAGE_ID = 'Abcd1234Efgh5678Ijkl_-';
 
+  it('lists the sources under the text, a page by its title and a site without one by its name, and only https addresses', () => {
+    const sources = [
+      { title: 'Member guide', url: 'https://uzsu.notion.site/page-open' },
+      { title: '', url: 'https://www.yr.no/en' },
+      { title: 'Plain', url: 'http://plain.example/x' },
+      { title: 'Script', url: 'javascript:alert(1)' },
+    ];
+    const tree = answerTree({ question: 'Q', createdAt: '2026-12-21T10:00:00Z', removeAt: 'x', markdown: 'Body', sources }, 'en-GB', 'UTC');
+    expect(tree.at(-1)).toEqual({
+      tag: 'div',
+      attrs: { class: 'src' },
+      children: [
+        { tag: 'a', attrs: { href: 'https://uzsu.notion.site/page-open', rel: 'noopener noreferrer' }, children: ['Member guide'] },
+        { tag: 'a', attrs: { href: 'https://www.yr.no/en', rel: 'noopener noreferrer' }, children: ['www.yr.no'] },
+      ],
+    });
+  });
+
   it('reads Kept until with the keep date under the answer', () => {
     const tree = answerTree({ question: 'Q', createdAt: '2026-12-21T10:00:00Z', removeAt: '2027-01-20T10:00:00Z', markdown: 'Body' }, 'en-GB', 'UTC');
 

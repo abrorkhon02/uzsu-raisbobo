@@ -297,12 +297,12 @@ describe('limits and stop reasons', () => {
     expect(h.tg.textsTo(TG.amina.id)).toEqual([lines.tooLong[0]]);
   });
 
-  it('stops a model that keeps calling tools after 6 rounds, with the fixed line', async () => {
+  it('stops a model that keeps calling tools after 6 rounds and the last call, with the fixed line', async () => {
     h.model.repeat(tool('list_teams', {}));
 
     await h.send(privateText(TG.amina, 'loop forever'));
 
-    expect(h.model.requests).toHaveLength(7);
+    expect(h.model.requests).toHaveLength(8);
     expect(h.linear.reads.filter((r) => r === 'listTeams')).toHaveLength(6);
     expect(h.tg.textsTo(TG.amina.id)).toEqual([lines.tooManySteps[0]]);
   });

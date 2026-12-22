@@ -30,7 +30,8 @@ import { escapeAttribute, escapeText } from './html';
  * addresses found in text a tool read.
  *
  * A bare host in the text ("yr.no") that is the host of a vouched address, www. aside, becomes a link to the first such
- * address: an `<a>` in HTML, "yr.no (https://...)" in plain text, a written link in the web chat's markdown. The
+ * address: an `<a>` in HTML, a written link in the web chat's markdown. Plain text, which is also what a Telegram answer's
+ * row keeps for the model to read back, shows it inert like any other host. The
  * trusted sites and Telegram keep their own rules, and in code nothing changes.
  */
 
@@ -452,8 +453,8 @@ const TAG = /<[^>]*>/g;
 const TAG_NAME = /^<(\/?)([a-z][a-z0-9-]*)/i;
 const ANCHOR_OPEN = /^<a\s[^>]*?href\s*=\s*"([^"]*)"[^>]*>$/i;
 
-/** How a bare host of a vouched address is shown: as an `<a>`, followed by its address in plain text, or inert like any other host. */
-type HostForm = 'anchor' | 'plain' | 'inert';
+/** How a bare host of a vouched address is shown: as an `<a>`, as written for a later pass to decide, or inert like any other host. */
+type HostForm = 'anchor' | 'asWritten' | 'inert';
 
 /** A generated tag is one the code span of an address added: an empty pair it leaves is dropped. */
 type Token = { kind: 'tag'; html: string; generated?: boolean } | { kind: 'text'; text: string };
@@ -617,14 +618,7 @@ function applyLinkRule(html: string, policy: LinkPolicy, codeSpans: boolean, hos
     if (context === 'wrap') entry!.wraps.push({ from, to, open: '<code>', close: '</code>', splits: true });
     return context !== null;
   };
-  const addresses = new Map<number, string>();
   const linkHost = (from: number, to: number, url: string): boolean => {
-    if (hosts === 'plain') {
-      // A host its own address already follows is linked by it.
-      const following = /^ \((https?:\/\/[^\s)]+)/.exec(visible.slice(to))?.[1];
-      if (following === undefined || !URL.canParse(following) || siteOf(new URL(following).hostname) !== siteOf(new URL(url).hostname)) addresses.set(to - 1, ` (${url})`);
-      return true;
-    }
     const entry = texts.find((candidate) => candidate.start <= from && to <= candidate.end);
     if (entry === undefined) return false;
     const around = opened.get(entry.index)!;
@@ -635,11 +629,10 @@ function applyLinkRule(html: string, policy: LinkPolicy, codeSpans: boolean, hos
       const href = decodeEntities(ANCHOR_OPEN.exec(anchor.html)?.[1] ?? '').trim();
       return URL.canParse(href) && siteOf(new URL(href).hostname) === siteOf(new URL(url).hostname);
     }
-    entry.wraps.push({ from, to, open: `<a href="${escapeAttribute(url)}">`, close: '</a>', splits: false });
+    if (hosts === 'anchor') entry.wraps.push({ from, to, open: `<a href="${escapeAttribute(url)}">`, close: '</a>', splits: false });
     return true;
   };
   const shown = defangVisible(visible, policy, handles, codeSpans ? keepAddress : undefined, hosts === 'inert' ? undefined : linkHost);
-  for (const [at, address] of addresses) shown[at] += address;
   const rebuilt = new Map<number, Token[]>();
   for (const entry of texts) {
     const around = opened.get(entry.index)!.filter((tag) => AROUND_CODE.has(tag.name));
@@ -661,15 +654,13 @@ function applyLinkRule(html: string, policy: LinkPolicy, codeSpans: boolean, hos
 }
 
 /** Applies the link rule to Telegram HTML; see `applyLinkRule`. */
-export function filterLinks(html: string, policy: LinkPolicy): string {
-  return applyLinkRule(html, policy, true, 'anchor');
+export function filterLinks(html: string, policy: LinkPolicy, hosts: HostForm = 'anchor'): string {
+  return applyLinkRule(html, policy, true, hosts);
 }
-
-const plainRule = (text: string, policy: LinkPolicy, hosts: HostForm): string => decodeEntities(applyLinkRule(escapeText(text), policy, false, hosts));
 
 /** The link rule for plain text, as sent when Telegram refuses the HTML: an email address is made inert too. */
 export function filterPlainLinks(text: string, policy: LinkPolicy): string {
-  return plainRule(text, policy, 'plain');
+  return decodeEntities(applyLinkRule(escapeText(text), policy, false, 'inert'));
 }
 
 /** Whether one web address, written with its scheme as a link target, stays clickable under the policy: the decision the rule makes for an `<a href>`. */
@@ -747,7 +738,7 @@ function markdownLink(label: string, target: string, policy: LinkPolicy): string
 }
 
 /** Text that holds no written link, under the plain rule, with no `://` left in it for the pages to link. */
-const withoutAddresses = (text: string, policy: LinkPolicy): string => plainRule(text, policy, 'inert').replaceAll('://', '[:]//');
+const withoutAddresses = (text: string, policy: LinkPolicy): string => filterPlainLinks(text, policy).replaceAll('://', '[:]//');
 
 /** Rounds of unwrapping: a refused link around another comes out after the inner one is gone. One left after them is made inert as text. */
 const MARKDOWN_UNWRAP_ROUNDS = 8;

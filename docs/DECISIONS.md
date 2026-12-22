@@ -610,3 +610,10 @@ Decision: people move from the Telegram chat to the Mini App, where new function
 Why: owner, 2026-12-22, one place is easier to build well and pleasant to use.
 Status: direction set. The full move needs its own walk through groups, forwards, reminders and voice first.
 Overrules: none.
+
+### D-082 2026-12-22 An answer keeps the sources it names
+
+Decision: an answer names the sources it rests on, and they are stored with it. They are shown again after a reload and on the page of a long answer, by the reader's rights at the moment of reading: a Notion page closed to members since then disappears for a member and stays for an exec. Web results are listed, at most three, only when the text has no link. A page posted to a group and a summary list none.
+Why: the first user test, 2026-12-22. Sources were gone after a reload, and pages the answer did not use were listed.
+Status: built, not released.
+Overrules: none.

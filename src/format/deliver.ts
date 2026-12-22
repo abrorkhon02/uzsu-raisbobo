@@ -161,6 +161,9 @@ export function renderAnswer(render: AnswerRender, text: string, sources: readon
   const paged = render.screen === undefined ? (render.paged ?? null) : null;
   const { summary, details } = paged === null ? parseAnswer(text, tier) : { summary: paged.summary, details: null };
   const pieceRule = (piece: string): string => filterPlainLinks(piece, links);
+  // The hosts of vouched addresses become links only in what goes out: the text recorded for the model shows them inert.
+  const linked = (part: string): string => filterLinks(part, links);
+  const plainText = (part: string): string => htmlToPlain(filterLinks(part, links, 'inert'));
   const message = (html: string, plain: string, keyboard?: () => InlineKeyboard | undefined, button = false): RenderedMessage => ({
     html,
     plain,
@@ -180,8 +183,8 @@ export function renderAnswer(render: AnswerRender, text: string, sources: readon
   if (render.screen !== undefined) {
     const { refuses, withheld } = render.screen;
     const outgoing = [...lead, ...rest].flatMap((html) => {
-      const plain = singlePlain ?? htmlToPlain(html);
-      return [html, plain, ...plainPieces(plain, pieceRule)];
+      const plain = singlePlain ?? plainText(html);
+      return [linked(html), plain, ...plainPieces(plain, pieceRule)];
     });
     if (outgoing.some(refuses)) return { messages: [message(escapeText(withheld), withheld)], withheld: true };
   }
@@ -192,9 +195,9 @@ export function renderAnswer(render: AnswerRender, text: string, sources: readon
       : [...list];
   const keyboard = (): InlineKeyboard | undefined => sourceKeyboard(readable(sources), paged?.button);
   const messages = [
-    ...lead.map((html) => message(html, htmlToPlain(html))),
+    ...lead.map((html) => message(linked(html), plainText(html))),
     ...rest.map((html, index) =>
-      index === rest.length - 1 ? message(html, singlePlain ?? htmlToPlain(html), keyboard, paged !== null) : message(html, htmlToPlain(html)),
+      index === rest.length - 1 ? message(linked(html), singlePlain ?? plainText(html), keyboard, paged !== null) : message(linked(html), plainText(html)),
     ),
   ];
   return { messages, withheld: false };
@@ -233,9 +236,10 @@ function checkedPieces(pieces: readonly string[], rule: (piece: string) => strin
   });
 }
 
-/** Model HTML with the link rule applied, cut to Telegram's limit, and each part checked again after the cut. */
+/** Model HTML with the link rule applied, cut to Telegram's limit, and each part checked again after the cut. The hosts of vouched addresses are left as written. */
 function filteredParts(html: string, links: LinkPolicy): string[] {
-  return checkedPieces(splitHtml(filterLinks(html, links)), (part) => filterLinks(part, links), (part) => splitHtml(part), visibleLength);
+  const rule = (part: string): string => filterLinks(part, links, 'asWritten');
+  return checkedPieces(splitHtml(rule(html)), rule, (part) => splitHtml(part), visibleLength);
 }
 
 /** Plain text of a whole one-message answer, from the model's own text. */

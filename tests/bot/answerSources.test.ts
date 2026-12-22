@@ -1,0 +1,402 @@
+import type Anthropic from '@anthropic-ai/sdk';
+import { afterAll, afterEach, describe, expect, it } from 'vitest';
+import type { AccessRegister } from '../../src/accessRegister';
+import { KnowledgeIndex } from '../../src/knowledge/index';
+import type { Store } from '../../src/store/types';
+import { startWebServer, type WebServer } from '../../src/web/server';
+import { send } from '../helpers/answerPageWeb';
+import { ask, PAGES, post, signed, TOKEN } from '../helpers/chatWeb';
+import { message, text, tool, tools } from '../helpers/fakeModel';
+import { knowledgePage } from '../helpers/fakeNotion';
+import { createHarness, GROUP_ID, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
+import { BOT_MENTION, groupText, privateText } from '../helpers/telegram';
+
+// The sources of an answer, from the model's marker to the row under the answer, as a person meets them: in Telegram, in
+// the chat of the Mini App after a reload, and on the page of a long answer.
+
+const MEMBERS = -1001000000400;
+const register: AccessRegister = {
+  on: true,
+  groups: [
+    { key: 'superheroes', chatId: GROUP_ID, country: 'DE', kind: 'exec' },
+    { key: 'de-members', chatId: MEMBERS, country: 'DE', kind: 'members' },
+  ],
+  exec: [TG.amina.id, TG.bek.id],
+  brief: [],
+  mail: new Map(),
+  owner: TG.amina.id,
+  members: { dailyRequests: 20, maxAnswerTokens: 2000 },
+};
+
+const GUIDE = 'https://uzsu.notion.site/page-open';
+const GUIDE_EXEC = 'https://www.notion.so/page-open';
+const FEES = 'https://uzsu.notion.site/page-fees';
+const pages = [
+  knowledgePage({ id: 'page-open', title: 'Member guide', text: 'Sign in at the portal.', publicUrl: GUIDE }),
+  knowledgePage({ id: 'page-fees', title: 'Fees', text: 'Sign in costs nothing.', publicUrl: FEES }),
+];
+
+let server: WebServer | null = null;
+let index: KnowledgeIndex;
+
+afterEach(async () => {
+  await server?.close();
+  server = null;
+});
+afterAll(async () => {
+  if (usingPrisma()) await testPrisma().$disconnect();
+});
+
+/** Publishes the pages with these ids to members, and no other. */
+function publish(...ids: string[]): void {
+  index.applyListing('DE', pages.map(({ id, publicUrl }) => ({ id, publicUrl: ids.includes(id) ? publicUrl : null })));
+}
+
+/** The bot with two published knowledge pages and web search, and its web server, wired as in `main`. */
+async function start(pageStore: (store: Store) => Store = (store) => store): Promise<{ h: Harness; port: number }> {
+  index = new KnowledgeIndex(['DE']);
+  index.load(pages);
+  publish('page-open', 'page-fees');
+  const h = await createHarness({ register, notion: true, knowledgeIndex: index, webSearchDailyPerUser: 50, pages: PAGES });
+  h.tg.setStatus(MEMBERS, TG.member.id, 'member');
+  const deps = h.app.answerDeps;
+  server = await startWebServer({
+    port: 0,
+    logger: h.logger,
+    calendar: null,
+    pages: { store: pageStore(h.rawStore), access: h.app.access, reads: deps.memory, memberVisible: deps.memberVisible!, botToken: TOKEN, now: () => h.now.value },
+    chat: { answer: { ...deps, botUsername: () => h.app.bot.botInfo.username }, delivery: h.app.delivery, botToken: TOKEN, now: () => h.now.value },
+  });
+  return { h, port: server.port };
+}
+
+interface Row {
+  role: string;
+  markdown: string;
+  pageId?: string;
+  sources?: { title: string; url: string }[];
+}
+
+/** The last answer of the person's chat as the Mini App reads it when it is opened again. */
+async function reloaded(h: Harness, port: number, userId: number): Promise<Row> {
+  const { rows } = JSON.parse((await post(port, 'history', { initData: signed(h, userId) })).body) as { rows: Row[] };
+  return rows.filter((row) => row.role === 'rais').at(-1)!;
+}
+
+async function openedPage(h: Harness, port: number, userId: number, pageId: string): Promise<{ status: number; markdown?: string; sources?: Row['sources'] }> {
+  const res = await send(port, 'POST', `/api/answers/${pageId}`, JSON.stringify({ initData: signed(h, userId) }), { 'content-type': 'application/json' });
+  return { status: res.status, ...(JSON.parse(res.body) as { markdown?: string; sources?: Row['sources'] }) };
+}
+
+const live = (body: string): { markdown: string; sources?: Row['sources'] } => (JSON.parse(body) as { answer: { markdown: string; sources?: Row['sources'] } }).answer;
+const shownButtons = (h: Harness, chatId: number) => h.tg.latestShown(chatId).buttons;
+const lastHtml = (h: Harness, chatId: number): string => String(h.tg.messagesTo(chatId).at(-1)!.payload.text);
+
+/** A web search that found these addresses, each titled by its place in the list, and stopped for the host to continue. */
+function searched(...urls: string[]): Anthropic.Message {
+  return message(
+    [
+      { type: 'server_tool_use', id: 'srvtoolu_1', name: 'web_search', input: { query: 'weather' }, caller: { type: 'direct' } },
+      {
+        type: 'web_search_tool_result',
+        tool_use_id: 'srvtoolu_1',
+        caller: { type: 'direct' },
+        content: urls.map((url, i) => ({ type: 'web_search_result', url, title: `Result ${i + 1}`, page_age: null, encrypted_content: 'opaque' })),
+      },
+    ],
+    'pause_turn',
+  );
+}
+
+const readGuide = tool('get_knowledge_page', { id: 'page-open' });
+const readBoth = tools({ name: 'get_knowledge_page', input: { id: 'page-open' } }, { name: 'get_knowledge_page', input: { id: 'page-fees' } });
+/** An answer long enough for a page of its own. */
+const LONG = `Sign in at the portal.\n---details---\n${Array.from({ length: 60 }, (_, i) => `- Step ${i}: a line that keeps the details long`).join('\n')}`;
+const YR = 'https://www.yr.no/en/forecast/berlin';
+
+describe('sources kept with an answer', () => {
+  it('are still under a web answer after a reload', async () => {
+    const { h, port } = await start();
+    h.model.script(readGuide, text('Sign in at the portal.\n---sources: page-open---'));
+
+    expect(live((await ask(port, signed(h, TG.member.id), 'how do I sign in?')).body).sources).toEqual([{ title: 'Member guide', url: GUIDE }]);
+    expect((await reloaded(h, port, TG.member.id)).sources).toEqual([{ title: 'Member guide', url: GUIDE }]);
+  });
+
+  it('show the title of the page under an answer first given in Telegram', async () => {
+    const { h, port } = await start();
+    h.model.script(readGuide, text('Sign in at the portal.\n---sources: page-open---'));
+    await h.send(privateText(TG.member, 'how do I sign in?'));
+
+    expect(shownButtons(h, TG.member.id)).toEqual([{ text: 'Member guide', url: GUIDE }]);
+    expect(await reloaded(h, port, TG.member.id)).toMatchObject({ markdown: 'Sign in at the portal.', sources: [{ title: 'Member guide', url: GUIDE }] });
+  });
+
+  it('disappear for a member once the page is closed to members, and only that page', async () => {
+    const { h, port } = await start();
+    h.model.script(readBoth, text('It is free.\n---sources: page-open, page-fees---'));
+    await ask(port, signed(h, TG.member.id), 'what does it cost?');
+    expect((await reloaded(h, port, TG.member.id)).sources).toEqual([{ title: 'Member guide', url: GUIDE }, { title: 'Fees', url: FEES }]);
+
+    publish('page-open');
+
+    expect((await reloaded(h, port, TG.member.id)).sources).toEqual([{ title: 'Member guide', url: GUIDE }]);
+    publish();
+    expect(await reloaded(h, port, TG.member.id)).not.toHaveProperty('sources');
+  });
+
+  it('stay for an exec when the page is closed to members', async () => {
+    const { h, port } = await start();
+    h.model.script(readGuide, text('Sign in at the portal.\n---sources: page-open---'));
+    await ask(port, signed(h, TG.amina.id), 'how do I sign in?');
+
+    publish();
+
+    expect((await reloaded(h, port, TG.amina.id)).sources).toEqual([{ title: 'Member guide', url: GUIDE_EXEC }]);
+  });
+
+  it('are not shown live to a member when the page closed while the answer was written', async () => {
+    const { h, port } = await start();
+    h.model.script(readGuide, () => {
+      publish();
+      return text('Sign in at the portal.\n---sources: page-open---');
+    });
+
+    const answer = live((await ask(port, signed(h, TG.member.id), 'how do I sign in?')).body);
+    expect(answer.markdown).toBe('Sign in at the portal.');
+    expect(answer).not.toHaveProperty('sources');
+  });
+
+  it('leave a row written before sources as it was', async () => {
+    const { h, port } = await start();
+    await h.rawStore.recordChatMessage({ chatId: TG.member.id, messageId: 4, threadId: null, senderId: TG.member.id, senderName: 'Member', chatTitle: null, date: h.now.value, text: 'An old question?' });
+    await h.rawStore.recordChatMessage({
+      chatId: TG.member.id,
+      messageId: 5,
+      threadId: null,
+      senderId: null,
+      senderName: 'RaisBobo',
+      chatTitle: null,
+      date: h.now.value,
+      text: 'An old answer.',
+      answer: { replyTo: 4, askerId: TG.member.id, tier: 'member', rank: 'officer', card: false },
+    });
+
+    const row = await reloaded(h, port, TG.member.id);
+    expect(row.markdown).toBe('An old answer.');
+    expect(row).not.toHaveProperty('sources');
+  });
+});
+
+describe('sources on the page of a long answer', () => {
+  /** A long answer of the member, first given in Telegram, and its page id. */
+  async function longAnswer(h: Harness, port: number, userId: number): Promise<string> {
+    h.model.script(readGuide, text(`${LONG}\n---sources: page-open---`));
+    await h.send(privateText(userId === TG.member.id ? TG.member : TG.amina, 'how do I sign in?'));
+    return (await reloaded(h, port, userId)).pageId!;
+  }
+
+  it('are listed, and the marker is not in its text', async () => {
+    const { h, port } = await start();
+    const opened = await openedPage(h, port, TG.member.id, await longAnswer(h, port, TG.member.id));
+
+    expect(opened.sources).toEqual([{ title: 'Member guide', url: GUIDE }]);
+    expect(opened.markdown).toMatch(/keeps the details long$/);
+  });
+
+  it('disappear for a member once the page is closed to members', async () => {
+    const { h, port } = await start();
+    const id = await longAnswer(h, port, TG.member.id);
+    publish();
+
+    const opened = await openedPage(h, port, TG.member.id, id);
+    expect(opened.status).toBe(200);
+    expect(opened).not.toHaveProperty('sources');
+  });
+
+  it('stay for an exec when the page is closed to members', async () => {
+    const { h, port } = await start();
+    const id = await longAnswer(h, port, TG.amina.id);
+    publish();
+
+    expect((await openedPage(h, port, TG.amina.id, id)).sources).toEqual([{ title: 'Member guide', url: GUIDE_EXEC }]);
+  });
+
+  it('cost only themselves when they cannot be read', async () => {
+    const { h, port } = await start((store) =>
+      new Proxy(store, {
+        get: (target, name) => {
+          if (name === 'answerPageSources') return () => Promise.reject(new Error('down'));
+          const value = Reflect.get(target, name) as unknown;
+          return typeof value === 'function' ? (value as (...args: unknown[]) => unknown).bind(target) : value;
+        },
+      }),
+    );
+    const opened = await openedPage(h, port, TG.member.id, await longAnswer(h, port, TG.member.id));
+
+    expect(opened.status).toBe(200);
+    expect(opened.markdown).toMatch(/^Sign in at the portal\./);
+    expect(opened).not.toHaveProperty('sources');
+  });
+
+  it('are not listed on a page posted to a group', async () => {
+    const { h, port } = await start();
+    const id = 'postpostpostpostpost_-';
+    await h.rawStore.createAnswerPage({ id, chatId: TG.member.id, askerId: TG.member.id, threadId: null, requiredTier: 'member', posted: true, question: 'Q', markdown: 'Body', createdAt: h.now.value });
+    await h.rawStore.recordChatMessage({
+      chatId: TG.member.id,
+      messageId: 5,
+      threadId: null,
+      senderId: null,
+      senderName: 'RaisBobo',
+      chatTitle: null,
+      date: h.now.value,
+      text: 'Body',
+      answer: { replyTo: 4, askerId: TG.member.id, tier: 'member', rank: 'member', card: false, pageId: id, sources: [{ title: 'Member guide', url: GUIDE, pageId: 'page-open' }] },
+    });
+
+    const opened = await openedPage(h, port, TG.member.id, id);
+    expect(opened.markdown).toBe('Body');
+    expect(opened).not.toHaveProperty('sources');
+  });
+});
+
+describe('the sources marker', () => {
+  it('lists only the page it names, of two that were read', async () => {
+    const { h } = await start();
+    h.model.script(readBoth, text('It is free.\n---sources: page-fees---'));
+    await h.send(privateText(TG.member, 'what does it cost?'));
+
+    expect(shownButtons(h, TG.member.id)).toEqual([{ text: 'Fees', url: FEES }]);
+  });
+
+  it('lists nothing when it says none', async () => {
+    const { h, port } = await start();
+    h.model.script(readBoth, text('I could not find that.\n---sources: none---'));
+    await h.send(privateText(TG.member, 'who is the treasurer?'));
+
+    expect(shownButtons(h, TG.member.id)).toEqual([]);
+    expect(await reloaded(h, port, TG.member.id)).not.toHaveProperty('sources');
+  });
+
+  it.each([
+    ['missing', ''],
+    ['cut off in its list', '\n---sources: page-fe'],
+    ['cut off in its word', '\n---sour'],
+    ['naming nothing that was read', '\n---sources: page-unknown---'],
+  ])('falls back to the pages read when it is %s', async (_how, marker) => {
+    const { h } = await start();
+    h.model.script(readBoth, text(`It is free.${marker}`));
+    await h.send(privateText(TG.member, 'what does it cost?'));
+
+    expect(h.tg.textsTo(TG.member.id)).toEqual(['It is free.']);
+    expect(shownButtons(h, TG.member.id)).toEqual([{ text: 'Member guide', url: GUIDE }, { text: 'Fees', url: FEES }]);
+  });
+
+  it.each([
+    ['on its own line', '\n---sources: page-open---'],
+    ['at the end of the last sentence', ' ---sources: page-open---'],
+    ['twice', '\n---sources: page-open---\n---sources: page-open---'],
+    ['in bold', '\n**---sources: page-open---**'],
+    ['cut off', '\n---sources: page-open'],
+    ['cut off in its word', '\n---sourc'],
+  ])('is taken off the live text and the stored row %s', async (_how, marker) => {
+    const { h, port } = await start();
+    h.model.script(readGuide, text(`Sign in at the portal.${marker}`));
+
+    expect(live((await ask(port, signed(h, TG.member.id), 'how do I sign in?')).body).markdown).toBe('Sign in at the portal.');
+    expect((await reloaded(h, port, TG.member.id)).markdown).toBe('Sign in at the portal.');
+  });
+});
+
+describe('web results', () => {
+  const urls = [YR, 'https://a.example/1', 'https://b.example/2', 'https://c.example/3'];
+
+  it('are listed, at most 3, under an answer whose text has no link', async () => {
+    const { h, port } = await start();
+    h.model.script(searched(...urls), text(`Cloudy, 4 degrees.\n---sources: ${urls.join(', ')}---`));
+    await ask(port, signed(h, TG.member.id), 'weather in Berlin?');
+
+    expect((await reloaded(h, port, TG.member.id)).sources).toEqual([
+      { title: 'Result 1', url: YR },
+      { title: 'Result 2', url: 'https://a.example/1' },
+      { title: 'Result 3', url: 'https://b.example/2' },
+    ]);
+  });
+
+  it('are not listed under an answer whose text links one', async () => {
+    const { h, port } = await start();
+    h.model.script(searched(...urls), text(`Cloudy ([Yr](${YR})).\n---sources: ${YR}---`));
+
+    const answer = live((await ask(port, signed(h, TG.member.id), 'weather in Berlin?')).body);
+    expect(answer.markdown).toBe(`Cloudy ([Yr](${YR})).`);
+    expect(answer).not.toHaveProperty('sources');
+    expect(await reloaded(h, port, TG.member.id)).not.toHaveProperty('sources');
+  });
+});
+
+describe('a bare host of an address the turn found', () => {
+  it.each([
+    ['yr.no', `<a href="${YR}">yr.no</a>`],
+    ['www.yr.no', `<a href="${YR}">www.yr.no</a>`],
+  ])('is a link in Telegram: %s', async (host, shown) => {
+    const { h } = await start();
+    h.model.script(searched(YR), text(`Cloudy, says ${host}.`));
+    await h.send(privateText(TG.amina, 'weather in Berlin?'));
+
+    expect(lastHtml(h, TG.amina.id)).toBe(`Cloudy, says ${shown}.`);
+  });
+
+  it('is a link in the app', async () => {
+    const { h, port } = await start();
+    h.model.script(searched(YR), text('Cloudy, says yr.no.'));
+
+    expect(live((await ask(port, signed(h, TG.amina.id), 'weather in Berlin?')).body).markdown).toBe(`Cloudy, says [yr.no](${YR}).`);
+  });
+
+  it.each([
+    ['yr.no.evil.com', 'yr[.]no[.]evil[.]com'],
+    ['xyr.no', 'xyr[.]no'],
+    ['sub.yr.no', 'sub[.]yr[.]no'],
+  ])('is not a link when it is another site, in Telegram and in the app: %s', async (host, shown) => {
+    const { h, port } = await start();
+    h.model.script(searched(YR), text(`Cloudy, says ${host} today.`), searched(YR), text(`Cloudy, says ${host} today.`));
+    await h.send(privateText(TG.amina, 'weather in Berlin?'));
+
+    expect(lastHtml(h, TG.amina.id)).toBe(`Cloudy, says ${shown} today.`);
+    expect(live((await ask(port, signed(h, TG.amina.id), 'and now?')).body).markdown).toBe(`Cloudy, says ${shown} today.`);
+  });
+
+  it('is not a link inside code, in Telegram and in the app', async () => {
+    const { h, port } = await start();
+    h.model.script(searched(YR), text('Run `ping yr.no` now.'), searched(YR), text('Run `ping yr.no` now.'));
+    await h.send(privateText(TG.amina, 'how do I check?'));
+
+    expect(lastHtml(h, TG.amina.id)).toBe('Run <code>ping yr[.]no</code> now.');
+    expect(live((await ask(port, signed(h, TG.amina.id), 'and now?')).body).markdown).toBe('Run `ping yr[.]no` now.');
+  });
+
+  it('is stored without its address, in a short Telegram answer', async () => {
+    const { h, port } = await start();
+    h.model.script(searched(YR), text('Cloudy, says yr.no.'));
+    await h.send(privateText(TG.amina, 'weather in Berlin?'));
+
+    expect((await reloaded(h, port, TG.amina.id)).markdown).toBe('Cloudy, says yr[.]no.');
+  });
+
+  it('is stored without its address in every message of a group answer that is split', async () => {
+    const { h } = await start();
+    h.model.script(searched(YR), text(`Says yr.no. ${'word '.repeat(1000)}Again yr.no.`));
+    await h.send(groupText(TG.amina, GROUP_ID, `${BOT_MENTION} weather in Berlin?`));
+
+    const sent = h.tg.messagesTo(GROUP_ID);
+    expect(sent).toHaveLength(2);
+    expect(String(sent[0]!.payload.text)).toContain(`<a href="${YR}">yr.no</a>`);
+    expect(String(sent[1]!.payload.text)).toContain(`<a href="${YR}">yr.no</a>`);
+    const rows = await h.rawStore.chatContext({ chatId: GROUP_ID, threadId: null, since: new Date(0), excludeMessageId: null, limit: 10, includeExecRows: true });
+    const answers = rows.filter((row) => row.bot).map((row) => row.text);
+    expect(answers).toHaveLength(2);
+    expect(answers.join(' ')).not.toContain('https://');
+    expect(answers.join(' ').match(/yr\[\.\]no/g)).toHaveLength(2);
+  });
+});

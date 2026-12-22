@@ -144,7 +144,7 @@ person gets no tier.
 - Model and limits: an officer runs the member path, on `claude-haiku-5-5` at
   effort `low` with the member `maxAnswerTokens`, the member daily request
   cap and the member monthly pool, at most 2 tool rounds (plus one free round when a
-  file is opened, up to 4 model calls, or 5 when a refused Linear write also gets its
+  file is opened, and the last call without tools, up to 5 model calls, or 6 when a refused Linear write also gets its
   free round) and 3 tool calls per round. Web search is not
   offered to an officer.
 - Tools: the member knowledge, memory, reminder, Google file, code question (when configured) and meeting tools
@@ -446,12 +446,21 @@ Answers and Sources, option A). Code: `src/format/`.
 - Links: every model answer passes the link rule of `src/format/links.ts` before it is sent;
   see "Links in answers" below. Cards, reminders and mail summaries use the unasked policy of
   that rule, with no asker and no vouched addresses.
-- Sources: the pages the knowledge tools returned during the answer. Pages opened
-  with `get_knowledge_page` win; with none, the top `search_knowledge` hits; at most
-  three, deduplicated by url. One line under the summary,
-  `📄 <a>Title</a> · 📄 <a>Title</a>`, shown even when the model linked the same
-  page inline. A member only ever gets what the member-scoped tools returned, so
-  no link outside the published pages appears.
+- Sources: the model ends an answer that rests on a knowledge page or a web result with
+  the line `---sources: <ids and addresses>---`, or `---sources: none---`
+  (`SOURCES_RULE`, `src/format/sources.ts`). The line is taken off before anything reads
+  the answer, also doubled, in bold or cut off. The answer lists what it names. Without a
+  readable marker, or when it names nothing the turn was given, the pages opened with
+  `get_knowledge_page` count, with none the top `search_knowledge` hits, and the web
+  results the text cites. At most three, deduplicated by url, as buttons under the
+  Telegram message and as the source row in the Mini App. A web result is listed only
+  when the text shows no link.
+- Sources are stored with the answer's row (`chat_messages.sources`: title, address and
+  Notion page id), apart from the text the model reads back. The chat history and the page
+  of a long answer give them back through `shownSources`, judged at every read: anyone but
+  an exec gets only the pages members may read at that moment. A page posted to a group, a
+  summary and a row from before the column list none. Sources that cannot be read never
+  keep a page from opening.
 - Details: they go out in the same message as the summary, after the sources line,
   inside an expandable quote (`<blockquote expandable>`), so nothing is held in
   memory and no button is needed. A message past Telegram's limit is split and the
@@ -484,6 +493,11 @@ to a person (cards, reminders, mail summaries, alerts).
   tools returned as structured fields (`ToolOutcome.links`), never addresses found in text
   a tool read (a document, a mail body, a search excerpt). A t.me address is never vouched
   for this way; only the Telegram rule above decides it.
+- Bare hosts: a host written alone (`yr.no`) that is the host of a vouched address, `www.`
+  aside, becomes a link to the first such address, in Telegram and in the Mini App. A
+  subdomain or a lookalike is another site and stays inert, as does a host in code. The
+  plain text, sent when Telegram refuses the HTML and stored for the model to read back,
+  shows the host inert and without the address.
 - Every other web link is made inert: an `<a href>` is removed and its text kept, with the
   address in parentheses when it was a web link; bare links become plain text with the dots
   and colons inside the address replaced by `[.]` and `[:]` and every `@` by `[@]`.
@@ -873,7 +887,9 @@ Every tier (exec, member, linked and unlinked officer) has one tool, `summarize_
 from its stored messages and saved facts. The code is `src/summaries/scope.ts` (the one
 access rule), `src/summaries/summaryAccess.ts` (its fresh evidence, for delivery and for
 summary pages), `src/summaries/chatSummaries.ts` (target, roles, material) and
-`askSummary` in `src/assistant.ts`.
+`askSummary` in `src/assistant.ts`. The summary is written in the language of the request,
+which goes to the model in a `request` block after the material, whatever language the
+chat is in.
 
 - Naming a chat: the group key from the register, its branch and team words (for example
   `DE InfoCom`, or `UK IT`), or its stored chat title. Each step matches across all
@@ -946,16 +962,21 @@ summary pages), `src/summaries/chatSummaries.ts` (target, roles, material) and
   be written. It is a cap: an answer costs what it writes, and only the spend guard's
   hold taken while the call runs grows with it. The model client waits up to 180 seconds
   for a reply.
-- Thinking is left at the model default (adaptive). No prefill, no forced
-  `tool_choice`, no `temperature`/`top_p`/`top_k`.
+- Thinking is left at the model default (adaptive). No prefill, no
+  `temperature`/`top_p`/`top_k`, and no `tool_choice` except `none` on the last call of a
+  turn past its tool rounds.
 - The system prompt and tool list are byte-stable across requests (no dates,
   ids or names inside them) with `cache_control` on the last system block.
   Today's date and the asker's name go in a short user-side preamble.
-- At most 6 tool rounds per user message; past that, one fixed line.
+- At most 6 tool rounds per user message. Past that the asked tools are not run and the
+  model gets one last call, with the same tools and `tool_choice` `none`, to answer from
+  what it has: at most 8 model calls, besides the free rounds. It counts against the budget
+  and the hourly limit like any call. The fixed line is sent only when that call asks for
+  tools again or pauses.
 - Member calls (the member tier): always `claude-haiku-5-5` at effort `low`,
   never the strong model. `max_tokens` is the register's `maxAnswerTokens`
   (default 600, at most 600). At most 2 tool rounds, plus one free round when a
-  file is opened, so up to 4 model calls for one counted request. Once per turn, a
+  file is opened, and the last call above, so up to 5 model calls for one counted request. Once per turn, a
   round with an `open_chat_file` call that attaches a file is not counted. An open that
   attaches no file (a ref no search returned, a file already attached) counts like any
   other round; asked for after the last round, it still runs, once, and is not counted.
