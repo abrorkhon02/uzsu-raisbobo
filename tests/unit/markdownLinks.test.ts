@@ -252,9 +252,9 @@ describe('the page reads the links the rule wrote', () => {
     (ALLOWED.has(href) || /^https:\/\/linear\.app[/?#]/.test(href)) && ruled.includes(`](${href})`) && !/evil\.example|:\/\//.test(label);
 
   /** In parts, so that no single test comes near its time limit on a slow machine. */
-  it.each([0, 10000, 20000, 30000])('links only allowed addresses, whole and under an honest label, on 10000 generated texts from %i', (from) => {
-    const shown = texts.slice(from, from + 10000).map((given) => ({ given, ...page(given) }));
-    expect(shown).toHaveLength(10000);
+  it.each([0, 5000, 10000, 15000, 20000, 25000, 30000, 35000])('links only allowed addresses, whole and under an honest label, on 5000 generated texts from %i', (from) => {
+    const shown = texts.slice(from, from + 5000).map((given) => ({ given, ...page(given) }));
+    expect(shown).toHaveLength(5000);
     const wrongLinks = shown.flatMap(({ given, links }) => links.filter(([label, href]) => !right(rule(given), label, href)).map((link) => ({ given, link })));
     expect(wrongLinks.slice(0, 3)).toEqual([]);
     expect(shown.filter(({ links }) => links.length > 0).length).toBeGreaterThan(1250);

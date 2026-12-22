@@ -324,6 +324,8 @@ async function runTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: Path,
     if (!leftBehind(facts)) throw error;
     deps.logger.error({ event: 'web_turn_failed_after_change', err: error }, 'a step failed after the turn left something behind');
   }
+  // Telegram is asked anew, which the memory goes by when it stores the answer. Access really lost ends without a word.
+  if ((await deps.access.tier(userId, { fresh: true })).kind === 'none') return { kind: 'refused' };
   // The final answer of a turn that left something behind and cannot go on: a retry gets it again and runs nothing twice.
   const markdown = endTurn({ kind: 'fixed', text: '', ...afterChange('failed') }, facts)?.text ?? '';
   const at = clock();
@@ -360,7 +362,8 @@ async function concludeTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: 
     if (!(await followUpStillHolds(deps, userId, rank, followUp))) return { kind: 'refused' };
     await recordQuestion();
   } else if (!(await stillAllowed(deps, userId, path))) {
-    await store.deleteChatMessage(userId, questionId);
+    // A question whose turn left something behind stays, or the answer that says so would be hidden with it.
+    if (!leftBehind(facts)) await store.deleteChatMessage(userId, questionId);
     return { kind: 'refused' };
   }
 

@@ -1810,6 +1810,8 @@ describe('a send whose turn set a reminder and then could not end', () => {
     const again = await sendOnce(started);
 
     expect([answered(first), answered(again)]).toEqual([[200, DONE], [200, DONE]]);
+    const { rows } = JSON.parse((await post(started.port, 'history', { initData: signed(h, EXEC.id) })).body) as { rows: Array<{ role: string; markdown: string }> };
+    expect(rows.map((row) => [row.role, row.markdown])).toEqual([['user', 'remind me on Friday about receipts'], ['rais', DONE]]);
     expect(await reminders(h)).toEqual(['Receipts']);
   });
 
