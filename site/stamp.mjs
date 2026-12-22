@@ -45,6 +45,7 @@ const SYNC_JS = 'chat/assets/sync.js';
 const FOLD_JS = 'chat/assets/fold.js';
 const CONVERSATIONS_JS = 'chat/assets/conversations.js';
 const MENU_JS = 'chat/assets/menu.js';
+const LAYERS_JS = 'chat/assets/layers.js';
 const THREAD_JS = 'chat/assets/thread.js';
 const CHAT_CSS = 'chat/assets/chat.css';
 const COMMON = 'chat/assets/common.js';
@@ -62,6 +63,7 @@ const leaves = {
   'rais-avatar.png': hash(readFileSync(path.join(root, AVATAR))),
   'common.js': hash(read(COMMON)),
   'sync.js': hash(read(SYNC_JS)),
+  'layers.js': hash(read(LAYERS_JS)),
 };
 const filesJs = stamped(read(FILES_JS), leaves);
 const attachJs = stamped(read(ATTACH_JS), { 'files.js': hash(filesJs) });

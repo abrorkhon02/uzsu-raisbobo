@@ -2,7 +2,7 @@
 // a thread, and the one Undo after a delete. It draws what the store holds; showing a conversation is chat.js's work.
 
 import { icon } from './common.js?v=4c3843422647';
-import { isUsed, titleFor, whenLabel } from './conversations.js?v=53f916124e0f';
+import { isUsed, titleFor, whenLabel } from './conversations.js?v=d76c6421c434';
 import { mount } from './markdown.js?v=00a5a3f0bd25';
 
 const SEARCH_ABOVE = 8;
@@ -34,11 +34,11 @@ const glyph = (name, size, width) => mount(document, icon(name, size, width));
  * for the view `home` names, `fresh` opens an empty chat and `notify` writes a passing line above the composer.
  * `avatar` is Rais's picture.
  */
-export function navigation({ root, store, webApp, avatar, ctx, reduced, current, show, showThread, back, home, fresh, notify, opened, reread, listChanged, above, closeAbove, recording }) {
+export function navigation({ root, store, avatar, ctx, reduced, current, show, showThread, back, home, fresh, notify, opened, reread, listChanged, say, holdPage, syncBack }) {
   const byId = (id) => document.getElementById(id);
-  const parts = { menubtn: byId('menubtn'), who: byId('who'), chattl: byId('chattl'), newchat: byId('newchat'), thdots: byId('thdots'), renok: byId('renok'), scrim: byId('navscrim'), drawer: byId('drawer'), popslot: byId('navpop'), toastslot: byId('toastw'), stage: byId('stage'), composer: byId('composer'), text: byId('text'), announce: byId('announce') };
+  const parts = { menubtn: byId('menubtn'), who: byId('who'), chattl: byId('chattl'), newchat: byId('newchat'), thdots: byId('thdots'), renok: byId('renok'), scrim: byId('navscrim'), drawer: byId('drawer'), popslot: byId('navpop'), toastslot: byId('toastw'), stage: byId('stage'), composer: byId('composer'), text: byId('text') };
   if (Object.values(parts).includes(null)) return null;
-  const { menubtn, who, chattl, newchat, thdots, renok, scrim, drawer, popslot, toastslot, stage, composer, text, announce } = parts;
+  const { menubtn, who, chattl, newchat, thdots, renok, scrim, drawer, popslot, toastslot, stage, composer, text } = parts;
 
   let open = false;
   /** Counts the openings and closings: a close that another one followed hides nothing. */
@@ -60,6 +60,8 @@ export function navigation({ root, store, webApp, avatar, ctx, reduced, current,
   let printedTitle = '';
   let printedList = '';
   let hadRows = false;
+  /** Conversations seen with nothing new in them, so that a reply is told once, when it comes. */
+  const wasRead = new WeakSet();
 
   const entryAt = (key) => store.all().find((entry) => entry.key === key);
   const find = (within, nav, key) => [...within.querySelectorAll(`[data-nav="${nav}"]`)].find((node) => key === undefined || node.dataset.key === key) ?? null;
@@ -104,16 +106,6 @@ export function navigation({ root, store, webApp, avatar, ctx, reduced, current,
     settle();
     void animate(scrim, [from.scrim, { opacity: 1 }], 240);
     void animate(drawer, [from.drawer, { transform: 'none', opacity: 1 }], 280);
-  };
-
-  /** Telegram's Back button stands while there is something to close, or a thread to leave. */
-  const syncBack = () => {
-    try {
-      if (open || pop !== null || renaming !== null || toast !== null || above() || current().kind === 'thread') webApp?.BackButton?.show?.();
-      else webApp?.BackButton?.hide?.();
-    } catch {
-      // Older clients lack the calls; Escape and the scrim close it there.
-    }
   };
 
   const renameField = (entry) => make('input', { class: 'rin', maxlength: 60, 'aria-label': entry.kind === 'thread' ? 'Thread name' : 'Chat name', 'data-key': entry.key, value: titleFor(entry), enterkeyhint: 'done' });
@@ -184,11 +176,12 @@ export function navigation({ root, store, webApp, avatar, ctx, reduced, current,
         'button',
         { class: 'row', type: 'button', title, 'aria-current': on ? 'page' : undefined, 'data-nav': 'open', 'data-key': entry.key },
         thread ? glyph('thread', 18) : null,
+        thread ? make('span', { class: 'vh' }, 'Thread: ') : null,
         make('span', { class: 'rt' }, title),
         entry.unread ? make('span', { class: 'nd', role: 'img', 'aria-label': 'New reply' }) : null,
         make('span', { class: 'rm2' }, whenLabel(entry.at, ctx())),
       ),
-      entry.id === null ? null : make('button', { class: 'rowx', type: 'button', 'aria-label': `Rename or delete ${title}`, 'aria-haspopup': 'menu', 'data-nav': 'rowmenu', 'data-key': entry.key }, glyph('dots', 20)),
+      entry.id === null ? null : make('button', { class: 'rowx', type: 'button', 'aria-label': `Rename or delete ${thread ? 'Thread: ' : ''}${title}`, 'aria-haspopup': 'menu', 'data-nav': 'rowmenu', 'data-key': entry.key }, glyph('dots', 20)),
     );
   };
 
@@ -342,7 +335,6 @@ export function navigation({ root, store, webApp, avatar, ctx, reduced, current,
     popslot.replaceChildren();
     if (renaming?.where === 'menu') renaming = null;
     menubtn.setAttribute('aria-expanded', 'false');
-    stage.inert = composer.inert = false;
     draw();
     if (refocus) focus(menubtn);
     syncBack();
@@ -390,11 +382,12 @@ export function navigation({ root, store, webApp, avatar, ctx, reduced, current,
     draw();
   };
 
+  /** Back on the button the rename was asked at. */
   const cancelRename = () => {
     const { entry, where } = renaming;
     renaming = null;
     draw();
-    focus(where === 'title' ? titleButton(entry) : find(drawer, 'open', entry.key));
+    focus(anchorOf({ entry, where: where === 'title' ? 'title' : 'row' }));
   };
 
   /** One place on screen, the top edge of the composer, whether or not the menu is open. */
@@ -433,8 +426,7 @@ export function navigation({ root, store, webApp, avatar, ctx, reduced, current,
       if (!node.contains(event.relatedTarget)) freeToast('focus');
     });
     toastslot.replaceChildren(node);
-    // A region that is there before its words is read out; one put in with them may not be.
-    announce.textContent = toast.words;
+    if (toast.quiet !== true) say(toast.words);
     void animate(node, [{ opacity: 0, transform: 'translateY(8px)' }, { opacity: 1, transform: 'none' }], 200);
   };
 
@@ -499,15 +491,22 @@ export function navigation({ root, store, webApp, avatar, ctx, reduced, current,
     else listChanged();
     const mine = {
       words: entry.kind === 'thread' ? 'Thread deleted' : gone.taken.length > 1 ? 'Chat and threads deleted' : 'Chat deleted',
-      undo: async () => {
+      // Read out once the server has it, so that a delete it refuses is not first told as done.
+      quiet: true,
+      undo: async (keyboard) => {
         const back = gone.undo();
         listChanged();
         draw();
+        // With the keyboard the focus goes to what came back: its row in the menu, or else its title button.
+        const toRow = keyboard && open ? find(drawer, 'open', entry.key) : null;
+        focus(toRow);
         if (await back) {
           // Back into what was open, unless the reader has gone elsewhere since. A read refused on the way is done again.
           const at = current();
           if (inside && !here.removed && at === rest) show(here);
           else if (goes.includes(at) && at.chat.state.phase === 'failed') void at.chat.load();
+          if (keyboard && toRow === null && goes.includes(current()) && [menubtn, document.body].includes(document.activeElement)) focus(titleButton(current()));
+          say('Restored');
           return;
         }
         if (goes.includes(current())) show(rest ?? store.main);
@@ -515,32 +514,35 @@ export function navigation({ root, store, webApp, avatar, ctx, reduced, current,
         setToast(mine);
         notify(UNDO_FAILED);
         draw();
-        // The toast back on screen reads itself out again, so the failure is said after it.
-        announce.textContent = UNDO_FAILED;
       },
     };
     // The row or title the delete was asked at is gone, so there is nothing to go back to.
     offer(mine, keyboard);
-    if (await gone.done) return;
+    if (await gone.done) {
+      if (toast === mine) say(mine.words);
+      return;
+    }
     if (toast === mine) setToast(null);
-    notify(DELETE_FAILED);
-    // The screen reader line still holds the toast's words.
-    announce.textContent = DELETE_FAILED;
     listChanged();
+    // The reader goes back to what stayed, unless they have gone elsewhere since.
+    const returns = inside && current() === rest && !here.removed;
+    if (returns) show(here);
     draw();
+    if (returns) focus(open ? find(drawer, 'open', here.key) : titleButton(here));
+    notify(DELETE_FAILED);
     // A delete whose reply was lost may have happened.
     reread();
   };
 
-  const undo = () => {
+  const undo = (keyboard) => {
     const mine = toast;
     if (mine === null) return;
     // Taken back, so nothing is committed.
     window.clearTimeout(toastTimer);
     toast = null;
-    void mine.undo();
     draw();
     focus(open ? find(drawer, 'main') : menubtn);
+    void mine.undo(keyboard);
   };
 
   const dismiss = (keyboard) => {
@@ -558,10 +560,12 @@ export function navigation({ root, store, webApp, avatar, ctx, reduced, current,
     if (open) drawDrawer();
     drawToast();
     syncBack();
-    // While the menu is open the rest of the page takes neither taps nor focus.
-    for (const node of [menubtn, who, chattl, newchat, thdots, renok]) node.inert = open;
-    // The list and the composer belong to the chat, which closes them for its own sheet; `closeMenu` gives them back.
-    if (open) stage.inert = composer.inert = true;
+    holdPage();
+    for (const entry of store.all()) {
+      if (entry.removed) continue;
+      if (!entry.unread) wasRead.add(entry);
+      else if (wasRead.delete(entry)) say(`New reply in ${entry.main ? 'RaisBobo' : titleFor(entry)}`);
+    }
   }
 
   const leaveForAnother = () => {
@@ -600,7 +604,7 @@ export function navigation({ root, store, webApp, avatar, ctx, reduced, current,
     } else if (nav === 'rename' && pop !== null) startRename();
     else if (nav === 'delete' && pop !== null) void destroy(keyboard);
     else if (nav === 'save') void saveRename();
-    else if (nav === 'undo') undo();
+    else if (nav === 'undo') undo(keyboard);
     else if (nav === 'dismiss') dismiss(keyboard);
     else if (nav === 'clear') {
       query = '';
@@ -731,13 +735,6 @@ export function navigation({ root, store, webApp, avatar, ctx, reduced, current,
         event.stopPropagation();
       };
       const typing = event.target instanceof Element && event.target.classList.contains('rin');
-      if (event.key === 'Escape' && (open || pop !== null || renaming !== null)) {
-        taken();
-        if (pop !== null) closePop(true);
-        else if (renaming !== null) cancelRename();
-        else void closeMenu();
-        return;
-      }
       if (event.key === 'Enter' && typing && !event.isComposing) {
         taken();
         void saveRename();
@@ -751,34 +748,10 @@ export function navigation({ root, store, webApp, avatar, ctx, reduced, current,
         focus(items[next]);
         return;
       }
-      if (event.key !== 'Tab') return;
-      if (pop !== null) return closePop(true);
-      if (!open) return;
-      // Focus goes round inside the menu.
-      const stops = [...drawer.querySelectorAll('button, input')];
-      const toasted = [...toastslot.querySelectorAll('button')];
-      const all = [...stops, ...toasted];
-      const at = all.indexOf(document.activeElement);
-      taken();
-      focus(all[(at + (event.shiftKey ? -1 : 1) + all.length) % all.length]);
+      if (event.key === 'Tab' && pop !== null) closePop(true);
     },
     true,
   );
-  try {
-    // One press closes one thing, the topmost first; only then does it leave the thread.
-    webApp?.BackButton?.onClick?.(() => {
-      // Leaving would drop a recording unasked; its own buttons send or discard it.
-      if (recording()) return;
-      if (pop !== null) closePop(true);
-      else if (renaming !== null) cancelRename();
-      else if (closeAbove()) return;
-      else if (toast !== null) dismiss(false);
-      else if (open) void closeMenu();
-      else if (current().kind === 'thread') back();
-    });
-  } catch {
-    // Older clients lack the call.
-  }
 
   toastslot.addEventListener('focusin', (event) => {
     if (event.relatedTarget && !toastslot.contains(event.relatedTarget)) cameFrom = event.relatedTarget;
@@ -788,5 +761,18 @@ export function navigation({ root, store, webApp, avatar, ctx, reduced, current,
     new globalThis.ResizeObserver(keepInView).observe(drawer);
   }
 
-  return { draw, isOpen: () => open, offer, settle: endOffer };
+  return {
+    draw,
+    offer,
+    settle: endOffer,
+    /** The menu's controls in order while it is open, else null. */
+    stops: () => (open ? [...drawer.querySelectorAll('button, input'), ...toastslot.querySelectorAll('button')] : null),
+    /** What can be open here, for the one list of the steps back. */
+    layers: {
+      popover: { open: () => pop !== null, close: () => closePop(true) },
+      rename: { open: () => renaming !== null, close: cancelRename },
+      toast: { open: () => toast !== null, close: (byKey) => dismiss(byKey) },
+      drawer: { open: () => open, close: () => void closeMenu() },
+    },
+  };
 }

@@ -596,6 +596,11 @@ p.note{position:absolute;z-index:6;left:0;right:0;bottom:100%;margin-inline:auto
   .ai.rv .w,.ai.rv .rb{animation:none}
   .pick{transition:none}
   .pick.on{animation:pickFade .12s linear both;transform:none}
+  @media (hover:hover) and (pointer:fine){
+    /* The same beat and fade as with motion, in place */
+    .ai>.pick.auto{transform:none;transition:opacity .14s ease-out .25s,visibility 0s linear .39s}
+    .ai:hover>.pick.auto,.ai:focus-within>.pick.auto{transition-delay:0s}
+  }
   .moremenu,.qpop,.rxp,.rxp.below{animation:popFade .12s linear both}
   .qpop.leaving,.rxp.leaving{animation:popFade .12s linear reverse both}
   .rxp.still{animation:none}

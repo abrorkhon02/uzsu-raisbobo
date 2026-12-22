@@ -7,12 +7,13 @@ import { link, mount as mountTree, parseInline, readBlocks, takeSources, textOf 
 import { DRAFT_KEY, MAX_MESSAGE_ID, MAX_QUOTE_CHARS, MAX_TEXT_CHARS, MIN_MESSAGE_ID, PAGE_ID, STARTED_KEY, sessionStore, takeFollowUp } from './handoff.js?v=3732c1d73aec';
 import { bubbleFiles, fileRecord, goesAlong, HEIC, paintProgress, refusalLine, refusalOf, splitStored, uploadLine } from './files.js?v=a51a1658e522';
 import { longTexts } from './fold.js?v=5fe9abe2e44e';
-import { attachMenu, trayDrawing } from './attach.js?v=109283f3cbbb';
-import { chatCalls, conversationStore } from './conversations.js?v=53f916124e0f';
-import { threadViews } from './thread.js?v=7de9d1f41208';
-import { DELETE_FAILED, navigation } from './menu.js?v=e87aa5b9a403';
+import { attachMenu, trayDrawing } from './attach.js?v=a1d3bd677980';
+import { chatCalls, conversationStore } from './conversations.js?v=d76c6421c434';
+import { threadViews } from './thread.js?v=ef0c996c9085';
+import { announcer, backSteps, pageHold } from './layers.js?v=0c31afa6e647';
+import { DELETE_FAILED, navigation } from './menu.js?v=441a147bf8a5';
 import { asksElsewhere, byAge, mergeRows, printed, watchChanges } from './sync.js?v=614a4d6f7f8a';
-import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=967311102858';
+import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=a9c07502c854';
 
 export { DRAFT_KEY, FOLLOWUP_KEY, FROM_CHAT_KEY, MAX_QUOTE_CHARS, STARTED_KEY, markFromChat, takeFollowUp } from './handoff.js?v=3732c1d73aec';
 export { icon } from './common.js?v=4c3843422647';
@@ -40,6 +41,8 @@ const POST_REFUSED_NOTE = 'You can’t post this answer there.';
 const POST_FAILED_NOTE = 'Couldn’t post. Try again.';
 const POST_PARTIAL_NOTE = 'Posted in part.';
 const ANSWERED = 'Rais answered';
+const LOADING = 'Loading chat';
+const SEND_FAILED = 'Couldn’t send. Try again.';
 const CARD_NOTE = 'Rais sent the answer to your Telegram chat.';
 const FILES_GONE_NOTE = 'Add your files again.';
 const THREAD_FILES_NOTE = 'Files go in a chat, not in a thread.';
@@ -1310,7 +1313,7 @@ function failedBlock(row, state) {
 const THINKING = () =>
   el(
     'div',
-    { class: 'ai think', role: 'status', 'aria-label': 'Rais is thinking' },
+    { class: 'ai think', role: 'group', 'aria-label': 'Rais is thinking' },
     el('img', { class: 'av', src: AVATAR_SRC, width: '28', height: '28', alt: '' }),
     el('span', { class: 'td', 'aria-hidden': 'true' }, el('i'), el('i'), el('i')),
     el('span', { class: 'tw' }),
@@ -1392,7 +1395,7 @@ function sheetTree(sheet) {
   const footer = el(
     'div',
     { class: 'sh-f' },
-    sheet.error ? el('p', { class: 'sh-msg', role: 'alert' }, icon('alert', 16), postError(sheet.error)) : el('p', { class: 'sh-msg' }),
+    sheet.error ? el('p', { class: 'sh-msg' }, icon('alert', 16), postError(sheet.error)) : el('p', { class: 'sh-msg' }),
     el(
       'button',
       { class: busy ? 'primary busy' : 'primary', type: 'button', 'data-action': 'post', ...(busy ? { disabled: '', 'aria-busy': 'true' } : sheet.chosen === null ? { disabled: '' } : {}) },
@@ -1470,7 +1473,7 @@ export function view(full, ctx, { thread = false, started = () => false } = {}) 
       el('div', { class: 'skb u', 'aria-hidden': 'true' }),
       el('div', { class: 'skb a', 'aria-hidden': 'true' }),
       el('div', { class: 'skb u s', 'aria-hidden': 'true' }),
-      el('span', { class: 'vh', role: 'status' }, 'Loading chat'),
+      el('span', { class: 'vh' }, LOADING),
     ];
   } else if (state.phase === 'ready' && state.rows.length === 0 && state.pending === null && !thread) {
     className = 'msgs empty';
@@ -1757,6 +1760,12 @@ function boot() {
   const HEADER = 72;
   const CLEAR = HEADER + 12;
 
+  const say = announcer(announce);
+  /** The chat whose loading has been told. */
+  let toldLoading = null;
+  /** Set once the layers and the menu are made; a draw before that has nothing to bring in line. */
+  let syncBack = null;
+  let holdPage = null;
   let noteTimer = 0;
   let noteLeaveTimer = 0;
   let noteLeaving = false;
@@ -1909,6 +1918,7 @@ function boot() {
       chat.closeMenu();
       chat.closePicker();
     },
+    changed: () => syncBack?.(),
   });
   /** The chat a recording was made in, which is where it goes. */
   let recordingFor = null;
@@ -1928,8 +1938,15 @@ function boot() {
     },
     started: () => player.stop(),
     refused: (line) => chat.voiceNote(line),
-    announce: (line) => {
-      announce.textContent = line;
+    announce: say,
+    // While a recording is held, closing the Mini App asks first.
+    holding: (on) => {
+      try {
+        if (on) webApp?.enableClosingConfirmation?.();
+        else webApp?.disableClosingConfirmation?.();
+      } catch {
+        // Older clients lack the calls.
+      }
     },
     hold: () => {
       recordingFor = chat;
@@ -1988,6 +2005,7 @@ function boot() {
       slowTimer = window.setTimeout(() => {
         root.classList.add('slow');
         writeSlowText();
+        say(SLOW_THINKING_TEXT);
       }, SLOW_THINKING_MS);
     } else if (root.classList.contains('slow')) writeSlowText();
   };
@@ -2352,6 +2370,7 @@ function boot() {
     const kind = screen.note.kind;
     note.className = `note${kind === 'ok' ? ' ok' : ''}`;
     note.replaceChildren(...build(screen.note.nodes));
+    say(state.note.text);
     note.style.animation = 'none';
     void note.offsetWidth;
     note.style.animation = '';
@@ -2675,8 +2694,7 @@ function boot() {
     if (screen.sheet !== null) mountSheet(screen);
     else if (sheetOpen) closeSheetDom();
     const modal = screen.sheet !== null;
-    stage.inert = modal;
-    composer.inert = modal;
+    holdPage?.();
 
     syncNote(state, screen);
     syncReply(state, screen);
@@ -2735,7 +2753,17 @@ function boot() {
       syncSend();
       location.assign(`${DETAILS_PATH}${location.hash}`);
     }
-    if (state.answered > announced) announce.textContent = ANSWERED;
+    // One line for one event: what happened, in the words for it.
+    if (state.phase !== 'loading') toldLoading = null;
+    else if (!inThread && toldLoading !== chat) {
+      toldLoading = chat;
+      say(LOADING);
+    }
+    // A failure that comes with a note is told by the note.
+    if (was !== null && was.pending !== null && state.pending === null && state.failed !== null && state.note === null) say(SEND_FAILED);
+    const postFailed = state.sheet?.error ?? false;
+    if (postFailed !== false && postFailed !== (was?.sheet?.error ?? false)) say(postError(postFailed));
+    if (state.answered > announced) say(ANSWERED);
     announced = state.answered;
 
     if (modal) {
@@ -2902,8 +2930,8 @@ function boot() {
     made.onUpload((type, value) => {
       if (item !== entry) return;
       if (type === 'progress') paintProgress(root, value);
-      else if (type === 'start') announce.textContent = value.length === 1 ? `Uploading ${value[0].name}` : `Uploading ${value.length} files`;
-      else announce.textContent = 'Upload finished';
+      else if (type === 'start') say(value.length === 1 ? `Uploading ${value[0].name}` : `Uploading ${value.length} files`);
+      else say('Upload finished');
     });
     return made;
   };
@@ -3006,36 +3034,64 @@ function boot() {
     void threads.back();
     refreshList();
   };
-  /** Whether something of the chat stands above its list: the sources, a message's More menu or its reactions. */
-  const above = () => chat.state.sheet !== null || chat.state.menu !== null || chat.state.picker !== null;
-  /** Closes what stands above the list, the topmost first; false when nothing does. */
-  const closeAbove = () => {
-    if (chat.state.sheet !== null) {
-      chat.closeSheet();
-      return true;
-    }
-    if (chat.state.menu !== null) {
-      const id = String(chat.state.menu);
-      const active = document.activeElement;
-      const inMenu = active instanceof Element && (active.closest('.moremenu') !== null || active.dataset?.action === 'more');
-      chat.closeMenu();
-      if (inMenu || document.activeElement === document.body) focusTrigger(id);
-      return true;
-    }
-    if (chat.state.picker !== null) {
-      const id = String(chat.state.picker.id);
-      const active = document.activeElement;
-      const inPicker = active instanceof Element && (active.closest('.rxp') !== null || active.dataset?.action === 'react');
-      chat.closePicker();
-      if (inPicker || document.activeElement === document.body) focusReact(id);
-      return true;
-    }
-    if (selPop === null) return false;
-    clearSelPop();
-    document.getSelection()?.removeAllRanges();
-    return true;
+  /** A line above the composer that is told again when it was there already. */
+  const notify = (line) => {
+    chat.clearNote();
+    chat.notify(line);
   };
-  menu = navigation({ root, store, webApp, avatar: AVATAR_SRC, ctx, reduced, current: () => entry, show: visit, showThread, back, home: threads.home, fresh, notify: (line) => chat.notify(line), opened: refreshList, reread: refreshList, listChanged: redrawLines, above, closeAbove, recording: () => recorder.active() });
+  menu = navigation({ root, store, avatar: AVATAR_SRC, ctx, reduced, current: () => entry, show: visit, showThread, back, home: threads.home, fresh, notify, opened: refreshList, reread: refreshList, listChanged: redrawLines, say, holdPage: () => holdPage?.(), syncBack: () => syncBack?.() });
+
+  holdPage = pageHold({
+    sheet: () => (chat.state.sheet === null ? null : [...(layer.querySelector('.sheet')?.querySelectorAll('button, [tabindex="0"]') ?? [])].filter((node) => !node.disabled)),
+    menu: () => menu?.stops() ?? null,
+    behindBoth: [root.querySelector('.hdr'), stage, composer],
+    behindSheet: ['drawer', 'navpop', 'toastw'].map((id) => document.getElementById(id)),
+  });
+
+  /** A message's More menu closes and gives the focus back to its button. */
+  const closeMore = () => {
+    const id = String(chat.state.menu);
+    const active = document.activeElement;
+    const inMenu = active instanceof Element && (active.closest('.moremenu') !== null || active.dataset?.action === 'more');
+    chat.closeMenu();
+    if (inMenu || document.activeElement === document.body) focusTrigger(id);
+  };
+  const closeReactions = () => {
+    const id = String(chat.state.picker.id);
+    const active = document.activeElement;
+    const inPicker = active instanceof Element && (active.closest('.rxp') !== null || active.dataset?.action === 'react');
+    chat.closePicker();
+    if (inPicker || document.activeElement === document.body) focusReact(id);
+  };
+  /** Everything that can be open, the topmost first: Escape and Telegram's Back take one step each. */
+  syncBack = backSteps({
+    webApp,
+    layers: [
+      {
+        open: plusMenu.isOpen,
+        close: () => {
+          plusMenu.close();
+          add.focus({ preventScroll: true });
+        },
+      },
+      ...(menu === null ? [] : [menu.layers.popover, menu.layers.rename]),
+      { open: () => chat.state.sheet !== null, close: () => chat.closeSheet() },
+      { open: () => chat.state.menu !== null, close: closeMore },
+      { open: () => chat.state.picker !== null, close: closeReactions },
+      {
+        quiet: true,
+        open: () => selPop !== null,
+        close: () => {
+          clearSelPop();
+          document.getSelection()?.removeAllRanges();
+        },
+      },
+      ...(menu === null ? [] : [menu.layers.toast, menu.layers.drawer]),
+      // A recording is not left: its own buttons send or discard it.
+      { quiet: true, open: () => recorder.active() },
+      { open: () => entry.kind === 'thread', close: back },
+    ],
+  });
   menu?.draw();
 
   // Files arrive from the menu's pickers, a paste or a drop.
@@ -3166,9 +3222,11 @@ function boot() {
     };
     const offer = {
       words: row.role === 'user' ? (threaded ? 'Message and thread deleted' : 'Message deleted') : threaded ? 'Answer and thread deleted' : 'Answer deleted',
-      undo: () => {
+      undo: (keyboard) => {
         release();
         restore();
+        if (keyboard) focusTrigger(String(row.id));
+        say('Restored');
       },
       async commit(keepalive) {
         const done = await taken.commit(keepalive);
@@ -3176,8 +3234,7 @@ function boot() {
         if (done || !leaving) release();
         if (!done) {
           restore();
-          chat.notify(DELETE_FAILED);
-          announce.textContent = DELETE_FAILED;
+          notify(DELETE_FAILED);
           return;
         }
         for (const item of under) store.forget(item);
@@ -3350,14 +3407,6 @@ function boot() {
       event.preventDefault();
       player.seek(event.target.dataset.id, event.key === 'ArrowRight' ? 1 : -1);
       return;
-    }
-    if (event.key === 'Escape') {
-      if (closeAbove()) return;
-      // Only with nothing open above the chat does Escape drop the recording.
-      if (recorder.active()) {
-        recorder.cancel();
-        return;
-      }
     }
     // Tab moves focus after this event, so where it went is read once it has landed.
     if (event.key === 'Tab' && chat.state.menu !== null) window.setTimeout(closeMenuLeftBehind, 0);
