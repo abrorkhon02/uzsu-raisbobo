@@ -304,7 +304,9 @@ export function sameReply(one: ChatReplyRef | undefined, two: ChatReplyRef | und
  * The turn answers it instead of storing a second one. Read under the turn lock, so no turn of the web chat still works
  * on it. A question from Telegram is stored before its turn has the lock and may still wait for it, so it is never taken.
  */
-async function standingQuestion({ memory }: Pick<AnswerTurnDeps, 'memory'>, input: AnswerTurnInput): Promise<{ id: number; at: Date } | undefined> {
+async function standingQuestion({ memory, store }: Pick<AnswerTurnDeps, 'memory' | 'store'>, input: AnswerTurnInput): Promise<{ id: number; at: Date } | undefined> {
+  // Two photos with one caption, or two recordings with the same words, are two questions.
+  if ((input.files ?? []).length > 0 || input.voice === true) return undefined;
   const reply = storedReplyOf(input);
   // A quote the row may not hold cannot be compared.
   if (reply?.quote !== input.reply?.quote) return undefined;
@@ -312,6 +314,8 @@ async function standingQuestion({ memory }: Pick<AnswerTurnDeps, 'memory'>, inpu
   if (row === undefined || row.bot || row.card || row.messageId >= 0 || row.senderId !== input.userId) return undefined;
   // A question Rais only reacted to has its answer.
   if (row.reaction !== undefined || row.text !== questionText(input) || !sameReply(row.reply, reply)) return undefined;
+  // The card a separate chat asked for stands in the main chat.
+  if (await store.chatMessageAnswered(input.userId, row.messageId)) return undefined;
   return { id: row.messageId, at: row.date };
 }
 

@@ -973,6 +973,10 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     return Promise.resolve(id);
   }
 
+  chatMessageAnswered(chatId: number, messageId: number): Promise<boolean> {
+    return Promise.resolve([...this.chatAnswers].some(([key, answer]) => key.startsWith(`${chatId}:`) && key !== `${chatId}:${messageId}` && answer.replyTo === messageId));
+  }
+
   deleteChatMessage(chatId: number, conversationId: ConversationId, messageId: number): Promise<boolean> {
     if (this.chatRow(chatId, conversationId, messageId) === undefined) return Promise.resolve(false);
     return Promise.resolve(this.retitled(rowConversation(chatId, conversationId), () => this.dropRow(`${chatId}:${messageId}`)));

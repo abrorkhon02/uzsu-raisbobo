@@ -49,6 +49,8 @@ export const BOAT_ROW = 900_005;
 export const REFUSED = [403, { state: 'not_available' }];
 export const REMOVED = [410, { state: 'removed' }];
 export const BUSY = [503, { state: 'busy' }];
+/** Busy because the person has three questions running already. */
+export const CROWDED = [503, { state: 'busy', reason: 'crowded' }];
 
 let server: Started | null = null;
 

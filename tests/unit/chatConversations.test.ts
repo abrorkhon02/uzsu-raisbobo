@@ -601,6 +601,7 @@ describe('what the browser keeps', () => {
     await goTo(page, 'Budget');
     await ask(page, 'And the fees?');
     await page.type(field(page), 'typed and not sent');
+    expect([...storage]).toEqual([['rais.open', '{"conversation":"c1"}']]);
     await goToMain(page);
 
     expect([...storage.values()]).toEqual([]);
@@ -615,12 +616,12 @@ describe('what the browser keeps', () => {
     await goTo(before, 'Budget');
     await ask(before, 'And the fees?');
     expect(before.navigations).toEqual(['/app/details#tgWebAppData=TEST']);
-    expect(JSON.parse([...storage.values()][0]!)).toEqual({ text: 'And the fees?', reply: null, pageId: null, conversation: 'c1' });
+    expect(JSON.parse(storage.get('rais.draft')!)).toEqual({ text: 'And the fees?', reply: null, pageId: null, conversation: 'c1' });
 
     const after = await open(server, { storage });
 
     expect([header(after), field(after).value]).toEqual(['Budget', 'And the fees?']);
-    expect([...storage.values()]).toEqual([]);
+    expect([...storage]).toEqual([['rais.open', '{"conversation":"c1"}']]);
   });
 });
 

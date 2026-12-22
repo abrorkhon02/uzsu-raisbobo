@@ -7,7 +7,7 @@ import { text, tool } from '../helpers/fakeModel';
 import { GROUP_ID, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
 import type { MemoryStore } from '../helpers/memoryStore';
 import { privateText } from '../helpers/telegram';
-import { MEMBERS, AMINA, BEK, MEMBER, TRIP, BOAT, BEKS, GONE, UNKNOWN, PAGE_ID, DAY, MAIN_ROW, TRIP_ROW, BOAT_ROW, REFUSED, REMOVED, BUSY, failLookups, register, start, outcome, call, ask, type Answered, answered, started, textsIn, raw, uploaded, speak, heard, exchange, seed, remove, conversations, conversation, page, given, slow, open, long } from '../helpers/webConversations';
+import { MEMBERS, AMINA, BEK, MEMBER, TRIP, BOAT, BEKS, GONE, UNKNOWN, PAGE_ID, DAY, MAIN_ROW, TRIP_ROW, BOAT_ROW, REFUSED, REMOVED, BUSY, CROWDED, failLookups, register, start, outcome, call, ask, type Answered, answered, started, textsIn, raw, uploaded, speak, heard, exchange, seed, remove, conversations, conversation, page, given, slow, open, long } from '../helpers/webConversations';
 
 // The separate conversations of the web chat, over its HTTP routes: which one a call reaches, how one is started, what a
 // thread reads, and two of them at once.
@@ -473,7 +473,7 @@ describe('two questions of one person at once', () => {
       const s = await start({ register: four });
       const { sent, finish } = await three(s);
       const fourth = (): Promise<Raw> => ask(s, 'and this?', { new: 'chat', clientId: 'client-0004' }, MEMBER);
-      expect(outcome(await fourth())).toEqual(BUSY);
+      expect(outcome(await fourth())).toEqual(CROWDED);
       expect(s.h.model.requests).toHaveLength(3);
       expect(await conversations(s.h)).toBe(2);
       finish();
@@ -487,7 +487,7 @@ describe('two questions of one person at once', () => {
       const { sent, finish } = await three(s);
       const waits = ask(s, 'and this?', { clientId: 'client-0004' }, MEMBER);
       // Sent after it and refused: the one before has passed the same check while all three were still running.
-      expect(outcome(await ask(s, 'and that?', { new: 'chat', clientId: 'client-0005' }, MEMBER))).toEqual(BUSY);
+      expect(outcome(await ask(s, 'and that?', { new: 'chat', clientId: 'client-0005' }, MEMBER))).toEqual(CROWDED);
       finish();
       await Promise.all(sent);
       expect(answered(await waits).answer?.markdown).toBe('Fourth.');
@@ -509,7 +509,7 @@ describe('two questions of one person at once', () => {
       s.h.model.script(step, step, step);
       const sent = [{ conversation: BOAT }, { new: 'chat' }, { new: 'chat' }].map((body, index) => ask(s, `question ${index}`, { ...body, clientId: `running-${index}` }));
       await vi.waitFor(() => expect(s.h.model.requests).toHaveLength(3));
-      expect(outcome(await speak(s, { 'x-conversation': TRIP }))).toEqual(BUSY);
+      expect(outcome(await speak(s, { 'x-conversation': TRIP }))).toEqual(CROWDED);
       expect(transcribe).not.toHaveBeenCalled();
       finish();
       await Promise.all(sent);
@@ -523,7 +523,7 @@ describe('two questions of one person at once', () => {
       const telegram = s.h.send(privateText(TG.amina, 'and here?'));
       const sent = [TRIP, BOAT].map((id) => ask(s, 'how?', { conversation: id, clientId: `running-${id.slice(0, 4)}` }));
       await vi.waitFor(() => expect(s.h.model.requests).toHaveLength(3));
-      expect(outcome(await ask(s, 'and this?', { new: 'chat' }))).toEqual(BUSY);
+      expect(outcome(await ask(s, 'and this?', { new: 'chat' }))).toEqual(CROWDED);
       finish();
       await Promise.all([telegram, ...sent]);
     });

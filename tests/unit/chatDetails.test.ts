@@ -121,7 +121,7 @@ describe('chat and the details form', () => {
     await back.click(back.byId('go'));
 
     expect(sent(back)).toEqual([{ new: 'thread', text: 'What does the second point mean?', pageId: PAGE }]);
-    expect([...storage.keys()]).toEqual([]);
+    expect([...storage]).toEqual([['rais.open', JSON.stringify({ conversation: 'new', thread: { pageId: PAGE } })]]);
   });
 
   it('leaves the kept follow-up to the composer when a suggestion is tapped', async () => {

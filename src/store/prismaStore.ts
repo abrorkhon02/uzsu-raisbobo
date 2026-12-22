@@ -1042,6 +1042,12 @@ export class PrismaStore extends PrismaReminderStore implements Store {
     return rows[0]?.id ?? null;
   }
 
+  async chatMessageAnswered(chatId: number, messageId: number): Promise<boolean> {
+    const rows = await this.prisma.$queryRaw<unknown[]>`
+      SELECT 1 FROM "chat_messages" WHERE "chat_id" = ${BigInt(chatId)} AND "reply_to" = ${messageId} AND "message_id" <> ${messageId} LIMIT 1`;
+    return rows.length > 0;
+  }
+
   async deleteChatMessage(chatId: number, conversationId: ConversationId, messageId: number): Promise<boolean> {
     const removal = (db: Prisma.TransactionClient): Promise<number> => db.$executeRaw`
       DELETE FROM "chat_messages" WHERE "chat_id" = ${BigInt(chatId)} AND "message_id" = ${messageId} AND ${inConversation(chatId, conversationId)}`;

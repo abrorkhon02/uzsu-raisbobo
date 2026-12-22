@@ -1163,6 +1163,8 @@ export interface Store extends ReminderStore {
    * thread belongs to. Null for an answer of the main chat, one of another person, and one whose conversation is deleted.
    */
   answerPageChat(userId: number, pageId: string): Promise<string | null>;
+  /** Whether a stored answer or card replies to this message, in whichever conversation of the chat it stands. */
+  chatMessageAnswered(chatId: number, messageId: number): Promise<boolean>;
   /** True when a row was deleted. A conversation whose first question it was takes its title from the next one, unless the person chose it. */
   deleteChatMessage(chatId: number, conversationId: ConversationId, messageId: number): Promise<boolean>;
   /** Sets the one reaction of a stored message, or removes it with null; the revision stays. True when the row exists. */
