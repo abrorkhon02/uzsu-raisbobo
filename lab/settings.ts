@@ -9,7 +9,7 @@ export class LabRefused extends Error {
   override readonly name = 'LabRefused';
 }
 
-const REAL_SETTING = /^(BOT_TOKEN|ALERT_TELEGRAM_ID|VERIFY_|CALENDAR_|CODE_|(LINEAR|NOTION|GOOGLE|GITHUB|MAIL)_)/i;
+const REAL_SETTING = /^(BOT_TOKEN$|ALERT_TELEGRAM_ID$|DATABASE_URL$|(MEMBER_)?GROUP_CHAT_ID$|VERIFY_|CALENDAR_|CODE_|(LINEAR|NOTION|GOOGLE|GITHUB|MAIL)_)/i;
 
 const LOCAL_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]']);
 /** What the process itself needs; everything else is dropped from the environment before the app is loaded. */

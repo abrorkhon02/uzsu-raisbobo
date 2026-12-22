@@ -159,6 +159,10 @@ export class LabTelegram {
 
   // What people do
 
+  get botUsername(): string {
+    return this.options.bot.username;
+  }
+
   account(id: number): LabAccount {
     const found = this.accounts.get(id);
     if (found === undefined) throw new Error('nobody in the lab has this id');

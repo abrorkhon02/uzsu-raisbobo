@@ -19,7 +19,8 @@ import { startWebServer } from '../src/web/server';
 import { FakeGoogle, testSettings } from '../tests/helpers/fakeGoogle';
 import { limitedModel, limitedTranscriber } from './budget';
 import { openEmptyDatabase } from './database';
-import { networkGuarded } from './network';
+import { startFront } from './front';
+import { allowLocalPort, networkGuarded } from './network';
 import { startLabPage } from './page';
 import { scriptedModel, scriptedTranscriber } from './scripted';
 import { LabRefused, type LabSettings } from './settings';
@@ -52,8 +53,8 @@ export async function startLab(settings: LabSettings, logger: Logger): Promise<L
   const prisma = await openEmptyDatabase(settings.databaseUrl);
   const store = new PrismaStore(prisma);
   const recordedMicroUsd = async (): Promise<number> => (await store.costSince(now, 'exec')) + (await store.costSince(now, 'member'));
-  const model: ModelClient =
-    settings.anthropicKey === null ? scriptedModel : limitedModel(anthropicModelClient(settings.anthropicKey), { limitUsd: settings.limitUsd, recordedMicroUsd });
+  const paid = settings.anthropicKey === null ? null : limitedModel(anthropicModelClient(settings.anthropicKey), { limitUsd: settings.limitUsd, recordedMicroUsd });
+  const model: ModelClient = paid ?? scriptedModel;
   const transcriber: Transcriber =
     settings.speechKey === null ? scriptedTranscriber : elevenLabsTranscriber(settings.speechKey, { keyterms: buildKeyterms(LAB_PEOPLE.map((person) => person.name)), logger });
 
@@ -130,15 +131,24 @@ export async function startLab(settings: LabSettings, logger: Logger): Promise<L
 
   const web = await app.details.servedBy(() =>
     startWebServer({
-      port: settings.appPort,
+      port: 0,
       logger,
       calendar: app.calendar,
       pages: { store, access: app.access, reads: app.answerDeps.memory, botToken: LAB_TOKEN },
       chat: { answer: { ...app.answerDeps, botUsername: () => app.bot.botInfo.username }, delivery: app.delivery, botToken: LAB_TOKEN },
     }),
   );
-  if (web === null) throw new LabRefused('appPort is taken');
-  const page = await startLabPage({ port: settings.labPort, appAddress: `http://127.0.0.1:${web.port}`, token: LAB_TOKEN });
+  if (web === null) throw new LabRefused('the app has no server');
+  allowLocalPort(web.port);
+  const page = await startLabPage({
+    port: settings.labPort,
+    appAddress: `http://${appHost}`,
+    token: LAB_TOKEN,
+    telegram,
+    // A scripted run books invented usage; it costs nothing.
+    cost: async () => ({ spentUsd: paid === null ? 0 : (await paid.spentMicroUsd()) / 1_000_000, limitUsd: settings.limitUsd, scripted: settings.scripted }),
+  });
+  const front = await startFront({ port: settings.appPort, appPort: web.port, labAddress: `http://127.0.0.1:${page.port}` });
 
   const timers = [
     scheduleEvery(logger, 'sweep', SWEEP_MS, () => app.sweep(), { runNow: true }),
@@ -160,7 +170,8 @@ export async function startLab(settings: LabSettings, logger: Logger): Promise<L
     telegram,
     stop: async () => {
       for (const stop of timers) stop();
-      await Promise.all([page.close(), web.close()]);
+      await Promise.all([page.close(), front.close()]);
+      await web.close();
       await app.shutdown();
       await Promise.allSettled([polling, roles]);
       await telegram.close();

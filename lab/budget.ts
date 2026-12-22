@@ -11,28 +11,35 @@ export class LabLimitReached extends Error {
   }
 }
 
+export interface LimitedModel extends ModelClient {
+  /** What the run has cost so far. */
+  spentMicroUsd: () => Promise<number>;
+}
+
 /**
  * Stops model calls at the limit of the run. A call is made only when what usage_records holds since the start, plus
  * the most every call in flight and this one can cost, stays within it. Responses are also counted here, so a call
  * whose usage never reached the table still counts.
  */
-export function limitedModel(inner: ModelClient, options: { limitUsd: number; recordedMicroUsd: () => Promise<number> }): ModelClient {
+export function limitedModel(inner: ModelClient, options: { limitUsd: number; recordedMicroUsd: () => Promise<number> }): LimitedModel {
   const limit = Math.round(options.limitUsd * 1_000_000);
   let held = 0;
   let answered = 0;
   return {
+    spentMicroUsd: async () => Math.max(await options.recordedMicroUsd(), answered),
     async createMessage(params) {
       const most = maxRequestCostMicroUsd(params) + fileAllowance(params);
+      const recorded = await options.recordedMicroUsd();
+      // Checked and held in one step, so of two calls at the same moment the first one gets what is left.
+      if (Math.max(recorded, answered) + held + most > limit) throw new LabLimitReached();
       held += most;
       try {
-        const spent = Math.max(await options.recordedMicroUsd(), answered);
-        if (spent + held > limit) throw new LabLimitReached();
         const response = await inner.createMessage(params);
         answered += usageCost(params.model, response.usage, response.usage.server_tool_use?.web_search_requests ?? 0).costMicroUsd;
         return response;
       } catch (error) {
         // A call cut off without an HTTP answer may still be billed, so its whole hold counts as spent.
-        if (!(error instanceof LabLimitReached) && typeof (error as { status?: unknown }).status !== 'number') answered += most;
+        if (typeof (error as { status?: unknown }).status !== 'number') answered += most;
         throw error;
       } finally {
         held -= most;

@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Telegram in the lab</title>
+<style>
+:root { color-scheme: light dark; font: 15px/1.4 system-ui, sans-serif; --line: color-mix(in srgb, currentColor 15%, transparent); --in: light-dark(#fff, #212121); --out: light-dark(#e3f5d8, #2b4a63); --bg: light-dark(#dfe6ea, #101418); --link: light-dark(#1467b3, #7cb8f0); }
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; height: 100dvh; display: grid; grid-template: auto minmax(0, 1fr) auto / 16rem minmax(0, 1fr); }
+header { grid-column: 1 / -1; display: flex; gap: .75rem; align-items: center; padding: .5rem .75rem; border-bottom: 1px solid var(--line); }
+header select { flex: 0 1 22rem; min-width: 0; }
+header a { margin-left: auto; white-space: nowrap; }
+a { color: var(--link); }
+nav { grid-row: 2 / 4; overflow: auto; border-right: 1px solid var(--line); }
+button, select, textarea { font: inherit; color: inherit; }
+button, select { min-height: 2.25rem; }
+nav button { display: block; width: 100%; min-height: 2.75rem; padding: .5rem .75rem; text-align: left; border: 0; background: none; }
+nav button[aria-current=true] { background: color-mix(in srgb, currentColor 12%, transparent); font-weight: 600; }
+nav button.topic { padding-left: 1.75rem; }
+main { overflow: auto; padding: .75rem; background: var(--bg); display: flex; flex-direction: column; gap: .5rem; }
+article { max-width: min(34rem, 88%); align-self: flex-start; }
+article.mine { align-self: flex-end; }
+.bubble { background: var(--in); border-radius: .9rem; padding: .5rem .75rem; overflow-wrap: anywhere; }
+.mine .bubble { background: var(--out); }
+.words { white-space: pre-wrap; }
+.words pre { overflow: auto; margin: .25rem 0; }
+.words blockquote, .quote { margin: .25rem 0; padding: .25rem .6rem; border-radius: .5rem; background: color-mix(in srgb, currentColor 8%, transparent); }
+.quote { font-size: .85rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.who { font-weight: 600; font-size: .85rem; }
+.when, .from { font-size: .75rem; opacity: .75; }
+.bubble img { display: block; max-width: 100%; max-height: 18rem; border-radius: .5rem; }
+.keys { display: grid; gap: .25rem; margin-top: .25rem; }
+.keys div { display: flex; gap: .25rem; }
+.keys button, .keys a { flex: 1; min-height: 2.5rem; padding: .45rem .5rem; text-align: center; text-decoration: none; border: 0; border-radius: .6rem; background: color-mix(in srgb, currentColor 14%, var(--in)); color: inherit; }
+.tools { display: flex; gap: .25rem; }
+.tools button { border: 0; background: none; font-size: .8rem; opacity: .8; padding: 0 .4rem; min-height: 1.75rem; }
+form { display: grid; gap: .5rem; padding: .5rem .75rem; border-top: 1px solid var(--line); }
+form .row { display: flex; gap: .5rem; align-items: end; }
+form label { white-space: nowrap; }
+#file { flex: 1; width: 0; min-width: 0; }
+textarea { flex: 1; min-width: 0; resize: vertical; padding: .4rem .6rem; }
+#context { display: flex; justify-content: space-between; gap: .5rem; align-items: center; }
+#notice { position: fixed; inset: auto 1rem 5rem; margin: auto; width: fit-content; max-width: 30rem; padding: .6rem 1rem; border-radius: .6rem; background: #222; color: #fff; }
+@media (max-width: 40rem) {
+  body { grid-template: auto auto minmax(0, 1fr) auto / minmax(0, 1fr); }
+  nav { grid-row: auto; display: flex; border-right: 0; border-bottom: 1px solid var(--line); }
+  nav button, nav button.topic { width: auto; flex: none; padding: .5rem .75rem; }
+}
+</style>
+<script type="module" src="/telegram.js"></script>
+</head>
+<body>
+<header><select id="person" aria-label="Person"></select><a id="app" target="_blank" rel="noopener">Open the app</a></header>
+<nav id="chats" aria-label="Chats"></nav>
+<main id="messages" aria-label="Messages"></main>
+<form id="write">
+  <div id="context" hidden><span id="context-text"></span><button type="button" id="context-clear">Cancel</button></div>
+  <div class="row"><textarea id="text" rows="2" aria-label="Message"></textarea><button type="submit">Send</button></div>
+  <div class="row"><input id="file" type="file" aria-label="File, photo or voice"><label><input id="voice" type="checkbox"> Voice message</label></div>
+</form>
+<p id="notice" role="status" hidden></p>
+</body>
+</html>

@@ -20,6 +20,17 @@ export default tseslint.config(
     },
   },
   {
+    files: ['lab/site/*.js'],
+    extends: [tseslint.configs.disableTypeChecked],
+    languageOptions: {
+      sourceType: 'module',
+      parserOptions: { projectService: false },
+      globals: Object.fromEntries(
+        ['document', 'window', 'location', 'sessionStorage', 'fetch', 'URLSearchParams', 'btoa', 'setTimeout', 'clearTimeout', 'matchMedia', 'addEventListener', 'innerHeight'].map((name) => [name, 'readonly']),
+      ),
+    },
+  },
+  {
     files: ['site/**/*.js', 'site/**/*.mjs'],
     extends: [tseslint.configs.disableTypeChecked],
     languageOptions: {

@@ -1,4 +1,5 @@
 import type Anthropic from '@anthropic-ai/sdk';
+import { CHECK_FIRST } from '../src/model/unchecked';
 import type { ModelClient } from '../src/model/client';
 import type { Transcriber } from '../src/model/transcribe';
 import { STRUCTURE_ROLES_TOOL } from '../src/structure/roles';
@@ -47,9 +48,12 @@ function blocksOf(message: Anthropic.MessageParam | undefined): readonly Anthrop
   return typeof message.content === 'string' ? [{ type: 'text', text: message.content }] : message.content;
 }
 
-/** The words of the person: the last text of the last message they sent. */
+const lastText = (message: Anthropic.MessageParam | undefined): string => blocksOf(message).findLast((block) => block.type === 'text')?.text ?? '';
+
+/** The words of the person: the last text of the last message they sent. An answer the app sent back is given again. */
 function questionOf(params: Params): string {
-  return blocksOf(params.messages.at(-1)).findLast((block) => block.type === 'text')?.text ?? '';
+  const last = lastText(params.messages.at(-1));
+  return last === CHECK_FIRST ? lastText(params.messages.at(-3)) : last;
 }
 
 function answer(params: Params): Anthropic.Message {
