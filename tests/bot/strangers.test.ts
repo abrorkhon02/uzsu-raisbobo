@@ -38,6 +38,15 @@ const harness = (over: Partial<AccessRegister> = {}): Promise<Harness> => create
 const sent = (h: Harness, userId: number) => h.tg.messagesTo(userId).map((call) => [call.payload.text, call.payload.reply_markup]);
 const stranger = TG.stranger;
 
+/** Runs `act` as the greeting asks Telegram about the person: the gate and the chat memory ask as well, in no fixed order. */
+function beforeGreetingAsks(h: Harness, act: () => void): void {
+  const ask = h.app.access.provenTier.bind(h.app.access);
+  vi.spyOn(h.app.access, 'provenTier').mockImplementationOnce((...args) => {
+    act();
+    return ask(...args);
+  });
+}
+
 describe('a stranger writing in private', () => {
   it('gets the greeting with the join button, once', async () => {
     const h = await harness();
@@ -182,8 +191,7 @@ describe('a stranger whom a record or a slow call concerns', () => {
 
   it('is not waited for after a 429 on a lookup of the greeting', async () => {
     const h = await harness();
-    // The record is read after the gate and before the greeting asks Telegram.
-    h.onStore('findRegisterPersonByContact', () => h.tg.rateLimitNext('getChatMember', 1));
+    beforeGreetingAsks(h, () => h.tg.rateLimitNext('getChatMember', 1));
 
     await h.send(privateText(stranger, 'hi'));
 
@@ -228,8 +236,7 @@ describe('who is never greeted as a stranger', () => {
 
   it('someone Telegram cannot be asked about, who is checked again after a minute and not sooner', async () => {
     const h = await harness();
-    // The two lookups of the gate and the first of the greeting.
-    for (let n = 0; n < 3; n += 1) h.tg.failNext('getChatMember', 500, 'Internal Server Error');
+    beforeGreetingAsks(h, () => h.tg.failNext('getChatMember', 500, 'Internal Server Error'));
 
     await h.send(privateText(stranger, 'hi'));
     expect(h.tg.visibleCalls()).toEqual([]);
