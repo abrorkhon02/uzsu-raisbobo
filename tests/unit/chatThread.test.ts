@@ -169,7 +169,7 @@ async function rowMenu(page: Page, title: string): Promise<void> {
 const chooseRow = async (page: Page, title: string): Promise<void> => {
   await page.click(page.byId('menubtn'));
   const rows = page.byId('drawer').querySelectorAll('.trow');
-  await page.click(page.find('[data-nav="open"]', rows.find((item) => item.querySelector('.rt')?.textContent === title)!));
+  await page.click(page.find('[data-nav="open"]', rows.find((item) => item.querySelector('.rt')?.textContent === title)));
 };
 
 describe('a thread as a view in its chat', () => {
