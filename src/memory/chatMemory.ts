@@ -8,8 +8,9 @@ import { normalizeName, type People } from '../people';
 import type { AnswerRank, ChatContextRow, ChatMessageRecord, ChatRowCursor, SavedFact, Store } from '../store/types';
 import { STATUS_ASK_RETENTION_DAYS } from '../statusRoundRules';
 import { truncate } from '../text';
-import { FILE_MARKER_PATTERN, MEMORY_DAYS, MEMORY_MS, OLDER_MESSAGES, RECENT_MAX_CHARS, RECENT_MESSAGES, WINDOW_DAYS, WINDOW_MAX_CHARS, WINDOW_MS } from './constants';
+import { BOT_LABEL, BOT_NAME, FILE_MARKER_PATTERN, MEMORY_DAYS, MEMORY_MS, OLDER_MESSAGES, RECENT_MAX_CHARS, RECENT_MESSAGES, WINDOW_DAYS, WINDOW_MAX_CHARS, WINDOW_MS } from './constants';
 import { MemoryAccess, type AccessCheck, type MemoryAsker, type ReadScope } from './memoryAccess';
+import { summaryEvidence } from '../summaries/summaryAccess';
 
 export { MEMORY_DAYS, MEMORY_MS, OLDER_MESSAGES, RECENT_MAX_CHARS, RECENT_MESSAGES, WINDOW_DAYS, WINDOW_MAX_CHARS, WINDOW_MS };
 
@@ -36,10 +37,7 @@ export const DEEP_MAX_CHARS = 400_000;
 const DEEP_ROWS = 10_000;
 /** Marks a confirmation card among the bot's lines of an exchange. */
 export const CARD_PREFIX = '[card] ';
-/** The sender name stored with the bot's own rows. */
-export const BOT_NAME = 'RaisBobo';
-/** How the bot's own rows are labelled in a transcript; a person's label never carries "(bot)". */
-export const BOT_LABEL = `${BOT_NAME} (bot)`;
+export { BOT_LABEL, BOT_NAME };
 /** Search terms beyond this many are ignored. */
 const MAX_TERMS = 12;
 
@@ -468,6 +466,11 @@ export class ChatMemory {
   /** Whether the chat is excluded from memory: nothing of it is stored or read. */
   excluded(chatId: number): boolean {
     return this.policy.excluded(chatId);
+  }
+
+  /** `summaryEvidence`: whether this person may summarise every one of these chats right now, on fresh lookups. */
+  async summarisesAll(personId: number, chatIds: readonly number[]): Promise<boolean> {
+    return (await summaryEvidence(this.options, personId, chatIds, new Map()))();
   }
 
   /** `MemoryAccess.readsAll`: whether an answer that drew from these chats may be shown to this person now. */

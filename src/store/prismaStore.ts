@@ -1537,14 +1537,14 @@ export class PrismaStore extends PrismaReminderStore implements Store {
 
   async createAnswerPage(page: AnswerPage): Promise<void> {
     await this.prisma.$executeRaw`
-      INSERT INTO "answer_pages" ("id", "chat_id", "asker_id", "thread_id", "required_tier", "posted", "question", "markdown", "created_at", "source_chat_ids")
+      INSERT INTO "answer_pages" ("id", "chat_id", "asker_id", "thread_id", "required_tier", "posted", "question", "markdown", "created_at", "source_chat_ids", "kind")
       VALUES (${page.id}, ${BigInt(page.chatId)}, ${BigInt(page.askerId)}, ${page.threadId}, ${page.requiredTier}, ${page.posted}, ${page.question}, ${page.markdown}, ${page.createdAt},
-        ${page.sourceChatIds === undefined ? null : page.sourceChatIds.map((id) => BigInt(id))}::bigint[])`;
+        ${page.sourceChatIds === undefined ? null : page.sourceChatIds.map((id) => BigInt(id))}::bigint[], ${page.kind ?? 'answer'})`;
   }
 
   async getAnswerPage(id: string): Promise<AnswerPage | null> {
     const rows = await this.prisma.$queryRaw<AnswerPageRow[]>`
-      SELECT "id", "chat_id", "asker_id", "thread_id", "required_tier", "posted", "question", "markdown", "created_at", "source_chat_ids" FROM "answer_pages" WHERE "id" = ${id}`;
+      SELECT "id", "chat_id", "asker_id", "thread_id", "required_tier", "posted", "question", "markdown", "created_at", "source_chat_ids", "kind" FROM "answer_pages" WHERE "id" = ${id}`;
     const row = rows[0];
     if (row === undefined) return null;
     return {
@@ -1557,6 +1557,7 @@ export class PrismaStore extends PrismaReminderStore implements Store {
       question: row.question,
       markdown: row.markdown,
       createdAt: row.created_at,
+      ...(row.kind === 'summary' ? { kind: 'summary' as const } : {}),
       ...(row.source_chat_ids === null || row.source_chat_ids.length === 0 ? {} : { sourceChatIds: row.source_chat_ids.map(Number) }),
     };
   }
@@ -2174,6 +2175,7 @@ interface AnswerPageRow {
   markdown: string;
   created_at: Date;
   source_chat_ids: bigint[] | null;
+  kind: 'answer' | 'summary';
 }
 
 interface LinkRequestRow {

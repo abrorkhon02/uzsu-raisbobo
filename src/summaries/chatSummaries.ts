@@ -4,8 +4,7 @@
 
 import type { AccessGroup, AccessRegister } from '../accessRegister';
 import { berlinDate, berlinDateTime } from '../clock';
-import { BOT_LABEL } from '../memory/chatMemory';
-import { MEMORY_MS } from '../memory/constants';
+import { BOT_LABEL, MEMORY_MS } from '../memory/constants';
 import { redactEmails } from '../notion/write';
 import type { Store } from '../store/types';
 import { summaryScope, type AskerRole, type SummaryBranch, type SummaryTarget, type SummaryTeam } from './scope';
@@ -143,7 +142,7 @@ export async function resolveSummaryTarget(
  * The asker's roles right now: stored Structure roles of their register entry
  * and global roles matched by Telegram id. Loaded once for a resolution.
  */
-export async function loadSummaryRoles(store: Store, register: AccessRegister, askerId: number): Promise<AskerRole[]> {
+export async function loadSummaryRoles(store: Pick<Store, 'findRegisterPersonByContact' | 'listStructureRoles'>, register: AccessRegister, askerId: number): Promise<AskerRole[]> {
   const person = await store.findRegisterPersonByContact({ telegramId: askerId });
   const roles: AskerRole[] = [];
   if (person !== null) {

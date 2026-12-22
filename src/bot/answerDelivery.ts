@@ -9,7 +9,7 @@ import { logError, type Logger } from '../logger';
 import type { SourceReads } from '../memory/memoryAccess';
 import { pageExpired } from '../pages/answerPages';
 import type { AnswerRank, Store } from '../store/types';
-import { groupSummaryDecision, loadSummaryRoles } from '../summaries/chatSummaries';
+import { summaryEvidence } from '../summaries/summaryAccess';
 import { splitMessage, TELEGRAM_MAX_TEXT, truncate, type Sleep } from '../text';
 import { MAX_RETRY_ATTEMPTS, MAX_RETRY_DELAY_SECONDS, withoutRetry } from './rateLimitRetry';
 
@@ -290,7 +290,7 @@ export class AnswerDelivery {
       case 'summary': {
         // Scope and standing are read concurrently; the decision is taken once both have settled.
         const [scope, standing] = await Promise.all([
-          this.summaryEvidence(audience, lookups),
+          summaryEvidence(this.deps, audience.askerId, audience.targetIds, lookups),
           this.standing(audience.askerId, audience.originId, audience.rank, lookups),
         ]);
         return (now) => standing(now) && scope();
@@ -321,7 +321,7 @@ export class AnswerDelivery {
 
   /** Whether a summary's scope holds now, on fresh evidence; for a caller that holds the asker's standing itself. */
   async summaryAllowed(audience: SummaryAudience): Promise<boolean> {
-    const decide = await this.summaryEvidence(audience, new Map());
+    const decide = await summaryEvidence(this.deps, audience.askerId, audience.targetIds, new Map());
     return decide();
   }
 
@@ -336,36 +336,6 @@ export class AnswerDelivery {
     }
     const tier = await this.deps.access.admitTurn(askerId, originId, lookups);
     return () => TIER_RANK[tier.kind] >= TIER_RANK[rank];
-  }
-
-  /**
-   * The evidence of a summary's scope: the asker's roles and, for each target only their membership could grant, a fresh
-   * membership probe. The returned decision reads the register's exclusions and group configuration when it is taken.
-   */
-  private async summaryEvidence(audience: SummaryAudience, lookups: DecisionLookups): Promise<() => boolean> {
-    const { access, store, logger } = this.deps;
-    if (audience.targetIds.length === 0) return () => false;
-    let roles: Awaited<ReturnType<typeof loadSummaryRoles>>;
-    try {
-      roles = await loadSummaryRoles(store, access.register, audience.askerId);
-    } catch (error) {
-      logError(logger, error, 'summary_scope_failed');
-      return () => false;
-    }
-    const members = new Map<number, boolean>();
-    await Promise.all(
-      audience.targetIds.map(async (targetId) => {
-        const group = access.group(targetId);
-        if (group === undefined || (access.register.memory?.exclude ?? []).includes(targetId)) return;
-        if (groupSummaryDecision(roles, group, undefined) === 'probe') members.set(targetId, await access.inGroup(audience.askerId, targetId, { fresh: true, lookups }).catch(() => false));
-      }),
-    );
-    return () =>
-      audience.targetIds.every((targetId) => {
-        if ((access.register.memory?.exclude ?? []).includes(targetId)) return false;
-        const group = access.group(targetId);
-        return group !== undefined && groupSummaryDecision(roles, group, members.get(targetId)) === 'allowed';
-      });
   }
 
   /** Deletes a group page whose button never went out; a failure is logged with the page id only. */

@@ -649,6 +649,17 @@ with Telegram. History and the model's context show only rows at or below the
 reader's current rank. Send checks access fresh at the start and again before
 returning an answer.
 
+**Summary pages.** A page of kind `summary` (`answer_pages.kind`, `answer` for every
+other page) holds a chat summary and names every chat it summarises in
+`source_chat_ids`. It opens only for its asker, while they may still summarise all of
+those chats and hold the page's rank where it was made. The scope is the summary scope
+itself (`summaryEvidence` in `src/summaries/summaryAccess.ts`), the same check that
+decides the delivery of a summary: a role can open the page without membership, and
+membership without a role cannot. Every lookup is fresh, and a failed one keeps the page
+closed. The database refuses a summary page that names no chat or is marked as posted,
+and Post to chat refuses an answer shown on one. Storage and the access rule are in
+place; `summarize_chat` does not make these pages yet.
+
 **Post to chat.** The poster picks a group they are in now. Only a plain
 member's member-rank answer may go to a members group. Officer or exec answers,
 and pages that need officer access, go only to exec groups. Tier, membership and
@@ -771,7 +782,8 @@ and copy takes the words. A forwarded recording stays plain text.
 Every tier (exec, member, linked and unlinked officer) has one tool, `summarize_chat`
 (input `chat`, 1 to 100 characters). It summarises another configured UzSU group chat
 from its stored messages and saved facts. The code is `src/summaries/scope.ts` (the one
-access rule), `src/summaries/chatSummaries.ts` (target, roles, material) and
+access rule), `src/summaries/summaryAccess.ts` (its fresh evidence, for delivery and for
+summary pages), `src/summaries/chatSummaries.ts` (target, roles, material) and
 `askSummary` in `src/assistant.ts`.
 
 - Naming a chat: the group key from the register, its branch and team words (for example

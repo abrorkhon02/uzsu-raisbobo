@@ -84,3 +84,24 @@ describe('the chats a page was drawn from', () => {
     expect(old?.sourceChatIds).toBeUndefined();
   });
 });
+
+describe('a summary page', () => {
+  it('comes back as a summary with the chats it names', async () => {
+    await store.createAnswerPage(page(GONE_ID, { kind: 'summary', sourceChatIds: [-1001000000777] }));
+
+    expect(await store.getAnswerPage(GONE_ID)).toMatchObject({ kind: 'summary', sourceChatIds: [-1001000000777] });
+  });
+
+  it('cannot be stored without a chat it summarises', async () => {
+    await expect(store.createAnswerPage(page(GONE_ID, { kind: 'summary' }))).rejects.toThrow('answer_pages_summary_sources');
+    await expect(store.createAnswerPage(page(GONE_ID, { kind: 'summary', sourceChatIds: [] }))).rejects.toThrow('answer_pages_summary_sources');
+
+    expect(await store.getAnswerPage(GONE_ID)).toBeNull();
+  });
+
+  it('cannot be stored as posted into a group', async () => {
+    await expect(store.createAnswerPage(page(GONE_ID, { kind: 'summary', sourceChatIds: [-1001000000777], posted: true }))).rejects.toThrow('answer_pages_summary_sources');
+
+    expect(await store.getAnswerPage(GONE_ID)).toBeNull();
+  });
+});

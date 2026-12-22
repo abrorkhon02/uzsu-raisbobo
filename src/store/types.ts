@@ -770,7 +770,12 @@ export interface AnswerPage {
   question: string;
   /** The full model answer, summary and details. */
   markdown: string;
-  /** The chats whose files the answer was drawn from, when there are any: the page opens only while its reader may read them all. */
+  /** `summary` for a page made from a chat summary; absent for every other page. It decides what the page asks of its source chats. */
+  kind?: 'summary';
+  /**
+   * The chats the answer was drawn from, when there are any. A page drawn from files of chats opens only while its reader
+   * may read them all; a summary page names every chat it summarises and opens only while its asker may summarise them all.
+   */
   sourceChatIds?: readonly number[];
   createdAt: Date;
 }

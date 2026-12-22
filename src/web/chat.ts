@@ -441,6 +441,8 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     let page: AnswerPage | null = null;
     if (row.pageId !== undefined) {
       page = await store.getAnswerPage(row.pageId);
+      // A summary holds other people's messages: it stays with its asker.
+      if (page?.kind === 'summary') return { kind: 'refused' };
       if (page === null || page.chatId !== userId || page.askerId !== userId || pageExpired(page.createdAt, now())) return { kind: 'refused' };
       if (TIER_RANK[page.requiredTier] > TIER_RANK[rank]) rank = page.requiredTier;
       if (!(await answer.memory.readsAll(userId, rank, page.sourceChatIds ?? []))) return { kind: 'refused' };
