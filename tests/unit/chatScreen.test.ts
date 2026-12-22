@@ -207,7 +207,9 @@ describe('chat screen: history', () => {
       'clearNote',
       'closeMenu',
       'closeSheet',
+      'dropPage',
       'jumpTo',
+      'keep',
       'load',
       'loadOlder',
       'markCopied',
@@ -920,22 +922,22 @@ describe('group start link', () => {
       vi.stubGlobal('document', { getElementById: () => ({}) });
       vi.stubGlobal('location', { hash: HASH, replace });
       vi.stubGlobal('sessionStorage', storage);
-      vi.stubGlobal('Telegram', { WebApp: { initDataUnsafe: { start_param: 'Abcd1234Efgh5678Ijkl_-' } } });
+      vi.stubGlobal('Telegram', { WebApp: { initDataUnsafe: { start_param: 'Abcd1234Efgh5678Ijkl_-', auth_date: '1796000000' } } });
       vi.resetModules();
 
       await import('../../site/chat/assets/chat.js');
 
       expect(replace.mock.calls).toEqual([[`/a/Abcd1234Efgh5678Ijkl_-${HASH}`]]);
-      expect(storage.items.get(STARTED_KEY)).toBe('Abcd1234Efgh5678Ijkl_-');
+      expect(storage.items.get(STARTED_KEY)).toBe('Abcd1234Efgh5678Ijkl_-@1796000000');
     });
 
     it('stays on the chat when the launch redirect was already taken in this session', async () => {
       const replace = vi.fn();
-      const storage = memoryStorage({ [STARTED_KEY]: 'Abcd1234Efgh5678Ijkl_-' });
+      const storage = memoryStorage({ [STARTED_KEY]: 'Abcd1234Efgh5678Ijkl_-@1796000000' });
       vi.stubGlobal('document', { getElementById: (id: string) => (id === 'root' ? {} : null) });
       vi.stubGlobal('location', { hash: HASH, replace });
       vi.stubGlobal('sessionStorage', storage);
-      vi.stubGlobal('Telegram', { WebApp: { initDataUnsafe: { start_param: 'Abcd1234Efgh5678Ijkl_-' } } });
+      vi.stubGlobal('Telegram', { WebApp: { initDataUnsafe: { start_param: 'Abcd1234Efgh5678Ijkl_-', auth_date: '1796000000' } } });
       vi.resetModules();
 
       await import('../../site/chat/assets/chat.js');
@@ -945,19 +947,19 @@ describe('group start link', () => {
 
     it('sends a start_param page once per Mini App session and skips the same page afterwards', () => {
       const storage = memoryStorage();
-      const webApp = { initDataUnsafe: { start_param: 'Abcd1234Efgh5678Ijkl_-' } };
+      const webApp = { initDataUnsafe: { start_param: 'Abcd1234Efgh5678Ijkl_-', auth_date: '1796000000' } };
 
       expect(launchTarget(webApp, HASH, storage)).toBe(`/a/Abcd1234Efgh5678Ijkl_-${HASH}`);
       expect(launchTarget(webApp, HASH, storage)).toBeNull();
-      expect(storage.items.get(STARTED_KEY)).toBe('Abcd1234Efgh5678Ijkl_-');
+      expect(storage.items.get(STARTED_KEY)).toBe('Abcd1234Efgh5678Ijkl_-@1796000000');
     });
 
     it('follows a different start_param page in the same Mini App session', () => {
-      const storage = memoryStorage({ [STARTED_KEY]: 'Abcd1234Efgh5678Ijkl_-' });
-      const other = { initDataUnsafe: { start_param: 'Zyxw9876Vuts5432Rqpo_-' } };
+      const storage = memoryStorage({ [STARTED_KEY]: 'Abcd1234Efgh5678Ijkl_-@1796000000' });
+      const other = { initDataUnsafe: { start_param: 'Zyxw9876Vuts5432Rqpo_-', auth_date: '1796000000' } };
 
       expect(launchTarget(other, HASH, storage)).toBe(`/a/Zyxw9876Vuts5432Rqpo_-${HASH}`);
-      expect(storage.items.get(STARTED_KEY)).toBe('Zyxw9876Vuts5432Rqpo_-');
+      expect(storage.items.get(STARTED_KEY)).toBe('Zyxw9876Vuts5432Rqpo_-@1796000000');
     });
 
     it('treats absent storage as nothing stored', () => {

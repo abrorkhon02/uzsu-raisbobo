@@ -25,6 +25,8 @@ export interface OpenOptions {
   /** sessionStorage, shared between the pages of one Mini App session. */
   storage?: Map<string, string>;
   startParam?: string;
+  /** When this launch of the Mini App was signed. */
+  authDate?: string;
   /** A mouse rather than a finger. */
   finePointer?: boolean;
   /** The height Telegram reports. */
@@ -74,7 +76,7 @@ export async function openPage(shell: Shell, options: OpenOptions = {}) {
   const events = new Map<string, Array<() => void>>();
   const webApp = {
     initData: 'query_id=TEST',
-    initDataUnsafe: options.startParam === undefined ? {} : { start_param: options.startParam },
+    initDataUnsafe: { ...(options.startParam === undefined ? {} : { start_param: options.startParam }), ...(options.authDate === undefined ? {} : { auth_date: options.authDate }) },
     colorScheme: 'light',
     viewportHeight: options.telegramHeight,
     ready() {},
