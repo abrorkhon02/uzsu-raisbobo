@@ -473,7 +473,7 @@ Decision: Rais also reads TXT, MD, CSV, TSV, LOG and RTF; XLSX, DOCX and PPTX; O
 Safety: the kind is decided from the content, not from the name alone. Only text is taken out; formulas, macros and links never run, and nothing outside the file is loaded. Limits on size and unpacking stop files built to exhaust the server. The file is not stored.
 Limit: charts, pictures and layout inside Office files are not read; a PDF is better for those.
 Why: owner, 2026-12-22, "allow all safe and sanitizable files including txt, sheets, gdocs, xlsx, csv etc", and "approved, go" to the list and the safety rules.
-Status: built in Telegram and in the web chat, live with its release. HEIC photos are not built yet and are a separate stage. Voice, audio and video in the web chat are a later step.
+Status: built in Telegram and in the web chat, live with its release. HEIC photos follow by D-071. Voice, audio and video in the web chat are a later step.
 Overrules: the file kinds of D-056 and D-059.
 
 ### D-063 2026-12-22 Group rollout after beta
@@ -532,6 +532,14 @@ Decision: a person picks a role in the newcomers form, checked against the group
 Why: owner, 2026-12-22, people should see the most important pages without having to ask for them.
 Status: idea approved, design in work, nothing built. Members may read the pages listed for their role inside Rais even when a page is not public, and only the listed ones (owner, 2026-12-22, "Yes"); this is an exception to the rule that members read published pages only. Leadership keeps the list (owner, 2026-12-22). It follows separate chats and threads.
 
+### D-071 2026-12-22 HEIC photos are converted by libheif in WebAssembly
+
+Decision: a HEIC photo is turned into a JPEG on the server by libheif-js 1.23.7, in the file worker. The library is under LGPL-3.0 and is loaded unmodified as its own module, so it can be replaced. Limits: 20 MB a file, 50 megapixels, 256 MB of memory for the module, a longest side of 2576 pixels, a JPEG of up to 2 MB and 30 seconds a photo, where any other file has 10. A photo in tiles is decoded tile by tile. The JPEG encoder is our own (`src/files/jpeg.ts`), because it is small and needs no native package on the server.
+Why: HEIC is part of D-062, and the model does not take it. A flaw in the decoder reaches the memory of the module and nothing else. Decoding by tiles keeps a 48 megapixel photo of an iPhone within the memory of a small server. Measured there, 12 megapixels take 3.6 s, 24 take 7.7 s and 48 (20 MB) take 13.5 s, so 10 seconds would refuse every photo of 48 megapixels.
+Limit: a 48 megapixel photo that is cropped in the file has to be decoded whole and is refused as too big. The colour profile is dropped, so wide gamut colours look slightly paler.
+Status: built in Telegram and in the web chat, live with release 0.28.
+Overrules: none.
+
 ### D-072 2026-12-22 The Mini App is the default way in
 
 Decision: with the release of threads, opening the bot leads to the Mini App, and everyone gets one message with a button to it. Forwarding messages and files to Rais in Telegram stays. A private answer without buttons or sources carries an "Open chat" button; answers in groups do not. Telegram offers no way to open a Mini App by itself when a chat is tapped, so the start message and the menu button lead there.
@@ -566,4 +574,39 @@ Overrules: none.
 Decision: when a basic group becomes a supergroup, Rais tells the owner both ids once and moves nothing by himself.
 Why: technical ruling. Few such groups are left, and moving access and memory automatically is a large change for a rare event.
 Status: built, goes live with the small fixes of 2026-12-22. Steps by hand are in DEPLOY, event `group_id_changed`.
+Overrules: none.
+
+### D-077 2026-12-22 A chat summary asked in private is a page kept 30 days
+
+Decision: a chat summary asked in private is a page of kind `summary`, kept 30 days, and its text is stored nowhere else. An answer drawn from such a page is a summary page too. A rollback to older code applies the file rule to summary pages.
+Why: a summary holds other people's messages, so its text stays behind the page's access rule and leaves with the page.
+Status: built.
+Overrules: none.
+
+### D-078 2026-12-22 People Rais does not know get one greeting
+
+Decision: a person proven to be in no UzSU chat who writes to Rais in private gets a short greeting that says how to get added by their team or how to join, with a "Join UzSU" button to studentsunion.uz/join, at most once in 24 hours. Nobody Rais has on record is greeted: listed in people.json or the exec list, held in the register of people by Telegram id, or recorded as a member of a chat, the door included, and not as having left it. So somebody who left every group but is still in the register gets silence. A lookup that could not be made gives silence, groups stay silent, and no model is called and nothing is stored about the person. A walkthrough demo for such people comes later, with no real actions.
+Why: owner, 2026-12-22, silence left a newcomer with no way to learn who Rais is or how to get in. A group the bot was removed from cannot be asked, so without the record rule its members would be told they are unknown.
+Status: built; the walkthrough demo is deferred.
+Overrules: silence toward people without access in a private chat.
+
+### D-079 2026-12-22 Real user testing before every visible release
+
+Decision: before every release a person can see, the app is used from start to finish the way its users do, on a private copy with the real server, page and model and an invented world. Each feature has written stories with expected results, and the run is part of the release evidence. All releases so far are tested the same way once, the Mini App first. One run spends at most 3 USD.
+Why: owner, 2026-12-22, features were not user tested with different cases, and he met plain flaws first himself.
+Status: approved with its cost (about 10 to 15 USD once, then 20 to 30 USD a month, estimated). The private copy is being built.
+Overrules: none.
+
+### D-080 2026-12-22 Unknown links open after a question
+
+Decision: every web link in the Mini App can be opened. A link to a site that is not known asks first, shows the whole address and says that Rais has not checked it. Nothing loads from the site before the yes. Only http and https addresses are links.
+Why: owner, 2026-12-22, breaking an address into text protects nobody, since people open it anyway.
+Status: design not approved yet, nothing built.
+Overrules: the rule that an unknown address is not clickable, for the Mini App only. Mail alerts (D-024) stay as they are.
+
+### D-081 2026-12-22 The Mini App becomes the place to use Rais
+
+Decision: people move from the Telegram chat to the Mini App, where new functions appear first. The Telegram chat later points to the app, and forwarding to Rais stays possible. Long own messages fold with Show more. A demonstration for people outside UzSU, on Haiku and without real actions, comes later.
+Why: owner, 2026-12-22, one place is easier to build well and pleasant to use.
+Status: direction set. The full move needs its own walk through groups, forwards, reminders and voice first.
 Overrules: none.

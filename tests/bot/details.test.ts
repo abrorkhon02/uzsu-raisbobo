@@ -442,7 +442,7 @@ describe('what was held is answered as it would have been without the form', () 
     expect(h.model.requests).toHaveLength(2);
     expect(question(h, 0)).toContain('Where is the ladder?');
     expect(question(h, 1)).toContain('Who has the keys?');
-    expect(h.tg.textsTo(TG.amina.id)).toEqual([PRIVATE_ASK, 'In the cellar.', 'I read photos, images (JPEG, PNG, GIF, WebP), PDFs, spreadsheets, documents, slides and text files. That file is none of these.', 'Bek has them.']);
+    expect(h.tg.textsTo(TG.amina.id)).toEqual([PRIVATE_ASK, 'In the cellar.', 'I read photos, images (JPEG, PNG, GIF, WebP, HEIC), PDFs, spreadsheets, documents, slides and text files. That file is none of these.', 'Bek has them.']);
   });
 
   it('answers five photos and then a voice question', async () => {

@@ -1704,6 +1704,10 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     return Promise.resolve(page === undefined ? null : structuredClone(page));
   }
 
+  listSummaryPages(ids: readonly string[]): Promise<AnswerPage[]> {
+    return Promise.resolve([...this.answerPages.values()].filter((page) => page.kind === 'summary' && ids.includes(page.id)).map((page) => structuredClone(page)));
+  }
+
   deleteAnswerPage(id: string): Promise<void> {
     this.answerPages.delete(id);
     return Promise.resolve();

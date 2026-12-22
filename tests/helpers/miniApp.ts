@@ -41,6 +41,8 @@ export interface OpenOptions {
   layoutHeight?: number;
   /** What the browser offers on top of its language, such as the microphone and the clipboard. */
   navigator?: Record<string, unknown>;
+  /** The content height of the elements a test cares about, there from the first draw. */
+  layout?: (element: FakeElement) => number | undefined;
 }
 
 export type Shell = 'details.html' | 'index.html';
@@ -110,6 +112,7 @@ export async function flush(): Promise<void> {
 export async function openPage(shell: Shell, options: OpenOptions = {}) {
   const doc = new FakeDocument();
   parse(doc, shell);
+  doc.layout = options.layout ?? null;
   const storage = options.storage ?? new Map<string, string>();
   const requests: Request[] = [];
   const navigations: string[] = [];
@@ -150,7 +153,7 @@ export async function openPage(shell: Shell, options: OpenOptions = {}) {
   vi.stubGlobal('HTMLElement', FakeElement);
   vi.stubGlobal('HTMLAnchorElement', FakeElement);
   vi.stubGlobal('matchMedia', (query: string) => ({ matches: (query.includes('pointer:fine') && options.finePointer === true) || (query.includes('pointer:coarse') && options.coarsePointer === true), addEventListener() {}, removeEventListener() {} }));
-  vi.stubGlobal('getComputedStyle', () => ({ maxHeight: '144px', scrollPaddingTop: '0px' }));
+  vi.stubGlobal('getComputedStyle', () => ({ maxHeight: '144px', scrollPaddingTop: '0px', lineHeight: '20px', marginTop: '0px' }));
   vi.stubGlobal('performance', { now: () => Date.now() });
   vi.stubGlobal('navigator', { language: 'en-US', ...options.navigator });
   vi.stubGlobal('fetch', (url: string, init: { body: string; signal?: AbortSignal }) => {

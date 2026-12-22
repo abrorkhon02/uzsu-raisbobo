@@ -224,15 +224,15 @@ export class Access {
    * someone without access from someone it could not check. A group the bot is not in, or a user Telegram does not find
    * in it, is an answer and gives no access, so one such group never leaves everybody unchecked for good.
    */
-  async provenTier(userId: number, options: { fresh?: boolean } = {}): Promise<Tier | null> {
+  async provenTier(userId: number, options: { fresh?: boolean; retry?: boolean } = {}): Promise<Tier | null> {
     const person = this.execPerson(userId);
     const membersOn = this.options.register.members !== null;
     if (!person && !membersOn) return { kind: 'none' };
-    const inExecGroup = await this.provenStatus(this.execGroups, userId, options.fresh);
+    const inExecGroup = await this.provenStatus(this.execGroups, userId, options);
     if (inExecGroup === 'unknown') return null;
     if (inExecGroup === 'allowed') return person ? { kind: 'exec', person } : { kind: 'officer' };
     if (!membersOn) return { kind: 'none' };
-    const inMembersGroup = await this.provenStatus(this.memberGroups, userId, options.fresh);
+    const inMembersGroup = await this.provenStatus(this.memberGroups, userId, options);
     return inMembersGroup === 'unknown' ? null : { kind: inMembersGroup === 'allowed' ? 'member' : 'none' };
   }
 
@@ -317,12 +317,12 @@ export class Access {
   }
 
   /** `membershipStatus` for `provenTier`: a refusal counts as denied, and is not asked again for as long as an answer is cached. */
-  private async provenStatus(groups: readonly AccessGroup[], userId: number, fresh = false): Promise<AccessStatus> {
+  private async provenStatus(groups: readonly AccessGroup[], userId: number, { fresh = false, retry = true }): Promise<AccessStatus> {
     const isRefused = (chatId: number): boolean => (this.refused.get(`${chatId}:${userId}`) ?? 0) > this.options.clock().getTime();
     let failed = false;
     for (const { chatId } of groups) {
       if (!fresh && isRefused(chatId)) continue;
-      const answer = await this.lookUp(chatId, userId, fresh);
+      const answer = await this.lookUp(chatId, userId, fresh, retry);
       if (answer === 'allowed') return 'allowed';
       if (answer === 'unknown' && !isRefused(chatId)) failed = true;
     }
@@ -341,14 +341,16 @@ export class Access {
     return answer;
   }
 
-  private async lookUp(chatId: number, userId: number, fresh: boolean): Promise<AccessStatus> {
+  /** With `retry` false a 429 is passed on at once, never waited out. */
+  private async lookUp(chatId: number, userId: number, fresh: boolean, retry = true): Promise<AccessStatus> {
     const key = `${chatId}:${userId}`;
     const now = this.options.clock().getTime();
     const cached = this.cache.get(key);
     if (!fresh && cached && cached.until > now) return cached.member ? 'allowed' : 'denied';
     let member: boolean;
     try {
-      const answer = await this.options.api.getChatMember(chatId, userId);
+      const signal = retry ? undefined : (withoutRetry(new AbortController().signal) as unknown as Parameters<Api['getChatMember']>[2]);
+      const answer = await this.options.api.getChatMember(chatId, userId, signal);
       member =
         MEMBER_STATUSES.has(answer.status) ||
         (answer.status === 'restricted' && (answer as { is_member?: boolean }).is_member === true);

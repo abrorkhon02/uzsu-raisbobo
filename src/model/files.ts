@@ -8,6 +8,8 @@ export const IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/gif', 'image/webp'
 export type ImageType = (typeof IMAGE_TYPES)[number];
 
 export const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
+/** Size of a HEIC photo as it was sent, before it is converted. */
+export const MAX_HEIC_BYTES = 20 * 1024 * 1024;
 export const MAX_PDF_BYTES = 20 * 1024 * 1024;
 /** Size of a file that is read into text, before it is read. */
 export const MAX_TEXT_FILE_BYTES = 20 * 1024 * 1024;

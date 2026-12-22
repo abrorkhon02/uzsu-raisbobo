@@ -4,9 +4,10 @@ import path from 'node:path';
 import { PassThrough } from 'node:stream';
 import { promisify } from 'node:util';
 import ts from 'typescript';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { readFileText, type FileText } from '../../src/files';
 import { createLogger } from '../../src/logger';
+import { shownIn, SMALL_HEIC } from '../helpers/heicFiles';
 
 // Who is read when, who is turned away, how a read is given up, and what the worker gets to see.
 
@@ -84,6 +85,44 @@ describe('a read that is given up', () => {
 
   it('never starts when it was given up before', async () => {
     expect(await readFileText(hello(), { person: ANNA, signal: AbortSignal.abort() })).toEqual(GIVEN_UP);
+  });
+});
+
+describe('the time a file may take', () => {
+  // Only the timers of this thread stand still; the worker reads on the real clock.
+  beforeEach(() => void vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] }));
+  afterEach(() => void vi.useRealTimers());
+
+  const photo = { bytes: SMALL_HEIC, name: 'photo.jpg' };
+
+  it('is 30 seconds for a HEIC photo, whatever its name', async () => {
+    const inTime = readFileText(photo, { person: ANNA });
+    vi.advanceTimersByTime(29_999);
+    expect(await inTime).toMatchObject({ ok: true, format: 'HEIC' });
+
+    const late = readFileText(photo, { person: ANNA });
+    vi.advanceTimersByTime(30_000);
+    expect(await late).toEqual(GIVEN_UP);
+  });
+
+  it('is 10 seconds for any other kind, also one named as a HEIC photo', async () => {
+    const inTime = readFileText(hello(), { person: ANNA });
+    vi.advanceTimersByTime(9_999);
+    expect(await inTime).toEqual(HELLO);
+
+    const late = readFileText({ ...hello(), name: 'photo.heic' }, { person: ANNA });
+    vi.advanceTimersByTime(10_000);
+    expect(await late).toEqual(GIVEN_UP);
+  });
+
+  it('starts when the file itself is read, not while it waits behind a slow photo', async () => {
+    const slow = readFileText(photo, { person: ANNA });
+    const next = readFileText(hello(), { person: BEK });
+
+    vi.advanceTimersByTime(29_999);
+
+    expect(await slow).toMatchObject({ ok: true, format: 'HEIC' });
+    expect(await next).toEqual(HELLO);
   });
 });
 
@@ -181,7 +220,7 @@ describe('the production build, started with --env-file', () => {
     folder = mkdtempSync(path.join(cache, 'files-build-'));
     const { config } = ts.readConfigFile(path.join(root, 'tsconfig.build.json'), ts.sys.readFile.bind(ts.sys)) as { config: object };
     const { options } = ts.parseJsonConfigFileContent(config, ts.sys, root);
-    const entries = ['index.ts', 'worker.ts', 'yauzl.d.ts'].map((name) => path.join(root, 'src/files', name));
+    const entries = ['index.ts', 'worker.ts', 'yauzl.d.ts', 'libheif.d.ts'].map((name) => path.join(root, 'src/files', name));
     ts.createProgram(entries, { ...options, outDir: folder, sourceMap: false }).emit();
   }, 30_000);
 
@@ -191,6 +230,12 @@ describe('the production build, started with --env-file', () => {
     const script = `require('./files').readFileText({ bytes: Buffer.from('a,b'), name: 'a.csv' }, { person: 1 }).then((result) => console.log(JSON.stringify(result)));`;
 
     expect(await run(script)).toEqual({ ok: true, format: 'CSV', text: 'a,b', truncated: false });
+  });
+
+  it('converts a HEIC photo', async () => {
+    const script = `require('./files').readFileText({ bytes: Buffer.from('${SMALL_HEIC.toString('base64')}', 'base64'), name: 'a.heic' }, { person: 1 }).then(({ jpeg }) => console.log(JSON.stringify(Buffer.from(jpeg).toString('base64'))));`;
+
+    expect(shownIn(Buffer.from((await run(script)) as string, 'base64'))).toEqual({ width: 96, height: 64, quarters: ['red', 'green', 'blue', 'white'] });
   });
 
   it('gives the worker no environment variable of the process', async () => {

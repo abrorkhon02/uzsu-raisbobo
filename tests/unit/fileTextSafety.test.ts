@@ -179,7 +179,7 @@ describe('packages built to exhaust the server', () => {
     const row = '<table:table-row table:number-rows-repeated="999999999"><table:table-cell office:value-type="string"><text:p>x</text:p></table:table-cell></table:table-row>';
     const result = await read('a.ods', openDocument('spreadsheet', `<table:table table:name="A">${row}</table:table>`));
     expect(result).toMatchObject({ ok: true, truncated: true });
-    expect(result.ok && result.text.split('\n')[0]).toBe('## Sheet: A (1048576 rows)');
+    expect('text' in result && result.text.split('\n')[0]).toBe('## Sheet: A (1048576 rows)');
   });
 
   it('refuses a cell outside of the columns a sheet can have', async () => {

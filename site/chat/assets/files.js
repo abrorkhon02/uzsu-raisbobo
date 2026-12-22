@@ -12,6 +12,9 @@ export const MAX_TOGETHER_BYTES = 20 * MB;
 
 const IMAGE_TYPES = new Map([['image/png', 'PNG'], ['image/jpeg', 'JPEG'], ['image/gif', 'GIF'], ['image/webp', 'WebP']]);
 const IMAGE_NAME = /\.(png|jpe?g|gif|webp)$/i;
+/** Photos of an iPhone. The server turns them into JPEG, so they may be as large as a document. */
+const HEIC_TYPE = /^image\/hei[cf]$/i;
+const HEIC_NAME = /\.hei[cf]$/i;
 const PDF_NAME = /\.pdf$/i;
 /** The kinds the server reads into text, by ending (src/files/names.ts): a browser gives many of them no type or an odd one. */
 export const TEXT_FORMATS = new Map([
@@ -32,7 +35,9 @@ const REFUSED_NAMES = [
   ['archive', /\.(?:zip|rar|7z|tar|gz|tgz|bz2|xz|zst|iso|dmg|jar)$/i],
 ];
 /** The name a browser gives a pasted picture, which says nothing about it. */
-const PASTED_NAME = /^image\.(png|jpe?g|gif|webp)$/i;
+const PASTED_NAME = /^image\.(png|jpe?g|gif|webp|hei[cf])$/i;
+/** The format of a photo that not every browser can draw. */
+export const HEIC = 'HEIC';
 const RING_LENGTH = 2 * Math.PI * 16;
 
 /** The ending of a name in lower case, '' without one; a name cut by the server has none. */
@@ -44,9 +49,12 @@ function refusedName({ name, type }) {
   return REFUSED_NAMES.find(([, pattern]) => pattern.test(name.trim()))?.[0] ?? null;
 }
 
-/** 'image', 'pdf', 'text' or null, by the declared type, then the ending of a kind read into text, then, without a type, the name; the server decides by the bytes. */
+/** By the type or the ending: many browsers give a HEIC photo no type. */
+const isHeic = (file) => !IMAGE_TYPES.has(file.type) && (HEIC_TYPE.test(file.type) || HEIC_NAME.test(file.name));
+
+/** 'image', 'pdf', 'text' or null, by the declared type, then the ending of a HEIC photo or a kind read into text, then, without a type, the name; the server decides by the bytes. */
 function kindOf(file) {
-  if (IMAGE_TYPES.has(file.type)) return 'image';
+  if (IMAGE_TYPES.has(file.type) || isHeic(file)) return 'image';
   if (file.type === 'application/pdf') return 'pdf';
   if (TEXT_FORMATS.has(endingOf(file.name))) return 'text';
   if (file.type !== '') return null;
@@ -57,6 +65,7 @@ function kindOf(file) {
 function formatOf(file, kind) {
   if (kind === 'pdf') return 'PDF';
   if (kind === 'text') return TEXT_FORMATS.get(endingOf(file.name));
+  if (isHeic(file)) return HEIC;
   return IMAGE_TYPES.get(file.type) ?? (IMAGE_NAME.exec(file.name)?.[1]?.toUpperCase() ?? 'Image');
 }
 
@@ -100,11 +109,11 @@ export function fileRecord(file, key, pasted) {
 
 /** Why the page will not take this file next to `held`, in the server's shape of a refusal; null when it may go up. */
 export function refusalOf(record, held) {
-  const { kind, size, refused } = record;
+  const { kind, format, size, refused } = record;
   if (refused !== null) return { reason: refused };
   if (size === 0) return { reason: 'empty' };
   if (kind === 'other') return { reason: 'type' };
-  const limit = kind === 'image' ? MAX_IMAGE_BYTES : MAX_PDF_BYTES;
+  const limit = kind === 'image' && format !== HEIC ? MAX_IMAGE_BYTES : MAX_PDF_BYTES;
   if (size > limit) return { reason: 'size', limit, bytes: size };
   if (held.length >= MAX_FILES) return { reason: 'count', limit: MAX_FILES };
   const together = held.reduce((sum, item) => sum + item.size, size);
