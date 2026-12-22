@@ -14,6 +14,7 @@ import { usageCost, webSearchRequests } from './model/cost';
 import { fileBlock, type AttachedFile } from './model/files';
 import { SourceCollector, type AnswerSource } from './format/answer';
 import { normalizeTurnUrl } from './format/links';
+import { REACTIONS, takeReaction, type Reaction } from './format/reactions';
 import { BRIEF_BLOCK, currentMessageLabel, HISTORY_NOTICE, memberMessageLabel, memberPreamble, preamble, NOT_DONE_PREFIX, RECALL_BLOCK, RECENT_BLOCK, ROSTER_BLOCK } from './model/prompt';
 import { CHECK_FIRST, claimsUnchecked } from './model/unchecked';
 import { maxRequestCostMicroUsd, type SpendLedger } from './model/spend';
@@ -53,11 +54,14 @@ export const ESCALATION_CHARS = 800;
 
 const HOUR_MS = 60 * 60 * 1000;
 
+/** Said only in a web chat turn: how Rais puts an emoji on the person's message, and how seldom. */
+export const REACTION_RULE = `You may react to the person's message below with one emoji: begin your answer with a line of its own, ---react:<emoji>---, then the answer. Use only one of ${REACTIONS.join(' ')}. Do it rarely, only when a person would react (thanks, good news, a joke), never for a plain question, a problem or bad news.`;
+
 /** What goes back to the asker: a fixed line (plain text) or the model's answer with the pages it drew on. */
 /** `record: false` keeps a fixed line out of chat memory. `code: true` marks the answer of `ask_code`, delivered under its output guard; `fixed` says it is a fixed line of the code, not an answer. */
 export type Reply =
   | { kind: 'fixed'; text: string; record?: false }
-  | { kind: 'model'; text: string; sources: AnswerSource[]; turnUrls: ReadonlySet<string>; code?: true; fixed?: true }
+  | { kind: 'model'; text: string; sources: AnswerSource[]; turnUrls: ReadonlySet<string>; reaction?: Reaction; code?: true; fixed?: true }
   | SummaryReply;
 
 /**
@@ -171,6 +175,8 @@ export interface Question {
   deep: boolean;
   /** The labelled text of the message this one replies to or quotes. */
   replyContext?: string;
+  /** A web chat turn: Rais may react to the person's message. */
+  reactions?: true;
   /** The photos, images or PDFs sent with the question. */
   files?: AttachedFile[];
   context: ExecToolContext;
@@ -185,6 +191,8 @@ export interface MemberQuestion {
   followUpInstruction?: string;
   /** The labelled text of the message this one replies to or quotes. */
   replyContext?: string;
+  /** A web chat turn: Rais may react to the person's message. */
+  reactions?: true;
   /** The photos, images or PDFs sent with the question. */
   files?: AttachedFile[];
   /** The outcome of the daily request slot when the turn claimed it earlier (a recording is not transcribed without it); absent means answerMember claims it. */
@@ -205,6 +213,7 @@ interface Turn {
   messageLabel: string;
   /** What the question replies to, sent between the preamble and the question. */
   replyContext?: string;
+  reactions?: true;
   /** Sent right before the question; kept for every round of the loop. */
   files: AttachedFile[];
   userId: number;
@@ -285,6 +294,7 @@ export class Assistant {
       text: question.text,
       ...(question.followUpInstruction === undefined ? {} : { followUpInstruction: question.followUpInstruction }),
       ...(question.replyContext === undefined ? {} : { replyContext: question.replyContext }),
+      ...(question.reactions === undefined ? {} : { reactions: question.reactions }),
       files: question.files ?? [],
       preamble: preamble(berlinDate(now), berlinClockLabel(now), asker.name, this.options.random),
       messageLabel: currentMessageLabel(asker.name),
@@ -380,6 +390,7 @@ export class Assistant {
       text: question.text,
       ...(question.followUpInstruction === undefined ? {} : { followUpInstruction: question.followUpInstruction }),
       ...(question.replyContext === undefined ? {} : { replyContext: question.replyContext }),
+      ...(question.reactions === undefined ? {} : { reactions: question.reactions }),
       files: question.files ?? [],
       preamble: memberPreamble(berlinDate(now), berlinClockLabel(now), this.options.random),
       messageLabel: memberMessageLabel(),
@@ -432,6 +443,7 @@ export class Assistant {
           ...(turn.context.turn?.statusContext === undefined ? [] : [{ type: 'text' as const, text: turn.context.turn.statusContext }]),
           ...(turn.context.turn?.followUpContext === undefined ? [] : [{ type: 'text' as const, text: turn.context.turn.followUpContext }]),
           ...(rosters.length === 0 ? [] : [{ type: 'text' as const, text: `${ROSTER_BLOCK}\n${rosters.join('\n')}` }]),
+          ...(turn.reactions === true ? [{ type: 'text' as const, text: REACTION_RULE }] : []),
           { type: 'text', text: turn.messageLabel },
           ...turn.files.map(fileBlock),
           { type: 'text', text: turn.followUpInstruction === undefined ? turn.text : `${turn.text}\n\n${turn.followUpInstruction}` },
@@ -446,9 +458,10 @@ export class Assistant {
     const search: { unrecorded: number; offered?: boolean } = { unrecorded: 0 };
     // Set once a web search result has appeared: its text is untrusted input, like a file.
     let searchedInTurn = false;
+    let reaction: Reaction | undefined;
     const finish = (reply: string, fromModel: boolean, record?: false): Reply =>
       fromModel
-        ? { kind: 'model', text: reply, sources: sources.sources(), turnUrls }
+        ? { kind: 'model', text: reply, sources: sources.sources(), turnUrls, ...(reaction === undefined ? {} : { reaction }) }
         : record === false
           ? { kind: 'fixed', text: reply, record: false }
           : { kind: 'fixed', text: reply };
@@ -571,7 +584,10 @@ export class Assistant {
           break;
       }
 
-      const text = answerText(response.content);
+      // The marker goes on every turn, before anything reads the answer; only a web chat turn keeps the reaction.
+      const marked = takeReaction(answerText(response.content));
+      const text = marked.text;
+      reaction = turn.reactions === true ? marked.reaction : undefined;
       // A posted confirmation card is the whole answer: its own text says what will happen and its done line follows the press.
       // A short one-paragraph note beside it only restates the card and is withheld; text is sent when a tool failed,
       // the model asks the person something, or the answer carries more than the card (several paragraphs or a long text).

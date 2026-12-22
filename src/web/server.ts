@@ -221,7 +221,7 @@ async function pageApiReply(id: string, request: IncomingMessage, pages: PagesDe
   });
 }
 
-const CHAT_ACTIONS: ReadonlySet<string> = new Set<ChatAction>(['send', 'history', 'targets', 'post']);
+const CHAT_ACTIONS: ReadonlySet<string> = new Set<ChatAction>(['send', 'history', 'targets', 'post', 'react']);
 
 /** The chat action of a /api/chat/<action> URL, or null for any other path. */
 function matchChat(pathname: string): ChatAction | null {

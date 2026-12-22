@@ -662,6 +662,8 @@ export class MemoryStore extends MemoryReminderStore implements Store {
   /** The exchange of each of the bot's rows; a test may set `rank` to null to stand for a row written before ranks. */
   readonly chatAnswers = new Map<string, Omit<ChatAnswerOf, 'rank'> & { rank: ChatAnswerOf['rank'] | null }>();
   readonly savedFacts: SavedFact[] = [];
+  /** The reaction column of chat_messages, by the same key; it goes with its row. */
+  private readonly chatReactions = new Map<string, string>();
   /** The action id of each fact a card saved, by fact id; unique like saved_facts.action_id. */
   readonly factActions = new Map<string, string>();
 
@@ -702,7 +704,16 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     );
   }
 
+  setChatReaction(chatId: number, messageId: number, reaction: string | null): Promise<boolean> {
+    const key = `${chatId}:${messageId}`;
+    if (!this.chatMessages.has(key)) return Promise.resolve(false);
+    if (reaction === null) this.chatReactions.delete(key);
+    else this.chatReactions.set(key, reaction);
+    return Promise.resolve(true);
+  }
+
   deleteChatMessage(chatId: number, messageId: number): Promise<boolean> {
+    this.chatReactions.delete(`${chatId}:${messageId}`);
     this.chatAnswers.delete(`${chatId}:${messageId}`);
     return Promise.resolve(this.chatMessages.delete(`${chatId}:${messageId}`));
   }
@@ -723,6 +734,7 @@ export class MemoryStore extends MemoryReminderStore implements Store {
       const quoteShown =
         quoteRank === 'member' || (quoteRank === 'officer' && query.includeOfficerRows !== false) || (quoteRank === 'exec' && query.includeExecRows);
       const quote = quoteShown ? message.reply?.quote : undefined;
+      const reaction = this.chatReactions.get(key);
       rows.push({
         messageId: message.messageId,
         date: message.date,
@@ -734,6 +746,7 @@ export class MemoryStore extends MemoryReminderStore implements Store {
         ...(answer?.pageId === undefined ? {} : { pageId: answer.pageId }),
         ...(answer === undefined ? {} : { rank: answer.rank }),
         ...(message.reply === undefined ? {} : { reply: { messageId: message.reply.messageId, ...(quote === undefined ? {} : { quote }) } }),
+        ...(reaction === undefined ? {} : { reaction }),
       });
     }
     return Promise.resolve(

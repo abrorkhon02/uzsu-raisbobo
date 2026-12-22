@@ -2,7 +2,9 @@ import { TIER_RANK } from '../access';
 import type { Question, MemberQuestion, Reply } from '../assistant';
 import { CODE_WITHHELD_NOTICE, withholdAnswer } from '../code/agent';
 import { MAX_SOURCES, parseAnswer, type AnswerSource, type AnswerTier } from '../format/answer';
+import type { Reaction } from '../format/reactions';
 import { filterMarkdownLinks, linkAllowed, withBotUsername, type LinkPolicy } from '../format/links';
+import { errorSummary } from '../logger';
 import type { Person } from '../people';
 import { safeUrl } from '../reminders/html';
 import type { AnswerRank, ChatReplyRef, MemberRequestOutcome, PageTier } from '../store/types';
@@ -81,7 +83,8 @@ export type AnswerTurnResult =
   | { kind: 'refused' }
   | {
       kind: 'answered';
-      question: { id: number; at: Date };
+      /** `reaction`: the emoji Rais put on the question, once it is stored. */
+      question: { id: number; at: Date; reaction?: Reaction };
       answer: AnswerTurnAnswer | null;
       /** The access rank the turn was answered in: a caller shows the result only to someone who holds it now. */
       rank: AnswerRank;
@@ -217,13 +220,14 @@ async function runTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: Path,
     path.tier === 'exec'
       ? await askAssistant(deps, {
           tier: 'exec',
-          question: { text, deep: false, files: [], ...(replyContext === undefined ? {} : { replyContext }), context: { tier: 'exec', asker: path.person, placement, chat, turn: facts } },
+          question: { text, deep: false, reactions: true, files: [], ...(replyContext === undefined ? {} : { replyContext }), context: { tier: 'exec', asker: path.person, placement, chat, turn: facts } },
           live,
         })
       : await askAssistant(deps, {
           tier: 'member',
           question: {
             text,
+            reactions: true,
             files: [],
             ...(slot === undefined ? {} : { slot }),
             ...(replyContext === undefined ? {} : { replyContext }),
@@ -259,7 +263,19 @@ async function runTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: Path,
   if (reply.kind === 'model' || (reply.kind === 'fixed' && reply.record !== false)) await kept.record(answerId, shown.markdown, true);
   // Only a reply that discloses a chat's content or keys carries provenance; the fixed denial lines are ordinary replies.
   const summary = reply.kind === 'summary' && reply.targetIds.length > 0 ? { summary: { askerId: reply.askerId, targetIds: reply.targetIds, rank: reply.rank } } : {};
-  return { kind: 'answered', question, answer: { id: answerId, at: answeredAt, ...shown }, rank, ...summary };
+  const reaction = reply.kind === 'model' && reply.reaction !== undefined && (await storeReaction(deps, userId, questionId, reply.reaction)) ? reply.reaction : undefined;
+  const asked = { ...question, ...(reaction === undefined ? {} : { reaction }) };
+  return { kind: 'answered', question: asked, answer: { id: answerId, at: answeredAt, ...shown }, rank, ...summary };
+}
+
+/** Stores Rais's reaction on the question's row; false when there is no row or the store failed, which costs no answer. */
+async function storeReaction(deps: AnswerTurnDeps, userId: number, messageId: number, reaction: Reaction): Promise<boolean> {
+  try {
+    return await deps.store.setChatReaction(userId, messageId, reaction);
+  } catch (error) {
+    deps.logger.warn({ event: 'chat_reaction_failed', err: errorSummary(error) }, 'reaction not stored');
+    return false;
+  }
 }
 
 /**

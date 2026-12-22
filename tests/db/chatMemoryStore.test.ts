@@ -94,6 +94,29 @@ describe('deleteChatMessage', () => {
   });
 });
 
+describe('setChatReaction', () => {
+  const window: ChatContextQuery = { chatId: CHAT, threadId: null, since: at(-10_000), excludeMessageId: null, limit: 10, includeExecRows: true };
+  const read = async () => (await store.chatContext(window)).map((row) => [row.messageId, row.reaction ?? null]);
+
+  it('stores one emoji on one row, replaces and removes it, and leaves the revision', async () => {
+    await store.recordChatMessage(msg(1, 'a'));
+    await store.recordChatMessage(msg(2, 'b'));
+
+    expect(await store.setChatReaction(CHAT, 1, '❤️')).toBe(true);
+    expect(await read()).toEqual([[2, null], [1, '❤️']]);
+    await store.setChatReaction(CHAT, 1, '🤝');
+    expect(await read()).toEqual([[2, null], [1, '🤝']]);
+    await store.setChatReaction(CHAT, 1, null);
+    expect(await read()).toEqual([[2, null], [1, null]]);
+    expect((await store.getChatMessage(CHAT, 1))?.revision).toBe(0);
+  });
+
+  it('reports a missing row and stores nothing', async () => {
+    expect(await store.setChatReaction(CHAT, 9, '👍')).toBe(false);
+    expect(await store.getChatMessage(CHAT, 9)).toBeNull();
+  });
+});
+
 describe('searchChatMessages', () => {
   beforeEach(async () => {
     await store.recordChatMessage(msg(1, 'The budget for the trip'));

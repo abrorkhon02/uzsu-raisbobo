@@ -851,6 +851,12 @@ export class PrismaStore extends PrismaReminderStore implements Store {
     return deleted > 0;
   }
 
+  async setChatReaction(chatId: number, messageId: number, reaction: string | null): Promise<boolean> {
+    const changed = await this.prisma.$executeRaw`
+      UPDATE "chat_messages" SET "reaction" = ${reaction} WHERE "chat_id" = ${BigInt(chatId)} AND "message_id" = ${messageId}`;
+    return changed > 0;
+  }
+
   async searchChatMessages(query: ChatMessageQuery): Promise<ChatMessageRecord[]> {
     if (query.chatIds.length === 0 || query.limit <= 0 || query.senderIds?.length === 0) return [];
     const chatIds = query.chatIds.map((id) => BigInt(id));
@@ -881,7 +887,7 @@ export class PrismaStore extends PrismaReminderStore implements Store {
         ? Prisma.empty
         : Prisma.sql`AND (m."sent_at", m."message_id") < (${query.before.date}::timestamptz, ${query.before.messageId}::integer)`;
     const rows = await this.prisma.$queryRaw<ChatContextSqlRow[]>`
-      SELECT m."message_id", m."sent_at", m."sender_id", m."sender_name", m."text", (m."reply_to" IS NOT NULL) AS "bot", m."card", m."page_id", m."answer_rank",
+      SELECT m."message_id", m."sent_at", m."sender_id", m."sender_name", m."text", (m."reply_to" IS NOT NULL) AS "bot", m."card", m."page_id", m."answer_rank", m."reaction",
         m."quoted_message_id", CASE WHEN m."quote_rank" = ANY(${quoteRanks}::text[]) THEN m."quote_text" END AS "quote_text"
       FROM "chat_messages" m
       WHERE m."chat_id" = ${BigInt(query.chatId)} AND m."thread_id" IS NOT DISTINCT FROM ${query.threadId}
@@ -902,6 +908,7 @@ export class PrismaStore extends PrismaReminderStore implements Store {
       ...(row.page_id === null ? {} : { pageId: row.page_id }),
       ...(row.bot ? { rank: row.answer_rank } : {}),
       ...replyOf(row),
+      ...(row.reaction === null ? {} : { reaction: row.reaction }),
     }));
   }
 
@@ -1973,6 +1980,7 @@ interface ChatContextSqlRow {
   answer_rank: AnswerRank | null;
   quoted_message_id: number | null;
   quote_text: string | null;
+  reaction: string | null;
 }
 
 interface ChatMessageRow {
