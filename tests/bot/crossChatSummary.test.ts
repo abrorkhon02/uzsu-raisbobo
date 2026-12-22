@@ -1068,17 +1068,18 @@ describe('summaries of other chats: material and redaction', () => {
     h.tg.setStatus(DE_OPS, TG.amina.id, 'member');
     const load = h.rawStore.listStructureRoles.bind(h.rawStore);
     let loads = 0;
-    // The asking turn loads the roles once, held open while the asker leaves; the delivery's own reads (the second load) start afterwards.
+    // The first load is for the asker's country, their entry holding none. The second, the summary's own, is held open while
+    // the asker leaves; the delivery's reads (the third load) start afterwards.
     vi.spyOn(h.rawStore, 'listStructureRoles').mockImplementation(async (...args) => {
       loads += 1;
       const roles = await load(...args);
-      if (loads === 1) h.tg.setStatus(DE_OPS, TG.amina.id, 'left');
+      if (loads === 2) h.tg.setStatus(DE_OPS, TG.amina.id, 'left');
       return roles;
     });
 
     await h.send(askedIn(TG.amina, DE_OPS, 'what happened in DE Infocom?'));
 
-    expect(loads).toBe(2);
+    expect(loads).toBe(3);
     expect(h.tg.textsTo(TG.amina.id)).toEqual([]);
     expect(h.tg.textsTo(DE_OPS)).toEqual([]);
   });
@@ -1215,9 +1216,9 @@ describe('summaries of other chats: resolution cost', () => {
     const others = [DE_INFOCOM, UK_INFOCOM, DE_OPS].map((chatId) => ({ chat_id: chatId, user_id: TG.member.id }));
     const members = { chat_id: GROUP_ID, user_id: TG.member.id };
     expect(h.tg.callsOf('getChatMember').map((call) => call.payload)).toEqual([origin, members, ...others, origin, members, origin]);
-    // Once for the asker's country at the start of the turn, once for their roles.
+    // Once for the asker's country at the start of the turn (their entry holds none, so their roles say it), once for their roles.
     expect(h.storeCalls.filter((call) => call === 'findRegisterPersonByContact')).toHaveLength(2);
-    expect(h.storeCalls.filter((call) => call === 'listStructureRoles')).toHaveLength(1);
+    expect(h.storeCalls.filter((call) => call === 'listStructureRoles')).toHaveLength(2);
   });
 
   it('makes zero membership probes for a Chairperson', async () => {

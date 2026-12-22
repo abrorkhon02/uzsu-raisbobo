@@ -1192,6 +1192,32 @@ describe('invitees by name', () => {
     expect(lastCard(r.h, TG.amina).text).toContain(shown);
   });
 
+  const ukRole = { name: 'Amina', branch: 'UK', team: 'leadership', role: 'Head of UK', level: 'branch-leadership', toConfirm: false } as const;
+
+  it.each([
+    ['roles of the UK alone', [ukRole], '9 Nov 2026, 10:00 Berlin (09:00 UK)', true],
+    ['roles of both branches', [ukRole, { ...ukRole, branch: 'DE', role: 'Deputy' } as const], '9 Nov 2026, 10:00 Berlin ·', false],
+  ])('counts an asker with no country in the register for the branch of their %s', async (_case, roles, shown, uk) => {
+    const r = await rig();
+    await person(r.h, 'Amina', { email: 'amina@example.org', telegramId: TG.amina.id });
+    await r.h.rawStore.replaceStructureRoles('UK', roles, r.h.now.value, r.h.now.value);
+    r.h.model.script(tool('create_meeting', { title: 'Planning', start: START }), text('On it.'));
+
+    await r.h.send(privateText(TG.amina, 'set up a call'));
+
+    expect(lastCard(r.h, TG.amina).text).toContain(shown);
+    expect(JSON.stringify(r.h.model.requests[0]!.messages).includes('The person belongs to UzSU UK.')).toBe(uk);
+  });
+
+  it('shows the UK time for an invitee with no country whose Structure role is of the UK', async () => {
+    const r = await rig();
+    await person(r.h, 'Malika', { email: 'malika@example.org' });
+    await r.h.rawStore.replaceStructureRoles('UK', [{ ...ukRole, name: 'Malika' }], r.h.now.value, r.h.now.value);
+    await ask(r.h, TG.amina, 'create_meeting', { title: 'Planning', start: START, invitees: ['Malika'] });
+
+    expect(lastCard(r.h, TG.amina).text).toContain('9 Nov 2026, 10:00 Berlin (09:00 UK)');
+  });
+
   it('invites the current members of this chat from the stored membership rows, not those who left', async () => {
     const r = await rig();
     await person(r.h, 'Amina', { email: 'amina@example.org', country: 'DE', telegramId: TG.amina.id });

@@ -238,8 +238,8 @@ describe('a file posted in a group', () => {
 
     const { messages } = JSON.parse(errorOf(h, 1).content) as { messages: { ref: string; chat: string; sender: string; date: string; file?: boolean }[] };
     expect(messages.map(({ ref, chat, sender, date, file }) => ({ ref, chat, sender, date, file }))).toEqual([
-      { ref: second, chat: 'The Star Chamber', sender: 'Bek', date: '2026-11-08 13:00', file: true },
-      { ref: first, chat: 'The Star Chamber', sender: 'Bek', date: '2026-11-08 13:00', file: true },
+      { ref: second, chat: 'The Star Chamber', sender: 'Bek', date: '8 Nov 2026, 13:00', file: true },
+      { ref: first, chat: 'The Star Chamber', sender: 'Bek', date: '8 Nov 2026, 13:00', file: true },
     ]);
     expect(h.tg.lastTextTo(TG.amina.id)).toBe('Two match. The draft or the final one?');
     expect(forwards(h)).toEqual([]);

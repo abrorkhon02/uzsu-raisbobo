@@ -1,7 +1,7 @@
 import { afterAll, describe, expect, it } from 'vitest';
 import type { AccessRegister } from '../../src/accessRegister';
 import { whatsNewPageFor, whatsNewPageFromCallback } from '../../src/copy';
-import { latestNotes, PATCH_NOTES } from '../../src/patchNotes';
+import { latestNotes, PATCH_NOTES, formatNoteDate } from '../../src/patchNotes';
 import { text, tool } from '../helpers/fakeModel';
 import { createHarness, GROUP_ID, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
 import { BOT_MENTION, callback, groupText, privateText } from '../helpers/telegram';
@@ -221,11 +221,11 @@ describe('the whats_new tool', () => {
 
     const result = toolResult(h, 1);
     expect(result.isError).toBe(false);
-    expect(result.content).toContain('"version":"0.28","date":"2026-12-22"');
+    expect(result.content).toContain('"version":"0.28","date":"22 Dec 2026"');
     expect(result.json.notes!.map((note) => note.id)).toEqual(latestNotes(3).map((note) => note.id));
     expect(result.json.notes!.map((note) => note.version)).toEqual(['0.30', '0.29', '0.28']);
     expect(result.json.notes![0]!.version).toBe(PATCH_NOTES.at(-1)!.version);
-    expect(result.json.notes![0]!.date).toBe(PATCH_NOTES.at(-1)!.date);
+    expect(result.json.notes![0]!.date).toBe(formatNoteDate(PATCH_NOTES.at(-1)!.date));
     expect(result.json.notes![0]).toMatchObject({ title: PATCH_NOTES.at(-1)!.title, items: PATCH_NOTES.at(-1)!.items });
   });
 
@@ -248,8 +248,8 @@ describe('the whats_new tool', () => {
 
     const one = toolResult(h, 1);
     expect(one.isError).toBe(false);
-    expect(one.json.notes).toEqual([PATCH_NOTES[0]]);
-    expect(one.json.notes![0]).toMatchObject({ version: '0.1', date: '2026-12-09' });
+    expect(one.json.notes).toEqual([{ ...PATCH_NOTES[0], date: '9 Dec 2026' }]);
+    expect(one.json.notes![0]).toMatchObject({ version: '0.1', date: '9 Dec 2026' });
     const unknown = toolResult(h, 2);
     expect(unknown.isError).toBe(true);
     expect(unknown.json.error).toContain('No release note has version "99"');
@@ -278,7 +278,7 @@ describe('the whats_new tool', () => {
     expect(offered).toContain('whats_new');
     const result = toolResult(h, 1);
     expect(result.isError).toBe(false);
-    expect(result.content).toContain('"version":"0.28","date":"2026-12-22"');
+    expect(result.content).toContain('"version":"0.28","date":"22 Dec 2026"');
     expect(result.json.notes!.map((note) => note.id)).toEqual(latestNotes(3).map((note) => note.id));
   });
 });

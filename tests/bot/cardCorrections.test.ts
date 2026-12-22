@@ -94,7 +94,7 @@ describe('a card that corrects a waiting one', () => {
   /** The tool results the model was given in the last request that carries any. */
   const toolResults = (h: Harness): unknown[] => {
     const content = h.model.requests.at(-1)!.messages.at(-1)!.content;
-    return typeof content === 'string' ? [] : content.flatMap((block) => (block.type === 'tool_result' ? [JSON.parse(String(block.content)) as unknown] : []));
+    return typeof content === 'string' ? [] : content.flatMap((block) => (block.type === 'tool_result' && typeof block.content === 'string' ? [JSON.parse(block.content) as unknown] : []));
   };
 
   it('tells the model which card the posted one replaced, so it cannot call it waiting', async () => {
@@ -106,7 +106,7 @@ describe('a card that corrects a waiting one', () => {
       {
         status: 'awaiting_confirmation',
         replaced: ['Add to the people register\n\nTimur Aliev\nName: Timur Aliev\nCountry: DE\nTeam: Events\nRole: Volunteer'],
-        replaced_note: expect.stringContaining('now reads "Replaced by the card below.", cannot be pressed and is not waiting'),
+        replaced_note: expect.stringContaining('now reads "Replaced by the card below.", cannot be pressed and is not waiting') as string,
       },
     ]);
   });

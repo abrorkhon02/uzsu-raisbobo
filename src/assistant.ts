@@ -6,7 +6,7 @@ import { berlinClockLabel, berlinDate, berlinDateTime, type Clock } from './cloc
 import { DEFAULT_MODEL, EXEC_MAX_TOKENS } from './config';
 import { line, memberCappedLine } from './copy';
 import { logError, type Logger } from './logger';
-import { transcript, type ChatMemory, type ContextLine, type RecalledMessage, type WindowKey } from './memory/chatMemory';
+import { transcript, type ChatMemory, type ContextLine, type RecalledMessage, type WindowKey, OWN_MARK } from './memory/chatMemory';
 import { ContextBrief } from './memory/contextBrief';
 import type { MailAccess, MailChat } from './mail/access';
 import type { ModelClient } from './model/client';
@@ -278,7 +278,7 @@ async function markStatusAnswered(facts: TurnFacts | undefined): Promise<void> {
   await mark();
 }
 
-const recallLine = (hit: RecalledMessage): string => `[${berlinDateTime(hit.date)} ${hit.chatTitle ?? (hit.chatId > 0 ? 'private chat' : 'group')}, ${hit.senderName}] ${hit.text}`;
+const recallLine = (hit: RecalledMessage, markOwn: boolean): string => `[${berlinDateTime(hit.date)} ${hit.chatTitle ?? (hit.chatId > 0 ? 'private chat' : 'group')}, ${hit.senderName}${markOwn && hit.own ? OWN_MARK : ''}] ${hit.text}`;
 
 export class Assistant {
   private readonly limiter = new RateLimiter();
@@ -424,9 +424,9 @@ export class Assistant {
       ...(question.replyContext === undefined ? {} : { replyContext: question.replyContext }),
       ...(question.reactions === undefined ? {} : { reactions: question.reactions }),
       files: question.files ?? [],
-      preamble: memberPreamble(berlinDate(now), berlinClockLabel(now), this.options.random),
+      preamble: memberPreamble(berlinDate(now), berlinClockLabel(now), this.options.random, officer),
       ...(followUp ? {} : await this.mailWord(userId, question.context.chat)),
-      messageLabel: memberMessageLabel(),
+      messageLabel: memberMessageLabel(officer),
       userId,
       pool: 'member',
       // Members and officers always get the cheap model, whatever MODEL_DEFAULT says.
@@ -925,7 +925,9 @@ export class Assistant {
     const { memory, logger } = this.options;
     const key = windowKey(turn.context);
     const { recent, older } = await memory.context(key);
-    const olderText = transcript(older);
+    // An exec's request names the asker; a member's or officer's does not, so their own lines are marked.
+    const askerId = key.tier === 'exec' ? undefined : key.askerId;
+    const olderText = transcript(older, askerId);
     const facts = turn.context.turn;
     const people = (lines: readonly ContextLine[]): string[] => lines.filter((line) => !line.bot).map((line) => line.text);
     noteMeetLinks(facts, people(recent));
@@ -936,13 +938,13 @@ export class Assistant {
       this.autoRecall(key, turn.text, recent),
     ]);
     const blocks: string[] = [];
-    if (recalled.length > 0) blocks.push(`${RECALL_BLOCK}\n${recalled.map(recallLine).join('\n')}`);
+    if (recalled.length > 0) blocks.push(`${RECALL_BLOCK}\n${recalled.map((hit) => recallLine(hit, askerId !== undefined)).join('\n')}`);
     noteRecalledMeetLinks(facts, key.chatId, recalled);
     if (brief !== null) {
       blocks.push(`${BRIEF_BLOCK}\n${brief}`);
       noteMeetLinks(facts, people(older));
     }
-    if (recent.length > 0) blocks.push(`${RECENT_BLOCK}\n${transcript(recent)}`);
+    if (recent.length > 0) blocks.push(`${RECENT_BLOCK}\n${transcript(recent, askerId)}`);
     logger.info(
       { event: 'context_built', recent: recent.length, older_chars: olderText.length, brief_used: brief !== null, recall_hits: recalled.length },
       'context built',
@@ -1185,10 +1187,19 @@ function saysStepsLeft(line: string, count: number): boolean {
   return new RegExp(`${number}\\s+(?:\\p{L}+\\s+){0,2}?(?:${STEP_WORD}|${REST_WORD})(?!\\p{L})|(?<!\\p{L})${REST_WORD}\\s+${number}`, 'iu').test(line);
 }
 
-/** The reply without the lines that tell the code-built note about steps past the card's limit a second time. A "Not done:" line gives a reason of its own and always stays. */
+/** Words for steps a card had no room for, in the languages Rais answers in. */
+const NO_ROOM = /(?:did|do|does)(?: not|n't|n’t) fit|pass(?:t|en|te|ten) nicht|sig[‘’ʻ']?ma(?:di|ydi)|не (?:по)?мест|не вошл|не влез/iu;
+const NAMES_STEPS = new RegExp(`(?<!\\p{L})${STEP_WORD}`, 'iu');
+
+/**
+ * The reply without the lines that tell the code-built note about steps past the card's limit a second time: a line
+ * that counts them, or says they did not fit. A "Not done:" line with any other reason always stays.
+ */
 function withoutStepsLeft(stepsLeft: readonly number[], reply: string): string {
   if (stepsLeft.length === 0) return reply;
-  const repeats = (line: string): boolean => !line.includes('?') && !isNotDone(line) && CARD_WORD.test(line) && stepsLeft.some((count) => saysStepsLeft(line, count));
+  const noRoom = (line: string): boolean => NO_ROOM.test(line) && (CARD_WORD.test(line) || NAMES_STEPS.test(line));
+  const counts = (line: string): boolean => !isNotDone(line) && CARD_WORD.test(line) && stepsLeft.some((count) => saysStepsLeft(line, count));
+  const repeats = (line: string): boolean => !line.includes('?') && (noRoom(line) || counts(line));
   return reply
     .split('\n')
     .filter((line) => !repeats(line))

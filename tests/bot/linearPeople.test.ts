@@ -144,7 +144,7 @@ describe('exec reads of members, projects and views', () => {
       name: 'Winter hall',
       status: 'In Progress',
       lead: 'Amina K.',
-      target_date: '2026-12-20',
+      target_date: '20 Dec 2026',
       progress_percent: 40,
       teams: ['Operations'],
       url: 'https://linear.app/example/project/winter-hall',
@@ -159,7 +159,7 @@ describe('exec reads of members, projects and views', () => {
     expect(result(h, 5)).toMatchObject({
       name: 'Winter hall',
       members: ['Amina', 'Olim Linear'],
-      milestones: [{ name: 'Book venue', target_date: '2026-11-30' }, { name: 'Send invites' }],
+      milestones: [{ name: 'Book venue', target_date: '30 Nov 2026' }, { name: 'Send invites' }],
       description: 'Plan the hall for the winter meetup.',
     });
     expect(h.model.toolResults(5)[0]!.content as string).not.toContain('@');

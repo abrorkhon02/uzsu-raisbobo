@@ -173,10 +173,13 @@ person gets no tier.
   never the model's input. A step that does not resolve (unknown person, team or
   issue) is left off the card and named in the reply as "Not done: step N (...):
   reason". These lines lead the reply and are never cut by the cap on an answer's details.
+  An officer's tool description and prompt state the officer's own limit and name no group of people.
+  When code names the steps past the limit, the answer's own lines that count them or say they did not fit are
+  dropped, a "Not done:" line included.
   Steps past the tier's limit are named as "N more steps are not on this
   card; send them in your next message." A line of the model's own answer that names that
   number of steps as left and the card again is dropped, so the note stands once; a line that only holds the number
-  ("OPS-3 is not on the card") and any "Not done:" line stay. What the model may call to put a step right (`hints`) is
+  ("OPS-3 is not on the card") and any "Not done:" line with another reason than the card's room stay. What the model may call to put a step right (`hints`) is
   in the tool result only, never in the reply. An invite is never a step; it keeps its own
   `linear_invite` card.
 - The card shows everything each step writes: a create step's description and a
@@ -645,6 +648,9 @@ the answers it sent are stored, so the next turn's window holds them.
    display name in brackets when it differs (`Rukhshona (Р)`); a recall whose
    query names a registered person (name or `@username`) also returns that
    person's newest messages in the chats the asker may read.
+   The request of a member or officer names no asker, so their own lines in the recent messages, the brief's
+   input and the recalled messages carry "(the person asking)" after the sender. Every tier's prompt says that
+   what someone else wrote about themselves is not true of the person asking.
 2. Older part: the 100 messages before the recent ones within the last 30 days,
    capped at 100,000 characters, never sent word for word. A Haiku call
    (`claude-haiku-5-5`, effort low, at most 3,000 output tokens, 1,000 for the
@@ -1179,7 +1185,9 @@ characters), appended to the member prompt in the same way.
 
 Tools act for the person who asked. Tool inputs are validated with zod before
 anything runs; invalid input returns an `is_error` tool result, never a throw
-into the loop. Tool results are JSON with only the fields listed here.
+into the loop. Tool results are JSON with only the fields listed here. Their date fields (`date`, `due`,
+`due_date`, `target_date`, `asked_at`, `answered_at`) and the due date of a compact issue row read as people
+write them, "25 Dec 2026", "25 Dec 2026, 18:00" or, for a full timestamp, the card form; tool inputs keep ISO.
 
 Read tools (run immediately):
 
@@ -2125,7 +2133,11 @@ still render. A `child_page` is synced as its own page and a
 as a child. A heading starts with a blank line. Children are read up to
 three levels below the page, and the text is cut at 40,000 characters.
 
-For a person whose register country is DE or UK, pages of that country that cover at least half of the
+A person's country (`registeredCountry`, `src/register/country.ts`) is their register entry's; for an entry
+that holds none, the branch of their Structure roles when all of them name the same one. It owns both the order of
+pages and the UK time on cards, for the asker and for invitees.
+
+For a person whose country is DE or UK, pages of that country that cover at least half of the
 question's weight rank first, in a search and among the pages given with the question, unless the question
 names a country itself. The best page of all keeps a place in the list whatever its country. The model is
 also told whose pages, groups and contacts to name. The country is read once per turn. Without a country, or for `Global`, the order is the
@@ -2510,7 +2522,7 @@ change leaves the location and the description untouched. The link of an existin
 
 **Times on cards.** Every card writes an instant as people read it, "22 Dec 2026, 18:27 Berlin" (`cardDateTime` in
 `src/clock.ts` owns the form; meetings, chat reminders, saved facts and forgotten messages use it). A meeting shows the
-UK time beside it, "22 Dec 2026, 18:27 Berlin (17:27 UK)", when the asker is of the UK in the people register, the chat
+UK time beside it, "22 Dec 2026, 18:27 Berlin (17:27 UK)", when the asker is of the UK (their country, as above), the chat
 is a UK group, someone invited is of the UK by their register or details form address, or the asker's words, the title or
 a leadership group among the invitees name the UK ("uk", "United Kingdom", "Britain", "England"). In the hour after a Berlin
 midnight the note reads "(23:30 UK, the day before)". The card of a meeting whose guests may not be named there does not

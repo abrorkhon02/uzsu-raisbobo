@@ -1,4 +1,5 @@
 import { formsOf, holdersOf, knownPeople, teamMembersOf, tellApart, type KnownPerson } from '../details/people';
+import { registeredCountry } from '../register/country';
 import type { RegisterCountry, RegisterPerson, Store } from '../store/types';
 import { chatRoster, NAMED_CHAT_PROBLEMS, resolveNamedChat, type NamedChatContext } from '../membership/namedChat';
 import { nameWords } from '../text';
@@ -328,11 +329,13 @@ function samePerson(a: KnownPerson, b: KnownPerson): boolean {
 }
 
 /** Whether one of the addresses belongs to someone the register places in the UK, by the register's address or the one they typed into the details form. */
-export async function anyoneInUk(emails: readonly string[], store: Pick<Store, 'findRegisterPersonByContact' | 'listMemberDetails'>): Promise<boolean> {
+export async function anyoneInUk(emails: readonly string[], store: Pick<Store, 'findRegisterPersonByContact' | 'listMemberDetails' | 'listStructureRoles'>): Promise<boolean> {
+  const inUk = async (contact: Parameters<Store['findRegisterPersonByContact']>[0]): Promise<boolean> =>
+    (await registeredCountry(await store.findRegisterPersonByContact(contact), store)) === 'UK';
   for (const email of emails) {
-    if ((await store.findRegisterPersonByContact({ email }))?.country === 'UK') return true;
+    if (await inUk({ email })) return true;
     for (const form of await store.listMemberDetails({ email })) {
-      if ((await store.findRegisterPersonByContact({ telegramId: form.telegramId }))?.country === 'UK') return true;
+      if (await inUk({ telegramId: form.telegramId })) return true;
     }
   }
   return false;

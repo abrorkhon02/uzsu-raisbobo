@@ -91,7 +91,7 @@ describe('read-only mail in a private chat', () => {
           uid: 10,
           from: 'Amina <amina@example.org>',
           subject: 'Hall booking',
-          date: '2026-11-08T09:00:00.000Z',
+          date: '8 Nov 2026, 10:00 Berlin',
           snippet: 'The hall is booked for Friday.',
         },
       ],
@@ -111,7 +111,7 @@ describe('read-only mail in a private chat', () => {
       from: 'Amina <amina@example.org>',
       to: 'it@studentsunion.uz',
       subject: 'Hall booking',
-      date: '2026-11-08T09:00:00.000Z',
+      date: '8 Nov 2026, 10:00 Berlin',
       text: 'x'.repeat(3999) + '…',
       attachments: [{ filename: 'plan.pdf', size: 99 }],
     });

@@ -1,5 +1,5 @@
 import type { Api } from 'grammy';
-import { addDays, berlinDate, berlinDateTime, berlinDayStart, cardDateTime, isIsoDate, type Clock } from '../clock';
+import { addDays, berlinDate, berlinDateTime, berlinDayStart, cardDateTime, isIsoDate, readableDate, type Clock } from '../clock';
 import { sendHtmlPart } from '../format/deliver';
 import { pageLink, type KnowledgeIndex, type KnowledgeScope } from '../knowledge/index';
 import type { AttachedFile } from '../model/files';
@@ -17,6 +17,7 @@ import { MailError } from '../mail/client';
 import { CODE_BUSY_NOTICE, CODE_LIMIT_NOTICE, type CodeAgent } from '../code/agent';
 import type { DetailsService } from '../details/service';
 import { GoogleError } from '../calendar/google';
+import { registeredCountry } from '../register/country';
 import { INVITEE_REGISTER_SCAN, anyoneInUk, attendeeLabels, resolveInvitees, type InviteeResolution } from '../calendar/invitees';
 import { applyInvitees, findMeeting, mayManage, MeetingError, normalMeetLink, shortMeetingId, startProblem, titleProblem, writtenMeetLinks, type EventSnapshot, type Meetings } from '../calendar/meetings';
 import type { Mailbox } from '../mail/config';
@@ -536,7 +537,11 @@ function stepProblem(error: unknown): { problem: string; hint?: string | undefin
   return problem === null ? null : { problem };
 }
 
-const ok = (value: unknown, links?: readonly string[]): ToolOutcome => ({ content: JSON.stringify(value), isError: false, ...(links === undefined || links.length === 0 ? {} : { links }) });
+/** The fields of a tool result that hold a date; the model reads them as people do, and answers in that form. */
+const DATE_FIELDS: ReadonlySet<string> = new Set(['date', 'due', 'due_date', 'target_date', 'asked_at', 'answered_at']);
+const readableDates = (key: string, value: unknown): unknown => (typeof value === 'string' && DATE_FIELDS.has(key) ? readableDate(value) : value);
+
+const ok = (value: unknown, links?: readonly string[]): ToolOutcome => ({ content: JSON.stringify(value, readableDates), isError: false, ...(links === undefined || links.length === 0 ? {} : { links }) });
 const fail = (message: string): ToolOutcome => ({ content: JSON.stringify({ error: message }), isError: true });
 
 /** Pages given with the question itself, before any search. */
@@ -622,7 +627,7 @@ export class ToolRunner {
     }
   }
 
-  /** The country of the asker's register entry, whose pages come first for them, read once per turn; null without one, for Global, and when the register cannot be read. */
+  /** The asker's country (`registeredCountry`), whose pages come first for them, read once per turn; null when the register cannot be read. */
   askerCountry(context: ToolContext): Promise<'DE' | 'UK' | null> {
     if (context.turn === undefined) return this.readCountry(context);
     return (context.turn.country ??= this.readCountry(context));
@@ -631,7 +636,7 @@ export class ToolRunner {
   private async readCountry(context: ToolContext): Promise<'DE' | 'UK' | null> {
     try {
       const entry = await this.options.store.findRegisterPersonByContact({ telegramId: context.tier === 'exec' ? context.asker.telegramId : context.askerId });
-      return entry?.country === 'DE' || entry?.country === 'UK' ? entry.country : null;
+      return await registeredCountry(entry, this.options.store);
     } catch (error) {
       logError(this.options.logger, error, 'asker_country_failed');
       return null;
@@ -1175,7 +1180,7 @@ export class ToolRunner {
   private compactRow(issue: LinearIssue): string {
     const workspace = workspaceOf(issue.id);
     const title = truncate(singleLine(issue.title), MAX_COMPACT_TITLE_CHARS).replaceAll('|', '/');
-    return [workspace ? `${workspace}:${issue.identifier}` : issue.identifier, title, issue.state.name, this.assigneeName(issue) || '-', issue.dueDate || '-'].join(' | ');
+    return [workspace ? `${workspace}:${issue.identifier}` : issue.identifier, title, issue.state.name, this.assigneeName(issue) || '-', issue.dueDate ? readableDate(issue.dueDate) : '-'].join(' | ');
   }
 
   /** The assignee as the bot names them: the people.json name when the email is known there, else the Linear name. */
@@ -1861,7 +1866,7 @@ export class ToolRunner {
     const linkShown = (meeting: CalendarMeeting): boolean => exec || disclosed(meeting);
     if (name === 'list_meetings') {
       const rows = await visible();
-      const ukAsker = await this.ukHere(context, askerId);
+      const ukAsker = await this.ukHere(context);
       const guest = exec ? NOT_A_GUEST : await guestMeetings(this.options.store, meetings, context.chat.type === 'private' ? null : context.placement.chatId, askerId, now);
       const shown = rows.slice(0, MAX_LISTED_MEETINGS).map((meeting) => ({
         id: shortMeetingId(meeting),
@@ -1918,8 +1923,7 @@ export class ToolRunner {
           ...(meetLink === undefined ? {} : { meetLink }),
         },
         checked.emails,
-        context,
-        askerId,
+        context
       );
     }
     // update_meeting and cancel_meeting work on a stored meeting this person may manage.
@@ -1974,8 +1978,7 @@ export class ToolRunner {
           ...(complete ? {} : { partialInvitees: true as const }),
         },
         disclosed(target) ? invitees : [],
-        context,
-        askerId,
+        context
       );
     }
     const change = input as ToolInput<'update_meeting'>;
@@ -2032,8 +2035,7 @@ export class ToolRunner {
         ...(add.groups === undefined && remove.groups === undefined ? {} : { groupNotes: [...new Set([...(add.groups ?? []), ...(remove.groups ?? [])])] }),
       },
       disclosed(target) ? [...invitees, ...toAdd] : [],
-      context,
-      askerId,
+      context
     );
   }
 
@@ -2061,9 +2063,9 @@ export class ToolRunner {
   }
 
   /** Whether times are shown for the UK as well: the asker is of the UK in the register, or the chat is a UK group. */
-  private async ukHere(context: ToolContext, askerId: number): Promise<boolean> {
+  private async ukHere(context: ToolContext): Promise<boolean> {
     if (context.chat.type !== 'private' && this.options.groupCountry?.(context.placement.chatId) === 'UK') return true;
-    return (await this.options.store.findRegisterPersonByContact({ telegramId: askerId }))?.country === 'UK';
+    return (await this.askerCountry(context)) === 'UK';
   }
 
   /** Refuses a change of a meeting the asker is only a guest of, with who can make it; returns when they are a guest of none that matches. */
@@ -2072,7 +2074,7 @@ export class ToolRunner {
     const found = findMeeting(guest.meetings.map(({ meeting }) => meeting), wanted);
     const matches = 'match' in found ? [found.match] : found.matches;
     if (matches.length > 0) {
-      const uk = await this.ukHere(context, askerId);
+      const uk = await this.ukHere(context);
       const named = guest.meetings
         .filter(({ meeting }) => matches.includes(meeting))
         .slice(0, 5)
@@ -2083,10 +2085,10 @@ export class ToolRunner {
   }
 
   /** Posts a meeting card only when it shows the whole change within Telegram's limit; the card posts only while the asker may still use meetings here. */
-  private async postMeeting(meeting: MeetingPayload, invited: readonly string[], context: ToolContext, askerId: number): Promise<ToolOutcome> {
+  private async postMeeting(meeting: MeetingPayload, invited: readonly string[], context: ToolContext): Promise<ToolOutcome> {
     // Words that name the UK count as well: a register entry may hold no country.
     const named = [context.turn?.askerText ?? '', meeting.title, ...(meeting.kind === 'meeting_cancel' ? [] : (meeting.groupNotes ?? []))].some((words) => NAMES_THE_UK.test(words));
-    const uk = named || (await this.ukHere(context, askerId)) || (await anyoneInUk(invited, this.options.store));
+    const uk = named || (await this.ukHere(context)) || (await anyoneInUk(invited, this.options.store));
     const payload: MeetingPayload = uk ? { ...meeting, ukTime: true } : meeting;
     const limit = TELEGRAM_MAX_TEXT - CARD_MARGIN;
     if (cardText(payload, 'pending').length > limit || cardPlain(payload, 'pending').length > limit) {
