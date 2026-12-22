@@ -538,3 +538,24 @@ Decision: a chat summary asked in private is a page of kind `summary`, kept 30 d
 Why: a summary holds other people's messages, so its text stays behind the page's access rule and leaves with the page.
 Status: built.
 Overrules: none.
+
+### D-079 2026-12-22 Real user testing before every visible release
+
+Decision: before every release a person can see, the app is used from start to finish the way its users do, on a private copy with the real server, page and model and an invented world. Each feature has written stories with expected results, and the run is part of the release evidence. All releases so far are tested the same way once, the Mini App first. One run spends at most 3 USD.
+Why: owner, 2026-12-22, features were not user tested with different cases, and he met plain flaws first himself.
+Status: approved with its cost (about 10 to 15 USD once, then 20 to 30 USD a month, estimated). The private copy is being built.
+Overrules: none.
+
+### D-080 2026-12-22 Unknown links open after a question
+
+Decision: every web link in the Mini App can be opened. A link to a site that is not known asks first, shows the whole address and says that Rais has not checked it. Nothing loads from the site before the yes. Only http and https addresses are links.
+Why: owner, 2026-12-22, breaking an address into text protects nobody, since people open it anyway.
+Status: design not approved yet, nothing built.
+Overrules: the rule that an unknown address is not clickable, for the Mini App only. Mail alerts (D-024) stay as they are.
+
+### D-081 2026-12-22 The Mini App becomes the place to use Rais
+
+Decision: people move from the Telegram chat to the Mini App, where new functions appear first. The Telegram chat later points to the app, and forwarding to Rais stays possible. Long own messages fold with Show more. A demonstration for people outside UzSU, on Haiku and without real actions, comes later.
+Why: owner, 2026-12-22, one place is easier to build well and pleasant to use.
+Status: direction set. The full move needs its own walk through groups, forwards, reminders and voice first.
+Overrules: none.
