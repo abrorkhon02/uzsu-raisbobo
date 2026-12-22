@@ -141,9 +141,15 @@ export function chatCalls(initData, told = () => {}) {
     return {
       history: (before) => (unborn() ? empty() : hears(call('/api/chat/history', { ...own(), ...(before === undefined ? {} : { before }) }))),
       news: (from) => (unborn() ? empty() : hears(within(CHECK_LIMIT_MS, '/api/chat/history', { ...own(), from }))),
-      changes: async () => {
+      // A chat still without an id is known to the server by the send that starts it, which `clientId` names.
+      changes: async (clientId) => {
         await adopt();
-        return unborn() ? nothing({ mark: 'new' }) : within(CHECK_LIMIT_MS, '/api/chat/changes', own());
+        if (!unborn()) return within(CHECK_LIMIT_MS, '/api/chat/changes', own());
+        if (clientId === undefined) return nothing({ mark: 'new' });
+        const { status, body } = await within(CHECK_LIMIT_MS, '/api/chat/changes', { clientId });
+        if (status !== 200 || body === null || typeof body !== 'object') return { status, body };
+        // The reply may name the chat by now; only the work is taken from it.
+        return { status, body: { unborn: true, work: body.work } };
       },
       send: (text, clientId, pageId, reply, files) => hears(call('/api/chat/send', { ...first(), text, clientId, ...page(pageId), ...(reply === undefined ? {} : { reply }), ...(files === undefined ? {} : { files }) })),
       sendVoice: (clientId, pageId, reply) => hears(call('/api/chat/send', { ...first(), voice: true, clientId, ...page(pageId), ...(reply === undefined ? {} : { reply }) })),

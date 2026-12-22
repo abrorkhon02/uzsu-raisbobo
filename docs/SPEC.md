@@ -703,6 +703,16 @@ up", `state` is `waiting`, `running`, `done`, `failed` or `waiting_for_you` (the
 card), and a failed step has a fixed `note`. The work is held in memory only, is never logged,
 ends with the turn, and is shown for less than two minutes (`WORK_SHOWN_MS`) however long the
 answer takes.
+The response of `POST /api/chat/send` carries `steps`, the same list with the final states, when
+it has three or more; it comes from the turn's own status before that is dropped, is kept in
+memory only with the send that may be retried, and is neither stored nor logged.
+
+The page shows a line with the verb while an answer runs, and a card of the steps once there is a
+list. It checks every 1.5 seconds meanwhile. When the answer to its own send carries `steps`,
+the card folds to one line above the answer that opens again; without them (a second device, a
+question asked in Telegram, a reload) the card makes way for the answer. The line also leaves when
+the send fails, the chat is removed, the server says the turn has ended, or two minutes pass
+without news.
 
 ## Discussion memory
 

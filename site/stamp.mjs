@@ -56,6 +56,7 @@ const PAGE_JS = 'answer-page/page.js';
 const PAGE_CSS = 'answer-page/page.css';
 const SHELL = 'chat/index.html';
 const DETAILS_SHELL = 'chat/details.html';
+const WORK_JS = 'chat/assets/work.js';
 const PAGE_SHELL = 'answer-page/page.html';
 
 const links = hash(read(LINKS));
@@ -68,6 +69,7 @@ const leaves = {
   'common.js': hash(read(COMMON)),
   'sync.js': hash(read(SYNC_JS)),
   'layers.js': hash(read(LAYERS_JS)),
+  'work.js': hash(read(WORK_JS)),
 };
 const filesJs = stamped(read(FILES_JS), leaves);
 const attachJs = stamped(read(ATTACH_JS), { 'files.js': hash(filesJs) });

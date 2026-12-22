@@ -3,7 +3,7 @@ import { TIER_RANK, type LookupLog, type Tier } from '../access';
 import { answerTurn, drawnFrom, openFollowUp, privateTurnKey, sameReply, type AnswerTurnDeps, type AnswerTurnResult, type ConversationStart, type FollowUpContext, type SlotClaim } from '../bot/answerTurn';
 import { keepAnswer } from '../bot/keepAnswer';
 import type { AnswerDelivery } from '../bot/answerDelivery';
-import type { ShownWork } from '../bot/liveWork';
+import type { ShownWork, WorkStep } from '../bot/liveWork';
 import type { CardLookup, OpenCard } from '../services/actions';
 import type { PressedCards } from '../services/confirmCards';
 import type { FileRefusal } from '../bot/attachments';
@@ -78,7 +78,7 @@ interface ReplayEntry {
   /** The day's request slot this send holds; it outlives a failed turn, so a retry of the same send takes no second one. */
   claim: SlotClaim;
   /** The turn's result, still running or kept for replay; undefined once the turn failed, was refused or needs the details form, and a retry runs again. */
-  sent: Promise<AnswerTurnResult> | undefined;
+  sent: Promise<SentTurn> | undefined;
   /** The conversation the send is in, the one it started included; a retry must name or start the same one. */
   conversationId: ConversationId;
   /** What that conversation started as, when the send started it. */
@@ -118,8 +118,11 @@ interface Turn {
   voice: boolean;
 }
 
+/** A turn's result with the final steps of its work, which the page folds above the answer; kept only with the replay entry. */
+type SentTurn = AnswerTurnResult & { steps?: WorkStep[] };
+
 /** Where a send's question comes from: the turn it replays, or for a new turn the typed text or the held transcript. */
-type Asked = { replayed: Promise<AnswerTurnResult>; start: ConversationStart | undefined } | ({ replayed?: undefined } & Pick<Turn, 'text' | 'claim' | 'held'>);
+type Asked = { replayed: Promise<SentTurn>; start: ConversationStart | undefined } | ({ replayed?: undefined } & Pick<Turn, 'text' | 'claim' | 'held'>);
 
 /** Whether a text holds no lone surrogate: String.prototype.isWellFormed (Node 20+), outside the ES2023 lib compiled against. */
 const wellFormed = (text: string): boolean => (text as string & { isWellFormed(): boolean }).isWellFormed();
@@ -284,8 +287,13 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     return page.kind === 'summary' ? { reply, summary: page } : { reply };
   };
 
-  const runSend = ({ key, userId, clientId, text, claim, held, conversationId, start, thread, pageId, followed, followUp, reply, carried, voice }: Turn): Promise<AnswerTurnResult> => {
-    const sent = answerTurn(answer, { userId, conversationId, ...(start === undefined ? {} : { start }), ...(thread ? { thread: true as const } : {}), senderName: '', text, claim, files: held.files, onRow: (messageId) => cameFrom(userId, clientId, messageId), ...(voice ? { voice: true as const } : {}), ...(followUp === undefined ? {} : { followUp }), ...(carried === undefined ? {} : { reply: carried }) });
+  const runSend = ({ key, userId, clientId, text, claim, held, conversationId, start, thread, pageId, followed, followUp, reply, carried, voice }: Turn): Promise<SentTurn> => {
+    // The work of the turn leaves the board when it ends, so the steps are taken from its own status for the response.
+    const live = answer.work.open(userId, conversationId);
+    const sent = answerTurn(answer, { live, userId, conversationId, ...(start === undefined ? {} : { start }), ...(thread ? { thread: true as const } : {}), senderName: '', text, claim, files: held.files, onRow: (messageId) => cameFrom(userId, clientId, messageId), ...(voice ? { voice: true as const } : {}), ...(followUp === undefined ? {} : { followUp }), ...(carried === undefined ? {} : { reply: carried }) }).then((result): SentTurn => {
+      const steps = live.steps();
+      return steps === undefined ? result : { ...result, steps };
+    });
     countRunning(userId, conversationId, sent);
     const entry: ReplayEntry = { at: now().getTime(), claim, sent, conversationId, start, pageId, followed, reply, voice };
     // Deleted first so the entry moves to the newest position, which the pruning relies on.
@@ -414,7 +422,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
       followUp = origin;
     }
     const start = asked.replayed !== undefined ? asked.start : 'start' in target ? { ...target.start, title: target.title ?? conversationTitle(asked.text) } : undefined;
-    let result: AnswerTurnResult;
+    let result: SentTurn;
     try {
       result = await (asked.replayed ?? runSend({ key, userId, clientId, text: asked.text, claim: asked.claim, held: asked.held, conversationId, start, thread: origin !== undefined, pageId: followedPage, followed, followUp, reply, carried, voice }));
     } catch (error) {
@@ -469,6 +477,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
                 ...(sources.length === 0 ? {} : { sources }),
               },
         ...(result.notice === undefined ? {} : { notice: result.notice }),
+        ...(result.steps === undefined ? {} : { steps: result.steps }),
         ...(start === undefined || conversationId === null ? {} : { conversation: { id: conversationId, kind: start.kind, title: start.title, ...('joined' in target ? { joined: true as const } : {}) } }),
         // Asked now and not at the turn: a replay comes later, when the files may be gone.
         ...(result.unanswered === true && fileIds.length > 0 && waiting.has(userId, fileIds) ? { filesKept: true } : {}),

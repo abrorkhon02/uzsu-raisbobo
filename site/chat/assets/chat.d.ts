@@ -94,6 +94,34 @@ export interface ChatReplyDraft {
   summary?: true;
 }
 
+export interface ChatStep {
+  id: string;
+  text: string;
+  state: 'waiting' | 'running' | 'done' | 'failed' | 'you';
+  note?: string;
+}
+
+export interface ChatRun {
+  /** The client id of this page's send, else the question asked elsewhere. */
+  key: string;
+  question: number | string;
+  own: boolean;
+  /** When the server last told of the work. */
+  news: number;
+  worked: boolean;
+  /** Checks with no work after one that had some. */
+  blank: number;
+  verb: string;
+  steps: ChatStep[];
+}
+
+export interface ChatPlan {
+  key: string;
+  /** The answer the folded steps stand above. */
+  before: number | string;
+  steps: ChatStep[];
+}
+
 export interface ChatState {
   phase: 'loading' | 'ready' | 'blocked' | 'removed' | 'failed';
   /** A failed read that the server was too busy for. */
@@ -138,6 +166,10 @@ export interface ChatState {
   sealing: boolean;
   /** Rais is answering the last question, which was asked elsewhere. */
   answering: boolean;
+  /** The answer under way as far as the page knows it, null when there is none. */
+  run: ChatRun | null;
+  /** The steps of the answers this visit saw arrive, each shown folded above its answer. */
+  plans: ChatPlan[];
   /** Messages taken off the page whose delete can still be undone. */
   hidden: number[];
 }
@@ -151,8 +183,8 @@ export interface ChatApi {
   history(before?: { at: string; id: number | string }): Promise<ChatReply>;
   /** Every row from the given place on; counts as failed once it takes too long. */
   news(from: { at: string; id: number | string }): Promise<ChatReply>;
-  /** The mark of the chat's newest state, and whether Rais is answering. */
-  changes(): Promise<ChatReply>;
+  /** The mark of the chat's newest state, whether Rais is answering, and the work of that answer. `clientId` names the send that starts a chat still without an id. */
+  changes(clientId?: string): Promise<ChatReply>;
   send(text: string, clientId: string, pageId?: string, reply?: ChatReplyRef, fileIds?: string[]): Promise<ChatReply>;
   voice(blob: Blob, clientId: string, type: string): Promise<ChatReply>;
   sendVoice(clientId: string, pageId?: string, reply?: ChatReplyRef): Promise<ChatReply>;

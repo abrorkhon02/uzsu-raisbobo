@@ -9,4 +9,8 @@ export function mergeRows(
 export function byAge(one: ChatRow, two: ChatRow): number;
 export function printed(rows: ChatRow[], reactionOf: (row: ChatRow) => string | null | undefined): string;
 export function asksElsewhere(rows: ChatRow[], pending: unknown): boolean;
-export function watchChanges(sync: () => Promise<boolean>, asleep: () => boolean): { start(): void; check(): void; touch(): void };
+export function watchChanges(
+  sync: () => Promise<boolean>,
+  asleep: () => boolean,
+  quick?: () => boolean,
+): { start(): void; check(): void; hurry(): void; touch(): void };

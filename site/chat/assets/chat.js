@@ -9,12 +9,13 @@ import { DRAFT_KEY, MAX_MESSAGE_ID, MAX_QUOTE_CHARS, MAX_TEXT_CHARS, MIN_MESSAGE
 import { bubbleFiles, fileRecord, goesAlong, HEIC, paintProgress, refusalLine, refusalOf, splitStored, uploadLine } from './files.js?v=54dca3ed000a';
 import { longTexts } from './fold.js?v=5fe9abe2e44e';
 import { attachMenu, trayDrawing } from './attach.js?v=7c655e803d25';
-import { chatCalls, conversationStore } from './conversations.js?v=f1bed7d9679b';
-import { threadViews } from './thread.js?v=6bae0c670bbb';
+import { chatCalls, conversationStore } from './conversations.js?v=8c737298da78';
+import { threadViews } from './thread.js?v=328344911432';
 import { announcer, backSteps, pageHold } from './layers.js?v=0c31afa6e647';
-import { DELETE_FAILED, navigation } from './menu.js?v=777bfb020475';
-import { asksElsewhere, byAge, mergeRows, printed, watchChanges } from './sync.js?v=614a4d6f7f8a';
+import { DELETE_FAILED, navigation } from './menu.js?v=0bc9239b1866';
+import { asksElsewhere, byAge, mergeRows, printed, watchChanges } from './sync.js?v=2615553e8c3a';
 import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=a2c23c4922a9';
+import { nextRun, planOf, QUIET_MS, showsRun, workView } from './work.js?v=b689c26c915c';
 
 export { DRAFT_KEY, FOLLOWUP_KEY, FROM_CHAT_KEY, MAX_QUOTE_CHARS, STARTED_KEY, markFromChat, takeFollowUp } from './handoff.js?v=3732c1d73aec';
 export { icon } from './common.js?v=4c3843422647';
@@ -61,9 +62,6 @@ const REACTIONS = new Map([
 const QUICK_REACTIONS = 6;
 /** The picker's columns: the quick row and its plus button. */
 const PICKER_COLUMNS = QUICK_REACTIONS + 1;
-/** How long a question may stay pending before the thinking bubble adds its quiet status line. */
-const SLOW_THINKING_MS = 8000;
-const SLOW_THINKING_TEXT = 'Still working on it';
 /** The live answer reveal: all words fade in over at most this long, however long the answer. */
 const REVEAL_CAP_MS = 1200;
 const REVEAL_WORD_MS = 200;
@@ -222,6 +220,8 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     sealing: false,
     answering: false,
     hidden: [],
+    run: null,
+    plans: [],
   };
   /** The delete calls under way: a question goes out only after them, so Rais never reads a message taken out. */
   const removing = new Set();
@@ -257,9 +257,15 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     visits += 1;
     mark = null;
   };
-  const set = (patch, anchor = 'keep') => {
-    const { pending, failed } = state;
-    state = { ...state, ...patch, anchor };
+  /** `told` is what the server said of the answer under way, undefined for a change of the page alone. */
+  const set = (patch, anchor = 'keep', told) => {
+    const { pending, failed, run: before } = state;
+    const next = { ...state, ...patch, anchor };
+    const run = nextRun(before, next, told, now().getTime());
+    // News that changes neither the chat nor the run is none.
+    if (told !== undefined && run === before && Object.keys(patch).length === 0) return;
+    const plan = before === null || run?.key === before.key || told?.steps === undefined ? null : planOf(before, next, told.steps);
+    state = { ...next, run, ...(plan === null ? {} : { plans: [...next.plans, plan] }) };
     // What a read leaves out for the bubble of a send depends on how that send stands.
     if (state.pending !== pending || state.failed !== failed) mark = null;
     for (const listener of listeners) listener(state);
@@ -311,7 +317,7 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     const note = limit ? { kind: 'info', text: LIMIT_NOTE } : state.note !== null && state.note.text === LIMIT_NOTE ? null : state.note;
     const selected = rows.some((row) => row.id === state.selected) ? state.selected : null;
     const menu = state.menu !== null && rows.some((row) => row.id === state.menu) ? state.menu : null;
-    return set({ phase: 'ready', answering: body.answering === true && asksElsewhere(rows, state.pending), details: body.details === true, rows, hasMore, limit, note, selected, menu, highlight: null, reply: state.reply?.kept === true ? barOn(state.reply, { rows, hasMore }) : null, reactions: {}, picker: null }, 'end');
+    return set({ phase: 'ready', answering: body.answering === true && asksElsewhere(rows, state.pending), details: body.details === true, rows, hasMore, limit, note, selected, menu, highlight: null, reply: state.reply?.kept === true ? barOn(state.reply, { rows, hasMore }) : null, reactions: {}, picker: null }, 'end', body);
   };
 
   const loadOlder = async () => {
@@ -361,8 +367,8 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
         menu: still(state.menu),
         picker: ids.has(state.picker?.id) ? state.picker : null,
         reply: barOn(state.reply, { rows, hasMore }),
-      });
-    }
+      }, 'keep', body);
+    } else set({}, 'keep', body);
     mark = body.mark;
   };
 
@@ -383,13 +389,23 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
    */
   const sync = async ({ offScreen = false } = {}) => {
     if (state.phase !== 'ready') return true;
-    const check = await api.changes();
+    const check = await api.changes(state.pending?.clientId);
     if (state.phase !== 'ready' || locks(check)) return true;
+    // A chat that is not stored yet has no mark, only the work of the send that starts it.
+    if (check.status === 200 && check.body?.unborn === true) {
+      set({}, 'keep', check.body);
+      return true;
+    }
     if (check.status !== 200 || typeof check.body?.mark !== 'string') return false;
-    if (busy(offScreen)) return true;
-    if (check.body.mark === mark) {
+    const unchanged = check.body.mark === mark;
+    if (busy(offScreen)) {
+      // Only a read may end a run whose rows have changed: a check that says it is over waits for that read.
+      if (unchanged || check.body.answering === true || check.body.work) set({}, 'keep', check.body);
+      return true;
+    }
+    if (unchanged) {
       const answering = check.body.answering === true && asksElsewhere(state.rows, state.pending);
-      if (answering !== state.answering) set({ answering });
+      set(answering === state.answering ? {} : { answering }, 'keep', check.body);
       return true;
     }
     const { rows, reactions } = state;
@@ -679,7 +695,7 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     // The server put the question into a thread this page already had: what was said there before is read too.
     const joined = body.conversation?.joined === true;
     if (joined) patch.hasMore = true;
-    set(patch, 'end');
+    set(patch, 'end', { steps: body.steps });
     if (joined) await loadOlder();
   };
 
@@ -1307,17 +1323,13 @@ function failedBlock(row, state) {
   );
 }
 
-const THINKING = () =>
-  el(
-    'div',
-    { class: 'ai think', role: 'group', 'aria-label': 'Rais is thinking' },
-    el('img', { class: 'av', src: AVATAR_SRC, width: '28', height: '28', alt: '' }),
-    el('span', { class: 'td', 'aria-hidden': 'true' }, el('i'), el('i'), el('i')),
-    el('span', { class: 'tw' }),
-  );
+/** Holds the place of the run in the list; `workView` draws it there. */
+const THINKING = () => el('div', { class: 'turn think', role: 'group', 'aria-label': 'Rais is thinking' });
 
-const thinks = (state) =>
-  state.pending !== null ? state.pending.uploading !== true : state.answering === true && asksElsewhere(state.rows, null);
+const thinks = (state) => (state.pending !== null ? state.pending.uploading !== true : Boolean(state.run));
+
+/** Whether nothing but what is known of the answer under way differs between two states of a chat. */
+const workOnly = (was, state) => (was.run !== state.run || was.answering !== state.answering) && Object.keys(state).every((key) => key === 'run' || key === 'answering' || key === 'anchor' || state[key] === was[key]);
 
 /**
  * The answer with the action row under it: the newest one, until a question sent here, or one that waits for its answer,
@@ -1745,7 +1757,7 @@ function boot() {
   const signedUntil = Number(webApp?.initDataUnsafe?.auth_date) * 1000 + SIGN_IN_MS;
   /** Set while the page is being left, from `pagehide`. */
   let leaving = false;
-  const watch = watchChanges(() => chat.sync(), () => hidden() || Date.now() >= signedUntil);
+  const watch = watchChanges(() => chat.sync(), () => hidden() || Date.now() >= signedUntil, () => showsRun(chat.state.run, Date.now()));
   const ctx = () => ({ now: new Date().toISOString(), locale: navigator.language, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone });
   /** The images a mounted tree may load: the avatar and the pictures the chat holds. */
   const sources = () => [AVATAR_SRC, ...(chat === null ? [] : allFiles(chat.state)).flatMap((file) => (file.url === undefined ? [] : [file.url]))];
@@ -1791,7 +1803,7 @@ function boot() {
   let drawn = null;
   let unread = false;
   let lastScrollTop = 0;
-  let slowTimer = 0;
+  let quietTimer = 0;
   let reveal = null;
   let follow = null;
   /** Where the list stood when the picker was placed: a scroll away from it closes the picker. */
@@ -1989,23 +2001,44 @@ function boot() {
     latest.classList.toggle('unread', far && unread);
     msgs.classList.toggle('far', far);
   };
-  const writeSlowText = () => {
-    const line = msgs.querySelector('.tw');
-    if (line !== null) line.textContent = SLOW_THINKING_TEXT;
+  /** The cards of each conversation, kept while the page shows another one. */
+  const cards = new WeakMap();
+  const cardsOf = () => {
+    let view = cards.get(chat);
+    if (view === undefined) {
+      view = workView({
+        doc: document,
+        reduced,
+        say,
+        grown: () => {
+          if (stuck && follow === null) msgs.scrollTop = msgs.scrollHeight;
+        },
+        toggled: () => {
+          stuck = false;
+        },
+      });
+      cards.set(chat, view);
+    }
+    return view;
   };
-  /** Counts from the start of a pending question; a re-render writes the line again into its new bubble. */
-  const syncSlow = (thinking) => {
-    if (!thinking) {
-      window.clearTimeout(slowTimer);
-      slowTimer = 0;
-      root.classList.remove('slow');
-    } else if (slowTimer === 0) {
-      slowTimer = window.setTimeout(() => {
-        root.classList.add('slow');
-        writeSlowText();
-        say(SLOW_THINKING_TEXT);
-      }, SLOW_THINKING_MS);
-    } else if (root.classList.contains('slow')) writeSlowText();
+  /** Draws the run and the folded plans into the list, and takes the run away once it has been silent too long. */
+  const paintWork = (state, focused = null) => {
+    const at = Date.now();
+    cardsOf().paint(msgs, state, at, focused);
+    const showing = showsRun(state.run, at);
+    root.classList.toggle('thinking', showing);
+    window.clearTimeout(quietTimer);
+    quietTimer = 0;
+    if (!showing) return;
+    watch.hurry();
+    quietTimer = window.setTimeout(() => patchWork(chat.state), state.run.news + QUIET_MS - at);
+  };
+  /** The card alone changes: a reader at the end follows it, any other keeps the place. */
+  const patchWork = (state) => {
+    const atEnd = follow === null && nearEnd();
+    paintWork(state);
+    if (atEnd) msgs.scrollTop = msgs.scrollHeight;
+    syncEnd();
   };
 
   // Live answer reveal. The whole answer is in the DOM from the first frame; CSS only fades words and lifts blocks.
@@ -2572,6 +2605,11 @@ function boot() {
       syncCopied(state);
       return;
     }
+    // News of the run alone changes its card. Where it also takes or gives back the answer's actions, the list is drawn.
+    if (was !== null && workOnly(was, state) && answerWithRow(shownState(was))?.id === answerWithRow(shownState(state))?.id) {
+      patchWork(state);
+      return;
+    }
     // A picker or a reaction is patched in place: a redraw would replay the toolbar's entry and end a running reveal.
     const changed = was === null ? [] : Object.keys(state).filter((key) => key !== 'anchor' && state[key] !== was[key]);
     // The tray is its own: drawing the list again for it would end a running reveal.
@@ -2592,7 +2630,7 @@ function boot() {
       return;
     }
     // News from elsewhere draws the list again around the reader, so what was already open does not enter a second time.
-    const background = (changed.includes('rows') || changed.includes('answering')) && changed.every((key) => ['rows', 'failed', 'reactions', 'answered', 'answering', 'details', 'hasMore'].includes(key));
+    const background = ['rows', 'answering', 'run'].some((key) => changed.includes(key)) && changed.every((key) => ['rows', 'failed', 'reactions', 'answered', 'answering', 'details', 'hasMore', 'run'].includes(key));
     const inThread = threads.isThread(entry);
     const screen = view(state, ctx(), { thread: inThread, started: (row) => threads.of(row) !== undefined });
     const key = focusKey();
@@ -2604,12 +2642,12 @@ function boot() {
     const older = state.anchor === 'top';
     // Rows above the reader may come or go with news from elsewhere: the first one in view that stays keeps its place.
     const inView = older || (background && !before.atEnd) ? rowPlaces().filter(({ top, bottom }) => bottom > msgs.scrollTop && (!older || top < msgs.scrollTop + msgs.clientHeight)) : [];
-    root.classList.toggle('thinking', screen.thinking);
     root.classList.toggle('gate', screen.gate);
     root.classList.toggle('blocked', state.phase === 'blocked');
     composer.hidden = screen.gate;
 
     clearSelPop();
+    const focused = msgs.contains(document.activeElement) ? document.activeElement : null;
     const animated = new Set();
     const liveAnswers = new Set();
     // A reaction that arrives on a row already on screen pops; one read with the history just shows.
@@ -2661,6 +2699,7 @@ function boot() {
     else msgs.removeAttribute('aria-busy');
     msgs.replaceChildren(...build(screen.msgs.nodes));
     threads.paint(state);
+    paintWork(state, focused);
     if (background) for (const node of msgs.querySelectorAll('.moremenu, .pick.on')) node.classList.add('still');
     player.paint();
     // Before anything reads a height or sets the scroll: a long message is never drawn in full first.
@@ -2688,7 +2727,6 @@ function boot() {
       }
     }
     syncCopied(state);
-    syncSlow(screen.thinking);
 
     if (screen.sheet !== null) mountSheet(screen);
     else if (sheetOpen) closeSheetDom();
@@ -2899,7 +2937,10 @@ function boot() {
     const seed = () => ({ limit: store.main.chat.state.limit, details: store.main.chat.state.details });
     const made = createChat({ api: calls.forEntry(item, seed), newId, now: () => new Date(), fits: (value) => joined(field(), value) !== null, blank: () => field().value.trim() === '', held: () => item !== entry || hidden() || selecting(), sending: () => menu?.settle(), gone: () => item.removed || item.restoring === true, fileKey: () => (fileKeys += 1) });
     item.chat = made;
+    let last = made.state;
     made.subscribe((state) => {
+      const quiet = workOnly(last, state);
+      last = state;
       if (item.kind === 'thread') follows(item, state);
       settleFollowUp(item, state);
       keepWaiting(item);
@@ -2909,8 +2950,9 @@ function boot() {
         seek(item);
       }
       if (item === entry) render(state);
-      else if (threads.awaits(item)) redraw();
-      menu?.draw();
+      else if (!quiet && threads.awaits(item)) redraw();
+      // Nothing outside the card shows the run.
+      if (!quiet) menu?.draw();
       // The conversation a reload came back to is gone or closed by now: the main chat takes its place without a word.
       if (item.reopened === true && item === entry && (state.phase === 'blocked' || state.phase === 'removed')) {
         item.removed = true;
@@ -3002,7 +3044,6 @@ function boot() {
     hlScrolled = null;
     opener = null;
     unread = false;
-    syncSlow(false);
     text.value = next.draft;
     const placed = threads.isThread(next) && next.place !== undefined;
     render(chat.state);

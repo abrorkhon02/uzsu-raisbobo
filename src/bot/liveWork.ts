@@ -37,6 +37,14 @@ interface Work {
 
 const keyOf = (userId: number, conversationId: ConversationId): string => `${userId}:${conversationId ?? ''}`;
 
+/** The live status of a turn shown in the Mini App. */
+export interface WorkStatusHandle extends LiveStatusHandle {
+  /** The steps as they stand, also after `stop`; undefined when there are too few to be shown as a list. */
+  steps(): WorkStep[] | undefined;
+}
+
+const listed = (steps: Map<string, WorkStep>): WorkStep[] | undefined => (steps.size < STEPS_SHOWN_FROM ? undefined : [...steps.values()].map((step) => ({ ...step })));
+
 /**
  * The answers being made now, by person and conversation, for the Mini App. Fed by the calls that feed the status
  * message in Telegram, with the same verbs. Held in memory only and never logged; an entry leaves with its turn, and is
@@ -61,15 +69,16 @@ export class LiveWork {
       return null;
     }
     const turns = Math.floor((now - work.since) / STATUS_ROTATE_MS);
+    const steps = listed(work.steps);
     return {
       verb: work.verbs[(work.first + turns) % work.verbs.length]!,
       startedAt: new Date(work.startedAt).toISOString(),
-      ...(work.steps.size < STEPS_SHOWN_FROM ? {} : { steps: [...work.steps.values()].map((step) => ({ ...step })) }),
+      ...(steps === undefined ? {} : { steps }),
     };
   }
 
   /** The live status of one turn; the turn's `stop` ends what it showed. */
-  open(userId: number, conversationId: ConversationId): LiveStatusHandle {
+  open(userId: number, conversationId: ConversationId): WorkStatusHandle {
     const key = keyOf(userId, conversationId);
     let work: Work | undefined;
     const say = (verbs: readonly string[]): void => {
@@ -79,6 +88,7 @@ export class LiveWork {
       work.since = this.clock().getTime();
     };
     return {
+      steps: () => (work === undefined ? undefined : listed(work.steps)),
       begin: () => {
         if (work === undefined) {
           work = { startedAt: this.clock().getTime(), verbs: statusVerbs, first: 0, since: 0, steps: new Map() };

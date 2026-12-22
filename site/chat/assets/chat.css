@@ -13,12 +13,13 @@ html[data-scheme="dark"] body{background:#000000;color:#ededed}
   --hh:72px;
   --safe:env(safe-area-inset-bottom,0px);
   --bg:#ffffff;--ground:#ffffff;--text:#000000;--surface:#f1f1f1;--card:#f1f1f1;--line:#dddddd;--raise:#ffffff;--accent:#1a64a5;--ink:#1a64a5;--soft:#f1f1f1;--on-accent:#ffffff;--danger:#b3261e;--on-danger:#ffffff;--pillbg:#1c1c1c;--you:#50709b;--you-ink:#ffffff;--me-tile:#ffffff;--me-tile-ink:#50709b;--me-arc:#50709b;--me-track:#d3dae6;
+  --bad:#b3261e;--kard:#f6f6f6;--kline:#dedede;
   --muted:color-mix(in srgb,var(--text) 64%,var(--ground));
   --edge:color-mix(in srgb,var(--text) 50%,var(--ground));
   --box:color-mix(in srgb,var(--text) 9%,var(--ground));
   --tline:color-mix(in srgb,var(--text) 20%,var(--surface));
 }
-html[data-scheme="dark"] .ui{--bg:#121212;--ground:#000000;--text:#ededed;--surface:#161616;--card:#1f1f1f;--line:#2b2b2b;--raise:#1f1f1f;--accent:#6ab3f3;--ink:#6ab3f3;--soft:#161616;--on-accent:#000000;--danger:#ff9a8f;--on-danger:#000000;--pillbg:#1f1f1f;--you:#50709b;--you-ink:#ffffff;--me-tile:#ffffff;--me-tile-ink:#50709b;--me-arc:#50709b;--me-track:#d3dae6}
+html[data-scheme="dark"] .ui{--bg:#121212;--ground:#000000;--text:#ededed;--surface:#161616;--card:#1f1f1f;--line:#2b2b2b;--raise:#1f1f1f;--accent:#6ab3f3;--ink:#6ab3f3;--soft:#161616;--on-accent:#000000;--danger:#ff9a8f;--on-danger:#000000;--pillbg:#1f1f1f;--you:#50709b;--you-ink:#ffffff;--me-tile:#ffffff;--me-tile-ink:#50709b;--me-arc:#50709b;--me-track:#d3dae6;--bad:#ff9a8f;--kard:#1c1c1c;--kline:#333333}
 .ui :where(button,textarea,input){font:inherit;color:inherit}
 .ui p,.ui h1,.ui h2,.ui h3,.ui ul,.ui ol{margin:0}
 .av{display:block;border-radius:50%;flex:none;object-fit:cover}
@@ -306,19 +307,63 @@ div.qblock{cursor:inherit}
 .skb.u.s{width:42%}
 @keyframes skPulse{from{opacity:.5}to{opacity:1}}
 
-/* Thinking: avatar bob, accent halo ring, three dots wave in sequence; the status slot below the bubble is reserved */
+/* Thinking: the avatar in the header bobs inside an accent halo while Rais works */
 .thinking .avw{animation:bob 1.2s ease-in-out infinite}
 .thinking .av{animation:glow 1.2s ease-out infinite}
-.ai.think{position:relative;display:flex;align-items:center;gap:var(--s3);margin-bottom:8px;padding:10px 20px 10px 10px;border-radius:24px}
-.ai.think .tw{position:absolute;left:50px;top:calc(100% + 4px);white-space:nowrap;color:var(--muted);font:400 13px/18px var(--sans);opacity:0;transform:translateY(-2px);transition:opacity .2s ease-out,transform .2s ease-out;pointer-events:none}
-.thinking.slow .ai.think .tw{opacity:1;transform:translateY(0)}
-.td{display:flex;align-items:center;gap:6px;height:28px}
-.td i{display:block;width:8px;height:8px;border-radius:50%;background:var(--text);opacity:.6;animation:tdot 1.2s ease-in-out infinite}
-.td i:nth-child(2){animation-delay:.15s}
-.td i:nth-child(3){animation-delay:.3s}
 @keyframes bob{0%,100%{transform:translateY(0)}50%{transform:translateY(-3px)}}
 @keyframes glow{0%{box-shadow:0 0 0 3px var(--ground),0 0 0 3px color-mix(in srgb,var(--accent) 65%,transparent)}100%{box-shadow:0 0 0 3px var(--ground),0 0 0 6px color-mix(in srgb,var(--accent) 0%,transparent)}}
-@keyframes tdot{0%,60%,100%{opacity:.45;transform:translateY(0) scale(.8)}30%{opacity:1;transform:translateY(-3px) scale(1)}}
+
+/* Rais at work: one element per run, from the line with the verb over the plan card to the folded line above its answer */
+.msgs>.turn{position:relative;display:flex;flex-direction:column;align-items:stretch;min-width:0}
+.msgs>.me+.turn,.msgs>.mrow+.turn{margin-top:var(--s3)}
+.msgs>.turn+.ai{margin-top:var(--s2)}
+.turn .box{min-width:0;width:100%}
+.turn .kard{position:relative;width:100%;min-width:0;border-radius:20px;background:var(--kard);box-shadow:inset 0 0 0 1px var(--kline);font:400 15px/20px var(--sans)}
+.turn .slot{display:grid;place-items:center;flex:none;width:28px;height:20px}
+.turn .chev{flex:none;transition:transform .2s cubic-bezier(.2,.8,.2,1)}
+.turn [aria-expanded="true"]>.chev{transform:rotate(90deg)}
+/* The glasses and the verb: alone for a simple question, the first line of the plan otherwise */
+.turn .wl,.ui .turn .phead{display:flex;align-items:center;gap:var(--s2);width:100%;min-width:0;min-height:44px;padding:0 var(--s4);color:var(--muted);font:500 15px/20px var(--sans);text-align:left}
+.ui .turn .phead{border:0;border-radius:20px;background:none;cursor:pointer}
+.turn .phead:active{background:var(--box)}
+.turn .wl .slot,.turn .phead>.slot{color:var(--ink)}
+.turn .vb{display:grid;grid-template-columns:minmax(0,1fr);align-items:center;flex:1;min-width:0}
+/* Two lines of 20 px fit the 44 px line, so a long verb wraps and the card keeps its height */
+.turn .v{grid-area:1/1;text-wrap:balance}
+.turn .sum{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums}
+.turn .pos{flex:none;font:500 13px/18px var(--sans);font-variant-numeric:tabular-nums;white-space:nowrap}
+.turn .phead[aria-expanded="true"] .pos{display:none}
+.turn .phead[data-worst="done"]>.slot{color:var(--muted)}
+.turn .phead[data-worst="failed"]>.slot{color:var(--bad)}
+.turn .phead[data-worst="you"]>.slot{color:var(--ink)}
+/* His round glasses, a light running round one lens and over the bridge to the other */
+.turn .mk{display:block;overflow:visible}
+.turn .mk path{fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round}
+.turn .mk .base,.turn .mk .temple{opacity:.45}
+.turn .mk .run{stroke-dasharray:30 70;animation:run 2.4s linear infinite}
+@keyframes run{from{stroke-dashoffset:100}to{stroke-dashoffset:0}}
+/* The current step: a six ray star that turns while its two halves breathe in turn */
+.turn .star{display:block;color:var(--accent);animation:turn 3.6s linear infinite}
+.turn .star line{stroke:currentColor;stroke-width:2.2;stroke-linecap:round}
+.turn .star g{transform-box:view-box;transform-origin:10px 10px;animation:ray 1.2s ease-in-out infinite alternate}
+.turn .star g+g{animation-delay:-1.2s}
+@keyframes turn{to{transform:rotate(360deg)}}
+@keyframes ray{from{transform:scale(1)}to{transform:scale(.62)}}
+.turn .stw{display:flow-root;min-width:0}
+.turn .stw[hidden],.turn .whyt[hidden]{display:none}
+.ui .turn .steps{list-style:none;margin:0;padding:0 var(--s4) var(--s2)}
+.turn .steps li{color:var(--muted)}
+.turn .steps .row,.ui .turn .steps .row{display:flex;align-items:center;gap:var(--s2);width:100%;min-width:0;min-height:36px;padding:0;border:0;border-radius:10px;background:none;color:inherit;font:400 15px/20px var(--sans);text-align:left}
+.ui .turn .steps button.row{min-height:44px;cursor:pointer}
+.turn .steps button.row:active{background:var(--box)}
+.turn .st{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.turn .steps li[data-st="running"],.turn .steps li[data-st="failed"],.turn .steps li[data-st="you"]{color:var(--text)}
+.turn .steps li[data-st="running"] .st{font-weight:600}
+.turn .steps .slot,.turn .steps .chev{color:var(--muted)}
+.turn .steps li[data-st="failed"] .slot{color:var(--bad)}
+.turn .steps li[data-st="you"] .slot{color:var(--ink)}
+.turn .whyt{display:flow-root}
+.ui .turn .whyt p{padding:0 0 var(--s3) 36px;color:var(--text);font:400 14px/20px var(--sans);text-wrap:pretty}
 
 /* Composer: one rounded pill pinned to the bottom */
 .composer{position:relative;flex:none;display:grid;grid-template-columns:minmax(0,1fr);gap:var(--s2);padding:var(--s2) calc(var(--pad) - 4px) calc(var(--s2) + var(--safe));background:var(--ground);font-family:var(--sans)}
@@ -624,9 +669,12 @@ p.note{position:absolute;z-index:6;left:0;right:0;bottom:100%;margin-inline:auto
   p.note{animation:fadeIn .12s linear both}
   .note.leaving{animation:fadeIn .12s linear reverse both}
   .spin{animation:none}
-  .thinking .avw,.thinking .av,.td i{animation:none}
-  .td i{opacity:.6;transform:none}
-  .ai.think .tw{transition:opacity .12s linear;transform:none}
+  .thinking .avw,.thinking .av{animation:none}
+  /* The mark and the star are still and whole */
+  .turn .mk .run{display:none}
+  .turn .mk .base,.turn .mk .temple{opacity:1}
+  .turn .star,.turn .star g{animation:none}
+  .turn .chev{transition:none}
   .skb,.skl,.gr.sk .tile.g,.gr.sk .radio{animation:none}
   .scrim.entering,.scrim.leaving,.sheet.entering,.sheet.leaving{animation:none}
   .sheet.entering,.sheet.leaving{transform:none}
@@ -759,3 +807,6 @@ p.note{position:absolute;z-index:6;left:0;right:0;bottom:100%;margin-inline:auto
   .sug:first-child{margin-inline-start:auto}
   .sug:last-child{margin-inline-end:auto}
 }
+
+/* The page keeps the place itself when a card opens or folds. */
+.ui .msgs{overflow-anchor:none}
