@@ -211,7 +211,7 @@ describe('a thread under an answer drawn from a group', () => {
   it('hands the group on to the page of a long answer, through a thread under a line of it that has no page', async () => {
     const s = await world();
     s.h.tg.setStatus(DE_INFOCOM, AMINA, 'member');
-    await shown(s.h, null, { kind: 'answer', markdown: 'The plan names Friday.' }, { text: 'The plan names Friday.' });
+    await shown(s.h, null, { kind: undefined, markdown: 'The plan names Friday.' }, { text: 'The plan names Friday.' });
     await thread(s.h, THREAD, { pageId: SUMMARY_PAGE });
     await said(s.h, THREAD, FIXED, 'Bek paints.');
     const long = Array.from({ length: 12 }, (_, index) => `- Step ${index + 1}: ${'Bek paints another wall. '.repeat(10).trim()}`).join('\n');
