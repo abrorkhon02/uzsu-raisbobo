@@ -1,6 +1,6 @@
 import { GrammyError } from 'grammy';
 import type { SummaryLine, SummaryReply } from '../assistant';
-import { capDetails, parseAnswer, type AnswerSource } from '../format/answer';
+import { capDetails, parseAnswer } from '../format/answer';
 import { toPlainText } from '../format/html';
 import { filterPlainLinks, unaskedPolicy, withBotUsername, type LinkPolicy } from '../format/links';
 import { pageLink } from '../pages/answerPages';
@@ -23,7 +23,6 @@ interface SummaryMessage {
   plain: string;
   keep: KeepSummary;
   links: LinkPolicy;
-  sources: readonly AnswerSource[];
 }
 
 /**
@@ -34,7 +33,7 @@ interface SummaryMessage {
  */
 async function sendSummary(turn: Turn, message: SummaryMessage): Promise<DeliveryResult> {
   const { ctx, options, placement, asker } = turn;
-  const { keep, links, sources } = message;
+  const { keep, links } = message;
   const { pages } = options;
   const kept = await keepAnswer(keepDeps(turn), {
     tier: asker.tier,
@@ -64,20 +63,20 @@ async function sendSummary(turn: Turn, message: SummaryMessage): Promise<Deliver
         : {
             kind: 'answer',
             text: message.markdown,
-            sources,
+            // A summary, and an answer drawn from one, lists no sources.
+            sources: [],
             tier: asker.tier,
-            ...(options.memberVisible ? { memberVisible: options.memberVisible } : {}),
             links,
             paged: { summary: message.header === undefined ? page.telegramSummary : `${message.header}\n\n${page.telegramSummary}`, button: page.button },
           },
     placement: turn.isPrivate ? placementOf(turn) : {},
   });
-  if (result.button.state === 'sent') storeRow(turn, kept.record(result.button.messageId, '', true));
+  if (result.button.state === 'sent') storeRow(turn, kept.record(result.button.messageId, '', { page: true, sources: false }));
   return result;
 }
 
 /** Sends the answer to a question that followed a summary page; nothing goes out once that page closed for the asker. */
-export async function sendSummaryAnswer(turn: Turn, followed: SummaryFollowUp, text: string, links: LinkPolicy, sources: readonly AnswerSource[]): Promise<boolean> {
+export async function sendSummaryAnswer(turn: Turn, followed: SummaryFollowUp, text: string, links: LinkPolicy): Promise<boolean> {
   if (!(await followed.stillOpen()) || followed.expired()) return false;
   const { summary, details } = parseAnswer(text, turn.asker.tier, Infinity);
   const whole = details === null ? summary : `${summary}\n\n${details}`;
@@ -87,7 +86,6 @@ export async function sendSummaryAnswer(turn: Turn, followed: SummaryFollowUp, t
     plain: `${SUMMARY_FOLLOW_UP_HEADER}\n\n${filterPlainLinks(toPlainText(whole), links)}`,
     keep: { line: SUMMARY_FOLLOW_UP_LINE, sourceChatIds: followed.sourceChatIds },
     links,
-    sources,
   });
   rethrow(result);
   return result.state === 'complete';
@@ -107,7 +105,7 @@ export async function summarySender(turn: Turn, reply: SummaryReply | SummaryLin
   const send = (): Promise<DeliveryResult> => {
     if (reply.kind !== 'summary' || (here && !turn.isPrivate)) return options.delivery.deliver(request());
     const links = unaskedPolicy(withBotUsername(options.linkTargets, turn.ctx.me.username));
-    return sendSummary(turn, { markdown: reply.text, plain: reply.text, keep: { line: summaryLine(reply.about), sourceChatIds: reply.targetIds }, links, sources: [] });
+    return sendSummary(turn, { markdown: reply.text, plain: reply.text, keep: { line: summaryLine(reply.about), sourceChatIds: reply.targetIds }, links });
   };
   const request = (): DeliveryRequest => {
     const placement = here ? placementOf(turn) : {};

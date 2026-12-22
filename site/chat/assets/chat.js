@@ -3,7 +3,7 @@
 // page through the shared Markdown module's mount (createElement and textContent), never through an HTML parser.
 
 import { applyTheme, caller, centered, el, icon } from './common.js?v=591fdc922a10';
-import { hostOf, link, mount as mountTree, parseInline, readBlocks, takeSources, textOf } from './markdown.js?v=363430f8be31';
+import { link, mount as mountTree, parseInline, readBlocks, takeSources, textOf } from './markdown.js?v=363430f8be31';
 import { DRAFT_KEY, MAX_MESSAGE_ID, MAX_QUOTE_CHARS, MAX_TEXT_CHARS, MIN_MESSAGE_ID, PAGE_ID, STARTED_KEY, markFromChat, sessionStore, takeFollowUp } from './handoff.js?v=3732c1d73aec';
 import { bubbleFiles, fileRecord, goesAlong, HEIC, paintProgress, refusalLine, refusalOf, splitStored, uploadLine, uploadRequest } from './files.js?v=52c59550b398';
 import { longTexts } from './fold.js?v=4561ce9a8f6f';
@@ -24,7 +24,7 @@ const UNLOAD_LIMIT_MS = 5000;
 const SIGN_IN_MS = (24 * 60 - 5) * 60 * 1000;
 /** How long a background call may take before it counts as failed: the server's proxy gives up after 20 s. */
 const CHECK_LIMIT_MS = 20000;
-const SUGGESTIONS = ['Remind my team about Friday', 'Who approves leave requests?', 'Draft the weekly report'];
+const SUGGESTIONS = ['Remind my team about Friday', 'What can you help me with?', 'Draft the weekly report'];
 const GAP_MS = 6 * 60 * 60 * 1000;
 
 const LIMIT_NOTE = 'You’ve reached today’s question limit.';
@@ -1127,10 +1127,10 @@ function userBubble(row, state) {
   return el('div', { class: classes.join(' '), 'data-id': String(row.id), 'data-action': 'select', tabindex: '0' }, ...children);
 }
 
-/** The source row under an answer: the knowledge sources, then the web sources taken from its text, each address once. */
+/** The source row under an answer: its stored sources by the label the server made, then the web sources taken from its text, each address once. */
 function sourceLinks(row, taken) {
   const shown = new Map();
-  for (const source of row.sources ?? []) shown.set(new URL(source.url).href, link(source.url, [source.title === '' ? hostOf(source.url) : source.title]));
+  for (const source of row.sources ?? []) shown.set(new URL(source.url).href, link(source.url, [source.title]));
   for (const node of taken) {
     const address = new URL(node.attrs.href).href;
     if (!shown.has(address)) shown.set(address, link(node.attrs.href, [textOf(node.children)]));

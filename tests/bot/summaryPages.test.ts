@@ -96,6 +96,28 @@ describe('who may open the page of a chat summary', () => {
     expect(JSON.parse(reply.body)).toMatchObject({ markdown: 'Amina agreed on the **spring poster**.' });
   });
 
+  it('lists no sources, also when its row holds some', async () => {
+    const { h, setRoles, open } = await world();
+    await setRoles(role('infocom'));
+    await h.rawStore.createAnswerPage(summaryPage(h));
+    await h.rawStore.recordChatMessage({
+      chatId: TG.amina.id,
+      messageId: 5,
+      threadId: null,
+      senderId: null,
+      senderName: 'RaisBobo',
+      chatTitle: null,
+      date: h.now.value,
+      text: 'Summary of Infocom.',
+      answer: { replyTo: 4, askerId: TG.amina.id, tier: 'exec', rank: 'exec', card: false, pageId: PAGE_ID, sources: [{ title: 'Board budget', url: 'https://www.notion.so/page-closed', pageId: 'page-closed' }] },
+    });
+
+    const reply = await open();
+
+    expect(reply.status).toBe(200);
+    expect(JSON.parse(reply.body)).not.toHaveProperty('sources');
+  });
+
   it('closes when the asker loses the role that allowed the summary after it was made', async () => {
     const { h, setRoles, open } = await world();
     await setRoles(role('infocom'));

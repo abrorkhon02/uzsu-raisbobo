@@ -372,7 +372,10 @@ describe('the two tool rounds of a member', () => {
 
     await h.send(privateText(TG.amina, FIND));
 
-    expect(h.tg.textsTo(TG.amina.id)).toEqual(['I went around in circles on that one. Try asking it more simply.']);
+    // Six rounds run; the seventh, which would be free for a member, is not run and the next call must answer.
+    expect(h.model.requests.map((request) => request.tool_choice?.type)).toEqual([...Array<undefined>(7), 'none']);
+    expect(errorOf(h, 7).content).toMatch(/^The call was not run/);
+    expect(h.tg.textsTo(TG.amina.id)).toEqual(['Done.']);
   });
 
   it('count every further round that opens a file', async () => {
@@ -384,7 +387,8 @@ describe('the two tool rounds of a member', () => {
     await h.send(privateText(TG.member, 'open the autumn plans'));
 
     expect(forwards(h)).toHaveLength(2);
-    expect(h.tg.textsTo(TG.member.id)).toEqual(['I went around in circles on that one. Try asking it more simply.']);
+    expect(h.model.requests.map((request) => request.tool_choice?.type)).toEqual([...Array<undefined>(4), 'none']);
+    expect(h.tg.textsTo(TG.member.id)).toEqual(['Three plans.']);
   });
 });
 

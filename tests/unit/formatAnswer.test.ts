@@ -164,12 +164,21 @@ describe('sources', () => {
     expect(sources.sources()).toEqual([]);
   });
 
+  it('names a page without a title by its host, and a web result without one by its host alone', () => {
+    expect(
+      sourceButtons([
+        { title: ' ', url: 'https://www.n.example/1', pageId: 'p1' },
+        { title: '', url: 'https://www.yr.no/en', web: true },
+      ]).map((button) => button.text),
+    ).toEqual(['n.example', 'yr.no']);
+  });
+
   it('builds one URL button per source and drops unsafe urls', () => {
     expect(sourceButtons([])).toEqual([]);
     expect(
       sourceButtons([
-        { title: 'Event rules', url: 'https://n.example/r?a=1&b=2' },
-        { title: 'Q&A <guide>', url: 'https://n.example/g' },
+        { title: 'Event rules', url: 'https://n.example/r?a=1&b=2', pageId: 'p1' },
+        { title: 'Q&A <guide>', url: 'https://n.example/g', pageId: 'p2' },
         { title: 'Bad', url: 'javascript:alert(1)' },
         { title: 'Insecure', url: 'http://n.example/i' },
       ]),
@@ -181,7 +190,7 @@ describe('sources', () => {
 
   it('cuts a button label to about 30 characters and keeps at most three', () => {
     const buttons = sourceButtons([
-      { title: 'A very long page title that keeps going on and on', url: 'https://n.example/1' },
+      { title: 'A very long page title that keeps going on and on', url: 'https://n.example/1', pageId: 'p1' },
       { title: 'Two', url: 'https://n.example/2' },
       { title: 'Three', url: 'https://n.example/3' },
       { title: 'Four', url: 'https://n.example/4' },
@@ -213,7 +222,7 @@ describe('sources with two workspaces', () => {
 
   it('labels an opened page and drops an unsafe source', () => {
     const sources = new SourceCollector(true);
-    sources.note('get_knowledge_page', JSON.stringify({ workspace: 'UK', title: 'A <b>', url: 'https://n.example/a', text: 't', truncated: false }));
+    sources.note('get_knowledge_page', JSON.stringify({ workspace: 'UK', title: 'A <b>', url: 'https://n.example/a', text: 't', truncated: false }), { id: 'p1' });
     sources.note('get_knowledge_page', JSON.stringify({ workspace: 'UK', title: 'Bad', url: 'javascript:alert(1)', text: 't', truncated: false }));
     expect(sourceButtons(sources.sources())).toEqual([{ text: 'UK · A <b>', url: 'https://n.example/a' }]);
   });

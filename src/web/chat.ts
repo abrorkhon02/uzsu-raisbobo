@@ -7,8 +7,9 @@ import { BURST_MAX_FILES } from '../bot/bursts';
 import { DETAILS_MARKER, toPlainText } from '../format/html';
 import { unaskedPolicy, withBotUsername } from '../format/links';
 import { isReaction } from '../format/reactions';
+import { shownSources } from '../format/sources';
 import { isPageId, pageExpired, pageLink } from '../pages/answerPages';
-import type { AnswerPage, AnswerRank, ChatReplyRef, ChatRowCursor } from '../store/types';
+import type { AnswerPage, AnswerRank, ChatContextRow, ChatReplyRef, ChatRowCursor } from '../store/types';
 import { summaryRowParts, type SummaryRowPart } from '../summaries/summaryRows';
 import { uploadCall, WaitingFiles, type HeldFiles, type UploadInput, type UploadOutcome } from './files';
 import { HeldVoices, voiceCall, type VoiceInput, type VoiceOutcome } from './voice';
@@ -399,6 +400,12 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     mark: await answer.memory.dmMark(userId, tier),
   });
 
+  /** The sources of a history row, judged for this reader and against the row's own text on every read. */
+  const sourceFields = (row: ChatContextRow, reader: Exclude<Tier['kind'], 'none'>): { sources?: { title: string; url: string }[] } => {
+    const sources = shownSources(row.sources ?? [], { tier: reader === 'exec' ? 'exec' : 'member', memberVisible: answer.memberVisible }, row.text);
+    return sources.length === 0 ? {} : { sources };
+  };
+
   const history = async (userId: number, body: Record<string, unknown>): Promise<ChatOutcome> => {
     const before = parseCursor(body.before);
     const from = parseCursor(body.from);
@@ -440,6 +447,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
           ...(row.pageId === undefined ? {} : { pageId: row.pageId }),
           ...(row.reply === undefined ? {} : { reply: row.reply }),
           ...(row.reaction === undefined ? {} : { reaction: row.reaction }),
+          ...sourceFields(row, tier.kind),
           ...(row.card ? { card: true } : {}),
           ...summaryFields(summaries.get(row.messageId)),
           clientId: origins.get(`${userId}:${row.messageId}`)?.clientId,

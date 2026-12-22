@@ -6,11 +6,12 @@ import { CALLBACK_PATH, START_PATH } from '../calendar/config';
 import { SCOPE_EVENTS, SCOPE_MEET_SETTINGS } from '../calendar/google';
 import type { CalendarService, CallbackOutcome } from '../calendar/service';
 import type { Access } from '../access';
+import { shownSources } from '../format/sources';
 import { logError, type Logger } from '../logger';
 import { isPageId, PAGE_DAYS } from '../pages/answerPages';
 import { verifyInitData } from '../pages/initData';
 import { mayOpenPage, openAnswerPage, type PageGate, type PageReads } from '../pages/pageAccess';
-import type { Store } from '../store/types';
+import type { AnswerPage, Store } from '../store/types';
 import { createChatApi, LIMIT_BODY, type ChatAction, type ChatApi, type ChatDeps, type ChatOutcome } from './chat';
 import { detailsCall, type DetailsAction } from './details';
 import type { UploadOutcome } from './files';
@@ -43,10 +44,12 @@ type Route = 'home' | 'privacy' | 'start' | 'callback' | 'page' | 'pageApi' | 'p
 
 /** What the answer page routes need; without it they answer 404. */
 export interface PagesDeps {
-  store: Pick<Store, 'getAnswerPage' | 'getAnswerPageTombstone'>;
+  store: Pick<Store, 'getAnswerPage' | 'getAnswerPageTombstone' | 'answerPageSources'>;
   access: Access;
   /** The check of the chats a page was drawn from; without it no such page opens. */
   reads?: PageReads;
+  /** Whether members may read a Notion page now; without it only an exec sees a page's Notion sources. */
+  memberVisible?: (pageId: string) => boolean;
   botToken: string;
   /** The clock for sign-in age and the rate limit; defaults to the system clock. */
   now?: () => Date;
@@ -229,7 +232,25 @@ async function pageApiReply(id: string, request: IncomingMessage, pages: PagesDe
     createdAt: page.createdAt.toISOString(),
     removeAt: removedAt.toISOString(),
     markdown: page.markdown,
+    ...(await pageSources(pages, user.userId, page)),
   });
+}
+
+/**
+ * The sources of an open page for this reader, judged now by the rule of the chat's source row. A summary and a page
+ * posted to a group list none, and a failed read costs the sources, never the page.
+ */
+async function pageSources({ store, access, memberVisible }: PagesDeps, userId: number, page: AnswerPage): Promise<{ sources?: { title: string; url: string }[] }> {
+  if (page.kind === 'summary' || page.posted) return {};
+  try {
+    const stored = await store.answerPageSources(page.chatId, page.id);
+    if (stored.length === 0) return {};
+    const { kind } = await access.tier(userId, page.chatId < 0 ? { chatId: page.chatId } : {});
+    const sources = shownSources(stored, { tier: kind === 'exec' ? 'exec' : 'member', memberVisible }, page.markdown);
+    return sources.length === 0 ? {} : { sources };
+  } catch {
+    return {};
+  }
 }
 
 /** The chat calls whose body is a file or a recording instead of JSON. */
