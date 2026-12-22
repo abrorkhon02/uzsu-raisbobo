@@ -122,6 +122,38 @@ export interface ChatPlan {
   steps: ChatStep[];
 }
 
+export interface ChatCard {
+  id: string;
+  /** The id of the card's message as a row of the history. */
+  messageId: number;
+  kind: string;
+  title: string;
+  lines: string[];
+  state: 'waiting' | 'running';
+  doAll: boolean;
+}
+
+/** A card as the page keeps it for the visit, with what became of it. */
+export interface ChatCardItem extends Omit<ChatCard, 'state'> {
+  state: 'waiting' | 'running' | 'left' | 'done' | 'skipped' | 'changed' | 'failed' | 'partly' | 'unconfirmed' | 'refused' | 'ended';
+  /** On a failed card that was never started: it can be pressed again. */
+  again?: true;
+  /** A press of this page is under way. */
+  pending?: 'do' | 'own' | 'skip';
+  /** Another press was at work: the next check asks again. */
+  ask?: 'do' | 'own' | 'skip';
+  revising?: true;
+  seen?: true;
+  asked?: true;
+}
+
+/** The cards of one turn. */
+export interface ChatDeck {
+  key: string;
+  turn: number | string | null;
+  items: ChatCardItem[];
+}
+
 export interface ChatState {
   phase: 'loading' | 'ready' | 'blocked' | 'removed' | 'failed';
   /** A failed read that the server was too busy for. */
@@ -137,7 +169,7 @@ export interface ChatState {
   /** The files of the composer: going up, waiting for their question, or refused. */
   tray: ChatFile[];
   /** With `withTray` its files are in the tray, and a retry takes them along. */
-  failed: { clientId: string; text: string; localId: string; withTray?: boolean; pageId?: string; reply?: ChatReplyRef } | null;
+  failed: { clientId: string; text: string; localId: string; withTray?: boolean; pageId?: string; reply?: ChatReplyRef; broke?: true } | null;
   limit: boolean;
   draft: { text: string } | null;
   /** The answer page the composer's kept follow-up belongs to. */
@@ -170,6 +202,8 @@ export interface ChatState {
   run: ChatRun | null;
   /** The steps of the answers this visit saw arrive, each shown folded above its answer. */
   plans: ChatPlan[];
+  /** The requests that wait for the reader's yes, and those answered during this visit. */
+  decks: ChatDeck[];
   /** Messages taken off the page whose delete can still be undone. */
   hidden: number[];
 }
@@ -215,6 +249,12 @@ export interface ChatController {
   voiceNote(line: string): void;
   clearVoiceNote(): void;
   retry(): Promise<void>;
+  press(ids: string[], how: 'own' | 'cards' | 'skip'): Promise<void>;
+  leaveCard(id: string): void;
+  seeCard(id: string): void;
+  changeRequest(id: string, text: string): boolean;
+  askAboutCard(id: string): void;
+  askAnswerAgain(answerId: number | string): Promise<void>;
   freeRoom(): void;
   addFiles(chosen: Blob[], options?: { pasted?: boolean }): void;
   removeFile(key: string): void;

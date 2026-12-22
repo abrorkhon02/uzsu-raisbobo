@@ -83,17 +83,20 @@ const ICONS = {
   failed: [['path', { d: 'M7 7l10 10M17 7L7 17' }]],
   you: [['circle', { cx: '12', cy: '12', r: '9' }], ['path', { d: 'M10 9v6M14 9v6' }]],
   chev: [['path', { d: 'M9 6l6 6-6 6' }]],
+  back: [['path', { d: 'M15 6l-6 6 6 6' }]],
+  x: [['path', { d: 'M6 6l12 12M18 6L6 18' }]],
+  up: [['path', { d: 'M12 19V5M6 11l6-6 6 6' }]],
+  undo: [['path', { d: 'M9 14L4 9l5-5' }], ['path', { d: 'M4 9h10a6 6 0 0 1 0 12h-3' }]],
+  alert: [['circle', { cx: '12', cy: '12', r: '9' }], ['path', { d: 'M12 8v5M12 16.5h.01' }]],
+  dropped: [['path', { d: 'M7 12h10' }]],
+  changed: [['path', { d: 'M19.5 9A8 8 0 0 0 5 8' }], ['path', { d: 'M5 4v4h4' }], ['path', { d: 'M4.5 15A8 8 0 0 0 19 16' }], ['path', { d: 'M19 20v-4h-4' }]],
+  create: [['rect', { x: '4', y: '4', width: '16', height: '16', rx: '4' }], ['path', { d: 'M12 8.5v7M8.5 12h7' }]],
+  date: [['rect', { x: '4', y: '5', width: '16', height: '15', rx: '3' }], ['path', { d: 'M4 10h16M9 3v4M15 3v4' }]],
+  note: [['path', { d: 'M7 3h7l4 4v14H7z' }], ['path', { d: 'M14 3v4h4M10 12h5M10 16h5' }]],
 };
 
-/**
- * The nodes of one conversation's runs. A run keeps one element from its first line to its folded one, so that what the
- * reader opened stays open through every redraw of the list. `say` reads a line out, `grown` hears that a card changed
- * its height by itself, `toggled` that the reader opened or closed something.
- */
-export function workView({ doc, reduced, say, grown, toggled }) {
-  const records = new Map();
-  const observer = typeof globalThis.ResizeObserver === 'function' ? new globalThis.ResizeObserver(() => grown()) : null;
-
+/** The nodes and movements that the run's card and the action cards share. */
+export function kit(doc, reduced) {
   const make = (tag, attrs, ...children) => {
     const node = doc.createElement(tag);
     for (const [name, value] of Object.entries(attrs)) node.setAttribute(name, value);
@@ -114,9 +117,6 @@ export function workView({ doc, reduced, say, grown, toggled }) {
   const icon = (name, cls, size, width) =>
     shape('svg', { class: cls, width: size, height: size, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': width, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' }, ...ICONS[name].map(([tag, attrs]) => shape(tag, attrs)));
   const chev = () => icon('chev', 'chev', '14', '2.5');
-  /** His round glasses, a light running round one lens and over the bridge to the other. */
-  const glasses = () =>
-    shape('svg', { class: 'mk', width: '28', height: '16', viewBox: '0 0 28 16', 'aria-hidden': 'true' }, shape('path', { class: 'temple', d: TEMPLES }), shape('path', { class: 'base', d: LENS }), shape('path', { class: 'run', pathLength: '100', d: LENS }));
   /** Six rays in two interleaved halves, for the step under way. */
   const star = () => {
     const at = (degrees, radius) => [10 + radius * Math.sin((degrees * Math.PI) / 180), 10 - radius * Math.cos((degrees * Math.PI) / 180)].map((value) => value.toFixed(2));
@@ -127,8 +127,6 @@ export function workView({ doc, reduced, say, grown, toggled }) {
       }));
     return shape('svg', { class: 'star', width: '18', height: '18', viewBox: '0 0 20 20', 'aria-hidden': 'true' }, half([0, 120, 240]), half([60, 180, 300]));
   };
-  const stepIcon = (state) => (state === 'running' ? star() : icon(state, state, state === 'waiting' ? '14' : '16', state === 'done' || state === 'failed' ? '2.4' : '2'));
-
   const fade = (node, ms = 200, delay = 0, y = 0) =>
     node?.animate?.(reduced() ? [{ opacity: 0 }, { opacity: 1 }] : [{ opacity: 0, transform: `translateY(${y}px)` }, { opacity: 1, transform: 'translateY(0)' }], { duration: reduced() ? 120 : ms, delay: reduced() ? 0 : delay, easing: EASE, fill: 'backwards' });
   /** The height moves, so what follows grows or shrinks with it instead of jumping. */
@@ -156,15 +154,35 @@ export function workView({ doc, reduced, say, grown, toggled }) {
       animation.cancel();
     };
   };
-  const toggle = (button, part) => {
+  const unfold = (button, part) => {
     const opens = button.getAttribute('aria-expanded') !== 'true';
-    // The list stays under the finger.
-    toggled();
     button.setAttribute('aria-expanded', String(opens));
     if (opens) open(part, 240);
     else shut(part, 180);
     return opens;
   };
+
+  return { make, words, shape, icon, chev, star, fade, grow, open, shut, unfold };
+}
+
+/**
+ * The nodes of one conversation's runs. A run keeps one element from its first line to its folded one, so that what the
+ * reader opened stays open through every redraw of the list. `say` reads a line out, `grown` hears that a card changed
+ * its height by itself, `toggled` that the reader opened or closed something.
+ */
+export function workView({ doc, reduced, say, grown, toggled }) {
+  const records = new Map();
+  const observer = typeof globalThis.ResizeObserver === 'function' ? new globalThis.ResizeObserver(() => grown()) : null;
+
+  const { make, words, shape, icon, chev, star, fade, grow, shut, unfold } = kit(doc, reduced);
+  /** The list stays under the finger. */
+  const toggle = (button, part) => {
+    toggled();
+    return unfold(button, part);
+  };
+  const glasses = () =>
+    shape('svg', { class: 'mk', width: '28', height: '16', viewBox: '0 0 28 16', 'aria-hidden': 'true' }, shape('path', { class: 'temple', d: TEMPLES }), shape('path', { class: 'base', d: LENS }), shape('path', { class: 'run', pathLength: '100', d: LENS }));
+  const stepIcon = (state) => (state === 'running' ? star() : icon(state, state, state === 'waiting' ? '14' : '16', state === 'done' || state === 'failed' ? '2.4' : '2'));
 
   const setVerb = (slot, verb) => {
     const old = slot.lastElementChild;

@@ -15,6 +15,7 @@ import { announcer, backSteps, pageHold } from './layers.js?v=0c31afa6e647';
 import { DELETE_FAILED, navigation } from './menu.js?v=0bc9239b1866';
 import { asksElsewhere, byAge, mergeRows, printed, watchChanges } from './sync.js?v=2615553e8c3a';
 import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=a2c23c4922a9';
+import { answeredCards, cardsBusy, cardsView, changeCards, deckSpots, nextDecks, pressable, readCards, seenCards } from './cards.js?v=000000000000';
 import { nextRun, planOf, QUIET_MS, showsRun, workView } from './work.js?v=b689c26c915c';
 
 export { DRAFT_KEY, FOLLOWUP_KEY, FROM_CHAT_KEY, MAX_QUOTE_CHARS, STARTED_KEY, markFromChat, takeFollowUp } from './handoff.js?v=3732c1d73aec';
@@ -47,6 +48,11 @@ const ANSWERED = 'Rais answered';
 const LOADING = 'Loading chat';
 const SEND_FAILED = 'Couldn’t send. Try again.';
 const CARD_NOTE = 'Rais sent the answer to your Telegram chat.';
+/** The answer of a turn that did not work, as the server words it, and the sentence of its card. */
+const FAILED_ANSWER = '⚠️ That did not work, and it is my fault. Try again in a bit.';
+const FAILED_SENTENCE = 'That did not work, and it is my fault.';
+/** Sent as a reply to a card that did not go through. */
+const ASK_AGAIN = 'Try that again.';
 const FILES_GONE_NOTE = 'Add your files again.';
 const THREAD_FILES_NOTE = 'Files go in a chat, not in a thread.';
 /** What a chat summary shows once its page no longer opens for the reader; an answer page says the same. */
@@ -222,6 +228,7 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     hidden: [],
     run: null,
     plans: [],
+    decks: [],
   };
   /** The delete calls under way: a question goes out only after them, so Rais never reads a message taken out. */
   const removing = new Set();
@@ -262,10 +269,13 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     const { pending, failed, run: before } = state;
     const next = { ...state, ...patch, anchor };
     const run = nextRun(before, next, told, now().getTime());
-    // News that changes neither the chat nor the run is none.
-    if (told !== undefined && run === before && Object.keys(patch).length === 0) return;
+    let decks = told === undefined ? next.decks : nextDecks(next.decks, readCards(told), next.rows);
+    // The person has gone on: what a card had to say has been read.
+    if (next.pending !== null && pending === null) decks = seenCards(decks);
+    // News that changes neither the chat, the run nor a card is none.
+    if (told !== undefined && run === before && decks === state.decks && Object.keys(patch).length === 0) return;
     const plan = before === null || run?.key === before.key || told?.steps === undefined ? null : planOf(before, next, told.steps);
-    state = { ...next, run, ...(plan === null ? {} : { plans: [...next.plans, plan] }) };
+    state = { ...next, run, decks, ...(plan === null ? {} : { plans: [...next.plans, plan] }) };
     // What a read leaves out for the bubble of a send depends on how that send stands.
     if (state.pending !== pending || state.failed !== failed) mark = null;
     for (const listener of listeners) listener(state);
@@ -391,6 +401,7 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     if (state.phase !== 'ready') return true;
     const check = await api.changes(state.pending?.clientId);
     if (state.phase !== 'ready' || locks(check)) return true;
+    askRunning();
     // A chat that is not stored yet has no mark, only the work of the send that starts it.
     if (check.status === 200 && check.body?.unborn === true) {
       set({}, 'keep', check.body);
@@ -425,6 +436,64 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     reread();
     const done = await sync({ offScreen: true });
     return state.phase === 'ready' ? done && mark !== null : state.phase === 'blocked' || state.phase === 'removed';
+  };
+
+  const cardById = (id) => state.decks.flatMap((deck) => deck.items).find((item) => item.id === id);
+  const changeCard = (id, change) => set({ decks: changeCards(state.decks, [id], change) });
+  /** One call for the cards of one press; what it brings back stands on them, and the next check reads the chat again. */
+  const confirm = async (ids, how) => {
+    const reply = await api.confirm(how === 'own' ? { own: ids[0] } : how === 'skip' ? { skip: ids } : { cards: ids });
+    if (state.phase !== 'ready' || locks(reply)) return;
+    mark = null;
+    set({ decks: answeredCards(state.decks, ids, reply.status === 200 ? reply.body?.cards : undefined) });
+  };
+  /**
+   * Do it on one card ('own') or on those of a list ('cards'), or Cancel ('skip'). A card under way is not pressed a
+   * second time.
+   */
+  const press = async (ids, how) => {
+    if (state.phase !== 'ready') return;
+    const going = ids.filter((id) => {
+      const item = cardById(id);
+      return item !== undefined && (how === 'skip' ? item.pending === undefined && (item.state === 'waiting' || item.state === 'left') : pressable(item));
+    });
+    if (going.length === 0) return;
+    set({ decks: changeCards(state.decks, going, ({ again: _, ...item }) => ({ ...item, state: item.state === 'failed' ? 'waiting' : item.state, pending: how === 'cards' ? 'do' : how })) });
+    await confirm(going, how);
+  };
+  /** A card another press was still at work on is asked about again with the next check. */
+  const askRunning = () => {
+    const asked = state.decks.flatMap((deck) => deck.items).filter((item) => item.ask !== undefined && item.pending === undefined);
+    if (asked.length === 0) return;
+    set({ decks: changeCards(state.decks, asked.map((item) => item.id), ({ ask, ...item }) => ({ ...item, pending: ask })) });
+    for (const how of ['own', 'do', 'skip']) {
+      const ids = asked.filter((item) => item.ask === how).map((item) => item.id);
+      if (how === 'own') for (const id of ids) void confirm([id], 'own');
+      else if (ids.length > 0) void confirm(ids, how === 'do' ? 'cards' : 'skip');
+    }
+  };
+  const leaveCard = (id) => changeCard(id, (item) => (item.pending === undefined && (item.state === 'waiting' || item.state === 'left') ? { ...item, state: item.state === 'left' ? 'waiting' : 'left' } : item));
+  const seeCard = (id) => changeCard(id, (item) => ({ ...item, seen: true }));
+  /** A change in the person's own words, as a reply to the card. False while the chat takes no question. */
+  const changeRequest = (id, text) => {
+    const item = cardById(id);
+    if (item === undefined || !canSend(state) || text.length > MAX_TEXT_CHARS) return false;
+    changeCard(id, (card) => ({ ...card, revising: true }));
+    void send(text, undefined, { messageId: item.messageId });
+    return true;
+  };
+  const askAboutCard = (id) => {
+    const item = cardById(id);
+    if (item === undefined || !canSend(state)) return;
+    changeCard(id, (card) => ({ ...card, asked: true }));
+    void send(ASK_AGAIN, undefined, { messageId: item.messageId });
+  };
+  /** The question above a failed answer, asked once more. */
+  const askAnswerAgain = async (answerId) => {
+    const at = state.rows.findIndex((row) => String(row.id) === String(answerId));
+    const question = state.rows.slice(0, Math.max(0, at)).findLast((row) => row.role === 'user');
+    if (question === undefined || question.markdown === '') return;
+    await send(question.markdown, undefined, question.reply);
   };
 
   let serial = 0;
@@ -671,7 +740,7 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     if (!ok) {
       // Turned away before anything of it was stored: other questions of this person are still being answered.
       if (status === 503 && body?.reason === 'crowded') return fail({}, { crowded: true });
-      return fail({}, status === 0 || status >= 500 ? { lost: true } : {});
+      return fail({}, status === 0 || status >= 500 ? { lost: true, ...(status >= 500 ? { broke: true } : {}) } : {});
     }
     const reaction = REACTIONS.has(body.question.reaction) ? { reaction: body.question.reaction } : {};
     const answered = isRow({ ...body.answer, role: 'rais' });
@@ -704,13 +773,14 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
    * to the tray and what the composer gives up. `pageId` is named by an answer page (its id) or a suggestion (null),
    * which take nothing the composer holds. Returns the answer page and quoted reply the question goes with.
    */
-  const startTurn = (clientId, { text = '', files = [], voice, pageId }) => {
+  const startTurn = (clientId, { text = '', files = [], voice, pageId, about }) => {
     sending();
-    const own = pageId !== undefined;
+    // A question that brings its own reply or page leaves the composer as it is.
+    const own = pageId !== undefined || about !== undefined;
     const spoken = voice === undefined ? {} : { voice };
     const bar = own ? null : state.reply;
-    const reply = bar === null ? undefined : { messageId: bar.messageId, ...(bar.quote === '' ? {} : { quote: bar.quote }) };
-    if (reply !== undefined) bars.set(reply, bar);
+    const reply = about ?? (bar === null ? undefined : { messageId: bar.messageId, ...(bar.quote === '' ? {} : { quote: bar.quote }) });
+    if (bar !== null && reply !== undefined) bars.set(reply, bar);
     const local = { id: `l-${clientId}`, role: 'user', at: now().toISOString(), markdown: text, local: true, ...spoken, ...(files.length > 0 ? { files } : {}), ...(reply === undefined ? {} : { reply }) };
     // The files of a failed message this one replaces return to the tray, so they can still be sent.
     const returned = state.failed === null ? [] : filesOn(state.failed.localId);
@@ -728,7 +798,7 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
       pending: { clientId, localId: local.id, text, ...spoken, ...(followUp === undefined ? {} : { pageId: followUp }), ...(reply === undefined ? {} : { reply }), ...waits },
       tray: [...returned, ...stay],
       failed: null,
-      draft: voice === undefined ? null : (typed ?? state.draft),
+      draft: voice === undefined && about === undefined ? null : (typed ?? state.draft),
       selected: null,
       sheet: null,
       note: null,
@@ -741,13 +811,13 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     return { followUp, reply };
   };
 
-  const send = async (raw, pageId) => {
+  const send = async (raw, pageId, about) => {
     const text = typeof raw === 'string' ? raw.trim() : '';
     // Only the composer (no pageId) takes what it holds; an answer page names its page and a suggestion passes null.
-    const files = pageId !== undefined || state.draftPage !== null ? [] : state.tray.filter(goesAlong);
+    const files = about !== undefined || pageId !== undefined || state.draftPage !== null ? [] : state.tray.filter(goesAlong);
     if ((text === '' && files.length === 0) || !canSend(state)) return;
     const clientId = newId();
-    const { followUp, reply } = startTurn(clientId, { text, files, pageId });
+    const { followUp, reply } = startTurn(clientId, { text, files, pageId, about });
     await dispatch(clientId, text, followUp, reply);
   };
 
@@ -988,6 +1058,12 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     sync,
     loadOlder,
     send,
+    press,
+    leaveCard,
+    seeCard,
+    changeRequest,
+    askAboutCard,
+    askAnswerAgain,
     /** A line above the composer that passes by itself. */
     notify: (text) => set({ note: { kind: 'info', text, passing: true } }),
     /** The answer this thread follows is gone, or with 403 no longer open to the reader: the conversation closes. */
@@ -1307,12 +1383,18 @@ function answerBubble(row, state, withRow, options) {
 /** Under a question the server turned away because RUNNING_MAX others of this person still run. */
 const CROWDED = 'Rais is still answering three other questions. Try again when one is done.';
 
+/** The turn did not work: one sentence and a way to try again, full width. */
+const errorCard = (attrs) =>
+  el('div', { class: 'turn' }, el('div', { class: 'kard err' }, el('div', { class: 'errl' }, el('span', { class: 'slot' }, icon('alert')), el('p', null, FAILED_SENTENCE)), el('button', { class: 'yes', type: 'button', ...attrs }, 'Try again')));
+
 function failedBlock(row, state) {
   const quote = row.reply?.quote;
   const quoted = quote !== undefined && quote !== '' && row.reply !== undefined ? [quoteBlock(row.reply, state)] : [];
   const files = row.files?.length > 0 ? bubbleFiles(row.files) : [];
   const classes = ['me', ...voiceClasses(row), ...(quoted.length > 0 ? ['reply'] : []), ...(files.length > 0 ? ['media'] : [])];
   const bubble = el('div', { class: classes.join(' '), 'data-id': String(row.id) }, ...quoted, ...files, ...ownWords(row));
+  // The server broke on the way: the question arrived, and the card says so.
+  if (state.failed?.broke === true) return el('div', { class: 'mw broke' }, bubble, ...wordsUnder(row), errorCard({ 'data-action': 'retry' }));
   return el(
     'div',
     { class: 'mw' },
@@ -1337,8 +1419,10 @@ const workOnly = (was, state) => (was.run !== state.run || was.answering !== sta
  * sent does not count.
  */
 function answerWithRow(state) {
+  const carded = new Set((state.decks ?? []).flatMap((deck) => deck.items.map((item) => item.messageId)));
   for (let at = state.rows.length - 1; at >= 0; at -= 1) {
     const row = state.rows[at];
+    if (carded.has(row.id)) continue;
     if (row.role === 'rais') return row;
     if (state.failed?.localId === row.id) continue;
     if (row.local === true || row.localId !== undefined || thinks(state)) break;
@@ -1357,8 +1441,21 @@ function messageNodes(state, ctx, options) {
       break;
     }
   }
+  const spots = deckSpots(state.decks ?? [], state.rows);
+  const place = (keys = []) => nodes.push(...keys.map((key) => el('div', { class: 'turn deckrow', 'data-deck': key })));
+  // Cards whose message this list does not hold stand above the question that is under way.
+  let tail = spots.tail;
   let previous = null;
+  const newest = state.rows.findLast((row) => row.role === 'rais' && !spots.hidden.has(row.id));
   for (const row of state.rows) {
+    if (row.local === true && tail.length > 0) {
+      place(tail);
+      tail = [];
+    }
+    if (spots.hidden.has(row.id)) {
+      place(spots.after.get(row.id));
+      continue;
+    }
     if (previous === null || new Date(row.at).getTime() - new Date(previous.at).getTime() >= GAP_MS || dayKey(new Date(row.at), ctx.timeZone) !== dayKey(new Date(previous.at), ctx.timeZone)) {
       const stamp = formatStamp(row.at, ctx);
       if (stamp !== '') nodes.push(el('p', { class: 'ts' }, stamp));
@@ -1366,6 +1463,7 @@ function messageNodes(state, ctx, options) {
     previous = row;
     if (state.failed !== null && state.failed.localId === row.id) {
       nodes.push(failedBlock(row, state));
+      place(spots.after.get(row.id));
       continue;
     }
     const reaction = reactionIn(state, row);
@@ -1373,12 +1471,18 @@ function messageNodes(state, ctx, options) {
     if (row.role === 'user') {
       const bubble = userBubble(row, state);
       nodes.push(lastUser !== null && lastUser.id === row.id ? el('div', { class: 'mrow' }, jumpButton(), bubble) : bubble, ...chip, ...wordsUnder(row));
+      place(spots.after.get(row.id));
+    } else if (row === newest && row.markdown === FAILED_ANSWER) {
+      nodes.push(errorCard({ 'data-action': 'ask-again', 'data-id': String(row.id) }));
+      place(spots.after.get(row.id));
     } else {
       const withRow = acted !== undefined && acted.id === row.id;
       nodes.push(answerBubble(row, state, withRow, options), ...chip);
+      place(spots.after.get(row.id));
       if (withRow && row.closed !== true) nodes.push(actsBar(row, state, options));
     }
   }
+  place(tail);
   // While its files go up the question is not with Rais yet.
   if (thinks(state)) nodes.push(THINKING());
   return nodes;
@@ -1757,7 +1861,7 @@ function boot() {
   const signedUntil = Number(webApp?.initDataUnsafe?.auth_date) * 1000 + SIGN_IN_MS;
   /** Set while the page is being left, from `pagehide`. */
   let leaving = false;
-  const watch = watchChanges(() => chat.sync(), () => hidden() || Date.now() >= signedUntil, () => showsRun(chat.state.run, Date.now()));
+  const watch = watchChanges(() => chat.sync(), () => hidden() || Date.now() >= signedUntil, () => showsRun(chat.state.run, Date.now()) || cardsBusy(chat.state.decks ?? []));
   const ctx = () => ({ now: new Date().toISOString(), locale: navigator.language, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone });
   /** The images a mounted tree may load: the avatar and the pictures the chat holds. */
   const sources = () => [AVATAR_SRC, ...(chat === null ? [] : allFiles(chat.state)).flatMap((file) => (file.url === undefined ? [] : [file.url]))];
@@ -2020,6 +2124,44 @@ function boot() {
       cards.set(chat, view);
     }
     return view;
+  };
+  /** The action cards of each conversation, kept the same way: a chat never shows those of another. */
+  const actions = new WeakMap();
+  const actionsOf = () => {
+    let view = actions.get(chat);
+    if (view === undefined) {
+      const own = chat;
+      view = cardsView({
+        doc: document,
+        reduced,
+        say,
+        grown: () => {
+          if (stuck && follow === null) msgs.scrollTop = msgs.scrollHeight;
+        },
+        toggled: () => {
+          stuck = false;
+        },
+        act: {
+          press: (ids, how) => {
+            void own.press(ids, how);
+            watch.hurry();
+          },
+          leave: own.leaveCard,
+          seen: own.seeCard,
+          change: own.changeRequest,
+          askAgain: own.askAboutCard,
+        },
+      });
+      actions.set(chat, view);
+    }
+    return view;
+  };
+  /** The cards alone change: a reader at the end follows them, any other keeps the place. */
+  const patchCards = (state) => {
+    const atEnd = follow === null && nearEnd();
+    actionsOf().paint(msgs, state.decks ?? []);
+    if (atEnd) msgs.scrollTop = msgs.scrollHeight;
+    syncEnd();
   };
   /** Draws the run and the folded plans into the list, and takes the run away once it has been silent too long. */
   const paintWork = (state, focused = null) => {
@@ -2605,6 +2747,12 @@ function boot() {
       syncCopied(state);
       return;
     }
+    // News of the cards alone changes them, where no message comes or goes with it.
+    const placed = (item) => JSON.stringify([item.decks?.map((deck) => deck.key), [...deckSpots(item.decks ?? [], item.rows).hidden]]);
+    if (was !== null && was.decks !== state.decks && Object.keys(state).every((key) => key === 'decks' || key === 'anchor' || state[key] === was[key]) && placed(was) === placed(state)) {
+      patchCards(state);
+      return;
+    }
     // News of the run alone changes its card. Where it also takes or gives back the answer's actions, the list is drawn.
     if (was !== null && workOnly(was, state) && answerWithRow(shownState(was))?.id === answerWithRow(shownState(state))?.id) {
       patchWork(state);
@@ -2630,7 +2778,7 @@ function boot() {
       return;
     }
     // News from elsewhere draws the list again around the reader, so what was already open does not enter a second time.
-    const background = ['rows', 'answering', 'run'].some((key) => changed.includes(key)) && changed.every((key) => ['rows', 'failed', 'reactions', 'answered', 'answering', 'details', 'hasMore', 'run'].includes(key));
+    const background = ['rows', 'answering', 'run', 'decks'].some((key) => changed.includes(key)) && changed.every((key) => ['rows', 'failed', 'reactions', 'answered', 'answering', 'details', 'hasMore', 'run', 'decks'].includes(key));
     const inThread = threads.isThread(entry);
     const screen = view(state, ctx(), { thread: inThread, started: (row) => threads.of(row) !== undefined });
     const key = focusKey();
@@ -2700,6 +2848,9 @@ function boot() {
     msgs.replaceChildren(...build(screen.msgs.nodes));
     threads.paint(state);
     paintWork(state, focused);
+    actionsOf().paint(msgs, state.decks ?? [], focused);
+    // An answer that just arrived may have put cards up: they are read at once.
+    if (was?.pending != null && state.pending === null) watch.check();
     if (background) for (const node of msgs.querySelectorAll('.moremenu, .pick.on')) node.classList.add('still');
     player.paint();
     // Before anything reads a height or sets the scroll: a long message is never drawn in full first.
@@ -3389,6 +3540,7 @@ function boot() {
     else if (action === 'pick') chat.pick(id);
     else if (action === 'post') void chat.post();
     else if (action === 'retry') void chat.retry();
+    else if (action === 'ask-again') void chat.askAnswerAgain(id);
     else if (action === 'retry-targets') void chat.retryTargets();
     else if (action === 'reload') {
       const load = () => (entry.main ? loadChat() : chat.load());

@@ -57,6 +57,7 @@ const PAGE_CSS = 'answer-page/page.css';
 const SHELL = 'chat/index.html';
 const DETAILS_SHELL = 'chat/details.html';
 const WORK_JS = 'chat/assets/work.js';
+const CARDS_JS = 'chat/assets/cards.js';
 const PAGE_SHELL = 'answer-page/page.html';
 
 const links = hash(read(LINKS));

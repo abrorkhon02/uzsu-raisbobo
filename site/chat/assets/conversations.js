@@ -158,6 +158,8 @@ export function chatCalls(initData, told = () => {}) {
       upload: (blob, fileId, sendName, onProgress) => upload(blob, fileId, sendName, onProgress, entry.id),
       voice: (blob, clientId, type) => voice(blob, clientId, type, entry.id),
       targets: () => call('/api/chat/targets', {}),
+      // The press of a card's button, on the cards of the person's own chat.
+      confirm: (body) => call('/api/chat/confirm', body),
       post: (answerId, targetChatId) => call('/api/chat/post', { ...own(), answerId, targetChatId }),
       react: (messageId, emoji) => call('/api/chat/react', { ...own(), messageId, emoji }),
       removeMessage: (message, keepalive) => call('/api/chat/remove', { ...own(), message }, undefined, keepalive),
