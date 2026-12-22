@@ -67,8 +67,10 @@ export interface KeepInput {
 
 export interface KeptPage {
   id: string;
-  /** The summary to show in place of the whole answer. */
+  /** The summary to show in place of the whole answer, after the link rule for text outside Telegram. */
   summary: string;
+  /** The same summary as the model wrote it, for Telegram, where the delivery applies Telegram's own link rule. */
+  telegramSummary: string;
   button?: PageButton;
 }
 
@@ -109,10 +111,12 @@ export async function keepAnswer(deps: KeepDeps, input: KeepInput): Promise<Kept
   };
 }
 
+const whole = ({ summary, details }: { summary: string; details: string | null }): string => (details === null ? summary : `${summary}\n\n${details}`);
+
 async function storePage(deps: KeepDeps, page: KeepPage, { tier, rank, summary }: KeepInput): Promise<KeptPage | null> {
   const full = parseAnswer(filterMarkdownLinks(page.markdown, page.links), tier, Infinity);
   if (summary === undefined ? !needsPage(full.summary, full.details) : summary.sourceChatIds.length === 0) return null;
-  const markdown = full.details === null ? full.summary : `${full.summary}\n\n${full.details}`;
+  const markdown = whole(full);
   const origin: PageOrigin =
     summary !== undefined ? { kind: 'summary', sourceChatIds: summary.sourceChatIds } : page.sourceChatIds === undefined || page.sourceChatIds.length === 0 ? {} : { sourceChatIds: page.sourceChatIds };
   const id = newPageId();
@@ -139,5 +143,7 @@ async function storePage(deps: KeepDeps, page: KeepPage, { tier, rank, summary }
     return null;
   }
   deps.logger.info({ event: 'answer_page_created', pageId: id }, 'answer page created');
-  return { id, summary: summary === undefined ? full.summary : firstPart(markdown), ...(button === undefined ? {} : { button }) };
+  // A summary is shown by the first part of its whole text; Telegram gets its links by its own rule when it is sent.
+  const shown = (answer: { summary: string; details: string | null }): string => (summary === undefined ? answer.summary : firstPart(whole(answer)));
+  return { id, summary: shown(full), telegramSummary: shown(parseAnswer(page.markdown, tier, Infinity)), ...(button === undefined ? {} : { button }) };
 }

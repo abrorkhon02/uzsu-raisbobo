@@ -25,8 +25,9 @@ const PAGE_HREF = /^\/a\/[A-Za-z0-9_-]{8,64}$/;
 const ICON_HREF = /^#i-[a-z-]{1,24}$/;
 const TOKEN = /^[A-Za-z0-9_-]{1,64}$/;
 
+/** Only an address written with `https://`: a URL parser reads other spellings too, which the link rule never judged. */
 function safeHref(raw) {
-  if (/[\s\p{Cc}]/u.test(raw)) return null;
+  if (/[\s\p{Cc}]/u.test(raw) || !raw.startsWith('https://')) return null;
   let url;
   try {
     url = new URL(raw);
@@ -113,7 +114,12 @@ function readBareUrl(src, start) {
   return url.length > 'https://'.length && safeHref(url) !== null ? url : null;
 }
 
+/** A link as the link rule writes it. */
+const WRITTEN_LINK = /\[[^[\]\n]*\]\(https:[^\s()]*\)/g;
+
 export function parseInline(src, links = true, depth = 0) {
+  // Emphasis never closes inside a link, whatever its address holds.
+  const outsideLinks = src.replace(WRITTEN_LINK, (whole) => `${'['.padEnd(whole.length - 1, 'x')})`);
   const out = [];
   let buf = '';
   const flush = () => {
@@ -163,7 +169,7 @@ export function parseInline(src, links = true, depth = 0) {
       const opensWord = ch === '*' || i === 0 || !/[\p{L}\p{N}_]/u.test(src[i - 1]);
       const next = src[i + marker.length];
       if (opensWord && next !== undefined && !/\s/.test(next) && next !== ch) {
-        const close = findClosing(src, i + marker.length, marker, ch === '_');
+        const close = findClosing(outsideLinks, i + marker.length, marker, ch === '_');
         if (close !== -1) {
           flush();
           const children = parseInline(src.slice(i + marker.length, close), links, depth + 1);
@@ -173,7 +179,8 @@ export function parseInline(src, links = true, depth = 0) {
         }
       }
     }
-    if (ch === 'h' && links && src.startsWith('https://', i) && (i === 0 || !/[\p{L}\p{N}]/u.test(src[i - 1]))) {
+    // An address after `](` is the target of a link that is not shown as one, never a bare address.
+    if (ch === 'h' && links && src.startsWith('https://', i) && src.slice(i - 2, i) !== '](' && (i === 0 || !/[\p{L}\p{N}]/u.test(src[i - 1]))) {
       const url = readBareUrl(src, i);
       if (url !== null) {
         flush();
@@ -338,6 +345,65 @@ export function readBlocks(markdown) {
     }
   }
   return blocks;
+}
+
+// Web sources
+
+const LINK_SEPARATOR = /^\s*(?:[,;·|/]|and|&)?\s*$/;
+const isLink = (node) => typeof node === 'object' && node.tag === 'a';
+const isSeparator = (node) => (typeof node === 'string' ? LINK_SEPARATOR.test(node) : node.tag === 'br');
+const isEmpty = (nodes) => nodes.every((node) => (typeof node === 'string' ? /^[\s.,;:!?]*$/.test(node) : node.tag === 'br'));
+
+/** The index of the text that closes a group of nothing but links whose opening parenthesis ends nodes[at], or -1. */
+function groupEnd(nodes, at) {
+  let k = at + 1;
+  if (nodes[k] === undefined || !isLink(nodes[k])) return -1;
+  while (k < nodes.length) {
+    if (typeof nodes[k] === 'string' && /^\s*\)/.test(nodes[k])) return k;
+    if (!isLink(nodes[k]) && !isSeparator(nodes[k])) return -1;
+    k += 1;
+  }
+  return -1;
+}
+
+/**
+ * Takes every group in parentheses made only of links out of a tree, with the space before it: `links` gets them in
+ * order. A paragraph left empty goes too; a list item or table cell that would be left empty keeps its links.
+ */
+export function takeSources(nodes, links) {
+  const out = [];
+  const rest = [...nodes];
+  for (let at = 0; at < rest.length; at += 1) {
+    const node = rest[at];
+    if (typeof node === 'string') {
+      // After a colon or another parenthesis the links are what the sentence is about, and stay in it.
+      const end = /\($/.test(node) && !/[:(]\s*\($/.test(node) ? groupEnd(rest, at) : -1;
+      if (end === -1) {
+        if (node !== '') out.push(node);
+        continue;
+      }
+      links.push(...rest.slice(at + 1, end).filter(isLink));
+      const before = node.slice(0, -1).trimEnd();
+      const after = rest[end].replace(/^\s*\)/, '');
+      const starts = before === '' && (out.length === 0 || out[out.length - 1].tag === 'br');
+      const joined = starts ? after.trimStart() : `${before}${node.length - 1 > before.length && /^[\p{L}\p{N}(]/u.test(after) ? ' ' : ''}${after}`;
+      // The joined text is read again: another group may open in it.
+      rest[end] = joined;
+      at = end - 1;
+    } else if (node.children === undefined || node.tag === 'code' || node.tag === 'pre' || node.tag === 'a') out.push(node);
+    else {
+      const found = [];
+      const children = takeSources(node.children, found);
+      if (found.length > 0 && isEmpty(children)) {
+        if (node.tag === 'td' || node.tag === 'th' || node.tag === 'li') out.push(node);
+        else links.push(...found);
+        continue;
+      }
+      links.push(...found);
+      out.push(found.length > 0 ? { ...node, children } : node);
+    }
+  }
+  return out;
 }
 
 // Mount

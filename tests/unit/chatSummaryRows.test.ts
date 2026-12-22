@@ -56,6 +56,13 @@ describe('a chat summary in the web chat', () => {
     expect(bubble(page).querySelector('p')!.textContent).toBe(CLOSED);
   });
 
+  it('offers no actions on a closed summary, and keeps them on an open one', async () => {
+    const actions = (page: Page) => page.byId('msgs').querySelectorAll('button[data-id="2"]').map((node) => node.getAttribute('aria-label'));
+
+    expect(actions(await open(historyWith({ closed: true })))).toEqual([]);
+    expect(actions(await open(historyWith({ firstPart: FIRST_PART })))).toEqual(['Copy', 'React', 'Reply']);
+  });
+
   it('offers no link on a closed summary', async () => {
     const page = await open(historyWith({ closed: true }));
 

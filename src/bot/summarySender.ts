@@ -68,7 +68,7 @@ async function sendSummary(turn: Turn, message: SummaryMessage): Promise<Deliver
             tier: asker.tier,
             ...(options.memberVisible ? { memberVisible: options.memberVisible } : {}),
             links,
-            paged: { summary: message.header === undefined ? page.summary : `${message.header}\n\n${page.summary}`, button: page.button },
+            paged: { summary: message.header === undefined ? page.telegramSummary : `${message.header}\n\n${page.telegramSummary}`, button: page.button },
           },
     placement: turn.isPrivate ? placementOf(turn) : {},
   });

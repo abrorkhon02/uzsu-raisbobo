@@ -3,7 +3,7 @@
 // page through the shared Markdown module's mount (createElement and textContent), never through an HTML parser.
 
 import { applyTheme, caller, centered, el, icon } from './common.js?v=591fdc922a10';
-import { hostOf, link, mount as mountTree, readBlocks, textOf } from './markdown.js?v=0efc8466e400';
+import { hostOf, link, mount as mountTree, parseInline, readBlocks, takeSources, textOf } from './markdown.js?v=363430f8be31';
 import { DRAFT_KEY, MAX_MESSAGE_ID, MAX_QUOTE_CHARS, MAX_TEXT_CHARS, MIN_MESSAGE_ID, PAGE_ID, STARTED_KEY, markFromChat, sessionStore, takeFollowUp } from './handoff.js?v=3732c1d73aec';
 import { bubbleFiles, fileRecord, goesAlong, paintProgress, refusalLine, refusalOf, splitStored, uploadLine, uploadRequest } from './files.js?v=fd2420573105';
 import { attachMenu, trayDrawing } from './attach.js?v=d2de9ee2c1af';
@@ -126,7 +126,7 @@ export function titleOf(markdown) {
   const first = readBlocks(markdown).find((block) => block.opener !== undefined || ['p', 'h3', 'ul', 'ol'].includes(block.node.tag));
   let nodes = [];
   if (first !== undefined) {
-    if (first.opener !== undefined) nodes = [first.opener];
+    if (first.opener !== undefined) nodes = parseInline(first.opener);
     else if (first.node.tag === 'ul' || first.node.tag === 'ol') nodes = first.node.children[0]?.children ?? [];
     else nodes = first.node.children ?? [];
   }
@@ -136,7 +136,7 @@ export function titleOf(markdown) {
 
 /** The plain text of an answer, collapsed to single spaces, for the reply bar and quote. */
 export function plainTextOf(markdown) {
-  const parts = readBlocks(markdown).map((block) => (block.opener === undefined ? textOf(block.node.children ?? []) : block.opener));
+  const parts = readBlocks(markdown).map((block) => textOf(block.opener === undefined ? (block.node.children ?? []) : parseInline(block.opener)));
   return parts.join(' ').replace(/\s+/g, ' ').trim();
 }
 
@@ -1020,6 +1020,8 @@ function chipRow(row, emoji) {
 }
 
 function answerTools(row, state, cls) {
+  // A closed summary has nothing to copy, react to or reply to.
+  if (row.closed === true) return [];
   const copied = state.copied === row.id;
   const open = state.menu === row.id;
   const picking = state.picker?.id === row.id;
@@ -1104,12 +1106,25 @@ function userBubble(row, state) {
   return el('div', { class: classes.join(' '), 'data-id': String(row.id), 'data-action': 'select', tabindex: '0' }, ...children);
 }
 
+/** The source row under an answer: the knowledge sources, then the web sources taken from its text, each address once. */
+function sourceLinks(row, taken) {
+  const shown = new Map();
+  for (const source of row.sources ?? []) shown.set(new URL(source.url).href, link(source.url, [source.title === '' ? hostOf(source.url) : source.title]));
+  for (const node of taken) {
+    const address = new URL(node.attrs.href).href;
+    if (!shown.has(address)) shown.set(address, link(node.attrs.href, [textOf(node.children)]));
+  }
+  return [...shown.values()];
+}
+
 function answerBubble(row, state, newest) {
-  const blocks = readBlocks(row.markdown).map((block) => (block.opener === undefined ? block.node : el('p', null, el('b', null, block.opener))));
+  const taken = [];
+  const blocks = takeSources(readBlocks(row.markdown).map((block) => (block.opener === undefined ? block.node : el('p', null, el('b', null, ...parseInline(block.opener))))), taken);
   const wide = blocks.some((node) => node.tag === 'div' && node.attrs?.class === 'tbl');
   const children = blocks.map((node) => (node.tag === 'div' && node.attrs?.class === 'tbl' ? { ...node, attrs: { ...node.attrs, role: 'region', 'aria-label': 'Table, scrolls sideways' } } : node));
   if (row.pageId !== undefined) children.push(el('a', { class: 'open', href: `/a/${row.pageId}` }, 'Open full answer', icon('chevron', 16, '2.25')));
-  if (row.sources !== undefined) children.push(el('div', { class: 'src' }, ...row.sources.map((source) => link(source.url, [source.title === '' ? hostOf(source.url) : source.title]))));
+  const sources = sourceLinks(row, taken);
+  if (sources.length > 0) children.push(el('div', { class: 'src' }, ...sources));
   if (!newest) children.push(toolbar(row, state));
   const classes = ['ai'];
   if (wide) classes.push('wide');
