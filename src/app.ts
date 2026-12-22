@@ -338,7 +338,7 @@ export function createApp(options: AppOptions): App {
     ...(mail ? { mail: { access: mail.access, clientFor: mail.clientFor } } : {}),
   });
   const notion = options.notion === true;
-  const toolFeatures = { knowledge: notion, calendar: meetings !== null, code: codeAgent !== null, ideas: ideasOn, details: detailsOn };
+  const toolFeatures = { knowledge: notion, calendar: meetings !== null, code: codeAgent !== null, ideas: ideasOn };
   const webSearchDailyPerUser = options.webSearchDailyPerUser ?? DEFAULT_WEB_SEARCH_DAILY_PER_USER;
   const webSearchOn = webSearchDailyPerUser > 0;
   /** The bot's own username; undefined until the bot has started. */
@@ -347,6 +347,26 @@ export function createApp(options: AppOptions): App {
     const links = unaskedPolicy(withBotUsername(linkTargets, botUsername()));
     return truncate(filterPlainLinks(text, links), TELEGRAM_MAX_TEXT);
   };
+  /** The prompts and tool lists, with the details form's tools and prompt line or without them. */
+  const offer = (details: boolean) => {
+    const features = { ...toolFeatures, details };
+    const prompt = { notion, ideas: ideasOn, details };
+    const memberKnowledge = options.memberKnowledge ?? null;
+    return {
+      system: systemBlocks(options.knowledge, { ...prompt, mail: mail !== null, webSearch: webSearchOn }),
+      toolDefinitions: toolList(features),
+      memberSystem: memberSystemBlocks(memberKnowledge, { ...prompt, webSearch: webSearchOn }),
+      memberTools: memberToolList(features),
+      officerSystem: officerSystemBlocks(memberKnowledge, prompt),
+      officerTools: officerToolList(features),
+      officerUnlinkedSystem: officerSystemBlocks(memberKnowledge, { ...prompt, linked: false }),
+      officerUnlinkedTools: officerToolList({ ...features, linked: false }),
+    };
+  };
+  const withForm = offer(true);
+  const withoutForm = offer(false);
+  // Read at each turn: the rule also goes off after the start, when the web server turns out not to listen.
+  const offered = () => (details.active ? withForm : withoutForm);
   const assistant = new Assistant({
     ...(options.briefTimeoutMs === undefined ? {} : { briefTimeoutMs: options.briefTimeoutMs }),
     access,
@@ -358,21 +378,37 @@ export function createApp(options: AppOptions): App {
     ...(options.random ? { random: options.random } : {}),
     logger,
     pick,
-    system: systemBlocks(options.knowledge, { notion, mail: mail !== null, webSearch: webSearchOn, ideas: ideasOn, details: detailsOn }),
-    toolDefinitions: toolList(toolFeatures),
+    get system() {
+      return offered().system;
+    },
+    get toolDefinitions() {
+      return offered().toolDefinitions;
+    },
     ...(mail ? { mail: mail.access } : {}),
     defaultModel: options.defaultModel ?? DEFAULT_MODEL,
     strongModel: options.strongModel ?? STRONG_MODEL,
     spend,
     webSearchDailyPerUser,
     members: register.members,
-    memberSystem: memberSystemBlocks(options.memberKnowledge ?? null, { notion, webSearch: webSearchOn, ideas: ideasOn, details: detailsOn }),
-    memberTools: memberToolList(toolFeatures),
-    officerSystem: officerSystemBlocks(options.memberKnowledge ?? null, { notion, ideas: ideasOn, details: detailsOn }),
-    officerTools: officerToolList(toolFeatures),
+    get memberSystem() {
+      return offered().memberSystem;
+    },
+    get memberTools() {
+      return offered().memberTools;
+    },
+    get officerSystem() {
+      return offered().officerSystem;
+    },
+    get officerTools() {
+      return offered().officerTools;
+    },
     ...(meetings ? { calendarConnected: () => meetings.connected() } : {}),
-    officerUnlinkedSystem: officerSystemBlocks(options.memberKnowledge ?? null, { notion, linked: false, ideas: ideasOn, details: detailsOn }),
-    officerUnlinkedTools: officerToolList({ ...toolFeatures, linked: false }),
+    get officerUnlinkedSystem() {
+      return offered().officerUnlinkedSystem;
+    },
+    get officerUnlinkedTools() {
+      return offered().officerUnlinkedTools;
+    },
     officerLinked: (telegramId) => officers.linked(telegramId),
     labelSources: options.knowledgeIndex?.multiWorkspace === true,
     register,

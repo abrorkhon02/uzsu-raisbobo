@@ -142,6 +142,8 @@ export async function resolveInvitees(raw: readonly string[], context: InviteeCo
   const labels: string[] = [];
   /** By lowercased email: its place in the lists and the people it was added for, none when it was given as an address. */
   const seen = new Map<string, { index: number; people: KnownPerson[] }>();
+  /** Those found by a @username or through a chat: the asker never wrote the name the card shows them under. */
+  const unnamed: KnownPerson[] = [];
   const add = (email: string, people: readonly KnownPerson[]): void => {
     const earlier = seen.get(email.toLowerCase());
     if (earlier?.people.length === 0) return;
@@ -150,7 +152,11 @@ export async function resolveInvitees(raw: readonly string[], context: InviteeCo
     // Two people may have typed one address: the card names both.
     const all = [...before, ...people.filter((person) => !before.some((other) => samePerson(person, other)))];
     seen.set(email.toLowerCase(), { index, people: all });
-    const shown = [...new Set(tellApart(all))].map((name) => (context.showEmails ? `${name} (${email})` : name));
+    const told = tellApart(all).map((name, at) => {
+      const person = all[at]!;
+      return name === person.name && unnamed.some((other) => samePerson(person, other)) ? withRegisterName(person) : name;
+    });
+    const shown = [...new Set(told)].map((name) => (context.showEmails ? `${name} (${email})` : name));
     labels[index] = all.length === 0 ? email : shown.join(', ');
   };
   const refuse = (problem: string): void => {
@@ -215,7 +221,11 @@ export async function resolveInvitees(raw: readonly string[], context: InviteeCo
     } else if (entry.kind === 'username') {
       const holder = entry.username === '' ? null : await store.findRegisterPersonByContact({ telegramUsername: entry.username.toLowerCase() });
       if (holder === null) refuse(`"@${entry.username}" is not in the people register.`);
-      else await invite(`@${entry.username}`, await personOfEntry(holder, store));
+      else {
+        const person = await personOfEntry(holder, store);
+        unnamed.push(person);
+        await invite(`@${entry.username}`, person);
+      }
     } else if (entry.kind === 'name') {
       const people = await knownNow();
       if (people === null) {
@@ -272,9 +282,17 @@ export async function resolveInvitees(raw: readonly string[], context: InviteeCo
       refuse(`"${asked}" has no stored members.`);
       return;
     }
-    for (const person of roster.people) await invite(`${asked}: ${person.name}`, person);
+    for (const person of roster.people) {
+      unnamed.push(person);
+      await invite(`${asked}: ${person.name}`, person);
+    }
     if (roster.notInRegister > 0) refuse(`"${asked}": ${roster.notInRegister} ${roster.notInRegister === 1 ? 'member is' : 'members are'} not in the people register.`);
   }
+}
+
+/** The name of a person, with the register's beside it when the one they typed into the details form does not name it. */
+function withRegisterName({ name, registerName }: KnownPerson): string {
+  return registerName === null || namesMatch(name, registerName) ? name : `${name} (registered as ${registerName})`;
 }
 
 /** Self-named Telegram profiles without an email are left out of register name matching: they cannot be invited, and their names must not make a real name ambiguous. */

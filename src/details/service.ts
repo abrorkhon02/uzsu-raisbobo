@@ -109,11 +109,11 @@ export class DetailsService {
   private readonly joined = new Map<string, number>();
   private readonly joining = new Map<number, Joining>();
   private notes = 0;
-  private active: boolean;
+  private on: boolean;
 
   constructor(private readonly deps: DetailsDeps) {
-    this.active = deps.enabled && formConfigured(deps.pages);
-    if (!this.active) deps.logger.info({ event: 'details_off' }, deps.enabled ? 'details form off: no pages origin or Mini App short name' : 'details form off: switched off');
+    this.on = deps.enabled && formConfigured(deps.pages);
+    if (!this.on) deps.logger.info({ event: 'details_off' }, deps.enabled ? 'details form off: no pages origin or Mini App short name' : 'details form off: switched off');
   }
 
   /**
@@ -128,50 +128,62 @@ export class DetailsService {
             logError(this.deps.logger, error, 'http_listen_failed');
             return null;
           });
-    if (web === null && this.active) {
-      this.active = false;
+    if (web === null && this.on) {
+      this.on = false;
       this.deps.logger.info({ event: 'details_off' }, 'details form off: the web server is not listening');
     }
     return web;
   }
 
+  /** Whether the rule is on now: it also goes off when the web server turns out not to listen. */
+  get active(): boolean {
+    return this.on;
+  }
+
   /** Rejects when the store fails, so a caller never answers on a guess. */
   async need(telegramId: number): Promise<DetailsNeed> {
-    if (!this.active) return 'none';
+    if (!this.on) return 'none';
     const { submitted, register } = await this.deps.store.detailsStanding(telegramId);
     if (submitted) return 'none';
     if (register === null || !register.beforeDetails) return 'required';
     return register.email && register.role ? 'none' : 'missing';
   }
 
-  /** Whether the form still comes first. Once it does not, a person who writes again takes nothing held with them. */
+  /** Whether the form still comes first, for a send that is answered where it was made. Once it does not, what was held is resumed. */
   async owes(telegramId: number): Promise<boolean> {
     if ((await this.need(telegramId)) === 'required') return true;
-    this.held.delete(telegramId);
+    this.submitted(telegramId);
     return false;
   }
 
   /**
-   * Whether the request may go on now. When the form comes first it is held behind what already waits, the form is asked
-   * for, and the caller stops. When it no longer does, whatever waited in this conversation goes along with this request
-   * in a resume of its own, and the rest is dropped.
+   * Whether the request may go on now. While the form comes first it is held behind what already waits, the form is
+   * asked for, and the caller stops. Once it no longer does, everything held is resumed, and a request whose
+   * conversation has something waiting is resumed behind it.
    */
   async admit<T = never>(request: DetailsRequest<T>): Promise<boolean> {
     const { audience } = request;
     const telegramId = audience.kind === 'private' ? audience.userId : audience.askerId;
-    if ((await this.need(telegramId)) !== 'required') return this.takeAlong(telegramId, request);
+    if ((await this.need(telegramId)) !== 'required') {
+      // Not kept, with the most messages already held, it goes on by itself.
+      const behind = this.held.get(telegramId)?.has(request.conversation) === true && this.hold(telegramId, request);
+      this.submitted(telegramId);
+      return !behind;
+    }
     const kept = this.hold(telegramId, request);
     // A form saved since the first read found nothing of this request to resume.
     if ((await this.need(telegramId)) !== 'required') {
-      if (!kept) return true;
       this.submitted(telegramId);
-      return false;
+      return !kept;
     }
     await this.ask(request, telegramId);
     return false;
   }
 
-  /** The person's form was saved: what they wrote is taken, once, and each conversation resumed in the background. Whether anything waited. */
+  /**
+   * The form no longer comes first: what the person wrote is taken, once, and each conversation resumed in the
+   * background. Whether anything waited.
+   */
   submitted(telegramId: number): boolean {
     this.evictExpired();
     const conversations = this.held.get(telegramId);
@@ -182,18 +194,6 @@ export class DetailsService {
       this.deps.background(() => resume(itemsOf(held)));
     }
     return true;
-  }
-
-  private takeAlong<T>(telegramId: number, request: DetailsRequest<T>): boolean {
-    if (!this.held.has(telegramId)) return true;
-    this.evictExpired();
-    const waiting = this.held.get(telegramId)?.get(request.conversation);
-    this.held.delete(telegramId);
-    const own = request.held;
-    if (waiting === undefined || own === undefined) return true;
-    const items = [...(itemsOf(waiting.held) as T[]), own.item];
-    this.deps.background(() => request.resume(items));
-    return false;
   }
 
   /** Puts the request behind what waits of the person; false when they already hold the most messages. */
@@ -220,7 +220,7 @@ export class DetailsService {
    * once in NOTE_AGAIN_MS over all chats. The claim is taken before the send. Never rejects.
    */
   async note({ audience, placement }: DetailsTarget): Promise<void> {
-    if (!this.active) return;
+    if (!this.on) return;
     try {
       const telegramId = audience.kind === 'private' ? audience.userId : audience.askerId;
       const keyboard = this.formButton(audience.kind === 'private', COMPLETE_DETAILS_BUTTON);
@@ -236,14 +236,14 @@ export class DetailsService {
 
   /** Posts the button that opens the person's own details where they asked for it. */
   async open(target: DetailsTarget): Promise<'sent' | 'failed' | 'off'> {
-    if (!this.active) return 'off';
+    if (!this.on) return 'off';
     const keyboard = this.formButton(target.audience.kind === 'private', OWN_DETAILS_BUTTON);
     return keyboard !== null && (await this.post(target, OWN_DETAILS_TEXT, keyboard)) === 'complete' ? 'sent' : 'failed';
   }
 
   /** A person joined a group. Only team groups greet, after WELCOME_QUIET_MS without a further join. */
   join(chatId: number, telegramId: number, firstName: string): void {
-    if (!this.active || this.deps.access.group(chatId)?.kind !== 'exec') return;
+    if (!this.on || this.deps.access.group(chatId)?.kind !== 'exec') return;
     const key = `${chatId}:${telegramId}`;
     const now = this.now();
     const last = this.joined.get(key);

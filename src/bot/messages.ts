@@ -434,20 +434,26 @@ export function messageComposer(options: MessageHandlerOptions): { composer: Com
     return withStoredAnswers(turn, async () => {
       const fixed = fixedCommand(turn, person);
       if (fixed !== null) return htmlSender(turn)(await fixed());
-      // The details form comes before any download, transcription, quota or model call. What is held runs again as one ordinary turn, admitted afresh.
-      // A command acts on its own words, so it never joins a question; /deep is only a way of asking.
-      const { command } = splitCommand(launch.text);
+      // The details form comes before any download, transcription, quota or model call. What is held runs again in the
+      // order written, as ordinary turns admitted afresh.
       const admitted = await options.details.admit<Launch>({
         audience: audienceOf(turn),
         placement: placementOf(turn),
-        conversation: command === null || command === 'deep' ? key : `${key}:/${command}`,
+        conversation: key,
         held: { item: launch, messages: 1 + launch.siblingIds.length },
-        resume: (launches) => options.lock.run(key, () => runTurn({ ...mergeLaunches(launches), followUp: false }, key)),
+        resume: (launches) => options.lock.run(key, () => runHeld(launches, key)),
       });
       if (!admitted) return;
       if (person !== null) return handle(turn, person);
       return handleMember(turn, turn.asker.id, tier.kind === 'officer');
     });
+  }
+
+  /** Runs the turns of what waited for the details form, inside one lock. A turn that fails does not stop the later ones. */
+  async function runHeld(launches: readonly Launch[], key: string): Promise<void> {
+    for (const launch of heldTurns(launches)) {
+      await runTurn({ ...launch, followUp: false }, key).catch((error: unknown) => logError(options.logger, error, 'answer_failed'));
+    }
   }
 
   /**
@@ -571,7 +577,37 @@ function hasReplyAnchor(message: Message): boolean {
   return reply !== undefined && reply.forum_topic_created === undefined;
 }
 
-/** Joins the launches of follow-ups that piled up behind a running turn, or of questions that waited for the details form, into one: their words, files and recordings together, answered under the last message. */
+/** A launch of typed words alone: no file, recording, forward, reply or command. */
+function isPlainText(launch: Launch): boolean {
+  return (
+    launch.candidates.length === 0 &&
+    launch.voices.length === 0 &&
+    launch.forwarded.length === 0 &&
+    splitCommand(launch.text).command === null &&
+    !hasReplyAnchor(launch.message)
+  );
+}
+
+/**
+ * The turns of what waited for the details form: each launch as it would have run without the form. Only neighbouring
+ * plain texts are joined, up to the length one question may have.
+ */
+function heldTurns(launches: readonly Launch[]): Launch[] {
+  const groups: Launch[][] = [];
+  for (const launch of launches) {
+    const group = groups.at(-1);
+    const joins =
+      group !== undefined &&
+      isPlainText(group[0]!) &&
+      isPlainText(launch) &&
+      joinWords([...group, launch].map((each) => each.text)).length <= MAX_MESSAGE_CHARS;
+    if (joins) group.push(launch);
+    else groups.push([launch]);
+  }
+  return groups.map((group) => (group.length === 1 ? group[0]! : mergeLaunches(group)));
+}
+
+/** Joins the launches of follow-ups that piled up behind a running turn, or plain texts that waited for the details form, into one: their words, files and recordings together, answered under the last message. */
 function mergeLaunches(launches: readonly Launch[]): Launch {
   const last = launches.at(-1)!;
   const allCandidates = launches.flatMap((launch) => launch.candidates);
@@ -587,7 +623,8 @@ function mergeLaunches(launches: readonly Launch[]): Launch {
     askerLinks: new Set(launches.flatMap((launch) => [...launch.askerLinks])),
     candidates,
     voices,
-    forwarded: launches.flatMap((launch) => launch.forwarded),
+    // Only trusted follow-ups and plain texts are joined, so none carries a forward or a forwarded caption.
+    forwarded: [],
     alsoStored: launches.flatMap((launch) => launch.alsoStored),
     siblingIds: [...ids],
     inviteEligible: !mediaDropped && launches.every((launch) => launch.inviteEligible),

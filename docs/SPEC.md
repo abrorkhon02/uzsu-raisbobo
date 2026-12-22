@@ -1412,20 +1412,28 @@ Private: "Add your details and I'll answer that." with a Mini App button to
 "Add your details". It is not repeated to one person in one chat for ten
 minutes; a request that did not go out does not count.
 
-**Held messages.** What a person writes while the form is owed is kept, in the
-order written and joined per conversation the way a burst is; a command other
-than `/deep` waits apart from the questions. At most 10 messages per person
-(the oldest stay, later ones are dropped; one first burst is held whole), for
-24 hours, at most 500 people (the one who wrote longest ago is dropped), in
-memory only and gone after a restart. Saving the form resumes each conversation
-once, with a fresh admission and the usual quotas, in the chat and topic it was
-asked in; without access by then nothing is answered. A held `/tasks` runs once
-and asks Telegram again for the exec status.
+**Held messages.** A message held for the form is answered as it would have
+been without the form, once, in order. Holding only delays. What a person writes
+while the form is owed is kept in the order written, per conversation (chat,
+topic and person). At most 10 messages per person (the oldest stay, later ones
+are dropped; one first burst is held whole), for 24 hours, at most 500 people
+(the one who wrote longest ago is dropped), in memory only and gone after a
+restart. Resuming a conversation runs what it held in order, inside one lock,
+each request as its own turn with its own admission, reply anchor, files and
+limits, in the chat and topic it was asked in; without access by then nothing is
+answered. Only neighbouring plain texts join into one turn: no file, recording,
+forward, reply or command, and together at most the length one question may
+have. A turn that is refused or fails does not stop the later ones. A held
+`/tasks` runs once and asks Telegram again for the exec status.
 
-**When the need ends.** If the person writes again after the form stopped being
-`required` without a save that resumed them, what waited in that conversation is
-answered together with the new message, once, and the rest is dropped. Nothing
-held is answered a second time later.
+**When the need ends.** The saved form, a register change seen at the next
+message and a save between two reads end the need alike: everything held is
+resumed, each conversation once in its own chat, and a new message goes behind
+what waits in its conversation. When 10 messages are already held, the new
+message goes on by itself. A send from the web chat is answered itself, and what
+was held is answered in Telegram. Nothing is dropped except by the three limits
+(10 messages, 24 hours, 500 people), and nothing held is answered a second time
+later.
 
 **Web chat.** A send answers `409` with `{"state":"details"}`, and nothing is
 stored, asked or counted; the same client id works after the form. A caller
@@ -1465,8 +1473,9 @@ once whoever still waits.
 (execs, checked against Telegram at the call) names the members without a
 submitted form of the group named; without one, of the group it was asked in, or,
 in a private chat, of every group the asker is in now. Names only, members
-without a register entry are counted. Neither tool is offered while the rule is
-off.
+without a register entry are counted. While the rule is off, neither tool is
+offered and the prompt line about own details is left out; this is read at each
+turn, so it also holds when the web server turns out not to listen.
 
 **Invitations and people lookup.** Meeting invitees, `find_people` and chat
 rosters show and invite a person by what they typed, before what the register
@@ -1487,7 +1496,9 @@ never an email.
 Where the typed position differs from the register's role, a lookup gives both
 (`register_role`, null when the register holds none), as it does for the name.
 Removing a person from a meeting names everyone the removed address belongs to,
-in groups too.
+in groups too. A card shows a person found by @username or through a chat with
+"(registered as <register name>)" when the name they typed does not name their
+register entry.
 
 **Post to existing members.** `npm run details:post -- <group chat id> [--send]`
 posts "Add your details so meeting invites reach you." with the button into one
