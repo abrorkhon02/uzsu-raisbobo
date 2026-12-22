@@ -1,0 +1,39 @@
+import { describe, expect, it } from 'vitest';
+import { parsePicks, parseStoredPicks } from '../../src/mentions/picks';
+
+const pages = (count: number): { kind: string; id: string }[] => Array.from({ length: count }, (_, index) => ({ kind: 'page', id: `p${index}` }));
+
+describe('the picks of a send', () => {
+  it('takes five and refuses six', () => {
+    expect(parsePicks(pages(5))).toHaveLength(5);
+    expect(parsePicks(pages(6))).toBeNull();
+  });
+
+  it('never takes a name from the page', () => {
+    expect(parsePicks([{ kind: 'person', id: 'x1', name: 'Boss', second: 'Chair' }])).toEqual([{ kind: 'person', id: 'x1' }]);
+  });
+
+  it.each([
+    ['an unknown kind', { kind: 'secret', id: 'x' }],
+    ['an id without a kind', { id: 'x' }],
+    ['an id with a line break', { kind: 'page', id: 'a\nb' }],
+    ['an id of 81 characters', { kind: 'page', id: 'a'.repeat(81) }],
+    ['an empty search', { search: '  ' }],
+    ['a search of 101 characters', { search: 'a'.repeat(101) }],
+    ['both an id and a search', { kind: 'page', id: 'x', search: 'y' }],
+  ])('refuses %s', (_, pick) => {
+    expect(parsePicks([pick])).toBeNull();
+  });
+
+  it('refuses the same thing twice', () => {
+    expect(parsePicks([{ kind: 'page', id: 'x' }, { id: 'x', kind: 'page' }])).toBeNull();
+  });
+
+  it('reads a send without the field as no picks', () => {
+    expect(parsePicks(undefined)).toEqual([]);
+  });
+
+  it('leaves a malformed stored pick out and keeps the rest', () => {
+    expect(parseStoredPicks([{ kind: 'secret', id: 'x' }, { search: 'letters' }])).toEqual([{ search: 'letters' }]);
+  });
+});

@@ -92,7 +92,7 @@ import type {
 } from '../../src/store/types';
 
 /** A row as searches and single reads return it: the quote comes back through chatContext only. */
-function withoutQuote({ reply: _reply, quoteRank: _rank, ...row }: ChatMessageRecord): ChatMessageRecord {
+function withoutQuote({ reply: _reply, quoteRank: _rank, mentions: _mentions, ...row }: ChatMessageRecord): ChatMessageRecord {
   return row;
 }
 

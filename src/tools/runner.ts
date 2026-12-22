@@ -21,7 +21,7 @@ import { INVITEE_REGISTER_SCAN, anyoneInUk, attendeeLabels, resolveInvitees, typ
 import { applyInvitees, findMeeting, mayManage, MeetingError, normalMeetLink, shortMeetingId, startProblem, titleProblem, writtenMeetLinks, type EventSnapshot, type Meetings } from '../calendar/meetings';
 import type { Mailbox } from '../mail/config';
 import type { MailClient } from '../mail/types';
-import { formsOf, knownPeople, teamMembersOf, type KnownPerson } from '../details/people';
+import { findablePeople, formsOf, type KnownPerson } from '../details/people';
 import { chatRoster, groupsNamedIn, NAMED_CHAT_PROBLEMS, resolveNamedChat, type NamedChatContext } from '../membership/namedChat';
 import { BOT_LABEL, MEMORY_DAYS, MEMORY_MS, type ChatMemory, type RecalledMessage } from '../memory/chatMemory';
 import type { MemoryAsker } from '../memory/memoryAccess';
@@ -29,7 +29,7 @@ import { latestNotes, noteByVersion } from '../patchNotes';
 import type { People, Person } from '../people';
 import type { ActionService, Placement } from '../services/actions';
 import { fieldProblem, normalizeField, normalizeUsername, REGISTER_FIELDS, type RegisterField } from '../register/fields';
-import { rowConversation, type CalendarMeeting, type ChatReminder, type ConversationId, type MemberDetails, type Poll, type PollOptionSnapshot, type RegisterPerson, type Store } from '../store/types';
+import { rowConversation, type CalendarMeeting, type ChatReminder, type ConversationId, type Poll, type PollOptionSnapshot, type RegisterCountry, type RegisterPerson, type Store } from '../store/types';
 import { GENERAL_TOPIC_ID, GENERAL_TOPIC_NAME, MAX_STATUS_ROUND_ISSUES, STATUS_ROUND_REPORT_DAYS, normalizeThreadId } from '../statusRoundRules';
 import {
   displayIdentifier,
@@ -1373,9 +1373,7 @@ export class ToolRunner {
 
   /**
    * Register entries matching every filter, or the known members of one chat, shown as they typed themselves into the
-   * details form first; the email only in a private chat. A search matches the typed or the register name and position,
-   * and lists the register's own matches first, so typed ones never push them over the limit. Members of a team group
-   * known by their form alone come last, marked, and not at all under a team or country filter: a form has neither.
+   * details form first; the email only in a private chat. Members of a team group known by their form alone are marked.
    */
   private async findPeople(input: ToolInput<'find_people'>, context: ExecToolContext): Promise<ToolOutcome> {
     const { store } = this.options;
@@ -1406,34 +1404,10 @@ export class ToolRunner {
         note: 'Members Rais has seen join or write. Someone who joined before Rais and never wrote can be missing.',
       });
     }
-    const { query, role } = input;
-    const within = {
-      ...(input.team === undefined ? {} : { team: input.team }),
-      ...(input.country === undefined ? {} : { country: input.country as RegisterPerson['country'] & string }),
-    };
-    const found = await store.findRegisterPeople({ ...within, ...(query === undefined ? {} : { text: query }), ...(role === undefined ? {} : { role }), limit: MAX_PEOPLE_RESULTS });
-    const forms = await formsOf(store);
-    const holds = (value: string | null | undefined, part: string): boolean => value?.toLowerCase().includes(part.toLowerCase()) === true;
-    const named = (form: MemberDetails): boolean => query !== undefined && holds(form.fullName, query);
-    const placed = (form: MemberDetails): boolean => role !== undefined && holds(form.position, role);
-    const typedIds = [...forms.values()].filter((form) => named(form) || placed(form)).map((form) => form.telegramId);
-    const listed = new Set(found.map((person) => person.id));
-    const typed = typedIds.length === 0 ? [] : await store.findRegisterPeople({ ...within, telegramIds: typedIds, limit: typedIds.length });
-    const known = knownPeople([...found, ...typed.filter((person) => !listed.has(person.id))], forms);
-    const people = known.filter((person) => {
-      if (person.entry === null) return false;
-      if (listed.has(person.entry.id)) return true;
-      if (person.form === null) return false;
-      const nameFits = query === undefined || named(person.form) || holds(person.registerName, query) || holds(person.telegramUsername, normalizeUsername(query));
-      return nameFits && (role === undefined || placed(person.form) || holds(person.registerRole, role));
-    });
-    const byForm =
-      typedIds.length === 0 || input.team !== undefined || input.country !== undefined
-        ? []
-        : known.filter((person) => person.entry === null && person.form !== null && (query === undefined || named(person.form)) && (role === undefined || placed(person.form)));
-    const teamMembers = byForm.length === 0 ? new Set<number>() : await teamMembersOf(store, this.options.teamChats ?? []);
-    const formOnly = byForm.filter(({ account }) => account !== null && teamMembers.has(account));
-    return ok({ people: [...people.map(entry), ...formOnly.map((person) => ({ ...entry(person), in_register: false }))].slice(0, MAX_PEOPLE_RESULTS) });
+    const { query, team, role } = input;
+    const country = input.country as RegisterCountry | undefined;
+    const people = await findablePeople(store, this.options.teamChats ?? [], { query, team, role, country, limit: MAX_PEOPLE_RESULTS });
+    return ok({ people: people.map((person) => ({ ...entry(person), ...(person.entry === null ? { in_register: false } : {}) })) });
   }
 
   /**
