@@ -218,9 +218,9 @@ describe('chat react', () => {
     const { h, port } = await start();
     const { memory, store } = h.app.answerDeps;
     const questionId = await store.allocateChatMessageId(MEMBER.id);
-    await memory.record({ chatId: MEMBER.id, threadId: null, messageId: questionId, senderId: MEMBER.id, senderName: '', chatTitle: null, date: h.now.value, text: 'book the hall' });
+    await memory.record({ chatId: MEMBER.id, conversationId: null, threadId: null, messageId: questionId, senderId: MEMBER.id, senderName: '', chatTitle: null, date: h.now.value, text: 'book the hall' });
     const cardId = await store.allocateChatMessageId(MEMBER.id);
-    await memory.recordAnswer({ chatId: MEMBER.id, threadId: null, messageId: cardId, chatTitle: null, text: 'Book the hall?', replyTo: questionId, askerId: MEMBER.id, tier: 'member', rank: 'member', card: true });
+    await memory.recordAnswer({ chatId: MEMBER.id, conversationId: null, threadId: null, messageId: cardId, chatTitle: null, text: 'Book the hall?', replyTo: questionId, askerId: MEMBER.id, tier: 'member', rank: 'member', card: true });
 
     const res = await react(h, port, MEMBER.id, cardId, '❤️');
 
@@ -234,7 +234,7 @@ describe('chat react', () => {
     const { question } = await turn(h, port, MEMBER.id, 'what is on Friday?', 'The meeting is at 18:00.');
     const { memory, store } = h.app.answerDeps;
     const cardId = await store.allocateChatMessageId(MEMBER.id);
-    await memory.recordAnswer({ chatId: MEMBER.id, threadId: null, messageId: cardId, chatTitle: null, text: 'Book the hall?', replyTo: question.id, askerId: MEMBER.id, tier: 'member', rank: 'member', card: true });
+    await memory.recordAnswer({ chatId: MEMBER.id, conversationId: null, threadId: null, messageId: cardId, chatTitle: null, text: 'Book the hall?', replyTo: question.id, askerId: MEMBER.id, tier: 'member', rank: 'member', card: true });
 
     const rows = await history(h, port, MEMBER.id);
 

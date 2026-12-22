@@ -62,7 +62,7 @@ async function seedChats({ store, telegram, now }: SeedDeps): Promise<void> {
       const date = ago(now, talk.daysAgo, at * 4);
       messageId += 1;
       telegram.past(chatId, sender.id, messageId, date, text, talk.threadId);
-      await store.recordChatMessage({ chatId, threadId: talk.threadId ?? null, messageId, senderId: sender.id, senderName: sender.name, chatTitle, date, text });
+      await store.recordChatMessage({ chatId, conversationId: null, threadId: talk.threadId ?? null, messageId, senderId: sender.id, senderName: sender.name, chatTitle, date, text });
     }
   }
 }

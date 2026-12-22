@@ -376,7 +376,7 @@ describe('a question held when the need for the form ends', () => {
     const h = await heldThenKnown();
     answerByQuestion(h);
 
-    const result = await answerTurn(h.app.answerDeps, { userId: TG.amina.id, senderName: 'Amina', text: 'How much is membership?' });
+    const result = await answerTurn(h.app.answerDeps, { userId: TG.amina.id, conversationId: null, senderName: 'Amina', text: 'How much is membership?' });
     await h.app.idle();
     expect(await submit(h, TG.amina.id)).toBe(false);
 

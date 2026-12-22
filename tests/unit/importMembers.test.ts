@@ -12,6 +12,7 @@ const NOW = new Date('2026-12-18T10:00:00.000Z');
 function message(chatId: number, messageId: number, chatTitle: string, date: string): ChatMessageRecord {
   return {
     chatId,
+    conversationId: null,
     threadId: null,
     messageId,
     senderId: 1,

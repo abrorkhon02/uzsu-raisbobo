@@ -449,6 +449,16 @@ describe('linear_batch card pages', () => {
     expect(last.buttons[0]!.text).toBe('‹ Previous');
   });
 
+  it('stores the result of a long card in the row of the card in the main chat', async () => {
+    h.model.script(tool('linear_batch', { steps: tasks(30, DETAIL) }), text('Card is waiting.'));
+    await h.send(privateText(TG.amina, 'Thirty tasks.'));
+    const card = h.tg.cardsIn(TG.amina.id)[0]!;
+
+    await h.press(TG.amina, card, DO_IT);
+
+    expect((await h.rawStore.getChatMessage(TG.amina.id, null, card.messageId))?.text).toContain('Created OPS-101');
+  });
+
   it('keeps every page of a card of link-heavy comments inside the message limit after the link rule, and lists every step once', async () => {
     addIssue(h, 'OPS-13', 'Order tea', null);
     const links = 'https://a.bc '.repeat(130).trim();

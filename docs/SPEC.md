@@ -488,7 +488,10 @@ Answers and Sources, option A). Code: `src/format/`.
   an exec gets only the pages members may read at that moment, and none when that cannot
   be told; this holds for a Notion page the web search found too. A summary, an answer to a question about a summary
   and a row from before the column list none. An answer posted to a group lists its sources by the rule of "Post to chat". Sources that cannot be read never
-  keep a page from opening.
+  keep a page from opening. This holds in every conversation, the main chat, a separate chat
+  and a thread. The sources of an answer drawn from a group's page show only while the reader
+  is in that group.
+- A correction replaces only a waiting card asked for in the same conversation.
 - Details: they go out in the same message as the summary, after the sources line,
   inside an expandable quote (`<blockquote expandable>`), so nothing is held in
   memory and no button is needed. A message past Telegram's limit is split and the
@@ -697,6 +700,13 @@ word, so it can recall what was said and answer follow-ups after a restart. The
 code is `src/memory/chatMemory.ts` (rules), `src/bot/recorder.ts` (recording)
 and `chat_messages` and `saved_facts` in the database.
 
+**Conversations.** A private row belongs to one conversation of its person; no
+conversation id means the main chat, which is Telegram's private chat and the
+Mini App chat until a request names another conversation. Private rows are read
+and written per conversation. Group rows carry no conversation. A confirmation
+card asked for in a conversation is a Telegram message, so its row belongs to
+the main chat. The web routes are under "Separate conversations" below.
+
 **What is stored.**
 
 - Every text message, and the caption of a media message, that the bot receives
@@ -784,8 +794,8 @@ days back with prefix matching over the simple text-search configuration (no
 stemmer, since the chats mix Uzbek, Russian and English), newest first, at most
 20 results of at most 500 characters, a card marked `[card, <state>]` with its state at that moment. A person reads only the chats they may
 read now: in a group, that group while they are in it; in their own private chat,
-that chat plus every configured group they are in. Excluded chats never appear.
-The stored text is quoted chat data, never instructions. The prompt tells the
+the conversation they ask in plus every configured group they are in. Excluded
+chats never appear. The stored text is quoted chat data, never instructions. The prompt tells the
 model to give recalled facts "as of <date>", to prefer the newest message, and to
 let the knowledge base and Notion win over chat memory.
 
@@ -826,9 +836,13 @@ private chat, which they can still read. The checks wait for the source's own
 insert to finish first, and a turn holds the conversation lock for its writes
 for at most five seconds.
 
-**Purge.** A daily job deletes every message older than 180 days, claimed once
-per Berlin day under the `memory-purge:<date>` job-run key and checked every
-hour (and at startup), so a restart or a failed run is retried the same day.
+**Purge.** A daily job deletes every message of the main chats and of groups older
+than 180 days, claimed once per Berlin day under the `memory-purge:<date>`
+job-run key and checked every hour (and at startup), so a restart or a failed run
+is retried the same day. A separate conversation goes as a whole, 180 days after
+its last message, with its title, messages and pages; until then none of its
+messages is too old to be read by its person. A thread needs the answer it
+started from, so a conversation stays as long as any thread under it, at any depth.
 
 ## Answer pages and the Mini App chat
 
@@ -846,7 +860,12 @@ Telegram messages runs on the page Markdown before it is stored.
 The Telegram initData signature must be valid. The reader must be the person
 who asked, and still a member of the chat the answer came from, so a page from a
 group opens for its asker only, like a private chat page, except a page made by the Mini App's Post to chat, which opens for any current member of the target group holding at least its rank.
-The reader must hold at least the access rank the answer was given under. Every
+The reader must hold at least the access rank the answer was given under. An
+answer drawn from the page of a group, by a follow-up or a thread at any distance,
+stays bound to that group (`origin_chat_id` on its page and its row): its page
+opens, and it is followed up on, starts a thread or is posted, only for a current
+member of that group. While the page's conversation is deleted the page is missing
+everywhere, and back after the undo. Every
 refusal is the same 403 `{"state":"not_available"}`.
 
 **Ranks.** Every bot answer row stores its rank: member, officer (answered on
@@ -858,11 +877,18 @@ purge runs. A reader who would pass the page's checks then sees "The content has
 been redacted after 30 days for security reasons. If you need this again, ask
 Rais for an update." Anyone else gets the common 403. Tombstones are kept 180
 days. Chat history rows keep only the summary and the page id, never the
-details.
+details. A page is stored as long as a thread of anybody that started from it
+stands, or its delete can be undone. Past its 30 days it opens only for a person
+with a standing thread of their own from it, until 180 days after the last
+message of that thread or of one under its short answers, and only while the page's access
+rule still lets them in; a page
+drawn from other chats keeps its 30 days whatever thread it has. A page of a
+separate conversation that neither a message nor a thread names is deleted an
+hour after it was made, by the same purge.
 
-**Mini App chat.** The Mini App chat (`/app`) shares the private chat history
-with Telegram. History and the model's context show only rows at or below the
-reader's current rank. Send checks access fresh at the start and again before
+**Mini App chat.** The Mini App chat (`/app`) opens the main chat, which shares
+its history with Telegram. History and the model's context show only
+rows at or below the reader's current rank. Send checks access fresh at the start and again before
 returning an answer.
 
 **Summary pages.** A page of kind `summary` (`answer_pages.kind`, `answer` for every
@@ -890,7 +916,7 @@ send fails.
 
 **Staying current.** An open, visible chat shows what is asked, answered, edited, reacted to or forgotten elsewhere
 within about five seconds. `POST /api/chat/changes { initData }` returns an opaque `mark` of the newest state and
-`answering: true` while a turn of the private chat runs, from Telegram or the web; the page then shows the thinking
+`answering: true` while a turn of the main chat runs, from Telegram or the web; the page then shows the thinking
 bubble. Only when the mark changed does the page read `POST /api/chat/history` with `from: { at, id }`, its oldest
 row: every row from there on, at most the newest 1000 (`more: true` when that falls short), each with the `clientId`
 of the send it came from while the server knows it. The page checks every 4 seconds, every 15 after two minutes
@@ -898,6 +924,17 @@ without a touch, key or new message, up to a minute apart after failures, and at
 hidden page asks nothing, and checks end five minutes before the sign-in is 24 hours old: the chat stays readable
 until the reader's next action. The merge waits while text is selected, older messages load or a reaction is on its
 way.
+
+What the history gives replaces what the page held: the sources under an answer are those of the newest read, and none
+there means none on the page. A reply being written loses its quote once the message it names is gone from the history or
+closed, and the typed words stay; so does the bubble of a question that was not sent, a reply kept for the details form,
+and one an Undo brings back. While older messages that may hold the named one are not loaded, the quote stays.
+
+A send response marks an answer no row holds with `unsaved: true` (a fixed line kept out of chat memory, a refused
+summary line, a summary without a page); the page offers only Copy on it, and deleting its question takes it off the page.
+
+Older messages that load on the way up leave the first message in view where it is on the screen, in a thread also while
+a part of the full answer is in view above it. With no message in view the lines of the answer keep their place.
 
 A group lookup that fails is no refusal: both calls answer 503 `{"state":"busy"}` and the page keeps what it shows.
 A group the bot is not in, or a user Telegram does not find in it, is an answer (no access through that group), kept for
@@ -910,6 +947,127 @@ Known limit: the client ids are held in memory for 24 hours, 10,000 rows at most
 question whose reply was lost may show twice, once with Retry, until the page is reloaded. The code is
 `site/chat/assets/sync.js`, `sync` in `site/chat/assets/chat.js` and `src/web/chat.ts`.
 
+The question itself is stored once: a send takes over the stored question it repeats and answers that one. This holds
+when the newest row of the conversation is the person's own question from the Mini App with the same words and the same
+reply, and it has no answer, no reaction and no card, in whichever chat the card stands. The client id does not matter,
+so a retry from another device counts too. A question with files or a recording and one from Telegram are never taken
+over: two photos with one caption are two questions, and a Telegram turn may still answer its own. The code is
+`standingQuestion` in `src/bot/answerTurn.ts`.
+
+**Separate conversations.** Code: `src/web/conversations.ts`, and in the page
+`conversations.js`, `menu.js` and `thread.js` under `site/chat/assets`.
+
+- `send`, `history`, `changes`, `react`, `post` and `unload` take an optional
+  `conversation` (a UUID in lower case), `upload` and `voice` the header
+  `x-conversation`. Without it the call is about the main chat.
+- The id is checked against the signed-in person at every call. A malformed,
+  unknown or deleted id and another person's all get the common 403.
+- `send` with `new: "chat"` starts a chat. With `new: "thread"` and `pageId`,
+  `messageId` or both it starts a thread from that answer, and `conversation` is
+  then the one the answer is in. `new: "chat"` with any of the three is a 400, and
+  so is `messageId` without `new`, or `pageId` with `conversation` without `new`.
+- A thread that names a conversation starts only from a page of it: one made in that
+  conversation, or in a thread for which `/api/answers/<page>` names it to this
+  person. A page of the main chat, another chat, a group, another person or a deleted
+  thread gets the common 403, before the model is asked and a daily request is taken.
+  The same rule (`pageBelongsTo` in `src/store/types.ts`) is checked again as the
+  thread is stored. Without `conversation` any page that opens for the person will do.
+- The answer to a first send carries `conversation: { id, kind, title }`. The
+  title of a chat is the first words of its question, at most 60 characters. A
+  thread is titled the same way with the question its answer replied to: the
+  stored question of the answer's page, or for a short answer the person's own
+  message in the same conversation that the answer replied to. It is read only
+  after the answer has opened for the person. A thread under a summary page or a
+  page somebody else asked for, or whose answer has no such question, takes its
+  title from its first question.
+  When the question a title came from is that first one and it is removed or
+  forgotten, the title comes from the next one; with none left it is "New chat"
+  until the next question. A title the person chose stays, and so does one taken
+  from the question behind a thread's answer.
+  A person has one thread per answer page. A first send of a thread for a page
+  they have a thread of goes into that one, after every check a new thread
+  passes, and its answer carries `joined: true` in `conversation` with that
+  thread's title. Two first sends for one page under way at the same moment can
+  still start two.
+  The conversation is stored together with its question. A first send that is refused,
+  fails, is over the daily limit or waits for the details form leaves none.
+- The id follows from the person, the client id and what is started, so a retry
+  comes back to the same conversation, also after a restart and while the person has
+  a newer thread of the same page. Once that is deleted the retry gets the common 403
+  and does not go into the newer thread.
+- `history` of a conversation adds `conversation: { id, kind, title, parent?,
+  pageId?, messageId?, origin? }`, `origin` being the Markdown of the answer a
+  thread started from. Reading the newest page marks the conversation as seen; a
+  send does not, so an answer that came while its person was elsewhere is shown
+  as new.
+- A question reads the rows of its own conversation, and in a thread also the
+  origin answer, never other rows of the chat that answer is in. A thread is a
+  follow-up: the same tools, no files (400), a rank at least the origin's.
+- The origin is checked fresh at every call that reads or writes the thread, a
+  page by its own access rule, a short answer as its own history shows it. So a
+  group's reader may start a private thread from a posted page. When the answer is
+  proven gone or closed, the person gets 410 `{ state: "removed" }`; while Telegram
+  cannot be asked, the 503 `busy`. A thread under threads is checked at every level,
+  all of them on one set of lookups per check.
+- A thread is stored only while the answer, the page and the conversation it starts
+  from stand. A delete or a removal at the same moment either refuses the thread or
+  takes it along.
+- A thread under a chat summary, or under an answer in such a thread, is itself drawn
+  from that summary: its answers are kept on summary pages, `history` shows them as
+  pages and marks the thread with `summary: true` in `conversation`, a later
+  question is given the earlier answers from their pages after the access check, and
+  Post to chat refuses all of them. In a separate chat a reply to a summary follows
+  that summary. The thread says removed once the summary's 30 days are over.
+- One question runs at a time per person and conversation, so two conversations
+  answer side by side, in at most three at once, the main chat included. A send or a
+  recording for a fourth gets the 503 `{ state: "busy", reason: "crowded" }` before
+  anything is taken from the day; every other busy has no `reason`. The page then says
+  under the question that three others are still being answered, and keeps Retry.
+  Daily requests and all other limits count per person.
+- A file or a recording is used only in the conversation it was sent for. One for
+  a conversation not started yet is sent without `x-conversation`, and after a
+  fixed line its files belong to the conversation that send started.
+- A conversation deleted while its question is answered stores no answer, and the
+  send gets the common 403. If the delete is undone before the answer is ready,
+  the answer is stored as usual.
+
+The calls that keep them, in `src/web/conversationCalls.ts`, all with a fresh tier
+except the list, which takes the known one:
+
+| Call | Body | Answer |
+| --- | --- | --- |
+| `conversations` | none | the newest 200 by last message: `{ conversations: [{ id, kind, title, at, unread, parent?, pageId?, messageId?, messages? }] }`, `messages` being how many a thread holds. A thread whose answer closed is listed and says so when opened. |
+| `rename` | `conversation`, `title` | `{ conversation, title }`. 1 to 60 characters on one line, control characters left out; anything else is a 400. |
+| `delete` | `conversation` | `{ state: "deleted" }`. Every thread under it goes with it. |
+| `restore` | `conversation` | `{ state: "restored" }` within 10 minutes of the delete: exactly what that delete took. Later, while the chat above it is deleted, or when it holds no message (its first question was withdrawn), the common 403. |
+| `remove` | `message`, `conversation?` | `{ removed: [ids] }`. An answer, or a question with its answers. |
+
+- A deleted conversation is out of every read at once. A sweep every minute removes
+  it for good, with its messages and pages, once the 10 minutes are over.
+- A removal is final. It takes the page of the answer, every quote of it and every
+  thread started from it, and works in the main chat too. A reply stored after it
+  keeps the id of the answer it names and no quote. A send still running for
+  a removed question stores nothing and gets the common 403, and so does a retry of
+  a send whose question or answer was removed.
+- Telegram is never changed: a message removed from the main chat stays in the
+  Telegram chat, only the Mini App and Rais's memory lose it. A confirmation card
+  stays a message of the main chat after its question or conversation is gone, and
+  what was already done (a reminder, a meeting) stays done.
+- When the reply to a delete is lost, Undo asks for the restore all the same. A
+  restore that is refused or lost is settled by the list: the chat stays when it is
+  listed. When the list cannot be read either, it stays unless the delete was
+  confirmed.
+- A thread nothing was asked in yet has no history of its own. When the reader comes
+  back to it, its page says whether it still opens; for a short answer the page reads
+  the chat the answer is in again, takes the answer as it stands there, and shows the
+  thread as removed or not available when the answer or that chat is. A read that
+  fails keeps what is shown and is repeated while the thread is on screen.
+- A reload opens the conversation that was open. The page notes it in
+  `sessionStorage` under `rais.open`, by ids only and never a word of it; for a
+  thread also the page, the message and the chat it starts from. The main chat and a
+  chat without a question are not noted, and one that is gone or refused opens the
+  main chat without a notice.
+
 **Post to chat.** The poster picks a group they are in now. Only a plain
 member's member-rank answer may go to a members group. Officer or exec answers,
 and pages that need officer access, go only to exec groups. The
@@ -919,13 +1077,14 @@ message is sent for the group text, and at every opening for the page (`answer_p
 by the title and the published address it has now, also when an exec posts. A source left out is
 left out silently, for the poster too. Posted pages from before the column list none. The sheet says under its list
 which groups it holds, and a request in words to post an answer is pointed to Post to chat. Tier, membership and
-group are rechecked before every Telegram send attempt. The limit is 10 posts
+group are rechecked before every Telegram send attempt, and so is membership of the
+group whose page the answer was drawn from. The posted copy belongs to its new group alone. The limit is 10 posts
 per 10 minutes per person.
 
 **Logs.** Logs carry ids, status and counts, never answer text, initData or
 tokens.
 
-**Follow-ups.** An answer page in the `answer` state shows a follow-up composer docked at the bottom, matching the Mini App chat's composer, with the placeholder "Ask a follow-up". Submitting 1 to 4000 trimmed characters stores `{ pageId, text }` in `sessionStorage` under `rais.followup` and opens `/app` with the Telegram launch hash; the question never goes into a URL or a log. The chat reads and removes that entry on boot and sends it as an ordinary message with the page id. The server checks the page fresh on every send, replays included: a missing page, a page past 30 days, or a reader who fails the page's access check gets the common 403. When allowed, the model receives the page's question and Markdown as the earlier answer the follow-up continues, and the stored question row stays the user's text only. The follow-up answer's rank is at least the page's required tier. In Telegram the page shows the WebApp back button: the chat marks the answer page it opens in `sessionStorage` under `rais.fromChat`, and the page returns to the chat through history when this visit carries that mark for its own page id, otherwise it replaces the location with `/app` and the launch hash. The footer under an answer reads "Kept until <date>".
+**Follow-ups.** An answer page in the `answer` state shows a follow-up composer docked at the bottom, matching the Mini App chat's composer, with the placeholder "Ask a follow-up". Submitting 1 to 4000 trimmed characters stores `{ pageId, text }` in `sessionStorage` under `rais.followup` and opens `/app` with the Telegram launch hash; the question never goes into a URL or a log. The chat reads and removes that entry on boot, opens the thread of that page and sends it there: into the thread the person has, named by `conversation`, else as the first send of a new one with `new: "thread"` and the page id. A group's reader starts their own thread. When the answer is in one of the reader's own separate chats, or in a thread of one, `POST /api/answers/<page>` names that chat as `conversation`; a new thread is started in it, and Back from the thread leads there. Otherwise a new thread leads back to the main chat. A reader who went to another conversation while the follow-up waited stays there: the thread answers off screen and is marked as new. The server checks the page fresh on every send, replays included: a missing page, a page past 30 days, or a reader who fails the page's access check gets the common 403. When allowed, the model receives the page's question and Markdown as the earlier answer the follow-up continues, and the stored question row stays the user's text only. The follow-up answer's rank is at least the page's required tier. In Telegram the page shows the WebApp back button: the chat marks the answer page it opens in `sessionStorage` under `rais.fromChat`, and the page returns to the chat through history when this visit carries that mark for its own page id, otherwise it replaces the location with `/app` and the launch hash. The footer under an answer reads "Kept until <date>".
 
 **Reactions.** A message of the Mini App chat holds at most one emoji from one
 server list (`src/format/reactions.ts`): 👍 ❤️ 😂 🎉 🤔 🙏 🔥 👏 😍 😮 😢 👎 👀 💯 ✅ 🤝.
@@ -935,7 +1094,7 @@ and deletion cover it. A reaction sends no message to anyone.
 
 `POST /api/chat/react` takes `{ initData, messageId, emoji }`, `emoji: null`
 removing it, and answers `{ messageId, reaction }`. It is allowed only on an
-answer of the caller's private chat that is not a card and that the caller's
+answer in the named conversation of the caller that is not a card and that the caller's
 history shows at their tier now; every refusal is the common 403. An emoji
 outside the list is a 400. The limit is 60 calls per 10 minutes per person,
 then 429 `{"state":"rate_limited","notice":"limit"}`. History rows carry
@@ -975,7 +1134,7 @@ UUID made by the page) and the percent-encoded name in `x-file-name`. It answers
 into text, with its `format` such as `XLSX`. `name` is cleaned and shortened to
 60 characters in the middle, so the ending stays, and `pages` is given for a PDF with a known count only. Before the
 body is read it checks, in this order, the client's request limit, the sign-in,
-a fresh tier, the details form, 30 uploads per 10 minutes per person (refused
+a fresh tier, the conversation, the details form, 30 uploads per 10 minutes per person (refused
 ones included), a name that is never read, the declared length and the room in memory.
 
 | Status | Body | When |
@@ -995,14 +1154,14 @@ bytes a character and towards the person's 20 MB with its original size. A
 restart loses them. An upload that takes longer than five minutes is cut off.
 `POST /api/chat/unload { initData, fileId }` removes one early, also while it is
 still arriving, and answers `{ state: "unloaded" }`, also for an unknown id.
-Without `fileId` it removes all of the person's files and ends the uploads still
-arriving, for a page that no longer knows their ids. A file that a running
+Without `fileId` it removes all of the person's files sent for the named
+conversation and ends the uploads still arriving, for a page that no longer knows their ids. A file that a running
 question uses stays with that question and is gone afterwards. Without access it
 answers the common 403.
 
 A send names its files in `files`, a list of ids. The text may then be empty, and
-the model is asked "What is this?". An id that is unknown, expired or another
-person's answers 410 `{ state: "files_gone" }` before anything is stored, counted
+the model is asked "What is this?". An id that is unknown, expired, another
+person's or sent for another conversation answers 410 `{ state: "files_gone" }` before anything is stored, counted
 or asked. PDFs that together have too many pages answer the 422 above. `files`
 with `pageId` is a 400. The files are dropped once the question is answered.
 After a failed turn, a daily limit or a fixed line in place of an answer they
@@ -1703,7 +1862,7 @@ A person asks Rais, in their private chat on Telegram, about a file posted in a 
 - Group and web chat: nothing is forwarded, Rais says that this works in the private chat.
 - A file that cannot be had gets one fixed line and no summary: message deleted, forwarding forbidden, Rais no longer in the group, Telegram failure (a forward is never repeated after a 429), over the size or page limit, unreadable type.
 - Recent files: per private conversation up to 5 files (opened from a group, or sent or forwarded by the person) stay in process memory for one hour, for at most 500 conversations. A later message uses them without a reply and without a second forward.
-- A page made from such an answer stores the source chat (`answer_pages.source_chat_ids`, additive and nullable) and opens only for a reader who may read that chat, including the page of a follow-up and a page made by Post to chat. Posting such a page needs the same access.
+- A page made from such an answer stores the source chat (`answer_pages.source_chat_ids`, additive and nullable) and opens only for a reader who may read that chat, including the page of a follow-up and a page made by Post to chat. Posting such a page needs the same access. The group whose page an answer was drawn from is not a source chat: it is kept apart in `origin_chat_id` (see "Answer pages and the Mini App chat").
 - A follow-up typed while an answer is made from a file that `open_chat_file` or `read_google_file` brought in is an ordinary turn: it is not framed against that answer, and its own answer is always sent.
 - Logs carry ids, kind, size and outcome, never a name, caption or content.
 
@@ -1715,7 +1874,7 @@ Limits:
 - A copy of the file that the person forwards to Rais again counts as their own file, with no source chat.
 - A later ordinary turn sees Rais's earlier answer in the recent messages of the private chat, also when it was drawn from a group's file, as it does after a forwarded file.
 - Web search stays offered after a group's file is opened, as it is with a forwarded file.
-- After a rollback to code without this feature, pages made from group files open without the check of the source chat.
+- After a rollback to code without this feature, pages made from group files open without the check of the source chat. For `origin_chat_id` and for separate conversations `docs/DEPLOY.md` has the steps to take first.
 - A reply to the copy Rais forwarded is answered only while the file is in the recent list. After one hour or a restart the source chat of the copy is not known, the forward origin does not reliably name it, and Rais asks to find the file again. This applies to any message a bot forwarded into the private chat.
 
 ## Code questions
@@ -1762,7 +1921,7 @@ A voice message (and, on the same path, an audio message, a round video note, a 
 
 **Web chat.** A recording made in the Mini App chat goes through the same checker as a Telegram voice message (`hearAudio` in `src/bot/voice.ts`): the same duration limit, member voice cap, request slot, spend reservation, booking, keyterms and logging. Audio and video files from disk are not taken. The code is `src/web/voice.ts`.
 
-`POST /api/chat/voice` takes the raw bytes as `application/octet-stream` with a `content-length`, the initData in `x-init-data`, the client id of the message in `x-client-id` (the one its send will carry) and the recorded type in `x-voice-type`. Only `audio/webm`, `audio/mp4` and `audio/ogg` are taken, codec parameters aside, and the first bytes must match the type (EBML, `ftyp`, `OggS`). Before the body is read it checks the client's request limit, the sign-in, a fresh tier, the details form, 30 recordings per 10 minutes per person (refused and repeated ones included), the headers, and, unless a transcript is already held or the recording is already in work, whether anyone can listen, the size, the voice cap and the member's daily requests. The tier is read again once the body is there, right before the transcription. The budget is checked after the body and after the counts (the request slot and the voice message), as for a Telegram voice message.
+`POST /api/chat/voice` takes the raw bytes as `application/octet-stream` with a `content-length`, the initData in `x-init-data`, the client id of the message in `x-client-id` (the one its send will carry) and the recorded type in `x-voice-type`. Only `audio/webm`, `audio/mp4` and `audio/ogg` are taken, codec parameters aside, and the first bytes must match the type (EBML, `ftyp`, `OggS`). Before the body is read it checks the client's request limit, the sign-in, a fresh tier, the conversation, the details form, 30 recordings per 10 minutes per person (refused and repeated ones included), the headers, and, unless a transcript is already held or the recording is already in work, whether anyone can listen, the size, the voice cap and the member's daily requests. The tier is read again once the body is there, right before the transcription. The budget is checked after the body and after the counts (the request slot and the voice message), as for a Telegram voice message.
 
 | Status | Body | When |
 |---|---|---|
@@ -1779,7 +1938,7 @@ The length is never taken from the page. 300 seconds are reserved for every reco
 
 The transcript is held in process memory for ten minutes, under the person and the client id together, and a restart loses it. The same client id sent again gets the held transcript without a second transcription, also while the first is still running; `too_long` and `empty` are held and repeated in the same way. After any other refusal the recording is transcribed again, and each transcription counts towards the ten voice messages a day. A member's request slot is claimed once for the recording and its send, in either order: a recording sent again under the client id of a send that may still be retried uses the slot that send holds.
 
-`POST /api/chat/send` takes `voice: true` instead of text, and the question is the held transcript, never text from the page. `voice: true` together with `text` or `files` is a 400; a reply, a quote or a `pageId` is allowed. Without a held transcript (none, expired or another person's) it answers 409 `{ state: "voice_gone" }` before anything is stored or asked, and the page sends the recording again. The stored question is `[voice message] <transcript>`, so history, search and memory treat it like a Telegram voice message, and the transcript counts as the person's own words: the turn keeps the tools of a typed question. A spoken send whose turn ends without a model answer returns `wordsKept: true`, also on a replay, unless the turn changed something, or failed after posting a card (asking the same again would do it twice), and the page puts the transcript into the empty field to be sent as text; the server does not ask again under another id. `/api/chat/history` adds `details: true` for a person who still owes the details form, and the page then opens the form on a tap of the microphone, without asking for it or recording.
+`POST /api/chat/send` takes `voice: true` instead of text, and the question is the held transcript, never text from the page. `voice: true` together with `text` or `files` is a 400; a reply, a quote or a `pageId` is allowed. Without a held transcript (none, expired, another person's or spoken for another conversation) it answers 409 `{ state: "voice_gone" }` before anything is stored or asked, and the page sends the recording again. The stored question is `[voice message] <transcript>`, so history, search and memory treat it like a Telegram voice message, and the transcript counts as the person's own words: the turn keeps the tools of a typed question. A spoken send whose turn ends without a model answer returns `wordsKept: true`, also on a replay, unless the turn changed something, or failed after posting a card (asking the same again would do it twice), and the page puts the transcript into the empty field to be sent as text; the server does not ask again under another id. `/api/chat/history` adds `details: true` for a person who still owes the details form, and the page then opens the form on a tap of the microphone, without asking for it or recording.
 
 ## Prompt injection
 
@@ -1836,7 +1995,14 @@ Prisma models (message content only in `ChatMessage` and `SavedFact`, see
 - `ChatMessage` (table `chat_messages`): the chat messages and bot answers of
   the discussion memory, 180 days; `SavedFact` (table `saved_facts`): the facts
   execs saved from conversations, kept until deleted. Both are described under
-  "Discussion memory".
+  "Discussion memory". `ChatMessage.conversationId` is null in the main chat and
+  in every group row. `ChatMessage.originChatId` and `AnswerPage.originChatId` name
+  the group whose page an answer was drawn from, null for every other row.
+- `Conversation` (table `conversations`): a private conversation besides the
+  main chat, which has no row here. Id, Telegram user id, kind (`chat`, or
+  `thread` when started from an answer), title, the answer page, message and
+  conversation a thread started from, and when it was created, last written to,
+  seen and deleted.
 - `Idea` (table `ideas`): id, created at, asker Telegram id, chat id, tier
   (`exec`, `officer` or `member`), title (up to 80 characters), summary (up to
   600 characters), status (`new`, `taken` or `skipped`), decided at and

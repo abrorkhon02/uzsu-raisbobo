@@ -372,6 +372,19 @@ export const PATCH_NOTES: readonly PatchNote[] = [
       'People in the UK see UK time beside Berlin time and get UK pages and groups first.',
     ],
   },
+  {
+    id: '2026-12-23-1',
+    version: '0.33',
+    date: '2026-12-23',
+    title: 'Threads and separate chats',
+    items: [
+      'You can start a thread on any answer in the Mini App and keep asking there, without filling up your main chat.',
+      'You can open separate chats for separate topics, name them, and find them all in the menu. They stay in the Mini App.',
+      'Threads and separate chats are only yours. Rais deletes them 180 days after the last message.',
+      'You can delete an answer or a whole chat, and Undo brings it back for a few seconds.',
+      'Rais only answers questions in threads. Ask him in a chat when he should change something.',
+    ],
+  },
 ];
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] as const;

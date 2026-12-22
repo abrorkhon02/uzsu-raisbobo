@@ -61,6 +61,14 @@ export const TIER_RANK: Readonly<Record<Tier['kind'], number>> = { none: 0, memb
  */
 export type DecisionLookups = Map<string, Promise<AccessStatus>>;
 
+/**
+ * Set once a lookup of one decision fails, so that what the decision refused is not proven. A refusal that names the chat
+ * or the user is an answer, as in `provenTier`. It explains a refusal only and never grants anything.
+ */
+export interface LookupLog {
+  failed: boolean;
+}
+
 export interface AccessOptions {
   api: Api;
   people: People;
@@ -186,10 +194,10 @@ export class Access {
    * tier instead of falling through to a lower one: for a decision that must
    * not rest on a guess, such as posting into a group.
    */
-  async tier(userId: number, options: { fresh?: boolean; chatId?: number; conclusive?: boolean; lookups?: DecisionLookups } = {}): Promise<Tier> {
+  async tier(userId: number, options: { fresh?: boolean; chatId?: number; conclusive?: boolean; lookups?: DecisionLookups; log?: LookupLog } = {}): Promise<Tier> {
     const fresh = options.fresh === true;
     const conclusive = options.conclusive === true;
-    const lookups = options.lookups;
+    const { lookups, log } = options;
     const person = this.execPerson(userId);
     const group = options.chatId === undefined ? undefined : this.group(options.chatId);
     if (options.chatId !== undefined && options.chatId < 0 && group === undefined) return { kind: 'none' };
@@ -197,7 +205,7 @@ export class Access {
       if (!person && this.options.register.members === null) return { kind: 'none' };
       if (group.kind === 'members') return this.options.register.members === null ? { kind: 'none' } : { kind: 'member' };
       if (person) {
-        const execStatus = await this.membershipStatus(this.execGroups, userId, fresh, lookups);
+        const execStatus = await this.membershipStatus(this.execGroups, userId, fresh, lookups, log);
         if (execStatus === 'allowed') return { kind: 'exec', person };
         if (conclusive && execStatus === 'unknown') return { kind: 'none' };
         return this.options.register.members === null ? { kind: 'none' } : { kind: 'member' };
@@ -205,18 +213,18 @@ export class Access {
       return this.options.register.members === null ? { kind: 'none' } : { kind: 'officer' };
     }
     if (person) {
-      const execStatus = await this.membershipStatus(this.execGroups, userId, fresh, lookups);
+      const execStatus = await this.membershipStatus(this.execGroups, userId, fresh, lookups, log);
       if (execStatus === 'allowed') return { kind: 'exec', person };
       if (conclusive && execStatus === 'unknown') return { kind: 'none' };
     }
     if (this.options.register.members === null) return { kind: 'none' };
     if (person) {
-      return (await this.membershipStatus(this.memberGroups, userId, fresh)) === 'allowed' ? { kind: 'member' } : { kind: 'none' };
+      return (await this.membershipStatus(this.memberGroups, userId, fresh, undefined, log)) === 'allowed' ? { kind: 'member' } : { kind: 'none' };
     }
-    const officerStatus = await this.membershipStatus(this.execGroups, userId, fresh, lookups);
+    const officerStatus = await this.membershipStatus(this.execGroups, userId, fresh, lookups, log);
     if (officerStatus === 'allowed') return { kind: 'officer' };
     if (conclusive && officerStatus === 'unknown') return { kind: 'none' };
-    return (await this.membershipStatus(this.memberGroups, userId, fresh)) === 'allowed' ? { kind: 'member' } : { kind: 'none' };
+    return (await this.membershipStatus(this.memberGroups, userId, fresh, undefined, log)) === 'allowed' ? { kind: 'member' } : { kind: 'none' };
   }
 
   /**
@@ -247,21 +255,21 @@ export class Access {
    * another group: denied or failed admits nothing; allowed gives the rank of that group's audience, exec for a registered
    * exec in an exec group.
    */
-  async admitTurn(userId: number, originId: number, lookups?: DecisionLookups): Promise<Tier> {
-    if (originId > 0) return this.tier(userId, { fresh: true, ...(lookups === undefined ? {} : { lookups }) });
+  async admitTurn(userId: number, originId: number, lookups?: DecisionLookups, log?: LookupLog): Promise<Tier> {
+    if (originId > 0) return this.tier(userId, { fresh: true, ...(lookups === undefined ? {} : { lookups }), ...(log === undefined ? {} : { log }) });
     const group = this.group(originId);
     if (group === undefined) return { kind: 'none' };
     const person = this.execPerson(userId);
     const membersOn = this.options.register.members !== null;
     if (!membersOn && (group.kind === 'members' || !person)) return { kind: 'none' };
-    if ((await this.memberOf(group.chatId, userId, true, lookups)) !== 'allowed') return { kind: 'none' };
+    if ((await this.memberOf(group.chatId, userId, true, lookups, log)) !== 'allowed') return { kind: 'none' };
     if (group.kind === 'members') return { kind: 'member' };
     return person ? { kind: 'exec', person } : { kind: 'officer' };
   }
 
   /** Whether the user is in this chat right now; `fresh` asks Telegram again past the cache, as `lookups` always does. */
-  async inGroup(userId: number, chatId: number, options: { fresh?: boolean; lookups?: DecisionLookups } = {}): Promise<boolean> {
-    return (await this.memberOf(chatId, userId, options.fresh === true, options.lookups)) === 'allowed';
+  async inGroup(userId: number, chatId: number, options: { fresh?: boolean; lookups?: DecisionLookups; log?: LookupLog } = {}): Promise<boolean> {
+    return (await this.memberOf(chatId, userId, options.fresh === true, options.lookups, options.log)) === 'allowed';
   }
 
   /**
@@ -269,17 +277,17 @@ export class Access {
    * A failed lookup proves nothing, and only the rank asked for needs proof, so a member-rank answer rests on member
    * standing alone, whatever an exec-group lookup did.
    */
-  async provesRank(userId: number, rank: AnswerRank, lookups: DecisionLookups): Promise<boolean> {
+  async provesRank(userId: number, rank: AnswerRank, lookups: DecisionLookups, log?: LookupLog): Promise<boolean> {
     const person = this.execPerson(userId);
     const membersOn = this.options.register.members !== null;
-    const inExecGroup = async (): Promise<boolean> => (await this.membershipStatus(this.execGroups, userId, true, lookups)) === 'allowed';
+    const inExecGroup = async (): Promise<boolean> => (await this.membershipStatus(this.execGroups, userId, true, lookups, log)) === 'allowed';
     if (person !== undefined) {
       if (await inExecGroup()) return true;
-      return rank === 'member' && membersOn && (await this.membershipStatus(this.memberGroups, userId, true, lookups)) === 'allowed';
+      return rank === 'member' && membersOn && (await this.membershipStatus(this.memberGroups, userId, true, lookups, log)) === 'allowed';
     }
     if (!membersOn || rank === 'exec') return false;
     if (await inExecGroup()) return true;
-    return rank === 'member' && (await this.membershipStatus(this.memberGroups, userId, true, lookups)) === 'allowed';
+    return rank === 'member' && (await this.membershipStatus(this.memberGroups, userId, true, lookups, log)) === 'allowed';
   }
 
   /**
@@ -300,16 +308,33 @@ export class Access {
     }
   }
 
+  /**
+   * This rule for one decision made of several checks: every fresh lookup is asked of Telegram once and its answer
+   * serves all of them. A later decision takes a new one.
+   */
+  forDecision(): Access {
+    const asked: DecisionLookups = new Map();
+    const view = Object.create(this) as Access;
+    view.lookUp = (chatId, userId, fresh, retry) => {
+      if (!fresh) return this.lookUp(chatId, userId, fresh, retry);
+      const key = `${chatId}:${userId}`;
+      const answer = asked.get(key) ?? this.lookUp(chatId, userId, fresh, retry);
+      asked.set(key, answer);
+      return answer;
+    };
+    return view;
+  }
+
   private execPerson(userId: number): Person | undefined {
     if (!this.execIds.has(userId)) return undefined;
     return this.options.people.byTelegramId(userId);
   }
 
   /** Allowed when any group says member; unknown when none does and a lookup failed. */
-  private async membershipStatus(groups: readonly AccessGroup[], userId: number, fresh = false, lookups?: DecisionLookups): Promise<AccessStatus> {
+  private async membershipStatus(groups: readonly AccessGroup[], userId: number, fresh = false, lookups?: DecisionLookups, log?: LookupLog): Promise<AccessStatus> {
     let failed = false;
     for (const group of groups) {
-      const answer = await this.memberOf(group.chatId, userId, fresh, lookups);
+      const answer = await this.memberOf(group.chatId, userId, fresh, lookups, log);
       if (answer === 'allowed') return 'allowed';
       if (answer === 'unknown') failed = true;
     }
@@ -318,7 +343,7 @@ export class Access {
 
   /** `membershipStatus` for `provenTier`: a refusal counts as denied, and is not asked again for as long as an answer is cached. */
   private async provenStatus(groups: readonly AccessGroup[], userId: number, { fresh = false, retry = true }): Promise<AccessStatus> {
-    const isRefused = (chatId: number): boolean => (this.refused.get(`${chatId}:${userId}`) ?? 0) > this.options.clock().getTime();
+    const isRefused = (chatId: number): boolean => this.isRefused(`${chatId}:${userId}`);
     let failed = false;
     for (const { chatId } of groups) {
       if (!fresh && isRefused(chatId)) continue;
@@ -329,10 +354,19 @@ export class Access {
     return failed ? 'unknown' : 'denied';
   }
 
+  private isRefused(key: string): boolean {
+    return (this.refused.get(key) ?? 0) > this.options.clock().getTime();
+  }
+
   /** With `lookups`, the answer of this decision's own fresh lookup, made once; never the cache. */
-  private memberOf(chatId: number, userId: number, fresh: boolean, lookups?: DecisionLookups): Promise<AccessStatus> {
-    if (lookups === undefined) return this.lookUp(chatId, userId, fresh);
+  private async memberOf(chatId: number, userId: number, fresh: boolean, lookups?: DecisionLookups, log?: LookupLog): Promise<AccessStatus> {
     const key = `${chatId}:${userId}`;
+    const status = await (lookups === undefined ? this.lookUp(chatId, userId, fresh) : this.askedOnce(key, chatId, userId, lookups));
+    if (log !== undefined && status === 'unknown' && !this.isRefused(key)) log.failed = true;
+    return status;
+  }
+
+  private askedOnce(key: string, chatId: number, userId: number, lookups: DecisionLookups): Promise<AccessStatus> {
     let answer = lookups.get(key);
     if (answer === undefined) {
       answer = this.lookUp(chatId, userId, true);

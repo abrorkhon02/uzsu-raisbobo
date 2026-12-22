@@ -24,13 +24,13 @@ export async function summaryReply(deps: FollowUpDeps, message: Message, botId: 
   if (replied.from?.id !== botId) return { kind: 'none' };
   const headed = hasSummaryHeader(replied.text ?? '');
   try {
-    const row = await deps.store.getChatMessage(message.chat.id, replied.message_id);
+    const row = await deps.store.getChatMessage(message.chat.id, null, replied.message_id);
     const pageId = row?.answerPageId ?? buttonPageId(replied);
     const page = pageId === undefined ? null : await deps.store.getAnswerPage(pageId);
     if (page !== null) {
       if (page.kind !== 'summary') return { kind: 'none' };
       const followUp = await openFollowUp(deps, askerId, page.id, deps.clock);
-      return followUp?.kind !== 'summary' ? { kind: 'closed' } : { kind: 'follows', followUp };
+      return typeof followUp === 'string' || followUp.kind !== 'summary' ? { kind: 'closed' } : { kind: 'follows', followUp };
     }
     return { kind: headed && !(row !== null && hasSummaryHeader(row.text)) ? 'closed' : 'none' };
   } catch (error) {

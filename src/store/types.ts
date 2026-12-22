@@ -165,11 +165,69 @@ export interface DueDeletion {
 }
 
 /**
+ * Which conversation of a person's private chat with the bot: the id of a separate one, or null for the main chat,
+ * which is the Telegram private chat. Every call that reads or writes stored messages takes it, so rows of one
+ * conversation never reach another. It scopes private chats only: rows of a group never carry a conversation, and a
+ * read of a group finds them whatever conversation it is asked from.
+ */
+export type ConversationId = string | null;
+
+/**
+ * Whether a thread that names the conversation `parentId` may start from a page made in `madeIn`: made there, or in a
+ * thread for which `chatOfPage` (`answerPageChat` of the person) names that chat. The main chat holds back no page.
+ */
+export async function pageBelongsTo(parentId: ConversationId, madeIn: ConversationId, chatOfPage: () => Promise<string | null>): Promise<boolean> {
+  return parentId === null || madeIn === parentId || (await chatOfPage()) === parentId;
+}
+
+/** The conversation the rows of a chat are looked up under when asked from `conversationId`: a group's rows carry none. */
+export const rowConversation = (chatId: number, conversationId: ConversationId): ConversationId => (chatId > 0 ? conversationId : null);
+
+/** A separate conversation of one person's private chat: started empty (chat) or from an answer (thread). */
+export interface Conversation {
+  id: string;
+  userId: number;
+  kind: 'chat' | 'thread';
+  title: string;
+  /** Only on a thread, at least one of the two: the page and the message of the answer it started from. */
+  originPageId: string | null;
+  originMessageId: number | null;
+  /** Only on a thread: the conversation that answer is in. */
+  parentConversationId: ConversationId;
+  createdAt: Date;
+  lastMessageAt: Date;
+  /** The `lastMessageAt` its person has read up to; null before the first read. An older one than `lastMessageAt` means unread messages. */
+  seenAt: Date | null;
+}
+
+export type NewConversation = Omit<Conversation, 'lastMessageAt' | 'seenAt'>;
+
+/** How long a page of a conversation is given for its answer's row to be stored; without one nobody can reach it. */
+export const PAGE_ROW_MS = 60 * 60 * 1000;
+
+/** Which conversations a purge takes for good, whoever they belong to. */
+export interface ConversationPurge {
+  /** Those deleted at or before this date. */
+  deletedUpTo: Date;
+  /** Of those not deleted, the ones last written to at or before this date; none without it. */
+  idleUpTo?: Date;
+  now: Date;
+}
+
+/** What a conversation purge removed. */
+export interface PurgedConversations {
+  conversations: number;
+  messages: number;
+  pages: number;
+}
+
+/**
  * One stored chat message: a text or caption RaisBobo received, or one of
  * its own answers, kept word for word until the daily purge.
  */
 export interface ChatMessageRecord {
   chatId: number;
+  conversationId: ConversationId;
   /** The forum topic, when the message was in one. */
   threadId: number | null;
   messageId: number;
@@ -194,6 +252,10 @@ export interface ChatMessageRecord {
   answerRank?: AnswerRank | null;
   /** Set by `getChatMessage` on the bot's own answers shown on a page: the page id. Writes ignore it. */
   answerPageId?: string;
+  /** Set by `getChatMessage` on the bot's own answers drawn from a page of a group: that group. Writes ignore it. */
+  answerOriginChatId?: number;
+  /** Set by `getChatMessage` on the bot's own answers: the message it replied to, its own id when it answered none. */
+  answerReplyTo?: number;
   /** On a question row sent as a reply in the web chat: the message it replies to and the quoted text. */
   reply?: ChatReplyRef;
   /**
@@ -226,6 +288,8 @@ export interface ChatAnswerOf {
   rank: AnswerRank;
   /** The answer page the answer was shown on, when it was. */
   pageId?: string;
+  /** The group whose page the answer was drawn from, as `PageOrigin.originChatId`. */
+  originChatId?: number;
   /** The sources the answer lists; never empty. */
   sources?: readonly StoredSource[];
 }
@@ -256,6 +320,8 @@ export interface ChatContextRow {
   rank?: AnswerRank | null;
   /** The sources stored with one of the bot's answers, not yet judged for the reader (`shownSources`); absent without any. */
   sources?: readonly StoredSource[];
+  /** On one of the bot's answers the group it is bound to, as `PageOrigin.originChatId`; absent without one. */
+  originChatId?: number;
   /** On a person's question row sent as a reply in the web chat; the quote is left out for a reader below its rank. */
   reply?: ChatReplyRef;
   /** On one of the bot's rows the person's reaction, on a person's row Rais's; absent without one. */
@@ -274,6 +340,7 @@ export const FIRST_ALLOCATED_CHAT_MESSAGE_ID = -2147483647;
 /** The messages of one chat and thread since a date, from every sender, newest first, up to `limit` rows. */
 export interface ChatContextQuery {
   chatId: number;
+  conversationId: ConversationId;
   threadId: number | null;
   since: Date;
   /** The message being answered right now; it is left out. */
@@ -293,6 +360,8 @@ export type TextMatch = 'all' | 'any';
 /** A chat memory search. Only messages of `chatIds` dated at or after `since` qualify. */
 export interface ChatMessageQuery {
   chatIds: readonly number[];
+  /** Of the private chats among `chatIds`, only the rows of this conversation; the groups among them are searched as ever. */
+  conversationId: ConversationId;
   /** Lowercase letter and digit tokens, each matched as a word prefix; empty matches every text. */
   terms: readonly string[];
   match: TextMatch;
@@ -337,6 +406,7 @@ export type NewSavedFact = Omit<SavedFact, 'id'>;
 export interface ActionFactSave {
   actionId: string;
   fact: NewSavedFact & { sourceMessageId: number };
+  sourceConversationId: ConversationId;
   sourceRevision: number;
   sourceSince: Date;
   now: Date;
@@ -777,7 +847,13 @@ export type PageTier = AnswerRank;
  * What a page holds and the chats it was drawn from. A page drawn from files of chats opens only while its reader may
  * read them all; a summary page names every chat it summarises and opens only while its asker may summarise them all.
  */
-export type PageOrigin = { kind?: undefined; sourceChatIds?: readonly number[] } | { kind: 'summary'; sourceChatIds: readonly number[] };
+export type PageOrigin = ({ kind?: undefined; sourceChatIds?: readonly number[] } | { kind: 'summary'; sourceChatIds: readonly number[] }) & {
+  /**
+   * The group whose page this was drawn from, by a follow-up or a thread at any distance. It opens only for a current
+   * member of that group, as that page does. Not one of `sourceChatIds`: no message of the group was read for it.
+   */
+  originChatId?: number;
+};
 
 export type AnswerPage = PageOrigin & {
   /** 128 random bits in base64url (22 characters). */
@@ -792,6 +868,10 @@ export type AnswerPage = PageOrigin & {
   question: string;
   /** The full model answer, summary and details. */
   markdown: string;
+  /** The conversation whose answer it holds; absent for the main chat and groups. Set by writes, left out by reads. */
+  conversationId?: string;
+  /** Set by a read for a reader: the newest last message date of that reader's own standing threads that started from the page, and of those from short answers under them. */
+  threadAt?: Date;
   /** The sources of a posted page, not yet judged for a reader. Any other page has them on its answer's row (`answerPageSources`). */
   sources?: readonly StoredSource[];
   createdAt: Date;
@@ -1033,52 +1113,109 @@ export interface Store extends ReminderStore {
   findDeletion(messageId: number): Promise<DueDeletion | null>;
   dueDeletions(now: Date): Promise<DueDeletion[]>;
   removeDeletion(messageId: number): Promise<void>;
-  /** Stores a new chat message; a message already stored (same chat and message id) is left as it is. True when inserted. */
+  /**
+   * Stores a conversation, its last message dated at its start, and with `first` its first message in the same
+   * transaction. One that stands already under this id stays as it is and takes the message. False, with nothing
+   * stored, when the id is a deleted conversation or another person's, or what a thread starts from is gone: its
+   * parent, its page or its answer, or the conversation one of these is in is deleted. False too for a page that is not
+   * of the parent (`answerPageIn`).
+   */
+  createConversation(conversation: NewConversation, first?: ChatMessageRecord): Promise<boolean>;
+  /** Removes the person's conversation for good when it holds no message. A deleted one stays, so its id starts nothing again. */
+  discardEmptyConversation(userId: number, id: string): Promise<void>;
+  /** The person's conversation; null for one that is unknown, deleted or another person's. `id` is a UUID. */
+  getConversation(userId: number, id: string): Promise<Conversation | null>;
+  /** Moves the last message date of the person's conversation forward to `at`, never back. True when the conversation exists and is not deleted. */
+  touchConversation(userId: number, id: string, at: Date): Promise<boolean>;
+  /** Moves the date up to which the person has seen the conversation forward to `upTo`, never back. */
+  seeConversation(userId: number, id: string, upTo: Date): Promise<void>;
+  /** The person's conversations that are not deleted, newest last message first, at most `limit`. */
+  listConversations(userId: number, limit: number): Promise<Conversation[]>;
+  /** How many messages each of these conversations of the person holds; one without any is left out. */
+  countConversationMessages(userId: number, ids: readonly string[]): Promise<Map<string, number>>;
+  /** Gives the person's conversation a title they chose, which no removal of a question changes. False when there is none. */
+  renameConversation(userId: number, id: string, title: string): Promise<boolean>;
+  /** Deletes the person's conversation and every thread under it, in one transaction, for `restoreConversation` to undo. False when there is none. */
+  deleteConversation(userId: number, id: string, now: Date): Promise<boolean>;
+  /** Whether the person's conversation is deleted and not yet gone for good; one that never was is not. */
+  conversationDeleted(userId: number, id: string): Promise<boolean>;
+  /**
+   * Brings back exactly what the delete of this conversation took, when that was after `deletedAfter`. False when there is
+   * no such delete, or when the conversation the thread started in, or its page belongs to, is deleted by now. One that
+   * holds no message stays deleted.
+   */
+  restoreConversation(userId: number, id: string, deletedAfter: Date): Promise<boolean>;
+  /**
+   * Removes conversations for good, with their messages and the pages of their answers. An idle conversation stays while
+   * a thread under it, at any depth, does, and so do confirmation cards, which are messages of the main chat.
+   */
+  purgeConversations(purge: ConversationPurge): Promise<PurgedConversations>;
+  /**
+   * Removes an answer, or a question with its answers, of the person's private chat for good, with the pages of those
+   * answers, the quotes of them and the threads that started from them; those no undo brings back. Confirmation cards
+   * stay. The ids of the messages removed, null for a card and for a message that is not in the conversation.
+   */
+  removeChatMessage(userId: number, conversationId: ConversationId, messageId: number, now: Date): Promise<number[] | null>;
+  /**
+   * Stores a new chat message; a message already stored (same chat and message id) is left as it is. True when inserted.
+   * False, with nothing stored, for a deleted conversation and for an answer to a web chat question that is gone. Rejects a conversation that is not one of the private chat's
+   * person, and any conversation on a group row.
+   */
   recordChatMessage(message: ChatMessageRecord): Promise<boolean>;
   /**
    * Replaces the text of a stored message after a Telegram edit. Never
    * inserts, so an edit cannot bring back a forgotten or purged message.
    * Every edit adds one to the row's revision. True when a row changed.
    */
-  editChatMessage(chatId: number, messageId: number, text: string): Promise<boolean>;
-  /** The stored message, with `answerTier` when it is one of the bot's own answers. */
-  getChatMessage(chatId: number, messageId: number): Promise<ChatMessageRecord | null>;
-  /** The sources stored with the answer that was shown on this page in this chat, not yet judged for a reader; none when its row is gone. */
+  editChatMessage(chatId: number, conversationId: ConversationId, messageId: number, text: string): Promise<boolean>;
+  /** The stored message, with `answerTier` when it is one of the bot's own answers; null for one of a deleted conversation. */
+  getChatMessage(chatId: number, conversationId: ConversationId, messageId: number): Promise<ChatMessageRecord | null>;
+  /** The sources stored with the answer that was shown on this page in this chat, whichever conversation it stands in, not yet judged for a reader; none when its row is gone. */
   answerPageSources(chatId: number, pageId: string): Promise<StoredSource[]>;
-  /** True when a row was deleted. */
-  deleteChatMessage(chatId: number, messageId: number): Promise<boolean>;
+  /**
+   * The separate chat of this person that holds the answer shown on this page, for an answer inside a thread the chat the
+   * thread belongs to. Null for an answer of the main chat, one of another person, and one whose conversation is deleted.
+   */
+  answerPageChat(userId: number, pageId: string): Promise<string | null>;
+  /** Whether this person's thread that names the conversation may start from the page, by `pageBelongsTo`; `createConversation` holds to the same. */
+  answerPageIn(userId: number, pageId: string, conversationId: ConversationId): Promise<boolean>;
+  /** Whether a stored answer or card replies to this message, in whichever conversation of the chat it stands. */
+  chatMessageAnswered(chatId: number, messageId: number): Promise<boolean>;
+  /** True when a row was deleted. A conversation whose first question it was takes its title from the next one, unless the person chose it. */
+  deleteChatMessage(chatId: number, conversationId: ConversationId, messageId: number): Promise<boolean>;
   /** Sets the one reaction of a stored message, or removes it with null; the revision stays. True when the row exists. */
-  setChatReaction(chatId: number, messageId: number, reaction: string | null): Promise<boolean>;
+  setChatReaction(chatId: number, conversationId: ConversationId, messageId: number, reaction: string | null): Promise<boolean>;
   /**
    * Messages of the query's chats dated within its range whose text matches its terms, newest first; without
    * `includeExecRows`, none of the bot's rows stored under the exec tier.
    */
   searchChatMessages(query: ChatMessageQuery): Promise<ChatMessageRecord[]>;
   /**
-   * The stored messages of the chat and thread dated at or after `since`, from every sender, newest first, with
+   * The stored messages of the chat, conversation and thread dated at or after `since`, from every sender, newest first, with
    * empty texts left out. One of the bot's rows whose question is gone (forgotten or purged) is left out too, so
    * forgetting a question drops the answers to it. Without `includeExecRows`, none of the bot's rows stored under
    * the exec tier.
    */
   chatContext(query: ChatContextQuery): Promise<ChatContextRow[]>;
   /**
-   * An opaque mark of the chat's rows outside topics dated at or after `since`: it changes when a row is added, removed
+   * An opaque mark of the rows of one conversation of the chat outside topics dated at or after `since`: it changes when a row is added, removed
    * or edited, or its reaction changes.
    */
-  chatMark(chatId: number, since: Date): Promise<string>;
-  /** Deletes every message dated before `before`; returns the count. */
+  chatMark(chatId: number, conversationId: ConversationId, since: Date): Promise<string>;
+  /** Deletes every message of the main chats and of groups dated before `before`; returns the count. A conversation's go with it. */
   purgeChatMessages(before: Date): Promise<number>;
   /**
    * The next message id of the chat for a message that does not come through Telegram, in one atomic step: the first
    * is FIRST_ALLOCATED_CHAT_MESSAGE_ID, each later one is one higher, and concurrent calls never get the same id.
-   * Rejects once the next id would reach zero.
+   * Rejects once the next id would reach zero. One counter for all conversations of a private chat, so an id names one
+   * row of the person whatever conversation it is in.
    */
   allocateChatMessageId(chatId: number): Promise<number>;
   saveFact(fact: NewSavedFact): Promise<SavedFact>;
   /**
    * In one transaction: the card's action running -> done, then the fact,
    * inserted only while its source message is stored with the card's
-   * revision; without the source the action ends cancelled instead and
+   * revision, in a conversation that is not deleted; without the source the action ends cancelled instead and
    * nothing is saved. A card's action saves at most one fact.
    */
   saveFactForAction(save: ActionFactSave): Promise<ActionFactOutcome>;
@@ -1282,7 +1419,8 @@ export interface Store extends ReminderStore {
   pruneCalendarMeetings(before: Date): Promise<number>;
   /** Stores a new answer page; rejects when the id is taken. */
   createAnswerPage(page: AnswerPage): Promise<void>;
-  getAnswerPage(id: string): Promise<AnswerPage | null>;
+  /** The page, null while the conversation it was made in is deleted; `threadAt` is that of the reader named. */
+  getAnswerPage(id: string, readerId?: number): Promise<AnswerPage | null>;
   /** The pages of chat summaries among these ids, in no order; other pages and unknown ids are left out. */
   listSummaryPages(ids: readonly string[]): Promise<AnswerPage[]>;
   /** Deletes a page no one was given a link to (a post that did not go out); leaves no tombstone. */
@@ -1290,8 +1428,10 @@ export interface Store extends ReminderStore {
   /** The record of a deleted page, or null when the id was never deleted or its record is gone. */
   getAnswerPageTombstone(id: string): Promise<AnswerPageTombstone | null>;
   /**
-   * The page purge, in one transaction: deletes the pages created before `pagesBefore`, writes one tombstone per
-   * deleted page at `now` with the page's gate, and deletes the tombstones older than `tombstonesBefore`.
+   * The page purge, in one transaction: deletes the pages created before `pagesBefore` but those a thread started from,
+   * unless they were drawn from other chats, and the pages of a conversation that after PAGE_ROW_MS neither a message
+   * nor a thread points to. It writes one tombstone per
+   * deleted page at `now` with the page's gate and deletes the tombstones older than `tombstonesBefore`.
    */
   purgeAnswerPages(pagesBefore: Date, tombstonesBefore: Date, now: Date): Promise<AnswerPagePurge>;
 }

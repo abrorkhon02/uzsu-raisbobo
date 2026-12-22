@@ -1097,7 +1097,7 @@ async function handle(turn: Turn, person: Person): Promise<void> {
       deep,
       ...(framed.replyContext === null ? {} : { replyContext: framed.replyContext }),
       files,
-      context: { tier: 'exec', asker: person, placement, chat, turn: turn.facts },
+      context: { tier: 'exec', asker: person, placement, conversationId: null, chat, turn: turn.facts },
     },
     live: liveStatus(turn),
   });
@@ -1145,7 +1145,7 @@ async function handleMember(turn: Turn, askerId: number, officer: boolean): Prom
       ...(framed.replyContext === null ? {} : { replyContext: framed.replyContext }),
       files,
       ...(slot === undefined ? {} : { slot }),
-      context: { tier: 'member', askerId, ...(officer ? { officer: true } : {}), placement, chat, turn: turn.facts },
+      context: { tier: 'member', askerId, ...(officer ? { officer: true } : {}), placement, conversationId: null, chat, turn: turn.facts },
     },
     live: liveStatus(turn),
   });
@@ -1293,7 +1293,7 @@ async function readVoices(
           : `[forwarded from ${item.from}] ${VOICE_MARKER} ${heard.transcript}${caption === undefined ? '' : `\n${caption}`}`;
       turn.stored.push(
         messageRecorded(item.ctx)
-          .then(() => options.memory.recordEdit(turn.placement.chatId, item.message.message_id, kept))
+          .then(() => options.memory.recordEdit(turn.placement.chatId, null, item.message.message_id, kept))
           .catch((error: unknown) => logError(options.logger, error, 'memory_record_failed')),
       );
     }

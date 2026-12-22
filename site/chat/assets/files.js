@@ -1,7 +1,7 @@
 // Files in the chat: the limits the page knows before asking the server, the record of one chosen file, the tray chip
 // and bubble tiles it is drawn as, and the one upload request. Names reach the page through the mount, as text only.
 
-import { el, icon } from './common.js?v=591fdc922a10';
+import { el, icon } from './common.js?v=4c3843422647';
 
 /** The server's limits (src/model/files.ts, BURST_MAX_FILES), checked here first so a refused file is never sent. */
 export const MAX_FILES = 5;
@@ -233,7 +233,7 @@ export function trayItem(file) {
       'span',
       { class: 'pend err', role: 'listitem', 'data-id': file.key },
       el('span', { class: 'tile err', 'aria-hidden': 'true' }, icon('alert')),
-      el('span', { class: 'file-t', role: 'alert' }, el('span', { class: 'file-n' }, file.name), el('span', { class: 'file-m' }, file.error)),
+      el('span', { class: 'file-t' }, el('span', { class: 'file-n' }, file.name), el('span', { class: 'file-m' }, file.error)),
       removeButton(file),
     );
   }
@@ -297,7 +297,7 @@ function headerName(name) {
  * status 0 for a network failure or an abort and body null when the answer is not JSON.
  */
 export function uploadRequest(initData) {
-  return (blob, fileId, name, onProgress) => {
+  return (blob, fileId, name, onProgress, conversation = null) => {
     const request = new globalThis.XMLHttpRequest();
     const done = new Promise((resolve) => {
       const lost = () => resolve({ status: 0, body: null });
@@ -322,6 +322,7 @@ export function uploadRequest(initData) {
         request.setRequestHeader('x-init-data', initData);
         request.setRequestHeader('x-file-id', fileId);
         request.setRequestHeader('x-file-name', headerName(name));
+        if (conversation !== null) request.setRequestHeader('x-conversation', conversation);
         request.send(blob);
       } catch {
         lost();

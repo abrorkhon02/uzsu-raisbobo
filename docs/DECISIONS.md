@@ -509,14 +509,14 @@ Overrules: none.
 
 Decision: a follow-up to a full answer is asked and answered on that page, as a thread of its own. The main chat shows only that the thread exists, and a menu lists the main chat and all threads so each can be continued. Threads are private to the asker.
 Why: owner's word, 2026-12-22. Today the follow-up lands in the main chat under unrelated messages.
-Status: design approved (owner, 2026-12-22, "amazing, great job"), not built. A thread and its full answer are kept for 180 days after the last message (owner, 2026-12-22, "keep for 180 days"); a full answer without a thread is still deleted after 30 days.
+Status: design approved (owner, 2026-12-22, "amazing, great job"), built, not released. A thread and its full answer are kept for 180 days after the last message (owner, 2026-12-22, "keep for 180 days"); a full answer without a thread is still deleted after 30 days. A chat summary is the exception: its page ends after 30 days whatever thread hangs on it (D-077).
 Overrules: the hand-over of page follow-ups to the main chat, once built.
 
 ### D-068 2026-12-22 People can open their own separate chats
 
 Decision: besides the main chat a person can start separate chats in the Mini App, each a completely new conversation with its own context. A thread is only the follow-up to one of Rais's answers. The main chat stays the private Telegram chat and is listed first as RaisBobo with his profile photo; the photo at the top of the menu stays. Separate chats are kept for 180 days after the last message, like threads, and count toward the same daily limits.
 Why: owner, 2026-12-22, people may want to concentrate on something else there, as in ChatGPT or Claude.
-Status: design approved (owner, 2026-12-22, "Yes, it's great. BUT, START ASAP"), being built at once instead of from 25 December.
+Status: design approved (owner, 2026-12-22, "Yes, it's great. BUT, START ASAP"); built, not released. Started at once instead of on 25 December.
 Overrules: the round-5 board where the top right button opens an empty thread and the menu says "Main chat".
 
 ### D-069 2026-12-22 Files sent in the Mini App are kept

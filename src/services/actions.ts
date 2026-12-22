@@ -18,7 +18,7 @@ import { containsEmail, propertyBody, textToBlocks } from '../notion/write';
 import { MEMORY_MS, type ChatMemory } from '../memory/chatMemory';
 import { pollTotalsOf } from './pollSnapshot';
 import { storeFactSink, type FactSink } from '../memory/factSink';
-import { REGISTER_COUNTRIES, type ActionLogEntry, type ActionOutcome, type AnswerRank, type PendingAction, type PendingKind, type PendingState, type RegisterFields, type SavedFactVisibility, type Store } from '../store/types';
+import { REGISTER_COUNTRIES, type ActionLogEntry, type ActionOutcome, type AnswerRank, type ConversationId, type PendingAction, type PendingKind, type PendingState, type RegisterFields, type SavedFactVisibility, type Store } from '../store/types';
 import {
   cardText,
   cardPlain,
@@ -104,8 +104,9 @@ class InviteRejection extends Error {
 /** Changes and cancels of one meeting run one at a time, so two cards pressed together cannot both pass the revision check. */
 const meetingLock = new KeyedLock();
 
-/** One asker in one chat and topic. */
-const conversationKey = (telegramUserId: number, placement: Placement): string => `${placement.chatId}:${placement.threadId ?? 0}:${telegramUserId}`;
+/** One asker in one chat and topic, and there in one conversation: the main chat, a thread or a separate chat. */
+const conversationKey = (telegramUserId: number, placement: Placement, conversationId: ConversationId): string =>
+  `${placement.chatId}:${placement.threadId ?? 0}:${conversationId ?? 'main'}:${telegramUserId}`;
 
 /** Emails in a card's text, plain or as the link rule made them inert (`a[@]b[.]c`), which never go into the chat memory. */
 const EMAIL_IN_TEXT = /[^\s<>(),;:"\\@]+(?:@|\[@\])[^\s<>(),;:"\\@]+/g;
@@ -230,6 +231,8 @@ export interface PressInput {
 /** The message a card answers, so the stored card belongs to its exchange. */
 export interface CardQuestion {
   messageId: number;
+  /** The conversation the message was written in; null for a group and the main chat. A new card corrects only cards asked for in the same one. */
+  conversationId: ConversationId;
   chatTitle: string | null;
   /** The access rank of the turn's answers: exec on the exec path, officer on the officer path, else member. */
   rank: AnswerRank;
@@ -411,6 +414,8 @@ export class ActionService {
         // edit behind this insert. It never rejects.
         const recorded = this.options.memory.recordAnswer({
           chatId: placement.chatId,
+          // A card is a Telegram message, so its row is in the main chat whatever conversation asked for it.
+          conversationId: null,
           threadId: placement.threadId ?? null,
           messageId,
           chatTitle: question.chatTitle,
@@ -444,8 +449,8 @@ export class ActionService {
    * The newest card the asker was sent in this conversation within the time a card lives, as its title and fields, with
    * what became of it; null without one.
    */
-  async newestCard(telegramUserId: number, placement: Placement): Promise<{ kind: PendingKind; card: string; state: PendingState } | null> {
-    const last = this.waiting.get(conversationKey(telegramUserId, placement))?.at(-1);
+  async newestCard(telegramUserId: number, placement: Placement, conversationId: ConversationId): Promise<{ kind: PendingKind; card: string; state: PendingState } | null> {
+    const last = this.waiting.get(conversationKey(telegramUserId, placement, conversationId))?.at(-1);
     if (last === undefined || last.postedAt.getTime() <= this.options.clock().getTime() - PENDING_TTL_MS) return null;
     const row = await this.options.store.getPending(last.id);
     return row === null ? null : { kind: row.kind, card: this.cardWords(last.payload), state: row.state };
@@ -458,7 +463,7 @@ export class ActionService {
   }
 
   /**
-   * Ends the asker's waiting cards of this conversation that the card just posted corrects (`correctedCards`), so a
+   * Ends the asker's waiting cards asked for in this conversation that the card just posted corrects (`correctedCards`), so a
    * press on one is refused from here on. Never throws: the new card is posted either way.
    */
   private async replaceCorrected(posted: PostedCard, telegramUserId: number, placement: Placement, question: CardQuestion): Promise<void> {
@@ -469,7 +474,7 @@ export class ActionService {
       if (live.length === 0) this.waiting.delete(key);
       else this.waiting.set(key, live);
     }
-    const key = conversationKey(telegramUserId, placement);
+    const key = conversationKey(telegramUserId, placement, question.conversationId);
     const before = this.waiting.get(key) ?? [];
     const waiting: PostedCard[] = [];
     try {
@@ -989,9 +994,9 @@ export class ActionService {
       // Waits for the source's queued writes, but never long: a stalled edit must not hold the card.
       await Promise.race([memory.settled(sourceChat, sourceMessage), new Promise((resolve) => setTimeout(resolve, SOURCE_WAIT_MS).unref?.())]);
       if (payload.kind === 'forget_message') {
-        return (await memory.forgettable(asker, row.chatId, payload.chatId, payload.messageId, { fresh: true })) !== null;
+        return (await memory.forgettable(asker, row.chatId, payload.conversationId, payload.chatId, payload.messageId, { fresh: true })) !== null;
       }
-      return (await memory.readable(asker, row.chatId, payload.sourceChatId, payload.sourceMessageId, { fresh: true })) !== null;
+      return (await memory.readable(asker, row.chatId, payload.sourceConversationId, payload.sourceChatId, payload.sourceMessageId, { fresh: true })) !== null;
     } catch (error) {
       logError(this.options.logger, error, payload.kind === 'forget_message' ? 'forget_check_failed' : 'save_source_check_failed');
       return false;
@@ -1117,7 +1122,7 @@ export class ActionService {
   private async forget(row: PendingAction, payload: Extract<ActionPayload, { kind: 'forget_message' }>): Promise<ExecutionResult> {
     const memory = this.options.memory;
     if (!memory) throw new Error('a forget card runs only with chat memory');
-    const result = await memory.forget({ id: row.telegramUserId, tier: 'exec' }, row.chatId, payload.chatId, payload.messageId, { fresh: true });
+    const result = await memory.forget({ id: row.telegramUserId, tier: 'exec' }, row.chatId, payload.conversationId, payload.chatId, payload.messageId, { fresh: true });
     if (result !== 'forgotten') throw new Error('the message was not forgotten');
     return { identifier: null };
   }
@@ -1224,6 +1229,7 @@ export class ActionService {
           savedAt: now,
           visibility: payload.visibility,
         },
+        sourceConversationId: payload.sourceConversationId,
         sourceRevision: payload.sourceRevision,
         sourceSince: new Date(now.getTime() - MEMORY_MS),
         now,
@@ -1443,7 +1449,7 @@ export class ActionService {
   private async editCard(
     row: PendingAction,
     payload: ActionPayload,
-    state: CardState,
+    state: Exclude<CardState, 'pending'>,
     created?: CreatedIssue,
     note?: CardNote,
     results?: readonly IssuesItemResult[],
@@ -1451,25 +1457,15 @@ export class ActionService {
   ): Promise<void> {
     if (row.cardMessageId === null) return;
     const today = berlinDate(this.options.clock());
-    if (state === 'pending') {
-      try {
-        const card = this.shownCard(payload, state, today, created, note);
-        const shown = await editHtmlMessage(this.options.api, this.options.logger, row.chatId, row.cardMessageId, card.html, card.plain);
-        await this.options.memory?.recordEdit(row.chatId, row.cardMessageId, inviteMemoryText(payload, shown));
-      } catch (error) {
-        logError(this.options.logger, error, 'card_edit_failed');
-      }
-      return;
-    }
     const card = this.shownResult(payload, state, today, created, note, results, targets);
     const links = cardResultLinks(payload, state, created, results);
     const replyMarkup = links.length === 0 ? undefined : { reply_markup: resultKeyboard(links) };
     try {
       const shown = await editHtmlMessage(this.options.api, this.options.logger, row.chatId, row.cardMessageId, card.html, card.plain, replyMarkup);
-      await this.options.memory?.recordEdit(row.chatId, row.cardMessageId, resultMemoryText(payload, state, shown));
+      await this.options.memory?.recordEdit(row.chatId, null, row.cardMessageId, resultMemoryText(payload, state, shown));
     } catch (error) {
       // Whatever Telegram did with the edit, the conversation the model reads holds the outcome in the card's place.
-      await this.options.memory?.recordEdit(row.chatId, row.cardMessageId, resultMemoryText(payload, state, card.plain));
+      await this.options.memory?.recordEdit(row.chatId, null, row.cardMessageId, resultMemoryText(payload, state, card.plain));
       if (notModified(error)) return;
       logError(this.options.logger, error, 'card_edit_failed');
       try {

@@ -1,7 +1,7 @@
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import type { AccessRegister } from '../../src/accessRegister';
 import { guideText } from '../../src/model/guide';
-import { ask, signed, startChatServer } from '../helpers/chatWeb';
+import { ask, post, signed, startChatServer } from '../helpers/chatWeb';
 import { text, tool } from '../helpers/fakeModel';
 import { createHarness, GROUP_ID, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
 import { BOT_MENTION, groupChat, groupText, privateText } from '../helpers/telegram';
@@ -221,6 +221,30 @@ describe('an answer that names a card when none was posted', () => {
 
     expect(h.model.requests).toHaveLength(3);
     expect(h.tg.textsTo(GROUP_ID).at(-1)).toBe('Press "Do it" on the earlier card.');
+  });
+
+  it.each([
+    ['goes out at once in a separate chat while the card asked for there waits', true, 3, 'Press "Do it" on the card in Telegram.'],
+    ['goes back in a separate chat while only a card of the main chat waits', false, 4, 'Nothing is set up.'],
+  ])('%s', async (_name, sameChat, calls, answer) => {
+    const server = await startChatServer({ register: REGISTER });
+    try {
+      const say = async (question: string, clientId: string, place: object): Promise<{ conversation?: { id: string }; answer?: { markdown: string } | null }> => {
+        const { status, body } = await post(server.port, 'send', { initData: signed(server.h, TG.amina.id), text: question, clientId, ...place });
+        expect(status).toBe(200);
+        return JSON.parse(body) as { conversation?: { id: string }; answer?: { markdown: string } | null };
+      };
+      server.h.model.script(tool('update_person', { name: 'Zilola Karimova', team: 'Events' }), text(''));
+      const first = await say('add Zilola Karimova to events', 'client-0001', sameChat ? { new: 'chat' } : {});
+      server.h.model.script(text('Press "Do it" on the card in Telegram.'), text('Nothing is set up.'));
+
+      const second = await say('what is left for me to do?', 'client-0002', sameChat ? { conversation: first.conversation?.id } : { new: 'chat' });
+
+      expect(second.answer?.markdown).toBe(answer);
+      expect(server.h.model.requests).toHaveLength(calls);
+    } finally {
+      await server.close();
+    }
   });
 
   it('goes back although somebody typed the mark of a waiting card', async () => {

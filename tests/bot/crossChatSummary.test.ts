@@ -72,6 +72,7 @@ async function seedMessage(
   const messageId = nextId;
   await h.rawStore.recordChatMessage({
     chatId,
+    conversationId: null,
     threadId: null,
     messageId,
     senderId: over.senderId ?? TG.bek.id,
@@ -87,6 +88,7 @@ async function seedExecAnswer(h: Harness, chatId: number, questionText: string, 
   const questionId = await seedMessage(h, chatId, questionText);
   await h.rawStore.recordChatMessage({
     chatId,
+    conversationId: null,
     threadId: null,
     messageId: questionId + 10_000,
     senderId: null,
@@ -707,6 +709,7 @@ describe('summaries of other chats: placement', () => {
     expect(h.tg.textsTo(DE_INFOCOM).at(-1)).toBe('Summary of Infocom Germany:\n\nThe zebrasummary was agreed.');
     const rows = await h.rawStore.searchChatMessages({
       chatIds: [DE_INFOCOM],
+      conversationId: null,
       terms: ['zebrasummary'],
       match: 'all',
       since: new Date(0),
@@ -1006,6 +1009,7 @@ describe('summaries of other chats: material and redaction', () => {
     const questionId = await seedMessage(h, DE_INFOCOM, 'members visible message');
     await h.rawStore.recordChatMessage({
       chatId: DE_INFOCOM,
+      conversationId: null,
       threadId: null,
       messageId: questionId + 10_000,
       senderId: null,
@@ -1321,7 +1325,7 @@ describe('I1.4 a summary waited out after a 429 is judged again before it goes o
   }
 
   const summaryRows = (h: Harness) =>
-    h.rawStore.searchChatMessages({ chatIds: [DE_INFOCOM, DE_OPS, TG.amina.id], terms: ['zebrasummary'], match: 'all', since: new Date(0), limit: 10, includeExecRows: true });
+    h.rawStore.searchChatMessages({ chatIds: [DE_INFOCOM, DE_OPS, TG.amina.id], conversationId: null, terms: ['zebrasummary'], match: 'all', since: new Date(0), limit: 10, includeExecRows: true });
 
   const everyText = (h: Harness): string =>
     [GROUP_ID, DE_INFOCOM, UK_INFOCOM, DE_OPS, UNTAGGED, TG.amina.id].map((chatId) => h.tg.textsTo(chatId).join('\n')).join('\n');

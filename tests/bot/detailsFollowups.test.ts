@@ -253,7 +253,7 @@ describe('the note about missing details', () => {
     await registerRow(h, TG.member.id);
     h.model.script(text('Twenty euros.'));
 
-    const result = await answerTurn(h.app.answerDeps, { userId: TG.member.id, senderName: 'Member', text: 'How much is membership?' });
+    const result = await answerTurn(h.app.answerDeps, { userId: TG.member.id, conversationId: null, senderName: 'Member', text: 'How much is membership?' });
     await h.app.idle();
 
     expect(result.kind).toBe('answered');

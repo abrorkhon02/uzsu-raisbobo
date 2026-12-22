@@ -911,6 +911,32 @@ describe('chat files: the files of a question count towards the limits', () => {
   });
 });
 
+describe('chat files: a chat deleted while a file goes up', () => {
+  it('is whole again after Undo when the server refused the file', async () => {
+    const budget = { id: 'c1', kind: 'chat', title: 'Budget', at: '2026-03-10T09:00:00.000Z' };
+    const page = await open({
+      replies: {
+        '/api/chat/history': [ok({ rows: ROWS })],
+        '/api/chat/unload': [UNLOADED],
+        '/api/chat/conversations': [ok({ conversations: [budget] })],
+        '/api/chat/delete': [ok()],
+        '/api/chat/restore': [ok()],
+      },
+    });
+    await page.click(page.byId('menubtn'));
+    await page.click(page.find('[data-nav="open"]', page.find('.trow', page.byId('drawer'))));
+    await choose(page, png('plan.png'));
+    await page.click(page.find('[data-nav="titlemenu"]', page.byId('chattl')));
+    await page.click(page.find('[data-nav="delete"]', page.byId('navpop')));
+
+    await answer(0, 403, { state: 'not_available' });
+    await page.click(page.find('[data-nav="undo"]', page.byId('toastw')));
+
+    expect(page.byId('chattl').textContent).toBe('Budget');
+    expect([mine(page).length, page.byId('text').disabled]).toEqual([1, false]);
+  });
+});
+
 describe('chat files: after the send', () => {
   const ready = async (send: Reply[], text = 'Read it') => {
     const page = await open({ send });
@@ -1112,5 +1138,76 @@ describe('chat files: object URLs', () => {
     await submit(page);
 
     expect(released).toEqual([]);
+  });
+});
+
+describe('chat files: a new chat left unused', () => {
+  it('lets go of the file that was going into it', async () => {
+    const page = await open();
+    await page.click(page.byId('newchat'));
+    fire(page.byId('text'), 'paste', { clipboardData: { files: [{ name: 'plan.pdf', type: 'application/pdf', size: 10 }], getData: () => '' }, preventDefault: () => {} } as never);
+    await flush();
+    expect(FakeXhr.sent.map((request) => request.aborted)).toEqual([false]);
+
+    await page.click(page.byId('menubtn'));
+    await page.click(page.find('[data-nav="main"]', page.byId('drawer')));
+
+    expect(FakeXhr.sent.map((request) => request.aborted)).toEqual([true]);
+  });
+});
+
+describe('chat files: a new chat whose first question is under way', () => {
+  const born = (): Reply => answered({ conversation: { id: 'c1', kind: 'chat', title: 'Who has the keys?' } });
+  /** A new chat whose first question waits for the reply that names it. */
+  async function asked(): Promise<{ page: Page; reply: (value: Reply) => Promise<void> }> {
+    let release: (value: Reply) => void = () => {};
+    const page = await open({ send: [new Promise<Reply>((resolve) => (release = resolve))] });
+    await page.click(page.byId('newchat'));
+    await submit(page, 'Who has the keys?');
+    return {
+      page,
+      reply: async (value) => {
+        release(value);
+        await flush();
+      },
+    };
+  }
+  const dropped = (page: Page) => fire(list(page), 'drop', { dataTransfer: { types: ['Files'], files: [pdf()] }, preventDefault: () => {} } as never);
+  const pasted = (page: Page) => fire(page.byId('text'), 'paste', { clipboardData: { files: [png()], getData: () => '' }, preventDefault: () => {} } as never);
+
+  it('has its plus disabled until the chat has its id', async () => {
+    const { page, reply } = await asked();
+    const during = page.byId('add').disabled;
+
+    await reply(born());
+
+    expect([during, page.byId('add').disabled]).toEqual([true, false]);
+  });
+
+  it.each([
+    ['dropped', dropped],
+    ['pasted', pasted],
+    ['chosen in a picker', (page: Page) => void choose(page, pdf())],
+  ])('takes no file %s until the chat has its id', async (_name, add) => {
+    const { page, reply } = await asked();
+    add(page);
+    await flush();
+    const during = [chips(page).length, FakeXhr.sent.length];
+
+    await reply(born());
+    add(page);
+    await flush();
+
+    expect([during, chips(page).length, FakeXhr.sent.length]).toEqual([[0, 0], 1, 1]);
+  });
+
+  it('takes no file while that first question stands unsent', async () => {
+    const { page, reply } = await asked();
+
+    await reply({ status: 500, body: null });
+    dropped(page);
+    await flush();
+
+    expect([page.byId('add').disabled, chips(page).length]).toEqual([true, 0]);
   });
 });

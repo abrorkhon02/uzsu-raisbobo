@@ -34,6 +34,8 @@ export interface KeepPage {
   chatId: number;
   askerId: number;
   threadId: number | null;
+  /** The conversation the answer is given in; absent for the main chat and groups. */
+  conversationId?: string;
   /** True only for the page Post to chat makes: it opens for the target group, not only its asker. */
   posted: boolean;
   question: string;
@@ -54,12 +56,14 @@ export interface KeepSummary {
 }
 
 /** Where the bot's answer rows go and which exchange they belong to. */
-export type KeepRow = Pick<AnswerRow, 'chatId' | 'threadId' | 'chatTitle' | 'replyTo' | 'askerId'>;
+export type KeepRow = Pick<AnswerRow, 'chatId' | 'conversationId' | 'threadId' | 'chatTitle' | 'replyTo' | 'askerId'>;
 
 export interface KeepInput {
   tier: AnswerTier;
   /** The access rank of the answer: the rank of every row and the tier a page requires. */
   rank: AnswerRank;
+  /** The group whose page the answer was drawn from: its page and its rows are bound to it. */
+  originChatId?: number;
   /** Null stores no page: a fixed line, a code answer, or pages turned off. */
   page: KeepPage | null;
   /** Always a page of its own, however short, and never a row with its text: without a page there is no row. */
@@ -97,6 +101,8 @@ export interface KeptAnswer {
    * `text` is. Never throws.
    */
   record(messageId: number, text: string, carries: RowCarries): Promise<void>;
+  /** Whether the message that carries the page gets a row from `record`. */
+  rowKept: boolean;
 }
 
 /**
@@ -106,9 +112,10 @@ export interface KeptAnswer {
  */
 export async function keepAnswer(deps: KeepDeps, input: KeepInput): Promise<KeptAnswer> {
   const page = input.page === null ? null : await storePage(deps, input.page, input);
-  const { row, summary } = input;
+  const { row, summary, originChatId } = input;
   return {
     page,
+    rowKept: row !== null && deps.memory !== undefined && (summary === undefined || page !== null),
     record: async (messageId, text, carries) => {
       if (row === null || deps.memory === undefined) return;
       if (summary !== undefined && (page === null || !carries.page)) return;
@@ -119,6 +126,7 @@ export async function keepAnswer(deps: KeepDeps, input: KeepInput): Promise<Kept
         tier: input.tier,
         rank: input.rank,
         ...(carries.page && page !== null ? { pageId: page.id } : {}),
+        ...(originChatId === undefined ? {} : { originChatId }),
         ...(carries.sources && summary === undefined && input.sources !== undefined && input.sources.length > 0 ? { sources: storedSources(input.sources) } : {}),
       });
     },
@@ -127,7 +135,7 @@ export async function keepAnswer(deps: KeepDeps, input: KeepInput): Promise<Kept
 
 const whole = ({ summary, details }: { summary: string; details: string | null }): string => (details === null ? summary : `${summary}\n\n${details}`);
 
-async function storePage(deps: KeepDeps, page: KeepPage, { tier, rank, summary }: KeepInput): Promise<KeptPage | null> {
+async function storePage(deps: KeepDeps, page: KeepPage, { tier, rank, summary, originChatId }: KeepInput): Promise<KeptPage | null> {
   const full = parseAnswer(filterMarkdownLinks(page.markdown, page.links), tier, Infinity);
   if (summary === undefined ? !needsPage(full.summary, full.details) : summary.sourceChatIds.length === 0) return null;
   const markdown = whole(full);
@@ -145,12 +153,14 @@ async function storePage(deps: KeepDeps, page: KeepPage, { tier, rank, summary }
       chatId: page.chatId,
       askerId: page.askerId,
       threadId: page.threadId,
+      ...(page.conversationId === undefined ? {} : { conversationId: page.conversationId }),
       requiredTier: rank,
       posted: page.posted,
       question: truncate(page.question, PAGE_QUESTION_CHARS),
       markdown,
       ...(page.sources === undefined || page.sources.length === 0 ? {} : { sources: page.sources }),
       ...origin,
+      ...(originChatId === undefined ? {} : { originChatId }),
       createdAt: deps.clock(),
     });
   } catch (error) {

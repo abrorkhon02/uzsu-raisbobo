@@ -456,6 +456,22 @@ describe('what fits a turn', () => {
   });
 });
 
+describe('a file the person sent in the private chat over an hour ago', () => {
+  it('is found by files_only, forwarded and opened', async () => {
+    const h = await harness();
+    h.model.script(text('Noted.'));
+    const ref = await post(h, ownFile(h, 'picnic.pdf', 'application/pdf', TRANSCRIPT, 'Picnic plan'));
+    await h.advance(HOUR + 60_000);
+    h.model.script(tool('search_chat_memory', { files_only: true }), open(ref), text('Odil books the hall.'));
+
+    await h.send(privateText(TG.amina, 'what did the picnic plan say?'));
+
+    expect(forwards(h)).toMatchObject([{ chat_id: TG.amina.id, from_chat_id: TG.amina.id, message_id: Number(ref.split(':')[1]) }]);
+    expect(fileBlocks(h, 3)).toEqual([block(TRANSCRIPT)]);
+    expect(h.tg.textsTo(TG.amina.id).at(-1)).toBe('Odil books the hall.');
+  });
+});
+
 describe('a message without a file', () => {
   it('is not forwarded when its ref is opened', async () => {
     const h = await harness();

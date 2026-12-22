@@ -52,12 +52,12 @@ async function setup(): Promise<{ store: Store; memory: ChatMemory }> {
 
 /** A person's message in a chat, as the recorder stores it. */
 function said(chatId: number, messageId: number, senderId: number, date: Date, text: string): ChatMessageRecord {
-  return { chatId, threadId: null, messageId, senderId, senderName: senderId === MEMBER ? 'Member' : 'Amina', chatTitle: null, date, text };
+  return { chatId, conversationId: null, threadId: null, messageId, senderId, senderName: senderId === MEMBER ? 'Member' : 'Amina', chatTitle: null, date, text };
 }
 
 /** One of the bot's answers, as the send hooks store it. */
 function answered(chatId: number, messageId: number, replyTo: number, askerId: number, tier: 'exec' | 'member', date: Date, text: string): ChatMessageRecord {
-  return { chatId, threadId: null, messageId, senderId: null, senderName: 'RaisBobo', chatTitle: null, date, text, answer: { replyTo, askerId, tier, rank: tier, card: false } };
+  return { chatId, conversationId: null, threadId: null, messageId, senderId: null, senderName: 'RaisBobo', chatTitle: null, date, text, answer: { replyTo, askerId, tier, rank: tier, card: false } };
 }
 
 const brief = (rows: ChatContextRow[]) => rows.map((row) => ({ messageId: row.messageId, text: row.text, bot: row.bot }));
@@ -77,9 +77,9 @@ describe('the chat id counter', () => {
     const question = await store.allocateChatMessageId(AMINA);
     await memory.record(said(AMINA, question, AMINA, NOW, 'When is the board meeting?'));
     const answer = await store.allocateChatMessageId(AMINA);
-    await memory.recordAnswer({ chatId: AMINA, threadId: null, messageId: answer, chatTitle: null, text: 'Friday at 18:00.', replyTo: question, askerId: AMINA, tier: 'exec', rank: 'exec' });
+    await memory.recordAnswer({ chatId: AMINA, conversationId: null, threadId: null, messageId: answer, chatTitle: null, text: 'Friday at 18:00.', replyTo: question, askerId: AMINA, tier: 'exec', rank: 'exec' });
 
-    expect(brief(await memory.dmHistory(AMINA, 'exec'))).toEqual([
+    expect(brief(await memory.dmHistory(AMINA, null, 'exec'))).toEqual([
       { messageId: -2147483647, text: 'When is the board meeting?', bot: false },
       { messageId: -2147483646, text: 'Friday at 18:00.', bot: true },
     ]);
@@ -96,9 +96,9 @@ describe('dmHistory', () => {
     const question = await store.allocateChatMessageId(AMINA);
     await memory.record(said(AMINA, question, AMINA, NOW, 'Web question'));
     const answer = await store.allocateChatMessageId(AMINA);
-    await memory.recordAnswer({ chatId: AMINA, threadId: null, messageId: answer, chatTitle: null, text: 'Web answer', replyTo: question, askerId: AMINA, tier: 'exec', rank: 'exec' });
+    await memory.recordAnswer({ chatId: AMINA, conversationId: null, threadId: null, messageId: answer, chatTitle: null, text: 'Web answer', replyTo: question, askerId: AMINA, tier: 'exec', rank: 'exec' });
 
-    expect(brief(await memory.dmHistory(AMINA, 'exec'))).toEqual([
+    expect(brief(await memory.dmHistory(AMINA, null, 'exec'))).toEqual([
       { messageId: 101, text: 'Telegram question', bot: false },
       { messageId: 102, text: 'Telegram answer', bot: true },
       { messageId: -2147483647, text: 'Web question', bot: false },
@@ -118,8 +118,8 @@ describe('dmHistory', () => {
       { messageId: 203, text: 'asked as a member', bot: false },
       { messageId: 204, text: 'member-tier answer', bot: true },
     ];
-    expect(brief(await memory.dmHistory(MEMBER, 'member'))).toEqual(expected);
-    expect(brief(await memory.dmHistory(MEMBER, 'exec'))).toEqual(expected);
+    expect(brief(await memory.dmHistory(MEMBER, null, 'member'))).toEqual(expected);
+    expect(brief(await memory.dmHistory(MEMBER, null, 'exec'))).toEqual(expected);
   });
 
   it('pages back through the history from the oldest row of each page without gaps or repeats', async () => {
@@ -130,7 +130,7 @@ describe('dmHistory', () => {
     const pages: number[][] = [];
     let before: { date: Date; messageId: number } | undefined;
     for (let read = 0; read < 10; read++) {
-      const page = await memory.dmHistory(AMINA, 'exec', before, 3);
+      const page = await memory.dmHistory(AMINA, null, 'exec', before, 3);
       pages.push(page.map((row) => row.messageId));
       const oldest = page[0];
       if (!oldest) break;
@@ -145,11 +145,11 @@ describe('dmHistory', () => {
     const question = await store.allocateChatMessageId(AMINA);
     await memory.record(said(AMINA, question, AMINA, NOW, 'Summarise the budget'));
     const paged = await store.allocateChatMessageId(AMINA);
-    await memory.recordAnswer({ chatId: AMINA, threadId: null, messageId: paged, chatTitle: null, text: 'The budget, in short', replyTo: question, askerId: AMINA, tier: 'exec', rank: 'exec', pageId: 'Xb3kQ9mZ2pLr7vT0aYc1Wd' });
+    await memory.recordAnswer({ chatId: AMINA, conversationId: null, threadId: null, messageId: paged, chatTitle: null, text: 'The budget, in short', replyTo: question, askerId: AMINA, tier: 'exec', rank: 'exec', pageId: 'Xb3kQ9mZ2pLr7vT0aYc1Wd' });
     const plain = await store.allocateChatMessageId(AMINA);
-    await memory.recordAnswer({ chatId: AMINA, threadId: null, messageId: plain, chatTitle: null, text: 'Anything else?', replyTo: question, askerId: AMINA, tier: 'exec', rank: 'exec' });
+    await memory.recordAnswer({ chatId: AMINA, conversationId: null, threadId: null, messageId: plain, chatTitle: null, text: 'Anything else?', replyTo: question, askerId: AMINA, tier: 'exec', rank: 'exec' });
 
-    const rows = await memory.dmHistory(AMINA, 'exec');
+    const rows = await memory.dmHistory(AMINA, null, 'exec');
     expect(rows.map((row) => ({ text: row.text, hasPage: 'pageId' in row, pageId: row.pageId }))).toEqual([
       { text: 'Summarise the budget', hasPage: false, pageId: undefined },
       { text: 'The budget, in short', hasPage: true, pageId: 'Xb3kQ9mZ2pLr7vT0aYc1Wd' },

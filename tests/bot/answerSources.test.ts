@@ -193,10 +193,11 @@ describe('sources kept with an answer', () => {
 
   it('leave a row written before sources as it was', async () => {
     const { h, port } = await start();
-    await h.rawStore.recordChatMessage({ chatId: TG.member.id, messageId: 4, threadId: null, senderId: TG.member.id, senderName: 'Member', chatTitle: null, date: h.now.value, text: 'An old question?' });
+    await h.rawStore.recordChatMessage({ chatId: TG.member.id, messageId: 4, conversationId: null, threadId: null, senderId: TG.member.id, senderName: 'Member', chatTitle: null, date: h.now.value, text: 'An old question?' });
     await h.rawStore.recordChatMessage({
       chatId: TG.member.id,
       messageId: 5,
+      conversationId: null,
       threadId: null,
       senderId: null,
       senderName: 'RaisBobo',
@@ -270,6 +271,7 @@ describe('sources on the page of a long answer', () => {
     await h.rawStore.recordChatMessage({
       chatId: TG.member.id,
       messageId: 5,
+      conversationId: null,
       threadId: null,
       senderId: null,
       senderName: 'RaisBobo',
@@ -282,6 +284,129 @@ describe('sources on the page of a long answer', () => {
     const opened = await openedPage(h, port, TG.member.id, id);
     expect(opened.markdown).toBe('Body');
     expect(opened).not.toHaveProperty('sources');
+  });
+});
+
+describe('sources in separate chats and threads', () => {
+  interface Sent {
+    answer: Row & { id: number };
+    conversation?: { id: string };
+  }
+  interface Read {
+    conversation?: { origin?: string; sources?: Row['sources'] };
+    rows: Row[];
+  }
+  const findGuide = tool('search_knowledge', { query: 'sign in' });
+  const GUIDE_ANSWER = 'Sign in at the portal.\n---sources: page-open---';
+
+  let sends = 0;
+  /** A question sent from the Mini App with these fields, each with a client id of its own. */
+  async function asks(h: Harness, port: number, userId: number, body: object): Promise<Sent> {
+    const res = await post(port, 'send', { initData: signed(h, userId), text: 'how do I sign in?', clientId: `client-s${String((sends += 1)).padStart(4, '0')}`, ...body });
+    expect([res.status, res.body]).toEqual([200, expect.any(String)]);
+    return JSON.parse(res.body) as Sent;
+  }
+  async function history(h: Harness, port: number, userId: number, conversation?: string): Promise<Read> {
+    const res = await post(port, 'history', { initData: signed(h, userId), ...(conversation === undefined ? {} : { conversation }) });
+    expect([res.status, res.body]).toEqual([200, expect.any(String)]);
+    return JSON.parse(res.body) as Read;
+  }
+  const answersOf = ({ rows }: Read): Row[] => rows.filter((row) => row.role === 'rais');
+
+  it('are under the answers of a thread for an exec and a member, and go for the member once the page is closed to members', async () => {
+    const { h, port } = await start();
+    const threads: string[] = [];
+    for (const userId of [TG.amina.id, TG.member.id]) {
+      h.model.script(text('Ask in the portal.'), findGuide, text(GUIDE_ANSWER));
+      const { answer } = await asks(h, port, userId, {});
+      const sent = await asks(h, port, userId, { new: 'thread', messageId: answer.id });
+      expect(sent.answer.sources).toEqual([{ title: 'Member guide', url: userId === TG.amina.id ? GUIDE_EXEC : GUIDE }]);
+      threads.push(sent.conversation!.id);
+    }
+    const [execs, members] = threads as [string, string];
+    expect(answersOf(await history(h, port, TG.amina.id, execs)).map((row) => row.sources)).toEqual([[{ title: 'Member guide', url: GUIDE_EXEC }]]);
+    expect(answersOf(await history(h, port, TG.member.id, members)).map((row) => row.sources)).toEqual([[{ title: 'Member guide', url: GUIDE }]]);
+
+    publish();
+    expect(answersOf(await history(h, port, TG.amina.id, execs)).map((row) => row.sources)).toEqual([[{ title: 'Member guide', url: GUIDE_EXEC }]]);
+    const closed = answersOf(await history(h, port, TG.member.id, members));
+    expect(closed.map((row) => row.markdown)).toEqual(['Sign in at the portal.']);
+    expect(closed[0]).not.toHaveProperty('sources');
+  });
+
+  it.each([
+    ['the main chat', {}],
+    ['a separate chat', { new: 'chat' }],
+  ])('are judged again for a member when a send to %s is repeated', async (_name, body) => {
+    const { h, port } = await start();
+    h.model.script(readBoth, text('It is free.\n---sources: page-open, page-fees---'));
+    const repeat = async () => (await asks(h, port, TG.member.id, { clientId: 'client-repeat', ...body })).answer;
+    const both = [{ title: 'Member guide', url: GUIDE }, { title: 'Fees', url: FEES }];
+    expect((await repeat()).sources).toEqual(both);
+    expect((await repeat()).sources).toEqual(both);
+
+    publish('page-open');
+    expect((await repeat()).sources).toEqual([{ title: 'Member guide', url: GUIDE }]);
+    publish();
+    const closed = await repeat();
+    expect(closed.markdown).toBe('It is free.');
+    expect(closed).not.toHaveProperty('sources');
+  });
+
+  it('come with the short answer a thread follows, and go for a member once the page is closed to members', async () => {
+    const { h, port } = await start();
+    h.model.script(readGuide, text(GUIDE_ANSWER), text('At any time.'));
+    const { answer } = await asks(h, port, TG.member.id, { new: 'chat' }).then((sent) => ({ ...sent, answer: { ...sent.answer, conversation: sent.conversation!.id } }));
+    const { conversation } = await asks(h, port, TG.member.id, { new: 'thread', conversation: answer.conversation, messageId: answer.id });
+
+    expect((await history(h, port, TG.member.id, conversation!.id)).conversation).toMatchObject({ origin: 'Sign in at the portal.', sources: [{ title: 'Member guide', url: GUIDE }] });
+    publish();
+    const closed = (await history(h, port, TG.member.id, conversation!.id)).conversation;
+    expect(closed?.origin).toBe('Sign in at the portal.');
+    expect(closed).not.toHaveProperty('sources');
+  });
+
+  it('are listed on the page of a full answer made in a separate chat', async () => {
+    const { h, port } = await start();
+    h.model.script(readGuide, text(`${LONG}\n---sources: page-open---`));
+    const { answer } = await asks(h, port, TG.member.id, { new: 'chat' });
+
+    expect((await openedPage(h, port, TG.member.id, answer.pageId!)).sources).toEqual([{ title: 'Member guide', url: GUIDE }]);
+    publish();
+    const closed = await openedPage(h, port, TG.member.id, answer.pageId!);
+    expect(closed.status).toBe(200);
+    expect(closed).not.toHaveProperty('sources');
+  });
+
+  it('are neither shown nor stored under an answer in the thread of a summary', async () => {
+    const { h, port } = await start();
+    await h.rawStore.insertRegisterPerson({ name: 'Amina', telegramId: TG.amina.id, source: 'card', now: h.now.value });
+    await h.rawStore.replaceStructureRoles('DE', [{ name: 'Amina', branch: 'DE', team: 'infocom', role: 'Head of team', level: 'executive', toConfirm: false }], h.now.value, h.now.value);
+    const id = 'summary-page-000000001';
+    await h.rawStore.createAnswerPage({ id, chatId: TG.amina.id, askerId: TG.amina.id, threadId: null, requiredTier: 'exec', posted: false, question: 'What happened?', markdown: 'Bek paints on Friday.', kind: 'summary', sourceChatIds: [INFOCOM], createdAt: h.now.value });
+    h.model.script(findGuide, text(GUIDE_ANSWER));
+    const { answer, conversation } = await asks(h, port, TG.amina.id, { new: 'thread', pageId: id });
+
+    expect(answer.markdown).toContain('Sign in at the portal.');
+    expect(answer.sources ?? []).toEqual([]);
+    const read = answersOf(await history(h, port, TG.amina.id, conversation!.id));
+    expect(read).toHaveLength(1);
+    expect(read[0]).not.toHaveProperty('sources');
+    const stored = await h.rawStore.chatContext({ chatId: TG.amina.id, conversationId: conversation!.id, threadId: null, since: new Date(0), excludeMessageId: null, limit: 10, includeExecRows: true });
+    expect(stored.filter((row) => row.bot).map((row) => row.sources)).toEqual([undefined]);
+  });
+
+  it('of an answer drawn from a group page are listed only while its reader is in that group', async () => {
+    const { h, port } = await start();
+    h.tg.setStatus(MEMBERS, TG.amina.id, 'member');
+    const id = 'grouppagegrouppage_-ab';
+    await h.rawStore.createAnswerPage({ id, chatId: MEMBERS, askerId: TG.amina.id, threadId: null, requiredTier: 'member', posted: true, question: 'Q', markdown: 'Body', createdAt: h.now.value });
+    h.model.script(findGuide, text(GUIDE_ANSWER));
+    await asks(h, port, TG.amina.id, { pageId: id });
+
+    expect((await reloaded(h, port, TG.amina.id)).sources).toEqual([{ title: 'Member guide', url: GUIDE_EXEC }]);
+    h.tg.setStatus(MEMBERS, TG.amina.id, 'left');
+    expect(await reloaded(h, port, TG.amina.id)).not.toHaveProperty('sources');
   });
 });
 
@@ -485,6 +610,7 @@ describe('an answer drawn from a chat summary', () => {
     await h.rawStore.recordChatMessage({
       chatId: TG.amina.id,
       messageId: 901,
+      conversationId: null,
       threadId: null,
       senderId: null,
       senderName: 'RaisBobo',
@@ -717,7 +843,7 @@ describe('a bare host of an address the turn found', () => {
     expect(sent).toHaveLength(2);
     expect(String(sent[0]!.payload.text)).toContain(`<a href="${YR}">yr.no</a>`);
     expect(String(sent[1]!.payload.text)).toContain(`<a href="${YR}">yr.no</a>`);
-    const rows = await h.rawStore.chatContext({ chatId: GROUP_ID, threadId: null, since: new Date(0), excludeMessageId: null, limit: 10, includeExecRows: true });
+    const rows = await h.rawStore.chatContext({ chatId: GROUP_ID, conversationId: null, threadId: null, since: new Date(0), excludeMessageId: null, limit: 10, includeExecRows: true });
     const answers = rows.filter((row) => row.bot).map((row) => row.text);
     expect(answers).toHaveLength(2);
     expect(answers.join(' ')).not.toContain('https://');

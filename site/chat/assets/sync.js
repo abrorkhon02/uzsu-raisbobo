@@ -12,17 +12,14 @@ export const byAge = (one, two) => (one.at === two.at ? one.id - two.id : one.at
 
 /**
  * A row on the page brought up to date from the history. What only this visit holds stays: the time the row was drawn
- * with, its local id, its recording, its files and, while the text is the same, its sources. `last` is the text the
- * history gave before, undefined for a row it never gave: the server may store a shorter text than the one it answered
+ * with, its local id, its recording and its files. Its sources are those of the history, which lists only what the reader
+ * may open now: none there means none here. `last` is the text the history gave before, undefined for a row it never gave: the server may store a shorter text than the one it answered
  * with, so the page's text goes only when the stored one changes, or when the page of a summary no longer opens.
  */
 function refreshed(row, next, last) {
   const result = { ...row };
-  if (next.closed === true || (last !== undefined && last !== next.markdown)) {
-    result.markdown = next.markdown;
-    delete result.sources;
-  }
-  for (const key of ['pageId', 'reaction', 'card', 'reply', 'summary', 'closed']) {
+  if (next.closed === true || (last !== undefined && last !== next.markdown)) result.markdown = next.markdown;
+  for (const key of ['pageId', 'sources', 'reaction', 'card', 'reply', 'summary', 'closed']) {
     if (next[key] === undefined) delete result[key];
     else result[key] = next[key];
   }

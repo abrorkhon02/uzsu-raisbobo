@@ -669,3 +669,52 @@ describe('an open chat: a send whose turn did something ahead of its answer', ()
     expect(messages(page)).toEqual(shown);
   });
 });
+
+describe('an open chat: an answer the server holds no row of', () => {
+  const REFUSED_LINE = 'You cannot summarise that chat.';
+  const sent = () => ok({ question: { id: 3, at: at(3) }, answer: { id: 4, at: at(4), markdown: REFUSED_LINE, unsaved: true } });
+
+  async function asked(): Promise<Page> {
+    const server = chatServer(START());
+    server.send = sent;
+    const page = await open(server);
+    await sendText(page, 'What happened in DE Infocom?');
+    return page;
+  }
+
+  it('offers only Copy on it', async () => {
+    const page = await asked();
+
+    expect(page.find('.acts').querySelectorAll('[data-action]').map((node) => node.getAttribute('data-action'))).toEqual(['copy']);
+  });
+
+  it('offers no Quote or Reply over a selection of it', async () => {
+    const page = await asked();
+    const words = page.find('.ai[data-id="4"]').querySelector('p')!.childNodes[0]!;
+    const range = { startContainer: words, endContainer: words, cloneRange: () => range, getBoundingClientRect: () => ({ top: 100, bottom: 120, left: 0, right: 80 }) };
+    Object.assign(page.doc, { getSelection: () => ({ rangeCount: 1, isCollapsed: false, toString: () => 'summarise', getRangeAt: () => range, removeAllRanges: () => undefined }) });
+
+    fire(page.doc.body, 'selectionchange');
+    await flush();
+
+    expect(page.byId('msgs').querySelector('.qpop')).toBeNull();
+  });
+
+  it('takes it off the page with its question when the question is deleted', async () => {
+    const reply = (body: unknown): Promise<ChatReply> => Promise.resolve({ status: 200, body });
+    const api = {
+      history: () => reply({ mark: 'one', rows: START() }),
+      send: () => Promise.resolve(sent()),
+      removeMessage: () => reply({ removed: [3] }),
+    } as unknown as ChatApi;
+    const chat = createChat({ api, newId: () => 'unsaved-send-01', now: () => new Date() });
+    await chat.load();
+    await chat.send('What happened in DE Infocom?');
+
+    const taken = chat.takeOut(3)!;
+    expect(await taken.commit()).toBe(true);
+
+    expect(chat.state.hidden).toEqual([]);
+    expect(chat.state.rows.map((row) => row.id)).toEqual([1, 2]);
+  });
+});

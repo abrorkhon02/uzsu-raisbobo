@@ -266,7 +266,7 @@ describe('rate limit', () => {
     h.tg.setStatus(DE_INFOCOM, TG.amina.id, 'member');
     await h.rawStore.insertRegisterPerson({ name: 'Amina', telegramId: TG.amina.id, source: 'card', now: h.now.value });
     await h.rawStore.replaceStructureRoles('DE', [{ name: 'Amina', branch: 'DE', team: 'infocom', role: 'Head of team', level: 'executive', toConfirm: false }], h.now.value, h.now.value);
-    await h.rawStore.recordChatMessage({ chatId: DE_INFOCOM, threadId: null, messageId: 9001, senderId: TG.bek.id, senderName: 'Bek', chatTitle: 'DE InfoCom', date: h.now.value, text: 'I will paint on Friday.' });
+    await h.rawStore.recordChatMessage({ chatId: DE_INFOCOM, conversationId: null, threadId: null, messageId: 9001, senderId: TG.bek.id, senderName: 'Bek', chatTitle: 'DE InfoCom', date: h.now.value, text: 'I will paint on Friday.' });
     h.model.repeat(text('ok'));
     for (let i = 0; i < 29; i += 1) await h.send(privateText(TG.amina, `question ${i}`));
     h.model.script(tool('summarize_chat', { chat: 'DE InfoCom' }), text('Bek paints.'));

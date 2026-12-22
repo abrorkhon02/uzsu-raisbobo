@@ -757,7 +757,9 @@ export class Assistant {
       // The first response is already the answer, so no tool ran: it is sent back once when it states what only a lookup shows.
       const noLookup = messages.length === 1 && !searchedInTurn && turn.files.length === 0 && turn.context.turn?.followUpContext === undefined;
       const unchecked = noLookup && claimsUnchecked(text, turn.text, rosters.length > 0);
-      const noCard = cardsPosted === 0 && !cardWaits && namesOwnCard(text);
+      // The rows of cards stand in the main chat, so a separate chat asks for the newest card asked for in it.
+      const noCard =
+        cardsPosted === 0 && !cardWaits && namesOwnCard(text) && (turn.context.conversationId === null || (await this.options.tools.newestCard(turn.context))?.state !== 'pending');
       if (!sentBack && !lastCall && (unchecked || noCard)) {
         sentBack = true;
         if (noCard) firstAnswer = { text, used, reaction, changed: changed.length };
@@ -1015,7 +1017,7 @@ export class Assistant {
     if (text.trim().split(/\s+/).filter((word) => word.length > 0).length < AUTO_RECALL_MIN_WORDS) return [];
     try {
       const exclude = new Set([key.messageId, ...(key.siblingIds ?? []), ...given.map((line) => line.messageId)].map((id) => `${key.chatId}:${id}`));
-      const found = await this.options.memory.recall({ id: key.askerId, tier: key.tier, ...(key.officer === true ? { officer: true } : {}) }, key.chatId, {
+      const found = await this.options.memory.recall({ id: key.askerId, tier: key.tier, ...(key.officer === true ? { officer: true } : {}) }, key.chatId, key.conversationId, {
         query: text,
         exclude,
         fill: true,
@@ -1321,10 +1323,11 @@ function addTurnUrl(urls: Set<string>, raw: string): void {
   if (normalized !== null) urls.add(normalized);
 }
 
-/** Where the short-term window of a turn is read: this chat and thread, for the asker at the turn's tier. */
+/** Where the short-term window of a turn is read: this chat, conversation and thread, for the asker at the turn's tier. */
 function windowKey(context: ToolContext): WindowKey {
   return {
     chatId: context.placement.chatId,
+    conversationId: context.conversationId,
     threadId: context.placement.threadId ?? null,
     askerId: context.tier === 'exec' ? context.asker.telegramId : context.askerId,
     tier: context.tier,

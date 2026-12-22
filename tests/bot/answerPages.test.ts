@@ -103,7 +103,7 @@ describe('a long answer becomes a page', () => {
 
     const sent = h.tg.latestShown(TG.amina.id);
     const id = PAGE_URL.exec(sent.buttons[0]!.webApp!)![1]!;
-    const rows = await h.app.memory.dmHistory(TG.amina.id, 'exec');
+    const rows = await h.app.memory.dmHistory(TG.amina.id, null, 'exec');
     expect(rows.filter((row) => row.pageId !== undefined).map((row) => ({ messageId: row.messageId, pageId: row.pageId }))).toEqual([
       { messageId: sent.messageId, pageId: id },
     ]);
@@ -124,7 +124,7 @@ describe('a long answer becomes a page', () => {
 
     const sent = h.tg.latestShown(TG.amina.id);
     const id = PAGE_URL.exec(sent.buttons[0]!.webApp!)![1]!;
-    const rows = await h.app.memory.dmHistory(TG.amina.id, 'exec');
+    const rows = await h.app.memory.dmHistory(TG.amina.id, null, 'exec');
     const answers = rows.filter((row) => row.bot);
     expect(answers.length).toBeGreaterThan(1);
     expect(h.logs.filter((line) => line.includes('answer_html_rejected'))).toHaveLength(1);

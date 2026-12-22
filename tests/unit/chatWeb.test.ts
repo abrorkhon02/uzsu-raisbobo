@@ -295,7 +295,7 @@ describe('chat replies', () => {
 
   /** An answer of an exchange whose question is gone: a reply can name it, and no history shows it. */
   const answerStored = (h: Harness, userId: number, messageId: number) =>
-    h.rawStore.recordChatMessage({ chatId: userId, threadId: null, messageId, senderId: null, senderName: 'RaisBobo', chatTitle: null, date: h.now.value, text: 'An answer.', answer: { replyTo: 3, askerId: userId, tier: 'member', rank: 'member', card: false } });
+    h.rawStore.recordChatMessage({ chatId: userId, conversationId: null, threadId: null, messageId, senderId: null, senderName: 'RaisBobo', chatTitle: null, date: h.now.value, text: 'An answer.', answer: { replyTo: 3, askerId: userId, tier: 'member', rank: 'member', card: false } });
 
   /** Every text block of a model request, from all its messages. */
   const textBlocks = (h: Harness, at: number) =>
@@ -832,7 +832,7 @@ describe('chat send of a summary', () => {
   async function summaryStart(): Promise<Started> {
     const started = await start({ register: summaryRegister });
     await grantInfocomRole(started.h);
-    await started.h.rawStore.recordChatMessage({ chatId: INFOCOM, threadId: null, messageId: 9001, senderId: TG.bek.id, senderName: 'Bek', chatTitle: null, date: started.h.now.value, text: 'We agreed on the spring poster.' });
+    await started.h.rawStore.recordChatMessage({ chatId: INFOCOM, conversationId: null, threadId: null, messageId: 9001, senderId: TG.bek.id, senderName: 'Bek', chatTitle: null, date: started.h.now.value, text: 'We agreed on the spring poster.' });
     return started;
   }
 
@@ -945,7 +945,7 @@ describe('chat post', () => {
     expect(sent[0]!.payload.text).toBe('Membership costs <b>20 EUR</b> a year.');
     const { messageId } = JSON.parse(res.body) as { messageId: number };
     expect(h.tg.latestShown(MEMBERS).messageId).toBe(messageId);
-    expect(await h.rawStore.getChatMessage(MEMBERS, messageId)).toBeNull();
+    expect(await h.rawStore.getChatMessage(MEMBERS, null, messageId)).toBeNull();
   });
 
   it('posts a page answer as its summary with the button to a group page the group can open', async () => {
@@ -1010,7 +1010,7 @@ describe('chat post', () => {
   it('refuses an officer’s answer into a members group once its asker is only a member', async () => {
     const { h, port } = await start();
     const answerId = await answered(h, port, OFFICER.id, 'Membership costs 20 EUR a year.', 'post-demoted-01');
-    expect((await h.rawStore.getChatMessage(OFFICER.id, answerId))?.answerRank).toBe('officer');
+    expect((await h.rawStore.getChatMessage(OFFICER.id, null, answerId))?.answerRank).toBe('officer');
     h.tg.setStatus(GROUP_ID, OFFICER.id, 'left');
 
     const res = await share(h, port, OFFICER.id, answerId, MEMBERS);
@@ -1501,7 +1501,7 @@ describe('chat changes', () => {
   }
   const history = async (port: number, initData: string, more: object = {}) => JSON.parse((await post(port, 'history', { initData, ...more })).body) as HistoryBody;
   const store = (h: Harness, messageId: number, minutes: number, words = `row ${messageId}`) =>
-    h.rawStore.recordChatMessage({ chatId: MEMBER.id, threadId: null, messageId, senderId: MEMBER.id, senderName: '', chatTitle: null, date: new Date(h.now.value.getTime() + minutes * 60_000), text: words, revision: 0 });
+    h.rawStore.recordChatMessage({ chatId: MEMBER.id, conversationId: null, threadId: null, messageId, senderId: MEMBER.id, senderName: '', chatTitle: null, date: new Date(h.now.value.getTime() + minutes * 60_000), text: words, revision: 0 });
   /** A turn whose model call a test ends when it wants. */
   function heldModel(h: Harness) {
     let release!: () => void;
@@ -1537,11 +1537,11 @@ describe('chat changes', () => {
     await store(h, 1, -5);
     await store(h, 2, -4);
     await note();
-    await h.rawStore.editChatMessage(MEMBER.id, 1, 'edited');
+    await h.rawStore.editChatMessage(MEMBER.id, null, 1, 'edited');
     await note();
-    await h.rawStore.setChatReaction(MEMBER.id, 1, '👍');
+    await h.rawStore.setChatReaction(MEMBER.id, null, 1, '👍');
     await note();
-    await h.rawStore.deleteChatMessage(MEMBER.id, 2);
+    await h.rawStore.deleteChatMessage(MEMBER.id, null, 2);
     await note();
 
     expect(new Set(marks).size).toBe(5);
