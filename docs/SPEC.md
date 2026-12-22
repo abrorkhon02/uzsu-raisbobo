@@ -694,6 +694,11 @@ from the page on every read (`src/summaries/summaryRows.ts`). A closed row shows
 you." without the page link. A page that closes leaves the `mark` of `POST /api/chat/changes` as it is, so an open
 chat takes the text off the screen at its next read of the history.
 
+An own message, typed or a voice transcript, of more than 12 lines shows its first 9 with `Show more`, which opens it
+in place until a reload; the whole text stays in the page (`site/chat/assets/fold.js`). The action row under the last
+answer goes as a question is sent from the chat, or while one asked elsewhere waits for its answer, and returns if the
+send fails.
+
 **Staying current.** An open, visible chat shows what is asked, answered, edited, reacted to or forgotten elsewhere
 within about five seconds. `POST /api/chat/changes { initData }` returns an opaque `mark` of the newest state and
 `answering: true` while a turn of the private chat runs, from Telegram or the web; the page then shows the thinking
