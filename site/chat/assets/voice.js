@@ -430,7 +430,7 @@ export async function hearAndSend(api, voice, { clientId, pageId, reply, onHeard
 
 /** The upload of one recording as raw bytes under the client id its send will carry; status 0 for a network failure. */
 export function voiceRequest(initData) {
-  return (blob, clientId, type) =>
+  return (blob, clientId, type, conversation = null) =>
     new Promise((resolve) => {
       const request = new globalThis.XMLHttpRequest();
       const lost = () => resolve({ status: 0, body: null });
@@ -453,6 +453,7 @@ export function voiceRequest(initData) {
         request.setRequestHeader('x-init-data', initData);
         request.setRequestHeader('x-client-id', clientId);
         request.setRequestHeader('x-voice-type', type);
+        if (conversation !== null) request.setRequestHeader('x-conversation', conversation);
         request.send(blob);
       } catch {
         lost();

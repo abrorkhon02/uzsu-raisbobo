@@ -297,7 +297,7 @@ function headerName(name) {
  * status 0 for a network failure or an abort and body null when the answer is not JSON.
  */
 export function uploadRequest(initData) {
-  return (blob, fileId, name, onProgress) => {
+  return (blob, fileId, name, onProgress, conversation = null) => {
     const request = new globalThis.XMLHttpRequest();
     const done = new Promise((resolve) => {
       const lost = () => resolve({ status: 0, body: null });
@@ -322,6 +322,7 @@ export function uploadRequest(initData) {
         request.setRequestHeader('x-init-data', initData);
         request.setRequestHeader('x-file-id', fileId);
         request.setRequestHeader('x-file-name', headerName(name));
+        if (conversation !== null) request.setRequestHeader('x-conversation', conversation);
         request.send(blob);
       } catch {
         lost();

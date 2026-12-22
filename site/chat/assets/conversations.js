@@ -1,0 +1,242 @@
+// The conversations of one person as the page knows them: the main chat, their own chats and the threads. Each entry
+// keeps what its conversation holds while the page is open (its chat, the typed text, the place in the list), so that
+// switching shows it again as it was left. Also the calls of the chat, each bound to its conversation. No DOM here, and
+// nothing of it is written to the browser's storage.
+
+import { caller } from './common.js';
+import { uploadRequest } from './files.js';
+import { voiceRequest } from './voice.js';
+
+const UNLOAD_LIMIT_MS = 5000;
+const CHECK_LIMIT_MS = 20000;
+const TITLE_CUT = 40;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+let serial = 0;
+
+/** A conversation as the page holds it. `id` stays null for the main chat and for a chat the server has not stored yet. */
+function entryOf(fields) {
+  serial += 1;
+  return { key: `c${serial}`, id: null, main: false, kind: 'chat', title: '', at: '', unread: false, removed: false, chat: null, draft: '', scroll: null, restored: null, asked: null, waiting: null, answered: 0, ...fields };
+}
+
+const isConversation = (value) => value !== null && typeof value === 'object' && typeof value.id === 'string' && value.id !== '' && (value.kind === 'chat' || value.kind === 'thread') && typeof value.title === 'string';
+
+/** Takes what the server says about a conversation onto its entry. */
+function learn(entry, told) {
+  entry.id = told.id;
+  entry.kind = told.kind;
+  entry.title = told.title;
+  if (typeof told.at === 'string') entry.at = told.at;
+  for (const key of ['parent', 'pageId', 'messageId', 'origin']) if (told[key] !== undefined) entry[key] = told[key];
+}
+
+/** The first words of a question, cut at a word, which names a chat until the server has named it. */
+export function cutTitle(text) {
+  const line = text.replace(/\s+/g, ' ').trim();
+  if (line.length <= TITLE_CUT) return line;
+  const room = line.slice(0, TITLE_CUT + 1);
+  const space = room.lastIndexOf(' ');
+  return (space > 0 ? room.slice(0, space) : line.slice(0, TITLE_CUT)).trim();
+}
+
+/** The first message a chat holds or is sending, undefined while it has none. */
+const firstAsked = (chat) => chat?.state.rows.find((row) => row.role === 'user');
+
+/** Whether anything was said in the conversation: only then does a chat the server has not named show in the menu. */
+export const isUsed = (entry) => entry.id !== null || entry.chat?.state.rows.length > 0;
+
+/** The title an entry shows: the server's, else the first words of what was asked, else what was recorded. */
+export function titleFor(entry) {
+  if (entry.title !== '') return entry.title;
+  const asked = firstAsked(entry.chat);
+  if (asked === undefined) return 'New chat';
+  return cutTitle(asked.markdown) || asked.files?.[0]?.name || 'Voice message';
+}
+
+/** When a row was last written to: the time today, the weekday within a week, else the date. */
+export function whenLabel(iso, ctx) {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return '';
+  const zone = { timeZone: ctx.timeZone };
+  const day = new Intl.DateTimeFormat('en-CA', { ...zone, year: 'numeric', month: '2-digit', day: '2-digit' });
+  const format = (options) => new Intl.DateTimeFormat(ctx.locale, { ...zone, ...options }).format(date);
+  const here = day.format(date);
+  const today = day.format(new Date(ctx.now));
+  if (here === today) return format({ hour: 'numeric', minute: '2-digit' });
+  const days = Math.round((Date.parse(today) - Date.parse(here)) / DAY_MS);
+  if (days > 0 && days < 7) return format({ weekday: 'short' });
+  return format(here.slice(0, 4) === today.slice(0, 4) ? { month: 'short', day: 'numeric' } : { month: 'short', day: 'numeric', year: 'numeric' });
+}
+
+/** The calls of the chat and of its conversations. `told` hears when a reply gave an entry its id or a new title. */
+export function chatCalls(initData, told = () => {}) {
+  const call = caller(initData);
+  const upload = uploadRequest(initData);
+  const voice = voiceRequest(initData);
+  /** A call that counts as a network failure once it has taken `ms`. */
+  const within = async (ms, path, body) => {
+    const limit = new globalThis.AbortController();
+    const timer = window.setTimeout(() => limit.abort(), ms);
+    const reply = await call(path, body, limit.signal);
+    window.clearTimeout(timer);
+    return reply;
+  };
+
+  /** The calls of one conversation. The main chat names none; a chat not stored yet asks the server for nothing. */
+  const forEntry = (entry, seed = () => ({})) => {
+    const unborn = () => entry.id === null && !entry.main;
+    const own = () => (entry.id === null ? {} : { conversation: entry.id });
+    const first = () => (unborn() ? { new: 'chat' } : own());
+    const hears = async (request) => {
+      const reply = await request;
+      const conversation = reply.body?.conversation;
+      // A rename made while this call ran is the newer title.
+      if (isConversation(conversation) && !entry.main && (entry.id === null || entry.id === conversation.id)) {
+        learn(entry, entry.renamed === true ? { ...conversation, title: entry.title } : conversation);
+        told(entry);
+      }
+      return reply;
+    };
+    const nothing = (body) => Promise.resolve({ status: 200, body });
+    const empty = () => nothing({ rows: [], mark: 'new', answering: false, ...seed() });
+    return {
+      history: (before) => (unborn() ? empty() : hears(call('/api/chat/history', { ...own(), ...(before === undefined ? {} : { before }) }))),
+      news: (from) => (unborn() ? empty() : hears(within(CHECK_LIMIT_MS, '/api/chat/history', { ...own(), from }))),
+      changes: () => (unborn() ? nothing({ mark: 'new' }) : within(CHECK_LIMIT_MS, '/api/chat/changes', own())),
+      send: (text, clientId, pageId, reply, files) => hears(call('/api/chat/send', { ...first(), text, clientId, ...(pageId === undefined ? {} : { pageId }), ...(reply === undefined ? {} : { reply }), ...(files === undefined ? {} : { files }) })),
+      sendVoice: (clientId, pageId, reply) => hears(call('/api/chat/send', { ...first(), voice: true, clientId, ...(pageId === undefined ? {} : { pageId }), ...(reply === undefined ? {} : { reply }) })),
+      // Uploads wait for an unload, so one that gets no answer ends as a network failure.
+      unload: (fileId) => within(UNLOAD_LIMIT_MS, '/api/chat/unload', { ...own(), ...(fileId === undefined ? {} : { fileId }) }),
+      upload: (blob, fileId, sendName, onProgress) => upload(blob, fileId, sendName, onProgress, entry.id),
+      voice: (blob, clientId, type) => voice(blob, clientId, type, entry.id),
+      targets: () => call('/api/chat/targets', {}),
+      post: (answerId, targetChatId) => call('/api/chat/post', { ...own(), answerId, targetChatId }),
+      react: (messageId, emoji) => call('/api/chat/react', { ...own(), messageId, emoji }),
+    };
+  };
+
+  return {
+    forEntry,
+    list: () => within(CHECK_LIMIT_MS, '/api/chat/conversations', {}),
+    rename: (id, title) => call('/api/chat/rename', { conversation: id, title }),
+    remove: (id) => call('/api/chat/delete', { conversation: id }),
+    restore: (id) => call('/api/chat/restore', { conversation: id }),
+  };
+}
+
+/** The entries of the page: the main chat and, newest first, the chats and threads the server or this visit knows. */
+export function conversationStore(calls) {
+  const main = entryOf({ main: true });
+  let entries = [];
+  const byId = (id) => entries.find((entry) => entry.id === id);
+
+  /** The threads under a conversation, and theirs. */
+  const under = (entry) => (entry.id === null ? [] : entries.filter((item) => item.kind === 'thread' && item.parent === entry.id && !item.removed).flatMap((item) => [item, ...under(item)]));
+
+  const listed = (kind, query = '') => {
+    const wanted = query.trim().toLowerCase();
+    return entries
+      .filter((entry) => entry.kind === kind && !entry.removed && isUsed(entry) && titleFor(entry).toLowerCase().includes(wanted))
+      .sort((one, two) => (one.at < two.at ? 1 : one.at > two.at ? -1 : 0));
+  };
+
+  /** Reads the list. Entries the server no longer has go, unless `keep` says the page still shows or waits on one. */
+  const refresh = async (keep = () => false) => {
+    const before = new Set(entries.flatMap((entry) => (entry.id === null ? [] : [entry.id])));
+    const { status, body } = await calls.list();
+    if (status !== 200 || !Array.isArray(body?.conversations)) return false;
+    const listedIds = new Set();
+    for (const told of body.conversations.filter(isConversation)) {
+      listedIds.add(told.id);
+      let entry = byId(told.id);
+      if (entry === undefined) {
+        entry = entryOf({});
+        entries.push(entry);
+      }
+      if (entry.removed) continue;
+      const { title, at } = entry;
+      learn(entry, told);
+      if (entry.renamed === true) entry.title = title;
+      // A question sent here since the read began is newer than what was read.
+      if (at > entry.at) entry.at = at;
+      entry.unread = told.unread === true && !keep(entry);
+    }
+    entries = entries.filter((entry) => entry.removed || entry.id === null || listedIds.has(entry.id) || !before.has(entry.id) || keep(entry) || entry.chat?.state.pending != null);
+    return true;
+  };
+
+  return {
+    main,
+    refresh,
+    listed,
+    count: () => listed('chat').length + listed('thread').length,
+    find: (id) => byId(id),
+    all: () => [main, ...entries],
+    under,
+    unread: (except) => entries.some((entry) => entry !== except && entry.unread && !entry.removed && isUsed(entry)),
+    /** A new chat. It joins the menu with its first message, and nowhere else is it kept. */
+    fresh(at) {
+      const entry = entryOf({ at });
+      entries.push(entry);
+      return entry;
+    },
+    /** The entry of a stored conversation the list has not been read for yet. */
+    known(id) {
+      let entry = byId(id);
+      if (entry === undefined) {
+        entry = entryOf({ id });
+        entries.push(entry);
+      }
+      return entry;
+    },
+    forget(entry) {
+      entries = entries.filter((item) => item !== entry);
+    },
+    async rename(entry, raw) {
+      const title = raw.replace(/\s+/g, ' ').trim().slice(0, 60);
+      if (entry.id === null || title === '' || title === entry.title) return true;
+      const old = entry.title;
+      entry.title = title;
+      entry.renamed = true;
+      const { status, body } = await calls.rename(entry.id, title);
+      if (status !== 200) {
+        entry.title = old;
+        entry.renamed = false;
+        return false;
+      }
+      if (typeof body?.title === 'string') entry.title = body.title;
+      return true;
+    },
+    /**
+     * Takes a conversation and its threads out of the menu at once and asks the server to delete them. `done` resolves
+     * to false when it did not, and they are then back. `undo` brings back all of it, resolving likewise.
+     */
+    remove(entry) {
+      const taken = [entry, ...under(entry)];
+      const mark = (removed) => {
+        for (const item of taken) item.removed = removed;
+      };
+      mark(true);
+      // A chat the server never named has nothing to delete there.
+      const done =
+        entry.id === null
+          ? Promise.resolve(true)
+          : calls.remove(entry.id).then(({ status }) => {
+              if (status !== 200) mark(false);
+              return status === 200;
+            });
+      return {
+        taken,
+        done,
+        async undo() {
+          mark(false);
+          if (!(await done) || entry.id === null) return true;
+          const { status } = await calls.restore(entry.id);
+          if (status !== 200) mark(true);
+          return status === 200;
+        },
+      };
+    },
+  };
+}

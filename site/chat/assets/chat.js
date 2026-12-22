@@ -5,11 +5,13 @@
 import { applyTheme, caller, centered, el, icon } from './common.js?v=591fdc922a10';
 import { hostOf, link, mount as mountTree, parseInline, readBlocks, takeSources, textOf } from './markdown.js?v=363430f8be31';
 import { DRAFT_KEY, MAX_MESSAGE_ID, MAX_QUOTE_CHARS, MAX_TEXT_CHARS, MIN_MESSAGE_ID, PAGE_ID, STARTED_KEY, markFromChat, sessionStore, takeFollowUp } from './handoff.js?v=3732c1d73aec';
-import { bubbleFiles, fileRecord, goesAlong, HEIC, paintProgress, refusalLine, refusalOf, splitStored, uploadLine, uploadRequest } from './files.js?v=52c59550b398';
+import { bubbleFiles, fileRecord, goesAlong, HEIC, paintProgress, refusalLine, refusalOf, splitStored, uploadLine } from './files.js?v=52c59550b398';
 import { longTexts } from './fold.js?v=ca1d6df7c2f4';
 import { attachMenu, trayDrawing } from './attach.js?v=91f564fd8068';
+import { chatCalls, conversationStore } from './conversations.js?v=000000000000';
+import { navigation } from './menu.js?v=000000000000';
 import { asksElsewhere, byAge, mergeRows, printed, watchChanges } from './sync.js?v=13618a238380';
-import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRequest, voiceRow } from './voice.js?v=be37fe3af920';
+import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=be37fe3af920';
 
 export { DRAFT_KEY, FOLLOWUP_KEY, FROM_CHAT_KEY, MAX_QUOTE_CHARS, STARTED_KEY, markFromChat, takeFollowUp } from './handoff.js?v=3732c1d73aec';
 export { icon } from './common.js?v=591fdc922a10';
@@ -19,11 +21,8 @@ export const AVATAR_SRC = '/app/assets/rais-avatar.png?v=5aefdc30220a';
 const DETAILS_PATH = '/app/details';
 const DETAILS_PARAM = 'details';
 const PAGE_SIZE = 50;
-const UNLOAD_LIMIT_MS = 5000;
 /** How long Telegram's sign-in serves the checks of an open chat: the 24 hours the server accepts, less room for a phone clock that is off. */
 const SIGN_IN_MS = (24 * 60 - 5) * 60 * 1000;
-/** How long a background call may take before it counts as failed: the server's proxy gives up after 20 s. */
-const CHECK_LIMIT_MS = 20000;
 const SUGGESTIONS = ['Remind my team about Friday', 'Who approves leave requests?', 'Draft the weekly report'];
 const GAP_MS = 6 * 60 * 60 * 1000;
 
@@ -181,7 +180,7 @@ const allFiles = ({ tray, rows }) => [...tray, ...rows.flatMap((row) => row.file
  * chosen pictures and recordings. `fits(text)` tells whether the composer can take a text back next to what was typed
  * since, `blank()` whether its field is empty.
  */
-export function createChat({ api, newId, now, urls = globalThis.URL, fits = () => true, blank = () => true, held = () => false }) {
+export function createChat({ api, newId, now, urls = globalThis.URL, fits = () => true, blank = () => true, held = () => false, fileKey }) {
   let state = {
     phase: 'loading',
     rows: [],
@@ -257,6 +256,7 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     set({ phase: 'loading', answering: false });
     const { status, body } = await api.history();
     if (status === 403) return set({ phase: 'blocked' });
+    if (isRemoved(status, body)) return set({ phase: 'removed' });
     if (status !== 200 || body === null || !Array.isArray(body.rows)) return set({ phase: 'failed' });
     const rows = body.rows.filter(isRow).map(rowFrom);
     mark = body.mark;
@@ -316,9 +316,10 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
   };
 
   /** Locks the chat on the server's refusal of a reader who lost access; says whether `status` was one. */
-  const locks = (status) => {
+  const locks = ({ status, body }) => {
     if (status === 403) set({ phase: 'blocked', pending: null });
-    return status === 403;
+    else if (isRemoved(status, body)) set({ phase: 'removed', pending: null });
+    return status === 403 || isRemoved(status, body);
   };
 
   /** Whether merging now would disturb the reader, or a call under way whose result the rows still lack. */
@@ -332,7 +333,7 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
   const sync = async () => {
     if (state.phase !== 'ready') return true;
     const check = await api.changes();
-    if (state.phase !== 'ready' || locks(check.status)) return true;
+    if (state.phase !== 'ready' || locks(check)) return true;
     if (check.status !== 200 || typeof check.body?.mark !== 'string') return false;
     if (busy()) return true;
     if (check.body.mark === mark) {
@@ -342,14 +343,17 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     }
     const { rows, reactions } = state;
     const { at, id } = rows.find((row) => row.local !== true) ?? { at: new Date(0).toISOString(), id: 0 };
-    const { status, body } = await api.news({ at, id });
-    if (state.phase !== 'ready' || locks(status)) return true;
+    const news = await api.news({ at, id });
+    const { status, body } = news;
+    if (state.phase !== 'ready' || locks(news)) return true;
     if (status !== 200 || !Array.isArray(body?.rows)) return false;
     if (state.rows === rows && state.reactions === reactions && !busy()) merge(body);
     return true;
   };
 
   let serial = 0;
+  /** Numbers the chips of chosen files; chats that share a page share the counter. */
+  const nextSerial = fileKey ?? (() => (serial += 1));
   /** Settles once the uploads of an earlier visit are cleared, so that clearing can never end one of this visit. */
   let cleared = Promise.resolve();
   const freeRoom = () => {
@@ -486,8 +490,7 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     const tray = [...state.tray];
     const started = [];
     for (const blob of chosen) {
-      serial += 1;
-      const file = fileRecord(blob, `f${serial}`, pasted);
+      const file = fileRecord(blob, `f${nextSerial()}`, pasted);
       // The server counts every file of the person that still waits for an answer.
       const held = [...tray.filter(goesAlong), ...sentFiles(), ...(state.failed === null ? [] : filesOn(state.failed.localId))];
       const refusal = refusalOf(file, held);
@@ -548,13 +551,13 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
       }
       ({ status, body } = result);
     }
+    if (isRemoved(status, body)) return set({ phase: 'removed', pending: null });
     if (files.length > 0 && body !== null && typeof body === 'object') {
       if (status === 410 && body.state === 'files_gone') return filesGone();
       // Refused with all of them together: nothing was stored, and they still wait.
       if (status === 422 && body.state === 'file_refused') {
         const pdfs = files.filter((file) => file.kind === 'pdf');
-        serial += 1;
-        const why = { key: `f${serial}`, kind: 'pdf', name: pdfs.length === 1 ? pdfs[0].name : 'These PDFs', size: 0, status: 'error', error: refusalLine(body, 0) };
+        const why = { key: `f${nextSerial()}`, kind: 'pdf', name: pdfs.length === 1 ? pdfs[0].name : 'These PDFs', size: 0, status: 'error', error: refusalLine(body, 0) };
         return withdraw({ back: [...files, why] });
       }
     }
@@ -653,8 +656,7 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
 
   /** A short line about the microphone or a recording, where refusals of files stand; one at a time. */
   const voiceChip = (name, error) => {
-    serial += 1;
-    return { key: `f${serial}`, kind: 'other', name, format: '', size: 0, status: 'error', error, voice: true };
+    return { key: `f${nextSerial()}`, kind: 'other', name, format: '', size: 0, status: 'error', error, voice: true };
   };
   const voiceNote = (line) => set({ tray: [...state.tray.filter((file) => file.voice !== true), voiceChip('Microphone', line)] });
   const clearVoiceNote = () => state.tray.some((file) => file.voice === true) && set({ tray: state.tray.filter((file) => file.voice !== true) });
@@ -858,6 +860,8 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     sync,
     loadOlder,
     send,
+    /** A line above the composer that passes by itself. */
+    notify: (text) => set({ note: { kind: 'info', text, passing: true } }),
     sendVoice,
     holdSend,
     detailsFirst,
@@ -902,6 +906,9 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     clearCopied: () => state.copied !== null && set({ copied: null }),
   };
 }
+
+/** A thread whose answer no longer opens to the reader. */
+const isRemoved = (status, body) => status === 410 && body !== null && typeof body === 'object' && body.state === 'removed';
 
 /** Whether the chat takes a question now: loaded, under the limit and not waiting for an answer. */
 const canSend = (state) => state.phase === 'ready' && !state.limit && state.pending === null && !state.sealing;
@@ -1318,6 +1325,9 @@ export function view(state, ctx) {
   if (state.phase === 'blocked') {
     className = 'msgs center';
     nodes = centered(icon('lock', 28), 'This chat isn’t available to you.');
+  } else if (state.phase === 'removed') {
+    className = 'msgs center';
+    nodes = centered(icon('lock', 28), 'Thread not available');
   } else if (state.phase === 'failed') {
     className = 'msgs center';
     nodes = centered(icon('alert', 28), 'Couldn’t load the chat', [el('button', { class: 'act', type: 'button', 'data-action': 'reload' }, icon('retry', 18), 'Try again')]);
@@ -1346,7 +1356,7 @@ export function view(state, ctx) {
     state.note === null ? null : { kind: state.note.kind, nodes: [icon(state.note.kind === 'ok' ? 'check' : 'alert', 16), el('span', null, state.note.text)] };
   return {
     thinking: thinks(state),
-    gate: state.phase === 'blocked',
+    gate: state.phase === 'blocked' || state.phase === 'removed',
     msgs: { className, nodes, busy: state.phase === 'loading' },
     note,
     reply: state.reply === null ? null : replyBar(state.reply),
@@ -1356,32 +1366,6 @@ export function view(state, ctx) {
 }
 
 // Browser
-
-function makeApi(initData) {
-  const call = caller(initData);
-  /** A call that counts as a network failure once it has taken `ms`. */
-  const within = async (ms, path, body) => {
-    const limit = new globalThis.AbortController();
-    const timer = window.setTimeout(() => limit.abort(), ms);
-    const reply = await call(path, body, limit.signal);
-    window.clearTimeout(timer);
-    return reply;
-  };
-  return {
-    history: (before) => call('/api/chat/history', before === undefined ? {} : { before }),
-    news: (from) => within(CHECK_LIMIT_MS, '/api/chat/history', { from }),
-    changes: () => within(CHECK_LIMIT_MS, '/api/chat/changes', {}),
-    send: (text, clientId, pageId, reply, files) => call('/api/chat/send', { text, clientId, ...(pageId === undefined ? {} : { pageId }), ...(reply === undefined ? {} : { reply }), ...(files === undefined ? {} : { files }) }),
-    // Uploads wait for an unload, so one that gets no answer ends as a network failure.
-    unload: (fileId) => within(UNLOAD_LIMIT_MS, '/api/chat/unload', fileId === undefined ? {} : { fileId }),
-    upload: uploadRequest(initData),
-    voice: voiceRequest(initData),
-    sendVoice: (clientId, pageId, reply) => call('/api/chat/send', { voice: true, clientId, ...(pageId === undefined ? {} : { pageId }), ...(reply === undefined ? {} : { reply }) }),
-    targets: () => call('/api/chat/targets', {}),
-    post: (answerId, targetChatId) => call('/api/chat/post', { answerId, targetChatId }),
-    react: (messageId, emoji) => call('/api/chat/react', { messageId, emoji }),
-  };
-}
 
 /**
  * Where /app goes when a group's link opened it: the details form for the start_param that asks for it, or the answer
@@ -1554,10 +1538,15 @@ function boot() {
     const selection = document.getSelection();
     return selection !== null && !selection.isCollapsed && msgs.contains(selection.anchorNode);
   };
-  const chat = createChat({ api: makeApi(webApp?.initData ?? ''), newId, now: () => new Date(), fits: (value) => joined(text, value) !== null, blank: () => text.value.trim() === '', held: () => hidden() || selecting() });
+  const calls = chatCalls(webApp?.initData ?? '');
+  const store = conversationStore(calls);
+  /** The conversation on screen, and the chat that holds it. */
+  let entry = store.main;
+  let chat = null;
+  let menu = null;
   // Without an auth_date the comparison is never true. Past it the chat stays readable, and the reader's next action locks it.
   const signedUntil = Number(webApp?.initDataUnsafe?.auth_date) * 1000 + SIGN_IN_MS;
-  const watch = watchChanges(chat.sync, () => hidden() || Date.now() >= signedUntil);
+  const watch = watchChanges(() => chat.sync(), () => hidden() || Date.now() >= signedUntil);
   const ctx = () => ({ now: new Date().toISOString(), locale: navigator.language, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone });
   /** The images a mounted tree may load: the avatar and the pictures the chat holds. */
   const sources = () => [AVATAR_SRC, ...allFiles(chat.state).flatMap((file) => (file.url === undefined ? [] : [file.url]))];
@@ -1581,7 +1570,6 @@ function boot() {
   let announced = 0;
   let restored = null;
   let formAsked = null;
-  let waitKept = null;
   let replyKey = null;
   let sheetOpen = false;
   let sheetEntering = false;
@@ -1711,6 +1699,8 @@ function boot() {
       chat.closePicker();
     },
   });
+  /** The chat a recording was made in, which is where it goes. */
+  let recordingFor = null;
   const player = voicePlayer({ root: msgs, voiceOf: (key) => chat.state.rows.find((row) => row.voice?.key === key)?.voice ?? null, blocked: () => recorder.running() });
   const recorder = voiceComposer({
     nodes: recNodes,
@@ -1730,8 +1720,11 @@ function boot() {
     announce: (line) => {
       announce.textContent = line;
     },
-    hold: () => chat.holdSend(),
-    deliver: (recording) => void chat.sendVoice(recording),
+    hold: () => {
+      recordingFor = chat;
+      chat.holdSend();
+    },
+    deliver: (recording) => void (recordingFor ?? chat).sendVoice(recording),
   });
   const folds = longTexts({
     msgs,
@@ -1883,10 +1876,10 @@ function boot() {
   };
 
   const loadChat = async () => {
-    await chat.load();
+    await store.main.chat.load();
     watch.start();
     if (followUp === null) return;
-    const waiting = await deliverFollowUp(chat, followUp, text);
+    const waiting = await deliverFollowUp(store.main.chat, followUp, text);
     followUp = waiting;
     if (waiting === null && chat.state.limit) {
       autosize();
@@ -2450,13 +2443,6 @@ function boot() {
       placePicker(panel);
     }
 
-    // A question waiting for its files is kept, so a reload before it is sent does not lose its text.
-    const waiting = state.pending?.uploading === true ? state.pending.clientId : null;
-    if (waiting !== waitKept) {
-      waitKept = waiting;
-      if (waiting === null) takeDraft(storage);
-      else keepDraft(storage, chat.unsent());
-    }
     if (state.draft !== null && state.draft !== restored) {
       restored = state.draft;
       restoreDraft(text, state.draft);
@@ -2469,7 +2455,7 @@ function boot() {
       formAsked = state.form;
       // The unsent text goes ahead of anything typed since; storage carries it over to the chat loaded after the form.
       if (state.form.text !== '') text.value = text.value.trim() === '' ? state.form.text : `${state.form.text}\n${text.value}`;
-      keepDraft(storage, { text: text.value, reply: chat.state.reply, pageId: chat.state.draftPage });
+      keepDraft(storage, { text: text.value, reply: chat.state.reply, pageId: chat.state.draftPage, ...whereOf(entry) });
       autosize();
       syncSend();
       location.assign(`${DETAILS_PATH}${location.hash}`);
@@ -2519,12 +2505,125 @@ function boot() {
 
     if (state.phase === 'ready' && state.hasMore && !state.olderBusy && !state.olderFailed && msgs.scrollHeight <= msgs.clientHeight) void chat.loadOlder();
   };
-  chat.subscribe(render);
-  chat.onUpload((type, value) => {
-    if (type === 'progress') paintProgress(root, value);
-    else if (type === 'start') announce.textContent = value.length === 1 ? `Uploading ${value[0].name}` : `Uploading ${value.length} files`;
-    else announce.textContent = 'Upload finished';
-  });
+  /** The conversation whose waiting question the one kept draft belongs to. */
+  let draftOwner = null;
+  const whereOf = (item) => (item.main ? {} : { conversation: item.id ?? 'new' });
+  /** A question waiting for its files is kept, so a reload before it is sent does not lose its text. */
+  const keepWaiting = (item) => {
+    const { pending } = item.chat.state;
+    const waiting = pending?.uploading === true ? pending.clientId : null;
+    if (waiting === (item.waiting ?? null)) return;
+    item.waiting = waiting;
+    if (waiting !== null) {
+      draftOwner = item;
+      keepDraft(storage, { ...item.chat.unsent(), ...whereOf(item) });
+    } else if (draftOwner === item) takeDraft(storage);
+  };
+  const refreshList = () => void store.refresh((item) => item === entry).then(() => menu?.draw());
+  /** Notes when a conversation was last written to, and marks one answered while it is not on screen. */
+  const stamp = (item, state) => {
+    if (state.pending !== null && state.pending.clientId !== item.asked) {
+      item.asked = state.pending.clientId;
+      item.at = new Date().toISOString();
+    }
+    if (state.answered <= item.answered) return;
+    item.answered = state.answered;
+    item.at = new Date().toISOString();
+    if (item === entry) return;
+    item.unread = true;
+    refreshList();
+  };
+  let fileKeys = 0;
+  const chatFor = (item) => {
+    // A chat that is not on screen has its typed text kept on its entry.
+    const field = () => (item === entry ? text : { value: item.draft });
+    const seed = () => ({ limit: store.main.chat.state.limit, details: store.main.chat.state.details });
+    const made = createChat({ api: calls.forEntry(item, seed), newId, now: () => new Date(), fits: (value) => joined(field(), value) !== null, blank: () => field().value.trim() === '', held: () => hidden() || selecting(), fileKey: () => (fileKeys += 1) });
+    item.chat = made;
+    made.subscribe((state) => {
+      keepWaiting(item);
+      stamp(item, state);
+      if (item === entry) render(state);
+      menu?.draw();
+    });
+    made.onUpload((type, value) => {
+      if (item !== entry) return;
+      if (type === 'progress') paintProgress(root, value);
+      else if (type === 'start') announce.textContent = value.length === 1 ? `Uploading ${value[0].name}` : `Uploading ${value.length} files`;
+      else announce.textContent = 'Upload finished';
+    });
+    return made;
+  };
+  chat = chatFor(entry);
+
+  /** A new chat nothing was ever said in. */
+  const isBlank = (item) => !item.main && item.id === null && item.chat.state.rows.length === 0 && !item.chat.state.sealing;
+  /** Puts away what belongs to the conversation on screen: what is open over it, its typed text and its place. */
+  const leaveConversation = () => {
+    if (recorder.active()) recorder.cancel();
+    player.stop();
+    plusMenu.close();
+    document.getSelection()?.removeAllRanges();
+    clearSelPop();
+    finishReveal();
+    window.cancelAnimationFrame(scrollAnim);
+    scrollAnim = 0;
+    chat.closeSheet();
+    chat.closeMenu();
+    chat.closePicker();
+    chat.clearHighlight();
+    chat.clearNote();
+    entry.draft = text.value;
+    entry.scroll = nearEnd() ? null : msgs.scrollTop;
+    entry.restored = restored;
+    // An unused new chat leaves no trace.
+    if (!isBlank(entry)) return;
+    for (const file of chat.state.tray) chat.removeFile(file.key);
+    store.forget(entry);
+  };
+
+  const show = (next) => {
+    if (next === entry) return Promise.resolve();
+    leaveConversation();
+    entry = next;
+    const made = next.chat === null;
+    chat = made ? chatFor(next) : next.chat;
+    next.unread = false;
+    // Everything the last draw remembers belongs to the chat that left.
+    drawn = null;
+    baseline = true;
+    seen = new Set();
+    prevRows = [];
+    prevCopied = null;
+    announced = chat.state.answered;
+    restored = next.restored;
+    replyKey = undefined;
+    hlScrolled = null;
+    opener = null;
+    unread = false;
+    syncSlow(false);
+    text.value = next.draft;
+    render(chat.state);
+    autosize();
+    syncSend();
+    msgs.scrollTop = next.scroll ?? msgs.scrollHeight;
+    syncEnd();
+    fadeStamps();
+    menu?.draw();
+    msgs.animate?.([{ opacity: 0 }, { opacity: 1 }], { duration: reduced() ? 120 : 160, easing: 'linear' });
+    if (made || chat.state.phase === 'failed') return chat.load();
+    watch.check();
+    return Promise.resolve();
+  };
+  /** An empty chat with its suggestions; the one already open is used again while nothing was said in it. */
+  const fresh = () => {
+    if (isBlank(entry)) return text.focus({ preventScroll: true });
+    void show(store.fresh(new Date().toISOString())).then(() => text.focus({ preventScroll: true }));
+  };
+  // A thread opens as a chat under its title until it has a view of its own; that view starts here.
+  const showThread = (item) => void show(item);
+  menu = navigation({ root, store, webApp, avatar: AVATAR_SRC, ctx, reduced, current: () => entry, show: (item) => void show(item), showThread, fresh, notify: (line) => chat.notify(line), opened: refreshList });
+  menu?.draw();
 
   // Files arrive from the menu's pickers, a paste or a drop.
   composer.addEventListener('change', (event) => {
@@ -2830,7 +2929,10 @@ function boot() {
   });
 
   const kept = takeDraft(storage);
+  const loaded = loadChat();
   if (kept !== null) {
+    // The draft goes back to the conversation it was typed in; a follow-up from an answer page keeps the main chat.
+    if (typeof kept.conversation === 'string' && followUp === null) void show(kept.conversation === 'new' ? store.fresh(new Date().toISOString()) : store.known(kept.conversation));
     text.value = kept.text;
     chat.keep(kept);
     autosize();
@@ -2850,8 +2952,11 @@ function boot() {
   webApp?.onEvent?.('activated', watch.check);
   for (const type of ['pointerdown', 'keydown']) document.addEventListener(type, watch.touch);
 
-  void loadChat();
-  chat.freeRoom();
+  // The list says which conversations have news, so it is read on the way in and on every way back.
+  void loaded.then(refreshList);
+  document.addEventListener('visibilitychange', () => !hidden() && refreshList());
+  webApp?.onEvent?.('activated', refreshList);
+  store.main.chat.freeRoom();
 }
 
 if (typeof document !== 'undefined' && document.getElementById('root') !== null) boot();
