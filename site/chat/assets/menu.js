@@ -36,9 +36,9 @@ const glyph = (name, size, width) => mount(document, icon(name, size, width));
  */
 export function navigation({ root, store, avatar, ctx, reduced, current, show, showThread, back, home, fresh, notify, opened, reread, listChanged, say, holdPage, syncBack }) {
   const byId = (id) => document.getElementById(id);
-  const parts = { menubtn: byId('menubtn'), who: byId('who'), chattl: byId('chattl'), newchat: byId('newchat'), thdots: byId('thdots'), renok: byId('renok'), scrim: byId('navscrim'), drawer: byId('drawer'), popslot: byId('navpop'), toastslot: byId('toastw'), stage: byId('stage'), composer: byId('composer'), text: byId('text') };
+  const parts = { menubtn: byId('menubtn'), who: byId('who'), chattl: byId('chattl'), newchat: byId('newchat'), thdots: byId('thdots'), renok: byId('renok'), scrim: byId('navscrim'), drawer: byId('drawer'), popslot: byId('navpop'), toastslot: byId('toastw'), composer: byId('composer'), text: byId('text') };
   if (Object.values(parts).includes(null)) return null;
-  const { menubtn, who, chattl, newchat, thdots, renok, scrim, drawer, popslot, toastslot, stage, composer, text } = parts;
+  const { menubtn, who, chattl, newchat, thdots, renok, scrim, drawer, popslot, toastslot, composer, text } = parts;
 
   let open = false;
   /** Counts the openings and closings: a close that another one followed hides nothing. */
@@ -748,7 +748,11 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
         focus(items[next]);
         return;
       }
-      if (event.key === 'Tab' && pop !== null) closePop(true);
+      if (event.key === 'Tab' && pop !== null) {
+        closePop(true);
+        // The key goes on from the button the popover was opened at, not to the menu's next stop.
+        event.stopImmediatePropagation();
+      }
     },
     true,
   );

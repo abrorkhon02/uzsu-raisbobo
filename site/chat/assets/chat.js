@@ -11,7 +11,7 @@ import { attachMenu, trayDrawing } from './attach.js?v=a1d3bd677980';
 import { chatCalls, conversationStore } from './conversations.js?v=d76c6421c434';
 import { threadViews } from './thread.js?v=ef0c996c9085';
 import { announcer, backSteps, pageHold } from './layers.js?v=0c31afa6e647';
-import { DELETE_FAILED, navigation } from './menu.js?v=441a147bf8a5';
+import { DELETE_FAILED, navigation } from './menu.js?v=95c9119e4184';
 import { asksElsewhere, byAge, mergeRows, printed, watchChanges } from './sync.js?v=614a4d6f7f8a';
 import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=a9c07502c854';
 

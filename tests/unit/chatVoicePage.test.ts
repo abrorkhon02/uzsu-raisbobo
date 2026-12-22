@@ -579,16 +579,16 @@ function pageEvents(): (type: string, extra?: Record<string, unknown>) => Promis
 }
 
 describe('voice messages: keys', () => {
-  it('cancels a recording on Escape', async () => {
+  it('lets a recording go on when Escape is pressed', async () => {
     const page = await open();
     await record(page);
 
     await press(page, page.doc.body, 'Escape');
 
-    expect([recording(page), tracks[0]!.stopped, FakeXhr.sent.length]).toEqual([false, true, 0]);
+    expect([recording(page), tracks[0]!.stopped, FakeXhr.sent.length]).toEqual([true, false, 0]);
   });
 
-  it('closes an open menu on Escape first, and cancels the recording only on the next', async () => {
+  it('closes an open menu on Escape, and the recording goes on through that press and the next', async () => {
     const page = await open();
     await record(page);
     await page.click(page.find('[data-action="more"]', list(page)));
@@ -599,7 +599,7 @@ describe('voice messages: keys', () => {
     const first = [menu(), recording(page)];
     await press(page, page.doc.body, 'Escape');
 
-    expect([opened, first, recording(page)]).toEqual([1, [0, true], false]);
+    expect([opened, first, recording(page)]).toEqual([1, [0, true], true]);
   });
 
   it('seeks by two seconds with the arrow keys', async () => {

@@ -623,9 +623,8 @@ describe('chat screen: post to chat sheet', () => {
 
     await chat.post();
     const sheet = view(chat.state, CTX).sheet ?? [];
-    const alerts = allElements(sheet).filter((node) => node.attrs?.role === 'alert');
 
-    expect(alerts.map(textIn)).toEqual(['You can’t post this answer there.']);
+    expect(withClass(sheet, 'sh-msg').map(textIn)).toEqual(['You can’t post this answer there.']);
     expect(textIn({ tag: 'div', children: sheet })).not.toContain('Try again');
     expect(chat.state.sheet?.busy).toBe(false);
   });
