@@ -100,6 +100,7 @@ async function main(): Promise<void> {
   };
   const brief = createBriefBuilder({
     linear,
+    people,
     github,
     repos: env.GITHUB_REPOS ?? [],
     health: createHealthChecker({ urls: env.HEALTH_URLS, files: env.HEALTH_FILES }),
@@ -364,7 +365,7 @@ async function main(): Promise<void> {
             calendar: calendarConfig.on ? app.calendar : null,
             ...(pagesOn
               ? {
-                  pages: { store, access: app.access, reads: app.answerDeps.memory, ...(app.answerDeps.memberVisible === undefined ? {} : { memberVisible: app.answerDeps.memberVisible }), botToken: env.BOT_TOKEN },
+                  pages: { store, access: app.access, reads: app.answerDeps.memory, ...(app.answerDeps.memberPage === undefined ? {} : { memberPage: app.answerDeps.memberPage }), botToken: env.BOT_TOKEN },
                   chat: { answer: { ...app.answerDeps, botUsername: () => app.bot.botInfo.username }, delivery: app.delivery, botToken: env.BOT_TOKEN },
                 }
               : {}),

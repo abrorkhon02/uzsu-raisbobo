@@ -447,6 +447,28 @@ describe('a transcript waiting for its send', () => {
     expect(started.h.model.requests).toHaveLength(1);
   });
 
+  it('hands no words back when the turn set a reminder before the model failed', async () => {
+    const started = await start(stt().transcribe);
+    started.h.model.script(tool('set_reminder', { text: 'Receipts', due: '2026-11-13T09:00:00+01:00', target: 'me' }), new Error('overloaded'));
+    await speak(started, MEMBER);
+
+    const sent = await send(started, MEMBER);
+
+    expect(answerOf(sent)).toBe('Already done: your private reminder for 13 Nov 2026, 09:00 Berlin is set.\n⚠️ The rest did not work, and it is my fault.');
+    expect(JSON.parse(sent.body)).not.toHaveProperty('wordsKept');
+  });
+
+  it('hands no words back when the turn posted a card before the model failed', async () => {
+    const started = await start(stt().transcribe);
+    started.h.model.script(tool('create_issue', { team: 'OPS', title: 'Order badges' }), new Error('overloaded'));
+    await speak(started, EXEC);
+
+    const sent = await send(started, EXEC);
+
+    expect(answerOf(sent)).toBe('⚠️ The rest did not work, and it is my fault.');
+    expect(JSON.parse(sent.body)).not.toHaveProperty('wordsKept');
+  });
+
   it('hands no words back for a spoken question that was answered', async () => {
     const started = await start(stt().transcribe);
     started.h.model.script(text('In the cellar.'));
@@ -801,5 +823,24 @@ describe('what stays of a recording', () => {
     ]);
     const all = started.h.logs.join('');
     expect(['ladder', 'client-000', signed(started.h, MEMBER)].filter((secret) => all.includes(secret))).toEqual([]);
+  });
+});
+
+describe('a spoken question whose turn posted a card and then met a refused tool', () => {
+  it('does not offer the words to be sent again', async () => {
+    const started = await start(stt({ text: 'create the two tasks and open the file', seconds: 3 }).transcribe);
+    await speak(started, EXEC);
+    const steps = [{ action: 'create', team: 'OPS', title: 'Order badges' }, { action: 'create', team: 'OPS', title: 'Order lanyards', assignee: 'Zorro Nobody' }];
+    started.h.model.script(tool('linear_batch', { steps }), tool('open_chat_file', { ref: '1:1' }));
+
+    const res = await send(started, EXEC);
+
+    const body = JSON.parse(res.body) as { answer: { markdown: string }; wordsKept?: boolean };
+    expect([res.status, body.answer.markdown, body.wordsKept]).toEqual([
+      200,
+      'Not done: step 2 (create "Order lanyards"): no person "Zorro Nobody"\n📎 I open files from chats only in our private chat on Telegram.',
+      undefined,
+    ]);
+    expect(started.h.tg.cardsIn(EXEC)).toHaveLength(1);
   });
 });

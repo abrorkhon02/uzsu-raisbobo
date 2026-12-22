@@ -69,7 +69,7 @@ async function world(options: { sources?: ('DE' | 'UK')[]; register?: AccessRegi
 
 /** Amina asks in a private chat and the model calls one tool; returns that tool's result. */
 async function ask(h: Harness, name: string, input: unknown) {
-  h.model.script(tool(name, input), text('The card is waiting.'));
+  h.model.script(tool(name, input), text('Nothing to add.'));
   await h.send(privateText(TG.amina, 'please change Notion'));
   return h.model.toolResults(h.model.requests.length - 1)[0]!;
 }
@@ -186,15 +186,30 @@ describe('notion_append', () => {
     expect(uk.writes).toEqual([]);
   });
 
-  it('tells the next question that the pressed card added the text', async () => {
-    const { h } = await world();
-    await ask(h, 'notion_append', { page: 'page-de', text: 'Bring water.' });
+  it('gives the next question the line the card added to a long page', async () => {
+    const { h, de } = await world();
+    await ask(h, 'notion_append', { page: 'page-de', text: 'Bring paper cups.' });
+    // What Notion returns for the page once the line is in it.
+    de.texts.set('page-de', `The spring event is on 20 March. Order food for the sign-ups.\n${'Two people stand at the door.\n'.repeat(30)}Bring paper cups.`);
     await h.press(TG.amina, lastCard(h), DO_IT);
 
     h.model.script(text('ok'));
+    await h.send(privateText(TG.amina, 'what food for the spring event sign-ups, and cups?'));
+    const looked = JSON.parse((h.model.requests.at(-1)!.messages[0]!.content as { type: string; text?: string }[])
+      .find((block) => block.text?.startsWith('UzSU pages that may answer'))!.text!.split('\n').at(-1)!) as { results: { excerpt: string }[] };
+    expect(looked.results[0]!.excerpt.endsWith('\n…\nBring paper cups.')).toBe(true);
+  });
+
+  it('tells the next question that the pressed card ran and what it added', async () => {
+    const { h } = await world();
+    await ask(h, 'notion_append', { page: 'page-de', text: 'Bring water.' });
+    const card = lastCard(h);
+    await h.press(TG.amina, card, DO_IT);
+    expect(h.tg.message(card.chatId, card.messageId).text).toBe('Added text to Notion page "Spring event".');
+
+    h.model.script(text('ok'));
     await h.send(privateText(TG.amina, 'is it on the page now?'));
-    const cards = contextOf(h.model.requests.at(-1)!).recent.filter((line) => line.includes('[card'));
-    expect(cards).toEqual([chatLine('RaisBobo (bot)', '[card, done] Added text to Notion page "Spring event".')]);
+    expect(contextOf(h.model.requests.at(-1)!).recent.join('\n')).toContain(`${chatLine('RaisBobo (bot)', '[card, done] Added text to Notion page "Spring event".')}\n  The text added: Bring water.`);
   });
 
   it('appends to a UK page with the UK client only', async () => {

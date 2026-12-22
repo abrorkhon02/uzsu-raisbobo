@@ -5,8 +5,6 @@ export interface BriefIssueLine {
   identifier: string;
   /** Cut to 60 characters. */
   title: string;
-  /** First name, or "nobody". */
-  assignee: string;
   /** Days past the due date; only overdue lines carry it. */
   daysLate?: number;
   /** Whole days since the issue last changed; only stuck lines carry it. */
@@ -31,7 +29,15 @@ export interface BriefTeamGroup {
   more: number;
 }
 
-/** The open-issue counts of one country; only present when both countries have open issues. */
+/** One Linear workspace as seen for the recipient of a brief. */
+export interface BriefWorkspace {
+  /** Null when the workspace label names no country. */
+  country: BriefCountry | null;
+  /** False when the recipient has no Linear user there. */
+  matched: boolean;
+}
+
+/** The counts of one country, over the recipient's open issues. */
 export interface BriefCountrySummary {
   country: BriefCountry;
   overdueCount: number;
@@ -50,8 +56,10 @@ export interface BriefLinearSection {
   stuckCount: number;
   /** The workspace page in Linear; null when no issue was read. */
   url: string | null;
-  /** One entry per country, only when every open issue has a known country and both countries have issues; otherwise empty. */
+  /** One entry per country with issues of the recipient; empty when any issue has no known country. */
   countries: BriefCountrySummary[];
+  /** The workspaces the recipient was looked up in. */
+  workspaces: readonly BriefWorkspace[];
 }
 
 /** One repository of the GitHub section. */
@@ -125,6 +133,6 @@ export interface BriefResult {
 
 /** Builds the brief text on demand. */
 export interface BriefProvider {
-  /** The brief of one recipient: the MAIL section is theirs, the rest is shared. */
+  /** The brief of one recipient: the Linear and MAIL sections are theirs, the rest is shared. */
   build(recipientId: number): Promise<BriefResult>;
 }

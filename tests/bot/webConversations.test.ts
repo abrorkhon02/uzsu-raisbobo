@@ -7,7 +7,7 @@ import { text, tool } from '../helpers/fakeModel';
 import { GROUP_ID, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
 import type { MemoryStore } from '../helpers/memoryStore';
 import { privateText } from '../helpers/telegram';
-import { MEMBERS, AMINA, BEK, MEMBER, TRIP, BOAT, BEKS, GONE, UNKNOWN, PAGE_ID, DAY, MAIN_ROW, TRIP_ROW, BOAT_ROW, REFUSED, REMOVED, BUSY, failLookups, register, start, outcome, call, ask, type Answered, answered, started, textsIn, raw, uploaded, speak, heard, exchange, seed, remove, conversations, conversation, page, given, slow, open, long } from '../helpers/webConversations';
+import { MEMBERS, AMINA, BEK, MEMBER, TRIP, BOAT, BEKS, GONE, UNKNOWN, PAGE_ID, DAY, MAIN_ROW, TRIP_ROW, BOAT_ROW, REFUSED, REMOVED, BUSY, CROWDED, failLookups, register, start, outcome, call, ask, type Answered, answered, started, textsIn, raw, uploaded, speak, heard, exchange, seed, remove, chat, conversations, conversation, page, given, slow, open, long } from '../helpers/webConversations';
 
 // The separate conversations of the web chat, over its HTTP routes: which one a call reaches, how one is started, what a
 // thread reads, and two of them at once.
@@ -268,21 +268,29 @@ describe('a new chat', () => {
 
     it('failed after its question was stored', async () => {
       const s = await start();
-      s.h.model.script(text('Two events, then.'));
-      // The first id is the question's, the second the answer's.
-      s.h.onStore('allocateChatMessageId', (n) => {
-        if (n === 2) throw new Error('store unavailable');
-      });
+      const failsAfterTheModel = () => {
+        // The bot's name is read while the answer is made ready to be stored.
+        vi.spyOn(s.h.app.bot, 'botInfo', 'get').mockImplementationOnce(() => {
+          throw new Error('store unavailable');
+        });
+        return text('Two events, then.');
+      };
+      s.h.model.script(failsAfterTheModel);
       expect((await ask(s, 'plan January', { new: 'chat' })).status).toBe(500);
+      expect(s.h.model.requests).toHaveLength(1);
       expect(await conversations(s.h)).toBe(0);
     });
 
     it('failed, and is still being answered until it is taken back', async () => {
       const s = await start();
-      s.h.model.script(text('Two events, then.'));
-      s.h.onStore('allocateChatMessageId', (n) => {
-        if (n === 2) throw new Error('store unavailable');
-      });
+      const failsAfterTheModel = () => {
+        // The bot's name is read while the answer is made ready to be stored.
+        vi.spyOn(s.h.app.bot, 'botInfo', 'get').mockImplementationOnce(() => {
+          throw new Error('store unavailable');
+        });
+        return text('Two events, then.');
+      };
+      s.h.model.script(failsAfterTheModel);
       let state: unknown;
       s.h.onStore('discardEmptyConversation', async () => {
         const [left] = await s.h.rawStore.listConversations(AMINA, 10);
@@ -473,7 +481,7 @@ describe('two questions of one person at once', () => {
       const s = await start({ register: four });
       const { sent, finish } = await three(s);
       const fourth = (): Promise<Raw> => ask(s, 'and this?', { new: 'chat', clientId: 'client-0004' }, MEMBER);
-      expect(outcome(await fourth())).toEqual(BUSY);
+      expect(outcome(await fourth())).toEqual(CROWDED);
       expect(s.h.model.requests).toHaveLength(3);
       expect(await conversations(s.h)).toBe(2);
       finish();
@@ -487,7 +495,7 @@ describe('two questions of one person at once', () => {
       const { sent, finish } = await three(s);
       const waits = ask(s, 'and this?', { clientId: 'client-0004' }, MEMBER);
       // Sent after it and refused: the one before has passed the same check while all three were still running.
-      expect(outcome(await ask(s, 'and that?', { new: 'chat', clientId: 'client-0005' }, MEMBER))).toEqual(BUSY);
+      expect(outcome(await ask(s, 'and that?', { new: 'chat', clientId: 'client-0005' }, MEMBER))).toEqual(CROWDED);
       finish();
       await Promise.all(sent);
       expect(answered(await waits).answer?.markdown).toBe('Fourth.');
@@ -509,7 +517,7 @@ describe('two questions of one person at once', () => {
       s.h.model.script(step, step, step);
       const sent = [{ conversation: BOAT }, { new: 'chat' }, { new: 'chat' }].map((body, index) => ask(s, `question ${index}`, { ...body, clientId: `running-${index}` }));
       await vi.waitFor(() => expect(s.h.model.requests).toHaveLength(3));
-      expect(outcome(await speak(s, { 'x-conversation': TRIP }))).toEqual(BUSY);
+      expect(outcome(await speak(s, { 'x-conversation': TRIP }))).toEqual(CROWDED);
       expect(transcribe).not.toHaveBeenCalled();
       finish();
       await Promise.all(sent);
@@ -523,7 +531,7 @@ describe('two questions of one person at once', () => {
       const telegram = s.h.send(privateText(TG.amina, 'and here?'));
       const sent = [TRIP, BOAT].map((id) => ask(s, 'how?', { conversation: id, clientId: `running-${id.slice(0, 4)}` }));
       await vi.waitFor(() => expect(s.h.model.requests).toHaveLength(3));
-      expect(outcome(await ask(s, 'and this?', { new: 'chat' }))).toEqual(BUSY);
+      expect(outcome(await ask(s, 'and this?', { new: 'chat' }))).toEqual(CROWDED);
       finish();
       await Promise.all([telegram, ...sent]);
     });
@@ -539,6 +547,7 @@ describe('two questions of one person at once', () => {
 });
 
 describe('a thread from a full answer', () => {
+  const UNDER_BOAT = '55555555-5555-4555-8555-555555555555';
   const thread = (s: Started, question = 'who at night?', body: object = {}) => started(s, question, { new: 'thread', pageId: PAGE_ID, ...body });
 
   it('is titled with the question of its page, cut as a chat title is, and keeps it when its first question goes', async () => {
@@ -550,6 +559,31 @@ describe('a thread from a full answer', () => {
     answered(await ask(s, 'and by day?', { conversation: made!.id, clientId: 'client-0002' }));
     expect((await call(s, 'remove', { conversation: made!.id, message: question.id })).status).toBe(200);
     expect((await conversation(s.h, made!.id)).title).toBe('Please tell me who runs the lighthouse on the north pier');
+  });
+
+  it.each([
+    ['in the main chat', null, {}],
+    ['in another chat', BOAT, {}],
+    ['in a thread of another chat', UNDER_BOAT, {}],
+    ['in a group', null, { chatId: MEMBERS, askerId: BEK, posted: true }],
+  ] as [string, string | null, Partial<AnswerPage>][])('is refused in a chat that names a page made %s, before the model is asked and a request is taken', async (_name, madeIn, over) => {
+    const s = await start();
+    await chat(s.h, TRIP, MEMBER, 'Harbour trip');
+    await chat(s.h, BOAT, MEMBER, 'Boat hire');
+    await exchange(s.h, BOAT, BOAT_ROW, 'ferry boat', MEMBER, { rank: 'member' });
+    await s.h.rawStore.createConversation({ id: UNDER_BOAT, userId: MEMBER, kind: 'thread', title: 'Keepers', originPageId: null, originMessageId: BOAT_ROW + 1, parentConversationId: BOAT, createdAt: s.h.now.value });
+    await s.h.rawStore.createAnswerPage(page(s.h, { chatId: MEMBER, askerId: MEMBER, requiredTier: 'member', ...(madeIn === null ? {} : { conversationId: madeIn }), ...over }));
+    if (over.chatId === undefined) await exchange(s.h, madeIn, 900_011, 'keeper', MEMBER, { rank: 'member', pageId: PAGE_ID });
+    s.h.model.repeat(text('Nilufar.'));
+    const naming = (conversation: string, clientId: string) => ask(s, 'who at night?', { new: 'thread', pageId: PAGE_ID, conversation, clientId }, MEMBER);
+
+    expect([outcome(await naming(TRIP, 'client-0001')), outcome(await naming(TRIP, 'client-0002'))]).toEqual([REFUSED, REFUSED]);
+
+    expect([s.h.model.requests.length, await conversations(s.h)]).toEqual([0, 3]);
+    // The same page without a chat named is answered, with the first of the two requests of the day.
+    expect(answered(await ask(s, 'who at night?', { new: 'thread', pageId: PAGE_ID, clientId: 'client-0003' }, MEMBER)).answer?.markdown).toBe('Nilufar.');
+    expect(answered(await ask(s, 'and by day?', { clientId: 'client-0004' }, MEMBER)).answer?.markdown).toBe('Nilufar.');
+    expect(answered(await ask(s, 'and at noon?', { clientId: 'client-0005' }, MEMBER)).notice).toBe('limit');
   });
 
   it('from a short answer is titled with the question that answer replied to', async () => {
@@ -600,7 +634,7 @@ describe('a thread from a full answer', () => {
   it('knows the answer and the chat it came from', async () => {
     const s = await start();
     await seed(s.h);
-    await s.h.rawStore.createAnswerPage(page(s.h));
+    await s.h.rawStore.createAnswerPage(page(s.h, { conversationId: TRIP }));
     await exchange(s.h, TRIP, 900_011, 'keeper', AMINA, { pageId: PAGE_ID });
     s.h.model.script(text('Nilufar.'));
     const { id } = await thread(s, 'who at night?', { conversation: TRIP, messageId: 900_012 });
@@ -1118,12 +1152,28 @@ describe('a conversation deleted while its question is answered', () => {
     expect((await s.h.app.answerDeps.memory.dmHistory(AMINA, TRIP, 'exec')).map((row) => row.text)).toEqual(['ferry trip question', 'ferry trip answer']);
   });
 
+  it('writes no answer row for a turn that had already set a reminder', async () => {
+    const s = await start();
+    await seed(s.h);
+    s.h.model.script(tool('set_reminder', { text: 'Receipts', due: '2026-11-13T09:00:00+01:00', target: 'me' }), async () => {
+      await s.h.rawStore.deleteConversation(AMINA, TRIP, s.h.now.value);
+      return text('never kept');
+    });
+
+    expect(outcome(await ask(s, 'remind me on Friday', { conversation: TRIP }))).toEqual(REFUSED);
+
+    expect((await s.h.rawStore.listActiveChatReminders({ createdBy: AMINA })).map((row) => row.text)).toEqual(['Receipts']);
+    // Brought back, the conversation shows everything that was written to it.
+    expect(outcome(await call(s, 'restore', { conversation: TRIP }))).toEqual([200, { state: 'restored' }]);
+    expect(await textsIn(s, TRIP)).toEqual(['ferry trip question', 'ferry trip answer', 'remind me on Friday']);
+  });
+
   it('neither stores nor returns an answer that was ready just before', async () => {
     const s = await start();
     await seed(s.h);
     s.h.model.script(text('never kept'));
-    // The first id is the question's, the second the answer's.
-    s.h.onStore('allocateChatMessageId', async (n) => {
+    // The first row is the question's, the second the answer's.
+    s.h.onStore('recordChatMessage', async (n) => {
       if (n === 2) await remove(s.h, TRIP);
     });
     expect(outcome(await ask(s, 'when?', { conversation: TRIP }))).toEqual(REFUSED);

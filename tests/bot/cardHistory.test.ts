@@ -30,7 +30,7 @@ async function nextHistory(who = TG.amina): Promise<string> {
 const HALL = 'Book the hall for the winter meetup (https://linear.app/example/issue/OPS-12) OPS-12';
 const question = chatLine('Amina', 'move OPS-12 to the 30th');
 /** The pending card as the context holds it on its own line. */
-const pendingLine = chatLine('RaisBobo (bot)', `[card, waiting] Move due date to 30 Nov\n\n${HALL}`);
+const pendingLine = chatLine('RaisBobo (bot)', `[card, waiting] Move due date to 30 Nov\n  \n  ${HALL}`);
 /** A resolved card shows only its one-line result. */
 const resolvedLine = (state: string, result: string): string => chatLine('RaisBobo (bot)', `[card, ${state}] ${result}`);
 
@@ -50,6 +50,20 @@ describe('card outcomes in the conversation history', () => {
 
     expect(h.tg.textsTo(TG.amina.id)).not.toContain('Card is up.');
     expect(await nextHistory()).toBe(`${question}\n${pendingLine}`);
+  });
+
+  it('marks a card found by a search of the memory with what became of it', async () => {
+    /** The tool result of the search, as the model got it. */
+    const found = (): string => JSON.stringify(h.model.requests.at(-1)!.messages.at(-1)!.content);
+    const card = await propose();
+    h.model.script(tool('search_chat_memory', { query: 'winter meetup due date' }), text('ok'));
+    await h.send(privateText(TG.amina, 'find the winter meetup'));
+    expect(found()).toContain('[card, waiting] Move due date to 30 Nov');
+
+    await h.press(TG.amina, card, '✅ Do it');
+    h.model.script(tool('search_chat_memory', { query: 'OPS-12 moved' }), text('ok'));
+    await h.send(privateText(TG.amina, 'was it moved'));
+    expect(found()).toContain('[card, done] Due date of OPS-12 moved to 30 Nov.');
   });
 
   it('records a cancelled card', async () => {

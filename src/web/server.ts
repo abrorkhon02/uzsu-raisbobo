@@ -6,7 +6,7 @@ import { CALLBACK_PATH, START_PATH } from '../calendar/config';
 import { SCOPE_EVENTS, SCOPE_MEET_SETTINGS } from '../calendar/google';
 import type { CalendarService, CallbackOutcome } from '../calendar/service';
 import type { Access } from '../access';
-import { shownSources } from '../format/sources';
+import { shownSources, type MemberPage } from '../format/sources';
 import { logError, type Logger } from '../logger';
 import { isPageId, pageEnd } from '../pages/answerPages';
 import { verifyInitData } from '../pages/initData';
@@ -44,12 +44,12 @@ type Route = 'home' | 'privacy' | 'start' | 'callback' | 'page' | 'pageApi' | 'p
 
 /** What the answer page routes need; without it they answer 404. */
 export interface PagesDeps {
-  store: Pick<Store, 'getAnswerPage' | 'getAnswerPageTombstone' | 'answerPageSources'>;
+  store: Pick<Store, 'getAnswerPage' | 'getAnswerPageTombstone' | 'answerPageSources' | 'answerPageChat'>;
   access: Access;
   /** The check of the chats a page was drawn from; without it no such page opens. */
   reads?: PageReads;
-  /** Whether members may read a Notion page now; without it only an exec sees a page's Notion sources. */
-  memberVisible?: (pageId: string) => boolean;
+  /** The Notion pages members may read now; without it only an exec sees a page's Notion sources. */
+  memberPage?: MemberPage;
   botToken: string;
   /** The clock for sign-in age and the rate limit; defaults to the system clock. */
   now?: () => Date;
@@ -234,20 +234,27 @@ async function pageApiReply(id: string, request: IncomingMessage, pages: PagesDe
     removeAt: removedAt.toISOString(),
     markdown: page.markdown,
     ...(await pageSources(pages, user.userId, page)),
+    ...(await pageChat(pages, user.userId, page)),
   });
 }
 
+/** The reader's own separate chat that holds the answer of an open page, where the way back from its thread leads. A failed read costs only that. */
+async function pageChat({ store }: PagesDeps, userId: number, page: AnswerPage): Promise<{ conversation?: string }> {
+  const id = await store.answerPageChat(userId, page.id).catch(() => null);
+  return id === null ? {} : { conversation: id };
+}
+
 /**
- * The sources of an open page for this reader, judged now by the rule of the chat's source row. A summary and a page
- * posted to a group list none, and a failed read costs the sources, never the page.
+ * The sources of an open page for this reader, judged now by the rule of the chat's source row. A summary lists none, a
+ * page posted to a group the same to every reader, those members may read, and a failed read costs the sources, never the page.
  */
-async function pageSources({ store, access, memberVisible }: PagesDeps, userId: number, page: AnswerPage): Promise<{ sources?: { title: string; url: string }[] }> {
-  if (page.kind === 'summary' || page.posted) return {};
+async function pageSources({ store, access, memberPage }: PagesDeps, userId: number, page: AnswerPage): Promise<{ sources?: { title: string; url: string }[] }> {
+  if (page.kind === 'summary') return {};
   try {
-    const stored = await store.answerPageSources(page.chatId, page.id);
+    const stored = page.posted ? (page.sources ?? []) : await store.answerPageSources(page.chatId, page.id);
     if (stored.length === 0) return {};
-    const { kind } = await access.tier(userId, page.chatId < 0 ? { chatId: page.chatId } : {});
-    const sources = shownSources(stored, { tier: kind === 'exec' ? 'exec' : 'member', memberVisible }, page.markdown);
+    const exec = !page.posted && (await access.tier(userId, page.chatId < 0 ? { chatId: page.chatId } : {})).kind === 'exec';
+    const sources = shownSources(stored, { tier: exec ? 'exec' : 'member', memberPage, posted: page.posted }, page.markdown);
     return sources.length === 0 ? {} : { sources };
   } catch {
     return {};
@@ -259,7 +266,7 @@ type RawAction = 'upload' | 'voice';
 
 const isRaw = (action: string | null | undefined): action is RawAction => action === 'upload' || action === 'voice';
 
-const CHAT_ACTIONS: ReadonlySet<string> = new Set<ChatAction | RawAction>(['send', 'history', 'changes', 'targets', 'post', 'react', 'unload', 'conversations', 'rename', 'delete', 'restore', 'remove', 'mentions', 'skills', 'upload', 'voice']);
+const CHAT_ACTIONS: ReadonlySet<string> = new Set<ChatAction | RawAction>(['send', 'history', 'changes', 'targets', 'post', 'confirm', 'react', 'unload', 'conversations', 'rename', 'delete', 'restore', 'remove', 'mentions', 'skills', 'upload', 'voice']);
 
 /** The chat action of a /api/chat/<action> URL, or null for any other path. */
 function matchChat(pathname: string): ChatAction | RawAction | null {
@@ -367,7 +374,7 @@ function outcomeReply(outcome: ChatOutcome | UploadOutcome | VoiceOutcome, userI
     case 'limited':
       return { reply: jsonReply(429, { state: 'rate_limited', notice: 'limit' }), userId };
     case 'busy':
-      return { reply: jsonReply(503, { state: 'busy' }), userId };
+      return { reply: jsonReply(503, { state: 'busy', ...('crowded' in outcome && outcome.crowded === true ? { reason: 'crowded' } : {}) }), userId };
   }
 }
 
@@ -487,6 +494,7 @@ const PAGE_ASSET_TYPES: Readonly<Record<string, string>> = {
   'page.css': 'text/css; charset=utf-8',
   'page.js': 'text/javascript; charset=utf-8',
   'markdown.js': 'text/javascript; charset=utf-8',
+  'links.js': 'text/javascript; charset=utf-8',
   'handoff.js': 'text/javascript; charset=utf-8',
   'rais.png': 'image/png',
 };

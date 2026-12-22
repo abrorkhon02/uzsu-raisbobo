@@ -22,9 +22,16 @@ export const STATUS_ROTATE_FOR_MS = 90000;
 export interface LiveStatus {
   /** Starts the typing keep-alive and the status timer on the first call; a later call marks a new model call, so the pending status text is replaced by a general verb. Never waits for Telegram. */
   begin(): void;
-  /** A tool is about to run. Never throws. */
-  step(tool: string): void;
+  /** The model asked for these tools, in this order; none has run yet. Never throws. */
+  plan(calls: readonly { id: string; tool: string }[]): void;
+  /** A tool is about to run; `id` is its call. Never throws. */
+  step(tool: string, id: string): void;
+  /** The call is over, or will not run. A call that was not planned is ignored. Never throws. */
+  end(id: string, end: StepEnd): void;
 }
+
+/** How a tool call ended: `waiting_for_you` when it posted a card to press, `not_run` when it was left out. */
+export type StepEnd = 'done' | 'failed' | 'waiting_for_you' | 'not_run';
 
 export interface LiveStatusHandle extends LiveStatus {
   /** Stops typing and removes the status message, waiting at most STATUS_STOP_WAIT_MS. Never throws; safe to call twice. */
@@ -199,6 +206,9 @@ export function createLiveStatus(options: LiveStatusOptions): LiveStatusHandle {
       wanted = compose();
       scheduleEdit();
     },
+    // The status message names the tool at work and lists no steps.
+    plan: () => undefined,
+    end: () => undefined,
     async stop() {
       if (stopped) return;
       stopped = true;

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { GrammyError, InlineKeyboard, type Api } from 'grammy';
-import type { Access } from '../access';
+import { TIER_RANK, type Access, type LookupLog, type Tier } from '../access';
 import { berlinDate, type Clock } from '../clock';
 import { CANCEL_BUTTON, IDEA_LATER_BUTTON, IDEA_SEND_BUTTON, SAVE_FOR_EXECS_BUTTON, SAVE_FOR_MEMBERS_BUTTON, toast } from '../copy';
 import { editHtmlMessage, sendHtmlPart } from '../format/deliver';
@@ -18,10 +18,11 @@ import { containsEmail, propertyBody, textToBlocks } from '../notion/write';
 import { MEMORY_MS, type ChatMemory } from '../memory/chatMemory';
 import { pollTotalsOf } from './pollSnapshot';
 import { storeFactSink, type FactSink } from '../memory/factSink';
-import { REGISTER_COUNTRIES, type ActionLogEntry, type ActionOutcome, type AnswerRank, type ConversationId, type PendingAction, type PendingKind, type RegisterFields, type SavedFactVisibility, type Store } from '../store/types';
+import { REGISTER_COUNTRIES, type ActionLogEntry, type ActionOutcome, type AnswerRank, type ConversationId, type PendingAction, type PendingKind, type PendingState, type RegisterFields, type SavedFactVisibility, type Store } from '../store/types';
 import {
   cardText,
   cardPlain,
+  cardLines,
   cardResultText,
   cardResultPlain,
   cardResultLinks,
@@ -32,6 +33,7 @@ import {
   IDEA_KINDS,
   MEETING_KINDS,
   parsePayload,
+  runsWithOthers,
   payloadIdentifier,
   singleIssueLink,
   stepPayload,
@@ -54,6 +56,7 @@ import {
 } from '../tools/actions';
 import { MAX_CHAT_REMINDERS, MAX_MEETING_INVITEES, MAX_MEMBER_MEETINGS_PER_DAY } from '../tools/definitions';
 import { BatchPages, callbackData, notModified, pageCallbackData, pendingKeyboard, withinTier, type BatchPage } from './batchPages';
+import { cardEnd, mayHaveLanded, WriteStands, type CardEnd } from './cardEnd';
 import { correctedCards, type PostedCard } from './corrections';
 import { failedIds, foundNote, LinearRejection, withWriteIds, writeGate, writeIdsFor, type AskerRole, type WriteGateDeps, type WriteIds } from './linearWrites';
 import { dropCancelled, runIssues, withOfficerLock, type CancelDeps } from './updateIssues';
@@ -104,11 +107,25 @@ class InviteRejection extends Error {
 /** Changes and cancels of one meeting run one at a time, so two cards pressed together cannot both pass the revision check. */
 const meetingLock = new KeyedLock();
 
+/** One asker in one chat and topic, and there in one conversation: the main chat, a thread or a separate chat. */
+const conversationKey = (telegramUserId: number, placement: Placement, conversationId: ConversationId): string =>
+  `${placement.chatId}:${placement.threadId ?? 0}:${conversationId ?? 'main'}:${telegramUserId}`;
+
 /** Emails in a card's text, plain or as the link rule made them inert (`a[@]b[.]c`), which never go into the chat memory. */
 const EMAIL_IN_TEXT = /[^\s<>(),;:"\\@]+(?:@|\[@\])[^\s<>(),;:"\\@]+/g;
 const redactEmails = (text: string): string => text.replace(EMAIL_IN_TEXT, '[email]');
 /** What memory keeps of an invite card's later text: addresses redacted, as in the first post. */
 const inviteMemoryText = (payload: ActionPayload, text: string): string => (payload.kind === 'linear_invite' ? redactEmails(text) : text);
+
+/** The most of an added text the memory of a done Notion card repeats. */
+const MAX_ADDED_IN_MEMORY = 300;
+
+/**
+ * What memory keeps of a finished card's line. A done Notion addition also says what was added, which the line the
+ * person sees does not: without it the next question takes the line on the page for one still to be added.
+ */
+const resultMemoryText = (payload: ActionPayload, state: CardState, shown: string): string =>
+  inviteMemoryText(payload, state === 'done' && payload.kind === 'notion_append' ? `${shown}\nThe text added: ${truncate(payload.text, MAX_ADDED_IN_MEMORY)}` : shown);
 
 /** A change of a stopped run without an audit row: its step on a batch card, and the ids of a new issue or comment. */
 interface UnloggedChange {
@@ -134,6 +151,13 @@ function lacksPinRight(error: unknown): boolean {
 function alreadyClosed(error: unknown): boolean {
   return error instanceof GrammyError && error.error_code === 400 && /poll has already been closed/i.test(error.description);
 }
+
+/** A tier that sees anything. */
+export type ReaderTier = Exclude<Tier['kind'], 'none'>;
+/** `fresh` asks Telegram who may see the cards; `check` takes an answer of up to CARDS_TIER_MAX_AGE_MS and never waits out a rate limit. */
+export type CardLookup = 'fresh' | 'check';
+/** How old the answer may be that an open page's regular check shows cards on. */
+export const CARDS_TIER_MAX_AGE_MS = 30 * 1000;
 
 /** A pending action can be confirmed for this long. */
 export const PENDING_TTL_MS = 10 * 60 * 1000;
@@ -226,12 +250,42 @@ export interface CardQuestion {
   stored?: Promise<void>[];
   /** The asker's own words of the turn: they tell a correction of a waiting card from one more request. */
   words?: string;
+  /** Gets the title and fields of each waiting card the posted card took the place of. */
+  replaced?: string[];
 }
 
-/** The toast for a press, and the work that follows once the press is answered. */
+/** The toast for a press, and the work that follows once the press is answered: for "Do it", with how the card ended. */
 export interface PressResult {
   toast?: string;
-  after?: () => Promise<void>;
+  /** `again`: the run started nothing and gave the card back, which waits for another press. */
+  after?: () => Promise<CardEnd | 'again' | void>;
+  /** The press did nothing because Telegram could not be asked whether the person may press the card. */
+  unproven?: true;
+  /** The press did nothing because another one had taken the card. */
+  taken?: true;
+}
+
+/** The cards of a conversation. */
+export interface OpenCards {
+  /** Null when Telegram could not be asked who may see them. */
+  cards: OpenCard[] | null;
+  /** Changes whenever a card appears, starts or ends, also while `cards` is null; empty without a card. */
+  mark: string;
+}
+
+/** A card that waits or runs, for the Mini App: the text its chat message shows, as data. */
+export interface OpenCard {
+  id: string;
+  /** The id its chat message has as a row of the history. */
+  messageId: number;
+  kind: PendingKind;
+  /** The first line of the card. */
+  title: string;
+  /** Every line under it, all steps of a long card included. */
+  lines: string[];
+  state: 'waiting' | 'running';
+  /** Whether it may run together with others on one press. */
+  doAll: boolean;
 }
 
 export interface ActionServiceOptions {
@@ -249,7 +303,7 @@ export interface ActionServiceOptions {
   /** The Notion client of each workspace; a Notion card runs only with the client of its workspace. */
   notionSources?: readonly KnowledgeSource[];
   /** The search index a written Notion page is reloaded into; the stored row is refreshed either way. */
-  knowledge?: Pick<KnowledgeIndex, 'load' | 'page'>;
+  knowledge?: Pick<KnowledgeIndex, 'load' | 'page' | 'noteAdded'>;
   /** Our own Telegram chats: t.me links to them stay clickable on a card. */
   linkTargets?: TelegramTargets;
   /** The Linear teams of officers; absent, no officer card is proposed or run. */
@@ -279,6 +333,8 @@ export class ActionService {
    * waiting cards simply stay pressable next to a new one.
    */
   private readonly waiting = new Map<string, PostedCard[]>();
+  /** The runs that may still give their card back, by its id, with the card that corrected it meanwhile. */
+  private readonly returnable = new Map<string, { replacedBy: string | null }>();
   private readonly saveFact: FactSink;
   private readonly pages: BatchPages;
 
@@ -311,24 +367,34 @@ export class ActionService {
    * How the person may act on a card of this kind in this chat: as an exec,
    * as a member on a meeting card (calendar on) or an idea card, as an officer
    * when the card is a Linear change, or not at all (null). The one rule for
-   * proposing, pressing and running a card.
+   * proposing, pressing and running a card. `lookups` then says whether a lookup of this answer failed.
    */
-  private async role(telegramUserId: number, chatId: number, kind: PendingKind, fresh: boolean): Promise<AskerRole | null> {
-    const { access, officers } = this.options;
+  private async role(telegramUserId: number, chatId: number, kind: PendingKind, fresh: boolean, lookups: LookupLog = { failed: false }): Promise<AskerRole | null> {
+    const { officers } = this.options;
+    lookups.failed = false;
+    const access = this.options.access.watched(lookups);
     if ((await access.execIn(telegramUserId, chatId, { fresh })) !== null) return 'exec';
-    if (MEETING_KINDS.includes(kind)) return (await this.meetingMember(telegramUserId, chatId, fresh)) ? 'member' : null;
-    if (IDEA_KINDS.includes(kind)) return (await this.memberHere(telegramUserId, chatId, fresh)) ? 'member' : null;
+    if (MEETING_KINDS.includes(kind)) return (await this.meetingMember(access, telegramUserId, chatId, fresh)) ? 'member' : null;
+    if (IDEA_KINDS.includes(kind)) return (await this.memberHere(access, telegramUserId, chatId, fresh)) ? 'member' : null;
     if (officers === undefined || !OFFICER_CHANGE_KINDS.includes(kind)) return null;
     return (await access.officerIn(telegramUserId, chatId, { fresh })) ? 'officer' : null;
+  }
+
+  /** What `role` answers in a private chat for a person of this proven tier, without a lookup. */
+  private privateRole(tier: ReaderTier, kind: PendingKind): AskerRole | null {
+    if (tier === 'exec') return 'exec';
+    if (MEETING_KINDS.includes(kind)) return this.options.meetings === undefined ? null : 'member';
+    if (IDEA_KINDS.includes(kind)) return 'member';
+    return tier === 'officer' && this.options.officers !== undefined && OFFICER_CHANGE_KINDS.includes(kind) ? 'officer' : null;
   }
 
   /**
    * Whether a person who is not an exec may act on a meeting card in this chat: the calendar is on, they hold a tier of
    * Rais here (member, or officer in an exec group), and in a group they are in it right now.
    */
-  private async meetingMember(telegramUserId: number, chatId: number, fresh: boolean): Promise<boolean> {
+  private async meetingMember(access: Access, telegramUserId: number, chatId: number, fresh: boolean): Promise<boolean> {
     if (this.options.meetings === undefined) return false;
-    return this.memberHere(telegramUserId, chatId, fresh);
+    return this.memberHere(access, telegramUserId, chatId, fresh);
   }
 
   /**
@@ -340,8 +406,7 @@ export class ActionService {
   }
 
   /** Whether the person holds any tier of Rais here, and in a group is in it right now. */
-  private async memberHere(telegramUserId: number, chatId: number, fresh: boolean): Promise<boolean> {
-    const { access } = this.options;
+  private async memberHere(access: Access, telegramUserId: number, chatId: number, fresh: boolean): Promise<boolean> {
     const tier = await access.tier(telegramUserId, { fresh, ...(chatId < 0 ? { chatId } : {}) });
     if (tier.kind === 'none') return false;
     return chatId > 0 || (await access.inGroup(telegramUserId, chatId, { fresh }));
@@ -430,6 +495,23 @@ export class ActionService {
   }
 
   /**
+   * The newest card the asker was sent in this conversation within the time a card lives, as its title and fields, with
+   * what became of it; null without one.
+   */
+  async newestCard(telegramUserId: number, placement: Placement, conversationId: ConversationId): Promise<{ kind: PendingKind; card: string; state: PendingState } | null> {
+    const last = this.waiting.get(conversationKey(telegramUserId, placement, conversationId))?.at(-1);
+    if (last === undefined || last.postedAt.getTime() <= this.options.clock().getTime() - PENDING_TTL_MS) return null;
+    const row = await this.options.store.getPending(last.id);
+    return row === null ? null : { kind: row.kind, card: this.cardWords(last.payload), state: row.state };
+  }
+
+  /** A card's title and fields as the asker was shown them, with no address a group or the memory may not hold. */
+  private cardWords(payload: ActionPayload): string {
+    const { plain } = this.shownCard(payload, 'pending', berlinDate(this.options.clock()));
+    return isMeetingAction(payload) || payload.kind === 'linear_invite' ? redactEmails(plain) : plain;
+  }
+
+  /**
    * Ends the asker's waiting cards asked for in this conversation that the card just posted corrects (`correctedCards`), so a
    * press on one is refused from here on. Never throws: the new card is posted either way.
    */
@@ -441,20 +523,23 @@ export class ActionService {
       if (live.length === 0) this.waiting.delete(key);
       else this.waiting.set(key, live);
     }
-    const key = `${placement.chatId}:${placement.threadId ?? 0}:${question.conversationId ?? 'main'}:${telegramUserId}`;
+    const key = conversationKey(telegramUserId, placement, question.conversationId);
     const before = this.waiting.get(key) ?? [];
     const waiting: PostedCard[] = [];
     try {
-      for (const card of before) if ((await store.getPending(card.id))?.state === 'pending') waiting.push(card);
+      for (const card of before) {
+        const state = (await store.getPending(card.id))?.state;
+        if (state === 'pending' || (state === 'running' && this.returnable.has(card.id))) waiting.push(card);
+      }
       for (const card of correctedCards(waiting, posted.payload, posted.questionId, question.words ?? '')) {
         const row = await store.getPending(card.id);
+        // Noted before the cancel: a card that is given back after it is ended by its run.
+        const run = this.returnable.get(card.id);
+        if (run !== undefined) run.replacedBy = posted.id;
         if (row === null || !(await store.cancelPending(card.id, clock()))) continue;
         waiting.splice(waiting.indexOf(card), 1);
-        logger.info({ event: 'action_replaced', id: card.id, by: posted.id, kind: card.payload.kind }, 'card replaced by a corrected one');
-        const closed = (async () => {
-          await this.editCard(row, card.payload, 'replaced');
-          await this.log(row.telegramUserId, row, card.payload, 'cancelled');
-        })();
+        question.replaced?.push(this.cardWords(card.payload));
+        const closed = this.closeReplaced(row, card.payload, posted.id);
         if (question.stored) question.stored.push(closed);
         else await closed;
       }
@@ -462,6 +547,42 @@ export class ActionService {
       logError(logger, error, 'card_replace_failed');
     }
     this.waiting.set(key, [...waiting, posted]);
+  }
+
+  /** Shows and logs the end of a cancelled card that the card `by` corrects. */
+  private async closeReplaced(row: PendingAction, payload: ActionPayload, by: string): Promise<void> {
+    this.options.logger.info({ event: 'action_replaced', id: row.id, by, kind: payload.kind }, 'card replaced by a corrected one');
+    await this.editCard(row, payload, 'replaced');
+    await this.log(row.telegramUserId, row, payload, 'cancelled');
+  }
+
+  /**
+   * The cards of the person's private chat that wait or run and were asked for in this conversation, oldest first. What a
+   * card says is shown on an answer of Telegram asked for as `lookup` says, by the rank its row is stored with and the rule
+   * its press is judged by. `reader` is the tier the caller has read. Without a card nothing is asked.
+   */
+  async openCards(telegramUserId: number, conversationId: ConversationId, reader: ReaderTier, lookup: CardLookup): Promise<OpenCards> {
+    const { store, access, clock } = this.options;
+    const now = clock();
+    const rowsFor = (tier: ReaderTier): Promise<PendingAction[]> =>
+      store.openCards(telegramUserId, conversationId, now, { includeExecRows: tier === 'exec', includeOfficerRows: TIER_RANK[tier] >= TIER_RANK.officer });
+    let rows = await rowsFor(reader);
+    const mark = rows.map(({ id, state }) => `${id}:${state}`).join(',');
+    if (rows.length === 0) return { cards: [], mark };
+    const proven = await access.provenTier(telegramUserId, lookup === 'fresh' ? { fresh: true } : { retry: false, maxAgeMs: CARDS_TIER_MAX_AGE_MS });
+    if (proven === null) return { cards: null, mark };
+    if (proven.kind === 'none') return { cards: [], mark };
+    if (proven.kind !== reader) rows = await rowsFor(proven.kind);
+    const today = berlinDate(now);
+    const cards: OpenCard[] = [];
+    for (const row of rows) {
+      const payload = parsePayload(row.payload);
+      const role = payload === null ? null : this.privateRole(proven.kind, row.kind);
+      if (payload === null || row.cardMessageId === null || role === null || !withinTier(payload, role === 'exec')) continue;
+      const [title = '', ...lines] = cardLines(payload, today).map((line) => filterPlainLinks(line, this.cardLinkPolicy()));
+      cards.push({ id: row.id, messageId: row.cardMessageId, kind: row.kind, title, lines, state: row.state === 'running' ? 'running' : 'waiting', doAll: runsWithOthers(payload) });
+    }
+    return { cards, mark };
   }
 
   /**
@@ -475,13 +596,14 @@ export class ActionService {
     // Nobody without a tier of Rais in the card's chat learns anything or leaves a trace: the row is not even read.
     // For a non-exec in a group the tier follows from the chat alone (it must be a configured one) with no Telegram call;
     // in a private chat Telegram is asked past the cache. The fresh membership checks are inside `role`.
-    const tier = await access.tier(input.fromId, { fresh: true, ...(input.chatId < 0 ? { chatId: input.chatId } : {}) });
-    if (tier.kind === 'none') return {};
+    const lookups: LookupLog = { failed: false };
+    const tier = await access.tier(input.fromId, { fresh: true, log: lookups, ...(input.chatId < 0 ? { chatId: input.chatId } : {}) });
+    if (tier.kind === 'none') return lookups.failed ? { unproven: true } : {};
     const row = await store.getPending(input.id);
     // Who may press a card is the rule the run applies: `role` for the card's kind in this chat, asked fresh. Anyone else
     // gets the same empty answer, so a refused press says nothing about the row.
-    const role = row ? await this.role(input.fromId, input.chatId, row.kind, true) : await this.goneRowRole(input.fromId, input.chatId);
-    if (role === null) return {};
+    const role = row ? await this.role(input.fromId, input.chatId, row.kind, true, lookups) : await this.goneRowRole(input.fromId, input.chatId);
+    if (role === null) return row !== null && lookups.failed ? { unproven: true } : {};
     if (!row || row.chatId !== input.chatId || row.cardMessageId !== input.messageId) return { toast: toast.stale };
     const payload = parsePayload(row.payload);
     if (row.telegramUserId !== input.fromId) {
@@ -490,7 +612,7 @@ export class ActionService {
       return { toast: toast.notYours };
     }
     if (input.choice === 'pg') return this.pages.press(row, payload, input.page, role === 'exec');
-    if (row.state !== 'pending') return { toast: row.state === 'expired' ? toast.expired : toast.handled };
+    if (row.state !== 'pending') return row.state === 'expired' ? { toast: toast.expired } : { toast: toast.handled, taken: true };
     if (!payload) return { toast: toast.stale };
     if (payload.kind === 'send_idea' && input.choice !== 'no' && this.options.ideasInbox !== true) return { toast: toast.stale };
     // Only a save card has a members button.
@@ -525,34 +647,58 @@ export class ActionService {
    * card's source message must also still be one the asker may recall from
    * the card's chat, and a forget card's message one the asker may make the
    * bot forget from there; otherwise it ends as cancelled and the card says
-   * so. Every check here asks Telegram past the membership cache.
+   * so. A source that could not be looked up cancels nothing: the card waits
+   * again, unless a newer card corrected it meanwhile: then it ends as
+   * replaced. Every check here asks Telegram past the membership cache.
    */
-  private async run(row: PendingAction, payload: ActionPayload): Promise<void> {
-    const { store, clock, logger } = this.options;
-    const role = await this.role(row.telegramUserId, row.chatId, row.kind, true);
-    if (role === null) {
-      await dropCancelled(this.cancelDeps(), row, payloadIdentifier(payload));
-      return;
+  private async run(row: PendingAction, payload: ActionPayload): Promise<CardEnd | 'again'> {
+    if (payload.kind !== 'save_fact' && payload.kind !== 'forget_message') return this.runClaimed(row, payload);
+    this.returnable.set(row.id, { replacedBy: null });
+    try {
+      return await this.runClaimed(row, payload);
+    } finally {
+      this.returnable.delete(row.id);
     }
+  }
+
+  private async runClaimed(row: PendingAction, payload: ActionPayload): Promise<CardEnd | 'again'> {
+    const { store, clock, logger } = this.options;
+    const lookups: LookupLog = { failed: false };
+    const role = await this.role(row.telegramUserId, row.chatId, row.kind, true, lookups);
+    if (role === null) return dropCancelled(this.cancelDeps(), row, payloadIdentifier(payload), lookups);
     // A card of more steps than the asker's tier may run (an exec demoted since it was posted) runs nothing.
     if (!withinTier(payload, role === 'exec')) {
-      await dropCancelled(this.cancelDeps(), row, payloadIdentifier(payload));
+      const end = await dropCancelled(this.cancelDeps(), row, payloadIdentifier(payload), lookups);
       await this.editCard(row, payload, 'cancelled');
-      return;
+      return end;
+    }
+    const source = await this.sourceReadable(row, payload);
+    if (source === 'unchecked') {
+      // Recovery may have ended the row while its source was looked up.
+      if (!(await store.releasePending(row.id))) return cardEnd({ state: 'interrupted' });
+      const by = this.returnable.get(row.id)?.replacedBy ?? null;
+      if (by !== null) {
+        // The correction may have ended the card itself, right after the release.
+        if (await store.cancelPending(row.id, clock())) await this.closeReplaced(row, payload, by);
+        return cardEnd({ state: 'cancelled' });
+      }
+      logger.info({ event: 'action_waiting_source_unchecked', kind: payload.kind }, 'source not looked up, action waits again');
+      return 'again';
     }
     // The asker is still an exec here, so the card may say it was cancelled.
-    if (!(await this.sourceReadable(row, payload))) {
+    if (source === 'unreadable') {
+      const end = cardEnd({ state: 'cancelled' });
       await this.quietly('pending_finish_failed', () => store.finishPending(row.id, 'cancelled', clock()));
       await this.editCard(row, payload, 'cancelled');
-      await this.quietly('payload_clear_failed', () => store.clearPayload(row.id));
+      await this.quietly('payload_clear_failed', () => store.clearPayload(row.id, end));
       await this.log(row.telegramUserId, row, payload, 'cancelled');
       logger.info({ event: 'action_dropped_source_unreadable', kind: payload.kind }, 'action dropped, source unreadable');
-      return;
+      return end;
     }
     const current = await this.currentRun(row.id);
     if (!current) {
       logger.info({ event: 'action_dropped_not_running', kind: payload.kind }, 'action dropped, no longer running');
-      return;
+      return cardEnd({ state: 'interrupted' });
     }
     // Recovery takes a claim this old for stranded, so its Linear call must never start.
     if (current.claimedAt === null || clock().getTime() - current.claimedAt.getTime() >= STRANDED_AFTER_MS) {
@@ -560,20 +706,18 @@ export class ActionService {
       if (await this.interrupt(current, clock())) {
         logger.info({ event: 'action_interrupted_before_dispatch', kind: payload.kind }, 'claim too old, action interrupted');
       }
-      return;
+      return cardEnd({ state: 'interrupted' });
     }
     if (payload.kind === 'save_fact') {
-      await this.runSave(row, payload);
-      return;
+      return this.runSave(row, payload);
     }
     if (payload.kind === 'update_person') {
-      await this.runPerson(row, payload);
-      return;
+      return this.runPerson(row, payload);
     }
     if (payload.kind === 'linear_batch') {
-      await runIssues(
+      return runIssues(
         {
-          ...this.gateDeps(row),
+          ...this.gateDeps(row, lookups),
           ...this.cancelDeps(),
           dispatched: this.dispatched,
           currentRun: (id) => this.currentRun(id),
@@ -589,9 +733,8 @@ export class ActionService {
         payload,
         role,
       );
-      return;
     }
-    const executeCard = async (): Promise<void> => {
+    const executeCard = async (): Promise<CardEnd> => {
       let outcome: 'done' | 'failed' | 'unconfirmed' = 'done';
       let ids: WriteIds = {};
       let created: CreatedIssue | undefined;
@@ -601,13 +744,15 @@ export class ActionService {
       if (role === 'officer') {
         if ((await this.currentRun(row.id)) === null) {
           logger.info({ event: 'action_dropped_not_running', kind: payload.kind }, 'action dropped, no longer running');
-          return;
+          return cardEnd({ state: 'interrupted' });
         }
       }
       let lapsed = false;
+      // Whether the change may have been made although the card could not be told.
+      let unclear = false;
       try {
         ids = await writeIdsFor(this.options, row, payload);
-        const result = await this.dispatch(row, ids.writeId === undefined ? payload : { ...payload, writeId: ids.writeId } as ActionPayload, role);
+        const result = await this.dispatch(row, ids.writeId === undefined ? payload : { ...payload, writeId: ids.writeId } as ActionPayload, role, lookups);
         identifier = result.identifier;
         if (result.url !== undefined) created = { url: result.url, identifier: result.identifier ?? '' };
         if (result.note !== undefined) note = result.note;
@@ -620,6 +765,7 @@ export class ActionService {
       } catch (error) {
         // A sent write whose answer was lost may have landed: the card and the audit row say so, and it is not sent again.
         outcome = error instanceof LinearError && error.mayHaveWritten ? 'unconfirmed' : 'failed';
+        unclear = mayHaveLanded(error);
         if (outcome === 'failed') ids = failedIds(ids, error);
         if (error instanceof AccessLapsed) lapsed = true;
         else if (error instanceof InviteTargetsFailed) {
@@ -633,9 +779,9 @@ export class ActionService {
       }
       // Access ended right before the card's first Linear write: nothing was written, and it ends like any other lapsed press.
       if (lapsed) {
-        await dropCancelled(this.cancelDeps(), row, identifier);
-        return;
+        return dropCancelled(this.cancelDeps(), row, identifier, lookups);
       }
+      const end = cardEnd({ state: unclear ? 'unconfirmed' : outcome, note, parts: targets?.map((target) => target.outcome) });
       try {
         await store.finishPending(row.id, outcome === 'unconfirmed' ? 'failed' : outcome, clock());
       } catch (error) {
@@ -649,27 +795,27 @@ export class ActionService {
         recordUnloggedOfficerChange(this.options.store, clock, row.telegramUserId);
       }
       await this.editCard(row, payload, outcome, created, note, undefined, targets);
-      await this.quietly('payload_clear_failed', () => store.clearPayload(row.id));
+      await this.quietly('payload_clear_failed', () => store.clearPayload(row.id, end));
       logger.info({ event: `action_${outcome}`, id: row.id, kind: payload.kind }, `action ${outcome}`);
+      return end;
     };
     this.dispatched.add(row.id);
     try {
-      if (role === 'officer') await withOfficerLock(row.telegramUserId, executeCard);
-      else await executeCard();
+      return role === 'officer' ? await withOfficerLock(row.telegramUserId, executeCard) : await executeCard();
     } finally {
       this.dispatched.delete(row.id);
     }
   }
 
-  private async dispatch(row: PendingAction, payload: ActionPayload, role: AskerRole): Promise<ExecutionResult> {
+  private async dispatch(row: PendingAction, payload: ActionPayload, role: AskerRole, lookups: LookupLog): Promise<ExecutionResult> {
     if (payload.kind === 'forget_message') return this.forget(row, payload);
     if (isNotionAction(payload)) return this.writeNotion(row, payload);
     if (isChatAction(payload)) return this.actInChat(row, payload);
     if (payload.kind === 'chat_reminder') return this.storeReminder(row, payload);
     if (payload.kind === 'send_idea') return this.storeIdea(row, payload);
     if (isMeetingAction(payload)) return this.runMeeting(row, payload, role);
-    if (payload.kind === 'linear_invite') return this.runInvite(row, payload, role);
-    const authorize = writeGate(this.gateDeps(row), row, payload, role);
+    if (payload.kind === 'linear_invite') return this.runInvite(row, payload, role, lookups);
+    const authorize = writeGate(this.gateDeps(row, lookups), row, payload, role);
     try {
       if (!(await authorize())) throw new AccessLapsed();
       return await executeAction(this.options.linear, payload, authorize);
@@ -686,21 +832,21 @@ export class ActionService {
   }
 
   /** What the write gate reads for this card: the role is asked of Telegram past the cache on every call. */
-  private gateDeps(row: PendingAction): WriteGateDeps {
+  private gateDeps(row: PendingAction, lookups: LookupLog): WriteGateDeps {
     const { store, linear, clock, logger, officers } = this.options;
-    return { store, linear, clock, logger, officers, role: () => this.role(row.telegramUserId, row.chatId, row.kind, true) };
+    return { store, linear, clock, logger, officers, lookups, role: () => this.role(row.telegramUserId, row.chatId, row.kind, true, lookups) };
   }
 
   /**
    * Runs a confirmed Linear invite. Only an exec runs it (the role was read fresh just before). A key without the
    * rights for it ends the card with the fixed no-admin line; no Linear error text reaches the chat.
    */
-  private async runInvite(row: PendingAction, payload: Extract<ActionPayload, { kind: 'linear_invite' }>, role: AskerRole): Promise<ExecutionResult> {
+  private async runInvite(row: PendingAction, payload: Extract<ActionPayload, { kind: 'linear_invite' }>, role: AskerRole, lookups: LookupLog): Promise<ExecutionResult> {
     if (role !== 'exec') throw new Error('a Linear invite is run only for an exec');
     // Invites are proposed only in a private chat, whose id is positive; a card of any other chat never runs.
     if (row.chatId <= 0) throw new Error('a Linear invite is run only from a private chat');
     try {
-      return await executeAction(this.options.linear, payload, writeGate(this.gateDeps(row), row, payload, role));
+      return await executeAction(this.options.linear, payload, writeGate(this.gateDeps(row, lookups), row, payload, role));
     } catch (error) {
       const cause = error instanceof InviteTargetsFailed ? error.first : error;
       if (cause instanceof LinearError && cause.code === 'ACCESS_LAPSED') throw new AccessLapsed();
@@ -801,13 +947,19 @@ export class ActionService {
           activated = await store.activateCalendarMeeting(meeting.id, created.meetLink);
         } catch (error) {
           // An event nobody can change or list again must not stay in the calendar: removed now, or by the sweep.
-          await meetings.discard({ ...meeting, state: 'pending' });
-          throw error;
+          const discarded = await meetings.discard({ ...meeting, state: 'pending' });
+          if (created === undefined) throw error;
+          logError(this.options.logger, error, 'meeting_activation_failed');
+          if (!discarded) throw new WriteStands(error);
+          throw new Error('the meeting was removed again: its row could not be activated');
         }
         if (!activated) {
           // Cleanup took the row, possibly before this insert landed and while the event was still missing at Google.
           // This insert is known to have succeeded, so its event is removed here whatever state the row is in.
-          await meetings.removeUnconfirmedEvent(meeting.eventId).catch((error: unknown) => logError(this.options.logger, error, 'meeting_cleanup_failed'));
+          await meetings.removeUnconfirmedEvent(meeting.eventId).catch((error: unknown) => {
+            logError(this.options.logger, error, 'meeting_cleanup_failed');
+            throw new WriteStands(error);
+          });
           throw new Error('meeting row is no longer pending');
         }
         return { identifier: null, url: created.meetLink, ...(created.open ? {} : { note: 'not_open' as const }) };
@@ -899,19 +1051,22 @@ export class ActionService {
           allow_adding_options: payload.allowAddingOptions === true,
           ...placementOptions({ chatId, ...(payload.threadId === undefined ? {} : { threadId: payload.threadId }), ...(payload.replyTo === undefined ? {} : { replyTo: payload.replyTo }) }),
         });
-        await store.savePoll({
-          telegramPollId: sent.poll.id,
-          chatId,
-          threadId: payload.threadId ?? null,
-          messageId: sent.message_id,
-          question: payload.question,
-          options: payload.options,
-          anonymous: payload.anonymous,
-          multiple: payload.multiple,
-          createdBy: row.telegramUserId,
-          createdAt: clock(),
-          totals: pollTotalsOf(sent.poll),
-        });
+        // The poll stands in the chat from here on: a failed write of its row must not fail the card.
+        await this.quietly('poll_save_failed', () =>
+          store.savePoll({
+            telegramPollId: sent.poll.id,
+            chatId,
+            threadId: payload.threadId ?? null,
+            messageId: sent.message_id,
+            question: payload.question,
+            options: payload.options,
+            anonymous: payload.anonymous,
+            multiple: payload.multiple,
+            createdBy: row.telegramUserId,
+            createdAt: clock(),
+            totals: pollTotalsOf(sent.poll),
+          }),
+        );
         return { identifier: null };
       }
       case 'close_poll': {
@@ -944,28 +1099,33 @@ export class ActionService {
   }
 
   /**
-   * True unless the action is a save whose source message the asker can no
+   * `unreadable` when the action is a save whose source message the asker can no
    * longer recall from the card's chat (its chat out of scope, an exec-tier
    * answer without exec rows, gone or aged out), or a forget whose message
    * the asker may no longer make the bot forget from there. Both ask Telegram
-   * past the cache.
+   * past the cache. `unchecked` when that could not be answered:
+   * a membership lookup or a read failed.
    */
-  private async sourceReadable(row: PendingAction, payload: ActionPayload): Promise<boolean> {
-    if (payload.kind !== 'save_fact' && payload.kind !== 'forget_message') return true;
+  private async sourceReadable(row: PendingAction, payload: ActionPayload): Promise<'readable' | 'unreadable' | 'unchecked'> {
+    if (payload.kind !== 'save_fact' && payload.kind !== 'forget_message') return 'readable';
     const memory = this.options.memory;
-    if (!memory) return false;
+    if (!memory) return 'unreadable';
     const asker = { id: row.telegramUserId, tier: 'exec' as const };
+    const lookups: LookupLog = { failed: false };
+    const opts = { fresh: true, log: lookups };
     try {
       const [sourceChat, sourceMessage] = payload.kind === 'forget_message' ? [payload.chatId, payload.messageId] : [payload.sourceChatId, payload.sourceMessageId];
       // Waits for the source's queued writes, but never long: a stalled edit must not hold the card.
       await Promise.race([memory.settled(sourceChat, sourceMessage), new Promise((resolve) => setTimeout(resolve, SOURCE_WAIT_MS).unref?.())]);
-      if (payload.kind === 'forget_message') {
-        return (await memory.forgettable(asker, row.chatId, payload.conversationId, payload.chatId, payload.messageId, { fresh: true })) !== null;
-      }
-      return (await memory.readable(asker, row.chatId, payload.sourceConversationId, payload.sourceChatId, payload.sourceMessageId, { fresh: true })) !== null;
+      const source =
+        payload.kind === 'forget_message'
+          ? await memory.forgettable(asker, row.chatId, payload.conversationId, payload.chatId, payload.messageId, opts)
+          : await memory.readable(asker, row.chatId, payload.sourceConversationId, payload.sourceChatId, payload.sourceMessageId, opts);
+      if (source !== null) return 'readable';
+      return lookups.failed ? 'unchecked' : 'unreadable';
     } catch (error) {
       logError(this.options.logger, error, payload.kind === 'forget_message' ? 'forget_check_failed' : 'save_source_check_failed');
-      return false;
+      return 'unchecked';
     }
   }
 
@@ -1027,6 +1187,8 @@ export class ActionService {
     }
     const outcome = partial === null ? 'done' : 'partial';
     logger.info({ event: 'notion_write', kind: payload.kind, pageId, outcome }, `notion write ${outcome}`);
+    // Noted before the re-read, so the page is never indexed without what was added being findable in it.
+    if (payload.kind === 'notion_append') this.options.knowledge?.noteAdded(pageId, payload.text, this.options.clock());
     await this.refreshNotionPage(payload.workspace, pageId, partial === null && payload.kind === 'notion_append' ? payload.text : undefined);
     return partial === null ? { identifier: null, url: pageUrl } : { identifier: null, partial };
   }
@@ -1099,34 +1261,38 @@ export class ActionService {
    * decides: a commit that landed shows saved or cancelled, a row still
    * running ends failed, and a state that cannot be read shows interrupted.
    */
-  private async runSave(row: PendingAction, payload: Extract<ActionPayload, { kind: 'save_fact' }>): Promise<void> {
+  private async runSave(row: PendingAction, payload: Extract<ActionPayload, { kind: 'save_fact' }>): Promise<CardEnd> {
     const { store, logger } = this.options;
     let outcome: 'done' | 'failed' | 'cancelled' | 'interrupted';
+    let end: CardEnd;
     this.dispatched.add(row.id);
     try {
       const saved = await this.save(row, payload);
       if (saved === 'not_running') {
         logger.info({ event: 'action_dropped_not_running', kind: payload.kind }, 'action dropped, no longer running');
-        return;
+        return cardEnd({ state: 'interrupted' });
       }
       outcome = saved;
+      end = cardEnd({ state: outcome });
       await this.editCard(row, payload, outcome);
-      await this.quietly('payload_clear_failed', () => store.clearPayload(row.id));
+      await this.quietly('payload_clear_failed', () => store.clearPayload(row.id, end));
     } finally {
       this.dispatched.delete(row.id);
     }
     await this.log(row.telegramUserId, row, payload, outcome, null);
     logger.info({ event: `action_${outcome}`, kind: payload.kind }, `action ${outcome}`);
+    return end;
   }
 
   /**
    * Applies a confirmed register card in one transaction with the action's running -> done. A clash, a vanished
    * entry or a field changed since the card showed it leaves the register untouched and the card failed with its reason.
    */
-  private async runPerson(row: PendingAction, payload: Extract<ActionPayload, { kind: 'update_person' }>): Promise<void> {
+  private async runPerson(row: PendingAction, payload: Extract<ActionPayload, { kind: 'update_person' }>): Promise<CardEnd> {
     const { store, clock, logger } = this.options;
     let outcome: 'done' | 'failed' | 'interrupted' = 'failed';
     let note: PersonNote | undefined;
+    let end: CardEnd;
     this.dispatched.add(row.id);
     try {
       // The card names the person, so a rename since then makes it stale like any other change it did not show.
@@ -1145,7 +1311,7 @@ export class ActionService {
           const applied = await store.applyRegisterChange({ actionId: row.id, personId: payload.personId, before, after, updatedBy: row.telegramUserId, now: clock() });
           if (applied === 'not_running') {
             logger.info({ event: 'action_dropped_not_running', kind: payload.kind }, 'action dropped, no longer running');
-            return;
+            return cardEnd({ state: 'interrupted' });
           }
           if (applied === 'done') outcome = 'done';
           else note = applied;
@@ -1159,17 +1325,19 @@ export class ActionService {
           }
           if (state === 'done') outcome = 'done';
           else if (state === null) outcome = 'interrupted';
-          else if (state !== 'running') return;
+          else if (state !== 'running') return cardEnd({ state: 'interrupted' });
         }
         if (outcome === 'failed') await this.quietly('pending_finish_failed', () => store.finishPending(row.id, 'failed', clock()));
       }
+      end = cardEnd({ state: outcome, note });
       await this.editCard(row, payload, outcome, undefined, note);
-      await this.quietly('payload_clear_failed', () => store.clearPayload(row.id));
+      await this.quietly('payload_clear_failed', () => store.clearPayload(row.id, end));
     } finally {
       this.dispatched.delete(row.id);
     }
     await this.log(row.telegramUserId, row, payload, outcome, null);
     logger.info({ event: `action_${outcome}`, kind: payload.kind }, `action ${outcome}`);
+    return end;
   }
 
   /** Writes a confirmed save card through the fact sink, with the visibility its press chose; the card's outcome. */
@@ -1248,7 +1416,7 @@ export class ActionService {
         },
       };
     }
-    return { toast: row.state === 'expired' ? toast.expired : toast.handled };
+    return row.state === 'expired' ? { toast: toast.expired } : { toast: toast.handled, taken: true };
   }
 
   /**
@@ -1426,10 +1594,10 @@ export class ActionService {
     const replyMarkup = links.length === 0 ? undefined : { reply_markup: resultKeyboard(links) };
     try {
       const shown = await editHtmlMessage(this.options.api, this.options.logger, row.chatId, row.cardMessageId, card.html, card.plain, replyMarkup);
-      await this.options.memory?.recordEdit(row.chatId, null, row.cardMessageId, inviteMemoryText(payload, shown));
+      await this.options.memory?.recordEdit(row.chatId, null, row.cardMessageId, resultMemoryText(payload, state, shown));
     } catch (error) {
       // Whatever Telegram did with the edit, the conversation the model reads holds the outcome in the card's place.
-      await this.options.memory?.recordEdit(row.chatId, null, row.cardMessageId, inviteMemoryText(payload, card.plain));
+      await this.options.memory?.recordEdit(row.chatId, null, row.cardMessageId, resultMemoryText(payload, state, card.plain));
       if (notModified(error)) return;
       logError(this.options.logger, error, 'card_edit_failed');
       try {

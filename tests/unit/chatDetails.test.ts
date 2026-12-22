@@ -106,7 +106,8 @@ describe('chat and the details form', () => {
 
   it('keeps the quoted reply when the history is reloaded after the form', async () => {
     const storage = new Map([['rais.draft', JSON.stringify({ text: 'And who is that?', reply: { messageId: 2, quote: 'Line manager', label: 'Quoting', icon: 'quote' }, pageId: null })]]);
-    const back = await openPage('index.html', { storage, replies: { '/api/chat/history': [{ status: 500, body: null }, HISTORY] } });
+    const history: Reply = { status: 200, body: { rows: [{ id: 2, role: 'rais', at: '2026-03-10T09:12:30.000Z', markdown: 'Line manager approves it.' }] } };
+    const back = await openPage('index.html', { storage, replies: { '/api/chat/history': [{ status: 500, body: null }, history] } });
 
     await back.click(back.find('[data-action="reload"]'));
     await back.click(back.byId('go'));
@@ -121,7 +122,7 @@ describe('chat and the details form', () => {
     await back.click(back.byId('go'));
 
     expect(sent(back)).toEqual([{ new: 'thread', text: 'What does the second point mean?', pageId: PAGE }]);
-    expect([...storage.keys()]).toEqual([]);
+    expect([...storage]).toEqual([['rais.open', JSON.stringify({ conversation: 'new', thread: { pageId: PAGE } })]]);
   });
 
   it('leaves the kept follow-up to the composer when a suggestion is tapped', async () => {
@@ -130,7 +131,7 @@ describe('chat and the details form', () => {
     await back.click(back.byId('chattl').querySelector('.way')!);
     await back.click(back.find('[data-action="suggest"]'));
 
-    expect(sent(back)).toEqual([{ text: 'Remind my team about Friday' }]);
+    expect(sent(back)).toEqual([{ text: 'Remind me about Friday at 9' }]);
   });
 
   it('keeps asking about the answer page of its thread after the kept follow-up is erased', async () => {

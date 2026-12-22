@@ -66,6 +66,21 @@ describe('member tool boundary (invariant 2)', () => {
     expect(h.tg.textsTo(TG.member.id)).toEqual(['Nothing I can use.']);
   });
 
+  it('tells a member that no mailbox is open to them, and an exec reader in a members group that this is a group', async () => {
+    const mailbox = aMailbox({ label: 'IT', readers: [TG.bek.id] });
+    const h = await memberHarness({ mail: new Map([['IT', [TG.bek.id]]]) }, { mailboxes: [mailbox], mailClientFor: () => new FakeMailClient() });
+    const note = (): string[] =>
+      (h.model.requests.at(-1)!.messages[0]!.content as { text?: string }[]).flatMap((block) => (block.text?.startsWith('Mail:') ? [block.text] : []));
+
+    h.model.script(text('ok'));
+    await h.send(privateText(TG.member, 'check my mail about the embassy event'));
+    expect(note()).toEqual(['Mail: no UzSU mailbox is open to this person, here or in any other chat. When mail is asked for, give that as the reason and never send them to a private chat; this is one already.']);
+
+    h.model.script(text('ok'));
+    await h.send(groupText(TG.bek, DE_MEMBERS, `${BOT_MENTION} any mail for me?`));
+    expect(note()).toEqual(["Mail: this is a group chat, where mail is never read. When mail is asked for, give that as the reason: you read this person's mail only in their private chat with you."]);
+  });
+
   it('runs at most three tool calls of one response and answers the rest with a limit notice', async () => {
     const h = await memberHarness();
     h.model.script(
@@ -147,7 +162,7 @@ describe('member knowledge: published pages only', () => {
     );
     await h.send(privateText(TG.member, 'show me the pages'));
     const [closed, missing, open] = lastResults(h);
-    expect(closed).toEqual({ content: { error: 'no knowledge page with that id; call search_knowledge to find pages' }, isError: true });
+    expect(closed).toEqual({ content: { error: 'no knowledge page with that id among those this person may read; call search_knowledge to find pages' }, isError: true });
     expect(closed).toEqual(missing);
     expect(open).toEqual({ content: { workspace: 'DE', title: 'Hall booking', url: 'https://uzsu.notion.site/page-open', text: PAGES[0]!.text, truncated: false }, isError: false });
 
@@ -174,14 +189,14 @@ describe('member knowledge: published pages only', () => {
     await h.send(privateText(TG.member, 'show me the pages'));
     return { search, reads: lastResults(h) };
   }
-  const NOT_FOUND = { content: { error: 'no knowledge page with that id; call search_knowledge to find pages' }, isError: true };
+  const NOT_FOUND = { content: { error: 'no knowledge page with that id among those this person may read; call search_knowledge to find pages' }, isError: true };
 
   it('gives a member no page, by search or by id, before the first listing, while an exec reads them all', async () => {
     const built = new KnowledgeIndex();
     built.load(PAGES);
     const h = await memberHarness({}, { notion: true, knowledgeIndex: built });
 
-    expect(await memberReads(h)).toEqual({ search: [{ content: { results: [], saved_facts: [] }, isError: false }], reads: [NOT_FOUND, NOT_FOUND] });
+    expect(await memberReads(h)).toEqual({ search: [{ content: { results: [], saved_facts: [], note: 'Nothing found in the pages this person may read. Say it in those words, never that it does not exist.' }, isError: false }], reads: [NOT_FOUND, NOT_FOUND] });
 
     h.model.script(tool('search_knowledge', { query: 'hall' }), text('Two pages.'));
     await h.send(privateText(TG.amina, 'what about the hall?'));
@@ -199,7 +214,7 @@ describe('member knowledge: published pages only', () => {
     // Four member messages: the daily cap is raised above them.
     const h = await memberHarness({ members: { dailyRequests: 10, maxAnswerTokens: 400 } }, { notion: true, knowledgeIndex: built });
 
-    expect(await memberReads(h)).toEqual({ search: [{ content: { results: [], saved_facts: [] }, isError: false }], reads: [NOT_FOUND, NOT_FOUND] });
+    expect(await memberReads(h)).toEqual({ search: [{ content: { results: [], saved_facts: [], note: 'Nothing found in the pages this person may read. Say it in those words, never that it does not exist.' }, isError: false }], reads: [NOT_FOUND, NOT_FOUND] });
 
     built.load([{ ...PAGES[0]!, publicUrl: 'https://uzsu.notion.site/page-open-moved' }, PAGES[1]!]);
     const { search, reads } = await memberReads(h);

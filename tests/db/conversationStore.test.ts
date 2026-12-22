@@ -71,6 +71,20 @@ describe('rows written without naming a conversation', () => {
   });
 });
 
+describe('a page of an answer in a conversation', () => {
+  it('is stored in that conversation and comes back with its sources', async () => {
+    const sources = [{ title: 'Guide', url: 'https://uzsu.notion.site/guide', pageId: 'page-open' }, { title: 'Forecast', url: 'https://www.yr.no/en' }];
+    await store.createAnswerPage({ id: PAGE, chatId: AMINA, askerId: AMINA, conversationId: TRIP, threadId: null, requiredTier: 'exec', posted: false, question: 'when?', markdown: 'At noon.', sources, createdAt: NOW });
+
+    // Reads leave the conversation out, so its column is read here.
+    expect(await prisma.$queryRaw`SELECT "conversation_id" FROM "answer_pages"`).toEqual([{ conversation_id: '11111111-1111-4111-8111-111111111111' }]);
+    expect((await store.getAnswerPage(PAGE))?.sources).toEqual([
+      { title: 'Guide', url: 'https://uzsu.notion.site/guide', pageId: 'page-open' },
+      { title: 'Forecast', url: 'https://www.yr.no/en' },
+    ]);
+  });
+});
+
 describe('a conversation that still holds messages', () => {
   it('cannot be deleted, so its messages never fall back to the main chat', async () => {
     await put(TRIP, 1, 'trip row');
@@ -192,6 +206,83 @@ describe('the undo of a thread’s delete', () => {
     });
     expect(await restored).toBe(false);
     expect(await store.getConversation(AMINA, THREAD)).toBeNull();
+  });
+});
+
+describe('two calls that lock the same conversations', () => {
+  const LOW = '00000000-0000-4000-8000-000000000001';
+  const HIGH = 'ffffffff-ffff-4fff-8fff-ffffffffffff';
+  const FOLLOW = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+
+  /** Runs both calls against each other: the first, then the second, waits while the conversation is held. */
+  const race = async (held: string, first: () => Promise<boolean>, second: () => Promise<boolean>): Promise<boolean[]> => {
+    const calls: Promise<boolean>[] = [];
+    await prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT 1 FROM "conversations" WHERE "id" = ${held}::uuid FOR UPDATE`;
+      calls.push(first());
+      await waiting(1);
+      calls.push(second());
+      await waiting(2);
+    });
+    // Both ended, also when one failed: none runs on into the next test.
+    await Promise.allSettled(calls);
+    return Promise.all(calls);
+  };
+
+  /** A thread of this id in the chat, with one answer on a page; the follow-up from that page names the chat. */
+  const threadWithPage = async (id: string, parentConversationId = TRIP): Promise<NewConversation> => {
+    await put(parentConversationId, 1, 'when?');
+    await answer(parentConversationId, 2, 1, 'At noon.');
+    await store.createConversation(thread({ id, originMessageId: 2, parentConversationId }));
+    await put(id, 3, 'sure?');
+    await answer(id, 4, 3, 'Yes.', PAGE);
+    await page(id);
+    return thread({ id: FOLLOW, originPageId: PAGE, originMessageId: 4, parentConversationId: TRIP });
+  };
+  const stored = () => prisma.conversation.findMany({ where: { id: FOLLOW }, select: { deletedWith: true } });
+
+  describe.each([['before', LOW], ['after', HIGH]])('with the id of the thread sorting %s that of its chat', (_name, id) => {
+    it('refuse a follow-up from a page of the thread when the delete of the chat came first', async () => {
+      const follow = await threadWithPage(id);
+      expect(await race(TRIP, () => store.deleteConversation(AMINA, TRIP, NOW), () => store.createConversation(follow))).toEqual([true, false]);
+      expect(await stored()).toEqual([]);
+    });
+
+    it('store a follow-up from a page of the thread that came first, and the delete of the chat takes it', async () => {
+      const follow = await threadWithPage(id);
+      expect(await race(TRIP, () => store.createConversation(follow), () => store.deleteConversation(AMINA, TRIP, NOW))).toEqual([true, true]);
+      expect(await stored()).toEqual([{ deletedWith: TRIP }]);
+    });
+
+    it('refuse the undo of the follow-up when the delete of the chat came first', async () => {
+      await store.createConversation(await threadWithPage(id));
+      await put(FOLLOW, 5, 'really?');
+      await store.deleteConversation(AMINA, FOLLOW, NOW);
+      expect(await race(TRIP, () => store.deleteConversation(AMINA, TRIP, NOW), () => store.restoreConversation(AMINA, FOLLOW, new Date(0)))).toEqual([true, false]);
+      expect(await stored()).toEqual([{ deletedWith: FOLLOW }]);
+    });
+  });
+
+  it('refuse a thread that names a thread for a page of the chat above it, while that chat is being deleted', async () => {
+    await put(TRIP, 1, 'when?');
+    await answer(TRIP, 2, 1, 'At noon.', PAGE);
+    await page(TRIP);
+    await store.createConversation(thread({ originMessageId: 2, parentConversationId: TRIP }));
+    const follow = thread({ id: FOLLOW, originPageId: PAGE, parentConversationId: THREAD });
+    expect(await race(TRIP, () => store.deleteConversation(AMINA, TRIP, NOW), () => store.createConversation(follow))).toEqual([true, false]);
+    expect(await stored()).toEqual([]);
+  });
+
+  it.each([['before', LOW], ['after', HIGH]])('delete the chat and a thread two levels down, whose follow-up has an id sorting %s all others', async (_name, id) => {
+    await put(TRIP, 11, 'where?');
+    await answer(TRIP, 12, 11, 'In the harbour.');
+    await store.createConversation(thread({ originMessageId: 12, parentConversationId: TRIP }));
+    const deep = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+    const follow = await threadWithPage(deep, THREAD);
+    expect(await store.createConversation({ ...follow, id })).toBe(true);
+    // The delete of the chat holds the lower thread by now, so the delete of that one finds it gone.
+    expect(await race(id, () => store.deleteConversation(AMINA, TRIP, NOW), () => store.deleteConversation(AMINA, deep, NOW))).toEqual([true, false]);
+    expect(await prisma.conversation.count({ where: { deletedWith: TRIP } })).toBe(4);
   });
 });
 

@@ -2,7 +2,8 @@
 // (the shared Markdown module) and mounted with createElement, createElementNS, setAttribute and
 // createTextNode only: answer text is never handed to an HTML parser, so it cannot become markup.
 
-import { cards, mount as mountTree, sourceRow } from './markdown.js?v=00a5a3f0bd25';
+import { linkOf, openLink } from './links.js?v=52288b8c5115';
+import { cards, mount as mountTree, sourceRow } from './markdown.js?v=8bae4ea4b20c';
 import { FOLLOWUP_KEY, followUpEntry, takeFromChat } from './handoff.js?v=3732c1d73aec';
 
 export { FOLLOWUP_KEY, FROM_CHAT_KEY, followUpEntry, takeFromChat } from './handoff.js?v=3732c1d73aec';
@@ -269,13 +270,14 @@ function boot() {
       app.querySelector('.btn')?.addEventListener('click', () => void run());
     }
   };
-  app.addEventListener('click', (event) => {
-    const anchor = event.target instanceof Element ? event.target.closest('a[href]') : null;
-    if (anchor !== null && typeof webApp?.openLink === 'function') {
-      event.preventDefault();
-      webApp.openLink(anchor.href);
-    }
-  });
+  const follow = (event) => {
+    const address = linkOf(event);
+    if (address === null) return;
+    event.preventDefault();
+    void openLink(webApp, address);
+  };
+  app.addEventListener('click', follow);
+  app.addEventListener('keydown', follow);
   void run();
 }
 

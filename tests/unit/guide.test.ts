@@ -112,7 +112,7 @@ describe('the RaisBobo guide', () => {
   });
 
   it('tells the exec guide to keep mail out of groups, and the member guide nothing of mail abilities', () => {
-    expect(guideText('exec', FULL)).toContain('The mail abilities are for a private chat only: asked in a group, leave them out and say mail stays in private chats.');
+    expect(guideText('exec', FULL)).toContain('The mail abilities depend on who asks and where, as the "Mail:" note sent with the question says: name them only where it says mailboxes are open here.');
     expect(guideText('member', FULL)).not.toContain('The mail abilities');
   });
 

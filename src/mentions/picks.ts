@@ -32,6 +32,11 @@ function parsePick(value: unknown): MentionPick | null {
 /** One text per pick, the same for equal ones; a runbook is a page. */
 const pickKey = (pick: MentionPick): string => JSON.stringify('id' in pick ? [pick.kind === 'runbook' ? 'page' : pick.kind, pick.id] : [pick.kind ?? null, null, pick.search]);
 
+/** Whether two questions name the same things, in the same order. */
+export function samePicks(one: readonly MentionPick[], two: readonly MentionPick[]): boolean {
+  return one.length === two.length && one.every((pick, place) => pickKey(pick) === pickKey(two[place]!));
+}
+
 /** The picks of a send, none when the field is missing; null when it is malformed. Anything but kind, id and search, a name included, is left unread. */
 export function parsePicks(value: unknown): MentionPick[] | null {
   if (value === undefined) return [];

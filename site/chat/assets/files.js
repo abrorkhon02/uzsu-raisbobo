@@ -233,7 +233,7 @@ export function trayItem(file) {
       'span',
       { class: 'pend err', role: 'listitem', 'data-id': file.key },
       el('span', { class: 'tile err', 'aria-hidden': 'true' }, icon('alert')),
-      el('span', { class: 'file-t', role: 'alert' }, el('span', { class: 'file-n' }, file.name), el('span', { class: 'file-m' }, file.error)),
+      el('span', { class: 'file-t' }, el('span', { class: 'file-n' }, file.name), el('span', { class: 'file-m' }, file.error)),
       removeButton(file),
     );
   }

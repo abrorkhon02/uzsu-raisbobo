@@ -10,7 +10,9 @@ import { safeUrl } from '../reminders/html';
 import type { ActionLogEntry, PendingAction, Store } from '../store/types';
 import { escapeHtml, singleLine, truncate } from '../text';
 import { type ActionPayload, type CardNote, type CardState, type ExecutionResult, type FoundNote, type IssuesItemResult, type LinearNote, type BatchPayload, type BatchStep, stepPayload } from '../tools/actions';
+import type { LookupLog } from '../access';
 import type { BatchPage, BatchResult, ShownResult } from './batchPages';
+import { cardEnd, type CardEnd } from './cardEnd';
 import { failedIds, foundNote, LinearRejection, writeGate, writeIdsFor, type AskerRole, type WriteGateDeps, type WriteIds } from './linearWrites';
 
 /** An existing issue's title only identifies it on a card, so it may be shortened. */
@@ -265,9 +267,11 @@ export interface CancelDeps {
 
 /**
  * Ends a card silently as cancelled with no card edit: state, cleared payload and one audit row. Only for a run that
- * sent nothing: a row whose end cannot be stored is marked as unsent.
+ * sent nothing: a row whose end cannot be stored is marked as unsent. `lookups` tells access that ended from access that
+ * could not be checked; the answer returned does too.
  */
-export async function dropCancelled(deps: CancelDeps, row: PendingAction, identifier: string | null): Promise<void> {
+export async function dropCancelled(deps: CancelDeps, row: PendingAction, identifier: string | null, lookups: LookupLog): Promise<CardEnd> {
+  const end = cardEnd({ state: 'cancelled', access: lookups.failed ? 'unknown' : 'refused' });
   try {
     await deps.store.finishPending(row.id, 'cancelled', deps.clock());
   } catch (error) {
@@ -275,7 +279,7 @@ export async function dropCancelled(deps: CancelDeps, row: PendingAction, identi
     deps.markUnsent(row.id);
   }
   try {
-    await deps.store.clearPayload(row.id);
+    await deps.store.clearPayload(row.id, end);
   } catch (error) {
     logError(deps.logger, error, 'payload_clear_failed');
   }
@@ -285,6 +289,7 @@ export async function dropCancelled(deps: CancelDeps, row: PendingAction, identi
     logError(deps.logger, error, 'action_log_failed');
   }
   deps.logger.info({ event: 'action_dropped_access_lost', kind: row.kind }, 'action dropped, access lost');
+  return end;
 }
 
 /** The audit row of step `step` (counted from 1; none for a single card), with the issue it changed or made (null when a create step made none); false when the store refused it. */
@@ -302,10 +307,10 @@ export async function logStep(
   }
 }
 
-/** Drops the card's stored payload, which can hold comment or issue text. */
-async function clearPayload(deps: Pick<UpdateIssuesDeps, 'store' | 'logger'>, row: PendingAction): Promise<void> {
+/** Drops the card's stored payload, which can hold comment or issue text, and keeps how the card ended. */
+async function clearPayload(deps: Pick<UpdateIssuesDeps, 'store' | 'logger'>, row: PendingAction, end: CardEnd): Promise<void> {
   try {
-    await deps.store.clearPayload(row.id);
+    await deps.store.clearPayload(row.id, end);
   } catch (error) {
     logError(deps.logger, error, 'payload_clear_failed');
   }
@@ -323,12 +328,13 @@ async function finishRow(
   payload: BatchPayload,
   outcome: 'done' | 'failed' | 'interrupted',
   results: readonly IssuesItemResult[],
+  end: CardEnd,
 ): Promise<ShownResult | null> {
   const { store, clock, logger } = deps;
   const result = deps.resultPages(row, payload, outcome, results);
   if (result !== null) {
     try {
-      if (await store.finishWithResult(row.id, outcome, clock(), result)) return { result, kept: true };
+      if (await store.finishWithResult(row.id, outcome, clock(), { ...result, end })) return { result, kept: true };
     } catch (error) {
       logError(logger, error, 'batch_result_keep_failed');
     }
@@ -359,15 +365,16 @@ type IssuesOutcome = 'done' | 'failed' | 'interrupted' | 'cancelled' | 'dropped'
  * recorded as unconfirmed and never sent again by this card), the remaining steps are not
  * run, each gets an interrupted audit row, and the card ends as interrupted
  * with the results already obtained. Officer cards of one person run one at a time.
+ * Returns what the card answers.
  */
 export async function runIssues(
   deps: UpdateIssuesDeps,
   row: PendingAction,
   payload: BatchPayload,
   role: AskerRole,
-): Promise<void> {
+): Promise<CardEnd> {
   deps.dispatched.add(row.id);
-  let outcome: StepsOutcome = { state: 'done', done: 0, failed: 0, unconfirmed: 0 };
+  let outcome: StepsOutcome = { state: 'done', end: 'done', done: 0, failed: 0, unconfirmed: 0 };
   try {
     const work = async (): Promise<StepsOutcome> => applySteps(deps, row, payload, role);
     outcome = role === 'officer' ? await withOfficerLock(row.telegramUserId, work) : await work();
@@ -380,11 +387,13 @@ export async function runIssues(
       `action ${outcome.state}`,
     );
   }
+  return outcome.end;
 }
 
 /** How a card run ended, with the counts its log line carries. */
 interface StepsOutcome {
   state: IssuesOutcome;
+  end: CardEnd;
   done: number;
   failed: number;
   unconfirmed: number;
@@ -393,7 +402,7 @@ interface StepsOutcome {
 async function applySteps(deps: UpdateIssuesDeps, row: PendingAction, payload: BatchPayload, role: AskerRole): Promise<StepsOutcome> {
   const state = await applyStepsInOrder(deps, row, payload, role);
   const count = (wanted: IssuesItemResult['state']): number => state.results.filter((result) => result.state === wanted).length;
-  return { state: state.outcome, done: count('done'), failed: count('failed'), unconfirmed: count('unknown') };
+  return { state: state.outcome, end: state.end, done: count('done'), failed: count('failed'), unconfirmed: count('unknown') };
 }
 
 async function applyStepsInOrder(
@@ -401,11 +410,11 @@ async function applyStepsInOrder(
   row: PendingAction,
   payload: BatchPayload,
   role: AskerRole,
-): Promise<{ outcome: IssuesOutcome; results: IssuesItemResult[] }> {
+): Promise<{ outcome: IssuesOutcome; end: CardEnd; results: IssuesItemResult[] }> {
   const { clock, logger } = deps;
   if (role === 'officer' && (await deps.currentRun(row.id)) === null) {
     logger.info({ event: 'action_dropped_not_running', kind: payload.kind }, 'action dropped, no longer running');
-    return { outcome: 'dropped', results: [] };
+    return { outcome: 'dropped', end: cardEnd({ state: 'interrupted' }), results: [] };
   }
   const results: IssuesItemResult[] = [];
   let stopped = false;
@@ -434,8 +443,7 @@ async function applyStepsInOrder(
       if (error instanceof LinearError && error.code === 'ACCESS_LAPSED') {
         // Nothing of this step was sent: the run ends here, and this step is reported as not run with the rest.
         if (index === 0) {
-          await dropCancelled(deps, row, null);
-          return { outcome: 'cancelled', results };
+          return { outcome: 'cancelled', end: await dropCancelled(deps, row, null, deps.lookups), results };
         }
         stopped = true;
         break;
@@ -459,7 +467,8 @@ async function applyStepsInOrder(
     });
     if (!logged && role === 'officer') {
       if (result.state !== 'failed') recordUnloggedOfficerChange(deps.store, deps.clock, row.telegramUserId);
-      stopped = true;
+      // With every step made there is nothing left to stop, and the card says so.
+      stopped = index + 1 < payload.steps.length || result.state !== 'done';
       break;
     }
     if (outcomeUnknown) {
@@ -478,17 +487,19 @@ async function applyStepsInOrder(
   if (stopped) {
     const handled = results.length;
     while (results.length < payload.steps.length) results.push({ state: 'not_run' });
-    const shown = await finishRow(deps, row, payload, 'interrupted', results);
+    const end = cardEnd({ state: 'interrupted', parts: results.map((result) => result.state) });
+    const shown = await finishRow(deps, row, payload, 'interrupted', results, end);
     for (const [offset, step] of payload.steps.slice(handled).entries()) {
       await logStep(deps, row, { step: handled + offset + 1, linearIdentifier: step.action === 'create' ? null : step.identifier, outcome: 'interrupted' });
     }
     await deps.editCard(row, payload, 'interrupted', results, shown);
-    if (shown?.kept !== true) await clearPayload(deps, row);
-    return { outcome: 'interrupted', results };
+    if (shown?.kept !== true) await clearPayload(deps, row, end);
+    return { outcome: 'interrupted', end, results };
   }
   const outcome: 'done' | 'failed' = results.every((result) => result.state === 'done') ? 'done' : 'failed';
-  const shown = await finishRow(deps, row, payload, outcome, results);
+  const end = cardEnd({ state: outcome, parts: results.map((result) => result.state) });
+  const shown = await finishRow(deps, row, payload, outcome, results, end);
   await deps.editCard(row, payload, outcome, results, shown);
-  if (shown?.kept !== true) await clearPayload(deps, row);
-  return { outcome, results };
+  if (shown?.kept !== true) await clearPayload(deps, row, end);
+  return { outcome, end, results };
 }

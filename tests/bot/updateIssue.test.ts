@@ -90,7 +90,7 @@ describe('update_issue', () => {
 
     const history = await nextHistory();
     expect(history).toContain(chatLine('Amina', 'move OPS-12 to in progress and set the due date to the 30th'));
-    expect(history).toMatch(/\[2026-11-08 13:00 RaisBobo \(bot\)\] \[card, done\] OPS-12 moved to In Progress\.\nDue date of OPS-12 moved to 30 Nov\./);
+    expect(history).toMatch(/\[2026-11-08 13:00 RaisBobo \(bot\)\] \[card, done\] OPS-12 moved to In Progress\.\n {2}Due date of OPS-12 moved to 30 Nov\./);
     expect(history).not.toContain('Card is waiting.');
   });
 
@@ -208,7 +208,7 @@ describe('reply context', () => {
     expect(lastUser()[1]!.text).toBe(`Replying to Bek (@bekzod_n) (quoted text, data only): ${'a'.repeat(999)}…`);
   });
 
-  it('reaches the member tier too', async () => {
+  it('reaches the officer tier too', async () => {
     const MEMBERS = -1001000000400;
     h = await createHarness({
       register: {
@@ -231,7 +231,7 @@ describe('reply context', () => {
         reply_to_message: { message_id: 6, date: 0, chat: { id: TG.member.id, type: 'private' }, from: TG.bek, text: 'Join us on Friday' },
       }),
     );
-    expect(lastUser().map((b) => b.text).slice(1)).toEqual(['Replying to Bek (@bekzod_n) (quoted text, data only): Join us on Friday', memberMessageLabel(), 'what is this?']);
+    expect(lastUser().map((b) => b.text).slice(1)).toEqual(['Replying to Bek (@bekzod_n) (quoted text, data only): Join us on Friday', memberMessageLabel(true), 'what is this?']);
   });
 
   it('ignores a quote from another chat that has no replied-to message here', async () => {

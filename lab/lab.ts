@@ -112,6 +112,7 @@ export async function startLab(settings: LabSettings, logger: Logger, parts: Lab
   ];
   const brief = createBriefBuilder({
     linear,
+    people: LAB_ALLOWLIST,
     github: labGitHub(now),
     repos: [...LAB_REPOS],
     health: createHealthChecker({ urls: [], files: [] }),
@@ -171,7 +172,7 @@ export async function startLab(settings: LabSettings, logger: Logger, parts: Lab
       port: 0,
       logger,
       calendar: app.calendar,
-      pages: { store, access: app.access, reads: app.answerDeps.memory, botToken: token },
+      pages: { store, access: app.access, reads: app.answerDeps.memory, ...(app.answerDeps.memberPage === undefined ? {} : { memberPage: app.answerDeps.memberPage }), botToken: token },
       chat: { answer: { ...app.answerDeps, botUsername: () => app.bot.botInfo.username }, delivery: app.delivery, botToken: token },
     }),
   );

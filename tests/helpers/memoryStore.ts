@@ -9,7 +9,7 @@ import { FILE_MARKER_PATTERN } from '../../src/memory/constants';
 import type { MailWatchState } from '../../src/mail/types';
 import type { BatchResult } from '../../src/services/batchPages';
 import { titleOfStored, UNTITLED } from '../../src/conversationTitle';
-import { FIRST_ALLOCATED_CHAT_MESSAGE_ID, PAGE_ROW_MS, REMINDER_CLAIM_LEASE_MS, rowConversation } from '../../src/store/types';
+import { FIRST_ALLOCATED_CHAT_MESSAGE_ID, PAGE_ROW_MS, pageBelongsTo, REMINDER_CLAIM_LEASE_MS, rowConversation } from '../../src/store/types';
 import type {
   CalendarAccount,
   CalendarLinkRequest,
@@ -90,6 +90,10 @@ import type {
   StructureRoleInput,
   UsageEntry,
 } from '../../src/store/types';
+
+/** Whether an answer or card is of a higher rank than its reader's. */
+const rankHidden = (answer: { tier?: unknown; rank?: unknown }, reader: Pick<ChatContextQuery, 'includeExecRows' | 'includeOfficerRows'>): boolean =>
+  (!reader.includeExecRows && (answer.tier === 'exec' || answer.rank === 'exec')) || (reader.includeOfficerRows === false && answer.rank === 'officer');
 
 /** A row as searches and single reads return it: the quote comes back through chatContext only. */
 function withoutQuote({ reply: _reply, quoteRank: _rank, mentions: _mentions, ...row }: ChatMessageRecord): ChatMessageRecord {
@@ -172,6 +176,19 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     return Promise.resolve(row ? { ...row, payload: structuredClone(row.payload) } : null);
   }
 
+  openCards(userId: number, conversationId: ConversationId, now: Date, reader: Pick<ChatContextQuery, 'includeExecRows' | 'includeOfficerRows'>): Promise<PendingAction[]> {
+    const open = [...this.pending.values()].filter((row) => {
+      if (row.telegramUserId !== userId || row.chatId !== userId || !(row.state === 'running' || (row.state === 'pending' && row.expiresAt > now))) return false;
+      const answer = this.chatAnswers.get(`${userId}:${row.cardMessageId}`);
+      const asked = answer?.replyTo;
+      if (typeof asked !== 'number' || rankHidden(answer!, reader)) return false;
+      const question = this.chatMessages.get(`${userId}:${asked}`);
+      return (question !== undefined || asked > 0) && (question?.conversationId ?? null) === conversationId;
+    });
+    open.sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime() || a.cardMessageId! - b.cardMessageId!);
+    return Promise.resolve(open.map((row) => ({ ...row, payload: structuredClone(row.payload) })));
+  }
+
   private transition(id: string, when: (row: PendingAction) => boolean, change: Partial<PendingAction>): Promise<boolean> {
     const row = this.pending.get(id);
     if (!row || !when(row)) return Promise.resolve(false);
@@ -181,6 +198,10 @@ export class MemoryStore extends MemoryReminderStore implements Store {
 
   claimPending(id: string, now: Date): Promise<boolean> {
     return this.transition(id, (r) => r.state === 'pending' && r.expiresAt > now, { state: 'running', claimedAt: now });
+  }
+
+  async releasePending(id: string): Promise<boolean> {
+    return this.transition(id, (r) => r.state === 'running', { state: 'pending', claimedAt: null });
   }
 
   async interruptPending(id: string, now: Date, audit: readonly ActionLogEntry[] = []): Promise<boolean> {
@@ -200,8 +221,8 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     await this.transition(id, (r) => r.state === 'running', { state: outcome, resolvedAt: now });
   }
 
-  async clearPayload(id: string): Promise<void> {
-    await this.transition(id, () => true, { payload: {} });
+  async clearPayload(id: string, end?: string): Promise<void> {
+    await this.transition(id, () => true, { payload: end === undefined ? {} : { end } });
   }
 
   finishWithResult(id: string, outcome: 'done' | 'failed' | 'interrupted', now: Date, result: BatchResult): Promise<boolean> {
@@ -708,6 +729,7 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     const answer = originMessageId === null ? undefined : this.chatMessages.get(`${userId}:${originMessageId}`);
     if ((originPageId !== null && page === undefined) || (originMessageId !== null && answer === undefined)) return false;
     if (parentConversationId !== null && !this.conversations.has(parentConversationId)) return false;
+    if (originPageId !== null && !(await this.answerPageIn(userId, originPageId, parentConversationId))) return false;
     if ([parentConversationId, page?.conversationId, answer?.conversationId].some((id) => this.isDeleted(id))) return false;
     const standing = this.conversations.get(conversation.id);
     if (standing === undefined) this.conversations.set(conversation.id, { ...conversation, lastMessageAt: conversation.createdAt, seenAt: null, deletedAt: null, deletedWith: null, titleChosen: false });
@@ -962,6 +984,27 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     return Promise.resolve((entry?.[1].sources ?? []).map((source) => ({ ...source })));
   }
 
+  answerPageChat(userId: number, pageId: string): Promise<string | null> {
+    const key = [...this.chatAnswers].find(([at, answer]) => at.startsWith(`${userId}:`) && answer.pageId === pageId)?.[0];
+    let id = key === undefined ? null : (this.chatMessages.get(key)?.conversationId ?? null);
+    while (id !== null) {
+      const row = this.conversations.get(id);
+      if (row === undefined || row.userId !== userId || row.deletedAt !== null) return Promise.resolve(null);
+      if (row.kind === 'chat') break;
+      id = row.parentConversationId;
+    }
+    return Promise.resolve(id);
+  }
+
+  answerPageIn(userId: number, pageId: string, conversationId: ConversationId): Promise<boolean> {
+    const page = this.answerPages.get(pageId);
+    return page === undefined ? Promise.resolve(false) : pageBelongsTo(conversationId, page.conversationId ?? null, () => this.answerPageChat(userId, pageId));
+  }
+
+  chatMessageAnswered(chatId: number, messageId: number): Promise<boolean> {
+    return Promise.resolve([...this.chatAnswers].some(([key, answer]) => key.startsWith(`${chatId}:`) && key !== `${chatId}:${messageId}` && answer.replyTo === messageId));
+  }
+
   deleteChatMessage(chatId: number, conversationId: ConversationId, messageId: number): Promise<boolean> {
     if (this.chatRow(chatId, conversationId, messageId) === undefined) return Promise.resolve(false);
     return Promise.resolve(this.retitled(rowConversation(chatId, conversationId), () => this.dropRow(`${chatId}:${messageId}`)));
@@ -974,8 +1017,7 @@ export class MemoryStore extends MemoryReminderStore implements Store {
       if (message.conversationId !== rowConversation(query.chatId, query.conversationId)) continue;
       if (message.text === '' || message.messageId === query.excludeMessageId) continue;
       const answer = this.chatAnswers.get(key);
-      if (answer && !query.includeExecRows && (answer.tier === 'exec' || answer.rank === 'exec')) continue;
-      if (answer && query.includeOfficerRows === false && answer.rank === 'officer') continue;
+      if (answer && rankHidden(answer, query)) continue;
       if (answer && !this.chatMessages.has(`${query.chatId}:${answer.replyTo}`)) continue;
       const { before } = query;
       if (before && !(message.date < before.date || (message.date.getTime() === before.date.getTime() && message.messageId < before.messageId))) continue;
@@ -1037,7 +1079,11 @@ export class MemoryStore extends MemoryReminderStore implements Store {
       .filter((m) => (query.senderIds === undefined ? (query.filesOnly === true && query.terms.length === 0) || textMatches(m.text, query.terms, query.match) : m.senderId !== null && query.senderIds.includes(m.senderId) && m.text !== ''))
       .sort((a, b) => b.date.getTime() - a.date.getTime() || b.messageId - a.messageId)
       .slice(0, Math.max(0, query.limit))
-      .map((m) => ({ ...withoutQuote(m), bot: this.chatAnswers.has(`${m.chatId}:${m.messageId}`) }));
+      .map((m) => {
+        const answer = this.chatAnswers.get(`${m.chatId}:${m.messageId}`);
+        const card = answer?.card === true ? { card: true, ...cardStateOf(this.pending.values(), m) } : {};
+        return { ...withoutQuote(m), bot: answer !== undefined, ...card };
+      });
     return Promise.resolve(found);
   }
 

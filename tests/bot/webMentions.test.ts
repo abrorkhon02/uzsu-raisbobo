@@ -5,7 +5,7 @@ import { signed, type Started } from '../helpers/chatWeb';
 import { text } from '../helpers/fakeModel';
 import { GROUP_ID, MINUTE, TG } from '../helpers/harness';
 import { privateText } from '../helpers/telegram';
-import { AMINA, answered, ask, BEK, BUSY, call, exchange, failLookups, heard, long, MAIN_ROW, MEMBER, MEMBERS, outcome, REFUSED, speak, start } from '../helpers/webConversations';
+import { AMINA, answered, ask, BEK, BUSY, call, conversations, exchange, failLookups, heard, long, MAIN_ROW, MEMBER, MEMBERS, outcome, REFUSED, seed, speak, start, TRIP } from '../helpers/webConversations';
 
 /** Every person, page and group here is invented. */
 const OFFICER = TG.member.id;
@@ -359,6 +359,19 @@ describe('a question with picks', () => {
     expect(answered(await ask(server, 'who is in it?', { mentions: [CLUB_PICK] }))).toMatchObject({ question: { mentions: [{ kind: 'group', id: String(CLUB), name: 'Beta readers' }] } });
   });
 
+  it('gives out no id and starts no chat when Telegram cannot say who is in a picked group', async () => {
+    const server = await world();
+    const { h } = server;
+    await club(server, AMINA);
+    const before = await h.rawStore.allocateChatMessageId(AMINA);
+    h.tg.failNext('getChatMember', 500, 'Internal Server Error', CLUB);
+
+    expect(outcome(await ask(server, 'who is in it?', { new: 'chat', mentions: [CLUB_PICK] }))).toEqual(BUSY);
+
+    expect(await conversations(h)).toBe(0);
+    expect((await h.rawStore.allocateChatMessageId(AMINA)) - before).toBe(1);
+  });
+
   it('refuses, instead of saying busy, someone who lost access while the group could not be checked', async () => {
     const server = await world();
     const { tg } = server.h;
@@ -407,6 +420,18 @@ describe('picks outside the main chat', () => {
     expect(blockOf(server)).toEqual([OPEN_BLOCK]);
     expect(await picksOf(server, AMINA, conversation!.id)).toEqual([[OPEN_EXEC]]);
     expect(await rowsOf(server, AMINA)).toEqual([]);
+  });
+
+  it('are kept in the history of a separate chat that was there before, each with its own question', async () => {
+    const server = await world();
+    await seed(server.h);
+    server.h.model.script(text('In March.'), text('No idea.'), text('In May.'));
+    for (const [place, mentions] of [[OPEN], [], [CLOSED, { search: 'harbour' }]].entries()) {
+      answered(await ask(server, `question ${place}`, { conversation: TRIP, clientId: `client-000${place}`, mentions }));
+    }
+
+    const closed = { kind: 'page', id: 'closed-budget', name: 'Alpha budget', url: 'https://notion.example/closed-budget' };
+    expect((await picksOf(server, AMINA, TRIP)).slice(1)).toEqual([[OPEN_EXEC], undefined, [closed, { search: 'harbour' }]]);
   });
 
   it('go with the first question of a thread', async () => {

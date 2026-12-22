@@ -54,6 +54,15 @@ describe('posted pages', () => {
     expect((await store.getAnswerPage(KEPT_ID))?.posted).toBe(false);
   });
 
+  it('keeps the sources of a posted page, and none for a page without them', async () => {
+    const sources = [{ title: 'Guide', url: 'https://uzsu.notion.site/guide', pageId: 'page-open' }, { title: 'Forecast', url: 'https://www.yr.no/en' }];
+    await store.createAnswerPage(page(GONE_ID, { posted: true, sources }));
+    await store.createAnswerPage(page(KEPT_ID, { posted: true }));
+
+    expect((await store.getAnswerPage(GONE_ID))?.sources).toEqual(sources);
+    expect(await store.getAnswerPage(KEPT_ID)).not.toHaveProperty('sources');
+  });
+
   it('keeps posted true on the tombstone the purge leaves', async () => {
     await store.createAnswerPage(page(GONE_ID, { posted: true }));
     await store.createAnswerPage(page(KEPT_ID));

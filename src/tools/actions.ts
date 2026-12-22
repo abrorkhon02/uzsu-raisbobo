@@ -301,6 +301,8 @@ export const payloadSchema = z.discriminatedUnion('kind', [
     invitees: z.array(z.string().min(1)).max(MAX_MEETING_INVITEES),
     /** What the card shows for each invitee, in the same order: a register name, or "Name (email)" for leadership in a private chat. Absent on cards of addresses alone, and on cards posted before names; the press reads only the emails. */
     inviteeLabels: z.array(z.string().min(1)).max(MAX_MEETING_INVITEES).optional(),
+    /** Who each leadership group named among the invitees stands for, as the card says it. */
+    groupNotes: z.array(z.string().min(1)).max(2).optional(),
     /** A Meet room that already exists, as `normalMeetLink` writes it. Absent when Rais creates one. */
     meetLink: z.string().refine((link) => normalMeetLink(link) === link).optional(),
   }).superRefine(checkInviteeLabels),
@@ -328,6 +330,8 @@ export const payloadSchema = z.discriminatedUnion('kind', [
     /** What the card shows for each email to add or remove, as `inviteeLabels` of a new meeting. */
     addLabels: z.array(z.string().min(1)).max(MAX_MEETING_INVITEES).optional(),
     removeLabels: z.array(z.string().min(1)).max(MAX_MEETING_INVITEES).optional(),
+    /** As `groupNotes` of a new meeting, for the groups added or removed. */
+    groupNotes: z.array(z.string().min(1)).max(4).optional(),
   }).superRefine(checkInviteeLabels),
   z.object({
     kind: z.literal('meeting_cancel'),
@@ -737,6 +741,7 @@ function cardParts(payload: ActionPayload, today?: string, page?: BatchPage): Ca
           [
             meetingWhen(payload),
             payload.invitees.length === 0 ? 'No one is invited.' : `Invitees: ${inviteeList(payload.invitees, payload.inviteeLabels)}`,
+            ...(payload.groupNotes ?? []),
             ...(payload.meetLink === undefined ? [] : [`Meet link: ${payload.meetLink}`, "The room's host decides who gets in."]),
           ].join('\n'),
         ),
@@ -749,6 +754,7 @@ function cardParts(payload: ActionPayload, today?: string, page?: BatchPage): Ca
       if (payload.newDurationMin !== undefined) rows.push(`Duration: ${payload.durationMin} → ${payload.newDurationMin} minutes`);
       if (payload.addInvitees.length > 0) rows.push(`Add: ${inviteeList(payload.addInvitees, payload.addLabels)}`);
       if (payload.removeInvitees.length > 0) rows.push(`Remove: ${inviteeList(payload.removeInvitees, payload.removeLabels)}`);
+      rows.push(...(payload.groupNotes ?? []));
       return { header: 'Change a meeting', issue: escapeHtml(singleLine(payload.title)), detail: escapeHtml(rows.join('\n')), block: null };
     }
     case 'meeting_cancel':
@@ -780,6 +786,42 @@ function cardParts(payload: ActionPayload, today?: string, page?: BatchPage): Ca
   }
 }
 
+/**
+ * Whether a card may run together with others on one press. One that deletes something, writes to people or into a chat,
+ * or asks a question its press answers keeps its own press.
+ */
+export function runsWithOthers(payload: ActionPayload): boolean {
+  switch (payload.kind) {
+    case 'set_due_date':
+    case 'set_state':
+    case 'assign':
+    case 'update_issue':
+    case 'create_issue':
+    case 'update_person':
+    case 'notion_create_page':
+    case 'notion_append':
+    case 'notion_update_property':
+    case 'chat_reminder':
+      return true;
+    case 'linear_batch':
+      return payload.steps.every((step) => step.action !== 'comment');
+    case 'meeting_create':
+      return payload.invitees.length === 0;
+    case 'add_comment':
+    case 'linear_invite':
+    case 'save_fact':
+    case 'forget_message':
+    case 'create_poll':
+    case 'close_poll':
+    case 'pin_message':
+    case 'unpin_message':
+    case 'send_idea':
+    case 'meeting_update':
+    case 'meeting_cancel':
+      return false;
+  }
+}
+
 export type CardState = Exclude<keyof typeof cardStatus, 'created'>;
 
 /** The page and key of an issue a card created. */
@@ -808,6 +850,19 @@ export function cardText(payload: ActionPayload, state: CardState, created?: Cre
 export function cardPlain(payload: ActionPayload, state: CardState, created?: CreatedIssue, today?: string, note?: CardNote, page?: BatchPage): string {
   const { header, body, status } = cardSections(payload, state, created, today, note, page);
   return [header, ...(status === null ? [] : [status]), body].map(htmlToPlain).join('\n\n');
+}
+
+/** Whether a card has more than one yes, as one that asks who may read a saved fact: only its buttons in Telegram offer the choice. */
+export function asksWhichYes(payload: ActionPayload): boolean {
+  return payload.kind === 'save_fact';
+}
+
+/** A waiting card as lines of text, whole and without the addresses behind its links: its header first, a quote with its `> ` prefix. */
+export function cardLines(payload: ActionPayload, today: string): string[] {
+  const { header, body } = cardSections(payload, 'pending', undefined, today);
+  return htmlToPlain(`${header}\n${body}`.replace(/<\/?a\b[^>]*>/g, ''))
+    .split('\n')
+    .filter((line) => line.trim() !== '');
 }
 
 /** The past-tense line of each change of a done Linear action. */

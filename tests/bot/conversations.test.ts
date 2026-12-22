@@ -394,6 +394,51 @@ describe('a thread', () => {
     expect(await begin(over)).toBe(false);
     expect(await store.listConversations(AMINA, 5)).toHaveLength(2);
   });
+
+  describe('from a page in a chat it names', () => {
+    const UNDER = '44444444-4444-4444-8444-444444444444';
+    const NESTED = '55555555-5555-4555-8555-555555555555';
+    /** The page as the answer of this person in this conversation; `UNDER` is a thread of `above` and `NESTED` one under it. */
+    const pageOf = async (madeIn: ConversationId, person = AMINA, above = TRIP): Promise<void> => {
+      const originMessageId = person === BEK ? 8 : 4;
+      await store.createConversation(started(UNDER, person, { kind: 'thread', originMessageId, parentConversationId: above }));
+      await store.createConversation(started(NESTED, person, { kind: 'thread', originMessageId, parentConversationId: UNDER }));
+      await store.createAnswerPage(tripPage({ chatId: person, askerId: person, conversationId: madeIn ?? undefined }));
+      const row = answered(person, madeIn, 21, 20, 'keeper');
+      await store.recordChatMessage({ ...row, answer: { ...row.answer!, pageId: PAGE } });
+    };
+
+    it.each([
+      ['made in that chat', TRIP, TRIP],
+      ['made in a thread of it', UNDER, TRIP],
+      ['made in a thread under a thread of it', NESTED, TRIP],
+      ['made in the thread it names', UNDER, UNDER],
+    ])('%s is started', async (_name, madeIn, parentConversationId) => {
+      await pageOf(madeIn);
+      expect(await begin({ originPageId: PAGE, parentConversationId })).toBe(true);
+    });
+
+    it.each([
+      ['made in the main chat', null, AMINA, TRIP],
+      ['made in another chat', HALL, AMINA, TRIP],
+      ['made in a thread of another chat', UNDER, AMINA, HALL],
+      ['made in the chat of another person', BEKS, BEK, BEKS],
+      ['made in a thread of another person that names it', UNDER, BEK, TRIP],
+    ])('%s is not started', async (_name, madeIn, person, above) => {
+      await pageOf(madeIn, person, above);
+      const before = await store.listConversations(AMINA, 9);
+      expect(await begin({ originPageId: PAGE, parentConversationId: TRIP })).toBe(false);
+      expect(await store.listConversations(AMINA, 9)).toEqual(before);
+    });
+
+    it('made in a thread that is deleted is not started, and is once the delete is undone', async () => {
+      await pageOf(UNDER);
+      await store.deleteConversation(AMINA, UNDER, NOW);
+      expect(await begin({ originPageId: PAGE, parentConversationId: TRIP })).toBe(false);
+      await store.restoreConversation(AMINA, UNDER, ago(1));
+      expect(await begin({ originPageId: PAGE, parentConversationId: TRIP })).toBe(true);
+    });
+  });
 });
 
 describe('the quote of a reply', () => {

@@ -30,6 +30,7 @@ import { introComposer } from './bot/intro';
 import { telegramFetcher, type FileFetcher } from './bot/attachments';
 import { messageComposer } from './bot/messages';
 import type { AnswerTurnDeps } from './bot/answerTurn';
+import type { MemberPage } from './format/sources';
 import { filterPlainLinks, telegramTargets, unaskedPolicy, withBotUsername, type TelegramTargets } from './format/links';
 import { pollComposer } from './bot/polls';
 import { recorder } from './bot/recorder';
@@ -53,6 +54,8 @@ import type { Transcriber } from './model/transcribe';
 import type { People } from './people';
 import { createReminders, type Reminders, type RemindersOptions } from './reminders/app';
 import { ActionService } from './services/actions';
+import { confirmCards, type ConfirmOutcome, type PressedCards } from './services/confirmCards';
+import { LiveWork } from './bot/liveWork';
 import { ChatMemory } from './memory/chatMemory';
 import { Mentions } from './mentions/mentions';
 import { membershipTracker } from './membership/tracker';
@@ -421,19 +424,7 @@ export function createApp(options: AppOptions): App {
     labelSources: options.knowledgeIndex?.multiWorkspace === true,
     register,
     probeChat: (chatId) => bot.api.getChat(chatId).then(() => true, () => false),
-    probeMember: async (chatId, userId) => {
-      try {
-        const answer = await bot.api.getChatMember(chatId, userId);
-        return (
-          answer.status === 'member' ||
-          answer.status === 'administrator' ||
-          answer.status === 'creator' ||
-          (answer.status === 'restricted' && (answer as { is_member?: boolean }).is_member === true)
-        );
-      } catch {
-        return false;
-      }
-    },
+    probeMember: (chatId, userId, lookups) => access.inGroup(userId, chatId, { lookups }),
     filterSummary: filterSummaryText,
   });
 
@@ -450,6 +441,14 @@ export function createApp(options: AppOptions): App {
     while (running.size > 0) await Promise.all([...running]);
   };
 
+  let stopping = false;
+  const confirm = (userId: number, pressed: PressedCards): Promise<ConfirmOutcome> => {
+    const run = confirmCards({ actions, store: options.store, access, lock, logger, stopping: () => stopping }, userId, pressed);
+    background(async () => void (await run.catch(() => undefined)));
+    return run;
+  };
+
+  const work = new LiveWork(clock, pick);
   const answers = new GroupAnswers();
   const details = new DetailsService({ store: options.store, access, delivery, clock, logger, background, answers, enabled: detailsEnabled, pages: options.pages, botUsername });
 
@@ -519,7 +518,8 @@ export function createApp(options: AppOptions): App {
   bot.use(introComposer({ access, logger, guide: { notion }, answers, memberQuestions, ...(doorOptions ? { memberChatId: doorOptions.memberChatId } : {}) }));
   // /whatsnew paging works for anyone in the chat, and buttons of answers sent before details became a quote are stale for everyone, ahead of the door and the exec gate.
   bot.use(earlyCallbacksComposer(logger));
-  const memberVisible = options.knowledgeIndex ? (pageId: string): boolean => options.knowledgeIndex!.memberVisibleId(pageId) : undefined;
+  const { knowledgeIndex } = options;
+  const memberPage: MemberPage | undefined = knowledgeIndex && ((pageId) => knowledgeIndex.memberPage(pageId));
   if (doorOptions && doorService) {
     bot.use(doorComposer({ service: doorService, store: options.store, logger, memberChatId: doorOptions.memberChatId, pick, memberQuestions, answers }));
   }
@@ -555,8 +555,9 @@ export function createApp(options: AppOptions): App {
     spend,
     ...(options.transcribe ? { transcribe: options.transcribe } : {}),
     linkTargets,
-    ...(memberVisible ? { memberVisible } : {}),
+    ...(memberPage ? { memberPage } : {}),
     ...(options.pages ? { pages: options.pages } : {}),
+    work,
   });
   bot.use(messages.composer);
 
@@ -584,6 +585,7 @@ export function createApp(options: AppOptions): App {
   };
 
   const shutdown = async (): Promise<void> => {
+    stopping = true;
     await bot.stop().catch((error: unknown) => logError(logger, error, 'bot_stop_failed'));
     // A burst still waiting for its quiet time is answered now, not lost.
     messages.flushBursts();
@@ -600,6 +602,6 @@ export function createApp(options: AppOptions): App {
 
   return {
     bot, actions, recover, sweep, idle, flushBursts: messages.flushBursts, shutdown, mailAccess: mail?.access ?? null, spend, access, delivery, memory, reminders, door: doorService, linkTargets, calendar, google, details,
-    answerDeps: { access, details, assistant, mentions, lock, logger, store: options.store, memory, clock, linkTargets, spend, ...(options.transcribe ? { transcribe: options.transcribe } : {}), ...(memberVisible ? { memberVisible } : {}), ...(options.pages ? { pages: options.pages } : {}) },
+    answerDeps: { access, details, assistant, mentions, lock, logger, store: options.store, memory, clock, linkTargets, spend, work, confirmCards: confirm, openCards: (...asked) => actions.openCards(...asked), ...(options.transcribe ? { transcribe: options.transcribe } : {}), ...(memberPage ? { memberPage } : {}), ...(options.pages ? { pages: options.pages } : {}) },
   };
 }

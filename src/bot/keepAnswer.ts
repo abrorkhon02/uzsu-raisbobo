@@ -5,7 +5,7 @@ import { errorSummary, type Logger } from '../logger';
 import type { AnswerRow, ChatMemory } from '../memory/chatMemory';
 import type { PageButton } from '../format/deliver';
 import { needsPage, newPageId } from '../pages/answerPages';
-import type { AnswerRank, PageOrigin, Store } from '../store/types';
+import type { AnswerRank, PageOrigin, Store, StoredSource } from '../store/types';
 import { firstPart } from '../summaries/summaryPage';
 import { truncate } from '../text';
 
@@ -41,6 +41,8 @@ export interface KeepPage {
   question: string;
   /** The chats whose files the answer was drawn from: the page opens only while its reader may read them all. */
   sourceChatIds?: readonly number[];
+  /** The sources of a posted page, which has no row of its own to hold them; judged at every read. */
+  sources?: readonly StoredSource[];
   /** The button for a page id, or null when none can be made, which stores no page. Absent: the page needs no button (the web chat). */
   link?: (id: string) => PageButton | null;
 }
@@ -99,6 +101,8 @@ export interface KeptAnswer {
    * `text` is. Never throws.
    */
   record(messageId: number, text: string, carries: RowCarries): Promise<void>;
+  /** Whether the message that carries the page gets a row from `record`. */
+  rowKept: boolean;
 }
 
 /**
@@ -111,6 +115,7 @@ export async function keepAnswer(deps: KeepDeps, input: KeepInput): Promise<Kept
   const { row, summary, originChatId } = input;
   return {
     page,
+    rowKept: row !== null && deps.memory !== undefined && (summary === undefined || page !== null),
     record: async (messageId, text, carries) => {
       if (row === null || deps.memory === undefined) return;
       if (summary !== undefined && (page === null || !carries.page)) return;
@@ -153,6 +158,7 @@ async function storePage(deps: KeepDeps, page: KeepPage, { tier, rank, summary, 
       posted: page.posted,
       question: truncate(page.question, PAGE_QUESTION_CHARS),
       markdown,
+      ...(page.sources === undefined || page.sources.length === 0 ? {} : { sources: page.sources }),
       ...origin,
       ...(originChatId === undefined ? {} : { originChatId }),
       createdAt: deps.clock(),

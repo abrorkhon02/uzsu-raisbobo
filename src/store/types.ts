@@ -172,6 +172,14 @@ export interface DueDeletion {
  */
 export type ConversationId = string | null;
 
+/**
+ * Whether a thread that names the conversation `parentId` may start from a page made in `madeIn`: made there, or in a
+ * thread for which `chatOfPage` (`answerPageChat` of the person) names that chat. The main chat holds back no page.
+ */
+export async function pageBelongsTo(parentId: ConversationId, madeIn: ConversationId, chatOfPage: () => Promise<string | null>): Promise<boolean> {
+  return parentId === null || madeIn === parentId || (await chatOfPage()) === parentId;
+}
+
 /** The conversation the rows of a chat are looked up under when asked from `conversationId`: a group's rows carry none. */
 export const rowConversation = (chatId: number, conversationId: ConversationId): ConversationId => (chatId > 0 ? conversationId : null);
 
@@ -235,6 +243,9 @@ export interface ChatMessageRecord {
   answer?: ChatAnswerOf;
   /** Set by `searchChatMessages`: the row is one of the bot's own answers (the stored bot flag, not the sender name). Writes ignore it. */
   bot?: boolean;
+  /** Set by `searchChatMessages` on a confirmation card: what became of its action, absent once that is no longer kept. Writes ignore both. */
+  card?: boolean;
+  cardState?: PendingState;
   /** Set by `getChatMessage` on the bot's own answers: the tier the answer was stored under. Writes ignore it. */
   answerTier?: 'exec' | 'member';
   /** Set by `getChatMessage` on the bot's own answers: the answer's access rank, null on a row written before ranks. Writes ignore it. */
@@ -872,6 +883,8 @@ export type AnswerPage = PageOrigin & {
   conversationId?: string;
   /** Set by a read for a reader: the newest last message date of that reader's own standing threads that started from the page, and of those from short answers under them. */
   threadAt?: Date;
+  /** The sources of a posted page, not yet judged for a reader. Any other page has them on its answer's row (`answerPageSources`). */
+  sources?: readonly StoredSource[];
   createdAt: Date;
 };
 
@@ -898,8 +911,17 @@ export interface Store extends ReminderStore {
   /** Removes an action whose card could not be posted. */
   deletePending(id: string): Promise<void>;
   getPending(id: string): Promise<PendingAction | null>;
+  /**
+   * The cards in the person's private chat that run or still wait at `now` and were asked for in this conversation,
+   * oldest first. The question a card answers tells the conversation: one asked in Telegram is of the main chat, and a card
+   * whose web question is not stored, yet or any more, is left out. Cards of a higher rank than the reader's are left out
+   * as `chatContext` leaves out their rows.
+   */
+  openCards(userId: number, conversationId: ConversationId, now: Date, reader: Pick<ChatContextQuery, 'includeExecRows' | 'includeOfficerRows'>): Promise<PendingAction[]>;
   /** pending -> running when not expired at `now`, stamping the claim time; true when this call won the claim. */
   claimPending(id: string, now: Date): Promise<boolean>;
+  /** running -> pending, giving back the claim of a run that started nothing; true when the card waits again. */
+  releasePending(id: string): Promise<boolean>;
   /** running -> done | failed | cancelled. The payload is cleared by `clearPayload`, in its own step. */
   finishPending(id: string, outcome: 'done' | 'failed' | 'cancelled', now: Date): Promise<void>;
   /**
@@ -909,8 +931,8 @@ export interface Store extends ReminderStore {
   interruptPending(id: string, now: Date, audit?: readonly ActionLogEntry[]): Promise<boolean>;
   /** Running actions claimed at or before `cutoff`, or with no stored claim time. */
   runningClaimedBefore(cutoff: Date): Promise<PendingAction[]>;
-  /** Drops the payload of an action, since it can hold comment or issue text. */
-  clearPayload(id: string): Promise<void>;
+  /** Drops the payload of an action, since it can hold comment or issue text. `end` is kept in its place: how the card ended, for a later call. */
+  clearPayload(id: string, end?: string): Promise<void>;
   /**
    * running -> done | failed | interrupted in one write that also replaces the
    * payload with what the card's page buttons show: the finished pages of a long
@@ -1115,7 +1137,8 @@ export interface Store extends ReminderStore {
    * Stores a conversation, its last message dated at its start, and with `first` its first message in the same
    * transaction. One that stands already under this id stays as it is and takes the message. False, with nothing
    * stored, when the id is a deleted conversation or another person's, or what a thread starts from is gone: its
-   * parent, its page or its answer, or the conversation one of these is in is deleted.
+   * parent, its page or its answer, or the conversation one of these is in is deleted. False too for a page that is not
+   * of the parent (`answerPageIn`).
    */
   createConversation(conversation: NewConversation, first?: ChatMessageRecord): Promise<boolean>;
   /** Removes the person's conversation for good when it holds no message. A deleted one stays, so its id starts nothing again. */
@@ -1169,6 +1192,15 @@ export interface Store extends ReminderStore {
   getChatMessage(chatId: number, conversationId: ConversationId, messageId: number): Promise<ChatMessageRecord | null>;
   /** The sources stored with the answer that was shown on this page in this chat, whichever conversation it stands in, not yet judged for a reader; none when its row is gone. */
   answerPageSources(chatId: number, pageId: string): Promise<StoredSource[]>;
+  /**
+   * The separate chat of this person that holds the answer shown on this page, for an answer inside a thread the chat the
+   * thread belongs to. Null for an answer of the main chat, one of another person, and one whose conversation is deleted.
+   */
+  answerPageChat(userId: number, pageId: string): Promise<string | null>;
+  /** Whether this person's thread that names the conversation may start from the page, by `pageBelongsTo`; `createConversation` holds to the same. */
+  answerPageIn(userId: number, pageId: string, conversationId: ConversationId): Promise<boolean>;
+  /** Whether a stored answer or card replies to this message, in whichever conversation of the chat it stands. */
+  chatMessageAnswered(chatId: number, messageId: number): Promise<boolean>;
   /** True when a row was deleted. A conversation whose first question it was takes its title from the next one, unless the person chose it. */
   deleteChatMessage(chatId: number, conversationId: ConversationId, messageId: number): Promise<boolean>;
   /** Sets the one reaction of a stored message, or removes it with null; the revision stays. True when the row exists. */

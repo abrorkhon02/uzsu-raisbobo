@@ -48,7 +48,7 @@ interface World {
   /** Gives Amina the role that lets her summarise DE InfoCom, or takes it away. */
   mayRead: (allowed: boolean) => Promise<void>;
   /** One question in the web chat; the answer's body. */
-  ask: (body: Record<string, unknown>, clientId?: string) => Promise<{ status: number; body: string; answer: { id: number; markdown: string; pageId?: string } }>;
+  ask: (body: Record<string, unknown>, clientId?: string) => Promise<{ status: number; body: string; answer: { id: number; markdown: string; pageId?: string; unsaved?: boolean } }>;
 }
 
 /** Amina in the web chat and in Telegram, allowed to summarise DE InfoCom, which holds one message. */
@@ -69,7 +69,7 @@ async function world(options: { pages?: boolean; title?: string | null } = {}): 
     mayRead,
     ask: async (body, clientId = `client-${String((sends += 1)).padStart(4, '0')}`) => {
       const res = await post(port, 'send', { initData: signed(h, AMINA), clientId, ...body });
-      return { status: res.status, body: res.body, answer: (JSON.parse(res.body) as { answer: { id: number; markdown: string; pageId?: string } }).answer };
+      return { status: res.status, body: res.body, answer: (JSON.parse(res.body) as { answer: { id: number; markdown: string; pageId?: string; unsaved?: boolean } }).answer };
     },
   };
 }
@@ -123,6 +123,7 @@ describe('a web question that follows a summary page', () => {
     expect(sent.status).toBe(200);
     expect(prompt(h, 0)).toContain(SECRET);
     expect(sent.answer.markdown).toBe(`Bek does, the ${SECRET} is his.`);
+    expect(sent.answer).not.toHaveProperty('unsaved');
     expect(await h.rawStore.getAnswerPage(sent.answer.pageId!)).toMatchObject({ kind: 'summary', sourceChatIds: [DE_INFOCOM], markdown: `Bek does, the ${SECRET} is his.`, requiredTier: 'exec' });
     expect(await h.rawStore.getChatMessage(AMINA, null, sent.answer.id)).toMatchObject({ text: 'Answer about a chat summary', answerPageId: sent.answer.pageId });
     await expectNoTrace(h);
@@ -137,6 +138,7 @@ describe('a web question that follows a summary page', () => {
     const sent = await ask({ text: 'Who paints?', pageId: SUMMARY_PAGE });
 
     expect(sent.answer.markdown).toContain(SECRET);
+    expect(sent.answer.unsaved).toBe(true);
     expect(await h.rawStore.getChatMessage(AMINA, null, sent.answer.id)).toBeNull();
     await expectNoTrace(h);
   });
@@ -605,6 +607,7 @@ describe('a summary asked in the private chat', () => {
 
     expect(sent.answer.markdown).toBe('You cannot summarise that chat.');
     expect(sent.answer.pageId).toBeUndefined();
+    expect(sent.answer.unsaved).toBe(true);
     expect(await h.rawStore.getChatMessage(AMINA, null, sent.answer.id)).toBeNull();
   });
 

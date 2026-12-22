@@ -106,7 +106,7 @@ export const MAX_CHAT_REMINDERS = 20;
 export const MAX_PERSONAL_REMINDERS = 10;
 export const MAX_MEMBER_REMINDERS = 3;
 export const REMINDER_REPEATS = ['none', 'daily', 'weekly'] as const;
-export const REMINDER_TARGETS = ['here', 'me'] as const;
+export const REMINDER_TARGETS = ['here', 'me', 'team'] as const;
 
 /** Meetings: length bounds in minutes, the longest title and description, invitees per meeting and how far ahead one may start. */
 export const MIN_MEETING_MINUTES = 15;
@@ -716,7 +716,9 @@ export function memberToolList({ knowledge = false, calendar = false, code = fal
 export function officerToolList({ linked = true, ...features }: ToolFeatures & { linked?: boolean } = {}): Anthropic.Tool[] {
   if (!linked) return memberToolList(features);
   const { knowledge = false, calendar = false, code = false, ideas = false, details = false } = features;
-  const linear = TOOLS.filter((tool) => OFFICER_LINEAR_TOOLS.has(tool.name));
+  const linear = TOOLS.filter((tool) => OFFICER_LINEAR_TOOLS.has(tool.name)).map((tool) =>
+    tool.name === 'linear_batch' ? { ...tool, description: tool.description!.replace(EXEC_BATCH_LIMIT, OFFICER_BATCH_LIMIT) } : tool,
+  );
   const memory = MEMORY_TOOLS.filter((tool) => MEMBER_TOOLS.has(tool.name));
   return [...linear, ...knowledgeTools(knowledge).filter((tool) => MEMBER_TOOLS.has(tool.name)), ...memory, ...REMINDER_TOOLS, ...(ideas ? IDEA_TOOLS : []), ...(details ? OWN_DETAILS_TOOLS : []), ...GOOGLE_FILE_TOOLS, ...(calendar ? MEETING_TOOLS : []), ...(code ? CODE_TOOLS : [])];
 }
@@ -728,6 +730,10 @@ const identifierProperty = {
 
 const CONFIRM_NOTE =
   'Nothing changes yet: the bot posts a confirmation card and the change happens only when the person who asked presses "Do it" on it.';
+
+const EXEC_BATCH_LIMIT = `The card holds the first ${MAX_BATCH_CARD_STEPS} steps for an exec and the first ${MAX_MEMBER_BATCH_CARD_STEPS} for anyone else`;
+/** An officer is told their own limit only: a second group of people in the text ends up in answers as what they are called. */
+const OFFICER_BATCH_LIMIT = `The card holds the first ${MAX_MEMBER_BATCH_CARD_STEPS} steps`;
 
 export const TOOLS: Anthropic.Tool[] = [
   {
@@ -876,7 +882,7 @@ export const TOOLS: Anthropic.Tool[] = [
   },
   {
     name: 'linear_batch',
-    description: `Propose several Linear changes as ONE card: each step creates an issue, changes an existing issue (a new title, labels to add or remove, a new state, a new or cleared due date, a new or removed assignee, a new priority) or comments on one. Use it whenever one message asks for two or more Linear changes of any mix, for example one new issue per person: call it once with every step, never one card per change. The card holds the first ${MAX_BATCH_CARD_STEPS} steps for an exec and the first ${MAX_MEMBER_BATCH_CARD_STEPS} for anyone else; the reply names any step that could not be resolved or did not fit, so write nothing about them. Each update step gives at least one change, and each issue has at most one update step. Invites are never steps. ${CONFIRM_NOTE}`,
+    description: `Propose several Linear changes as ONE card: each step creates an issue, changes an existing issue (a new title, labels to add or remove, a new state, a new or cleared due date, a new or removed assignee, a new priority) or comments on one. Use it whenever one message asks for two or more Linear changes of any mix, for example one new issue per person: call it once with every step, never one card per change. ${EXEC_BATCH_LIMIT}; the reply names any step that could not be resolved or did not fit, so write nothing about them. Each update step gives at least one change, and each issue has at most one update step. Invites are never steps. ${CONFIRM_NOTE}`,
     input_schema: {
       type: 'object',
       properties: {
@@ -1355,14 +1361,14 @@ export const MISSING_DETAILS_TOOLS: Anthropic.Tool[] = [
 export const REMINDER_TOOLS: Anthropic.Tool[] = [
   {
     name: 'set_reminder',
-    description: `Set a reminder: Rais posts the text at the due time, and again on each repeat. target "me" sends it to the asker in a private message from Rais, with no card; the result says how it arrives. target "here" posts it in this chat and topic, behind a confirmation card (nothing is set until the person who asked presses "Do it"), and is for leadership only. Convert the time the person gives to ISO 8601 with the Berlin UTC offset (+01:00 in winter, +02:00 in summer) from today's date in the context line; a time without a day means the next one. Not in the past and at most ${MAX_REMINDER_DAYS} days ahead. Text at most ${MAX_REMINDER_TEXT_CHARS} characters, written as it should read when it arrives. At most ${MAX_CHAT_REMINDERS} active per chat, ${MAX_PERSONAL_REMINDERS} private per person, ${MAX_MEMBER_REMINDERS} per member.`,
+    description: `Set a reminder: Rais posts the text at the due time, and again on each repeat. target "me" sends it to the asker in a private message from Rais, with no card; the result says how it arrives. target "here" posts it in this chat and topic, behind a confirmation card (nothing is set until the person who asked presses "Do it"), and is for leadership only. target "team" is for a team or other people, not the asker: in a group it is the same as "here", and in a private chat it is refused. Convert the time the person gives to ISO 8601 with the Berlin UTC offset (+01:00 in winter, +02:00 in summer) from today's date in the context line; a time without a day means the next one. Not in the past and at most ${MAX_REMINDER_DAYS} days ahead. Text at most ${MAX_REMINDER_TEXT_CHARS} characters, written as it should read when it arrives. At most ${MAX_CHAT_REMINDERS} active per chat, ${MAX_PERSONAL_REMINDERS} private per person, ${MAX_MEMBER_REMINDERS} per member.`,
     input_schema: {
       type: 'object',
       properties: {
         text: { type: 'string', maxLength: MAX_REMINDER_TEXT_CHARS },
         due: { type: 'string', description: 'ISO 8601 date and time with a UTC offset, for example 2026-12-18T18:00:00+01:00.' },
         repeat: { type: 'string', enum: [...REMINDER_REPEATS], description: 'none (default), daily or weekly, at the same Berlin time.' },
-        target: { type: 'string', enum: [...REMINDER_TARGETS], description: 'me: a private message to the asker. here: this chat, leadership only.' },
+        target: { type: 'string', enum: [...REMINDER_TARGETS], description: 'me: a private message to the asker. here: this chat, leadership only. team: a team or other people, only in their group.' },
       },
       required: ['text', 'due', 'target'],
     },
@@ -1385,7 +1391,7 @@ export const REMINDER_TOOLS: Anthropic.Tool[] = [
 
 /** How a meeting invitee may be given, shared by create_meeting and update_meeting. */
 const INVITEE_ENTRY =
-  'Each entry is an email address, a full name from the people register, a Telegram @username, "me" for the person asking, "group:UK leadership" or "group:DE leadership" for that branch\'s leadership and the chairperson, "chat:this" for the members of this group chat, or "chat:<chat title>" for a chat the person is in. Rais finds the emails in the register; a name that matches several people, nobody, or someone without an email refuses the whole list and names the problem, so ask the person with the reason the tool gives.';
+  'Each entry is an email address, a full name from the people register, a Telegram @username, "me" for the person asking, "group:UK leadership" or "group:DE leadership" for that branch\'s leadership and the chairperson (pass it as it stands when they name the group, never the people you take to be in it), "chat:this" for the members of this group chat, or "chat:<chat title>" for a chat the person is in. Rais finds the emails in the register; a name that matches several people, nobody, or someone without an email refuses the whole list and names the problem, so ask the person with the reason the tool gives.';
 
 /**
  * Meetings in Google Calendar, every tier, offered only while the calendar is on. Rais is the organizer of each one. A

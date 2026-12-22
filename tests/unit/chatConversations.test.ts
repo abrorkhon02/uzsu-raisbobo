@@ -240,7 +240,8 @@ describe('a new chat', () => {
     await page.click(page.find('[data-nav="main"]', drawer(page)));
     await openMenu(page);
     expect(rowTitles(page)).toEqual(['Budget']);
-    expect(page.requests.map((request) => request.path).filter((path) => path === SEND || path === HISTORY)).toEqual([HISTORY]);
+    // The second read is of the main chat, on the way back to it; the new chat asks for nothing.
+    expect(page.requests.map((request) => request.path).filter((path) => path === SEND || path === HISTORY)).toEqual([HISTORY, HISTORY]);
   });
 
   it('is stored with its first message under the title the server gives, and the next question goes into it', async () => {
@@ -545,6 +546,7 @@ describe('deleting', () => {
     expect(rowTitles(page)).toEqual(['Budget', 'Venue', 'Stall fees']);
     expect(toast(page)).toBeNull();
     expect(note(page)).toBe('Couldn’t delete. Try again.');
+    expect(page.byId('announce').textContent).toBe('Couldn’t delete. Try again.');
   });
 
   it('reads the list again after a failed delete, so a chat the server did delete goes', async () => {
@@ -599,6 +601,7 @@ describe('what the browser keeps', () => {
     await goTo(page, 'Budget');
     await ask(page, 'And the fees?');
     await page.type(field(page), 'typed and not sent');
+    expect([...storage]).toEqual([['rais.open', '{"conversation":"c1"}']]);
     await goToMain(page);
 
     expect([...storage.values()]).toEqual([]);
@@ -613,12 +616,12 @@ describe('what the browser keeps', () => {
     await goTo(before, 'Budget');
     await ask(before, 'And the fees?');
     expect(before.navigations).toEqual(['/app/details#tgWebAppData=TEST']);
-    expect(JSON.parse([...storage.values()][0]!)).toEqual({ text: 'And the fees?', reply: null, pageId: null, conversation: 'c1' });
+    expect(JSON.parse(storage.get('rais.draft')!)).toEqual({ text: 'And the fees?', reply: null, pageId: null, conversation: 'c1' });
 
     const after = await open(server, { storage });
 
     expect([header(after), field(after).value]).toEqual(['Budget', 'And the fees?']);
-    expect([...storage.values()]).toEqual([]);
+    expect([...storage]).toEqual([['rais.open', '{"conversation":"c1"}']]);
   });
 });
 
@@ -896,9 +899,28 @@ describe('the Undo toast', () => {
     expect(toastNodes(page)).toEqual([]);
   });
 
+  it('leaves a screen reader with the failed undo, not with the toast that came back', async () => {
+    const moves = animations();
+    const server = budget();
+    server.remove = () => {
+      server.conversations = server.conversations.filter((item) => item.id !== 'c1');
+      return ok();
+    };
+    server.restore = () => DOWN;
+    const page = await deleted(server, moves);
+
+    await page.click(page.find('.undo', toastNodes(page)[0]));
+
+    expect([toast(page), page.byId('announce').textContent]).toEqual(['Chat deleted', 'Couldn’t undo. Try again.']);
+  });
+
   it('comes back as a new element when the undo fails while the old one is still leaving', async () => {
     const moves = animations();
     const server = budget();
+    server.remove = () => {
+      server.conversations = server.conversations.filter((item) => item.id !== 'c1');
+      return ok();
+    };
     server.restore = () => DOWN;
     const page = await deleted(server, moves);
     const [old] = toastNodes(page);
@@ -1216,6 +1238,81 @@ describe('Undo of a deleted chat', () => {
     await server.restored();
 
     expect(header(page)).toBe('Rais');
+  });
+});
+
+describe('Undo of a delete whose reply is lost', () => {
+  const forbidden: Reply = { status: 403, body: { state: 'not_available' } };
+  /** Deletes Venue and takes it back before the lost reply is known; `landed` says whether the server deleted it. */
+  async function takenBack(server: ReturnType<typeof deletable>, landed: boolean) {
+    const reply = held();
+    const remove = server.serve['/api/chat/delete']!;
+    server.serve['/api/chat/delete'] = (body) => {
+      if (landed) void remove(body);
+      return reply.reply;
+    };
+    const page = await open(server);
+    await openMenu(page);
+    await rowAction(page, 'Venue', 'delete');
+    await undoDelete(page);
+    return { page, lose: () => reply.finish({ status: 502, body: null }) };
+  }
+
+  it('asks for the restore all the same, and the chat stays in the menu', async () => {
+    const server = deletable();
+    const { page, lose } = await takenBack(server, true);
+
+    await lose();
+    expect(bodies(page, '/api/chat/restore')).toEqual([{ initData: 'query_id=TEST', conversation: 'c2' }]);
+    await server.restored();
+    await closeMenu(page);
+    await openMenu(page);
+
+    expect([rowTitles(page), toast(page)]).toEqual([['Budget', 'Venue'], null]);
+  });
+
+  it('keeps a chat the server never deleted when the restore is refused', async () => {
+    const server = deletable();
+    const { page, lose } = await takenBack(server, false);
+
+    await lose();
+    await server.restored(forbidden);
+
+    expect([rowTitles(page), toast(page)]).toEqual([['Budget', 'Venue'], null]);
+  });
+
+  it('keeps the chat when neither the restore nor the list is answered', async () => {
+    const server = deletable();
+    const { page, lose } = await takenBack(server, false);
+
+    await lose();
+    server.list = () => DOWN;
+    await server.restored(DOWN);
+
+    expect([rowTitles(page), toast(page)]).toEqual([['Budget', 'Venue'], null]);
+  });
+
+  it('takes the chat out again when the restore is refused and the list no longer has it', async () => {
+    const server = deletable();
+    const { page, lose } = await takenBack(server, true);
+
+    await lose();
+    await server.restored(forbidden);
+
+    expect([rowTitles(page), toast(page), note(page)]).toEqual([['Budget'], 'Chat deleted', 'Couldn’t undo. Try again.']);
+  });
+
+  it('keeps a chat that was restored although that reply was lost too', async () => {
+    const server = deletable();
+    const page = await open(server);
+    await openMenu(page);
+    await rowAction(page, 'Venue', 'delete');
+    await undoDelete(page);
+    server.list = () => ok({ conversations: server.conversations });
+
+    await server.restored(DOWN);
+
+    expect([rowTitles(page), toast(page)]).toEqual([['Budget', 'Venue'], null]);
   });
 });
 

@@ -1,0 +1,227 @@
+import { describe, expect, it } from 'vitest';
+import type { Started } from '../helpers/chatWeb';
+import { text, tool, tools, type Call, type Step } from '../helpers/fakeModel';
+import { privateText } from '../helpers/telegram';
+import { TG } from '../helpers/harness';
+import { AMINA, answered, ask, BEK, BOAT, call, outcome, REFUSED, seed, start, TRIP } from '../helpers/webConversations';
+
+// What the Mini App learns of an answer still being made, over the HTTP routes the page calls.
+
+interface Shown {
+  answering?: true;
+  mark?: string;
+  work?: { verb: string; startedAt: string; steps?: { id: string; text: string; state: string; note?: string }[] };
+}
+
+const changes = async (s: Started, body: object = {}, userId = AMINA): Promise<Shown> => {
+  const [status, shown] = outcome(await call(s, 'changes', body, userId));
+  expect(status).toBe(200);
+  return shown as Shown;
+};
+const states = ({ work }: Shown): unknown => work?.steps?.map(({ state }) => state);
+
+/** A point a turn waits at until the test lets it go on. */
+function held() {
+  let release!: () => void;
+  let arrive!: () => void;
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  const arrived = new Promise<void>((resolve) => (arrive = resolve));
+  return { arrived, release, wait: () => (arrive(), gate) };
+}
+
+/** A model call that waits, then answers. */
+function heldStep(step: Exclude<Step, Error | ((...args: never[]) => unknown)>) {
+  const at = held();
+  return { ...at, step: () => at.wait().then(() => step) };
+}
+
+const LOOK: Call[] = [
+  { name: 'list_teams', input: {} },
+  { name: 'get_issue', input: { identifier: 'OPS-12' } },
+  { name: 'list_people', input: {} },
+];
+
+describe('the work of a running answer', () => {
+  it('is shown to its asker in that conversation and to nobody else', async () => {
+    const s = await start();
+    await seed(s.h);
+    const last = heldStep(text('All is well.'));
+    s.h.model.script(tools(...LOOK), last.step);
+    const sent = ask(s, 'how is the secret regatta going?', { conversation: TRIP });
+    await last.arrived;
+
+    expect((await changes(s, { conversation: TRIP })).work).toEqual({
+      verb: 'Raisonating...',
+      startedAt: '2026-11-08T12:00:00.000Z',
+      steps: [
+        { id: '1', text: 'Look up Linear teams', state: 'done' },
+        { id: '2', text: 'Read a Linear task', state: 'done' },
+        { id: '3', text: 'Look up people in Linear', state: 'done' },
+      ],
+    });
+    expect(JSON.parse((await call(s, 'history', { conversation: TRIP })).body)).toMatchObject({ answering: true, work: { steps: [{ id: '1' }, { id: '2' }, { id: '3' }] } });
+    expect(await changes(s, { conversation: BOAT })).toEqual({ mark: expect.any(String) as string });
+    expect(await changes(s)).toEqual({ mark: expect.any(String) as string });
+    expect(await changes(s, {}, BEK)).toEqual({ mark: expect.any(String) as string });
+    expect(outcome(await call(s, 'changes', { conversation: TRIP }, BEK))).toEqual(REFUSED);
+
+    last.release();
+    answered(await sent);
+  });
+
+  it('ends with the answer', async () => {
+    const s = await start();
+    const last = heldStep(text('All is well.'));
+    s.h.model.script(tools(...LOOK), last.step);
+    const sent = ask(s, 'how is it going?');
+    await last.arrived;
+    expect(states(await changes(s))).toEqual(['done', 'done', 'done']);
+
+    last.release();
+    answered(await sent);
+
+    expect(await changes(s)).toEqual({ mark: expect.any(String) as string });
+  });
+
+  it('ends when the answer fails', async () => {
+    const s = await start();
+    const last = held();
+    s.h.model.script(tools(...LOOK), () => last.wait().then(() => Promise.reject(new Error('the model broke'))));
+    const sent = ask(s, 'how is it going?');
+    await last.arrived;
+    expect(states(await changes(s))).toEqual(['done', 'done', 'done']);
+
+    last.release();
+    await sent;
+
+    expect(await changes(s)).toEqual({ mark: expect.any(String) as string });
+  });
+
+  it('is shown for less than two minutes, however long the answer takes', async () => {
+    const s = await start();
+    const last = heldStep(text('All is well.'));
+    s.h.model.script(last.step);
+    const sent = ask(s, 'how is it going?');
+    await last.arrived;
+    const begun = s.h.now.value.getTime();
+
+    s.h.now.value = new Date(begun + 119_999);
+    expect((await changes(s)).work).toMatchObject({ startedAt: '2026-11-08T12:00:00.000Z' });
+    s.h.now.value = new Date(begun + 120_000);
+    expect(await changes(s)).toEqual({ answering: true, mark: expect.any(String) as string });
+
+    last.release();
+    await sent;
+  });
+
+  it('lists steps from the third on, with the verb alone under it', async () => {
+    const s = await start();
+    const second = heldStep(tool('list_people'));
+    const third = heldStep(text('All is well.'));
+    s.h.model.script(tools(LOOK[0]!, LOOK[1]!), second.step, third.step);
+    const sent = ask(s, 'how is it going?');
+
+    await second.arrived;
+    expect((await changes(s)).work).toEqual({ verb: 'Raisonating...', startedAt: '2026-11-08T12:00:00.000Z' });
+    second.release();
+    await third.arrived;
+    expect(states(await changes(s))).toEqual(['done', 'done', 'done']);
+
+    third.release();
+    await sent;
+  });
+
+  it('shows a step as waiting, running, done, failed and waiting for the person as its tool goes', async () => {
+    const s = await start();
+    const reading = held();
+    const getIssue = s.h.linear.getIssue.bind(s.h.linear);
+    s.h.linear.getIssue = (id) => (id === 'OPS-999' ? reading.wait().then(() => getIssue(id)) : getIssue(id));
+    const last = heldStep(text('Shall I go on?'));
+    s.h.model.script(tools(LOOK[0]!, { name: 'get_issue', input: { identifier: 'OPS-999' } }, { name: 'set_due_date', input: { identifier: 'OPS-12', due_date: '2026-11-30' } }), last.step);
+    const sent = ask(s, 'move it');
+
+    await reading.arrived;
+    expect(states(await changes(s))).toEqual(['done', 'running', 'waiting']);
+    reading.release();
+    await last.arrived;
+    expect((await changes(s)).work?.steps).toEqual([
+      { id: '1', text: 'Look up Linear teams', state: 'done' },
+      { id: '2', text: 'Read a Linear task', state: 'failed', note: 'This did not work. The answer goes on without it.' },
+      { id: '3', text: 'Prepare a new due date', state: 'waiting_for_you' },
+    ]);
+
+    last.release();
+    await sent;
+  });
+
+  it('never names a tool nobody knows', async () => {
+    const s = await start();
+    const last = heldStep(text('All is well.'));
+    s.h.model.script(tools(LOOK[0]!, LOOK[1]!, { name: 'read_diary_of_bek', input: {} }), last.step);
+    const sent = ask(s, 'how is it going?');
+    await last.arrived;
+
+    expect((await changes(s)).work?.steps?.[2]).toEqual({ id: '3', text: 'Look something up', state: 'failed', note: 'This did not work. The answer goes on without it.' });
+
+    last.release();
+    await sent;
+  });
+
+  it('shows a question asked in the Telegram private chat in the main chat of the app', async () => {
+    const s = await start();
+    const last = heldStep(text('All is well.'));
+    s.h.model.script(tools(...LOOK), last.step);
+    const sent = s.h.send(privateText(TG.amina, 'how is it going?'));
+    await last.arrived;
+
+    expect(states(await changes(s))).toEqual(['done', 'done', 'done']);
+
+    last.release();
+    await sent;
+    expect((await changes(s)).work).toBeUndefined();
+  });
+
+  it('is never logged', async () => {
+    const s = await start();
+    const last = heldStep(text('All is well.'));
+    s.h.model.script(tools(...LOOK), last.step);
+    const sent = ask(s, 'how is the secret regatta going?');
+    await last.arrived;
+    await changes(s);
+    await call(s, 'history', {});
+    last.release();
+    await sent;
+
+    const logged = JSON.stringify(s.h.logs);
+    expect(logged).toContain('chat_request');
+    for (const words of ['regatta', 'Raisonating', 'Read a Linear task', 'startedAt']) expect(logged).not.toContain(words);
+  });
+});
+
+describe('the first answer of a new chat', () => {
+  it('shows its work by the client id of its send while it runs, to its sender only', async () => {
+    const s = await start();
+    const last = heldStep(text('All is well.'));
+    s.h.model.script(tools(...LOOK), last.step);
+    const sent = ask(s, 'plan the regatta', { new: 'chat', clientId: 'client-0007' });
+    await last.arrived;
+
+    expect(await changes(s, { clientId: 'client-0007' })).toMatchObject({ answering: true, work: { steps: [{ state: 'done' }, { state: 'done' }, { state: 'done' }] }, mark: expect.any(String) as string });
+    expect(await changes(s, { clientId: 'client-0007' }, BEK)).toEqual({});
+    expect(await changes(s, { clientId: 'client-0008' })).toEqual({});
+
+    last.release();
+    answered(await sent);
+    expect(await changes(s, { clientId: 'client-0007' })).toEqual({});
+  });
+
+  it('is asked about by a well-formed client id alone', async () => {
+    const s = await start();
+    for (const body of [{ clientId: 'short' }, { clientId: 7 }, { clientId: 'client-0007', conversation: TRIP }]) expect((await call(s, 'changes', body)).status).toBe(400);
+  });
+
+  it('is refused to a person without access', async () => {
+    const s = await start();
+    expect(outcome(await call(s, 'changes', { clientId: 'client-0007' }, TG.dilnoza.id))).toEqual(REFUSED);
+  });
+});

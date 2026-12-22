@@ -25,8 +25,13 @@ html[data-scheme="dark"] .ui{--bg:#121212;--ground:#000000;--text:#ededed;--surf
 
 .vp{position:relative;height:100%;display:flex;flex-direction:column;overflow:hidden;background:var(--ground);color:var(--text);font-family:var(--sans);container:vp/inline-size}
 .msgs,.composer,.sheet,.stage{--pad:16px}
+.msgs,.composer,.sheet,.stage{--col:480px}
 @container vp (min-width:480px){
-  .msgs,.composer,.stage{--pad:calc((100cqw - 448px) / 2)}
+  .msgs,.composer,.stage{--pad:calc((100cqw - var(--col) + 32px) / 2)}
+}
+/* The column. From 560 px it grows with the window: 40 px stay at each side until 88 % leaves more, and it stops at 960 px. */
+@container vp (min-width:560px){
+  .msgs,.composer,.stage{--col:clamp(480px,min(88cqw,100cqw - 80px),960px)}
 }
 
 /* Header: the assistant floats at the top centre over the messages */
@@ -112,6 +117,7 @@ html[data-scheme="dark"] .ui{--bg:#121212;--ground:#000000;--text:#ededed;--surf
 .ai :is(ul,ol)+:is(ul,ol){margin-top:var(--s3)}
 .ai ul li::marker{color:var(--muted)}
 .ai ol li::marker{font-weight:600}
+.ai a[data-url],.ans a[data-url]{cursor:pointer}
 .ai a{color:var(--ink);text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:3px}
 .ai code{font:400 15px/22px ui-monospace,SFMono-Regular,Menlo,monospace}
 .ai pre{margin:var(--s3) 0 0;padding:10px 14px;overflow-x:auto;border-radius:14px;background:color-mix(in srgb,var(--text) 6%,var(--surface));overscroll-behavior-x:contain}
@@ -350,7 +356,7 @@ p.note{position:absolute;z-index:6;left:0;right:0;bottom:100%;margin-inline:auto
 .stopped .rdot{animation:none}
 @keyframes rdot{0%,100%{opacity:.45}50%{opacity:1}}
 .rwave{flex:1;min-width:0;display:flex;align-items:center;justify-content:space-between;gap:2px;height:32px;padding-inline:var(--s2);overflow:hidden}
-.rwave i{flex:0 1 3px;min-width:2px;height:8px;border-radius:2px;background:color-mix(in srgb,var(--text) 62%,var(--surface))}
+.rwave i{flex:0 1 3px;min-width:2px;height:4px;transition:height .1s linear;border-radius:2px;background:color-mix(in srgb,var(--text) 62%,var(--surface))}
 .me.voice{width:286px;max-width:82%;padding:8px 14px 8px 8px}
 .mrow>.me.voice{max-width:100%}
 .fl .me.voice{max-width:calc(100% - 28px)}
@@ -387,6 +393,7 @@ p.note{position:absolute;z-index:6;left:0;right:0;bottom:100%;margin-inline:auto
 .fi{display:grid;place-items:center;flex:none;width:20px;height:20px;color:var(--danger)}
 .mw .retry{margin-right:-2px}
 .mw .retry::after{inset:-4px}
+.mw .why{max-width:84%;margin:0;color:var(--muted);font:400 14px/20px var(--sans);text-align:right;text-wrap:pretty}
 
 /* Empty state */
 .msgs.empty{padding-bottom:var(--s3)}
@@ -396,6 +403,12 @@ p.note{position:absolute;z-index:6;left:0;right:0;bottom:100%;margin-inline:auto
 .sugs::-webkit-scrollbar{display:none}
 .sug{flex:none;scroll-snap-align:start;width:172px;min-height:64px;padding:10px 14px;border:0;border-radius:20px;background:var(--surface);color:var(--text);font:500 15px/22px var(--sans);text-align:left;text-wrap:balance;cursor:pointer;transition:transform .12s ease-out}
 .sug:active{transform:scale(.97)}
+/* On a wide page the suggestions share the composer's column; a passing line stands above them, not on them. */
+@container vp (min-width:480px){
+  .sugs{margin-inline:-4px;padding:0}
+  .sug{flex:1 1 0;width:auto;min-width:0}
+}
+#root:has(.msgs.empty) p.note{bottom:calc(100% + 84px)}
 
 /* Centred states: not available, failed to load */
 .msgs.center{justify-content:center;align-items:center;text-align:center;padding-top:var(--hh)}
@@ -589,6 +602,11 @@ p.note{position:absolute;z-index:6;left:0;right:0;bottom:100%;margin-inline:auto
   .ai.rv .w,.ai.rv .rb{animation:none}
   .pick{transition:none}
   .pick.on{animation:pickFade .12s linear both;transform:none}
+  @media (hover:hover) and (pointer:fine){
+    /* The same beat and fade as with motion, in place */
+    .ai>.pick.auto{transform:none;transition:opacity .14s ease-out .25s,visibility 0s linear .39s}
+    .ai:hover>.pick.auto,.ai:focus-within>.pick.auto{transition-delay:0s}
+  }
   .moremenu,.qpop,.rxp,.rxp.below{animation:popFade .12s linear both}
   .qpop.leaving,.rxp.leaving{animation:popFade .12s linear reverse both}
   .rxp.still{animation:none}
@@ -725,3 +743,19 @@ p.note{position:absolute;z-index:6;left:0;right:0;bottom:100%;margin-inline:auto
 .tghost{position:absolute;left:0;right:0;top:0;z-index:1;display:flex;flex-direction:column;overflow:hidden;background:var(--ground);pointer-events:none}
 .tghost.over{z-index:4}
 @media (prefers-reduced-motion:reduce){.ttl,.kk{transition:none}.tline:active,.way:active{transform:none}}
+
+/* Wider windows: Rais's running text stops at 720 px and the person's own bubble at 560 px; tables and code take the whole
+   column, pictures grow with it. Sheets, menus and the first screen keep their size. */
+@container vp (min-width:560px){
+  .ai{max-width:min(88%,760px)}
+  .ai.wide{width:fit-content;min-width:min(94%,760px)}
+  .ai.wide,.ai:has(pre){max-width:min(100%,88% + 100cqw - 560px)}
+  .ai>:is(p,ul,ol,h3,.src),.ans :is(p,ul,ol,h1,h2,h3,.src){max-width:720px}
+  .me,.mrow{max-width:min(80%,560px)}
+  .fl .me{max-width:min(100% - 28px,560px)}
+  .tr{max-width:min(84%,560px)}
+  .photo,.photos{width:clamp(220px,(var(--col) - 32px) * .45,360px)}
+  .composer>p.note{max-width:calc(var(--col) - 32px)}
+  .sug:first-child{margin-inline-start:auto}
+  .sug:last-child{margin-inline-end:auto}
+}
