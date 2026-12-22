@@ -191,7 +191,7 @@ export class FakeElement extends FakeNode {
   private height = 0;
   private position = 0;
   get scrollHeight(): number {
-    return this.measure === null ? this.height : this.measure();
+    return this.measure !== null ? this.measure() : (this.ownerDocument.layout?.(this) ?? this.height);
   }
   set scrollHeight(value: number) {
     this.height = value;
@@ -206,7 +206,13 @@ export class FakeElement extends FakeNode {
   clientHeight = 0;
   scrollWidth = 0;
   offsetWidth = 0;
-  offsetHeight = 0;
+  private drawn = 0;
+  get offsetHeight(): number {
+    return this.ownerDocument.layout?.(this) ?? this.drawn;
+  }
+  set offsetHeight(value: number) {
+    this.drawn = value;
+  }
   value = '';
   private off = false;
   get disabled(): boolean {
@@ -345,6 +351,8 @@ export class FakeDocument {
   }
   readonly listeners = new Map<string, Listener[]>();
   readonly byId = new Map<string, FakeElement>();
+  /** How high an element's content is, when a test says how; undefined leaves the element's own value. */
+  layout: ((element: FakeElement) => number | undefined) | null = null;
   make(tag: string, attrs: Record<string, string> = {}): FakeElement {
     const element = new FakeElement(this, tag.toUpperCase());
     for (const [name, value] of Object.entries(attrs)) element.setAttribute(name, value);

@@ -3,11 +3,12 @@
 // page through the shared Markdown module's mount (createElement and textContent), never through an HTML parser.
 
 import { applyTheme, caller, centered, el, icon } from './common.js?v=591fdc922a10';
-import { hostOf, link, mount as mountTree, readBlocks, textOf } from './markdown.js?v=0efc8466e400';
+import { hostOf, link, mount as mountTree, parseInline, readBlocks, takeSources, textOf } from './markdown.js?v=363430f8be31';
 import { DRAFT_KEY, MAX_MESSAGE_ID, MAX_QUOTE_CHARS, MAX_TEXT_CHARS, MIN_MESSAGE_ID, PAGE_ID, STARTED_KEY, markFromChat, sessionStore, takeFollowUp } from './handoff.js?v=3732c1d73aec';
-import { bubbleFiles, fileRecord, goesAlong, paintProgress, refusalLine, refusalOf, splitStored, uploadLine, uploadRequest } from './files.js?v=fd2420573105';
-import { attachMenu, trayDrawing } from './attach.js?v=d2de9ee2c1af';
-import { asksElsewhere, byAge, mergeRows, printed, watchChanges } from './sync.js?v=b467a8257e00';
+import { bubbleFiles, fileRecord, goesAlong, HEIC, paintProgress, refusalLine, refusalOf, splitStored, uploadLine, uploadRequest } from './files.js?v=52c59550b398';
+import { longTexts } from './fold.js?v=4561ce9a8f6f';
+import { attachMenu, trayDrawing } from './attach.js?v=91f564fd8068';
+import { asksElsewhere, byAge, mergeRows, printed, watchChanges } from './sync.js?v=13618a238380';
 import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRequest, voiceRow } from './voice.js?v=be37fe3af920';
 
 export { DRAFT_KEY, FOLLOWUP_KEY, FROM_CHAT_KEY, MAX_QUOTE_CHARS, STARTED_KEY, markFromChat, takeFollowUp } from './handoff.js?v=3732c1d73aec';
@@ -34,6 +35,8 @@ const POST_PARTIAL_NOTE = 'Posted in part.';
 const ANSWERED = 'Rais answered';
 const CARD_NOTE = 'Rais sent the answer to your Telegram chat.';
 const FILES_GONE_NOTE = 'Add your files again.';
+/** What a chat summary shows once its page no longer opens for the reader; an answer page says the same. */
+const SUMMARY_CLOSED = 'This answer isn’t available to you.';
 const REACT_FAILED_NOTE = 'Couldn’t react. Try again.';
 const REACT_LIMIT_NOTE = 'Too many reactions. Try again in a few minutes.';
 /** The emojis a reaction may be, as the server lists them, with their spoken names; the first six are the quick row. */
@@ -80,6 +83,16 @@ function rowFrom(value) {
   }
   if (REACTIONS.has(value.reaction)) row.reaction = value.reaction;
   if (value.role === 'rais' && value.card === true) row.card = true;
+  if (value.role === 'rais' && value.summary === true) {
+    // The history row of a summary holds a neutral line; its text comes beside it, and only while its page opens.
+    row.summary = true;
+    if (typeof value.firstPart === 'string') row.markdown = value.firstPart;
+    if (value.closed === true) {
+      row.closed = true;
+      row.markdown = SUMMARY_CLOSED;
+      delete row.pageId;
+    }
+  }
   if (value.role === 'user') {
     const spoken = storedVoice(value.markdown);
     if (spoken !== null) {
@@ -114,7 +127,7 @@ export function titleOf(markdown) {
   const first = readBlocks(markdown).find((block) => block.opener !== undefined || ['p', 'h3', 'ul', 'ol'].includes(block.node.tag));
   let nodes = [];
   if (first !== undefined) {
-    if (first.opener !== undefined) nodes = [first.opener];
+    if (first.opener !== undefined) nodes = parseInline(first.opener);
     else if (first.node.tag === 'ul' || first.node.tag === 'ol') nodes = first.node.children[0]?.children ?? [];
     else nodes = first.node.children ?? [];
   }
@@ -122,9 +135,23 @@ export function titleOf(markdown) {
   return text.length > 80 ? `${text.slice(0, 79)}…` : text;
 }
 
+/** Elements drawn apart from their neighbours: their words never run into each other. */
+const APART = new Set(['br', 'ul', 'ol', 'li', 'table', 'thead', 'tbody', 'tr', 'th', 'td']);
+
+/** The text of a rendered tree, with a space around every element drawn apart. */
+function spacedText(nodes) {
+  return nodes
+    .map((node) => {
+      if (typeof node === 'string') return node;
+      const text = spacedText(node.children ?? []);
+      return APART.has(node.tag) ? ` ${text} ` : text;
+    })
+    .join('');
+}
+
 /** The plain text of an answer, collapsed to single spaces, for the reply bar and quote. */
 export function plainTextOf(markdown) {
-  const parts = readBlocks(markdown).map((block) => (block.opener === undefined ? textOf(block.node.children ?? []) : block.opener));
+  const parts = readBlocks(markdown).map((block) => spacedText(block.opener === undefined ? [block.node] : parseInline(block.opener)));
   return parts.join(' ').replace(/\s+/g, ' ').trim();
 }
 
@@ -218,13 +245,6 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
   const filesOn = (id) => rowOf(id)?.files ?? [];
   /** The files of the question that waits for its answer. */
   const sentFiles = () => (state.pending === null ? [] : filesOn(state.pending.localId));
-  const newestRais = () => {
-    for (let at = state.rows.length - 1; at >= 0; at -= 1) {
-      if (state.rows[at].role === 'rais') return state.rows[at];
-    }
-    return undefined;
-  };
-
   /** The text the history last gave for each row on the page; a row without one is known from the reply to a send alone. */
   let readAs = new Map();
 
@@ -437,6 +457,25 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     settle(file, status, body);
   };
 
+  /** Shows a chosen picture. A HEIC photo stays a tile unless this browser turns out to draw it, which only Apple's do. */
+  const preview = async (file, blob) => {
+    const url = urls.createObjectURL(blob);
+    if (file.format === HEIC) {
+      try {
+        const image = new globalThis.Image();
+        image.src = url;
+        await image.decode();
+      } catch {
+        return urls.revokeObjectURL(url);
+      }
+      // It may have been removed or refused meanwhile.
+      if (!goesAlong(file) || !allFiles(state).includes(file)) return urls.revokeObjectURL(url);
+    }
+    file.url = url;
+    pictures.add(url);
+    if (file.format === HEIC) set({ tray: [...state.tray], rows: [...state.rows] });
+  };
+
   /** The question whose files still go up, as the composer's message it was; null when none waits. */
   const unsent = () => (state.pending?.uploading === true ? { text: state.pending.text, reply: bars.get(state.pending.reply) ?? null, pageId: null } : null);
 
@@ -453,10 +492,7 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
       const held = [...tray.filter(goesAlong), ...sentFiles(), ...(state.failed === null ? [] : filesOn(state.failed.localId))];
       const refusal = refusalOf(file, held);
       if (refusal === null) {
-        if (file.kind === 'image') {
-          file.url = urls.createObjectURL(blob);
-          pictures.add(file.url);
-        }
+        if (file.kind === 'image') void preview(file, blob);
         started.push(file);
       } else Object.assign(file, { status: 'error', error: refusalLine(refusal, file.size), blob: null });
       tray.push(file);
@@ -667,18 +703,21 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
 
   const select = (id) => {
     const row = rowOf(id);
-    if (row === undefined || row.local === true) return;
-    if (row.role === 'rais' && newestRais()?.id === row.id) return;
+    if (row === undefined || row.local === true || row.closed === true) return;
+    if (row.role === 'rais' && answerWithRow(state)?.id === row.id) return;
     // A question of files alone has no text, so it has no action to offer.
     if (row.role === 'user' && row.markdown === '') return;
     set({ selected: state.selected === row.id ? null : row.id, copied: null, menu: null, picker: null });
   };
 
+  /** Marks a reply that quotes a summary, so its quote stays out of the browser's storage. */
+  const ofSummary = (row) => (row.summary === true ? { summary: true } : {});
+
   const startReply = (id, text) => {
     const row = rowOf(id);
     if (state.limit || row === undefined || row.role !== 'rais' || row.local === true || typeof row.id !== 'number') return;
     const quote = quoteOf(text === undefined ? plainTextOf(row.markdown) : text);
-    set({ reply: { messageId: row.id, quote, label: 'Replying to Rais', icon: 'reply' }, menu: null, picker: null, selected: null, highlight: null });
+    set({ reply: { messageId: row.id, quote, label: 'Replying to Rais', icon: 'reply', ...ofSummary(row) }, menu: null, picker: null, selected: null, highlight: null });
   };
 
   const startQuote = (id, text) => {
@@ -686,7 +725,7 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     if (state.limit || row === undefined || row.role !== 'rais' || row.local === true || typeof row.id !== 'number') return;
     const quote = quoteOf(text);
     if (quote === '') return;
-    set({ reply: { messageId: row.id, quote, label: 'Quoting', icon: 'quote' }, menu: null, picker: null, selected: null, highlight: null });
+    set({ reply: { messageId: row.id, quote, label: 'Quoting', icon: 'quote', ...ofSummary(row) }, menu: null, picker: null, selected: null, highlight: null });
   };
 
   const cancelReply = () => state.reply !== null && set({ reply: null });
@@ -776,7 +815,7 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
 
   const openSheet = async (id) => {
     const row = rowOf(id);
-    if (row === undefined || row.role !== 'rais') return;
+    if (row === undefined || row.role !== 'rais' || row.summary === true) return;
     set({ sheet: { answerId: row.id, subtitle: titleOf(row.markdown), stage: 'loading', targets: [], chosen: null, busy: false, error: false }, menu: null, picker: null });
     await fetchTargets(row.id);
   };
@@ -945,13 +984,6 @@ export function formatStamp(iso, ctx) {
   return clock(sameYear ? { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' } : { year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 }
 
-function newestRaisRow(rows) {
-  for (let at = rows.length - 1; at >= 0; at -= 1) {
-    if (rows[at].role === 'rais') return rows[at];
-  }
-  return undefined;
-}
-
 function moreMenu(row, state) {
   const posted = row.id in state.posted;
   return el(
@@ -1005,6 +1037,8 @@ function chipRow(row, emoji) {
 }
 
 function answerTools(row, state, cls) {
+  // A closed summary has nothing to copy, react to or reply to.
+  if (row.closed === true) return [];
   const copied = state.copied === row.id;
   const open = state.menu === row.id;
   const picking = state.picker?.id === row.id;
@@ -1014,8 +1048,9 @@ function answerTools(row, state, cls) {
     el('button', { class: cls, type: 'button', 'aria-label': 'Copy', 'data-action': 'copy', 'data-id': String(row.id) }, copyIcon(copied)),
     ...(row.card === true ? [] : [action('React', 'react', 'smile', { 'aria-expanded': String(picking) })]),
     action('Reply', 'reply', 'reply'),
-    action('More', 'more', 'dots', { 'aria-expanded': String(open) }),
-    ...(open ? [moreMenu(row, state)] : []),
+    // Post to chat is all that More holds, and a summary stays with its asker.
+    ...(row.summary === true ? [] : [action('More', 'more', 'dots', { 'aria-expanded': String(open) })]),
+    ...(open && row.summary !== true ? [moreMenu(row, state)] : []),
     ...(picking ? [reactPicker(row, state)] : []),
   ];
 }
@@ -1069,7 +1104,11 @@ function ownWords(row) {
 }
 
 /** The words of a recording, under its bubble. */
-const wordsUnder = (row) => (row.voice === undefined || row.markdown === '' ? [] : [transcriptLine(row.markdown)]);
+const wordsUnder = (row) => {
+  if (row.voice === undefined || row.markdown === '') return [];
+  const line = transcriptLine(row.markdown);
+  return [{ ...line, attrs: { ...line.attrs, 'data-id': String(row.id) } }];
+};
 
 function userBubble(row, state) {
   const selected = state.selected === row.id;
@@ -1088,17 +1127,32 @@ function userBubble(row, state) {
   return el('div', { class: classes.join(' '), 'data-id': String(row.id), 'data-action': 'select', tabindex: '0' }, ...children);
 }
 
-function answerBubble(row, state, newest) {
-  const blocks = readBlocks(row.markdown).map((block) => (block.opener === undefined ? block.node : el('p', null, el('b', null, block.opener))));
+/** The source row under an answer: the knowledge sources, then the web sources taken from its text, each address once. */
+function sourceLinks(row, taken) {
+  const shown = new Map();
+  for (const source of row.sources ?? []) shown.set(new URL(source.url).href, link(source.url, [source.title === '' ? hostOf(source.url) : source.title]));
+  for (const node of taken) {
+    const address = new URL(node.attrs.href).href;
+    if (!shown.has(address)) shown.set(address, link(node.attrs.href, [textOf(node.children)]));
+  }
+  return [...shown.values()];
+}
+
+function answerBubble(row, state, withRow) {
+  const taken = [];
+  const blocks = takeSources(readBlocks(row.markdown).map((block) => (block.opener === undefined ? block.node : el('p', null, el('b', null, ...parseInline(block.opener))))), taken);
   const wide = blocks.some((node) => node.tag === 'div' && node.attrs?.class === 'tbl');
   const children = blocks.map((node) => (node.tag === 'div' && node.attrs?.class === 'tbl' ? { ...node, attrs: { ...node.attrs, role: 'region', 'aria-label': 'Table, scrolls sideways' } } : node));
   if (row.pageId !== undefined) children.push(el('a', { class: 'open', href: `/a/${row.pageId}` }, 'Open full answer', icon('chevron', 16, '2.25')));
-  if (row.sources !== undefined) children.push(el('div', { class: 'src' }, ...row.sources.map((source) => link(source.url, [source.title === '' ? hostOf(source.url) : source.title]))));
-  if (!newest) children.push(toolbar(row, state));
+  const sources = sourceLinks(row, taken);
+  if (sources.length > 0) children.push(el('div', { class: 'src' }, ...sources));
+  // A closed summary has no actions, so it is neither selected nor given an empty toolbar.
+  const selectable = !withRow && row.closed !== true;
+  if (selectable) children.push(toolbar(row, state));
   const classes = ['ai'];
   if (wide) classes.push('wide');
   if (state.highlight === row.id) classes.push('hl');
-  return el('div', { class: classes.join(' '), 'data-id': String(row.id), ...(newest ? {} : { 'data-action': 'select', tabindex: '0' }) }, ...children);
+  return el('div', { class: classes.join(' '), 'data-id': String(row.id), ...(selectable ? { 'data-action': 'select', tabindex: '0' } : {}) }, ...children);
 }
 
 function failedBlock(row, state) {
@@ -1106,7 +1160,7 @@ function failedBlock(row, state) {
   const quoted = quote !== undefined && quote !== '' && row.reply !== undefined ? [quoteBlock(row.reply, state)] : [];
   const files = row.files?.length > 0 ? bubbleFiles(row.files) : [];
   const classes = ['me', ...voiceClasses(row), ...(quoted.length > 0 ? ['reply'] : []), ...(files.length > 0 ? ['media'] : [])];
-  const bubble = el('div', { class: classes.join(' ') }, ...quoted, ...files, ...ownWords(row));
+  const bubble = el('div', { class: classes.join(' '), 'data-id': String(row.id) }, ...quoted, ...files, ...ownWords(row));
   return el(
     'div',
     { class: 'mw' },
@@ -1128,9 +1182,24 @@ const THINKING = () =>
 const thinks = (state) =>
   state.pending !== null ? state.pending.uploading !== true : state.answering === true && asksElsewhere(state.rows, null);
 
+/**
+ * The answer with the action row under it: the newest one, until a question sent here, or one that waits for its answer,
+ * follows it. The row goes with the question, so the answer to come moves nothing when it arrives. A question that was not
+ * sent does not count.
+ */
+function answerWithRow(state) {
+  for (let at = state.rows.length - 1; at >= 0; at -= 1) {
+    const row = state.rows[at];
+    if (row.role === 'rais') return row;
+    if (state.failed?.localId === row.id) continue;
+    if (row.local === true || row.localId !== undefined || thinks(state)) break;
+  }
+  return undefined;
+}
+
 function messageNodes(state, ctx) {
   const nodes = [];
-  const newest = newestRaisRow(state.rows);
+  const acted = answerWithRow(state);
   let lastUser = null;
   for (let at = state.rows.length - 1; at >= 0; at -= 1) {
     const row = state.rows[at];
@@ -1156,9 +1225,9 @@ function messageNodes(state, ctx) {
       const bubble = userBubble(row, state);
       nodes.push(lastUser !== null && lastUser.id === row.id ? el('div', { class: 'mrow' }, jumpButton(), bubble) : bubble, ...chip, ...wordsUnder(row));
     } else {
-      const isNewest = newest !== undefined && newest.id === row.id;
-      nodes.push(answerBubble(row, state, isNewest), ...chip);
-      if (isNewest) nodes.push(actsBar(row, state));
+      const withRow = acted !== undefined && acted.id === row.id;
+      nodes.push(answerBubble(row, state, withRow), ...chip);
+      if (withRow && row.closed !== true) nodes.push(actsBar(row, state));
     }
   }
   // While its files go up the question is not with Rais yet.
@@ -1375,10 +1444,14 @@ export async function deliverFollowUp(chat, entry, field) {
   return null;
 }
 
-/** Keeps a message that is not sent yet while the details form is open or its files go up: its text, quoted reply and answer page. */
+/**
+ * Keeps a message that is not sent yet while the details form is open or its files go up: its text, quoted reply and
+ * answer page. The words of a chat summary are never stored: a reply to one keeps only the message it names.
+ */
 function keepDraft(storage, draft) {
+  const reply = draft.reply?.summary === true ? { ...draft.reply, quote: '' } : draft.reply;
   try {
-    storage?.setItem(DRAFT_KEY, JSON.stringify(draft));
+    storage?.setItem(DRAFT_KEY, JSON.stringify({ ...draft, reply }));
   } catch {
     // Storage refuses: the message stays in this page only.
   }
@@ -1661,6 +1734,21 @@ function boot() {
     },
     hold: () => chat.holdSend(),
     deliver: (recording) => void chat.sendVoice(recording),
+  });
+  const folds = longTexts({
+    msgs,
+    build,
+    rows: () => chat.state.rows,
+    reduced,
+    clear: CLEAR,
+    resized: () => {
+      if (stuck) msgs.scrollTop = msgs.scrollHeight;
+      syncLatest();
+    },
+    settled: () => {
+      syncEnd();
+      fadeStamps();
+    },
   });
   const paintAll = () => {
     for (const file of allFiles(chat.state)) if (file.status === 'up') paintProgress(root, file);
@@ -2143,14 +2231,14 @@ function boot() {
   };
   /** Draws the chip of each answer whose reaction changed, without drawing the list again. */
   const syncChips = (was, state) => {
-    const newest = newestRaisRow(state.rows);
+    const acted = answerWithRow(state);
     for (const row of state.rows) {
       const reaction = reactionIn(state, row);
       if (reaction === reactionIn(was, row)) continue;
       const bubble = msgs.querySelector(`.ai[data-id="${String(row.id)}"]`);
       if (bubble === null) continue;
       const top = msgs.scrollTop;
-      const under = newest?.id === row.id;
+      const under = acted?.id === row.id;
       // A short thread stands at its end by its first child's auto margin. An older answer keeps its place under the
       // reader's hand, so that margin is pinned until the next full draw and what follows the answer gives way.
       const first = msgs.firstElementChild;
@@ -2168,14 +2256,14 @@ function boot() {
         const siblings = [...msgs.children];
         msgs.insertBefore(chip, siblings[siblings.indexOf(bubble) + 1] ?? null);
       }
-      // The newest answer's action row sits under the chip and stays where the finger is.
+      // The action row sits under the chip and stays where the finger is.
       const want = under ? top + (msgs.scrollHeight - height) : top;
       // A chip that goes at the end of the list leaves too little to scroll for the place to hold: what the place needs of
       // that room stays.
       if (pinned) {
         const room = msgs.clientHeight - (msgs.scrollHeight - msgs.clientHeight - want);
         end.style.marginBottom = room > 0 && want > 0 ? `${room}px` : '';
-        // With nothing left to scroll, the newest answer's action row is held from above.
+        // With nothing left to scroll, the action row is held from above.
         if (want < 0) first.style.marginTop = `${(Number.parseFloat(first.style.marginTop) || 0) - want}px`;
       }
       msgs.scrollTop = want;
@@ -2293,11 +2381,13 @@ function boot() {
     msgs.replaceChildren(...build(screen.msgs.nodes));
     if (background) for (const node of msgs.querySelectorAll('.moremenu, .pick.on')) node.classList.add('still');
     player.paint();
+    // Before anything reads a height or sets the scroll: a long message is never drawn in full first.
+    folds.fit();
     // The mount allowlist has no aria-haspopup, so the More buttons get it here, after the tree is built.
     for (const more of msgs.querySelectorAll('[data-action="more"]')) more.setAttribute('aria-haspopup', 'menu');
     for (const react of msgs.querySelectorAll('[data-action="react"]')) react.setAttribute('aria-haspopup', 'dialog');
     for (const id of popping) msgs.querySelector(`.rxs[data-id="${id}"]`)?.querySelector('.rx')?.classList.add('pop');
-    // The newest answer cannot be selected, so it is no Tab stop; the jump to latest still focuses it. The mount allows only tabindex 0.
+    // The answer with the action row cannot be selected, so it is no Tab stop; the jump to latest still focuses it. The mount allows only tabindex 0.
     for (const node of msgs.querySelectorAll('.ai[data-id]')) if (node.dataset.action === undefined) node.setAttribute('tabindex', '-1');
     if (animated.size > 0) {
       for (const node of msgs.querySelectorAll('.me[data-id], .ai[data-id]')) {
@@ -2408,7 +2498,9 @@ function boot() {
       if (hlScrolled !== state.highlight) {
         hlScrolled = state.highlight;
         const targetEl = [...msgs.querySelectorAll('.me[data-id], .ai[data-id]')].find((node) => node.dataset.id === String(state.highlight));
-        if (targetEl instanceof globalThis.HTMLElement) jumpToRow(targetEl);
+        if (targetEl instanceof globalThis.HTMLElement) {
+          jumpToRow(targetEl);
+        }
       }
       if (hlTimer === 0) {
         hlTimer = window.setTimeout(() => {
@@ -2540,6 +2632,10 @@ function boot() {
     } else if (action === 'voice-cancel') recorder.cancel();
     else if (action === 'voice-send') await recorder.send();
     else if (action === 'voice-play' || action === 'voice-seek') player.toggle(id);
+    else if (action === 'fold' || action === 'fold-words') {
+      yieldToReader();
+      folds.toggle(target);
+    }
     else if (action === 'file-remove') chat.removeFile(id);
     else if (action === 'file-cancel') chat.cancelFile(id);
     else if (action === 'copy') {

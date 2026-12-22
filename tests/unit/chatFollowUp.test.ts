@@ -60,7 +60,7 @@ const followUp = (port: number, initData: string, question: string, pageId: unkn
   post(port, 'send', { initData, text: question, clientId, pageId });
 
 /** A stored answer page of the harness clock: created two days ago unless a test says otherwise. */
-function pageFor(h: Harness, id: string, overrides: Partial<AnswerPage> = {}): AnswerPage {
+function pageFor(h: Harness, id: string, overrides: Partial<Exclude<AnswerPage, { kind: 'summary' }>> = {}): AnswerPage {
   return {
     id,
     chatId: EXEC.id,

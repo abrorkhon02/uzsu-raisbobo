@@ -26,7 +26,7 @@ vitest, ESLint, PM2 in production. Claude through the official
 `@anthropic-ai/sdk` (Messages API, manual tool loop). No other runtime
 dependencies without a stated reason.
 
-## Access: the register decides who RaisBobo serves, everyone else gets silence
+## Access: the register decides who RaisBobo serves, everyone else gets no answer
 
 Access is decided in code, before any model call, on every update, by one
 module (`src/access.ts`) reading one register (`src/accessRegister.ts`).
@@ -81,8 +81,8 @@ Every update gets one tier, from live membership:
 - **member**: currently a member of any configured group, and not exec. An
   exec who is not in an exec group right now can still be a member through a
   members group. The tier exists only while the register is on.
-- **none**: everyone else. Silence: no reply, no typing indicator, no error;
-  `/start` from a stranger gets nothing either.
+- **none**: everyone else. No answer, no typing indicator, no error. The one
+  exception is the daily greeting in a private chat (see "Chats").
 
 An **officer** is a non-exec in an exec group while the member tier is on; see
 "Officers" below.
@@ -239,7 +239,26 @@ person gets no tier.
 ### Chats
 
 - Private chat: an exec gets the full assistant, a member gets the member
-  tier, anyone else gets silence.
+  tier. Anyone else gets silence, except that a person Rais has on no record,
+  proven to have no access, gets one fixed greeting with a "Join UzSU" link
+  button (`https://studentsunion.uz/join`) at most once in 24 hours
+  (`src/bot/strangers.ts`). On record means: listed in `config/people.json` or
+  in the register's exec list, held in `register_people` by Telegram id, or
+  holding a `group_memberships` row of any chat, the door included, whose
+  status is not left. A person on record is never greeted, whatever Telegram says
+  now, so the members of a group the bot was removed from are not told they are
+  unknown; a record that cannot be read means silence. Proven means fresh
+  membership lookups of every configured group (`Access.provenTier`); a group
+  that refuses the bot or does not find the user counts as no access, and when
+  Telegram cannot be asked there is no greeting. A person checked and not
+  greeted is not checked again for a minute. The check and the greeting run
+  outside the update loop, and their Telegram calls are never retried. Text,
+  commands, files, recordings and forwards all count; bots and service messages
+  do not. `/whatsnew` keeps its own answer. The greeting is off while the member
+  tier is off (`members` absent). No model call is made and nothing is stored:
+  who was checked or greeted, and when, is held in memory for at most 1000
+  people, the oldest dropped first, so a restart forgets it. A failed send is
+  logged and not retried. Groups never get it.
 - A group in `groups`: RaisBobo answers only when the message mentions
   `@<bot username>` or replies to one of its messages (in the members chat
   shared with the door, only to one of its answers; see "Scope and switch"). An exec in an exec group
@@ -256,6 +275,11 @@ person gets no tier.
   other configured group every right is turned off, except the members chat
   shared with the door, where the administrator keeps only "Delete messages"
   for the door's cleanup.
+- A group of `groups` that Telegram turns into a supergroup gets a new id: on the
+  service message RaisBobo moves nothing, tells the register `owner` once by
+  private message and logs one warning with the group key, and it neither handles
+  nor leaves the new chat until the next start. A chat reminder that the old id
+  refuses as upgraded is retried like any failed send and not cancelled.
 - Inline buttons act only for the person who asked; other execs get a short
   toast; anyone else gets nothing.
 - Messages from channels, from bots, via inline bots and automatic forwards are
@@ -474,6 +498,28 @@ to a person (cards, reminders, mail summaries, alerts).
   it already sits in); a surrounding formatting tag is closed and reopened around the code
   span. An email split by a tag or inside a spoiler is made inert instead, and the plain
   text fallback makes every email inert.
+- Web chat and answer pages: `filterMarkdownLinks` applies the same rule to Markdown and
+  writes every link itself, in one form, `[label](https address)`; the pages show no other
+  link. An allowed Markdown link and a bare allowed https address (named by its site, such
+  as `weather25.com`) are written this way, with spaces, quotes, brackets, parentheses,
+  pipes and backslashes in the address percent-encoded. A refused link and an `http` link
+  keep only their label. Everything else passes the plain rule and keeps neither `](` nor
+  `://`. In code nothing is a link and every address is inert.
+- Labels on those pages: a label that holds an `@`, or an address that does not just name
+  the site the link opens, is replaced by that site. Look-alike dots count as dots, and
+  formatting does not hide an address. Links that touch, also with only formatting between
+  them, get a space, so two labels never read as one address.
+- Bare addresses on those pages: square brackets belong to the address. An address cut
+  short by a backtick or a backslash is not linked. An address that runs into a following
+  `[label](address)` is judged together with it, so usually neither is a link. A written
+  link longer than 1900 characters is not linked, because the pages read a label or an
+  address only up to 2000.
+- Web sources in a chat bubble: a group in parentheses that holds only links leaves the
+  sentence and its links join the source row under the answer, after the knowledge sources,
+  each address once. A group after a colon or inside another parenthesis stays in the
+  sentence, and a list item or table cell that holds nothing else keeps its links. The page
+  works this out from the stored text. A link that is part of a sentence stays there, and
+  on the answer page every link stays in the text.
 
 ### Live status while answering
 
@@ -649,6 +695,29 @@ with Telegram. History and the model's context show only rows at or below the
 reader's current rank. Send checks access fresh at the start and again before
 returning an answer.
 
+**Summary pages.** A page of kind `summary` (`answer_pages.kind`, `answer` for every
+other page) holds a chat summary and names every chat it summarises in
+`source_chat_ids`. It opens only for its asker, while they may still summarise all of
+those chats and hold the page's rank where it was made. The scope is the summary scope
+itself (`summaryEvidence` in `src/summaries/summaryAccess.ts`), the same check that
+decides the delivery of a summary: a role can open the page without membership, and
+membership without a role cannot. Every lookup is fresh, and a failed one keeps the page
+closed. The database refuses a summary page that names no chat or is marked as posted,
+and Post to chat refuses an answer shown on one. A summary asked in the asker's private
+chat, on Telegram or in the Mini App, always makes such a page; see "Cross-chat summaries".
+
+**Summaries in the chat history.** A row whose answer is shown on a summary page holds its neutral line in
+`markdown`. `POST /api/chat/history`, the first read and the `from` catch-up alike, adds `summary: true` with
+either `firstPart`, the first part of the page while it opens for the reader, or `closed: true`. The text is read
+from the page on every read (`src/summaries/summaryRows.ts`). A closed row shows "This answer isn’t available to
+you." without the page link. A page that closes leaves the `mark` of `POST /api/chat/changes` as it is, so an open
+chat takes the text off the screen at its next read of the history.
+
+An own message, typed or a voice transcript, of more than 12 lines shows its first 9 with `Show more`, which opens it
+in place until a reload; the whole text stays in the page (`site/chat/assets/fold.js`). The action row under the last
+answer goes as a question is sent from the chat, or while one asked elsewhere waits for its answer, and returns if the
+send fails.
+
 **Staying current.** An open, visible chat shows what is asked, answered, edited, reacted to or forgotten elsewhere
 within about five seconds. `POST /api/chat/changes { initData }` returns an opaque `mark` of the newest state and
 `answering: true` while a turn of the private chat runs, from Telegram or the web; the page then shows the thinking
@@ -706,12 +775,21 @@ a code fence stay. The model sees a person's reaction in the recent-messages
 window as a label beside the answer, marked as data.
 
 **Files.** A question in the Mini App chat takes up to five images (PNG, JPEG,
-GIF, WebP), PDFs or files read into text (the kinds under "Photos, PDFs and
-other files"), under the limits of the private chat: 5 MB an image, 20 MB and 30
-pages a PDF, 20 MB any other file, 20 MB, 30 PDF pages and 100,000 characters of
+GIF, WebP, HEIC), PDFs or files read into text (the kinds under "Photos, PDFs and
+other files"), under the limits of the private chat: 5 MB an image, 20 MB a HEIC
+photo, 20 MB and 30 pages a PDF, 20 MB any other file, 20 MB, 30 PDF pages and 100,000 characters of
 text a question, and no PDF of unknown page count for a member. A file goes up first and the send names it. The code is
 `src/web/files.ts`; the check of a file is `checkFile` in
 `src/bot/attachments.ts`, shared with the private chat.
+
+A HEIC photo is known on the page by its type or, as many browsers give it none,
+by its ending. The file picker offers it; the photo picker and the camera do not,
+because there the phone converts it. It shows as a tile named `HEIC`, and as a
+picture once the browser has drawn it, which only Apple's do, in the tray or in
+the bubble when the question is already sent. The server turns it into a JPEG at
+the upload; the answer has `kind` `image` and `format` `HEIC`. While it is turned, a
+photo under 2 MB counts as 2 MB towards the limits of a question and of everyone,
+as its JPEG may grow to that.
 
 `POST /api/chat/upload` takes the raw bytes as `application/octet-stream` with a
 `content-length`, the initData in `x-init-data`, the file's id in `x-file-id` (a
@@ -793,7 +871,8 @@ and copy takes the words. A forwarded recording stays plain text.
 Every tier (exec, member, linked and unlinked officer) has one tool, `summarize_chat`
 (input `chat`, 1 to 100 characters). It summarises another configured UzSU group chat
 from its stored messages and saved facts. The code is `src/summaries/scope.ts` (the one
-access rule), `src/summaries/chatSummaries.ts` (target, roles, material) and
+access rule), `src/summaries/summaryAccess.ts` (its fresh evidence, for delivery and for
+summary pages), `src/summaries/chatSummaries.ts` (target, roles, material) and
 `askSummary` in `src/assistant.ts`.
 
 - Naming a chat: the group key from the register, its branch and team words (for example
@@ -821,13 +900,31 @@ access rule), `src/summaries/chatSummaries.ts` (target, roles, material) and
   at most 1,500 output tokens) is charged to the asker's hourly limit (one slot) and tier
   pool; the summary is redacted, cut to 3,800 characters and passed through the plain
   text link rule.
+- Header: a summary opens with `Summary of <title>:`, the title being the known or stored
+  chat title, or `Summary of the chat:` when there is none. The register key is never shown there.
 - Delivery: in the asker's private chat or in the summarised chat itself, the summary is
-  the final answer of the turn and is not stored in chat memory. In any other group the
+  the final answer of the turn and is not stored in chat memory. In the private chat it goes
+  out as its first part (600 characters, cut at a line or a word) with the
+  "Open full answer" button of its summary page, however short it is; in the summarised chat it stays
+  plain text without a page. In any other group the
   summary is sent to the asker privately and the group gets one fixed line
   (`I replied to you privately.`; `Start a private chat with me first, then ask again.`
   when the asker never started the bot). An ambiguous match asked in a group goes
   privately. A refusal is one plain line and never names a chat the asker may not read.
-  Lost access at the final check ends the turn silently.
+  Lost access at the final check ends the turn silently. The sending is `src/bot/summarySender.ts`.
+  For a summary asked in a group and sent privately, the page belongs to the group, so it closes with the
+  asker's standing there, and the neutral row is stored in the asker's private chat, where it answers no question.
+- Storage: the text of a summary, or of an answer drawn from one, is stored only in
+  `answer_pages.markdown` of a page of kind `summary`. The chat row holds a neutral line
+  (`Summary: <title>, <days>`, or `Answer about a chat summary`). When no page can be stored, the
+  text is sent whole and leaves no row.
+- Follow-ups: a private reply to a summary, on Telegram or in the Mini App, is answered from its page while
+  the page opens for the asker. The answer is a summary page of the same chats and opens with
+  `From a chat summary:` on Telegram. The turn is read-only: no pings, no invites. When the page is closed or
+  gone, when the reply carries a file or is a forward, or when the store fails while the message is
+  judged, the question is an ordinary one and the model does not get the text of the summary.
+- A summary of the bot that someone forwards to it is kept in memory, and given to the model, only as
+  `[chat summary]`.
 
 ## Models and cost
 
@@ -1331,13 +1428,15 @@ else a `tg://user?id=` Markdown link.
 
 ## Photos, PDFs and other files
 
-A message that addresses RaisBobo (the text rules: private chat, mention, reply to him) and carries a photo, an image document (JPEG, PNG, GIF, WebP) or a PDF, or replies to one, sends that file to the model as an image block or a base64 document block, placed before the text. The caption or text is the question; without text the question is "What is this?" and the prompt answers in the asker's language. A message's own file wins over the one it replies to. A caption counts as the message text on a photo, document, GIF or recording.
+A message that addresses RaisBobo (the text rules: private chat, mention, reply to him) and carries a photo, an image document (JPEG, PNG, GIF, WebP, HEIC) or a PDF, or replies to one, sends that file to the model as an image block or a base64 document block, placed before the text. The caption or text is the question; without text the question is "What is this?" and the prompt answers in the asker's language. A message's own file wins over the one it replies to. A caption counts as the message text on a photo, document, GIF or recording.
 
 A GIF (a Telegram animation) or a sticker is read under the same rules, as a still picture plus a data line in the reply context. A GIF gives its thumbnail, and the line says it is one still frame and the movement was not seen. A static sticker gives its own file, an animated or video sticker its thumbnail, and the line carries the sticker's emoji. The image type is read from the bytes. With no usable picture (none, over 5 MiB, a failed download, an unknown format) the line alone goes on: a GIF or sticker never gets a refusal line. Sent with no words, it is answered with one short line in kind; replied to, it is read like a replied-to photo. In a group it is answered only when it replies to RaisBobo or mentions him in a caption, or joins the sender's addressed burst. It has no other special rule: admission, quota, forward labels, the turn size limit and the five-file cap apply as to photos, and a turn that carries the picture is a file turn. RaisBobo sends no stickers, and the web chat is unchanged.
 
-Any other document that is no video is read into text by `readFileText` (`src/files`), in a worker thread, one file at a time and at most 10 seconds each: XLSX, XLTX, DOCX, DOTX, PPTX, POTX, PPSX, ODS, ODT, ODP, CSV, TSV, TXT, MD, LOG, JSON, XML, YAML, YML, ICS, VCF, HTML, HTM, RTF and EML. The worker gets no environment variable of the bot. Waiting files are read one of each person in turn; at most five of one person, 16 in all and 80 MB of bytes wait behind the file being read, and anything more is refused as `busy`. The content decides the kind, not Telegram's MIME type, and an image or PDF sent as another type is taken as what it is. A file not named `.pdf` counts as a PDF only when its bytes start with `%PDF-`, so a text that mentions the mark stays a text. The text goes to the model as a plain-text document block titled with the cleaned name (shortened in the middle to 60 characters) and the format; the prompt says that a sheet's row count includes a header row if there is one; pictures, charts and layout are not seen. One file gives at most 100,000 characters and all files of a turn together 100,000: the asker's own files get room first, a later one is cut at a line end or left out, and the reply context says of which files, by their place and format, only the first part was read. Refused, each with its own line: old Office files or a password, Pages, Numbers and Keynote, macros, key and environment files, a damaged file, more than 50 MiB unpacked, a timeout or a full queue, no text, a private key in the text (PEM, PGP or PuTTY), and any other kind. A name that is never read is refused without a download.
+Any other document that is no video is read into text by `readFileText` (`src/files`), in a worker thread, one file at a time and at most 10 seconds each, counted from when its own reading starts: XLSX, XLTX, DOCX, DOTX, PPTX, POTX, PPSX, ODS, ODT, ODP, CSV, TSV, TXT, MD, LOG, JSON, XML, YAML, YML, ICS, VCF, HTML, HTM, RTF and EML. The worker gets no environment variable of the bot. Waiting files are read one of each person in turn; at most five of one person, 16 in all and 80 MB of bytes wait behind the file being read, and anything more is refused as `busy`. The content decides the kind, not Telegram's MIME type, and an image or PDF sent as another type is taken as what it is. A file not named `.pdf` counts as a PDF only when its bytes start with `%PDF-`, so a text that mentions the mark stays a text. The text goes to the model as a plain-text document block titled with the cleaned name (shortened in the middle to 60 characters) and the format; the prompt says that a sheet's row count includes a header row if there is one; pictures, charts and layout are not seen. One file gives at most 100,000 characters and all files of a turn together 100,000: the asker's own files get room first, a later one is cut at a line end or left out, and the reply context says of which files, by their place and format, only the first part was read. Refused, each with its own line: old Office files or a password, Pages, Numbers and Keynote, macros, key and environment files, a damaged file, more than 50 MiB unpacked, a timeout or a full queue, no text, a private key in the text (PEM, PGP or PuTTY), and any other kind. A name that is never read is refused without a download.
 
-- Limits: images up to 5 MiB (the largest photo size within it), PDFs up to 20 MiB (the Bot API download limit) and 30 pages for every tier, any other file up to 20 MiB; all files of one turn together up to 20 MiB, because files go to the model inline as base64 (about +33%) and the Claude API refuses requests over 32 MB. When the turn total is over the limit, a replied-to or forwarded file is dropped first and only the asker's own files are refused. Pages are read from the bytes: the largest `/Count` of a `/Type /Pages` object, else the `/Type /Page` objects, and never from a PDF with compressed object streams (`/ObjStm`). An unknown count is refused for a member with a fixed line (no model call, no cap slot); an exec is held to the size cap, and the spend guard prices it at 100 pages. The count is made once, when the file is prepared. A download is read as a stream and stopped at the limit; redirects are refused. A member who already used the day's cap triggers no download.
+A HEIC photo (`.heic`, `.heif`, or any name when the content is HEIC) is turned into a JPEG by the same worker and queue, in `src/files/heic.ts`, and goes to the model as an image. libheif-js 1.23.7 decodes it as a WebAssembly module. The bounds are 20 MiB for the file, 50 megapixels by its header, 256 MB for the memory of the module, a longest side of 2576 pixels (a larger photo is scaled down), 2 MiB for the JPEG, whose quality is lowered until it fits, and 30 seconds for the reading (on the server 12 megapixels take 3.6 s, 24 take 7.7 s and 48 take 13.5 s). A photo in tiles, as an iPhone writes it, is decoded tile by tile, so 48 megapixels fit. A 48 megapixel photo that is cropped in the file has to be decoded whole, does not fit and is refused as too big once unpacked, as is any photo for which the module runs out of memory. Turns and mirroring are applied. The JPEG carries no metadata, so the place and the phone are dropped, and the colour profile with them: colours of a wide gamut photo look slightly paler. Logs carry the format, bytes and pixels.
+
+- Limits: images up to 5 MiB (the largest photo size within it), HEIC photos up to 20 MiB, PDFs up to 20 MiB (the Bot API download limit) and 30 pages for every tier, any other file up to 20 MiB; all files of one turn together up to 20 MiB, because files go to the model inline as base64 (about +33%) and the Claude API refuses requests over 32 MB. When the turn total is over the limit, a replied-to or forwarded file is dropped first and only the asker's own files are refused. Pages are read from the bytes: the largest `/Count` of a `/Type /Pages` object, else the `/Type /Page` objects, and never from a PDF with compressed object streams (`/ObjStm`). An unknown count is refused for a member with a fixed line (no model call, no cap slot); an exec is held to the size cap, and the spend guard prices it at 100 pages. The count is made once, when the file is prepared. A download is read as a stream and stopped at the limit; redirects are refused. A member who already used the day's cap triggers no download.
 - Over a limit, an unsupported document (addressed only), a failed download or a file the model rejects (HTTP 400 or 413) gets one fixed line, never stored. This holds for the message's own file only: a replied-to or forwarded file that fails any check is dropped and the turn goes on as text, so "forget this" works. When such files are left out (by a check or a turn total), the reply context of the request ends with one data line giving their count, not stored in chat memory; a drop by a turn total logs `file_refused` with reason `turn_total` or `turn_pages` and the count. Over-limit and unsupported files make no model call and, for a member, take nothing from the daily cap; an answered request with a file counts once.
 - File bytes are not stored: they stay in process memory for the request and are sent to Anthropic. Chat memory keeps the caption plus `[photo]`, `[PDF: name]`, `[image: name]`, `[file: name]` (only for an ending that is read, also when that file is refused later), `[GIF]` or `[sticker 😂]` (`[sticker]` without an emoji; so file names and captions), and the answer, which can quote the file's content. Logs carry the kind, format, size, pages, characters and reason only, never a file name, caption or emoji.
 - A turn that carries a file (its own or a replied-to one) refuses `set_reminder`, `cancel_reminder` and `forget_message` at tool dispatch; the model is told to ask for that change in a plain text message. One exception: when every file of the turn is in the message it replies to (not one the sender forwarded), `forget_message` is allowed, so "forget this" works on a document. Read tools and card tools stay available, because the asker presses the card.

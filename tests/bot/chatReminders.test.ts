@@ -180,6 +180,16 @@ describe('chat reminder delivery', () => {
     expect(await active()).toEqual([]);
   });
 
+  it('keeps a reminder whose group moved to a new id for a retry', async () => {
+    await store.createChatReminder(reminder());
+    api.failures = [grammy(400, 'Bad Request: group chat was upgraded to a supergroup chat')];
+
+    const result = await tick();
+
+    expect([result.canceled, result.retried]).toEqual([0, 1]);
+    expect((await active()).map((r) => r.text)).toEqual(['Bring the <laptop> & the badge']);
+  });
+
   it('retries a transient failure on the next tick and sends once', async () => {
     await store.createChatReminder(reminder());
     api.failures = [new Error('network down')];

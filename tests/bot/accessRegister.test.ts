@@ -25,7 +25,7 @@ const REGISTER: AccessRegister = {
 };
 
 describe('a user in no configured group (invariant 1)', () => {
-  it('gets nothing in a private chat, whatever they send', async () => {
+  it('gets one greeting and nothing else in a private chat, whatever they send', async () => {
     const h = await createHarness({ register: REGISTER });
     h.model.script(text('should never be sent'));
 
@@ -33,7 +33,8 @@ describe('a user in no configured group (invariant 1)', () => {
       await h.send(privateText(TG.stranger, message));
     }
 
-    expect(h.tg.calls.filter((call) => call.method !== 'getChatMember')).toEqual([]);
+    expect(h.tg.calls.filter((call) => call.method !== 'getChatMember').map((call) => call.method)).toEqual(['sendMessage']);
+    expect(h.tg.textsTo(TG.stranger.id).map((sent) => sent.split('\n')[0])).toEqual(["Hey! I don't think we know each other yet."]);
     expect(h.model.requests).toHaveLength(0);
   });
 

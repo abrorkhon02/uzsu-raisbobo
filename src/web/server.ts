@@ -9,8 +9,7 @@ import type { Access } from '../access';
 import { logError, type Logger } from '../logger';
 import { isPageId, PAGE_DAYS } from '../pages/answerPages';
 import { verifyInitData } from '../pages/initData';
-import type { SourceReads } from '../memory/memoryAccess';
-import { mayOpenPage, openAnswerPage, type PageGate } from '../pages/pageAccess';
+import { mayOpenPage, openAnswerPage, type PageGate, type PageReads } from '../pages/pageAccess';
 import type { Store } from '../store/types';
 import { createChatApi, LIMIT_BODY, type ChatAction, type ChatApi, type ChatDeps, type ChatOutcome } from './chat';
 import { detailsCall, type DetailsAction } from './details';
@@ -47,7 +46,7 @@ export interface PagesDeps {
   store: Pick<Store, 'getAnswerPage' | 'getAnswerPageTombstone'>;
   access: Access;
   /** The check of the chats a page was drawn from; without it no such page opens. */
-  reads?: SourceReads;
+  reads?: PageReads;
   botToken: string;
   /** The clock for sign-in age and the rate limit; defaults to the system clock. */
   now?: () => Date;

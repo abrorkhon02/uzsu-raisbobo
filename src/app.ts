@@ -24,6 +24,7 @@ import { CodeAgent } from './code/agent';
 import { spentModelCall } from './code/model';
 import { CodeRepos, type CodeSource } from './github/code';
 import type { BotContext } from './bot/context';
+import { chatMovedComposer } from './bot/chatMoved';
 import { groupGuard } from './bot/groupGuard';
 import { introComposer } from './bot/intro';
 import { telegramFetcher, type FileFetcher } from './bot/attachments';
@@ -491,6 +492,8 @@ export function createApp(options: AppOptions): App {
         ...(doorOptions.observerUserIds === undefined ? {} : { observerUserIds: doorOptions.observerUserIds }),
       })
     : null;
+  // Ahead of the group guard: a group that moved to a new id is not left for it.
+  bot.use(chatMovedComposer({ groups: register.groups, store: options.store, logger, clock, ownerId: options.ideasOwner ?? null }));
   bot.use(groupGuard(logger, register.groups.map((group) => group.chatId), doorOptions ? { memberChatId: doorOptions.memberChatId, wrongDoor } : undefined));
   // Learns forum topic names from every group message of the allowed chats, before the handlers.
   bot.use(topicRecorder({ store: options.store, clock, logger, background }));

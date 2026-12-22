@@ -1,12 +1,13 @@
 import type { Api } from 'grammy';
 import type { Message } from 'grammy/types';
 import { line, pdfTooLongLine } from '../copy';
-import { endingOf, readFileText, readFormatOf, refusedByName, type FileRefusal as ReadRefusal, type ReadOptions } from '../files';
+import { endingOf, HEIC_ENDINGS, isHeic, readFileText, readFormatOf, refusedByName, type FileRefusal as ReadRefusal, type ReadOptions } from '../files';
 import {
   countPdfPages,
   imageTypeOf,
   isImageType,
   looksLikePdf,
+  MAX_HEIC_BYTES,
   MAX_IMAGE_BYTES,
   MAX_PDF_BYTES,
   MAX_PDF_PAGES,
@@ -20,6 +21,11 @@ import { truncate, truncateMiddle, type Pick as PickLine } from '../text';
 
 /** The parts of a message that can carry a file. */
 type FileBearer = Partial<Pick<Message, 'photo' | 'document' | 'animation' | 'video' | 'sticker'>>;
+
+/** Whether a document is a HEIC photo by what the sender's device says of it, for the marker alone: its bytes decide how it is read. */
+function isHeicDocument(document: { file_name?: string; mime_type?: string }): boolean {
+  return /^image\/hei[cf]\b/i.test(document.mime_type ?? '') || HEIC_ENDINGS.has(endingOf(document.file_name ?? ''));
+}
 
 /** Whether a MIME type is a video: a video message or a video sent as a file. */
 function isVideoType(mime: string | undefined): mime is string {
@@ -218,7 +224,9 @@ function markerOf(message: Message): string | undefined {
   if (document.mime_type === 'application/pdf') return namedMarker('pdf', name);
   if (isImageType(document.mime_type)) return namedMarker('image', name);
   // Only what may have been read leaves a marker. It stays when the file is refused after its download: a file was sent.
-  return documentRefusal(document) === null && readFormatOf(name) !== null ? namedMarker('text', name) : undefined;
+  if (documentRefusal(document) !== null) return undefined;
+  if (isHeicDocument(document)) return namedMarker('image', name);
+  return readFormatOf(name) !== null ? namedMarker('text', name) : undefined;
 }
 
 /** Downloads a file Telegram holds, by the path getFile gave; refuses to read more than `maxBytes`. */
@@ -289,7 +297,7 @@ export interface Refusal {
 /** The fixed line for a file over its size limit, logged with the kind and size only. */
 function tooBigLine(kind: FileClaim['kind'], bytes: number, deps: Pick<PrepareDeps, 'logger' | 'pick'>): Refusal {
   deps.logger.info({ event: 'file_refused', kind, reason: 'size', bytes }, 'file refused');
-  return { line: line(({ image: 'imageTooBig', pdf: 'pdfTooBig', text: 'fileTooBig' } as const)[kind], deps.pick) };
+  return { line: line(({ image: 'imageTooBig', heic: 'fileTooBig', pdf: 'pdfTooBig', text: 'fileTooBig' } as const)[kind], deps.pick) };
 }
 
 /** The line for each reason a file is not read into text. */
@@ -361,8 +369,8 @@ async function downloadWithin(fileId: string, limit: number, deps: PrepareDeps):
   return bytes.byteLength > limit ? { over: bytes.byteLength } : { bytes };
 }
 
-/** What a file is taken for. */
-export type FileClaim = { kind: 'image'; mediaType: ImageType } | { kind: 'pdf' } | { kind: 'text'; name: string };
+/** What a file is taken for. A HEIC photo becomes an image once it is a JPEG. */
+export type FileClaim = { kind: 'image'; mediaType: ImageType } | { kind: 'heic' } | { kind: 'pdf' } | { kind: 'text'; name: string };
 
 /** Why a file is not accepted, with the figures that decided it. */
 export interface FileRefusal {
@@ -371,16 +379,26 @@ export interface FileRefusal {
   bytes?: number;
   /** Pages counted until the limit was passed; the file may have more. */
   pages?: number;
+  /** Pixels of a picture that has too many. */
+  pixels?: number;
 }
 
-/** A file that passed the check: what it was taken for, a PDF's pages, 0 when the count cannot be trusted, and the text read out of any other file. */
+/** A picture as the model takes it. `source` says what it was made from, when it did not come as it is. */
+interface CheckedImage {
+  kind: 'image';
+  mediaType: ImageType;
+  bytes: Uint8Array;
+  source?: { format: string; pixels: number };
+}
+
+/** A file that passed the check: the picture, a PDF's pages, 0 when the count cannot be trusted, and the text read out of any other file. */
 export type CheckedFile =
-  | { kind: 'image'; mediaType: ImageType }
+  | CheckedImage
   | { kind: 'pdf'; pages: number }
   | { kind: 'text'; format: string; text: string; truncated: boolean };
 
-/** The size limit of one file of a kind. */
-export const maxFileBytes = (kind: FileClaim['kind']): number => ({ image: MAX_IMAGE_BYTES, pdf: MAX_PDF_BYTES, text: MAX_TEXT_FILE_BYTES })[kind];
+/** The size limit of one file of a kind, as it was sent. */
+export const maxFileBytes = (kind: FileClaim['kind']): number => ({ image: MAX_IMAGE_BYTES, heic: MAX_HEIC_BYTES, pdf: MAX_PDF_BYTES, text: MAX_TEXT_FILE_BYTES })[kind];
 
 /**
  * What a file without a declared kind is taken for, by its first bytes. A PDF may have other bytes before its mark, but
@@ -389,6 +407,7 @@ export const maxFileBytes = (kind: FileClaim['kind']): number => ({ image: MAX_I
 export function claimOf(bytes: Uint8Array, name: string): FileClaim {
   const mediaType = imageTypeOf(bytes);
   if (mediaType !== null) return { kind: 'image', mediaType };
+  if (isHeic(bytes)) return { kind: 'heic' };
   const isPdf = endingOf(name) === 'pdf' ? looksLikePdf(bytes) : Buffer.from(bytes.subarray(0, 5)).toString('latin1') === '%PDF-';
   return isPdf ? { kind: 'pdf' } : { kind: 'text', name };
 }
@@ -401,16 +420,18 @@ export function pagesRefusal(counts: readonly number[], tier: 'exec' | 'member')
   return pages > limit ? { reason: 'pages', limit, pages } : null;
 }
 
-/** The one check of a whole file, sent in Telegram or uploaded in the web chat. A file claimed as text is read here, as `read` says. */
+/** The one check of a whole file, sent in Telegram or uploaded in the web chat. A file claimed as text is read here and a HEIC photo converted, as `read` says. */
 export async function checkFile(claim: FileClaim, bytes: Uint8Array, tier: 'exec' | 'member', read: Pick<ReadOptions, 'person' | 'logger' | 'signal'>): Promise<CheckedFile | FileRefusal> {
   const size = bytes.byteLength;
   if (size === 0) return { reason: 'empty' };
   const limit = maxFileBytes(claim.kind);
   if (size > limit) return { reason: 'size', limit, bytes: size };
-  if (claim.kind === 'image') return { kind: 'image', mediaType: claim.mediaType };
-  if (claim.kind === 'text') {
-    const result = await readFileText({ bytes, name: claim.name }, read);
-    return result.ok ? { kind: 'text', format: result.format, text: result.text, truncated: result.truncated } : { reason: result.reason, bytes: size };
+  if (claim.kind === 'image') return { kind: 'image', mediaType: claim.mediaType, bytes };
+  if (claim.kind !== 'pdf') {
+    const result = await readFileText({ bytes, name: claim.kind === 'text' ? claim.name : '' }, read);
+    if (!result.ok) return { reason: result.reason, bytes: size, ...(result.pixels === undefined ? {} : { pixels: result.pixels }) };
+    if ('jpeg' in result) return { kind: 'image', mediaType: 'image/jpeg', bytes: result.jpeg, source: { format: result.format, pixels: result.pixels } };
+    return { kind: 'text', format: result.format, text: result.text, truncated: result.truncated };
   }
   if (!looksLikePdf(bytes)) return { reason: 'type' };
   const pages = countPdfPages(bytes, MAX_PDF_PAGES[tier]);
@@ -419,16 +440,19 @@ export async function checkFile(claim: FileClaim, bytes: Uint8Array, tier: 'exec
 }
 
 /** A file uploaded in the web chat, checked. `name` is cleaned and cut, '' when the page sent none. Of a file read into text only the text is kept. */
-export type UploadedFile = { name: string } & ((Exclude<CheckedFile, { kind: 'text' }> & { bytes: Buffer }) | Extract<CheckedFile, { kind: 'text' }>);
+export type UploadedFile = { name: string } & (CheckedImage | (Extract<CheckedFile, { kind: 'pdf' }> & { bytes: Uint8Array }) | Extract<CheckedFile, { kind: 'text' }>);
 
 export function uploadedFile(checked: CheckedFile, name: string, bytes: Buffer): UploadedFile {
-  return checked.kind === 'text' ? { ...checked, name } : { ...checked, name, bytes };
+  return checked.kind === 'pdf' ? { ...checked, name, bytes } : { ...checked, name };
 }
+
+/** Base64 of bytes, read where they are. */
+const base64 = (bytes: Uint8Array): string => Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('base64');
 
 /** An uploaded file as the model takes it: a second copy, a third larger, so it is made only for the model call. */
 export function attachUpload(file: UploadedFile): AttachedFile {
   if (file.kind === 'text') return { kind: 'text', name: fileLabel(file.name), format: file.format, text: file.text, truncated: file.truncated };
-  const data = file.bytes.toString('base64');
+  const data = base64(file.bytes);
   return file.kind === 'image' ? { kind: 'image', mediaType: file.mediaType, data } : { kind: 'pdf', pages: file.pages, data };
 }
 
@@ -445,7 +469,7 @@ export function uploadNotes(files: readonly UploadedFile[]): string[] {
 
 /**
  * Checks the limits, downloads the file and checks them again on the real
- * bytes. Logs carry the kind, size, pages, format and characters only, never a name or a caption.
+ * bytes. Logs carry the kind, size, pages, format, pixels and characters only, never a name or a caption.
  */
 export async function prepareFile(candidate: Exclude<Candidate, Still>, tier: 'exec' | 'member', deps: PrepareDeps): Promise<Prepared> {
   const { logger, pick } = deps;
@@ -459,8 +483,9 @@ export async function prepareFile(candidate: Exclude<Candidate, Still>, tier: 'e
   if ('failed' in download) return { line: line('fileFailed', pick) };
   const { bytes } = download;
   const size = bytes.byteLength;
-  // An image or a PDF sent under another MIME type is taken as what it is.
-  const claim: FileClaim = candidate.kind === 'text' ? claimOf(bytes, candidate.name) : candidate;
+  // An image or a PDF sent under another MIME type is taken as what it is, and so is a HEIC photo named as another image.
+  const isMislabelled = candidate.kind === 'image' && isHeic(bytes);
+  const claim: FileClaim = candidate.kind === 'text' ? claimOf(bytes, candidate.name) : isMislabelled ? { kind: 'heic' } : candidate;
   const checked = await checkFile(claim, bytes, tier, deps);
   if ('reason' in checked) {
     if (size === 0) {
@@ -479,7 +504,7 @@ export async function prepareFile(candidate: Exclude<Candidate, Still>, tier: 'e
       case 'count':
         throw new Error('the check of one file counted files');
       default:
-        logger.info({ event: 'file_refused', kind: claim.kind, reason: checked.reason, bytes: size }, 'file refused');
+        logger.info({ event: 'file_refused', kind: claim.kind, reason: checked.reason, bytes: size, ...(checked.pixels === undefined ? {} : { pixels: checked.pixels }) }, 'file refused');
         return { line: line(READ_REFUSAL_LINES[checked.reason], pick) };
     }
   }
@@ -489,13 +514,12 @@ export async function prepareFile(candidate: Exclude<Candidate, Still>, tier: 'e
     const name = candidate.kind === 'text' ? fileLabel(candidate.name) : '';
     return { file: { kind: 'text', name, format, text, truncated }, bytes: size };
   }
-  const data = Buffer.from(bytes).toString('base64');
   if (checked.kind === 'image') {
-    logger.info({ event: 'file_read', kind: 'image', bytes: size }, 'file read');
-    return { file: { kind: 'image', mediaType: checked.mediaType, data }, bytes: size };
+    logger.info({ event: 'file_read', kind: 'image', bytes: size, ...checked.source }, 'file read');
+    return { file: { kind: 'image', mediaType: checked.mediaType, data: base64(checked.bytes) }, bytes: checked.bytes.byteLength };
   }
   logger.info({ event: 'file_read', kind: 'pdf', bytes: size, pages: checked.pages }, 'file read');
-  return { file: { kind: 'pdf', data, pages: checked.pages }, bytes: size };
+  return { file: { kind: 'pdf', data: base64(bytes), pages: checked.pages }, bytes: size };
 }
 
 /**

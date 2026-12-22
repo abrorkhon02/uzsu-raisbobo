@@ -32,10 +32,14 @@ describe('the membership cache', () => {
     expect(access.cacheSize).toBe(0);
   });
 
-  it('logs a chat the bot cannot see once an hour, still denying every lookup', async () => {
+  it.each([
+    ['does not know', 400, 'Bad Request: chat not found'],
+    ['was removed from', 403, 'Forbidden: bot was kicked from the group chat'],
+    ['knows under an id that moved', 400, 'Bad Request: group chat was upgraded to a supergroup chat'],
+  ])('logs a chat the bot %s once an hour as a warning, still denying every lookup', async (_name, code, description) => {
     let now = Date.UTC(2026, 11, 15, 12, 0, 0);
-    const notFound = Object.assign(new Error('Call to getChatMember failed'), { error_code: 400, description: 'Bad Request: chat not found' });
-    const api = { getChatMember: () => Promise.reject(notFound) } as unknown as Api;
+    const refusal = Object.assign(new Error('Call to getChatMember failed'), { error_code: code, description });
+    const api = { getChatMember: () => Promise.reject(refusal) } as unknown as Api;
     const lines: string[] = [];
     const access = new Access({
       api,
@@ -49,8 +53,8 @@ describe('the membership cache', () => {
     expect(await access.allowedPerson(7001)).toBeNull();
     now += UNREACHABLE_LOG_MS - 1;
     expect(await access.allowedPerson(7001)).toBeNull();
-    expect(lines.map((l) => JSON.parse(l) as { msg: string; event?: string; group?: string })).toEqual([
-      expect.objectContaining({ event: 'membership_chat_unreachable', group: expect.any(String) as string }),
+    expect(lines.map((l) => JSON.parse(l) as { level: number; event?: string; group?: string })).toEqual([
+      expect.objectContaining({ level: 40, event: 'membership_chat_unreachable', group: 'superheroes' }),
     ]);
 
     now += 1;
