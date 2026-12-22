@@ -115,13 +115,15 @@ html[data-scheme="dark"] .ui{--bg:#121212;--ground:#000000;--text:#ededed;--surf
 .ai a.open{transition:transform .12s ease-out}
 .ai a.open:active{transform:scale(.97)}
 
-/* Actions: the newest answer always carries a row in flow: Copy, Reply, More */
+/* Actions: the newest answer always carries a row in flow: Copy, React, Reply, More */
 .acts{position:relative;display:flex;align-items:center;gap:2px;align-self:flex-start}
 .ab{position:relative;display:grid;place-items:center;flex:none;width:44px;height:36px;padding:0;border:0;border-radius:12px;background:none;color:var(--muted);cursor:pointer;transition:transform .12s ease-out}
 .ab::after{content:"";position:absolute;inset:-4px 0}
 .ab:active{background:var(--box);transform:scale(.97)}
 .ab[aria-expanded="true"]{background:var(--box);color:var(--text)}
 @media (hover:hover) and (pointer:fine){.ab:hover{background:var(--box)}}
+/* React while its answer is still being revealed: not there, its place held */
+.ab:disabled{visibility:hidden}
 
 /* The boxed toolbar of an older answer: shown on tap (on) or hover with a fine pointer, floating clear of the bubble below */
 .pick{position:absolute;left:8px;top:calc(100% - 10px);z-index:2;display:flex;height:36px;padding:0 4px;border-radius:18px;background:var(--raise);box-shadow:0 0 0 1px var(--line),0 6px 16px -6px rgba(0,0,0,.45);opacity:0;visibility:hidden;pointer-events:none}
@@ -134,6 +136,44 @@ html[data-scheme="dark"] .ui{--bg:#121212;--ground:#000000;--text:#ededed;--surf
 @media (hover:hover) and (pointer:fine){
   .ai>.pick.auto{transform:translateY(-4px);transition:opacity .14s ease-out,transform .14s ease-out}
   .ai:hover>.pick.auto,.ai:focus-within>.pick.auto{visibility:visible;pointer-events:auto;opacity:1;transform:translateY(0)}
+}
+
+.ai>.pick.open,.ai>.pick.auto.open{visibility:visible;pointer-events:auto;opacity:1;transform:none}
+
+/* Reaction picker: a pill above the action row, below it near the top edge; the plus adds rows of the same columns */
+.rxp{position:absolute;left:0;bottom:calc(100% + 6px);z-index:3;display:grid;grid-template-columns:repeat(7,36px);row-gap:8px;width:max-content;padding:6px;border-radius:24px;background:var(--raise);box-shadow:0 0 0 1px var(--edge),0 8px 20px -8px rgba(0,0,0,.5);transform-origin:24px 100%;animation:popIn .16s cubic-bezier(.2,.8,.2,1) both}
+.rxp.below{top:calc(100% + 6px);bottom:auto;transform-origin:24px 0;animation-name:popDown}
+.rxp.still{animation:none}
+.rxp.leaving{pointer-events:none;animation:popOut .1s ease-in both}
+@keyframes popDown{from{opacity:0;transform:translateY(-4px) scale(.95)}to{opacity:1;transform:translateY(0) scale(1)}}
+.msgs>.ai:has(.rxp){z-index:3}
+.emo-b{position:relative;display:grid;place-items:center;width:36px;height:36px;padding:0;border:0;border-radius:50%;background:none;color:var(--muted);cursor:pointer;transition:transform .12s ease-out}
+.emo-b::after{content:"";position:absolute;inset:-4px}
+.emo-b:active{background:var(--box);transform:scale(.94)}
+.emo-b[aria-pressed="true"],.emo-b[aria-expanded="true"]{background:var(--box)}
+@media (hover:hover) and (pointer:fine){.emo-b:hover{background:var(--box)}}
+.emo{font-size:20px;line-height:24px;color:var(--text)}
+
+/* Reaction chips under the bubble: the reader's own on an answer, Rais's on a question */
+.rxs{display:flex;gap:6px;align-self:flex-start}
+.rxs.end{align-self:flex-end}
+.msgs>.ai+.rxs,.msgs>.me+.rxs,.msgs>.mrow+.rxs{margin-top:6px}
+.msgs>.rxs+*{margin-top:24px}
+.msgs>.rxs+.acts{margin-top:2px}
+.rx{position:relative;display:inline-flex;align-items:center;gap:5px;height:28px;padding:0 10px 0 8px;border:0;border-radius:14px;background:var(--raise);box-shadow:0 0 0 1px var(--edge);color:var(--text);font:500 13px/18px var(--sans)}
+button.rx{cursor:pointer;transition:transform .12s ease-out}
+button.rx::after{content:"";position:absolute;inset:-8px 0}
+button.rx:active{transform:scale(.94)}
+.rx.on{box-shadow:0 0 0 1px var(--accent)}
+@media (hover:hover) and (pointer:fine){button.rx:hover{background:var(--box)}}
+.rx .emo{font-size:14px;line-height:18px}
+.rxc{font-variant-numeric:tabular-nums}
+.rx.pop{animation:rxpop .22s cubic-bezier(.34,1.56,.64,1) both}
+@keyframes rxpop{from{opacity:0;transform:scale(.82)}to{opacity:1;transform:scale(1)}}
+/* With a fine pointer the floating toolbar of a reacted answer stands beside the chip, so it never covers it */
+@media (hover:hover) and (pointer:fine){
+  .ai.reacted>.pick{left:64px}
+  .msgs>.ai.reacted:has(>.pick.on)+.rxs{margin-top:6px}
 }
 
 /* More menu: popover growing from the action row */
@@ -327,8 +367,11 @@ p.note{position:absolute;z-index:6;left:0;right:0;bottom:100%;margin-inline:auto
   .ai.rv .w,.ai.rv .rb{animation:none}
   .pick{transition:none}
   .pick.on{animation:pickFade .12s linear both;transform:none}
-  .moremenu,.qpop{animation:popFade .12s linear both}
-  .qpop.leaving{animation:popFade .12s linear reverse both}
+  .moremenu,.qpop,.rxp,.rxp.below{animation:popFade .12s linear both}
+  .qpop.leaving,.rxp.leaving{animation:popFade .12s linear reverse both}
+  .rxp.still{animation:none}
+  .rx.pop{animation:msgFade .12s linear both}
+  button.rx:active,.emo-b:active{transform:none}
   .replybar{animation:replyFade .12s linear both}
   .hl{animation:none;box-shadow:0 0 0 2px var(--accent)}
   .jump{transition:opacity .12s linear;transform:translateY(-50%)}

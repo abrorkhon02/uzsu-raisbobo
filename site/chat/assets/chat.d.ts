@@ -14,6 +14,8 @@ export interface ChatRow {
   pageId?: string;
   sources?: Array<{ url: string; title: string }>;
   reply?: ChatReplyRef;
+  /** The reader's reaction on a Rais row, Rais's on a question of the reader. */
+  reaction?: string;
   local?: boolean;
 }
 
@@ -51,7 +53,8 @@ export interface ChatState {
   copied: number | string | null;
   posted: Record<string, string>;
   sheet: ChatSheet | null;
-  note: { kind: 'ok' | 'info'; text: string } | null;
+  /** A note with `passing` leaves by itself also while the chat is locked at the limit. */
+  note: { kind: 'ok' | 'info'; text: string; passing?: true } | null;
   anchor: 'end' | 'top' | 'keep';
   /** How many sends of the reader have so far added a Rais row. */
   answered: number;
@@ -60,6 +63,10 @@ export interface ChatState {
   highlight: number | string | null;
   /** Set when a send was answered with "the details form comes first": the text that was not sent. */
   form: { text: string } | null;
+  /** The reactions set since the rows were read, by message id; null for one taken off. */
+  reactions: Record<string, string | null>;
+  /** The answer whose reaction picker is open, and whether its further rows show. */
+  picker: { id: number; more: boolean } | null;
 }
 
 export interface ChatReply {
@@ -72,6 +79,7 @@ export interface ChatApi {
   send(text: string, clientId: string, pageId?: string, reply?: ChatReplyRef): Promise<ChatReply>;
   targets(): Promise<ChatReply>;
   post(answerId: number | string, targetChatId: number): Promise<ChatReply>;
+  react(messageId: number, emoji: string | null): Promise<ChatReply>;
 }
 
 export interface ChatController {
@@ -89,6 +97,10 @@ export interface ChatController {
   dropPage(): void;
   toggleMenu(id: number | string): void;
   closeMenu(): void;
+  togglePicker(id: number | string): void;
+  toggleMoreReactions(): void;
+  closePicker(): void;
+  react(id: number | string, emoji: string): Promise<void>;
   jumpTo(id: number | string): void;
   clearHighlight(): void;
   openSheet(id: number | string): Promise<void>;
