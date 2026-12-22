@@ -674,8 +674,10 @@ purge runs. A reader who would pass the page's checks then sees "The content has
 been redacted after 30 days for security reasons. If you need this again, ask
 Rais for an update." Anyone else gets the common 403. Tombstones are kept 180
 days. Chat history rows keep only the summary and the page id, never the
-details. A page a thread started from stays open and stored as long as the thread
-stands, and while a delete of the thread can be undone it stays stored; a page
+details. A page is stored as long as a thread of anybody that started from it
+stands, or its delete can be undone. Past its 30 days it opens only for a person
+with a standing thread of their own from it, and only while the page's access
+rule still lets them in; a page
 drawn from other chats keeps its 30 days whatever thread it has. A page of a
 separate conversation that neither a message nor a thread names is deleted an
 hour after it was made, by the same purge.
@@ -735,10 +737,13 @@ routes take them. Code: `src/web/conversations.ts`.
   origin answer, never other rows of the chat that answer is in. A thread is a
   follow-up: the same tools, no files (400), a rank at least the origin's.
 - The origin is checked fresh at every call that reads or writes the thread, a
-  page by its own access rule, a short answer as its own history shows it. When it
-  no longer opens, the person gets 410 `{ state: "removed" }`.
+  page by its own access rule, a short answer as its own history shows it. So a
+  group's reader may start a private thread from a posted page. When the answer is
+  proven gone or closed, the person gets 410 `{ state: "removed" }`; while Telegram
+  cannot be asked, the 503 `busy`.
 - One question runs at a time per person and conversation, so two conversations
-  answer side by side. Daily requests and all other limits count per person.
+  answer side by side, in at most three at once, the main chat included. A send to
+  a fourth gets the 503 `busy` before anything is taken from the day. Daily requests and all other limits count per person.
 - A file or a recording is used only in the conversation it was sent for. One for
   a conversation not started yet is sent without `x-conversation`, and after a
   fixed line its files belong to the conversation that send started.
@@ -754,7 +759,7 @@ except the list, which takes the known one:
 | `conversations` | none | the newest 200 by last message: `{ conversations: [{ id, kind, title, at, unread, parent?, pageId?, messageId? }] }`. A thread whose answer closed is listed and says so when opened. |
 | `rename` | `conversation`, `title` | `{ conversation, title }`. 1 to 60 characters on one line, control characters left out; anything else is a 400. |
 | `delete` | `conversation` | `{ state: "deleted" }`. Every thread under it goes with it. |
-| `restore` | `conversation` | `{ state: "restored" }` within 10 minutes of the delete: exactly what that delete took. Later the common 403. |
+| `restore` | `conversation` | `{ state: "restored" }` within 10 minutes of the delete: exactly what that delete took. Later, or while the chat above it is deleted, the common 403. |
 | `remove` | `message`, `conversation?` | `{ removed: [ids] }`. An answer, or a question with its answers. |
 
 - A deleted conversation is out of every read at once. A sweep every minute removes

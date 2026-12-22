@@ -477,6 +477,8 @@ describe('two questions of one person at once', () => {
       const s = await start({ register: four });
       const { sent, finish } = await three(s);
       const waits = ask(s, 'and this?', { clientId: 'client-0004' }, MEMBER);
+      // Sent after it and refused: the one before has passed the same check while all three were still running.
+      expect(outcome(await ask(s, 'and that?', { new: 'chat', clientId: 'client-0005' }, MEMBER))).toEqual(BUSY);
       finish();
       await Promise.all(sent);
       expect(answered(await waits).answer?.markdown).toBe('Fourth.');
