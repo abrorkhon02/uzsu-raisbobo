@@ -209,6 +209,8 @@ export const cardStatus = {
 
 /** The status line of an officer's Linear card refused at the press, before any change. */
 export const linearStatus = {
+  /** A new issue or comment that an earlier request of the same person, whose answer was lost, had made already. */
+  already: 'Already in Linear from your earlier request.',
   rejected: {
     team: '⚠️ Not changed: that issue or team is not one of your Linear teams now.',
     assignee: "⚠️ Not changed: the new assignee is not a member of the issue's team.",

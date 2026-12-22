@@ -241,8 +241,12 @@ export class MemoryStore extends MemoryReminderStore implements Store {
 
   openWriteId(query: { telegramUserId: number; writeKey: string; since: Date }): Promise<string | null> {
     const rows = this.actionLog.filter((e) => e.telegramUserId === query.telegramUserId && e.writeKey === query.writeKey && e.writeId !== undefined && e.at >= query.since).reverse();
-    const landed = new Set(rows.filter((e) => e.outcome === 'done').map((e) => e.writeId));
-    return Promise.resolve(rows.find((e) => (e.outcome === 'unconfirmed' || e.outcome === 'interrupted') && !landed.has(e.writeId))?.writeId ?? null);
+    const closed = new Set(rows.filter((e) => e.outcome === 'done').map((e) => e.writeId));
+    for (const e of rows) {
+      if (e.outcome === 'failed') closed.add(e.writeId);
+      else if ((e.outcome === 'unconfirmed' || e.outcome === 'interrupted') && !closed.has(e.writeId)) return Promise.resolve(e.writeId ?? null);
+    }
+    return Promise.resolve(null);
   }
 
   recordUsage(entry: UsageEntry): Promise<void> {

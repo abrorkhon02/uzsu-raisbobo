@@ -210,6 +210,8 @@ export interface CreatedIssue {
   id: string;
   identifier: string;
   url: string;
+  /** The create failed and the issue was found under its id: this send or an earlier one made it, and it may have changed since. */
+  found?: true;
 }
 
 /**
@@ -278,9 +280,10 @@ export interface LinearClient {
   updateIssue(issueId: string, update: IssueUpdate, authorize?: Authorize): Promise<void>;
   /**
    * With `id` (a UUID v4 made before the first attempt) a failed send is followed by one lookup of that id: when Linear
-   * holds the comment the call succeeds, so a repeat after a lost answer adds nothing twice. The same for `issue.id`.
+   * holds the comment the call answers 'found', so a repeat after a lost answer adds nothing twice. When that lookup
+   * itself fails, the outcome is unknown (`mayHaveWritten`). The same for `issue.id`, answered with `found`.
    */
-  addComment(issueId: string, body: string, authorize?: Authorize, id?: string): Promise<void>;
+  addComment(issueId: string, body: string, authorize?: Authorize, id?: string): Promise<'added' | 'found'>;
   createIssue(issue: NewIssue, authorize?: Authorize): Promise<CreatedIssue>;
 }
 
@@ -290,17 +293,20 @@ export interface LinearClient {
  * commentCreate) was sent and its outcome is unknown or it was applied:
  * Linear unreachable, an HTTP 5xx, an unreadable answer, an answer without an explicit `success`, or a failure after a
  * confirmed write. An explicit `success: false`, a GraphQL error, a lapsed exec check and any read before the send
- * leave it false.
+ * leave it false. `notLanded` is set where a create sent under an id of the caller's was refused and a completed lookup
+ * found nothing under that id: Linear will not take this id, so a repeat needs a new one.
  */
 export class LinearError extends Error {
   override readonly name = 'LinearError';
   readonly mayHaveWritten: boolean;
+  readonly notLanded: boolean;
   constructor(
     message: string,
     readonly code: string,
-    options: { mayHaveWritten?: boolean } = {},
+    options: { mayHaveWritten?: boolean; notLanded?: boolean } = {},
   ) {
     super(message);
     this.mayHaveWritten = options.mayHaveWritten === true;
+    this.notLanded = options.notLanded === true;
   }
 }

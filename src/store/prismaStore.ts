@@ -348,12 +348,16 @@ export class PrismaStore extends PrismaReminderStore implements Store {
 
   async openWriteId(query: { telegramUserId: number; writeKey: string; since: Date }): Promise<string | null> {
     const rows = await this.prisma.actionLog.findMany({
-      where: { telegramUserId: BigInt(query.telegramUserId), writeKey: query.writeKey, writeId: { not: null }, at: { gte: query.since }, outcome: { in: ['done', 'unconfirmed', 'interrupted'] } },
+      where: { telegramUserId: BigInt(query.telegramUserId), writeKey: query.writeKey, writeId: { not: null }, at: { gte: query.since }, outcome: { in: ['done', 'failed', 'unconfirmed', 'interrupted'] } },
       orderBy: { id: 'desc' },
       select: { writeId: true, outcome: true },
     });
-    const landed = new Set(rows.filter((row) => row.outcome === 'done').map((row) => row.writeId));
-    return rows.find((row) => !landed.has(row.writeId))?.writeId ?? null;
+    const closed = new Set(rows.filter((row) => row.outcome === 'done').map((row) => row.writeId));
+    for (const row of rows) {
+      if (row.outcome === 'failed') closed.add(row.writeId);
+      else if (!closed.has(row.writeId)) return row.writeId;
+    }
+    return null;
   }
 
   async recordUsage(entry: UsageEntry): Promise<void> {

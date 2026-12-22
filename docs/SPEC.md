@@ -202,10 +202,16 @@ person gets no tier.
   confirmed is never sent again by that card. Its audit row is `unconfirmed`. Every new
   issue and comment is sent under an id made when the card is proposed (`id` of
   `IssueCreateInput` and `CommentCreateInput`). When a send fails, that id is looked up
-  once, and a hit counts as done. When the same person asks for the same content again
-  within 24 hours, on a single card or in a batch, the id of the open write is sent again,
-  so an issue or comment that did land is found instead of made twice; other content, or a
-  write known to be done, gets a new id. The press claim guarantees
+  once, and a hit counts as done; an issue found this way gets no log comment, since it may
+  have moved to another team by then. When the lookup itself fails, for any reason but "not
+  found", the step is not confirmed, also after a refusal. When the same person asks for the
+  same content again within 24 hours, on a single card or in a batch, the id of the open
+  write is sent again, so an issue or comment that did land is found instead of made twice,
+  and its line reads "OPS-101: Already in Linear from your earlier request." Other content,
+  or a write known to be done, gets a new id. So does the request after a refusal whose
+  lookup found nothing under the id (an issue deleted in Linear since, for example): that
+  refusal closes the id. Any other failure leaves it open. The audit rows of a run, those
+  of crash recovery included, are written before the card is edited. The press claim guarantees
   that no step runs twice, so a second press does nothing. The card ends with one
   result line per step, the not-confirmed steps first, then the failed ones, then the done
   ones, and an Open button per finished step (at most 5 per page), and
@@ -1249,7 +1255,8 @@ Prisma models (message content only in `ChatMessage` and `SavedFact`, see
   (`done`, `failed`, `cancelled`, `expired`, `interrupted`, `refused`,
   `unconfirmed`), the card's id, the step number (from 1) of a `linear_batch`
   row, and for a new issue or comment the id sent to Linear and a SHA-256 of
-  its content.
+  its content. A `failed` row carries the two only when Linear refused the id and holds
+  nothing under it; such a row closes the id for later requests.
   Rows older than 24 months are deleted by the minute sweep.
 - `UsageRecord`: at, telegram user id, model, the four token counts, cost in
   micro-USD. Rows older than 24 months are deleted by the minute sweep; the
@@ -2111,8 +2118,9 @@ Linear id). Each press edits the message to one line and removes the keyboard.
   team in the issue's own workspace, adds the comment
   `Marked done from Telegram by {name}.`, mutes the task as `DONE` with its due
   date at the press, and edits the message. A team without such a state gets an
-  alert and nothing changes. A Linear failure changes nothing and keeps the
-  buttons. A failed comment is only logged. Two presses write once.
+  alert and nothing changes. A Linear failure keeps the buttons: a refusal answers
+  that nothing was changed, a lost answer asks to check the task in Linear before
+  pressing again. A failed comment is only logged. Two presses write once.
 - Got it tells the group and changes nothing else.
 - Tomorrow schedules one `SNOOZE` reminder for the next Berlin day. It is
   dropped when the task is closed, in the done state, muted, reassigned, or

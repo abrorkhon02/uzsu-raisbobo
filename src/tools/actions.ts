@@ -16,6 +16,8 @@ import {
   shown,
   batchResultLinks,
   batchResultText,
+  commentAlreadyLine,
+  issueAlreadyLine,
   type IssueChangeFields,
 } from '../services/updateIssues';
 import type { BatchPage } from '../services/batchPages';
@@ -368,6 +370,8 @@ export interface IssuesItemResult {
   state: 'done' | 'failed' | 'unknown' | 'not_run';
   /** Why an officer's step was refused at the press, when it was. */
   note?: LinearNote;
+  /** The issue or comment was in Linear already, from an earlier request whose answer was lost. */
+  already?: true;
   /** The key and page of the issue a create step made. */
   identifier?: string;
   url?: string;
@@ -875,10 +879,12 @@ export function cardResultText(
     case 'assign':
     case 'update_issue':
     case 'add_comment': {
+      if (note === 'already') return commentAlreadyLine(payload.identifier);
       const lines = linearDoneLines(payload, today);
       return lines.length === 0 ? sentence(`Updated ${escapeHtml(shown(payload.identifier, 32))}`) : lines.join('\n');
     }
     case 'create_issue':
+      if (note === 'already' && created !== undefined) return issueAlreadyLine(created.identifier);
       return created === undefined ? 'Issue created.' : `Created ${escapeHtml(shown(created.identifier, 32))}.`;
     case 'linear_invite': {
       const person = escapeHtml(shown(payload.personLabel, MAX_TITLE_ON_CARD));
@@ -1108,7 +1114,8 @@ export type LinearNote = keyof typeof linearStatus.rejected;
 export type MeetingNote = keyof typeof meetingStatus.rejected | 'not_open' | 'late';
 /**
  * Why a Linear invite card ended: the key cannot invite, the person was in already and nothing changed, or a new
- * address already had an open invite or an account, so no invite was sent.
+ * address already had an open invite or an account, so no invite was sent. A new issue or comment that an earlier
+ * request had made ends with `already` too.
  */
 export type InviteNote = 'no_admin' | 'already' | 'pending' | 'existing';
 
@@ -1210,6 +1217,8 @@ export interface ExecutionResult {
   url?: string;
   /** A Notion write that landed in part: the page to check (the created page, or the target of an append). */
   partial?: { id: string; url: string };
+  /** The new issue or comment was found in Linear under its id after its create failed. */
+  found?: true;
   /** What the done card adds to its outcome, when the action finished with a caveat. */
   note?: CardNote;
   /** An invite card's outcome per target, when the person has an account; each target is reported and audited alone. */
@@ -1349,8 +1358,7 @@ export async function executeAction(linear: LinearClient, payload: ActionPayload
         ...(payload.priority === undefined ? {} : { priority: payload.priority }),
       }, authorize);
     case 'add_comment':
-      await linear.addComment(payload.issueId, payload.body, authorize, payload.writeId);
-      return { identifier: payload.identifier };
+      return { identifier: payload.identifier, ...((await linear.addComment(payload.issueId, payload.body, authorize, payload.writeId)) === 'found' ? { found: true as const } : {}) };
     case 'create_issue': {
       const created = await linear.createIssue({
         ...(payload.writeId === undefined ? {} : { id: payload.writeId }),
@@ -1362,6 +1370,8 @@ export async function executeAction(linear: LinearClient, payload: ActionPayload
         ...(payload.dueDate ? { dueDate: payload.dueDate } : {}),
         ...(payload.priority ? { priority: payload.priority } : {}),
       }, authorize);
+      // A found issue may have been moved to another team since it was made, so nothing more is written to it.
+      if (created.found) return { identifier: created.identifier, url: created.url, found: true };
       try {
         await linear.addComment(created.id, createIssueLog(payload.askerName), authorize);
       } catch {

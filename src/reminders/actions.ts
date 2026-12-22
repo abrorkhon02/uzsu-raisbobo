@@ -160,7 +160,7 @@ export function actionsComposer(options: ActionOptions): Composer<BotContext> {
           return;
         }
         logError(logger, error, 'done_update_failed');
-        await ctx.answerCallbackQuery({ text: copy.toast.linearFailed });
+        await ctx.answerCallbackQuery({ text: error instanceof LinearError && error.mayHaveWritten ? copy.toast.linearUnknown : copy.toast.linearFailed });
         return;
       }
       try {

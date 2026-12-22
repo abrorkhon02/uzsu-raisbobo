@@ -11,7 +11,7 @@ import type { ActionLogEntry, PendingAction, Store } from '../store/types';
 import { escapeHtml, singleLine, truncate } from '../text';
 import { parsePayload, type ActionPayload, type CardNote, type CardState, type ExecutionResult, type IssuesItemResult, type LinearNote, type BatchPayload, type BatchStep, stepPayload } from '../tools/actions';
 import type { BatchPage, BatchResult, ShownResult } from './batchPages';
-import { LinearRejection, writeGate, writeIdsFor, type AskerRole, type WriteGateDeps, type WriteIds } from './linearWrites';
+import { failedIds, isRepeat, LinearRejection, writeGate, writeIdsFor, type AskerRole, type WriteGateDeps, type WriteIds } from './linearWrites';
 
 /** An existing issue's title only identifies it on a card, so it may be shortened. */
 export const MAX_TITLE_ON_CARD = 120;
@@ -87,8 +87,20 @@ function stepUrl(step: BatchStep, result?: IssuesItemResult): string | null {
   return url === undefined ? null : safeUrl(url);
 }
 
+/** The result line of a new issue that an earlier request had made already. */
+export function issueAlreadyLine(identifier: string): string {
+  return `${escapeHtml(shown(identifier, 32))}: ${linearStatus.already}`;
+}
+
+/** The result line of a comment that an earlier request had added already. */
+export function commentAlreadyLine(identifier: string): string {
+  return `Comment on ${escapeHtml(shown(identifier, 32))}: ${linearStatus.already}`;
+}
+
 /** The past-tense line of one step that ran. */
 function stepDoneLine(step: BatchStep, result: IssuesItemResult, today: string | undefined): string {
+  if (result.already && step.action === 'comment') return commentAlreadyLine(step.identifier);
+  if (result.already && result.identifier !== undefined) return issueAlreadyLine(result.identifier);
   switch (step.action) {
     case 'create':
       return result.identifier === undefined
@@ -415,10 +427,11 @@ async function applyStepsInOrder(
       const change = ids.writeId === undefined ? own : { ...own, writeId: ids.writeId };
       // The client asks the gate again as the last step before every write, so no read sits between that check and the send.
       const executed = await deps.execute(deps.linear, change, authorize);
-      result =
-        step.action === 'create' && executed.identifier !== null
-          ? { state: 'done', identifier: executed.identifier, ...(executed.url === undefined ? {} : { url: executed.url }) }
-          : { state: 'done' };
+      result = {
+        state: 'done',
+        ...(executed.found && isRepeat(own, ids) ? { already: true as const } : {}),
+        ...(step.action === 'create' && executed.identifier !== null ? { identifier: executed.identifier, ...(executed.url === undefined ? {} : { url: executed.url }) } : {}),
+      };
     } catch (error) {
       if (error instanceof LinearError && error.code === 'ACCESS_LAPSED') {
         // Nothing of this step was sent: the run ends here, and this step is reported as not run with the rest.
@@ -437,6 +450,7 @@ async function applyStepsInOrder(
         result = { state: error instanceof LinearError && error.mayHaveWritten ? 'unknown' : 'failed' };
         outcomeUnknown = true;
       }
+      if (result.state === 'failed') ids = failedIds(ids, error);
     }
     results.push(result);
     const logged = await logStep(deps, row, {

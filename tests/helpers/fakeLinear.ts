@@ -150,6 +150,8 @@ export class FakeLinear implements LinearClient {
   readonly sentIds: string[] = [];
   /** What Linear holds under an id a caller made: a second create or comment with it adds nothing, as the client promises. */
   private readonly landed = new Map<string, CreatedIssue | null>();
+  /** Identifiers of created issues somebody deleted in Linear since. */
+  readonly deletedIssues = new Set<string>();
   /** While set, the next create or comment lands and its answer is lost. */
   loseNextAnswer = false;
   private nextNumber = 100;
@@ -362,22 +364,25 @@ export class FakeLinear implements LinearClient {
     }
   }
 
-  async addComment(issueId: string, body: string, authorize?: Authorize, id?: string): Promise<void> {
+  async addComment(issueId: string, body: string, authorize?: Authorize, id?: string): Promise<'added' | 'found'> {
     if (authorize !== undefined && !(await authorize())) throw new LinearError('the asker is no longer an exec', 'ACCESS_LAPSED');
     if (id !== undefined) this.sentIds.push(id);
-    if (id !== undefined && this.landed.has(id)) return;
+    if (id !== undefined && this.landed.has(id)) return 'found';
     this.mutations.push({ method: 'addComment', args: [issueId, body] });
     this.check();
     await this.gate;
     if (id !== undefined) this.landed.set(id, null);
     this.lose();
+    return 'added';
   }
 
   async createIssue({ id, ...input }: NewIssue, authorize?: Authorize): Promise<CreatedIssue> {
     if (authorize !== undefined && !(await authorize())) throw new LinearError('the asker is no longer an exec', 'ACCESS_LAPSED');
     if (id !== undefined) this.sentIds.push(id);
     const earlier = id === undefined ? undefined : this.landed.get(id);
-    if (earlier) return earlier;
+    // Like the HTTP client: Linear refuses an id it has held, and the lookup finds nothing once the issue is deleted.
+    if (earlier && this.deletedIssues.has(earlier.identifier)) throw new LinearError('issueCreate was not successful', 'REJECTED', { notLanded: true });
+    if (earlier) return { ...earlier, found: true };
     this.mutations.push({ method: 'createIssue', args: [input] });
     this.check();
     await this.gate;

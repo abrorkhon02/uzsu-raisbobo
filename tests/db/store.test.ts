@@ -631,7 +631,6 @@ describe('PrismaStore writes of unknown outcome', () => {
 
   it('gives back the id of an open write until a row says it is done', async () => {
     await store.logAction(row('unconfirmed'));
-    await store.logAction(row('failed'));
     expect(await store.openWriteId(query)).toBe(FIRST);
     expect(await store.openWriteId({ ...query, telegramUserId: BIG_USER + 1 })).toBeNull();
     expect(await store.openWriteId({ ...query, writeKey: 'b'.repeat(64) })).toBeNull();
@@ -639,6 +638,15 @@ describe('PrismaStore writes of unknown outcome', () => {
 
     await store.logAction(row('done'));
     expect(await store.openWriteId(query)).toBeNull();
+  });
+
+  it('closes an open id once Linear refused it, and opens it again when a later send of it is lost', async () => {
+    await store.logAction(row('unconfirmed'));
+    await store.logAction(row('failed'));
+    expect(await store.openWriteId(query)).toBeNull();
+
+    await store.logAction(row('unconfirmed'));
+    expect(await store.openWriteId(query)).toBe(FIRST);
   });
 });
 

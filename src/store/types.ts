@@ -805,7 +805,8 @@ export interface Store extends ReminderStore {
   countChanges(query: { telegramUserId: number; since: Date; kinds: readonly PendingKind[]; excludeId?: string; countRunning?: boolean }): Promise<number>;
   /**
    * The id of this person's latest new issue or comment with this content whose outcome is still open: logged
-   * unconfirmed or interrupted at or after `since`, and never logged done. Null when there is none.
+   * unconfirmed or interrupted at or after `since`, never logged done, and not logged failed after that (Linear refused
+   * the id and holds nothing under it). Null when there is none.
    */
   openWriteId(query: { telegramUserId: number; writeKey: string; since: Date }): Promise<string | null>;
   recordUsage(entry: UsageEntry): Promise<void>;

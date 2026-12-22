@@ -308,7 +308,7 @@ describe('HttpLinearClient', () => {
   it('sends a create under the given id and, when the answer is lost, finds the issue by that id', async () => {
     const { linear, sent } = client([new Error('socket hang up'), json({ data: { issue: { ...ISSUE, id: ID } } })]);
 
-    expect(await linear.createIssue({ id: ID, teamId: 't1', title: 'New' })).toEqual({ id: ID, identifier: 'OPS-12', url: 'https://linear.app/x/issue/OPS-12' });
+    expect(await linear.createIssue({ id: ID, teamId: 't1', title: 'New' })).toEqual({ id: ID, identifier: 'OPS-12', url: 'https://linear.app/x/issue/OPS-12', found: true });
 
     expect(sent.map((s) => s.variables)).toEqual([{ input: { id: ID, teamId: 't1', title: 'New' } }, { id: ID }]);
   });
@@ -331,11 +331,57 @@ describe('HttpLinearClient', () => {
 
   it('sends a comment under the given id, and a lost answer succeeds only when that id is found', async () => {
     const found = client([new Error('socket hang up'), json({ data: { comment: { id: ID } } })]);
-    await found.linear.addComment('uuid-1', 'hi', undefined, ID);
+    expect(await found.linear.addComment('uuid-1', 'hi', undefined, ID)).toBe('found');
     expect(found.sent.map((s) => s.variables)).toEqual([{ input: { id: ID, issueId: 'uuid-1', body: 'hi' } }, { id: ID }]);
 
     const missing = client([new Error('socket hang up'), json({ data: { comment: null } })]);
     await expect(missing.linear.addComment('uuid-1', 'hi', undefined, ID)).rejects.toMatchObject({ code: 'NETWORK', mayHaveWritten: true });
+  });
+
+  const NOT_FOUND = { errors: [{ message: 'Entity not found: Issue', extensions: { code: 'INPUT_ERROR' } }] };
+  const REFUSED = { errors: [{ message: 'conflict on insert', extensions: { code: 'INPUT_ERROR' } }] };
+  const createError = async (answers: (Response | Error)[]): Promise<LinearError> =>
+    (await client(answers).linear.createIssue({ id: ID, teamId: 't1', title: 'New' }).catch((e: unknown) => e)) as LinearError;
+
+  it.each([
+    ['the network', () => new Error('socket hang up')],
+    ['an HTTP 500', () => json({}, 500)],
+    ['a refused key', () => json({}, 401)],
+    ['an answer in another shape', () => json({ data: { issue: { id: 'other' } } })],
+  ])('reports a refused create as possibly written when the lookup of its id fails with %s', async (_name, lookup) => {
+    const error = await createError([json(REFUSED), lookup()]);
+
+    expect({ code: error.code, mayHaveWritten: error.mayHaveWritten, notLanded: error.notLanded }).toEqual({ code: 'INPUT_ERROR', mayHaveWritten: true, notLanded: false });
+  });
+
+  it('reports a refused comment as possibly written when the lookup of its id fails', async () => {
+    const { linear } = client([json(REFUSED), new Error('socket hang up')]);
+
+    await expect(linear.addComment('uuid-1', 'hi', undefined, ID)).rejects.toMatchObject({ code: 'INPUT_ERROR', mayHaveWritten: true, notLanded: false });
+  });
+
+  it.each([
+    ['answers that no such issue exists', NOT_FOUND],
+    ['answers with no issue', { data: { issue: null } }],
+    ['shows the issue in the trash', { data: { issue: { ...ISSUE, id: ID, trashed: true } } }],
+  ])('keeps a refused create a refusal, with nothing under its id, when the lookup %s', async (_name, lookup) => {
+    const error = await createError([json(REFUSED), json(lookup)]);
+
+    expect({ code: error.code, mayHaveWritten: error.mayHaveWritten, notLanded: error.notLanded }).toEqual({ code: 'INPUT_ERROR', mayHaveWritten: false, notLanded: true });
+  });
+
+  it('keeps a lost create unconfirmed, never as absent, when the lookup answers that no such issue exists', async () => {
+    const error = await createError([new Error('socket hang up'), json(NOT_FOUND)]);
+
+    expect({ code: error.code, mayHaveWritten: error.mayHaveWritten, notLanded: error.notLanded }).toEqual({ code: 'NETWORK', mayHaveWritten: true, notLanded: false });
+  });
+
+  it('sends nothing, looks nothing up and stays a lapse when access ended before the first send', async () => {
+    const { linear, sent } = client([]);
+
+    await expect(linear.createIssue({ id: ID, teamId: 't1', title: 'New' }, () => Promise.resolve(false))).rejects.toMatchObject({ code: 'ACCESS_LAPSED', mayHaveWritten: false, notLanded: false });
+
+    expect(sent).toEqual([]);
   });
 
   it('marks an issue create answered without a success flag as possibly written', async () => {

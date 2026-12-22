@@ -171,15 +171,16 @@ export class BatchPages {
     const links = this.deps.linkPolicy();
     const limit = TELEGRAM_MAX_TEXT - CARD_MARGIN;
     const widest: IssuesItemResult[] = payload.steps.map((step) => (step.action === 'create' ? { state: 'done', identifier: `${'W'.repeat(10)}-99999` } : { state: 'done' }));
+    const already = widest.map((result): IssuesItemResult => ({ ...result, already: true }));
     return batchPageStarts(payload.steps.length, (from, to) => {
       const page: BatchPage = { index: 0, pages: 2, from, to };
       const pending = cardText(payload, 'pending', undefined, WIDEST_DAY, undefined, page);
       const plain = cardPlain(payload, 'pending', undefined, WIDEST_DAY, undefined, page);
-      const done = cardResultText(payload, 'done', undefined, WIDEST_DAY, undefined, widest, undefined, page);
+      const done = [widest, already].map((results) => cardResultText(payload, 'done', undefined, WIDEST_DAY, undefined, results, undefined, page));
       return (
         Math.max(visibleLength(pending), visibleLength(filterLinks(pending, links))) <= limit &&
         Math.max(plain.length, filterPlainLinks(plain, links).length) <= limit &&
-        Math.max(visibleLength(done), visibleLength(filterLinks(done, links))) <= limit
+        done.every((text) => Math.max(visibleLength(text), visibleLength(filterLinks(text, links))) <= limit)
       );
     });
   }

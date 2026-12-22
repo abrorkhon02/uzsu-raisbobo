@@ -81,6 +81,89 @@ describe("an officer's scope is read again right before each write", () => {
   });
 });
 
+describe("an officer's single card refused right before the send", () => {
+  /** Runs `change` once the card's write has started, right before the client asks whether it may send. */
+  function beforeSend(linear: FakeLinear, change: () => Promise<void> | void): void {
+    const update = linear.updateIssue.bind(linear);
+    linear.updateIssue = async (id, input, authorize) => {
+      await change();
+      return update(id, input, authorize);
+    };
+  }
+
+  it('says the account is no longer linked when their Linear user is gone', async () => {
+    const { h, linear, propose } = await officer();
+    const card = await propose('set_due_date', { identifier: 'OPS-12', due_date: '2026-11-30' });
+    beforeSend(linear, () => void linear.users.splice(linear.users.findIndex((user) => user.id === OLIM.id), 1));
+
+    await h.press(OFFICER, card, DO_IT);
+
+    expect(linear.mutations).toEqual([]);
+    expect(h.tg.message(GROUP_ID, card.messageId).text).toBe('OPS-12: ⚠️ Not changed: your account is no longer linked to Linear.');
+  });
+
+  it('says the daily limit is reached when the 20th change of the day was recorded meanwhile', async () => {
+    const { h, linear, propose } = await officer();
+    const change = () => h.rawStore.logAction({ at: h.now.value, telegramUserId: OFFICER.id, kind: 'set_state', linearIdentifier: 'OPS-13', outcome: 'done' });
+    for (let i = 0; i < 19; i += 1) await change();
+    const card = await propose('set_due_date', { identifier: 'OPS-12', due_date: '2026-11-30' });
+    beforeSend(linear, change);
+
+    await h.press(OFFICER, card, DO_IT);
+
+    expect(linear.mutations).toEqual([]);
+    expect(h.tg.message(GROUP_ID, card.messageId).text).toBe('OPS-12: ⚠️ Not changed: daily limit of 20 Linear changes reached.');
+  });
+
+  it('says the new assignee is not in the team when they left it', async () => {
+    const { h, linear, propose } = await officer();
+    const card = await propose('assign', { identifier: 'OPS-13', person: 'Amina K.' });
+    beforeSend(linear, () => {
+      linear.members['team-ops'] = ['lu-olim'];
+    });
+
+    await h.press(OFFICER, card, DO_IT);
+
+    expect(linear.mutations).toEqual([]);
+    expect(h.tg.message(GROUP_ID, card.messageId).text).toBe("OPS-13: ⚠️ Not changed: the new assignee is not a member of the issue's team.");
+  });
+});
+
+describe('the audit row is there before the card is edited', () => {
+  /** The audit rows as they were at each edit of a card. */
+  function rowsAtEdits(h: Harness): string[][] {
+    const seen: string[][] = [];
+    h.tg.onCall = async (method) => {
+      if (method === 'editMessageText') seen.push((await h.auditIds()).map((row) => row.outcome));
+    };
+    return seen;
+  }
+
+  it('after a single card whose answer was lost', async () => {
+    const h = await createHarness();
+    h.model.script(tool('create_issue', { team: 'OPS', title: 'Print posters' }), text('Card is waiting.'));
+    await h.send(privateText(TG.amina, 'please'));
+    h.linear.loseNextAnswer = true;
+    const seen = rowsAtEdits(h);
+
+    await h.press(TG.amina, h.tg.cardsIn(TG.amina.id)[0]!, DO_IT);
+
+    expect(seen).toEqual([['unconfirmed']]);
+  });
+
+  it('when recovery ends a card', async () => {
+    const h = await createHarness();
+    h.model.script(tool('create_issue', { team: 'OPS', title: 'Print posters' }), text('Card is waiting.'));
+    await h.send(privateText(TG.amina, 'please'));
+    await h.store.claimPending(cardId(h.tg.cardsIn(TG.amina.id)[0]!), h.now.value);
+    const seen = rowsAtEdits(h);
+
+    await h.app.recover();
+
+    expect(seen).toEqual([['interrupted']]);
+  });
+});
+
 describe('a write whose answer was lost', () => {
   it('is shown and recorded as unconfirmed on a single card and counts toward the daily limit of an officer', async () => {
     const { h, linear, propose } = await officer();
@@ -138,7 +221,7 @@ describe('a new issue or comment asked for again', () => {
 
     // The repeat comes as a step of a batch card this time: the content decides, not the card.
     const repeat = await run('linear_batch', { steps: [{ action: 'create', ...issue }, { action: 'update', identifier: 'OPS-12', due_date: '2026-11-30' }] });
-    expect(repeat).toBe('Created OPS-101: Print posters.\nDue date of OPS-12 moved to 30 Nov.');
+    expect(repeat).toBe('OPS-101: Already in Linear from your earlier request.\nDue date of OPS-12 moved to 30 Nov.');
     expect(created()).toBe(1);
     expect(h.linear.sentIds[1]).toBe(h.linear.sentIds[0]);
 
@@ -151,7 +234,7 @@ describe('a new issue or comment asked for again', () => {
     h.linear.loseNextAnswer = true;
     expect(await run('add_comment', comment)).toContain('⚠️ Not confirmed');
 
-    expect(await run('add_comment', comment)).toBe('Comment added to OPS-12.');
+    expect(await run('add_comment', comment)).toBe('Comment on OPS-12: Already in Linear from your earlier request.');
 
     expect(h.linear.mutations.filter((mutation) => mutation.method === 'addComment')).toHaveLength(1);
   });
@@ -175,8 +258,103 @@ describe('a new issue or comment asked for again', () => {
     await h.app.recover();
 
     expect(await h.auditIds()).toEqual([{ actionId: id, step: null, writeId, outcome: 'interrupted' }]);
-    expect(await run('create_issue', { team: 'OPS', title: 'Print posters' })).toBe('Created OPS-101.');
+    expect(await run('create_issue', { team: 'OPS', title: 'Print posters' })).toBe('OPS-101: Already in Linear from your earlier request.');
     expect(created()).toBe(1);
+  });
+
+  const POSTERS = { team: 'OPS', title: 'Print posters' };
+  const LOST = 'Print posters: ⚠️ Not confirmed, it may already be in Linear. Check before asking again.';
+  const comments = (): unknown[] => h.linear.mutations.filter((mutation) => mutation.method === 'addComment').map((mutation) => mutation.args[0]);
+
+  it('writes no log comment to an issue it finds, on a single card', async () => {
+    h.linear.loseNextAnswer = true;
+    await run('create_issue', POSTERS);
+
+    expect(await run('create_issue', POSTERS)).toBe('OPS-101: Already in Linear from your earlier request.');
+    expect(comments()).toEqual([]);
+
+    await run('create_issue', POSTERS);
+    expect(comments()).toEqual(['issue-OPS-102']);
+  });
+
+  it('writes no log comment to an issue it finds, in a batch', async () => {
+    h.linear.loseNextAnswer = true;
+    await run('create_issue', POSTERS);
+
+    await run('linear_batch', { steps: [{ action: 'create', ...POSTERS }, { action: 'create', team: 'OPS', title: 'Print flyers' }] });
+
+    expect(comments()).toEqual(['issue-OPS-102']);
+  });
+
+  it('says in a batch that a comment was there already', async () => {
+    const comment = { identifier: 'OPS-12', text: 'The hall is booked.' };
+    h.linear.loseNextAnswer = true;
+    await run('add_comment', comment);
+
+    expect(await run('linear_batch', { steps: [{ action: 'comment', ...comment }, { action: 'update', identifier: 'OPS-13', due_date: '2026-11-30' }] })).toBe(
+      'Comment on OPS-12: Already in Linear from your earlier request.\nDue date of OPS-13 moved to 30 Nov.',
+    );
+  });
+
+  it('calls an issue created when the lookup of its own first send finds it', async () => {
+    const create = h.linear.createIssue.bind(h.linear);
+    h.linear.createIssue = async (issue, authorize) => ({ ...(await create(issue, authorize)), found: true });
+
+    expect(await run('create_issue', POSTERS)).toBe('Created OPS-101.');
+  });
+
+  it('closes the id of an issue deleted since, so the request after the refusal creates a new one', async () => {
+    h.linear.loseNextAnswer = true;
+    expect(await run('create_issue', POSTERS)).toBe(LOST);
+    h.linear.deletedIssues.add('OPS-101');
+
+    expect(await run('create_issue', POSTERS)).toBe('Print posters: ⚠️ Linear did not confirm. Check the issue before retrying.');
+    expect(await run('create_issue', POSTERS)).toBe('Created OPS-102.');
+
+    const [first, second, third] = h.linear.sentIds;
+    expect(second).toBe(first);
+    expect(third).not.toBe(first);
+  });
+
+  it('closes the id of a deleted issue when a batch step is refused', async () => {
+    const steps = [{ action: 'create', ...POSTERS }, { action: 'update', identifier: 'OPS-12', due_date: '2026-11-30' }];
+    h.linear.loseNextAnswer = true;
+    await run('create_issue', POSTERS);
+    h.linear.deletedIssues.add('OPS-101');
+
+    expect(await run('linear_batch', { steps })).toContain('Print posters: ⚠️ Linear did not confirm.');
+    expect(await run('linear_batch', { steps })).toBe('Created OPS-102: Print posters.\nDue date of OPS-12 moved to 30 Nov.');
+  });
+
+  it.each([
+    ['a single card', 'create_issue', POSTERS],
+    ['a batch', 'linear_batch', { steps: [{ action: 'create', ...POSTERS }, { action: 'update', identifier: 'OPS-12', due_date: '2026-11-30' }] }],
+  ])('keeps the id open when a repeat on %s fails without proof that the issue is absent', async (_name, kind, input) => {
+    h.linear.loseNextAnswer = true;
+    await run('create_issue', POSTERS);
+    const create = h.linear.createIssue.bind(h.linear);
+    h.linear.createIssue = () => Promise.reject(new LinearError('rate limited by Linear', 'RATE_LIMITED'));
+    expect(await run(kind, input)).toContain('Print posters: ⚠️ Linear did not confirm.');
+    h.linear.createIssue = create;
+
+    expect(await run('create_issue', POSTERS)).toBe('OPS-101: Already in Linear from your earlier request.');
+    expect(created()).toBe(1);
+  });
+
+  it('finds the issue when asked again exactly 24 hours later', async () => {
+    h.linear.loseNextAnswer = true;
+    await run('create_issue', POSTERS);
+    await h.advance(24 * 60 * 60 * 1000);
+
+    expect(await run('create_issue', POSTERS)).toBe('OPS-101: Already in Linear from your earlier request.');
+  });
+
+  it('creates a new issue when asked again one millisecond after 24 hours', async () => {
+    h.linear.loseNextAnswer = true;
+    await run('create_issue', POSTERS);
+    await h.advance(24 * 60 * 60 * 1000 + 1);
+
+    expect(await run('create_issue', POSTERS)).toBe('Created OPS-102.');
   });
 });
 
@@ -239,6 +417,47 @@ describe('steps that did not go through are never out of sight', () => {
     const first = h.tg.message(TG.amina.id, card.messageId);
     expect(first.text.split('\n').slice(0, 3)).toEqual(['Page 1 of 2', `Task 28: ${UNCONFIRMED}`, 'Created OPS-101: Task 1.']);
     expect(first.buttons[0]!.text).toBe('Next ›');
+  });
+
+  it('keeps the first page of an officer inside the message limit by counting the failed steps that do not fit', async () => {
+    const { h, linear, propose } = await officer();
+    const long = (start: string, length: number): string => start.padEnd(length, 'x');
+    const added = [1, 2, 3, 4, 5].map((n) => ({ id: `label-a${n}`, name: long(`Added ${n} `, 64) }));
+    const removed = [1, 2, 3].map((n) => ({ id: `label-r${n}`, name: long(`Removed ${n} `, 64) }));
+    linear.labels['team-ops'] = [...added, ...removed];
+    const base = linear.issues.find((issue) => issue.identifier === 'OPS-12')!;
+    const updated = [21, 22, 23, 24].map((n) => `OPS-${n}`);
+    for (const identifier of updated) {
+      linear.issues.push({ ...base, id: `issue-${identifier}`, identifier, title: 'Old', labels: removed.map((label) => label.name), labelIds: removed.map((label) => label.id) });
+    }
+    const names = (labels: { name: string }[]): string[] => labels.map((label) => label.name);
+    const steps = [
+      ...updated.map((identifier) => ({ action: 'update', identifier, title: long(`New ${identifier} `, 200), add_labels: names(added), remove_labels: names(removed) })),
+      ...[5, 6, 7, 8, 9, 10].map((n) => ({ action: 'create', team: 'OPS', title: long(`Task ${n} `, 200) })),
+    ];
+    const card = await propose('linear_batch', { steps });
+    const comment = linear.addComment.bind(linear);
+    linear.addComment = async (issueId, ...rest) => {
+      const outcome = await comment(issueId, ...rest);
+      if (issueId === 'issue-OPS-24') linear.members['team-ops'] = ['lu-amina'];
+      return outcome;
+    };
+
+    await h.press(OFFICER, card, DO_IT);
+
+    const first = h.tg.message(GROUP_ID, card.messageId);
+    const starts = (page: ShownMessage): string[] => page.text.split('\n').map((line) => line.split(' x')[0]!);
+    expect(starts(first)).toEqual([
+      'Page 1 of 2',
+      'Task 5',
+      'Task 6',
+      'Task 7',
+      'Task 8',
+      '2 more steps did not succeed.',
+      ...updated.map((identifier) => `${identifier} renamed to New ${identifier}`),
+    ]);
+    await h.press(OFFICER, first, 'Next ›');
+    expect(starts(h.tg.message(GROUP_ID, card.messageId))).toEqual(['Page 2 of 2', 'Task 8', 'Task 9', 'Task 10']);
   });
 
   it('names every step left off the card of an officer, past the 1200 characters their details may have', async () => {

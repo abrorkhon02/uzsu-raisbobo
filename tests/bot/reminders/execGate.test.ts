@@ -1,6 +1,7 @@
 import { afterAll, describe, expect, it } from 'vitest';
 import type { AccessStatus } from '../../../src/access';
 import type { AccessRegister } from '../../../src/accessRegister';
+import { LinearError } from '../../../src/linear/types';
 import { text } from '../../helpers/fakeModel';
 import {
   createHarness,
@@ -445,5 +446,17 @@ describe('the Done button asks the exec rule again right before the write', () =
     expect(h.linear.calls.map((call) => call.method)).toContain('listTeamStates');
     expect(h.linear.writes).toEqual([]);
     expect(h.tg.answers.at(-1)!.text).toBeUndefined();
+  });
+});
+
+describe('the Done button when the answer of Linear is lost', () => {
+  it('says to check the task first, and does not claim that nothing was changed', async () => {
+    const h = await registered();
+    assign(h, { id: 'a1', identifier: 'OPS-1', title: 'Pay the invoice', dueDate: TODAY }, LINEAR_IDS.amina);
+    h.linear.updateIssue = () => Promise.reject(new LinearError('Linear could not be reached', 'NETWORK', { mayHaveWritten: true }));
+
+    await h.send(callback(TG.amina, GROUP.chatId, `d:${qid('a1')}`, 77));
+
+    expect(h.tg.answers.map((answer) => answer.text)).toEqual(['Linear did not answer. Check the task in Linear before pressing again.']);
   });
 });

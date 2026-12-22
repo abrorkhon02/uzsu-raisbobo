@@ -54,7 +54,7 @@ import {
 } from '../tools/actions';
 import { MAX_CHAT_REMINDERS, MAX_MEETING_INVITEES, MAX_MEMBER_MEETINGS_PER_DAY } from '../tools/definitions';
 import { BatchPages, callbackData, notModified, pageCallbackData, pendingKeyboard, withinTier, type BatchPage } from './batchPages';
-import { LinearRejection, withWriteIds, writeGate, writeIdsFor, type AskerRole, type WriteGateDeps, type WriteIds } from './linearWrites';
+import { failedIds, isRepeat, LinearRejection, withWriteIds, writeGate, writeIdsFor, type AskerRole, type WriteGateDeps, type WriteIds } from './linearWrites';
 import { dropCancelled, logStep, runIssues, withOfficerLock } from './updateIssues';
 
 /** A Notion card the press refuses before writing: the page or the field is no longer what the card showed. */
@@ -546,6 +546,7 @@ export class ActionService {
         identifier = result.identifier;
         if (result.url !== undefined) created = { url: result.url, identifier: result.identifier ?? '' };
         if (result.note !== undefined) note = result.note;
+        if (result.found && isRepeat(payload, ids)) note = 'already';
         if (result.targets !== undefined) targets = result.targets;
         if (result.partial) {
           note = 'partial';
@@ -554,6 +555,7 @@ export class ActionService {
       } catch (error) {
         // A sent write whose answer was lost may have landed: the card and the audit row say so, and it is not sent again.
         outcome = error instanceof LinearError && error.mayHaveWritten ? 'unconfirmed' : 'failed';
+        if (outcome === 'failed') ids = failedIds(ids, error);
         if (error instanceof AccessLapsed) lapsed = true;
         else if (error instanceof InviteTargetsFailed) {
           targets = error.targets;
@@ -573,16 +575,16 @@ export class ActionService {
         await store.finishPending(row.id, outcome === 'unconfirmed' ? 'failed' : outcome, clock());
       } catch (error) {
         logError(logger, error, 'pending_finish_failed');
-      } finally {
-        await this.editCard(row, payload, outcome, created, note, undefined, targets);
       }
-      await this.quietly('payload_clear_failed', () => store.clearPayload(row.id));
+      // Before the card edit, which can wait on Telegram: a restart in between must not lose the open id or the daily count.
       const logged = targets === undefined || targets.length === 0
         ? await this.log(row.telegramUserId, row, payload, outcome, identifier, ids)
         : await this.logTargets(row, payload, targets);
       if (role === 'officer' && outcome !== 'failed' && !logged) {
         recordUnloggedOfficerChange(this.options.store, clock, row.telegramUserId);
       }
+      await this.editCard(row, payload, outcome, created, note, undefined, targets);
+      await this.quietly('payload_clear_failed', () => store.clearPayload(row.id));
       logger.info({ event: `action_${outcome}`, id: row.id, kind: payload.kind }, `action ${outcome}`);
     };
     this.dispatched.add(row.id);
@@ -1211,7 +1213,6 @@ export class ActionService {
     if (!(await this.options.store.interruptPending(row.id, now))) return false;
     // A cleared payload means the run got as far as editing the card with its real outcome.
     const payload = parsePayload(row.payload);
-    if (payload && (await this.ownerAllowed(row))) await this.editCard(row, payload, 'interrupted');
     if (payload?.kind === 'linear_batch') {
       for (const [index, step] of payload.steps.entries()) {
         const ids = await this.openIds(row, stepPayload(payload.askerName, step));
@@ -1220,6 +1221,7 @@ export class ActionService {
     } else {
       await this.log(row.telegramUserId, row, payload, 'interrupted', payload ? payloadIdentifier(payload) : null, payload === null ? {} : await this.openIds(row, payload));
     }
+    if (payload && (await this.ownerAllowed(row))) await this.editCard(row, payload, 'interrupted');
     return true;
   }
 

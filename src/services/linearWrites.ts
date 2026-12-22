@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { Clock } from '../clock';
 import { OFFICER_CHANGE_KINDS, OFFICER_DAILY_CHANGES, officerChangesToday, type OfficerScopes } from '../linear/officerScope';
-import type { Authorize, LinearClient } from '../linear/types';
+import { LinearError, type Authorize, type LinearClient } from '../linear/types';
 import { logError, type Logger } from '../logger';
 import type { ActionLogEntry, PendingAction, Store } from '../store/types';
 import type { ActionPayload, BatchPayload, BatchStep, LinearNote } from '../tools/actions';
@@ -126,4 +126,18 @@ export async function writeIdsFor(deps: { store: Store; clock: Clock }, row: Pen
   const open = await deps.store.openWriteId({ telegramUserId: row.telegramUserId, writeKey, since });
   const own = change.kind === 'create_issue' || change.kind === 'add_comment' ? change.writeId : undefined;
   return { writeId: open ?? own ?? randomUUID(), writeKey };
+}
+
+/** Whether a new issue or comment is sent under the open id of an earlier request with the same content, not under its own. */
+export function isRepeat(change: ActionPayload, ids: WriteIds): boolean {
+  return (change.kind === 'create_issue' || change.kind === 'add_comment') && change.writeId !== undefined && ids.writeId !== change.writeId;
+}
+
+/**
+ * The ids the audit row of a failed change carries. A failed row with an id closes that id (`Store.openWriteId`), so it
+ * is named only when Linear refused the create and holds nothing under it. Any other failure (a check that refused, a
+ * rate limit, a store error) says nothing about an earlier send under the id, which stays open.
+ */
+export function failedIds(ids: WriteIds, error: unknown): WriteIds {
+  return error instanceof LinearError && error.notLanded ? ids : {};
 }

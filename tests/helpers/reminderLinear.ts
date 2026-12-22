@@ -231,10 +231,11 @@ export class FakeLinear implements LinearClient {
     this.writes.push({ kind: 'state', issueId, value: state.name });
   }
 
-  async addComment(issueId: string, body: string, authorize?: Authorize): Promise<void> {
+  async addComment(issueId: string, body: string, authorize?: Authorize): Promise<'added'> {
     if (authorize !== undefined && !(await authorize())) throw new LinearError('the asker is no longer an exec', 'ACCESS_LAPSED');
     this.enter('addComment', [issueId, body]);
     this.writes.push({ kind: 'comment', issueId, value: body });
+    return 'added';
   }
 
   createIssue(_input: NewIssue): Promise<CreatedIssue> {

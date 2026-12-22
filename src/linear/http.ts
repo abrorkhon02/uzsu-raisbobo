@@ -612,8 +612,9 @@ export class HttpLinearClient implements LinearClient {
     settle('issueUpdate', data.issueUpdate?.success);
   }
 
-  async addComment(issueId: string, body: string, authorize?: Authorize, id?: string): Promise<void> {
-    await this.orLanded(
+  async addComment(issueId: string, body: string, authorize?: Authorize, id?: string): Promise<'added' | 'found'> {
+    return this.orLanded(
+      id,
       async () => {
         const data = await this.mutate<{ commentCreate?: { success?: boolean } }>(
           `mutation AddComment($input: CommentCreateInput!) {
@@ -623,11 +624,13 @@ export class HttpLinearClient implements LinearClient {
           authorize,
         );
         settle('commentCreate', data.commentCreate?.success);
+        return 'added' as const;
       },
-      async () => {
-        if (id === undefined) return null;
-        const data = await this.request<{ comment?: unknown }>('query LandedComment($id: String!) { comment(id: $id) { id } }', { id });
-        return str(asObject(data.comment)?.id) === id ? { value: undefined } : null;
+      async (sentId) => {
+        const data = await this.request<{ comment?: unknown }>('query LandedComment($id: String!) { comment(id: $id) { id } }', { id: sentId });
+        if (data.comment === null) return null;
+        if (str(asObject(data.comment)?.id) !== sentId) throw new LinearError('unexpected comment answer', 'BAD_RESPONSE');
+        return 'found' as const;
       },
     );
   }
@@ -635,16 +638,23 @@ export class HttpLinearClient implements LinearClient {
   /**
    * Runs a create sent under an id of the caller's. When it fails after a send, `landed` looks that id up once: found
    * means this attempt or an earlier one reached Linear (which refuses an id it holds already), so the call succeeds.
-   * A lookup that finds nothing or fails leaves the first failure as it was.
+   * A completed lookup that finds nothing leaves a lost answer as it was and marks a refusal `notLanded`. A lookup that
+   * fails tells nothing, so the first failure is thrown as one after which the create may have been written.
    */
-  private async orLanded<T>(create: () => Promise<T>, landed: () => Promise<{ value: T } | null>): Promise<T> {
+  private async orLanded<T extends CreatedIssue | 'added' | 'found'>(id: string | undefined, create: () => Promise<T>, landed: (id: string) => Promise<T | null>): Promise<T> {
     try {
       return await create();
     } catch (error) {
-      if (!(error instanceof LinearError) || error.code === 'ACCESS_LAPSED' || error.code === 'RATE_LIMITED') throw error;
-      const found = await landed().catch(() => null);
-      if (found === null) throw error;
-      return found.value;
+      if (id === undefined || !(error instanceof LinearError) || error.code === 'ACCESS_LAPSED' || error.code === 'RATE_LIMITED') throw error;
+      let found: T | null;
+      try {
+        found = await landed(id);
+      } catch (lookupError) {
+        if (!(lookupError instanceof LinearError && lookupError.code === 'NOT_FOUND')) throw markWritten(error);
+        found = null;
+      }
+      if (found !== null) return found;
+      throw error.mayHaveWritten ? error : new LinearError(error.message, error.code, { notLanded: true });
     }
   }
 
@@ -655,7 +665,8 @@ export class HttpLinearClient implements LinearClient {
     if (issue.assigneeId !== undefined) input.assigneeId = issue.assigneeId;
     if (issue.dueDate !== undefined) input.dueDate = issue.dueDate;
     if (issue.priority !== undefined) input.priority = issue.priority;
-    return this.orLanded(
+    return this.orLanded<CreatedIssue>(
+      issue.id,
       async () => {
         const data = await this.mutate<{ issueCreate?: { success?: boolean; issue?: unknown } }>(
           `mutation CreateIssue($input: IssueCreateInput!) {
@@ -673,9 +684,15 @@ export class HttpLinearClient implements LinearClient {
         if (!id || !identifier || !url) throw new LinearError('issueCreate answered without the issue', 'BAD_RESPONSE', { mayHaveWritten: true });
         return { id, identifier, url };
       },
-      async () => {
-        const found = issue.id === undefined ? null : await this.getIssue(issue.id);
-        return found === null || found.id !== issue.id ? null : { value: { id: found.id, identifier: found.identifier, url: found.url } };
+      async (sentId) => {
+        const data = await this.request<{ issue?: unknown }>('query LandedIssue($id: String!) { issue(id: $id) { id identifier url trashed archivedAt } }', { id: sentId });
+        const node = asObject(data.issue);
+        // A deleted issue keeps its id in the trash, and counts as not there.
+        if (data.issue === null || node?.trashed === true || str(node?.archivedAt)) return null;
+        const identifier = str(node?.identifier);
+        const url = str(node?.url);
+        if (str(node?.id) !== sentId || !identifier || !url) throw new LinearError('unexpected issue answer', 'BAD_RESPONSE');
+        return { id: sentId, identifier, url, found: true };
       },
     );
   }
