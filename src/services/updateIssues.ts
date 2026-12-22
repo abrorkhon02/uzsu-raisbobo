@@ -461,7 +461,8 @@ async function applyStepsInOrder(
     });
     if (!logged && role === 'officer') {
       if (result.state !== 'failed') recordUnloggedOfficerChange(deps.store, deps.clock, row.telegramUserId);
-      stopped = true;
+      // With every step made there is nothing left to stop, and the card says so.
+      stopped = index + 1 < payload.steps.length || result.state !== 'done';
       break;
     }
     if (outcomeUnknown) {

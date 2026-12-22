@@ -3,7 +3,7 @@ import type { KeyedLock } from '../keyedLock';
 import { logError, type Logger } from '../logger';
 import type { PendingAction, Store } from '../store/types';
 import { MAX_BATCH_CARD_STEPS, MAX_MEMBER_BATCH_CARD_STEPS } from '../tools/definitions';
-import { parsePayload, runsWithOthers } from '../tools/actions';
+import { asksWhichYes, parsePayload, runsWithOthers } from '../tools/actions';
 import type { ActionService, CardEnd } from './actions';
 
 export interface ConfirmDeps {
@@ -17,11 +17,11 @@ export interface ConfirmDeps {
   stopping: () => boolean;
 }
 
-/** The cards of one call, by id: those to run, in order, and those to cancel. */
-export interface PressedCards {
-  cards: readonly string[];
-  skip: readonly string[];
-}
+/** The cards of one call, by id: those to run together, in order, and those to cancel; or one card pressed on its own. */
+export type PressedCards = { cards: readonly string[]; skip: readonly string[] } | { own: string };
+
+/** Do it as one of several, Do it on one card alone, or Cancel. */
+type Press = 'do' | 'own' | 'no';
 
 /** What became of one card: how it ended, `changed` also when it was handled meanwhile, `refused` when this call may not press it. */
 export interface ConfirmedCard {
@@ -34,7 +34,7 @@ export interface ConfirmedCard {
 export type ConfirmOutcome = { kind: 'ok'; cards: ConfirmedCard[] } | { kind: 'refused' } | { kind: 'busy' } | { kind: 'too_many' };
 
 /** What a card that this call did not press itself has come to. */
-function standing(row: PendingAction | null, choice: 'do' | 'no'): ConfirmedCard['state'] {
+function standing(row: PendingAction | null, press: Press): ConfirmedCard['state'] {
   switch (row?.state) {
     case 'done':
       return 'done';
@@ -45,7 +45,7 @@ function standing(row: PendingAction | null, choice: 'do' | 'no'): ConfirmedCard
     case undefined:
       return 'refused';
     case 'cancelled':
-      return choice === 'no' ? 'skipped' : 'changed';
+      return press === 'no' ? 'skipped' : 'changed';
     default:
       return 'changed';
   }
@@ -53,28 +53,30 @@ function standing(row: PendingAction | null, choice: 'do' | 'no'): ConfirmedCard
 
 /**
  * Presses "Do it" on several cards of the person's private chat, in order and one at a time, after "Cancel" on those to
- * skip. Every card goes through `ActionService.press`, so each has the fresh access checks and the one claim of a press
- * in Telegram, and one that fails stops no other. Two calls of one person run one after the other; a card that has
- * already ended answers how it ended and never runs again.
+ * skip; or "Do it" on one card alone, which may be of a kind that keeps its own press. Every card goes through
+ * `ActionService.press`, so each has the fresh access checks and the one claim of a press in Telegram, and one that
+ * fails stops no other. Two calls of one person run one after the other; a card that has already ended answers how it
+ * ended and never runs again.
  */
-export async function confirmCards(deps: ConfirmDeps, userId: number, pressed: PressedCards): Promise<ConfirmOutcome> {
+export async function confirmCards(deps: ConfirmDeps, userId: number, asked: PressedCards): Promise<ConfirmOutcome> {
   const tier = await deps.access.provenTier(userId, { fresh: true });
   if (tier === null) return { kind: 'busy' };
   if (tier.kind === 'none') return { kind: 'refused' };
+  const pressed = 'own' in asked ? { cards: [asked.own], skip: [], yes: 'own' as const } : { ...asked, yes: 'do' as const };
   const most = tier.kind === 'exec' ? MAX_BATCH_CARD_STEPS : MAX_MEMBER_BATCH_CARD_STEPS;
   if (pressed.cards.length > most || pressed.skip.length > most) return { kind: 'too_many' };
   return deps.lock.run(`confirm:${userId}`, async () => {
-    const pressAll = async (ids: readonly string[], choice: 'do' | 'no'): Promise<ConfirmedCard[]> => {
+    const pressAll = async (ids: readonly string[], press: Press): Promise<ConfirmedCard[]> => {
       const cards: ConfirmedCard[] = [];
-      for (const id of ids) cards.push({ id, ...(await pressCard(deps, userId, id, choice)) });
+      for (const id of ids) cards.push({ id, ...(await pressCard(deps, userId, id, press)) });
       return cards;
     };
     const skipped = await pressAll(pressed.skip, 'no');
-    return { kind: 'ok' as const, cards: [...(await pressAll(pressed.cards, 'do')), ...skipped] };
+    return { kind: 'ok' as const, cards: [...(await pressAll(pressed.cards, pressed.yes)), ...skipped] };
   });
 }
 
-async function pressCard({ actions, store, lock, logger, stopping }: ConfirmDeps, userId: number, id: string, choice: 'do' | 'no'): Promise<Omit<ConfirmedCard, 'id'>> {
+async function pressCard({ actions, store, lock, logger, stopping }: ConfirmDeps, userId: number, id: string, press: Press): Promise<Omit<ConfirmedCard, 'id'>> {
   if (stopping()) return { state: 'failed', again: true };
   try {
     const row = await store.getPending(id);
@@ -82,14 +84,14 @@ async function pressCard({ actions, store, lock, logger, stopping }: ConfirmDeps
     if (row === null || row.telegramUserId !== userId || row.chatId !== userId || row.cardMessageId === null) return { state: 'refused' };
     if (row.state === 'pending') {
       const payload = parsePayload(row.payload);
-      if (payload === null || (choice === 'do' && !runsWithOthers(payload))) return { state: 'refused' };
-      const { after } = await actions.press({ fromId: userId, chatId: row.chatId, messageId: row.cardMessageId, choice, id });
+      if (payload === null || (press === 'do' && !runsWithOthers(payload)) || (press === 'own' && asksWhichYes(payload))) return { state: 'refused' };
+      const { after } = await actions.press({ fromId: userId, chatId: row.chatId, messageId: row.cardMessageId, choice: press === 'no' ? 'no' : 'do', id });
       const end = after === undefined ? undefined : await lock.run(`action:${id}`, after);
       if (end) return { state: end };
     }
     // A press beside this call may still be at work on it.
     await lock.run(`action:${id}`, () => Promise.resolve());
-    return { state: standing(await store.getPending(id), choice) };
+    return { state: standing(await store.getPending(id), press) };
   } catch (error) {
     logError(logger, error, 'confirm_card_failed');
     return { state: 'failed' };

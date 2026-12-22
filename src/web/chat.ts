@@ -5,6 +5,7 @@ import { keepAnswer } from '../bot/keepAnswer';
 import type { AnswerDelivery } from '../bot/answerDelivery';
 import type { ShownWork } from '../bot/liveWork';
 import type { OpenCard } from '../services/actions';
+import type { PressedCards } from '../services/confirmCards';
 import type { FileRefusal } from '../bot/attachments';
 import { BURST_MAX_FILES } from '../bot/bursts';
 import { DETAILS_MARKER, toPlainText } from '../format/html';
@@ -642,13 +643,22 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     };
   };
 
-  /** Runs several waiting cards on one press and cancels those to skip; each answers for itself. */
-  const confirm = async (userId: number, { cards = [], skip = [] }: Record<string, unknown>): Promise<ChatOutcome> => {
-    const isIds = (value: unknown): value is string[] => Array.isArray(value) && value.every((id) => typeof id === 'string' && CARD_ID.test(id));
-    if (!isIds(cards) || !isIds(skip)) return { kind: 'bad_request' };
-    const named = [...cards, ...skip];
-    if (named.length === 0 || new Set(named).size !== named.length) return { kind: 'bad_request' };
-    const outcome = await answer.confirmCards(userId, { cards, skip });
+  /** The cards a call of `confirm` names: lists to run and to skip, each card once, or one card on its own; null for anything else. */
+  const pressedCards = ({ cards, skip, own }: Record<string, unknown>): PressedCards | null => {
+    const isId = (value: unknown): value is string => typeof value === 'string' && CARD_ID.test(value);
+    const isIds = (value: unknown): value is string[] => Array.isArray(value) && value.every(isId);
+    if (own !== undefined) return isId(own) && cards === undefined && skip === undefined ? { own } : null;
+    const lists = { cards: cards ?? [], skip: skip ?? [] };
+    if (!isIds(lists.cards) || !isIds(lists.skip)) return null;
+    const named = [...lists.cards, ...lists.skip];
+    return named.length === 0 || new Set(named).size !== named.length ? null : { cards: lists.cards, skip: lists.skip };
+  };
+
+  /** Runs several waiting cards on one press and cancels those to skip, or runs one on its own; each answers for itself. */
+  const confirm = async (userId: number, body: Record<string, unknown>): Promise<ChatOutcome> => {
+    const pressed = pressedCards(body);
+    if (pressed === null) return { kind: 'bad_request' };
+    const outcome = await answer.confirmCards(userId, pressed);
     if (outcome.kind === 'too_many') return { kind: 'bad_request' };
     return outcome.kind === 'ok' ? { kind: 'ok', count: outcome.cards.length, body: { cards: outcome.cards } } : outcome;
   };

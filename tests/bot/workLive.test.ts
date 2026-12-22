@@ -60,9 +60,9 @@ describe('the work of a running answer', () => {
       ],
     });
     expect(JSON.parse((await call(s, 'history', { conversation: TRIP })).body)).toMatchObject({ answering: true, work: { steps: [{ id: '1' }, { id: '2' }, { id: '3' }] } });
-    expect(await changes(s, { conversation: BOAT })).toEqual({ mark: expect.any(String) });
-    expect(await changes(s)).toEqual({ mark: expect.any(String) });
-    expect(await changes(s, {}, BEK)).toEqual({ mark: expect.any(String) });
+    expect(await changes(s, { conversation: BOAT })).toEqual({ mark: expect.any(String) as string });
+    expect(await changes(s)).toEqual({ mark: expect.any(String) as string });
+    expect(await changes(s, {}, BEK)).toEqual({ mark: expect.any(String) as string });
     expect(outcome(await call(s, 'changes', { conversation: TRIP }, BEK))).toEqual(REFUSED);
 
     last.release();
@@ -80,7 +80,7 @@ describe('the work of a running answer', () => {
     last.release();
     answered(await sent);
 
-    expect(await changes(s)).toEqual({ mark: expect.any(String) });
+    expect(await changes(s)).toEqual({ mark: expect.any(String) as string });
   });
 
   it('ends when the answer fails', async () => {
@@ -94,7 +94,7 @@ describe('the work of a running answer', () => {
     last.release();
     await sent;
 
-    expect(await changes(s)).toEqual({ mark: expect.any(String) });
+    expect(await changes(s)).toEqual({ mark: expect.any(String) as string });
   });
 
   it('is shown for less than two minutes, however long the answer takes', async () => {
@@ -108,7 +108,7 @@ describe('the work of a running answer', () => {
     s.h.now.value = new Date(begun + 119_999);
     expect((await changes(s)).work).toMatchObject({ startedAt: '2026-11-08T12:00:00.000Z' });
     s.h.now.value = new Date(begun + 120_000);
-    expect(await changes(s)).toEqual({ answering: true, mark: expect.any(String) });
+    expect(await changes(s)).toEqual({ answering: true, mark: expect.any(String) as string });
 
     last.release();
     await sent;
@@ -206,7 +206,7 @@ describe('the first answer of a new chat', () => {
     const sent = ask(s, 'plan the regatta', { new: 'chat', clientId: 'client-0007' });
     await last.arrived;
 
-    expect(await changes(s, { clientId: 'client-0007' })).toMatchObject({ answering: true, work: { steps: [{ state: 'done' }, { state: 'done' }, { state: 'done' }] }, mark: expect.any(String) });
+    expect(await changes(s, { clientId: 'client-0007' })).toMatchObject({ answering: true, work: { steps: [{ state: 'done' }, { state: 'done' }, { state: 'done' }] }, mark: expect.any(String) as string });
     expect(await changes(s, { clientId: 'client-0007' }, BEK)).toEqual({});
     expect(await changes(s, { clientId: 'client-0008' })).toEqual({});
 

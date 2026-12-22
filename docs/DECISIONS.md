@@ -617,3 +617,10 @@ Decision: an answer names the sources it rests on, and they are stored with it. 
 Why: the first user test, 2026-12-22. Sources were gone after a reload, and pages the answer did not use were listed.
 Status: built, not released.
 Overrules: none.
+
+### D-087 2026-12-22 The Mini App shows Rais at work and confirms cards
+
+Decision: while an answer is being made, the Mini App shows its asker what Rais is doing, as fixed sentences per step without a word of the question. It lists the cards that wait, and they are confirmed there one by one or together with Do all. Linear comments, invites, posts, polls, pins, ideas, saved facts, forgetting, changes to a meeting and meetings with invitees keep their own press, also in the app. Who may read a saved fact is chosen in Telegram only. A card that ran and failed is not tried again; Rais is asked again instead. A change that happened is reported as done, whatever fails or lapses after it.
+Why: owner, 2026-12-22, "allow confirm all and confirm one by one". Cards that reach other people or delete something must not leave on a press meant for several.
+Status: server built, not released. The page is not built yet.
+Overrules: none.

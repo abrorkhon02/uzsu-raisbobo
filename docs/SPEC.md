@@ -577,6 +577,17 @@ by event name only, and a 429 stops the edits and the rotation. The status text 
 stored in chat memory and never logged. A follow-up that may end without an answer gets no
 status message.
 
+The Mini App gets the same progress as data (`src/bot/liveWork.ts`). While a turn of a person's
+private chat runs, from Telegram or the web, `POST /api/chat/changes` and the first page of
+`POST /api/chat/history` carry `work: { verb, startedAt, steps? }` for that conversation, to its
+asker only. `verb` is a line of the same rotation. `steps` lists the tool calls from the third on
+(`STEPS_SHOWN_FROM`), each `{ id, text, state, note? }`: `text` is a fixed sentence per tool and
+never holds a word of the question or of what was found, a tool without one reads "Look something
+up", `state` is `waiting`, `running`, `done`, `failed` or `waiting_for_you` (the step posted a
+card), and a failed step has a fixed `note`. The work is held in memory only, is never logged,
+ends with the turn, and is shown for less than two minutes (`WORK_SHOWN_MS`) however long the
+answer takes.
+
 ## Discussion memory
 
 RaisBobo keeps the chat messages it receives and the answers it sends, word for
@@ -797,6 +808,46 @@ without a touch, key or new message, up to a minute apart after failures, and at
 hidden page asks nothing, and checks end five minutes before the sign-in is 24 hours old: the chat stays readable
 until the reader's next action. The merge waits while text is selected, older messages load or a reaction is on its
 way.
+
+A new chat has no id until its first answer is there. Until then `changes` takes the `clientId` of the running send
+instead of `conversation` (both together are a 400) and answers for the chat that send starts, to its sender only. A
+send that is unknown, has ended or belongs to somebody else answers `{}`.
+
+`changes` and the first page of `history` also carry `cards`: the confirmation cards of this conversation that wait or
+run, oldest first, to their asker only, and absent when there are none. Each is
+`{ id, messageId, kind, title, lines, state, doAll }`. `messageId` is the `id` of the card's row in the history of the
+main chat, where every card is stored, so the page shows a card once. `title` and `lines` are the text of the chat
+message without markup, a long list of changes whole instead of in pages. `state` is `waiting` or `running`, and
+`doAll` says whether Do all may run the card. A card that appears, starts or ends changes the `mark`. Who may see the
+cards is asked of Telegram afresh; when Telegram cannot say, the call answers 503.
+
+**Confirming cards in the app.** `POST /api/chat/confirm` presses cards of the person's private chat
+(`src/services/confirmCards.ts`), in one of two forms.
+
+- `{ initData, cards?: [ids], skip?: [ids] }` is Do all: "Cancel" on every card of `skip`, then "Do it" on every card
+  of `cards`, one at a time in the order named. Each list takes at most 100 cards from an exec and 10 from anyone else.
+- `{ initData, own: id }` is "Do it" on exactly one card. Together with `cards` or `skip` it is a 400.
+
+Every card goes through the press of the Telegram button: the same fresh access checks, the same single claim, the same
+edit of the chat message. A card that fails stops no other. Do all leaves out the cards that write to people or into a
+chat, or delete something: Linear comments (a list of changes with a comment in it too), invites, polls, pins, ideas,
+saved facts, forgetting a message, meetings with invitees, and changing or cancelling a meeting. These need `own`. A card
+that saves a fact asks who may read it, so it is confirmed in Telegram only and `own` answers `refused`. Any waiting card
+can be skipped.
+
+The answer is `{ cards: [{ id, state, again? }] }`, first the cards to run and then the skipped ones:
+
+- `done`: the change was made. What fails or lapses afterwards, such as the note on the issue, the audit row, the edit of
+  the chat message or the person's access, does not turn it into anything else.
+- `failed`: it did not work, Linear did not confirm it, or a list of changes stopped part way; the chat message says which.
+  It never runs again. With `again: true` it was not started, because the server is stopping, and still waits.
+- `changed`: the card expired, was replaced or was cancelled, or what it changes is no longer what it showed.
+- `refused`: this call may not press the card, it does not exist, or access ended before the change.
+- `skipped`: cancelled.
+
+A card that has already ended answers how it ended. Two calls of one person run one after the other, and a card being
+pressed in Telegram is waited for, so two devices run each card once and both learn the result. The log holds the number
+of cards, never what they say.
 
 A group lookup that fails is no refusal: both calls answer 503 `{"state":"busy"}` and the page keeps what it shows.
 A group the bot is not in, or a user Telegram does not find in it, is an answer (no access through that group), kept for

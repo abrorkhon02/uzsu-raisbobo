@@ -242,6 +242,8 @@ export interface PressResult {
 /** A card that waits or runs, for the Mini App: the text its chat message shows, as data. */
 export interface OpenCard {
   id: string;
+  /** The id its chat message has as a row of the history. */
+  messageId: number;
   kind: PendingKind;
   /** The first line of the card. */
   title: string;
@@ -499,9 +501,9 @@ export class ActionService {
     for (const row of rows) {
       const payload = parsePayload(row.payload);
       const role = payload === null ? null : await this.role(telegramUserId, row.chatId, row.kind, false);
-      if (payload === null || role === null || !withinTier(payload, role === 'exec')) continue;
+      if (payload === null || row.cardMessageId === null || role === null || !withinTier(payload, role === 'exec')) continue;
       const [title = '', ...lines] = cardLines(payload, today).map((line) => filterPlainLinks(line, this.cardLinkPolicy()));
-      cards.push({ id: row.id, kind: row.kind, title, lines, state: row.state === 'running' ? 'running' : 'waiting', doAll: runsWithOthers(payload) });
+      cards.push({ id: row.id, messageId: row.cardMessageId, kind: row.kind, title, lines, state: row.state === 'running' ? 'running' : 'waiting', doAll: runsWithOthers(payload) });
     }
     return cards;
   }
@@ -939,19 +941,22 @@ export class ActionService {
           allow_adding_options: payload.allowAddingOptions === true,
           ...placementOptions({ chatId, ...(payload.threadId === undefined ? {} : { threadId: payload.threadId }), ...(payload.replyTo === undefined ? {} : { replyTo: payload.replyTo }) }),
         });
-        await store.savePoll({
-          telegramPollId: sent.poll.id,
-          chatId,
-          threadId: payload.threadId ?? null,
-          messageId: sent.message_id,
-          question: payload.question,
-          options: payload.options,
-          anonymous: payload.anonymous,
-          multiple: payload.multiple,
-          createdBy: row.telegramUserId,
-          createdAt: clock(),
-          totals: pollTotalsOf(sent.poll),
-        });
+        // The poll stands in the chat from here on: a failed write of its row must not fail the card.
+        await this.quietly('poll_save_failed', () =>
+          store.savePoll({
+            telegramPollId: sent.poll.id,
+            chatId,
+            threadId: payload.threadId ?? null,
+            messageId: sent.message_id,
+            question: payload.question,
+            options: payload.options,
+            anonymous: payload.anonymous,
+            multiple: payload.multiple,
+            createdBy: row.telegramUserId,
+            createdAt: clock(),
+            totals: pollTotalsOf(sent.poll),
+          }),
+        );
         return { identifier: null };
       }
       case 'close_poll': {

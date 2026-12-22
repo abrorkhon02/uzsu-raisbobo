@@ -846,6 +846,11 @@ export function cardPlain(payload: ActionPayload, state: CardState, created?: Cr
   return [header, ...(status === null ? [] : [status]), body].map(htmlToPlain).join('\n\n');
 }
 
+/** Whether a card has more than one yes, as one that asks who may read a saved fact: only its buttons in Telegram offer the choice. */
+export function asksWhichYes(payload: ActionPayload): boolean {
+  return payload.kind === 'save_fact';
+}
+
 /** A waiting card as lines of text, whole and without the addresses behind its links: its header first, a quote with its `> ` prefix. */
 export function cardLines(payload: ActionPayload, today: string): string[] {
   const { header, body } = cardSections(payload, 'pending', undefined, today);
