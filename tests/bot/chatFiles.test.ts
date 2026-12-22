@@ -54,8 +54,15 @@ const HIDDEN_PAGES = Buffer.from('%PDF-1.5\n/ObjStm\n%%EOF', 'latin1');
 
 let server: Started | null = null;
 
+/** Reads that hold the file reader; each is given up after its test, a failed one too, so no later test waits for it. */
+const readsAhead: Array<{ giveUp: AbortController; read: Promise<unknown> }> = [];
+
 afterEach(async () => {
   vi.useRealTimers();
+  for (const { giveUp, read } of readsAhead.splice(0)) {
+    giveUp.abort();
+    await read;
+  }
   await server?.close();
   server = null;
 });
@@ -172,9 +179,15 @@ async function arriving(started: Started, userId: number, fileId = newFileId()):
   return socket;
 }
 
+/**
+ * Frees what nothing refers to any more, so it leaves the count of held memory. The buffers a collection frees are
+ * released by a background thread after it has returned, late on a slow machine; the second one first waits for that.
+ */
 function collectGarbage(): void {
   setFlagsFromString('--expose-gc');
-  (runInNewContext('gc') as () => void)();
+  const collect = runInNewContext('gc') as () => void;
+  collect();
+  collect();
 }
 
 describe('uploading a file', () => {
@@ -508,6 +521,7 @@ describe('files read into text, waiting in memory', () => {
     const controller = new AbortController();
     const ahead = readFileText(ENDLESS, { person: OUTSIDER, signal: controller.signal, timeoutMs: 60_000 });
     const release = (): void => controller.abort();
+    readsAhead.push({ giveUp: controller, read: ahead });
     const body = Readable.from((function* () {
       for (let sent = 0; sent < 20; sent += 1) yield Buffer.alloc(MB, 'a,b\n');
     })());
@@ -543,7 +557,7 @@ describe('files read into text, waiting in memory', () => {
     const waiting = new WaitingFiles(() => 0);
     const fileId = newFileId();
     const before = held();
-    const { upload, ahead, release } = await queued(waiting, fileId);
+    const { upload, ahead } = await queued(waiting, fileId);
     let isAheadRead = false;
     void ahead.then(() => (isAheadRead = true));
 
@@ -553,8 +567,6 @@ describe('files read into text, waiting in memory', () => {
     const after = held();
     expect(isAheadRead).toBe(false);
     expect(after - before).toBeLessThan(10 * MB);
-    release();
-    await ahead;
   });
 });
 
