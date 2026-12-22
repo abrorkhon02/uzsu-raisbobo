@@ -28,6 +28,7 @@ const CHAT_JS = 'chat/assets/chat.js';
 const FILES_JS = 'chat/assets/files.js';
 const ATTACH_JS = 'chat/assets/attach.js';
 const VOICE_JS = 'chat/assets/voice.js';
+const SYNC_JS = 'chat/assets/sync.js';
 const CHAT_CSS = 'chat/assets/chat.css';
 const COMMON = 'chat/assets/common.js';
 const DETAILS_JS = 'chat/assets/details.js';
@@ -43,6 +44,7 @@ const leaves = {
   'handoff.js': hash(readFileSync(path.join(root, HANDOFF))),
   'rais-avatar.png': hash(readFileSync(path.join(root, AVATAR))),
   'common.js': hash(read(COMMON)),
+  'sync.js': hash(read(SYNC_JS)),
 };
 const filesJs = stamped(read(FILES_JS), leaves);
 const attachJs = stamped(read(ATTACH_JS), { 'files.js': hash(filesJs) });

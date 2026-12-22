@@ -19,5 +19,5 @@
     "outDir": "dist",
     "rootDir": "."
   },
-  "include": ["src/**/*.ts", "tests/**/*.ts", "vitest.config.mts", "vitest.db.config.mts"]
+  "include": ["src/**/*.ts", "tests/**/*.ts", "site/**/*.d.ts", "vitest.config.mts", "vitest.db.config.mts"]
 }

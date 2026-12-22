@@ -1468,3 +1468,279 @@ describe('chat shell', () => {
     expect(escaped.body).not.toContain('Rais</title>');
   });
 });
+
+describe('chat changes', () => {
+  interface State {
+    mark: string;
+    answering?: true;
+  }
+  const changes = async (port: number, initData: string) => JSON.parse((await post(port, 'changes', { initData })).body) as State;
+  interface HistoryBody extends State {
+    more?: true;
+    rows: { id: number; role: string; at: string; markdown: string; clientId?: string }[];
+  }
+  const history = async (port: number, initData: string, more: object = {}) => JSON.parse((await post(port, 'history', { initData, ...more })).body) as HistoryBody;
+  const store = (h: Harness, messageId: number, minutes: number, words = `row ${messageId}`) =>
+    h.rawStore.recordChatMessage({ chatId: MEMBER.id, threadId: null, messageId, senderId: MEMBER.id, senderName: '', chatTitle: null, date: new Date(h.now.value.getTime() + minutes * 60_000), text: words, revision: 0 });
+  /** A turn whose model call a test ends when it wants. */
+  function heldModel(h: Harness) {
+    let release!: () => void;
+    let begun!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const started = new Promise<void>((resolve) => (begun = resolve));
+    vi.spyOn(h.app.answerDeps.assistant, 'answerMember').mockImplementation(async () => {
+      begun();
+      await gate;
+      return { kind: 'fixed', text: 'Not now.' };
+    });
+    return { started, release };
+  }
+
+  it('gives the history’s own mark, and nothing else, while nothing changes', async () => {
+    const { h, port } = await start();
+    const initData = signed(h, MEMBER.id);
+    await store(h, 1, -5);
+
+    const read = await history(port, initData);
+    const check = await changes(port, initData);
+
+    expect(read.mark).toMatch(/^[A-Za-z0-9_-]{22}$/);
+    expect(check).toEqual({ mark: read.mark });
+  });
+
+  it('changes the mark for a new row, an edited row, a reaction and a removed row', async () => {
+    const { h, port } = await start();
+    const initData = signed(h, MEMBER.id);
+    const marks = [(await changes(port, initData)).mark];
+    const note = async () => void marks.push((await changes(port, initData)).mark);
+
+    await store(h, 1, -5);
+    await store(h, 2, -4);
+    await note();
+    await h.rawStore.editChatMessage(MEMBER.id, 1, 'edited');
+    await note();
+    await h.rawStore.setChatReaction(MEMBER.id, 1, '👍');
+    await note();
+    await h.rawStore.deleteChatMessage(MEMBER.id, 2);
+    await note();
+
+    expect(new Set(marks).size).toBe(5);
+  });
+
+  it('changes the mark when the reader’s tier changes, since the history then shows other rows', async () => {
+    const { h, port } = await start();
+    const initData = signed(h, OFFICER.id);
+    const officer = (await history(port, initData)).mark;
+    h.tg.setStatus(GROUP_ID, OFFICER.id, 'left');
+
+    const member = (await history(port, initData)).mark;
+
+    expect(member).not.toBe(officer);
+  });
+
+  it('leaves the mark of a history read old when a row arrives while the rows are read', async () => {
+    const { h, port } = await start();
+    const initData = signed(h, MEMBER.id);
+    const memory = h.app.answerDeps.memory;
+    const read = memory.dmHistory.bind(memory);
+    vi.spyOn(memory, 'dmHistory').mockImplementationOnce(async (...args) => {
+      const rows = await read(...args);
+      await store(h, 1, -1);
+      return rows;
+    });
+
+    const { mark, rows } = await history(port, initData);
+
+    expect(rows).toEqual([]);
+    expect((await changes(port, initData)).mark).not.toBe(mark);
+  });
+
+  it('answers a missing or forged sign-in and a user without a tier with the common 403', async () => {
+    const { h, port } = await start();
+
+    const refusals = [await post(port, 'changes', {}), await post(port, 'changes', { initData: signed(h, MEMBER.id, '999:other-token') }), await post(port, 'changes', { initData: signed(h, NO_TIER.id), userId: MEMBER.id })];
+
+    expect(refusals.map((res) => [res.status, res.body])).toEqual([[403, REFUSED], [403, REFUSED], [403, REFUSED]]);
+  });
+
+  it('says Rais is answering only to the asker, and only while the web turn runs', async () => {
+    const { h, port } = await start();
+    const turn = heldModel(h);
+    const sent = ask(port, signed(h, MEMBER.id), 'a question');
+    await turn.started;
+
+    const during = [(await changes(port, signed(h, MEMBER.id))).answering, (await history(port, signed(h, MEMBER.id))).answering, (await changes(port, signed(h, OFFICER.id))).answering];
+    turn.release();
+    await sent;
+
+    expect(during).toEqual([true, true, undefined]);
+    expect((await changes(port, signed(h, MEMBER.id))).answering).toBeUndefined();
+  });
+
+  it('says Rais is answering while a Telegram turn of the private chat runs', async () => {
+    const { h, port } = await start();
+    const turn = heldModel(h);
+    const sent = h.send(privateText(MEMBER, 'asked in Telegram', { date: Math.floor(h.now.value.getTime() / 1000) }));
+    await turn.started;
+
+    const during = await history(port, signed(h, MEMBER.id));
+    turn.release();
+    await sent;
+
+    expect([during.answering, during.rows.map((row) => row.markdown)]).toEqual([true, ['asked in Telegram']]);
+    expect((await changes(port, signed(h, MEMBER.id))).answering).toBeUndefined();
+  });
+
+  it('names the client id of the send on its question while it runs, and on its answer', async () => {
+    const { h, port } = await start();
+    const initData = signed(h, MEMBER.id);
+    await store(h, 1, -5, 'a question');
+    let running: HistoryBody['rows'] = [];
+    const answer = h.app.answerDeps.assistant.answerMember.bind(h.app.answerDeps.assistant);
+    vi.spyOn(h.app.answerDeps.assistant, 'answerMember').mockImplementationOnce(async (question) => {
+      running = (await history(port, initData)).rows;
+      return answer(question);
+    });
+    h.model.script(text('An answer.'));
+    await ask(port, initData, 'a question', 'client-lost-1');
+    // Hours later the same page still finds its send.
+    h.now.value = new Date(h.now.value.getTime() + 23 * 60 * 60_000);
+
+    const later = (await history(port, signed(h, MEMBER.id))).rows;
+
+    expect(running.map((row) => [row.markdown, row.clientId])).toEqual([['a question', undefined], ['a question', 'client-lost-1']]);
+    expect(later.map((row) => [row.markdown, row.clientId])).toEqual([['a question', undefined], ['a question', 'client-lost-1'], ['An answer.', 'client-lost-1']]);
+  });
+
+  it('gives every row from the named one on, past the size of a page', async () => {
+    const { h, port } = await start();
+    const initData = signed(h, MEMBER.id);
+    for (let id = 1; id <= 70; id += 1) await store(h, id, id <= 3 ? -100 : id - 100);
+    const first = await history(port, initData, { before: { at: new Date(h.now.value.getTime() - 97 * 60_000 + 1).toISOString(), id: 99 } });
+    expect(first.rows.map((row) => row.id)).toEqual([1, 2, 3]);
+
+    const read = await history(port, initData, { from: { at: first.rows[1]!.at, id: 2 } });
+
+    expect(read.rows.map((row) => row.id)).toEqual(Array.from({ length: 69 }, (_, index) => index + 2));
+    expect(read.more).toBeUndefined();
+  });
+
+  it('gives the newest 1000 rows and says so when the named row is further back', async () => {
+    const { h, port } = await start();
+    const initData = signed(h, MEMBER.id);
+    for (let id = 1; id <= 1000; id += 1) await store(h, id, id / 100 - 100);
+    const from = { at: new Date(h.now.value.getTime() - 200 * 60_000).toISOString(), id: 0 };
+    const full = await history(port, initData, { from });
+    await store(h, 1001, -1);
+
+    const cut = await history(port, initData, { from });
+
+    expect([full.rows.length, full.rows[0]!.id, full.more]).toEqual([1000, 1, undefined]);
+    expect([cut.rows.length, cut.rows[0]!.id, cut.more]).toEqual([1000, 2, true]);
+  });
+
+  it('refuses a malformed place and a request for both directions', async () => {
+    const { h, port } = await start();
+    const initData = signed(h, MEMBER.id);
+    const place = { at: '2026-11-08T09:00:00.000Z', id: 1 };
+
+    const statuses = [];
+    for (const body of [{ from: null }, { from: { at: 'soon', id: 1 } }, { from: { at: place.at, id: 1.5 } }, { from: place, before: place }]) statuses.push((await post(port, 'history', { initData, ...body })).status);
+
+    expect(statuses).toEqual([400, 400, 400, 400]);
+  });
+
+  it('allows a person 120 checks a minute, and takes nothing from others at the address or from sending', async () => {
+    const { h, port } = await start();
+    const initData = signed(h, MEMBER.id);
+    const mine: number[] = [];
+    for (let call = 1; call <= 121; call += 1) mine.push((await post(port, 'changes', { initData })).status);
+    h.model.script(text('An answer.'));
+
+    const other = await post(port, 'changes', { initData: signed(h, OFFICER.id) });
+    const sent = await ask(port, initData, 'a question');
+
+    expect([mine.filter((status) => status === 200).length, mine[120]]).toEqual([120, 429]);
+    expect([other.status, sent.status]).toEqual([200, 200]);
+  });
+
+  const FROM_START = { from: { at: '1970-01-01T00:00:00.000Z', id: 0 } };
+
+  it.each([
+    ['exec, who would read as a member', EXEC.id, GROUP_ID],
+    ['officer, who would read as a member', OFFICER.id, GROUP_ID],
+    ['member, who would be refused', MEMBER.id, MEMBERS],
+  ])('answers a check and its history read with 503 while the group lookup fails for the %s', async (_name, userId, chatId) => {
+    const { h, port } = await start();
+    h.tg.setStatus(MEMBERS, EXEC.id, 'member');
+
+    h.tg.failNext('getChatMember', 500, 'Internal Server Error', chatId);
+    const check = await post(port, 'changes', { initData: signed(h, userId) });
+    h.tg.failNext('getChatMember', 500, 'Internal Server Error', chatId);
+    const read = await post(port, 'history', { initData: signed(h, userId), ...FROM_START });
+
+    expect([check, read].map((res) => [res.status, res.body])).toEqual([[503, '{"state":"busy"}'], [503, '{"state":"busy"}']]);
+  });
+
+  it.each([
+    ['the bot is not in an exec group', 'Bad Request: chat not found'],
+    ['Telegram does not find the member in an exec group', 'Bad Request: PARTICIPANT_ID_INVALID'],
+    ['an exec group moved to a new id', 'Bad Request: group chat was upgraded to a supergroup chat'],
+    ['the bot was removed from an exec group', 'Forbidden: bot was kicked from the supergroup chat', 403],
+  ])('keeps a member current while %s, and does not ask that group again within the minute', async (_name, description, code = 400) => {
+    const { h, port } = await start();
+    h.tg.failNext('getChatMember', code, description, GROUP_ID);
+
+    const first = await post(port, 'changes', { initData: signed(h, MEMBER.id) });
+    const asked = h.tg.callsOf('getChatMember').length;
+    h.tg.failNext('getChatMember', 500, 'Internal Server Error', GROUP_ID);
+    const second = await post(port, 'changes', { initData: signed(h, MEMBER.id) });
+
+    expect([first.status, second.status]).toEqual([200, 200]);
+    expect(h.tg.callsOf('getChatMember')).toHaveLength(asked);
+  });
+
+  it('lets a check through once an opening read has found the membership Telegram refused a moment before', async () => {
+    const { h, port } = await start();
+    const initData = signed(h, MEMBER.id);
+    h.tg.failNext('getChatMember', 400, 'Bad Request: PARTICIPANT_ID_INVALID', MEMBERS);
+
+    const refused = await post(port, 'changes', { initData });
+    const opened = await post(port, 'history', { initData });
+    const check = await post(port, 'changes', { initData });
+
+    expect([refused.status, opened.status, check.status]).toEqual([403, 200, 200]);
+  });
+
+  it('answers a reader who left every group with the common 403, on the check and on its history read', async () => {
+    const { h, port } = await start();
+    h.tg.setStatus(MEMBERS, MEMBER.id, 'left');
+
+    const refusals = [await post(port, 'changes', { initData: signed(h, MEMBER.id) }), await post(port, 'history', { initData: signed(h, MEMBER.id), ...FROM_START })];
+
+    expect(refusals.map((res) => [res.status, res.body])).toEqual([[403, REFUSED], [403, REFUSED]]);
+  });
+
+  it('allows an address 60 checks a minute that fail sign-in, and takes nothing from the verified people behind it', async () => {
+    const { h, port } = await start();
+    const forged = signed(h, MEMBER.id, '999:other-token');
+    const statuses: number[] = [];
+    for (let call = 1; call <= 61; call += 1) statuses.push((await post(port, 'changes', { initData: forged })).status);
+
+    const verified = await post(port, 'changes', { initData: signed(h, MEMBER.id) });
+
+    expect([statuses.filter((status) => status === 403).length, statuses[60]]).toEqual([60, 429]);
+    expect(verified.status).toBe(200);
+  });
+
+  it('logs a refused check and stays silent on one that worked', async () => {
+    const { h, port } = await start();
+    const logged = () => h.logs.join('\n').split('"event":"chat_request"').length - 1;
+
+    await changes(port, signed(h, MEMBER.id));
+    const worked = logged();
+    await post(port, 'changes', { initData: signed(h, NO_TIER.id) });
+
+    expect([worked, logged()]).toEqual([0, 1]);
+  });
+});

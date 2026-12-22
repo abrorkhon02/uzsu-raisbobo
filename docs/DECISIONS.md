@@ -487,7 +487,7 @@ Overrules: none.
 
 Decision: voice messages in the web chat are built right after the file types of D-062, by the recording design of the approved board (one tap records, one tap sends, the transcript stands under the message). The last check is the owner's own phone, because access to the microphone inside Telegram is not documented.
 Why: owner, 2026-12-22, "I dont see voice input, why&where is it?" and "ok proceed".
-Status: built, 2026-12-22, version 0.24. Open: the owner's test on his phone inside Telegram.
+Status: live, 2026-12-22, version 0.24, tried by the owner on his phone inside Telegram.
 Overrules: the order in the status of D-062, which left voice for later. Audio and video files in the web chat stay a later step.
 
 ### D-065 2026-12-22 Rais gets his own meeting bot on a separate server
@@ -502,7 +502,7 @@ Overrules: none.
 Decision: in the private chat Rais opens a photo, PDF or document posted in a group the person may read. The message is forwarded silently to the person and read like a file they forward themselves, and the file can be used again for one hour. Access is the discussion memory rule, checked again on every use. The limits are in SPEC, "Files posted in a group". A short answer keeps no source chat; a page does.
 Cost: one more model call that carries the file each time someone asks for it (about 0.06 to 0.18 USD for a 20-page PDF on Sonnet 5.5, estimated from the SPEC figures, not measured), inside the existing per-person and monthly limits. No new service or storage; one nullable column.
 Why: owner, 2026-12-22, a transcript posted in The Star Chamber could be found but not opened, and the summary that followed was of the chat instead of the file.
-Status: built, 2026-12-22, version 0.25.
+Status: live, 2026-12-22, version 0.25, tried with a PDF posted in a group.
 Overrules: none.
 
 ### D-067 2026-12-22 Follow-ups to a full answer stay on its page as a thread
@@ -525,3 +525,9 @@ Decision: photos and files sent in the Mini App are kept on the server for 180 d
 Why: owner, 2026-12-22, everything sent from either side should open, and the 180 days with a limit are confirmed.
 Status: approved, not built.
 Overrules: the rule that the bytes stay in memory only until the question is answered, once built.
+
+### D-070 2026-12-22 Knowledge pages by role in the Mini App
+
+Decision: a person picks a role in the newcomers form, checked against the groups they are in; leadership roles are never picked. The menu of the Mini App lists the few Notion pages that matter for that role, each opens as a full page, and a page can start a thread.
+Why: owner, 2026-12-22, people should see the most important pages without having to ask for them.
+Status: idea approved, design not drawn, nothing built. Open: whether members may read listed pages that are not public, and who keeps the list of pages per role. It follows separate chats and threads.
