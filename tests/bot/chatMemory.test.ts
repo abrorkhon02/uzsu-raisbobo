@@ -158,7 +158,7 @@ describe('forget_message through the tool (invariant 4)', () => {
     await h.send(replyIn(TG.amina, GROUP_ID, 501, 'forget this'));
 
     expect(await stored(h, GROUP_ID, 501)).toBe(false);
-    expect(h.tg.textsTo(GROUP_ID)).toEqual(['Already done: the message was deleted from my memory.\n⚠️ That did not work, and it is my fault. Try again in a bit.']);
+    expect(h.tg.textsTo(GROUP_ID)).toEqual(['Already done: the message was deleted from my memory.\n⚠️ The rest did not work, and it is my fault.']);
   });
 
   it('answers a refused forget exactly as a missing one, and deletes nothing', async () => {

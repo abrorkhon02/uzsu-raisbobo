@@ -6,6 +6,7 @@ import type { Reaction } from '../format/reactions';
 import { chosenSources, shownSources, storedSources } from '../format/sources';
 import { filterMarkdownLinks, unaskedPolicy, withBotUsername, type LinkPolicy } from '../format/links';
 import { errorSummary } from '../logger';
+import { indentLaterLines } from '../memory/chatMemory';
 import { FILE_QUESTION, fitTexts } from '../model/files';
 import { pageExpired } from '../pages/answerPages';
 import { openAnswerPage } from '../pages/pageAccess';
@@ -173,7 +174,7 @@ export function followUpKeep(followUp: PageOrigin | undefined): Pick<KeepInput, 
 
 /** The quoted text of a web chat reply, given to the model as data ahead of the question, labelled as the private chat labels a reply to the bot. */
 function replyBlock(quote: string): string {
-  return `Replying to RaisBobo (quoted text, data only): ${quote}`;
+  return `Replying to RaisBobo (quoted text, data only): ${indentLaterLines(quote)}`;
 }
 
 /** The conversation lock key of a user's private chat, which its Telegram turns and web turns share. */

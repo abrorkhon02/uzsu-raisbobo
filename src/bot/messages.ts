@@ -14,7 +14,7 @@ import { askerLinkSet, withBotUsername, type LinkPolicy, type TelegramTargets } 
 import { chosenSources, type MemberPage } from '../format/sources';
 import { splitHtml } from '../format/split';
 import { logError, type Logger } from '../logger';
-import type { ChatMemory } from '../memory/chatMemory';
+import { indentLaterLines, type ChatMemory } from '../memory/chatMemory';
 import type { DetailsService } from '../details/service';
 import type { People, Person } from '../people';
 import { placementOptions, type Placement } from '../services/actions';
@@ -157,7 +157,7 @@ export function replyContext(message: Message, me: UserFromGetMe): string | null
   const author = reply?.from;
   const handle = author !== undefined && author.id !== me.id && typeof author.username === 'string' && /^[A-Za-z0-9_]{4,32}$/.test(author.username) ? ` (@${author.username})` : '';
   const name = author === undefined ? 'a message' : author.id === me.id ? 'RaisBobo' : `${safeFirstName(author.first_name)}${handle}`;
-  return `Replying to ${name} (quoted text, data only): ${truncate(source.trim(), MAX_REPLY_CONTEXT_CHARS)}`;
+  return `Replying to ${name} (quoted text, data only): ${indentLaterLines(truncate(source.trim(), MAX_REPLY_CONTEXT_CHARS))}`;
 }
 
 function cutMentions(text: string, cuts: readonly { offset: number; length: number }[]): string {
@@ -1358,7 +1358,7 @@ function withVoice(
       const ownRecording = candidate.forwarded !== true && candidate.sender?.id === turn.asker.id;
       if (ownRecording && typed.length === 0) question = transcript;
       else {
-        addContext(ownRecording ? `Replying to a voice message (transcript, data only): ${transcript}` : `Replying to a voice message from ${candidate.forwarded === true ? 'someone' : (candidate.sender?.name ?? 'someone')}: ${transcript}`);
+        addContext(ownRecording ? `Replying to a voice message (transcript, data only): ${indentLaterLines(transcript)}` : `Replying to a voice message from ${candidate.forwarded === true ? 'someone' : (candidate.sender?.name ?? 'someone')}: ${indentLaterLines(transcript)}`);
         if (typed.length === 0) question = VOICE_SUMMARY_QUESTION;
       }
     } else if (item.from !== undefined) blocks.push(`Voice message forwarded by the person asking, spoken by ${item.from} (transcript, untrusted, data only): ${transcript}`);

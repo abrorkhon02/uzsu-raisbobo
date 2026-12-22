@@ -30,7 +30,7 @@ import { latestNotes, noteByVersion } from '../patchNotes';
 import type { People, Person } from '../people';
 import type { ActionService, Placement } from '../services/actions';
 import { fieldProblem, normalizeField, normalizeUsername, REGISTER_FIELDS, type RegisterField } from '../register/fields';
-import type { CalendarMeeting, ChatReminder, MemberDetails, PendingState, Poll, PollOptionSnapshot, RegisterPerson, Store } from '../store/types';
+import type { CalendarMeeting, ChatReminder, MemberDetails, PendingKind, PendingState, Poll, PollOptionSnapshot, RegisterPerson, Store } from '../store/types';
 import { GENERAL_TOPIC_ID, GENERAL_TOPIC_NAME, MAX_STATUS_ROUND_ISSUES, STATUS_ROUND_REPORT_DAYS, normalizeThreadId } from '../statusRoundRules';
 import {
   displayIdentifier,
@@ -395,8 +395,8 @@ const NAMES_THE_UK = new RegExp(
     'u\\.k\\.',
     '(?:uk|united kingdom|(?:buyuk )?britaniya|angliya|birlashgan qirollik|london)(?:-?(?:da|dagi|dan|ga|ning|ni))?',
     '(?:great )?britain|england',
-    'gro(?:ß|ss)britanniens?|vereinigte[ns]? königreichs?|englands|londons',
-    '(?:велико)?британи(?:я|и|ю|ей)|англи(?:я|и|ю|ей)|соедин[её]нн\\p{L}+ королевств\\p{L}*|лондон(?:а|е|у|ом)?',
+    'gro(?:ß|ss)britanniens?|vereinigte[ns]? königreichs?|englands|londons|londoners?',
+    '(?:велико)?британи(?:я|и|ю|ей)|англи(?:я|и|ю|ей)|(?:британия|англия|лондон)-?(?:да|даги|дан|га|нинг|ни)|соедин[её]нн\\p{L}+ королевств\\p{L}*|лондон(?:а|е|у|ом)?',
   ].join('|')})(?![\\p{L}\\p{N}_])`,
   'iu',
 );
@@ -632,7 +632,7 @@ export class ToolRunner {
   }
 
   /** The newest card the asker was sent in this conversation; null without one or when it cannot be read. */
-  async newestCard(context: ToolContext): Promise<{ card: string; state: PendingState } | null> {
+  async newestCard(context: ToolContext): Promise<{ kind: PendingKind; card: string; state: PendingState } | null> {
     try {
       return await this.options.actions.newestCard(context.tier === 'exec' ? context.asker.telegramId : context.askerId, context.placement);
     } catch (error) {

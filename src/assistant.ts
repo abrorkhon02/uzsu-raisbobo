@@ -466,6 +466,15 @@ export class Assistant {
     return line(name, this.options.pick);
   }
 
+  /**
+   * What follows the changes a turn made when it ends without an answer. It never asks for the whole question again, which
+   * would make them a second time. An answer that came back empty leaves nothing known to have failed, so nothing follows.
+   */
+  private restLine(name: Parameters<typeof line>[0]): string[] {
+    if (name === 'noAnswer') return [];
+    return [this.fixed(ASKS_AGAIN.has(name) ? 'restFailed' : name)];
+  }
+
   /** The model loop shared by both tiers; the turn sets the limits, the prompt, the tools and the access rule. */
   private async converse(asked: Turn): Promise<Reply | null> {
     const chatFiles = asked.context.turn?.chatFiles;
@@ -513,7 +522,7 @@ export class Assistant {
           ...(pages === null ? [] : [{ type: 'text' as const, text: `${PAGES_BLOCK}\n${pages.content}` }]),
           ...(turn.mailNote === undefined ? [] : [{ type: 'text' as const, text: turn.mailNote }]),
           ...(turn.reactions === true ? [{ type: 'text' as const, text: REACTION_RULE }] : []),
-          ...(corrected === null ? [] : [{ type: 'text' as const, text: newestCardBlock(corrected.state, corrected.card) }]),
+          ...(corrected === null ? [] : [{ type: 'text' as const, text: newestCardBlock(corrected) }]),
           { type: 'text', text: turn.messageLabel },
           ...turn.files.map(fileBlock),
           { type: 'text', text: turn.followUpInstruction === undefined ? turn.text : `${turn.text}\n\n${turn.followUpInstruction}` },
@@ -560,13 +569,13 @@ export class Assistant {
     // The answer that went back for naming a card: it goes out when the turn brings no other one. `changed` counts the
     // changes it knew of.
     let firstAnswer: { text: string; used: readonly string[] | undefined; reaction: Reaction | undefined; changed: number } | undefined;
-    const noOther = (line: string): Reply => {
-      if (firstAnswer === undefined) return finish(line, false);
-      if (changed.length > firstAnswer.changed) {
-        // Written before the change, so it may deny what is now real.
-        logger.info({ event: 'first_answer_outdated', changes: changed.length }, 'a change was made after the answer that was sent back');
-        return finish([...changed.map((what) => `Already done: ${what}.`), line].join('\n'), false);
+    const noOther = (name: Parameters<typeof line>[0]): Reply => {
+      if (changed.length > (firstAnswer?.changed ?? 0)) {
+        // An answer held back was written before the change, so it may deny what is now real.
+        logger.info({ event: 'changes_told', changes: changed.length, first_answer: firstAnswer !== undefined }, 'the turn ends without an answer after a change');
+        return finish([...(turn.context.turn?.cards?.notes ?? []), ...changed.map((what) => `Already done: ${what}.`), ...this.restLine(name)].join('\n'), false);
       }
+      if (firstAnswer === undefined) return finish(this.fixed(name), false);
       logger.info({ event: 'first_answer_kept' }, 'no other answer after one was sent back');
       ({ used, reaction } = firstAnswer);
       return finish(withNotes(firstAnswer.text), true);
@@ -574,7 +583,7 @@ export class Assistant {
     for (;;) {
       if (!(await turn.stillServed())) return lost();
       // Usage of this pool that could not be stored blocks further calls until it is written.
-      if (!(await this.spend.flush(turn.pool))) return noOther(this.fixed('failed'));
+      if (!(await this.spend.flush(turn.pool))) return noOther('failed');
       const { tools, held } = await this.offeredTools(turn, search);
       const releaseSearches = (): void => this.releaseSearches(turn.userId, held);
       const request: Anthropic.MessageCreateParamsNonStreaming = {
@@ -601,17 +610,17 @@ export class Assistant {
       // only a spent pool gets the month's budget line.
       if (reservation === 'held') {
         releaseSearches();
-        return noOther(this.fixed('budgetHeld'));
+        return noOther('budgetHeld');
       }
       if (reservation === 'spent') {
         releaseSearches();
-        return noOther(this.fixed(turn.pool === 'member' ? 'memberBudgetReached' : 'budgetReached'));
+        return noOther(turn.pool === 'member' ? 'memberBudgetReached' : 'budgetReached');
       }
       let response: Anthropic.Message;
       try {
         if (!slotTaken && !this.limiter.take(turn.userId, clock().getTime())) {
           logger.info({ event: 'rate_limited' }, 'rate limited');
-          return noOther(this.fixed('rateLimited'));
+          return noOther('rateLimited');
         }
         slotTaken = true;
         await markStatusAnswered(turn.context.turn);
@@ -621,12 +630,12 @@ export class Assistant {
         } catch (error) {
           logError(logger, error, 'model_call_failed');
           // A 400 on a request that carries a file is the model refusing the file itself (corrupt, protected, too many pages); a 413 means the request is too large for the API.
-          if (firstAnswer === undefined && turn.files.length > 0 && error instanceof Anthropic.APIError && (error.status === 400 || error.status === 413)) return { kind: 'fixed', text: this.fixed('fileRejected'), record: false };
-          return noOther(this.fixed(isBusyError(error) ? 'busy' : 'failed'));
+          if (firstAnswer === undefined && changed.length === 0 && turn.files.length > 0 && error instanceof Anthropic.APIError && (error.status === 400 || error.status === 413)) return { kind: 'fixed', text: this.fixed('fileRejected'), record: false };
+          return noOther(isBusyError(error) ? 'busy' : 'failed');
         }
         await this.countSearches(turn.userId, response, turnUrls, search);
         sources.noteWeb(response.content);
-        if (!(await this.recordUsage(reservation.at, turn.pool, turn.userId, turn.choice.model, response.usage))) return noOther(this.fixed('failed'));
+        if (!(await this.recordUsage(reservation.at, turn.pool, turn.userId, turn.choice.model, response.usage))) return noOther('failed');
       } finally {
         // The usage, once recorded, is counted as unrecorded or stored spend, so the hold can go.
         reservation.release();
@@ -643,11 +652,11 @@ export class Assistant {
       switch (response.stop_reason) {
         case 'refusal':
           logger.info({ event: 'model_refused' }, 'model refused');
-          return noOther(this.fixed('refusal'));
+          return noOther('refusal');
         case 'max_tokens':
         case 'model_context_window_exceeded':
           logger.info({ event: 'model_cut_off', reason: response.stop_reason }, 'model cut off');
-          return noOther(this.fixed('cutOff'));
+          return noOther('cutOff');
         case 'pause_turn':
           if (lastCall || rounds >= turn.maxRounds) return noOther(this.tooManySteps(turn.maxRounds));
           rounds += 1;
@@ -727,7 +736,7 @@ export class Assistant {
         logger.info({ event: 'answer_withheld', cards: cardsPosted }, 'no text after a posted card');
         return null;
       }
-      if (text.length === 0) return cardNotes.length > 0 && firstAnswer === undefined ? finish(withNotes(''), true) : noOther(this.fixed('noAnswer'));
+      if (text.length === 0) return cardNotes.length > 0 && firstAnswer === undefined && changed.length === 0 ? finish(withNotes(''), true) : noOther('noAnswer');
       // The first response is already the answer, so no tool ran: it is sent back once when it states what only a lookup shows.
       const noLookup = messages.length === 1 && !searchedInTurn && turn.files.length === 0 && turn.context.turn?.followUpContext === undefined;
       const unchecked = noLookup && claimsUnchecked(text, turn.text, rosters.length > 0);
@@ -816,9 +825,9 @@ export class Assistant {
     this.options.logger.info({ event: 'web_search', count }, 'web search used');
   }
 
-  private tooManySteps(rounds: number): string {
+  private tooManySteps(rounds: number): 'tooManySteps' {
     this.options.logger.info({ event: 'tool_rounds_capped', rounds }, 'tool rounds capped');
-    return this.fixed('tooManySteps');
+    return 'tooManySteps';
   }
 
   /**
@@ -1184,6 +1193,9 @@ function isSearchBlock(block: Anthropic.ContentBlock): boolean {
 function restatesCard(text: string, failedTools: number): boolean {
   return failedTools === 0 && !text.includes('?') && !text.includes('\n') && text.length <= CARD_NOTE_MAX_CHARS;
 }
+
+/** Fixed lines that ask for the same question again. */
+const ASKS_AGAIN: ReadonlySet<Parameters<typeof line>[0]> = new Set(['failed', 'busy', 'budgetHeld', 'memberBudgetReached', 'tooManySteps'] as const);
 
 /** "card" in the languages Rais answers in. */
 const CARD_WORD = /(?<!\p{L})(?:cards?|karten?|kart\p{L}*|карт\p{L}*)(?!\p{L})/iu;

@@ -87,7 +87,7 @@ describe('an answer that names a card when none was posted', () => {
   });
 
   it.each([
-    ['fails', new Error('boom'), '⚠️ That did not work, and it is my fault. Try again in a bit.'],
+    ['fails', new Error('boom'), '⚠️ The rest did not work, and it is my fault.'],
     ['is cut off', { ...text('Your rem'), stop_reason: 'max_tokens' as const }, '✂️ I ran out of room. Ask a narrower question.'],
   ])('never goes out once the second pass set a reminder, when the call after it %s', async (_, next, line) => {
     h.model.script(text('Nothing is set. Confirm the card.'), tool('set_reminder', { text: 'Receipts', due: DUE, target: 'me' }), next);
@@ -105,7 +105,52 @@ describe('an answer that names a card when none was posted', () => {
     await h.send(privateText(TG.amina, asked));
 
     expect(await h.rawStore.listActiveChatReminders({ createdBy: TG.amina.id })).toEqual([]);
-    expect(h.tg.textsTo(TG.amina.id)).toEqual(['Already done: the reminder for 13 Nov 2026, 09:00 Berlin was cancelled.\n⚠️ That did not work, and it is my fault. Try again in a bit.']);
+    expect(h.tg.textsTo(TG.amina.id)).toEqual(['Already done: the reminder for 13 Nov 2026, 09:00 Berlin was cancelled.\n⚠️ The rest did not work, and it is my fault.']);
+  });
+
+  const reminder = tool('set_reminder', { text: 'Receipts', due: DUE, target: 'me' });
+  const ALREADY = 'Already done: your private reminder for 13 Nov 2026, 09:00 Berlin is set.';
+  const batchOneLeftOff = tool('linear_batch', { steps: [{ action: 'create', team: 'OPS', title: 'Order badges' }, { action: 'create', team: 'OPS', title: 'Order lanyards', assignee: 'Zorro Nobody' }] });
+
+  it('keeps the line on a step left off the card in front of what was done, when the call after both fails', async () => {
+    h.model.script(text('Nothing is set. Confirm the card.'), reminder, batchOneLeftOff, new Error('boom'));
+
+    await h.send(privateText(TG.amina, asked));
+
+    expect(h.tg.textsTo(TG.amina.id).at(-1)).toBe(`Not done: step 2 (create "Order lanyards"): no person "Zorro Nobody"\n${ALREADY}\n⚠️ The rest did not work, and it is my fault.`);
+  });
+
+  it('tells what was done when the next call fails and no answer was held back', async () => {
+    h.model.script(reminder, new Error('boom'));
+
+    await h.send(privateText(TG.amina, asked));
+
+    expect(h.tg.textsTo(TG.amina.id)).toEqual([`${ALREADY}\n⚠️ The rest did not work, and it is my fault.`]);
+  });
+
+  it('tells what was done when the answer that went back only said that something was checked', async () => {
+    h.model.script(text('I checked, nothing is set.'), reminder, new Error('boom'));
+
+    await h.send(privateText(TG.amina, asked));
+
+    expect(h.model.requests).toHaveLength(3);
+    expect(h.tg.textsTo(TG.amina.id)).toEqual([`${ALREADY}\n⚠️ The rest did not work, and it is my fault.`]);
+  });
+
+  it('tells only what was done when the answer after it is empty', async () => {
+    h.model.script(reminder, text(''));
+
+    await h.send(privateText(TG.amina, asked));
+
+    expect(h.tg.textsTo(TG.amina.id)).toEqual([ALREADY]);
+  });
+
+  it('says that nothing worked, and to try again, when the call fails and nothing was done', async () => {
+    h.model.script(new Error('boom'));
+
+    await h.send(privateText(TG.amina, asked));
+
+    expect(h.tg.textsTo(TG.amina.id)).toEqual(['⚠️ That did not work, and it is my fault. Try again in a bit.']);
   });
 
   it('goes out itself when the change was made before it and the second call fails', async () => {

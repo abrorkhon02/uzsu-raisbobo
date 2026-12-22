@@ -508,8 +508,12 @@ for something that needs a card, and asks for the same answer again when it is n
 card, or how the cards work). The second answer goes out as it is. When it is empty or its call fails, the first
 answer goes out with its own sources and reaction. When a tool changed something without a card after the first answer
 (a private reminder set or cancelled, a message forgotten, a status round sent), the first answer is out of date and
-never goes out: the fixed line does, led by one line per change made in the turn ("Already done: your private reminder
-for 13 Nov 2026, 09:00 Berlin is set.").
+never goes out.
+
+A turn that ends without an answer after such a change, whether or not one was held back, says what was done: the lines
+on steps left off a card, one line per change made in the turn ("Already done: your private reminder for 13 Nov 2026,
+09:00 Berlin is set."), then the fixed line. A fixed line that asks for the same question again is replaced by "The rest
+did not work, and it is my fault.", since asking again would make the change twice. After an empty answer no line follows.
 
 An answer written without any lookup that states something live, or says it was checked, goes back the same way
 (`src/model/unchecked.ts`). Both reasons share one note. A turn sends back at most one answer, so this adds at most one
@@ -518,7 +522,8 @@ same limits. An answer of the last call of a turn past its tool rounds is not se
 from the stored state of the card, never from the text of a message.
 
 Every tier's prompt forbids saying that something is noted, saved, remembered, added or tracked unless a tool did it in
-the turn; without one the answer says that nothing is tracked yet. The exec prompt takes clear action items for named
+the turn, or a card marked done, a lookup or an earlier tool result shows it. The chat messages kept for 180 days are no
+such record; without one the answer says that nothing is tracked yet. The exec prompt takes clear action items for named
 people as a request for one `linear_batch` card, posted at once and not offered first.
 
 ### Links in answers
@@ -644,7 +649,8 @@ the answers it sent are stored, so the next turn's window holds them.
    bot, word for word, oldest first, each as
    `[<Berlin time> <sender>] <text>` (card rows marked `[card, <state>]`).
    Every later line of a message is indented by two spaces, here, in the brief's input and in recalled messages, so
-   no text can write a line that reads as another message. A chat title in a recalled line stands in quotes.
+   no text can write a line that reads as another message. So is every later line of a "Replying to" block and of the
+   messages and facts a chat summary is written from, where a sender's name stands in quotes. A chat title in a recalled line stands in quotes.
    The state of a card is read from its action at that moment: `waiting`,
    `running`, `done`, `cancelled` (also a replaced card), `expired`, `failed`,
    `interrupted`, or `closed` once the action row is purged a day after it ended.
@@ -1455,9 +1461,13 @@ A pronoun or a negation ("make it Friday", "infocom not events") is a correction
 card's title stands in the message, so "new task: order badges, put it in UK OPS" is a request of its own. Words that
 ask for one more thing ("also", "another") are never a correction. When in doubt both cards stay.
 A message that takes something back carries the asker's newest card in the request, with what the correction is applied
-to by its state (`newestCardBlock`). Waiting, cancelled, expired or failed: the tool of the card is called again.
-Done: the thing exists, so that thing is changed and no second one is created. Running or interrupted: it is looked up
-first. The list of waiting cards is kept in memory: after a restart older
+to by its state (`newestCardBlock`). Waiting, cancelled or expired: the tool of the card is called again.
+Done: the thing exists, so that thing is changed and no second one is created beside it; when no tool changes such a
+thing, the answer says so, or the old one is taken back first. A done card that cancelled a meeting, closed a poll,
+forgot a message or unpinned one is told as that, never as a thing that exists. Failed, running or interrupted: what
+went through is looked up first, each step of a list on its own, and only the rest is made again; when no tool can show
+it, the answer asks before making it again. `failed` is also stored when Linear's answer was lost and when a list made
+only part of its steps. The list of waiting cards is kept in memory: after a restart older
 cards stay pressable until they expire. Every Linear write of a single card (the change,
 the comment, the create and each log comment) asks for the asker's role fresh right
 before each send attempt, the retry after a rate limit included, and the role must
@@ -2538,7 +2548,7 @@ change leaves the location and the description untouched. The link of an existin
 UK time beside it, "22 Dec 2026, 18:27 Berlin (17:27 UK)", when the asker is of the UK (their country, as above), the chat
 is a UK group, someone invited is of the UK by their register or details form address, or the asker's words, the title or
 a leadership group among the invitees name the UK or London in English, German, Russian or Uzbek ("uk", "Britain",
-"Großbritannien", "Великобритания", "Buyuk Britaniya", "London", case endings included). In the hour after a Berlin
+"Großbritannien", "Великобритания", "Buyuk Britaniya", "London", "Лондонда", "Londoner", case endings included). In the hour after a Berlin
 midnight the note reads "(23:30 UK, the day before)". The card of a meeting whose guests may not be named there does not
 take the UK time from its guests.
 

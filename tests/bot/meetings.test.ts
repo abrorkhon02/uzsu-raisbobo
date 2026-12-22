@@ -1191,6 +1191,12 @@ describe('invitees by name', () => {
     ['Russian words name London', 'созвон с ребятами в Лондоне', 'Planning', '9 Nov 2026, 10:00 Berlin (09:00 UK)'],
     ['Uzbek words name the UK', 'Buyuk Britaniyadagi jamoa bilan uchrashuv', 'Planning', '9 Nov 2026, 10:00 Berlin (09:00 UK)'],
     ['an Uzbek ending follows UK', 'UKdagi jamoa bilan uchrashuv', 'Planning', '9 Nov 2026, 10:00 Berlin (09:00 UK)'],
+    ['Cyrillic Uzbek words say in London', 'Лондонда учрашув', 'Planning', '9 Nov 2026, 10:00 Berlin (09:00 UK)'],
+    ['Cyrillic Uzbek words say from London', 'Лондондан келганлар билан учрашув', 'Planning', '9 Nov 2026, 10:00 Berlin (09:00 UK)'],
+    ['Cyrillic Uzbek words say to London', 'Лондонга сафар ҳақида учрашув', 'Planning', '9 Nov 2026, 10:00 Berlin (09:00 UK)'],
+    ['Cyrillic Uzbek words say in Britain', 'Британияда ўқийдиганлар билан учрашув', 'Planning', '9 Nov 2026, 10:00 Berlin (09:00 UK)'],
+    ['Cyrillic Uzbek words say in England', 'Англияда ўқийдиганлар билан учрашув', 'Planning', '9 Nov 2026, 10:00 Berlin (09:00 UK)'],
+    ['the words name a Londoner', 'set up a call with a Londoner', 'Planning', '9 Nov 2026, 10:00 Berlin (09:00 UK)'],
     ['nothing names the UK', 'set up a call about Ukraine', 'Planning', '9 Nov 2026, 10:00 Berlin ·'],
     ['Russian words name the English language', 'созвон про урок английского', 'Planning', '9 Nov 2026, 10:00 Berlin ·'],
   ])('shows the UK time beside Berlin when %s, with no register entry of the UK', async (_case, words, title, shown) => {

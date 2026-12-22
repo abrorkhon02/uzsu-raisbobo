@@ -4,6 +4,7 @@
 
 import type { AccessGroup, AccessRegister } from '../accessRegister';
 import { berlinDate, berlinDateTime } from '../clock';
+import { indentLaterLines } from '../memory/chatMemory';
 import { BOT_LABEL, MEMORY_MS } from '../memory/constants';
 import { redactEmails } from '../notion/write';
 import type { Store } from '../store/types';
@@ -286,10 +287,10 @@ export async function collectSummaryMaterial(
   const readable = rows.filter((row) => !excluded.has(row.messageId) && row.text.trim() !== '');
   const messages = readable.slice(0, SUMMARY_MESSAGE_LIMIT).reverse();
   const lines = messages.map((row) => {
-    const sender = row.bot === true ? BOT_LABEL : row.senderName.trim() === '' ? 'unknown' : redact(row.senderName.trim());
-    return `[${berlinDateTime(row.date)} ${sender}] ${redact(row.text)}`;
+    const sender = row.bot === true ? BOT_LABEL : row.senderName.trim() === '' ? 'unknown' : JSON.stringify(redact(row.senderName.trim()));
+    return `[${berlinDateTime(row.date)} ${sender}] ${indentLaterLines(redact(row.text))}`;
   });
-  const factLines = facts.map((fact) => `[${berlinDate(fact.sourceDate)}] ${redact(fact.text)}`);
+  const factLines = facts.map((fact) => `[${berlinDate(fact.sourceDate)}] ${indentLaterLines(redact(fact.text))}`);
   const blocks = [
     `Chat: ${redact(target.title ?? target.key)}`,
     lines.length === 0 ? 'Stored messages: none' : `Stored messages (oldest first):\n${lines.join('\n')}`,

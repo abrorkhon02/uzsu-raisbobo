@@ -189,6 +189,8 @@ describe('what the model is told about keeping things', () => {
     await h.send(asks());
 
     expect(systemOf(h)).toContain('never say that something is noted, saved, remembered, added or tracked, in any language, unless a tool did it in this turn');
+    expect(systemOf(h)).toContain('or a card marked done, a lookup or an earlier tool result shows it. What one of those shows you may confirm.');
+    expect(systemOf(h)).toContain('Chat messages are kept for a while and can be searched, but that saves or tracks nothing for anyone');
     expect(systemOf(h)).toContain('say plainly that nothing is tracked yet');
   });
 

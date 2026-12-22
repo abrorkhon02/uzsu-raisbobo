@@ -257,7 +257,7 @@ describe('status_round', () => {
     const texts = h.tg.textsTo(GROUP_ID);
     expect(texts).toHaveLength(2);
     expect(texts[0]).toContain('OPS-12');
-    expect(texts[1]).toBe('Already done: the status round was sent, 1 message.\n⚠️ That did not work, and it is my fault. Try again in a bit.');
+    expect(texts[1]).toBe('Already done: the status round was sent, 1 message.\n⚠️ The rest did not work, and it is my fault.');
   });
 
   it('refuses a call with neither issues nor a filter', async () => {
