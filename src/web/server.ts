@@ -44,7 +44,7 @@ type Route = 'home' | 'privacy' | 'start' | 'callback' | 'page' | 'pageApi' | 'p
 
 /** What the answer page routes need; without it they answer 404. */
 export interface PagesDeps {
-  store: Pick<Store, 'getAnswerPage' | 'getAnswerPageTombstone' | 'answerPageSources'>;
+  store: Pick<Store, 'getAnswerPage' | 'getAnswerPageTombstone' | 'answerPageSources' | 'answerPageChat'>;
   access: Access;
   /** The check of the chats a page was drawn from; without it no such page opens. */
   reads?: PageReads;
@@ -232,7 +232,14 @@ async function pageApiReply(id: string, request: IncomingMessage, pages: PagesDe
     removeAt: removedAt.toISOString(),
     markdown: page.markdown,
     ...(await pageSources(pages, user.userId, page)),
+    ...(await pageChat(pages, user.userId, page)),
   });
+}
+
+/** The reader's own separate chat that holds the answer of an open page, where the way back from its thread leads. A failed read costs only that. */
+async function pageChat({ store }: PagesDeps, userId: number, page: AnswerPage): Promise<{ conversation?: string }> {
+  const id = await store.answerPageChat(userId, page.id).catch(() => null);
+  return id === null ? {} : { conversation: id };
 }
 
 /**
@@ -365,7 +372,7 @@ function outcomeReply(outcome: ChatOutcome | UploadOutcome | VoiceOutcome, userI
     case 'limited':
       return { reply: jsonReply(429, { state: 'rate_limited', notice: 'limit' }), userId };
     case 'busy':
-      return { reply: jsonReply(503, { state: 'busy' }), userId };
+      return { reply: jsonReply(503, { state: 'busy', ...('crowded' in outcome && outcome.crowded === true ? { reason: 'crowded' } : {}) }), userId };
   }
 }
 

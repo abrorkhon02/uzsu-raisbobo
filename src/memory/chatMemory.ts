@@ -471,6 +471,13 @@ export class ChatMemory {
     return new Date(conversationId === null ? this.options.clock().getTime() - MEMORY_MS : 0);
   }
 
+  /** The newest row of one conversation of the user's private chat whoever may read it, for the turn's own checks and never to be shown. */
+  async newestRow(userId: number, conversationId: ConversationId): Promise<ChatContextRow | undefined> {
+    if (this.policy.excluded(userId)) return undefined;
+    const rows = await this.options.store.chatContext({ chatId: userId, conversationId, threadId: null, since: this.keptSince(conversationId), excludeMessageId: null, limit: 1, includeExecRows: true, includeOfficerRows: true });
+    return rows[0];
+  }
+
   private async dmRows(
     userId: number,
     conversationId: ConversationId,

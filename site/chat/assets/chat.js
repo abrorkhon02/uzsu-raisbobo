@@ -9,7 +9,7 @@ import { bubbleFiles, fileRecord, goesAlong, HEIC, paintProgress, refusalLine, r
 import { longTexts } from './fold.js?v=5fe9abe2e44e';
 import { attachMenu, trayDrawing } from './attach.js?v=109283f3cbbb';
 import { chatCalls, conversationStore } from './conversations.js?v=d4f4deacd4f8';
-import { threadViews } from './thread.js?v=d3b79c59f78c';
+import { threadViews } from './thread.js?v=31be11367e76';
 import { DELETE_FAILED, navigation } from './menu.js?v=575ca1504265';
 import { asksElsewhere, byAge, mergeRows, printed, watchChanges } from './sync.js?v=13618a238380';
 import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=967311102858';
@@ -577,7 +577,7 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     const fileIds = files.map((file) => file.fileId);
     const voice = state.pending?.voice;
     /** Keeps the question in the thread as one to retry. */
-    const fail = (patch = {}, lost = false) => set({ pending: null, failed: { clientId, text, localId, ...(pageId === undefined ? {} : { pageId }), ...(reply === undefined ? {} : { reply }), ...(lost ? { lost } : {}) }, ...patch }, 'end');
+    const fail = (patch = {}, why = {}) => set({ pending: null, failed: { clientId, text, localId, ...(pageId === undefined ? {} : { pageId }), ...(reply === undefined ? {} : { reply }), ...why }, ...patch }, 'end');
     let status;
     let body;
     if (voice === undefined) ({ status, body } = await api.send(text, clientId, pageId, reply, ...(fileIds.length > 0 ? [fileIds] : [])));
@@ -627,7 +627,11 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     }
     const ok = status === 200 && body !== null && typeof body === 'object' && body.question !== null && typeof body.question === 'object' && Number.isSafeInteger(body.question.id) && typeof body.question.at === 'string';
     // With no reply, or a server that broke while answering, the question may be stored all the same.
-    if (!ok) return fail({}, status === 0 || status >= 500);
+    if (!ok) {
+      // Turned away before anything of it was stored: other questions of this person are still being answered.
+      if (status === 503 && body?.reason === 'crowded') return fail({}, { crowded: true });
+      return fail({}, status === 0 || status >= 500 ? { lost: true } : {});
+    }
     const reaction = REACTIONS.has(body.question.reaction) ? { reaction: body.question.reaction } : {};
     const answered = isRow({ ...body.answer, role: 'rais' });
     // A check may have read this send already, after a lost reply or on a retry: its rows never show twice.
@@ -1255,6 +1259,9 @@ function answerBubble(row, state, withRow, options) {
   return el('div', { class: classes.join(' '), 'data-id': String(row.id), ...(selectable ? { 'data-action': 'select', tabindex: '0' } : {}) }, ...children);
 }
 
+/** Under a question the server turned away because RUNNING_MAX others of this person still run. */
+const CROWDED = 'Rais is still answering three other questions. Try again when one is done.';
+
 function failedBlock(row, state) {
   const quote = row.reply?.quote;
   const quoted = quote !== undefined && quote !== '' && row.reply !== undefined ? [quoteBlock(row.reply, state)] : [];
@@ -1267,6 +1274,7 @@ function failedBlock(row, state) {
     el('div', { class: 'fl' }, el('span', { class: 'fi', role: 'img', 'aria-label': 'Not sent. Try again' }, icon('alert')), bubble),
     ...wordsUnder(row),
     el('button', { class: 'ib retry', type: 'button', 'aria-label': 'Not sent. Try again', 'data-action': 'retry' }, icon('retry')),
+    ...(state.failed?.crowded === true ? [el('p', { class: 'why' }, CROWDED)] : []),
   );
 }
 
@@ -1568,6 +1576,9 @@ export async function deliverFollowUp(chat, entry, field) {
   return null;
 }
 
+/** Where the chat notes which conversation is on screen, by ids only and in sessionStorage only. */
+const OPEN_KEY = 'rais.open';
+
 /**
  * Keeps a message that is not sent yet while the details form is open or its files go up: its text, quoted reply and
  * answer page. The words of a chat summary are never stored: a reply to one keeps only the message it names.
@@ -1588,6 +1599,17 @@ function takeDraft(storage) {
     storage?.removeItem(DRAFT_KEY);
     const draft = raw === null ? null : JSON.parse(raw);
     return typeof draft?.text === 'string' && draft.text !== '' ? draft : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The conversation that was open before a reload, by its ids; null when it was the main chat or the note is malformed. */
+function openBefore(storage) {
+  try {
+    const { conversation, thread } = JSON.parse(storage?.getItem(OPEN_KEY) ?? 'null') ?? {};
+    if (typeof conversation !== 'string' || (conversation === 'new' && !PAGE_ID.test(thread?.pageId))) return null;
+    return { conversation, ...(thread === undefined ? {} : { thread: { pageId: thread.pageId, messageId: thread.messageId, parent: thread.parent } }) };
   } catch {
     return null;
   }
@@ -1680,7 +1702,10 @@ function boot() {
     const selection = document.getSelection();
     return selection !== null && !selection.isCollapsed && msgs.contains(selection.anchorNode);
   };
-  const calls = chatCalls(webApp?.initData ?? '', (item) => store.sole(item));
+  const calls = chatCalls(webApp?.initData ?? '', (item) => {
+    store.sole(item);
+    if (item === entry) noteOpen();
+  });
   const store = conversationStore(calls);
   /** The conversation on screen, and the chat that holds it. */
   let entry = store.main;
@@ -2082,8 +2107,9 @@ function boot() {
     // The list says whether the page has a thread already.
     await store.refresh((item) => item === entry);
     const row = store.main.chat.state.rows.find((item) => item.role === 'rais' && item.pageId === waiting.pageId) ?? { role: 'rais', pageId: waiting.pageId };
-    void threads.openAnswer(row, { at: 'end', from: store.main });
-    const thread = entry;
+    // An answer the main chat does not show may be one of a separate chat: Back from its thread then leads there.
+    const holder = row.id === undefined ? (await calls.answer(waiting.pageId)).body?.conversation : undefined;
+    const thread = threads.openFrom(row, typeof holder === 'string' ? store.known(holder) : undefined);
     thread.followUp = waiting;
     await deliver(thread);
   };
@@ -2525,12 +2551,11 @@ function boot() {
     const hadModalFocus = layer.contains(document.activeElement);
     // A list that is still walking down an answer counts as being at its end.
     const before = { top: msgs.scrollTop, height: msgs.scrollHeight, atEnd: follow !== null || nearEnd() };
-    // A thread's older messages come in under its answer, so the height they add says nothing about the reader's place:
-    // an answer in view stays where it is, else the first message in view does.
-    const older = inThread && state.anchor === 'top';
-    const answerInView = older && msgs.querySelector('.ans')?.getBoundingClientRect().bottom > msgs.getBoundingClientRect().top;
+    // Older messages come in above the reader, in a thread under its answer: the first message in view keeps its place,
+    // also with a part of the answer over it. With no message in view the lines of the answer do.
+    const older = state.anchor === 'top';
     // Rows above the reader may come or go with news from elsewhere: the first one in view that stays keeps its place.
-    const inView = (background && !before.atEnd) || (older && !answerInView) ? rowPlaces().filter(({ bottom }) => bottom > msgs.scrollTop) : [];
+    const inView = older || (background && !before.atEnd) ? rowPlaces().filter(({ top, bottom }) => bottom > msgs.scrollTop && (!older || top < msgs.scrollTop + msgs.clientHeight)) : [];
     root.classList.toggle('thinking', screen.thinking);
     root.classList.toggle('gate', screen.gate);
     root.classList.toggle('blocked', state.phase === 'blocked');
@@ -2638,14 +2663,13 @@ function boot() {
       const after = new Map(rowPlaces().map(({ id, top }) => [id, top]));
       const stays = inView.find(({ id }) => after.has(id));
       if (stays !== undefined) before.top += after.get(stays.id) - stays.top;
-    }
+    } else if (older && !inThread) before.top += msgs.scrollHeight - before.height;
 
     // A live answer never pulls a reader who scrolled up, and a long one is walked down rather than jumped to.
     const holdForAnswer = liveAnswers.size > 0 && !before.atEnd;
     const walk = reveal !== null && before.atEnd && msgs.scrollHeight - msgs.clientHeight > before.top + 1;
     if (holdForAnswer || walk) msgs.scrollTop = before.top;
     else if (state.anchor === 'end' || (state.anchor === 'keep' && before.atEnd)) msgs.scrollTop = msgs.scrollHeight;
-    else if (state.anchor === 'top' && !inThread) msgs.scrollTop = before.top + (msgs.scrollHeight - before.height);
     else msgs.scrollTop = before.top;
     threads.place(state);
     if (holdForAnswer) unread = true;
@@ -2729,6 +2753,22 @@ function boot() {
   let draftOwner = null;
   /** A thread keeps what it starts from, so it is a thread again after a reload, stored or not. */
   const whereOf = (item) => (item.main ? {} : { conversation: item.id ?? 'new', ...(item.kind === 'thread' ? { thread: { pageId: item.pageId, messageId: item.messageId, parent: item.parent } } : {}) });
+  /** Notes the conversation on screen for a reload: its ids, never a word of it. The main chat and a chat not stored yet are not noted. */
+  const noteOpen = () => {
+    const stays = !entry.main && (entry.id !== null || entry.kind === 'thread');
+    try {
+      if (stays) storage?.setItem(OPEN_KEY, JSON.stringify(whereOf(entry)));
+      else storage?.removeItem(OPEN_KEY);
+    } catch {
+      // Storage refuses: a reload opens the main chat.
+    }
+  };
+  /** The entry of a conversation kept as `whereOf` tells it. */
+  const kindOf = ({ conversation, thread }) => {
+    const there = conversation === 'new' ? store.fresh(new Date().toISOString()) : store.known(conversation);
+    if (thread !== undefined) Object.assign(there, { kind: 'thread' }, thread);
+    return there;
+  };
   /** A question waiting for its files is kept, so a reload before it is sent does not lose its text. */
   const keepWaiting = (item) => {
     const { pending } = item.chat.state;
@@ -2814,6 +2854,14 @@ function boot() {
       if (item === entry) render(state);
       else if (threads.awaits(item)) redraw();
       menu?.draw();
+      // The conversation a reload came back to is gone or closed by now: the main chat takes its place without a word.
+      if (item.reopened === true && item === entry && (state.phase === 'blocked' || state.phase === 'removed')) {
+        item.removed = true;
+        store.forget(item);
+        void show(store.main);
+        return;
+      }
+      if (state.phase === 'ready' && item.id !== null) delete item.reopened;
       // A chat the server no longer opens, one deleted elsewhere, closes; the main chat shows its own refusal.
       if (state.phase === 'blocked' && !item.main && !item.removed && item === entry) {
         item.removed = true;
@@ -2835,6 +2883,7 @@ function boot() {
   const isBlank = (item) => !item.main && item.id === null && item.chat.state.rows.length === 0 && !item.chat.state.sealing;
   /** Reads the conversation on screen again, as it was just opened or come back to. */
   const readNewest = () => {
+    delete entry.reopened;
     chat.reread();
     void threads.recheck();
     watch.check();
@@ -2883,6 +2932,7 @@ function boot() {
     const made = next.chat === null;
     chat = made ? chatFor(next) : next.chat;
     next.unread = false;
+    noteOpen();
     // Everything the last draw remembers belongs to the chat that left.
     drawn = null;
     baseline = true;
@@ -3322,6 +3372,7 @@ function boot() {
   });
 
   const kept = takeDraft(storage);
+  const wasOpen = openBefore(storage);
   // Deletes the last visit left waiting are asked before the chat is read, so the messages do not show again.
   // Another account's deletes stay for that account to ask.
   let left = keptDeletes(lastingStore()).filter((item) => item.user === undefined || item.user === webApp?.initDataUnsafe?.user?.id);
@@ -3338,15 +3389,18 @@ function boot() {
   if (kept !== null) {
     // The draft goes back to the conversation it was typed in; a follow-up from an answer page keeps the main chat.
     if (typeof kept.conversation === 'string' && followUp === null) {
-      const there = kept.conversation === 'new' ? store.fresh(new Date().toISOString()) : store.known(kept.conversation);
-      if (kept.thread !== undefined) Object.assign(there, { kind: 'thread' }, kept.thread);
-      void show(there);
+      void show(kindOf(kept));
     }
     text.value = kept.text;
     chat.keep(kept);
     autosize();
     syncSend();
+  } else if (wasOpen !== null && followUp === null) {
+    const there = kindOf(wasOpen);
+    there.reopened = true;
+    void show(there, { quiet: true });
   }
+  noteOpen();
   // A chat brought back by the browser's own history still holds its text, so the kept copy is spent.
   globalThis.addEventListener?.('pageshow', (event) => {
     if (event.persisted !== true) return;

@@ -961,6 +961,18 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     return Promise.resolve((entry?.[1].sources ?? []).map((source) => ({ ...source })));
   }
 
+  answerPageChat(userId: number, pageId: string): Promise<string | null> {
+    const key = [...this.chatAnswers].find(([at, answer]) => at.startsWith(`${userId}:`) && answer.pageId === pageId)?.[0];
+    let id = key === undefined ? null : (this.chatMessages.get(key)?.conversationId ?? null);
+    while (id !== null) {
+      const row = this.conversations.get(id);
+      if (row === undefined || row.userId !== userId || row.deletedAt !== null) return Promise.resolve(null);
+      if (row.kind === 'chat') break;
+      id = row.parentConversationId;
+    }
+    return Promise.resolve(id);
+  }
+
   deleteChatMessage(chatId: number, conversationId: ConversationId, messageId: number): Promise<boolean> {
     if (this.chatRow(chatId, conversationId, messageId) === undefined) return Promise.resolve(false);
     return Promise.resolve(this.retitled(rowConversation(chatId, conversationId), () => this.dropRow(`${chatId}:${messageId}`)));

@@ -1030,6 +1030,18 @@ export class PrismaStore extends PrismaReminderStore implements Store {
     return parseStoredSources(rows[0]?.sources);
   }
 
+  async answerPageChat(userId: number, pageId: string): Promise<string | null> {
+    const rows = await this.prisma.$queryRaw<{ id: string }[]>`
+      WITH RECURSIVE up AS (
+        SELECT c."id", c."kind", c."parent_conversation_id" FROM "chat_messages" m JOIN "conversations" c ON c."id" = m."conversation_id"
+        WHERE m."chat_id" = ${BigInt(userId)} AND m."page_id" = ${pageId} AND c."user_id" = ${BigInt(userId)} AND c."deleted_at" IS NULL
+        UNION
+        SELECT c."id", c."kind", c."parent_conversation_id" FROM up JOIN "conversations" c ON c."id" = up."parent_conversation_id"
+        WHERE up."kind" = 'thread' AND c."user_id" = ${BigInt(userId)} AND c."deleted_at" IS NULL)
+      SELECT "id" FROM up WHERE "kind" = 'chat' LIMIT 1`;
+    return rows[0]?.id ?? null;
+  }
+
   async deleteChatMessage(chatId: number, conversationId: ConversationId, messageId: number): Promise<boolean> {
     const removal = (db: Prisma.TransactionClient): Promise<number> => db.$executeRaw`
       DELETE FROM "chat_messages" WHERE "chat_id" = ${BigInt(chatId)} AND "message_id" = ${messageId} AND ${inConversation(chatId, conversationId)}`;
@@ -1078,7 +1090,7 @@ export class PrismaStore extends PrismaReminderStore implements Store {
     const before =
       query.before === undefined
         ? Prisma.empty
-        : Prisma.sql`AND (m."sent_at", m."message_id") < (${query.before.date}::timestamptz, ${query.before.messageId}::integer)`;
+        : Prisma.sql`AND (m."sent_at", m."message_id") < (${query.before.date}::timestamptz, ${query.before.messageId}::bigint)`;
     const rows = await this.prisma.$queryRaw<ChatContextSqlRow[]>`
       SELECT m."message_id", m."sent_at", m."sender_id", m."sender_name", m."text", (m."reply_to" IS NOT NULL) AS "bot", m."card", m."page_id",
         CASE WHEN m."card" THEN (SELECT p."state"::text FROM "pending_actions" p WHERE p."chat_id" = m."chat_id" AND p."card_message_id" = m."message_id" LIMIT 1) END AS "card_state", m."answer_rank", m."reaction", m."sources", m."origin_chat_id",

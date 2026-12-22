@@ -215,7 +215,8 @@ export const privateTurnKey = (userId: number, conversationId: ConversationId): 
  * is returned or stored; a long one is stored whole as a page and returned as its summary. A follow-up to an answer
  * page carries the page as context, and its answer keeps a rank at least the page's own. Files go to the model as in
  * the private chat, and the stored question keeps only their placeholders. A question that starts a conversation is
- * stored together with it, and a turn that is refused or fails takes both back.
+ * stored together with it, and a turn that is refused or fails takes both back. A question that repeats the newest one
+ * of its conversation, stored and never answered, takes that row over.
  */
 export async function answerTurn(deps: AnswerTurnDeps, input: AnswerTurnInput): Promise<AnswerTurnResult> {
   const tier = await deps.access.tier(input.userId, { fresh: true });
@@ -245,11 +246,13 @@ export async function answerTurn(deps: AnswerTurnDeps, input: AnswerTurnInput): 
         rank = pathRank(path);
       }
       if (await deps.details.owes(input.userId)) return { kind: 'details', rank };
+      const standing = await standingQuestion(deps, input);
       try {
-        return await runTurn(deps, { ...input, onRow }, path, rank);
+        return await runTurn(deps, { ...input, onRow }, path, rank, standing);
       } catch (error) {
         // Still under the lock: a question that waits for this one finds the conversation it started gone, never half gone.
-        if (input.start !== undefined && questionId !== undefined) {
+        // A question taken over was there before this turn and stays.
+        if (input.start !== undefined && questionId !== undefined && standing === undefined) {
           await withdraw(deps, input, questionId).catch((failure: unknown) => logError(deps.logger, failure, 'conversation_not_withdrawn'));
         }
         throw error;
@@ -282,7 +285,38 @@ async function withdraw({ store }: Pick<AnswerTurnDeps, 'store'>, { userId, conv
   if (start !== undefined && conversationId !== null) await store.discardEmptyConversation(userId, conversationId);
 }
 
-async function runTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: Path, rank: AnswerRank): Promise<AnswerTurnResult> {
+/** The text a question is stored with: a placeholder for each file, then the person's own words. */
+function questionText({ files = [], text, voice }: AnswerTurnInput): string {
+  return [...files.map(uploadMarker), ...(text === '' ? [] : [voice === true ? `${VOICE_MARKER} ${text}` : text])].join('\n');
+}
+
+/** What a question quotes while it follows a summary page is the summary's text: the model reads it, the row never holds it. */
+const storedReplyOf = ({ reply, followUp }: AnswerTurnInput): ChatReplyRef | undefined => (reply !== undefined && followUp?.kind === 'summary' ? { messageId: reply.messageId } : reply);
+
+/** Whether two questions carry the same reply, message id and quote together. */
+export function sameReply(one: ChatReplyRef | undefined, two: ChatReplyRef | undefined): boolean {
+  return one === two || (one !== undefined && two !== undefined && one.messageId === two.messageId && one.quote === two.quote);
+}
+
+/**
+ * The stored question this one repeats, left without an answer by a server that stopped or a turn that failed: the
+ * newest row of the conversation, when it is the person's own question from the web chat with the same words and quote.
+ * The turn answers it instead of storing a second one. Read under the turn lock, so no turn of the web chat still works
+ * on it. A question from Telegram is stored before its turn has the lock and may still wait for it, so it is never taken.
+ */
+async function standingQuestion({ memory }: Pick<AnswerTurnDeps, 'memory'>, input: AnswerTurnInput): Promise<{ id: number; at: Date } | undefined> {
+  const reply = storedReplyOf(input);
+  // A quote the row may not hold cannot be compared.
+  if (reply?.quote !== input.reply?.quote) return undefined;
+  const row = await memory.newestRow(input.userId, input.conversationId);
+  if (row === undefined || row.bot || row.card || row.messageId >= 0 || row.senderId !== input.userId) return undefined;
+  // A question Rais only reacted to has its answer.
+  if (row.reaction !== undefined || row.text !== questionText(input) || !sameReply(row.reply, reply)) return undefined;
+  return { id: row.messageId, at: row.date };
+}
+
+/** `standing`: the stored question this turn takes over, when it repeats one. */
+async function runTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: Path, rank: AnswerRank, standing: { id: number; at: Date } | undefined): Promise<AnswerTurnResult> {
   const { userId, conversationId, senderName, text } = input;
   const { memory, store, clock } = deps;
   const files = input.files ?? [];
@@ -301,15 +335,15 @@ async function runTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: Path,
     if (claimed !== 'counted') return { kind: 'limit', rank };
     slot = claimed;
   }
-  const questionId = await store.allocateChatMessageId(userId);
+  const questionId = standing?.id ?? (await store.allocateChatMessageId(userId));
   input.onRow?.(questionId);
-  const askedAt = clock();
+  const askedAt = standing?.at ?? clock();
   const question = { id: questionId, at: askedAt };
-  // What a question quotes while it follows a summary page is the summary's text: the model reads it, the row never holds it.
-  const storedReply = input.reply !== undefined && input.followUp?.kind === 'summary' ? { messageId: input.reply.messageId } : input.reply;
+  const storedReply = storedReplyOf(input);
   // A follow-up's question is written only after its decision passes, so a refused or failed follow-up leaves nothing behind.
   // False when the question starts a conversation that may not be stored.
   const recordQuestion = async (): Promise<boolean> => {
+    if (standing !== undefined) return true;
     const row: ChatMessageRecord = {
       chatId: userId,
       conversationId,
@@ -319,7 +353,7 @@ async function runTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: Path,
       senderName,
       chatTitle: null,
       date: askedAt,
-      text: [...files.map(uploadMarker), ...(text === '' ? [] : [input.voice === true ? `${VOICE_MARKER} ${text}` : text])].join('\n'),
+      text: questionText(input),
       ...(storedReply === undefined ? {} : { reply: storedReply }),
       // The quote's rank is the asker's own at send time, never the client's word: history hides it from anyone below.
       ...(storedReply?.quote === undefined ? {} : { quoteRank: pathRank(path) }),
@@ -380,7 +414,7 @@ async function runTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: Path,
         });
   // A card the turn posted is stored before the turn ends, as in the chat.
   await Promise.all(stored);
-  // Access lost, or the conversation deleted, while the model worked ends the answer without a word, as the chat checks before every message, and the question row goes too.
+  // Access lost, or the conversation deleted, while the model worked ends the answer without a word, as the chat checks before every message, and the question row this turn stored goes too.
   // A follow-up is decided once here, from fresh reads only: the page first, then the asker's rank against the answer's,
   // closed by the clock-only expiry check. It has stored nothing before this point and nothing kept after it is taken back.
   // Model calls to the answering provider are inside the boundary; nothing else has left the app.
@@ -389,7 +423,7 @@ async function runTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: Path,
     if (input.start === undefined && !(await conversationStands(deps, input))) return { kind: 'refused' };
     if (!(await followUpStillHolds(deps, userId, rank, followUp)) || !(await recordQuestion())) return { kind: 'refused' };
   } else if (!(await stillAllowed(deps, userId, path)) || !(await conversationStands(deps, input))) {
-    await withdraw(deps, input, questionId);
+    if (standing === undefined) await withdraw(deps, input, questionId);
     return { kind: 'refused' };
   }
 

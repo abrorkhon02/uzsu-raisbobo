@@ -159,6 +159,17 @@ export function threadViews({ root, msgs, stage, composer, store, avatar, ctx, b
     return open(entry, { from, at });
   };
 
+  /**
+   * Opens the thread of an answer at its end for a question from the answer's own page; returns its entry. `holder` is the
+   * separate chat the answer is in. Without one a known thread keeps its own way back, a new one leads to the main chat.
+   */
+  const openFrom = (row, holder) => {
+    const known = of(row);
+    if (known === undefined) void openAnswer(row, { at: 'end', from: holder ?? store.main });
+    else void open(known, { from: holder, at: 'end' });
+    return current();
+  };
+
   /** Back to where the thread on screen was opened from, to the place the reader left there. */
   const back = () => {
     const left = current();
@@ -335,5 +346,5 @@ export function threadViews({ root, msgs, stage, composer, store, avatar, ctx, b
     return true;
   };
 
-  return { of, home, open, openAnswer, back, paint, place, lines, head, isThread, awaits, recheck };
+  return { of, home, open, openAnswer, openFrom, back, paint, place, lines, head, isThread, awaits, recheck };
 }

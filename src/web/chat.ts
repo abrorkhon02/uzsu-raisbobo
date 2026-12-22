@@ -1,5 +1,5 @@
 import { TIER_RANK, type LookupLog, type Tier } from '../access';
-import { answerTurn, drawnFrom, openFollowUp, privateTurnKey, type AnswerTurnDeps, type AnswerTurnResult, type ConversationStart, type FollowUpContext, type SlotClaim } from '../bot/answerTurn';
+import { answerTurn, drawnFrom, openFollowUp, privateTurnKey, sameReply, type AnswerTurnDeps, type AnswerTurnResult, type ConversationStart, type FollowUpContext, type SlotClaim } from '../bot/answerTurn';
 import { keepAnswer } from '../bot/keepAnswer';
 import type { AnswerDelivery } from '../bot/answerDelivery';
 import type { FileRefusal } from '../bot/attachments';
@@ -33,7 +33,9 @@ export interface ChatDeps {
 export type ChatAction = 'send' | 'history' | 'changes' | 'targets' | 'post' | 'react' | 'unload' | ConversationAction;
 
 /** The result of one chat call: a body to send, a refusal that answers the one 403 body, the details form that comes first, a request over a limit, a reader whose access could not be checked, a thread whose answer no longer opens, files or a transcript no longer waiting, files refused, or a malformed request. */
-export type ChatOutcome = { kind: 'ok'; body: unknown; count?: number } | { kind: 'partial'; count: number } | { kind: 'refused' } | { kind: 'details' } | { kind: 'limited' } | { kind: 'busy' } | { kind: 'removed' } | { kind: 'files_gone' } | { kind: 'voice_gone' } | { kind: 'file_refused'; refusal: FileRefusal } | { kind: 'bad_request' };
+/** Nothing can be decided or run now. `crowded`: the person has RUNNING_MAX turns running already. */
+export type Busy = { kind: 'busy'; crowded?: true };
+export type ChatOutcome = { kind: 'ok'; body: unknown; count?: number } | { kind: 'partial'; count: number } | { kind: 'refused' } | { kind: 'details' } | { kind: 'limited' } | Busy | { kind: 'removed' } | { kind: 'files_gone' } | { kind: 'voice_gone' } | { kind: 'file_refused'; refusal: FileRefusal } | { kind: 'bad_request' };
 
 export interface ChatApi {
   handle(action: ChatAction, userId: number, body: Record<string, unknown>): Promise<ChatOutcome>;
@@ -128,11 +130,6 @@ function parseReply(value: unknown): ChatReplyRef | undefined | null {
   const trimmed = quote.trim();
   if (trimmed.length === 0 || trimmed.length > MAX_QUOTE_CHARS || !wellFormed(trimmed)) return null;
   return { messageId, quote: trimmed };
-}
-
-/** Whether two sends name the same reply, message id and quote together. */
-function sameReply(one: ChatReplyRef | undefined, two: ChatReplyRef | undefined): boolean {
-  return one === two || (one !== undefined && two !== undefined && one.messageId === two.messageId && one.quote === two.quote);
 }
 
 /** A reply that names its message and nothing of what it says. */
@@ -332,7 +329,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     // A replay is checked at entry like a new send, before it waits on the turn it repeats.
     if (current?.sent !== undefined) return unlessRefused({ replayed: current.sent, start: current.start });
     // Before the files are held and a request slot is taken; no await comes between this and the start of the turn.
-    if (crowded(userId, runsIn)) return unlessRefused<ChatOutcome>({ kind: 'busy' });
+    if (crowded(userId, runsIn)) return unlessRefused<ChatOutcome>({ kind: 'busy', crowded: true });
     const held = waiting.hold(userId, waitsIn, fileIds);
     if (held === null) return unlessRefused<ChatOutcome>({ kind: 'files_gone' });
     if (!voice) return { text: typed, claim: current?.claim ?? { counted: false }, held };
@@ -742,7 +739,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
   /** `sentFor`, refused as busy while no turn could run there: hearing a recording takes the request slot of its send. */
   const spokenFor = (userId: number, value: unknown) => {
     const { id, closed } = sentFor(userId, value);
-    return { id, closed: async () => (await closed()) ?? (crowded(userId, id) ? { kind: 'busy' as const } : null) };
+    return { id, closed: async () => (await closed()) ?? (crowded(userId, id) ? { kind: 'busy' as const, crowded: true as const } : null) };
   };
 
   return {
