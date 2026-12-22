@@ -230,7 +230,6 @@ export function createApp(options: AppOptions): App {
     });
   const access = new Access({ api: bot.api, people: options.people, register, clock, logger });
   // The one authority over who receives answer content; every answer path is handed this instance.
-  const delivery = new AnswerDelivery({ api: bot.api, access, store: options.store, clock, logger, sleep: options.sleep ?? realSleep });
   const memory = new ChatMemory({
     store: options.store,
     access,
@@ -239,6 +238,7 @@ export function createApp(options: AppOptions): App {
     people: options.people,
     ...(options.door === undefined ? {} : { doorChatId: options.door.memberChatId }),
   });
+  const delivery = new AnswerDelivery({ api: bot.api, access, reads: memory, store: options.store, clock, logger, sleep: options.sleep ?? realSleep });
   // Our own chats for the link rule: every configured chat id and the configured t.me links.
   const linkTargets = telegramTargets(
     [options.groupChatId, ...register.groups.map((group) => group.chatId), ...(options.door ? [options.door.memberChatId] : [])],

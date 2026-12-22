@@ -334,6 +334,20 @@ describe('album details', () => {
     expect(h.tg.textsTo(TG.amina.id)).toEqual(['Both read.']);
   });
 
+  it('refuses an album of the asker\'s own PDFs that together have 31 pages, with no model call', async () => {
+    const h = await withFiles(0);
+    const chat = privateChat(TG.amina);
+    for (const [id, pages] of [['d1', 16], ['d2', 15]] as const) {
+      const file = Buffer.from(`%PDF-1.4\n/Type /Pages\n${'/Type /Page\n'.repeat(pages)}%%EOF`, 'latin1');
+      h.tg.addFile(id, file);
+      await h.deliver(dated(h, documentMessage(TG.amina, chat, { id, name: `${id}.pdf`, mime: 'application/pdf', size: file.length }, 'read', { media_group_id: 'album-1' })));
+    }
+    await vi.advanceTimersByTimeAsync(1500);
+    await h.app.idle();
+    expect(h.model.requests).toHaveLength(0);
+    expect(h.tg.textsTo(TG.amina.id)).toEqual(['📄 That PDF has more than 30 pages. I read up to 30.']);
+  });
+
   it('refuses an album of files with no declared size whose downloads together total 20 MiB + 1, with its own line and no model call', async () => {
     const h = await withFiles(0);
     const chat = privateChat(TG.amina);

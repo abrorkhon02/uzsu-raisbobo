@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { Prisma, type PrismaClient } from '@prisma/client';
 import type { MailWatchState } from '../mail/types';
+import { FILE_MARKER_PATTERN } from '../memory/constants';
 import type { BatchResult } from '../services/batchPages';
 import { profileName, profileUsername } from '../membership/profile';
 import { normalizeName } from '../people';
@@ -898,10 +899,11 @@ export class PrismaStore extends PrismaReminderStore implements Store {
     const rank = query.includeOfficerRows === false ? Prisma.sql`AND ("answer_rank" IS DISTINCT FROM 'officer')` : Prisma.empty;
     const senders =
       query.senderIds === undefined ? Prisma.empty : Prisma.sql`AND "text" <> '' AND "sender_id" = ANY(${query.senderIds.map((id) => BigInt(id))}::bigint[])`;
-    const text = query.senderIds === undefined ? textCondition(query.terms, query.match) : Prisma.empty;
+    const text = query.senderIds === undefined && !(query.filesOnly === true && query.terms.length === 0) ? textCondition(query.terms, query.match) : Prisma.empty;
+    const files = query.filesOnly === true ? Prisma.sql`AND "reply_to" IS NULL AND "text" ~ ${FILE_MARKER_PATTERN}` : Prisma.empty;
     const rows = await this.prisma.$queryRaw<(ChatMessageRow & { bot: boolean })[]>`
       SELECT ${CHAT_MESSAGE_COLUMNS}, ("reply_to" IS NOT NULL) AS "bot" FROM "chat_messages"
-      WHERE "chat_id" = ANY(${chatIds}::bigint[]) AND "sent_at" >= ${query.since} ${until} ${tier} ${rank} ${senders} ${text}
+      WHERE "chat_id" = ANY(${chatIds}::bigint[]) AND "sent_at" >= ${query.since} ${until} ${tier} ${rank} ${senders} ${text} ${files}
         AND ("reply_to" IS NULL OR EXISTS (
           SELECT 1 FROM "chat_messages" q WHERE q."chat_id" = "chat_messages"."chat_id" AND q."message_id" = "chat_messages"."reply_to"))
       ORDER BY "sent_at" DESC, "message_id" DESC
@@ -1545,13 +1547,14 @@ export class PrismaStore extends PrismaReminderStore implements Store {
 
   async createAnswerPage(page: AnswerPage): Promise<void> {
     await this.prisma.$executeRaw`
-      INSERT INTO "answer_pages" ("id", "chat_id", "asker_id", "thread_id", "required_tier", "posted", "question", "markdown", "created_at")
-      VALUES (${page.id}, ${BigInt(page.chatId)}, ${BigInt(page.askerId)}, ${page.threadId}, ${page.requiredTier}, ${page.posted}, ${page.question}, ${page.markdown}, ${page.createdAt})`;
+      INSERT INTO "answer_pages" ("id", "chat_id", "asker_id", "thread_id", "required_tier", "posted", "question", "markdown", "created_at", "source_chat_ids")
+      VALUES (${page.id}, ${BigInt(page.chatId)}, ${BigInt(page.askerId)}, ${page.threadId}, ${page.requiredTier}, ${page.posted}, ${page.question}, ${page.markdown}, ${page.createdAt},
+        ${page.sourceChatIds === undefined ? null : page.sourceChatIds.map((id) => BigInt(id))}::bigint[])`;
   }
 
   async getAnswerPage(id: string): Promise<AnswerPage | null> {
     const rows = await this.prisma.$queryRaw<AnswerPageRow[]>`
-      SELECT "id", "chat_id", "asker_id", "thread_id", "required_tier", "posted", "question", "markdown", "created_at" FROM "answer_pages" WHERE "id" = ${id}`;
+      SELECT "id", "chat_id", "asker_id", "thread_id", "required_tier", "posted", "question", "markdown", "created_at", "source_chat_ids" FROM "answer_pages" WHERE "id" = ${id}`;
     const row = rows[0];
     if (row === undefined) return null;
     return {
@@ -1564,6 +1567,7 @@ export class PrismaStore extends PrismaReminderStore implements Store {
       question: row.question,
       markdown: row.markdown,
       createdAt: row.created_at,
+      ...(row.source_chat_ids === null || row.source_chat_ids.length === 0 ? {} : { sourceChatIds: row.source_chat_ids.map(Number) }),
     };
   }
 
@@ -2179,6 +2183,7 @@ interface AnswerPageRow {
   question: string;
   markdown: string;
   created_at: Date;
+  source_chat_ids: bigint[] | null;
 }
 
 interface LinkRequestRow {

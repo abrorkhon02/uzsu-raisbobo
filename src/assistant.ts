@@ -430,11 +430,28 @@ export class Assistant {
   }
 
   /** The model loop shared by both tiers; the turn sets the limits, the prompt, the tools and the access rule. */
-  private async converse(offered: Turn): Promise<Reply | null> {
+  private async converse(asked: Turn): Promise<Reply | null> {
+    const chatFiles = asked.context.turn?.chatFiles;
+    // Set when the asker may no longer read a chat whose file is in the turn; checked wherever their standing is.
+    let sourceLost = false;
+    const offered: Turn = {
+      ...asked,
+      // A file opened mid-turn joins this list.
+      files: [...asked.files],
+      stillServed: async () => {
+        if (!(await asked.stillServed())) return false;
+        sourceLost = chatFiles !== undefined && !(await chatFiles.stillReadable());
+        return !sourceLost;
+      },
+    };
     // A follow-up's tool list is narrowed once, here, so what the model is offered and what dispatch honours are one list.
     const turn = offered.context.turn?.followUpContext === undefined ? offered : { ...offered, tools: offered.tools.filter((tool) => isToolName(tool.name) && FOLLOW_UP_TOOLS.has(tool.name)) };
     const { clock, logger } = this.options;
-    const [context, rosters] = await Promise.all([this.contextBlocks(turn), this.rosters(turn)]);
+    const lost = (): Reply | null => {
+      logger.info({ event: 'access_lost' }, 'access lost while answering');
+      return sourceLost ? { kind: 'fixed', text: this.fixed('chatFileNoAccess'), record: false } : null;
+    };
+    const [context, rosters, recentFiles] = await Promise.all([this.contextBlocks(turn), this.rosters(turn), chatFiles?.listing() ?? null]);
     const historyCalls = { count: 0 };
     const messages: Anthropic.MessageParam[] = [
       {
@@ -446,6 +463,7 @@ export class Assistant {
           ...(turn.context.turn?.statusContext === undefined ? [] : [{ type: 'text' as const, text: turn.context.turn.statusContext }]),
           ...(turn.context.turn?.followUpContext === undefined ? [] : [{ type: 'text' as const, text: turn.context.turn.followUpContext }]),
           ...(rosters.length === 0 ? [] : [{ type: 'text' as const, text: `${ROSTER_BLOCK}\n${rosters.join('\n')}` }]),
+          ...(recentFiles === null ? [] : [{ type: 'text' as const, text: recentFiles }]),
           ...(turn.reactions === true ? [{ type: 'text' as const, text: REACTION_RULE }] : []),
           { type: 'text', text: turn.messageLabel },
           ...turn.files.map(fileBlock),
@@ -472,11 +490,9 @@ export class Assistant {
     let rounds = 0;
     let failedTools = 0;
     let freeGuardRoundUsed = false;
+    let freeOpenRoundUsed = false;
     for (;;) {
-      if (!(await turn.stillServed())) {
-        logger.info({ event: 'access_lost' }, 'access lost while answering');
-        return null;
-      }
+      if (!(await turn.stillServed())) return lost();
       // Usage of this pool that could not be stored blocks further calls until it is written.
       if (!(await this.spend.flush(turn.pool))) return finish(this.fixed('failed'), false);
       const { tools, held } = await this.offeredTools(turn, search);
@@ -558,17 +574,16 @@ export class Assistant {
           if (calls.length > 0) {
             const refusedLinear = this.refusedLinearWrites(calls, turn);
             const freeRound = refusedLinear.size > 0 && !freeGuardRoundUsed;
+            // A member's round that opens a file is not counted, once per turn; past the last round it is let through to try.
+            const mayOpen = !freeRound && !freeOpenRoundUsed && turn.context.tier === 'member' && calls.slice(0, turn.maxCallsPerRound).some((call) => call.name === 'open_chat_file');
+            const pastLast = rounds >= turn.maxRounds;
             if (freeRound) freeGuardRoundUsed = true;
-            else {
-              if (rounds >= turn.maxRounds) return finish(this.tooManySteps(turn.maxRounds), false);
-              rounds += 1;
-            }
+            else if (pastLast && !mayOpen) return finish(this.tooManySteps(turn.maxRounds), false);
+            else rounds += 1;
             const guardRefusalCounts = turn.context.turn?.cards?.linearPosted === true;
+            const held = turn.files.length;
             const results = await this.runTools(calls, turn, sources, historyCalls, searchedInTurn, refusedLinear, turnUrls);
-            if (results === null) {
-              logger.info({ event: 'access_lost' }, 'access lost while answering');
-              return null;
-            }
+            if (results === null) return lost();
             if (!Array.isArray(results)) {
               if ('summary' in results) return results.summary;
               if ('final' in results) return finish(results.final, false, results.record);
@@ -576,9 +591,13 @@ export class Assistant {
               // The code answer goes out like any answer, with no sources and no link the turn vouched for, and under its output guard.
               return { kind: 'model', text: results.code, sources: [], turnUrls: new Set<string>(), code: true, ...(results.fixed ? { fixed: true as const } : {}) };
             }
+            if (mayOpen && (pastLast || turn.files.length > held)) {
+              freeOpenRoundUsed = true;
+              rounds -= 1;
+            }
             failedTools += results.filter((result, index) => result.is_error === true && (!refusedLinear.has(index) || guardRefusalCounts)).length;
             messages.push({ role: 'assistant', content: response.content });
-            messages.push({ role: 'user', content: results });
+            messages.push({ role: 'user', content: [...results, ...turn.files.slice(held).map(fileBlock)] });
             continue;
           }
           break;
@@ -741,14 +760,15 @@ export class Assistant {
   ): Promise<Anthropic.ToolResultBlockParam[] | { final: string; record?: false } | { summary: SummaryReply } | { code: string; fixed?: true } | null> {
     const results: Anthropic.ToolResultBlockParam[] = [];
     const fileTurn: FileTurn = !searched && turn.context.turn?.onlyRepliedFiles === true ? 'replied' : 'other';
-    const toolContext = turn.files.length === 0 && !searched ? turn.context : { ...turn.context, fileTurn };
+    // Read per call: a file opened by one call limits the calls after it.
+    const toolContext = (): ToolContext => (turn.files.length === 0 && !searched ? turn.context : { ...turn.context, fileTurn, files: turn.files });
     const askedCode = new Map<number, ToolOutcome>();
     for (const [index, call] of calls.entries()) {
       // The round's cap admits calls by position first; an ask_code past it gets the limit notice below like any call.
       if (call.name !== 'ask_code' || (turn.maxCallsPerRound !== undefined && index >= turn.maxCallsPerRound)) continue;
       if (!(await turn.stillServed())) return null;
       turn.live.step(call.name);
-      const outcome = await this.options.tools.run(call.name, call.input, toolContext);
+      const outcome = await this.options.tools.run(call.name, call.input, toolContext());
       if (outcome === null) return null;
       if (outcome.codeAnswer !== undefined) return { code: outcome.codeAnswer, ...(outcome.codeFixed ? { fixed: true as const } : {}) };
       askedCode.set(index, outcome);
@@ -784,10 +804,11 @@ export class Assistant {
           ? await this.askHistory(call.input, turn, historyCalls)
           : call.name === 'summarize_chat' && summaryOffered
             ? await this.askSummary(call.input, turn)
-            : await this.options.tools.run(call.name, call.input, toolContext);
+            : await this.options.tools.run(call.name, call.input, toolContext());
       if (outcome === null) return null;
       if ('summary' in outcome) return { summary: outcome.summary };
       if (outcome.fixedReply !== undefined) return { final: outcome.fixedReply, record: false };
+      if (outcome.file !== undefined) turn.files.push(outcome.file);
       if (!outcome.isError) sources.note(call.name, outcome.content, call.input);
       // Only the structured addresses a tool opted in; never anything read from its text.
       if (!outcome.isError) for (const url of outcome.links ?? []) addTurnUrl(turnUrls, url);

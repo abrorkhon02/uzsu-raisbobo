@@ -143,8 +143,10 @@ person gets no tier.
   model call's tool dispatch like the other tiers (`officerIn`).
 - Model and limits: an officer runs the member path, on `claude-haiku-5-5` at
   effort `low` with the member `maxAnswerTokens`, the member daily request
-  cap and the member monthly pool, at most 2 tool rounds and 3 tool calls per
-  round. Web search is not offered to an officer.
+  cap and the member monthly pool, at most 2 tool rounds (plus one free round when a
+  file is opened, up to 4 model calls, or 5 when a refused Linear write also gets its
+  free round) and 3 tool calls per round. Web search is not
+  offered to an officer.
 - Tools: the member knowledge, memory, reminder, Google file, code question (when configured) and meeting tools
   (not `whats_new`), plus the Linear read tools, the Linear write tools and
   the status round tools only when the person's register entry carries a
@@ -368,9 +370,10 @@ bursts alike.
   A follow-up runs as an ordinary turn, and its answer is always sent, when it
   carries a forward, a recording or file that is not the asker's own, a reply or
   quote of anyone other than the asker or Rais, a quote from another chat, a
-  status reply, or when the earlier exchange itself was not trusted. Earlier chat
-  history and tool results are not checked, so at worst one follow-up goes
-  unanswered. A follow-up that replies to a message is its own turn and is never
+  status reply, or when the earlier exchange itself was not trusted. An exchange in
+  which a tool opened a file (`open_chat_file`, `read_google_file`) is not trusted.
+  Earlier chat history and other tool results are not checked, so at worst one
+  follow-up goes unanswered. A follow-up that replies to a message is its own turn and is never
   merged with the follow-ups around it; an ordinary turn that arrives while
   follow-ups wait runs after them, and later follow-ups wait behind it. At most 20 follow-ups wait
   behind one running turn (the oldest are let go), the kept exchange holds the
@@ -854,8 +857,12 @@ access rule), `src/summaries/chatSummaries.ts` (target, roles, material) and
 - At most 6 tool rounds per user message; past that, one fixed line.
 - Member calls (the member tier): always `claude-haiku-5-5` at effort `low`,
   never the strong model. `max_tokens` is the register's `maxAnswerTokens`
-  (default 600, at most 600). At most 2 tool rounds, so up to 3 model calls for
-  one counted request. The member fact sheet is `config/knowledge.members.md`; it is read only
+  (default 600, at most 600). At most 2 tool rounds, plus one free round when a
+  file is opened, so up to 4 model calls for one counted request. Once per turn, a
+  round with an `open_chat_file` call that attaches a file is not counted. An open that
+  attaches no file (a ref no search returned, a file already attached) counts like any
+  other round; asked for after the last round, it still runs, once, and is not counted.
+  An open refused with a fixed line ends the turn. The member fact sheet is `config/knowledge.members.md`; it is read only
   with the access register (the member tier needs it), so without the register
   an invalid or oversized sheet does not stop the start. A daily cap per Telegram id (`dailyRequests`, default 200, 1 to 200) is taken
   before the first call. The daily cap is a fairness limit; the USD 50 monthly pool stays the spend ceiling. The member system prompt (`MEMBER_PROMPT`) tells
@@ -878,7 +885,10 @@ access rule), `src/summaries/chatSummaries.ts` (target, roles, material) and
   uncached, with the fact sheet left out (a deployment's sheet adds its size to
   every call). Each tool result is estimated at 2,000 tokens. Call 1: 800 input,
   400 output. Call 2: 800 + 100 (the tool request) + 2,000 = 2,900 input, 400
-  output. Call 3: 2,900 + 100 + 2,000 = 5,000 input, 400 output. Total 8,700
+  output. Call 3: 2,900 + 100 + 2,000 = 5,000 input, 400 output. A turn that opens
+  a file can make a fourth call (estimate): 5,000 + 100 + 2,000 = 7,100 input, 400
+  output, USD 0.00091 more, before the file itself, which later calls of the turn also
+  carry (bounds under "Photos, PDFs and other files"). The scenario below counts 3 calls. Total 8,700
   input and 1,200 output tokens, which at the Haiku 5.5 prices (USD 0.10 and
   0.50 per million tokens) is 0.00087 + 0.00060 = USD 0.00147 a request, and
   about USD 121.3 a month (82,500 x 0.00147), so the member pool (USD 50) is
@@ -1333,6 +1343,30 @@ Any other document that is no video is read into text by `readFileText` (`src/fi
 - A turn that carries a file (its own or a replied-to one) refuses `set_reminder`, `cancel_reminder` and `forget_message` at tool dispatch; the model is told to ask for that change in a plain text message. One exception: when every file of the turn is in the message it replies to (not one the sender forwarded), `forget_message` is allowed, so "forget this" works on a document. Read tools and card tools stay available, because the asker presses the card.
 - The spend guard prices an image at a fixed 6,000-token bound and a PDF at 6,000 tokens a page (100 pages when unknown), not by base64 size, and a file read into text at one token a character, which is above what ordinary text takes but is no bound for every script.
 - Cost estimate (Anthropic docs, approximate): an image is about width x height / 750 tokens, at most roughly 1,600 after scaling; a PDF page is about 1,500 to 3,000 text tokens plus about 1,600 for its image. At Sonnet 5.5 input of $2 per million tokens one image is about $0.003 and one 20-page PDF about $0.06 to $0.18; at Haiku 5.5 ($0.10) a 5-page PDF is under $0.002.
+
+## Files posted in a group
+
+A person asks Rais, in their private chat on Telegram, about a file posted in a group. Rais finds the message with `search_chat_memory` (`files_only` lists only messages that carry a file; a result marked `file: true` can be opened) and opens it with `open_chat_file` (input `ref`). The message is forwarded silently to the person and read by the same path as a file they forward themselves: same types, sizes, page limits, reader worker, spending limits, data framing and limits on write actions from the moment the file is opened. Code: `src/bot/chatFiles.ts`. `summarize_chat` covers the conversation only, never a file.
+
+- A ref is accepted only when a chat search of this turn returned it, or when it is in the list of recent files, and the stored row carries a file marker. When several files match, the prompt tells the model to open none and ask which one. Of an album only the named message is opened.
+- Access is the discussion memory rule (`src/memory/memoryAccess.ts`) on fresh evidence: before the forward, before every later use of the file, before every model call of the turn and before every part of the answer is delivered. A chat excluded from memory is refused. A refusal is one fixed line that says nothing about the file.
+- Group and web chat: nothing is forwarded, Rais says that this works in the private chat.
+- A file that cannot be had gets one fixed line and no summary: message deleted, forwarding forbidden, Rais no longer in the group, Telegram failure (a forward is never repeated after a 429), over the size or page limit, unreadable type.
+- Recent files: per private conversation up to 5 files (opened from a group, or sent or forwarded by the person) stay in process memory for one hour, for at most 500 conversations. A later message uses them without a reply and without a second forward.
+- A page made from such an answer stores the source chat (`answer_pages.source_chat_ids`, additive and nullable) and opens only for a reader who may read that chat, including the page of a follow-up and a page made by Post to chat. Posting such a page needs the same access.
+- A follow-up typed while an answer is made from a file that `open_chat_file` or `read_google_file` brought in is an ordinary turn: it is not framed against that answer, and its own answer is always sent.
+- Logs carry ids, kind, size and outcome, never a name, caption or content.
+
+Limits:
+
+- The person's own answer stays in their private chat memory, so they can still read and recall it after losing access to the group.
+- A short answer (no page) keeps no source chat. Post to chat shows it to the target group on the person's own choice; the rank rule still applies.
+- Posting a page shows its summary to the whole target group, including members who cannot read the source chat; the full page stays closed to them.
+- A copy of the file that the person forwards to Rais again counts as their own file, with no source chat.
+- A later ordinary turn sees Rais's earlier answer in the recent messages of the private chat, also when it was drawn from a group's file, as it does after a forwarded file.
+- Web search stays offered after a group's file is opened, as it is with a forwarded file.
+- After a rollback to code without this feature, pages made from group files open without the check of the source chat.
+- A reply to the copy Rais forwarded is answered only while the file is in the recent list. After one hour or a restart the source chat of the copy is not known, the forward origin does not reliably name it, and Rais asks to find the file again. This applies to any message a bot forwarded into the private chat.
 
 ## Code questions
 

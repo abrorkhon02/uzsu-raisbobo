@@ -64,3 +64,23 @@ describe('posted pages', () => {
     expect((await store.getAnswerPageTombstone(KEPT_ID))?.posted).toBe(false);
   });
 });
+
+describe('the chats a page was drawn from', () => {
+  it('come back with the page, and a page stored without any names none', async () => {
+    await store.createAnswerPage(page(GONE_ID, { sourceChatIds: [-1001000000777, -1009876543210] }));
+    await store.createAnswerPage(page(KEPT_ID));
+
+    expect((await store.getAnswerPage(GONE_ID))?.sourceChatIds).toEqual([-1001000000777, -1009876543210]);
+    expect(await store.getAnswerPage(KEPT_ID)).toEqual(page(KEPT_ID));
+  });
+
+  it('are empty in the column for a page of code from before it', async () => {
+    await prisma.$executeRaw`
+      INSERT INTO "answer_pages" ("id", "chat_id", "asker_id", "required_tier", "question", "markdown")
+      VALUES (${KEPT_ID}, 7001, 7001, 'exec', 'Where is the ladder?', 'The cellar')`;
+
+    const old = await store.getAnswerPage(KEPT_ID);
+    expect(old?.markdown).toBe('The cellar');
+    expect(old?.sourceChatIds).toBeUndefined();
+  });
+});

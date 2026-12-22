@@ -198,7 +198,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
 
   /** The page a follow-up names, while it exists, has not expired and the user may open it; null otherwise. */
   const openPage = async (userId: number, pageId: string): Promise<AnswerPage | null> => {
-    const opening = await openAnswerPage(answer.store, answer.access, userId, pageId, now);
+    const opening = await openAnswerPage(answer.store, answer.access, userId, pageId, now, answer.memory);
     return opening.kind === 'open' ? opening.page : null;
   };
 
@@ -273,7 +273,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     if (pageId !== undefined) {
       const page = await openPage(userId, pageId);
       if (page === null) return { kind: 'refused' };
-      followUp = { question: page.question, markdown: page.markdown, requiredTier: page.requiredTier, stillOpen: async () => (await openPage(userId, pageId)) !== null, expired: () => pageExpired(page.createdAt, now()) };
+      followUp = { question: page.question, markdown: page.markdown, requiredTier: page.requiredTier, ...(page.sourceChatIds === undefined ? {} : { sourceChatIds: page.sourceChatIds }), stillOpen: async () => (await openPage(userId, pageId)) !== null, expired: () => pageExpired(page.createdAt, now()) };
     }
     const key = `${userId}:${clientId}`;
     const at = now().getTime();
@@ -487,6 +487,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
       page = await store.getAnswerPage(row.pageId);
       if (page === null || page.chatId !== userId || page.askerId !== userId || pageExpired(page.createdAt, now())) return { kind: 'refused' };
       if (TIER_RANK[page.requiredTier] > TIER_RANK[rank]) rank = page.requiredTier;
+      if (!(await answer.memory.readsAll(userId, rank, page.sourceChatIds ?? []))) return { kind: 'refused' };
     }
     /** Whether a poster holding `kind` may post this answer into the target group. */
     const fits = (kind: Tier['kind']): boolean => kind !== 'none' && holds(kind, rank) && target.kind === (rank !== 'member' || kind !== 'member' ? 'exec' : 'members');
@@ -515,6 +516,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
                 threadId: null,
                 posted: true,
                 question: page.question,
+                ...(page.sourceChatIds === undefined ? {} : { sourceChatIds: page.sourceChatIds }),
                 link: (id) => pageLink({ origin: pages.origin, shortName: pages.shortName, botUsername, id, isPrivate: false }),
               }
             : null,
@@ -524,7 +526,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     // The delivery deletes the group page only when the message carrying its button is known not to have gone out; a send
     // with an unknown outcome keeps it until the 30-day purge.
     const result = await deps.delivery.deliver({
-      audience: { kind: 'post', posterId: userId, targetId: target.chatId, rank, sourceCreatedAt: page?.createdAt ?? null },
+      audience: { kind: 'post', posterId: userId, targetId: target.chatId, rank, sourceCreatedAt: page?.createdAt ?? null, ...(page?.sourceChatIds === undefined ? {} : { sourceChats: page.sourceChatIds }) },
       payload: {
         kind: 'answer',
         tier: answerTier,

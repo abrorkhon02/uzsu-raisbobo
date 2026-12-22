@@ -33,6 +33,8 @@ export interface KeepPage {
   /** True only for the page Post to chat makes: it opens for the target group, not only its asker. */
   posted: boolean;
   question: string;
+  /** The chats whose files the answer was drawn from: the page opens only while its reader may read them all. */
+  sourceChatIds?: readonly number[];
   /** The button for a page id, or null when none can be made, which stores no page. Absent: the page needs no button (the web chat). */
   link?: (id: string) => PageButton | null;
 }
@@ -111,6 +113,7 @@ async function storePage(deps: KeepDeps, page: KeepPage, tier: AnswerTier, rank:
       posted: page.posted,
       question: truncate(page.question, PAGE_QUESTION_CHARS),
       markdown: `${full.summary}\n\n${full.details}`,
+      ...(page.sourceChatIds === undefined || page.sourceChatIds.length === 0 ? {} : { sourceChatIds: page.sourceChatIds }),
       createdAt: deps.clock(),
     });
   } catch (error) {

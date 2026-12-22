@@ -6,8 +6,8 @@ import { MAX_MESSAGE_CHARS, type Assistant, type Reply, type SummaryReply } from
 import { sendBrief } from '../brief/send';
 import type { BriefProvider } from '../brief/types';
 import { berlinDate, type Clock } from '../clock';
-import { assistantHelp, line, pdfTooLongLine, whatsNewPageFor } from '../copy';
-import { FILE_QUESTION, fitTexts, MAX_PDF_PAGES, MAX_TURN_BYTES, type AttachedFile } from '../model/files';
+import { assistantHelp, line, whatsNewPageFor } from '../copy';
+import { FILE_QUESTION, MAX_TURN_BYTES, type AttachedFile } from '../model/files';
 import { CODE_WITHHELD_NOTICE, withholdAnswer } from '../code/agent';
 import { sendHtmlPart } from '../format/deliver';
 import { askerLinkSet, withBotUsername, type LinkPolicy, type TelegramTargets } from '../format/links';
@@ -34,7 +34,9 @@ import type { GroupAnswers } from './answers';
 import { askAssistant, SILENT_STATUS } from './answerTurn';
 import type { AnswerDelivery, DeliveryPlacement, DeliveryRequest, DeliveryResult, OriginAudience, PrivateAudience } from './answerDelivery';
 import { keepAnswer, type KeepDeps, type KeepRow } from './keepAnswer';
-import { candidateOf, carriesFile, cutNotes, declaredBytes, isStill, leftOutLine, precheck, prepareFile, prepareStill, requestCandidate, stillNote, totalBytesRefusal, VOICE_MARKER, memoryText, forwardLabel, isForwarded, isUploadedVideo, type Candidate, type FileFetcher } from './attachments';
+import { ChatFiles, type ChatTurnFiles } from './chatFiles';
+import { fitLoaded, fitTurn, type TurnLimit } from './fitFiles';
+import { candidateOf, isForwardedCopy, carriesFile, cutNotes, declaredBytes, isStill, leftOutLine, precheck, prepareFile, prepareStill, requestCandidate, stillNote, totalBytesRefusal, VOICE_MARKER, memoryText, forwardLabel, isForwarded, isUploadedVideo, type Candidate, type FileFetcher } from './attachments';
 import { carriesVoice, hearVoice, memberVoiceGate, requestVoice, voiceOf, type VoiceCandidate, type VoiceGate } from './voice';
 import { BURST_MAX_FILES, BurstCollector, type Burst, type BurstPart } from './bursts';
 import type { BotContext } from './context';
@@ -235,6 +237,8 @@ export function messageComposer(options: MessageHandlerOptions): { composer: Com
   const bursts = new BurstCollector({ background: options.background, flush: (burst) => answerBurst(burst), now: () => options.clock().getTime(), busy: (key) => options.lock.busy(key) });
   /** The last answered exchange of each conversation, for a follow-up that arrives while the next turn runs. */
   const exchanges = new Map<string, Exchange>();
+  /** The files of each private conversation that can be opened again. */
+  const chatFiles = new ChatFiles(options);
   /** The follow-up turn of each conversation that waits for the running turn, and takes the follow-ups that pile up behind it. */
   const queued = new Map<string, QueuedFollowUp>();
   composer.on('message', async (ctx) => {
@@ -378,7 +382,9 @@ export function messageComposer(options: MessageHandlerOptions): { composer: Com
     const asker = { id: from.id, tier: execPath ? ('exec' as const) : ('member' as const), rank: execPath ? ('exec' as const) : tier.kind === 'officer' ? ('officer' as const) : ('member' as const) };
     // The turn ends only once its own question, every answer and every card it posted are stored.
     const stored = [messageRecorded(ctx), ...launch.alsoStored];
-    const facts = { ...turnFacts(message), ...(launch.siblingIds.length > 0 ? { siblingIds: launch.siblingIds } : {}), stored, cards: { posted: 0 }, pings: newTurnPings(), inviteEligible: launch.inviteEligible };
+    const facts: TurnFacts = { ...turnFacts(message), ...(launch.siblingIds.length > 0 ? { siblingIds: launch.siblingIds } : {}), stored, cards: { posted: 0 }, pings: newTurnPings(), inviteEligible: launch.inviteEligible };
+    const files = isPrivate ? chatFiles.turn({ api: ctx.api, key, personId: from.id, rank: asker.rank }, candidates) : undefined;
+    if (files !== undefined) facts.chatFiles = files;
     const replied = message.reply_to_message;
     // The asker's words, what they forwarded and what they replied to; a reply to Rais itself holds no link a person gave.
     noteMeetLinks(facts, [text, ...forwarded, ...(replied === undefined || replied.from?.id === ctx.me.id ? [] : [replied.text ?? replied.caption ?? ''])]);
@@ -399,6 +405,7 @@ export function messageComposer(options: MessageHandlerOptions): { composer: Com
       facts,
       stored,
       candidates,
+      files,
       voices,
       forwarded,
       followUp: launch.followUp,
@@ -437,6 +444,8 @@ export function messageComposer(options: MessageHandlerOptions): { composer: Com
     return withStoredAnswers(turn, async () => {
       const fixed = fixedCommand(turn, person);
       if (fixed !== null) return htmlSender(turn)(await fixed());
+      const refusedCopy = await refusedCopyLine(turn);
+      if (refusedCopy !== null) return sender(turn, false)(refusedCopy);
       // The details form comes before any download, transcription, quota or model call. What is held runs again in the
       // order written, as ordinary turns admitted afresh.
       const admitted = await options.details.admit<Launch>({
@@ -742,7 +751,7 @@ interface Exchange {
   question: string;
   answer: string;
   at: number;
-  /** Everything the model saw in the turn was typed by the asker or written by the bot. */
+  /** Everything the model saw in the turn was typed by the asker or written by the bot: no forward, and no file a tool opened. */
   trusted: boolean;
   /** The rank the answer was given under; a follow-up at a lower rank never sees it. */
   rank: AnswerRank;
@@ -778,6 +787,8 @@ interface Turn {
   stored: Promise<void>[];
   /** The files the question carries or replies to, before they are downloaded; one for a single message, several for an album. */
   candidates: Candidate[];
+  /** The files the turn may open besides; undefined in a group. */
+  files: ChatTurnFiles | undefined;
   /** The recordings the question carries or replies to, before they are downloaded. */
   voices: VoiceItem[];
   /** The forwarded texts of the burst, labelled as data. */
@@ -792,6 +803,16 @@ interface Turn {
   answered: string[];
   /** The status ask reply context of the turn, read when the turn is answered; null when it does not reply to an ask. */
   statusReply: (audience: () => Promise<StatusAudience>) => Promise<StatusReply>;
+}
+
+/** The line that refuses a turn replying to a forwarded copy of a chat's file the asker may not read now, or null. */
+async function refusedCopyLine(turn: Turn): Promise<string | null> {
+  if (turn.files === undefined) return null;
+  const replied = turn.ctx.message?.reply_to_message;
+  return turn.files.admitCopies([
+    ...(replied !== undefined && isForwardedCopy(replied) ? [replied.message_id] : []),
+    ...turn.candidates.flatMap(({ origin }) => (origin?.copy === true ? [origin.messageId] : [])),
+  ]);
 }
 
 /** Resolves a reply to a status ask, or to a later Rais message in its topic, into the turn's status context. */
@@ -910,6 +931,12 @@ function audienceOf(turn: Turn): PrivateAudience | OriginAudience {
   return turn.isPrivate ? { kind: 'private', userId: asker.id, rank: asker.rank } : { kind: 'origin', askerId: asker.id, chatId: chat.id, rank: asker.rank };
 }
 
+/** The chats whose files the turn holds, for what is kept or shown of its answer. */
+function sourced(turn: Turn): { sourceChats?: readonly number[] } {
+  const chats = turn.files?.sourceChats() ?? [];
+  return chats.length === 0 ? {} : { sourceChats: chats };
+}
+
 function placementOf(turn: Turn): DeliveryPlacement {
   const { threadId, replyTo } = turn.placement;
   return { ...(threadId === undefined ? {} : { threadId }), ...(replyTo === undefined ? {} : { replyTo }) };
@@ -1015,13 +1042,14 @@ function replySender(turn: Turn, tier: 'exec' | 'member'): (reply: Reply | null)
               threadId: placement.threadId ?? null,
               posted: false,
               question: turn.text,
+              sourceChatIds: turn.files?.sourceChats() ?? [],
               link: (id) => pageLink({ origin: pages.origin, shortName: pages.shortName, botUsername: ctx.me.username, id, isPrivate: turn.isPrivate }),
             }
           : null,
       row: keepRow(turn),
     });
     const result = await options.delivery.deliver({
-      audience: audienceOf(turn),
+      audience: { ...audienceOf(turn), ...sourced(turn) },
       payload: {
         kind: 'answer',
         text: reply.text,
@@ -1044,6 +1072,8 @@ function replySender(turn: Turn, tier: 'exec' | 'member'): (reply: Reply | null)
       turn.answered.push(text);
     }
     rethrow(result);
+    // Access to a file's chat ended while the answer was made: the asker hears that, and nothing of the file.
+    if (result.state === 'refused' && sourced(turn).sourceChats !== undefined) await sender(turn, false)(line('chatFileNoAccess', options.pick));
     // A fixed line of a code question, or a withheld code answer, is not the model's answer.
     return result.state === 'complete' && reply.fixed !== true && !(reply.code === true && withholdAnswer(reply.text));
   };
@@ -1212,9 +1242,9 @@ async function readFiles(turn: Turn, tier: 'exec' | 'member'): Promise<{ files: 
   }
   // Over the turn's limit, replied-to or forwarded files are dropped first, in arrival order, until the rest fits.
   // Drops over the total size, then over the page total.
-  const overLimit = [0, 0];
-  const countDrop = (limit: number): void => void (overLimit[limit]! += 1);
-  const kept = fitTurn(usable, (candidate) => [declaredBytes([candidate])], [MAX_TURN_BYTES], countDrop);
+  const overLimit: Record<TurnLimit, number> = { turn_total: 0, turn_pages: 0 };
+  const countDrop = (limit: TurnLimit): void => void (overLimit[limit] += 1);
+  const kept = fitTurn(usable, (candidate) => [declaredBytes([candidate])], [MAX_TURN_BYTES], () => countDrop('turn_total'));
   const tooMany = totalBytesRefusal(declaredBytes(kept), deps);
   if (tooMany !== null) {
     await sender(turn, false)(tooMany.line);
@@ -1227,63 +1257,30 @@ async function readFiles(turn: Turn, tier: 'exec' | 'member'): Promise<{ files: 
       return { file: picture?.file, bytes: picture?.bytes ?? 0, note: stillNote(candidate, picture !== null) };
     }),
   );
-  const loaded: { file: AttachedFile | undefined; note?: string; bytes: number; pages: number; replied: boolean }[] = [];
+  const loaded: { candidate: Candidate; file: AttachedFile | undefined; note?: string; bytes: number; replied: boolean }[] = [];
   for (const [index, result] of prepared.entries()) {
-    if ('file' in result) {
-      const pages = result.file?.kind === 'pdf' ? result.file.pages : 0;
-      loaded.push({ ...result, pages, replied: kept[index]!.replied === true });
-    }
-    else if (kept[index]!.replied !== true) {
+    const candidate = kept[index]!;
+    if ('file' in result) loaded.push({ ...result, candidate, replied: candidate.replied === true });
+    else if (candidate.replied !== true) {
       await sender(turn, false)(result.line);
       return null;
     }
   }
   // The declared sizes can be missing or wrong: the files that came in must fit one turn too, by the same rule, and a
   // replied-to or forwarded PDF is also dropped before it can push the asker's own PDFs over the page limit.
-  const fitted = fitTurn(loaded, (entry) => [entry.bytes, entry.pages], [MAX_TURN_BYTES, MAX_PDF_PAGES[tier]], countDrop);
-  for (const [limit, reason] of ['turn_total', 'turn_pages'].entries()) {
-    if (overLimit[limit]! > 0) options.logger.info({ event: 'file_refused', reason, count: overLimit[limit] }, 'file refused');
+  const result = fitLoaded(loaded, tier, countDrop, deps);
+  for (const [reason, count] of Object.entries(overLimit)) {
+    if (count > 0) options.logger.info({ event: 'file_refused', reason, count }, 'file refused');
   }
-  const heavy = totalBytesRefusal(fitted.reduce((sum, entry) => sum + entry.bytes, 0), deps);
-  if (heavy !== null) {
-    await sender(turn, false)(heavy.line);
+  if ('line' in result) {
+    await sender(turn, false)(result.line);
     return null;
   }
-  const pages = fitted.reduce((sum, entry) => sum + entry.pages, 0);
-  if (pages > MAX_PDF_PAGES[tier]) {
-    options.logger.info({ event: 'file_refused', kind: 'pdf', reason: 'pages', pages }, 'file refused');
-    await sender(turn, false)(pdfTooLongLine(MAX_PDF_PAGES[tier]));
-    return null;
-  }
-  const readable = fitTexts(fitted).filter((entry) => entry !== null);
+  const readable = result.fitted;
+  turn.files?.attach(readable.flatMap((entry) => (entry.file === undefined ? [] : [entry.candidate])));
   const files = readable.flatMap((entry) => (entry.file === undefined ? [] : [entry.file]));
   const notes = [...readable.flatMap((entry) => (entry.note === undefined ? [] : [entry.note])), ...cutNotes(files)];
   return { files, leftOut: turn.candidates.length - readable.length, notes };
-}
-
-/**
- * The files of one turn that fit its limits, in arrival order: every file of the asker's own, then replied-to or
- * forwarded ones while every total stays within its limit. The asker's own files are never dropped here: when they
- * alone are over a limit the caller refuses the turn. `onDrop` gets the position of the limit a dropped file is over.
- */
-function fitTurn<T extends { replied?: boolean }>(
-  items: readonly T[],
-  measure: (item: T) => number[],
-  limits: readonly number[],
-  onDrop: (limit: number) => void,
-): T[] {
-  const totals = limits.map((_, at) => items.reduce((sum, item) => sum + (item.replied === true ? 0 : measure(item)[at]!), 0));
-  return items.filter((item) => {
-    if (item.replied !== true) return true;
-    const sizes = measure(item);
-    const over = sizes.findIndex((size, at) => totals[at]! + size > limits[at]!);
-    if (over !== -1) {
-      onDrop(over);
-      return false;
-    }
-    sizes.forEach((size, at) => (totals[at]! += size));
-    return true;
-  });
 }
 
 /** The outcome of the request slot a recording's turn claimed before its download, for the answer to carry on. */
@@ -1475,11 +1472,15 @@ function followUpFrame(turn: Turn, question: string, context: string | null): { 
   };
 }
 
-/** The answer to send for a follow-up: the sentinel, alone or inside the text, is never sent, and an answer that is only the sentinel sends nothing. */
+/**
+ * The answer to send for a follow-up: the sentinel, alone or inside the text, is never sent. An answer that is only the
+ * sentinel sends nothing, except in a turn that opened a file, which gets the line of an empty answer.
+ */
 function settleFollowUp(turn: Turn, answer: Reply | null): Reply | null {
   if (!silenceAllowed(turn) || answer?.kind !== 'model' || !answer.text.includes(NO_CHANGE)) return answer;
   const rest = answer.text.split(NO_CHANGE).join('').trim();
-  return rest === '' ? null : { ...answer, text: rest };
+  if (rest !== '') return { ...answer, text: rest };
+  return turn.facts.fileOpened === true ? { kind: 'fixed', text: line('noAnswer', turn.options.pick) } : null;
 }
 
 /**
@@ -1494,7 +1495,7 @@ function rememberExchange(turn: Turn, question: string, answer: Reply | null): v
   turn.exchanges.delete(turn.key);
   const kept = truncate(turn.answered.join('\n'), EXCHANGE_ANSWER_CHARS);
   const screened = answer.code === true && withholdAnswer(kept) ? CODE_WITHHELD_NOTICE : kept;
-  turn.exchanges.set(turn.key, { question: truncate(question, EXCHANGE_QUESTION_CHARS), answer: screened, at: now, trusted: trustedForFollowUp(turn), rank: turn.asker.rank });
+  turn.exchanges.set(turn.key, { question: truncate(question, EXCHANGE_QUESTION_CHARS), answer: screened, at: now, trusted: trustedForFollowUp(turn) && turn.facts.fileOpened !== true, rank: turn.asker.rank });
 }
 
 /** Drops the exchanges kept too long, then the oldest while the map is at its cap, so a new entry always fits. */

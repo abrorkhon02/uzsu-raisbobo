@@ -151,6 +151,24 @@ export const lines = {
   fileFailed: [
     '⚠️ I could not get that file from Telegram. Send it again.',
   ],
+  chatFileNoAccess: [
+    '🔒 I cannot open that for you.',
+  ],
+  chatFileGone: [
+    '📎 That message was deleted, so I cannot get its file.',
+  ],
+  chatFileProtected: [
+    '📎 That chat does not allow forwarding, so I cannot get the file. Send it to me here.',
+  ],
+  chatFileUnreachable: [
+    '📎 I am no longer in that chat, so I cannot get the file. Send it to me here.',
+  ],
+  chatFileNone: [
+    '📎 That message has no file I can read.',
+  ],
+  chatFileAgain: [
+    '📎 I no longer have that file at hand. Ask me to find it again.',
+  ],
   voiceOff: [
     "Rais can't listen to voice messages yet, his ears are at the repair shop. Type it out for me.",
   ],
@@ -501,6 +519,7 @@ export function statusToolVerbs(tool: string): readonly string[] {
     case 'get_issue':
       return linearVerbs;
     case 'search_chat_memory':
+    case 'open_chat_file':
     case 'ask_chat_history':
     case 'summarize_chat':
     case 'status_round':

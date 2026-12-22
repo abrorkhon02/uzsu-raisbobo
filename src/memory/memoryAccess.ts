@@ -1,4 +1,5 @@
 import type { Access, Tier } from '../access';
+import type { AnswerRank } from '../store/types';
 
 // The access policy of discussion memory: which chats one asker may read
 // from, whether exec-tier rows are among them, and which chats may be stored
@@ -18,6 +19,8 @@ export interface AccessCheck {
   fresh: boolean;
   /** The request came from a message in the group it is asked in: its sender is proven to be in that configured group. */
   inChat?: boolean;
+  /** Only these chats matter to the caller: Telegram is not asked about the other groups. Narrows the scope, never widens it. */
+  only?: readonly number[];
 }
 
 /** What one asker may read, asked in one chat. */
@@ -28,6 +31,14 @@ export interface ReadScope {
   execRows: boolean;
   /** Whether the bot's answers of the officer rank may be read: on the exec path, or on the officer path while the asker is an officer or an exec. */
   officerRows: boolean;
+}
+
+/** The one check of the chats an answer or a page was drawn from. */
+export type SourceReads = Pick<MemoryAccess, 'readsAll'>;
+
+/** The asker as memory sees someone answered at `rank`. */
+export function askerAt(id: number, rank: AnswerRank): MemoryAsker {
+  return rank === 'exec' ? { id, tier: 'exec' } : { id, tier: 'member', ...(rank === 'officer' ? { officer: true } : {}) };
 }
 
 export interface MemoryAccessOptions {
@@ -96,13 +107,23 @@ export class MemoryAccess {
     const live = (await access.tier(asker.id, options)).kind;
     if (live === 'none') return none;
     const execRows = asker.tier === 'exec' && live === 'exec';
-    const groups = this.knownGroups().filter((id) => !this.excluded(id) && (execRows || !this.isExecGroup(id)));
+    const groups = this.knownGroups().filter((id) => (opts.only === undefined || opts.only.includes(id)) && !this.excluded(id) && (execRows || !this.isExecGroup(id)));
     const member = await Promise.all(groups.map((id) => access.inGroup(asker.id, id, options)));
     return {
       chats: [...(this.excluded(asker.id) ? [] : [asker.id]), ...groups.filter((_, index) => member[index])],
       execRows,
       officerRows: await officerRows(execRows, live),
     };
+  }
+
+  /**
+   * Whether this person, at the rank an answer was given under, may read every one of these chats from their private chat
+   * right now. What an answer or a page drew from a file of a chat is shown only while this holds.
+   */
+  async readsAll(personId: number, rank: AnswerRank, chatIds: readonly number[]): Promise<boolean> {
+    if (chatIds.length === 0) return true;
+    const { chats } = await this.scope(askerAt(personId, rank), personId, { fresh: true, only: chatIds });
+    return chatIds.every((id) => chats.includes(id));
   }
 
   /**

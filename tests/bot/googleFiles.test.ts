@@ -1,4 +1,5 @@
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
+import type { Update } from 'grammy/types';
 import type { AccessRegister } from '../../src/accessRegister';
 import { FILE_TURN_REFUSAL } from '../../src/tools/runner';
 import { NOT_PUBLIC_NOTICE, REFUSED_NOTICE } from '../../src/google/publicFiles';
@@ -160,5 +161,34 @@ describe('read_google_file', () => {
     expect(refused).toHaveLength(3);
     for (const entry of refused) expect(entry).toMatchObject({ is_error: true, content: JSON.stringify({ error: FILE_TURN_REFUSAL }) });
     expect(await h.rawStore.listActiveChatReminders({ chatId: TG.amina.id })).toHaveLength(0);
+  });
+
+  it('is not part of an exchange a follow-up typed meanwhile is compared with: that one is an ordinary turn', async () => {
+    const h = await harness();
+    stubGoogle(() => plain('Budget: 40 euros'));
+    let release: () => void = () => undefined;
+    const slow = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    h.model.script(
+      tool('read_google_file', { url: LINK }),
+      async () => {
+        await slow;
+        return text('It is 40 euros.');
+      },
+      text('For the hall.'),
+    );
+    const at = (update: Update): Update => ({ ...update, message: { ...update.message!, date: Math.floor(h.now.value.getTime() / 1000) } });
+
+    await h.deliver(at(privateText(TG.amina, `what is the budget in ${LINK}`)));
+    h.app.flushBursts();
+    await vi.waitFor(() => expect(h.model.requests).toHaveLength(2));
+    await h.deliver(at(privateText(TG.amina, 'and what for?')));
+    h.app.flushBursts();
+    release();
+    await h.app.idle();
+
+    expect(h.tg.textsTo(TG.amina.id)).toEqual(['It is 40 euros.', 'For the hall.']);
+    expect(JSON.stringify(h.model.requests[2]!.messages)).not.toContain('Earlier in this conversation');
   });
 });

@@ -289,6 +289,8 @@ export interface ChatMessageQuery {
   includeOfficerRows?: boolean;
   /** When given, terms are not required: the rows of these senders qualify, newest first. */
   senderIds?: readonly number[];
+  /** Only messages of people that end in a file marker; with no terms every one of them matches. */
+  filesOnly?: boolean;
 }
 
 /** Who reads a saved fact: execs only, or members too. */
@@ -768,6 +770,8 @@ export interface AnswerPage {
   question: string;
   /** The full model answer, summary and details. */
   markdown: string;
+  /** The chats whose files the answer was drawn from, when there are any: the page opens only while its reader may read them all. */
+  sourceChatIds?: readonly number[];
   createdAt: Date;
 }
 

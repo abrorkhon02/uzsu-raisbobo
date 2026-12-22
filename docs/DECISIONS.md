@@ -497,9 +497,31 @@ Why: owner, 2026-12-22, a spending cap on a rented bot is "not nearly enough", "
 Status: approved, not started. It starts after beta (owner, 2026-12-22), who orders the server then. Audio and transcript are kept for 30 days as in D-005.
 Overrules: none.
 
+### D-066 2026-12-22 Rais opens a file posted in a group
+
+Decision: in the private chat Rais opens a photo, PDF or document posted in a group the person may read. The message is forwarded silently to the person and read like a file they forward themselves, and the file can be used again for one hour. Access is the discussion memory rule, checked again on every use. The limits are in SPEC, "Files posted in a group". A short answer keeps no source chat; a page does.
+Cost: one more model call that carries the file each time someone asks for it (about 0.06 to 0.18 USD for a 20-page PDF on Sonnet 5.5, estimated from the SPEC figures, not measured), inside the existing per-person and monthly limits. No new service or storage; one nullable column.
+Why: owner, 2026-12-22, a transcript posted in The Star Chamber could be found but not opened, and the summary that followed was of the chat instead of the file.
+Status: built, 2026-12-22, version 0.25.
+Overrules: none.
+
 ### D-067 2026-12-22 Follow-ups to a full answer stay on its page as a thread
 
 Decision: a follow-up to a full answer is asked and answered on that page, as a thread of its own. The main chat shows only that the thread exists, and a menu lists the main chat and all threads so each can be continued. Threads are private to the asker.
 Why: owner's word, 2026-12-22. Today the follow-up lands in the main chat under unrelated messages.
-Status: design in work, nothing built. A thread and its full answer are kept for 180 days after the last message (owner, 2026-12-22, "keep for 180 days"); a full answer without a thread is still deleted after 30 days.
+Status: design approved (owner, 2026-12-22, "amazing, great job"), not built. A thread and its full answer are kept for 180 days after the last message (owner, 2026-12-22, "keep for 180 days"); a full answer without a thread is still deleted after 30 days.
 Overrules: the hand-over of page follow-ups to the main chat, once built.
+
+### D-068 2026-12-22 People can open their own separate chats
+
+Decision: besides the main chat a person can start separate chats in the Mini App, each a completely new conversation with its own context. A thread is only the follow-up to one of Rais's answers. The main chat stays the private Telegram chat and is listed first as RaisBobo with his profile photo; the photo at the top of the menu stays. Separate chats are kept for 180 days after the last message, like threads, and count toward the same daily limits.
+Why: owner, 2026-12-22, people may want to concentrate on something else there, as in ChatGPT or Claude.
+Status: approved, the extended design is in work, nothing built.
+Overrules: the round-5 board where the top right button opens an empty thread and the menu says "Main chat".
+
+### D-069 2026-12-22 Files sent in the Mini App are kept
+
+Decision: photos and files sent in the Mini App are kept on the server for 180 days, visible to the sender only, with a storage limit, so that they can be opened again from the chat.
+Why: owner, 2026-12-22, everything sent from either side should open, and the 180 days with a limit are confirmed.
+Status: approved, not built.
+Overrules: the rule that the bytes stay in memory only until the question is answered, once built.
