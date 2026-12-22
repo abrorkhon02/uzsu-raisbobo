@@ -564,6 +564,7 @@ const AFTER_CHANGE: Partial<Record<keyof typeof lines, string>> = {
   cutOff: '✂️ I ran out of room for the rest.',
   fileRejected: '⚠️ I could not read that file.',
   fileBusy: '⏳ I could not read that file just now.',
+  fileFailed: '⚠️ I could not get that file from Telegram.',
   // An empty answer leaves nothing known to have failed.
   noAnswer: '',
 };

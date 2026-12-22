@@ -521,7 +521,9 @@ every ending stays as it is.
 
 A line that asks to try again has a second wording for after a change. It becomes "The rest did not work, and it is my
 fault.". A cut-off answer says "I ran out of room for the rest.", a rejected file "I could not read that file.", and the
-busy and limit lines of code questions lose their second sentence. After an empty answer no line follows.
+busy and limit lines of code questions lose their second sentence. A file that is busy or that Telegram did not hand over,
+a file of a chat asked for outside the private chat, and a summary to be asked in its own group lose theirs too. After an
+empty answer no line follows.
 
 A model answer tells the changes in its own words. When its text beside a posted card is withheld, the lines on changes
 go out in its place, after its "Not done:" lines. A fixed line follows the lines in the same message, which is then

@@ -480,7 +480,7 @@ export async function prepareFile(candidate: Exclude<Candidate, Still>, tier: 'e
 
   const download = await downloadWithin(candidate.fileId, maxFileBytes(candidate.kind), deps);
   if ('over' in download) return tooBigLine(candidate.kind, download.over, deps);
-  if ('failed' in download) return { line: line('fileFailed', pick) };
+  if ('failed' in download) return { line: line('fileFailed', pick), ...afterChange('fileFailed') };
   const { bytes } = download;
   const size = bytes.byteLength;
   // An image or a PDF sent under another MIME type is taken as what it is, and so is a HEIC photo named as another image.
@@ -490,7 +490,7 @@ export async function prepareFile(candidate: Exclude<Candidate, Still>, tier: 'e
   if ('reason' in checked) {
     if (size === 0) {
       logger.info({ event: 'file_refused', kind: claim.kind, reason: 'empty', bytes: 0 }, 'file refused');
-      return { line: line('fileFailed', pick) };
+      return { line: line('fileFailed', pick), ...afterChange('fileFailed') };
     }
     switch (checked.reason) {
       case 'size':

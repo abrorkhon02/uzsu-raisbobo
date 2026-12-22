@@ -25,7 +25,7 @@ import { CHECK_FIRST, claimsUnchecked } from './model/unchecked';
 import { maxRequestCostMicroUsd, type SpendLedger } from './model/spend';
 import { containsEmail } from './notion/write';
 import type { AnswerRank, MemberRequestOutcome, SpendPool, Store } from './store/types';
-import { canSummariseGroup, collectSummaryMaterial, loadSummaryRoles, redact, resolveSummaryTarget, SUMMARY_DENIED, SUMMARY_OWN_CHAT, SUMMARY_MAX_CHARS, SUMMARY_UNREACHABLE, summaryRefusal, type SummaryMaterial, type TargetResolution } from './summaries/chatSummaries';
+import { canSummariseGroup, collectSummaryMaterial, loadSummaryRoles, redact, resolveSummaryTarget, SUMMARY_ASK_THERE, SUMMARY_ASK_THERE_AFTER, SUMMARY_DENIED, SUMMARY_OWN_CHAT, SUMMARY_MAX_CHARS, SUMMARY_UNREACHABLE, summaryRefusal, type SummaryMaterial, type TargetResolution } from './summaries/chatSummaries';
 import { summaryExtent, summaryHeader, summaryPeriod, withoutOwnHeading, type SummaryAbout } from './summaries/summaryPage';
 import { summaryPlacement } from './summaries/scope';
 import { truncate, type Pick } from './text';
@@ -1118,7 +1118,8 @@ export class Assistant {
         logError(logger, error, 'summary_resolve_failed');
         return SUMMARY_DENIED;
       });
-      return outcome(refusal, elsewhere);
+      const made = outcome(refusal, elsewhere);
+      return refusal === SUMMARY_ASK_THERE ? { summary: { ...made.summary, after: SUMMARY_ASK_THERE_AFTER } } : made;
     }
     if (resolution.kind === 'ambiguous') {
       const list = this.summaryFilter(

@@ -21,6 +21,8 @@ export const SUMMARY_MAX_CHARS = 3800;
 export const SUMMARY_DENIED = 'You cannot summarise that chat.';
 /** The refusal for a group the asker is in: they know the group, so the line says why and what works. Everyone served in a group may ask there. */
 export const SUMMARY_ASK_THERE = 'Your role does not cover summaries of that chat from outside it. Ask me in the group itself.';
+/** The same line without the invitation to ask again, for a turn that changed something first. */
+export const SUMMARY_ASK_THERE_AFTER = 'Your role does not cover summaries of that chat from outside it.';
 /** Told to the model in place of a refusal in the named group itself, where the chat history tool reads the same chat for everyone in it. */
 export const SUMMARY_OWN_CHAT = 'This is the chat you are in. Answer with ask_chat_history instead, and say which days or how much it covers.';
 /** One plain line when Telegram cannot reach the target chat right now. */

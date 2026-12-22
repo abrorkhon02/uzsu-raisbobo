@@ -1787,7 +1787,7 @@ describe('a send whose turn set a reminder and then could not end', () => {
     h.model.script(REMINDER, () => {
       // The bot's name is read while the answer is made ready to be stored.
       vi.spyOn(h.app.bot, 'botInfo', 'get').mockImplementationOnce(() => {
-        throw new Error('boom');
+        throw new Error('invented words of the store');
       });
       return text('Done.');
     });
@@ -1798,6 +1798,9 @@ describe('a send whose turn set a reminder and then could not end', () => {
 
     expect([answered(first), answered(again)]).toEqual([[200, DONE], [200, DONE]]);
     expect(await reminders(h)).toEqual(['Receipts']);
+    const logged = h.logs.join('').split('\n').filter((entry) => entry.includes('web_turn_failed_after_change'));
+    expect(logged.map((entry) => (JSON.parse(entry) as { err: unknown }).err)).toEqual([{ name: 'Error' }]);
+    expect(logged.join('')).not.toContain('invented words');
   });
 
   it('says what was done when access is denied once right after the change and granted again', async () => {
@@ -1815,15 +1818,50 @@ describe('a send whose turn set a reminder and then could not end', () => {
     expect(await reminders(h)).toEqual(['Receipts']);
   });
 
-  it('refuses with no text when access is really lost after the change', async () => {
+  it.each(['every lookup says the asker left', 'every lookup fails'])('refuses with no text when access is really lost after the change and %s, and tells it to a retry once access is back', async (how) => {
     const started = await start();
     const { h } = started;
     h.model.script(REMINDER, text('Done.'));
-    asTheReminderIsSet(h, () => h.tg.setStatus(GROUP_ID, EXEC.id, 'left'));
+    let down = false;
+    const real = h.app.bot.api.getChatMember.bind(h.app.bot.api);
+    vi.spyOn(h.app.bot.api, 'getChatMember').mockImplementation(((...args: Parameters<typeof real>) => (down ? Promise.reject(new Error('ETIMEDOUT')) : real(...args))));
+    asTheReminderIsSet(h, () => {
+      if (how === 'every lookup fails') down = true;
+      else h.tg.setStatus(GROUP_ID, EXEC.id, 'left');
+    });
+
+    const first = await sendOnce(started);
+    down = false;
+    h.tg.setStatus(GROUP_ID, EXEC.id, 'member');
+    h.now.value = new Date(h.now.value.getTime() + 61_000);
+    h.model.script(REMINDER, text('Done.'));
+    const again = await sendOnce(started);
+
+    expect([first.status, first.body]).toEqual([403, REFUSED]);
+    expect(answered(again)).toEqual([200, DONE]);
+    expect(await reminders(h)).toEqual(['Receipts']);
+  });
+
+  it('tells the step left off a posted card when the turn ends with no answer after one failed lookup', async () => {
+    const started = await start();
+    const { h } = started;
+    let fail = false;
+    const real = h.app.bot.api.getChatMember.bind(h.app.bot.api);
+    vi.spyOn(h.app.bot.api, 'getChatMember').mockImplementation(((...args: Parameters<typeof real>) => {
+      if (!fail) return real(...args);
+      fail = false;
+      return Promise.reject(new Error('ETIMEDOUT'));
+    }));
+    const steps = [{ action: 'create', team: 'OPS', title: 'Order badges' }, { action: 'create', team: 'OPS', title: 'Order lanyards', assignee: 'Zorro Nobody' }];
+    h.model.script(tool('linear_batch', { steps }), () => {
+      h.now.value = new Date(h.now.value.getTime() + 61_000);
+      fail = true;
+      return tool('list_reminders', {});
+    });
 
     const res = await sendOnce(started);
 
-    expect([res.status, res.body]).toEqual([403, REFUSED]);
-    expect(await reminders(h)).toEqual(['Receipts']);
+    expect(answered(res)).toEqual([200, 'Not done: step 2 (create "Order lanyards"): no person "Zorro Nobody"\n⚠️ The rest did not work, and it is my fault.']);
+    expect(h.tg.cardsIn(EXEC.id)).toHaveLength(1);
   });
 });

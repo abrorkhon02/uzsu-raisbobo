@@ -318,14 +318,14 @@ async function runTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: Path,
   try {
     const result = await concludeTurn(deps, input, path, { reply, rank, facts, stored, question, toldId, answerId, recordQuestion });
     // Access may have been lost for a moment only: then what was changed is still to be told, and the caller reads the access again.
-    const untold = result.kind === 'answered' && result.answer === null && (facts.changed ?? []).length > 0;
+    const untold = result.kind === 'answered' && result.answer === null && ((facts.changed ?? []).length > 0 || (facts.cards?.notes?.length ?? 0) > 0);
     if (!untold && (result.kind !== 'refused' || !leftBehind(facts))) return result;
   } catch (error) {
     if (!leftBehind(facts)) throw error;
     deps.logger.error({ event: 'web_turn_failed_after_change', err: error }, 'a step failed after the turn left something behind');
   }
-  // Telegram is asked anew, which the memory goes by when it stores the answer. Access really lost ends without a word.
-  if ((await deps.access.tier(userId, { fresh: true })).kind === 'none') return { kind: 'refused' };
+  // Telegram is asked anew, which the memory goes by when it stores the answer. The caller reads the access again before it shows any of it.
+  await deps.access.tier(userId, { fresh: true });
   // The final answer of a turn that left something behind and cannot go on: a retry gets it again and runs nothing twice.
   const markdown = endTurn({ kind: 'fixed', text: '', ...afterChange('failed') }, facts)?.text ?? '';
   const at = clock();

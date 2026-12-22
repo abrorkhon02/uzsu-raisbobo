@@ -838,7 +838,7 @@ describe('a spoken question whose turn posted a card and then met a refused tool
     const body = JSON.parse(res.body) as { answer: { markdown: string }; wordsKept?: boolean };
     expect([res.status, body.answer.markdown, body.wordsKept]).toEqual([
       200,
-      'Not done: step 2 (create "Order lanyards"): no person "Zorro Nobody"\n📎 I open files from chats only in our private chat on Telegram. Ask me there.',
+      'Not done: step 2 (create "Order lanyards"): no person "Zorro Nobody"\n📎 I open files from chats only in our private chat on Telegram.',
       undefined,
     ]);
     expect(started.h.tg.cardsIn(EXEC)).toHaveLength(1);

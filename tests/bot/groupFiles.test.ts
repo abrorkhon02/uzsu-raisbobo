@@ -869,6 +869,34 @@ describe('a turn that opened a file', () => {
     expect(JSON.stringify(h.model.requests.at(-1)!.messages[0])).toContain('Already done: your private reminder for 9 Nov 2026, 09:00 Berlin is set.');
   });
 
+  it('keeps the line on a step left off a card out once the chat of the file is lost', async () => {
+    const h = await harness();
+    const ref = await postTranscript(h);
+    const steps = [{ action: 'create', team: 'OPS', title: 'Order badges' }, { action: 'create', team: 'OPS', title: 'Order lanyards', assignee: 'Zorro Nobody' }];
+    h.model.script(tool('linear_batch', { steps }), search('ops meeting transcript'), open(ref), afterLeaving(h, search('hall')));
+
+    await h.send(privateText(TG.amina, FIND));
+
+    expect(h.tg.cardsIn(TG.amina.id)).toHaveLength(1);
+    expect(h.tg.lastTextTo(TG.amina.id)).toBe(NO_ACCESS);
+    expect(h.tg.textsTo(TG.amina.id).filter((sent) => sent.includes('Not done:'))).toEqual([]);
+  });
+
+  it.each([
+    ['Telegram asks to slow down', (h: Harness) => h.tg.rateLimitNext('forwardMessage', 5), '⏳ I could not read that file just now.'],
+    ['the download fails', (h: Harness) => void (h.tg.failDownloads = true), '⚠️ I could not get that file from Telegram.'],
+    ['the download comes back empty', (h: Harness) => h.tg.addFile('ops.pdf', Buffer.alloc(0)), '⚠️ I could not get that file from Telegram.'],
+  ])('does not ask to try again after a reminder was set, when %s', async (_case, breakIt, line) => {
+    const h = await harness();
+    const ref = await postTranscript(h);
+    breakIt(h);
+    h.model.script(tool('set_reminder', { text: 'Pay rent', due: '2026-11-09T09:00:00+01:00', target: 'me' }), search('ops meeting transcript'), open(ref), text('Unused.'));
+
+    await h.send(privateText(TG.amina, FIND));
+
+    expect(h.tg.textsTo(TG.amina.id)).toEqual([`Already done: your private reminder for 9 Nov 2026, 09:00 Berlin is set.\n${line}`]);
+  });
+
   it('writes nothing without a card afterwards, in the same round and in the next', async () => {
     const h = await harness();
     const ref = await postTranscript(h);
@@ -915,5 +943,21 @@ describe('a long answer from a file of a group whose rest is refused after its f
     expect(sent).toHaveLength(2);
     expect(sent[0]).toContain('Point 0:');
     expect(sent[1]).toBe(`Already done: your private reminder for 9 Nov 2026, 09:00 Berlin is set.\n${NO_ACCESS}`);
+  });
+
+  it('sends nothing on top of the first part when the turn changed nothing', async () => {
+    const h = await harness();
+    const ref = await postTranscript(h);
+    const lines = (what: string): string => Array.from({ length: 40 }, (_, i) => `${what} ${i}: the hall, the invites and the badges are all on the list.`).join('\n');
+    h.model.script(search('ops meeting transcript'), open(ref), text(`${lines('Point')}\n---details---\n${lines('Detail')}`));
+    h.tg.onCall = (method) => {
+      if (method === 'sendMessage') h.tg.setStatus(STAR, TG.amina.id, 'left');
+    };
+
+    await h.send(privateText(TG.amina, FIND));
+
+    const sent = h.tg.textsTo(TG.amina.id);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toContain('Point 0:');
   });
 });
