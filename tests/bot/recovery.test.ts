@@ -39,7 +39,7 @@ describe('an action left running by a stopped process', () => {
 
     expect(h.tg.message(TG.amina.id, card.messageId)).toMatchObject({ text: INTERRUPTED, buttons: [] });
     expect(await h.store.getPending(id)).toMatchObject({ state: 'interrupted', payload: {} });
-    expect((await h.actionLog()).map((e) => e.outcome)).toEqual(['interrupted']);
+    expect((await h.actionLog()).map((e) => e.outcome)).toEqual(['unconfirmed']);
     expect(h.linear.mutations).toEqual([]);
   });
 
@@ -53,7 +53,7 @@ describe('an action left running by a stopped process', () => {
     await h.advance(1 * MINUTE);
     expect(await h.store.getPending(id)).toMatchObject({ state: 'interrupted', payload: {} });
     expect(h.tg.message(TG.amina.id, card.messageId)).toMatchObject({ text: INTERRUPTED, buttons: [] });
-    expect((await h.actionLog()).map((e) => e.outcome)).toEqual(['interrupted']);
+    expect((await h.actionLog()).map((e) => e.outcome)).toEqual(['unconfirmed']);
   });
 
   it('keeps the real outcome on the card when the run edited it but could not store its final state', async () => {
@@ -68,7 +68,7 @@ describe('an action left running by a stopped process', () => {
 
     expect(await h.store.getPending(id)).toMatchObject({ state: 'interrupted', payload: {} });
     expect(h.tg.message(TG.amina.id, card.messageId).text).toBe('Due date of OPS-12 moved to 30 Nov.');
-    expect((await h.actionLog()).map((e) => e.outcome)).toEqual(['done', 'interrupted']);
+    expect((await h.actionLog()).map((e) => e.outcome)).toEqual(['done']);
   });
 
   it('a press on an interrupted card changes nothing', async () => {
@@ -166,7 +166,7 @@ describe('an action this process is still running', () => {
 
     expect(h.linear.mutations).toEqual([]);
     expect(h.tg.message(TG.amina.id, card.messageId)).toMatchObject({ text: INTERRUPTED, buttons: [] });
-    expect((await h.actionLog()).map((e) => e.outcome)).toEqual(['interrupted']);
+    expect((await h.actionLog()).map((e) => e.outcome)).toEqual(['unconfirmed']);
   });
 
   it('is not taken for stranded while its dispatched Linear call takes longer than 5 minutes', async () => {

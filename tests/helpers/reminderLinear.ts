@@ -1,5 +1,6 @@
 import {
   LinearError,
+  type Authorize,
   type CreatedIssue,
   type InviteOutcome,
   type IssueQuery,
@@ -220,20 +221,21 @@ export class FakeLinear implements LinearClient {
     return Promise.resolve('invited');
   }
 
-  updateIssue(issueId: string, update: IssueUpdate): Promise<void> {
+  async updateIssue(issueId: string, update: IssueUpdate, authorize?: Authorize): Promise<void> {
+    if (authorize !== undefined && !(await authorize())) throw new LinearError('the asker is no longer an exec', 'ACCESS_LAPSED');
     this.enter('updateIssue', [issueId, update]);
     const issue = this.issues.get(issueId);
     const state = [...this.teamStates.values()].flat().find((s) => s.id === update.stateId);
     if (!issue || !state) throw new LinearError('unknown issue or state', 'REJECTED');
     this.issues.set(issueId, { ...issue, state });
     this.writes.push({ kind: 'state', issueId, value: state.name });
-    return Promise.resolve();
   }
 
-  addComment(issueId: string, body: string): Promise<void> {
+  async addComment(issueId: string, body: string, authorize?: Authorize): Promise<'added'> {
+    if (authorize !== undefined && !(await authorize())) throw new LinearError('the asker is no longer an exec', 'ACCESS_LAPSED');
     this.enter('addComment', [issueId, body]);
     this.writes.push({ kind: 'comment', issueId, value: body });
-    return Promise.resolve();
+    return 'added';
   }
 
   createIssue(_input: NewIssue): Promise<CreatedIssue> {

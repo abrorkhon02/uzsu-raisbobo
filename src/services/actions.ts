@@ -7,7 +7,7 @@ import { editHtmlMessage, sendHtmlPart } from '../format/deliver';
 import { filterLinks, filterPlainLinks, turnLinkSet, unaskedPolicy, type LinkPolicy, type TelegramTargets } from '../format/links';
 import { truncate, TELEGRAM_MAX_TEXT } from '../text';
 import { LinearError, type LinearClient } from '../linear/types';
-import { OFFICER_CHANGE_KINDS, recordUnloggedOfficerSuccess, type OfficerScopes } from '../linear/officerScope';
+import { OFFICER_CHANGE_KINDS, recordUnloggedOfficerChange, type OfficerScopes } from '../linear/officerScope';
 import type { KnowledgeIndex } from '../knowledge/index';
 import { logError, type Logger } from '../logger';
 import { applyInvitees, MeetingError, mayManage, startProblem, titleProblem, type Meetings } from '../calendar/meetings';
@@ -34,6 +34,7 @@ import {
   parsePayload,
   payloadIdentifier,
   singleIssueLink,
+  stepPayload,
   type ActionPayload,
   type BatchPayload,
   type CardState,
@@ -53,7 +54,8 @@ import {
 } from '../tools/actions';
 import { MAX_CHAT_REMINDERS, MAX_MEETING_INVITEES, MAX_MEMBER_MEETINGS_PER_DAY } from '../tools/definitions';
 import { BatchPages, callbackData, notModified, pageCallbackData, pendingKeyboard, withinTier, type BatchPage } from './batchPages';
-import { checkOfficer, dropCancelled, LinearRejection, runIssues, withOfficerLock, type AskerRole } from './updateIssues';
+import { failedIds, foundNote, LinearRejection, withWriteIds, writeGate, writeIdsFor, type AskerRole, type WriteGateDeps, type WriteIds } from './linearWrites';
+import { dropCancelled, logStep, runIssues, withOfficerLock } from './updateIssues';
 
 /** A Notion card the press refuses before writing: the page or the field is no longer what the card showed. */
 class NotionRejection extends Error {
@@ -83,12 +85,12 @@ class MeetingRejection extends Error {
   }
 }
 
-/** A Linear invite card the press ends without a change: the workspace key is not an admin key. */
 /** The asker stopped being an exec after the card was pressed and before Linear was written to. */
 class AccessLapsed extends Error {
   override readonly name = 'AccessLapsed';
 }
 
+/** A Linear invite card the press ends without a change: the workspace key is not an admin key. */
 class InviteRejection extends Error {
   constructor(
     readonly note: 'no_admin',
@@ -106,6 +108,13 @@ const EMAIL_IN_TEXT = /[^\s<>(),;:"\\@]+(?:@|\[@\])[^\s<>(),;:"\\@]+/g;
 const redactEmails = (text: string): string => text.replace(EMAIL_IN_TEXT, '[email]');
 /** What memory keeps of an invite card's later text: addresses redacted, as in the first post. */
 const inviteMemoryText = (payload: ActionPayload, text: string): string => (payload.kind === 'linear_invite' ? redactEmails(text) : text);
+
+/** A change of a stopped run without an audit row: its step on a batch card, and the ids of a new issue or comment. */
+interface UnloggedChange {
+  step?: number;
+  linearIdentifier: string | null;
+  ids: WriteIds;
+}
 
 /** action_log.linear_identifier is VarChar(32). */
 const MAX_LOGGED_IDENTIFIER_CHARS = 32;
@@ -327,8 +336,9 @@ export class ActionService {
    * is also stored in the asker's short-term window, under the question it
    * answers.
    */
-  async propose(payload: ActionPayload, telegramUserId: number, placement: Placement, question?: CardQuestion): Promise<boolean> {
+  async propose(proposed: ActionPayload, telegramUserId: number, placement: Placement, question?: CardQuestion): Promise<boolean> {
     const { store, api, clock, logger } = this.options;
+    const payload = withWriteIds(proposed);
     const role = await this.role(telegramUserId, placement.chatId, payload.kind, false);
     if (role === null) return false;
     const now = clock();
@@ -491,7 +501,7 @@ export class ActionService {
     }
     // Recovery takes a claim this old for stranded, so its Linear call must never start.
     if (current.claimedAt === null || clock().getTime() - current.claimedAt.getTime() >= STRANDED_AFTER_MS) {
-      if (await this.interrupt(current, clock())) {
+      if (await this.interrupt(current, clock(), false)) {
         logger.info({ event: 'action_interrupted_before_dispatch', kind: payload.kind }, 'claim too old, action interrupted');
       }
       return;
@@ -507,19 +517,14 @@ export class ActionService {
     if (payload.kind === 'linear_batch') {
       await runIssues(
         {
-          store,
-          linear: this.options.linear,
-          clock,
-          logger,
-          officers: this.options.officers,
+          ...this.gateDeps(row),
           dispatched: this.dispatched,
-          authorize: () => this.role(row.telegramUserId, row.chatId, row.kind, true),
           execute: executeAction,
           resultPages: (pagesRow, pagesPayload, state, results) => this.pages.resultPages(pagesRow, pagesPayload, state, results),
           editCard: (actionRow, actionPayload, state, results, shown) =>
             shown === null
               ? this.editCard(actionRow, actionPayload, state, undefined, undefined, results)
-              : this.pages.showFinished(actionRow, actionPayload, results, shown),
+              : this.pages.showResultPage(actionRow, shown.result.pages, 0, shown.kept),
           ...((this.pages.startsOf(payload)?.length ?? 1) > 1 ? { progress: (progressRow: PendingAction, progressPayload: BatchPayload, done: number) => this.pages.showProgress(progressRow, progressPayload, done) } : {}),
         },
         row,
@@ -529,7 +534,8 @@ export class ActionService {
       return;
     }
     const executeCard = async (): Promise<void> => {
-      let outcome: 'done' | 'failed' = 'done';
+      let outcome: 'done' | 'failed' | 'unconfirmed' = 'done';
+      let ids: WriteIds = {};
       let created: CreatedIssue | undefined;
       let note: CardNote | undefined;
       let targets: InviteTargetResult[] | undefined;
@@ -539,24 +545,24 @@ export class ActionService {
           logger.info({ event: 'action_dropped_not_running', kind: payload.kind }, 'action dropped, no longer running');
           return;
         }
-        if ((await this.role(row.telegramUserId, row.chatId, row.kind, true)) === null) {
-          await dropCancelled(this.options, row, identifier);
-          return;
-        }
       }
       let lapsed = false;
       try {
-        const result = await this.dispatch(row, payload, role);
+        ids = await writeIdsFor(this.options, row, payload);
+        const result = await this.dispatch(row, ids.writeId === undefined ? payload : { ...payload, writeId: ids.writeId } as ActionPayload, role);
         identifier = result.identifier;
         if (result.url !== undefined) created = { url: result.url, identifier: result.identifier ?? '' };
         if (result.note !== undefined) note = result.note;
+        note = foundNote(payload, ids, result) ?? note;
         if (result.targets !== undefined) targets = result.targets;
         if (result.partial) {
           note = 'partial';
           created = { url: result.partial.url, identifier: result.partial.id };
         }
       } catch (error) {
-        outcome = 'failed';
+        // A sent write whose answer was lost may have landed: the card and the audit row say so, and it is not sent again.
+        outcome = error instanceof LinearError && error.mayHaveWritten ? 'unconfirmed' : 'failed';
+        if (outcome === 'failed') ids = failedIds(ids, error);
         if (error instanceof AccessLapsed) lapsed = true;
         else if (error instanceof InviteTargetsFailed) {
           targets = error.targets;
@@ -573,20 +579,20 @@ export class ActionService {
         return;
       }
       try {
-        await store.finishPending(row.id, outcome, clock());
+        await store.finishPending(row.id, outcome === 'unconfirmed' ? 'failed' : outcome, clock());
       } catch (error) {
         logError(logger, error, 'pending_finish_failed');
-      } finally {
-        await this.editCard(row, payload, outcome, created, note, undefined, targets);
       }
-      await this.quietly('payload_clear_failed', () => store.clearPayload(row.id));
+      // Before the card edit, which can wait on Telegram: a restart in between must not lose the open id or the daily count.
       const logged = targets === undefined || targets.length === 0
-        ? await this.log(row.telegramUserId, row, payload, outcome, identifier)
+        ? await this.log(row.telegramUserId, row, payload, outcome, identifier, ids)
         : await this.logTargets(row, payload, targets);
-      if (role === 'officer' && outcome === 'done' && !logged) {
-        recordUnloggedOfficerSuccess(this.options.store, clock, row.telegramUserId);
+      if (role === 'officer' && outcome !== 'failed' && !logged) {
+        recordUnloggedOfficerChange(this.options.store, clock, row.telegramUserId);
       }
-      logger.info({ event: `action_${outcome}`, kind: payload.kind }, `action ${outcome}`);
+      await this.editCard(row, payload, outcome, created, note, undefined, targets);
+      await this.quietly('payload_clear_failed', () => store.clearPayload(row.id));
+      logger.info({ event: `action_${outcome}`, id: row.id, kind: payload.kind }, `action ${outcome}`);
     };
     this.dispatched.add(row.id);
     try {
@@ -605,22 +611,20 @@ export class ActionService {
     if (payload.kind === 'send_idea') return this.storeIdea(row, payload);
     if (isMeetingAction(payload)) return this.runMeeting(row, payload, role);
     if (payload.kind === 'linear_invite') return this.runInvite(row, payload, role);
-    if (role === 'officer') await checkOfficer(this.options, row, payload);
+    const authorize = writeGate(this.gateDeps(row), row, payload, role);
     try {
-      return await executeAction(this.options.linear, payload, () => this.sameRole(row, role));
+      if (!(await authorize())) throw new AccessLapsed();
+      return await executeAction(this.options.linear, payload, authorize);
     } catch (error) {
       if (error instanceof LinearError && error.code === 'ACCESS_LAPSED') throw new AccessLapsed();
       throw error;
     }
   }
 
-  /**
-   * Whether the asker still holds the role the run started with, read fresh. Asked by the Linear client as the last
-   * step before every write of a card (issue change, comment, create, log comment, invite, team or project add), every
-   * retry included; any other role, or none, stops the write with ACCESS_LAPSED and nothing sent.
-   */
-  private async sameRole(row: PendingAction, role: AskerRole): Promise<boolean> {
-    return (await this.role(row.telegramUserId, row.chatId, row.kind, true)) === role;
+  /** What the write gate reads for this card: the role is asked of Telegram past the cache on every call. */
+  private gateDeps(row: PendingAction): WriteGateDeps {
+    const { store, linear, clock, logger, officers } = this.options;
+    return { store, linear, clock, logger, officers, role: () => this.role(row.telegramUserId, row.chatId, row.kind, true) };
   }
 
   /**
@@ -632,7 +636,7 @@ export class ActionService {
     // Invites are proposed only in a private chat, whose id is positive; a card of any other chat never runs.
     if (row.chatId <= 0) throw new Error('a Linear invite is run only from a private chat');
     try {
-      return await executeAction(this.options.linear, payload, () => this.sameRole(row, role));
+      return await executeAction(this.options.linear, payload, writeGate(this.gateDeps(row), row, payload, role));
     } catch (error) {
       const cause = error instanceof InviteTargetsFailed ? error.first : error;
       if (cause instanceof LinearError && cause.code === 'ACCESS_LAPSED') throw new AccessLapsed();
@@ -1206,23 +1210,60 @@ export class ActionService {
     let count = 0;
     for (const row of await this.options.store.runningClaimedBefore(cutoff)) {
       if (this.dispatched.has(row.id)) continue;
-      if (await this.interrupt(row, this.options.clock())) count += 1;
+      if (await this.interrupt(row, this.options.clock(), true)) count += 1;
     }
     return count;
   }
 
-  /** running -> interrupted, with the card edit and the audit row; false when the row was no longer running. */
-  private async interrupt(row: PendingAction, now: Date): Promise<boolean> {
-    if (!(await this.options.store.interruptPending(row.id, now))) return false;
+  /**
+   * running -> interrupted, with the card edit and the audit rows the run did not get to write; false when the row was
+   * no longer running, or when the store could not tell what is logged already, so that the next sweep tries again.
+   * `maybeSent`: the change the run stopped at was possibly sent, so it is logged unconfirmed and counts toward an
+   * officer's daily limit.
+   */
+  private async interrupt(row: PendingAction, now: Date, maybeSent: boolean): Promise<boolean> {
     // A cleared payload means the run got as far as editing the card with its real outcome.
     const payload = parsePayload(row.payload);
-    if (payload && (await this.ownerAllowed(row))) await this.editCard(row, payload, 'interrupted');
-    if (payload?.kind === 'linear_batch') {
-      for (const step of payload.steps) await this.log(row.telegramUserId, row, payload, 'interrupted', step.action === 'create' ? null : step.identifier);
-    } else {
-      await this.log(row.telegramUserId, row, payload, 'interrupted');
+    let missing: UnloggedChange[];
+    try {
+      missing = await this.unlogged(row, payload);
+    } catch (error) {
+      logError(this.options.logger, error, 'interrupt_read_failed');
+      return false;
     }
+    // The run may have started its Linear call while the store was read.
+    if (this.dispatched.has(row.id)) return false;
+    if (!(await this.options.store.interruptPending(row.id, now))) return false;
+    const [stoppedAt, ...later] = missing;
+    // The change that was possibly sent is logged last: `Store.openWriteId` takes the latest open id, and among steps
+    // of equal content that must be the id Linear may hold.
+    for (const change of later) await this.logInterrupted(row, change, 'interrupted');
+    if (stoppedAt !== undefined) await this.logInterrupted(row, stoppedAt, maybeSent && OFFICER_CHANGE_KINDS.includes(row.kind) ? 'unconfirmed' : 'interrupted');
+    if (payload && (await this.ownerAllowed(row))) await this.editCard(row, payload, 'interrupted');
     return true;
+  }
+
+  /**
+   * The changes of a stopped run that have no audit row yet, in order, with the ids they were sent with or would have
+   * been. All ids are resolved before a row of the recovery is written, so no step takes the id of another one.
+   */
+  private async unlogged(row: PendingAction, payload: ActionPayload | null): Promise<UnloggedChange[]> {
+    const logged = await this.options.store.loggedSteps(row.id);
+    if (payload?.kind !== 'linear_batch') {
+      if (logged.length > 0) return [];
+      return [{ linearIdentifier: payload ? payloadIdentifier(payload) : null, ids: payload ? await writeIdsFor(this.options, row, payload) : {} }];
+    }
+    const missing: UnloggedChange[] = [];
+    for (const [index, step] of payload.steps.entries()) {
+      if (logged.includes(index + 1)) continue;
+      const ids = await writeIdsFor(this.options, row, stepPayload(payload.askerName, step));
+      missing.push({ step: index + 1, linearIdentifier: step.action === 'create' ? null : step.identifier, ids });
+    }
+    return missing;
+  }
+
+  private async logInterrupted(row: PendingAction, { step, linearIdentifier, ids }: UnloggedChange, outcome: 'interrupted' | 'unconfirmed'): Promise<void> {
+    await logStep(this.options, row, { ...(step === undefined ? {} : { step }), linearIdentifier, outcome, ...ids });
   }
 
   private async ownerAllowed(row: PendingAction): Promise<boolean> {
@@ -1325,7 +1366,7 @@ export class ActionService {
     let logged = true;
     for (const target of targets) {
       const identifier = `${target.target}:${target.name}`.slice(0, MAX_LOGGED_IDENTIFIER_CHARS);
-      if (!(await this.log(row.telegramUserId, row, payload, target.outcome === 'failed' ? 'failed' : 'done', identifier))) logged = false;
+      if (!(await this.log(row.telegramUserId, row, payload, target.outcome === 'failed' || target.outcome === 'unconfirmed' ? target.outcome : 'done', identifier))) logged = false;
     }
     return logged;
   }
@@ -1336,9 +1377,10 @@ export class ActionService {
     payload: ActionPayload | null,
     outcome: ActionOutcome,
     identifier: string | null = payload ? payloadIdentifier(payload) : null,
+    ids: WriteIds = {},
   ): Promise<boolean> {
     try {
-      await this.options.store.logAction({ at: this.options.clock(), telegramUserId, kind: row.kind, linearIdentifier: identifier, outcome });
+      await this.options.store.logAction({ at: this.options.clock(), telegramUserId, kind: row.kind, linearIdentifier: identifier, outcome, actionId: row.id, ...ids });
       return true;
     } catch (error) {
       logError(this.options.logger, error, 'action_log_failed');

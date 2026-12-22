@@ -235,7 +235,7 @@ export class MemoryStore extends MemoryReminderStore implements Store {
 
   countChanges(query: { telegramUserId: number; since: Date; kinds: readonly PendingKind[]; excludeId?: string; countRunning?: boolean }): Promise<number> {
     const done = this.actionLog.filter(
-      (e) => e.telegramUserId === query.telegramUserId && query.kinds.includes(e.kind) && e.outcome === 'done' && e.at >= query.since,
+      (e) => e.telegramUserId === query.telegramUserId && query.kinds.includes(e.kind) && (e.outcome === 'done' || e.outcome === 'unconfirmed') && e.at >= query.since,
     ).length;
     const running =
       query.countRunning === false
@@ -244,6 +244,21 @@ export class MemoryStore extends MemoryReminderStore implements Store {
             (p) => p.telegramUserId === query.telegramUserId && query.kinds.includes(p.kind) && p.state === 'running' && p.id !== query.excludeId,
           ).length;
     return Promise.resolve(done + running);
+  }
+
+  openWriteId(query: { telegramUserId: number; writeKey: string; since: Date }): Promise<string | null> {
+    const rows = this.actionLog.filter((e) => e.telegramUserId === query.telegramUserId && e.writeKey === query.writeKey && e.writeId !== undefined && e.at >= query.since).reverse();
+    const closed = new Set(rows.filter((e) => e.outcome === 'done').map((e) => e.writeId));
+    for (const e of rows) {
+      if (e.outcome === 'failed') closed.add(e.writeId);
+      else if ((e.outcome === 'unconfirmed' || e.outcome === 'interrupted') && !closed.has(e.writeId)) return Promise.resolve(e.writeId ?? null);
+    }
+    return Promise.resolve(null);
+  }
+
+  loggedSteps(actionId: string): Promise<(number | null)[]> {
+    const rows = this.actionLog.filter((e) => e.actionId === actionId && ['done', 'failed', 'unconfirmed', 'interrupted'].includes(e.outcome));
+    return Promise.resolve(rows.map((e) => e.step ?? null));
   }
 
   recordUsage(entry: UsageEntry): Promise<void> {

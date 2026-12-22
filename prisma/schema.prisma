@@ -15,7 +15,10 @@
 //   validated input until the action resolves; the row is deleted 24 hours
 //   after it resolves or expires. A row left running by a stopped process
 //   becomes interrupted at the next start or sweep.
-// - ActionLog: one row per outcome of a pending action, without payload.
+// - ActionLog: one row per outcome of a pending action, or of each step of a
+//   linear_batch card, without payload: the card's id, the step number from 1,
+//   and for a new Linear issue or comment the id sent to Linear (`write_id`)
+//   with a SHA-256 of its content (`write_key`).
 // - UsageRecord: token counts and computed cost of every Messages API
 //   response, for the monthly budget guard.
 // - MemberDailyUsage: one row per member-tier Telegram id and Berlin date:
@@ -92,6 +95,7 @@ enum ActionOutcome {
   expired
   refused
   interrupted
+  unconfirmed
 
   @@map("action_outcome")
 }
@@ -123,8 +127,13 @@ model ActionLog {
   kind             String        @db.VarChar(32)
   linearIdentifier String?       @map("linear_identifier") @db.VarChar(32)
   outcome          ActionOutcome
+  actionId         String?       @map("action_id") @db.Uuid
+  step             Int?
+  writeId          String?       @map("write_id") @db.Uuid
+  writeKey         String?       @map("write_key") @db.VarChar(64)
 
   @@index([at])
+  @@index([writeKey])
   @@map("action_log")
 }
 

@@ -461,8 +461,8 @@ export function createApp(options: AppOptions): App {
         // Without config/access.json the reminders keep their people.json rules.
         ...(register.on
           ? {
-              execGate: async (userId: number, chatId: number, options?: { replay?: boolean }) => {
-                if (options?.replay !== true) return access.execStatusIn(userId, chatId);
+              execGate: async (userId: number, chatId: number, options?: { replay?: boolean; fresh?: boolean }) => {
+                if (options?.replay !== true) return access.execStatusIn(userId, chatId, { fresh: options?.fresh === true });
                 return (await access.admitTurn(userId, chatId)).kind === 'exec' ? 'allowed' : 'denied';
               },
             }
