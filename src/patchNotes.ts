@@ -325,6 +325,17 @@ export const PATCH_NOTES: readonly PatchNote[] = [
       'A long message of yours now shows its first lines in the Rais chat. Tap Show more to see all of it.',
     ],
   },
+  {
+    id: '2026-12-22-12',
+    version: '0.29',
+    date: '2026-12-22',
+    title: 'Answers that keep their sources',
+    items: [
+      'The pages an answer rests on stay under it when you come back to the Rais chat, and are listed on the full answer too. Web answers have a link you can open.',
+      'Rais no longer gives up when a question takes many steps. He answers with what he found and says what is missing.',
+      'A chat summary comes in the language you ask in.',
+    ],
+  },
 ];
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] as const;
