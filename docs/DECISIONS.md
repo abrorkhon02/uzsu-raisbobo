@@ -496,3 +496,10 @@ Decision: the meeting recorder of D-005 is served by a bot of our own on a separ
 Why: owner, 2026-12-22, a spending cap on a rented bot is "not nearly enough", "we need our own version of that bot and I would rather rent out another VPS4 w 6$ a month for that".
 Status: approved, not started. The start date and the order of the server are open. Audio and transcript are kept for 30 days as in D-005.
 Overrules: none.
+
+### D-067 2026-12-22 Follow-ups to a full answer stay on its page as a thread
+
+Decision: a follow-up to a full answer is asked and answered on that page, as a thread of its own. The main chat shows only that the thread exists, and a menu lists the main chat and all threads so each can be continued. Threads are private to the asker.
+Why: owner's word, 2026-12-22. Today the follow-up lands in the main chat under unrelated messages.
+Status: design in work, nothing built. How long a thread is kept waits for the owner's word.
+Overrules: the hand-over of page follow-ups to the main chat, once built.
