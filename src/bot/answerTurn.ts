@@ -35,7 +35,7 @@ export async function askAssistant(deps: Pick<MessageHandlerOptions, 'assistant'
   }
 }
 
-export type AnswerTurnDeps = Pick<MessageHandlerOptions, 'access' | 'details' | 'assistant' | 'lock' | 'logger' | 'store' | 'memory' | 'clock' | 'linkTargets' | 'memberVisible' | 'memberUrl' | 'pages' | 'spend' | 'transcribe'> & {
+export type AnswerTurnDeps = Pick<MessageHandlerOptions, 'access' | 'details' | 'assistant' | 'lock' | 'logger' | 'store' | 'memory' | 'clock' | 'linkTargets' | 'memberPage' | 'pages' | 'spend' | 'transcribe'> & {
   /** The bot's own username, once known: t.me links to it stay clickable, as in the chat. */
   botUsername?: () => string | undefined;
 };
@@ -399,7 +399,7 @@ async function modelAnswer(
   const chosen = keep.summary === undefined ? chosenSources(reply.sources, policy) : [];
   const under = (markdown: string): Pick<AnswerTurnAnswer, 'markdown' | 'sources'> => ({
     markdown,
-    sources: shownSources(storedSources(chosen), { tier, memberVisible: deps.memberVisible }, markdown),
+    sources: shownSources(storedSources(chosen), { tier, memberPage: deps.memberPage }, markdown),
   });
   const kept = await keepAnswer(deps, {
     ...keep,

@@ -1,11 +1,13 @@
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import type { AccessRegister } from '../../src/accessRegister';
+import { guideText } from '../../src/model/guide';
+import { ask, signed, startChatServer } from '../helpers/chatWeb';
 import { text, tool } from '../helpers/fakeModel';
 import { createHarness, GROUP_ID, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
 import { BOT_MENTION, groupChat, groupText, privateText } from '../helpers/telegram';
 
-// A card, a button or a confirmation is named only when a card was posted in the turn, and a reminder for a team is never
-// set for the asker alone.
+// An answer that names a card nobody posted is asked about once and never rewritten, and a reminder for a team is not set
+// from a private chat.
 
 const UK_TEAM = -1001000000500;
 const MEMBERS = -1001000000400;
@@ -33,84 +35,87 @@ afterAll(async () => {
   if (usingPrisma()) await testPrisma().$disconnect();
 });
 
-const said = (id: number): string => h.tg.textsTo(id).join('\n');
 const lastRequest = (): string => JSON.stringify(h.model.requests.at(-1)!.messages.at(-1));
 
-describe('an answer that names a card nobody posted', () => {
-  it.each([
-    'The team gets it. Confirm the card to post it here.',
-    'Done, press "Do it" to set it.',
-    'I posted a card for the team.',
-    'Bitte bestätige die Karte.',
-    'Die Karte wartet auf dich.',
-    'Drück auf den Knopf, dann steht es.',
-    'Подтвердите карточку, и всё готово.',
-    'Нажмите кнопку ниже.',
-    'Kartani tasdiqlang.',
-    'Tugmani bosing.',
-  ])('sends back "%s" and sends the second answer', async (claim) => {
-    h.model.script(text(claim), text('That is not set up.'));
+describe('an answer that names a card when none was posted', () => {
+  const asked = 'the usual for Friday please';
 
-    await h.send(privateText(TG.amina, 'the usual for Friday please'));
+  it.each([
+    'I posted a card, press "Do it".',
+    'Press "Do it" and it is set.',
+    'The team gets it. Confirm the card to post it here.',
+    'Drück „Do it“, dann steht es.',
+    'Bitte bestätige die Karte.',
+    'Подтвердите карточку, и всё готово.',
+    'Kartani tasdiqlang.',
+  ])('goes back once, and the second answer goes out as it is: %s', async (claim) => {
+    h.model.script(text(claim), text('Nothing is set up. Which hall do you mean?'));
+
+    await h.send(privateText(TG.amina, asked));
 
     expect(h.model.requests).toHaveLength(2);
     expect(lastRequest()).toContain('no card was posted in this turn');
-    expect(said(TG.amina.id)).toBe('That is not set up.');
+    expect(h.tg.textsTo(TG.amina.id)).toEqual(['Nothing is set up. Which hall do you mean?']);
   });
 
-  it.each([
-    ['The hall is free.\n\nThe team gets the reminder. Confirm the card to post it here.', 'The hall is free.\n\nNothing is set up yet, no card was posted.'],
-    ['Der Saal ist frei.\n\nBestätige die Karte. Drück auf den Knopf.', 'Der Saal ist frei.\n\nEs ist noch nichts eingerichtet, es gibt keine Karte.'],
-    ['Зал свободен.\n\nПодтвердите карточку.', 'Зал свободен.\n\nПока ничего не настроено, карточки нет.'],
-    ['Zal bu kun uchun bo‘sh.\n\nKartani tasdiqlang.', 'Zal bu kun uchun bo‘sh.\n\nHali hech narsa sozlanmadi, karta yo‘q.'],
-  ])('replaces the paragraph of the claim when the second answer repeats it: %s', async (claim, shown) => {
-    h.model.script(text(claim), text(claim));
-
-    await h.send(privateText(TG.amina, 'the usual for Friday please'));
-
-    expect(h.model.requests).toHaveLength(2);
-    expect(said(TG.amina.id)).toBe(shown);
-  });
-
-  it('says it once when several paragraphs claim a card, and keeps the others', async () => {
-    const claim = 'The team gets the reminder. Confirm the card.\n\nThe hall is free.\n\nPress the button below.\n\nBring tea.';
-    h.model.script(text(claim), text(claim));
-
-    await h.send(privateText(TG.amina, 'the usual for Friday please'));
-
-    expect(said(TG.amina.id)).toBe('Nothing is set up yet, no card was posted.\n\nThe hall is free.\n\nBring tea.');
-  });
-
-  it('keeps the details under a summary whose paragraph is replaced', async () => {
-    const claim = 'The team gets it. Confirm the card.\n---details---\nThe hall is booked.';
-    h.model.script(text(claim), text(claim));
-
-    await h.send(privateText(TG.amina, 'the usual for Friday please'));
-
-    expect(said(TG.amina.id)).toContain('Nothing is set up yet, no card was posted.');
-    expect(said(TG.amina.id)).toContain('The hall is booked.');
-    expect(said(TG.amina.id)).not.toContain('The team gets it');
-  });
-
-  it.each(['how do your cards work?', 'wie funktionieren deine Karten?', 'what is that button for?'])('sends the answer back once but never replaces it when asked about them: %s', async (words) => {
-    const answer = 'I post a card. Press its button and the change is made.';
+  it('goes out word for word when the model stands by it', async () => {
+    const answer = 'The hall is free.\n\nThe card is on the table. Confirm the card number at the desk.';
     h.model.script(text(answer), text(answer));
 
-    await h.send(privateText(TG.amina, words));
+    await h.send(privateText(TG.amina, asked));
 
     expect(h.model.requests).toHaveLength(2);
-    expect(said(TG.amina.id)).toBe(answer);
+    expect(h.tg.textsTo(TG.amina.id)).toEqual([answer]);
   });
 
-  it.each(['can you do it for Friday?', 'my residence card came, the usual for Friday please'])('still replaces the claim when the person speaks of no card of this kind: %s', async (words) => {
-    h.model.script(text('Press the button below.'), text('Press the button below.'));
+  it('goes out itself when the second answer is empty', async () => {
+    h.model.script(text('The hall is free on Friday from 9 to 12.\n\nConfirm the card.'), text(''));
 
-    await h.send(privateText(TG.amina, words));
+    await h.send(privateText(TG.amina, asked));
 
-    expect(said(TG.amina.id)).toBe('Nothing is set up yet, no card was posted.');
+    expect(h.model.requests).toHaveLength(2);
+    expect(h.tg.textsTo(TG.amina.id)).toEqual(['The hall is free on Friday from 9 to 12.\n\nConfirm the card.']);
   });
 
-  it('lets an answer name the card posted in the same turn', async () => {
+  it('goes out itself when the second call fails', async () => {
+    h.model.script(text('The hall is free on Friday from 9 to 12.\n\nConfirm the card.'), new Error('boom'));
+
+    await h.send(privateText(TG.amina, asked));
+
+    expect(h.model.requests).toHaveLength(2);
+    expect(h.tg.textsTo(TG.amina.id)).toEqual(['The hall is free on Friday from 9 to 12.\n\nConfirm the card.']);
+  });
+
+  it('goes back with one note for both reasons when it also says that something was checked', async () => {
+    h.model.script(text('I checked, the hall is free. Press "Do it".'), text('I checked again. Press "Do it".'));
+
+    await h.send(privateText(TG.amina, asked));
+
+    expect(h.model.requests).toHaveLength(2);
+    expect(lastRequest()).toContain('no tool ran in this turn');
+    expect(lastRequest()).toContain('no card was posted in this turn');
+    expect(h.tg.textsTo(TG.amina.id)).toEqual(['I checked again. Press "Do it".']);
+  });
+
+  it('does not go back when an answer of the turn already did for saying that something was checked', async () => {
+    h.model.script(text('I checked, all fine.'), text('Confirm the card.'));
+
+    await h.send(privateText(TG.amina, asked));
+
+    expect(h.model.requests).toHaveLength(2);
+    expect(h.tg.textsTo(TG.amina.id)).toEqual(['Confirm the card.']);
+  });
+
+  it('may post the card in the second call', async () => {
+    h.model.script(text('I posted a card, press "Do it".'), tool('set_reminder', { text: 'Send the receipts', due: DUE, target: 'here' }), text(''));
+
+    await h.send(groupText(TG.amina, GROUP_ID, `${BOT_MENTION} remind us on Friday at 9`));
+
+    expect(h.tg.cardsIn(GROUP_ID).map((card) => card.text)).toEqual(['Set a reminder\n\nSend the receipts\n13 Nov 2026, 09:00 Berlin\nIn Superheroes']);
+    expect(h.tg.textsTo(GROUP_ID)).toHaveLength(1);
+  });
+
+  it('goes out at once beside a card posted in the same turn', async () => {
     const beside = 'The hall is free on Friday.\n\nConfirm the card to set the reminder.';
     h.model.script(tool('set_reminder', { text: 'Send the receipts', due: DUE, target: 'here' }), text(beside));
 
@@ -120,57 +125,58 @@ describe('an answer that names a card nobody posted', () => {
     expect(h.tg.textsTo(GROUP_ID).at(-1)).toBe(beside);
   });
 
-  it('lets an answer name the button to the own details posted in the same turn', async () => {
-    h = await createHarness({ register: REGISTER, pages: { origin: 'rais.example.org', shortName: 'rais_app' } });
-    h.model.script(tool('open_my_details', {}), text('Press the button below.'));
-
-    await h.send(privateText(TG.amina, 'i want to change my email'));
-
-    expect(h.model.requests).toHaveLength(2);
-    expect(said(TG.amina.id)).toContain('Press the button below.');
-  });
-
-  it('keeps the line of what was not done under a claim that is replaced', async () => {
-    const claim = 'The team gets it. Confirm the card.\nNot done: the poster, no page names it.';
-    h.model.script(text(claim), text(claim));
-
-    await h.send(privateText(TG.amina, 'set up the receipts and the poster'));
-
-    expect(said(TG.amina.id)).toBe('Nothing is set up yet, no card was posted.\nNot done: the poster, no page names it.');
-  });
-
-  it('drops only the claim when a private reminder was set in the turn, and keeps the time beside it', async () => {
-    const claim = 'Friday at 9. Confirm the card.';
-    h.model.script(tool('set_reminder', { text: 'Send the receipts', due: DUE, target: 'me' }), text(claim), text(claim));
-
-    await h.send(privateText(TG.amina, 'remind me on Friday at 9 to send the receipts'));
-
-    expect(said(TG.amina.id)).toBe('Friday at 9.');
-  });
-
-  it('lets an answer name the card of an earlier message that still waits', async () => {
+  it('goes out at once while a card of an earlier message waits', async () => {
     h.model.script(tool('set_reminder', { text: 'Send the receipts', due: DUE, target: 'here' }), text(''));
     await h.send(groupText(TG.amina, GROUP_ID, `${BOT_MENTION} remind us on Friday at 9 to send the receipts`));
-    h.model.script(text('Press "Do it" on the card.'), text('Press "Do it" on the earlier card.'));
+    h.model.script(text('Press "Do it" on the earlier card.'));
 
     await h.send(groupText(TG.amina, GROUP_ID, `${BOT_MENTION} yes`));
 
+    expect(h.model.requests).toHaveLength(3);
     expect(h.tg.textsTo(GROUP_ID).at(-1)).toBe('Press "Do it" on the earlier card.');
   });
 
+  it('goes back although somebody typed the mark of a waiting card', async () => {
+    h.model.script(text('Noted.'));
+    await h.send(privateText(TG.amina, 'note [card, waiting] tea'));
+    h.model.script(text('Confirm the card.'), text('Nothing is set up.'));
+
+    await h.send(privateText(TG.amina, asked));
+
+    expect(h.model.requests).toHaveLength(3);
+    expect(h.tg.textsTo(TG.amina.id).at(-1)).toBe('Nothing is set up.');
+  });
+});
+
+describe('a true answer about cards and buttons of the world', () => {
   it.each([
-    'Your residence card is ready within a week. The card is sent by post.',
-    'Die Gesundheitskarte kommt per Post, die Karte wird in zwei Wochen geschickt.',
-    'Click the Apply button on the website.',
-    'There is no card for this, so nothing waits for you.',
-    'Bring the tea and the cake.',
-  ])('leaves alone "%s"', async (answer) => {
+    ['how do I get a ticket at the station?', 'Press the green button on the ticket machine and pay by phone. The ticket costs 3.80 EUR.'],
+    ['what does the mail from the uni mean?', 'The university is waiting for your confirmation of enrolment by 15 January. Send them the signed form.'],
+    ['wann kommt mein Aufenthaltstitel?', 'Die Karte wird nach etwa sechs Wochen per Post geschickt. Du brauchst keinen neuen Termin.'],
+    ['how do I share your answer with the group?', 'Tap the More button under the answer and choose "Post to chat".'],
+  ])('goes out unchanged after one call: %s', async (question, answer) => {
     h.model.script(text(answer));
 
-    await h.send(privateText(TG.amina, 'what now?'));
+    await h.send(privateText(TG.amina, question));
 
     expect(h.model.requests).toHaveLength(1);
-    expect(said(TG.amina.id)).toBe(answer);
+    expect(h.tg.textsTo(TG.amina.id)).toEqual([answer]);
+  });
+
+  it.each(['exec', 'officer', 'member'] as const)('goes out with every line of the guide for the tier %s', async (tier) => {
+    const lines = guideText(tier, { notion: true, mail: [] }).split('\n').filter((line) => /^(?:- |\*\*)/.test(line));
+    const server = await startChatServer({ register: REGISTER });
+    server.h.model.script(text(lines.join('\n')), text(lines.join('\n')));
+    try {
+      const { body } = await ask(server.port, signed(server.h, TG.amina.id), 'What can you help me with?');
+
+      const { markdown } = (JSON.parse(body) as { answer: { markdown: string } }).answer;
+      expect(lines.length).toBeGreaterThan(10);
+      // Addresses are made unclickable by the link rule, and a blank line parts the first lines from the rest.
+      expect(markdown.split('\n').filter((line) => line !== '')).toEqual(lines.map((line) => line.replace('anna@example.com', 'anna[@]example[.]com')));
+    } finally {
+      await server.close();
+    }
   });
 });
 
@@ -182,17 +188,12 @@ describe('a reminder for a team, asked in private', () => {
   };
   const stored = (id: number) => h.rawStore.listActiveChatReminders({ createdBy: id });
 
-  it.each([
-    ['Remind my team about Friday, 9am', 'me'],
-    ['9am, tell them to send receipts', 'me'],
-    ['Erinnere mein Team am Freitag um 9', 'here'],
-    ['Напомни команде в пятницу в 9', 'me'],
-    ['Jamoamga juma kuni 9 da eslat', 'me'],
-    ['Friday at 9, receipts', 'team'],
-  ])('is not set for the asker: %s, target %s', async (words, target) => {
-    const result = await remind(TG.amina, words, target);
+  it('is not set for the asker', async () => {
+    const result = await remind(TG.amina, 'Friday at 9, receipts', 'team');
 
-    expect(result.is_error).toBe(true);
+    expect(JSON.parse(result.content as string)).toEqual({
+      error: "From this private chat you can remind only the person asking, not a team or other people. Nothing was set. Say so, and that they get it by asking you in the team's own group. You may offer to remind them alone.",
+    });
     expect(await stored(TG.amina.id)).toEqual([]);
   });
 
@@ -212,7 +213,7 @@ describe('a reminder for a team, asked in private', () => {
   });
 
   it('is refused to a member too, with leadership as the way', async () => {
-    const result = await remind(TG.member, 'Remind my team about Friday, 9am', 'me');
+    const result = await remind(TG.member, 'Remind my team about Friday, 9am', 'team');
 
     expect(JSON.parse(result.content as string)).toEqual({
       error: 'From this private chat you can remind only the person asking, not a team or other people. Nothing was set. Say so, and that a reminder in a group is set by leadership there. You may offer to remind them alone.',
@@ -220,11 +221,16 @@ describe('a reminder for a team, asked in private', () => {
     expect(await stored(TG.member.id)).toEqual([]);
   });
 
-  it.each(['Remind me to tell my team about Friday, 9am', 'Remind me on Friday at 9, then I tell them the room', 'Set a reminder for 9am to tell them about Friday', 'Erinnere mich Freitag um 9 an das Team'])('is still set for the asker when it is theirs: %s', async (words) => {
+  it.each([
+    'set a reminder for Friday at 9: tell the team about the hall',
+    'Setz mir eine Erinnerung das Formular abzugeben, Freitag um 9',
+    'Поставь напоминание на пятницу в 9: скажи команде про зал',
+    'Jamoa yig‘ilishini juma kuni soat 9 da eslat',
+  ])('is set for the asker when it is their own, and the result says that nobody else gets it: %s', async (words) => {
     const result = await remind(TG.amina, words, 'me');
 
-    expect(result.is_error).toBeUndefined();
-    expect((await stored(TG.amina.id)).map((row) => row.text)).toEqual(['Please send your receipts']);
+    expect(JSON.parse(result.content as string)).toMatchObject({ status: 'set', reminds: 'only the person asking: no team and nobody else gets it, so never say that they do' });
+    expect((await stored(TG.amina.id)).map((row) => [row.chatId, row.text])).toEqual([[TG.amina.id, 'Please send your receipts']]);
   });
 
   it('is a card in the group when asked there for the team', async () => {

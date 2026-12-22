@@ -232,6 +232,8 @@ describe('summaries of other chats: access', () => {
 
     // Restricted without is_member, the officer can no longer write there, so the next ask comes from another group.
     h.tg.setStatus(DE_INFOCOM, TG.member.id, 'restricted-out');
+    // Past the minute for which a membership answer is kept.
+    h.now.value = new Date(h.now.value.getTime() + 61_000);
     h.model.script(tool('summarize_chat', { chat: 'DE Infocom' }));
     await askGroup(h, TG.member, DE_OPS, 'what happened in DE Infocom now?');
 
@@ -436,6 +438,33 @@ describe('a member without a role asks about a group', () => {
 
     expect(await askedPrivately(h, 'DE Infocom')).toBe('You cannot summarise that chat.');
     expect(await askedPrivately(h, 'No Such Chat')).toBe('You cannot summarise that chat.');
+  });
+
+  it.each([
+    ['with no role', TG.member, async (h: Harness) => addPerson(h, 'Member', TG.member.id, 'plain_member'), false],
+    ['with a role elsewhere', TG.amina, aminaInfocomExec, false],
+    ['whose lookup in that chat fails', TG.amina, aminaInfocomExec, true],
+  ] as const)('costs as many lookups at Telegram for a chat that exists as for one that does not, asked by a person %s', async (_who, person, prepare, fails) => {
+    const lookups = async (chat: string): Promise<unknown[]> => {
+      const h = await createHarness({ register: register() });
+      await prepare(h);
+      h.tg.setStatus(UNTAGGED, person.id, 'member');
+      let before = 0;
+      h.model.script(() => {
+        before = h.tg.callsOf('getChatMember').length;
+        if (fails) h.tg.failNext('getChatMember', 400, 'Bad Request: member list is inaccessible', DE_OPS);
+        return tool('summarize_chat', { chat });
+      });
+      await h.send(privateText(person, `summarise ${chat}`));
+      expect(h.tg.textsTo(person.id).at(-1)).toBe('You cannot summarise that chat.');
+      return h.tg.callsOf('getChatMember').slice(before).map((call) => call.payload.chat_id).sort();
+    };
+
+    const existing = await lookups('de-ops');
+
+    // The stub records no failed call, so a second try after the failure would show up here.
+    expect(existing.includes(DE_OPS)).toBe(!fails);
+    expect(await lookups('No Such Chat')).toEqual(existing);
   });
 
   it('is not sent to a group whose messages are never kept', async () => {
@@ -1170,7 +1199,7 @@ describe('the heading of a summary', () => {
 });
 
 describe('summaries of other chats: resolution cost', () => {
-  it('probes only the named group and loads the register entry and roles once when the asker has no roles', async () => {
+  it('looks up every configured group once and loads the register entry and roles once when the asker has no roles', async () => {
     const h = await createHarness({ register: register() });
     await addPerson(h, 'Member', TG.member.id, 'plain_member');
     await seedMessage(h, DE_INFOCOM, 'secret infocom plan');
@@ -1180,12 +1209,12 @@ describe('summaries of other chats: resolution cost', () => {
 
     expect(h.tg.textsTo(UNTAGGED).at(-1)).toBe(SUMMARY_PRIVATELY);
     expect(h.tg.textsTo(TG.member.id)).toEqual([SUMMARY_DENIED]);
-    // The lookups are of the asker alone: the turn's admission, whether they sit in the group they named, the proof of their
-    // rank before the private denial, and the check before the reply in the group.
+    // The lookups are of the asker alone: the turn's admission, which configured groups they sit in now, the proof of
+    // their rank before the private denial, and the check before the reply in the group.
     const origin = { chat_id: UNTAGGED, user_id: TG.member.id };
-    const named = { chat_id: DE_INFOCOM, user_id: TG.member.id };
+    const others = [DE_INFOCOM, UK_INFOCOM, DE_OPS].map((chatId) => ({ chat_id: chatId, user_id: TG.member.id }));
     const members = { chat_id: GROUP_ID, user_id: TG.member.id };
-    expect(h.tg.callsOf('getChatMember').map((call) => call.payload)).toEqual([origin, named, members, origin]);
+    expect(h.tg.callsOf('getChatMember').map((call) => call.payload)).toEqual([origin, members, ...others, origin, members, origin]);
     // Once for the asker's country at the start of the turn, once for their roles.
     expect(h.storeCalls.filter((call) => call === 'findRegisterPersonByContact')).toHaveLength(2);
     expect(h.storeCalls.filter((call) => call === 'listStructureRoles')).toHaveLength(1);
