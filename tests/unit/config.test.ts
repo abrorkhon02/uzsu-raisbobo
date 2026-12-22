@@ -49,6 +49,14 @@ describe('parseEnv', () => {
     expect(() => parseEnv({ ...VALID, MEMBER_MONTHLY_BUDGET_USD: '51' })).toThrow(/MEMBER_MONTHLY_BUDGET_USD: must be at most 50/);
   });
 
+  it('reads RAIS_DETAILS as on or off, leaves it unset when empty and refuses anything else', () => {
+    expect(parseEnv({ ...VALID, RAIS_DETAILS: 'off' }).RAIS_DETAILS).toBe('off');
+    expect(parseEnv({ ...VALID, RAIS_DETAILS: 'on' }).RAIS_DETAILS).toBe('on');
+    expect(parseEnv(VALID).RAIS_DETAILS).toBeUndefined();
+    expect(parseEnv({ ...VALID, RAIS_DETAILS: '' }).RAIS_DETAILS).toBeUndefined();
+    expect(() => parseEnv({ ...VALID, RAIS_DETAILS: 'false' })).toThrow(/RAIS_DETAILS: must be on or off/);
+  });
+
   it('reads the optional values', () => {
     const env = parseEnv({ ...VALID, MONTHLY_BUDGET_USD: '12.5', MODEL_DEFAULT: 'claude-sonnet-5-5', MODEL_STRONG: 'claude-sonnet-5-5', LOG_LEVEL: 'debug' });
     expect(env).toMatchObject({ MONTHLY_BUDGET_USD: 12.5, MODEL_DEFAULT: 'claude-sonnet-5-5', MODEL_STRONG: 'claude-sonnet-5-5', LOG_LEVEL: 'debug' });

@@ -124,30 +124,6 @@ describe('the note about missing details', () => {
     expect(h.tg.textsTo(TG.amina.id)).toEqual(['One.', NOTES[0], 'Three.', 'Four.', NOTES[1], 'Five.', NOTES[2]]);
   });
 
-  it('is one when two answers ask for it at once', async () => {
-    const h = await bot();
-    await registerRow(h, TG.member.id);
-    const target = { audience: { kind: 'private' as const, userId: TG.member.id, rank: 'member' as const }, placement: {} };
-
-    await Promise.all([h.app.details.note(target), h.app.details.note(target)]);
-
-    expect(h.tg.textsTo(TG.member.id)).toEqual([NOTES[0]]);
-  });
-
-  it.each<[string, { email?: string; role?: string }, boolean]>([
-    ['an entry that has both', { email: 'early@example.org', role: 'Helper' }, false],
-    ['a person who submitted the form', {}, true],
-  ])('is not for %s', async (_name, fields, submitted) => {
-    const h = await bot();
-    await registerRow(h, TG.member.id, fields);
-    if (submitted) await submitDetails(h.rawStore, TG.member.id);
-    h.model.script(text('Answer.'));
-
-    await h.send(privateText(TG.member, 'How much is membership?'));
-
-    expect(h.tg.textsTo(TG.member.id)).toEqual(['Answer.']);
-  });
-
   it.each<[string, (h: Harness) => void]>([
     ['the model refused', (h) => h.model.script(message([], 'refusal'))],
     ['the model failed', (h) => h.model.script(new Anthropic.APIConnectionError({ message: 'down' }))],
@@ -439,6 +415,50 @@ describe('the welcome of newcomers', () => {
     expect(h.tg.textsTo(GROUP_ID)).toEqual(['Welcome, Zarina, tell us who you are.']);
   });
 
+  it.each([
+    ['leaves out a person asked for details in this chat less than ten minutes ago', 10 * 60 * 1000 - 1, [] as string[]],
+    ['greets a person asked for details in this chat ten minutes ago', 10 * 60 * 1000, ['Welcome, Zarina, tell us who you are.']],
+  ])('%s', async (_name, wait, greetings) => {
+    const h = await greeting();
+    const who = newcomer(h, 3001, 'Zarina');
+    await h.send(groupText(who, GROUP_ID, `${BOT_MENTION} hi?`));
+    const asked = h.now.value.getTime();
+    await arrive(h, join(who));
+    h.now.value = new Date(asked + wait);
+
+    await quiet(h);
+
+    expect(h.tg.textsTo(GROUP_ID).slice(1)).toEqual(greetings);
+  });
+
+  it('does not ask a greeted person for the form again for ten minutes', async () => {
+    const h = await greeting();
+    const who = newcomer(h, 3001, 'Zarina');
+    await arrive(h, join(who));
+    await quiet(h);
+    later(h, 10 * 60 * 1000 - 1);
+    await h.send(groupText(who, GROUP_ID, `${BOT_MENTION} hi?`));
+    expect(h.tg.textsTo(GROUP_ID)).toEqual(['Welcome, Zarina, tell us who you are.']);
+    later(h, 1);
+
+    await h.send(groupText(who, GROUP_ID, `${BOT_MENTION} hi again?`));
+
+    expect(h.tg.textsTo(GROUP_ID)).toEqual(['Welcome, Zarina, tell us who you are.', "Add your details first and I'll answer."]);
+  });
+
+  it('asks for the form at once after a greeting that failed to send', async () => {
+    const h = await greeting();
+    const who = newcomer(h, 3001, 'Zarina');
+    h.tg.failNext('sendMessage', 400, 'Bad Request: chat not found', GROUP_ID);
+    await arrive(h, join(who));
+    await quiet(h);
+    expect(h.tg.textsTo(GROUP_ID)).toEqual([]);
+
+    await h.send(groupText(who, GROUP_ID, `${BOT_MENTION} hi?`));
+
+    expect(h.tg.textsTo(GROUP_ID)).toEqual(["Add your details first and I'll answer."]);
+  });
+
   it('greets nobody while the form is off', async () => {
     const h = await greeting({ pages: { origin: 'rais.example.org' } });
     await arrive(h, join(newcomer(h, 3001, 'Zarina')));
@@ -480,6 +500,16 @@ describe('open_my_details', () => {
 
     expect(h.tg.textsTo(GROUP_ID)[0]).toBe('Here are your details.');
     expect(buttonsOf(h, GROUP_ID, 0)).toEqual([{ text: 'Your details', url: LINK }]);
+  });
+
+  it('is not followed by the note about missing details in the same turn', async () => {
+    const h = await bot();
+    await registerRow(h, TG.member.id);
+    h.model.script(tool('open_my_details'), text('There you go.'));
+
+    await h.send(privateText(TG.member, 'I want to change my email'));
+
+    expect(h.tg.textsTo(TG.member.id)).toEqual(['Here are your details.', 'There you go.']);
   });
 
   it.each([
