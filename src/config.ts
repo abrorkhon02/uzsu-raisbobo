@@ -23,7 +23,7 @@ export const DEFAULT_MONTHLY_BUDGET_USD = 70;
 /** The member pool: answers to the member tier only. */
 export const DEFAULT_MEMBER_MONTHLY_BUDGET_USD = 50;
 /** The approved ceilings: a pool may be set lower, never higher. */
-export const MAX_MONTHLY_BUDGET_USD = 70;
+export const MAX_MONTHLY_BUDGET_USD = 150;
 export const MAX_MEMBER_MONTHLY_BUDGET_USD = 50;
 /** Web searches one Telegram user may make a Berlin day; 0 turns web search off. */
 export const DEFAULT_WEB_SEARCH_DAILY_PER_USER = 50;

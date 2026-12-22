@@ -70,11 +70,25 @@ export function summaryExtent(messages: number, since: string, language: Languag
     case 'de':
       return `Nur die neuesten ${messages} Nachrichten, seit ${since}.`;
     case 'ru':
-      return `Только последние ${messages} сообщений, с ${since}.`;
+      return `Только самые новые сообщения (${messages}), с ${since}.`;
     case 'uz':
       return `Faqat oxirgi ${messages} ta xabar, ${since} dan beri.`;
     case 'en':
       return `Only the newest ${messages} messages, since ${since}.`;
+  }
+}
+
+/** The line under the header of a summary of asked days; `days` comes from `spokenDays` in the same language. */
+export function summaryDays(days: string, language: Language): string {
+  switch (language) {
+    case 'de':
+      return `Tage: ${days}`;
+    case 'ru':
+      return `Дни: ${days}`;
+    case 'uz':
+      return `Kunlar: ${days}`;
+    case 'en':
+      return `Days: ${days}`;
   }
 }
 

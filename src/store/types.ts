@@ -1281,8 +1281,11 @@ export interface Store extends ReminderStore {
   updatePollTotals(pollId: string, totals: PollTotals, closedAt: Date | null): Promise<void>;
   /** The current votes of a poll, oldest first. */
   pollAnswers(pollId: string): Promise<PollAnswer[]>;
-  /** Register names by Telegram id, one lookup for any number of ids; ids with no entry are absent. */
-  registerNamesByTelegramId(telegramIds: readonly number[]): Promise<Map<number, string>>;
+  /**
+   * Register names by Telegram id, one lookup for any number of ids; ids with no entry are absent. `confirmed` leaves out
+   * the names nobody checked: an entry that is only a Telegram profile, and an account tied to its entry by username alone.
+   */
+  registerNamesByTelegramId(telegramIds: readonly number[], options?: { confirmed: true }): Promise<Map<number, string>>;
   /**
    * Records one membership event and upserts the person in the register by Telegram id in the same transaction:
    * name and username follow the profile given, never email, Linear id, country, team or role; a username held by

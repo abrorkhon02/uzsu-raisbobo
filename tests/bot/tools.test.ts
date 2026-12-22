@@ -375,12 +375,12 @@ describe('requests to the model', () => {
     expect(block.text).toContain('- Create an issue: _"Create an issue in InfoCom');
     expect(JSON.stringify(first!.system)).not.toMatch(/2026|Amina|Bek/);
     expect(first!.messages.at(-1)!.content).toEqual([
-      { type: 'text', text: 'Today is 2026-11-08, 13:00, UTC+01:00 (Europe/Berlin). The person asking is Amina. Model joke for this turn: GPT 6.3 Astra.' },
+      { type: 'text', text: 'Today is Sunday, 2026-11-08, 13:00, UTC+01:00 (Europe/Berlin). The person asking is Amina. Model joke for this turn: GPT 6.3 Astra.' },
       { type: 'text', text: currentMessageLabel('Amina') },
       { type: 'text', text: 'one' },
     ]);
     expect(second!.messages.at(-1)!.content).toEqual([
-      { type: 'text', text: 'Today is 2026-11-09, 10:00, UTC+01:00 (Europe/Berlin). The person asking is Bek. Model joke for this turn: GPT 6.3 Astra.' },
+      { type: 'text', text: 'Today is Monday, 2026-11-09, 10:00, UTC+01:00 (Europe/Berlin). The person asking is Bek. Model joke for this turn: GPT 6.3 Astra.' },
       { type: 'text', text: currentMessageLabel('Bek') },
       { type: 'text', text: 'two' },
     ]);

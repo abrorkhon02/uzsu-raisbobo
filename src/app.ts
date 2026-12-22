@@ -383,6 +383,7 @@ export function createApp(options: AppOptions): App {
     tools,
     store: options.store,
     memory,
+    people: options.people,
     clock,
     ...(options.random ? { random: options.random } : {}),
     logger,

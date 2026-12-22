@@ -647,3 +647,10 @@ Decision: Rais takes the deadline reminders over from the Deadline Goose, for th
 Why: the owner's word, 2026-12-22. The Goose serves six people in one group and stops asking after one day.
 Status: built, not released. Built: the private run and its setting (`REMINDERS_MODE`), the overdue rhythm, people from the register for the run, the buttons and `/pause` and `/resume`, going through several tasks, the shared morning with the brief (the brief stands for the reminder, which goes out when the brief does not) and the owner's line of those not reached. Officers may press Done on tasks assigned to themselves. Open: the owner's trial morning and the switch; new-task notices, `/tasks` and `/help` in private still know `config/people.json` only; the command menus do not list `/pause` and `/resume` in private chats.
 Overrules: none.
+
+### D-090 2026-12-23 The leadership pool may go up to USD 150 a month
+
+Decision: `MONTHLY_BUDGET_USD` may be set up to 150, the member pool stays at 50, so both together end at USD 200 a month. The default stays 70 and the server sets 150.
+Why: owner, 2026-12-23, "We can raise that up to 200$ if needed, no worries". The exec pool cost USD 17 in eight days and 4.29 on the busiest one, at which pace 70 would end after about 16 days.
+Status: released 2026-12-23 with #146; the server value follows with the next restart.
+Overrules: the exec ceiling of USD 70.

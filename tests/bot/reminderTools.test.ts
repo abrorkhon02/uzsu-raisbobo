@@ -402,7 +402,7 @@ describe('the tool lists and the context line', () => {
 
     const request = h.model.requests[0]!;
     const blocks = request.messages[0]!.content as { type: string; text: string; cache_control?: unknown }[];
-    expect(blocks[0]!.text).toBe('Today is 2026-11-08, 13:00, UTC+01:00 (Europe/Berlin). The person asking is Amina. Model joke for this turn: GPT 6.3 Astra.');
+    expect(blocks[0]!.text).toBe('Today is Sunday, 2026-11-08, 13:00, UTC+01:00 (Europe/Berlin). The person asking is Amina. Model joke for this turn: GPT 6.3 Astra.');
     expect(blocks.some((block) => block.cache_control !== undefined)).toBe(false);
     expect(JSON.stringify(request.system)).not.toContain('13:00, UTC');
     const stored = await h.rawStore.listActiveChatReminders({ createdBy: TG.amina.id });
@@ -415,6 +415,6 @@ describe('the tool lists and the context line', () => {
     await h.send(privateText(TG.member, 'hello'));
 
     const blocks = h.model.requests[0]!.messages[0]!.content as { text: string }[];
-    expect(blocks[0]!.text).toBe('Today is 2026-11-08, 13:00, UTC+01:00 (Europe/Berlin). The person asking is a UzSU officer. Model joke for this turn: GPT 6.3 Astra.');
+    expect(blocks[0]!.text).toBe('Today is Sunday, 2026-11-08, 13:00, UTC+01:00 (Europe/Berlin). The person asking is a UzSU officer. Model joke for this turn: GPT 6.3 Astra.');
   });
 });
