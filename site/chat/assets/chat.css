@@ -553,6 +553,8 @@ p.note{position:absolute;z-index:6;left:0;right:0;bottom:100%;margin-inline:auto
   .tr{max-width:min(84%,560px)}
   .photo,.photos{width:clamp(220px,(var(--col) - 32px) * .45,360px)}
   .composer>p.note{max-width:calc(var(--col) - 32px)}
+  /* The live waveform keeps its pitch beside the send button, where its newest bar is */
+  .rwave{max-width:320px;margin-inline-start:auto}
   .sug:first-child{margin-inline-start:auto}
   .sug:last-child{margin-inline-end:auto}
 }

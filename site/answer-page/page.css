@@ -170,3 +170,7 @@ body{margin:0;background:var(--bg);color:var(--text);font:400 17px/27px var(--sa
   .rb:not(.center,.sk)>:is(h1,.by,.src,.gone),.rb :is(.rais,.card)>:not(.tbl,pre){max-width:720px;margin-inline:auto}
   .composer{padding-inline:max(20px,50% - 484px,612px - 100%)}
 }
+/* The skeleton's bars stand in the text column; its card blocks are as wide as the cards that replace them. */
+@media (min-width:768px){
+  .rb.sk .r16{margin-inline:calc(-1 * min(120px,50vw - 384px))}
+}

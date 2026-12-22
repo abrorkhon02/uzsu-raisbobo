@@ -687,6 +687,8 @@ hour (and at startup), so a restart or a failed run is retried the same day.
 
 ## Answer pages and the Mini App chat
 
+**Widths.** Below 560 px the chat and the answer page keep the phone layout; from 560 px the column grows with the window (`clamp(480px, min(88cqw, 100cqw - 80px), 960px)` in the chat, up to 960 px on the answer page), running text stops at 720 px and the person's own bubble at 560 px, tables and code take the whole column, and sheets, menus, the first screen and the details form keep their size.
+
 **Long answers.** A long answer is sent as its summary plus an "Open full answer"
 button. In a private chat the button opens the Mini App page directly. In a group
 it is a t.me link with `startapp=<page id>`, and the Mini App opens the page from
