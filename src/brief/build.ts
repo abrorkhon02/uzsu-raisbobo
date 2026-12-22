@@ -1,7 +1,7 @@
 import { systemClock, type Clock } from '../clock';
 import type { GitHubClient } from '../github/types';
 import type { HealthChecker } from '../health/checks';
-import type { LinearClient } from '../linear/types';
+import type { LinearClient, LinearIssue } from '../linear/types';
 import type { People } from '../people';
 import type { Pick } from '../text';
 import { readGitHub, readHealth, readLinear } from './collect';
@@ -21,6 +21,10 @@ export interface BriefBuilderOptions {
   pick: Pick;
   /** The MAIL section; absent when mail is off. */
   mail?: BriefMailOptions;
+  /** The tasks the person with this Linear email put off until today. */
+  snoozed?: (email: string, now: Date) => Promise<LinearIssue[]>;
+  /** The people the last reminder run could not reach, for the owner's brief only. */
+  unreached?: { owner: number; names: (now: Date) => Promise<string[]> };
 }
 
 /**
@@ -33,14 +37,17 @@ export function createBriefBuilder(options: BriefBuilderOptions): BriefProvider 
   return {
     async build(recipientId: number): Promise<BriefResult> {
       const now = clock();
-      const [linear, github, health, mail] = await Promise.all([
-        readLinear(options.linear, options.people.byTelegramId(recipientId)?.linearEmail ?? null, now),
+      const email = options.people.byTelegramId(recipientId)?.linearEmail ?? null;
+      const [linear, github, health, mail, unreached] = await Promise.all([
+        readLinear(options.linear, email, now, options.snoozed),
         readGitHub(options.github, options.repos, now),
         readHealth(options.health, now),
         options.mail ? readMail(options.mail, recipientId) : Promise.resolve(null),
+        // The line is an extra: a failed read of it leaves the brief as it is.
+        options.unreached?.owner === recipientId ? options.unreached.names(now).catch(() => []) : Promise.resolve([]),
       ]);
-      const data: BriefData = { linear, github, health, mail };
-      return { message: formatBrief(data, now, options.pick), counts: countBrief(data) };
+      const data: BriefData = { linear, github, health, mail, unreached };
+      return { message: formatBrief(data, now, options.pick), counts: countBrief(data), tasksRead: linear !== null && email !== null };
     },
   };
 }
@@ -51,6 +58,7 @@ function countBrief(data: BriefData): BriefCounts {
   return {
     overdue: data.linear?.overdueCount ?? 0,
     dueToday: data.linear?.dueTodayCount ?? 0,
+    dueSoon: data.linear?.dueSoonCount ?? 0,
     stuck: data.linear?.stuckCount ?? 0,
     pulls: repos.reduce((sum, repo) => sum + repo.open, 0),
     failingCi: repos.filter((repo) => repo.ciFailing).length,

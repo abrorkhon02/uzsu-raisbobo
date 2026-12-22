@@ -256,6 +256,11 @@ export abstract class PrismaReminderStore implements ReminderStore {
     await this.prisma.sentReminder.deleteMany({ where: { id, sentAt: null } });
   }
 
+  async listMessageReminders(personId: string, chatId: number, messageId: number): Promise<ReminderRecord[]> {
+    const rows = await this.prisma.sentReminder.findMany({ where: { personId, chatId: BigInt(chatId), messageId }, orderBy: { id: 'asc' } });
+    return rows.map(toReminder);
+  }
+
   async findLatestReminder(personId: string, issueId: string): Promise<ReminderRecord | null> {
     const row = await this.prisma.sentReminder.findFirst({
       where: { personId, issueId, sentAt: { not: null } },

@@ -44,6 +44,9 @@ export const button = {
   gotIt: '👍 Got it',
   tomorrow: '💤 Tomorrow',
   stop: '🔕 Stop for this task',
+  walk: 'Go through them',
+  next: 'Next',
+  backToList: 'Back to the list',
   openRais: 'Open Rais',
   openInLinear: 'Open in Linear',
 };
@@ -58,7 +61,9 @@ export function help(reminderHour: number, doneStateName: string): string {
     '',
     "If you have not pressed Start in the private chat, they are posted in your department's topic of the group instead.",
     '',
-    'Under a message about one task:',
+    `${escapeHtml(button.walk)} shows the tasks of a list one by one.`,
+    '',
+    'Under one task:',
     `• ${escapeHtml(button.done)} moves the task to ${bold(escapeHtml(doneStateName))} in Linear and adds a comment.`,
     `• ${escapeHtml(button.gotIt)} says you saw it; the reminders go on.`,
     `• ${escapeHtml(button.tomorrow)} repeats the reminder tomorrow at ${hour}:00.`,
@@ -156,6 +161,14 @@ const SECTIONS: readonly { kind: ReminderKind; heading: string }[] = [
 
 const COUNT_WORDS = ['Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten'];
 
+/** The tasks in the order the morning message lists them. */
+export function inMessageOrder(tasks: readonly DueTask[]): DueTask[] {
+  return SECTIONS.flatMap(({ kind }) => {
+    const byIssue = new Map(tasks.filter((task) => task.kind === kind).map((task) => [task.issue, task]));
+    return orderTasks([...byIssue.keys()]).map((issue) => byIssue.get(issue)!);
+  });
+}
+
 /** The morning message: the one task, or all of them by section, at most MAX_TASKS_LISTED (Telegram allows 100 links and bold parts). */
 export function privateReminderText(tasks: readonly DueTask[]): string {
   const [first] = tasks;
@@ -178,6 +191,41 @@ export function privateReminderText(tasks: readonly DueTask[]): string {
   const more = tasks.length - MAX_TASKS_LISTED;
   return [`👴 ${bold(`PSST. ${COUNT_WORDS[tasks.length - 2] ?? tasks.length} things of yours.`)}`, ...blocks, ...(more > 0 ? [`and ${more} more in Linear`] : [])].join('\n\n');
 }
+
+/** Most lines above a task about the ones before it; the rest are counted. */
+const MAX_NOTES = 5;
+
+function notesBlock(notes: readonly string[]): string[] {
+  if (notes.length === 0) return [];
+  const more = notes.length - MAX_NOTES;
+  return [[...notes.slice(0, MAX_NOTES), ...(more > 0 ? [`and ${more} more done or moved`] : [])].join('\n')];
+}
+
+/** One task of a list, "1 of 3", under what became of the ones before it. */
+export function walkText(place: number, total: number, { issue, kind }: DueTask, notes: readonly string[]): string {
+  const card = [
+    `👴 ${bold(`${place} of ${total}. ${PRIVATE_LINE[kind]}`)}`,
+    groupTaskLink(issue),
+    `${escapeHtml(oneLine(issue.team.name))} · ${issue.dueDate ? formatDueDate(issue.dueDate) : 'No deadline'}`,
+    ...(kind === 'OVERDUE' ? ['', OVERDUE_HINT] : []),
+  ].join('\n');
+  return [...notesBlock(notes), card].join('\n\n');
+}
+
+/** Behind the last task of a list. */
+export const walkEndText = (notes: readonly string[]): string => [...notesBlock(notes), `👴 ${bold('That was the last one.')}`].join('\n\n');
+
+/** A press was carried out and the task after it could not be read. */
+export const walkStalledText = (notes: readonly string[]): string => [...notesBlock(notes), 'Linear did not answer for the next one.'].join('\n\n');
+
+/** The list when nothing on it is left. */
+export const listEmptyText = `👴 ${bold('All of these are done or moved.')}`;
+
+/** What became of a task on the list; the words are those of the morning, never a new title or a new assignee. */
+export const goneNote = (issue: IssueSnapshot): string => `🗑 ${groupTaskLink(issue)} · no longer in Linear`;
+export const reassignedNote = (issue: IssueSnapshot): string => `↪️ ${groupTaskLink(issue)} · no longer yours`;
+export const movedNote = (issue: IssueSnapshot, dueDate: IsoDate | null): string =>
+  `📅 ${groupTaskLink(issue)} · ${dueDate ? `moved to ${formatDueDate(dueDate)}` : 'deadline removed'}`;
 
 /** Ends the first message a person ever gets. */
 export const privateIntro = '<i>I write here when your Linear tasks need you. /pause stops me for a week.</i>';

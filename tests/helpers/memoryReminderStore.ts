@@ -170,6 +170,14 @@ export class MemoryReminderStore implements ReminderStore {
     return Promise.resolve();
   }
 
+  listMessageReminders(personId: string, chatId: number, messageId: number): Promise<ReminderRecord[]> {
+    return Promise.resolve(
+      this.reminders
+        .filter((r) => r.personId === personId && r.chatId === chatId && r.messageId === messageId)
+        .sort((a, b) => (a.id < b.id ? -1 : 1)),
+    );
+  }
+
   findLatestReminder(personId: string, issueId: string): Promise<ReminderRecord | null> {
     const sent = this.reminders
       .filter((r) => r.personId === personId && r.issueId === issueId && r.sentAt !== null)

@@ -1,4 +1,5 @@
 import { Composer, type InlineKeyboard } from 'grammy';
+import type { AccessStatus } from '../access';
 import type { BotContext } from '../bot/context';
 import type { DetailsService } from '../details/service';
 import { tasksAfterDetails } from './tasksGate';
@@ -22,23 +23,25 @@ export interface GroupCommandOptions {
   logger: Logger;
   /** /tasks waits for the details form; the other commands do not. */
   details: DetailsService;
-  /** With the access register: only an exec right now may use the commands. */
+  /** With the access register: only an exec right now may use the commands other than /pause and /resume. */
   execGate?: ExecGate;
+  /** Whether a person may use the bot right now; enough for /pause and /resume. */
+  mayUse: (telegramId: number) => Promise<AccessStatus>;
 }
 
 /**
  * The commands of the department group: /pause, /resume, /tasks, /board and
  * /help, in any topic including General, each acting on the person who sent
- * it. Only people of config/people.json may use them (with the access
- * register, only an exec right now); from anyone else the command is ignored
- * without an answer. The command message is deleted at
+ * it. With the access register /pause and /resume serve everybody who may use
+ * the bot, the others only an exec right now; from anyone else, and from
+ * people nobody knows, the command is ignored without an answer. The command message is deleted at
  * once. Answers are silent, in the topic of the command, and deleted by an
  * in-memory timer; a timer lost in a restart leaves its answer in the group.
  * The lasting ⏸ and ▶️ lines of /pause and /resume are posted in the topic of
  * the sender's department, not necessarily the topic of the command.
  */
 export function groupCommands(options: GroupCommandOptions): Composer<BotContext> {
-  const { config, boards, members, logger, details, execGate } = options;
+  const { config, boards, members, logger, details, execGate, mayUse } = options;
   const composer = new Composer<BotContext>();
   const group = composer.chatType(['group', 'supergroup']).filter((ctx) => ctx.chat?.id === config.chatId);
 
@@ -71,11 +74,14 @@ export function groupCommands(options: GroupCommandOptions): Composer<BotContext
     }
   }
 
-  /** Runs `act` for the sender when they are an executive; strangers get no answer at all. */
-  function command(name: string, act: (ctx: BotContext, member: Member) => Promise<void>): void {
+  const execOnly = async (userId: number): Promise<boolean> => execGate === undefined || (await execGate(userId, config.chatId)) === 'allowed';
+  const anyUser = async (userId: number): Promise<boolean> => execGate === undefined || (await mayUse(userId)) === 'allowed';
+
+  /** Runs `act` for a sender whom `allowed` lets through; strangers get no answer at all. */
+  function command(name: string, act: (ctx: BotContext, member: Member) => Promise<void>, allowed = execOnly): void {
     group.command(name, async (ctx) => {
       await removeCommand(ctx);
-      if (execGate && !(ctx.from && (await execGate(ctx.from.id, config.chatId)) === 'allowed')) return;
+      if (!ctx.from || !(await allowed(ctx.from.id))) return;
       const connected = await members.connect(ctx);
       if (!connected.ok) {
         // A stranger is ignored without any answer.
@@ -97,8 +103,9 @@ export function groupCommands(options: GroupCommandOptions): Composer<BotContext
 
   command('pause', async (ctx, member) =>
     answerPauseCommand(ctx, await members.pause(ctx, member, typeof ctx.match === 'string' ? ctx.match : '')),
+    anyUser,
   );
-  command('resume', async (ctx, member) => answerPauseCommand(ctx, await members.resume(ctx, member)));
+  command('resume', async (ctx, member) => answerPauseCommand(ctx, await members.resume(ctx, member)), anyUser);
   command('tasks', async (ctx, member) => {
     const threadId = ctx.message?.message_thread_id;
     const target = { audience: { kind: 'origin', askerId: ctx.from!.id, chatId: config.chatId, rank: 'exec' }, placement: threadId === undefined ? {} : { threadId } } as const;

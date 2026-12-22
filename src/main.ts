@@ -39,6 +39,7 @@ import { purgeAnswerPages } from './pages/answerPages';
 import { scheduleEvery } from './scheduler';
 import { reminderOptions } from './reminders/app';
 import { loadDepartments } from './reminders/departments';
+import { snoozedForToday, unreachedNames } from './reminders/morningBrief';
 import { PrismaStore } from './store/prismaStore';
 import { sendHtmlText, type LinkButton } from './htmlSend';
 import { randomPick } from './text';
@@ -106,6 +107,8 @@ async function main(): Promise<void> {
     repos: env.GITHUB_REPOS ?? [],
     health: createHealthChecker({ urls: env.HEALTH_URLS, files: env.HEALTH_FILES }),
     pick: randomPick,
+    snoozed: (email, now) => snoozedForToday({ store, linear }, email, now),
+    ...(register.owner === undefined ? {} : { unreached: { owner: register.owner, names: (now: Date) => unreachedNames(store, people, now) } }),
     ...(mailboxes !== null ? { mail: { access: mailAccessRef, clientFor: mailClientFor } } : {}),
   });
   const ownerChat = alertRecipient(process.env, register.owner);

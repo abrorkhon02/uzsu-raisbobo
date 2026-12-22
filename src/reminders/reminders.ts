@@ -7,24 +7,24 @@ import type { LinearClient, LinearIssue } from '../linear/types';
 import { logError, type Logger } from '../logger';
 import type { People } from '../people';
 import type { Store } from '../store/types';
-import { privateReminderText, reminderText, type DueTask } from './copy';
+import { inMessageOrder, privateReminderText, reminderText, type DueTask } from './copy';
 import { berlinDate, berlinMinutesOfDay, reminderKindFor } from './dates';
 import { departmentOf, type DepartmentEntry, type DepartmentsConfig } from './departments';
 import { reminderDirectory, type Recipient } from './directory';
 import { DueReader, type DueRead } from './dueReads';
 import type { HonkService } from './honks';
 import { HTML_OPTIONS } from './html';
-import { isAssignedTo, isOpen, snapshotOf } from './issues';
-import { reminderKeyboard } from './keyboards';
+import { isAssignedTo, isOpen, listAssigned, snapshotOf } from './issues';
+import { listKeyboard, reminderKeyboard } from './keyboards';
 import type { ExecGate, Member } from './members';
+import { morningOf, noteUnreached, runKey, takeOver } from './morningBrief';
 import { endExpiredPause, isPaused, mentionOf } from './pauses';
 import { groupKeyboard, sendPrivately } from './privateSend';
 
 /** After a run with failures, the next attempt waits at least this long. */
 export const RETRY_DELAY_MS = 10 * 60 * 1000;
 
-/** The job-run key of one Berlin day's reminder run. */
-export const runKey = (date: string): string => `reminders:${date}`;
+export { runKey };
 
 /** The job-run key of one person's reminders on one Berlin day. */
 export const personKey = (date: string, personId: string): string => `reminders:${date}:${personId}`;
@@ -65,13 +65,15 @@ export interface RunSummary {
   paused: number;
   /** People left out because the access register denies them; a failed lookup counts under failures. */
   withheld: number;
-  /** People who wait for a workspace that did not answer. */
+  /** People who had the morning brief instead. */
+  briefed: number;
+  /** People who wait for a workspace that did not answer, or for a morning brief that may still come. */
   waiting: number;
   /** Private messages sent, one per person. */
   sent: number;
   /** Posts in a department topic, one per task, for people who cannot be reached in private. */
   posted: number;
-  /** People who got nothing: not reachable in private and without a department topic. */
+  /** People who got nothing at all: not reachable in private, and no post in a department topic either. */
   unreached: number;
   /** Messages whose connection broke halfway; never repeated. */
   uncertain: number;
@@ -95,8 +97,10 @@ export interface ReminderServiceOptions {
   mode: ReminderMode;
   /** The register's owner; the only recipient in owner mode. */
   owner?: number;
-  /** In `all` mode these people have the morning brief instead. */
+  /** In `all` mode these people have the morning brief instead, on every day it brings their tasks. */
   briefRecipients: readonly number[];
+  /** The Berlin hour of the morning brief. */
+  briefHour: number;
   /** The department topics; without departments nothing is posted in the group. */
   departments: DepartmentsConfig;
   /** Keeps track of the messages posted, so that old ones are removed. */
@@ -210,9 +214,9 @@ export class ReminderService {
   }
 
   private async execute(now: Date): Promise<RunSummary> {
-    const { store, people, logger, mode, owner, briefRecipients } = this.options;
+    const { store, people, logger, mode, owner } = this.options;
     const today = berlinDate(now);
-    const summary: RunSummary = { date: today, people: 0, unproven: 0, paused: 0, withheld: 0, waiting: 0, sent: 0, posted: 0, unreached: 0, uncertain: 0, duplicates: 0, failures: 0 };
+    const summary: RunSummary = { date: today, people: 0, unproven: 0, paused: 0, withheld: 0, briefed: 0, waiting: 0, sent: 0, posted: 0, unreached: 0, uncertain: 0, duplicates: 0, failures: 0 };
     const read = await this.reader.read(today);
     summary.failures += read.failed.length;
     const waits = await this.waiting(read);
@@ -220,12 +224,14 @@ export class ReminderService {
     summary.unproven = directory.unproven;
     for (const recipient of directory.recipients) {
       const { telegramId } = recipient.entry;
-      if (mode === 'owner' ? telegramId !== owner : briefRecipients.includes(telegramId)) continue;
+      if (mode === 'owner' && telegramId !== owner) continue;
+      await this.liftMutes(recipient);
       if (waits(recipient)) {
         summary.waiting += 1;
         continue;
       }
       try {
+        if (!(await this.reminds(recipient, today, now, summary))) continue;
         await this.remindPerson(recipient, read.tasks.get(recipient.assigneeEmail) ?? [], today, now, summary);
       } catch (error) {
         logError(logger, error, 'reminder_person_failed');
@@ -234,6 +240,41 @@ export class ReminderService {
     }
     logger.info({ event: 'reminder_run', ...summary }, 'reminder run finished');
     return summary;
+  }
+
+  /** Ends the Done mutes of tasks reopened without a deadline, which the read of due tasks does not see. */
+  private async liftMutes({ entry, assigneeEmail }: Recipient): Promise<void> {
+    const { store, linear, logger, doneStateName } = this.options;
+    try {
+      const person = await store.findPersonByEmail(entry.linearEmail);
+      if (person === null || !(await store.listMutes(person.id)).some((mute) => mute.reason === 'DONE')) return;
+      await liftDoneMutes(store, person.id, await listAssigned(linear, assigneeEmail), doneStateName);
+    } catch (error) {
+      logError(logger, error, 'reminder_mute_lift_failed');
+    }
+  }
+
+  private hasBrief(telegramId: number): boolean {
+    return this.options.mode === 'all' && this.options.briefRecipients.includes(telegramId);
+  }
+
+  /** Whether this run looks after the person, or the morning brief does. */
+  private async reminds({ entry }: Recipient, today: string, now: Date, summary: RunSummary): Promise<boolean> {
+    if (!this.hasBrief(entry.telegramId)) return true;
+    const { store, briefHour } = this.options;
+    const morning = await morningOf(store, entry.telegramId, now, briefHour);
+    if (morning === 'reminder') return true;
+    if (morning === 'wait') {
+      // A failure keeps the run open, so the next attempt asks again.
+      summary.waiting += 1;
+      summary.failures += 1;
+      return false;
+    }
+    summary.briefed += 1;
+    // The brief showed the tasks put off until today, so they are over.
+    const person = await store.findPersonByEmail(entry.linearEmail);
+    if (person !== null) for (const { issueId } of await store.listSnoozes(person.id, today)) await store.deleteSnooze(person.id, issueId);
+    return false;
   }
 
   /**
@@ -303,9 +344,16 @@ export class ReminderService {
       summary.duplicates += 1;
       return;
     }
-    const claimed = await this.claimTasks({ person, entry }, tasks, today, summary);
+    let claimed: Claimed;
     let delivery: Delivery;
     try {
+      if (this.hasBrief(entry.telegramId) && !(await takeOver(store, entry.telegramId, now))) {
+        summary.waiting += 1;
+        summary.failures += 1;
+        await store.failJobRun(key);
+        return;
+      }
+      claimed = await this.claimTasks({ person, entry }, inMessageOrder(tasks), today, summary);
       delivery = await this.deliver({ person, entry }, claimed, today, fresh, summary);
     } catch (error) {
       await store.failJobRun(key);
@@ -320,18 +368,20 @@ export class ReminderService {
     await store.finishJobRun(key, this.options.clock());
   }
 
-  private claimTask(member: Member, task: DueTask, today: string, chatId: number) {
+  private claimTask(member: Member, task: DueTask, today: string, chatId: number, id: string = randomUUID()) {
     // An overdue task is asked about more than once, so its slot is the day of asking, not the due date.
     const slot = task.kind === 'BEFORE' || task.kind === 'DUE' ? task.issue.dueDate! : today;
-    return this.options.store.claimReminder({ id: randomUUID(), ...snapshotOf(task.issue), kind: task.kind, dueDate: slot, personId: member.person.id, chatId });
+    return this.options.store.claimReminder({ id, ...snapshotOf(task.issue), kind: task.kind, dueDate: slot, personId: member.person.id, chatId });
   }
 
   /** A task whose claim cannot be written is left out and counted; the person's other tasks still go out. */
   private async claimTasks(member: Member, all: DueTask[], today: string, summary: RunSummary): Promise<Claimed> {
     const claimed: Claimed = { claims: [], tasks: [], taken: 0, failed: new Set() };
-    for (const task of all) {
+    // The ids count up within the message, so its tasks can be read back in their order.
+    const base = randomUUID().slice(0, -4);
+    for (const [place, task] of all.entries()) {
       try {
-        const claim = await this.claimTask(member, task, today, member.entry.telegramId);
+        const claim = await this.claimTask(member, task, today, member.entry.telegramId, `${base}${place.toString(16).padStart(4, '0')}`);
         if (claim === null) {
           claimed.taken += 1;
           continue;
@@ -366,7 +416,7 @@ export class ReminderService {
       this.options,
       { telegramId: entry.telegramId, personId: person.id },
       privateReminderText(tasks),
-      only === undefined ? undefined : reminderKeyboard(only.id, only.url),
+      only === undefined ? listKeyboard() : reminderKeyboard(only.id, only.url),
     ).catch(async (error: unknown) => {
       await release();
       throw error;
@@ -389,11 +439,14 @@ export class ReminderService {
       return 'retry';
     }
     const department = departmentOf(departments, entry.linearEmail);
-    if (department === undefined) {
+    const posted = summary.posted;
+    const delivery = department === undefined ? 'done' : await this.postInGroup(member, department, tasks, today, summary);
+    // Neither in private nor in the group: the owner's next brief names them.
+    if (delivery === 'done' && summary.posted === posted) {
       summary.unreached += 1;
-      return 'done';
+      await noteUnreached(store, today, person.id, clock()).catch((error: unknown) => logError(logger, error, 'reminder_unreached_failed'));
     }
-    return this.postInGroup(member, department, tasks, today, summary);
+    return delivery;
   }
 
   /** The way back for someone who has not started the bot: one post per task in their department's topic. */

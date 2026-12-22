@@ -12,6 +12,11 @@ export function briefJobKey(date: string, recipientId: number): string {
   return `brief:${date}:${recipientId}`;
 }
 
+/** Written once and for good when a day's brief does not bring the recipient's tasks; the reminder then does. */
+export function tasksOpenKey(date: string, recipientId: number): string {
+  return `${briefJobKey(date, recipientId)}:tasks-open`;
+}
+
 /** The claim key of one Berlin day's brief before briefs were per recipient. */
 export function legacyBriefJobKey(date: string): string {
   return `brief:${date}`;
@@ -104,6 +109,8 @@ async function sendOne(options: BriefTickOptions, key: string, recipientId: numb
     if (await withheld(options, key, recipientId, true)) return false;
     await options.send(recipientId, result.message);
     sent = true;
+    // The brief is out without the recipient's tasks, so the reminder brings them.
+    if (!result.tasksRead) await options.store.finishJobRuns([tasksOpenKey(berlinDate(now), recipientId)], now);
     await options.store.finishJobRun(key, now);
     options.logger.info({ event: 'brief_sent', ...result.counts }, 'morning brief sent');
     return true;

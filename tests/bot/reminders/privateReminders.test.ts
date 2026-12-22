@@ -170,7 +170,7 @@ describe('REMINDERS_MODE', () => {
   });
 
   it('owner: refuses to start without an owner in the register', () => {
-    expect(() => reminderOptions({ REMINDERS_MODE: 'owner', DONE_STATE_NAME: 'In Review', REMINDER_HOUR: 9 }, undefined, null, [])).toThrow(ConfigError);
+    expect(() => reminderOptions({ REMINDERS_MODE: 'owner', DONE_STATE_NAME: 'In Review', REMINDER_HOUR: 9, BRIEF_HOUR: 8 }, undefined, null, [])).toThrow(ConfigError);
   });
 
   it('off, the default: sends nothing and reads nothing from Linear, not even for a button of an old message', async () => {
@@ -178,7 +178,7 @@ describe('REMINDERS_MODE', () => {
     linear.setIssue(makeIssue({ id: 'a1', identifier: 'OPS-1', dueDate: TODAY, assigneeId: LINEAR_IDS.amina }));
     const departments = parseDepartments(DEPARTMENTS_CONFIG);
     const mode = envSchema.shape.REMINDERS_MODE.parse(undefined);
-    const options = reminderOptions({ REMINDERS_MODE: mode, DONE_STATE_NAME: 'In Review', REMINDER_HOUR: 9 }, TG.amina.id, departments, [linear]);
+    const options = reminderOptions({ REMINDERS_MODE: mode, DONE_STATE_NAME: 'In Review', REMINDER_HOUR: 9, BRIEF_HOUR: 8 }, TG.amina.id, departments, [linear]);
     const tg = new TelegramStub();
     tg.setStatus(GROUP.chatId, TG.amina.id, 'member');
     const app = createApp({

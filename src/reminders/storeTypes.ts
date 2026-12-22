@@ -44,6 +44,8 @@ export interface ReminderStore {
   markReminderSent(id: string, messageId: number, sentAt: Date): Promise<void>;
   /** Frees the slot of a claim whose message was not delivered, so a later run can try again. */
   releaseReminder(id: string): Promise<void>;
+  /** The reminders delivered to a person in one message, by id. */
+  listMessageReminders(personId: string, chatId: number, messageId: number): Promise<ReminderRecord[]>;
   /** The newest delivered reminder to a person about an issue, or null. */
   findLatestReminder(personId: string, issueId: string): Promise<ReminderRecord | null>;
 

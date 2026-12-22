@@ -47,7 +47,7 @@ export async function reminderDirectory(deps: { store: Pick<Store, 'findRegister
     const linked = person.linearId === null ? undefined : emailOfUser.get(person.linearId);
     const email = linked ?? entry.linearEmail.toLowerCase();
     if (!active.has(email)) continue;
-    if (person.telegramIdByUsername && people.byTelegramId(entry.telegramId) === undefined) {
+    if (isUnproven(person, people)) {
       unproven += 1;
       continue;
     }
@@ -66,6 +66,44 @@ export async function reminderDirectory(deps: { store: Pick<Store, 'findRegister
     else unproven += matches.length;
   }
   return { recipients, unproven };
+}
+
+/**
+ * Everyone who may have reminders, without a look at Linear: the register's
+ * people with a Telegram id that proves who they are, and those of
+ * config/people.json it does not hold.
+ */
+async function registeredPeople(store: Pick<Store, 'findRegisterPeople'>, people: People): Promise<Person[]> {
+  const register = await store.findRegisterPeople({ limit: REGISTER_LIMIT });
+  const held = new Set(register.map((person) => person.telegramId));
+  const entries = register.flatMap((person) => {
+    const entry = entryOf(person, people);
+    return entry === null || isUnproven(person, people) ? [] : [entry];
+  });
+  return [...entries, ...people.all.filter((entry) => !held.has(entry.telegramId))];
+}
+
+/** The person with this Telegram id, or null. */
+export async function personByTelegramId(deps: { store: Pick<Store, 'findRegisterPeople'>; people: People }, telegramId: number): Promise<Person | null> {
+  return (await registeredPeople(deps.store, deps.people)).find((entry) => entry.telegramId === telegramId) ?? null;
+}
+
+/** The person whose reminder state is kept under this email; null when nobody or more than one person has it. */
+export async function personByStateEmail(deps: { store: Pick<Store, 'findRegisterPeople'>; people: People }, email: string): Promise<Person | null> {
+  const matches = (await registeredPeople(deps.store, deps.people)).filter((entry) => entry.linearEmail.toLowerCase() === email.toLowerCase());
+  return matches.length === 1 ? matches[0]! : null;
+}
+
+/** The names behind these state emails, in alphabetical order; an email nobody holds any more is left out. */
+export async function stateNames(deps: { store: Pick<Store, 'findRegisterPeople'>; people: People }, emails: readonly string[]): Promise<string[]> {
+  const wanted = new Set(emails.map((email) => email.toLowerCase()));
+  const entries = await registeredPeople(deps.store, deps.people);
+  return entries.filter((entry) => wanted.has(entry.linearEmail.toLowerCase())).map((entry) => entry.name).sort((a, b) => a.localeCompare(b, 'en'));
+}
+
+/** Only a username ties the Telegram id to the entry, and config/people.json does not confirm it. */
+function isUnproven(person: RegisterPerson, people: People): boolean {
+  return person.telegramIdByUsername && person.telegramId !== null && people.byTelegramId(person.telegramId) === undefined;
 }
 
 /** The register entry as a person; config/people.json keeps the state key of those it lists. Null without a Telegram id or an email. */

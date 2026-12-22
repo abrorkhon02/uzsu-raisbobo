@@ -177,7 +177,7 @@ describe('the brief text', () => {
     ]);
     expect(result.message.linearUrl).toBe('https://linear.app/example');
     expect(result.message.linearLinks).toBeUndefined();
-    expect(result.counts).toEqual({ overdue: 2, dueToday: 1, stuck: 1, pulls: 3, failingCi: 1, healthDown: 0 });
+    expect(result.counts).toEqual({ overdue: 2, dueToday: 1, dueSoon: 0, stuck: 1, pulls: 3, failingCi: 1, healthDown: 0 });
   });
 
   it('renders a quiet day exactly: only mail has a number, the rest is one closing line', () => {

@@ -9,8 +9,9 @@ import * as copy from './copy';
 import { addDays, berlinDate, berlinInstant } from './dates';
 import type { DepartmentsConfig } from './departments';
 import { isOpen, listAssigned, orderTasks } from './issues';
+import { personByTelegramId } from './directory';
 import { tasksKeyboard } from './keyboards';
-import { identify, type Member } from './members';
+import { memberOf, type Member } from './members';
 import { mentionOf, postInTopic } from './pauses';
 
 export const MIN_PAUSE_DAYS = 1;
@@ -46,10 +47,10 @@ export type Connected = { ok: true; member: Member } | { ok: false; reason: 'str
 export function createMemberCommands(options: MemberCommandOptions) {
   const { store, linear, people, logger, clock, doneStateName, reminderHour, departments } = options;
 
-  /** The sender as a member, by Telegram id from config/people.json. Says nothing itself. */
+  /** The sender as a member, by Telegram id through the people register. Says nothing itself. */
   async function connect(ctx: BotContext): Promise<Connected> {
-    const known = await identify(ctx, store, people);
-    return known ? { ok: true, member: known } : { ok: false, reason: 'stranger', text: copy.notForYou };
+    const entry = ctx.from ? await personByTelegramId({ store, people }, ctx.from.id) : null;
+    return entry ? { ok: true, member: await memberOf(store, entry) } : { ok: false, reason: 'stranger', text: copy.notForYou };
   }
 
   const pauseDeps = (ctx: BotContext) => ({ store, api: ctx.api, departments, logger });

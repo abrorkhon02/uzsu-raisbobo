@@ -90,7 +90,7 @@ describe('private commands with the register (invariant 1)', () => {
     expect(h.model.requests).toEqual([]);
   });
 
-  it.each(PRIVATE_COMMANDS)('%s from a member reaches member Q&A and touches neither Linear nor the reminder store', async (command) => {
+  it.each(['/tasks', '/help'])('%s from a member reaches member Q&A and touches neither Linear nor the reminder store', async (command) => {
     const h = await registered();
     h.model.script(text('A member answer.'));
 
@@ -139,7 +139,7 @@ describe('group commands with the register (invariant 1)', () => {
     expect(sentTo(h, GROUP.chatId).length).toBeGreaterThan(0);
   });
 
-  it.each(GROUP_COMMANDS)('%s from a person of people.json who is not an exec is ignored: command removed, no answer, no Linear, no change', async (command) => {
+  it.each(['/tasks', '/board', '/help'])('%s from a person of people.json who is not an exec is ignored: command removed, no answer, no Linear, no change', async (command) => {
     const h = await registered();
 
     const update = groupText(TG.dilnoza, GROUP.chatId, command, GROUP.financeTopic);
@@ -190,9 +190,10 @@ describe('reminder buttons with the register (invariant 1)', () => {
     expect(h.linear.writes.map((w) => w.kind)).toEqual(['state', 'comment']);
   });
 
-  it.each(['d', 'g', 'z', 'm'])('%s from the assignee who is in people.json but not an exec gets an empty answer and no Linear read', async (code) => {
+  it.each(['d', 'g', 'z', 'm'])('%s from the assignee whose access ended gets an empty answer and no Linear read', async (code) => {
     const h = await registered();
     const message = remindedDilnoza(h);
+    h.tg.setStatus(DE_MEMBERS, TG.dilnoza.id, 'left');
     const readsBefore = h.linear.calls.length;
 
     await press(h, TG.dilnoza, message, `${code}:${qid('f1')}`);
@@ -216,7 +217,7 @@ describe('reminder buttons with the register (invariant 1)', () => {
     expect(h.linear.writes).toEqual([]);
   });
 
-  it('Done pressed in a chat that is not an exec chat gets an empty answer, not the stale toast, and no Linear read', async () => {
+  it('Done pressed in a chat that is not an exec chat is out of date: no Linear read', async () => {
     const h = await registered();
     h.tg.setStatus(DE_MEMBERS, TG.amina.id, 'member');
     await remindedAmina(h);
@@ -224,7 +225,7 @@ describe('reminder buttons with the register (invariant 1)', () => {
 
     await h.send(callback(TG.amina, DE_MEMBERS, `d:${qid('a1')}`, 4242));
 
-    expect(h.tg.answers).toEqual([{ text: undefined, alert: false }]);
+    expect(h.tg.answers).toEqual([{ text: 'This button is out of date.', alert: false }]);
     expect(h.linear.calls).toHaveLength(readsBefore);
     expect(h.linear.writes).toEqual([]);
   });

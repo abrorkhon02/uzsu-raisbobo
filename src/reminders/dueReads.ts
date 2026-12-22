@@ -1,4 +1,5 @@
 import type { LinearClient, LinearIssue, LinearUser } from '../linear/types';
+import type { Clock } from '../clock';
 import { logError, type Logger } from '../logger';
 import { addDays, DAYS_BEFORE } from './dates';
 import { BOARD_ISSUE_LIMIT } from './issues';
@@ -49,5 +50,41 @@ export class DueReader {
       }),
     );
     return result;
+  }
+}
+
+/** How long the list of Linear users behind a button press is used before it is read again. */
+const USERS_TTL_MS = 10 * 60 * 1000;
+
+/**
+ * The Linear users of every workspace for button presses. A workspace that
+ * does not answer keeps the users last read; one that was never read fails
+ * the call, because a person could be matched wrongly without its users.
+ */
+export class LinearUsers {
+  private readonly known = new Map<LinearClient, { users: LinearUser[]; at: number }>();
+
+  constructor(
+    private readonly workspaces: readonly LinearClient[],
+    private readonly clock: Clock,
+  ) {}
+
+  async read(): Promise<LinearUser[]> {
+    const now = this.clock().getTime();
+    const lists = await Promise.all(
+      this.workspaces.map(async (client) => {
+        const known = this.known.get(client);
+        if (known !== undefined && now - known.at < USERS_TTL_MS) return known.users;
+        try {
+          const users = await client.listUsers();
+          this.known.set(client, { users, at: now });
+          return users;
+        } catch (error) {
+          if (known === undefined) throw error;
+          return known.users;
+        }
+      }),
+    );
+    return lists.flat();
   }
 }

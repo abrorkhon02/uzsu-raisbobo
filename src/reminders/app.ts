@@ -13,6 +13,7 @@ import type { Store } from '../store/types';
 import { actionsComposer } from './actions';
 import { BoardService } from './boards';
 import type { DepartmentsConfig } from './departments';
+import { LinearUsers } from './dueReads';
 import { groupCommands } from './groupCommands';
 import { HonkService } from './honks';
 import { createMemberCommands } from './memberCommands';
@@ -32,11 +33,13 @@ export interface RemindersOptions {
   workspaces: readonly LinearClient[];
   doneStateName: string;
   reminderHour: number;
+  /** The Berlin hour of the morning brief; the reminder waits for it. The start of the day when left out. */
+  briefHour?: number;
 }
 
 /** The reminder settings of the environment, or null with REMINDERS_MODE off. */
 export function reminderOptions(
-  env: Pick<Env, 'REMINDERS_MODE' | 'DONE_STATE_NAME' | 'REMINDER_HOUR'>,
+  env: Pick<Env, 'REMINDERS_MODE' | 'DONE_STATE_NAME' | 'REMINDER_HOUR' | 'BRIEF_HOUR'>,
   owner: AccessRegister['owner'],
   departments: DepartmentsConfig | null,
   workspaces: readonly LinearClient[],
@@ -44,7 +47,7 @@ export function reminderOptions(
   const mode = env.REMINDERS_MODE;
   if (mode === 'off') return null;
   if (mode === 'owner' && owner === undefined) throw new ConfigError('invalid environment: REMINDERS_MODE: owner mode needs an owner in config/access.json');
-  return { mode, ...(owner === undefined ? {} : { owner }), departments, workspaces, doneStateName: env.DONE_STATE_NAME, reminderHour: env.REMINDER_HOUR };
+  return { mode, ...(owner === undefined ? {} : { owner }), departments, workspaces, doneStateName: env.DONE_STATE_NAME, reminderHour: env.REMINDER_HOUR, briefHour: env.BRIEF_HOUR };
 }
 
 export interface RemindersDeps extends RemindersOptions {
@@ -64,8 +67,9 @@ export interface RemindersDeps extends RemindersOptions {
   details: DetailsService;
   /**
    * The exec rule of the access register; present only with config/access.json.
-   * It then gates the commands, the buttons, the roster of the new-task
-   * notices and every post in the group. A denial counts as withheld and a
+   * It then gates /tasks, /help and /board, the roster of the new-task
+   * notices and every post in the group; the buttons, /pause and /resume ask
+   * `mayUse`. A denial counts as withheld and a
    * failed lookup as a failure, which is tried again.
    */
   execGate?: ExecGate;
@@ -92,7 +96,7 @@ export interface Reminders {
 }
 
 export function createReminders(deps: RemindersDeps): Reminders {
-  const { store, linear, people, logger, clock, api, mode, owner, groupChatId, doneStateName, reminderHour, details, execGate, botUsername } = deps;
+  const { store, linear, people, logger, clock, api, mode, owner, groupChatId, doneStateName, reminderHour, details, execGate, botUsername, mayUse } = deps;
   // Without topics nothing is ever posted in the group, which is what owner mode promises.
   const inGroup = mode === 'all' && deps.departments !== null;
   const departments = inGroup && deps.departments !== null ? deps.departments : { chatId: groupChatId, departments: [] };
@@ -105,9 +109,9 @@ export function createReminders(deps: RemindersDeps): Reminders {
   const composer = new Composer<BotContext>();
   // In owner mode nobody else's update is looked at.
   const served = mode === 'owner' ? composer.filter((ctx) => ctx.from?.id === owner) : composer;
-  served.use(actionsComposer({ ...shared, clock, departments, ...gate }));
-  if (inGroup) served.use(groupCommands({ config: departments, boards, members, logger, details, ...gate }));
-  served.use(privateComposer({ ...shared, clock, reminderHour, departments, details, ...gate }));
+  served.use(actionsComposer({ ...shared, clock, departments, users: new LinearUsers(deps.workspaces, clock), ...(execGate ? { mayUse } : {}) }));
+  if (inGroup) served.use(groupCommands({ config: departments, boards, members, logger, details, mayUse, ...gate }));
+  served.use(privateComposer({ ...shared, clock, reminderHour, departments, details, mayUse, ...gate }));
 
   const honks = new HonkService({ store, linear, api, logger, clock, doneStateName });
   const service = new ReminderService({
@@ -115,7 +119,8 @@ export function createReminders(deps: RemindersDeps): Reminders {
     ...(owner === undefined ? {} : { owner }),
     workspaces: deps.workspaces,
     briefRecipients: deps.briefRecipients,
-    mayUse: deps.mayUse,
+    briefHour: deps.briefHour ?? 0,
+    mayUse,
   });
   const newTasks = new NewTaskService({
     ...shared, honks, api, clock, departments, botUsername, ...gate,
