@@ -1682,6 +1682,22 @@ describe('chat changes', () => {
     expect([check, read].map((res) => [res.status, res.body])).toEqual([[503, '{"state":"busy"}'], [503, '{"state":"busy"}']]);
   });
 
+  it.each([
+    ['the bot is not in an exec group', 'Bad Request: chat not found'],
+    ['Telegram does not find the member in an exec group', 'Bad Request: PARTICIPANT_ID_INVALID'],
+  ])('keeps a member current while %s, and does not ask that group again within the minute', async (_name, description) => {
+    const { h, port } = await start();
+    h.tg.failNext('getChatMember', 400, description, GROUP_ID);
+
+    const first = await post(port, 'changes', { initData: signed(h, MEMBER.id) });
+    const asked = h.tg.callsOf('getChatMember').length;
+    h.tg.failNext('getChatMember', 500, 'Internal Server Error', GROUP_ID);
+    const second = await post(port, 'changes', { initData: signed(h, MEMBER.id) });
+
+    expect([first.status, second.status]).toEqual([200, 200]);
+    expect(h.tg.callsOf('getChatMember')).toHaveLength(asked);
+  });
+
   it('answers a reader who left every group with the common 403, on the check and on its history read', async () => {
     const { h, port } = await start();
     h.tg.setStatus(MEMBERS, MEMBER.id, 'left');

@@ -658,6 +658,8 @@ until the reader's next action. The merge waits while text is selected, older me
 way.
 
 A group lookup that fails is no refusal: both calls answer 503 `{"state":"busy"}` and the page keeps what it shows.
+A group the bot is not in, or a user Telegram does not find in it, is an answer (no access through that group), kept for
+one minute.
 Only a reader proven to be in no group gets the common 403, which locks the page. A person may check 120 times a
 minute; checks that fail sign-in count per address, 60 a minute, apart from every other limit. Only a failed check is
 logged. A chat locked at the daily limit unlocks on a reload.
