@@ -191,10 +191,12 @@ describe('a stranger whom a record or a slow call concerns', () => {
 
   it('is not waited for after a 429 on a lookup of the greeting', async () => {
     const h = await harness();
-    beforeGreetingAsks(h, () => h.tg.rateLimitNext('getChatMember', 1));
+    const limit = vi.fn(() => h.tg.rateLimitNext('getChatMember', 1));
+    beforeGreetingAsks(h, limit);
 
     await h.send(privateText(stranger, 'hi'));
 
+    expect(limit).toHaveBeenCalledTimes(1);
     expect(h.sleeps).toEqual([]);
     expect(h.tg.visibleCalls()).toEqual([]);
   });

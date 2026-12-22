@@ -244,8 +244,8 @@ person gets no tier.
   button (`https://studentsunion.uz/join`) at most once in 24 hours
   (`src/bot/strangers.ts`). On record means: listed in `config/people.json` or
   in the register's exec list, held in `register_people` by Telegram id, or
-  holding a `group_memberships` row of a configured group whose status is not
-  left or kicked. A person on record is never greeted, whatever Telegram says
+  holding a `group_memberships` row of any chat, the door included, whose
+  status is not left. A person on record is never greeted, whatever Telegram says
   now, so the members of a group the bot was removed from are not told they are
   unknown; a record that cannot be read means silence. Proven means fresh
   membership lookups of every configured group (`Access.provenTier`); a group

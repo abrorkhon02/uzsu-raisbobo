@@ -76,7 +76,7 @@ export class Strangers {
   /**
    * Whether Rais knows of this person, whatever Telegram says now: listed in
    * people.json or as an exec, in the register of people by Telegram id, or
-   * last seen as a member of a group Rais keeps members of.
+   * last seen as a member of any chat, the door included.
    */
   private async onRecord(userId: number): Promise<boolean> {
     const { access, people, store } = this.deps;

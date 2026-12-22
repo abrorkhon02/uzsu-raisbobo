@@ -18,37 +18,16 @@ function linesOf(text) {
   return Math.round((text.scrollHeight - px(style.paddingTop) - px(style.paddingBottom)) / Number.parseFloat(style.lineHeight));
 }
 
-/** Whether the quoted words of a shortened text end where it fades or below. Words that cannot be placed count as hidden. */
-function hides(text, words) {
-  const flat = (value) => value.replace(/\s/g, '');
-  const parts = [...text.childNodes].filter((node) => node.nodeType === 3);
-  const wanted = flat(words);
-  const at = flat(parts.map((part) => part.data).join('')).indexOf(wanted);
-  if (at < 0 || wanted === '' || typeof document.createRange !== 'function') return true;
-  let left = at + wanted.length;
-  for (const part of parts) {
-    for (let offset = 0; offset < part.data.length; offset += 1) {
-      if (/\s/.test(part.data[offset])) continue;
-      left -= 1;
-      if (left > 0) continue;
-      const range = document.createRange();
-      range.setStart(part, offset);
-      range.setEnd(part, offset + 1);
-      // The last two of the nine lines fade.
-      return range.getBoundingClientRect().bottom - text.getBoundingClientRect().top > 7 * Number.parseFloat(globalThis.getComputedStyle(text).lineHeight) + 1;
-    }
-  }
-  return true;
-}
-
 /**
  * The own texts of the list, typed or spoken. `fit` shortens the long ones after each draw, before the list is scrolled;
  * what the reader opened stays open until a reload. `clear` is the line below the header, `resized` follows a change of
  * size and `settled` follows a tap.
  */
 export function longTexts({ msgs, build, rows, reduced, clear, resized, settled }) {
-  /** The buttons the reader opened, as `action:row id`. */
+  /** The texts the reader opened, by `keyOf`. */
   const open = new Set();
+  /** A question sent here keeps its own id for the whole visit, also once the server gives it another. */
+  const keyOf = (action, id) => `${action}:${String(rows().find((row) => String(row.id) === id)?.localId ?? id)}`;
   let held = false;
   let frame = 0;
   /** The first child whose margin an opening froze. */
@@ -77,7 +56,7 @@ export function longTexts({ msgs, build, rows, reduced, clear, resized, settled 
     const above = () => message.getBoundingClientRect().top - msgs.getBoundingClientRect().top;
     const was = above();
     const from = text.offsetHeight;
-    const key = `${button.dataset.action}:${button.dataset.id}`;
+    const key = keyOf(button.dataset.action, button.dataset.id);
     if (opening) open.add(key);
     else open.delete(key);
     msgs.classList.add('folding');
@@ -126,7 +105,6 @@ export function longTexts({ msgs, build, rows, reduced, clear, resized, settled 
 
   /** Brings every own text in line with its height. Returns whether any changed. */
   const apply = () => {
-    const local = new Map(rows().filter((row) => row.localId !== undefined).map((row) => [String(row.id), String(row.localId)]));
     const found = texts().filter(({ text }) => !text.classList.contains('moving'));
     // All heights are read before the first change.
     const long = found.map(({ text }) => linesOf(text) > LINES);
@@ -140,8 +118,6 @@ export function longTexts({ msgs, build, rows, reduced, clear, resized, settled 
         changed = true;
         return;
       }
-      // A question sent here takes the server's id, and stays as its reader left it.
-      if (open.has(`${action}:${local.get(id)}`)) open.add(`${action}:${id}`);
       if (button === null) {
         [button] = build([el('button', { class: 'fold', type: 'button', 'data-action': action, 'data-id': id }, MORE)]);
         const siblings = [...text.parentElement.children];
@@ -149,7 +125,7 @@ export function longTexts({ msgs, build, rows, reduced, clear, resized, settled 
         text.addEventListener('scroll', () => scrolled(text));
         changed = true;
       }
-      show(text, button, open.has(`${action}:${id}`));
+      show(text, button, open.has(keyOf(action, id)));
     });
     return changed;
   };
@@ -187,12 +163,5 @@ export function longTexts({ msgs, build, rows, reduced, clear, resized, settled 
       for (const { text } of texts()) observer?.observe(text);
     },
     toggle,
-    /** Opens a shortened message that a quote jump lands in, when the quoted words are out of sight. */
-    reveal(message, words) {
-      for (const text of [...message.children]) {
-        const button = text.classList.contains('cut') ? buttonOf(text) : null;
-        if (button !== null && hides(text, words)) toggle(button, { instant: true });
-      }
-    },
   };
 }
