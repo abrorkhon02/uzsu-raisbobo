@@ -32,7 +32,7 @@ async function harness(options: HarnessOptions = {}): Promise<Harness> {
 
 /** The rows of the bot's own answers stored for a chat. */
 async function answerRows(h: Harness, chatId: number): Promise<number> {
-  const rows = await h.rawStore.searchChatMessages({ chatIds: [chatId], conversationId: null, terms: [], match: 'any', since: new Date(0), limit: 50, includeExecRows: true });
+  const rows = await h.rawStore.searchChatMessages({ chatIds: [chatId], privateRows: { only: null }, terms: [], match: 'any', since: new Date(0), limit: 50, includeExecRows: true });
   return rows.filter((row) => row.bot === true).length;
 }
 
