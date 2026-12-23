@@ -1,0 +1,62 @@
+import type { ViewNode } from './chat';
+
+export type PickKind = 'person' | 'page' | 'runbook' | 'team' | 'group';
+
+export interface Pick {
+  kind?: PickKind;
+  id?: string;
+  search?: string;
+  name?: string;
+  second?: string;
+  role?: string;
+  team?: string;
+  url?: string;
+  gone?: boolean;
+  namesake?: boolean;
+}
+
+export interface PickItem {
+  type: 'kind' | 'thing' | 'search' | 'skill';
+  name: string;
+  icon: string;
+  meta?: string;
+  group?: string;
+  kind?: PickKind;
+  pick?: Pick;
+  say?: string;
+  skill?: Skill;
+}
+
+export type Skill = { id: string; title: string; line: string } & ({ run: string } | { start: string });
+
+export const MAX_PICKS: number;
+export const MARK: string;
+export function tagText(kind: PickKind): string;
+export function pickBody(picks: Pick[] | undefined): Pick[] | undefined;
+export function readPicks(value: unknown): Pick[];
+export function answeredPicks<Row extends object>(row: Row, mine: Pick[] | undefined, told: unknown, dropped: unknown): Row & { mentions?: Pick[]; dropped?: number };
+export function chipView(pick: Pick, others?: (string | undefined)[]): { icon: string; name: string; short: string; scope: string };
+export function pickRow(row: { id: number | string; mentions?: Pick[] }): ViewNode[];
+export function droppedLine(row: { dropped?: number }): ViewNode[];
+export function askOf(
+  value: string,
+  caret: number,
+  tag?: PickKind | null,
+): { type: 'slash' | 'at' | 'in'; at: number; q: string; kind?: PickKind } | null;
+export function wordsOf(value: string): string;
+export function searchRow(words: string, kind: PickKind | null): PickItem;
+export function mentionItems(body: unknown, asked: { q: string; kind: PickKind | null }, picks?: Pick[]): PickItem[];
+export function skillItems(skills: Skill[], q: string): PickItem[];
+
+export function mentionBox(options: Record<string, unknown>): {
+  isOpen(): boolean;
+  close(): void;
+  sync(): void;
+  hide(): void;
+  menuOpens(): void;
+  picks(): Pick[];
+  give(picks: Pick[] | undefined): void;
+  set(picks: Pick[]): void;
+  clear(): void;
+  settle(): void;
+};

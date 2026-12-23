@@ -23,6 +23,8 @@ function refreshed(row, next, last) {
     if (next[key] === undefined) delete result[key];
     else result[key] = next[key];
   }
+  // A read without the picks could not name them: the ones shown stay.
+  if (next.mentions !== undefined) result.mentions = next.mentions;
   if (row.files === undefined && next.files !== undefined) result.files = next.files;
   if (row.voice === undefined && next.voice !== undefined) result.voice = next.voice;
   return result;

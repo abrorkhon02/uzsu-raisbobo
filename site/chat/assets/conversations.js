@@ -145,7 +145,7 @@ export function chatCalls(initData, told = () => {}) {
         await adopt();
         return unborn() ? nothing({ mark: 'new' }) : within(CHECK_LIMIT_MS, '/api/chat/changes', own());
       },
-      send: (text, clientId, pageId, reply, files) => hears(call('/api/chat/send', { ...first(), text, clientId, ...page(pageId), ...(reply === undefined ? {} : { reply }), ...(files === undefined ? {} : { files }) })),
+      send: (text, clientId, pageId, reply, files, mentions) => hears(call('/api/chat/send', { ...first(), text, clientId, ...page(pageId), ...(reply === undefined ? {} : { reply }), ...(files === undefined ? {} : { files }), ...(mentions === undefined ? {} : { mentions }) })),
       sendVoice: (clientId, pageId, reply) => hears(call('/api/chat/send', { ...first(), voice: true, clientId, ...page(pageId), ...(reply === undefined ? {} : { reply }) })),
       // Uploads wait for an unload, so one that gets no answer ends as a network failure.
       unload: (fileId) => within(UNLOAD_LIMIT_MS, '/api/chat/unload', { ...own(), ...(fileId === undefined ? {} : { fileId }) }),
@@ -162,6 +162,8 @@ export function chatCalls(initData, told = () => {}) {
     forEntry,
     answer: (pageId) => within(CHECK_LIMIT_MS, `/api/answers/${encodeURIComponent(pageId)}`, {}),
     list: () => within(CHECK_LIMIT_MS, '/api/chat/conversations', {}),
+    mentions: (asked) => within(CHECK_LIMIT_MS, '/api/chat/mentions', asked),
+    skills: () => within(CHECK_LIMIT_MS, '/api/chat/skills', {}),
     rename: (id, title) => call('/api/chat/rename', { conversation: id, title }),
     remove: (id) => call('/api/chat/delete', { conversation: id }),
     restore: (id) => call('/api/chat/restore', { conversation: id }),
