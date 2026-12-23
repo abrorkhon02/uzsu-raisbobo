@@ -64,6 +64,13 @@ jobs:
         run: npm test
       - name: DB tests
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
-        run: npm run test:db
+        # Two halves at once, each with its own database.
+        run: |
+          psql "$DB/postgres" -qc 'create database raisbobo_test_2'
+          TEST_DATABASE_URL="$DB/raisbobo_test_2" npm run test:db -- --shard=2/2 > half-2.log 2>&1 & half=$!
+          first=0; TEST_DATABASE_URL="$DB/raisbobo_test" npm run test:db -- --shard=1/2 || first=$?
+          second=0; wait "$half" || second=$?
+          cat half-2.log
+          exit $(( first || second ))
         env:
-          TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/raisbobo_test
+          DB: postgresql://postgres:postgres@localhost:5432
