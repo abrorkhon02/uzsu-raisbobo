@@ -361,7 +361,7 @@ describe('Do all', () => {
     s.h.model.script(tool('set_due_date', { identifier: 'OPS-12', due_date: '2026-12-02' }), text('Corrected.'));
     answered(await ask(s, 'no, on 2 December instead', { clientId: 'client-fix1' }));
     const [first, current, ...others] = (await shown(s)).cards!;
-    expect([first, others]).toEqual([{ id: old.id, messageId: old.messageId, kind: 'set_due_date', state: 'changed', replaced: true }, []]);
+    expect([first, others]).toEqual([{ id: old.id, messageId: old.messageId, kind: 'set_due_date', state: 'changed', replaced: true, replacedBy: current!.id }, []]);
 
     expect(await confirm(s, { cards: [old.id, current!.id] })).toEqual([200, { cards: [{ id: old.id, state: 'changed' }, { id: current!.id, state: 'done' }] }]);
     expect(updates(s)).toEqual([['issue-OPS-12', { dueDate: '2026-12-02' }]]);
