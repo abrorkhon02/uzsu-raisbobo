@@ -1002,6 +1002,11 @@ there from where they stood, by transform alone, in 240 ms, and a further change
 travel, and reduced motion leaves only fades. A row on its way can stretch the scroll height, so the page takes the
 height of the list from `motion.height()`. The arrow beside the newest question stays away while the list goes to its end.
 
+**Fingers on the page.** The bottom sheet follows a finger from its handle or head and closes when it is let go past a
+third of its height or on a flick, else it goes back; its list keeps its own scroll. A finger that starts within 24 px of
+the left edge pulls the menu in, but not in a thread, over a sheet, while a recording runs, with text selected or while
+the page is zoomed in. Only the first finger counts. Reduced motion shows the end at once, with a fade of 120 ms.
+
 **Staying current.** An open, visible chat shows what is asked, answered, edited, reacted to or forgotten elsewhere
 within about five seconds. `POST /api/chat/changes { initData }` returns an opaque `mark` of the newest state and
 `answering: true` while a turn of the main chat runs, from Telegram or the web; the page then shows the thinking

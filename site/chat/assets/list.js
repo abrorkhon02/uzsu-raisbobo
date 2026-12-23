@@ -72,6 +72,7 @@ export function keyedList({ msgs, build }) {
     const pairs = [...kids.slice(0, head).map((kid, at) => [kid, next[at]]), ...kids.slice(kids.length - tail).map((kid, at) => [kid, next[next.length - tail + at]])];
     // A word the reveal has wrapped is no longer where it was put.
     if (pairs.some(([kid, to]) => kid.node.parentNode !== held.node && !same(kid.item, to))) return false;
+    if (kids.slice(head, kids.length - tail).some((kid) => kid.node.parentNode !== held.node)) return false;
     patchAttrs(held, item);
     const kept = pairs.map(([kid, to]) => {
       if (patch(kid, to)) return kid;
@@ -80,7 +81,7 @@ export function keyedList({ msgs, build }) {
       held.node.removeChild(kid.node);
       return made;
     });
-    for (const kid of kids.slice(head, kids.length - tail)) if (kid.node.parentNode === held.node) held.node.removeChild(kid.node);
+    for (const kid of kids.slice(head, kids.length - tail)) held.node.removeChild(kid.node);
     const after = kept[head]?.node;
     const before = after?.parentNode === held.node ? after : null;
     const middle = next.slice(head, next.length - tail).map(make);

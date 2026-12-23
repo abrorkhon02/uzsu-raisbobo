@@ -1358,6 +1358,48 @@ describe('pulling the menu in from the edge', () => {
     expect(menuOpen(page)).toBe(true);
   });
 
+  it('stays with the first finger when a second one touches, moves and lifts', async () => {
+    const page = await open(budget());
+    const second = (type: string, x: number, at: number) => fire(page.byId('msgs'), type, { pointerType: 'touch', isPrimary: false, clientX: x, clientY: 500, timeStamp: at });
+    finger(page, 'pointerdown', 10, 0);
+    finger(page, 'pointermove', 130, 300);
+    second('pointerdown', 330, 350);
+    second('pointermove', 340, 400);
+    second('pointerup', 340, 450);
+    expect(drawer(page).style.transform).toBe('translateX(-192px)');
+
+    finger(page, 'pointerup', 130, 900);
+    await flush();
+
+    expect([menuOpen(page), drawer(page).style.transform]).toEqual([true, '']);
+  });
+
+  it.each([
+    ['the More menu', '[data-action="more"]', '.moremenu'],
+    ['the reaction picker', '[data-action="react"]', '.rxp'],
+  ])('closes %s as the pull starts', async (_name, button, popover) => {
+    const page = await open(budget());
+    const shown = () => page.byId('msgs').querySelectorAll(popover).filter((node) => !node.inert).length;
+    await page.click(page.find(button, page.byId('msgs')));
+    expect(shown()).toBe(1);
+
+    finger(page, 'pointerdown', 10, 0);
+    finger(page, 'pointermove', 130, 300);
+
+    expect([shown(), drawer(page).hidden]).toEqual([0, false]);
+  });
+
+  it('closes the plus menu as the pull starts', async () => {
+    const page = await open(budget());
+    await page.click(page.byId('add'));
+    expect(page.byId('add').getAttribute('aria-expanded')).toBe('true');
+
+    finger(page, 'pointerdown', 10, 0);
+    finger(page, 'pointermove', 130, 300);
+
+    expect([page.byId('add').getAttribute('aria-expanded'), drawer(page).hidden]).toEqual(['false', false]);
+  });
+
   it('takes a finger that starts 24 px from the edge and not one at 25', async () => {
     const page = await open(budget());
     await pull(page, 200, 25);

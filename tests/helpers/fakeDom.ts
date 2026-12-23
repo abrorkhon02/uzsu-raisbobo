@@ -12,6 +12,7 @@ export interface FakeEvent {
   detail?: number;
   relatedTarget?: unknown;
   pointerType?: string;
+  isPrimary?: boolean;
   clientX?: number;
   clientY?: number;
   timeStamp?: number;

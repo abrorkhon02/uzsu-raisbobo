@@ -181,10 +181,11 @@ const answerOf = (env: Mounted, id: number): FakeElement => {
 const delayOf = (node: FakeElement): number => Number.parseFloat(node.style.getPropertyValue('--rd'));
 
 /** A chat whose live answer is three screens long: 2000 px before it lands and 3000 px after, on an 800 px list. */
-async function mountLongAnswer(): Promise<Mounted> {
+/** Answers a question from a list that ends at 1200 px, in a view of 800; the answer makes the list `height` high. */
+async function mountLongAnswer(height = 3000): Promise<Mounted> {
   const pending = held();
   const env = await mountWith(QUESTION, { send: [pending.reply] });
-  env.msgs.measure = () => (env.msgs.querySelector('.ai[data-id="21"]') === null ? 2000 : 3000);
+  env.msgs.measure = () => (env.msgs.querySelector('.ai[data-id="21"]') === null ? 2000 : height);
   submitComposer(env, 'Tell me more');
   await env.flush();
   pending.answer(answerBody(SENTENCE));
@@ -388,6 +389,18 @@ describe('chat motion: following a long answer', () => {
     await vi.advanceTimersByTimeAsync(2000);
 
     expect(env.msgs.scrollTop).toBe(2200);
+  });
+
+  it.each([
+    ['is at the end at once for an answer that needs half the view', 2400, 1600],
+    ['walks down to an answer that needs one pixel more', 2401, 1200],
+  ])('%s', async (_name, height, top) => {
+    const env = await mountLongAnswer(height);
+
+    expect(answerOf(env, 21).querySelectorAll('.w')).not.toEqual([]);
+    expect(env.msgs.scrollTop).toBe(top);
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(env.msgs.scrollTop).toBe(height - 800);
   });
 
   it('leaves the list where a finger put it down and shows the answer in full', async () => {
@@ -748,6 +761,23 @@ describe('chat clicks while the More menu is open', () => {
     await env.flush();
 
     expect([menuOpen(env), env.requests.filter((request) => request.path === '/api/chat/send').map((request) => request.body.text)]).toEqual([false, ['Tell me more', 'Tell me more']]);
+  });
+
+  it.each([
+    ['the keyboard', 0, 'text'],
+    ['a tap', 1, ''],
+  ])('leaves the focus where it belongs after Try again by %s', async (_name, detail, focus) => {
+    const env = await mountWith(HISTORY, { send: [{ status: 500, body: null }, held().reply] });
+    submitComposer(env, 'Tell me more');
+    await env.flush();
+    const button = find(env, '[data-action="retry"]');
+    button.focus();
+
+    fire(button, 'click', { detail });
+    await env.flush();
+
+    expect(env.msgs.querySelector('[data-action="retry"]')).toBeNull();
+    expect(env.doc.activeElement.id).toBe(focus);
   });
 
   it('goes to the newest message and closes the menu on the arrow beside the question', async () => {

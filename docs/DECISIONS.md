@@ -666,12 +666,19 @@ Overrules: the exec ceiling of USD 70.
 
 Decision: under an answer stands one quiet line with its sources, and small numbers in the text show which sentence rests on which source. Code gives each source its id, so a number is never invented. A source with a valid mark counts even when the model's sources line leaves it out. The app shows up to eight sources, Telegram the first three in the order of the numbers and no numbers in the text. A source the reader may not see goes with its numbers, and the rest is numbered again. With one source there are no numbers.
 Why: owner, 2026-12-23, "B for sure but add citation numbers too why not". B is the drawn quiet line with its sheet and popover.
-Status: built, not released. Twenty questions on the real model were checked by hand, 114 marks: one mark stands at the wrong sentence, and three sentences misread the page their mark names (all by Haiku, for members). The bar was at most 1 mark in 20, so the numbers ship. A mark shows where a sentence comes from, not that it is right.
+Status: released 2026-12-23 with #152. Twenty questions on the real model were checked by hand, 114 marks: one mark stands at the wrong sentence, and three sentences misread the page their mark names (all by Haiku, for members). The bar was at most 1 mark in 20, so the numbers ship. A mark shows where a sentence comes from, not that it is right.
 Overrules: the limit of D-082 to three sources, for the Mini App.
 
 ### D-092 2026-12-23 Tools load in groups when a question needs them
 
 Decision: a request carries a few tools and `load_tools`; the other tools wait in named groups and come with their rules when a question needs them. Words of a question that plainly name a group, and a card that waits, load the group before the first model call.
 Why: owner, 2026-12-23, on the 30,551 tokens of instructions sent with every call: "gotta do smth here even my opus claude code agents dont use that much for instructions".
-Status: built, not released. Forty questions on the real model called the expected tool in 40 of 40 cases, with 42% fewer tokens sent. The idea offer stays in every request: inside a group the model never loaded it.
+Status: released 2026-12-23 with #150. Forty questions on the real model called the expected tool in 40 of 40 cases, with 42% fewer tokens sent. The idea offer stays in every request: inside a group the model never loaded it.
 Overrules: none.
+
+### D-096 2026-12-23 Everything in the Mini App moves, and one place moves the list
+
+Decision: every change on the chat page has a transition. The message list keeps the node of each row, and `site/chat/assets/motion.js` alone moves it: a change is applied at once with its final scroll place, and the rows in view travel there in one move. A bottom sheet follows the finger from its handle and closes past a third or on a flick; a finger from the left edge pulls the menu in. An answer no taller than half the view comes up with its words in one move, a longer one is walked down. The bar above the field and the height of the composer change at once, since their travel would lay the list out on every frame.
+Why: owner, 2026-12-22: "everything needs an animation and transition", "we need to make the mini app as smooth as possible".
+Status: built, not released. Not tried in Telegram on a phone.
+Overrules: nothing.

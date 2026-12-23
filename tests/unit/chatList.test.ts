@@ -44,6 +44,8 @@ function layout(node: FakeElement): number | undefined {
   if (node.tagName === 'P') return (node.querySelectorAll('br').length + node.textContent.split('\n').length) * 20;
   // The composer stands on its foot and is higher by the reply bar and its gap.
   if (node.className.split(' ').includes('replybar')) return 48;
+  // The picker has one row of 36 px, or three with 8 px between them, in 6 px of padding.
+  if (node.className.split(' ').includes('rxp')) return node.querySelector('.xtra') === null ? 48 : 136;
   if (node.id === 'composer') return node.querySelectorAll('.replybar').some((bar) => !bar.inert) ? 116 : 60;
   if (!isList(node)) return isList(node.parentElement) ? heightOf(node) : undefined;
   const low = slides()
@@ -235,6 +237,21 @@ describe('the message list: its nodes', () => {
 
     expect(texts(page)).toEqual(['One?', 'First, corrected.', 'Two?', 'Second.']);
     expect(bubble(page, 2) === row).toBe(true);
+  });
+
+  it('shows a live answer once when its source numbers come after its words', async () => {
+    const { page, server } = await open(FOUR);
+    const words = '**Annual leave** is 28 days. Ask *your lead* first.';
+    server.send = () => answered(20, words);
+    await send(page, 'Leave?');
+    expect(bubble(page, 21).querySelectorAll('.w').length).toBe(9);
+
+    const sources = ['Leave policy', 'Handbook'].map((title, k) => ({ title, url: `https://example.org/${k}` }));
+    server.rows = [...FOUR, q(20, 'Leave?'), { ...a(21, words), sources, marks: [{ at: 16, n: 1 }, { at: 51, n: 2 }] } as Row];
+    await news();
+
+    expect(bubble(page, 21).querySelectorAll('.cite')).toHaveLength(2);
+    expect(texts(page).at(-1)).toBe('Annual leave is 28 days. Ask your lead first.');
   });
 
   it('takes the attributes off a row that no longer has them', async () => {
@@ -629,6 +646,38 @@ describe('the message list: what comes and goes', () => {
     expect(going(stage(page), '.rxs')).toEqual(GOING);
     expect(stage(page).querySelectorAll('.rx').map((chip) => chip.classList.contains('pop'))).toEqual([false]);
     expect(movesOf('.rx')).toEqual([[{ transform: 'scale(1)' }, { transform: 'scale(.82)' }]]);
+  });
+
+  it('takes the More menu off the actions that fade with a deleted answer', async () => {
+    const { page } = await open(EIGHT);
+    await act(page, 'more');
+
+    await act(page, 'delete');
+
+    expect(going(stage(page), '.acts')).toEqual(GOING);
+    expect(stage(page).querySelectorAll('.moremenu')).toEqual([]);
+  });
+
+  it('grows the picker to its further reactions in 160 ms', async () => {
+    const { page } = await open(EIGHT);
+    await act(page, 'react');
+    arrive();
+
+    await page.click(page.find('.plus', page.byId('msgs')));
+
+    const grown = moves.filter(({ node }) => node.matches('.rxp'));
+    expect(grown.map(({ frames, timing }) => [frames.map(({ height }) => height), timing.duration])).toEqual([[['48px', '136px'], 160]]);
+  });
+
+  it('has the picker at its full height at once under reduced motion', async () => {
+    const { page } = await open(EIGHT, { reduced: true });
+    await act(page, 'react');
+    arrive();
+
+    await page.click(page.find('.plus', page.byId('msgs')));
+
+    expect(page.byId('msgs').querySelectorAll('.xtra')).not.toEqual([]);
+    expect(moves.filter(({ node }) => node.matches('.rxp'))).toEqual([]);
   });
 
   it('fades the further reactions in', async () => {

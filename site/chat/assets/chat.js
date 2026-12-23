@@ -9,16 +9,16 @@ import { sourceLayers, sourceRow } from './sources.js?v=57ae88d3b016';
 import { answerText, placeOf, quoteAt, quoteOf, quoting, replyBar, replying, selectionPop } from './quote.js?v=477f0e8a823d';
 import { DRAFT_KEY, MAX_MESSAGE_ID, MAX_QUOTE_CHARS, MAX_TEXT_CHARS, MIN_MESSAGE_ID, PAGE_ID, STARTED_KEY, sessionStore, takeFollowUp } from './handoff.js?v=3566f8853dde';
 import { bubbleFiles, fileRecord, goesAlong, HEIC, paintProgress, refusalLine, refusalOf, splitStored, uploadLine } from './files.js?v=54dca3ed000a';
-import { keyedList } from './list.js?v=48998ff98ced';
-import { appear, CURVE, farewell, fingerSpeed, FLICK_PX_PER_MS, listMotion, SWIPE_SLOP_PX, wayOut } from './motion.js?v=7aa049996551';
-import { longTexts } from './fold.js?v=e6bf6d859ffa';
+import { keyedList } from './list.js?v=26a6f2581157';
+import { appear, CURVE, farewell, fingerSpeed, FLICK_PX_PER_MS, listMotion, SWIPE_SLOP_PX, wayOut } from './motion.js?v=3454b7630781';
+import { longTexts } from './fold.js?v=29dbcda8ebd9';
 import { attachMenu, trayDrawing } from './attach.js?v=7c655e803d25';
-import { chatCalls, conversationStore } from './conversations.js?v=bfcc28eb93c4';
-import { threadViews } from './thread.js?v=17b46456beff';
+import { chatCalls, conversationStore } from './conversations.js?v=0e3cd9b37647';
+import { threadViews } from './thread.js?v=9006c6598d19';
 import { announcer, backSteps, pageHold } from './layers.js?v=042c171b2880';
-import { DELETE_FAILED, navigation } from './menu.js?v=9ba2d71d2ba6';
+import { DELETE_FAILED, navigation } from './menu.js?v=28279559b47f';
 import { asksElsewhere, byAge, mergeRows, placeUnsent, printed, watchChanges } from './sync.js?v=937fe877e192';
-import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=cd0dfa69c06e';
+import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=fe605c4a200e';
 
 export { DRAFT_KEY, FOLLOWUP_KEY, FROM_CHAT_KEY, MAX_QUOTE_CHARS, STARTED_KEY, markFromChat, takeFollowUp } from './handoff.js?v=3566f8853dde';
 export { icon } from './common.js?v=4c3843422647';
@@ -2067,14 +2067,19 @@ function boot() {
     if (!head.hasAttribute('tabindex')) head.setAttribute('tabindex', '-1');
     head.focus({ preventScroll: true });
   };
-  /** The field as last measured: its text, the height of that and its own, and the height it has when empty. */
-  let sized = { value: '', content: 0, height: 0, least: 0 };
+  /** The field as last measured: its text, the height of that and its own, the height it has when empty, and its width. */
+  let sized = { value: '', content: 0, height: 0, least: 0, width: 0 };
   /** Fits the field to its text. One read for each input; the height is written only when it changes. */
   const autosize = ({ instant = false } = {}) => {
     const { value } = text;
     let content = text.scrollHeight;
-    // The field is never read lower than it stands, so after a cut it is measured at 0 px.
-    const collapse = content <= sized.height && sized.height > sized.least && !value.startsWith(sized.value);
+    // Where it stands now, which on its way to a height is not yet that height.
+    const stands = text.clientHeight || sized.height;
+    const width = text.clientWidth;
+    // The field is never read lower than it stands, so after a cut, on its way down or at a new width it is measured at 0 px.
+    const shorter = sized.height > sized.least && (!value.startsWith(sized.value) || width !== sized.width);
+    const falling = sized.height > 0 && stands > sized.height;
+    const collapse = content <= Math.max(stands, sized.height) && (shorter || falling);
     if (collapse) {
       text.style.transition = 'none';
       text.style.height = '0px';
@@ -2087,14 +2092,14 @@ function boot() {
     }
     if (instant) text.style.transition = 'none';
     // Back to where it was, so the new height eases there.
-    else if (collapse) text.style.height = `${sized.height}px`;
+    else if (collapse) text.style.height = `${stands}px`;
     if (instant && (collapse || height !== sized.height)) text.style.height = `${height}px`;
     if (instant || collapse) {
       void text.offsetHeight;
       text.style.transition = '';
     }
     if (!instant && (collapse || height !== sized.height)) text.style.height = `${height}px`;
-    sized = { value, content, height, least: value === '' ? content : sized.least };
+    sized = { value, content, height, least: value === '' ? content : sized.least, width };
   };
   const syncSend = () => {
     // The button always holds its place; `on` morphs it in, and without it CSS takes it out of reach.
@@ -2822,6 +2827,8 @@ function boot() {
     panel.inert = true;
     window.setTimeout(() => panel.remove(), reduced() ? 120 : 100);
   };
+  /** The change of the open picker's height that is under way. */
+  let picking = null;
   const syncPicker = (was, state) => {
     const picker = state.picker;
     let panel = openPanel();
@@ -2829,6 +2836,7 @@ function boot() {
     if (!same) dismissPicker();
     for (const trigger of msgs.querySelectorAll('[data-action="react"]')) trigger.setAttribute('aria-expanded', String(picker !== null && trigger.dataset.id === String(picker.id)));
     if (picker === null) return;
+    let stood = null;
     const row = state.rows.find((item) => item.id === picker.id);
     if (!same) {
       const trigger = msgs.querySelector(`[data-action="react"][data-id="${String(picker.id)}"]`);
@@ -2841,6 +2849,8 @@ function boot() {
     } else {
       // The plus adds or takes the second rows in place, so it keeps its focus; a reaction only moves the pressed state.
       if (picker.more !== (panel.querySelector('.plus').getAttribute('aria-expanded') === 'true')) {
+        stood = panel.offsetHeight;
+        picking?.cancel();
         for (const node of panel.querySelectorAll('.xtra')) node.remove();
         if (picker.more) {
           const more = build(reactionButtons(row, state, QUICK_REACTIONS));
@@ -2856,6 +2866,9 @@ function boot() {
       panel.classList.add('still');
     }
     placePicker(panel);
+    if (stood === null || reduced()) return;
+    const frames = [stood, panel.offsetHeight].map((height) => ({ height: `${height}px`, overflow: 'hidden' }));
+    picking = panel.animate?.(frames, { duration: 160, easing: CURVE }) ?? null;
   };
   /** Draws the chip of each answer whose reaction changed, without drawing the list again. */
   const syncChips = (was, state) => {
@@ -3102,9 +3115,9 @@ function boot() {
 
     // A live answer never pulls a reader who scrolled up, and a long one is walked down rather than jumped to.
     const holdForAnswer = liveAnswers.size > 0 && !before.atEnd;
-    // Short news that nobody here waited for is not walked: it comes up with the list in one move.
+    // An answer that needs no more than half the view is not walked: it comes up with the list in one move.
     const travel = motion.height() - msgs.clientHeight - before.top;
-    const walk = reveal !== null && before.atEnd && travel > (was !== null && !thinks(was) ? msgs.clientHeight / 2 : 1);
+    const walk = reveal !== null && before.atEnd && travel > msgs.clientHeight / 2;
     if (holdForAnswer || walk) msgs.scrollTop = before.top;
     else if (state.anchor === 'end' || (state.anchor === 'keep' && before.atEnd)) msgs.scrollTop = motion.height();
     else msgs.scrollTop = before.top;
@@ -3442,9 +3455,18 @@ function boot() {
     chat.clearNote();
     chat.notify(line);
   };
-  /** A finger at the left edge pulls the menu in, but in a thread, over a sheet, while recording or with text selected. */
-  const edgeIsFree = () => !threads.isThread(entry) && chat.state.sheet === null && sourcesLayer.stops() === null && !recorder.active() && !selPop.isOpen() && (document.getSelection?.()?.isCollapsed ?? true);
-  menu = navigation({ root, store, avatar: AVATAR_SRC, ctx, reduced, current: () => entry, show: visit, showThread, back, home: threads.home, fresh, notify, free: edgeIsFree, opened: refreshList, reread: refreshList, listChanged: redrawLines, say, holdPage: () => holdPage?.(), syncBack: () => syncBack?.() });
+  const zoomed = () => (globalThis.visualViewport?.scale ?? 1) > 1;
+  globalThis.visualViewport?.addEventListener?.('resize', () => root.classList.toggle('zoomed', zoomed()));
+  /** A finger at the left edge pulls the menu in, but in a thread, over a sheet, while recording, zoomed in or with text selected. */
+  const edgeIsFree = () => !zoomed() && !threads.isThread(entry) && chat.state.sheet === null && sourcesLayer.stops() === null && !recorder.active() && !selPop.isOpen() && (document.getSelection?.()?.isCollapsed ?? true);
+  /** A pull of the menu closes what a tap on its button closes. */
+  const closeSmall = () => {
+    sourcesLayer.close(false);
+    plusMenu.close();
+    chat.closePicker();
+    chat.closeMenu();
+  };
+  menu = navigation({ root, store, avatar: AVATAR_SRC, ctx, reduced, current: () => entry, show: visit, showThread, back, home: threads.home, fresh, notify, free: edgeIsFree, closeSmall, opened: refreshList, reread: refreshList, listChanged: redrawLines, say, holdPage: () => holdPage?.(), syncBack: () => syncBack?.() });
 
   const sourcesLayer = sourceLayers({
     host: root,
@@ -3603,6 +3625,8 @@ function boot() {
       const now = { thread: msgs.classList.contains('inthread'), size: `${msgs.clientWidth}x${msgs.clientHeight}` };
       const switched = now.thread !== box.thread && now.size === box.size;
       box = now;
+      // A turned phone breaks the text into other lines.
+      if (sized.width > 0 && text.clientWidth !== sized.width) autosize({ instant: true });
       if (stuck && !switched) msgs.scrollTop = motion.height();
       syncLatest();
     }).observe(msgs);
@@ -3776,7 +3800,11 @@ function boot() {
     else if (action === 'close-sheet') chat.closeSheet();
     else if (action === 'pick') chat.pick(id);
     else if (action === 'post') void chat.post();
-    else if (action === 'retry') void chat.retry(id);
+    else if (action === 'retry') {
+      void chat.retry(id);
+      // The button is gone with the send.
+      if (keyboard && document.activeElement === document.body) focusField();
+    }
     else if (action === 'retry-targets') void chat.retryTargets();
     else if (action === 'reload') {
       const load = () => (entry.main ? loadChat() : chat.load());

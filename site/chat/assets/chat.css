@@ -499,7 +499,7 @@ p.note{position:absolute;z-index:6;left:0;right:0;bottom:100%;margin-inline:auto
 .photos>.photo{width:100%;aspect-ratio:1;border-radius:12px}
 .scrim{position:absolute;inset:0;z-index:4;background:rgba(0,0,0,.5)}
 .scrim.entering{animation:scrimIn .24s ease-out both}
-.scrim.leaving{animation:scrimOut var(--sheet-ms,.2s) var(--sheet-ease,cubic-bezier(.2,.8,.2,1)) both}
+.scrim.leaving:not(.navscrim){animation:scrimOut var(--sheet-ms,.2s) var(--sheet-ease,cubic-bezier(.2,.8,.2,1)) both}
 .sheet{position:absolute;left:0;right:0;bottom:0;z-index:5;padding:var(--s2) var(--pad) calc(var(--s4) + var(--safe));border-radius:24px 24px 0 0;background:var(--bg);box-shadow:0 -1px 0 var(--line);font-family:var(--sans);max-height:90%;display:flex;flex-direction:column;overflow:hidden}
 .sheet.entering{animation:sheetIn .28s cubic-bezier(.2,.8,.2,1) both}
 .sheet.leaving{animation:sheetOut var(--sheet-ms,.2s) var(--sheet-ease,cubic-bezier(.2,.8,.2,1)) both}
@@ -557,6 +557,8 @@ p.note{position:absolute;z-index:6;left:0;right:0;bottom:100%;margin-inline:auto
 .drawer,.dlist,.navscrim{touch-action:pan-y}
 /* So one from the left edge can pull it in. */
 .msgs,.hdr{touch-action:pan-y pinch-zoom}
+/* On a page that is zoomed in a finger pans every way. */
+.zoomed :is(.msgs,.hdr){touch-action:manipulation}
 /* What a row of the menu wears under a mouse, under a press and as the chat on screen; the main chat rests on a card */
 .drawer{--hover:color-mix(in srgb,var(--text) 6%,var(--ground));--press:color-mix(in srgb,var(--text) 12%,var(--ground));--mark:color-mix(in srgb,var(--accent) 16%,var(--ground));--mark-press:color-mix(in srgb,var(--accent) 24%,var(--ground));--main-hover:color-mix(in srgb,var(--text) 11%,var(--ground));--main-press:color-mix(in srgb,var(--text) 17%,var(--ground))}
 html[data-scheme="dark"] .drawer{--hover:color-mix(in srgb,var(--text) 11%,var(--ground));--press:color-mix(in srgb,var(--text) 18%,var(--ground));--mark:color-mix(in srgb,var(--accent) 24%,var(--ground));--mark-press:color-mix(in srgb,var(--accent) 32%,var(--ground));--main-hover:color-mix(in srgb,var(--text) 19%,var(--ground));--main-press:color-mix(in srgb,var(--text) 25%,var(--ground))}
@@ -669,7 +671,7 @@ html[data-scheme="dark"] .drawer{--hover:color-mix(in srgb,var(--text) 11%,var(-
   .skl,.gr.sk .tile.g,.gr.sk .radio{animation:none}
   .skb{opacity:.5;animation:skIn .12s linear calc(.15s - var(--waited,0ms)) backwards}
   .scrim.entering{animation:scrimIn .12s linear both}
-  .scrim.leaving{animation:scrimOut .12s linear both}
+  .scrim.leaving:not(.navscrim){animation:scrimOut .12s linear both}
   .sheet.entering{animation:sheetSeen .12s linear both}
   .sheet.leaving{animation:sheetGone .12s linear both}
   .pill textarea{transition:none}

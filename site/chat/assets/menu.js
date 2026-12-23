@@ -2,9 +2,9 @@
 // a thread, and the one Undo after a delete. It draws what the store holds; showing a conversation is chat.js's work.
 
 import { icon } from './common.js?v=4c3843422647';
-import { isUsed, titleFor, whenLabel } from './conversations.js?v=bfcc28eb93c4';
+import { isUsed, titleFor, whenLabel } from './conversations.js?v=0e3cd9b37647';
 import { mount } from './markdown.js?v=515c66728472';
-import { appear, CURVE as OUT, farewell, fingerSpeed, FLICK_PX_PER_MS, SWIPE_SLOP_PX, wayOut } from './motion.js?v=7aa049996551';
+import { appear, CURVE as OUT, farewell, fingerSpeed, FLICK_PX_PER_MS, SWIPE_SLOP_PX, wayOut } from './motion.js?v=3454b7630781';
 
 const SEARCH_ABOVE = 8;
 const NAME_MS = 140;
@@ -38,9 +38,10 @@ const glyph = (name, size, width) => mount(document, icon(name, size, width));
 /**
  * `current` is the entry on screen, `show` and `showThread` put another one there, `back` leaves the thread on screen
  * for the view `home` names, `fresh` opens an empty chat and `notify` writes a passing line above the composer.
- * `avatar` is Rais's picture. `free` says whether a finger at the edge may pull the menu in.
+ * `avatar` is Rais's picture. `free` says whether a finger at the edge may pull the menu in; `closeSmall`
+ * closes the popovers and menus of the page as it does.
  */
-export function navigation({ root, store, avatar, ctx, reduced, current, show, showThread, back, home, fresh, notify, free, opened, reread, listChanged, say, holdPage, syncBack }) {
+export function navigation({ root, store, avatar, ctx, reduced, current, show, showThread, back, home, fresh, notify, free, closeSmall, opened, reread, listChanged, say, holdPage, syncBack }) {
   const byId = (id) => document.getElementById(id);
   const parts = { menubtn: byId('menubtn'), who: byId('who'), chattl: byId('chattl'), newchat: byId('newchat'), thdots: byId('thdots'), renok: byId('renok'), scrim: byId('navscrim'), drawer: byId('drawer'), popslot: byId('navpop'), toastslot: byId('toastw'), composer: byId('composer'), text: byId('text') };
   if (Object.values(parts).includes(null)) return null;
@@ -765,16 +766,18 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
     scrim.style.opacity = String(Math.max(0, 1 + by / (drawer.offsetWidth || DRAWER_PX)));
   };
   root.addEventListener('pointerdown', (event) => {
+    // A second finger leaves the first one its swipe.
+    if (event.isPrimary === false) return;
     swipe = null;
     swiped = false;
     const origin = event.target instanceof Element ? event.target : null;
-    if (event.pointerType === 'mouse' || event.isPrimary === false || origin === null) return;
+    if (event.pointerType === 'mouse' || origin === null) return;
     const pulls = !open && event.clientX - root.getBoundingClientRect().left <= EDGE_PX && origin.closest(OWN_FINGER) === null && free();
     if (!pulls && (!open || origin.closest('.drawer, .navscrim') === null || origin.closest('input') !== null)) return;
     swipe = { pulls, x: event.clientX, y: event.clientY, from: 0, by: 0, moving: false, trail: [{ pos: event.clientX, at: event.timeStamp }] };
   });
   root.addEventListener('pointermove', (event) => {
-    if (swipe === null) return;
+    if (swipe === null || event.isPrimary === false) return;
     const dx = event.clientX - swipe.x;
     if (!swipe.moving) {
       const dy = Math.abs(event.clientY - swipe.y);
@@ -787,6 +790,7 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
       }
       swipe.moving = swiped = true;
       closePop();
+      if (swipe.pulls) closeSmall();
       const away = drawer.hidden;
       if (swipe.pulls && !reduced()) {
         unveil();
@@ -801,6 +805,7 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
     if (!reduced()) follow(swipe.by);
   });
   const letGo = (event) => {
+    if (event.isPrimary === false) return;
     const was = swipe;
     swipe = null;
     if (was === null || !was.moving || open === was.pulls) return;

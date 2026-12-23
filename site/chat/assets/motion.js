@@ -28,6 +28,8 @@ const retire = (node) => {
     inner.removeAttribute('data-id');
     inner.removeAttribute('data-action');
   }
+  // What is open over it would come in again with it.
+  for (const over of node.querySelectorAll('.moremenu, .rxp')) over.remove();
   node.inert = true;
   node.setAttribute('aria-hidden', 'true');
 };
@@ -46,6 +48,8 @@ export function farewell(node, { reduced, host = node.parentElement, to = 'trans
   const ghost = node.cloneNode(true);
   return () => {
     retire(ghost);
+    // A toolbar that is on makes room below its answer.
+    ghost.classList.remove('on');
     ghost.classList.add('leaving');
     for (const named of [ghost, ...ghost.querySelectorAll('[id]')]) named.removeAttribute('id');
     Object.assign(ghost.style, { ...place, position: 'absolute', right: 'auto', gridArea: 'auto', boxSizing: 'border-box', margin: '0', animation: 'none', visibility: 'visible', pointerEvents: 'none' });
