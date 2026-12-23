@@ -4,7 +4,7 @@
 
 import { applyTheme, caller, centered, el, icon } from './common.js?v=4c3843422647';
 import { DRAFT_KEY, sessionStore } from './handoff.js?v=3566f8853dde';
-import { mount } from './markdown.js?v=8bae4ea4b20c';
+import { mount } from './markdown.js?v=309aaed05214';
 
 const FIELDS = ['name', 'email', 'position'];
 const LABELS = { name: 'Full name', email: 'Email', position: 'Position' };

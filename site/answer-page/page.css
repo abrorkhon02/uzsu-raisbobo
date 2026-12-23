@@ -50,7 +50,7 @@ body{margin:0;background:var(--bg);color:var(--text);font:400 17px/27px var(--sa
 .rb ol>li::before{content:counter(n) ".";left:0;top:0;width:auto;height:auto;border-radius:0;background:none;box-shadow:none;color:var(--accent);font-weight:600;font-variant-numeric:tabular-nums}
 .rb time{font-variant-numeric:tabular-nums}
 .rb a[data-url]{cursor:pointer}
-.rb a{color:var(--link);text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:3px}
+.rb a{position:relative;z-index:1;color:var(--link);text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:3px}
 .rb a:focus-visible,.rb pre:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .rb :not(pre)>code{padding:1px 5px;border-radius:6px;background:color-mix(in srgb,var(--text) 8%,transparent);font:400 .85em var(--mono)}
 .rb .av{display:block;flex:none;border-radius:50%;object-fit:cover}
@@ -109,6 +109,13 @@ body{margin:0;background:var(--bg);color:var(--text);font:400 17px/27px var(--sa
 .btn:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
 .rb .tile{display:grid;place-items:center;flex:none;width:40px;height:40px;border-radius:12px;background:var(--card);color:var(--accent)}
 
+/* A number behind a sentence: its digit is drawn, never text. Links stand above the area around it. */
+.cite{position:relative;margin-left:4px;padding:2.5px 7px;border-radius:9px;background:color-mix(in srgb,var(--text) 9%,transparent);color:var(--muted);font:600 11px/1 var(--sans);font-variant-numeric:tabular-nums;vertical-align:1px;white-space:nowrap;cursor:pointer}
+/* The word joiner keeps the number on the line of its sentence. */
+.cite::before{content:"\2060" attr(data-n)}
+.cite::after{content:"";position:absolute;left:50%;top:50%;width:max(44px,100% + 16px);height:44px;transform:translate(-50%,-50%)}
+/* A table scrolls, so the pressable area stays inside its cell. */
+.tbl .cite::after{height:36px}
 .rb .src{display:flex;flex-wrap:wrap;gap:var(--s1) var(--s3);margin-top:var(--s4);font:400 13px/18px var(--sans)}
 .rb .src a{color:var(--muted);text-decoration-color:color-mix(in srgb,var(--muted) 50%,transparent)}
 

@@ -4,22 +4,22 @@
 
 import { applyTheme, centered, el, icon } from './common.js?v=4c3843422647';
 import { linkOf, openLink, webAddress } from './links.js?v=52288b8c5115';
-import { link, mount as mountTree, parseInline, readBlocks, takeSources, textOf } from './markdown.js?v=8bae4ea4b20c';
-import { answerText, placeOf, quoteAt, quoteOf, quoting, replyBar, replying, selectionPop } from './quote.js?v=844811d11d52';
+import { drawNumbered, link, mount as mountTree, numberOf, parseInline, readBlocks, sourcesOf, takeSources, textOf } from './markdown.js?v=309aaed05214';
+import { answerText, placeOf, quoteAt, quoteOf, quoting, replyBar, replying, selectionPop } from './quote.js?v=045bf083a264';
 import { DRAFT_KEY, MAX_MESSAGE_ID, MAX_QUOTE_CHARS, MAX_TEXT_CHARS, MIN_MESSAGE_ID, PAGE_ID, STARTED_KEY, sessionStore, takeFollowUp } from './handoff.js?v=3566f8853dde';
 import { bubbleFiles, fileRecord, goesAlong, HEIC, paintProgress, refusalLine, refusalOf, splitStored, uploadLine } from './files.js?v=54dca3ed000a';
 import { longTexts } from './fold.js?v=5fe9abe2e44e';
 import { attachMenu, trayDrawing } from './attach.js?v=7c655e803d25';
-import { chatCalls, conversationStore } from './conversations.js?v=ea5610872c30';
-import { threadViews } from './thread.js?v=35de9795ef02';
+import { chatCalls, conversationStore } from './conversations.js?v=9c1a23fa2519';
+import { threadViews } from './thread.js?v=f1a5cfe90951';
 import { announcer, backSteps, pageHold } from './layers.js?v=0c31afa6e647';
-import { DELETE_FAILED, navigation } from './menu.js?v=d113631d6875';
-import { asksElsewhere, byAge, mergeRows, printed, watchChanges } from './sync.js?v=64f868c4331a';
+import { DELETE_FAILED, navigation } from './menu.js?v=3a1d7db0faac';
+import { asksElsewhere, byAge, mergeRows, printed, watchChanges } from './sync.js?v=93928426b5eb';
 import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=a2c23c4922a9';
 
 export { DRAFT_KEY, FOLLOWUP_KEY, FROM_CHAT_KEY, MAX_QUOTE_CHARS, STARTED_KEY, markFromChat, takeFollowUp } from './handoff.js?v=3566f8853dde';
 export { icon } from './common.js?v=4c3843422647';
-export { quoteOf } from './quote.js?v=844811d11d52';
+export { quoteOf } from './quote.js?v=045bf083a264';
 
 export const AVATAR_SRC = '/app/assets/rais-avatar.png?v=5aefdc30220a';
 /** The details form, a page of its own, and the start parameter that asks for it. */
@@ -95,6 +95,8 @@ function rowFrom(value) {
   if (Array.isArray(value.sources)) {
     const sources = value.sources.filter((source) => source !== null && typeof source === 'object' && typeof source.url === 'string' && webAddress(source.url) !== null);
     if (sources.length > 0) row.sources = sources.map((source) => ({ title: typeof source.title === 'string' ? source.title : '', url: source.url }));
+    // The marks count the sources as they came.
+    if (sources.length > 0 && sources.length === value.sources.length && Array.isArray(value.marks)) row.marks = value.marks;
   }
   if (REACTIONS.has(value.reaction)) row.reaction = value.reaction;
   if (value.role === 'rais' && value.card === true) row.card = true;
@@ -104,9 +106,12 @@ function rowFrom(value) {
     // The history row of a summary holds a neutral line; its text comes beside it, and only while its page opens.
     row.summary = true;
     if (typeof value.firstPart === 'string') row.markdown = value.firstPart;
+    // The marks belong to the text of the history row.
+    if (row.markdown !== value.markdown) delete row.marks;
     if (value.closed === true) {
       row.closed = true;
       row.markdown = SUMMARY_CLOSED;
+      delete row.marks;
       delete row.pageId;
     }
   }
@@ -1318,20 +1323,25 @@ function userBubble(row, state) {
   return el('div', { class: classes.join(' '), 'data-id': String(row.id), 'data-action': 'select', tabindex: '0' }, ...children);
 }
 
-/** The source row under an answer: its stored sources by the label the server made, then the web sources taken from its text, each address once. */
+/** The source row under an answer: its stored sources by the label the server made, then the web sources taken from its text that are not among them, each address once. */
 function sourceLinks(row, taken) {
-  const shown = new Map();
-  for (const source of row.sources ?? []) shown.set(new URL(source.url).href, link(source.url, [source.title]));
+  const stored = row.sources ?? [];
+  const shown = new Set(stored.map((source) => new URL(source.url).href));
+  const links = stored.map((source) => link(source.url, [source.title]));
   for (const node of taken) {
     const address = new URL(node.attrs.href).href;
-    if (!shown.has(address)) shown.set(address, link(node.attrs.href, [textOf(node.children)]));
+    if (!shown.has(address)) links.push(link(node.attrs.href, [textOf(node.children)]));
+    shown.add(address);
   }
-  return [...shown.values()];
+  return links;
 }
 
 function answerBubble(row, state, withRow, options) {
-  const taken = [];
-  const blocks = takeSources(readBlocks(row.markdown).map((block) => (block.opener === undefined ? block.node : el('p', null, el('b', null, ...parseInline(block.opener))))), taken);
+  let taken = [];
+  const blocks = drawNumbered(row.markdown, row, (text) => {
+    taken = [];
+    return takeSources(readBlocks(text).map((block) => (block.opener === undefined ? block.node : el('p', null, el('b', null, ...parseInline(block.opener))))), taken);
+  });
   const wide = blocks.some((node) => node.tag === 'div' && node.attrs?.class === 'tbl');
   const children = blocks.map((node) => (node.tag === 'div' && node.attrs?.class === 'tbl' ? { ...node, attrs: { ...node.attrs, role: 'region', 'aria-label': 'Table, scrolls sideways' } } : node));
   // Nothing in a thread leads into another one.
@@ -1739,7 +1749,8 @@ function bezierEase(x1, y1, x2, y2) {
   };
 }
 
-function boot() {
+/** `openSource(numbers, node)` is what a press on a number in an answer calls: the sources it names, counted from 1, and its node. */
+function boot(openSource = () => {}) {
   const storage = sessionStore();
   // A follow-up waiting from an answer page runs in the chat even when the launch link also names a page to open.
   let followUp = takeFollowUp(storage);
@@ -2083,15 +2094,15 @@ function boot() {
     const tag = node.tagName.toLowerCase();
     return tag === 'img' || tag === 'svg' || tag === 'br' || node.classList.contains('pick');
   };
-  /** Shown in one piece: code, a table, the sources and any link, so its underline never shows ahead of its words. */
+  /** Shown in one piece: code, a table, the sources, a number and any link, so its underline never shows ahead of its words. */
   const isRevealWhole = (node) => {
     const tag = node.tagName.toLowerCase();
-    return tag === 'pre' || tag === 'code' || tag === 'a' || node.classList.contains('tbl') || node.classList.contains('src');
+    return tag === 'pre' || tag === 'code' || tag === 'a' || node.classList.contains('cite') || node.classList.contains('tbl') || node.classList.contains('src');
   };
-  /** Inline code and a link in the text only fade: a transform does not apply to them. */
+  /** Inline code, a number and a link in the text only fade: a transform does not apply to them. */
   const isInlineWhole = (node) => {
     const tag = node.tagName.toLowerCase();
-    return tag === 'code' || (tag === 'a' && !node.classList.contains('open'));
+    return tag === 'code' || node.classList.contains('cite') || (tag === 'a' && !node.classList.contains('open'));
   };
   const isRevealText = (node) => ['p', 'h3', 'li'].includes(node.tagName.toLowerCase());
   /** Wraps each word of a text node in an inline span, so line breaks and link underlines stay as they were. */
@@ -3448,6 +3459,11 @@ function boot() {
       // A tap on a bubble only closes the menu; a tap on a control also runs it.
       if (target?.dataset.action === 'select') return;
     }
+    const number = numberOf(event);
+    if (number !== null) {
+      openSource(sourcesOf(number), number);
+      return;
+    }
     if (target instanceof globalThis.HTMLElement && root.contains(target)) {
       if (target.dataset.action === 'select') {
         const selection = document.getSelection();
@@ -3462,6 +3478,12 @@ function boot() {
     if (address !== null) {
       event.preventDefault();
       void openLink(webApp, address);
+      return;
+    }
+    const number = numberOf(event);
+    if (number !== null) {
+      event.preventDefault();
+      openSource(sourcesOf(number), number);
       return;
     }
     if (plusMenu.key(event)) return;

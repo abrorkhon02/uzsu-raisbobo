@@ -14,6 +14,8 @@ export interface ChatRow {
   markdown: string;
   pageId?: string;
   sources?: Array<{ url: string; title: string }>;
+  /** Where the numbers of the sources stand in `markdown`, each counted from 1. */
+  marks?: Array<{ at: number; n: number }>;
   reply?: ChatReplyRef;
   /** The reader's reaction on a Rais row, Rais's on a question of the reader. */
   reaction?: string;

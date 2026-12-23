@@ -3,9 +3,9 @@
 // createTextNode only: answer text is never handed to an HTML parser, so it cannot become markup.
 
 import { linkOf, openLink } from './links.js?v=52288b8c5115';
-import { cards, mount as mountTree, sourceRow } from './markdown.js?v=8bae4ea4b20c';
+import { cards, mount as mountTree, numberOf, sourceRow, sourcesOf } from './markdown.js?v=309aaed05214';
 import { FOLLOWUP_KEY, followUpEntry, takeFromChat } from './handoff.js?v=3566f8853dde';
-import { answerText, placeOf, quoteAt, quoting, replyBar, replying, selectionPop } from './quote.js?v=844811d11d52';
+import { answerText, placeOf, quoteAt, quoting, replyBar, replying, selectionPop } from './quote.js?v=045bf083a264';
 
 export { FOLLOWUP_KEY, FROM_CHAT_KEY, followUpEntry, takeFromChat } from './handoff.js?v=3566f8853dde';
 
@@ -28,8 +28,8 @@ function svg(children, attrs = {}) {
 
 const CLOCK_ICON = () => svg([{ tag: 'circle', attrs: { cx: '12', cy: '12', r: '9' } }, { tag: 'polyline', attrs: { points: '12 7 12 12 15 14' } }], { width: '14', height: '14' });
 
-/** The Markdown as a tree: a lead section before the first card, then one card per h1, h2 or bold-only paragraph. */
-export const parse = (markdown) => cards(markdown, AVATAR_SRC);
+/** The Markdown as a tree: a lead section before the first card, then one card per h1, h2 or bold-only paragraph. `cited` holds the sources and marks of its numbers. */
+export const parse = (markdown, cited) => cards(markdown, AVATAR_SRC, cited);
 
 /** A date in the reader's locale and time zone; the time of day only when asked for. Empty for an invalid date. */
 export function formatDate(iso, locale, timeZone, withTime) {
@@ -67,7 +67,7 @@ export function answerTree(answer, locale, timeZone) {
   const tree = [
     { tag: 'h1', children: [answer.question] },
     { tag: 'p', attrs: { class: 'by' }, children: [{ tag: 'time', attrs: { datetime: answer.createdAt }, children: [formatDate(answer.createdAt, locale, timeZone, false)] }] },
-    ...parse(answer.markdown),
+    ...parse(answer.markdown, answer),
   ];
   const sources = sourceRow(answer.sources);
   if (sources !== null) tree.push(sources);
@@ -163,7 +163,8 @@ function startTelegram(webApp, onBack) {
   webApp.onEvent?.('themeChanged', () => applyTheme(webApp));
 }
 
-function boot() {
+/** `openSource(numbers, node)` is what a press on a number in the answer calls: the sources it names, counted from 1, and its node. */
+function boot(openSource = () => {}) {
   const app = document.getElementById('app');
   if (app === null) return;
   const webApp = globalThis.Telegram?.WebApp ?? null;
@@ -298,6 +299,12 @@ function boot() {
     }
   };
   const follow = (event) => {
+    const number = numberOf(event);
+    if (number !== null) {
+      event.preventDefault();
+      openSource(sourcesOf(number), number);
+      return;
+    }
     const address = linkOf(event);
     if (address === null) return;
     event.preventDefault();

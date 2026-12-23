@@ -18,11 +18,11 @@ export interface MountElement extends MountNode {
 }
 
 /** The Markdown as a tree: a lead section, then one card per h1, h2 or bold-only paragraph. */
-export function parse(markdown: string): PageNode[];
+export function parse(markdown: string, cited?: { sources?: Array<{ title: string; url: string }>; marks?: Array<{ at: number; n: number }> }): PageNode[];
 
 /** The tree of the answer screen: the title, the date, the cards and the footer saying how long the answer is kept. */
 export function answerTree(
-  answer: { question: string; createdAt: string; removeAt: string; markdown: string; sources?: Array<{ title: string; url: string }> },
+  answer: { question: string; createdAt: string; removeAt: string; markdown: string; sources?: Array<{ title: string; url: string }>; marks?: Array<{ at: number; n: number }> },
   locale: string | undefined,
   timeZone?: string,
 ): PageNode[];

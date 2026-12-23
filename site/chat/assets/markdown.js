@@ -19,7 +19,7 @@ const ATTRS = new Set([
   'class', 'href', 'rel', 'src', 'alt', 'width', 'height', 'scope', 'data-l', 'datetime', 'tabindex', 'type',
   'role', 'aria-hidden', 'aria-label', 'viewBox', 'd', 'fill', 'stroke', 'stroke-width', 'stroke-linecap',
   'stroke-linejoin', 'cx', 'cy', 'r', 'points', 'data-action', 'data-id', 'aria-checked', 'aria-pressed',
-  'aria-modal', 'aria-labelledby', 'aria-busy', 'aria-live', 'aria-expanded', 'aria-disabled', 'disabled', 'id', 'data-url',
+  'aria-modal', 'aria-labelledby', 'aria-busy', 'aria-live', 'aria-expanded', 'aria-disabled', 'disabled', 'id', 'data-url', 'data-n',
 ]);
 /** An answer page of this site, opened inside the Mini App. */
 const PAGE_HREF = /^\/a\/[A-Za-z0-9_-]{8,64}$/;
@@ -42,6 +42,106 @@ export function link(href, children) {
 export function textOf(nodes) {
   return nodes.map((node) => (typeof node === 'string' ? node : textOf(node.children ?? []))).join('');
 }
+
+// The numbers of sources in an answer
+
+/**
+ * While a text is parsed, a number stands in it as one character no text may hold: U+FDD0 plus the number, a Unicode
+ * noncharacter. Every one the text brings itself is taken out first.
+ */
+const FIRST_NUMBER = 0xfdd0;
+const MAX_NUMBER = 31;
+const NUMBERS = /[\uFDD0-\uFDEF]+/g;
+
+const unnumbered = (text) => text.replace(NUMBERS, '');
+const isSource = (source) => typeof source?.url === 'string' && typeof source.title === 'string' && webAddress(source.url) !== null;
+
+/** The marks that have a place in the text and a source in the list, in order; none when a source of the list is not shown, as the numbers count them all. */
+function usableMarks(text, { sources, marks }) {
+  if (!Array.isArray(sources) || !Array.isArray(marks) || !sources.every(isSource)) return [];
+  const last = Math.min(sources.length, MAX_NUMBER);
+  const splitsCharacter = (at) => /^[\uDC00-\uDFFF]/.test(text.slice(at, at + 1));
+  return marks
+    .filter((mark) => Number.isInteger(mark?.at) && mark.at > 0 && mark.at <= text.length && !splitsCharacter(mark.at) && Number.isInteger(mark.n) && mark.n > 0 && mark.n <= last)
+    .sort((one, two) => one.at - two.at || one.n - two.n);
+}
+
+function numberedText(text, marks) {
+  let out = '';
+  let from = 0;
+  for (const { at, n } of marks) {
+    out += unnumbered(text.slice(from, at)) + String.fromCharCode(FIRST_NUMBER + n);
+    from = at;
+  }
+  return out + unnumbered(text.slice(from));
+}
+
+const withAttrs = (node, change) => (node.attrs === undefined ? node : { ...node, attrs: Object.fromEntries(Object.entries(node.attrs).map(([name, value]) => [name, change(value)])) });
+
+/** A tree without the characters of numbers and the empty texts they leave. */
+function unnumberedTree(nodes) {
+  return nodes.flatMap((node) => {
+    if (typeof node === 'string') return unnumbered(node) === '' ? [] : [unnumbered(node)];
+    const clean = withAttrs(node, unnumbered);
+    return [node.children === undefined ? clean : { ...clean, children: unnumberedTree(node.children) }];
+  });
+}
+
+/** The number of one or more sources behind a sentence. It holds no text, so neither a copy nor a quote ever has it. */
+function numberNode(numbers, sources) {
+  const label = numbers.map((n) => `Source ${n}, ${sources[n - 1].title}`).join('; ');
+  return { tag: 'span', attrs: { class: 'cite', role: 'button', tabindex: '0', 'data-n': numbers.join(', '), 'aria-label': label }, children: [] };
+}
+
+/** A tree with a node for every run of number characters; code and links hold none. */
+function numberedTree(nodes, sources) {
+  const out = [];
+  let run = [];
+  const flush = () => {
+    if (run.length > 0) out.push(numberNode([...new Set(run)].sort((one, two) => one - two), sources));
+    run = [];
+  };
+  for (const node of nodes) {
+    if (typeof node !== 'string') {
+      flush();
+      const whole = node.children === undefined || ['a', 'code', 'pre'].includes(node.tag);
+      out.push(...(whole ? unnumberedTree([node]) : [{ ...withAttrs(node, unnumbered), children: numberedTree(node.children, sources) }]));
+      continue;
+    }
+    for (const part of node.split(/([\uFDD0-\uFDEF]+)/)) {
+      if (part === '') continue;
+      if (unnumbered(part) === '') run.push(...[...part].map((char) => char.charCodeAt(0) - FIRST_NUMBER));
+      else {
+        flush();
+        out.push(part);
+      }
+    }
+  }
+  flush();
+  return out;
+}
+
+/**
+ * What `draw` makes of an answer, with the numbers of its sources where `cited.marks` puts them. The numbers change
+ * nothing else: where the tree would not be the one without them, it is drawn without them. `draw` runs last on the
+ * text without numbers.
+ */
+export function drawNumbered(text, cited, draw) {
+  const marks = usableMarks(text, cited);
+  const numbered = marks.length === 0 ? null : draw(numberedText(text, marks));
+  const plain = draw(unnumbered(text));
+  if (numbered === null || JSON.stringify(unnumberedTree(numbered)) !== JSON.stringify(unnumberedTree(plain))) return plain;
+  return numberedTree(numbered, cited.sources);
+}
+
+/** The number a click, Enter or Space presses, or null. */
+export function numberOf(event) {
+  if (event.type === 'keydown' && event.key !== 'Enter' && event.key !== ' ') return null;
+  return event.target instanceof Element ? event.target.closest('.cite') : null;
+}
+
+/** The sources a number names. */
+export const sourcesOf = (node) => node.getAttribute('data-n').split(', ').map(Number);
 
 // Inline Markdown
 
@@ -95,7 +195,7 @@ function readLink(src, start) {
 
 /** The bare web address at src[start] with trailing punctuation left out, or null. */
 function readBareUrl(src, start) {
-  const match = /^https?:\/\/[^\s<>"]+/.exec(src.slice(start, start + SCAN_WINDOW));
+  const match = /^https?:\/\/[^\s<>"\uFDD0-\uFDEF]+/.exec(src.slice(start, start + SCAN_WINDOW));
   if (match === null) return null;
   let url = match[0];
   const count = (char) => url.split(char).length - 1;
@@ -193,7 +293,7 @@ const HEADING = /^(#{1,6})\s+(.+?)\s*$/;
 const ITEM = /^(\s*)([-*+]|\d{1,9}[.)])\s+(.*)$/;
 const RULE = /^\s*([-*_])(?:\s*\1){2,}\s*$/;
 const TABLE_RULE = /^\s*\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?\s*$/;
-const BOLD_ONLY = /^\*\*([^*\n]+?)\*\*\s*:?$/;
+const BOLD_ONLY = /^\*\*([^*\n]+?)\*\*([\uFDD0-\uFDEF]*)\s*:?([\uFDD0-\uFDEF]*)$/;
 
 const isBlank = (line) => line.trim() === '';
 const isItem = (line) => ITEM.test(line) && !RULE.test(line);
@@ -284,7 +384,7 @@ export function readBlocks(markdown) {
       i += 1;
     } else if (HEADING.test(line)) {
       const [, hashes, raw] = HEADING.exec(line);
-      const text = raw.replace(/\s+#+$/, '');
+      const text = raw.replace(/\s+#+([\uFDD0-\uFDEF]*)$/, '$1');
       if (hashes.length <= 2) blocks.push({ opener: text });
       else blocks.push({ node: { tag: 'h3', children: parseInline(text) } });
       i += 1;
@@ -329,7 +429,7 @@ export function readBlocks(markdown) {
       }
       const joined = text.join('\n');
       const bold = text.length === 1 ? BOLD_ONLY.exec(joined) : null;
-      if (bold !== null) blocks.push({ opener: bold[1].replace(/\s*:$/, '') });
+      if (bold !== null) blocks.push({ opener: bold[1].replace(/\s*:([\uFDD0-\uFDEF]*)$/, '$1') + bold[2] + bold[3] });
       else blocks.push({ node: { tag: 'p', children: parseInline(joined) } });
     }
   }
@@ -340,15 +440,15 @@ export function readBlocks(markdown) {
 
 const LINK_SEPARATOR = /^\s*(?:[,;·|/]|and|&)?\s*$/;
 const isLink = (node) => typeof node === 'object' && node.tag === 'a';
-const isSeparator = (node) => (typeof node === 'string' ? LINK_SEPARATOR.test(node) : node.tag === 'br');
-const isEmpty = (nodes) => nodes.every((node) => (typeof node === 'string' ? /^[\s.,;:!?]*$/.test(node) : node.tag === 'br'));
+const isSeparator = (node) => (typeof node === 'string' ? LINK_SEPARATOR.test(unnumbered(node)) : node.tag === 'br');
+const isEmpty = (nodes) => nodes.every((node) => (typeof node === 'string' ? /^[\s.,;:!?]*$/.test(unnumbered(node)) : node.tag === 'br'));
 
 /** The index of the text that closes a group of nothing but links whose opening parenthesis ends nodes[at], or -1. */
 function groupEnd(nodes, at) {
   let k = at + 1;
   if (nodes[k] === undefined || !isLink(nodes[k])) return -1;
   while (k < nodes.length) {
-    if (typeof nodes[k] === 'string' && /^\s*\)/.test(nodes[k])) return k;
+    if (typeof nodes[k] === 'string' && /^\s*\)/.test(unnumbered(nodes[k]))) return k;
     if (!isLink(nodes[k]) && !isSeparator(nodes[k])) return -1;
     k += 1;
   }
@@ -366,16 +466,18 @@ export function takeSources(nodes, links) {
     const node = rest[at];
     if (typeof node === 'string') {
       // After a colon or another parenthesis the links are what the sentence is about, and stay in it.
-      const end = /\($/.test(node) && !/[:(]\s*\($/.test(node) ? groupEnd(rest, at) : -1;
+      const end = /\($/.test(node) && !/[:(]\s*\($/.test(unnumbered(node)) ? groupEnd(rest, at) : -1;
       if (end === -1) {
         if (node !== '') out.push(node);
         continue;
       }
       links.push(...rest.slice(at + 1, end).filter(isLink));
       const before = node.slice(0, -1).trimEnd();
-      const after = rest[end].replace(/^\s*\)/, '');
+      const after = rest[end].replace(/^[\s\uFDD0-\uFDEF]*\)/, '');
+      // The numbers inside the group stay, behind the words before it.
+      const inside = rest.slice(at + 1, end).concat(/^[^)]*/.exec(rest[end])).filter((part) => typeof part === 'string').flatMap((part) => part.match(NUMBERS) ?? []).join('');
       const starts = before === '' && (out.length === 0 || out[out.length - 1].tag === 'br');
-      const joined = starts ? after.trimStart() : `${before}${node.length - 1 > before.length && /^[\p{L}\p{N}(]/u.test(after) ? ' ' : ''}${after}`;
+      const joined = starts ? after.replace(/^[\s\uFDD0-\uFDEF]+/, '') : `${before}${inside}${node.length - 1 > before.length && /^[\p{L}\p{N}(]/u.test(after) ? ' ' : ''}${after}`;
       // The joined text is read again: another group may open in it.
       rest[end] = joined;
       at = end - 1;
@@ -418,7 +520,7 @@ function cardOf(title) {
   const head = [];
   if (emoji !== null) head.push({ tag: 'span', attrs: { class: 'em', 'aria-hidden': 'true' }, children: [emoji] });
   head.push({ tag: 'div', attrs: { class: 'ch-t' }, children: [{ tag: 'h2', children: heading }] });
-  const sources = ['sources', 'references'].includes(textOf(heading).trim().replace(/:$/, '').toLowerCase());
+  const sources = ['sources', 'references'].includes(unnumbered(textOf(heading)).trim().replace(/:$/, '').toLowerCase());
   return {
     sources,
     node: {
@@ -434,7 +536,7 @@ function filesOf(list) {
   const rows = list.children.map((item) => {
     const own = (item.children ?? []).filter((child) => typeof child === 'string' || (child.tag !== 'ul' && child.tag !== 'ol'));
     const first = own.find((child) => typeof child === 'object' && child.tag === 'a');
-    const linkOnly = first !== undefined && own.every((child) => child === first || (typeof child === 'string' && child.trim() === ''));
+    const linkOnly = first !== undefined && own.every((child) => child === first || (typeof child === 'string' && unnumbered(child).trim() === ''));
     const name = linkOnly
       ? { ...first, attrs: { ...first.attrs, class: 'file-n' } }
       : { tag: 'span', attrs: { class: 'file-n' }, children: own };
@@ -449,8 +551,13 @@ function filesOf(list) {
   return { tag: 'div', attrs: { class: 'files' }, children: rows };
 }
 
-/** The Markdown as a tree: a lead section before the first card, then one card per h1, h2 or bold-only paragraph. */
-export function cards(markdown, avatarSrc) {
+/**
+ * The Markdown as a tree: a lead section before the first card, then one card per h1, h2 or bold-only paragraph. With the
+ * `sources` and `marks` of the answer their numbers stand in it.
+ */
+export const cards = (markdown, avatarSrc, cited = {}) => drawNumbered(markdown, cited, (text) => cardsOf(text, avatarSrc));
+
+function cardsOf(markdown, avatarSrc) {
   const lead = [];
   const cards = [];
   let current = null;
@@ -497,7 +604,7 @@ function checkAttribute(tag, name, value, srcs) {
 export function sourceRow(sources) {
   if (!Array.isArray(sources)) return null;
   const links = sources
-    .filter((source) => typeof source?.url === 'string' && typeof source.title === 'string' && webAddress(source.url) !== null)
+    .filter(isSource)
     .map((source) => link(source.url, [source.title]));
   return links.length === 0 ? null : { tag: 'div', attrs: { class: 'src' }, children: links };
 }

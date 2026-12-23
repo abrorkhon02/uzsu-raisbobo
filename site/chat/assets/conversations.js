@@ -50,8 +50,8 @@ function learn(entry, told) {
   entry.kind = told.kind;
   entry.title = told.title;
   if (typeof told.at === 'string') entry.at = told.at;
-  // An answer told without sources has none for this reader now.
-  if (told.origin !== undefined) entry.sources = told.sources;
+  // An answer told without sources, or without marks, has none for this reader now.
+  if (told.origin !== undefined) Object.assign(entry, { sources: told.sources, marks: told.marks });
   for (const key of ['parent', 'pageId', 'messageId', 'origin', 'summary', 'messages']) if (told[key] !== undefined) entry[key] = told[key];
 }
 
