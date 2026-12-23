@@ -646,7 +646,7 @@ p.note{position:absolute;z-index:6;left:0;right:0;bottom:100%;margin-inline:auto
 .pb::after{content:"";position:absolute;inset:-2px}
 .pb.on{background:var(--box);color:var(--text)}
 .pb:disabled{color:color-mix(in srgb,var(--text) 40%,var(--ground));cursor:default;transform:none}
-.popmenu{position:absolute;left:0;bottom:calc(100% + 6px);z-index:7;width:212px;padding:6px;border-radius:20px;background:var(--raise);box-shadow:0 0 0 1px var(--edge),0 12px 28px -10px rgba(0,0,0,.5);transform-origin:24px 100%;animation:popIn .16s cubic-bezier(.2,.8,.2,1) both}
+.popmenu{position:absolute;left:0;bottom:calc(100% + 6px);z-index:7;width:max-content;min-width:212px;padding:6px;border-radius:20px;background:var(--raise);box-shadow:0 0 0 1px var(--edge),0 12px 28px -10px rgba(0,0,0,.5);transform-origin:24px 100%;animation:popIn .16s cubic-bezier(.2,.8,.2,1) both}
 .popmenu[hidden],.popmenu button[hidden]{display:none}
 .popmenu.leaving{animation:popOut .1s ease-in both}
 @keyframes popOut{to{opacity:0;transform:translateY(4px) scale(.95)}}
