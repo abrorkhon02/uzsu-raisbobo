@@ -178,7 +178,7 @@ describe('a chat summary beside other lookups', () => {
 
     await ask(h, tools(TASKS, SUMMARY), text(ANSWER));
 
-    const rows = await h.rawStore.searchChatMessages({ chatIds: [TG.amina.id], conversationId: null, terms: ['open'], match: 'all', since: new Date(0), limit: 10, includeExecRows: true });
+    const rows = await h.rawStore.searchChatMessages({ chatIds: [TG.amina.id], privateRows: { only: null }, terms: ['open'], match: 'all', since: new Date(0), limit: 10, includeExecRows: true });
     expect(rows.map((row) => row.text)).toEqual([ANSWER]);
   });
 });

@@ -355,7 +355,7 @@ export async function collectSummaryMaterial(
   const newestRows = async (span: { since: Date; until?: Date }) => {
     const rows = await store.searchChatMessages({
       chatIds: [target.chatId],
-      conversationId: null,
+      privateRows: { only: null },
       terms: [],
       match: 'all',
       ...span,

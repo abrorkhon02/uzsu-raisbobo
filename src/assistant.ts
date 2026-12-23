@@ -20,7 +20,7 @@ import { normalizeTurnUrl } from './format/links';
 import { REACTIONS, takeReaction, type Reaction } from './format/reactions';
 import { Citations, markedSources, movedMarks, type MarkedText } from './format/citations';
 import { takeSources } from './format/sources';
-import { BRIEF_BLOCK, changedCardBlock, currentMessageLabel, EARLIER_GAP, HISTORY_NOTICE, memberMessageLabel, memberPreamble, preamble, mailNote, HISTORY_INTRO, NOT_DONE_PREFIX, PAGES_BLOCK, RECALL_BLOCK, RECENT_BLOCK, ROSTER_BLOCK, STATES_BLOCK, SUMMARY_BLOCK, countryNote, newestCardBlock } from './model/prompt';
+import { BRIEF_BLOCK, changedCardBlock, currentMessageLabel, EARLIER_GAP, HISTORY_NOTICE, memberMessageLabel, memberPreamble, preamble, mailNote, HISTORY_INTRO, NOT_DONE_PREFIX, OTHER_CHATS_BLOCK, PAGES_BLOCK, RECALL_BLOCK, RECENT_BLOCK, ROSTER_BLOCK, STATES_BLOCK, SUMMARY_BLOCK, countryNote, newestCardBlock } from './model/prompt';
 import { languageOf } from './language';
 import type { People } from './people';
 import { namesOwnCard, NO_CARD_POSTED } from './model/cardClaims';
@@ -360,7 +360,7 @@ function noteSearches(live: LiveStatus, content: readonly Anthropic.ContentBlock
   }
 }
 
-const recallLine = (hit: RecalledMessage, markOwn: boolean): string => `[${berlinDateTime(hit.date)} ${hit.chatTitle === null ? (hit.chatId > 0 ? 'private chat' : 'group') : JSON.stringify(hit.chatTitle)}, ${hit.senderName}${markOwn && hit.own ? OWN_MARK : ''}] ${indentLaterLines(hit.text)}`;
+const recallLine = (hit: RecalledMessage, markOwn: boolean): string => `[${berlinDateTime(hit.date)} ${hit.elsewhere ?? (hit.chatTitle === null ? (hit.chatId > 0 ? 'private chat' : 'group') : JSON.stringify(hit.chatTitle))}, ${hit.senderName}${markOwn && hit.own ? OWN_MARK : ''}] ${indentLaterLines(hit.text)}`;
 
 /** An exec's request names the asker; a member's or officer's does not, so their own lines are marked. */
 const markedAsker = (key: WindowKey): number | undefined => (key.tier === 'exec' ? undefined : key.askerId);
@@ -1231,7 +1231,7 @@ export class Assistant {
   }
 
   /**
-   * The blocks around the messages sent word for word, in order: recalled messages, and the brief of the older part
+   * The blocks around the messages sent word for word, in order: recalled messages, the person's other separate chats by title, and the brief of the older part
    * (always condensed, never word for word). Every block is labelled as quoted chat data. The older part is left out when
    * the brief is skipped by the spend guard or fails; the answer never waits on it.
    */
@@ -1240,18 +1240,19 @@ export class Assistant {
     const facts = turn.context.turn;
     const people = (lines: readonly ContextLine[]): string[] => lines.filter((line) => !line.bot).map((line) => line.text);
     noteMeetLinks(facts, people(recent));
-    const [earlier, recalled] = await Promise.all([before(), this.autoRecall(key, turn.text, recent)]);
+    const [earlier, recalled, otherChats] = await Promise.all([before(), this.autoRecall(key, turn.text, recent), this.otherChats(key)]);
     const { summary, brief, older, gap } = earlier;
     const blocks: string[] = [];
     if (recalled.length > 0) blocks.push(`${RECALL_BLOCK}\n${recalled.map((hit) => recallLine(hit, askerId !== undefined)).join('\n')}`);
     noteRecalledMeetLinks(facts, key.chatId, recalled);
+    if (otherChats.length > 0) blocks.push(`${OTHER_CHATS_BLOCK}\n${otherChats.join('\n')}`);
     if (brief !== null) {
       blocks.push(`${BRIEF_BLOCK}\n${brief}`);
     }
     if (brief !== null || summary !== null) noteMeetLinks(facts, people(older));
     if (gap) blocks.push(EARLIER_GAP);
     this.options.logger.info(
-      { event: 'context_built', recent: recent.length, older_chars: transcript(older, askerId).length, summary_used: summary !== null, brief_used: brief !== null, recall_hits: recalled.length },
+      { event: 'context_built', recent: recent.length, older_chars: transcript(older, askerId).length, summary_used: summary !== null, brief_used: brief !== null, recall_hits: recalled.length, other_chats: otherChats.length },
       'context built',
     );
     return [blocks, earlier];
@@ -1269,6 +1270,16 @@ export class Assistant {
       return await this.options.tools.rostersNamedIn(turn.text, turn.context);
     } catch (error) {
       logError(this.options.logger, error, 'roster_lookup_failed');
+      return [];
+    }
+  }
+
+  /** The other separate chats of the person asking, as lines; none when the read fails. */
+  private async otherChats(key: WindowKey): Promise<string[]> {
+    try {
+      return await this.options.memory.otherChats(key);
+    } catch (error) {
+      logError(this.options.logger, error, 'other_chats_failed');
       return [];
     }
   }
@@ -1309,7 +1320,7 @@ export class Assistant {
     lookups.historyCalls += 1;
     const { question, range } = parsed.data;
     const lines = await this.options.memory.history(windowKey(turn.context), range, question);
-    noteMeetLinks(turn.context.turn, lines.filter((line) => !line.bot).map((line) => line.text));
+    noteMeetLinks(turn.context.turn, lines.filter((line) => !line.bot && line.elsewhere === undefined).map((line) => line.text));
     if (lines.length === 0) return { content: JSON.stringify({ range, answer: 'No stored messages of this chat in that range.' }), isError: false, empty: true };
     const answer = await this.brief.ask(transcript(lines), question, { pool: turn.pool, userId: turn.userId });
     if (answer === null) return fail('The chat history could not be read right now. Answer from what you have.');
