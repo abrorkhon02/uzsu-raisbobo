@@ -2,14 +2,16 @@ import type { Api } from 'grammy';
 import type { Clock } from '../clock';
 import type { Logger } from '../logger';
 import type { Store } from '../store/types';
+import { FeedbackBoards } from './boards';
 import { FeedbackChat } from './chat';
-import { liveCircles, type FeedbackConfig } from './circles';
+import { groupsOf, liveCircles, type FeedbackConfig } from './circles';
 import { feedbackCopy } from './copy';
 import { DailyLimit } from './dailyLimit';
 import { FeedbackDelivery } from './delivery';
 import { membersFrom } from './members';
 import { named, registeredIds } from './people';
 import { FeedbackReaders } from './readers';
+import { FeedbackReminders } from './reminders';
 import type { Circles } from './routes';
 import { FeedbackSenders } from './senders';
 import type { CaseStore } from './types';
@@ -30,7 +32,7 @@ export interface FeedbackServiceOptions extends FeedbackOptions {
   background: (work: () => Promise<void>) => void;
 }
 
-/** Everything of feedback that runs in the bot. `tick` runs each minute: the cards of the readers, then the news to the senders. It never rejects. */
+/** Everything of feedback that runs in the bot. `tick` runs each minute: the cards of the readers, the boards of their groups and the reminders, then the news to the senders. It never rejects. */
 export function feedbackService({ config, openStore, api, selfId, store, clock, logger, operatorId, served, background }: FeedbackServiceOptions): { chat: FeedbackChat; tick: () => Promise<void> } {
   const circles = liveCircles({ config, membersOf: membersFrom({ api, selfId, config, registered: () => registeredIds(store) }), clock, logger });
   const cases = openStore(circles);
@@ -43,12 +45,16 @@ export function feedbackService({ config, openStore, api, selfId, store, clock, 
     const [global, aboutGlobal] = await Promise.all([config.global, [...new Set(Object.values(config.aboutGlobal).flat())]].map((ids) => named(store, ids, telegramName)));
     return { global: global!, aboutGlobal: aboutGlobal! };
   };
-  const delivery = new FeedbackDelivery({ api, cases, names, clock, logger, operatorId });
+  const boards = new FeedbackBoards({ api, cases, store, places: groupsOf(config), clock, logger });
+  const delivery = new FeedbackDelivery({ api, cases, names, clock, logger, operatorId, onChange: () => boards.changed() });
+  const reminders = new FeedbackReminders({ api, cases, clock, logger });
   const readers = new FeedbackReaders({ api, selfId, cases, register: store, delivery, logger, background });
   const senders = new FeedbackSenders({ api, cases, delivery, clock, logger, background });
   const chat = new FeedbackChat({ api, cases, circles, register: store, names, leaders, served, limit: new DailyLimit(clock), delivery, readers, senders, clock, logger, background });
   const tick = async (): Promise<void> => {
     await delivery.tick();
+    await boards.tick();
+    await reminders.tick();
     await senders.tick();
   };
   return { chat, tick };

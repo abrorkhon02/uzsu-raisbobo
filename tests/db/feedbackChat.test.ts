@@ -2,9 +2,10 @@ import { afterAll, describe, expect, it, vi } from 'vitest';
 import { fallbackRegister, type AccessRegister } from '../../src/accessRegister';
 import { PrismaCaseStore } from '../../src/feedback/caseStore';
 import { parseFeedback } from '../../src/feedback/circles';
+import type { NewCase, Sender } from '../../src/feedback/types';
 import { text, tool } from '../helpers/fakeModel';
 import { createHarness, GROUP_ID, MINUTE, PEOPLE, START_TIME, testPrisma, TG, type Harness } from '../helpers/harness';
-import { bot, BOT_INFO, callback, groupChat, groupText, photoMessage, plainText, privateChat, privateText, topicText, type Extra, type ShownMessage } from '../helpers/telegram';
+import { bot, BOT_INFO, callback, groupChat, groupText, photoMessage, plainText, privateChat, privateText, topicText, type ApiCall, type Extra, type ShownMessage } from '../helpers/telegram';
 
 // Feedback from the message in the private chat to the cards of its readers, what they do with it and what its sender reads: the real bot, register and tables.
 
@@ -57,8 +58,13 @@ async function world(settings = config, { register, before }: { register?: Acces
   return h;
 }
 
-const sentTo = (h: Harness, chatId: number): string[] => h.tg.messagesTo(chatId).map(({ payload }) => (payload.parse_mode === 'HTML' ? plainText(String(payload.text)) : String(payload.text)));
-const card = (h: Harness, chatId: number): ShownMessage => h.tg.message(chatId, h.tg.messagesTo(chatId).at(-1)!.messageId!);
+/** The board of open cases stands beside the cards; only its own tests look at it. */
+const isBoard = ({ payload }: ApiCall): boolean => String(payload.text).includes('Closed in the last 30 days:');
+const boardsIn = (h: Harness, chatId: number): ApiCall[] => h.tg.messagesTo(chatId).filter(isBoard);
+const board = (h: Harness, chatId: number): ShownMessage => h.tg.message(chatId, boardsIn(h, chatId).at(-1)!.messageId!);
+const othersTo = (h: Harness, chatId: number): ApiCall[] => h.tg.messagesTo(chatId).filter((call) => !isBoard(call));
+const sentTo = (h: Harness, chatId: number): string[] => othersTo(h, chatId).map(({ payload }) => (payload.parse_mode === 'HTML' ? plainText(String(payload.text)) : String(payload.text)));
+const card = (h: Harness, chatId: number): ShownMessage => h.tg.message(chatId, othersTo(h, chatId).at(-1)!.messageId!);
 const shows = (h: Harness, chatId: number): string => plainText(card(h, chatId).text);
 const labels = (h: Harness, chatId: number): string[] => card(h, chatId).buttons.map((button) => button.text);
 /** What a log line says beside its level, time and words. */
@@ -811,7 +817,7 @@ describe('what the readers do with a case', () => {
     await Promise.all(second);
     h.tg.onCall = null;
     expect(sentTo(h, STAR).slice(1)).toEqual([`The sender added to case ${ref}\n\nIt was <three> hours`]);
-    expect(h.tg.messagesIn(STAR, 5).at(-1)!.payload).toMatchObject({ disable_notification: true, reply_parameters: { message_id: shown.messageId } });
+    expect(othersTo(h, STAR).at(-1)!.payload).toMatchObject({ message_thread_id: 5, disable_notification: true, reply_parameters: { message_id: shown.messageId } });
     expect(now(h, shown).text).toContain('Received\n\nAdded by the sender, 8 Nov 2026\nIt was <three> hours');
 
     await cases.withdraw(proof);
@@ -1157,5 +1163,160 @@ describe('what its sender does with a sent case', () => {
       { event: 'feedback_news', sent: 1, refused: 0, uncertain: 0, failed: 1 },
       { event: 'feedback_news', sent: 1, refused: 0, uncertain: 0, failed: 0 },
     ]);
+  });
+});
+
+const at = (h: Harness, berlin: string): Promise<void> => {
+  h.now.value = new Date(`${berlin}:00+01:00`);
+  return h.app.feedback!.tick();
+};
+const DILNOZA = { telegramId: TG.dilnoza.id, username: 'dilnoza_s', displayName: 'Dilnoza' };
+const FARRUKH = { telegramId: 7101, country: 'DE' as const };
+const EVERYBODY = [TG.amina.id, TG.bek.id, TG.dilnoza.id, TG.admin.id];
+/** A case straight from the store, with its cards owed; returns its reference. */
+async function stored(facts: Partial<NewCase>, sender: Sender | null = DILNOZA): Promise<string> {
+  const made = await cases.create({ kind: 'FEEDBACK', country: 'DE', globalOnly: false, subjects: [], subjectNames: [], body: WORDS, ...facts }, sender, EVERYBODY);
+  if (made.state !== 'sent') throw new Error(made.state);
+  return made.reference;
+}
+/** Farrukh is known to Rais, and later comes into the group of the confidential readers. */
+const knowFarrukh = (h: Harness) => h.rawStore.insertRegisterPerson({ name: 'Farrukh Karimov', telegramId: FARRUKH.telegramId, country: 'DE', source: 'people', now: START_TIME });
+function farrukhJoins(h: Harness): void {
+  h.tg.setStatus(DE_CLOSED, FARRUKH.telegramId, 'member');
+  h.tg.memberCounts.set(DE_CLOSED, 3);
+}
+
+describe('the board of open cases', () => {
+  it('lists the open cases of its group, 30 at most, with links to their cards, and counts the closed ones', async () => {
+    const h = await inGroups();
+    const bek = { telegramId: TG.bek.id, name: 'Bek Testova' };
+    const first = await sendCase(h, TG.bek);
+    await cases.move(bek, first, 'SEEN', null);
+    await cases.move(bek, await stored({}), 'IMPLEMENTED', 'Moved to Monday');
+    const withdrawn = await stored({});
+    // Only a case whose card arrived counts.
+    await at(h, '2026-11-08T14:00');
+    await cases.withdraw({ telegramId: TG.dilnoza.id, reference: withdrawn });
+    h.now.value = new Date('2026-11-10T13:00:00+01:00');
+    const second = await stored({ kind: 'IDEA' });
+    await at(h, '2026-11-10T14:00');
+
+    const shown = board(h, DE_TEAM);
+    const cardOf = async (ref: string): Promise<number> => (await prisma.feedbackCopy.findFirstOrThrow({ where: { case: { reference: ref } } })).messageId!;
+    expect(shown.html).toBe(
+      `<b>📋 Open cases (2)</b>\n<a href="https://t.me/c/3000000002/7/${await cardOf(first)}">${first}</a> · 💬 Feedback · Seen · 2 days · Bek\n` +
+        `<a href="https://t.me/c/3000000002/7/${await cardOf(second)}">${second}</a> · 💡 Idea · Received · today · Dilnoza\n\nClosed in the last 30 days: ✅ 1 · ❌ 0 · ↩️ 1`,
+    );
+    expect(boardsIn(h, DE_TEAM).map(({ payload }) => [payload.message_thread_id, payload.disable_notification])).toEqual([[7, true]]);
+    expect(h.tg.calls.filter(({ method }) => method === 'pinChatMessage').map(({ payload }) => [payload.chat_id, payload.message_id, payload.disable_notification])).toEqual([[DE_TEAM, shown.messageId, true]]);
+    expect([STAR, DE_CLOSED, UK_TEAM].flatMap((chat) => boardsIn(h, chat))).toEqual([]);
+
+    for (let more = 0; more < 28; more += 1) await stored({});
+    await at(h, '2026-11-10T14:01');
+    expect(plainText(board(h, DE_TEAM).text).split('\n')).toHaveLength(33);
+    expect(board(h, DE_TEAM).text).not.toContain(' more');
+    await stored({});
+    await at(h, '2026-11-10T14:02');
+    expect(plainText(board(h, DE_TEAM).text)).toMatch(/^📋 Open cases \(31\)\n(?:UZ-.*\n){30}and 1 more\n\nClosed/);
+
+    // The day of the closing and the 29 after it.
+    await at(h, '2026-12-07T14:00');
+    expect(board(h, DE_TEAM).text).toContain('✅ 1 · ❌ 0 · ↩️ 1');
+    await at(h, '2026-12-08T14:00');
+    expect(board(h, DE_TEAM).text).toContain('✅ 0 · ❌ 0 · ↩️ 0');
+  });
+
+  it('keeps no trace of a case about a person who has joined the group, open or closed', async () => {
+    const h = await inGroups();
+    await knowFarrukh(h);
+    const about = await stored({ kind: 'PERSON', subjects: [FARRUKH] });
+    const other = await stored({ kind: 'PERSON' });
+    await at(h, '2026-11-08T14:00');
+    expect(board(h, DE_CLOSED).text).toContain(about);
+    expect(board(h, STAR).text).toContain(about);
+    expect(board(h, STAR).text + board(h, DE_CLOSED).text).not.toMatch(/Farrukh|Karimov|7101/);
+
+    farrukhJoins(h);
+    await at(h, '2026-11-08T14:10');
+    const alone = `📋 Open cases (1)\n${other} · 🤝 Working with someone · Received · today · Dilnoza\n\nClosed in the last 30 days: ✅ 0 · ❌ 0 · ↩️ 0`;
+    expect(plainText(board(h, DE_CLOSED).text)).toBe(alone);
+    await cases.move({ telegramId: TG.amina.id, name: 'Amina Testova' }, about, 'DECLINED', 'Not so');
+    await at(h, '2026-11-08T14:20');
+    expect(plainText(board(h, DE_CLOSED).text)).toBe(alone);
+    expect(plainText(board(h, STAR).text)).toBe('No open cases.\n\nClosed in the last 30 days: ✅ 0 · ❌ 1 · ↩️ 0');
+  });
+
+  it('is the same message after a restart, and one new message when it is gone', async () => {
+    const first = await inGroups();
+    await stored({});
+    await at(first, '2026-11-08T14:00');
+    const { messageId } = board(first, DE_TEAM);
+
+    const h = await inGroups(first);
+    await at(h, '2026-11-09T14:00');
+    expect(boardsIn(h, DE_TEAM)).toEqual([]);
+    expect(h.tg.message(DE_TEAM, messageId).text).toContain(' · 1 day · ');
+
+    h.tg.markGone(DE_TEAM, messageId);
+    await at(h, '2026-11-10T14:00');
+    await at(h, '2026-11-11T14:00');
+    expect(boardsIn(h, DE_TEAM)).toHaveLength(1);
+    expect(board(h, DE_TEAM).text).toContain(' · 3 days · ');
+  });
+
+  it('shows of an anonymous case the days alone, not which of a day came first, and keeps no time of it', async () => {
+    const h = await inGroups();
+    for (const reference of ['UZ-ZZZZ', 'UZ-0000']) {
+      const made = await stored({}, null);
+      await prisma.feedbackCase.update({ where: { reference: made }, data: { reference } });
+      await at(h, reference === 'UZ-ZZZZ' ? '2026-11-08T14:00' : '2026-11-08T17:30');
+    }
+    expect(plainText(board(h, DE_TEAM).text)).toBe(
+      '📋 Open cases (2)\nUZ-0000 · 💬 Feedback · Received · today · anonymous\nUZ-ZZZZ · 💬 Feedback · Received · today · anonymous\n\nClosed in the last 30 days: ✅ 0 · ❌ 0 · ↩️ 0',
+    );
+    expect((await prisma.departmentBoard.findMany()).map(({ updatedAt }) => updatedAt.toISOString())).toEqual(['2026-11-07T23:00:00.000Z']);
+  });
+});
+
+describe('the reminder of a case nobody touches', () => {
+  const reminders = (h: Harness, chatId: number): ApiCall[] => othersTo(h, chatId).filter(({ payload }) => String(payload.text).startsWith('⏳'));
+
+  it('comes once under the card after 3 days, in the daytime, and again only after the next 3 days without a reader', async () => {
+    const h = await inGroups();
+    const ref = await stored({});
+    await at(h, '2026-11-08T14:00');
+    const { messageId } = card(h, DE_TEAM);
+    // What the sender does is no touch of a reader.
+    h.now.value = new Date('2026-11-09T14:00:00+01:00');
+    await cases.addDetails({ telegramId: TG.dilnoza.id, reference: ref }, 'It was the second time');
+    for (const early of ['2026-11-10T19:59', '2026-11-11T08:59']) await at(h, early);
+    expect(reminders(h, DE_TEAM)).toEqual([]);
+
+    await at(h, '2026-11-11T09:00');
+    expect(reminders(h, DE_TEAM)).toHaveLength(1);
+    for (const later of ['2026-11-11T09:01', '2026-11-12T12:00']) await at(h, later);
+    expect(reminders(h, DE_TEAM).map(({ payload }) => [payload.text, payload.message_thread_id, payload.disable_notification, payload.reply_parameters])).toEqual([
+      [`⏳ Case ${ref} has been waiting for 3 days.`, 7, true, { message_id: messageId }],
+    ]);
+
+    await cases.note({ telegramId: TG.bek.id, name: 'Bek Testova' }, ref, 'Asked the board');
+    for (const early of ['2026-11-14T19:59', '2026-11-15T08:59', '2026-11-15T20:00']) await at(h, early);
+    expect(reminders(h, DE_TEAM)).toHaveLength(1);
+    await at(h, '2026-11-16T19:59');
+    expect(reminders(h, DE_TEAM).slice(1).map(({ payload }) => payload.text)).toEqual([`⏳ Case ${ref} has been waiting for 4 days.`]);
+  });
+
+  it('reaches the other readers, in their group or in private, but no group a person concerned has joined', async () => {
+    const h = await inGroups();
+    await knowFarrukh(h);
+    await stored({ kind: 'PERSON', subjects: [FARRUKH] });
+    await stored({ kind: 'PERSON', subjects: [{ telegramId: TG.bek.id, country: 'DE' }] });
+    await at(h, '2026-11-08T14:00');
+    expect(sentTo(h, DE_CLOSED)).toHaveLength(1);
+
+    farrukhJoins(h);
+    await at(h, '2026-11-11T12:00');
+    await at(h, '2026-11-11T12:10');
+    expect([DE_CLOSED, STAR, TG.bek.id, TG.amina.id, TG.admin.id].map((chat) => reminders(h, chat).map(({ payload }) => payload.disable_notification))).toEqual([[], [true], [], [true], [true]]);
   });
 });

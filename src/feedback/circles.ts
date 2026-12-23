@@ -79,6 +79,12 @@ export function loadFeedback(path = FEEDBACK_PATH): FeedbackConfig | null {
   return parseFeedback(raw);
 }
 
+/** The groups that get cards. */
+export function groupsOf({ starChamber, countries }: FeedbackConfig): { chatId: number; topicId: number | null }[] {
+  const places = [starChamber, ...[countries.DE, countries.UK].flatMap(({ team, confidential }) => [team, confidential])];
+  return places.flatMap((place) => (place === undefined || Array.isArray(place) ? [] : [{ chatId: place.chatId, topicId: place.topicId ?? null }]));
+}
+
 /**
  * Everyone who is in the chat now, bots left out. Must reject when it cannot be sure that nobody is missing: a member
  * it leaves out would read feedback about themselves in that group. Nobody waits for the answer once `signal` is aborted.

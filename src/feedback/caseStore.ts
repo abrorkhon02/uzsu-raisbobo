@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { Prisma, type FeedbackEvent, type PrismaClient } from '@prisma/client';
-import { berlinDate, type Clock } from '../clock';
+import { addDays, berlinDate, type Clock } from '../clock';
+import { daysBetween } from '../reminders/dates';
 import { codeOf } from './errorCode';
 import { hashKey, newKey, newReference } from './keys';
 import { commonCountry, routeOf, routingNow, type CaseCountry, type CaseFacts, type CaseKind, type Circles, type Readers, type Route, type Routing, type Subject } from './routes';
@@ -9,11 +10,14 @@ import {
   DETAILS_PER_DAY,
   NAME_MAX,
   READER_TEXT_MAX,
+  REMIND_AFTER_DAYS,
   SENDER_TEXT_MAX,
+  type Board,
   type CaseEvent,
   type CaseStatus,
   type CaseStore,
   type CaseSummary,
+  type ClosedStatus,
   type Copy,
   type CopyKind,
   type CreateResult,
@@ -27,6 +31,7 @@ import {
   type ReaderEvent,
   type ReaderResult,
   type ReaderStatus,
+  type Reminder,
   type Sender,
   type SenderCase,
   type SenderEventKind,
@@ -44,6 +49,8 @@ type SummaryRow = Omit<CaseRow, 'sender' | 'events'>;
 const OPEN_STATUSES = (Object.keys(FORWARD) as CaseStatus[]).filter((status) => !isClosed(status));
 const SENDER_EVENTS: readonly string[] = ['SENDER_ADDITION', 'WITHDRAWN'] satisfies SenderEventKind[];
 const REFERENCE_TRIES = 20;
+/** Days the board counts closed cases for, today included. */
+const CLOSED_DAYS = 30;
 
 /**
  * A failed call of the store. The error of the database stays behind, since it can quote the whole row, the text and the
@@ -161,9 +168,35 @@ export class PrismaCaseStore implements CaseStore {
     return rows
       .filter((row) => {
         const routing = routingOf(row, circles);
-        return 'readerId' in viewer ? mayRead(viewer.readerId, routing) : routing.state === 'ok' && routing.groups.some((group) => group.chatId === viewer.chatId);
+        return 'readerId' in viewer ? mayRead(viewer.readerId, routing) : mayStandIn(viewer.chatId, routing);
       })
       .map(toReaderCase);
+  }
+
+  async boardOf(chatId: number): Promise<Board> {
+    const since = new Date(`${addDays(berlinDate(this.clock()), 1 - CLOSED_DAYS)}T00:00:00.000Z`);
+    const card = { chatId: BigInt(chatId), messageId: { not: null } };
+    const rows = await this.transaction((tx) =>
+      tx.feedbackCase.findMany({
+        where: { copies: { some: card }, OR: [{ status: { in: OPEN_STATUSES } }, { closedOn: { gte: since } }] },
+        include: { ...FULL, copies: { where: card } },
+        orderBy: [{ submittedOn: 'asc' }, { reference: 'asc' }],
+      }),
+    );
+    const board: Board = { open: [], closed: { IMPLEMENTED: 0, DECLINED: 0, WITHDRAWN: 0 } };
+    // Without a case nobody has to be asked who is in the group.
+    if (rows.length === 0) return board;
+    const circles = await this.circles();
+    for (const row of rows.filter((found) => mayStandIn(chatId, routingOf(found, circles)))) {
+      const status = statusOf(row);
+      if (isClosed(status)) {
+        board.closed[status as ClosedStatus] += 1;
+        continue;
+      }
+      const { messageId, threadId } = row.copies[0]!;
+      board.open.push({ reference: row.reference, kind: row.kind as CaseKind, status, submittedOn: isoDate(row.submittedOn), author: row.sender?.displayName ?? null, messageId: messageId!, threadId });
+    }
+    return board;
   }
 
   async storedKeys(hashes: readonly string[]): Promise<string[]> {
@@ -213,10 +246,8 @@ export class PrismaCaseStore implements CaseStore {
       }
       const shown = toReaderCase(row);
       // A card that its place may not have now keeps what it is owed until it may.
-      const allowed = ({ kind, chatId }: { kind: string; chatId: bigint }): boolean =>
-        kind === 'PRIVATE' ? mayRead(Number(chatId), routing) : routing.groups.some((group) => group.kind === kind && group.chatId === Number(chatId));
       const owed = (await read())
-        .filter((copy) => isOwed(copy) && allowed(copy))
+        .filter((copy) => isOwed(copy) && mayHave(copy, routing))
         .map((copy) => ({
           copy: toCopy(copy),
           case: shown,
@@ -252,6 +283,37 @@ export class PrismaCaseStore implements CaseStore {
 
   async noticeDelivered(noticeId: string): Promise<void> {
     await this.transaction((tx) => tx.feedbackNotice.updateMany({ where: { id: noticeId }, data: { deliveryPending: false } }));
+  }
+
+  async waitingCards(): Promise<string[]> {
+    const day = berlinDate(this.clock());
+    const rows = await this.transaction((tx) =>
+      tx.feedbackCase.findMany({
+        where: { status: { in: OPEN_STATUSES }, submittedOn: { lte: new Date(`${addDays(day, -REMIND_AFTER_DAYS)}T00:00:00.000Z`) } },
+        include: { ...FULL, copies: { where: { messageId: { not: null } } } },
+        orderBy: [{ submittedOn: 'asc' }, { reference: 'asc' }],
+      }),
+    );
+    return rows.flatMap((row) => row.copies.filter((copy) => isWaiting(row, copy, day)).map(({ id }) => id));
+  }
+
+  async takeReminder(copyId: string): Promise<Reminder | null> {
+    const circles = await this.circles();
+    return this.transaction(async (tx) => {
+      const found = await tx.feedbackCopy.findUnique({ where: { id: copyId }, select: { caseId: true } });
+      const row = found === null ? null : await locked(tx, Prisma.sql`"id" = ${found.caseId}::uuid`);
+      if (row === null) return null;
+      const copy = await tx.feedbackCopy.findUniqueOrThrow({ where: { id: copyId } });
+      const day = berlinDate(this.clock());
+      if (!isWaiting(row, copy, day) || !mayHave(copy, routingOf(row, circles))) return null;
+      const { seq, on } = lastTouch(row);
+      await tx.feedbackCopy.update({ where: { id: copyId }, data: { remindedSeq: seq } });
+      return { copy: toCopy(copy), reference: row.reference, days: daysBetween(on, day) };
+    });
+  }
+
+  async returnReminder(copyId: string): Promise<void> {
+    await this.transaction((tx) => tx.feedbackCopy.updateMany({ where: { id: copyId }, data: { remindedSeq: null } }));
   }
 
   async pushes(): Promise<Push[]> {
@@ -357,6 +419,25 @@ async function locked(tx: Tx, condition: Prisma.Sql): Promise<CaseRow | null> {
 const routingOf = (row: CaseRow, circles: Circles): Routing => routingNow(row.route as Route, factsOf(row), circles);
 
 const mayRead = (person: number, routing: Routing): routing is Readers => routing.state === 'ok' && routing.readers.includes(person);
+
+/** Whether a line that names the case may stand in this group. */
+const mayStandIn = (chatId: number, routing: Routing): boolean => routing.state === 'ok' && routing.groups.some((group) => group.chatId === chatId);
+
+/** Whether the place of a card may have the case. */
+const mayHave = ({ kind, chatId }: { kind: string; chatId: bigint }, routing: Routing): boolean =>
+  kind === 'PRIVATE' ? mayRead(Number(chatId), routing) : routing.state === 'ok' && routing.groups.some((group) => group.kind === kind && group.chatId === Number(chatId));
+
+/** What a reader did last with the case, or its sending. Days only, as an anonymous case has no more. */
+function lastTouch({ events, submittedOn }: CaseRow): { seq: number; on: string } {
+  const last = events.findLast((event) => !SENDER_EVENTS.includes(event.kind));
+  return last === undefined ? { seq: 0, on: isoDate(submittedOn) } : { seq: last.seq, on: isoDate(last.occurredOn) };
+}
+
+/** Whether a card is owed the reminder of the quiet stretch that began with the last touch. */
+function isWaiting(row: CaseRow, { messageId, remindedSeq }: { messageId: number | null; remindedSeq: number | null }, day: string): boolean {
+  const { seq, on } = lastTouch(row);
+  return !isClosed(statusOf(row)) && messageId !== null && remindedSeq !== seq && daysBetween(on, day) >= REMIND_AFTER_DAYS;
+}
 
 const statusOf = (row: SummaryRow): CaseStatus => row.status as CaseStatus;
 

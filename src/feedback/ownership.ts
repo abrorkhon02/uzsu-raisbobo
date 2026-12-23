@@ -1,5 +1,5 @@
 import type { Message, UserFromGetMe } from 'grammy/types';
-import { caseLines, COUNTRY_LABELS, feedbackCopy, KIND_LABELS, QUESTIONS, readerLines, senderLines } from './copy';
+import { boardLines, caseLines, COUNTRY_LABELS, feedbackCopy, KIND_LABELS, QUESTIONS, readerLines, senderLines } from './copy';
 import { candidateHashes, keysIn, REFERENCE } from './keys';
 import type { AskedAction } from './types';
 
@@ -49,8 +49,10 @@ const COMMAND = /^\/feedback(?:@(\w+))?(?!\w)/i;
 const SEPARATORS = /^[\s:;,.!?\-\u2013\u2014]+/;
 
 const oneOf = (labels: Record<string, string>): string => `(?:${Object.values(labels).join('|')})`;
-/** The first line of a draft card and of a reader's card, up to the country; an emoji may come back in another form. */
-const HEAD = `^\\S+ ${oneOf(Object.fromEntries(Object.entries(KIND_LABELS).map(([kind, label]) => [kind, label.slice(label.indexOf(' ') + 1)])))} · ${oneOf(COUNTRY_LABELS)}`;
+/** The labels without their emoji, which may come back in another form. */
+const KINDS = oneOf(Object.fromEntries(Object.entries(KIND_LABELS).map(([kind, label]) => [kind, label.slice(label.indexOf(' ') + 1)])));
+/** The first line of a draft card and of a reader's card, up to the country. */
+const HEAD = `^\\S+ ${KINDS} · ${oneOf(COUNTRY_LABELS)}`;
 const SLOT = '\u0000';
 /** The pattern of a line of Rais for every value it can hold. Made of the line itself, so that a new wording cannot miss it. */
 const patternOf = (line: (value: string) => string, value = REFERENCE): string =>
@@ -74,6 +76,10 @@ const ABOUT_A_CASE = [
   new RegExp(`^${patternOf(caseLines.withdrew)}$`),
   new RegExp(`^${patternOf(caseLines.closed)}$`),
   new RegExp(`^${patternOf(caseLines.cards)} `),
+  new RegExp(`^\\S+ ${patternOf((reference) => caseLines.waiting(reference, 3)).replace(/^\S+ /, '').replace(' 3 ', ' \\d+ ')}$`),
+  // The board of a group, and a line of it quoted elsewhere.
+  new RegExp(`^${boardLines.closedTitle} `, 'm'),
+  new RegExp(`^${REFERENCE} · \\S+ ${KINDS} · `, 'm'),
   // The card of a draft.
   new RegExp(`${HEAD}\\nConcerns: `),
   new RegExp(`^${patternOf(feedbackCopy.sent)}$`),

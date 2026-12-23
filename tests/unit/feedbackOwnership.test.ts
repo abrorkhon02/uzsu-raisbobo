@@ -23,6 +23,7 @@ const CASE_CARD = plainText(
     { concerned: ['Bek Testova'], others: ['Admin Testova'] },
   ).text,
 );
+const BOARD = `📋 Open cases (1)\n${REF} · 💬 Feedback · Seen · 2 days · Bek\n\nClosed in the last 30 days: ✅ 2 · ❌ 1 · ↩️ 0`;
 
 const SENDER_CARD = plainText(
   senderCard({ id: '1', reference: REF, anonymous: true, kind: 'PERSON', country: 'UK', status: 'RECEIVED', body: WRITTEN, submittedOn: '2026-11-08', submittedAt: null, closedOn: null, events: [] }),
@@ -87,6 +88,10 @@ describe('a message is to feedback', () => {
     ['the number of a bank account', said('DE89 3704 0044 0532 0130 00'), none()],
     ['a card quoted from another chat', quoting(CASE_CARD.slice(0, 60)), reply],
     ['a draft card quoted from another chat', quoting(plainText(DRAFT)), reply],
+    ['a board passed on without its author', said(BOARD), reply],
+    ['an answer to a board without an open case', replyTo({ text: 'No open cases.\n\nClosed in the last 30 days: ✅ 2 · ❌ 1 · ↩️ 0' }), reply],
+    ['a line of a board quoted from another chat', quoting(BOARD.split('\n')[1]!), reply],
+    ['an answer to a reminder', replyTo({ text: `⏳ Case ${REF} has been waiting for 12 days.` }), reply],
     ['other words of Rais quoted from another chat', quoting('Lunch is at noon'), none()],
     ['a part of a longer number', said('Order 123e4567-e89b-12d3-a456-426614174000'), none()],
     ['an answer to a text taken before', replyTo({ text: WRITTEN }), reply, { ...nothing, taken: [31] }],

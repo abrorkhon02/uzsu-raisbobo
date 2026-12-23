@@ -19,6 +19,8 @@ export interface DeliveryOptions {
   logger: Logger;
   /** Told that a case has no reader or that a card did not arrive, but never of a case about them; null when there is none. */
   operatorId: number | null;
+  /** Called after cards of a case were sent or edited. */
+  onChange: () => void;
 }
 
 type Outcome = 'sent' | 'updated' | 'told' | 'gone' | 'failed' | 'unreachable' | 'uncertain';
@@ -91,6 +93,7 @@ export class FeedbackDelivery {
       }
     }
     if (about === null) return;
+    if (count.sent + count.updated + count.gone > 0) this.options.onChange();
     const log = (): void => logger.info({ event: 'feedback_delivered', ...about, ...count }, 'feedback cards sent');
     // Only what is tried again each minute would fill the log.
     if (count.sent + count.updated + count.told + count.gone > 0) {

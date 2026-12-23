@@ -390,9 +390,11 @@ model Ping {
   @@map("pings")
 }
 
+// The pinned message of a department, and the board of open feedback cases of a group (key feedback:<chat id>).
 model DepartmentBoard {
   departmentKey String   @id @map("department_key") @db.VarChar(32)
   chatId        BigInt   @map("chat_id")
+  // 0 in a group without topics.
   topicId       Int      @map("topic_id")
   messageId     Int      @map("message_id")
   contentHash   String   @map("content_hash") @db.VarChar(64)
@@ -1037,6 +1039,8 @@ model FeedbackCopy {
   claimed         Boolean      @default(false)
   // The case has moved on since the card was last written.
   refreshPending  Boolean      @default(false) @map("refresh_pending")
+  // The seq of the reader's event, 0 for the sending, that began the quiet stretch its readers were last reminded of.
+  remindedSeq     Int?         @map("reminded_seq")
   case            FeedbackCase @relation(fields: [caseId], references: [id], onDelete: Cascade, onUpdate: NoAction)
 
   notices FeedbackNotice[]

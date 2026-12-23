@@ -1,6 +1,6 @@
 import { escapeHtml } from '../text';
 import type { CaseCountry, CaseKind, Route } from './routes';
-import { DETAILS_PER_DAY, READER_TEXT_MAX, SENDER_TEXT_MAX, type AskedAction, type CaseStatus, type ReaderAction } from './types';
+import { DETAILS_PER_DAY, READER_TEXT_MAX, SENDER_TEXT_MAX, type AskedAction, type CaseStatus, type ClosedStatus, type ReaderAction } from './types';
 
 // Every line a person reads about feedback. HTML where a card is built, plain elsewhere. `ownership.ts` knows the messages
 // of Rais about a case by these same lines.
@@ -68,7 +68,19 @@ export const caseLines = {
   closed: (reference: string): string => `Case ${reference} is already closed.`,
   cards: (reference: string): string => `Feedback case ${reference} for`,
   news: (reference: string): string => `News on your case ${reference}`,
+  waiting: (reference: string, days: number): string => `⏳ Case ${reference} has been waiting for ${days} days.`,
   askDetails: (reference: string): string => `What do you want to add to case ${reference}?`,
+};
+
+/** The pinned board of a group. */
+export const boardLines = {
+  open: (count: number): string => `📋 Open cases (${count})`,
+  none: 'No open cases.',
+  more: (count: number): string => `and ${count} more`,
+  age: (days: number): string => (days <= 0 ? 'today' : days === 1 ? '1 day' : `${days} days`),
+  anonymous: 'anonymous',
+  closedTitle: 'Closed in the last 30 days:',
+  closed: ({ IMPLEMENTED, DECLINED, WITHDRAWN }: Record<ClosedStatus, number>): string => `✅ ${IMPLEMENTED} · ❌ ${DECLINED} · ↩️ ${WITHDRAWN}`,
 };
 
 /** The one-line answers of Rais to a reader that name no case. */

@@ -44,7 +44,7 @@ independent test runs, owner's word per merge.
 | 4 | **Merged in #35.** Notion write tools (create page, append, update a property) behind the confirm card | pro-run Sonnet, Sol review | 2 |
 | 5 | **Not started.** Mail drafts in UzSU style, sent by RaisBobo only after the asker presses Send | Opus high: leaves UzSU | 1 |
 | 6 | **Merged in #73, #76 and #79.** Calendar: create, list, move and cancel Google Calendar meetings from chat, each write behind the confirm card, with an open Meet link, for every member; the asker or leadership may change or cancel (see "Calendar meetings" in SPEC.md) | pro-run Sonnet | decided: the Rais account |
-| 7 | **Built locally, not merged; stages open.** Feedback intake front door (D-111): cases, delivery, readers and senders in Telegram exist; the form in the Mini App, the list of open cases, the reminder and the move from the Toaster are open | design first (Fable or Opus), then build | owner: Toaster hand-off rules |
+| 7 | **Built locally, not merged; stages open.** Feedback intake front door (D-111): cases, delivery, readers and senders in Telegram, the board of open cases and the reminder exist; the form in the Mini App and the move from the Toaster are open | design first (Fable or Opus), then build | owner: Toaster hand-off rules |
 | 8 | **Not started.** KPI nudges and monthly summaries on the scheduler | pro-run Sonnet | owner: which KPIs |
 | 9 | **Merged in #41.** 17 low findings of the 2026-12-07 audit | ds-run, bulk | none |
 | 10 | **Undecided (draft PR 2).** Docker image; finish or close, owner's call | | none |

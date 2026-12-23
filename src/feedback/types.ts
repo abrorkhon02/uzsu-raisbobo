@@ -11,6 +11,8 @@ export const SUBJECTS_MAX = 5;
 export const NAME_MAX = 100;
 /** Details one case takes on one Berlin day; each goes to the readers at once. */
 export const DETAILS_PER_DAY = 10;
+/** Days without a touch of a reader after which the readers of an open case are reminded. */
+export const REMIND_AFTER_DAYS = 3;
 /** Cases one person may send on one Berlin day. */
 export const CASES_PER_DAY = 5;
 
@@ -141,6 +143,36 @@ export interface Push {
   events: CaseEvent[];
 }
 
+export type ClosedStatus = 'IMPLEMENTED' | 'DECLINED' | 'WITHDRAWN';
+
+/** An open case as the board of a group shows it. Whom it concerns is left out on purpose. */
+export interface BoardCase {
+  reference: string;
+  kind: CaseKind;
+  status: CaseStatus;
+  submittedOn: IsoDate;
+  /** Null for an anonymous case. */
+  author: string | null;
+  /** Its card in this group. */
+  messageId: number;
+  threadId: number | null;
+}
+
+export interface Board {
+  /** Oldest first, those of one day by reference. */
+  open: BoardCase[];
+  /** Closed today or on one of the 29 days before. */
+  closed: Record<ClosedStatus, number>;
+}
+
+/** The reminder a card is owed. */
+export interface Reminder {
+  copy: Copy;
+  reference: string;
+  /** Since a reader last touched the case, or since it was sent. */
+  days: number;
+}
+
 /**
  * The feedback cases. What a reader sees or does is checked against the readers of that moment, in the transaction that
  * reads or changes the case; a person the case is about is never one of them.
@@ -169,6 +201,8 @@ export interface CaseStore {
   note(reader: Reader, reference: string, text: string): Promise<ReaderResult<TextProblem | 'closed'>>;
   /** The open cases of a route, oldest first, that this person may read or that may be named in this group. */
   openCases(route: Route, viewer: { readerId: number } | { chatId: number }): Promise<ReaderCase[]>;
+  /** The cases with a card in this group that may be named there now; one that may not be is not counted either. */
+  boardOf(chatId: number): Promise<Board>;
 
   /** Those of these digests that are the access key of a case. */
   storedKeys(hashes: readonly string[]): Promise<string[]>;
@@ -189,6 +223,14 @@ export interface CaseStore {
   /** The card was sent, or brought up to date, with the case as it was at `seq`. */
   delivered(copyId: string, messageId: number, seq: number): Promise<void>;
   noticeDelivered(noticeId: string): Promise<void>;
+
+  /** The cards of open cases that no reader has touched for REMIND_AFTER_DAYS, without those whose readers were told of this quiet stretch. */
+  waitingCards(): Promise<string[]>;
+  /** Takes the reminder of a card for sending; null when it is owed none any more or its place may not have the case now. */
+  takeReminder(copyId: string): Promise<Reminder | null>;
+  /** Gives it back: it was surely not sent. */
+  returnReminder(copyId: string): Promise<void>;
+
   pushes(): Promise<Push[]>;
   pushed(eventIds: readonly string[]): Promise<void>;
 
