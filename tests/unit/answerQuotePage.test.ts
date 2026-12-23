@@ -51,10 +51,10 @@ const held = (storage: Map<string, string>): string => JSON.stringify([...storag
 const msgs = (page: Page): FakeElement => page.byId('msgs');
 
 /** Selects one whole piece of text on the page, as a double or triple click does. */
-async function select(within: FakeElement, words: string): Promise<void> {
+async function select(within: FakeElement, words: string, top = 200): Promise<void> {
   const nodes = (node: FakeNode): FakeNode[] => (node.nodeType === 3 ? [node] : node.childNodes.flatMap(nodes));
   const node = nodes(within).find((item) => (item as unknown as { data: string }).data === words)!;
-  const range = { startContainer: node, startOffset: 0, endContainer: node, endOffset: words.length, intersectsNode: (other: FakeNode) => other === node, getBoundingClientRect: () => ({ top: 200, bottom: 220, left: 0, right: 100 }), cloneRange: () => range };
+  const range = { startContainer: node, startOffset: 0, endContainer: node, endOffset: words.length, intersectsNode: (other: FakeNode) => other === node, getBoundingClientRect: () => ({ top, bottom: top + 20, left: 0, right: 100 }), cloneRange: () => range };
   const { document: doc } = globalThis as unknown as { document: { getSelection: () => unknown; listeners: Map<string, Array<() => void>> } };
   doc.getSelection = () => ({ rangeCount: 1, isCollapsed: false, anchorNode: node, toString: () => words, getRangeAt: () => range, removeAllRanges: () => {} });
   for (const listener of doc.listeners.get('selectionchange') ?? []) listener();
@@ -279,6 +279,19 @@ describe('quoting on the answer page', () => {
 });
 
 describe('the pop-up over selected words', () => {
+  it.each([
+    ['above them with a mouse', { finePointer: true }, 200, '192px'],
+    ['below them by touch, clear of the handles', { coarsePointer: true }, 200, '248px'],
+    ['above the menu of the phone by touch at the end of the view', { coarsePointer: true }, 760, '696px'],
+  ])('stands %s', async (_name, pointer, top, expected) => {
+    vi.stubGlobal('innerHeight', 800);
+    const page = await openPage('index.html', { serve: world().serve, ...pointer });
+    Object.assign(page.doc.documentElement, { clientWidth: 390 });
+    await select(msgs(page), 'Hall B is booked.', top);
+
+    expect(page.find('.qpop', msgs(page)).style.top).toBe(expected);
+  });
+
   it('quotes the answer on top of a thread', async () => {
     const page = await openThread(world());
     await select(msgs(page).querySelector('.ans')!, 'Nilufar at night');
