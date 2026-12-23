@@ -584,6 +584,9 @@ const readableDates = (key: string, value: unknown): unknown => (typeof value ==
 const ok = (value: unknown, links?: readonly string[]): ToolOutcome => ({ content: JSON.stringify(value, readableDates), isError: false, ...(links === undefined || links.length === 0 ? {} : { links }) });
 const fail = (message: string): ToolOutcome => ({ content: JSON.stringify({ error: message }), isError: true });
 
+/** Said when Linear answers a request with a 4xx: trying the same again would not help. */
+const LINEAR_REJECTED = 'Linear rejected this request. Change or leave out the filters, or answer from the other results.';
+
 /** Pages given with the question itself, before any search. */
 const MAX_COVERING_PAGES = 2;
 
@@ -792,12 +795,15 @@ export class ToolRunner {
         const specific = workspaceProblem(error);
         if (specific !== null) return fail(specific);
       }
-      logError(this.options.logger, error, 'tool_failed');
+      const reason = error instanceof LinearError ? error.reason : undefined;
+      logError(this.options.logger, error, 'tool_failed', { tool: name, ...(reason === undefined ? {} : { reason }) });
       if (name === 'poll_results' || name === 'poll_non_voters' || POLL_WRITE_TOOLS.has(name)) return fail(POLL_STORE_FAILED);
       if (REMINDER_TOOL_NAMES.has(name)) return fail(REMINDER_STORE_FAILED);
       if (name === 'propose_idea') return fail(IDEA_STORE_FAILED);
       if (name === 'open_my_details' || name === 'list_missing_details') return fail(DETAILS_STORE_FAILED);
       if (CALENDAR_TOOL_NAMES.has(name)) return fail(error instanceof MeetingError || error instanceof GoogleError ? MEETING_GOOGLE_FAILED : MEETING_STORE_FAILED);
+      // 401, 403 and 429 have codes of their own.
+      if (error instanceof LinearError && /^HTTP_4\d\d$/.test(error.code)) return fail(LINEAR_REJECTED);
       return fail('The tool failed, probably because Linear could not be reached. Tell the person to try again later.');
     }
   }

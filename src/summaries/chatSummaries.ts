@@ -32,6 +32,8 @@ export const SUMMARY_ASK_THERE = 'Your role does not cover summaries of that cha
 export const SUMMARY_ASK_THERE_AFTER = 'Your role does not cover summaries of that chat from outside it.';
 /** Told to the model in place of a refusal in the named group itself, where the chat history tool reads the same chat for everyone in it. */
 export const SUMMARY_OWN_CHAT = 'This is the chat you are in. Answer with ask_chat_history instead, and say which days or how much it covers.';
+/** Told to the model in place of a summary once something else was looked up in the turn: the same words whatever chat was named. */
+export const SUMMARY_NOT_ALONE = JSON.stringify({ notice: 'No summary was made: a chat summary is only given on its own. Answer from what the other tools found, and say in one line that a summary of that chat can be asked for on its own.' });
 /** One plain line when Telegram cannot reach the target chat right now. */
 export const SUMMARY_UNREACHABLE = 'I cannot reach that chat right now, so I cannot summarise it.';
 /** The one line posted in a third group for every outcome, whose real answer goes to the asker privately. */
