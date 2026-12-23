@@ -1,6 +1,7 @@
 *,*::before,*::after{box-sizing:border-box}
 :root{--sans:-apple-system,"SF Pro Text","Segoe UI",Roboto,sans-serif;color-scheme:light}
 html[data-scheme="dark"]{color-scheme:dark}
+html{-webkit-tap-highlight-color:transparent}
 html,body{height:100%;margin:0;overflow:hidden;-webkit-text-size-adjust:100%}
 body{background:#ffffff;color:#000000;font:400 15px/22px var(--sans)}
 html[data-scheme="dark"] body{background:#000000;color:#ededed}

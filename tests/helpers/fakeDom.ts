@@ -206,6 +206,10 @@ export class FakeElement extends FakeNode {
   readonly attrs = new Map<string, string>();
   readonly dataset: Record<string, string> = {};
   readonly style = new Style();
+  /** Whether it stands in the page, under its body. */
+  get isConnected(): boolean {
+    return this.ownerDocument.body.contains(this);
+  }
   classList: TokenList;
   readonly listeners = new Map<string, Listener[]>();
   /** The list's content height follows what is mounted, when a test says how. */
