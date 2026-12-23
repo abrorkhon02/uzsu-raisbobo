@@ -147,8 +147,9 @@ person gets no tier.
   effort `low` with the member `maxAnswerTokens`, the member daily request
   cap and the member monthly pool, at most 2 tool rounds (plus one free round when a
   file is opened, and the last call without tools, up to 5 model calls, or 6 when a refused Linear write also gets its
-  free round) and 3 tool calls per round. Web search is not
-  offered to an officer.
+  free round) and 3 tool calls per round. When no Linear card was posted yet, the first response with a Linear
+  write after the last round still runs, once per turn, which is one more model call: looking up the team and the
+  tasks can take both rounds. Web search is not offered to an officer.
 - Tools: the member knowledge, memory, reminder, Google file, code question (when configured) and meeting tools
   (not `whats_new`), plus the Linear read tools, the Linear write tools and
   the status round tools only when the person's register entry carries a
@@ -2114,12 +2115,12 @@ than the asker. A priority the issue already has is left off the card.
   2500 (shown whole on the card, which stays under Telegram's 4096 limit),
   optional assignee, optional due date)
 
-`create_issue`, `set_due_date`, `update_issue` and the steps of `linear_batch` refuse a due date before today, a
-Berlin day (`pastDueProblem` in `src/tools/dueDates.ts`). The error names the date with its year and today's date. It
-also names the same day of the next year when that day is still to come and nearer to today than the past one: "15 Jan
-2026 is in the past; today is 23 Dec 2026. If the person means the next one, call again with 2027-01-15; if they name a
-past date on purpose, ask them for another." Otherwise it says to ask the person for another date. No card is posted. A
-`linear_batch` call is refused whole, with the number of each such step. Today and later days are taken.
+`create_issue`, `set_due_date`, `update_issue` and the steps of `linear_batch` set no due date before today, a Berlin
+day (`dueDateFor` in `src/tools/dueDates.ts`). A past day becomes the same day of the next year when that one is still
+to come and nearer to today, so "15 January" said in December is the next one whatever year the model wrote. The card
+shows it like any date, with the year when it is not the current one, and the result tells the model in `due_dates`. Any other past day is refused with a tool error: "1 Dec
+2026 is in the past; today is 23 Dec 2026. Ask the person for another date." No card is posted then, and a
+`linear_batch` call is refused whole, with the number of each such step.
 
 - `linear_invite` (exec only; never offered to officers or members, an officer's call is
   refused with `officer_tool_refused`). A call whose message holds no email address, no word for Linear or an

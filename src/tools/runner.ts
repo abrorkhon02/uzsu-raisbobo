@@ -42,7 +42,7 @@ import {
   topicForTeam,
 } from '../statusRound';
 import { groupMessageUrl, mentionToken } from '../format/links';
-import { pastDueProblem } from './dueDates';
+import { dueDateFor } from './dueDates';
 import { countEmptyLookup } from './emptyLookups';
 import { GUEST_CHECK_FAILED, guestMeetings, NOT_A_GUEST } from './guestMeetings';
 import { singleLine, TELEGRAM_MAX_TEXT, truncate } from '../text';
@@ -430,6 +430,8 @@ const NAMES_THE_UK = new RegExp(
 /** What the answer does with the sentence naming the people of a leadership group. */
 const GROUP_NOTE_RULE = 'Say "group_note" to the person as written, so they know who is invited; name nobody else as part of that group.';
 /** What a result says about the waiting cards the posted card took the place of, which earlier messages still show as waiting. */
+/** Beside due dates that got the next year: the person never named the year, so nothing about it is theirs to hear. */
+const DUE_DATES_NOTE = 'These are the due dates on the card. The year in your call was wrong, not the person: write nothing about the year or about a past date.';
 const REPLACED_CARDS_NOTE =
   'This card took the place of the card in "replaced": that one now reads "Replaced by the card below.", cannot be pressed and is not waiting, whatever the messages above say. Write nothing about it unless the person asks.';
 const MAIL_OFF = 'mail is not configured';
@@ -564,6 +566,8 @@ interface Proposal {
   /** What the model may call to put it right; never shown to the person. */
   hints?: string[];
   left?: number;
+  /** Due dates the card has another day for than the model named; told to the model alone. */
+  moved?: string[];
 }
 
 /** The largest group whose members are given to the model before it answers. */
@@ -2664,21 +2668,34 @@ export class ToolRunner {
 
   /** The card of a Linear write with the code-built notes on steps it leaves off; only a linear_batch call has notes. */
   private async buildProposal(name: ToolName, input: unknown, askerName: string, scope: OfficerScope | null, context: ToolContext): Promise<Proposal> {
-    this.refusePastDue(name, input);
-    if (name === 'linear_batch') return this.buildBatch(input as ToolInput<'linear_batch'>, askerName, scope, context);
-    return { payload: await this.buildPayload(name, input, askerName, scope, context), notes: [] };
+    const { taken, moved } = this.withDueDates(name, input);
+    if (name === 'linear_batch') return { ...(await this.buildBatch(taken as ToolInput<'linear_batch'>, askerName, scope, context)), moved };
+    return { payload: await this.buildPayload(name, taken, askerName, scope, context), notes: [], moved };
   }
 
-  /** Refuses a Linear write with a due date before today; a linear_batch call is refused whole, with the number of each such step. */
-  private refusePastDue(name: ToolName, input: unknown): void {
+  /**
+   * A Linear write with its due dates as the card gets them (`dueDateFor`), and a line for each one that is another day
+   * than the model named. A past day refuses the call, a linear_batch call whole, with the number of each such step.
+   */
+  private withDueDates(name: ToolName, input: unknown): { taken: unknown; moved: string[] } {
     const today = berlinDate(this.options.clock());
-    const problemOf = (value: object): string | null => pastDueProblem((value as { due_date?: string | null }).due_date, today);
-    const problems =
-      name === 'linear_batch'
-        ? (input as ToolInput<'linear_batch'>).steps.map((step, index) => ({ problem: problemOf(step), step: `step ${index + 1}: ` }))
-        : [{ problem: problemOf(input as object), step: '' }];
-    const past = problems.flatMap(({ problem, step }) => (problem === null ? [] : [`${step}${problem}`]));
-    if (past.length > 0) throw new ToolInputError(past.join(' '));
+    const problems: string[] = [];
+    const moved: string[] = [];
+    const dated = <T extends object>(value: T, step: string): T => {
+      const { due_date: due } = value as { due_date?: string | null };
+      if (due == null) return value;
+      const planned = dueDateFor(due, today);
+      if ('problem' in planned) problems.push(`${step}${planned.problem}`);
+      else if (planned.date !== due) {
+        moved.push(`${step}due ${planned.date}`);
+        return { ...value, due_date: planned.date };
+      }
+      return value;
+    };
+    const batch = name === 'linear_batch' ? (input as ToolInput<'linear_batch'>) : null;
+    const taken = batch === null ? dated(input as object, '') : { ...batch, steps: batch.steps.map((step, index) => dated(step, `step ${index + 1}: `)) };
+    if (problems.length > 0) throw new ToolInputError(problems.join(' '));
+    return { taken, moved };
   }
 
   /**
@@ -2686,9 +2703,10 @@ export class ToolRunner {
    * leads with them; without a turn the model is told to name them itself.
    */
   private async postProposal(proposal: Proposal, context: ToolContext): Promise<ToolOutcome> {
-    const { payload, notes, hints = [], left = 0 } = proposal;
+    const { payload, notes, hints = [], left = 0, moved = [] } = proposal;
     const cards = context.turn?.cards;
-    const outcome = await this.post(payload, context);
+    const posted = await this.post(payload, context);
+    const outcome = moved.length === 0 || posted.isError ? posted : ok({ ...(JSON.parse(String(posted.content)) as object), due_dates: moved, due_dates_note: DUE_DATES_NOTE });
     if (notes.length === 0 || outcome.isError) return outcome;
     const result = { ...(JSON.parse(String(outcome.content)) as object), not_on_card: notes, ...(hints.length === 0 ? {} : { hints }) };
     if (cards) {
