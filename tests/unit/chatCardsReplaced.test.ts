@@ -40,6 +40,81 @@ const answered = async (server: World, index: number, id: number, cards: World['
 };
 
 describe('a card that was replaced', () => {
+  it('keeps a card of one action left out in the version that takes its place, when it was left out on the way', async () => {
+    const [first, second] = cardsNamed('OPS-1', 'OPS-2') as [Card, Card];
+    const server = world([first, second]);
+    const page = await open(server);
+    await change(page, 0, 'Friday');
+    await page.press('Leave out: Create OPS-1');
+
+    await answered(server, 0, 11, [gave(first, 'NEW'), second, card('NEW', 13)]);
+    await checked();
+    await settled();
+
+    expect(rows(page)).toEqual([['Create NEW', 'left'], ['Create OPS-2', 'waiting']]);
+    await page.press('Do 1');
+    await settled();
+    await page.press('Skip 1');
+    expect(page.calls()).toEqual([{ cards: ['OPS-2'] }, { skip: ['NEW'] }]);
+  });
+
+  it('leaves out the whole of a new version with several steps of a card of one action that was left out', async () => {
+    const [first, second] = cardsNamed('OPS-1', 'OPS-2') as [Card, Card];
+    const server = world([first, second]);
+    const page = await open(server);
+    await change(page, 0, 'Make it two');
+    await page.press('Leave out: Create OPS-1');
+
+    await answered(server, 0, 11, [gave(first, 'NEW'), second, batch('NEW', 13, [item('Book the hall'), item('Print posters')])]);
+    await checked();
+    await settled();
+
+    expect(rows(page)).toEqual([['Book the hall', 'left'], ['Print posters', 'left'], ['Create OPS-2', 'waiting']]);
+  });
+
+  it('moves a new version that a check brought first into the place of the old card once that ends', async () => {
+    const [first, second] = cardsNamed('OPS-1', 'OPS-2') as [Card, Card];
+    const server = world([first, second]);
+    const page = await open(server);
+    await change(page, 0, 'Friday');
+    server.cards.main = [first, second, card('NEW', 13)];
+    server.rows.main = [...server.rows.main!, row(11, 'user', 'A change'), cardRow(13)];
+    server.changed();
+    await checked();
+    await settled();
+    expect(titles(page)).toEqual([['Create OPS-1', 'Create OPS-2'], ['Create NEW']]);
+
+    server.cards.main = [gave(first, 'NEW'), second, card('NEW', 13)];
+    server.changed();
+    await server.sends[0]!.finish(answer(11));
+    await checked();
+    await settled();
+
+    expect(titles(page)).toEqual([['Create NEW', 'Create OPS-2']]);
+  });
+
+  it('leaves out of a new version that already stood alone the steps left out of the old card', async () => {
+    const server = world([batch()]);
+    const page = await open(server);
+    await page.press('Leave out: Pay the deposit');
+    await change(page, 1, 'Make it 300');
+    server.cards.main = [batch(), batch('b2', 6)];
+    server.rows.main = [...server.rows.main!, row(4, 'user', 'A change'), cardRow(6)];
+    server.changed();
+    await checked();
+    await settled();
+    expect(page.decks()).toHaveLength(2);
+
+    server.cards.main = [gave(batch(), 'b2'), batch('b2', 6)];
+    server.changed();
+    await server.sends[0]!.finish(answer(4));
+    await checked();
+    await settled();
+
+    expect(page.decks()).toHaveLength(1);
+    expect(rows(page)).toEqual([['Pay the deposit', 'left'], ['Print posters', 'waiting'], ['Send the call', 'waiting']]);
+  });
+
   it('gives its place to the card it names, whatever else came with it and of whatever kind', async () => {
     const [first, second] = cardsNamed('OPS-1', 'OPS-2') as [Card, Card];
     const server = world([first, second]);

@@ -81,17 +81,21 @@ export function leaveCard(item, step) {
 }
 
 /**
- * The new version of a card with the steps left out that the person left out of the old one, each where exactly one step
- * of the new version is the same action. No mark to go is kept: the new version needs its own yes.
+ * The new version of a card with what the person left out of the old one. A card of one action left out stays left out as
+ * a whole. Of a list, a step is left out where exactly one step of the new version is the same action. No mark to go is
+ * kept: the new version needs its own yes.
  */
 export function keepOut(old, card) {
-  if (card.state !== 'waiting' || !stepped(card)) return card;
+  if (card.state !== 'waiting') return card;
+  const out = (steps) => steps.reduce((next, step) => chooseStep(next, step, 'out'), card);
+  if (!stepped(old) && old.state === 'left') return stepped(card) ? out(card.parts.map((part) => part.step)) : leaveCard(card);
+  if (!stepped(card)) return card;
   const same = (step) => {
     const was = old.parts.find((part) => part.step === step);
     const now = card.parts.filter((part) => part.what === was?.what && part.title === was.title);
     return now.length === 1 ? [now[0].step] : [];
   };
-  return [...new Set((old.out ?? []).flatMap(same))].reduce((next, step) => chooseStep(next, step, 'out'), card);
+  return out([...new Set((old.out ?? []).flatMap(same))]);
 }
 
 /**

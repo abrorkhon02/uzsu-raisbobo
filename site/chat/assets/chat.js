@@ -21,9 +21,9 @@ import { announcer, backSteps, pageHold } from './layers.js?v=042c171b2880';
 import { DELETE_FAILED, navigation } from './menu.js?v=9e4a50b8d7d9';
 import { asksElsewhere, byAge, mergeRows, placeUnsent, printed, watchChanges } from './sync.js?v=05c13ad01a39';
 import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=e9b96cde351c';
-import { cardsView } from './cards.js?v=0fe8220c92a5';
-import { answeredCards, cardsBusy, changeCards, deckSpots, heirsOf, newestOf, nextDecks, pressable, readCards, seenCards, underChange } from './decks.js?v=53d568055142';
-import { chooseStep, fixed, leaveCard, wantStep } from './steps.js?v=290fa401ac20';
+import { cardsView } from './cards.js?v=e20ed505afea';
+import { answeredCards, cardsBusy, changeCards, deckSpots, heirsOf, newestOf, nextDecks, pressable, readCards, seenCards, underChange } from './decks.js?v=593a26d7d04f';
+import { chooseStep, fixed, leaveCard, wantStep } from './steps.js?v=e169a2903f80';
 import { nextRun, planOf, QUIET_MS, showsRun, workView } from './work.js?v=d27ccd69eb75';
 import { joinWaiting, keepWaiting, keptWaiting, waitingRow } from './waiting.js?v=1c8fa87830f5';
 
@@ -2731,6 +2731,7 @@ function boot() {
         reduced,
         say,
         inPlace,
+        intoView: (node) => showRow(node),
         // An answered card gives way by a timer, also once another chat is on screen.
         moved: (change) => (own === chat ? rearrange(change) : change()),
         act: {
@@ -3269,17 +3270,13 @@ function boot() {
     syncLatest();
     passOn();
   };
-  const scrollToEnd = () => {
+  /** Moves the list to where `aim` says, at once with reduced motion; the reader's own input stops it on the way. */
+  const glide = (aim, done) => {
     window.cancelAnimationFrame(scrollAnim);
     scrollAnim = 0;
-    const end = endTop();
-    if (end <= msgs.scrollTop) {
-      settleScroll();
-      return;
-    }
     if (reduced()) {
-      msgs.scrollTop = end;
-      settleScroll();
+      msgs.scrollTop = aim();
+      done();
       return;
     }
     const start = msgs.scrollTop;
@@ -3288,14 +3285,49 @@ function boot() {
     const step = (at) => {
       const t = Math.min(1, (at - began) / 280);
       // What came in on the way moves the end.
-      msgs.scrollTop = start + (endTop() - start) * ease(t);
+      msgs.scrollTop = start + (aim() - start) * ease(t);
       if (t < 1) scrollAnim = globalThis.requestAnimationFrame(step);
       else {
         scrollAnim = 0;
-        settleScroll();
+        done();
       }
     };
     scrollAnim = globalThis.requestAnimationFrame(step);
+  };
+
+  const scrollToEnd = () => {
+    if (endTop() > msgs.scrollTop) {
+      glide(endTop, settleScroll);
+      return;
+    }
+    window.cancelAnimationFrame(scrollAnim);
+    scrollAnim = 0;
+    settleScroll();
+  };
+
+  /**
+   * Brings a row just opened in a card's list into view: what it opened stands above the card's pinned buttons, and of a
+   * row taller than the view the title stands under the header. A row already in view is left where it is.
+   */
+  const showRow = (node) => {
+    const box = msgs.getBoundingClientRect();
+    const rect = node.getBoundingClientRect();
+    const moved = motion.shift(node.closest('.deckrow'));
+    const top = rect.top - moved - box.top;
+    const bottom = rect.bottom - moved - box.top;
+    const foot = node.closest('.kard').querySelector('.bfoot');
+    const px = (value) => Number.parseFloat(value) || 0;
+    const pinned = foot.children.length === 0 ? 0 : foot.offsetHeight + px(globalThis.getComputedStyle(foot).bottom) + px(globalThis.getComputedStyle(msgs).paddingBottom);
+    const free = msgs.clientHeight - pinned;
+    if (top >= HEADER && bottom <= free) return;
+    const by = top < HEADER ? top - CLEAR : Math.min(bottom - free, top - CLEAR);
+    const to = Math.max(0, Math.min(msgs.scrollTop + by, motion.height() - msgs.clientHeight));
+    // Opening a row is the reader's own move, as a touch of the list is: an answer no longer walks down under it.
+    yieldToReader();
+    glide(() => to, () => {
+      syncEnd();
+      passOn();
+    });
   };
 
   /** Scrolls a message into the clear area below the header: tall ones align to the top, short ones centre there. */

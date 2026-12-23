@@ -1,10 +1,10 @@
 // The requests that wait for the person's own yes, as they are shown: one action as one card, more as one list, and both
 // one by one. `cardsView` builds and patches the nodes, every word of them set as text; what it shows is kept by decks.js.
-import { closedDeck, holds, OPEN, pressable, TOLD } from './decks.js?v=53d568055142';
+import { closedDeck, holds, OPEN, pressable, TOLD } from './decks.js?v=593a26d7d04f';
 import { kit, rehome } from './draw.js?v=cca0ce295f0b';
-import { iconOf, itemNodes, measure, metaOf, shortOf, yesOf } from './items.js?v=7235359fa3c4';
+import { iconOf, itemNodes, measure, metaOf, shortOf, yesOf } from './items.js?v=6ddc633ecdd6';
 import { linkAttributes, webAddress } from './links.js?v=52288b8c5115';
-import { allOut, cardOf, changeText, entriesOf, fixed, goes, going, isOut, leftOut, nextAt, stepped, toDecide, unsent } from './steps.js?v=290fa401ac20';
+import { allOut, cardOf, changeText, entriesOf, fixed, goes, going, isOut, leftOut, nextAt, stepped, toDecide, unsent } from './steps.js?v=e169a2903f80';
 
 /** Taps are ignored while a card is on its way, so a double tap never answers the next one. */
 const MOVING_MS = 360;
@@ -101,9 +101,9 @@ const markOf = (state) => {
  * leave(id, step), choose(id, step, choice), seen(id), change(id, text, step), typing(id, has), giveBack(text) and
  * askAgain(id). `leave` takes or gives back one step of a list card, or without `step` the whole card; `choose` marks a
  * step 'go' or 'out'. What the cards change by themselves goes through `moved`, by which the list makes room, or
- * `inPlace`, by which it also stays under the finger.
+ * `inPlace`, by which it also stays under the finger. A row the person opens is brought into view by `intoView`.
  */
-export function cardsView({ doc, reduced, say, inPlace, moved, act }) {
+export function cardsView({ doc, reduced, say, inPlace, moved, intoView, act }) {
   const records = new Map();
   const tools = kit(doc, reduced);
   const { make, words, icon, chev, star, fade, reshape, unfold } = tools;
@@ -723,14 +723,19 @@ export function cardsView({ doc, reduced, say, inPlace, moved, act }) {
     const { part: key, why } = target.dataset;
     if (why === undefined) {
       if (target.getAttribute('aria-disabled') === 'true') return;
+      const { li, body } = record.rows.get(key);
+      const shut = body.hidden;
       record.opened = record.opened === key ? null : key;
       inPlace(() => draw(record));
+      // A row whose field holds words stood open already.
+      if (shut && !body.hidden) intoView(li);
       return;
     }
     const shown = record.why.delete(key);
     if (!shown) record.why.add(key);
     inPlace(() => draw(record));
     if (shown) act.seen(cardOf(key));
+    else intoView(record.rows.get(key).li);
   };
 
   const fieldOf = (event) => event.target.closest('.field input');

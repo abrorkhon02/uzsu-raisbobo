@@ -1,6 +1,6 @@
 // One action of a card as the page draws it: what will happen, its words, its facts with the old and the new value, and
 // the field for a change. The first part is pure; `itemNodes` builds the nodes, every word of them set as text.
-import { numbered } from './steps.js?v=290fa401ac20';
+import { numbered } from './steps.js?v=e169a2903f80';
 
 /** The asker's own words that go out as they stand: never cut. */
 const SENT = new Set(['add_comment', 'chat_reminder', 'send_idea']);

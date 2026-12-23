@@ -1,7 +1,7 @@
 // What the page keeps of the cards that wait for the person's own yes: how a check or a read of them is taken in, which
 // cards stand together in a deck and what a press or a change makes of them. Pure: decks come in and decks go out.
-import { readParts } from './items.js?v=7235359fa3c4';
-import { keepOut } from './steps.js?v=290fa401ac20';
+import { readParts } from './items.js?v=6ddc633ecdd6';
+import { keepOut } from './steps.js?v=e169a2903f80';
 
 export const OPEN = new Set(['waiting', 'running', 'left']);
 /** Ended in a way the person has to know about: such a card stays until it was seen. */
@@ -88,40 +88,43 @@ export function newestOf(heirs, id) {
 export function nextDecks(decks, listed, rows) {
   if (listed === null) return decks;
   const byId = new Map(listed.map((card) => [card.id, card]));
-  const known = new Set(decks.flatMap((deck) => deck.items.map((item) => item.id)));
+  const known = new Map(decks.flatMap((deck) => deck.items.map((item) => [item.id, item])));
   const heirs = heirsOf(listed);
   const heirOf = (item) => (heirs.has(item.id) && givesWay(item) ? newestOf(heirs, item.id) : undefined);
   const replaced = decks.flatMap((deck) => deck.items.filter((item) => heirOf(item) !== undefined));
+  const takeOver = (card) => replaced.filter((item) => heirOf(item) === card.id).reduce((next, item) => keepOut(item, next), card);
   // Kept by id until one of the cards it replaces, or its own turn, gives it a place.
-  const fresh = new Map(
-    listed
-      .filter((card) => !known.has(card.id) && card.ended !== true && card.bare !== true)
-      .map((card) => [card.id, replaced.filter((item) => heirOf(item) === card.id).reduce((next, item) => keepOut(item, next), card)]),
-  );
-  let next = decks.map((deck) => ({
-    ...deck,
-    items: deck.items.flatMap((item) => {
-      const card = byId.get(item.id);
-      if (card !== undefined && card.ended !== true) {
-        if (!unsettled(item)) return [item];
-        // A press that brought no answer and left the card waiting did not get through. A skip stays what it was.
-        const held = item.notSkipped === true && card.state === 'waiting' ? item.state : item.state === 'left' && card.state === 'waiting' ? 'left' : (item.state === 'failed' || item.lost === true) && card.state === 'waiting' ? 'failed' : card.state;
-        return [{ ...without(item, 'again', 'lost', ...(card.state === 'running' ? ['notSkipped'] : [])), ...without(card, 'bare'), state: held, ...(held === 'failed' ? { again: true } : {}) }];
-      }
-      if (card === undefined && !unsettled(item)) return [item];
-      if (card?.replaced === true) {
-        if (!givesWay(item)) return [item];
-        const heir = fresh.get(heirOf(item));
-        if (heir === undefined) return [];
-        fresh.delete(heir.id);
-        return [heir];
-      }
-      if (card !== undefined) return [{ ...without(item, 'again', 'ask', 'lost', 'notSkipped'), state: card.state, ...(card.results === undefined ? {} : { results: card.results }) }];
-      // A press under way answers for itself.
-      if (item.pending !== undefined) return [{ ...item, state: item.state === 'left' ? 'left' : 'waiting' }];
-      return [{ ...without(item, 'again', 'ask', 'lost', 'notSkipped'), state: item.lost === true && item.notSkipped !== true ? item.state : 'ended' }];
-    }),
-  }));
+  const fresh = new Map(listed.filter((card) => !known.has(card.id) && card.ended !== true && card.bare !== true).map((card) => [card.id, takeOver(card)]));
+  // A check can bring the new version before the old card has ended. It stands on its own until then, and moves into the
+  // old one's place.
+  const moving = new Set(replaced.map(heirOf).filter((id) => known.has(id)));
+  /** What stands where `item` stood: the card as this read has it, its new version, or nothing. */
+  const read = (item) => {
+    const card = byId.get(item.id);
+    if (card !== undefined && card.ended !== true) {
+      if (!unsettled(item)) return [item];
+      // A press that brought no answer and left the card waiting did not get through. A skip stays what it was.
+      const held = item.notSkipped === true && card.state === 'waiting' ? item.state : item.state === 'left' && card.state === 'waiting' ? 'left' : (item.state === 'failed' || item.lost === true) && card.state === 'waiting' ? 'failed' : card.state;
+      return [{ ...without(item, 'again', 'lost', ...(card.state === 'running' ? ['notSkipped'] : [])), ...without(card, 'bare'), state: held, ...(held === 'failed' ? { again: true } : {}) }];
+    }
+    if (card === undefined && !unsettled(item)) return [item];
+    if (card?.replaced === true) {
+      if (!givesWay(item)) return [item];
+      const heir = fresh.get(heirOf(item));
+      if (heir === undefined) return [];
+      fresh.delete(heir.id);
+      return [heir];
+    }
+    if (card !== undefined) return [{ ...without(item, 'again', 'ask', 'lost', 'notSkipped'), state: card.state, ...(card.results === undefined ? {} : { results: card.results }) }];
+    // A press under way answers for itself.
+    if (item.pending !== undefined) return [{ ...item, state: item.state === 'left' ? 'left' : 'waiting' }];
+    return [{ ...without(item, 'again', 'ask', 'lost', 'notSkipped'), state: item.lost === true && item.notSkipped !== true ? item.state : 'ended' }];
+  };
+  for (const id of moving) {
+    const [now] = read(known.get(id));
+    if (now !== undefined) fresh.set(id, takeOver(now));
+  }
+  let next = decks.map((deck) => ({ ...deck, items: deck.items.flatMap((item) => (moving.has(item.id) ? [] : read(item))) }));
   for (const card of fresh.values()) {
     const turn = turnOf(rows, card.messageId);
     const at = next.findIndex((deck) => deck.turn === turn && (turn !== null || deck.items.some((item) => OPEN.has(item.state))));
