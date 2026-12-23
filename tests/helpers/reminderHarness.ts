@@ -169,14 +169,14 @@ export async function createHarness(options: HarnessOptions = {}): Promise<Harne
   if (options.firstStart !== true) await store.finishJobRuns([startedKey(mode)], now.value);
   for (const { id } of Object.values(TG)) if (!options.started?.some((who) => who.id === id)) tg.notStarted.add(id);
   const model = new ScriptedModel();
-  tg.setStatus(departments.chatId, TG.amina.id, 'member');
-  tg.setStatus(departments.chatId, TG.bek.id, 'administrator');
+  tg.setStatus(departments.groups[0]!.chatId, TG.amina.id, 'member');
+  tg.setStatus(departments.groups[0]!.chatId, TG.bek.id, 'administrator');
   if (options.door) tg.setStatus(options.door.memberChatId, TG.bek.id, 'administrator');
   const full = createApp({
     token: TEST_TOKEN,
     store,
     logger,
-    groupChatId: departments.chatId,
+    groupChatId: departments.groups[0]!.chatId,
     people: parsePeople(JSON.stringify(options.people ?? PEOPLE_CONFIG)),
     knowledge: null,
     model,

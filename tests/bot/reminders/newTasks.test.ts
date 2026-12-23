@@ -372,7 +372,7 @@ describe('the buttons of a new-task notice', () => {
     expect(await h.store.mutedIssueIds(person.id)).toEqual(new Set([qid('new1')]));
   });
 
-  it('Stop reminding rewrites the message from the stored snapshot, without asking Linear, and removes the buttons', async () => {
+  it('Stop reminding rewrites the message from the stored snapshot, asking Linear only whether the group may still show the task, and removes the buttons', async () => {
     const message = await announced();
     h.linear.calls.length = 0;
 
@@ -381,7 +381,7 @@ describe('the buttons of a new-task notice', () => {
     const shown = h.tg.message(message.chatId, message.messageId);
     expect(shown.text).toBe('🔕 Reminders off · OPS-9 Order the banners');
     expect(shown.buttons).toEqual([]);
-    expect(h.linear.calls).toEqual([]);
+    expect(h.linear.calls).toEqual([{ method: 'getIssue', args: ['new1'] }]);
     const person = (await personOf(h, TG.amina));
     expect(await h.store.mutedIssueIds(person.id)).toEqual(new Set([qid('new1')]));
   });

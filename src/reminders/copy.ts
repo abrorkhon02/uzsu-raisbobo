@@ -144,6 +144,9 @@ export function replacedHonkText(honk: Pick<IssueSnapshot, 'identifier' | 'title
   return `↪️ ${groupTaskLink(honk)} · see the newer reminder`;
 }
 
+/** What a message shrinks to when its task may no longer be shown in the chat and Telegram will not delete it: nothing of the task stays. */
+export const movedHonkText = '↪️ This task has moved.';
+
 /** One task of a person's morning message. */
 export interface DueTask {
   issue: LinearIssue;
@@ -179,23 +182,33 @@ export function inMessageOrder(tasks: readonly DueTask[]): DueTask[] {
   });
 }
 
+/** The links to the posts about tasks in a group, by issue id. */
+export type PostLinks = ReadonlyMap<string, string>;
+const NO_POSTS: PostLinks = new Map();
+
+function postLine({ id }: LinearIssue, posts: PostLinks): string[] {
+  const url = posts.get(id);
+  return url === undefined ? [] : [link(url, 'Open in group')];
+}
+
 /** The last line of a morning message that is missing a workspace. */
 const unreadLine = (workspaces: readonly string[]): string => `I could not read ${workspaces.map(escapeHtml).join(' and ')} today.`;
 
 /**
  * The morning message: the one task, or all of them by section, at most
  * MAX_TASKS_LISTED (Telegram allows 100 links and bold parts). `unread`: the
- * workspaces that did not answer.
+ * workspaces that did not answer. `posts`: the links to the posts about the
+ * tasks in a group, by issue id.
  */
-export function privateReminderText(tasks: readonly DueTask[], today: IsoDate, unread: readonly string[] = []): string {
+export function privateReminderText(tasks: readonly DueTask[], today: IsoDate, unread: readonly string[] = [], posts: PostLinks = NO_POSTS): string {
   const note = unread.length === 0 ? [] : [unreadLine(unread)];
   const [first] = tasks;
-  if (tasks.length === 1 && first) return [taskCard(`PSST. ${privateLine(first, today)}`, first), ...note].join('\n\n');
+  if (tasks.length === 1 && first) return [taskCard(`PSST. ${privateLine(first, today)}`, first, posts), ...note].join('\n\n');
   const sections = new Map<string, string[]>();
   for (const task of inMessageOrder(tasks).slice(0, MAX_TASKS_LISTED)) {
     const { issue } = task;
     const heading = headingOf(task, today);
-    sections.set(heading, [...(sections.get(heading) ?? []), `• ${groupTaskLink(issue)} · ${issue.dueDate ? formatDayMonth(issue.dueDate) : 'no deadline'}`]);
+    sections.set(heading, [...(sections.get(heading) ?? []), `• ${groupTaskLink(issue)} · ${issue.dueDate ? formatDayMonth(issue.dueDate) : 'no deadline'}`, ...postLine(issue, posts)]);
   }
   const blocks = [...sections].map(([heading, lines]) => [bold(heading), ...lines].join('\n'));
   const more = tasks.length - MAX_TASKS_LISTED;
@@ -203,11 +216,12 @@ export function privateReminderText(tasks: readonly DueTask[], today: IsoDate, u
 }
 
 /** One task under its headline. */
-function taskCard(headline: string, { issue, kind }: DueTask): string {
+function taskCard(headline: string, { issue, kind }: DueTask, posts: PostLinks): string {
   return [
     `👴 ${bold(headline)}`,
     groupTaskLink(issue),
     `${escapeHtml(oneLine(issue.team.name))} · ${issue.dueDate ? formatDueDate(issue.dueDate) : 'No deadline'}`,
+    ...postLine(issue, posts),
     ...(kind === 'OVERDUE' ? ['', OVERDUE_HINT] : []),
   ].join('\n');
 }
@@ -222,8 +236,8 @@ function notesBlock(notes: readonly string[]): string[] {
 }
 
 /** One task of a list, "1 of 3", under what became of the ones before it. */
-export function walkText(place: number, total: number, task: DueTask, today: IsoDate, notes: readonly string[]): string {
-  return [...notesBlock(notes), taskCard(`${place} of ${total}. ${privateLine(task, today)}`, task)].join('\n\n');
+export function walkText(place: number, total: number, task: DueTask, today: IsoDate, notes: readonly string[], posts: PostLinks = NO_POSTS): string {
+  return [...notesBlock(notes), taskCard(`${place} of ${total}. ${privateLine(task, today)}`, task, posts)].join('\n\n');
 }
 
 /** Behind the last task of a list. */

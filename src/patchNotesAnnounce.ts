@@ -1,7 +1,7 @@
 import { logError, type Logger } from './logger';
 import { PATCH_NOTES, type PatchNote } from './patchNotes';
 import { patchNoteMessage } from './copy';
-import type { Store } from './store/types';
+import { PATCH_NOTE_PREFIX, type Store } from './store/types';
 
 type JobStore = Pick<Store, 'claimJobRun' | 'retryJobRun' | 'finishJobRun' | 'finishJobRuns' | 'failJobRun' | 'jobRunStatus'>;
 
@@ -17,7 +17,7 @@ export interface AnnounceOptions {
 }
 
 /** The claim key of one note. */
-export const patchNoteKey = (id: string): string => `patch-note:${id}`;
+export const patchNoteKey = (id: string): string => `${PATCH_NOTE_PREFIX}${id}`;
 
 /**
  * Announces each note not yet announced, oldest first, one message each. The

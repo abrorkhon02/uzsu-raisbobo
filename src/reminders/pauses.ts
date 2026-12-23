@@ -3,7 +3,7 @@ import type { Person } from '../people';
 import { logError, type Logger } from '../logger';
 import type { Store } from '../store/types';
 import { mention, resumedPost } from './copy';
-import { departmentOf, type DepartmentsConfig } from './departments';
+import { homesOf, type DepartmentsConfig } from './departments';
 import { HTML_OPTIONS } from './html';
 import type { PersonRecord } from './types';
 
@@ -27,28 +27,34 @@ export function mentionOf(entry: Person): string {
   return mention(entry.name, entry.telegramId);
 }
 
+/** Where a line about a person was posted. */
+export interface PostedLine {
+  chatId: number;
+  topicId?: number | undefined;
+}
+
 /**
- * Posts a line in the topic of the person's department, silently, and removes
- * it after NOTICE_LIFETIME_MS by an in-memory timer (a restart in between
- * leaves it in the topic). A person in no department has no topic and
- * nothing is posted. A failure is logged, never thrown: the pause itself
- * stands. Returns the topic the line went to, or null when there is none.
+ * Posts a line about the person in their own topic of each group, silently,
+ * and removes it after NOTICE_LIFETIME_MS by an in-memory timer (a restart in
+ * between leaves it there). For a person with no such topic nothing is
+ * posted. A failure is logged, never thrown: the pause itself stands. Returns
+ * where the line went.
  */
-export async function postInTopic(deps: PauseDeps, entry: Person, text: string): Promise<number | null> {
-  const department = departmentOf(deps.departments, entry.linearEmail);
-  if (!department) return null;
-  const chatId = deps.departments.chatId;
-  try {
-    const sent = await deps.api.sendMessage(chatId, text, { ...HTML_OPTIONS, message_thread_id: department.topicId, disable_notification: true });
-    const timer = setTimeout(() => {
-      deps.api.deleteMessage(chatId, sent.message_id).catch(() => undefined);
-    }, NOTICE_LIFETIME_MS);
-    timer.unref();
-    return department.topicId;
-  } catch (error) {
-    logError(deps.logger, error, 'pause_post_failed');
-    return null;
+export async function postInHomes({ departments, api, logger }: PauseDeps, entry: Person, text: string): Promise<PostedLine[]> {
+  const lines: PostedLine[] = [];
+  for (const { chatId, topicId } of homesOf(departments, entry.linearEmail)) {
+    try {
+      const sent = await api.sendMessage(chatId, text, { ...HTML_OPTIONS, ...(topicId === undefined ? {} : { message_thread_id: topicId }), disable_notification: true });
+      const timer = setTimeout(() => {
+        api.deleteMessage(chatId, sent.message_id).catch(() => undefined);
+      }, NOTICE_LIFETIME_MS);
+      timer.unref();
+      lines.push({ chatId, topicId });
+    } catch (error) {
+      logError(logger, error, 'pause_post_failed');
+    }
   }
+  return lines;
 }
 
 /**
@@ -62,6 +68,6 @@ export async function endExpiredPause(deps: PauseDeps, person: PersonRecord, ent
   const ended = await deps.store.clearPause(person.id, until);
   person.pausedUntil = null;
   if (ended) {
-    await postInTopic(deps, entry, resumedPost(mentionOf(entry)));
+    await postInHomes(deps, entry, resumedPost(mentionOf(entry)));
   }
 }

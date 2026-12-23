@@ -545,6 +545,15 @@ export type ReminderRepeat = 'none' | 'daily' | 'weekly';
 export type ReminderTier = 'exec' | 'member';
 export type ReminderStatus = 'active' | 'sent' | 'canceled' | 'missed';
 
+/** The job-run keys of the patch notes. */
+export const PATCH_NOTE_PREFIX = 'patch-note:';
+
+/** The job-run keys of the group posts about tasks. */
+export const REMINDER_POST_PREFIX = 'reminder-post:';
+
+/** The jobs that send at most once: a row still `running` after a stop counts as sent, so the start keeps it. */
+export const AT_MOST_ONCE_PREFIXES: readonly string[] = [PATCH_NOTE_PREFIX, REMINDER_POST_PREFIX];
+
 /** How long a claim on a due reminder holds before another tick may take the row again (a crashed tick). */
 export const REMINDER_CLAIM_LEASE_MS = 10 * 60 * 1000;
 
@@ -1115,8 +1124,8 @@ export interface Store extends ReminderStore {
   /** The status of the key's row, or null when there is none. */
   jobRunStatus(key: string): Promise<JobRunStatus | null>;
   /**
-   * Deletes every `running` row, and only those, except the `patch-note:`
-   * rows: a note may already have reached Telegram, so it stays at-most-once.
+   * Deletes every `running` row, and only those, except the rows of
+   * AT_MOST_ONCE_PREFIXES: their message may already have reached Telegram.
    * At startup nothing is running, so any other such row was cut off by the
    * last stop; `failed` and `finished` rows are state and stay. Returns the count.
    */

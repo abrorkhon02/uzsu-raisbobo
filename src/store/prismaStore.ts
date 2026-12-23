@@ -13,7 +13,7 @@ import { fieldsAllowed, normalizeEmail, normalizeUsername } from '../register/fi
 import { planRegisterSync, type RegisterSyncPerson } from '../register/sync';
 import { isUniqueViolation } from './uniqueViolation';
 import { titleOfStored, UNTITLED } from '../conversationTitle';
-import { FIRST_ALLOCATED_CHAT_MESSAGE_ID, PAGE_ROW_MS, pageBelongsTo, REMINDER_CLAIM_LEASE_MS, rowConversation } from './types';
+import { AT_MOST_ONCE_PREFIXES, FIRST_ALLOCATED_CHAT_MESSAGE_ID, PAGE_ROW_MS, pageBelongsTo, REMINDER_CLAIM_LEASE_MS, rowConversation } from './types';
 import type {
   ActionLogEntry,
   AnswerPage,
@@ -626,7 +626,7 @@ export class PrismaStore extends PrismaReminderStore implements Store {
   }
 
   async releaseInterruptedJobRuns(): Promise<number> {
-    const result = await this.prisma.jobRun.deleteMany({ where: { status: 'running', NOT: { key: { startsWith: 'patch-note:' } } } });
+    const result = await this.prisma.jobRun.deleteMany({ where: { status: 'running', NOT: AT_MOST_ONCE_PREFIXES.map((prefix) => ({ key: { startsWith: prefix } })) } });
     return result.count;
   }
 

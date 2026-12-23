@@ -323,7 +323,7 @@ describe('scheduled reminders and new-task notices with the register (invariant 
     expect(h.tg.textsIn(GROUP.chatId, GROUP.opsTopic)).toHaveLength(1);
   });
 
-  it('post nothing in the group when the exec lookup fails after the private attempt, and post once it works again', async () => {
+  it('post before the private attempt, so a lookup that fails after it costs nothing, and the post is not repeated', async () => {
     const h = await registered();
     assign(h, { id: 'a1', identifier: 'OPS-1', title: 'Book the hall', dueDate: TODAY }, LINEAR_IDS.amina);
     h.tg.reset();
@@ -331,11 +331,11 @@ describe('scheduled reminders and new-task notices with the register (invariant 
       if (method === 'sendMessage') failLookups(h);
     };
 
-    expect(await h.app.reminders.run()).toMatchObject({ posted: 0, withheld: 0, failures: 1 });
-    expect(sentTo(h, GROUP.chatId)).toEqual([]);
+    expect(await h.app.reminders.run()).toMatchObject({ posted: 1, withheld: 0, failures: 0 });
+    expect(sentTo(h, GROUP.chatId)).toHaveLength(1);
 
     h.tg.onCall = null;
-    expect(await h.app.reminders.run()).toMatchObject({ posted: 1, failures: 0 });
+    expect(await h.app.reminders.run()).toMatchObject({ posted: 0, duplicates: 1, failures: 0 });
     expect(h.tg.textsIn(GROUP.chatId, GROUP.opsTopic)).toHaveLength(1);
   });
 

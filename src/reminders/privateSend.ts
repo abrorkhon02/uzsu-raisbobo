@@ -57,17 +57,17 @@ export async function sendPrivately(deps: PrivateSendDeps, to: { telegramId: num
   return { outcome: 'sent', messageId };
 }
 
-/** Sends one post about one task to a department topic, silent for the group; the mention still lands in the assignee's mentions. */
+/** Sends one post about one task to its place, silent for the group; the mention still lands in the assignee's mentions. */
 export async function sendInGroup(
   deps: Pick<PrivateSendDeps, 'api' | 'logger'> & { botUsername: () => string | undefined },
-  to: { chatId: number; topicId: number },
+  to: { chatId: number; topicId?: number | undefined },
   text: string,
   { issueId, url }: Pick<IssueSnapshot, 'issueId' | 'url'>,
 ): Promise<SendResult> {
   try {
     const sent = await deps.api.sendMessage(to.chatId, text, {
       ...HTML_OPTIONS,
-      message_thread_id: to.topicId,
+      ...(to.topicId === undefined ? {} : { message_thread_id: to.topicId }),
       disable_notification: true,
       reply_markup: groupKeyboard(issueId, url, deps.botUsername()),
     });
@@ -78,7 +78,7 @@ export async function sendInGroup(
   }
 }
 
-/** The buttons of a group post for someone who has not started the bot: the usual ones and the way into the private chat. */
+/** The buttons of a group post: the usual ones and the way into the private chat. */
 function groupKeyboard(issueId: string, url: string, botUsername: string | undefined): InlineKeyboard {
   const keyboard = reminderKeyboard(issueId, url);
   return botUsername === undefined ? keyboard : keyboard.row().url(button.openRais, `https://t.me/${botUsername}`);
