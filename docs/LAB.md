@@ -62,6 +62,23 @@ The scheduled brief, mail watch and alerts, application alerts, ideas digest, me
 - One lab at a time runs on a database: a second start on it is refused. A start that is refused (another lab, a spend file that cannot be read, a taken port) leaves the data as it was.
 - The database is emptied at a start only when it was empty at the first one or carries the mark the lab wrote then (a comment on the database).
 
+## Comparing two versions
+
+The 40 questions of `lab/compare/questions.ts` are asked in the lab of this checkout and of another one, and the two runs are set side by side: the tool called, model calls, group loads, tokens sent, dollars and seconds. One lab runs at a time. An older checkout needs nothing of `lab/compare`.
+
+```sh
+git worktree add --detach /tmp/rais-before <commit> && ln -s "$PWD/node_modules" /tmp/rais-before/node_modules
+node lab/compare/lab.cjs --calls /tmp/before.calls --checkout /tmp/rais-before --scripted --settings ~/rais-lab/settings.json
+# in a second terminal, then Ctrl+C in the first
+node lab/compare/ask.cjs --calls /tmp/before.calls --out /tmp/before.json --label before
+node lab/compare/lab.cjs --calls /tmp/after.calls --scripted --settings ~/rais-lab/settings.json
+node lab/compare/ask.cjs --calls /tmp/after.calls --out /tmp/after.json --label after
+node lab/compare/table.cjs /tmp/before.json /tmp/after.json
+git worktree remove --force /tmp/rais-before
+```
+
+`--lab <address>` names a lab that is not on port 4310. A scripted run only shows that the pipeline works: its model ignores the question apart from a few words, so the tool column says nothing. Without `--scripted` on the lab the real model answers and is paid for: a run stops before it passes `--limit` (3 USD by default and at most), and the lab's own `limitUsd` also applies.
+
 ## Driver
 
 `lab/driver.cjs` is for Playwright scripts. Playwright is not a dependency of this repository; the script brings its own.

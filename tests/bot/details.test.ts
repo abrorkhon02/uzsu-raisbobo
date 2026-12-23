@@ -552,8 +552,11 @@ describe('a web server that does not listen', () => {
       const names = (request.tools as { name: string }[]).map((entry) => entry.name);
       expect(names).not.toContain('open_my_details');
       expect(names).not.toContain('list_missing_details');
-      expect(JSON.stringify(request.system)).not.toContain('Own details:');
+      expect(JSON.stringify(request)).not.toContain('Own details:');
+      expect(JSON.stringify(request)).not.toContain('Details form:');
     }
+    // The words load the group of an exec, who still has the register in it.
+    expect(JSON.stringify(h.model.requests[0]!.messages)).toContain('{"type":"tool_reference","tool_name":"update_person"}');
   });
 
   it('keeps asking while the server listens', async () => {

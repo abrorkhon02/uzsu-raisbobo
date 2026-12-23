@@ -645,14 +645,14 @@ Overrules: the part of D-082 by which a page posted to a group lists no sources.
 
 Decision: Rais takes the deadline reminders over from the Deadline Goose, for the German and UK workspaces, as one private message per person per morning. Someone Rais cannot write to gets the tasks of the group's own workspace in the department topic, and counts as not reached for the others. People come from the people register, matched to Linear by Linear id, then by email; a Linear user two people match equally is left out. An open overdue task is asked about the day after its due date and then every third day. Off by a setting, first on for the owner, then for everybody.
 Why: the owner's word, 2026-12-22. The Goose serves six people in one group and stops asking after one day.
-Status: built, not released. Built: the private run and its setting (`REMINDERS_MODE`), the overdue rhythm, people from the register for the run, the buttons and `/pause` and `/resume`, going through several tasks, the shared morning with the brief (the brief stands for the reminder, which goes out when the brief does not) and the owner's line of those not reached. Officers may press Done on tasks assigned to themselves. Open: the owner's trial morning and the switch; new-task notices, `/tasks` and `/help` in private still know `config/people.json` only; the command menus do not list `/pause` and `/resume` in private chats.
+Status: released 2026-12-23 with #147, running for the owner alone (`REMINDERS_MODE=owner`). Built: the private run and its setting (`REMINDERS_MODE`), the overdue rhythm, people from the register for the run, the buttons and `/pause` and `/resume`, going through several tasks, the shared morning with the brief (the brief stands for the reminder, which goes out when the brief does not) and the owner's line of those not reached. Officers may press Done on tasks assigned to themselves. Open: the owner's trial morning and the switch; new-task notices, `/tasks` and `/help` in private still know `config/people.json` only; the command menus do not list `/pause` and `/resume` in private chats.
 Overrules: none.
 
 ### D-089 2026-12-23 A private chat remembers by tokens, not by 100 messages
 
 Decision: the main chat and every separate chat send their history as a growing conversation of up to 50,000 estimated tokens instead of the newest 100 messages. It is cut to the newest 15,000 when it passes that, or when the person comes back after more than an hour. What was sent before is read from the prompt cache. Groups and follow-ups on a page keep the 100 messages, and so does a question whose stored start cannot be read. A turn that cannot read the cache (`/deep`, a long text, a picture or a PDF) sends the newest 15,000 tokens without 1 hour marks on them; the stored start moves only as it would for any question. A question and its answer stay together even when they are larger than that. Only cards that wait, run or ended in the last 24 hours are told with their text; an older one is `[card]`. A request with history that the API refuses with a 400 is sent once more without it, never after the turn changed something or posted a card.
 Why: owner, 2026-12-23, "A concrete tokens number would be a more sensible number here". Measured before the change, on production from 15 to 22 December: the first model call of a question wrote the whole chat context anew, up to 12,515 tokens, and never read it from the cache.
-Status: built, not released. The saving is not measured yet; `history_built` logs the cached and written tokens of each question. Needs the additive migration `20261223100000_conversation_memory`. The stored summary of what left the history is not built; the context brief covers it until then.
+Status: released with #148 (2026-12-23).
 Overrules: the 100 messages and 60,000 characters of the recent messages, for private conversations only.
 
 ### D-090 2026-12-23 The leadership pool may go up to USD 150 a month
@@ -668,3 +668,10 @@ Decision: under an answer stands one quiet line with its sources, and small numb
 Why: owner, 2026-12-23, "B for sure but add citation numbers too why not". B is the drawn quiet line with its sheet and popover.
 Status: server built, page and quality check open. Before release, 20 questions on the real model are checked by hand; if more than 1 mark in 20 stands at a wrong sentence, the numbers stay off and only the line ships.
 Overrules: the limit of D-082 to three sources, for the Mini App.
+
+### D-092 2026-12-23 Tools load in groups when a question needs them
+
+Decision: a request carries a few tools and `load_tools`; the other tools wait in named groups and come with their rules when a question needs them. Words of a question that plainly name a group, and a card that waits, load the group before the first model call.
+Why: owner, 2026-12-23, on the 30,551 tokens of instructions sent with every call: "gotta do smth here even my opus claude code agents dont use that much for instructions".
+Status: built, not released. Forty questions on the real model called the expected tool in 40 of 40 cases, with 42% fewer tokens sent. The idea offer stays in every request: inside a group the model never loaded it.
+Overrules: none.
