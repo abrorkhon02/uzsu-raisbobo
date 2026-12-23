@@ -13,6 +13,7 @@ import { RECENT_MAX_CHARS, RECENT_MESSAGES } from '../memory/constants';
 import { FILE_QUESTION, fitTexts } from '../model/files';
 import { pageExpired } from '../pages/answerPages';
 import { drawnFromChats, joinOrigins, newDecision, openAnswerPage, oneGroup, originGroupOf, originsJudge, type BoundTo, type Decision, type PageOpening, type PageVerdict } from '../pages/pageAccess';
+import type { ShownNoteChange } from '../notes/types';
 import type { Mentions, ReadPicks, ShownPick } from '../mentions/mentions';
 import { samePicks } from '../mentions/picks';
 import type { Person } from '../people';
@@ -230,6 +231,8 @@ export type AnswerTurnResult =
       summary?: { askerId: number; targetIds: readonly number[]; rank: AnswerRank };
       /** `card_in_chat`: the answer is a card posted in the private chat. */
       notice?: 'card_in_chat';
+      /** What the turn did to Rais's notes about the asker, in order, also when no answer was stored; absent when nothing. */
+      memory?: ShownNoteChange[];
       /** The answer is a fixed line (busy, a limit, a failed model call, a summary refused or not made) and the turn changed nothing: the same question may be asked again. */
       unanswered?: true;
     }
@@ -475,6 +478,7 @@ async function runTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: Path,
     cards: { posted: 0 },
     pings: newTurnPings(),
     askerText: text,
+    ...(input.thread === true ? { thread: true as const } : {}),
     ...(changes === undefined ? {} : { changes }),
     ...(input.quoted === undefined && changes === undefined ? {} : { quoted: joinOrigins(input.quoted, changes?.origins) }),
     // A follow-up carries the page's question and Markdown as quoted context; the runner allows only the follow-up reads.
@@ -508,7 +512,7 @@ async function runTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: Path,
     const result = await concludeTurn(deps, input, path, { reply, rank, facts, stored, question, dropped, toldId, answerId, takenOver: standing !== undefined, recordQuestion });
     // Access may have been lost for a moment only: then what was changed is still to be told, and the caller reads the access again.
     const untold = result.kind === 'answered' && result.answer === null && ((facts.changed ?? []).length > 0 || (facts.cards?.notes?.length ?? 0) > 0);
-    if (!untold && ((result.kind !== 'refused' && result.kind !== 'busy') || !leftBehind(facts))) return result;
+    if (!untold && ((result.kind !== 'refused' && result.kind !== 'busy') || !leftBehind(facts))) return result.kind === 'answered' ? { ...result, ...(await placedNotes(deps, userId, answerId, facts)) } : result;
   } catch (error) {
     if (!leftBehind(facts)) throw error;
     deps.logger.error({ event: 'web_turn_failed_after_change', err: error }, 'a step failed after the turn left something behind');
@@ -525,7 +529,23 @@ async function runTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: Path,
   const at = clock();
   input.onRow?.(answerId);
   await memory.recordAnswer({ chatId: userId, conversationId, threadId: null, chatTitle: null, replyTo: questionId, askerId: userId, messageId: answerId, text: markdown, tier: path.tier, rank, ...joinOrigins(input.followUp, facts.quoted) });
-  return { kind: 'answered', question, ...dropped, answer: { id: answerId, at, markdown, sources: [] }, rank, ...cardsReadOf(deps, input, rank, facts) };
+  return { kind: 'answered', question, ...dropped, answer: { id: answerId, at, markdown, sources: [] }, rank, ...cardsReadOf(deps, input, rank, facts), ...(await placedNotes(deps, userId, answerId, facts)) };
+}
+
+/**
+ * Puts what the turn did to the notes under its answer, as the answer shows it from now on. The notes are changed
+ * already, so a failure here ends nothing: the changes are then told as the tools made them.
+ */
+async function placedNotes({ store, clock, logger }: Pick<AnswerTurnDeps, 'store' | 'clock' | 'logger'>, userId: number, answerId: number, { notes = [] }: TurnFacts): Promise<{ memory?: ShownNoteChange[] }> {
+  if (notes.length === 0) return {};
+  try {
+    await store.notes.placeChanges(userId, notes.map(({ id }) => id), answerId);
+    const memory = (await store.notes.changesOf(userId, [answerId], clock())).get(answerId);
+    return memory === undefined ? {} : { memory };
+  } catch (error) {
+    logError(logger, error, 'notes_place_failed');
+    return { memory: notes.map((change) => ({ ...change, undoable: true })) };
+  }
 }
 
 /**

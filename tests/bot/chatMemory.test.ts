@@ -827,7 +827,7 @@ describe('a saved fact without Notion', () => {
     await h.send(privateText(TG.member, 'what about the gala?'));
 
     const offered = (h.model.requests.at(-1)!.tools ?? []).map((entry) => (entry as { name: string }).name);
-    expect(offered).toEqual(['search_knowledge', 'search_chat_memory', 'open_chat_file', 'ask_chat_history', 'summarize_chat', 'propose_idea', 'load_tools', 'forget_message', 'set_reminder', 'list_reminders', 'cancel_reminder', 'whats_new', 'read_google_file']);
+    expect(offered).toEqual(['search_knowledge', 'search_chat_memory', 'open_chat_file', 'ask_chat_history', 'summarize_chat', 'propose_idea', 'remember', 'forget_notes', 'load_tools', 'forget_message', 'set_reminder', 'list_reminders', 'cancel_reminder', 'whats_new', 'read_google_file']);
     const content = results(h)[0]!.content as { results: unknown[]; saved_facts: { text: string }[] };
     expect(content.results).toEqual([]);
     expect(content.saved_facts.map((f) => f.text)).toEqual(['Gala tickets cost 20 EUR.']);
