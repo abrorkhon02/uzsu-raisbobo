@@ -119,12 +119,13 @@ describe('the steps of a turn that a chat summary ends', () => {
   const NOT_REACHED = { state: 'failed', note: 'Rais did not get to this. The answer goes on without it.' };
 
   it.each([
-    ['done when it was made', text('Bek found a hall.'), { state: 'done' }],
-    ['failed when it was not', new Error('boom'), { state: 'failed', note: 'This did not work. The answer goes on without it.' }],
-  ])('have the summary %s, and what came after it as not reached', async (_name, made, summary) => {
+    ['done when it was made', {}, text('Bek found a hall.'), { state: 'done' }],
+    ['done when the days asked hold no message', { from: '2026-11-05', to: '2026-11-05' }, text('never asked'), { state: 'done' }],
+    ['failed when it was not', {}, new Error('boom'), { state: 'failed', note: 'This did not work. The answer goes on without it.' }],
+  ])('have the summary %s, and what came after it as not reached', async (_name, days, made, summary) => {
     server = await startChatServer({ register: REGISTER, pages: true });
     await withSummary(server.h);
-    server.h.model.script(tools({ name: 'list_teams', input: {} }, { name: 'summarize_chat', input: { chat: 'DE Infocom' } }, { name: 'list_people', input: {} }), made);
+    server.h.model.script(tools({ name: 'list_teams', input: {} }, { name: 'summarize_chat', input: { chat: 'DE Infocom', ...days } }, { name: 'list_people', input: {} }), made);
 
     const { body } = await askWeb(server.port, signed(server.h, TG.amina.id), 'summarise DE Infocom');
 

@@ -80,6 +80,7 @@ describe('what a press of a card can answer', () => {
   it.each([
     ['done', (server: World) => server.end('OPS-1', 'done'), ['Done', undefined], []],
     ['still waiting', () => undefined, ['Not done', 'It did not get through'], ['Try again']],
+    ['no longer told of', (server: World) => server.forget('OPS-1'), ['Not confirmed', 'It may be done already'], []],
   ] as const)('is settled by the next check after a lost answer: %s', async (_name, change, word, buttons) => {
     const server = world(cardsNamed('OPS-1', 'OPS-2'));
     server.confirm = () => Promise.reject(new Error('offline'));

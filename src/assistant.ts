@@ -1060,7 +1060,7 @@ export class Assistant {
             : await this.options.tools.run(call.name, call.input, toolContext());
       if (outcome === null) return null;
       if ('summary' in outcome) {
-        turn.live.end(call.id, outcome.summary.kind === 'summary' ? 'done' : 'failed');
+        turn.live.end(call.id, outcome.summary.kind === 'summary' || outcome.answered ? 'done' : 'failed');
         return outcome.summary;
       }
       turn.live.end(call.id, outcome.isError ? 'failed' : (turn.context.turn?.cards?.posted ?? 0) > cardsBefore ? 'waiting_for_you' : 'done');
@@ -1274,7 +1274,7 @@ export class Assistant {
    * chats goes privately when asked in a group. No model round ever reads the
    * summary.
    */
-  private async askSummary(input: unknown, turn: Turn): Promise<ToolOutcome | { summary: Extract<Ending, SummaryReply | SummaryLine> } | null> {
+  private async askSummary(input: unknown, turn: Turn): Promise<ToolOutcome | { summary: Extract<Ending, SummaryReply | SummaryLine>; answered?: true } | null> {
     const fail = (error: string) => ({ content: JSON.stringify({ error }), isError: true });
     const parsed = inputSchemas.summarize_chat.safeParse(input ?? {});
     if (!parsed.success) return fail(`invalid input: ${parsed.error.issues.map((issue) => issue.message).join('; ')}`);
@@ -1369,7 +1369,7 @@ export class Assistant {
       const newest = material.newestOutside === undefined ? undefined : berlinDate(material.newestOutside);
       const line = this.summaryFilter(summaryNoMessages(await titled(), spokenDays(days.range.first, days.range.last, clock(), 'en'), newest === undefined ? undefined : spokenDays(newest, newest, clock(), 'en')));
       if (containsEmail(line)) return failed(elsewhere);
-      return { summary: { kind: 'summary_line', text: line, targetIds: [target.chatId], placement, ...concerns } };
+      return { summary: { kind: 'summary_line', text: line, targetIds: [target.chatId], placement, ...concerns }, answered: true };
     }
     const raw = await this.brief.summarize(material.text, turn.text, { pool: turn.pool, userId: turn.userId });
     if (raw === null) return failed(elsewhere);
