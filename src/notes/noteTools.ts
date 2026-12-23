@@ -71,7 +71,6 @@ export async function changeNotes(store: Store, call: { name: 'remember'; input:
   const changes = (turn.notes ??= []);
   const { enabled, notes } = await store.notes.list(userId);
   if (!enabled) return { refused: NOTES_CLOSED };
-  turn.notesBefore ??= notes;
   if (call.name === 'forget_notes') {
     if (call.input.all === true && !asksToForgetAll(turn.askerText ?? '')) return { refused: ALL_NOT_ASKED };
     const ids = call.input.ids?.map((id) => noteOf(notes, id));
@@ -87,6 +86,11 @@ export async function changeNotes(store: Store, call: { name: 'remember'; input:
   if ('problem' in read) return { refused: `Not noted: ${TEXT_REFUSALS[read.problem]}.` };
   const replaced = call.input.replaces === undefined ? undefined : noteOf(notes, call.input.replaces);
   if (replaced !== undefined && 'refused' in replaced) return replaced;
+  const old = notes.find((note) => note.id === replaced?.id);
+  // Unless the turn itself wrote it: the person may have edited the note since the turn began, or since its last change.
+  if (old !== undefined && !changes.some(({ verb, text }) => verb !== 'forgot' && text === old.text)) {
+    turn.notesBefore = [...(turn.notesBefore ?? []).filter(({ id }) => id !== old.id), old];
+  }
   const result = await store.notes.remember(userId, { text: read.text, ...(replaced === undefined ? {} : { replaces: replaced.id }), conversationId, now });
   switch (result.state) {
     case 'done':

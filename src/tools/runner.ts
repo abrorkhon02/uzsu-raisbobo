@@ -233,7 +233,7 @@ export interface TurnFacts {
   othersText?: true;
   /** What the turn did to Rais's notes about the asker, in order. */
   notes?: NoteChange[];
-  /** The notes about the asker as they were before the turn first changed one. */
+  /** The notes the turn changed, each as it was right before that. */
   notesBefore?: readonly Note[];
   /** What the answer the question quotes, the card it changes and the cards a new one took the place of were drawn from: whatever is kept of this turn is bound to it too. */
   quoted?: BoundTo;
@@ -1981,12 +1981,21 @@ export class ToolRunner {
   private async feedbackTool(input: ToolInput<'propose_feedback'>, context: ToolContext): Promise<ToolOutcome> {
     const { feedback } = this.options;
     if (feedback === undefined) return fail(FEEDBACK_OFF);
-    const { turn } = context;
+    const { turn, conversationId } = context;
+    const from = context.tier === 'exec' ? context.asker.telegramId : context.askerId;
+    const messageIds = turn === undefined ? [] : [...new Set([turn.messageId, ...(turn.siblingIds ?? [])])];
     const result = await feedback.propose(input, {
-      from: context.tier === 'exec' ? context.asker.telegramId : context.askerId,
+      from,
       private: context.chat.type === 'private',
-      messageIds: turn === undefined || context.conversationId !== null ? [] : [turn.messageId, ...(turn.siblingIds ?? [])],
-      takeBackNotes: () => takeBackNotes(this.options.store, context),
+      messageIds,
+      // The Mini App counts its messages below zero.
+      inTelegram: conversationId === null && turn !== undefined && turn.messageId > 0,
+      takeBack: async () => {
+        // The rows of the question and what a recording said in it are stored beside the turn.
+        await Promise.allSettled(turn?.stored ?? []);
+        for (const id of messageIds) await this.options.store.deleteChatMessage(from, conversationId, id);
+        await takeBackNotes(this.options.store, context);
+      },
     });
     if (result.state === 'offered') return fail(FEEDBACK_OFFERED);
     if (result.state === 'line') return { ...ok({}), fixedReply: result.text };

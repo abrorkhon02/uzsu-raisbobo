@@ -957,12 +957,14 @@ model FeedbackCase {
   route             String    @db.VarChar(12)
   // The sender chose "UzSU Global only".
   globalOnly        Boolean   @map("global_only")
-  // The Telegram ids of the persons the case is about, no name. Nothing marks one of them as the sender.
+  // The Telegram ids of the persons the case is about. Nothing marks one of them as the sender.
   subjectIds        BigInt[]  @map("subject_ids")
   // It is also about a person whose Telegram id is not known.
   subjectUnresolved Boolean   @map("subject_unresolved")
   // The one country of all these persons, as at the sending; null when they are of several or it is not known.
   subjectCountry    String?   @map("subject_country") @db.VarChar(6)
+  // Names the sender gave for persons whose account is not known or was only guessed from the name; for the readers alone.
+  subjectNames      String[]  @default([]) @map("subject_names") @db.VarChar(100)
   // RECEIVED, SEEN, IN_PROGRESS, IMPLEMENTED, DECLINED or WITHDRAWN.
   status            String    @default("RECEIVED") @db.VarChar(11)
   body              String    @db.VarChar(1200)

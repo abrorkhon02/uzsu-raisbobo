@@ -1,0 +1,82 @@
+import type { Message } from 'grammy/types';
+import { describe, expect, it } from 'vitest';
+import { belongingOf, type Belonging, type Expected } from '../../src/feedback/ownership';
+import { asWritten } from '../../src/feedback/people';
+import { BOT_INFO, groupText, photoMessage, plainText, privateChat, privateText, user, type Extra } from '../helpers/telegram';
+
+// Which messages belong to feedback, and whom a written name means.
+
+const BEK = user(7002, 'Bek', 'bekzod_n');
+const GROUP = -100200;
+const WRITTEN = 'The boats were late';
+const DRAFT = `💬 Feedback · Germany\nConcerns: nobody in particular\nSeen by: Amina Testova\n${WRITTEN}`;
+const CASE_CARD = `🤝 Working with someone · United Kingdom · UZ-4K2P\nFrom: Anonymous\n\n${WRITTEN}`;
+
+const said = (text: string, extra: Extra = {}): Message => privateText(BEK, text, extra).message!;
+const inGroup = (text: string): Message => groupText(BEK, GROUP, text).message!;
+const captioned = (caption: string): Message => photoMessage(BEK, privateChat(BEK), [{ id: 'photo-1', size: 10, width: 10 }], caption).message!;
+const forwarded = (text: string): Message => said(text, { forward_origin: { type: 'hidden_user', sender_user_name: 'Somebody', date: 0 } });
+const replyTo = (answered: Extra): Message => said('did they read it?', { reply_to_message: { message_id: 31, date: 0, chat: privateChat(BEK), ...answered } });
+
+const nothing: Expected = { text: false, name: false, taken: [] };
+const awaitsText: Expected = { ...nothing, text: true };
+const awaitsName: Expected = { ...nothing, name: true };
+const reply: Belonging = { as: 'reply' };
+const command = (text: string | null): Belonging => ({ as: 'command', text });
+const none = (otherCommand = false): Belonging => ({ as: 'none', otherCommand });
+
+describe('a message is to feedback', () => {
+  it.each<[string, Message, Belonging, Expected?]>([
+    ['the command alone', said('/feedback'), command('')],
+    ['the command with a text', said('/feedback The boats were late'), command(WRITTEN)],
+    ['the command with a colon', said('/feedback: The boats were late'), command(WRITTEN)],
+    ['the command with a comma and a dash', said('/Feedback, \u2013 The boats were late'), command(WRITTEN)],
+    ['a longer word that starts like the command', said('/feedbackx'), none(true)],
+    ['the command for this bot in a group', inGroup(`/feedback@${BOT_INFO.username} The boats were late`), command(WRITTEN)],
+    ['the command for another bot in a group', inGroup('/feedback@other_bot The boats were late'), none(true)],
+    ['the command as a caption', captioned('/feedback The boats were late'), command(null)],
+    ['a text that was asked for', said(WRITTEN), { as: 'text', text: WRITTEN }, awaitsText],
+    ['a name that was asked for', said('Amina'), { as: 'name', text: 'Amina' }, awaitsName],
+    ['a photo while a text is asked for', captioned('Look'), { as: 'text', text: null }, awaitsText],
+    ['another command while a text is asked for', said('/help'), none(true), awaitsText],
+    ['the own command, forwarded', forwarded('/feedback The boats were late'), reply],
+    ['a case card, forwarded', forwarded(CASE_CARD), reply],
+    ['a case card passed on without its author', said(CASE_CARD), reply],
+    ['an answer to the own command', replyTo({ text: '/feedback The boats were late' }), reply],
+    ['an answer to a caption with the command', replyTo({ caption: '/feedback The boats were late' }), reply],
+    ['an answer to a draft card', replyTo({ text: plainText(DRAFT) }), reply],
+    ['an answer to a case card', replyTo({ text: CASE_CARD }), reply],
+    ['an answer to the line after Send', replyTo({ text: 'Sent. Your case is UZ-4K2P.' }), reply],
+    ['an answer to the line with the access key', replyTo({ text: 'Sent anonymously. Your access key, shown only once:\nAAAA-BBBB' }), reply],
+    ['an answer to a text taken before', replyTo({ text: WRITTEN }), reply, { ...nothing, taken: [31] }],
+    ['an answer to another message', replyTo({ text: WRITTEN }), none()],
+    ['any other text', said(WRITTEN), none()],
+  ])('%s', (_what, message, expected, asked) => {
+    expect(belongingOf(message, BOT_INFO, asked)).toEqual(expected);
+  });
+});
+
+describe('a written name', () => {
+  const global = [
+    { telegramId: 1, name: 'Amina Testova' },
+    { telegramId: 2, name: 'Olim Karimov' },
+    { telegramId: 3, name: null },
+  ];
+  const meant = (...ids: (number | null)[]) => ids.map((telegramId) => ({ telegramId, country: null }));
+
+  it.each<[string, string, (number | null)[]]>([
+    ['one matching word of the two', 'Amina opa', [1]],
+    ['a word of address alone', 'opa', [null]],
+    ['the first three letters of a word', 'Ami', [1]],
+    ['two letters', 'Am', [null]],
+    ['the end of a word', 'mina', [null]],
+    ['other case and accents', 'AM\u00CDNA', [1]],
+    ['two of them', 'Amina and Olim', [1, 2]],
+  ])('means a person of UzSU Global by %s: %j', (_what, written, ids) => {
+    expect(asWritten(written, global)).toEqual({ name: written, subjects: meant(...ids), kept: true });
+  });
+
+  it('is kept with single spaces', () => {
+    expect(asWritten('  Amina \n  opa ', global).name).toBe('Amina opa');
+  });
+});

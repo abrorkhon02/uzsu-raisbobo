@@ -1,5 +1,7 @@
+import type { ChatMember } from 'grammy/types';
 import { describe, expect, it } from 'vitest';
 import example from '../../config/feedback.example.json';
+import { isInChat } from '../../src/access';
 import { liveCircles, parseFeedback } from '../../src/feedback/circles';
 import { DailyLimit } from '../../src/feedback/dailyLimit';
 import { routeOf, routingNow, type CaseFacts, type Circle, type Circles, type GroupPlace, type Route, type Subject } from '../../src/feedback/routes';
@@ -73,7 +75,7 @@ describe('the settings', () => {
     expect(() => parseFeedback(wrong)).toThrow(/^config\/feedback\.json: countries\.UK\.confidential\.chatId: must not be a chat that is listed before$/);
   });
 
-  it('give the members of a group anew after 60 seconds, and none after a failed read', async () => {
+  it('give the members of a group anew after 60 seconds, a failed read included', async () => {
     let now = Date.parse('2026-12-23T10:00:00Z');
     let answer: () => Promise<number[]> = () => Promise.resolve([OWNER]);
     const read = liveCircles({ config: parseFeedback(example), membersOf: () => answer(), clock: () => new Date(now), logger: createLogger('silent') });
@@ -90,7 +92,42 @@ describe('the settings', () => {
     answer = () => Promise.reject(new Error('no answer'));
     expect(await inStar()).toBeNull();
     answer = () => Promise.resolve([BEK]);
+    now += 59_999;
+    expect(await inStar()).toBeNull();
+    now += 1;
     expect(await inStar()).toEqual(new Set([BEK]));
+  });
+
+  it('give the members of no group once the one limit of a read has passed', async () => {
+    const limit = new AbortController();
+    let taken = 0;
+    const read = liveCircles({
+      config: parseFeedback(example),
+      membersOf: () => new Promise<never>(() => undefined),
+      clock: () => new Date('2026-12-23T10:00:00Z'),
+      logger: createLogger('silent'),
+      // Only the first signal ever ends.
+      limit: () => (taken++ === 0 ? limit.signal : new AbortController().signal),
+    });
+    const pending = read();
+    limit.abort();
+    const { starChamber, countries } = await pending;
+
+    expect([starChamber, countries.DE.team, countries.DE.confidential, countries.UK.team].map((circle) => circle?.members)).toEqual([null, null, null, null]);
+  });
+});
+
+describe('a member record', () => {
+  it.each<[string, Partial<ChatMember> & { is_member?: boolean }, boolean]>([
+    ['the creator', { status: 'creator' }, true],
+    ['an administrator', { status: 'administrator' }, true],
+    ['a member', { status: 'member' }, true],
+    ['somebody restricted who is in the chat', { status: 'restricted', is_member: true }, true],
+    ['somebody restricted who has left', { status: 'restricted', is_member: false }, false],
+    ['somebody who left', { status: 'left' }, false],
+    ['somebody removed', { status: 'kicked' }, false],
+  ])('of %s counts as being in the chat: %j', (_who, member, counts) => {
+    expect(isInChat(member as ChatMember)).toBe(counts);
   });
 });
 

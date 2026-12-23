@@ -1,6 +1,6 @@
 import { Composer } from 'grammy';
-import type { ChatMember, Message, Update, User } from 'grammy/types';
-import type { Access } from '../access';
+import type { Message, Update, User } from 'grammy/types';
+import { isInChat, type Access } from '../access';
 import type { BotContext } from '../bot/context';
 import { systemClock, type Clock } from '../clock';
 import { logError, type Logger } from '../logger';
@@ -28,12 +28,6 @@ export interface MembershipTrackerOptions {
   logger: Logger;
   /** Told of every join and leave of a person in a known group, after it is recorded. */
   joins?: { join(chatId: number, telegramId: number, firstName: string): void; leave(chatId: number, telegramId: number): void };
-}
-
-/** Whether the Telegram member status counts as being inside the group. */
-function isInside(member: ChatMember): boolean {
-  if (member.status === 'restricted') return member.is_member;
-  return member.status === 'creator' || member.status === 'administrator' || member.status === 'member';
 }
 
 function profileOf(user: User): MembershipProfile {
@@ -75,8 +69,8 @@ export function membershipTracker(options: MembershipTrackerOptions): Composer<B
     const user = update.new_chat_member.user;
     if (isBot(ctx, user)) return;
     const allowNewPerson = memory.isExecGroup(chat.id);
-    const wasInside = isInside(update.old_chat_member);
-    const nowInside = isInside(update.new_chat_member);
+    const wasInside = isInChat(update.old_chat_member);
+    const nowInside = isInChat(update.new_chat_member);
     const key = `${chat.id}:${user.id}`;
     if (!wasInside && nowInside) {
       lastMessageRefresh.delete(key);

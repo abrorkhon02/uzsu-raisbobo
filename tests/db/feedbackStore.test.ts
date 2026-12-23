@@ -36,8 +36,8 @@ const circles = (): Promise<Circles> =>
   });
 const store = new PrismaCaseStore(prisma, circles, () => now);
 
-const about = (telegramId: number): Subject => ({ telegramId, country: 'DE' });
-const draft = (over: Partial<NewCase> = {}): NewCase => ({ kind: 'PERSON', country: 'DE', subjects: [about(UMAR)], globalOnly: false, body: 'The meeting ran over', ...over });
+const about = (telegramId: number | null): Subject => ({ telegramId, country: 'DE' });
+const draft = (over: Partial<NewCase> = {}): NewCase => ({ kind: 'PERSON', country: 'DE', subjects: [about(UMAR)], globalOnly: false, subjectNames: [], body: 'The meeting ran over', ...over });
 
 async function sent(over: Partial<NewCase> = {}, sender: typeof SENDER | null = SENDER): Promise<{ id: string; reference: string; key: string | null }> {
   const result = await store.create(draft(over), sender, READERS);
@@ -112,7 +112,7 @@ describe('a person the case is about', () => {
 
     global = [UMAR];
     expect(await store.casesToDeliver()).toEqual([id]);
-    expect(await store.deliveriesOf(id)).toEqual({ state: 'no_reader' });
+    expect(await store.deliveriesOf(id)).toEqual({ state: 'no_reader', subjects: [about(UMAR)] });
   });
 });
 
@@ -146,8 +146,37 @@ it('a withdrawn case reaches nobody new; the card that was sent says that it was
   expect(await owedTo(id)).toMatchObject([{ copy: { kind: 'STAR', messageId: 1 }, case: { status: 'WITHDRAWN' }, refresh: true, notices: [{ event: { kind: 'WITHDRAWN' } }] }]);
 });
 
+it('a name the sender wrote goes to the readers, without NUL and cut to 100 characters, and in no view of the sender', async () => {
+  const { id, reference } = await sent({ subjects: [about(null)], subjectNames: ['Fer\0ro Lind', 'N'.repeat(101)] });
+  const kept = ['Ferro Lind', 'N'.repeat(100)];
+
+  expect(await store.open(OWNER.telegramId, reference)).toMatchObject({ state: 'done', case: { subjectNames: kept } });
+  expect((await owedTo(id)).map((delivery) => delivery.case.subjectNames)).toEqual([kept]);
+  const toSender = [await store.ofSender({ telegramId: SENDER.telegramId, reference }), await store.casesOf(SENDER.telegramId)];
+  expect(JSON.stringify(toSender)).not.toContain('Ferro');
+});
+
 describe('the database', () => {
   const refused = async (sql: string, reason: string) => expect(prisma.$executeRawUnsafe(sql)).rejects.toThrow(reason);
+  const named = (names: string, ids: string, unresolved: boolean) =>
+    `INSERT INTO "feedback_cases" ("id", "reference", "access_key_hash", "anonymous", "kind", "country", "route", "global_only", "subject_ids", "subject_unresolved", "subject_names", "body", "submitted_on")
+     VALUES ('${randomUUID()}', 'UZ-0000', '${'0'.repeat(64)}', true, 'PERSON', 'DE', 'global', false, '${ids}', ${unresolved}, ${names}, 'Late again', now())`;
+
+  it.each([
+    ['five names', `'{a,b,c,d,e}'`, '{}', true],
+    ['a name beside a person with a known account', `'{a}'`, `{${UMAR}}`, false],
+  ])('keeps %s', async (_what, names, ids, unresolved) => {
+    expect(await prisma.$executeRawUnsafe(named(names, ids, unresolved))).toBe(1);
+  });
+
+  it.each([
+    ['six names', `'{a,b,c,d,e,f}'`, true],
+    ['a NULL among the names', `ARRAY['a', NULL]`, true],
+    ['an empty name', `ARRAY['a', '']`, true],
+    ['a name on a case about nobody', `'{a}'`, false],
+  ])('refuses %s', async (_what, names, unresolved) => {
+    await refused(named(names, '{}', unresolved), 'feedback_cases_subject_names_check');
+  });
 
   it('refuses a copy for a subject, an act by one, a leadership copy of a case about a person, and one for the Star Chamber of a confidential case about nobody', async () => {
     const { id } = await sent();
@@ -183,7 +212,7 @@ describe('the database', () => {
     await refused(`UPDATE "feedback_cases" SET "status" = 'SEEN', "closed_on" = NULL`, 'a closed feedback case stays closed');
   });
 
-  it.each([`"route" = 'star'`, `"subject_ids" = '{7999}'`, `"subject_unresolved" = true`, `"subject_country" = 'UK'`])('refuses to change a case to %s', async (change) => {
+  it.each([`"route" = 'star'`, `"subject_ids" = '{7999}'`, `"subject_unresolved" = true`, `"subject_country" = 'UK'`, `"subject_names" = '{Other}'`])('refuses to change a case to %s', async (change) => {
     await sent();
 
     await refused(`UPDATE "feedback_cases" SET ${change}`, 'a feedback case keeps its kind, country, route, subjects and sender');

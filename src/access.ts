@@ -1,4 +1,5 @@
 import type { Api } from 'grammy';
+import type { ChatMember } from 'grammy/types';
 import type { AccessGroup, AccessRegister } from './accessRegister';
 import type { Clock } from './clock';
 import { withoutRetry } from './bot/rateLimitRetry';
@@ -27,12 +28,15 @@ function botNotInChat(error: unknown): boolean {
   return chatNotFound(error) || (record?.error_code === 400 && typeof record.description === 'string' && /group chat was upgraded/i.test(record.description));
 }
 
-function userNotInChat(error: unknown): boolean {
+export function userNotInChat(error: unknown): boolean {
   const record = error as { error_code?: unknown; description?: unknown } | null;
   return record?.error_code === 400 && typeof record.description === 'string' && USER_NOT_IN_CHAT.test(record.description);
 }
 
 const MEMBER_STATUSES = new Set(['creator', 'administrator', 'member']);
+
+/** Whether a member record says that the person is in the chat now. */
+export const isInChat = (member: ChatMember): boolean => MEMBER_STATUSES.has(member.status) || (member.status === 'restricted' && member.is_member === true);
 
 interface CachedAnswer {
   member: boolean;
@@ -358,7 +362,7 @@ export class Access {
     try {
       const signal = withoutRetry(new AbortController().signal) as unknown as Parameters<Api['getChatMember']>[2];
       const answer = await this.options.api.getChatMember(chatId, userId, signal);
-      return MEMBER_STATUSES.has(answer.status) || (answer.status === 'restricted' && (answer as { is_member?: boolean }).is_member === true) ? 'allowed' : 'denied';
+      return isInChat(answer) ? 'allowed' : 'denied';
     } catch (error) {
       if (userNotInChat(error)) return 'denied';
       if (chatNotFound(error)) return 'unknown';
@@ -468,9 +472,7 @@ export class Access {
     try {
       const signal = retry ? undefined : (withoutRetry(new AbortController().signal) as unknown as Parameters<Api['getChatMember']>[2]);
       const answer = await this.options.api.getChatMember(chatId, userId, signal);
-      member =
-        MEMBER_STATUSES.has(answer.status) ||
-        (answer.status === 'restricted' && (answer as { is_member?: boolean }).is_member === true);
+      member = isInChat(answer);
     } catch (error) {
       this.cache.delete(key);
       if (botNotInChat(error) || userNotInChat(error)) this.refused.set(key, now + MEMBERSHIP_TTL_MS);

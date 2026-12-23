@@ -4,10 +4,11 @@ import type { Logger } from '../logger';
 import type { Store } from '../store/types';
 import { FeedbackChat } from './chat';
 import { liveCircles, type FeedbackConfig } from './circles';
+import { feedbackCopy } from './copy';
 import { DailyLimit } from './dailyLimit';
 import { FeedbackDelivery } from './delivery';
 import { membersFrom } from './members';
-import { namesOf, registeredIds } from './people';
+import { named, registeredIds } from './people';
 import type { Circles } from './routes';
 import type { CaseStore } from './types';
 
@@ -35,8 +36,9 @@ export function feedbackService({ config, openStore, api, selfId, store, clock, 
     const chat = await api.getChat(id).catch(() => null);
     return chat === null ? null : [chat.first_name, chat.last_name].filter(Boolean).join(' ') || null;
   };
-  const names = (ids: readonly number[]): Promise<string[]> => namesOf(store, ids, telegramName);
+  const names = async (ids: readonly number[]): Promise<string[]> => (await named(store, ids, telegramName)).map(({ name }) => name ?? feedbackCopy.unnamedReader);
+  const global = () => named(store, config.global, telegramName);
   const delivery = new FeedbackDelivery({ api, cases, names, logger, operatorId });
-  const chat = new FeedbackChat({ api, cases, circles, register: store, names, served, limit: new DailyLimit(clock), delivery, clock, logger, background });
+  const chat = new FeedbackChat({ api, cases, circles, register: store, names, global, served, limit: new DailyLimit(clock), delivery, clock, logger, background });
   return { chat, delivery };
 }

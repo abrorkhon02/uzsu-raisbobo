@@ -29,6 +29,8 @@ export const feedbackCopy = {
   inPrivate: 'Feedback goes in our private chat. Write /feedback there.',
   inTelegram: 'Write /feedback in our Telegram chat.',
   textOnly: 'Send it as text.',
+  asText: 'Write it as text after /feedback.',
+  cardOpen: 'Send or cancel your open feedback card first.',
   tooLong: (length: number): string => `At most ${SENDER_TEXT_MAX} characters, please. This has ${length}.`,
   shortName: 'Write at least three letters of the name.',
   notFound: (name: string): string => `I do not know "${name}". Write the full name.`,
@@ -43,13 +45,15 @@ export const feedbackCopy = {
   sentAnonymously: (key: string): string => `Sent anonymously. Your access key, shown only once:\n<code>${escapeHtml(key)}</code>`,
   keyAlert: (key: string): string => `Sent. Your access key, shown only once: ${key}`,
   chatKeeps: 'This chat keeps what you typed. The readers do not see your name.',
-  useButtons: 'Use the buttons on the card.',
-  cardReply: 'Replies to a case do not reach anybody yet.',
+  reply: 'Replies to feedback do not reach anybody yet.',
   operator: 'A feedback case has no reader. Check the feedback settings.',
   uncertain: (reference: string, route: Route, count: number): string =>
     `Feedback case ${reference} for ${ROUTE_LABELS[route]}: ${count} ${count === 1 ? 'card' : 'cards'} may not have arrived. Rais does not send ${count === 1 ? 'it' : 'them'} again.`,
+  unreachable: (reference: string, route: Route, count: number): string =>
+    `Feedback case ${reference} for ${ROUTE_LABELS[route]}: ${count} ${count === 1 ? 'card' : 'cards'} cannot be delivered. ${count === 1 ? 'The reader has' : 'The readers have'} to start the chat with Rais.`,
   nobody: 'nobody in particular',
-  unknownPerson: 'a person not in the register',
+  unknownPerson: 'a person whose account is not known',
+  namedBySender: (name: string): string => `"${name}" (named by the sender)`,
   unnamedReader: 'a reader without a known name',
   anonymous: 'Anonymous',
   buttons: {

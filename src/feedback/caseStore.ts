@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { Prisma, type FeedbackEvent, type PrismaClient } from '@prisma/client';
 import { berlinDate, type Clock } from '../clock';
+import { codeOf } from './errorCode';
 import { hashKey, newKey, newReference } from './keys';
 import { commonCountry, routeOf, routingNow, type CaseCountry, type CaseFacts, type CaseKind, type Circles, type Route, type Routing, type Subject } from './routes';
 import {
@@ -43,6 +44,8 @@ const CLOSED = 3;
 const OPEN_STATUSES = ['RECEIVED', 'SEEN', 'IN_PROGRESS'];
 const SENDER_EVENTS: readonly string[] = ['SENDER_ADDITION', 'WITHDRAWN'] satisfies SenderEventKind[];
 const REFERENCE_TRIES = 20;
+/** As wide as the column. */
+const NAME_MAX = 100;
 
 /**
  * A failed call of the store. The error of the database stays behind, since it can quote the whole row, the text and the
@@ -66,7 +69,7 @@ export class PrismaCaseStore implements CaseStore {
   async create(draft: NewCase, sender: Sender | null, shown: readonly number[]): Promise<CreateResult> {
     const body = readText(draft.body, SENDER_TEXT_MAX);
     if (typeof body !== 'string') return body;
-    const { kind, country, globalOnly, subjects } = draft;
+    const { kind, country, globalOnly, subjects, subjectNames } = draft;
     const routing = routeOf(draft, await this.circles());
     if (routing.state === 'no_reader') return routing;
     if (routing.readers.some((reader) => !shown.includes(reader))) return { state: 'readers_changed', routing };
@@ -87,6 +90,7 @@ export class PrismaCaseStore implements CaseStore {
         subjectIds: [...new Set(subjects.flatMap(({ telegramId }) => telegramId ?? []))].map(BigInt),
         subjectUnresolved: subjects.some(({ telegramId }) => telegramId === null),
         subjectCountry: commonCountry(subjects),
+        subjectNames: subjectNames.map((name) => [...name.replaceAll('\0', '')].slice(0, NAME_MAX).join('')),
         body,
         submittedOn: today(now),
         submittedAt: sender === null ? null : now,
@@ -182,7 +186,7 @@ export class PrismaCaseStore implements CaseStore {
         await tx.feedbackCase.update({ where: { id: caseId }, data: { deliveryPending: false } });
       }
       const routing = routingOf(row, circles);
-      if (routing.state === 'no_reader') return routing;
+      if (routing.state === 'no_reader') return { ...routing, subjects: subjectsOf(row) };
       const read = () => tx.feedbackCopy.findMany({ where: { caseId }, include: { notices: { where: { deliveryPending: true }, orderBy: { event: { seq: 'asc' } } } }, orderBy: { id: 'asc' } });
       const isOwed = (copy: Awaited<ReturnType<typeof read>>[number]): boolean => (copy.deliveryPending && !copy.claimed) || copy.refreshPending || copy.notices.length > 0;
       if (!withdrawn && (row.deliveryPending || (await read()).some(isOwed))) {
@@ -344,12 +348,6 @@ const mayRead = (person: number, routing: Routing): boolean => routing.state ===
 
 const isClosed = (row: CaseRow): boolean => STEP[row.status as CaseStatus] === CLOSED;
 
-/** The code of Prisma or of Postgres, never a message. */
-function codeOf(error: unknown): string {
-  if (error instanceof Prisma.PrismaClientKnownRequestError) return error.code;
-  return (error instanceof Error ? /code: "([0-9A-Z]{5})"/.exec(error.message)?.[1] : undefined) ?? 'unknown';
-}
-
 /** The text as it is stored. Postgres holds no NUL. */
 function readText(text: string, max: number): string | { state: TextProblem } {
   const words = text.replaceAll('\0', '').trim();
@@ -399,6 +397,7 @@ function toReaderCase(row: CaseRow): ReaderCase {
     ...toSummary(row),
     route: row.route as Route,
     subjects: subjectsOf(row),
+    subjectNames: row.subjectNames,
     sender: sender === null ? null : { telegramId: Number(sender.telegramId), username: sender.username, displayName: sender.displayName },
     events: row.events.map((event): ReaderEvent => ({ ...toEvent(event), actor: event.actorId === null ? null : { telegramId: Number(event.actorId), name: event.actorName! } })),
   };

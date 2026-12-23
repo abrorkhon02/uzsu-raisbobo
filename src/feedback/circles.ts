@@ -10,8 +10,10 @@ import type { Circle, Circles, GroupKind } from './routes';
 
 export const FEEDBACK_PATH = 'config/feedback.json';
 
-/** How long the members of a group may be reused. */
+/** How long the members of a group may be reused, and also how long it counts as unreadable after a read that failed. */
 export const MEMBERS_FRESH_MS = 60 * 1000;
+/** How long one reading of all groups may take: whoever draws a card holds the update loop meanwhile. */
+export const MEMBERS_READ_MS = 5 * 1000;
 
 const PERSON_RULE = 'must be a Telegram id (a positive whole number)';
 const PEOPLE_RULE = 'must be a list of Telegram ids';
@@ -79,51 +81,66 @@ export function loadFeedback(path = FEEDBACK_PATH): FeedbackConfig | null {
 
 /**
  * Everyone who is in the chat now, bots left out. Must reject when it cannot be sure that nobody is missing: a member
- * it leaves out would read feedback about themselves in that group.
+ * it leaves out would read feedback about themselves in that group. Nobody waits for the answer once `signal` is aborted.
  */
-export type MembersOf = (chatId: number) => Promise<readonly number[]>;
+export type MembersOf = (chatId: number, signal: AbortSignal) => Promise<readonly number[]>;
 
-/** The circles as they are now. Members are reused for less than MEMBERS_FRESH_MS; a failed read is never reused and leaves the members unknown. */
-export function liveCircles({ config, membersOf, clock, logger }: { config: FeedbackConfig; membersOf: MembersOf; clock: Clock; logger: Logger }): () => Promise<Circles> {
+/**
+ * The circles as they are now. What a read gave is reused for less than MEMBERS_FRESH_MS, a failed one too: it leaves the
+ * members unknown, which only narrows the readers. `limit` starts the time one read may take.
+ */
+export function liveCircles({
+  config,
+  membersOf,
+  clock,
+  logger,
+  limit = () => AbortSignal.timeout(MEMBERS_READ_MS),
+}: {
+  config: FeedbackConfig;
+  membersOf: MembersOf;
+  clock: Clock;
+  logger: Logger;
+  limit?: () => AbortSignal;
+}): () => Promise<Circles> {
   // The age counts from the question, not from the answer.
   const asked = new Map<number, { at: number; members: Promise<ReadonlySet<number> | null> }>();
 
-  function membersNow(chat: number): Promise<ReadonlySet<number> | null> {
+  function membersNow(chat: number, signal: AbortSignal): Promise<ReadonlySet<number> | null> {
     const now = clock().getTime();
     const known = asked.get(chat);
     if (known !== undefined && now - known.at < MEMBERS_FRESH_MS) return known.members;
-    const entry = { at: now, members: read(chat) };
-    asked.set(chat, entry);
-    void entry.members.then((members) => {
-      if (members === null && asked.get(chat) === entry) asked.delete(chat);
-    });
-    return entry.members;
+    const members = read(chat, signal);
+    asked.set(chat, { at: now, members });
+    return members;
   }
 
-  async function read(chat: number): Promise<ReadonlySet<number> | null> {
+  async function read(chat: number, signal: AbortSignal): Promise<ReadonlySet<number> | null> {
+    const late = new Promise<never>((_resolve, reject) => signal.addEventListener('abort', () => reject(signal.reason as Error), { once: true }));
     try {
-      return new Set(await membersOf(chat));
+      return new Set(await Promise.race([membersOf(chat, signal), late]));
     } catch (error) {
       logError(logger, error, 'feedback_members_unread');
       return null;
     }
   }
 
-  const group = async (kind: GroupKind, place: { chatId: number; topicId?: number }): Promise<Circle> => ({
+  const group = async (kind: GroupKind, place: { chatId: number; topicId?: number }, signal: AbortSignal): Promise<Circle> => ({
     place: { kind, chatId: place.chatId, topicId: place.topicId ?? null },
-    members: await membersNow(place.chatId),
+    members: await membersNow(place.chatId, signal),
   });
 
-  async function countryNow({ team, confidential }: FeedbackConfig['countries']['DE']): Promise<Circles['countries']['DE']> {
+  async function countryNow({ team, confidential }: FeedbackConfig['countries']['DE'], signal: AbortSignal): Promise<Circles['countries']['DE']> {
     const [open, closed] = await Promise.all([
-      group('TEAM', team),
-      confidential === undefined ? null : Array.isArray(confidential) ? { place: null, members: new Set(confidential) } : group('CONFIDENTIAL', confidential),
+      group('TEAM', team, signal),
+      confidential === undefined ? null : Array.isArray(confidential) ? { place: null, members: new Set(confidential) } : group('CONFIDENTIAL', confidential, signal),
     ]);
     return { team: open, confidential: closed };
   }
 
   return async () => {
-    const [starChamber, DE, UK] = await Promise.all([group('STAR', config.starChamber), countryNow(config.countries.DE), countryNow(config.countries.UK)]);
+    // One limit for all groups together.
+    const signal = limit();
+    const [starChamber, DE, UK] = await Promise.all([group('STAR', config.starChamber, signal), countryNow(config.countries.DE, signal), countryNow(config.countries.UK, signal)]);
     const { global, aboutGlobal, globalOnlyAbout } = config;
     return { global, aboutGlobal, globalOnlyAbout, starChamber, countries: { DE, UK } };
   };

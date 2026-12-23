@@ -5,6 +5,8 @@ import type { CaseCountry, CaseFacts, CaseKind, GroupKind, Readers, Route, Subje
 export const SENDER_TEXT_MAX = 1200;
 /** The most characters of what a reader writes. */
 export const READER_TEXT_MAX = 800;
+/** The most persons one case names. */
+export const SUBJECTS_MAX = 5;
 /** Details one case takes on one Berlin day; each goes to the readers at once. */
 export const DETAILS_PER_DAY = 10;
 /** Cases one person may send on one Berlin day. */
@@ -33,6 +35,8 @@ export type SenderProof = { key: string } | { telegramId: number; reference: str
 
 export interface NewCase extends CaseFacts {
   body: string;
+  /** The names of persons whose account is not known or was only guessed from the name, as the sender gave them. For the readers alone. */
+  subjectNames: readonly string[];
 }
 
 /** One thing that happened to a case, as its sender sees it: no reader is named. */
@@ -75,6 +79,8 @@ export interface SenderCase extends CaseSummary {
 export interface ReaderCase extends CaseSummary {
   route: Route;
   subjects: Subject[];
+  /** See `NewCase`. */
+  subjectNames: string[];
   sender: Sender | null;
   events: ReaderEvent[];
 }
@@ -116,8 +122,8 @@ export interface Delivery {
   notices: { id: string; event: ReaderEvent }[];
 }
 
-/** `no_reader`: nobody may read the case now, so whatever it is owed waits; the operator has to know. */
-export type Deliveries = { state: 'ok'; owed: Delivery[] } | { state: 'no_reader' };
+/** `no_reader`: nobody may read the case now, so whatever it is owed waits; the operator has to know, unless the case is about them. */
+export type Deliveries = { state: 'ok'; owed: Delivery[] } | { state: 'no_reader'; subjects: Subject[] };
 
 /** What a named sender has not been told yet, oldest first. */
 export interface Push {
