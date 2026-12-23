@@ -1,7 +1,9 @@
 import type { Message } from 'grammy/types';
 import { describe, expect, it } from 'vitest';
+import { caseLines, feedbackCopy, QUESTIONS, readerLines } from '../../src/feedback/copy';
 import { belongingOf, type Belonging, type Expected } from '../../src/feedback/ownership';
 import { asWritten } from '../../src/feedback/people';
+import { readerCard } from '../../src/feedback/readerCard';
 import { BOT_INFO, groupText, photoMessage, plainText, privateChat, privateText, user, type Extra } from '../helpers/telegram';
 
 // Which messages belong to feedback, and whom a written name means.
@@ -10,7 +12,13 @@ const BEK = user(7002, 'Bek', 'bekzod_n');
 const GROUP = -100200;
 const WRITTEN = 'The boats were late';
 const DRAFT = `💬 Feedback · Germany\nConcerns: nobody in particular\nSeen by: Amina Testova\n${WRITTEN}`;
-const CASE_CARD = `🤝 Working with someone · United Kingdom · UZ-4K2P\nFrom: Anonymous\n\n${WRITTEN}`;
+const REF = 'UZ-4K2P';
+const CASE_CARD = plainText(
+  readerCard(
+    { id: '1', reference: REF, anonymous: true, kind: 'PERSON', country: 'UK', status: 'RECEIVED', body: WRITTEN, submittedOn: '2026-11-08', submittedAt: null, closedOn: null, route: 'star', subjects: [], subjectNames: [], sender: null, events: [] },
+    { concerned: ['Bek Testova'], others: ['Admin Testova'] },
+  ).text,
+);
 
 const said = (text: string, extra: Extra = {}): Message => privateText(BEK, text, extra).message!;
 const inGroup = (text: string): Message => groupText(BEK, GROUP, text).message!;
@@ -22,6 +30,7 @@ const nothing: Expected = { text: false, name: false, taken: [] };
 const awaitsText: Expected = { ...nothing, text: true };
 const awaitsName: Expected = { ...nothing, name: true };
 const reply: Belonging = { as: 'reply' };
+const toCard: Belonging = { as: 'to_card' };
 const command = (text: string | null): Belonging => ({ as: 'command', text });
 const none = (otherCommand = false): Belonging => ({ as: 'none', otherCommand });
 
@@ -47,7 +56,6 @@ describe('a message is to feedback', () => {
     ['an answer to the own command', replyTo({ text: '/feedback The boats were late' }), reply],
     ['an answer to a caption with the command', replyTo({ caption: '/feedback The boats were late' }), reply],
     ['an answer to a draft card', replyTo({ text: plainText(DRAFT) }), reply],
-    ['an answer to a case card', replyTo({ text: CASE_CARD }), reply],
     ['an answer to the line after Send', replyTo({ text: 'Sent. Your case is UZ-4K2P.' }), reply],
     ['an answer to the line with the access key', replyTo({ text: 'Sent anonymously. Your access key, shown only once:\nAAAA-BBBB' }), reply],
     ['the key of a case, sent back', said('My key is 4k2p-7XQ1-aaaa-Z09B, was it read?'), reply],
@@ -59,6 +67,44 @@ describe('a message is to feedback', () => {
     ['any other text', said(WRITTEN), none()],
   ])('%s', (_what, message, expected, asked) => {
     expect(belongingOf(message, BOT_INFO, asked)).toEqual(expected);
+  });
+});
+
+describe('every message of Rais about a sent case', () => {
+  const asked = (action: keyof typeof QUESTIONS): string => `Bek\n${QUESTIONS[action](REF)}`;
+  const answer = (action: keyof typeof QUESTIONS): Belonging => ({ as: 'answer', action, reference: 'UZ-4K2P', text: 'did they read it?' });
+
+  it.each<[string, string, Belonging]>([
+    ['the card', CASE_CARD, toCard],
+    ['the question for the result', asked('IMPLEMENTED'), answer('IMPLEMENTED')],
+    ['the question for the reason', asked('DECLINED'), answer('DECLINED')],
+    ['the question for a reply', asked('REPLY'), answer('REPLY')],
+    ['the question for a note', asked('NOTE'), answer('NOTE')],
+    // The sender wrote the last line, so an answer to it must not close another case.
+    ['the notice of an addition', `${caseLines.added(REF)}\n\n${WRITTEN}\n${QUESTIONS.DECLINED('UZ-9999')}`, toCard],
+    ['the notice of a withdrawal', caseLines.withdrew(REF), toCard],
+    ['the line about a closed case', caseLines.closed(REF), toCard],
+    ['the line about the access', readerLines.notAvailable, toCard],
+    ['the line about the buttons', readerLines.useButtons, toCard],
+    ['the line about an answer without text', readerLines.textOnly, toCard],
+    ['the line about a long answer', readerLines.tooLong(801), toCard],
+    ['the line about an answer that was not saved', readerLines.notSaved, toCard],
+    ['the line to an anonymous administrator', readerLines.anonymousAdmin, toCard],
+    ['the line to the operator about a card', feedbackCopy.uncertain(REF, 'star', 1), reply],
+    ['the line to the operator about the readers', feedbackCopy.operator, reply],
+  ])('is known when it is answered in private or in a group, and when it is passed on: %s', (_what, sent, expected) => {
+    const answered = { message_id: 31, date: 0, chat: privateChat(BEK), from: BOT_INFO, text: sent };
+    expect(belongingOf(replyTo(answered), BOT_INFO)).toEqual(expected);
+    expect(belongingOf(groupText(BEK, GROUP, 'did they read it?', { reply_to_message: answered }).message!, BOT_INFO)).toEqual(expected);
+    expect(belongingOf(said(sent, { forward_origin: { type: 'user', sender_user: BOT_INFO, date: 0 } }), BOT_INFO)).toEqual(reply);
+  });
+
+  it.each<[string, Message, Belonging]>([
+    ['a question that somebody else wrote', replyTo({ from: BEK, text: asked('DECLINED') }), toCard],
+    ['the words of such a line from somebody else', replyTo({ from: BEK, text: 'Not available' }), none()],
+    ['an answer that holds an access key', said('Their key is 4K2P-7XQ1-AAAA-Z09B', { reply_to_message: { message_id: 31, date: 0, chat: privateChat(BEK), from: BOT_INFO, text: asked('NOTE') } }), reply],
+  ])('is not mistaken: %s', (_what, message, expected) => {
+    expect(belongingOf(message, BOT_INFO)).toEqual(expected);
   });
 });
 

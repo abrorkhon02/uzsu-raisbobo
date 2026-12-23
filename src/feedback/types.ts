@@ -17,6 +17,9 @@ export const CASES_PER_DAY = 5;
 export type CaseStatus = 'RECEIVED' | 'SEEN' | 'IN_PROGRESS' | 'IMPLEMENTED' | 'DECLINED' | 'WITHDRAWN';
 /** Where a reader may move a case. */
 export type ReaderStatus = Exclude<CaseStatus, 'RECEIVED' | 'WITHDRAWN'>;
+/** What a reader does with a case. All but `SEEN` and `IN_PROGRESS` need a text, which Rais asks for. */
+export type ReaderAction = ReaderStatus | 'REPLY' | 'NOTE';
+export type AskedAction = Exclude<ReaderAction, 'SEEN' | 'IN_PROGRESS'>;
 export type SenderEventKind = 'SENDER_ADDITION' | 'WITHDRAWN';
 export type EventKind = 'STATUS_CHANGE' | 'PUBLIC_REPLY' | 'INTERNAL_NOTE' | SenderEventKind;
 export type CopyKind = GroupKind | 'PRIVATE';
@@ -116,6 +119,8 @@ export interface Copy {
 export interface Delivery {
   copy: Copy;
   case: ReaderCase;
+  /** Everybody who reads the case now, whichever card they have. */
+  readers: readonly number[];
   /** The newest event `case` holds; handed back with what was sent. */
   seq: number;
   /** The card is there and shows an older state. */

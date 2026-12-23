@@ -5,12 +5,13 @@ import type { BotContext } from '../bot/context';
 import { berlinDate, type Clock } from '../clock';
 import type { Logger } from '../logger';
 import type { Store } from '../store/types';
-import { feedbackCopy as copy, ROUTE_LABELS } from './copy';
+import { feedbackCopy as copy, readerLines, ROUTE_LABELS } from './copy';
 import type { DailyLimit } from './dailyLimit';
 import type { FeedbackDelivery } from './delivery';
 import { choose, drawCard, factsOf, isFull, menuOf, newChoices, noReaderLine, withPerson, type Choices } from './draftCard';
 import { codeOf } from './errorCode';
 import { belongingOf } from './ownership';
+import type { FeedbackReaders } from './readers';
 import { asWritten, concerned, NAME_MIN, peopleNamed, type Concerned, type Leaders } from './people';
 import { routeOf, type CaseCountry, type CaseKind, type Circles, type Readers } from './routes';
 import { NAME_MAX, SENDER_TEXT_MAX, type CaseStore, type Sender } from './types';
@@ -22,7 +23,7 @@ import { NAME_MAX, SENDER_TEXT_MAX, type CaseStore, type Sender } from './types'
 const ASKED_MS = 30 * 60 * 1000;
 /** How long the words of a message stay at hand for the turn that answers it. */
 const TYPED_MS = 10 * 60 * 1000;
-/** How many messages of a person are remembered as taken. */
+/** How many messages of a chat are remembered as taken. */
 const TAKEN_MAX = 50;
 const PRESS = /^fb:([\w-]{8}):([a-z]+)(?::(\w+))?$/;
 
@@ -67,6 +68,8 @@ export interface FeedbackChatOptions {
   served: (userId: number) => Promise<boolean>;
   limit: DailyLimit;
   delivery: Pick<FeedbackDelivery, 'deliver'>;
+  /** What a reader does with a sent case. */
+  readers: Pick<FeedbackReaders, 'press' | 'answer'>;
   clock: Clock;
   logger: Logger;
   background: (work: () => Promise<void>) => void;
@@ -76,7 +79,7 @@ export class FeedbackChat {
   private readonly drafts = new Map<number, Draft>();
   /** Who was asked to write the text, and when. */
   private readonly asked = new Map<number, number>();
-  /** The messages taken from a person that nothing in them marks as feedback. */
+  /** The messages taken in a chat that nothing in them marks as feedback. The id of a private chat is that of its person. */
   private readonly taken = new Map<number, readonly number[]>();
   /** The last messages of a person, for the turn that answers them. */
   private readonly typed = new Map<number, { id: number; from: User; text: string; at: number }[]>();
@@ -90,14 +93,18 @@ export class FeedbackChat {
     return async (ctx, next) => {
       const data = ctx.callbackQuery?.data;
       if (data?.startsWith('fb:') === true) return this.press(ctx, data);
+      if (data?.startsWith('fc:') === true) return this.options.readers.press(ctx, data);
       // An edit changes no case, and Rais keeps no words of one that turn up in it.
       if (ctx.editedMessage !== undefined) return belongingOf(ctx.editedMessage, ctx.me).as === 'none' ? next() : undefined;
       const { message } = ctx;
-      if (message === undefined || message.from === undefined || message.from.is_bot) return next();
-      if (message.chat.type === 'private') return this.inPrivate(ctx, message, message.from, next);
-      const belonging = belongingOf(message, ctx.me);
+      if (message === undefined) return next();
+      if (message.chat.type === 'private') return message.from === undefined || message.from.is_bot ? next() : this.inPrivate(ctx, message, message.from, next);
+      // Asked before who wrote it: an administrator who writes anonymously comes as a bot.
+      const belonging = belongingOf(message, ctx.me, { text: false, name: false, taken: this.taken.get(message.chat.id) ?? [] });
       if (belonging.as === 'none') return next();
-      if (belonging.as === 'command') await this.sendToPrivate(message);
+      this.take(message.chat.id, [message.message_id]);
+      if (belonging.as === 'answer') await this.options.readers.answer(message, belonging);
+      else if (belonging.as === 'command' && (message.from?.is_bot !== true || message.sender_chat !== undefined)) await this.sendToPrivate(message);
     };
   }
 
@@ -152,6 +159,12 @@ export class FeedbackChat {
     const expected = { text: now - (this.asked.get(id) ?? -Infinity) < ASKED_MS, name: now - (draft?.askedName ?? -Infinity) < ASKED_MS, taken: this.taken.get(id) ?? [] };
     const belonging = belongingOf(message, ctx.me, expected);
     switch (belonging.as) {
+      case 'answer':
+        this.take(id, [message.message_id]);
+        return this.options.readers.answer(message, belonging);
+      case 'to_card':
+        this.take(id, [message.message_id]);
+        return this.say(id, readerLines.useButtons);
       case 'reply':
         // An answer to this message belongs to feedback as well.
         this.take(id, [message.message_id]);
@@ -381,8 +394,8 @@ export class FeedbackChat {
       .catch((error: unknown) => this.failed('feedback_card_left', error));
   }
 
-  private take(person: number, ids: readonly number[]): void {
-    this.taken.set(person, [...(this.taken.get(person) ?? []), ...ids].slice(-TAKEN_MAX));
+  private take(chatId: number, ids: readonly number[]): void {
+    this.taken.set(chatId, [...(this.taken.get(chatId) ?? []), ...ids].slice(-TAKEN_MAX));
   }
 
   private keepWords(message: Message, from: User): void {

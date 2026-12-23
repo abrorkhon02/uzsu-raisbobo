@@ -1,8 +1,9 @@
 import { escapeHtml } from '../text';
 import type { CaseCountry, CaseKind, Route } from './routes';
-import { SENDER_TEXT_MAX } from './types';
+import { READER_TEXT_MAX, SENDER_TEXT_MAX, type AskedAction, type CaseStatus, type ReaderAction } from './types';
 
-// Every line a person reads about feedback. HTML where a card is built, plain elsewhere.
+// Every line a person reads about feedback. HTML where a card is built, plain elsewhere. `ownership.ts` knows the messages
+// of Rais about a case by these same lines.
 
 export const KIND_LABELS: Record<CaseKind, string> = {
   IDEA: '💡 Idea',
@@ -20,6 +21,52 @@ export const ROUTE_LABELS: Record<Route, string> = {
   star: 'the Star Chamber',
   global: 'UzSU Global',
   about_global: 'the readers of feedback about UzSU Global',
+};
+
+/** The buttons of a reader's card. */
+export const ACTION_LABELS: Record<ReaderAction, string> = {
+  SEEN: 'Seen',
+  IN_PROGRESS: 'In progress',
+  IMPLEMENTED: 'Done',
+  DECLINED: 'Declined',
+  REPLY: 'Reply',
+  NOTE: 'Note',
+};
+
+/** Where a case stands, with the reader who moved it there. */
+export const STATE_LINES: Record<CaseStatus, (reader: string) => string> = {
+  RECEIVED: () => 'Received',
+  SEEN: (reader) => `Seen by ${reader}`,
+  IN_PROGRESS: (reader) => `In progress, ${reader}`,
+  IMPLEMENTED: (reader) => `Done by ${reader}`,
+  DECLINED: (reader) => `Declined by ${reader}`,
+  WITHDRAWN: () => 'Withdrawn',
+};
+
+/** What a reader is asked after a press. The question is all that is kept of it: the answer is a reply to it. */
+export const QUESTIONS: Record<AskedAction, (reference: string) => string> = {
+  IMPLEMENTED: (reference) => `What was the result of case ${reference}?`,
+  DECLINED: (reference) => `Why is case ${reference} declined?`,
+  REPLY: (reference) => `What should the sender of case ${reference} read?`,
+  NOTE: (reference) => `Internal note on case ${reference}`,
+};
+
+/** The messages under a reader's card and to the operator that name a case. */
+export const caseLines = {
+  added: (reference: string): string => `The sender added to case ${reference}`,
+  withdrew: (reference: string): string => `The sender withdrew case ${reference}.`,
+  closed: (reference: string): string => `Case ${reference} is already closed.`,
+  cards: (reference: string): string => `Feedback case ${reference} for`,
+};
+
+/** The one-line answers of Rais to a reader that name no case. */
+export const readerLines = {
+  notAvailable: 'Not available',
+  useButtons: 'Use the buttons under the case.',
+  textOnly: 'Answer the question with text.',
+  tooLong: (length: number | string): string => `At most ${READER_TEXT_MAX} characters, please. This has ${length}. Answer the question again.`,
+  notSaved: 'Your answer was not saved. Answer the question again.',
+  anonymousAdmin: 'Turn off anonymous posting to answer.',
 };
 
 export const feedbackCopy = {
@@ -50,14 +97,20 @@ export const feedbackCopy = {
   reply: 'Replies to feedback do not reach anybody yet.',
   operator: 'A feedback case has no reader. Check the feedback settings.',
   uncertain: (reference: string, route: Route, count: number): string =>
-    `Feedback case ${reference} for ${ROUTE_LABELS[route]}: ${count} ${count === 1 ? 'card' : 'cards'} may not have arrived. Rais does not send ${count === 1 ? 'it' : 'them'} again.`,
+    `${caseLines.cards(reference)} ${ROUTE_LABELS[route]}: ${count} ${count === 1 ? 'card' : 'cards'} may not have arrived. Rais does not send ${count === 1 ? 'it' : 'them'} again.`,
   unreachable: (reference: string, route: Route, count: number): string =>
-    `Feedback case ${reference} for ${ROUTE_LABELS[route]}: ${count} ${count === 1 ? 'card' : 'cards'} cannot be delivered. Check that the reader has started the chat with Rais, or that the group and its topic are open to Rais.`,
+    `${caseLines.cards(reference)} ${ROUTE_LABELS[route]}: ${count} ${count === 1 ? 'card' : 'cards'} cannot be delivered. Check that the reader has started the chat with Rais, or that the group and its topic are open to Rais.`,
   nobody: 'nobody in particular',
   unknownPerson: 'a person whose account is not known',
   namedBySender: (name: string): string => `"${name}" (named by the sender)`,
   unnamedReader: 'a reader without a known name',
   anonymous: 'Anonymous',
+  alsoWith: (names: string): string => `Also with ${names}`,
+  addedOn: (date: string): string => `Added by the sender, ${date}`,
+  replyBy: (reader: string): string => `Reply by ${reader}`,
+  noteBy: (reader: string): string => `Internal note by ${reader}`,
+  leftOut: (count: number): string => (count === 1 ? '1 older entry is left out.' : `${count} older entries are left out.`),
+  movedOn: 'The case has moved on.',
   buttons: {
     kind: 'Kind',
     country: 'Country',

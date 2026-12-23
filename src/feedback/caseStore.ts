@@ -212,6 +212,7 @@ export class PrismaCaseStore implements CaseStore {
         .map((copy) => ({
           copy: toCopy(copy),
           case: shown,
+          readers: routing.readers,
           seq: row.eventSeq,
           refresh: copy.refreshPending,
           notices: copy.notices.map((notice) => ({ id: notice.id, event: shown.events.find((event) => event.id === notice.eventId)! })),

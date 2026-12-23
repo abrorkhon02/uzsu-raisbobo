@@ -9,6 +9,7 @@ import { DailyLimit } from './dailyLimit';
 import { FeedbackDelivery } from './delivery';
 import { membersFrom } from './members';
 import { named, registeredIds } from './people';
+import { FeedbackReaders } from './readers';
 import type { Circles } from './routes';
 import type { CaseStore } from './types';
 
@@ -41,7 +42,8 @@ export function feedbackService({ config, openStore, api, selfId, store, clock, 
     const [global, aboutGlobal] = await Promise.all([config.global, [...new Set(Object.values(config.aboutGlobal).flat())]].map((ids) => named(store, ids, telegramName)));
     return { global: global!, aboutGlobal: aboutGlobal! };
   };
-  const delivery = new FeedbackDelivery({ api, cases, names, logger, operatorId });
-  const chat = new FeedbackChat({ api, cases, circles, register: store, names, leaders, served, limit: new DailyLimit(clock), delivery, clock, logger, background });
+  const delivery = new FeedbackDelivery({ api, cases, names, clock, logger, operatorId });
+  const readers = new FeedbackReaders({ api, cases, circles, register: store, delivery, logger, background });
+  const chat = new FeedbackChat({ api, cases, circles, register: store, names, leaders, served, limit: new DailyLimit(clock), delivery, readers, clock, logger, background });
   return { chat, delivery };
 }
