@@ -756,6 +756,18 @@ describe('chat screen: sending', () => {
     expect(withClass(view(chat.state, CTX).msgs.nodes, 'fl').map(textIn)).toEqual(['Hello']);
   });
 
+  it('shows a question that was not sent once when the chat is loaded again and the server holds it without an answer', async () => {
+    const held = { id: 20, role: 'user', at: '2026-03-10T10:00:01.000Z', markdown: 'Hello', clientId: 'client-id-0001' };
+    const { api } = fakeApi({ history: [reply(200, { rows: HISTORY }), reply(200, { rows: [...HISTORY, held] })], send: [reply(500, null)] });
+    const { chat } = chatWith(api);
+    await chat.load();
+    await chat.send('Hello');
+
+    await chat.load();
+
+    expect(chat.state.rows.filter((row) => row.markdown === 'Hello').map((row) => row.id)).toEqual(['l-client-id-0001']);
+  });
+
   it('counts a send whose result added a Rais row as answered', async () => {
     const { chat } = await readyWith([reply(200, { question: { id: 20, at: '2026-03-10T10:00:01.000Z' }, answer: ANSWER })]);
 

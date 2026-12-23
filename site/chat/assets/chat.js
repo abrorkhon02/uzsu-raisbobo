@@ -306,10 +306,13 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     // A question that was not sent outlasts the read, unless its answer is in it.
     const settled = (item) => body.rows.some((row) => row.role === 'rais' && row.clientId === item.clientId);
     const failed = state.failed.some(settled) ? state.failed.filter((item) => !settled(item)) : state.failed;
-    const rows = placeUnsent(body.rows.filter(isRow).map(rowFrom), state.rows, failed);
+    // Stored without an answer, it stands here once, as the bubble that can be sent again.
+    const waits = (row) => row.role === 'user' && failed.some((item) => item.clientId === row.clientId && rowOf(item.localId) !== undefined);
+    const stored = body.rows.filter((row) => isRow(row) && !waits(row)).map(rowFrom);
+    const rows = placeUnsent(stored, state.rows, failed);
     const hasMore = body.rows.length >= PAGE_SIZE;
     mark = body.mark ?? null;
-    readAs = new Map(rows.map((row) => [row.id, row.markdown]));
+    readAs = new Map(stored.map((row) => [row.id, row.markdown]));
     noteLost(rows, hasMore);
     // The limit is set from every read, so a reload of a chat that was locked unlocks it once the day has a free request again.
     const limit = body.limit === true;
