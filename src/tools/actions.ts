@@ -898,9 +898,13 @@ export function asksWhichYes(payload: ActionPayload): boolean {
   return payload.kind === 'save_fact';
 }
 
-/** A waiting card as lines of text, whole, without the addresses behind its links and with that of an invite masked: its header first, a quote with its `> ` prefix. */
+/**
+ * A waiting card as lines of text for the Mini App, whole and without the addresses behind its links: its header first, a
+ * quote with its `> ` prefix. The `title` of a single action holds no e-mail address, as in its item, and that of an invite
+ * is masked; the card in Telegram keeps both.
+ */
 export function cardLines(payload: ActionPayload, today: string): string[] {
-  const { header, body } = cardSections(payload, 'pending', undefined, today);
+  const { header, body } = cardSections('title' in payload ? { ...payload, title: redactEmails(payload.title) } : payload, 'pending', undefined, today);
   const text = htmlToPlain(`${header}\n${body}`.replace(/<\/?a\b[^>]*>/g, ''));
   return (payload.kind === 'linear_invite' ? maskAddresses(text) : text).split('\n').filter((line) => line.trim() !== '');
 }

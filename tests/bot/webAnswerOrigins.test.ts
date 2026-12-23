@@ -17,6 +17,7 @@ const BUDGET = `The lamp budget is 40.\n\n${Array.from({ length: 10 }, (_, i) =>
 const CHAIR: AccessRegister = { ...register, globalRoles: [{ telegramId: AMINA, level: 'chairperson', team: 'leadership' }] };
 const FROM = { sourceChatIds: [MEMBERS] };
 const [QUESTION, ANSWER] = [TRIP_ROW, TRIP_ROW + 1];
+const REPLY = { messageId: ANSWER, quote: 'The lamp budget is 40.' };
 
 interface Row {
   id: number;
@@ -168,7 +169,6 @@ describe('Post to chat of an answer without a page', () => {
 });
 
 describe('a quote of an answer', () => {
-  const REPLY = { messageId: ANSWER, quote: 'The lamp budget is 40.' };
 
   async function quoted(shut: (s: Started) => void, conversation: string | null = TRIP, paged = false): Promise<{ heard: string; stored: ChatReplyRef | undefined }> {
     const s = await setup();
@@ -627,7 +627,8 @@ describe('a card drawn from a chat', () => {
     const s = await setup();
     await waiting(s);
     await checked(s);
-    s.h.tg.rateLimitNext('getChatMember', 5);
+    // The judge asks for the asker's rank first, then for the chat.
+    s.h.tg.rateLimitNext('getChatMember', 5, 2);
 
     const state = await checked(s);
 
@@ -728,7 +729,8 @@ describe('a card drawn from a chat', () => {
     await s.h.press(TG.amina, s.h.tg.latestShown(AMINA), '✅ Do it');
     await s.h.app.idle();
 
-    expect(s.h.linear.mutations).toMatchObject([{ method: 'createIssue', args: [{ title: 'Spend the 40 on lamps' }] }]);
+    // The second one is the note under the new task that says who asked for it.
+    expect(s.h.linear.mutations).toMatchObject([{ method: 'createIssue', args: [{ title: 'Spend the 40 on lamps' }] }, { method: 'addComment' }]);
   });
 
   describe('that the asker takes back', () => {
@@ -745,7 +747,7 @@ describe('a card drawn from a chat', () => {
       return s;
     }
     const lastCard = (s: Started): string => /<card>\n([^]*)\n<\/card>/.exec(s.h.model.requests.flatMap(({ messages }) => messages).flatMap(({ content }) => (typeof content === 'string' ? [] : content)).flatMap((block) => (block.type === 'text' && block.text.startsWith('The last card you sent') ? [block.text] : [])).at(-1)!)![1]!;
-    const replaced = (s: Started): unknown => s.h.model.toolResults(s.h.model.requests.length - 1).map((result) => (JSON.parse(String(result.content)) as { replaced?: unknown }).replaced);
+    const replaced = (s: Started): unknown => s.h.model.toolResults(s.h.model.requests.length - 1).map((result) => (JSON.parse(result.content as string) as { replaced?: unknown }).replaced);
     const WORDS = 'Add to the people register\n\nTimur Aliev\nName: Timur Aliev\nCountry: DE\nTeam: Events\nRole: Lampkeeper';
 
     it.each([
