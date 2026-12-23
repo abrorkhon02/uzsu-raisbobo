@@ -71,6 +71,7 @@ export async function changeNotes(store: Store, call: { name: 'remember'; input:
   const changes = (turn.notes ??= []);
   const { enabled, notes } = await store.notes.list(userId);
   if (!enabled) return { refused: NOTES_CLOSED };
+  turn.notesBefore ??= notes;
   if (call.name === 'forget_notes') {
     if (call.input.all === true && !asksToForgetAll(turn.askerText ?? '')) return { refused: ALL_NOT_ASKED };
     const ids = call.input.ids?.map((id) => noteOf(notes, id));
@@ -102,6 +103,14 @@ export async function changeNotes(store: Store, call: { name: 'remember'; input:
     case 'closed':
       return { refused: NOTE_TURN_REFUSAL };
   }
+}
+
+/** Undoes every change the turn made to the notes, for words that turned out to be meant for a feedback case. No line tells of them. */
+export async function takeBackNotes(store: Store, context: ToolContext): Promise<void> {
+  const { notes = [], notesBefore = [] } = context.turn ?? {};
+  if (notes.length === 0) return;
+  await store.notes.revert(askerOf(context), notes.map(({ id }) => id), notesBefore);
+  notes.length = 0;
 }
 
 /** The one note whose id begins as given. */

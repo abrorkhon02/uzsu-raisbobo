@@ -151,6 +151,9 @@ export const REMINDER_PROMPT = `Reminders: set_reminder with target "me" sends a
 /** Added to every tier's prompt: offering a missing feature to the developer as an idea. */
 export const IDEA_PROMPT = `Ideas: when the person asks you to do something no tool of yours does, errands included (book a train, order food, call someone), answer briefly that you cannot do it and call propose_idea once, with a neutral title and a summary in English that holds no personal data beyond what they wrote. The card asks the person whether to send it to the developer; write nothing about it after calling. Never call it for a request refused by policy (code, secrets, access you may not grant), for a question you can answer, or twice for one request.`;
 
+/** Added to every tier's prompt while feedback is on. */
+export const FEEDBACK_PROMPT = `Feedback: when the message you are answering gives feedback, proposes something for UzSU or complains about UzSU or its people, call propose_feedback alone, once, with no other tool and no text, and never judge or answer the content. When they only say that they want to give feedback, tell them to write /feedback in the private chat. Never push: after a card was offered, do not bring it up again. Never save feedback as a note, and never repeat it.`;
+
 /** In every tier's system prompt while the details form can be opened. */
 export const OWN_DETAILS_RULE = `Own details: never ask the person to type their own name, email or position in the chat.`;
 
@@ -265,14 +268,16 @@ export interface PromptFeatures {
   details?: boolean;
   /** The idea box is on. */
   ideas?: boolean;
+  /** Feedback is on. */
+  feedback?: boolean;
 }
 
 /**
  * The system blocks, with a 1 hour cache breakpoint on the last one. They hold what every answer needs; the rules of a
  * tool group travel with its tools (`groupRules`).
  */
-export function systemBlocks(knowledge: string | null, { notion = false, webSearch = false, details = false, ideas = false }: PromptFeatures = {}): Anthropic.TextBlockParam[] {
-  const parts = [SYSTEM_PROMPT, ...(notion ? [NOTION_PROMPT] : []), MEMORY_PROMPT, NOTES_RULE, HISTORY_RULE, SUMMARY_RULE, POST_RULE, FILE_PROMPT, ...(details ? [OWN_DETAILS_RULE] : []), ...(ideas ? [IDEA_PROMPT] : []), ...(webSearch ? [WEB_SEARCH_PROMPT] : [])];
+export function systemBlocks(knowledge: string | null, { notion = false, webSearch = false, details = false, ideas = false, feedback = false }: PromptFeatures = {}): Anthropic.TextBlockParam[] {
+  const parts = [SYSTEM_PROMPT, ...(notion ? [NOTION_PROMPT] : []), MEMORY_PROMPT, NOTES_RULE, HISTORY_RULE, SUMMARY_RULE, POST_RULE, FILE_PROMPT, ...(details ? [OWN_DETAILS_RULE] : []), ...(ideas ? [IDEA_PROMPT] : []), ...(feedback ? [FEEDBACK_PROMPT] : []), ...(webSearch ? [WEB_SEARCH_PROMPT] : [])];
   return withKnowledge(parts.join('\n\n'), knowledge);
 }
 
@@ -281,8 +286,8 @@ export function systemBlocks(knowledge: string | null, { notion = false, webSear
  * when offered, and the member fact sheet (config/knowledge.members.md), never
  * the exec one.
  */
-export function memberSystemBlocks(memberKnowledge: string | null, { notion = false, webSearch = false, details = false, ideas = false }: PromptFeatures = {}): Anthropic.TextBlockParam[] {
-  const parts = [MEMBER_PROMPT, ...(notion ? [MEMBER_NOTION_PROMPT] : []), MEMBER_MEMORY_PROMPT, NOTES_RULE, HISTORY_RULE, SUMMARY_RULE, POST_RULE, FILE_PROMPT, ...(details ? [OWN_DETAILS_RULE] : []), ...(ideas ? [IDEA_PROMPT] : []), ...(webSearch ? [WEB_SEARCH_PROMPT] : [])];
+export function memberSystemBlocks(memberKnowledge: string | null, { notion = false, webSearch = false, details = false, ideas = false, feedback = false }: PromptFeatures = {}): Anthropic.TextBlockParam[] {
+  const parts = [MEMBER_PROMPT, ...(notion ? [MEMBER_NOTION_PROMPT] : []), MEMBER_MEMORY_PROMPT, NOTES_RULE, HISTORY_RULE, SUMMARY_RULE, POST_RULE, FILE_PROMPT, ...(details ? [OWN_DETAILS_RULE] : []), ...(ideas ? [IDEA_PROMPT] : []), ...(feedback ? [FEEDBACK_PROMPT] : []), ...(webSearch ? [WEB_SEARCH_PROMPT] : [])];
   return withKnowledge(parts.join('\n\n'), memberKnowledge);
 }
 
@@ -292,8 +297,8 @@ export function memberSystemBlocks(memberKnowledge: string | null, { notion = fa
  * officer not linked to Linear gets the unlinked prompt, without the Linear
  * rule.
  */
-export function officerSystemBlocks(memberKnowledge: string | null, { notion = false, linked = true, details = false, ideas = false }: Omit<PromptFeatures, 'webSearch'> & { linked?: boolean } = {}): Anthropic.TextBlockParam[] {
-  const parts = [linked ? OFFICER_PROMPT : OFFICER_UNLINKED_PROMPT, ...(notion ? [MEMBER_NOTION_PROMPT] : []), ...(linked ? [OFFICER_LINEAR_PROMPT] : []), MEMBER_MEMORY_PROMPT, NOTES_RULE, HISTORY_RULE, SUMMARY_RULE, POST_RULE, FILE_PROMPT, ...(details ? [OWN_DETAILS_RULE] : []), ...(ideas ? [IDEA_PROMPT] : [])];
+export function officerSystemBlocks(memberKnowledge: string | null, { notion = false, linked = true, details = false, ideas = false, feedback = false }: Omit<PromptFeatures, 'webSearch'> & { linked?: boolean } = {}): Anthropic.TextBlockParam[] {
+  const parts = [linked ? OFFICER_PROMPT : OFFICER_UNLINKED_PROMPT, ...(notion ? [MEMBER_NOTION_PROMPT] : []), ...(linked ? [OFFICER_LINEAR_PROMPT] : []), MEMBER_MEMORY_PROMPT, NOTES_RULE, HISTORY_RULE, SUMMARY_RULE, POST_RULE, FILE_PROMPT, ...(details ? [OWN_DETAILS_RULE] : []), ...(ideas ? [IDEA_PROMPT] : []), ...(feedback ? [FEEDBACK_PROMPT] : [])];
   return withKnowledge(parts.join('\n\n'), memberKnowledge);
 }
 

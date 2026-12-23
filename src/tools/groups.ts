@@ -36,6 +36,8 @@ export const TOOL_PLACES: Readonly<Record<ToolName, Place>> = {
   get_issue: 'always',
   // No word of a question tells that no tool does what is asked, so the offer to the developer never waits in a group.
   propose_idea: 'always',
+  // A complaint comes in any words.
+  propose_feedback: 'always',
   // Something worth a note is said in passing, in any words.
   remember: 'always',
   forget_notes: 'always',

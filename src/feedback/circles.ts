@@ -33,6 +33,8 @@ const feedbackSchema = z
     aboutGlobal: z.strictObject({ DE: people.default([]), UK: people.default([]), Global: people.default([]) }).default({ DE: [], UK: [], Global: [] }),
     /** People feedback about whom goes to UzSU Global only. */
     globalOnlyAbout: people.default([]),
+    /** The bots other than Rais that may be in these groups. Telegram counts them among the members. */
+    bots: people.default([]),
     starChamber: z.strictObject({ chatId, topicId: topicId.optional() }),
     countries: z.strictObject({ DE: country, UK: country }),
   })

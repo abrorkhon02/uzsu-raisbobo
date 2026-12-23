@@ -1,4 +1,5 @@
 import { Writable } from 'node:stream';
+import type { FeedbackOptions } from '../../src/feedback/service';
 import { PrismaClient } from '@prisma/client';
 import { BotError } from 'grammy';
 import type { Update } from 'grammy/types';
@@ -221,6 +222,8 @@ export interface HarnessOptions {
   calendar?: CalendarOptions;
   /** Turns the code questions on, with a fake GitHub reader. */
   code?: { source: CodeSource; repos: readonly string[] };
+  /** Turns feedback on. */
+  feedback?: FeedbackOptions;
   /** The idea inbox owner; defaults to Amina. null turns the inbox off: no propose_idea tool, no /ideas. */
   ideasOwner?: number | null;
   /** Turns the answer pages on: the public host and the Mini App short name. */
@@ -296,6 +299,7 @@ export async function createHarness(options: HarnessOptions = {}): Promise<Harne
     ...(options.mailboxes ? { mailboxes: options.mailboxes } : {}),
     ...(options.mailClientFor ? { mailClientFor: options.mailClientFor } : {}),
     ...(options.door ? { door: options.door } : {}),
+    ...(options.feedback ? { feedback: options.feedback } : {}),
     ...(options.register ? { register: options.register } : {}),
     ...(options.calendar ? { calendar: options.calendar } : {}),
     ...(options.code ? { code: options.code } : {}),

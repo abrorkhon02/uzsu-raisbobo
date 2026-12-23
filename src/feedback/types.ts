@@ -161,6 +161,10 @@ export interface CaseStore {
    * case gets no new card; those that were sent are still brought up to date.
    */
   deliveriesOf(caseId: string): Promise<Deliveries>;
+  /** Takes the first card of a copy for sending; false when it is taken, sent or gone. A card whose sending has no known end stays claimed for good. */
+  claim(copyId: string): Promise<boolean>;
+  /** Gives a claim back: the card was surely not sent. */
+  unclaim(copyId: string): Promise<void>;
   /** The card was sent, or brought up to date, with the case as it was at `seq`. */
   delivered(copyId: string, messageId: number, seq: number): Promise<void>;
   noticeDelivered(noticeId: string): Promise<void>;

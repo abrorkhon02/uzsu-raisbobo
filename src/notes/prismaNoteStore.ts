@@ -85,6 +85,28 @@ export class PrismaNoteStore implements NoteStore {
     return this.locked(userId, async (tx) => takeBack(tx, userId, change, now));
   }
 
+  async revert(userId: number, changes: readonly string[], before: readonly Note[]): Promise<void> {
+    await this.locked(userId, async (tx) => {
+      const rows = await tx.memoryChange.findMany({ where: { id: { in: [...changes] }, userId: BigInt(userId) }, orderBy: { version: 'asc' } });
+      for (const id of new Set(rows.map((row) => row.noteId))) {
+        const own = rows.filter((row) => row.noteId === id);
+        const last = own.at(-1)!;
+        const now = await tx.memoryNote.findUnique({ where: { id }, select: { version: true } });
+        // What the person asked to forget stays forgotten.
+        if (last.verb === 'forgot' || now?.version !== last.version) continue;
+        // A later change of the turn has cleared what the first one would put back.
+        const kept = before.find((note) => note.id === id);
+        const old = previousIn(own[0]!) ?? (kept === undefined ? null : { text: kept.text, conversationId: kept.source?.conversation ?? null, at: kept.at.toISOString() });
+        if (old === null) {
+          await remove(tx, id);
+          continue;
+        }
+        await tx.memoryNote.update({ where: { id }, data: { text: old.text, conversationId: old.conversationId, version: last.version + 1, notedAt: new Date(old.at) } });
+      }
+      await tx.memoryChange.deleteMany({ where: { id: { in: rows.map((row) => row.id) } } });
+    });
+  }
+
   async undoForgotten(userId: number, changes: readonly string[], now: Date): Promise<{ state: 'undone'; count: number } | { state: 'gone' | 'full' }> {
     try {
       const count = await this.locked(userId, async (tx) => {

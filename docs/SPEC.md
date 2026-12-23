@@ -784,6 +784,8 @@ Rais keeps short notes of lasting things a person says about themselves, how the
 
 **Off and clear.** With memory off nothing is used or noted, while the notes can still be read, edited and deleted. "Delete all" removes every note and has no undo.
 
+**Feedback.** A turn that ends with the feedback card leaves no change to the notes ("Feedback" below).
+
 **Storage.** `memory_notes`, `memory_changes` and `memory_settings`. The text of a forgotten note is cleared once it can no longer be brought back. Logs hold ids and counts only.
 
 **Calls of the app.** Each is `POST /api/chat/<action>` and acts for the person of the verified `initData`, at most 60 changes in ten minutes.
@@ -813,7 +815,19 @@ Rais keeps short notes of lasting things a person says about themselves, how the
 
 ## Feedback
 
-Feedback goes through Rais (D-111). So far the tables, the routing rules, the settings file and the store exist, in `src/feedback/`. No command, card, form or start-up code uses them yet, and the Feedback Toaster keeps running until its open cases are closed.
+Feedback goes through Rais (D-111), in `src/feedback/`. It is on while `config/feedback.json` exists. A person can send a case in the private chat, and its readers get its card. Still open are the form, everything a reader or sender does with a sent case (status, replies, details, withdrawal, reading with the key) and the move from the Feedback Toaster, which keeps running until its open cases are closed. A reply to a card, or a card passed on to Rais, is answered with a line that says it reaches nobody yet.
+
+**Giving feedback.** Two ways lead to the draft card, both in the private chat with Rais.
+- `/feedback` with the text behind it, or alone; then the next message within 30 minutes is the text. It is open to everybody who writes to Rais, also to people he does not serve. In a group it is answered with the way to the private chat.
+- The model calls `propose_feedback` when a message itself is feedback, an idea for UzSU or a complaint. It names the kind, the country and the persons. The text is what the person typed in the messages of that turn, never the model's words. The card ends the turn, and the model offers it to a person once on a Berlin day.
+
+**The draft card.** It shows kind, country, whom the case concerns, "Seen by" and the text. The kind, the country, a person, "Anonymous" and "UzSU Global only" are changed with buttons, and "Send" stands there only while the case has a reader. A name that fits several register entries is asked about, with at most six to choose from. One that fits none can be kept as written and then counts as a person without a known Telegram id. The draft lives in memory only, so a restart closes the card.
+
+**Who sees names of the register.** Only a person Rais serves, asked of Telegram at the moment of each look; a check that fails counts as no. Anybody else is asked nothing about a name: it is kept as written without a look into the register, so the reply is the same whether the register holds it or not, and only UzSU Global reads the case. In place of the readers' names that person's card says which group reads it, such as "the Star Chamber".
+
+**What Rais keeps of the words.** What `/feedback` takes never reaches chat memory or the model. When the model proposes the card, the messages it answers have been read by the model already; they are deleted from chat memory, and every change the turn made to the person's memory notes is taken back, with no line about it and no text of the turn left in `memory_notes` or `memory_changes`. A note the person asked to forget in that turn stays forgotten. If that fails there is no card, and the person is told to write `/feedback`.
+
+**Delivery.** The cards go out right after "Send", and a tick each minute sends what is still owed. The readers are worked out anew before each card. A card is claimed before it is sent. One that Telegram refused is given back and tried again at the next tick. One whose sending has no known end (an error 5xx, a timeout) stays claimed and is never sent again, so nobody gets a case twice; the operator, who is the `owner` of the access register, is told once, with the reference, the readers' group and the number of cards, without text or names. When the case is about the operator, it is only logged. A process that stops in the middle of a sending leaves such a card too, and nobody is told of that one.
 
 **A case.** Kind (`IDEA`, `FEEDBACK`, `PERSON`, `COMPLIANCE`), country (DE, UK, Global), a text of at most 1200 characters, the persons it is about, "UzSU Global only" or not, named or anonymous. Its reference is `UZ-` and four random characters. One person sends at most 5 cases on a Berlin day.
 
@@ -834,10 +848,10 @@ Then, always:
 - The sender is shown the readers and the case goes to nobody else. If somebody not shown would read it at the sending, nothing is stored and the sender is shown the new readers (`readers_changed`). Fewer readers than shown are fine.
 - The readers are worked out anew for every card, update and action, from members at most 60 seconds old. The table applies to a case when it is sent, and its route is kept for life. Later changes of the settings or of the groups can narrow the audience, never bring in a reader whom the route would not give. The current members of its groups read it, and UzSU Global stays the fallback of every route but `about_global`.
 - Two changes would widen a stored case by the table and do not. When a person concerned becomes UzSU Global, only those of `aboutGlobal` for its country stay who are readers under the stored route. When the confidential readers of a country are taken out of the settings, a case about nobody in particular goes to UzSU Global only, not to the Star Chamber.
-- A stored case can lose its last reader that way. The store then answers `no_reader` when asked what the case is owed, which is not the same as nothing owed: whatever is owed waits, and stage 2 logs it and tells the operator.
+- A stored case can lose its last reader that way. The store then answers `no_reader` when asked what the case is owed, which is not the same as nothing owed: whatever is owed waits, and it is logged and the operator is told, once until the next start.
 - A person who may not read a case gets the same answer as for one that does not exist.
 
-**The settings.** `config/feedback.json`, server-only; `config/feedback.example.json` shows the format. Without the file feedback is off. A wrong file is refused by the name of the field, never with an id. Every chat may be listed once, so a confidential topic is never inside a leadership group. The source of the members must fail when it cannot be sure that nobody is missing.
+**The settings.** `config/feedback.json`, server-only; `config/feedback.example.json` shows the format. Without the file feedback is off. A wrong file is refused by the name of the field, never with an id. Every chat may be listed once, so a confidential topic is never inside a leadership group. A bot cannot list the members of a group, so Rais asks Telegram about each person of the register and of the settings and holds the answers against Telegram's member count. `bots` names the bots other than Rais that may be in these groups, since Telegram counts them too. When the numbers do not add up the members count as not readable.
 
 **Life of a case.** `RECEIVED`, `SEEN`, `IN_PROGRESS`, then `IMPLEMENTED` with a result or `DECLINED` with a reason. Readers move it forward only and may skip steps. The sender may withdraw it while it is open (`WITHDRAWN`) and add up to 10 details on a Berlin day. A withdrawn case gets no new card; the cards that were sent are brought up to date and say so. A closed case stays closed. Readers write public replies and internal notes, at most 800 characters, also after the closing. The sender sees results, reasons and replies, never a note and never who wrote. Of two actions at once one wins.
 
@@ -850,9 +864,9 @@ Then, always:
 - A sender who names themselves as the person concerned, or who is also one of the readers, is stored as that, like anybody else would be. Nothing marks them as the sender.
 - A card that was posted in a group before a person concerned joined stays there. It gets no more updates.
 
-**Retention.** A case is deleted 12 months after it was closed, with its sender, persons concerned, events, copies and notices. An open case stays.
+**Retention.** A case is deleted 12 months after it was closed, with its sender, persons concerned, events, copies and notices. An open case stays. No case can be closed yet, and the bot does not run this deletion yet.
 
-**Logs.** Event names, kinds, routes, counts and error codes only. An error of the store carries the code of the database and never its message, which can quote a whole row.
+**Logs.** Event names, kinds, routes, counts and error codes only, never a user, chat or update id. An error of the store carries the code of the database and never its message, which can quote a whole row.
 
 **Storage.** `feedback_cases` (with the Telegram ids of the persons concerned, whether one is not known, and their common country; no name), `feedback_senders`, `feedback_events`, `feedback_copies` and `feedback_notices`.
 
@@ -2233,6 +2247,7 @@ with `defer_loading`, so they stay outside the cached prefix until a `tool_refer
   there. Words that take something back also load the group of the newest card, waiting or not.
 - `propose_idea` and its rule stand in every request while the idea box is on: a question no tool answers names no
   group, and in the comparison with the real model Rais did not load one for it.
+- `propose_feedback` and its rule stand in every request while feedback is on: a complaint comes in any words.
 - The system prompt, the ten tools and `load_tools` are the same for everybody of a tier. Mail depends on the
   person, so its line goes into their own message.
 - The cost guard counts a deferred tool only once a message of the request references it.

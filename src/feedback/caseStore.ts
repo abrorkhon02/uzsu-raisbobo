@@ -165,7 +165,7 @@ export class PrismaCaseStore implements CaseStore {
   }
 
   async casesToDeliver(): Promise<string[]> {
-    const owed = { OR: [{ deliveryPending: true }, { refreshPending: true }, { notices: { some: { deliveryPending: true } } }] };
+    const owed = { OR: [{ deliveryPending: true, claimed: false }, { refreshPending: true }, { notices: { some: { deliveryPending: true } } }] };
     const rows = await this.transaction((tx) => tx.feedbackCase.findMany({ where: { OR: [{ deliveryPending: true }, { copies: { some: owed } }] }, select: { id: true } }));
     return rows.map((row) => row.id);
   }
@@ -184,7 +184,7 @@ export class PrismaCaseStore implements CaseStore {
       const routing = routingOf(row, circles);
       if (routing.state === 'no_reader') return routing;
       const read = () => tx.feedbackCopy.findMany({ where: { caseId }, include: { notices: { where: { deliveryPending: true }, orderBy: { event: { seq: 'asc' } } } }, orderBy: { id: 'asc' } });
-      const isOwed = (copy: Awaited<ReturnType<typeof read>>[number]): boolean => copy.deliveryPending || copy.refreshPending || copy.notices.length > 0;
+      const isOwed = (copy: Awaited<ReturnType<typeof read>>[number]): boolean => (copy.deliveryPending && !copy.claimed) || copy.refreshPending || copy.notices.length > 0;
       if (!withdrawn && (row.deliveryPending || (await read()).some(isOwed))) {
         await tx.feedbackCopy.createMany({
           data: [
@@ -217,12 +217,21 @@ export class PrismaCaseStore implements CaseStore {
     });
   }
 
+  async claim(copyId: string): Promise<boolean> {
+    const { count } = await this.transaction((tx) => tx.feedbackCopy.updateMany({ where: { id: copyId, claimed: false, messageId: null }, data: { claimed: true } }));
+    return count > 0;
+  }
+
+  async unclaim(copyId: string): Promise<void> {
+    await this.transaction((tx) => tx.feedbackCopy.updateMany({ where: { id: copyId, messageId: null }, data: { claimed: false } }));
+  }
+
   async delivered(copyId: string, messageId: number, seq: number): Promise<void> {
     await this.transaction(async (tx) => {
       const copy = await tx.feedbackCopy.findUnique({ where: { id: copyId }, select: { caseId: true } });
       const row = copy === null ? null : await locked(tx, Prisma.sql`"id" = ${copy.caseId}::uuid`);
       if (row === null) return;
-      await tx.feedbackCopy.update({ where: { id: copyId }, data: { deliveryPending: false, messageId, refreshPending: row.eventSeq > seq } });
+      await tx.feedbackCopy.update({ where: { id: copyId }, data: { deliveryPending: false, claimed: true, messageId, refreshPending: row.eventSeq > seq } });
       // What the sender did while the first card was on its way is told under it.
       const missed = row.events.filter((event) => event.seq > seq && SENDER_EVENTS.includes(event.kind));
       await tx.feedbackNotice.createMany({ data: missed.map((event) => ({ id: randomUUID(), copyId, eventId: event.id })), skipDuplicates: true });

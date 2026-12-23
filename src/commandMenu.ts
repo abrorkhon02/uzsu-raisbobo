@@ -1,5 +1,6 @@
 import type { Api } from 'grammy';
 import { chatNotFound } from './access';
+import { feedbackCopy } from './feedback/copy';
 import { logError, type Logger } from './logger';
 import { syncMenu, type Menu } from './reminders/profile';
 
@@ -9,6 +10,7 @@ export const memberMenu: Menu = [
   { command: 'whatsnew', description: 'What is new in Rais' },
 ];
 
+const feedbackEntry = { command: 'feedback', description: feedbackCopy.command };
 const calendarEntry = { command: 'calendar', description: 'Rais Google account' };
 const ideasEntry = { command: 'ideas', description: 'Ideas sent to the developer' };
 const devEntry = { command: 'dev', description: 'Send to the development session' };
@@ -17,7 +19,7 @@ const devEntry = { command: 'dev', description: 'Send to the development session
 export const groupMenu: Menu = [{ command: 'whatsnew', description: 'What is new in Rais' }];
 
 /** The menu of a private chat with an exec; /brief is listed for the brief recipients only, /tasks only when reminders are configured. */
-export function execMenu(withBrief: boolean, withTasks: boolean, withCalendar = false, withIdeas = false): Menu {
+export function execMenu(withBrief: boolean, withTasks: boolean, withCalendar = false, withIdeas = false, withFeedback = false): Menu {
   return [
     { command: 'start', description: 'Meet RaisBobo' },
     { command: 'deep', description: 'Think harder, slower' },
@@ -25,6 +27,7 @@ export function execMenu(withBrief: boolean, withTasks: boolean, withCalendar = 
     ...(withTasks ? [{ command: 'tasks', description: 'Your open tasks' }] : []),
     ...(withCalendar ? [calendarEntry] : []),
     ...(withIdeas ? [ideasEntry, devEntry] : []),
+    ...(withFeedback ? [feedbackEntry] : []),
     { command: 'whatsnew', description: 'What is new in Rais' },
     { command: 'help', description: 'What I can do' },
   ];
@@ -40,11 +43,12 @@ export function execMenu(withBrief: boolean, withTasks: boolean, withCalendar = 
 export async function syncPrivateMenus(
   api: Pick<Api, 'getMyCommands' | 'setMyCommands'>,
   logger: Logger,
-  people: { exec: readonly number[]; brief: readonly number[]; reminders: boolean; calendarAdmin?: number; ideasOwner?: number },
+  people: { exec: readonly number[]; brief: readonly number[]; reminders: boolean; calendarAdmin?: number; ideasOwner?: number; feedback?: boolean },
 ): Promise<boolean> {
   let written = false;
+  const everyone = people.feedback === true ? [...memberMenu, feedbackEntry] : memberMenu;
   try {
-    written = await syncMenu(api, { type: 'all_private_chats' }, memberMenu);
+    written = await syncMenu(api, { type: 'all_private_chats' }, everyone);
   } catch (error) {
     logError(logger, error, 'command_menu_failed');
   }
@@ -55,7 +59,7 @@ export async function syncPrivateMenus(
   }
   for (const id of people.exec) {
     try {
-      if (await syncMenu(api, { type: 'chat', chat_id: id }, execMenu(people.brief.includes(id), people.reminders, people.calendarAdmin === id, people.ideasOwner === id))) written = true;
+      if (await syncMenu(api, { type: 'chat', chat_id: id }, execMenu(people.brief.includes(id), people.reminders, people.calendarAdmin === id, people.ideasOwner === id, people.feedback))) written = true;
     } catch (error) {
       // An exec who never opened a private chat with the bot has no chat yet: expected, not a failure.
       if (chatNotFound(error)) logger.info({ event: 'command_menu_skipped', reason: 'no_private_chat' }, 'command menu skipped');
@@ -66,7 +70,7 @@ export async function syncPrivateMenus(
   const admin = people.calendarAdmin;
   if (admin !== undefined && !people.exec.includes(admin)) {
     try {
-      if (await syncMenu(api, { type: 'chat', chat_id: admin }, [...memberMenu, calendarEntry])) written = true;
+      if (await syncMenu(api, { type: 'chat', chat_id: admin }, [...everyone, calendarEntry])) written = true;
     } catch (error) {
       if (chatNotFound(error)) logger.info({ event: 'command_menu_skipped', reason: 'no_private_chat' }, 'command menu skipped');
       else logError(logger, error, 'command_menu_failed');

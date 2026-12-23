@@ -63,7 +63,7 @@ const GROUP_TITLES: Record<GuideTier, Record<GuideGroup, string>> = {
 };
 
 /** The guide is built without the idea inbox and the details form: their tools have no line. open_chat_file and Rais's notes about the person have none either: the introduction is full. */
-export const GUIDE_LINES: Record<Exclude<ToolName, 'propose_idea' | 'open_my_details' | 'list_missing_details' | 'open_chat_file' | 'remember' | 'forget_notes'>, GuideLine> = {
+export const GUIDE_LINES: Record<Exclude<ToolName, 'propose_idea' | 'propose_feedback' | 'open_my_details' | 'list_missing_details' | 'open_chat_file' | 'remember' | 'forget_notes'>, GuideLine> = {
   list_issues: { group: 'linear', ability: 'Tasks and deadlines for you, a person or a team', example: 'What is due this week for me?' },
   get_issue: { group: 'linear', ability: 'One issue in full', example: 'What is the status of OPS-12?' },
   list_teams: { group: 'linear', ability: 'The Linear teams', example: 'Which teams do we have?' },
@@ -152,7 +152,7 @@ export function guideLines(tier: GuideTier, config: GuideConfig): GuideLine[] {
   const lines: GuideLine[] = [];
   for (const name of offeredToolNames(tier, config)) {
     // The model calls it unprompted; the introduction does not list it.
-    if (name === 'propose_idea' || name === 'open_my_details' || name === 'list_missing_details') continue;
+    if (name === 'propose_idea' || name === 'propose_feedback' || name === 'open_my_details' || name === 'list_missing_details') continue;
     // The introduction is at the length of one message.
     if (name === 'open_chat_file') continue;
     if (name === 'search_knowledge' && !config.notion) {
