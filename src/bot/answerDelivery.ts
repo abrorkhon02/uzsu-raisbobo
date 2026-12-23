@@ -13,8 +13,8 @@ import { summaryEvidence } from '../summaries/summaryAccess';
 import { splitMessage, TELEGRAM_MAX_TEXT, truncate, type Sleep } from '../text';
 import { MAX_RETRY_ATTEMPTS, MAX_RETRY_DELAY_SECONDS, withoutRetry } from './rateLimitRetry';
 
-/** One person in their private chat with the bot, answered at `rank`. `sourceChats`: chats whose files the answer was drawn from, which the person must be able to read. */
-export type PrivateAudience = { kind: 'private'; userId: number; rank: AnswerRank; sourceChats?: readonly number[] };
+/** One person in their private chat with the bot, answered at `rank`. `sourceChats`: chats whose files the answer was drawn from, which the person must be able to read. `originChatId`: the group the answer is bound to, which they must be in. */
+export type PrivateAudience = { kind: 'private'; userId: number; rank: AnswerRank; sourceChats?: readonly number[]; originChatId?: number };
 /**
  * The chat a Telegram turn came from, answered at the rank the turn was admitted under; the asker must still be admitted
  * there at that rank or higher.
@@ -282,8 +282,12 @@ export class AnswerDelivery {
     const holds = (kind: keyof typeof TIER_RANK): boolean => TIER_RANK[kind] >= TIER_RANK[audience.rank];
     switch (audience.kind) {
       case 'private': {
-        const [proven, readable] = await Promise.all([access.provesRank(audience.userId, audience.rank, lookups), this.sourcesReadable(audience.userId, audience)]);
-        return () => proven && readable;
+        const [proven, readable, inOrigin] = await Promise.all([
+          access.provesRank(audience.userId, audience.rank, lookups),
+          this.sourcesReadable(audience.userId, audience),
+          inOriginGroup(access, audience.userId, audience.originChatId, { lookups }),
+        ]);
+        return () => proven && readable && inOrigin;
       }
       case 'origin':
         return this.standing(audience.askerId, audience.chatId, audience.rank, lookups);

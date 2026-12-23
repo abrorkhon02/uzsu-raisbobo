@@ -1,5 +1,6 @@
 import { higherRank, TIER_RANK } from '../access';
 import { endTurn, leftBehind, type Question, type MemberQuestion, type Reply } from '../assistant';
+import { rankReaches } from '../access';
 import { afterChange } from '../copy';
 import { CODE_WITHHELD_NOTICE, withholdAnswer } from '../code/agent';
 import { parseAnswer, wholeText, type AnswerTier } from '../format/answer';
@@ -8,13 +9,13 @@ import { placedMarks } from '../format/citations';
 import { chosenSources, shownSources, storedSources, type ShownSources } from '../format/sources';
 import { filterMarkdownLinks, unaskedPolicy, withBotUsername, type LinkPolicy } from '../format/links';
 import { errorSummary, logError } from '../logger';
-import { indentLaterLines } from '../memory/chatMemory';
+import { indentLaterLines, messageOrigins } from '../memory/chatMemory';
 import { RECENT_MAX_CHARS, RECENT_MESSAGES } from '../memory/constants';
 import { FILE_QUESTION, fitTexts } from '../model/files';
 import { pageExpired } from '../pages/answerPages';
-import { newDecision, openAnswerPage, originGroupOf, type Decision } from '../pages/pageAccess';
+import { drawnFromChats, joinOrigins, newDecision, openAnswerPage, originGroupOf, originsJudge, type BoundTo, type Decision } from '../pages/pageAccess';
 import type { Person } from '../people';
-import type { AnswerRank, ChatMessageRecord, ChatReplyRef, ConversationId, MemberRequestOutcome, NewConversation, PageOrigin, PageTier, StoredSource } from '../store/types';
+import type { AnswerPage, AnswerRank, ChatMessageRecord, ChatReplyRef, ConversationId, MemberRequestOutcome, NewConversation, PageOrigin, PageTier, StoredSource } from '../store/types';
 import { closePings, newTurnPings, type TurnFacts } from '../tools/runner';
 import { attachUpload, cutNotes, leftOutLine, pagesRefusal, uploadMarker, uploadNotes, VOICE_MARKER, type FileRefusal, type UploadedFile } from './attachments';
 import { keepAnswer, type KeepInput, type KeepSummary, type KeptAnswer } from './keepAnswer';
@@ -110,6 +111,39 @@ export async function openFollowUp(deps: Pick<FollowUpDeps, 'access' | 'store' |
   };
 }
 
+/** What an answer a question quotes is bound to, while it is open to the person: the new answer is bound to the same. */
+export type QuotedAnswer = BoundTo & { /** Read fresh, before the new answer is kept or given again. */ stillOpen: () => Promise<boolean> };
+
+/**
+ * Judges the answer a question quotes, no chat summary, by its row and its page, whichever is there: undefined when it was
+ * drawn from no other chat and needs no judging, else what the new answer takes on, or why its text may not be used.
+ */
+export async function openQuoted(deps: Pick<FollowUpDeps, 'access' | 'memory'>, userId: number, quoted: { row: ChatMessageRecord | null; page: AnswerPage | null }, decision = newDecision(deps)): Promise<QuotedAnswer | Shut | undefined> {
+  const { row, page } = quoted;
+  const drawn = [
+    ...(row === null ? [] : [messageOrigins(row)]),
+    ...(page === null ? [] : [{ rank: page.requiredTier, sourceChatIds: page.sourceChatIds, originChatId: originGroupOf(page) }]),
+  ].filter(drawnFromChats);
+  if (drawn.length === 0) return undefined;
+  const judge = originsJudge(() => decision, userId);
+  const [tier, ...verdicts] = await Promise.all([decision.access.provenTier(userId, { fresh: true }), ...drawn.map(judge)]);
+  if (verdicts.includes('closed') || (tier !== null && !drawn.every(({ rank }) => rankReaches(tier.kind, rank ?? 'member')))) return 'closed';
+  if (tier === null || verdicts.includes('unknown')) return 'unknown';
+  // The row of a summary whose page is gone holds a neutral line: nothing of the chats is in it to take on.
+  if (drawn.some((origins) => 'kind' in origins)) return undefined;
+  return { ...joinOrigins(...drawn), stillOpen: async () => typeof (await openQuoted(deps, userId, quoted)) === 'object' };
+}
+
+/**
+ * Whether one answer can be bound to both the answer its question follows and the one it quotes: a row and a page name one
+ * group, and what is drawn from a summary names no chat but those of the summary.
+ */
+export function bindsWith(quoted: BoundTo, followed: PageOrigin | undefined): boolean {
+  if (followed === undefined) return true;
+  const oneGroup = quoted.originChatId === undefined || followed.originChatId === undefined || quoted.originChatId === followed.originChatId;
+  return oneGroup && (followed.kind !== 'summary' || drawnFrom(quoted, followed));
+}
+
 /** What a conversation starts as; its id, its person and its date come with its first question. */
 export type ConversationStart = Omit<NewConversation, 'id' | 'userId' | 'createdAt'>;
 
@@ -135,6 +169,8 @@ export interface AnswerTurnInput {
   thread?: true;
   /** The message this web chat question replies to, already validated by the caller; the quote reaches the model as data only. */
   reply?: ChatReplyRef;
+  /** What the answer that `reply` quotes is bound to, already checked by the caller; absent when it was drawn from no other chat. */
+  quoted?: QuotedAnswer;
   /** Told the id of the question's row, of the row on what was changed, if any, and of the answer's row, each before that row is stored. */
   onRow?: (messageId: number) => void;
 }
@@ -403,6 +439,7 @@ async function runTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: Path,
     cards: { posted: 0 },
     pings: newTurnPings(),
     askerText: text,
+    ...(input.quoted === undefined ? {} : { quoted: joinOrigins(input.quoted) }),
     // A follow-up carries the page's question and Markdown as quoted context; the runner allows only the follow-up reads.
     ...(input.followUp === undefined ? {} : { followUpContext: [followUpBlock(input.followUp), ...earlier].join('\n\n') }),
   };
@@ -478,10 +515,12 @@ async function concludeTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: 
   // closed by the clock-only expiry check. It has stored nothing before this point and nothing kept after it is taken back.
   // Model calls to the answering provider are inside the boundary; nothing else has left the app.
   const followUp = input.followUp;
+  // What a quoted answer was drawn from is in this one too, so it is kept only while that is open.
+  const quotedOpen = input.quoted === undefined || (await input.quoted.stillOpen());
   if (followUp !== undefined) {
     if (input.start === undefined && !(await conversationStands(deps, input))) return { kind: 'refused' };
-    if (!(await followUpStillHolds(deps, userId, rank, followUp)) || !(await recordQuestion())) return { kind: 'refused' };
-  } else if (!(await stillAllowed(deps, userId, path)) || !(await conversationStands(deps, input))) {
+    if (!quotedOpen || !(await followUpStillHolds(deps, userId, rank, followUp)) || !(await recordQuestion())) return { kind: 'refused' };
+  } else if (!quotedOpen || !(await stillAllowed(deps, userId, path)) || !(await conversationStands(deps, input))) {
     // A question whose turn left something behind stays, or the answer that says so would be hidden with it.
     if (!takenOver && !leftBehind(facts)) await withdraw(deps, input, questionId);
     return { kind: 'refused' };
@@ -490,8 +529,7 @@ async function concludeTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: 
   if (reply === null) return { kind: 'answered', question, answer: null, rank, ...(path.tier === 'exec' && facts.cards!.posted > 0 ? { notice: 'card_in_chat' as const } : {}) };
 
   const answerTier: AnswerTier = path.tier;
-  const { originChatId, sourceChatIds } = input.followUp ?? {};
-  const keep = { tier: answerTier, rank, ...(originChatId === undefined ? {} : { originChatId }), ...(sourceChatIds === undefined ? {} : { sourceChatIds }), row: { chatId: userId, conversationId, threadId: null, chatTitle: null, replyTo: questionId, askerId: userId } };
+  const keep = { tier: answerTier, rank, ...joinOrigins(input.followUp, input.quoted), row: { chatId: userId, conversationId, threadId: null, chatTitle: null, replyTo: questionId, askerId: userId } };
   const { shown, kept } =
     reply.kind === 'summary'
       ? await summaryAnswer(deps, input, reply, { line: summaryLine(reply.about), sourceChatIds: reply.targetIds }, keep)

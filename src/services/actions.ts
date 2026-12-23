@@ -238,6 +238,8 @@ export interface CardQuestion {
   rank: AnswerRank;
   /** The chats whose files the turn has read so far: the card's row is bound to them, as an answer's is. */
   sourceChatIds?: readonly number[];
+  /** The group the answer the question quotes is bound to: the card's row is bound to it too. */
+  originChatId?: number;
   /** The turn's pending stores; the card's own store joins them, so the turn ends only once the card is stored. */
   stored?: Promise<void>[];
   /** The asker's own words of the turn: they tell a correction of a waiting card from one more request. */
@@ -428,6 +430,7 @@ export class ActionService {
           askerId: telegramUserId,
           tier: role === 'exec' ? 'exec' : 'member',
           rank: role === 'exec' ? 'exec' : question.rank,
+          ...(question.originChatId === undefined ? {} : { originChatId: question.originChatId }),
           ...(question.sourceChatIds === undefined || question.sourceChatIds.length === 0 ? {} : { sourceChatIds: question.sourceChatIds }),
           card: true,
         });

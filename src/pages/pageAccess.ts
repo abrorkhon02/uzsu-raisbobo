@@ -90,6 +90,16 @@ export async function judgeOrigins(access: Access, userId: number, { kind, rank,
 /** Whether an answer was drawn from other chats at all: only then is it judged. */
 export const drawnFromChats = ({ sourceChatIds = [], originChatId }: Pick<AnswerOrigins, 'sourceChatIds' | 'originChatId'>): boolean => sourceChatIds.length > 0 || originChatId !== undefined;
 
+/** The chats and the group an answer is bound to, as its row and its page name them. */
+export type BoundTo = Pick<AnswerOrigins, 'sourceChatIds' | 'originChatId'>;
+
+/** What an answer drawn from all of these is bound to. A row and a page name one group: callers join no two different ones. */
+export function joinOrigins(...all: readonly (BoundTo | undefined)[]): BoundTo {
+  const sourceChatIds = [...new Set(all.flatMap((each) => each?.sourceChatIds ?? []))];
+  const originChatId = all.find((each) => each?.originChatId !== undefined)?.originChatId;
+  return { ...(sourceChatIds.length === 0 ? {} : { sourceChatIds }), ...(originChatId === undefined ? {} : { originChatId }) };
+}
+
 export type OriginsJudge = (origins: AnswerOrigins) => Promise<PageVerdict>;
 
 /**

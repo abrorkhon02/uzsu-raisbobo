@@ -191,7 +191,7 @@ describe('reply context', () => {
     h.model.script(text('ok'));
     await h.send(
       privateText(TG.amina, 'do it again', {
-        reply_to_message: { message_id: 6, date: 0, chat: { id: TG.amina.id, type: 'private' }, from: BOT_INFO, text: 'A long answer about many things' },
+        reply_to_message: { message_id: 6, date: h.now.value.getTime() / 1000, chat: { id: TG.amina.id, type: 'private' }, from: BOT_INFO, text: 'A long answer about many things' },
         quote: { text: 'many things', position: 20 },
       }),
     );

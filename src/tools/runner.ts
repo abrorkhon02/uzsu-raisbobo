@@ -26,6 +26,7 @@ import { formsOf, knownPeople, teamMembersOf, type KnownPerson } from '../detail
 import { chatRoster, groupsNamedIn, NAMED_CHAT_PROBLEMS, resolveNamedChat, type NamedChatContext } from '../membership/namedChat';
 import { BOT_LABEL, MEMORY_DAYS, MEMORY_MS, type ChatMemory, type RecalledMessage } from '../memory/chatMemory';
 import type { MemoryAsker } from '../memory/memoryAccess';
+import { joinOrigins, type BoundTo } from '../pages/pageAccess';
 import { latestNotes, noteByVersion } from '../patchNotes';
 import type { People, Person } from '../people';
 import type { ActionService, Placement } from '../services/actions';
@@ -210,6 +211,8 @@ export interface TurnFacts {
   statusContext?: string;
   /** The earlier answer page a follow-up question continues, sent to the model as quoted context only. */
   followUpContext?: string;
+  /** What the answer the question quotes was drawn from: whatever is kept of this turn is bound to it too. */
+  quoted?: BoundTo;
   /** Marks the status ask this message answered; the model loop runs it once, when the turn is admitted (after the quota and rate checks). */
   statusAnswered?: () => Promise<void>;
   /** How often each lookup found nothing in this turn (`countEmptyLookup`). */
@@ -2685,7 +2688,7 @@ export class ToolRunner {
             conversationId: context.conversationId,
             chatTitle: context.turn.chatTitle,
             rank: context.tier === 'exec' ? 'exec' : context.officer === true ? 'officer' : 'member',
-            ...(context.turn.chatFiles === undefined ? {} : { sourceChatIds: context.turn.chatFiles.sourceChats() }),
+            ...joinOrigins({ sourceChatIds: context.turn.chatFiles?.sourceChats() }, context.turn.quoted),
             ...(context.turn.stored ? { stored: context.turn.stored } : {}),
             ...(context.turn.askerText === undefined ? {} : { words: context.turn.askerText }),
             replaced,

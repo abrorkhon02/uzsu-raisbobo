@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
+import type { AccessRegister } from '../../src/accessRegister';
 import type { ChatReplyRef, StoredSource } from '../../src/store/types';
 import type { Started } from '../helpers/chatWeb';
-import { text } from '../helpers/fakeModel';
+import { text, tool } from '../helpers/fakeModel';
 import { GROUP_ID } from '../helpers/harness';
 import { AMINA, answered, ask, BUSY, call, chat, DAY, exchange, failLookups, MAIN_ROW, MEMBERS, outcome, page, PAGE_ID, REFUSED, register, REMOVED, start, started, TRIP, TRIP_ROW } from '../helpers/webConversations';
 
@@ -12,6 +13,8 @@ const CLOSED = 'Answer drawn from a group chat';
 const SOURCES: StoredSource[] = [{ title: 'Lamp budget', url: 'https://docs.google.com/document/d/lamps', marks: [23] }];
 /** Long enough for the offer of a thread below it. */
 const BUDGET = `The lamp budget is 40.\n\n${Array.from({ length: 10 }, (_, i) => `- Lamp ${i} hangs over the pier and burns all night, and its keeper counts the oil`).join('\n')}`;
+/** Amina may summarise a chat without being in it. */
+const CHAIR: AccessRegister = { ...register, globalRoles: [{ telegramId: AMINA, level: 'chairperson', team: 'leadership' }] };
 const FROM = { sourceChatIds: [MEMBERS] };
 const [QUESTION, ANSWER] = [TRIP_ROW, TRIP_ROW + 1];
 
@@ -177,6 +180,7 @@ describe('a quote of an answer', () => {
     const heard = JSON.stringify(s.h.model.requests.at(-1));
     recover(s);
     s.h.tg.setStatus(MEMBERS, AMINA, 'member');
+    s.h.tg.setStatus(GROUP_ID, AMINA, 'member');
     return { heard, stored: (await rowOf(s, conversation, question.id)).reply };
   }
 
@@ -189,6 +193,7 @@ describe('a quote of an answer', () => {
   it.each([
     ['its reader left the chat', leave],
     ['Telegram does not answer', (s: Started) => failLookups(s.h, MEMBERS)],
+    ['its reader, still in the chat, no longer holds the rank it was given at', (s: Started) => s.h.tg.setStatus(GROUP_ID, AMINA, 'left')],
   ])('is left out of the question, for the model and in its row, when %s', async (_when, shut) => {
     const { heard, stored } = await quoted(shut);
     expect(heard).not.toContain('The lamp budget is 40.');
@@ -202,6 +207,110 @@ describe('a quote of an answer', () => {
     const { heard, stored } = await quoted(leave, conversation, true);
     expect(heard).not.toContain('The lamp budget is 40.');
     expect(stored).toEqual({ messageId: ANSWER });
+  });
+
+  describe('that is open', () => {
+    const PAGED = 'The lamp budget is 40.\n\nIt covers the pier.';
+
+    /** The question of `quoted` in the separate chat, answered with "Yes."; the answer it quotes is as `store` leaves it. */
+    async function takenOn(store: (s: Started) => Promise<unknown>): Promise<{ s: Started; id: number }> {
+      const s = await setup();
+      await store(s);
+      s.h.model.script(text('Yes.'));
+      const { answer } = answered(await ask(s, 'is that enough?', { conversation: TRIP, reply: REPLY }));
+      return { s, id: answer!.id };
+    }
+
+    it.each([
+      ['the files of a chat, by its row', FROM, undefined, { answerSourceChatIds: [MEMBERS] }],
+      ['the page of a group, by its row', { originChatId: MEMBERS }, undefined, { answerOriginChatId: MEMBERS }],
+      ['the files of a chat, by its page', {}, FROM, { answerSourceChatIds: [MEMBERS] }],
+      ['the files of two chats, by its row and its page', FROM, { sourceChatIds: [GROUP_ID] }, { answerSourceChatIds: [MEMBERS, GROUP_ID] }],
+    ])('hands on to the new answer that it was drawn from %s', async (_what, row, onPage, bound) => {
+      const { s, id } = await takenOn(async ({ h }) => {
+        if (onPage !== undefined) await h.rawStore.createAnswerPage(page(h, { ...onPage, markdown: PAGED }));
+        await exchange(h, TRIP, QUESTION, 'lamps', AMINA, { text: 'The lamp budget is 40.', ...row, ...(onPage === undefined ? {} : { pageId: PAGE_ID }) });
+      });
+      expect(await s.h.rawStore.getChatMessage(AMINA, TRIP, id)).toMatchObject({ text: 'Yes.', ...bound });
+
+      leave(s);
+
+      expect(await rowOf(s, TRIP, id)).toMatchObject({ markdown: CLOSED, closed: true });
+    });
+
+    it('leaves the new answer open to someone who left a chat neither was drawn from', async () => {
+      const { s, id } = await takenOn(({ h }) => exchange(h, TRIP, QUESTION, 'lamps', AMINA, { text: 'The lamp budget is 40.' }));
+
+      leave(s);
+
+      expect((await rowOf(s, TRIP, id)).markdown).toBe('Yes.');
+    });
+
+    it('gives no answer to someone who leaves the chat while it is made', async () => {
+      const s = await setup();
+      await exchange(s.h, TRIP, QUESTION, 'lamps', AMINA, { text: 'The lamp budget is 40.', ...FROM });
+      s.h.model.script(() => {
+        leave(s);
+        return text('Yes, 40 is enough.');
+      });
+
+      expect(outcome(await ask(s, 'is that enough?', { conversation: TRIP, reply: REPLY }))).toEqual(REFUSED);
+
+      expect((await history(s, TRIP)).rows.map(({ id }) => id)).toEqual([QUESTION, ANSWER]);
+    });
+
+    it('gives a repeated send its answer again, and no longer once its reader left the chat', async () => {
+      const s = await setup();
+      await exchange(s.h, TRIP, QUESTION, 'lamps', AMINA, { text: 'The lamp budget is 40.', ...FROM });
+      s.h.model.script(text('Yes, 40 is enough.'));
+      const send = () => ask(s, 'is that enough?', { conversation: TRIP, reply: REPLY });
+      await send();
+      expect(answered(await send()).answer!.markdown).toBe('Yes, 40 is enough.');
+
+      leave(s);
+
+      expect(outcome(await send())).toEqual(REFUSED);
+      expect(s.h.model.requests).toHaveLength(1);
+    });
+
+    it('is left out of a thread under an answer bound to another group', async () => {
+      const s = await setup();
+      await exchange(s.h, TRIP, QUESTION, 'lamps', AMINA, { text: 'The lamp budget is 40.', originChatId: GROUP_ID });
+      await exchange(s.h, TRIP, QUESTION + 10, 'ropes', AMINA, { text: 'The ropes are new.', originChatId: MEMBERS });
+      s.h.model.script(text('Yes.'));
+
+      const { id } = await started(s, 'is that enough?', { new: 'thread', conversation: TRIP, messageId: ANSWER + 10, reply: REPLY });
+
+      expect(JSON.stringify(s.h.model.requests.at(-1))).not.toContain('The lamp budget is 40.');
+      expect(await s.h.rawStore.getChatMessage(AMINA, id, (await history(s, id)).rows[1]!.id)).toMatchObject({ text: 'Yes.', answerOriginChatId: MEMBERS });
+    });
+
+    it('is left out of a thread under a summary of another chat', async () => {
+      const s = await setup({ register: CHAIR });
+      await exchange(s.h, TRIP, QUESTION, 'lamps', AMINA, { text: 'The lamp budget is 40.', ...FROM });
+      await s.h.rawStore.createAnswerPage(page(s.h, { kind: 'summary', sourceChatIds: [GROUP_ID], markdown: 'The crew met.' }));
+      await exchange(s.h, TRIP, QUESTION + 10, 'news', AMINA, { text: 'Summary: Crew, 12 Dec 2026', sourceChatIds: [GROUP_ID], pageId: PAGE_ID });
+      s.h.model.script(text('Yes.'));
+
+      await started(s, 'is that enough?', { new: 'thread', conversation: TRIP, messageId: ANSWER + 10, reply: REPLY });
+
+      const heard = JSON.stringify(s.h.model.requests.at(-1));
+      expect(heard).toContain('The crew met.');
+      expect(heard).not.toContain('The lamp budget is 40.');
+    });
+
+    it('binds the card proposed from it too', async () => {
+      const s = await setup();
+      await exchange(s.h, null, QUESTION, 'lamps', AMINA, { text: 'The lamp budget is 40.', ...FROM });
+      s.h.model.script(tool('create_issue', { team: 'OPS', title: 'Spend the 40 on lamps' }), text('Card is up.'));
+      await ask(s, 'make a task of that', { reply: REPLY });
+      const card = s.h.tg.latestShown(AMINA).messageId;
+      expect((await rowOf(s, null, card)).markdown).toContain('Spend the 40 on lamps');
+
+      leave(s);
+
+      expect((await rowOf(s, null, card)).markdown).toBe(CLOSED);
+    });
   });
 
   /** A question that quotes the answer `ANSWER`, stored while that was open. */
@@ -229,7 +338,7 @@ describe('a quote of an answer', () => {
   });
 
   it('of a chat summary stays with someone who may summarise the chat without being in it', async () => {
-    const s = await setup({ register: { ...register, globalRoles: [{ telegramId: AMINA, level: 'chairperson', team: 'leadership' }] } });
+    const s = await setup({ register: CHAIR });
     await exchange(s.h, null, QUESTION, 'news', AMINA, { text: 'Summary: Crew, 12 Dec 2026', ...FROM });
     await asked(s);
     leave(s);
