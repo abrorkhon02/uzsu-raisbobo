@@ -88,11 +88,13 @@ export function textBlock(text: string): string {
 }
 
 /** Apostrophe variants, removed from a name so O'tkir, Oʻtkir and Otkir are one word. */
-const APOSTROPHES = /['\u2018\u2019\u02BB\u02BC`]/gu;
+const APOSTROPHES = /['\u2018\u2019\u02B9\u02BB\u02BC\u00B4`]/gu;
 
 /** The words of a name: diacritics and apostrophes removed, lowercased, split on anything that is not a letter or digit. */
 export function nameWords(name: string): string[] {
   return name
+    // Before the normal form too, which makes a space and a mark of an acute accent standing alone.
+    .replace(APOSTROPHES, '')
     .normalize('NFKD')
     .replace(/\p{M}/gu, '')
     .replace(APOSTROPHES, '')

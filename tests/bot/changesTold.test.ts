@@ -208,7 +208,7 @@ describe('a change made in a separate chat', () => {
     const { body } = await post(port, 'history', { initData: signed(of, TG.amina.id), ...(conversation === undefined ? {} : { conversation }) });
     return (JSON.parse(body) as { rows: { markdown: string; firstPart?: string }[] }).rows.map((row) => row.firstPart ?? row.markdown);
   }
-  const startsChat = ({ h: of, port }: Started) => post(port, 'send', { initData: signed(of, TG.amina.id), text: WORDS, clientId: 'client-0001', new: 'chat' });
+  const startsChat = ({ h: of, port }: Started, body: object = {}) => post(port, 'send', { initData: signed(of, TG.amina.id), text: WORDS, clientId: 'client-0001', new: 'chat', ...body });
 
   it('is told in that chat only', async () => {
     server = await startChatServer({ register: REGISTER, pages: true });
@@ -240,6 +240,19 @@ describe('a change made in a separate chat', () => {
     const chats = await server.h.rawStore.listConversations(TG.amina.id, 10);
     expect(chats).toHaveLength(1);
     expect(await rowsIn(server, chats[0]!.id)).toEqual([WORDS, `${ALREADY}\n${REST_FAILED}`]);
+  });
+
+  it('comes with the places of the picks left out when the turn then fails', async () => {
+    server = await startChatServer({ register: REGISTER });
+    const h = server.h;
+    h.model.script(call(REMINDER), () => {
+      h.failStore('getConversation');
+      return text('Your reminder is set.');
+    });
+
+    const res = await startsChat(server, { mentions: [{ kind: 'page', id: 'no-such-page' }] });
+
+    expect(JSON.parse(res.body)).toMatchObject({ answer: { markdown: `${ALREADY}\n${REST_FAILED}` }, dropped: [0] });
   });
 });
 

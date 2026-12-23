@@ -2,11 +2,14 @@
 // how it outlasts the page. When it waits, goes or stays is decided in chat.js, which holds it as `state.waiting`:
 //   clientId  the id it is sent under, made when it starts to wait and never changed
 //   text, files, voice, bar (its reply bar), pageId (its answer page)
+//   mentions  what it names with "@"; absent without any. The names stay in the page's memory: storage gets kind and id
+//             (or the words searched for) and nothing else
 //   stage     'waiting' while Rais answers, 'due' once that answer is on the page, 'held' after anything else: a held
 //             one goes only when the reader sends it, or tries the failed question again and that is answered.
 //   behind    the bubble of the question it was held behind, when that question ended without an answer
 
 import { el, icon } from './common.js?v=4c3843422647';
+import { joinPicks, MAX_PICKS } from './mention.js?v=d4ea45bcd296';
 import { MAX_TEXT_CHARS } from './handoff.js?v=3566f8853dde';
 import { clock } from './voice.js?v=e9b96cde351c';
 
@@ -16,7 +19,7 @@ export const WAITING_KEY = 'rais.waiting';
 /**
  * `more` added to the waiting message as a new line, or null when the two cannot be one message: a recording holds no
  * text, a message has one quote and one answer page, a follow-up to an answer page and a change of a card take no files,
- * and the server takes no longer text.
+ * a change of a card names nothing with "@", and the server takes no longer text and no more picks.
  */
 export function joinWaiting(first, more, stage) {
   if (first.voice !== undefined || more.voice !== undefined) return null;
@@ -26,8 +29,10 @@ export function joinWaiting(first, more, stage) {
   const files = [...first.files, ...more.files];
   const pageId = first.pageId ?? more.pageId;
   const bar = first.bar ?? more.bar;
+  const mentions = joinPicks(first.mentions, more.mentions);
+  if (mentions.length > MAX_PICKS || (bar?.revises === true && mentions.length > 0)) return null;
   if (text.length > MAX_TEXT_CHARS || ((pageId !== null || bar?.revises === true) && files.length > 0)) return null;
-  return { ...first, text, files, bar, pageId, stage };
+  return { ...first, text, files, bar, pageId, stage, ...(mentions.length === 0 ? {} : { mentions }) };
 }
 
 /** The names of the files in two lines at most; the second one ends with how many more there are. */

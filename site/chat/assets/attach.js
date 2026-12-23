@@ -64,7 +64,7 @@ export function trayDrawing({ tray, trayslot, add, build, reduced, focusField, s
 export function attachMenu({ add, attach, reduced, opening, changed }) {
   let attachTimer = 0;
   const isOpen = () => add.getAttribute('aria-expanded') === 'true';
-  const items = () => [...attach.querySelectorAll('button')].filter((node) => !node.hidden);
+  const items = () => [...attach.querySelectorAll('button')].filter((node) => !node.hidden && !node.disabled);
   const close = () => {
     if (!isOpen()) return;
     add.setAttribute('aria-expanded', 'false');

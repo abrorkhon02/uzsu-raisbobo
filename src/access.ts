@@ -74,6 +74,14 @@ export interface LookupLog {
   failed: boolean;
 }
 
+/** A list or a question that could not be decided, because Telegram did not say who is in a group: try again, never "no". */
+export class MembershipUnknown extends Error {
+  constructor() {
+    super('Telegram could not say who is in a group');
+    this.name = 'MembershipUnknown';
+  }
+}
+
 /** How one membership is looked up. */
 interface LookupOptions {
   /** Past the cache. */
@@ -102,6 +110,8 @@ export interface AccessOptions {
  */
 export class Access {
   private readonly cache = new Map<string, CachedAnswer>();
+  /** The lookups under way that may answer everyone who takes a minute-old answer, by chat and user. */
+  private readonly underWay = new Map<string, Promise<AccessStatus>>();
   /** When each unreachable chat was last logged. */
   private readonly unreachableLogged = new Map<number, number>();
   /** Until when a refusal that names the chat or the user counts as an answer for `provenTier`, by chat and user. */
@@ -310,6 +320,18 @@ export class Access {
   }
 
   /**
+   * `inGroup` for a list that is read while someone types, where the minute's answer is good enough: a refusal that names
+   * the chat or the user counts for the minute too, equal lookups under way are one, and a 429 fails at once.
+   */
+  async inGroupLately(userId: number, chatId: number, log: LookupLog): Promise<boolean> {
+    const key = `${chatId}:${userId}`;
+    if (this.isRefused(key)) return false;
+    const status = await this.lookUp(chatId, userId, { retry: false });
+    if (status === 'unknown' && !this.isRefused(key)) log.failed = true;
+    return status === 'allowed';
+  }
+
+  /**
    * Whether fresh lookups prove the user holds at least `rank` now: an allowed answer of a group that grants that rank.
    * A failed lookup proves nothing, and only the rank asked for needs proof, so a member-rank answer rests on member
    * standing alone, whatever an exec-group lookup did.
@@ -422,11 +444,26 @@ export class Access {
     return answer;
   }
 
-  private async lookUp(chatId: number, userId: number, { fresh = false, retry = true, maxAgeMs = MEMBERSHIP_TTL_MS }: LookupOptions): Promise<AccessStatus> {
+  /** Lookups that are neither fresh nor waited out on a 429 share the one under way. */
+  private async lookUp(chatId: number, userId: number, options: LookupOptions): Promise<AccessStatus> {
+    const { fresh = false, retry = true, maxAgeMs = MEMBERSHIP_TTL_MS } = options;
+    const key = `${chatId}:${userId}`;
+    const cached = this.cache.get(key);
+    const now = this.options.clock().getTime();
+    if (!fresh && cached && cached.until > now && now - (cached.until - MEMBERSHIP_TTL_MS) <= maxAgeMs) return cached.member ? 'allowed' : 'denied';
+    if (fresh || retry) return this.ask(chatId, userId, retry);
+    let answer = this.underWay.get(key);
+    if (answer === undefined) {
+      answer = this.ask(chatId, userId, retry).finally(() => this.underWay.delete(key));
+      this.underWay.set(key, answer);
+    }
+    return answer;
+  }
+
+  /** Asks Telegram and remembers the answer. */
+  private async ask(chatId: number, userId: number, retry: boolean): Promise<AccessStatus> {
     const key = `${chatId}:${userId}`;
     const now = this.options.clock().getTime();
-    const cached = this.cache.get(key);
-    if (!fresh && cached && cached.until > now && now - (cached.until - MEMBERSHIP_TTL_MS) <= maxAgeMs) return cached.member ? 'allowed' : 'denied';
     let member: boolean;
     try {
       const signal = retry ? undefined : (withoutRetry(new AbortController().signal) as unknown as Parameters<Api['getChatMember']>[2]);

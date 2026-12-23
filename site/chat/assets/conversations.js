@@ -207,7 +207,7 @@ export function chatCalls(initData, told = () => {}) {
         // The reply may name the chat by now; only the work is taken from it.
         return { status, body: { unborn: true, work: body.work }, seeking };
       },
-      send: (text, clientId, pageId, reply, files, change) => sends(clientId, pageId, { text, ...(reply === undefined ? {} : { reply }), ...(files === undefined ? {} : { files }), ...(change === undefined ? {} : { change }) }),
+      send: (text, clientId, pageId, reply, files, change, mentions) => sends(clientId, pageId, { text, ...(reply === undefined ? {} : { reply }), ...(files === undefined ? {} : { files }), ...(change === undefined ? {} : { change }), ...(mentions === undefined ? {} : { mentions }) }),
       sendVoice: (clientId, pageId, reply) => sends(clientId, pageId, { voice: true, ...(reply === undefined ? {} : { reply }) }),
       // Uploads wait for an unload, so one that gets no answer ends as a network failure.
       unload: (fileId) => within(UNLOAD_LIMIT_MS, '/api/chat/unload', { ...own(), ...(fileId === undefined ? {} : { fileId }) }),
@@ -226,6 +226,8 @@ export function chatCalls(initData, told = () => {}) {
     forEntry,
     answer: (pageId) => within(CHECK_LIMIT_MS, `/api/answers/${encodeURIComponent(pageId)}`, {}),
     list: () => within(CHECK_LIMIT_MS, '/api/chat/conversations', {}),
+    mentions: (asked) => within(CHECK_LIMIT_MS, '/api/chat/mentions', asked),
+    skills: () => within(CHECK_LIMIT_MS, '/api/chat/skills', {}),
     rename: (id, title) => call('/api/chat/rename', { conversation: id, title }),
     remove: (id) => call('/api/chat/delete', { conversation: id }),
     restore: (id) => call('/api/chat/restore', { conversation: id }),

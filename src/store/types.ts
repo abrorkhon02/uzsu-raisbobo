@@ -271,7 +271,16 @@ export interface ChatMessageRecord {
    * A context read returns the quote only to a reader who may see answers of that rank now.
    */
   quoteRank?: AnswerRank;
+  /** On a question row of the web chat: what it names with "@"; never empty. `getChatMessage` leaves it out. */
+  mentions?: readonly MentionPick[];
 }
+
+/** What a person may name with "@" in the web chat; a runbook is a page whose title says so. */
+export const MENTION_KINDS = ['person', 'page', 'runbook', 'team', 'group'] as const;
+export type MentionKind = (typeof MENTION_KINDS)[number];
+
+/** One thing a question names with "@", or words to look for, among one kind when it names one. Never a name: that is read again for each reader. */
+export type MentionPick = { kind: MentionKind; id: string } | { kind?: MentionKind; search: string };
 
 /**
  * The reply a web chat question carries: the id of the message replied to (no foreign key, never read to build a
@@ -346,6 +355,8 @@ export interface ChatContextRow {
   reply?: ChatReplyRef;
   /** Beside a quote of an answer drawn from other chats, the row of that answer: the quote is given only while its text is. */
   quoted?: Pick<ChatContextRow, 'text' | 'rank' | 'originChatId' | 'sourceChatIds'>;
+  /** On a person's question row: what it names with "@", not yet read for the reader; absent without any. */
+  mentions?: readonly MentionPick[];
   /** On one of the bot's rows the person's reaction, on a person's row Rais's; absent without one. */
   reaction?: string;
 }
@@ -1374,6 +1385,10 @@ export interface Store extends ReminderStore {
   recordGroupMembership(event: GroupMembershipEvent): Promise<GroupMembershipResult>;
   /** Membership rows, all or of one chat. */
   listGroupMemberships(chatId?: number): Promise<GroupMembership[]>;
+  /** The membership rows of one person, in every chat. */
+  listMembershipsOf(telegramId: number): Promise<GroupMembership[]>;
+  /** What the person's own private chat questions named with "@", from the newest `questions` that named anything, newest first; deleted conversations are left out. */
+  recentMentions(userId: number, questions: number): Promise<MentionPick[]>;
   /** Latest stored chat title of each given chat id that has messages stored; absent when none. */
   chatTitles(chatIds: readonly number[]): Promise<Map<number, string>>;
   /** Roles stored for one workspace, or all when absent. */

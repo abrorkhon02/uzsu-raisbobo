@@ -35,6 +35,8 @@ function refreshed(row, next, last) {
   const { marks } = result.markdown === next.markdown ? next : JSON.stringify(row.sources) === JSON.stringify(next.sources) ? row : {};
   if (marks === undefined) delete result.marks;
   else result.marks = marks;
+  // A read without the picks could not name them: the ones shown stay.
+  if (next.mentions !== undefined) result.mentions = next.mentions;
   if (row.files === undefined && next.files !== undefined) result.files = next.files;
   if (row.voice === undefined && next.voice !== undefined) result.voice = next.voice;
   return result;

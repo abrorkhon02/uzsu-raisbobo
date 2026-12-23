@@ -1108,7 +1108,7 @@ export const MEMORY_TOOLS: Anthropic.Tool[] = [
           type: 'string',
           minLength: 1,
           maxLength: 100,
-          description: 'The chat to summarise: its key, its branch and team such as "DE InfoCom", or its title.',
+          description: 'The chat to summarise: its key, its branch and team such as "DE InfoCom", its title, or the id of a picked group.',
         },
         from: { type: 'string', description: `YYYY-MM-DD: first day to summarise, Berlin time. Leave out for no earliest day; messages are kept ${MEMORY_DAYS} days.` },
         to: { type: 'string', description: 'YYYY-MM-DD: last day to summarise, this day included. Leave out for today.' },
@@ -1153,7 +1153,7 @@ export const PEOPLE_TOOLS: Anthropic.Tool[] = [
         team: { type: 'string', maxLength: 64, description: 'Team name, for example InfoCom.' },
         role: { type: 'string', maxLength: 64, description: 'Role, for example Head of InfoCom.' },
         country: { type: 'string', enum: [...REGISTER_COUNTRIES], description: 'DE, UK or Global.' },
-        chat: { type: 'string', maxLength: 100, description: 'A Telegram group by title, for example Star Chamber, or "this" for the current group. Not together with another filter.' },
+        chat: { type: 'string', maxLength: 100, description: 'A Telegram group by title, for example Star Chamber, by the id of a picked group, or "this" for the current group. Not together with another filter.' },
       },
     },
   },
@@ -1401,7 +1401,7 @@ export const REMINDER_TOOLS: Anthropic.Tool[] = [
 
 /** How a meeting invitee may be given, shared by create_meeting and update_meeting. */
 const INVITEE_ENTRY =
-  'Each entry is an email address, a full name from the people register, a Telegram @username, "me" for the person asking, "group:UK leadership" or "group:DE leadership" for that branch\'s leadership and the chairperson (pass it as it stands when they name the group, never the people you take to be in it), "chat:this" for the members of this group chat, or "chat:<chat title>" for a chat the person is in. Rais finds the emails in the register; a name that matches several people, nobody, or someone without an email refuses the whole list and names the problem, so ask the person with the reason the tool gives.';
+  'Each entry is an email address, a full name from the people register, a Telegram @username, "me" for the person asking, "group:UK leadership" or "group:DE leadership" for that branch\'s leadership and the chairperson (pass it as it stands when they name the group, never the people you take to be in it), "chat:this" for the members of this group chat, or "chat:<chat title>" for a chat the person is in ("chat:<id of a picked group>" works too). Rais finds the emails in the register; a name that matches several people, nobody, or someone without an email refuses the whole list and names the problem, so ask the person with the reason the tool gives.';
 
 /**
  * Meetings in Google Calendar, every tier, offered only while the calendar is on. Rais is the organizer of each one. A

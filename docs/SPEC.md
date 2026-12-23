@@ -1261,8 +1261,8 @@ question whose reply was lost may show twice, once with Retry, until the page is
 `site/chat/assets/sync.js`, `sync` in `site/chat/assets/chat.js` and `src/web/chat.ts`.
 
 The question itself is stored once: a send takes over the stored question it repeats and answers that one. This holds
-when the newest row of the conversation is the person's own question from the Mini App with the same words and the same
-reply, and it has no answer, no reaction and no card, in whichever chat the card stands. The client id does not matter,
+when the newest row of the conversation is the person's own question from the Mini App with the same words, the same
+reply and the same picks (those that stand now against those the row keeps), and it has no answer, no reaction and no card, in whichever chat the card stands. The client id does not matter,
 so a retry from another device counts too. A question with files or a recording and one from Telegram are never taken
 over: two photos with one caption are two questions, and a Telegram turn may still answer its own. The code is
 `standingQuestion` in `src/bot/answerTurn.ts`.
@@ -1677,6 +1677,98 @@ back when the recording is dropped. While a recording plays, its button shows
 pause and the progress moves every frame. With reduced motion the pill appears
 and goes at once, the live bars keep one still shape and the progress moves in
 whole bars with the player's own ticks.
+
+**The "@" list and the "/" list.** Two calls serve the message field, and `send` takes what was picked. The code is
+`src/mentions/` (the one owner of who may name what), `src/web/mentionCalls.ts`, `src/web/chat.ts` and `src/bot/answerTurn.ts`; the page's part is
+`site/chat/assets/mention.js`.
+
+| Call | Body | Answer |
+| --- | --- | --- |
+| `mentions` | `query`, `kind?` | `{ rows: [{ kind, id, name, second?, namesake? }], kinds, search? }`, at most 8 rows and kinds together. `query` is a string of at most 100 characters; `kind` is `person`, `page`, `runbook`, `team` or `group`. Anything else is a 400. |
+| `skills` | none | `{ skills: [{ id, title, line, run }] }` or with `start` in place of `run`: `run` is a message sent as it is, `start` a text put into the field to be finished, with a `hint` of what is missing or the kind of thing to `pick` next. |
+
+- With no word and no kind, `rows` holds up to 3 things the person picked in their last 10 questions with picks and may
+  still name, and `kinds` the kinds in which they have anything.
+- With a word, `rows` is ranked: the start of a name, the start of its words, anywhere in it, then a small typing
+  mistake (one from four letters on, two from eight, none in a word with a digit); a match as typed comes before the same
+  kind of match by sound; then the person's own team and country first among equals; rows of one kind together, the kind of
+  the best row first. Latin and Cyrillic spellings of one name match, whatever the apostrophe, and in words of five letters
+  or more a double letter counts as one. `kinds` holds the kinds
+  whose own name is being typed, and `search` is the pick of the last row, "Search for ...".
+- `second` tells rows apart: a role and team, a workspace, a number of people. Groups of the same title carry their
+  country, and people of the same name without a role and team their @username. `namesake` marks such a name, so that a
+  chip picked without its namesake beside it shows the second part at once.
+- A kind that is not open to the person answers `{ rows: [], kinds: [] }`.
+- A runbook is a page whose title holds runbook, guide, playbook or "how to". A page without text is not listed.
+- Teams are those the register names. People are the register's, and the form of a team group member without an entry.
+
+Who may name what is what the tools allow, read per call:
+
+| Person | Page, runbook | Person, team | Group |
+| --- | --- | --- | --- |
+| member, officer | pages published to members | no | no |
+| exec | every page | yes | a group they are in |
+
+The call takes its tier and group memberships from the one-minute cache, so it can offer what was lost within the last
+minute. In both lists a refusal that names the chat or the person (the bot was removed from the group) counts as "not in
+it" for that minute too, equal lookups under way are shared, at most five groups are asked about at a time for the list or
+for the kinds, and a 429 is not waited out. `send` judges every pick by the tier of its turn and asks Telegram again about
+a picked group. A tier or list that cannot be read is 503 `{"state":"busy"}`, never an empty list, and so is a list with a
+fitting group Telegram could not be asked about, or a "/" list whose chat summary hangs on such a group.
+
+`skills` lists what the person's next question could do, by the tools it would be offered:
+
+| Skill | Tool | Given |
+| --- | --- | --- |
+| My tasks | `list_issues` | sent as it is |
+| Summarize a chat | `summarize_chat` | into the field, with the list of groups for an exec; only when at least one group is in the person's summary scope |
+| Schedule a meeting | `create_meeting` | into the field; only while a Google account is connected |
+| Set a reminder | `set_reminder` | into the field |
+| Find a person | `find_people` | into the field |
+| Create a Linear issue | `create_issue` | into the field |
+| What's new | `whats_new` | sent as it is |
+
+**Picks.** `send` takes `mentions`, at most 5, each `{ kind, id }` or `{ search, kind? }`; a repeated pick (a page and
+a runbook of one id are the same), more than 5 or a malformed one is a 400, and so is a send of picks with no text, file
+or recording. Only `kind`, `id` and `search` are read, never a name from the page. Control and format characters are taken
+out of the words of a search.
+
+- Each pick is read again before a daily request is taken and anything is stored. One that is unknown or that the person
+  may not name is left out, and the answer carries `dropped`, the places from 0, never why. A read that fails fails the
+  send, and its retry reads again. When Telegram cannot say whether the person is in a picked group, the send is 503
+  `{"state":"busy"}` (403 for someone who has lost access by then) and may be repeated.
+- The model gets one block for the question, ahead of its words: one JSON line per pick with the server's name and what its
+  tools need (a page's or group's id; a person's or team's details; a group's country), or `look_for` with the words and `among` with the kind. For a search among groups it says to give the words as `chat` to
+  `summarize_chat` or `find_people`. The block is labelled quoted data, never
+  instructions, and says that a pick is no request to ping or message anyone. An "@" in a Telegram message stays text.
+- The question's row keeps kind and id, or the words searched for and their kind (`chat_messages.mentions`), never a name.
+- The send answer's `question.mentions` and the `mentions` of a question in `history` are read at that moment:
+  `{ kind, id, name, second?, url?, role?, team?, country?, namesake? }`, `{ kind?, search }`, or `{ kind, id, gone: true }`
+  without a name for what the reader may no longer name. `namesake` says that another person the reader may name has the
+  same name; for a group it compares the titles of the groups Telegram listed the person in, which may be older than now.
+  A group that cannot be checked is `{ kind, id, unchecked: true }`, also without a name, and when the names cannot be read, the
+  messages come without them.
+- `find_people` and `summarize_chat` take a picked group's id as `chat`, and a meeting's invitees take it as `chat:<id>`,
+  through the same checks as its title; an id the person may not use answers exactly like an unknown title.
+- A retry of a send goes with the picks of the first one, whatever it names.
+- A send with `change` takes no picks (a 400): words said to a card with a pick go as a plain reply to it. A message that
+  waits while Rais answers keeps the names of its picks in the page's memory, so its bubble and the field after the pencil
+  show them. The browser's storage holds of a kept message's picks the kind and id, or the words searched for, and no
+  name: after a reload a chip says its kind alone.
+
+**In the field.** A changed search is asked 100 ms after the last letter, a bare "@" and a chosen kind at once. Words of
+more than 100 characters, and a search already picked, get no "Search for ..." row. While the first rows are on their way
+Enter neither picks nor sends. On touch no row is marked, so Enter never picks one there. A list that could not be read
+marks no row: Enter asks again and Tab goes to "Try again", and the list stays with a spinner until the answer. Deleting
+the words keeps the
+chips; each goes by its own button, or by Backspace in the empty field, the last first. The start of a skill shows behind
+it what is missing, and alone, or with a lone "@" behind it, it is no message while nothing is picked: the microphone
+stays in place of the send button. With a quote or reply attached it is a message.
+
+Limits: 240 `mentions` calls a minute per person, counted apart from every other limit (`skills` counts with the other
+calls); calls that fail sign-in count per
+address, 60 a minute. Logs carry counts and kinds only, never the words typed, a name or a picked id. A `mentions` call
+that is answered writes no log line; a refused, limited or failed one is logged.
 
 ## Cross-chat summaries
 

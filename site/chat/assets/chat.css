@@ -996,3 +996,81 @@ html[data-scheme="dark"] .drawer{--hover:color-mix(in srgb,var(--text) 11%,var(-
 .ai.deck.hl{animation:none;box-shadow:none}
 .ai.deck.hl::after{content:"";position:absolute;inset:-6px;border-radius:26px;box-shadow:0 0 0 2px var(--accent);animation:hlflash 1.8s ease-out both;pointer-events:none}
 @media (prefers-reduced-motion:reduce){.ai.deck.hl::after{animation:none}}
+
+/* The "@" and "/" lists, the chips of the field and of a question, and a chip's card */
+.pill:has(>.chips:not([hidden])){flex-wrap:wrap}
+.chips{flex:0 0 100%;min-width:0;display:flex;flex-wrap:wrap;gap:12px 8px;overscroll-behavior:contain;scrollbar-width:none;padding:6px 5px 7px}
+.chips[hidden],.mirror[hidden]{display:none}
+.pill:has(>.chips:not([hidden]))>textarea{flex:1 1 0}
+.chip{display:inline-flex;align-items:center;gap:2px;max-width:100%;height:32px;padding:0 2px 0 0;border-radius:16px;background:var(--ground);box-shadow:inset 0 0 0 1px var(--edge);font:500 14px/20px var(--sans)}
+.chip.new{animation:popIn .16s cubic-bezier(.2,.8,.2,1) both}
+.chip .t,.me .mt .t{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* The name has the room first: what stands behind it gives way before the name does */
+.chip .s,.me .mt .s,.opt .m{flex:none;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+:is(.chip .s,.me .mt .s,.opt .m).long{flex:1 1 0;min-width:4.5em;max-width:max-content}
+.opt:has(>.m.long)>.n{flex-grow:0}
+.opt:has(>.m.long)>.m{max-width:none;text-align:right}
+.chip .s{color:var(--muted);font-weight:400}
+.chip button{position:relative;display:grid;place-items:center;flex:none;width:28px;height:28px;padding:0;border:0;border-radius:50%;background:none;color:var(--muted);cursor:pointer}
+.chip button::after{content:"";position:absolute;inset:-8px}
+.chip button.ask{display:flex;align-items:center;gap:6px;flex:0 1 auto;width:auto;min-width:0;height:30px;padding:0 0 0 10px;border-radius:15px;color:var(--text)}
+.chip button.ask::after{inset:-7px 0}
+.chip .ask svg{flex:none;color:var(--muted)}
+.me .mt{display:flex;flex-wrap:wrap;gap:12px 6px;width:max-content;max-width:100%;margin:0 0 8px}
+.me .mt svg{flex:none}
+.ui .me .mt button{position:relative;display:inline-flex;align-items:center;gap:6px;min-width:0;max-width:100%;height:32px;margin:0;padding:0 12px 0 10px;border:0;border-radius:16px;background:none;box-shadow:inset 0 0 0 1px currentColor;font:500 14px/20px var(--sans);cursor:pointer}
+.me .mt button::after{content:"";position:absolute;inset:-6px 0}
+.ui .me .mt button.gone{border:1px dashed currentColor;box-shadow:none;padding:0 11px 0 9px}
+.me .mt .s{font-weight:400}
+.ui .me .mt button:focus-visible{outline:2px solid currentColor;outline-offset:2px}
+.left{align-self:flex-end;max-width:88%;text-wrap:balance;margin:0;color:var(--muted);font:400 14px/20px var(--sans);text-align:right}
+.pill>textarea{position:relative;z-index:1}
+.mirror{position:absolute;overflow:hidden;box-sizing:border-box;padding:8px 14px;font:400 17px/24px var(--sans);white-space:pre-wrap;overflow-wrap:break-word;color:transparent;pointer-events:none}
+.mirror b{font-weight:400;border-radius:5px;padding:2px 0;background:color-mix(in srgb,var(--text) 11%,var(--surface));box-shadow:0 0 0 3px color-mix(in srgb,var(--text) 11%,var(--surface));-webkit-box-decoration-break:clone;box-decoration-break:clone}
+.mirror i{position:relative;font-style:normal}
+.mirror svg{position:absolute;left:0;top:50%;margin-top:-8px;color:var(--muted)}
+.mirror em{font-style:normal;color:var(--muted);padding-inline-start:4px}
+.mirror em.lacks{display:inline-block;padding:0 5px;border-radius:5px;background:color-mix(in srgb,var(--text) 11%,var(--surface))}
+.atpanel{position:absolute;left:calc(var(--pad) - 4px);right:calc(var(--pad) - 4px);z-index:6;display:flex;flex-direction:column;justify-content:center;overflow:hidden;border-radius:20px;background:var(--raise);box-shadow:0 0 0 1px var(--edge),0 12px 28px -10px rgba(0,0,0,.5);transform-origin:24px 100%;color:var(--text)}
+.atpanel .scroll{min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:6px}
+.atpanel .glabel{padding:8px 12px 2px;color:var(--muted);font:600 13px/18px var(--sans)}
+.atpanel [role="group"]+[role="group"]{margin-top:4px;border-top:1px solid var(--line)}
+.opt{position:relative;display:flex;align-items:center;gap:12px;min-height:44px;padding:8px 12px;border-radius:14px;font:500 16px/22px var(--sans);cursor:pointer;scroll-margin:6px}
+.opt>svg{flex:none;color:var(--muted)}
+.opt .n{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.opt .n mark{background:none;color:inherit;font-weight:700;text-decoration:underline;text-underline-offset:3px;text-decoration-thickness:1px}
+.opt .to{flex:none;color:var(--muted)}
+.opt .m{color:var(--muted);font:400 14px/20px var(--sans);font-variant-numeric:tabular-nums}
+.opt[aria-selected="true"]{background:color-mix(in srgb,var(--text) 10%,var(--raise))}
+.opt[aria-selected="true"] :is(.m,.to){color:color-mix(in srgb,var(--text) 72%,var(--raise))}
+.atpanel .empty{display:flex;align-items:center;justify-content:center;min-height:56px;padding:0 16px;color:var(--muted);font:400 15px/20px var(--sans)}
+.atpanel .fail{display:flex;align-items:center;gap:12px;flex:none;min-height:56px;padding:6px 6px 6px 18px;font:500 15px/20px var(--sans)}
+.atpanel .fail svg{flex:none;color:var(--danger)}
+.atpanel .fail span{flex:1;min-width:0}
+.atpanel .fail button{flex:none;min-height:44px;padding:0 14px;border:0;border-radius:14px;background:none;color:var(--accent);font:600 15px/20px var(--sans);cursor:pointer}
+.atpanel .fail+.scroll{border-top:1px solid var(--line)}
+.atpanel .spin{display:block;width:18px;height:18px;border-radius:50%;border:2px solid color-mix(in srgb,var(--text) 20%,transparent);border-top-color:var(--text);animation:atSpin .8s linear infinite}
+@keyframes atSpin{to{transform:rotate(360deg)}}
+.popmenu button span{white-space:nowrap}
+.popmenu hr{margin:4px 8px;border:0;border-top:1px solid var(--line)}
+.popmenu button:disabled,.popmenu button:disabled svg{color:color-mix(in srgb,var(--text) 40%,var(--raise));cursor:default}
+.atcard{position:absolute;z-index:6;display:flex;align-items:flex-start;gap:4px;width:288px;max-width:calc(100% - 24px);padding:6px 6px 6px 16px;border-radius:20px;background:var(--raise);box-shadow:0 0 0 1px var(--edge),0 12px 28px -10px rgba(0,0,0,.5);transform-origin:24px 100%;color:var(--text)}
+.atcard.below{transform-origin:24px 0}
+.atcard.card{display:grid;grid-template-columns:40px minmax(0,1fr) 44px;column-gap:12px;padding:12px 6px 12px 12px}
+.atcard .ci{display:grid;place-items:center;width:40px;height:40px;margin-top:2px;border-radius:12px;background:color-mix(in srgb,var(--text) 8%,var(--raise));color:var(--muted)}
+.atcard .cx{min-width:0;align-self:center;display:grid;overflow-wrap:anywhere}
+.atcard .cx b{font:600 16px/22px var(--sans)}
+.atcard .cx span{color:var(--muted);font:400 14px/20px var(--sans)}
+.atcard button{display:grid;place-items:center;flex:none;width:44px;height:44px;padding:0;border:0;border-radius:50%;background:none;color:var(--muted);cursor:pointer}
+.atcard.card button{align-self:start;margin-top:-4px}
+.atcard.card button.open{grid-column:1/-1;width:auto;height:44px;margin:12px 6px 0 0;border-radius:14px;background:color-mix(in srgb,var(--text) 10%,var(--raise));color:var(--text);font:600 15px/20px var(--sans)}
+.ui .atcard p{flex:1;min-width:0;margin:0;padding:11px 0;font:500 15px/22px var(--sans)}
+.atpanel.enter,.atcard.enter{animation:popIn .16s cubic-bezier(.2,.8,.2,1) both}
+.atpanel.leaving{pointer-events:none;animation:atOut .1s ease-in both}
+@keyframes atOut{from{opacity:1;transform:scale(1)}to{opacity:0;transform:scale(.98)}}
+@media (prefers-reduced-motion:reduce){
+.atpanel.enter,.atcard.enter,.chip.new{animation:popFade .12s linear both}
+.atpanel.leaving{animation:atOut .1s linear both;transform:none}
+@keyframes atOut{from{opacity:1}to{opacity:0}}
+.atpanel .spin{animation:none}
+}

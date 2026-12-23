@@ -301,6 +301,11 @@ export class KnowledgeIndex {
     return this.corpora[scope].byId.get(id) ?? null;
   }
 
+  /** Every page of the scope. */
+  pages(scope: KnowledgeScope): KnowledgePage[] {
+    return this.corpora[scope].documents.map((doc) => doc.page);
+  }
+
   /** The title and published address of a page members may read right now; null for any other page. */
   memberPage(id: string): { title: string; url: string } | null {
     const page = this.corpora.public.byId.get(id);

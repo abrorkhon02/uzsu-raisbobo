@@ -1,3 +1,5 @@
+import type { Pick as NamedPick } from './mention';
+
 /** A node of a rendered tree: text, or an element with attributes and children. */
 export type ViewNode = string | { tag: string; attrs?: Record<string, string>; children?: ViewNode[] };
 
@@ -35,6 +37,10 @@ export interface ChatRow {
   files?: ChatFile[];
   /** A voice message; its words are the row's `markdown`. */
   voice?: ChatVoice;
+  /** What a question names with "@". */
+  mentions?: NamedPick[];
+  /** How many of those Rais left out. */
+  dropped?: number;
 }
 
 /** A voice message's bubble: a recording of this visit holds its audio, a stored one its caption only. */
@@ -208,7 +214,7 @@ export interface ChatState {
   olderBusy: boolean;
   olderFailed: boolean;
   /** The send under way; `localId` names its bubble, which holds its files, and `uploading` while the question waits for them. */
-  pending: { clientId: string; text: string; pageId?: string; reply?: ChatReplyRef; localId: string; uploading?: boolean; voice?: ChatVoice } | null;
+  pending: { clientId: string; text: string; pageId?: string; reply?: ChatReplyRef; localId: string; uploading?: boolean; voice?: ChatVoice; mentions?: NamedPick[] } | null;
   /** The files of the composer: going up, waiting for their question, or refused. */
   tray: ChatFile[];
   /**
@@ -216,9 +222,9 @@ export interface ChatState {
    * `seeking`, the conversation it may have started is looked for and no other question goes out. `broke`: the server
    * failed while answering.
    */
-  failed: { clientId: string; text: string; localId: string; pageId?: string; reply?: ChatReplyRef; change?: string; lost?: true; seeking?: true; crowded?: true; broke?: true }[];
+  failed: { clientId: string; text: string; localId: string; pageId?: string; reply?: ChatReplyRef; change?: string; mentions?: NamedPick[]; lost?: true; seeking?: true; crowded?: true; broke?: true }[];
   limit: boolean;
-  draft: { text: string } | null;
+  draft: { text: string; mentions?: NamedPick[] } | null;
   /** The answer page the composer's kept follow-up belongs to. */
   draftPage: string | null;
   selected: number | string | null;
@@ -234,7 +240,7 @@ export interface ChatState {
   menu: number | string | null;
   highlight: number | string | null;
   /** Set when a send was answered with "the details form comes first": the text that was not sent. */
-  form: { text: string } | null;
+  form: { text: string; mentions?: NamedPick[] } | null;
   /** The reactions set since the rows were read, by message id; null for one taken off. */
   reactions: Record<string, string | null>;
   /** The answer whose reaction picker is open, and whether its further rows show. */
@@ -272,7 +278,7 @@ export interface ChatApi {
   changes(clientId?: string): Promise<ChatReply & { seeking?: boolean }>;
   /** Whether the server is not known to hold this conversation yet. */
   unborn?(): boolean;
-  send(text: string, clientId: string, pageId?: string, reply?: ChatReplyRef, fileIds?: string[], change?: string): Promise<ChatReply>;
+  send(text: string, clientId: string, pageId?: string, reply?: ChatReplyRef, fileIds?: string[], change?: string, mentions?: NamedPick[]): Promise<ChatReply>;
   voice(blob: Blob, clientId: string, type: string): Promise<ChatReply>;
   sendVoice(clientId: string, pageId?: string, reply?: ChatReplyRef): Promise<ChatReply>;
   unload(fileId?: string): Promise<ChatReply>;
@@ -295,7 +301,7 @@ export interface ChatController {
   /** The reader opened the chat or came back to it: the next `sync` reads the history, also with an unchanged mark. */
   reread(): void;
   loadOlder(): Promise<void>;
-  send(text: string, pageId?: string | null, quoted?: ChatReplyDraft): Promise<void>;
+  send(text: string, pageId?: string | null, quoted?: ChatReplyDraft, mentions?: NamedPick[]): Promise<void>;
   holdSend(): void;
   detailsFirst(): boolean;
   sendVoice(recording: ChatRecording): Promise<void>;
@@ -305,7 +311,7 @@ export interface ChatController {
   /** Removes a question that was not sent; `undo` brings it back, `commit` gives up its files. Null when there is none. */
   removeUnsent(localId: string): { undo(): void; commit(): void } | null;
   /** Adds a question that was not sent, for words that come back to the chat and have no room in its field. */
-  addUnsent(message: { text: string; pageId?: string | null; reply?: ChatReplyDraft | null }): void;
+  addUnsent(message: { text: string; pageId?: string | null; reply?: ChatReplyDraft | null; mentions?: NamedPick[] }): void;
   /** Empties a chat that is gone of all it did not send and returns the words. */
   takeUnsent(): string[];
   /** The place a quote stands for while its words are not known. */
@@ -321,7 +327,7 @@ export interface ChatController {
   addFiles(chosen: Blob[], options?: { pasted?: boolean }): void;
   removeFile(key: string): void;
   cancelFile(key: string): void;
-  unsent(): { text: string; reply: ChatReplyDraft | null; pageId: null } | null;
+  unsent(): { text: string; mentions?: NamedPick[]; reply: ChatReplyDraft | null; pageId: null } | null;
   onUpload(listener: (type: 'start' | 'progress' | 'done', value?: unknown) => void): () => void;
   select(id: number | string): void;
   startReply(id: number | string, text?: string): void;
@@ -416,7 +422,7 @@ export function deliverFollowUp(
  */
 export function takeFollowUp(storage: { getItem(key: string): string | null; removeItem(key: string): void } | undefined): { pageId: string; text: string; quote?: { start: number; end: number } } | null;
 export function initials(title: string): string;
-export function submitFrom(chat: Pick<ChatController, 'state' | 'send'>, field: { value: string }): boolean;
+export function submitFrom(chat: Pick<ChatController, 'state' | 'send'>, field: { value: string }, mentions?: NamedPick[]): boolean;
 export function icon(name: string, size?: number, width?: string): ViewNode;
 export function restoreDraft(field: { value: string }, draft: { text: string } | null): boolean;
 export function swapSheet(layer: { querySelector(selector: string): { scrollTop: number } | null; replaceChildren(...nodes: unknown[]): void }, nodes: unknown[]): void;

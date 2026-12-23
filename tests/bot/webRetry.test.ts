@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { KeyedLock } from '../../src/keyedLock';
+import { KnowledgeIndex } from '../../src/knowledge/index';
 import { startWebServer } from '../../src/web/server';
 import { TOKEN, type Started } from '../helpers/chatWeb';
 import { text, tool } from '../helpers/fakeModel';
@@ -48,6 +49,18 @@ interface Shown {
 }
 const rowsOf = async (s: Started, body: object = {}): Promise<Shown[]> => (JSON.parse((await call(s, 'history', body)).body) as { rows: Shown[] }).rows;
 
+/** Two invented pages anyone may name with "@". */
+function pages(): KnowledgeIndex {
+  const index = new KnowledgeIndex(['DE']);
+  const listed = ['ferry-plan', 'crew-list'].map((id) => ({ id, title: id, workspace: 'DE' as const, url: `https://notion.example/${id}`, text: 'Some words', editedAt: new Date(0), syncedAt: new Date(0), publicUrl: null }));
+  index.load(listed);
+  index.applyListing('DE', listed);
+  return index;
+}
+const FERRY_PLAN = { kind: 'page', id: 'ferry-plan' };
+const CREW_LIST = { kind: 'page', id: 'crew-list' };
+const NO_PAGE = { kind: 'page', id: 'no-such-page' };
+
 describe('a question left without an answer by a server that stopped', () => {
   it.each([['the main chat', {}], ['a separate chat', { conversation: TRIP }]])('is stored once and answered when it is sent again in %s', async (_name, body) => {
     const s = await start();
@@ -65,6 +78,17 @@ describe('a question left without an answer by a server that stopped', () => {
     expect(rows[2]).toMatchObject({ id: stood.id, at: stood.at });
     // The model reads it as the question and not a second time as an earlier message.
     expect(JSON.stringify(s.h.model.requests.at(-1)).split(WORDS)).toHaveLength(2);
+  });
+
+  it('is taken over by one that names the same things, one of them left out both times', async () => {
+    const s = await start({ knowledgeIndex: pages() });
+    const mentions = [NO_PAGE, FERRY_PLAN];
+    const next = await killed(s, () => ask(s, WORDS, { mentions }));
+    const [stood] = await rowsOf(next);
+    s.h.model.script(text('At noon.'));
+
+    expect(answered(await retry(next, { mentions }))).toMatchObject({ question: { id: stood!.id, mentions: [{ id: 'ferry-plan' }] }, dropped: [0] });
+    expect(await textsIn(next, null)).toEqual([WORDS, 'At noon.']);
   });
 
   it('is answered in the chat it started, which stays one', async () => {
@@ -183,6 +207,20 @@ describe('the same words are a question of their own', () => {
     answered(await retry(next, { conversation: TRIP, clientId: 'client-0003' }));
 
     expect((await textsIn(next, TRIP)).filter((words) => words === WORDS)).toHaveLength(3);
+  });
+
+  it.each([
+    ['another page', [CREW_LIST]],
+    ['one page more', [FERRY_PLAN, CREW_LIST]],
+    ['nothing', []],
+  ])('when they name %s with "@"', async (_name, mentions) => {
+    const s = await start({ knowledgeIndex: pages() });
+    const next = await killed(s, () => ask(s, WORDS, { mentions: [FERRY_PLAN] }));
+    s.h.model.script(text('At noon.'));
+
+    answered(await retry(next, { mentions }));
+
+    expect(await textsIn(next, null)).toEqual([WORDS, WORDS, 'At noon.']);
   });
 
   it('with a file, which may be another one under the same name', async () => {

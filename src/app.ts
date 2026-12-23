@@ -57,6 +57,7 @@ import { ActionService } from './services/actions';
 import { confirmCards, type ConfirmOutcome, type PressedCards } from './services/confirmCards';
 import { LiveWork } from './bot/liveWork';
 import { ChatMemory } from './memory/chatMemory';
+import { Mentions } from './mentions/mentions';
 import { membershipTracker } from './membership/tracker';
 import type { Store } from './store/types';
 import { randomPick, realSleep, TELEGRAM_MAX_TEXT, truncate, type Pick, type Sleep } from './text';
@@ -484,6 +485,7 @@ export function createApp(options: AppOptions): App {
       })
     : null;
 
+  const mentions = new Mentions({ store: options.store, access, ...(options.knowledgeIndex ? { knowledge: options.knowledgeIndex } : {}) });
   const lock = new KeyedLock();
   const doorOptions = options.door;
   const doorService = doorOptions
@@ -609,6 +611,6 @@ export function createApp(options: AppOptions): App {
 
   return {
     bot, actions, recover, sweep, idle, flushBursts: messages.flushBursts, shutdown, mailAccess: mail?.access ?? null, spend, access, delivery, memory, reminders, door: doorService, linkTargets, calendar, google, details,
-    answerDeps: { access, details, assistant, lock, logger, store: options.store, memory, clock, linkTargets, spend, work, confirmCards: confirm, openCards: (...asked) => actions.openCards(...asked), cardUnderChange: (...asked) => actions.cardUnderChange(...asked), ...(options.transcribe ? { transcribe: options.transcribe } : {}), ...(memberPage ? { memberPage } : {}), ...(options.pages ? { pages: options.pages } : {}) },
+    answerDeps: { access, details, assistant, mentions, lock, logger, store: options.store, memory, clock, linkTargets, spend, work, confirmCards: confirm, openCards: (...asked) => actions.openCards(...asked), cardUnderChange: (...asked) => actions.cardUnderChange(...asked), ...(options.transcribe ? { transcribe: options.transcribe } : {}), ...(memberPage ? { memberPage } : {}), ...(options.pages ? { pages: options.pages } : {}) },
   };
 }

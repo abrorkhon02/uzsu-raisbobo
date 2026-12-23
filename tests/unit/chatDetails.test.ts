@@ -75,6 +75,7 @@ describe('chat and the details form', () => {
     expect(again.requests).toEqual([
       { path: '/api/chat/history', body: { initData: 'query_id=TEST' } },
       { path: '/api/chat/unload', body: { initData: 'query_id=TEST' } },
+      { path: '/api/chat/mentions', body: { initData: 'query_id=TEST', query: '' } },
       { path: '/api/chat/conversations', body: { initData: 'query_id=TEST' } },
     ]);
   });

@@ -3,6 +3,7 @@ import type { AccessRegister } from '../../src/accessRegister';
 import type { CodeSource } from '../../src/github/code';
 import { AnswerDelivery } from '../../src/bot/answerDelivery';
 import { startWebServer } from '../../src/web/server';
+import type { KnowledgeIndex } from '../../src/knowledge/index';
 import type { Transcriber } from '../../src/model/transcribe';
 import { send, type Raw } from './answerPageWeb';
 import { createHarness, type Harness, type HarnessOptions } from './harness';
@@ -23,6 +24,8 @@ export interface Started {
 export interface ChatServerOptions extends Pick<HarnessOptions, 'calendar' | 'notion' | 'knowledgeIndex' | 'notionSources'> {
   register: AccessRegister;
   webSearchDailyPerUser?: number;
+  /** The Notion pages; the knowledge tools are on with them. */
+  knowledgeIndex?: KnowledgeIndex;
   /** Absent, nobody can be heard. */
   transcribe?: Transcriber;
   /** Turns the code questions on. */
@@ -42,6 +45,7 @@ export async function startChatServer(options: ChatServerOptions): Promise<Start
   const h = await createHarness({
     register: options.register,
     ...(options.webSearchDailyPerUser === undefined ? {} : { webSearchDailyPerUser: options.webSearchDailyPerUser }),
+    ...(options.knowledgeIndex === undefined ? {} : { notion: true, knowledgeIndex: options.knowledgeIndex }),
     ...(options.transcribe === undefined ? {} : { transcribe: options.transcribe }),
     ...(options.code === undefined ? {} : { code: options.code }),
     ...(options.pages === true ? { pages: PAGES } : {}),

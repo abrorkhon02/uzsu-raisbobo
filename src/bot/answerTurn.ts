@@ -1,4 +1,4 @@
-import { higherRank, rankReaches, TIER_RANK, type Tier } from '../access';
+import { higherRank, MembershipUnknown, rankReaches, TIER_RANK, type Tier } from '../access';
 import { endTurn, isFixedLine, leftBehind, type Question, type MemberQuestion, type Reply } from '../assistant';
 import { afterChange } from '../copy';
 import { CODE_WITHHELD_NOTICE, withholdAnswer } from '../code/agent';
@@ -13,8 +13,10 @@ import { RECENT_MAX_CHARS, RECENT_MESSAGES } from '../memory/constants';
 import { FILE_QUESTION, fitTexts } from '../model/files';
 import { pageExpired } from '../pages/answerPages';
 import { drawnFromChats, joinOrigins, newDecision, openAnswerPage, oneGroup, originGroupOf, originsJudge, type BoundTo, type Decision, type PageOpening, type PageVerdict } from '../pages/pageAccess';
+import type { Mentions, ReadPicks, ShownPick } from '../mentions/mentions';
+import { samePicks } from '../mentions/picks';
 import type { Person } from '../people';
-import type { AnswerPage, AnswerRank, ChatMessageRecord, ChatReplyRef, ConversationId, MemberRequestOutcome, NewConversation, PageOrigin, PageTier, StoredSource } from '../store/types';
+import type { AnswerPage, AnswerRank, ChatMessageRecord, ChatReplyRef, ConversationId, MemberRequestOutcome, MentionPick, NewConversation, PageOrigin, PageTier, StoredSource } from '../store/types';
 import { closePings, newTurnPings, type TurnFacts } from '../tools/runner';
 import { attachUpload, cutNotes, leftOutLine, pagesRefusal, uploadMarker, uploadNotes, VOICE_MARKER, type FileRefusal, type UploadedFile } from './attachments';
 import { keepAnswer, type KeepInput, type KeepSummary, type KeptAnswer } from './keepAnswer';
@@ -43,6 +45,8 @@ export async function askAssistant(deps: Pick<MessageHandlerOptions, 'assistant'
 }
 
 export type AnswerTurnDeps = Pick<MessageHandlerOptions, 'access' | 'details' | 'assistant' | 'lock' | 'logger' | 'store' | 'memory' | 'clock' | 'linkTargets' | 'memberPage' | 'pages' | 'spend' | 'transcribe' | 'work'> & {
+  /** What a question may name with "@", and what the web chat's list offers. */
+  mentions: Mentions;
   /** The bot's own username, once known: t.me links to it stay clickable, as in the chat. */
   botUsername?: () => string | undefined;
   /** Runs, or skips, the named cards of the person's private chat, as a press on each would. Shutdown waits for the card at work. */
@@ -184,6 +188,8 @@ export interface AnswerTurnInput {
   change?: string;
   /** What the answer that `reply` quotes is bound to, already checked by the caller; absent when it was drawn from no other chat. */
   quoted?: QuotedAnswer;
+  /** What the question names with "@", as the page sent it: read again by the rank of this turn. */
+  picks?: readonly MentionPick[];
   /** Told the id of the question's row, of the row on what was changed, if any, and of the answer's row, each before that row is stored. */
   onRow?: (messageId: number) => void;
 }
@@ -205,12 +211,14 @@ export interface AnswerTurnAnswer {
 
 export type AnswerTurnResult =
   | { kind: 'refused' }
-  /** A lookup failed once the model was done, so nothing says whether the answer may be kept: it is dropped. A question already stored stays for the retry, which takes it over; one with files or a recording is withdrawn, since a retry stores it anew. */
+  /** A lookup failed once the model was done, so nothing says whether the answer may be kept: it is dropped. A question already stored stays for the retry, which takes it over; one with files or a recording is withdrawn, since a retry stores it anew. Also when Telegram could not say whether the person is in a group they picked: then nothing was stored, asked or counted. */
   | { kind: 'busy' }
   | {
       kind: 'answered';
-      /** `reaction`: the emoji Rais put on the question, once it is stored. */
-      question: { id: number; at: Date; reaction?: Reaction };
+      /** `mentions`: the picks that stood, as their asker sees them. `reaction`: the emoji Rais put on the question, once it is stored. */
+      question: { id: number; at: Date; mentions?: ShownPick[]; reaction?: Reaction };
+      /** The places, from 0, of the picks left out. */
+      dropped?: number[];
       answer: AnswerTurnAnswer | null;
       /** What the turn did before a summary or a code answer: a row of its own ahead of the answer's, which may hold a neutral line or nothing. */
       told?: { id: number; at: Date; markdown: string };
@@ -296,7 +304,7 @@ export async function answerTurn(deps: AnswerTurnDeps, input: AnswerTurnInput): 
       if (!(await conversationOpen(deps, input))) return { kind: 'refused' } as const;
       // A follow-up is admitted under the lock, before a slot, a stored row or a model call: the page must still open for
       // the asker, and only then is the tier read that the path, quota and rank follow; it must hold the page's tier. No
-      // access read comes after it before the slot and the model call.
+      // read of the tier or the page comes after it before the slot and the model call; picks are read by that tier.
       if (input.followUp !== undefined) {
         if ((await input.followUp.verdictNow()) !== 'open') return { kind: 'refused' } as const;
         const admitted = await deps.access.tier(input.userId, { fresh: true });
@@ -306,9 +314,15 @@ export async function answerTurn(deps: AnswerTurnDeps, input: AnswerTurnInput): 
         rank = pathRank(path);
       }
       if (await deps.details.owes(input.userId)) return { kind: 'details', rank };
-      const standing = await standingQuestion(deps, input);
+      // Judged again in the tier of this turn, which may be lower than at the upload, and over all PDFs together.
+      const refusal = pagesRefusal((input.files ?? []).flatMap((file) => (file.kind === 'pdf' ? [file.pages] : [])), path.tier);
+      if (refusal !== null) return { kind: 'file_refused', rank, refusal };
+      // Before a slot is taken and anything is stored: a read that fails fails the send, and its retry reads again.
+      const picks = await readPicks(deps, input.userId, rank, input.picks ?? []);
+      if (picks === 'busy') return { kind: 'busy' };
+      const standing = await standingQuestion(deps, input, picks.kept);
       try {
-        return await runTurn(deps, { ...input, onRow }, path, rank, standing);
+        return await runTurn(deps, { ...input, onRow }, path, rank, picks, standing);
       } catch (error) {
         // Still under the lock: a question that waits for this one finds the conversation it started gone, never half gone.
         // A question taken over was there before this turn and stays; a turn that changed something ends with an answer instead.
@@ -368,11 +382,11 @@ export function sameReply(one: ChatReplyRef | undefined, two: ChatReplyRef | und
 
 /**
  * The stored question this one repeats, left without an answer by a server that stopped or a turn that failed: the
- * newest row of the conversation, when it is the person's own question from the web chat with the same words and quote.
+ * newest row of the conversation, when it is the person's own question from the web chat with the same words, quote and picks.
  * The turn answers it instead of storing a second one. Read under the turn lock, so no turn of the web chat still works
  * on it. A question from Telegram is stored before its turn has the lock and may still wait for it, so it is never taken.
  */
-async function standingQuestion({ memory, store }: Pick<AnswerTurnDeps, 'memory' | 'store'>, input: AnswerTurnInput): Promise<{ id: number; at: Date } | undefined> {
+async function standingQuestion({ memory, store }: Pick<AnswerTurnDeps, 'memory' | 'store'>, input: AnswerTurnInput, picks: readonly MentionPick[]): Promise<{ id: number; at: Date } | undefined> {
   if (!mayTakeOver(input)) return undefined;
   const reply = storedReplyOf(input);
   // A quote the row may not hold cannot be compared.
@@ -380,20 +394,17 @@ async function standingQuestion({ memory, store }: Pick<AnswerTurnDeps, 'memory'
   const row = await memory.newestRow(input.userId, input.conversationId);
   if (row === undefined || row.bot || row.card || row.messageId >= 0 || row.senderId !== input.userId) return undefined;
   // A question Rais only reacted to has its answer.
-  if (row.reaction !== undefined || row.text !== questionText(input) || !sameReply(row.reply, reply)) return undefined;
+  if (row.reaction !== undefined || row.text !== questionText(input) || !sameReply(row.reply, reply) || !samePicks(row.mentions ?? [], picks)) return undefined;
   // The card a separate chat asked for stands in the main chat.
   if (await store.chatMessageAnswered(input.userId, row.messageId)) return undefined;
   return { id: row.messageId, at: row.date };
 }
 
-/** `standing`: the stored question this turn takes over, when it repeats one. */
-async function runTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: Path, rank: AnswerRank, standing: { id: number; at: Date } | undefined): Promise<AnswerTurnResult> {
+/** `picks`: what the question names, as they stand now. `standing`: the stored question this turn takes over, when it repeats one. */
+async function runTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: Path, rank: AnswerRank, picks: ReadPicks, standing: { id: number; at: Date } | undefined): Promise<AnswerTurnResult> {
   const { userId, conversationId, senderName, text } = input;
   const { memory, store, clock } = deps;
   const files = input.files ?? [];
-  // Judged again in the tier of this turn, which may be lower than at the upload, and over all PDFs together, before a slot is taken.
-  const refusal = pagesRefusal(files.flatMap((file) => (file.kind === 'pdf' ? [file.pages] : [])), path.tier);
-  if (refusal !== null) return { kind: 'file_refused', rank, refusal };
   const asked = text === '' && files.length > 0 ? FILE_QUESTION : text;
   // A member takes the day's request slot first, as the private chat does, and the model call carries it on. A slot the send
   // already holds is reused, never taken twice. The web chat shows its own limit, so the claim leaves Telegram's one-time
@@ -412,7 +423,8 @@ async function runTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: Path,
   const answerId = await store.allocateChatMessageId(userId);
   input.onRow?.(questionId);
   const askedAt = standing?.at ?? clock();
-  const question = { id: questionId, at: askedAt };
+  const question = { id: questionId, at: askedAt, ...(picks.shown.length === 0 ? {} : { mentions: picks.shown }) };
+  const dropped = picks.dropped.length === 0 ? {} : { dropped: picks.dropped };
   const storedReply = storedReplyOf(input);
   // A follow-up's question is written only after its decision passes, so a refused or failed follow-up leaves nothing behind.
   // False when the question starts a conversation that may not be stored.
@@ -431,6 +443,7 @@ async function runTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: Path,
       ...(storedReply === undefined ? {} : { reply: storedReply }),
       // The quote's rank is the asker's own at send time, never the client's word: history hides it from anyone below.
       ...(storedReply?.quote === undefined ? {} : { quoteRank: pathRank(path) }),
+      ...(picks.kept.length === 0 ? {} : { mentions: picks.kept }),
     };
     if (input.start !== undefined && conversationId !== null) return memory.startConversation({ ...input.start, id: conversationId, userId, createdAt: askedAt }, row);
     await memory.record(row);
@@ -442,6 +455,7 @@ async function runTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: Path,
   const leftOut = files.length - attached.length;
   const contextBlocks = [
     ...(input.reply?.quote === undefined ? [] : [replyBlock(input.reply.quote)]),
+    ...(picks.block === undefined ? [] : [picks.block]),
     ...uploadNotes(files),
     ...cutNotes(attached),
     ...(leftOut > 0 ? [leftOutLine(leftOut)] : []),
@@ -491,7 +505,7 @@ async function runTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: Path,
           live,
         });
   try {
-    const result = await concludeTurn(deps, input, path, { reply, rank, facts, stored, question, toldId, answerId, takenOver: standing !== undefined, recordQuestion });
+    const result = await concludeTurn(deps, input, path, { reply, rank, facts, stored, question, dropped, toldId, answerId, takenOver: standing !== undefined, recordQuestion });
     // Access may have been lost for a moment only: then what was changed is still to be told, and the caller reads the access again.
     const untold = result.kind === 'answered' && result.answer === null && ((facts.changed ?? []).length > 0 || (facts.cards?.notes?.length ?? 0) > 0);
     if (!untold && ((result.kind !== 'refused' && result.kind !== 'busy') || !leftBehind(facts))) return result;
@@ -511,7 +525,7 @@ async function runTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: Path,
   const at = clock();
   input.onRow?.(answerId);
   await memory.recordAnswer({ chatId: userId, conversationId, threadId: null, chatTitle: null, replyTo: questionId, askerId: userId, messageId: answerId, text: markdown, tier: path.tier, rank, ...joinOrigins(input.followUp, facts.quoted) });
-  return { kind: 'answered', question, answer: { id: answerId, at, markdown, sources: [] }, rank, ...cardsReadOf(deps, input, rank, facts) };
+  return { kind: 'answered', question, ...dropped, answer: { id: answerId, at, markdown, sources: [] }, rank, ...cardsReadOf(deps, input, rank, facts) };
 }
 
 /**
@@ -546,7 +560,9 @@ interface Worked {
   rank: AnswerRank;
   facts: TurnFacts;
   stored: Promise<void>[];
-  question: { id: number; at: Date };
+  question: { id: number; at: Date; mentions?: ShownPick[] };
+  /** The picks left out, as the result reports them. */
+  dropped: { dropped?: number[] };
   toldId: number;
   answerId: number;
   /** Whether the question was there before this turn. */
@@ -555,7 +571,7 @@ interface Worked {
 }
 
 /** Decides whether the reply may be kept, stores it and makes it the turn's result. */
-async function concludeTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: Path, { reply, rank, facts, stored, question, toldId, answerId, takenOver, recordQuestion }: Worked): Promise<AnswerTurnResult> {
+async function concludeTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: Path, { reply, rank, facts, stored, question, dropped, toldId, answerId, takenOver, recordQuestion }: Worked): Promise<AnswerTurnResult> {
   const { clock } = deps;
   const { userId, conversationId } = input;
   const questionId = question.id;
@@ -588,7 +604,7 @@ async function concludeTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: 
   }
 
   const cardsRead = cardsReadOf(deps, input, rank, facts);
-  if (reply === null) return { kind: 'answered', question, answer: null, rank, ...cardsRead, ...(path.tier === 'exec' && facts.cards!.posted > 0 ? { notice: 'card_in_chat' as const } : {}) };
+  if (reply === null) return { kind: 'answered', question, ...dropped, answer: null, rank, ...cardsRead, ...(path.tier === 'exec' && facts.cards!.posted > 0 ? { notice: 'card_in_chat' as const } : {}) };
 
   const answerTier: AnswerTier = path.tier;
   const fixedLine = isFixedLine(reply);
@@ -616,7 +632,21 @@ async function concludeTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: 
   const askedQuestion = { ...question, ...(reaction === undefined ? {} : { reaction }) };
   // A failed code answer is one all the same: its question goes on from there.
   const unanswered = fixedLine && reply.kind !== 'model';
-  return { kind: 'answered', question: askedQuestion, ...told, answer: { id: answerId, at: answeredAt, ...shown, ...ofSummary, ...(records && kept.rowKept ? {} : { unsaved: true as const }) }, rank, ...cardsRead, ...summary, ...(unanswered ? { unanswered: true as const } : {}) };
+  return { kind: 'answered', question: askedQuestion, ...dropped, ...told, answer: { id: answerId, at: answeredAt, ...shown, ...ofSummary, ...(records && kept.rowKept ? {} : { unsaved: true as const }) }, rank, ...cardsRead, ...summary, ...(unanswered ? { unanswered: true as const } : {}) };
+}
+
+/** The picks of a question as this rank may name them now, `busy` when Telegram cannot tell; the log says how many of which kind, never which. */
+async function readPicks({ mentions, logger }: AnswerTurnDeps, userId: number, rank: AnswerRank, picks: readonly MentionPick[]): Promise<ReadPicks | 'busy'> {
+  if (picks.length === 0) return { kept: [], shown: [], dropped: [] };
+  let read: ReadPicks;
+  try {
+    read = await mentions.read({ userId, rank }, picks);
+  } catch (error) {
+    if (error instanceof MembershipUnknown) return 'busy';
+    throw error;
+  }
+  logger.info({ event: 'mentions_read', kinds: read.kept.map((pick) => ('id' in pick ? pick.kind : 'search')), dropped: read.dropped.length }, 'mentions read');
+  return read;
 }
 
 /**

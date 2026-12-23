@@ -66,6 +66,7 @@ import type {
   NewDevMessage,
   NewMemberDetails,
   MemberDetails,
+  MentionPick,
   MemberDetailsQuery,
   DetailsStanding,
   NewIdea,
@@ -101,7 +102,7 @@ const rankHidden = (answer: { tier?: unknown; rank?: unknown }, reader: Pick<Cha
   (!reader.includeExecRows && (answer.tier === 'exec' || answer.rank === 'exec')) || (reader.includeOfficerRows === false && answer.rank === 'officer');
 
 /** A row as searches and single reads return it: the quote comes back through chatContext only. */
-function withoutQuote({ reply: _reply, quoteRank: _rank, ...row }: ChatMessageRecord): ChatMessageRecord {
+function withoutQuote({ reply: _reply, quoteRank: _rank, mentions: _mentions, ...row }: ChatMessageRecord): ChatMessageRecord {
   return row;
 }
 
@@ -1116,6 +1117,7 @@ export class MemoryStore extends MemoryReminderStore implements Store {
         ...(answer?.sources === undefined || answer.sources.length === 0 ? {} : { sources: answer.sources.map((source) => ({ ...source })) }),
         ...(message.reply?.messageId !== undefined ? { reply: { messageId: message.reply.messageId, ...(quote === undefined ? {} : { quote }) } } : quote === undefined ? {} : { reply: { quote } }),
         ...(quoted === undefined ? {} : { quoted }),
+        ...(message.mentions === undefined ? {} : { mentions: message.mentions.map((pick) => ({ ...pick })) }),
         ...(reaction === undefined ? {} : { reaction }),
       });
     }
@@ -1644,6 +1646,18 @@ export class MemoryStore extends MemoryReminderStore implements Store {
       .sort((a, b) => a.chatId - b.chatId || a.telegramId - b.telegramId)
       .map((row) => ({ ...row }));
     return Promise.resolve(rows);
+  }
+
+  listMembershipsOf(telegramId: number): Promise<GroupMembership[]> {
+    const rows = [...this.groupMemberships.values()].filter((row) => row.telegramId === telegramId).sort((a, b) => a.chatId - b.chatId);
+    return Promise.resolve(rows.map((row) => ({ ...row })));
+  }
+
+  recentMentions(userId: number, questions: number): Promise<MentionPick[]> {
+    const named = [...this.chatMessages.values()]
+      .filter((row) => row.chatId === userId && row.senderId === userId && row.mentions !== undefined && !this.isDeleted(row.conversationId))
+      .sort((a, b) => b.date.getTime() - a.date.getTime() || b.messageId - a.messageId);
+    return Promise.resolve(named.slice(0, questions).flatMap((row) => row.mentions!.map((pick) => ({ ...pick }))));
   }
 
   chatTitles(chatIds: readonly number[]): Promise<Map<number, string>> {
