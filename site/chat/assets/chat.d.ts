@@ -163,8 +163,9 @@ export interface ChatBareCard extends Pick<ChatCard, 'id' | 'messageId' | 'state
 export interface ChatEndedCard extends Pick<ChatCard, 'id' | 'messageId'> {
   state: 'done' | 'skipped' | 'changed' | 'failed' | 'partly' | 'unconfirmed' | 'refused' | 'expired';
   ended: true;
-  /** A corrected card took its place. */
+  /** A corrected card took its place; `replacedBy` is its id where the server still knows it. */
   replaced: boolean;
+  replacedBy?: string;
 }
 
 /** A card as the page keeps it for the visit, with what became of it. */
@@ -178,7 +179,8 @@ export interface ChatCardItem extends Omit<ChatCard, 'state'> {
   ask?: 'do' | 'own' | 'skip';
   /** On an unconfirmed card: the answer to its press did not arrive, and the next check settles it. */
   lost?: true;
-  revising?: true;
+  /** Words for a change stand in a field of the card, or were sent and no read of the cards came after their answer. */
+  changing?: 'typed' | 'sent';
   /** The steps of a list card, by number, that are left out or skipped, and those marked to go. */
   out?: number[];
   go?: number[];
@@ -214,7 +216,7 @@ export interface ChatState {
    * `seeking`, the conversation it may have started is looked for and no other question goes out. `broke`: the server
    * failed while answering.
    */
-  failed: { clientId: string; text: string; localId: string; pageId?: string; reply?: ChatReplyRef; lost?: true; seeking?: true; crowded?: true; broke?: true }[];
+  failed: { clientId: string; text: string; localId: string; pageId?: string; reply?: ChatReplyRef; change?: string; lost?: true; seeking?: true; crowded?: true; broke?: true }[];
   limit: boolean;
   draft: { text: string } | null;
   /** The answer page the composer's kept follow-up belongs to. */
@@ -270,7 +272,7 @@ export interface ChatApi {
   changes(clientId?: string): Promise<ChatReply & { seeking?: boolean }>;
   /** Whether the server is not known to hold this conversation yet. */
   unborn?(): boolean;
-  send(text: string, clientId: string, pageId?: string, reply?: ChatReplyRef, fileIds?: string[]): Promise<ChatReply>;
+  send(text: string, clientId: string, pageId?: string, reply?: ChatReplyRef, fileIds?: string[], change?: string): Promise<ChatReply>;
   voice(blob: Blob, clientId: string, type: string): Promise<ChatReply>;
   sendVoice(clientId: string, pageId?: string, reply?: ChatReplyRef): Promise<ChatReply>;
   unload(fileId?: string): Promise<ChatReply>;
@@ -312,7 +314,7 @@ export interface ChatController {
   leaveCard(id: string, step?: number): void;
   chooseStep(id: string, step: number, choice: 'go' | 'out' | 'back'): void;
   seeCard(id: string): void;
-  changeRequest(id: string, text: string): boolean;
+  changeRequest(id: string, text: string, step?: number): boolean;
   askAboutCard(id: string): void;
   askAnswerAgain(answerId: number | string): Promise<void>;
   freeRoom(): void;

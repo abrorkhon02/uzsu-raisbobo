@@ -207,7 +207,7 @@ export function chatCalls(initData, told = () => {}) {
         // The reply may name the chat by now; only the work is taken from it.
         return { status, body: { unborn: true, work: body.work }, seeking };
       },
-      send: (text, clientId, pageId, reply, files) => sends(clientId, pageId, { text, ...(reply === undefined ? {} : { reply }), ...(files === undefined ? {} : { files }) }),
+      send: (text, clientId, pageId, reply, files, change) => sends(clientId, pageId, { text, ...(reply === undefined ? {} : { reply }), ...(files === undefined ? {} : { files }), ...(change === undefined ? {} : { change }) }),
       sendVoice: (clientId, pageId, reply) => sends(clientId, pageId, { voice: true, ...(reply === undefined ? {} : { reply }) }),
       // Uploads wait for an unload, so one that gets no answer ends as a network failure.
       unload: (fileId) => within(UNLOAD_LIMIT_MS, '/api/chat/unload', { ...own(), ...(fileId === undefined ? {} : { fileId }) }),

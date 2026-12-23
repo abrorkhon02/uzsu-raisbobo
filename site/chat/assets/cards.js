@@ -1,22 +1,15 @@
-// The requests that wait for the person's own yes: what the page keeps of the cards a check or a read brings, what it
-// pressed itself, and the card that shows them: one action as one card, more as one list, and both one by one. The first
-// part is pure; `cardsView` builds and patches the nodes, every word of them set as text.
+// The requests that wait for the person's own yes, as they are shown: one action as one card, more as one list, and both
+// one by one. `cardsView` builds and patches the nodes, every word of them set as text; what it shows is kept by decks.js.
+import { closedDeck, holds, OPEN, pressable, TOLD } from './decks.js?v=53d568055142';
 import { kit, rehome } from './draw.js?v=cca0ce295f0b';
-import { iconOf, itemNodes, measure, metaOf, readParts, shortOf, yesOf } from './items.js?v=32f1b645ee97';
+import { iconOf, itemNodes, measure, metaOf, shortOf, yesOf } from './items.js?v=7235359fa3c4';
 import { linkAttributes, webAddress } from './links.js?v=52288b8c5115';
-import { allOut, cardOf, changeText, entriesOf, goes, going, isOut, keepOut, leftOut, nextAt, stepped, toDecide, unsent } from './steps.js?v=bcee429bde7a';
+import { allOut, cardOf, changeText, entriesOf, fixed, goes, going, isOut, leftOut, nextAt, stepped, toDecide, unsent } from './steps.js?v=290fa401ac20';
 
 /** Taps are ignored while a card is on its way, so a double tap never answers the next one. */
 const MOVING_MS = 360;
 /** How long an answered card stays in view before the next one comes. */
 const SETTLE_MS = 550;
-
-const OPEN = new Set(['waiting', 'running', 'left']);
-/** Ended in a way the person has to know about: such a card stays until it was seen. */
-const TOLD = new Set(['failed', 'partly', 'unconfirmed', 'changed', 'refused', 'expired', 'ended']);
-const ANSWERS = new Set(['done', 'partly', 'unconfirmed', 'failed', 'changed', 'refused', 'running', 'skipped', 'expired']);
-/** The ways a card ends as the server tells them. */
-const ENDS = new Set([...ANSWERS].filter((state) => state !== 'running'));
 
 /** What a card that ended other than done or skipped says about itself. */
 const SENTENCES = {
@@ -39,190 +32,6 @@ export const sentenceOf = (item) => {
   return item.state === 'failed' && item.again === true ? SENTENCES.again : SENTENCES[item.state];
 };
 
-/** What became of each action of an ended card, where the server still tells it. */
-function readResults(card) {
-  const results = (Array.isArray(card.results) ? card.results : [])
-    .filter((result) => typeof result?.title === 'string' && typeof result.state === 'string')
-    .map(({ what, title, url, state, sentence }) => ({
-      what: typeof what === 'string' ? what : '',
-      title,
-      state: state === 'done' || state === 'unconfirmed' ? state : 'failed',
-      ...(typeof url === 'string' ? { url } : {}),
-      ...(typeof sentence === 'string' ? { sentence } : {}),
-    }));
-  return results.length > 0 ? { results } : {};
-}
-
-/**
- * The cards a check or a read brought; null when it says nothing about them, so that the shown ones stay. An open card
- * whose words the server may not tell here comes without a title and is `bare`: it says its state and nothing else.
- */
-export function readCards(body) {
-  if (body === null || typeof body !== 'object' || body.cardsUnknown === true || body.unborn === true || typeof body.mark !== 'string') return null;
-  return (Array.isArray(body.cards) ? body.cards : [])
-    .filter((card) => typeof card?.id === 'string' && Number.isSafeInteger(card.messageId))
-    .map((card) => {
-      const base = { id: card.id, messageId: card.messageId };
-      if (ENDS.has(card.state)) return { ...base, state: card.state, ended: true, replaced: card.replaced === true, ...readResults(card) };
-      const state = card.state === 'running' ? 'running' : 'waiting';
-      return typeof card.title !== 'string' ? { ...base, state, bare: true } : {
-        ...base,
-        kind: typeof card.kind === 'string' ? card.kind : '',
-        title: card.title,
-        lines: (Array.isArray(card.lines) ? card.lines : []).filter((line) => typeof line === 'string'),
-        parts: readParts(card),
-        state,
-        doAll: card.doAll === true,
-      };
-    });
-}
-
-/** The reader's question a card was asked under, null where the page does not hold its row. */
-function turnOf(rows, messageId) {
-  const at = rows.findIndex((row) => row.id === messageId);
-  if (at < 0) return null;
-  for (let up = at - 1; up >= 0; up -= 1) if (rows[up].role === 'user') return rows[up].id;
-  return 0;
-}
-
-const same = (one, two) => JSON.stringify(one) === JSON.stringify(two);
-const without = (item, ...keys) => Object.fromEntries(Object.entries(item).filter(([key]) => !keys.includes(key)));
-/** Whether what the page shows of a card is not its end yet: it can be pressed, is at work, or its press brought no answer. */
-const unsettled = (item) => OPEN.has(item.state) || (item.state === 'failed' && item.again === true) || item.lost === true;
-/**
- * A card Do it may run: it waits, or it was never started, and no change of it is on its way, which would run the old
- * version. The one rule for a single card, a list and the keyboard.
- */
-export const pressable = (item) => item.changing !== true && item.pending === undefined && (item.state === 'waiting' || (item.state === 'failed' && item.again === true));
-
-/**
- * The decks after a read of the cards. A deck holds the cards of one turn and keeps the answered ones for this visit.
- * The list says how a card ended for some time after; one it no longer has, and that this page is not pressing, ended
- * before that. An ended card that no deck holds stands in the chat as its message, and a bare one is not shown.
- * `listed` null changes nothing. Returns `decks` itself when nothing changed.
- */
-export function nextDecks(decks, listed, rows) {
-  if (listed === null) return decks;
-  const byId = new Map(listed.map((card) => [card.id, card]));
-  const known = new Set(decks.flatMap((deck) => deck.items.map((item) => item.id)));
-  const fresh = listed.filter((card) => !known.has(card.id) && card.ended !== true && card.bare !== true);
-  let next = decks.map((deck) => ({
-    ...deck,
-    items: deck.items.flatMap((item) => {
-      const card = byId.get(item.id);
-      if (card !== undefined && card.ended !== true) {
-        if (!unsettled(item)) return [item];
-        // A press that brought no answer and left the card waiting did not get through. A skip stays what it was.
-        const held = item.notSkipped === true && card.state === 'waiting' ? item.state : item.state === 'left' && card.state === 'waiting' ? 'left' : (item.state === 'failed' || item.lost === true) && card.state === 'waiting' ? 'failed' : card.state;
-        return [{ ...without(item, 'again', 'lost', ...(card.state === 'running' ? ['notSkipped'] : [])), ...without(card, 'bare'), state: held, ...(held === 'failed' ? { again: true } : {}) }];
-      }
-      if (card === undefined && !unsettled(item)) return [item];
-      // A change in the person's own words replaces the card: the new one takes this place and keeps what was left out.
-      if (item.revising === true) {
-        const at = fresh.findIndex((entry) => entry.kind === item.kind);
-        if (at >= 0) return [keepOut(item, fresh.splice(at, 1)[0])];
-      }
-      if (card !== undefined) return card.replaced ? [] : [{ ...without(item, 'again', 'ask', 'lost', 'notSkipped'), state: card.state, ...(card.results === undefined ? {} : { results: card.results }) }];
-      // A press under way answers for itself.
-      if (item.pending !== undefined) return [{ ...item, state: item.state === 'left' ? 'left' : 'waiting' }];
-      return [{ ...without(item, 'again', 'ask', 'lost', 'notSkipped'), state: item.lost === true && item.notSkipped !== true ? item.state : 'ended' }];
-    }),
-  }));
-  for (const card of fresh) {
-    const turn = turnOf(rows, card.messageId);
-    const at = next.findIndex((deck) => deck.turn === turn && (turn !== null || deck.items.some((item) => OPEN.has(item.state))));
-    if (at < 0) next.push({ key: `d${card.id}`, turn, items: [card] });
-    else next[at] = { ...without(next[at], 'under'), items: [...next[at].items, card] };
-  }
-  // A thread's list holds no card message and the server names no question for a card: its deck stands under the answer
-  // that was newest when the cards came, and stays there when the reader writes on.
-  const newest = rows.at(-1)?.role === 'rais' ? rows.at(-1).id : undefined;
-  next = next
-    .filter((deck) => deck.items.length > 0)
-    .map((deck) => {
-      const turn = turnOf(rows, Math.max(...deck.items.map((item) => item.messageId))) ?? deck.turn;
-      const under = turn === null ? (deck.under ?? newest) : undefined;
-      return { ...without(deck, 'under'), turn, ...(under === undefined ? {} : { under }) };
-    });
-  return same(next, decks) ? decks : next;
-}
-
-/** The decks with `changing` on exactly the cards of the set `ids`; `decks` itself when that is so already. */
-export const underChange = (decks, ids) =>
-  changeCards(decks, decks.flatMap((deck) => deck.items.filter((item) => (item.changing === true) !== ids.has(item.id)).map((item) => item.id)), (item) => (ids.has(item.id) ? { ...item, changing: true } : without(item, 'changing')));
-
-/** The decks with each card of `ids` changed by `change`; `decks` itself when none of them is there. */
-export function changeCards(decks, ids, change) {
-  const wanted = new Set(ids);
-  const next = decks.map((deck) => (deck.items.some((item) => wanted.has(item.id)) ? { ...deck, items: deck.items.map((item) => (wanted.has(item.id) ? change(item) : item)) } : deck));
-  return same(next, decks) ? decks : next;
-}
-
-/**
- * The decks after a press of `ids` was answered. A card without an answer still waits when the server took the call for
- * nothing: it offers Try again. With `lost`, the answer did not arrive and the press may have run: the card is not
- * confirmed until the next check says what became of it.
- *
- * A skip that did not get through leaves the card as it stood before, waiting or left out, with `notSkipped`: it is
- * never offered as a press to try again, which would run the card.
- */
-export function answeredCards(decks, ids, results, lost = false) {
-  const byId = new Map((Array.isArray(results) ? results : []).map((result) => [result?.id, result]));
-  return changeCards(decks, ids, (item) => {
-    const rest = without(item, 'pending', 'again', 'ask', 'lost', 'notSkipped');
-    const result = byId.get(item.id);
-    const none = result === undefined || !ANSWERS.has(result.state);
-    if (item.pending === 'skip' && OPEN.has(item.state) && (none || result.state === 'refused' || (result.state === 'failed' && result.again === true))) {
-      return { ...rest, state: item.state === 'left' ? 'left' : 'waiting', notSkipped: true, ...(none && lost ? { lost: true } : {}) };
-    }
-    // A check said how it ended while it was pressed: that stands where the call brought nothing.
-    if (none) return !OPEN.has(item.state) ? rest : lost ? { ...rest, state: 'unconfirmed', lost: true } : { ...rest, state: 'failed', again: true };
-    if (result.state === 'running') return { ...rest, state: 'running', ask: item.pending ?? 'own' };
-    return { ...rest, state: result.state, ...(result.state === 'failed' && result.again === true ? { again: true } : {}) };
-  });
-}
-
-/** Every held result counts as read: the person has sent the next message. One that goes by itself reads nothing. */
-export const seenCards = (decks) =>
-  changeCards(
-    decks,
-    decks.flatMap((deck) => (deck.items.some((item) => item.pending !== undefined) ? [] : deck.items.filter((item) => TOLD.has(item.state) && item.again !== true).map((item) => item.id))),
-    (item) => ({ ...item, seen: true }),
-  );
-
-/** Whether a press or a card at work is under way, or a press brought no answer, which the page checks on at the quicker pace. */
-export const cardsBusy = (decks) => decks.some((deck) => deck.items.some((item) => item.pending !== undefined || item.state === 'running' || item.lost === true));
-
-/**
- * Where each deck stands in the list of `rows`: under the answer of its turn, else where its last card is, else at the
- * end. `hidden` are the card messages, which the deck shows in their place.
- */
-export function deckSpots(decks, rows) {
-  const hidden = new Set(decks.flatMap((deck) => deck.items.map((item) => item.messageId)));
-  const after = new Map();
-  const tail = [];
-  for (const deck of decks) {
-    const ids = new Set(deck.items.map((item) => item.messageId));
-    let at = rows.findLastIndex((row) => ids.has(row.id));
-    if (at < 0 && deck.under !== undefined) at = rows.findIndex((row) => row.id === deck.under);
-    if (at < 0) {
-      tail.push(deck.key);
-      continue;
-    }
-    let answer = -1;
-    let from = at;
-    while (from > 0 && rows[from - 1].role !== 'user') from -= 1;
-    for (let down = from; down < rows.length && rows[down].role !== 'user'; down += 1) if (!hidden.has(rows[down].id) && rows[down].card !== true) answer = down;
-    if (answer >= 0) at = answer;
-    after.set(rows[at].id, [...(after.get(rows[at].id) ?? []), deck.key]);
-  }
-  return { hidden: new Set(rows.filter((row) => hidden.has(row.id)).map((row) => row.id)), after, tail };
-}
-
-/** A card made in part or not confirmed whose results are told: its closing line says which, so it does not stay open. */
-const counted = (item) => item.results !== undefined && (item.state === 'partly' || item.state === 'unconfirmed');
-const holds = (item) => item.pending !== undefined || OPEN.has(item.state) || item.again === true || (TOLD.has(item.state) && !counted(item) && item.seen !== true && item.asked !== true);
-export const closedDeck = (deck) => !deck.items.some(holds);
 /** Ended without a run: drawn with the lighter mark. */
 const UNTOUCHED = new Set(['changed', 'expired', 'ended']);
 
@@ -289,7 +98,7 @@ const markOf = (state) => {
 /**
  * The nodes of one conversation's decks. A deck keeps one element for the visit, so that the card shown, a typed change
  * and what was opened stay through every redraw of the list. The presses go out through `act`: press(ids, how),
- * leave(id, step), choose(id, step, choice), seen(id), change(id, text), typing(id, has), giveBack(text) and
+ * leave(id, step), choose(id, step, choice), seen(id), change(id, text, step), typing(id, has), giveBack(text) and
  * askAgain(id). `leave` takes or gives back one step of a list card, or without `step` the whole card; `choose` marks a
  * step 'go' or 'out'. What the cards change by themselves goes through `moved`, by which the list makes room, or
  * `inPlace`, by which it also stays under the finger.
@@ -331,9 +140,10 @@ export function cardsView({ doc, reduced, say, inPlace, moved, act }) {
   const listed = (deck) => deck.items.filter((item) => deck.items.length === 1 || item.doAll);
   /** The cards not decided yet, also those a change is on its way for. */
   const undecided = (items) => items.filter((item) => item.state === 'waiting' && item.pending === undefined);
+  /** The card as it stands apart from the words in its own fields; a change on its way still counts. */
+  const untyped = (item) => (item.changing === 'typed' ? { ...item, changing: undefined } : item);
   /** The actions Do would run. Words typed in a field switch it off and leave its count. */
-  const runnable = (record) =>
-    entriesOf(listed(record.deck)).filter((entry) => entry.card.state === 'waiting' && !isOut(entry) && pressable(typedOn(record, entry.card.id) ? { ...entry.card, changing: false } : entry.card));
+  const runnable = (record) => entriesOf(listed(record.deck)).filter((entry) => entry.card.state === 'waiting' && !isOut(entry) && pressable(untyped(entry.card)));
   const retryRows = (deck) => listed(deck).filter((item) => item.state === 'failed' && pressable(item));
   const slideItems = (record) => entriesOf(record.shown === 'own' ? apart(record.deck) : record.deck.items);
   /** The card shown first one by one: the first one still to be decided, else the first one that did not go through. */
@@ -469,9 +279,11 @@ export function cardsView({ doc, reduced, say, inPlace, moved, act }) {
     const yes = root.querySelector('.yes');
     // Words in one step's field hold back the list as a whole, not the mark of another step: that one has its own field.
     const held = stepped(item) && typedOn(record, item.id);
-    const free = held ? { ...item, changing: false } : item;
+    const free = held ? untyped(item) : item;
     // A list card left out whole is taken back by Do it on one of its steps.
-    if (yes !== null) yes.disabled = typed || !(pressable(free) || (stepped(item) && item.state === 'left' && item.pending === undefined && free.changing !== true));
+    if (yes !== null) yes.disabled = typed || !(pressable(free) || (stepped(item) && item.state === 'left' && item.pending === undefined && free.changing === undefined));
+    const no = root.querySelector('.no');
+    if (no !== null) no.disabled = busyOf(item) || fixed(item);
     const marks = root.querySelector('.sendmarks');
     if (marks === null) return;
     // It stands as long as the hold does, so that words typed or deleted never move the field and the buttons over it.
@@ -518,7 +330,7 @@ export function cardsView({ doc, reduced, say, inPlace, moved, act }) {
     const { card: item, part, key } = entry;
     const out = isOut(entry);
     const told = TOLD.has(item.state) && item.pending === undefined && !out;
-    const idle = item.state === 'waiting' && !pressable(item) && !typedOn(record, item.id);
+    const idle = item.state === 'waiting' && !pressable(untyped(item));
     const state = current ? 'running' : out ? 'left' : idle ? 'queued' : item.state;
     const toggles = !running && item.pending === undefined && (item.state === 'waiting' || item.state === 'left');
     const opens = !told && state !== 'left' && !running && (item.state === 'waiting' || item.state === 'queued');
@@ -533,7 +345,7 @@ export function cardsView({ doc, reduced, say, inPlace, moved, act }) {
       slot(rowMark(entry, state, current)),
       make('span', { class: 'tx' }, words('span', { class: 'rt' }, part.title), small, ...(state === 'waiting' || state === 'left' ? [] : [words('span', { class: 'vh' }, `, ${state === 'queued' ? 'waiting' : WORDS[state]}`)])));
     const end = toggles
-      ? button('rdrop', `x-${key}`, { 'data-part': key, 'aria-label': `${state === 'left' ? 'Bring back' : 'Leave out'}: ${part.title}` }, state === 'left' ? svg('undo', '18', '2') : svg('x', '18', '2'))
+      ? off(button('rdrop', `x-${key}`, { 'data-part': key, 'aria-label': `${state === 'left' ? 'Bring back' : 'Leave out'}: ${part.title}` }, state === 'left' ? svg('undo', '18', '2') : svg('x', '18', '2')), fixed(item))
       : make('span', { class: 'rend' }, ...(told ? [chev()] : []));
     let row = record.rows.get(key);
     if (row === undefined) {
@@ -579,7 +391,7 @@ export function cardsView({ doc, reduced, say, inPlace, moved, act }) {
     const skipAll = !running && open === 0 && gone.length > 0 && undecided(listed(deck)).every(allOut);
     const all = entriesOf(listed(deck)).length;
     const doIt = () => {
-      if (skipAll) return press('no do', 'do', 'do', gone.length === deck.items.length ? 'Skip all' : `Skip ${entriesOf(gone).length}`, false);
+      if (skipAll) return press('no do', 'do', 'do', gone.length === deck.items.length ? 'Skip all' : `Skip ${entriesOf(gone).length}`, gone.some(fixed));
       const count = running ? record.run.label : open;
       return press(`yes do`, 'do', 'do', count === all && all === entries.length ? `Do all ${count}` : `Do ${count}`, open === 0 || typed);
     };
@@ -746,6 +558,8 @@ export function cardsView({ doc, reduced, say, inPlace, moved, act }) {
     const ran = record.run !== null;
     const ended = [];
     const unskipped = [];
+    // A card that joins the deck moves what stands there: a tap meant for what was there before never answers it.
+    if (record.states.size > 0 && deck.items.some((item) => !record.states.has(item.id))) record.moving = Math.max(record.moving, Date.now() + MOVING_MS);
     for (const item of deck.items) {
       const was = record.states.get(item.id);
       if (item.notSkipped !== true) record.unskipped.delete(item.id);
@@ -942,11 +756,17 @@ export function cardsView({ doc, reduced, say, inPlace, moved, act }) {
     const input = event.target.querySelector('input');
     const entry = entriesOf(record.deck.items).find((one) => one.key === input.dataset.part);
     const value = input.value.trim();
-    if (value === '' || !act.change(entry.card.id, changeText(entry, value))) return;
+    if (value === '') return;
+    // The card may be drawn anew as the words go, with a new field in the place of this one.
     record.drafts.delete(entry.key);
+    if (!act.change(entry.card.id, changeText(entry, value), entry.step)) {
+      record.drafts.set(entry.key, input.value);
+      return;
+    }
     input.value = '';
     act.typing(entry.card.id, typedOn(record, entry.card.id));
-    sync(record, input.closest('.open') ?? input.closest('.slide'), record.deck.items.find((one) => one.id === entry.card.id));
+    const root = input.closest('.open') ?? input.closest('.slide');
+    if (root !== null) sync(record, root, record.deck.items.find((one) => one.id === entry.card.id));
     draw(record);
   };
   const keyed = (record, event) => {

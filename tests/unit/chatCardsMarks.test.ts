@@ -34,7 +34,8 @@ const change = async (page: CardPage, index: number, words: string): Promise<voi
 const ANSWER = ok({ question: { id: 4, at: '2026-03-10T10:00:01.000Z' }, answer: { id: 5, at: '2026-03-10T10:00:02.000Z', markdown: 'Changed.' } });
 /** The answer to the change of the card `b` comes, with a new version of it that holds `items`. */
 const corrected = async (server: World, items: ReturnType<typeof steps>): Promise<void> => {
-  server.cards.main = [{ id: 'b', messageId: 3, kind: 'linear_batch', state: 'changed', replaced: true }, card('b2', 6, { kind: 'linear_batch', title: 'Tasks in Linear', items })];
+  const old = { id: 'b', messageId: 3, kind: 'linear_batch', state: 'changed', replaced: true as const, replacedBy: 'b2' };
+  server.cards.main = [old, card('b2', 6, { kind: 'linear_batch', title: 'Tasks in Linear', items })];
   server.rows.main = [...server.rows.main!, row(4, 'user', 'A change'), row(5, 'rais', 'Changed.'), cardRow(6)];
   server.changed();
   await server.sends[0]!.finish(ANSWER);
@@ -143,24 +144,28 @@ describe('a list card with every step marked', () => {
     expect(page.calls()).toEqual([{ cards: ['b'] }]);
   });
 
-  it('waits for a change on its way, and Do 2 sends it when that brings nothing new', async () => {
+  it('waits for a change on its way, and Do 3 sends it when that brings nothing new', async () => {
     const server = world([batch()]);
     const page = await open(server);
     await page.press('One by one');
     await step(page, 'Do it');
     await step(page, 'Do it');
+    await back(page);
     await page.type(page.shown().querySelector('input')!, 'Send it later');
+    await page.press('Next request');
+    await settled();
+    await step(page, 'Do it');
     await page.click(page.button('Send the change'));
-    await step(page, 'Skip');
+    await page.click(page.button('Do 3'));
     const during = [page.calls(), seen(page), live(page)];
 
     await answered(server);
     const after = live(page);
-    await page.tap('Do 2');
+    await page.tap('Do 3');
 
-    expect(during).toEqual([[], ['Do it', 'Skip', 'Do 2'], ['Skip']]);
-    expect(after).toEqual(['Do it', 'Skip', 'Do 2']);
-    expect(page.calls()).toEqual([{ cards: ['b'], without: { b: [3] } }]);
+    expect(during).toEqual([[], ['Do it', 'Skip', 'Do 3'], []]);
+    expect(after).toEqual(['Do it', 'Skip', 'Do 3']);
+    expect(page.calls()).toEqual([{ cards: ['b'] }]);
   });
 
   /** Every step marked, with words in the field of the second one, which the page went to. */

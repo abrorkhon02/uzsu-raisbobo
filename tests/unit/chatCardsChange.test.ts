@@ -5,16 +5,19 @@ fakeClock();
 
 const field = (page: CardPage) => page.shown().querySelector('input')!;
 const send = (page: CardPage) => page.click(page.button('Send the change'));
-const sent = (page: CardPage) => page.requests.filter((request) => request.path === SEND).map((request) => request.body as { text: string; reply?: unknown });
+const sent = (page: CardPage) => page.requests.filter((request) => request.path === SEND).map((request) => request.body as { text: string; reply?: unknown; change?: string });
+
+/** A card as the server tells it once the card `replacedBy` took its place. */
+const gave = (id: string, messageId: number, kind: string, replacedBy: string) => ({ id, messageId, kind, state: 'changed', replaced: true as const, replacedBy });
 
 describe('changing a card in own words', () => {
-  it('sends the typed words as a reply to the card message', async () => {
+  it('sends the typed words as a change of the card and a reply to its message', async () => {
     const page = await oneByOne(world(cardsNamed('OPS-1')));
 
     await page.type(field(page), 'Make it for Friday');
     await send(page);
 
-    expect(sent(page).map(({ text, reply }) => [text, reply])).toEqual([['Make it for Friday', { messageId: 3 }]]);
+    expect(sent(page).map(({ text, reply, change }) => [text, reply, change])).toEqual([['Make it for Friday', { messageId: 3 }, 'OPS-1']]);
     expect(field(page).value).toBe('');
   });
 
@@ -113,7 +116,7 @@ describe('changing a card in own words', () => {
     await page.type(field(page), 'Call it OPS-5');
     await send(page);
 
-    server.cards.main = [card('OPS-2', 4), card('OPS-5', 7)];
+    server.cards.main = [gave('OPS-1', 3, 'create_issue', 'OPS-5'), card('OPS-2', 4), card('OPS-5', 7)];
     server.rows.main = [...server.rows.main!.map((entry) => (entry.id === 3 ? { ...entry, markdown: 'Card 3\nReplaced by the card below.' } : entry)), row(5, 'user', 'Call it OPS-5'), row(6, 'rais', 'Here.'), cardRow(7)];
     server.changed();
     await server.sends[0]!.finish(ok({ question: { id: 5, at: '2026-03-10T10:00:01.000Z' }, answer: { id: 6, at: '2026-03-10T10:00:02.000Z', markdown: 'Here.' } }));
@@ -131,7 +134,7 @@ describe('changing a card in own words', () => {
 
     await page.tap('Ask Rais again');
 
-    expect(sent(page).map(({ text, reply }) => [text, reply])).toEqual([['Try that again.', { messageId: 3 }]]);
+    expect(sent(page).map(({ text, reply, change }) => [text, reply, change])).toEqual([['Try that again.', { messageId: 3 }, undefined]]);
   });
 });
 
@@ -154,7 +157,7 @@ describe('a change that is asked again after its answer failed', () => {
 
     await askAgain(page);
 
-    expect(sent(page).map(({ text, reply }) => [text, reply])).toEqual([['Make it Friday', { messageId: 3 }]]);
+    expect(sent(page).map(({ text, reply, change }) => [text, reply, change])).toEqual([['Make it Friday', { messageId: 3 }, 'OPS-1']]);
     expect(page.button('Do it').disabled).toBe(true);
   });
 

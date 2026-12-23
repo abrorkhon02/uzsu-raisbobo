@@ -23,6 +23,8 @@ const waits = (page: CardPage) => {
 };
 const answer = (id: number, markdown: string, more: object = {}) => ok({ question: { id, at: `2026-03-10T10:00:${id}.000Z` }, answer: { id: id + 1, at: `2026-03-10T10:00:${id + 1}.000Z`, markdown }, ...more });
 const FAILED = '⚠️ That did not work, and it is my fault. Try again in a bit.';
+/** A card as the server tells it once the card `replacedBy` took its place. */
+const gave = (id: string, messageId: number, kind: string, replacedBy: string) => ({ id, messageId, kind, state: 'changed', replaced: true as const, replacedBy });
 /** Longer than an answer takes to come into view, shorter than the next check. */
 const shown = () => pass(1500);
 
@@ -158,7 +160,7 @@ describe('a change typed into a card', () => {
     await server.sends[0]!.finish(answer(11, 'The venue.'));
     await shown();
 
-    server.cards.main = [card('OPS-2', 4), card('OPS-5', 15)];
+    server.cards.main = [gave('OPS-1', 3, 'create_issue', 'OPS-5'), card('OPS-2', 4), card('OPS-5', 15)];
     server.rows.main = [...server.rows.main!, row(11, 'user', 'What is left?'), row(12, 'rais', 'The venue.'), row(13, 'user', 'Call it OPS-5'), row(14, 'rais', 'Here.'), cardRow(15)];
     server.changed();
     await server.sends[1]!.finish(answer(13, 'Here.'));

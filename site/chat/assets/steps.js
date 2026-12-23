@@ -52,14 +52,20 @@ export function nextAt(entries, at, typed) {
 /** How many steps of a card are to run. */
 export const going = (card) => entriesOf([card]).filter((entry) => !isOut(entry)).length;
 
+/** A change of this list card is on its way: its steps stay as the change was sent with them, and none is marked. */
+export const fixed = (card) => stepped(card) && card.changing === 'sent';
+
 const open = (item) => item.pending === undefined && (item.state === 'waiting' || item.state === 'left');
 
 /**
  * The card after the person's choice for one step: it goes, it is left out, or with 'back' it is open again. A card with
- * every step left out is left out as a whole. A card under way stays as it is.
+ * every step left out is left out as a whole. A card under way stays as it is, and
+ * so does one a change is on its way for.
  */
-export function chooseStep(item, step, choice) {
-  if (!open(item)) return item;
+export const chooseStep = (item, step, choice) => (open(item) && !fixed(item) ? marked(item, step, choice) : item);
+/** The card once the person changes one of its steps: they want that step, so it is no longer left out. */
+export const wantStep = (item, step) => (open(item) && item.out?.includes(step) === true ? marked(item, step, 'back') : item);
+function marked(item, step, choice) {
   const { lost: _, notSkipped: __, ...rest } = item;
   const steps = (list, wanted) => [...(list ?? []).filter((one) => one !== step), ...(wanted ? [step] : [])].sort((a, b) => a - b);
   const out = steps(item.out, choice === 'out');

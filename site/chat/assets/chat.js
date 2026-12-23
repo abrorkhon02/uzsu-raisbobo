@@ -15,16 +15,17 @@ import { keyedList } from './list.js?v=eb5c6f10bdc3';
 import { appear, CALM_MS, CURVE, farewell, listMotion, rowSlot, wayOut } from './motion.js?v=ac9ad2234f83';
 import { longTexts } from './fold.js?v=c347965eea4a';
 import { attachMenu, trayDrawing } from './attach.js?v=7c655e803d25';
-import { chatCalls, conversationStore } from './conversations.js?v=dee202bc0472';
-import { threadViews } from './thread.js?v=e27b2fad867f';
+import { chatCalls, conversationStore } from './conversations.js?v=40e6f88a8a37';
+import { threadViews } from './thread.js?v=0da4344b3ac4';
 import { announcer, backSteps, pageHold } from './layers.js?v=042c171b2880';
-import { DELETE_FAILED, navigation } from './menu.js?v=9544c0d209c5';
+import { DELETE_FAILED, navigation } from './menu.js?v=9e4a50b8d7d9';
 import { asksElsewhere, byAge, mergeRows, placeUnsent, printed, watchChanges } from './sync.js?v=05c13ad01a39';
 import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=e9b96cde351c';
-import { answeredCards, cardsBusy, cardsView, changeCards, deckSpots, nextDecks, pressable, readCards, seenCards, underChange } from './cards.js?v=5ebeeb31d3a6';
-import { chooseStep, leaveCard } from './steps.js?v=bcee429bde7a';
+import { cardsView } from './cards.js?v=0fe8220c92a5';
+import { answeredCards, cardsBusy, changeCards, deckSpots, heirsOf, newestOf, nextDecks, pressable, readCards, seenCards, underChange } from './decks.js?v=53d568055142';
+import { chooseStep, fixed, leaveCard, wantStep } from './steps.js?v=290fa401ac20';
 import { nextRun, planOf, QUIET_MS, showsRun, workView } from './work.js?v=d27ccd69eb75';
-import { joinWaiting, keepWaiting, keptWaiting, waitingRow } from './waiting.js?v=d443ebb606a5';
+import { joinWaiting, keepWaiting, keptWaiting, waitingRow } from './waiting.js?v=1c8fa87830f5';
 
 export { DRAFT_KEY, FOLLOWUP_KEY, FROM_CHAT_KEY, MAX_QUOTE_CHARS, STARTED_KEY, markFromChat, takeFollowUp } from './handoff.js?v=3566f8853dde';
 export { icon } from './common.js?v=4c3843422647';
@@ -207,7 +208,7 @@ const without = (rows, gone) => rows.filter((row) => !gone.has(row.id)).map((row
 const shownState = (state) => (state.hidden === undefined || state.hidden.length === 0 ? state : { ...state, rows: without(state.rows, new Set(state.hidden)) });
 
 /**
- * The chat's state and its server calls. `api` has history(before), news(from), changes(), send(text, clientId, pageId, reply, fileIds),
+ * The chat's state and its server calls. `api` has history(before), news(from), changes(), send(text, clientId, pageId, reply, fileIds, change),
  * targets(), post(answerId, chatId), react(messageId, emoji) and unload(fileId), each resolving to { status, body }
  * (status 0 for a network failure), and upload(blob, fileId, name, onProgress), which gives { done, abort }. voice(blob,
  * clientId, type) and sendVoice(clientId, pageId, reply) serve a recording. `urls` makes and releases the object URLs of
@@ -291,25 +292,38 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
   const typing = new Set();
   /** The cards whose change was answered, until a read of the cards says whether it brought a new one. */
   const unread = new Set();
+  /** The new version of each card that was replaced, and the message of each card the server told of, by id. */
+  const heirs = new Map();
+  const cardMessages = new Map();
+  /** The bar of a message about a card, naming the newest version of that card. */
+  const barNow = (bar) => {
+    const id = bar?.card === undefined ? undefined : newestOf(heirs, bar.card);
+    return id === bar?.card ? bar : { ...bar, card: id, messageId: cardMessages.get(id) ?? bar.messageId };
+  };
   /** The card a question changes, undefined for any other. */
   const changeOf = (sent) => revised(bars.get(sent?.reply));
-  const revised = (bar) => (bar?.revises === true ? bar.card : undefined);
+  const revised = (bar) => (bar?.revises === true ? barNow(bar).card : undefined);
   /**
-   * The cards a change is on its way for: in the card's field, the reply bar, the waiting message, a question under way
-   * or one not sent. The one place that says so; `pressable` reads it off the card.
+   * The cards a change is on its way for: in the reply bar, the waiting message, a question under way or one not sent.
+   * With `typing` the one place that says so; `pressable` and `fixed` read it off the card.
    */
-  const changing = ({ reply, waiting, pending, failed }) => new Set([...typing, ...unread, revised(reply), revised(waiting?.bar), changeOf(pending), ...failed.map(changeOf)]);
+  const changing = ({ reply, waiting, pending, failed }) => new Set([...[...unread].map((id) => newestOf(heirs, id)), revised(reply), revised(waiting?.bar), changeOf(pending), ...failed.map(changeOf)]);
   /** `told` is what the server said of the answer under way, undefined for a change of the page alone. */
   const set = (patch, anchor = 'keep', told) => {
     const { pending, failed, run: before } = state;
-    const next = { ...state, ...patch, anchor };
-    const run = nextRun(before, next, told, now().getTime());
     const listed = told === undefined ? null : readCards(told);
+    for (const { id, messageId } of listed ?? []) cardMessages.set(id, messageId);
+    for (const [id, heir] of heirsOf(listed ?? [])) heirs.set(id, heir);
+    const next = { ...state, ...patch, anchor };
+    next.reply = barNow(next.reply);
+    const waitsOn = barNow(next.waiting?.bar);
+    if (waitsOn !== next.waiting?.bar) next.waiting = { ...next.waiting, bar: waitsOn };
+    const run = nextRun(before, next, told, now().getTime());
     const asked = changeOf(pending);
     if (asked !== undefined && next.pending === null && !changing(next).has(asked)) unread.add(asked);
     // A check that ran beside the answer may have been asked before it.
     if (listed !== null && told.answering !== true) unread.clear();
-    const decks = underChange(nextDecks(next.decks, listed, next.rows), changing(next));
+    const decks = underChange(nextDecks(next.decks, listed, next.rows), typing, changing(next));
     // News that changes neither the chat, the run nor a card is none.
     if (told !== undefined && run === before && decks === state.decks && Object.keys(patch).length === 0) return;
     const plan = before === null || run?.key === before.key || told?.steps === undefined ? null : planOf(before, next, told.steps);
@@ -534,7 +548,7 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     if (state.phase !== 'ready') return;
     const going = ids.filter((id) => {
       const item = cardById(id);
-      return item !== undefined && (how === 'skip' ? item.pending === undefined && (item.state === 'waiting' || item.state === 'left') : pressable(item));
+      return item !== undefined && (how === 'skip' ? item.pending === undefined && !fixed(item) && (item.state === 'waiting' || item.state === 'left') : pressable(item));
     });
     if (going.length === 0) return;
     set({ decks: changeCards(state.decks, going, ({ again: _, lost: __, notSkipped: ___, ...item }) => ({ ...item, state: item.state === 'failed' ? 'waiting' : item.state, pending: how === 'cards' ? 'do' : how })) });
@@ -558,13 +572,15 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
   const cardBar = (item, said) => ({ ...replying(''), messageId: item.messageId, card: item.id, said });
   /**
    * A change in the person's own words, as a reply to the card. While Rais answers it waits, together with what waits
-   * already. False when the chat takes no question or the two cannot be one message.
+   * already. False when the chat takes no question or the two cannot be one message. `step` is the one the words are for.
    */
-  const changeRequest = (id, text) => {
+  const changeRequest = (id, text, step) => {
     const item = cardById(id);
     if (item === undefined || text.length > MAX_TEXT_CHARS) return false;
     const bar = { ...cardBar(item, text), revises: true };
+    const wanted = () => changeCard(id, (card) => wantStep(card, step));
     if (canSend(state)) {
+      wanted();
       void send(text, null, bar);
       return true;
     }
@@ -572,6 +588,7 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     const change = { text, files: [], bar, pageId: null, stage: 'waiting' };
     const waiting = state.waiting === null ? change : joinWaiting(state.waiting, change, 'waiting');
     if (waiting === null) return false;
+    wanted();
     set({ waiting: { ...waiting, clientId: waiting.clientId ?? newId() } });
     return true;
   };
@@ -584,8 +601,6 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
   };
   /** Words typed on a card that is over return to the composer, but never into a change of another card that stands there. */
   const keepTyped = (text) => (revised(state.reply) === undefined && fits(text) ? set({ draft: { text } }) : addUnsent({ text, pageId: null }));
-  /** The cards once a message under `bar` goes out: the one it changes gives its place to the new one. */
-  const decksFor = (bar) => (bar?.revises === true ? changeCards(state.decks, [bar.card], (card) => ({ ...card, revising: true })) : state.decks);
   const askAboutCard = (id) => {
     const item = cardById(id);
     if (item === undefined || !canSend(state)) return;
@@ -599,7 +614,8 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     if (question === undefined || question.markdown === '' || !canSend(state)) return;
     const { reply } = question;
     // A reply to a card that is still open is a change of it, which keeps that card from Do it once more.
-    const card = state.decks.flatMap((deck) => deck.items).find((item) => item.messageId === reply?.messageId && (item.state === 'waiting' || item.state === 'left'));
+    const asked = [...cardMessages].find(([, messageId]) => messageId === reply?.messageId)?.[0];
+    const card = state.decks.flatMap((deck) => deck.items).find((item) => item.id === newestOf(heirs, asked) && (item.state === 'waiting' || item.state === 'left'));
     const plain = reply === undefined ? null : { ...replying(reply.quote ?? ''), ...(reply.messageId === undefined ? {} : { messageId: reply.messageId }) };
     const quoted = card === undefined ? plain : { ...cardBar(card, question.markdown), revises: true };
     // Its files came back to the tray with the failed answer.
@@ -833,7 +849,8 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     return named;
   };
 
-  const dispatch = async (clientId, text, pageId, reply, localId = `l-${clientId}`) => {
+  /** `change` is the card the question changes. A retry of one that may be stored names what the first send named. */
+  const dispatch = async (clientId, text, pageId, reply, localId = `l-${clientId}`, change = changeOf({ reply })) => {
     // The one spot where a place becomes words: a bar, a draft and a handed over question hold the place alone.
     const at = bars.get(reply)?.at;
     if (at !== undefined && reply.quote === undefined) {
@@ -859,12 +876,12 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     const fileIds = files.map((file) => file.fileId);
     const voice = state.pending?.voice;
     /** Keeps the question in the thread as one to retry. */
-    const fail = (patch = {}, why = {}) => set({ pending: null, failed: [...state.failed, notSent({ clientId, text, localId, pageId, reply, ...why })], ...patch }, 'end');
+    const fail = (patch = {}, why = {}) => set({ pending: null, failed: [...state.failed, notSent({ clientId, text, localId, pageId, reply, change, ...why })], ...patch }, 'end');
     /** The chat went while the call ran, and gave up the words of this question. */
     const over = () => state.pending === null && (state.phase === 'blocked' || state.phase === 'removed');
     let status;
     let body;
-    if (voice === undefined) ({ status, body } = await api.send(text, clientId, pageId, reply, ...(fileIds.length > 0 ? [fileIds] : [])));
+    if (voice === undefined) ({ status, body } = await api.send(text, clientId, pageId, reply, ...(change !== undefined ? [undefined, change] : fileIds.length > 0 ? [fileIds] : [])));
     else {
       const onHeard = () => set({ rows: state.rows.map((row) => (row.id === localId ? { ...row, markdown: voice.words } : row)) });
       const result = await hearAndSend(api, voice, { clientId, pageId, reply, onHeard });
@@ -958,10 +975,23 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
 
   /** What was said to a card, by the bubble of the question it is in. */
   const cardWords = new Map();
+  /** A change of a card is words alone: with files or as a recording the message is a plain reply to the card. */
+  const barWith = (bar, files, voice) => {
+    if (bar?.revises !== true || (files.length === 0 && voice === undefined)) return bar;
+    const { revises: _, ...plain } = bar;
+    return plain;
+  };
+  /** The quoted reply a question goes with under `bar`. */
+  const replyUnder = (bar) => {
+    if (bar === null) return undefined;
+    const reply = { ...(bar.messageId === undefined ? {} : { messageId: bar.messageId }), ...(bar.quote === '' ? {} : { quote: bar.quote }) };
+    bars.set(reply, bar);
+    return reply;
+  };
   /** The bubble of a question, and the quoted reply it goes with. */
-  const bubbleOf = (clientId, { text, files, voice, bar }) => {
-    const reply = bar === null ? undefined : { ...(bar.messageId === undefined ? {} : { messageId: bar.messageId }), ...(bar.quote === '' ? {} : { quote: bar.quote }) };
-    if (reply !== undefined) bars.set(reply, bar);
+  const bubbleOf = (clientId, { text, files, voice, bar: before }) => {
+    const bar = barWith(barNow(before), files, voice);
+    const reply = replyUnder(bar);
     if (bar?.said !== undefined) cardWords.set(`l-${clientId}`, bar.said);
     const local = { id: `l-${clientId}`, role: 'user', at: now().toISOString(), markdown: text, local: true, ...(voice === undefined ? {} : { voice }), ...(files.length > 0 ? { files } : {}), ...(reply === undefined ? {} : { reply }) };
     return { local, reply };
@@ -992,7 +1022,7 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
       pending: { clientId, localId: local.id, text, ...spoken, ...(followUp === undefined ? {} : { pageId: followUp }), ...(reply === undefined ? {} : { reply }), ...waits },
       waiting,
       // The person has gone on: what a card had to say has been read.
-      decks: seenCards(decksFor(bar)),
+      decks: seenCards(state.decks),
       tray: stay,
       sealing: false,
       draft: voice === undefined && !own ? null : state.draft,
@@ -1012,7 +1042,8 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
   const freeFiles = () => (state.draftPage !== null ? [] : state.tray.filter(goesFree));
   /** The waiting message as it is once `text` and what else the composer holds has joined it; null when it cannot join. */
   const withComposer = (text) => {
-    const said = { text, files: freeFiles(), bar: state.reply, pageId: state.draftPage, stage: 'waiting' };
+    const files = freeFiles();
+    const said = { text, files, bar: barWith(state.reply, files), pageId: state.draftPage, stage: 'waiting' };
     return state.waiting === null ? said : joinWaiting(state.waiting, said, 'waiting');
   };
   /** Whether a text of the composer can leave its field now, to be sent or to wait. */
@@ -1031,7 +1062,7 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     const pageId = waited.pageId ?? undefined;
     set({
       waiting: null,
-      decks: alone ? decksFor(waited.bar) : seenCards(decksFor(waited.bar)),
+      decks: alone ? state.decks : seenCards(state.decks),
       rows: [...state.rows, local],
       pending: { clientId, localId: local.id, text, waited, ...(voice === undefined ? {} : { voice }), ...(pageId === undefined ? {} : { pageId }), ...(reply === undefined ? {} : { reply }), ...(files.length > 0 ? { uploading: files.some((file) => file.status === 'up') } : {}) },
     }, waited.stage === 'due' ? 'keep' : 'end');
@@ -1154,7 +1185,7 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     const voice = { key: `v-${clientId}`, url: urls.createObjectURL(blob), blob, type, seconds, bars: shape };
     pictures.add(voice.url);
     if (!canSend(free)) {
-      const spoken = { clientId, text: '', files: [], voice, bar: state.reply, pageId: state.draftPage, stage: 'waiting' };
+      const spoken = { clientId, text: '', files: [], voice, bar: barWith(state.reply, [], voice), pageId: state.draftPage, stage: 'waiting' };
       const composer = { sealing: false, reply: null, draftPage: null, tray: state.tray.filter((file) => file.voice !== true) };
       // A message brought back meanwhile has the one place.
       if (state.waiting !== null) return asUnsent(spoken, composer);
@@ -1169,19 +1200,22 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     const failed = state.failed.find((item) => item.localId === localId);
     if (failed === undefined || !canRetry(state, failed)) return;
     sending();
-    const reply = failed.reply;
+    // One that may be stored is asked in the words it had: the server follows the card it names to its new version.
+    const bar = barNow(bars.get(failed.reply));
+    const moved = failed.lost !== true && bar !== bars.get(failed.reply);
+    const reply = moved ? replyUnder(bar) : failed.reply;
     const files = [...filesOn(localId), ...state.tray.filter((file) => goesAlong(file) && file.waitsFor === localId)];
     for (const file of files) file.waitsFor = undefined;
     const waits = files.length > 0 ? { uploading: files.some((file) => file.status === 'up') } : {};
     const others = state.failed.filter((item) => item !== failed);
-    const drawn = state.rows.map((row) => (row.id === localId && files.length > 0 ? { ...row, files } : row));
+    const drawn = state.rows.map((row) => (row.id === localId ? { ...row, ...(files.length > 0 ? { files } : {}), ...(moved ? { reply } : {}) } : row));
     // It is asked now, so it follows everything that was said meanwhile.
     const rows = placeUnsent([...drawn.filter((row) => row.local !== true), ...drawn.filter((row) => row.id === localId)], drawn, others);
     const voice = rowOf(failed.localId)?.voice;
     const spoken = voice === undefined ? {} : { voice };
     const waiting = releasedBy(localId);
     set({ decks: seenCards(state.decks), failed: others, rows, waiting, tray: state.tray.filter((file) => !files.includes(file) && !(voice !== undefined && file.voice === true)), pending: { ...spoken, localId: failed.localId, clientId: failed.clientId, text: failed.text, ...(failed.pageId === undefined ? {} : { pageId: failed.pageId }), ...(reply === undefined ? {} : { reply }), ...waits }, menu: null, picker: null }, 'end');
-    await dispatch(failed.clientId, failed.text, failed.pageId, reply, failed.localId);
+    await dispatch(failed.clientId, failed.text, failed.pageId, reply, failed.localId, failed.lost === true ? failed.change : undefined);
   };
 
   /**
@@ -1207,7 +1241,7 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
       const voice = rowOf(localId)?.voice;
       if (voice !== undefined) voice.words = undefined;
     }
-    set({ failed: state.failed.map((item) => ({ ...item, clientId: newId(), lost: undefined, seeking: undefined })) });
+    set({ failed: state.failed.map(({ change: _, ...item }) => ({ ...item, clientId: newId(), lost: undefined, seeking: undefined })) });
     return true;
   };
 
@@ -1509,7 +1543,7 @@ const canRetry = (state, item) => !state.limit && (item.seeking === true ? state
 const apart = (text, said) => (said === undefined ? text : `\n${text}\n`.replace(`\n${said}\n`, () => '\n').slice(1, -1));
 
 /** The record of a question that was not sent; `why` holds what else is known of it. */
-const notSent = ({ clientId, text, localId, pageId, reply, ...why }) => ({ clientId, text, localId, ...(pageId === undefined ? {} : { pageId }), ...(reply === undefined ? {} : { reply }), ...why });
+const notSent = ({ clientId, text, localId, pageId, reply, change, ...why }) => ({ clientId, text, localId, ...(pageId === undefined ? {} : { pageId }), ...(reply === undefined ? {} : { reply }), ...(change === undefined ? {} : { change }), ...why });
 
 /** Whether rows of the history hold the answer to the send under `clientId`: it then waits no longer, though its reply was lost. */
 const isAnswered = (rows, clientId) => rows.some((row) => row.role === 'rais' && row.clientId === clientId);
