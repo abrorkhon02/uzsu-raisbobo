@@ -99,6 +99,11 @@ function withoutQuote({ reply: _reply, quoteRank: _rank, ...row }: ChatMessageRe
   return row;
 }
 
+/** What a stored answer was drawn from, as a message record names it. */
+function answerOrigins({ originChatId, sourceChatIds = [] }: Pick<ChatAnswerOf, 'originChatId' | 'sourceChatIds'>): Pick<ChatMessageRecord, 'answerOriginChatId' | 'answerSourceChatIds'> {
+  return { ...(originChatId === undefined ? {} : { answerOriginChatId: originChatId }), ...(sourceChatIds.length === 0 ? {} : { answerSourceChatIds: [...sourceChatIds] }) };
+}
+
 /** The state of the action a card row belongs to, while the action is kept. */
 function cardStateOf(actions: Iterable<PendingAction>, message: { chatId: number; messageId: number }): { cardState?: PendingAction['state'] } {
   for (const action of actions) if (action.chatId === message.chatId && action.cardMessageId === message.messageId) return { cardState: action.state };
@@ -979,7 +984,7 @@ export class MemoryStore extends MemoryReminderStore implements Store {
       row && !this.isDeleted(row.conversationId)
         ? {
             ...withoutQuote(row),
-            ...(answer === undefined ? {} : { answerTier: answer.tier, answerRank: answer.rank, answerReplyTo: answer.replyTo, ...(answer.pageId === undefined ? {} : { answerPageId: answer.pageId }), ...(answer.originChatId === undefined ? {} : { answerOriginChatId: answer.originChatId }) }),
+            ...(answer === undefined ? {} : { answerTier: answer.tier, answerRank: answer.rank, answerReplyTo: answer.replyTo, ...(answer.pageId === undefined ? {} : { answerPageId: answer.pageId }), ...answerOrigins(answer) }),
           }
         : null,
     );
@@ -1024,8 +1029,9 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     return Promise.resolve(this.retitled(rowConversation(chatId, conversationId), () => this.dropRow(`${chatId}:${messageId}`)));
   }
 
-  private groupBound({ originChatId, pageId }: Pick<ChatAnswerOf, 'originChatId' | 'pageId'>): boolean {
-    if (originChatId !== undefined || pageId === undefined) return originChatId !== undefined;
+  private groupBound({ originChatId, sourceChatIds = [], pageId }: Pick<ChatAnswerOf, 'originChatId' | 'sourceChatIds' | 'pageId'>): boolean {
+    if (originChatId !== undefined || sourceChatIds.length > 0) return true;
+    if (pageId === undefined) return false;
     const page = this.answerPages.get(pageId);
     return page === undefined || page.kind === 'summary' || page.chatId < 0 || page.originChatId !== undefined || (page.sourceChatIds ?? []).length > 0;
   }
@@ -1060,6 +1066,7 @@ export class MemoryStore extends MemoryReminderStore implements Store {
         ...(answer?.pageId === undefined ? {} : { pageId: answer.pageId }),
         ...(answer === undefined ? {} : { rank: answer.rank }),
         ...(answer?.originChatId === undefined ? {} : { originChatId: answer.originChatId }),
+        ...(answer?.sourceChatIds === undefined || answer.sourceChatIds.length === 0 ? {} : { sourceChatIds: [...answer.sourceChatIds] }),
         ...(query.forSummary === true && answer !== undefined && this.groupBound(answer) ? { groupBound: true as const } : {}),
         ...(answer?.sources === undefined || answer.sources.length === 0 ? {} : { sources: answer.sources.map((source) => ({ ...source })) }),
         ...(message.reply?.messageId !== undefined ? { reply: { messageId: message.reply.messageId, ...(quote === undefined ? {} : { quote }) } } : quote === undefined ? {} : { reply: { quote } }),
@@ -1103,7 +1110,8 @@ export class MemoryStore extends MemoryReminderStore implements Store {
       .map((m) => {
         const answer = this.chatAnswers.get(`${m.chatId}:${m.messageId}`);
         const card = answer?.card === true ? { card: true, ...cardStateOf(this.pending.values(), m) } : {};
-        return { ...withoutQuote(m), bot: answer !== undefined, ...card };
+        const origins = answer === undefined ? {} : answerOrigins(answer);
+        return { ...withoutQuote(m), bot: answer !== undefined, ...(Object.keys(origins).length === 0 ? {} : { answerRank: answer?.rank ?? null, ...origins }), ...card };
       });
     return Promise.resolve(found);
   }

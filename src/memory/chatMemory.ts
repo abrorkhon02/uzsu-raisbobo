@@ -6,7 +6,7 @@ import { isReaction } from '../format/reactions';
 import { tokenize } from '../knowledge/index';
 import { logError, type Logger } from '../logger';
 import type { People } from '../people';
-import type { AnswerRank, ChatContextRow, ChatMessageRecord, ChatRowCursor, ConversationId, ConversationSummary, NewConversation, PurgedConversations, SavedFact, Store, StoredSource } from '../store/types';
+import type { AnswerRank, ChatContextRow, ChatMessageQuery, ChatMessageRecord, ChatRowCursor, ConversationId, ConversationSummary, NewConversation, PurgedConversations, SavedFact, Store, StoredSource } from '../store/types';
 import { STATUS_ASK_RETENTION_DAYS } from '../statusRoundRules';
 import { truncate } from '../text';
 import { BOT_LABEL, BOT_NAME, FILE_MARKER_PATTERN, HISTORY_MAX_ROWS, MEMORY_DAYS, MEMORY_MS, OLDER_MESSAGES, RECENT_MAX_CHARS, RECENT_MESSAGES, UNDO_MS, WINDOW_DAYS, WINDOW_MAX_CHARS, WINDOW_MS } from './constants';
@@ -14,8 +14,9 @@ import { ConversationSummaries, type RowReader } from './conversationSummary';
 import { cutHistory, uncachedCut } from './history';
 import { cardMark, contextLine, senderLabel, transcript, type ContextLine } from './lines';
 import { MemoryAccess, type AccessCheck, type MemoryAsker, type ReadScope } from './memoryAccess';
-import type { PageReads } from '../pages/pageAccess';
+import { CLOSED_ANSWER_LINE, newDecision, originsJudge, type AnswerOrigins, type OriginsJudge, type PageReads } from '../pages/pageAccess';
 import { summaryEvidence } from '../summaries/summaryAccess';
+import { isSummaryLine } from '../summaries/summaryPage';
 
 export { MEMORY_DAYS, MEMORY_MS, OLDER_MESSAGES, RECENT_MAX_CHARS, RECENT_MESSAGES, WINDOW_DAYS, WINDOW_MAX_CHARS, WINDOW_MS };
 
@@ -185,9 +186,16 @@ export interface AnswerRow {
   pageId?: string;
   /** The group whose page the answer was drawn from, as `PageOrigin.originChatId`. */
   originChatId?: number;
+  /** The chats whose files the answer was drawn from, or a summary's chats. */
+  sourceChatIds?: readonly number[];
   /** The sources the answer lists; judged for each reader when they are read. */
   sources?: readonly StoredSource[];
 }
+
+/** What the rows of a context read and the stored messages were drawn from. The row of a summary is told by its neutral line. */
+const rowOrigins = ({ text, rank, sourceChatIds, originChatId }: ChatContextRow): AnswerOrigins => ({ ...(isSummaryLine(text) ? { kind: 'summary' } : {}), rank: rank ?? null, sourceChatIds, originChatId });
+const messageOrigins = (row: ChatMessageRecord): AnswerOrigins =>
+  ({ ...(isSummaryLine(row.text) ? { kind: 'summary' } : {}), rank: row.answerRank ?? null, sourceChatIds: row.answerSourceChatIds, originChatId: row.answerOriginChatId });
 
 /** How many rows one page of private chat history holds unless the caller asks for fewer or more. */
 export const DM_HISTORY_PAGE = 50;
@@ -358,6 +366,7 @@ export class ChatMemory {
           card: row.card ?? false,
           ...(row.pageId === undefined ? {} : { pageId: row.pageId }),
           ...(row.originChatId === undefined ? {} : { originChatId: row.originChatId }),
+          ...(row.sourceChatIds === undefined || row.sourceChatIds.length === 0 ? {} : { sourceChatIds: row.sourceChatIds }),
           ...(row.sources === undefined || row.sources.length === 0 ? {} : { sources: row.sources }),
         },
       });
@@ -442,13 +451,14 @@ export class ChatMemory {
    * in this chat and thread go in first, then the newest messages up to the cap. A failed read gives nothing.
    */
   async history(key: WindowKey, range: HistoryRange, question: string): Promise<ContextLine[]> {
-    const read = await this.rows(key, this.ago(range === 'deep' ? MEMORY_MS : WINDOW_MS), range === 'deep' ? DEEP_ROWS : WINDOW_ROWS);
+    const judge = this.judgeFor(askerOf(key).id);
+    const read = await this.rows(key, this.ago(range === 'deep' ? MEMORY_MS : WINDOW_MS), range === 'deep' ? DEEP_ROWS : WINDOW_ROWS, judge);
     if (read === null || read.rows.length === 0) return [];
     const lines = read.rows.map((row) => this.toLine(row));
     if (transcript(lines).length <= DEEP_MAX_CHARS) return lines.reverse();
     let found: RecalledMessage[] = [];
     try {
-      found = await this.recall(askerOf(key), key.chatId, key.conversationId, { query: question, ...(key.inChat === true ? { inChat: true } : {}) });
+      found = await this.recall(askerOf(key), key.chatId, key.conversationId, { query: question, ...(key.inChat === true ? { inChat: true } : {}) }, judge);
     } catch (error) {
       logError(this.options.logger, error, 'memory_window_failed');
     }
@@ -548,18 +558,37 @@ export class ChatMemory {
     return new Date(this.options.clock().getTime() - ms);
   }
 
+  /** Judges the answers of one read for one person, on one decision that is made only once an answer was drawn from other chats. */
+  private judgeFor(personId: number): OriginsJudge {
+    return originsJudge(() => newDecision({ access: this.options.access, memory: this }), personId);
+  }
+
+  /** The rows as their reader may have them: an answer that is not proven open to them keeps its place with a neutral line and nothing of its own. */
+  private async withoutClosed(rows: readonly ChatContextRow[], judge: OriginsJudge): Promise<ChatContextRow[]> {
+    return Promise.all(
+      rows.map(async (row) => {
+        if ((await judge(rowOrigins(row))) === 'open') return row;
+        const { pageId: _page, sources: _sources, ...rest } = row;
+        return { ...rest, text: CLOSED_ANSWER_LINE };
+      }),
+    );
+  }
+
   /** The rows of the key's chat, conversation and thread dated `since` or later, newest first, with the rank they were read at, or null when the asker may not read them or the read failed. */
-  private async rows(key: WindowKey, since: Date, limit: number): Promise<{ rows: ChatContextRow[]; rank: AnswerRank } | null> {
+  private async rows(key: WindowKey, since: Date, limit: number, judge = this.judgeFor(askerOf(key).id)): Promise<{ rows: ChatContextRow[]; rank: AnswerRank } | null> {
     try {
       const reader = await this.reader(key);
-      return reader === null ? null : { rows: await reader.rows(since, limit), rank: reader.rank };
+      return reader === null ? null : { rows: await this.withoutClosed(await reader.rows(since, limit), judge), rank: reader.rank };
     } catch (error) {
       logError(this.options.logger, error, 'memory_window_failed');
       return null;
     }
   }
 
-  /** What the asker may read of the key's chat, decided by one lookup of their access; null when that is nothing. */
+  /**
+   * What the asker may read of the key's chat, decided by one lookup of their access; null when that is nothing. Its rows are
+   * not judged by what they were drawn from: `rows` does that, and the running summary takes nothing of such an answer at all.
+   */
   private async reader(key: WindowKey, forSummary = false): Promise<RowReader | null> {
     const { chats, execRows, officerRows } = await this.policy.scope(askerOf(key), key.chatId, {
       fresh: false,
@@ -627,9 +656,11 @@ export class ChatMemory {
    * term may. A query without a usable term finds nothing, and a message
    * whose text was edited away is never recalled. When the query names a
    * registered person (by name or @username), that person's newest messages in
-   * the same chats and range follow the text matches, whatever their words.
+   * the same chats and range follow the text matches, whatever their words. An
+   * answer drawn from other chats is found only while the asker may read them
+   * (`judgeOrigins`), and takes no place of the limit otherwise.
    */
-  async recall(asker: MemoryAsker, askedIn: number, conversationId: ConversationId, query: RecallQuery): Promise<RecalledMessage[]> {
+  async recall(asker: MemoryAsker, askedIn: number, conversationId: ConversationId, query: RecallQuery, judge = this.judgeFor(asker.id)): Promise<RecalledMessage[]> {
     const terms = [...new Set(tokenize(query.query))].slice(0, MAX_TERMS);
     const named = this.namedPeople(query.query);
     const everyFile = query.filesOnly === true && query.query.trim() === '';
@@ -651,17 +682,25 @@ export class ChatMemory {
       ...(query.filesOnly === true ? { filesOnly: true } : {}),
       ...(query.to === undefined ? {} : { until: query.to }),
     };
-    const kept = (found: ChatMessageRecord[]): ChatMessageRecord[] =>
-      query.exclude === undefined ? found : found.filter((row) => !query.exclude!.has(`${row.chatId}:${row.messageId}`));
-    let rows = terms.length === 0 && !everyFile ? [] : kept(await this.options.store.searchChatMessages({ ...base, match: 'all' }));
+    // Answers closed to the asker take slots of the limit too, and how many is known only once they are judged: then more is read.
+    const search = async (wanted: Pick<ChatMessageQuery, 'match' | 'senderIds'> & { terms?: string[] }): Promise<ChatMessageRecord[]> => {
+      for (let limit = base.limit; ; limit *= 4) {
+        const found = await this.options.store.searchChatMessages({ ...base, ...wanted, limit });
+        const kept = found.filter((row) => query.exclude?.has(`${row.chatId}:${row.messageId}`) !== true);
+        const verdicts = await Promise.all(kept.map((row) => judge(messageOrigins(row))));
+        const open = kept.filter((_row, index) => verdicts[index] === 'open');
+        if (open.length >= RECALL_LIMIT || found.length < limit) return open;
+      }
+    };
+    let rows = terms.length === 0 && !everyFile ? [] : await search({ match: 'all' });
     if (terms.length > 1 && (rows.length === 0 || (query.fill === true && rows.length < RECALL_LIMIT))) {
       const seen = new Set(rows.map((row) => `${row.chatId}:${row.messageId}`));
-      const more = kept(await this.options.store.searchChatMessages({ ...base, match: 'any' })).filter((row) => !seen.has(`${row.chatId}:${row.messageId}`));
+      const more = (await search({ match: 'any' })).filter((row) => !seen.has(`${row.chatId}:${row.messageId}`));
       rows = [...rows, ...more];
     }
     if (named.length > 0 && rows.length < RECALL_LIMIT) {
       const seen = new Set(rows.map((row) => `${row.chatId}:${row.messageId}`));
-      const theirs = kept(await this.options.store.searchChatMessages({ ...base, terms: [], match: 'all', senderIds: named })).filter(
+      const theirs = (await search({ terms: [], match: 'all', senderIds: named })).filter(
         (row) => !seen.has(`${row.chatId}:${row.messageId}`),
       );
       rows = [...rows, ...theirs];
@@ -689,7 +728,8 @@ export class ChatMemory {
    * conversation: its chat is in the asker's scope right now, a message of the
    * private chat is in that same conversation, it is not one of the bot's rows stored
    * under the exec tier unless the scope allows exec rows, and it is younger
-   * than MEMORY_DAYS. Null otherwise, and for a message that is not stored.
+   * than MEMORY_DAYS. Null otherwise, for a message that is not stored, and
+   * for an answer drawn from other chats that is not proven open to the asker.
    */
   async readable(
     asker: MemoryAsker,
@@ -712,11 +752,12 @@ export class ChatMemory {
   ): Promise<(ChatMessageRecord | null)[]> {
     const scope = await this.policy.scope(asker, askedIn, opts);
     const floor = new Date(this.options.clock().getTime() - MEMORY_MS);
+    const judge = this.judgeFor(asker.id);
     return Promise.all(
       messages.map(async ({ chatId, messageId }) => {
         if (!scope.chats.includes(chatId)) return null;
         const row = await this.options.store.getChatMessage(chatId, conversationId, messageId);
-        return row && rankReadable(row, scope) && row.date >= floor ? row : null;
+        return row && rankReadable(row, scope) && row.date >= floor && (await judge(messageOrigins(row))) === 'open' ? row : null;
       }),
     );
   }
@@ -744,7 +785,9 @@ export class ChatMemory {
    * rows stored under the exec tier needs a scope that allows exec rows. The
    * member tier never reaches an exec group, asked there or named from
    * elsewhere, and forgets only its own messages. Then `mayForget` decides.
-   * Checks that refuse need no store call come first.
+   * Checks that refuse need no store call come first. An answer drawn from
+   * other chats that is not proven open to the asker may be forgotten still;
+   * it comes back with the neutral line for its text.
    */
   async forgettable(
     asker: MemoryAsker,
@@ -773,7 +816,8 @@ export class ChatMemory {
           execInChat: (await access.execIn(asker.id, chatId, options)) !== null,
           memberOfChat: chatId > 0 ? chatId === asker.id : await access.inGroup(asker.id, chatId, options),
         };
-    return mayForget(facts) ? message : null;
+    if (!mayForget(facts)) return null;
+    return (await this.judgeFor(asker.id)(messageOrigins(message))) === 'open' ? message : { ...message, text: CLOSED_ANSWER_LINE };
   }
 
   /**

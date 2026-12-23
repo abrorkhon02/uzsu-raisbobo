@@ -490,8 +490,8 @@ async function concludeTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: 
   if (reply === null) return { kind: 'answered', question, answer: null, rank, ...(path.tier === 'exec' && facts.cards!.posted > 0 ? { notice: 'card_in_chat' as const } : {}) };
 
   const answerTier: AnswerTier = path.tier;
-  const originChatId = input.followUp?.originChatId;
-  const keep = { tier: answerTier, rank, ...(originChatId === undefined ? {} : { originChatId }), row: { chatId: userId, conversationId, threadId: null, chatTitle: null, replyTo: questionId, askerId: userId } };
+  const { originChatId, sourceChatIds } = input.followUp ?? {};
+  const keep = { tier: answerTier, rank, ...(originChatId === undefined ? {} : { originChatId }), ...(sourceChatIds === undefined ? {} : { sourceChatIds }), row: { chatId: userId, conversationId, threadId: null, chatTitle: null, replyTo: questionId, askerId: userId } };
   const { shown, kept } =
     reply.kind === 'summary'
       ? await summaryAnswer(deps, input, reply, { line: summaryLine(reply.about), sourceChatIds: reply.targetIds }, keep)
@@ -614,7 +614,7 @@ async function modelAnswer(
     page:
       deps.pages === undefined
         ? null
-        : { markdown: reply.text, links: policy, chatId: input.userId, askerId: input.userId, threadId: null, ...(input.conversationId === null ? {} : { conversationId: input.conversationId }), ...(app === undefined ? {} : { app }), posted: false, question: input.text || FILE_QUESTION, ...(input.followUp?.sourceChatIds === undefined ? {} : { sourceChatIds: input.followUp.sourceChatIds }) },
+        : { markdown: reply.text, links: policy, chatId: input.userId, askerId: input.userId, threadId: null, ...(input.conversationId === null ? {} : { conversationId: input.conversationId }), ...(app === undefined ? {} : { app }), posted: false, question: input.text || FILE_QUESTION },
   });
   if (kept.page !== null) return { shown: { ...under(kept.page.summary), pageId: kept.page.id }, kept };
   const full = parseAnswer(filtered, tier, Infinity);

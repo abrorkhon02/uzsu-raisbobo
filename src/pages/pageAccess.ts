@@ -54,24 +54,80 @@ export async function mayOpenPage(access: Access, userId: number, page: PageGate
   return (await judgePage(access, userId, page, reads)) === 'open';
 }
 
-/** What a page is to a reader: `unknown` when a lookup failed, so it may still be open to them. */
-export type PageVerdict = 'open' | 'closed' | 'unknown';
+/** What stands in place of the text of an answer that is not given to its reader now, closed to them or not proven open. */
+export const CLOSED_ANSWER_LINE = 'Answer drawn from a group chat';
 
-/** The rule of `mayOpenPage`, a refusal told apart by whether every lookup behind it was answered (`closed`) or one failed (`unknown`). */
-export async function judgePage(access: Access, userId: number, page: PageGate, reads?: PageReads): Promise<PageVerdict> {
+/** What an answer was drawn from: its row and its page hold the same, and both close with it. */
+export interface AnswerOrigins {
+  /** Set for the row of a chat summary, which goes by the scope of a summary: its asker may summarise a chat they do not read. */
+  kind?: 'summary';
+  /** The rank its reader must hold in the source chats; null, a row from before ranks, counts as `member`. */
+  rank: PageTier | null;
+  sourceChatIds?: readonly number[];
+  originChatId?: number;
+}
+
+/**
+ * The one rule of an answer drawn from other chats, for its rows and its page alike: it is given to its reader only while
+ * they are in the group it is bound to and may read every chat its files came from, on fresh lookups. An answer drawn from
+ * neither is open without a lookup. A lookup that failed is `unknown`, never `open` and never proof that it closed.
+ */
+export async function judgeOrigins(access: Access, userId: number, { kind, rank, sourceChatIds = [], originChatId }: AnswerOrigins, reads?: PageReads): Promise<PageVerdict> {
   const log: LookupLog = { failed: false };
+  const readsSources = async (): Promise<boolean> => {
+    if (sourceChatIds.length === 0) return true;
+    if (reads === undefined) return false;
+    return kind === 'summary' ? reads.summarisesAll(userId, sourceChatIds, log) : reads.readsAll(userId, rank ?? 'member', sourceChatIds, log);
+  };
   try {
-    if (!(await inOriginGroup(access, userId, page.originChatId, { log }))) return log.failed ? 'unknown' : 'closed';
-    if (await (page.kind === 'summary' ? opensSummary(access, userId, page, reads, log) : opens(access, userId, page, reads, log))) return 'open';
+    if ((await inOriginGroup(access, userId, originChatId, { log })) && (await readsSources())) return 'open';
     return log.failed ? 'unknown' : 'closed';
   } catch {
     return 'unknown';
   }
 }
 
-async function opens(access: Access, userId: number, page: PageGate, reads: PageReads | undefined, log: LookupLog): Promise<boolean> {
-  const sources = page.sourceChatIds ?? [];
-  if (sources.length > 0 && !(reads !== undefined && (await reads.readsAll(userId, page.requiredTier, sources, log)))) return false;
+/** Whether an answer was drawn from other chats at all: only then is it judged. */
+export const drawnFromChats = ({ sourceChatIds = [], originChatId }: Pick<AnswerOrigins, 'sourceChatIds' | 'originChatId'>): boolean => sourceChatIds.length > 0 || originChatId !== undefined;
+
+export type OriginsJudge = (origins: AnswerOrigins) => Promise<PageVerdict>;
+
+/**
+ * `judgeOrigins` for one reader over the answers of one read: each distinct set of chats is judged once, all on one
+ * decision, which is made only when an answer has something to judge.
+ */
+export function originsJudge(decide: () => Decision, userId: number): OriginsJudge {
+  let decision: Decision | undefined;
+  const judged = new Map<string, Promise<PageVerdict>>();
+  return (origins) => {
+    if (!drawnFromChats(origins)) return Promise.resolve('open');
+    const { kind, rank, sourceChatIds = [], originChatId } = origins;
+    const key = JSON.stringify([kind, rank ?? 'member', originChatId, [...new Set(sourceChatIds)].sort((a, b) => a - b)]);
+    decision ??= decide();
+    const verdict = judged.get(key) ?? judgeOrigins(decision.access, userId, origins, decision.reads);
+    judged.set(key, verdict);
+    return verdict;
+  };
+}
+
+/** What a page or an answer is to a reader: `unknown` when a lookup failed, so it may still be open to them. */
+export type PageVerdict = 'open' | 'closed' | 'unknown';
+
+/** The rule of `mayOpenPage`, a refusal told apart by whether every lookup behind it was answered (`closed`) or one failed (`unknown`). */
+export async function judgePage(access: Access, userId: number, page: PageGate, reads?: PageReads): Promise<PageVerdict> {
+  // Reading the chats of a summary is not enough to open it: `opensSummary` asks for the scope of each instead.
+  const origins = await judgeOrigins(access, userId, { rank: page.requiredTier, originChatId: page.originChatId, sourceChatIds: page.kind === 'summary' ? [] : page.sourceChatIds }, reads);
+  if (origins !== 'open') return origins;
+  const log: LookupLog = { failed: false };
+  try {
+    if (await (page.kind === 'summary' ? opensSummary(access, userId, page, reads, log) : opens(access, userId, page, log))) return 'open';
+    return log.failed ? 'unknown' : 'closed';
+  } catch {
+    return 'unknown';
+  }
+}
+
+async function opens(access: Access, userId: number, page: PageGate, log: LookupLog): Promise<boolean> {
   if (page.chatId > 0) {
     if (userId !== page.askerId || page.chatId !== page.askerId) return false;
     return TIER_RANK[(await access.tier(userId, { fresh: true, log })).kind] >= TIER_RANK[page.requiredTier];

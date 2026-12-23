@@ -769,10 +769,10 @@ export function createChatApi(deps: ChatDeps): ChatApi {
                 question,
                 // The marks of the asker's text go along into the text of the group's.
                 sources: placedMarks(placed, text, links, answerTier).map(({ marks, ...source }) => ({ ...source, ...(marks === undefined ? {} : { pageMarks: marks }) })),
-                ...(sourceChats.length === 0 ? {} : { sourceChatIds: sourceChats }),
                 link: (id) => pageLink({ origin: pages.origin, shortName: pages.shortName, botUsername, id, isPrivate: false }),
               }
             : null,
+        sourceChatIds: sourceChats,
         row: null,
       },
     );

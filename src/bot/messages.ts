@@ -972,11 +972,11 @@ function replySender(turn: Turn, tier: 'exec' | 'member'): (reply: Reply | null)
               threadId: placement.threadId ?? null,
               posted: false,
               question: turn.text,
-              sourceChatIds: turn.files?.sourceChats() ?? [],
               link: (id) => pageLink({ origin: pages.origin, shortName: pages.shortName, botUsername: ctx.me.username, id, isPrivate: turn.isPrivate }),
             }
           : null,
       row: keepRow(turn),
+      sourceChatIds: turn.files?.sourceChats() ?? [],
       sources,
     });
     const result = await options.delivery.deliver({
