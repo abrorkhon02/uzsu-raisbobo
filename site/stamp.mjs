@@ -52,6 +52,7 @@ const SHEET_JS = 'chat/assets/sheet.js';
 const LAYERS_JS = 'chat/assets/layers.js';
 const QUOTE_JS = 'chat/assets/quote.js';
 const THREAD_JS = 'chat/assets/thread.js';
+const WAITING_JS = 'chat/assets/waiting.js';
 const SOURCES_JS = 'chat/assets/sources.js';
 const SOURCES_CSS = 'chat/assets/sources.css';
 const CHAT_CSS = 'chat/assets/chat.css';
@@ -95,12 +96,13 @@ const answering = { ...quoted, 'sources.js': hash(sourcesJs) };
 const filesJs = stamped(read(FILES_JS), leaves);
 const attachJs = stamped(read(ATTACH_JS), { 'files.js': hash(filesJs) });
 const voiceJs = stamped(read(VOICE_JS), leaves);
+const waitingJs = stamped(read(WAITING_JS), { ...leaves, 'voice.js': hash(voiceJs) });
 const foldJs = stamped(read(FOLD_JS), leaves);
 const cardsJs = stamped(read(CARDS_JS), leaves);
 const conversationsJs = stamped(read(CONVERSATIONS_JS), { ...leaves, 'files.js': hash(filesJs), 'voice.js': hash(voiceJs) });
 const menuJs = stamped(read(MENU_JS), { ...leaves, 'conversations.js': hash(conversationsJs) });
 const threadJs = stamped(read(THREAD_JS), { ...answering, 'conversations.js': hash(conversationsJs) });
-const chatJs = stamped(read(CHAT_JS), { ...answering, 'files.js': hash(filesJs), 'attach.js': hash(attachJs), 'voice.js': hash(voiceJs), 'fold.js': hash(foldJs), 'cards.js': hash(cardsJs), 'conversations.js': hash(conversationsJs), 'menu.js': hash(menuJs), 'thread.js': hash(threadJs) });
+const chatJs = stamped(read(CHAT_JS), { ...answering, 'files.js': hash(filesJs), 'attach.js': hash(attachJs), 'voice.js': hash(voiceJs), 'fold.js': hash(foldJs), 'cards.js': hash(cardsJs), 'conversations.js': hash(conversationsJs), 'menu.js': hash(menuJs), 'thread.js': hash(threadJs), 'waiting.js': hash(waitingJs) });
 const detailsJs = stamped(read(DETAILS_JS), leaves);
 const pageJs = stamped(read(PAGE_JS), answering);
 const shell = stamped(read(SHELL), { 'chat.js': hash(chatJs), 'chat.css': hash(read(CHAT_CSS)), 'sources.css': hash(read(SOURCES_CSS)), 'rais-avatar.png': leaves['rais-avatar.png'] });
@@ -114,7 +116,7 @@ const detailsShell = stamped(read(DETAILS_SHELL), {
   'rais-avatar.png': leaves['rais-avatar.png'],
 });
 
-const next = new Map([[MARKDOWN, markdownJs], [QUOTE_JS, quoteJs], [SHEET_JS, sheetJs], [SOURCES_JS, sourcesJs], [FILES_JS, filesJs], [ATTACH_JS, attachJs], [VOICE_JS, voiceJs], [FOLD_JS, foldJs], [DRAW_JS, drawJs], [WORK_JS, workJs], [CARDS_JS, cardsJs], [CONVERSATIONS_JS, conversationsJs], [MENU_JS, menuJs], [THREAD_JS, threadJs], [CHAT_JS, chatJs], [DETAILS_JS, detailsJs], [PAGE_JS, pageJs], [SHELL, shell], [DETAILS_SHELL, detailsShell], [PAGE_SHELL, pageShell]]);
+const next = new Map([[MARKDOWN, markdownJs], [QUOTE_JS, quoteJs], [SHEET_JS, sheetJs], [SOURCES_JS, sourcesJs], [FILES_JS, filesJs], [ATTACH_JS, attachJs], [VOICE_JS, voiceJs], [FOLD_JS, foldJs], [DRAW_JS, drawJs], [WORK_JS, workJs], [CARDS_JS, cardsJs], [CONVERSATIONS_JS, conversationsJs], [MENU_JS, menuJs], [THREAD_JS, threadJs], [WAITING_JS, waitingJs], [CHAT_JS, chatJs], [DETAILS_JS, detailsJs], [PAGE_JS, pageJs], [SHELL, shell], [DETAILS_SHELL, detailsShell], [PAGE_SHELL, pageShell]]);
 const stale = [...next].filter(([name, text]) => read(name) !== text).map(([name]) => name);
 
 if (process.argv.includes('--check')) {

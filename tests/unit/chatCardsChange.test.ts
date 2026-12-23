@@ -30,15 +30,18 @@ describe('changing a card in own words', () => {
     expect([sendButton().hidden, page.button('Do it').disabled]).toEqual([true, false]);
   });
 
-  it('keeps the typed words while the chat takes no question', async () => {
+  it('keeps the typed words while another change waits that they cannot join', async () => {
     const page = await open(world(cardsNamed('OPS-1', 'OPS-2')));
     await page.type(page.byId('text'), 'What is left?');
     await page.click(page.byId('go'));
 
+    await page.type(field(page), 'Call it OPS-5');
+    await send(page);
     await page.type(field(page), 'Make it for Friday');
     await send(page);
 
     expect(sent(page).map(({ text }) => text)).toEqual(['What is left?']);
+    expect(page.byId('waiting').querySelector('.wt')!.textContent).toBe('Call it OPS-5');
     expect(field(page).value).toBe('Make it for Friday');
   });
 

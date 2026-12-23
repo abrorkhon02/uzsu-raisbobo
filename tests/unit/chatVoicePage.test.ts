@@ -774,9 +774,10 @@ describe('voice messages: what goes with a recording', () => {
     expect(sends(page)[0]!.reply).toEqual({ messageId: 2, quote: 'Your line manager approves it.' });
   });
 
-  it('cannot be sent while an answer is pending', async () => {
+  it('cannot be sent while another message waits for the answer', async () => {
     const page = await open({ send: [new Promise<Reply>(() => {})] });
     await submit(page, 'first');
+    await submit(page, 'second');
 
     await record(page);
     const disabled = page.byId('rsend').disabled;

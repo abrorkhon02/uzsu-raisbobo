@@ -1,7 +1,7 @@
 // The requests that wait for the person's own yes: what the page keeps of the cards a check or a read brings, what it
 // pressed itself, and the card that shows them, one at a time or, from four on, as one list. The first part is pure;
 // `cardsView` builds and patches the nodes, every word of them set as text.
-import { kit, rehome } from './draw.js?v=365c0c806e27';
+import { kit, rehome } from './draw.js?v=3cf2a90c35ba';
 
 /** From this many requests of one turn on, they can also be done together from a list. */
 const LIST_FROM = 4;

@@ -209,6 +209,7 @@ describe('chat screen: history', () => {
 
     expect(Object.keys(chat).sort()).toEqual([
       'addFiles',
+      'addUnsent',
       'askAboutCard',
       'askAnswerAgain',
       'cancelFile',
@@ -223,7 +224,9 @@ describe('chat screen: history', () => {
       'closeSheet',
       'detailsFirst',
       'dropPage',
+      'editWaiting',
       'freeRoom',
+      'goOn',
       'holdSend',
       'jumpTo',
       'keep',
@@ -243,6 +246,8 @@ describe('chat screen: history', () => {
       'react',
       'refuse',
       'removeFile',
+      'removeUnsent',
+      'removeWaiting',
       'renew',
       'reread',
       'retry',
@@ -251,12 +256,15 @@ describe('chat screen: history', () => {
       'select',
       'send',
       'sendVoice',
+      'sendWaiting',
       'startQuote',
       'startReply',
       'state',
       'subscribe',
       'sync',
       'takeOut',
+      'takeUnsent',
+      'takes',
       'toggleMenu',
       'toggleMoreReactions',
       'togglePicker',
@@ -741,7 +749,7 @@ describe('chat screen: sending', () => {
     await chat.send('Hello');
     const failed = view(chat.state, CTX);
     expect(withClass(failed.msgs.nodes, 'fl').map(textIn)).toEqual(['Hello']);
-    expect(labels(failed.msgs.nodes)).toEqual(['Not sent. Try again']);
+    expect(labels(failed.msgs.nodes)).toEqual(['Not sent. Try again', 'Remove unsent message']);
 
     await chat.retry('l-client-id-0001');
 
@@ -920,15 +928,15 @@ describe('chat screen: sending', () => {
       return { chat, sends, finish: () => finish(reply(200, { question: { id: 20, at: '2026-03-10T10:00:01.000Z' }, answer: ANSWER })) };
     }
 
-    it('keeps the typed follow-up in the field while Rais is still answering', async () => {
+    it('takes the typed follow-up out of the field while Rais is still answering, and does not send it yet', async () => {
       const { chat, sends } = await pendingChat();
       void chat.send('First question');
       const field = { value: 'Follow-up typed while thinking' };
 
       const sent = submitFrom(chat, field);
 
-      expect(sent).toBe(false);
-      expect(field.value).toBe('Follow-up typed while thinking');
+      expect(sent).toBe(true);
+      expect(field.value).toBe('');
       expect(sends).toEqual(['First question']);
     });
 
@@ -1217,7 +1225,7 @@ describe('follow-up from an answer page', () => {
     expect(screen.gate).toBe(false);
     expect(screen.composer).toEqual({ locked: false, canSend: true });
     expect(withClass(screen.msgs.nodes, 'fl').map(textIn)).toEqual(['Why?']);
-    expect(labels(screen.msgs.nodes)).toEqual(['Not sent. Try again']);
+    expect(labels(screen.msgs.nodes)).toEqual(['Not sent. Try again', 'Remove unsent message']);
     expect(chat.state.failed).toEqual([{ clientId: 'client-id-0002', text: 'Why?', localId: 'l-client-id-0001' }]);
     expect(fake.calls.history).toHaveLength(2);
   });
@@ -1289,5 +1297,18 @@ describe('follow-up from an answer page', () => {
     expect(field.value).toBe('Why?');
     expect(fake.calls.send).toEqual([]);
     expect(view(chat.state, CTX).composer).toEqual({ locked: true, canSend: false });
+  });
+
+  it('keeps a follow-up as a question not sent, for its page, when the limit is reached and the field has no room for it', async () => {
+    const field = { value: 'm'.repeat(3996) };
+    const fake = fakeApi({ history: [reply(200, { rows: [], limit: true })] });
+    const { chat } = chatWith(fake.api);
+    await chat.load();
+
+    expect(await deliverFollowUp(chat, { pageId: FOLLOW_PAGE, text: 'Why?' }, field)).toBeNull();
+
+    expect(field.value).toBe('m'.repeat(3996));
+    expect(chat.state.rows.map((row) => row.markdown)).toEqual(['Why?']);
+    expect(chat.state.failed.map((item) => [item.text, item.pageId])).toEqual([['Why?', FOLLOW_PAGE]]);
   });
 });

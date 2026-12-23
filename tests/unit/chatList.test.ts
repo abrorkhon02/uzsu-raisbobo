@@ -28,7 +28,9 @@ const isList = (node: FakeElement | null): boolean => node?.id === 'msgs';
 const buttonOf = (node: FakeElement): number => (node.className.split(' ')[0] === 'ai' && node.querySelector('button.open')?.hidden === false ? 34 : 0);
 /** Each open part of a card adds 60 to it. */
 const partsOf = (node: FakeElement): number => (node.className.split(' ')[0] === 'turn' ? node.querySelectorAll('.stw, .whyt, .rows').filter((part) => !part.hidden).length * 60 : 0);
-const heightOf = (node: FakeElement): number => (HEIGHTS[node.className.split(' ')[0] ?? ''] ?? 0) + buttonOf(node) + partsOf(node);
+/** An answer that says so is 400 px high, more than the view. */
+const LONG = 'A long answer.';
+const heightOf = (node: FakeElement): number => (HEIGHTS[node.className.split(' ')[0] ?? ''] ?? 0) + buttonOf(node) + partsOf(node) + (node.className.split(' ')[0] === 'ai' && node.textContent.includes(LONG) ? 300 : 0);
 const topOf = (node: FakeElement): number => {
   const siblings = node.parentElement?.children ?? [];
   return siblings.slice(0, siblings.indexOf(node)).reduce((sum, one) => sum + heightOf(one), 0);
@@ -88,14 +90,14 @@ function addLayout(): void {
 
 /** The page over a server whose rows a test may change, with the list at its end. */
 async function open(rows: Row[], { reduced = false, other = [] as Row[], cards = [] as object[] } = {}) {
-  const server = { rows, conversations: [SEPARATE] as object[], work: undefined as object | undefined, send: (_body: Record<string, unknown>): Reply | Promise<Reply> => new Promise(() => undefined) };
+  const server = { rows, cards, conversations: [SEPARATE] as object[], work: undefined as object | undefined, send: (_body: Record<string, unknown>): Reply | Promise<Reply> => new Promise(() => undefined) };
   const page = await openPage('index.html', {
     layout,
     serve: {
-      '/api/chat/changes': () => ok({ mark: JSON.stringify(server.rows), ...(server.work === undefined ? {} : { answering: true, work: server.work }), cards }),
+      '/api/chat/changes': () => ok({ mark: JSON.stringify(server.rows), ...(server.work === undefined ? {} : { answering: true, work: server.work }), cards: server.cards }),
       '/api/chat/history': (body) => {
         if (body.conversation === 'c1') return ok({ rows: other, mark: 'c1', conversation: SEPARATE });
-        return ok({ rows: body.before === undefined ? server.rows : [], mark: JSON.stringify(server.rows), cards });
+        return ok({ rows: body.before === undefined ? server.rows : [], mark: JSON.stringify(server.rows), cards: server.cards });
       },
       '/api/chat/conversations': () => ok({ conversations: server.conversations }),
       '/api/chat/send': (body) => server.send(body),
@@ -1050,5 +1052,603 @@ describe('a card between the messages', () => {
     await page.click(plan(page));
 
     expect([msgs.querySelector('.stw')?.hidden, slides()]).toEqual([false, []]);
+  });
+});
+
+describe('a message that waits while Rais answers', () => {
+  /** The time, four messages, the question and the dots under it make a list of 620 px. */
+  const ROW = 52;
+  const LINE = 20;
+  /** The chat with a first question under way, its list at the end. Above the one line of the field the composer takes its room from the list. */
+  async function asking({ reduced = false, rows = FOUR, other = [] as Row[], earlier = [] as string[], thread = false } = {}) {
+    const opened = await open(rows, { reduced, other });
+    const { page, server, msgs } = opened;
+    const field = page.byId('text');
+    field.measure = () => field.value.split('\n').length * LINE;
+    const high = () => (Number.parseFloat(field.style.height) || LINE) - LINE + (page.byId('waiting').children.length > 0 ? ROW : 0);
+    Object.defineProperty(msgs, 'clientHeight', { configurable: true, get: () => VIEW - high() });
+    const sent: unknown[] = [];
+    const replies: Array<(reply: Reply) => void> = [];
+    server.send = (body) => {
+      sent.push(body.text);
+      return new Promise((resolve) => replies.push(resolve));
+    };
+    const reply = async (at: number, given: Reply): Promise<void> => {
+      replies[at]!(given);
+      await flush();
+    };
+    if (thread) await act(opened.page, 'thread-start');
+    for (const [at, words] of earlier.entries()) {
+      await send(page, words);
+      await reply(at, DOWN);
+    }
+    await send(page, 'Three?');
+    arrive();
+    return { ...opened, field, sent, reply };
+  }
+  // A row on its way out still stands in the slot, out of reach.
+  const waits = (page: Page): string | null => page.byId('waiting').children.find((node) => !node.inert)?.querySelector('.wt')?.textContent ?? null;
+  const act = (page: Page, action: string) => page.click(page.find(`[data-action="${action}"]`));
+  const later = async (ms: number): Promise<void> => {
+    await vi.advanceTimersByTimeAsync(ms);
+    await flush();
+  };
+  const hide = async (page: Page): Promise<void> => {
+    Object.assign(page.doc, { visibilityState: 'hidden' });
+    fire(page.doc.body, 'visibilitychange');
+    await flush();
+  };
+  const visit = async (page: Page, title: string | null): Promise<void> => {
+    await page.click(page.byId('menubtn'));
+    const drawer = page.byId('drawer');
+    const row = drawer.querySelectorAll('.trow').find((node) => node.querySelector('.rt')?.textContent === title);
+    await page.click(title === null ? page.find('[data-nav="main"]', drawer) : page.find('[data-nav="open"]', row));
+  };
+
+  it('keeps a reader at the end there when its row comes back', async () => {
+    const { page, msgs } = await asking();
+    await send(page, 'By date');
+    await act(page, 'waiting-remove');
+    arrive();
+    // The browser moves a list that has got too short for its place, and says so.
+    scrollTo(page, msgs.scrollTop);
+    expect(msgs.scrollTop).toBe(320);
+
+    await page.click(page.find('.undo', page.byId('toastw')));
+
+    expect([waits(page), msgs.scrollTop]).toEqual(['By date', 372]);
+  });
+
+  it('leaves a reader further up at the message in view as it starts to wait', async () => {
+    const { page, msgs } = await asking();
+    scrollTo(page, 100);
+
+    await send(page, 'By date');
+
+    expect([waits(page), msgs.scrollTop, slides()]).toEqual(['By date', 100, []]);
+  });
+
+  it('has its words in the field at once when it is taken back', async () => {
+    const { page, field } = await asking();
+    for (const words of ['By date', 'UK only', 'Short']) await send(page, words);
+    arrive();
+
+    await act(page, 'waiting-edit');
+
+    expect([waits(page), field.value, field.style.height]).toEqual([null, 'By date\nUK only\nShort', '60px']);
+  });
+
+  it('goes when the walk down a long answer has come to its end', async () => {
+    const { page, msgs, sent, reply } = await asking();
+    await send(page, 'By date');
+    await reply(0, answered(20, LONG));
+    const walked = [[...sent], waits(page), msgs.scrollTop];
+    // The words take 242 ms and the last part of the way 280.
+    await later(480);
+    const settling = [...sent];
+    await later(80);
+
+    expect(walked).toEqual([['Three?'], 'By date', 372]);
+    expect(settling).toEqual(['Three?']);
+    expect([sent, waits(page)]).toEqual([['Three?', 'By date'], null]);
+  });
+
+  it('goes at once under reduced motion', async () => {
+    const { page, sent, reply } = await asking({ reduced: true });
+    await send(page, 'By date');
+
+    await reply(0, answered(20, LONG));
+
+    expect(sent).toEqual(['Three?', 'By date']);
+  });
+
+  it('goes at once when the answer comes to a hidden page', async () => {
+    const { page, sent, reply } = await asking();
+    await send(page, 'By date');
+    await hide(page);
+
+    await reply(0, answered(20, LONG));
+
+    expect(sent).toEqual(['Three?', 'By date']);
+  });
+
+  it('goes at once when the page is hidden during the walk', async () => {
+    const { page, sent, reply } = await asking();
+    await send(page, 'By date');
+    await reply(0, answered(20, LONG));
+
+    await hide(page);
+
+    expect(sent).toEqual(['Three?', 'By date']);
+  });
+
+  it('goes when the reader takes the list during the walk, and leaves the list to them', async () => {
+    const { page, msgs, sent, reply } = await asking();
+    await send(page, 'By date');
+    await reply(0, answered(20, LONG));
+    scrollTo(page, 100);
+    await flush();
+
+    expect([sent, msgs.scrollTop]).toEqual([['Three?', 'By date'], 100]);
+  });
+
+  it('is held when a question tried again during the walk fails', async () => {
+    const { page, sent, reply } = await asking({ earlier: ['Rooms?'] });
+    await send(page, 'By date');
+    await reply(1, answered(20, LONG));
+
+    await page.click(tryAgain(page)[0]!);
+    await reply(2, DOWN);
+    await later(2000);
+
+    expect(sent).toEqual(['Rooms?', 'Three?', 'Rooms?']);
+    expect(page.find('.wi', page.byId('waiting')).getAttribute('aria-label')).toBe('Not sent');
+  });
+
+  it('rises into the list out of the row it stood in', async () => {
+    const { page, reply } = await asking();
+    Object.defineProperty(page.byId('waiting'), 'getBoundingClientRect', { value: () => ({ top: 500 }) });
+    await send(page, 'By date');
+    await reply(0, answered(20, 'Yes.'));
+    await later(480);
+    const own = slides().filter(({ node }) => node.contains(asked(page, 'By date'))).map((move) => [(move.node as FakeElement & { offsetTop: number }).offsetTop - page.byId('msgs').scrollTop + startOf(move), move.timing.duration]);
+
+    expect([waits(page), own]).toEqual([null, [[500, 320]]]);
+  });
+
+  // In the three lists below the long answer starts 520 px down, so 436 leaves it just under the header.
+  /** A question under way with one waiting behind it, then the long answer, walked and settled. */
+  async function keeping(options: Parameters<typeof asking>[0] = {}) {
+    const opened = await asking(options);
+    await send(opened.page, 'By date');
+    await opened.reply(0, answered(20, LONG));
+    await later(600);
+    arrive();
+    return opened;
+  }
+
+  it('keeps the start of a long answer under the header when the message goes by itself', async () => {
+    const { msgs, sent } = await keeping();
+
+    expect([sent, msgs.scrollTop, msgs.classList.contains('up')]).toEqual([['Three?', 'By date'], 436, true]);
+  });
+
+  it('walks down with the words only until the answer starts under the header', async () => {
+    const rect = Object.getOwnPropertyDescriptor(FakeElement.prototype, 'getBoundingClientRect')!.value as (this: FakeElement) => unknown;
+    // Every word stands far below the view, so the walk would go to the end of the list.
+    const value = function (this: FakeElement): unknown {
+      return this.tagName === 'SPAN' ? { top: 5000, left: 0, right: 0, bottom: 5000, width: 0, height: 0 } : rect.call(this);
+    };
+    Object.defineProperty(FakeElement.prototype, 'getBoundingClientRect', { configurable: true, value });
+
+    const { msgs } = await keeping();
+
+    expect(Math.floor(msgs.scrollTop)).toBe(436);
+  });
+
+  it('keeps the start of a long answer under the header under reduced motion', async () => {
+    const { msgs, sent } = await keeping({ reduced: true });
+
+    expect([sent, msgs.scrollTop]).toEqual([['Three?', 'By date'], 436]);
+  });
+
+  it('moves down after a short answer only until that answer starts under the header', async () => {
+    const { page, msgs, sent, reply } = await asking({ reduced: true });
+    await send(page, 'By date');
+
+    await reply(0, answered(20, 'Yes.'));
+
+    // The end is 84 px further down.
+    expect([sent, msgs.scrollTop, msgs.scrollHeight - msgs.clientHeight]).toEqual([['Three?', 'By date'], 436, 520]);
+    // Less than a screen, yet the message that went lies there.
+    expect(page.find('.latest').classList.contains('on')).toBe(true);
+  });
+
+  const HALL = { id: 'HALL', messageId: 22, kind: 'create_issue', title: 'Create HALL', lines: [], state: 'waiting', doAll: true };
+  const carded = (words: string): Row[] => [...FOUR, q(20, 'Three?'), a(21, words), { ...a(22, 'Card 22'), card: true }];
+
+  it('goes only once the card of that answer has come in', async () => {
+    const { page, server, sent, reply } = await asking();
+    await send(page, 'By date');
+    Object.assign(server, { rows: carded('Yes.'), cards: [HALL] });
+
+    await reply(0, answered(20, 'Yes.'));
+    await later(1500);
+    const before = [page.byId('msgs').querySelectorAll('.deckrow').length, [...sent]];
+    arrive();
+    await flush();
+
+    expect([before, sent]).toEqual([[1, ['Three?']], ['Three?', 'By date']]);
+  });
+
+  it.each([
+    ['a long', LONG],
+    ['a short', 'Yes.'],
+  ])('keeps the start of %s answer under the header as its card comes in below it', async (_name, words) => {
+    const { page, server, msgs, sent, reply } = await asking({ reduced: true });
+    await send(page, 'By date');
+    Object.assign(server, { rows: carded(words), cards: [HALL] });
+
+    await reply(0, answered(20, words));
+    arrive();
+    await flush();
+
+    expect([msgs.querySelectorAll('.deckrow').length, sent, msgs.scrollTop]).toEqual([1, ['Three?', 'By date'], 436]);
+  });
+
+  it('keeps the start of an answer under the header as the plan of the next one grows', async () => {
+    const { page, server, msgs, reply } = await asking({ reduced: true });
+    await send(page, 'By date');
+    await reply(0, answered(20, 'Yes.'));
+    // The reader's view has just the room for what stands under that start.
+    Object.defineProperty(msgs, 'clientHeight', { configurable: true, value: msgs.scrollHeight - msgs.scrollTop });
+    server.work = { verb: 'Reading', steps: [{ id: '1', text: 'Step 1', state: 'running' }] };
+
+    await news();
+
+    expect([page.find('.phead', msgs).getAttribute('aria-expanded'), msgs.scrollHeight - msgs.clientHeight, msgs.scrollTop]).toEqual(['true', 496, 436]);
+  });
+
+  it('takes the list to the end after a short answer in a view with room for it', async () => {
+    const { page, msgs, sent, reply } = await asking({ reduced: true });
+    await send(page, 'By date');
+    Object.defineProperty(msgs, 'clientHeight', { configurable: true, value: 600 });
+
+    await reply(0, answered(20, 'Yes.'));
+
+    expect([sent, msgs.scrollTop, msgs.classList.contains('up')]).toEqual([['Three?', 'By date'], 220, false]);
+  });
+
+  it('leaves a reader further up in place when a file of the message that went is uploaded', async () => {
+    const uploads: { onload?: () => void; status?: number; responseText?: string }[] = [];
+    vi.stubGlobal(
+      'XMLHttpRequest',
+      class {
+        upload = {};
+        onload?: () => void;
+        status?: number;
+        responseText?: string;
+        open(): void {}
+        setRequestHeader(): void {}
+        send(): void {
+          uploads.push(this);
+        }
+      },
+    );
+    const { page, msgs, sent, reply } = await asking({ reduced: true });
+    const input = page.byId('pick-file');
+    Object.assign(input, { files: [{ name: 'plan.pdf', type: 'application/pdf', size: 1000 }] });
+    fire(input, 'change');
+    await flush();
+    await send(page, 'By date');
+    scrollTo(page, 100);
+    await reply(0, answered(20, LONG));
+    const before = [[...sent], msgs.scrollTop];
+
+    Object.assign(uploads[0]!, { status: 200, responseText: JSON.stringify({ fileId: 'f1', kind: 'pdf', name: 'plan.pdf', bytes: 1000, pages: 1 }) });
+    uploads[0]!.onload!();
+    await flush();
+
+    expect(before).toEqual([['Three?'], 100]);
+    expect([sent, msgs.scrollTop]).toEqual([['Three?', 'By date'], 100]);
+  });
+
+  it('takes a message the reader sends after it to the end', async () => {
+    const { page, msgs, reply } = await keeping({ reduced: true });
+    // The message that went gets no answer, so nothing but the next send leaves the start of the first one.
+    await reply(1, DOWN);
+    const kept = msgs.scrollTop;
+
+    await send(page, 'Thanks');
+
+    expect([kept, msgs.scrollTop]).toEqual([436, msgs.scrollHeight - msgs.clientHeight]);
+  });
+
+  it('goes to the end by the button to the end', async () => {
+    const { page, msgs } = await keeping({ reduced: true });
+
+    await page.click(page.find('[data-action="jump"]'));
+
+    expect([msgs.scrollTop, msgs.scrollHeight - msgs.clientHeight]).toEqual([820, 820]);
+  });
+
+  it('goes to the end by the button to the latest answer', async () => {
+    const { page, msgs } = await keeping({ reduced: true });
+
+    await page.click(page.find('[data-action="latest"]'));
+
+    expect([msgs.scrollTop, msgs.scrollHeight - msgs.clientHeight]).toEqual([820, 820]);
+  });
+
+  it('follows the next answer to its end for a reader who stands at the end by then', async () => {
+    const { page, msgs, reply } = await keeping({ reduced: true });
+    scrollTo(page, msgs.scrollHeight - msgs.clientHeight);
+
+    await reply(1, answered(22, 'Done.'));
+    const end = msgs.scrollHeight - msgs.clientHeight;
+
+    expect([end > 820, msgs.scrollTop]).toEqual([true, end]);
+  });
+
+  it.each([['the x', 'waiting-remove'], ['the pencil', 'waiting-edit']])('goes on to the end of the answer when the message is taken back by %s on the way', async (_name, action) => {
+    const { page, msgs, sent, reply } = await asking();
+    await send(page, 'By date');
+    await reply(0, answered(20, LONG));
+    await act(page, action);
+    await later(600);
+    arrive();
+
+    expect([sent, msgs.scrollTop]).toEqual([['Three?'], msgs.scrollHeight - msgs.clientHeight]);
+  });
+
+  it('follows the next answer again once the reader has moved the list', async () => {
+    const { page, msgs, reply } = await keeping({ reduced: true });
+    fire(msgs, 'wheel', { deltaY: 10 });
+    scrollTo(page, msgs.scrollHeight - msgs.clientHeight - 40);
+
+    await reply(1, answered(22, 'Done.'));
+
+    expect(msgs.scrollTop).toBe(msgs.scrollHeight - msgs.clientHeight);
+  });
+
+  it('counts a reader 40 px short of the end of another chat as being at its end', async () => {
+    const other = [...EIGHT];
+    const { page, msgs } = await keeping({ reduced: true, other });
+    await visit(page, 'Budget');
+    scrollTo(page, msgs.scrollHeight - msgs.clientHeight - 40);
+
+    // A question asked there from another device.
+    other.push(q(9, 'Five?'));
+    await news();
+
+    expect(msgs.scrollTop).toBe(msgs.scrollHeight - msgs.clientHeight);
+  });
+
+  /** How the height of the row's slot was moved: from, to and how long. */
+  const heights = () => moves.filter(({ node }) => node.id === 'waiting').map(({ frames, timing }) => [frames[0]!.height, frames[1]!.height, timing.duration]);
+  /** A slot that is as high as its row, `ROW` px with one line of words and 20 px more for each further one. */
+  const measured = (page: Page): void => {
+    const slot = page.byId('waiting');
+    const high = (node: FakeElement) => ROW + ((node.querySelector('.wt')?.textContent ?? '').split('\n').length - 1) * 20;
+    Object.defineProperty(slot, 'offsetHeight', { get: () => (slot.children.length > 0 ? high(slot.children[0]!) : 0) });
+    Object.defineProperty(FakeElement.prototype, 'offsetHeight', { configurable: true, get: function (this: FakeElement) { return this.className.startsWith('waitrow') ? high(this) : (layout(this) ?? 0); } });
+  };
+  const fades = (name: string) => moves.filter(({ node, frames }) => node.className.split(' ').includes(name) && 'opacity' in frames[0]!).map(({ timing }) => timing.duration);
+
+  it('opens its height as a message starts to wait, in 240 ms', async () => {
+    const { page } = await asking();
+    measured(page);
+
+    await send(page, 'By date');
+
+    expect(heights()).toEqual([['0px', '52px', 240]]);
+  });
+
+  it('closes its height in 240 ms as it is removed, out of reach while it goes', async () => {
+    const { page } = await asking();
+    measured(page);
+    await send(page, 'By date');
+    arrive();
+
+    await act(page, 'waiting-remove');
+    const going = [heights(), page.byId('waiting').children.map((node) => node.inert), page.byId('waiting').querySelectorAll('[data-action]').length];
+    arrive();
+
+    expect([...going, page.byId('waiting').children.length]).toEqual([[['52px', '0px', 240]], [true], 0, 0]);
+  });
+
+  it('takes its place at once under reduced motion, and only fades for 120 ms', async () => {
+    const { page } = await asking({ reduced: true });
+    measured(page);
+    await send(page, 'By date');
+    const came = [heights(), fades('waitrow')];
+    arrive();
+
+    await act(page, 'waiting-remove');
+    const left = page.byId('composer').querySelectorAll('.leaving').map((node) => [node.inert, (node.style as unknown as { zIndex: string }).zIndex]);
+
+    expect([came, heights(), page.byId('waiting').children.length, left, fades('leaving')]).toEqual([[[], [120]], [], 0, [[true, '-1']], [120]]);
+  });
+
+  it('follows the height of a joined line in 200 ms', async () => {
+    const { page } = await asking();
+    measured(page);
+    await send(page, 'By date');
+    arrive();
+
+    await send(page, 'UK only');
+
+    expect(heights()).toEqual([['52px', '72px', 200]]);
+  });
+
+  it('brings in the sign and the words Not sent in 160 ms as it is held', async () => {
+    const { page, reply } = await asking();
+    await send(page, 'By date');
+    arrive();
+
+    await reply(0, DOWN);
+
+    expect([fades('wi'), fades('wn')]).toEqual([[160], [160]]);
+  });
+
+  it('is drawn in its place without motion when its chat is opened again', async () => {
+    const { page } = await asking({ other: EIGHT });
+    await send(page, 'By date');
+    await visit(page, 'Budget');
+    arrive();
+
+    await visit(page, null);
+
+    expect([waits(page), heights()]).toEqual(['By date', []]);
+  });
+
+  it('says once that the message waits, not again for a joined line', async () => {
+    const { page } = await asking();
+
+    await send(page, 'By date');
+    const first = page.byId('announce').textContent;
+    page.byId('announce').textContent = '';
+    await send(page, 'UK only');
+
+    expect([first, page.byId('announce').textContent]).toEqual(['Next message waiting', '']);
+  });
+
+  it('says that the message was not sent, after what else is told with it', async () => {
+    const { page, reply } = await asking();
+    await send(page, 'By date');
+
+    await reply(0, DOWN);
+
+    expect(page.byId('announce').textContent).toBe('Couldn’t send. Try again. Next message not sent');
+  });
+
+  /** Where the reader is: a control by its name, the field by its id. */
+  const at_ = (page: Page) => page.doc.activeElement.getAttribute('data-action') ?? page.doc.activeElement.id ?? page.doc.activeElement.className;
+
+  it('leaves the reader in the field with the cursor at the end after the pencil', async () => {
+    const { page, field } = await asking();
+    const cursor: number[] = [];
+    Object.assign(field, { setSelectionRange: (start: number, end: number) => cursor.push(start, end) });
+    await send(page, 'By date');
+
+    await act(page, 'waiting-edit');
+
+    expect([page.doc.activeElement === field, cursor]).toEqual([true, [7, 7]]);
+  });
+
+  it('leaves the reader in the field after the x', async () => {
+    const { page, field } = await asking();
+    await send(page, 'By date');
+
+    await act(page, 'waiting-remove');
+
+    expect(page.doc.activeElement === field).toBe(true);
+  });
+
+  /** Presses the control as a mouse does; true when the focus is left where it was. */
+  const pressed = (control: FakeElement): boolean => {
+    let kept = false;
+    fire(control, 'mousedown', { preventDefault: () => (kept = true) });
+    return kept;
+  };
+
+  it('does not take the focus as a pointer presses the x', async () => {
+    const { page } = await asking();
+    await send(page, 'By date');
+
+    expect(pressed(page.find('[data-action="waiting-remove"]'))).toBe(true);
+  });
+
+  it('does not take the focus as a pointer presses Undo', async () => {
+    const { page } = await asking();
+    await send(page, 'By date');
+    await act(page, 'waiting-remove');
+
+    expect(pressed(page.find('.undo', page.byId('toastw')))).toBe(true);
+  });
+
+  it('does not bring the reader to the field after an x pressed from elsewhere', async () => {
+    const { page, field } = await asking();
+    await send(page, 'By date');
+    field.blur();
+    // Some browsers give a pressed button the focus.
+    page.find('[data-action="waiting-remove"]').focus();
+
+    await act(page, 'waiting-remove');
+
+    expect([waits(page), page.doc.activeElement === field]).toEqual([null, false]);
+  });
+
+  it('leaves the focus where it was after Undo by pointer, not on the menu button', async () => {
+    const { page, field } = await asking();
+    await send(page, 'By date');
+    await act(page, 'waiting-remove');
+
+    await page.click(page.find('.undo', page.byId('toastw')));
+
+    expect([waits(page), page.doc.activeElement === field]).toEqual(['By date', true]);
+  });
+
+  it('takes a reader by keyboard to Undo after the x, and from there to the x of the row that is back', async () => {
+    const { page } = await asking();
+    Object.assign(page.doc, { querySelector: (selector: string) => page.byId('composer').querySelector(selector) });
+    await send(page, 'By date');
+
+    fire(page.find('[data-action="waiting-remove"]'), 'click', { detail: 0 });
+    await flush();
+    const offered = page.doc.activeElement.className;
+    fire(page.find('.undo', page.byId('toastw')), 'click', { detail: 0 });
+    await flush();
+
+    expect([offered, at_(page)]).toEqual(['undo', 'waiting-remove']);
+  });
+
+  it('keeps the reader on its pencil when the row is drawn again', async () => {
+    const { page, reply } = await asking();
+    await send(page, 'By date');
+    arrive();
+    page.find('[data-action="waiting-edit"]').focus();
+
+    await reply(0, DOWN);
+
+    expect([at_(page), page.find('.wi', page.byId('waiting')).getAttribute('aria-label'), page.byId('waiting').contains(page.doc.activeElement)]).toEqual(['waiting-edit', 'Not sent', true]);
+  });
+
+  it('stays with its chat, its row and the draft beside it, when another one is opened and left', async () => {
+    const { page, msgs, field } = await asking({ other: EIGHT });
+    await send(page, 'By date');
+    await page.type(field, 'And the\nrooms');
+
+    await visit(page, 'Budget');
+    const there = [waits(page), field.value, msgs.clientHeight, msgs.scrollTop];
+    await visit(page, null);
+
+    expect(there).toEqual([null, '', 300, 560]);
+    expect([waits(page), field.value, msgs.clientHeight, msgs.scrollTop]).toEqual(['By date', 'And the\nrooms', 228, 392]);
+  });
+
+  it('stays in its thread when the reader goes back, and goes there', async () => {
+    const { page, msgs, sent, reply } = await asking({ rows: [...FOUR.slice(0, 3), { ...a(4, 'Second.'), thread: 'offer' }], thread: true });
+    await send(page, 'By date');
+    const inside = [waits(page), msgs.clientHeight];
+
+    await page.back();
+    const outside = [waits(page), msgs.clientHeight, msgs.scrollTop, texts(page).at(-1)];
+    await reply(0, answered(20, LONG));
+
+    expect(inside).toEqual(['By date', 248]);
+    // The time, four messages, the button into the thread and the row of actions: 494 px.
+    expect(outside).toEqual([null, 300, 194, 'Second.']);
+    expect(sent).toEqual(['Three?', 'By date']);
+  });
+
+  it('goes in its own chat when the reader leaves during the walk', async () => {
+    const { page, sent, reply } = await asking({ other: EIGHT });
+    await send(page, 'By date');
+    await reply(0, answered(20, LONG));
+
+    await visit(page, 'Budget');
+
+    expect([sent, waits(page), texts(page).at(-1)]).toEqual([['Three?', 'By date'], null, 'Fourth.']);
   });
 });

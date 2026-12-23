@@ -624,6 +624,44 @@ describe('a summary asked in the private chat', () => {
     expect(await h.rawStore.getChatMessage(AMINA, null, sent.answer.id)).toBeNull();
   });
 
+  const unansweredOf = (sent: { body: string }) => (JSON.parse(sent.body) as { unanswered?: boolean }).unanswered;
+
+  it('says that the question is unanswered when the summary is denied', async () => {
+    const { h, ask, mayRead } = await world();
+    await mayRead(false);
+    h.model.script(tool('summarize_chat', { chat: 'DE InfoCom' }));
+
+    expect(unansweredOf(await ask({ text: 'what happened in DE InfoCom?' }))).toBe(true);
+  });
+
+  it('says that the question is unanswered when the model could not write the summary', async () => {
+    const { h, ask } = await world();
+    h.model.script(tool('summarize_chat', { chat: 'DE InfoCom' }), text(''));
+
+    const sent = await ask({ text: 'what happened in DE InfoCom?' });
+
+    expect([sent.answer.markdown, unansweredOf(sent)]).toEqual(['⚠️ That did not work, and it is my fault. Try again in a bit.', true]);
+  });
+
+  it('says that the question is unanswered when the chat cannot be reached', async () => {
+    const { h, ask } = await world();
+    h.tg.failNext('getChat', 400, 'Bad Request: chat not found', DE_INFOCOM);
+    h.model.script(tool('summarize_chat', { chat: 'DE InfoCom' }));
+
+    const sent = await ask({ text: 'what happened in DE InfoCom?' });
+
+    expect([sent.answer.markdown, unansweredOf(sent)]).toEqual(['I cannot reach that chat right now, so I cannot summarise it.', true]);
+  });
+
+  it('counts the line that there were no messages in the days asked for as an answer', async () => {
+    const { h, ask } = await world();
+    h.model.script(tool('summarize_chat', { chat: 'DE InfoCom', from: '2026-11-05', to: '2026-11-06' }));
+
+    const sent = await ask({ text: 'what happened in DE InfoCom?' });
+
+    expect([sent.answer.markdown, unansweredOf(sent)]).toEqual(['No messages in DE InfoCom on these days: 5 to 6 Nov. The newest is from 8 Nov.', undefined]);
+  });
+
   it('answers a denial in Telegram with its fixed line, with no page and no button', async () => {
     const { h, mayRead } = await world();
     await mayRead(false);
