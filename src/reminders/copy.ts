@@ -1,4 +1,6 @@
-import { DAYS_BEFORE, formatDayMonth, formatDueDate } from './dates';
+import { DAYS_BEFORE, daysBetween, formatDayMonth, formatDueDate } from './dates';
+import { orderTasks } from './issues';
+import type { LinearIssue } from '../linear/types';
 import { bold, cutTitle, escapeHtml, link, oneLine, truncate } from './html';
 import type { IsoDate, IssueSnapshot, ReminderKind } from './types';
 
@@ -42,7 +44,10 @@ export const button = {
   gotIt: '👍 Got it',
   tomorrow: '💤 Tomorrow',
   stop: '🔕 Stop for this task',
-  openInGroup: 'Open in group',
+  walk: 'Go through them',
+  next: 'Next',
+  backToList: 'Back to the list',
+  openRais: 'Open Rais',
   openInLinear: 'Open in Linear',
 };
 
@@ -52,13 +57,15 @@ export function help(reminderHour: number, doneStateName: string): string {
   const hour = String(reminderHour).padStart(2, '0');
   return [
     bold('Task reminders'),
-    `Every day at ${hour}:00 (Berlin time) this bot posts one message per Linear task that is due in ${DAYS_BEFORE} days, due today, or past its due date since yesterday, in your department's topic of the group, and mentions the person the task is assigned to. New tasks are announced there too.`,
+    `Every day at ${hour}:00 (Berlin time) you get one private message with your Linear tasks that are due in ${DAYS_BEFORE} days, due today, or late. Late ones come back every third day until they are done or moved. New tasks are announced here too.`,
     '',
-    'The group messages are silent. To notify only the person concerned, the bot sends them a private message with a button that opens the group message (press Start once to receive these).',
+    "If you have not pressed Start in the private chat, they are posted in your department's topic of the group instead.",
     '',
-    'Under each message in the group, for the person the task is assigned to:',
+    `${escapeHtml(button.walk)} shows the tasks of a list one by one.`,
+    '',
+    'Under one task:',
     `• ${escapeHtml(button.done)} moves the task to ${bold(escapeHtml(doneStateName))} in Linear and adds a comment.`,
-    `• ${escapeHtml(button.gotIt)} only tells the group you saw it; the reminders go on.`,
+    `• ${escapeHtml(button.gotIt)} says you saw it; the reminders go on.`,
     `• ${escapeHtml(button.tomorrow)} repeats the reminder tomorrow at ${hour}:00.`,
     `• ${escapeHtml(button.stop)} switches reminders off for that task.`,
     '',
@@ -100,8 +107,13 @@ function groupTaskLink(task: Pick<IssueSnapshot, 'identifier' | 'title' | 'url'>
 /** The second line of the day-after reminder: a nudge, not a reprimand. */
 const OVERDUE_HINT = 'If not, maybe move the deadline in Linear.';
 
-const KIND_LINE: Record<ReminderKind, string> = {
-  BEFORE: `Due in ${DAYS_BEFORE} days`,
+/** "tomorrow", or "in 3 days", counted from today. */
+const inDays = (dueDate: IsoDate | null, today: IsoDate): string => {
+  const days = dueDate === null ? DAYS_BEFORE : daysBetween(today, dueDate);
+  return days === 1 ? 'tomorrow' : `in ${days} days`;
+};
+
+const KIND_LINE: Record<Exclude<ReminderKind, 'BEFORE'>, string> = {
   DUE: 'Due today',
   OVERDUE: 'Was this one finished?',
   SNOOZE: 'Snoozed from yesterday:',
@@ -112,9 +124,9 @@ export function mention(name: string, telegramId: number): string {
   return `<a href="tg://user?id=${telegramId}">${escapeHtml(oneLine(name).split(' ')[0] ?? '')}</a>`;
 }
 
-export function reminderText(kind: ReminderKind, issue: IssueSnapshot, dueDate: IsoDate | null, mentionHtml: string): string {
+export function reminderText(kind: ReminderKind, issue: IssueSnapshot, dueDate: IsoDate | null, mentionHtml: string, today: IsoDate): string {
   return [
-    `👴 ${bold(`Psst. ${KIND_LINE[kind]}`)}`,
+    `👴 ${bold(`Psst. ${kind === 'BEFORE' ? `Due ${inDays(dueDate, today)}` : KIND_LINE[kind]}`)}`,
     mentionHtml,
     groupTaskLink(issue),
     `Team: ${escapeHtml(oneLine(issue.teamName))} · ${dueDate ? `Due: ${formatDayMonth(dueDate)}` : 'No deadline'}`,
@@ -132,10 +144,105 @@ export function replacedHonkText(honk: Pick<IssueSnapshot, 'identifier' | 'title
   return `↪️ ${groupTaskLink(honk)} · see the newer reminder`;
 }
 
-/** The private ping that goes with a silent group message about a task. */
-export function pingText(kind: 'reminder' | 'new task', departmentName: string, issue: IssueSnapshot): string {
-  return `👴 Psst. You have a ${kind} in ${escapeHtml(oneLine(departmentName))}: ${groupTaskLink(issue)}`;
+/** One task of a person's morning message. */
+export interface DueTask {
+  issue: LinearIssue;
+  kind: ReminderKind;
 }
+
+const PRIVATE_LINE: Record<Exclude<ReminderKind, 'BEFORE'>, string> = {
+  DUE: 'Due today.',
+  OVERDUE: 'Is this one finished?',
+  SNOOZE: 'Back from yesterday.',
+};
+
+const privateLine = ({ kind, issue }: DueTask, today: IsoDate): string => (kind === 'BEFORE' ? `Due ${inDays(issue.dueDate, today)}.` : PRIVATE_LINE[kind]);
+
+/** The order of the kinds in a list. */
+const KIND_ORDER: readonly ReminderKind[] = ['DUE', 'BEFORE', 'OVERDUE', 'SNOOZE'];
+
+function headingOf({ kind, issue }: DueTask, today: IsoDate): string {
+  if (kind === 'BEFORE') {
+    const when = inDays(issue.dueDate, today);
+    return when.charAt(0).toUpperCase() + when.slice(1);
+  }
+  return { DUE: 'Today', OVERDUE: 'Late', SNOOZE: 'Back from yesterday' }[kind];
+}
+
+const COUNT_WORDS = ['Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten'];
+
+/** The tasks in the order the morning message lists them. */
+export function inMessageOrder(tasks: readonly DueTask[]): DueTask[] {
+  return KIND_ORDER.flatMap((kind) => {
+    const byIssue = new Map(tasks.filter((task) => task.kind === kind).map((task) => [task.issue, task]));
+    return orderTasks([...byIssue.keys()]).map((issue) => byIssue.get(issue)!);
+  });
+}
+
+/** The last line of a morning message that is missing a workspace. */
+const unreadLine = (workspaces: readonly string[]): string => `I could not read ${workspaces.map(escapeHtml).join(' and ')} today.`;
+
+/**
+ * The morning message: the one task, or all of them by section, at most
+ * MAX_TASKS_LISTED (Telegram allows 100 links and bold parts). `unread`: the
+ * workspaces that did not answer.
+ */
+export function privateReminderText(tasks: readonly DueTask[], today: IsoDate, unread: readonly string[] = []): string {
+  const note = unread.length === 0 ? [] : [unreadLine(unread)];
+  const [first] = tasks;
+  if (tasks.length === 1 && first) return [taskCard(`PSST. ${privateLine(first, today)}`, first), ...note].join('\n\n');
+  const sections = new Map<string, string[]>();
+  for (const task of inMessageOrder(tasks).slice(0, MAX_TASKS_LISTED)) {
+    const { issue } = task;
+    const heading = headingOf(task, today);
+    sections.set(heading, [...(sections.get(heading) ?? []), `• ${groupTaskLink(issue)} · ${issue.dueDate ? formatDayMonth(issue.dueDate) : 'no deadline'}`]);
+  }
+  const blocks = [...sections].map(([heading, lines]) => [bold(heading), ...lines].join('\n'));
+  const more = tasks.length - MAX_TASKS_LISTED;
+  return [`👴 ${bold(`PSST. ${COUNT_WORDS[tasks.length - 2] ?? tasks.length} things of yours.`)}`, ...blocks, ...(more > 0 ? [`and ${more} more in Linear`] : []), ...note].join('\n\n');
+}
+
+/** One task under its headline. */
+function taskCard(headline: string, { issue, kind }: DueTask): string {
+  return [
+    `👴 ${bold(headline)}`,
+    groupTaskLink(issue),
+    `${escapeHtml(oneLine(issue.team.name))} · ${issue.dueDate ? formatDueDate(issue.dueDate) : 'No deadline'}`,
+    ...(kind === 'OVERDUE' ? ['', OVERDUE_HINT] : []),
+  ].join('\n');
+}
+
+/** Most lines above a task about the ones before it; the rest are counted. */
+const MAX_NOTES = 5;
+
+function notesBlock(notes: readonly string[]): string[] {
+  if (notes.length === 0) return [];
+  const more = notes.length - MAX_NOTES;
+  return [[...notes.slice(0, MAX_NOTES), ...(more > 0 ? [`and ${more} more done or moved`] : [])].join('\n')];
+}
+
+/** One task of a list, "1 of 3", under what became of the ones before it. */
+export function walkText(place: number, total: number, task: DueTask, today: IsoDate, notes: readonly string[]): string {
+  return [...notesBlock(notes), taskCard(`${place} of ${total}. ${privateLine(task, today)}`, task)].join('\n\n');
+}
+
+/** Behind the last task of a list. */
+export const walkEndText = (notes: readonly string[]): string => [...notesBlock(notes), `👴 ${bold('That was the last one.')}`].join('\n\n');
+
+/** A press was carried out and the task after it could not be read. */
+export const walkStalledText = (notes: readonly string[]): string => [...notesBlock(notes), 'Linear did not answer for the next one.'].join('\n\n');
+
+/** The list when nothing on it is left. */
+export const listEmptyText = `👴 ${bold('All of these are done or moved.')}`;
+
+/** What became of a task on the list; the words are those of the morning, never a new title or a new assignee. */
+export const goneNote = (issue: IssueSnapshot): string => `🗑 ${groupTaskLink(issue)} · no longer in Linear`;
+export const reassignedNote = (issue: IssueSnapshot): string => `↪️ ${groupTaskLink(issue)} · no longer yours`;
+export const movedNote = (issue: IssueSnapshot, dueDate: IsoDate | null): string =>
+  `📅 ${groupTaskLink(issue)} · ${dueDate ? `moved to ${formatDueDate(dueDate)}` : 'deadline removed'}`;
+
+/** Ends the first message a person ever gets. */
+export const privateIntro = '<i>I write here when your Linear tasks need you. /pause stops me for a week.</i>';
 
 /** What "Got it" leaves of the message: one line, no buttons. `dueDate` undefined leaves the date out. */
 export function ackText(name: string, issue: IssueSnapshot, dueDate: IsoDate | null | undefined): string {
@@ -170,6 +277,14 @@ export function newTaskText(issue: IssueSnapshot, dueDate: IsoDate | null, menti
     groupTaskLink(issue),
     `Team: ${escapeHtml(oneLine(issue.teamName))}`,
     dueDate ? `Due: ${formatDueDate(dueDate)}` : 'No deadline',
+  ].join('\n');
+}
+
+export function privateNewTaskText(issue: IssueSnapshot, dueDate: IsoDate | null): string {
+  return [
+    `👴 ${bold('PSST. New task for you.')}`,
+    groupTaskLink(issue),
+    `${escapeHtml(oneLine(issue.teamName))} · ${dueDate ? formatDueDate(dueDate) : 'No deadline'}`,
   ].join('\n');
 }
 

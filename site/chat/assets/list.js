@@ -1,12 +1,23 @@
 // The message list keeps its nodes: a draw compares the new descriptions with the ones on the page and touches only what
 // differs. Nodes come from the page's own `build`, so its allowlists hold here too.
 
-const LONE_BUBBLE = 'mrow';
 /** What other modules put between the rows; it stays through a draw and belongs to the row before it. */
 const GUESTS = '.ans, .tline, .fold';
 
 const classesOf = (item) => (item.attrs?.class ?? '').split(' ').filter(Boolean);
-const isWrap = (item) => classesOf(item)[0] === LONE_BUBBLE;
+
+/**
+ * What a question's bubble may stand in: the row with its arrow for the newest one, or the block with Try again for one
+ * that was not sent. By the class of the frame: which of its children, from the outside in, leads to the bubble.
+ */
+const FRAMES = { mrow: [1], mw: [0, 1] };
+const frameOf = (item) => {
+  const [name] = classesOf(item);
+  return name in FRAMES ? name : '';
+};
+/** Walks from a frame to what `steps` lead to; `kidsOf` gives the children. */
+const walk = (from, steps, kidsOf) => steps.reduce((at, step) => kidsOf(at)[step], from);
+const bubbleOf = (item) => walk(item, FRAMES[frameOf(item)] ?? [], ({ children }) => children);
 
 function sameAttrs(one = {}, two = {}) {
   const names = Object.keys(one);
@@ -79,19 +90,25 @@ export function keyedList({ msgs, build }) {
     return true;
   };
 
-  /** The newest question stands in a row with its arrow; its bubble is the same node in the row and out of it. */
+  /** A bubble is the same node in any frame and in none. */
   const bring = (held, item) => {
-    if (isWrap(held.item) === isWrap(item)) return patch(held, item) ? held : make(item);
-    const bubble = isWrap(held.item) ? held.kids[1] : held;
-    const to = isWrap(item) ? item.children[1] : item;
-    const kept = patch(bubble, to) ? bubble : make(to);
-    if (!isWrap(item)) {
+    const frame = frameOf(item);
+    if (frameOf(held.item) === frame) return patch(held, item) ? held : make(item);
+    const bubble = walk(held, FRAMES[frameOf(held.item)] ?? [], ({ kids }) => kids);
+    const kept = patch(bubble, bubbleOf(item)) ? bubble : make(bubbleOf(item));
+    if (frame === '') {
       if (kept.node.parentNode !== null) kept.node.parentNode.removeChild(kept.node);
       return kept;
     }
-    const row = make({ ...item, children: [item.children[0]] });
-    row.node.appendChild(kept.node);
-    return { item, node: row.node, kids: [...row.kids, kept] };
+    // Made whole, then the bubble that is there takes the place of the new one.
+    const made = make(item);
+    const steps = FRAMES[frame];
+    const around = walk(made, steps.slice(0, -1), ({ kids }) => kids);
+    const spare = around.kids[steps.at(-1)];
+    around.node.insertBefore(kept.node, spare.node);
+    around.node.removeChild(spare.node);
+    around.kids[steps.at(-1)] = kept;
+    return made;
   };
 
   /** Names each node: its kind and the message it is of. `idOf` gives a stored question the id it was sent under. */
@@ -100,7 +117,7 @@ export function keyedList({ msgs, build }) {
     let below = '';
     const keys = items
       .map((item) => {
-        const bubble = isWrap(item) ? item.children[1] : item;
+        const bubble = bubbleOf(item);
         const id = bubble.attrs?.['data-id'] ?? item.children?.[0]?.attrs?.['data-id'];
         const name = classesOf(bubble)[0] ?? '';
         return { name, id: id === undefined ? '' : idOf(id) };

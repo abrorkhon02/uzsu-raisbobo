@@ -21,8 +21,8 @@ export function listMotion({ msgs, stage, field, reduced }) {
   let depth = 0;
   let open = null;
 
-  /** The newest question is in a row with its arrow; the row comes and goes, the bubble stays. */
-  const rowOf = (node) => (node.classList.contains('mrow') ? (node.querySelector('.me') ?? node) : node);
+  /** The newest question is in a row with its arrow, one not sent in a block with Try again; these come and go, the bubble stays. */
+  const rowOf = (node) => (node.matches('.mrow, .mw') ? (node.querySelector('.me') ?? node) : node);
   const place = (node) => node.offsetTop - msgs.scrollTop;
   /** How far a row is from its place right now. */
   const away = (row) => {
@@ -65,7 +65,7 @@ export function listMotion({ msgs, stage, field, reduced }) {
     node.animate([{ opacity: 1 }, { opacity: 0 }], { duration: reduced() ? CALM_MS : GONE_MS, easing: 'linear', fill: 'forwards' }).onfinish = () => node.remove();
   };
 
-  const play = ({ before, sent }) => {
+  const play = ({ before, sent, from }) => {
     const after = near();
     const calm = reduced();
     const room = msgs.clientHeight;
@@ -103,8 +103,11 @@ export function listMotion({ msgs, stage, field, reduced }) {
         const y = thought === undefined ? 8 : thought.top + thought.y - now.top;
         if (!calm && Math.abs(y) >= 1 && Math.abs(y) <= room) start(row, node, { y }, { duration: GLIDE_MS });
       } else if (!calm && row.classList.contains('enter') && row.classList.contains('me')) {
-        const y = sent ? field.getBoundingClientRect().bottom - msgs.getBoundingClientRect().top - now.top - now.height : 12;
-        start(row, node, sent ? { y, scale: 0.96 } : { y }, { duration: sent ? SEND_MS : GLIDE_MS });
+        if (from !== undefined) start(row, node, { y: from - now.top }, { duration: GLIDE_MS });
+        else {
+          const y = sent ? field.getBoundingClientRect().bottom - msgs.getBoundingClientRect().top - now.top - now.height : 12;
+          start(row, node, sent ? { y, scale: 0.96 } : { y }, { duration: sent ? SEND_MS : GLIDE_MS });
+        }
       }
     }
     // The words of a recording come in under its bubble and travel with it, so the two never cross.
@@ -130,12 +133,16 @@ export function listMotion({ msgs, stage, field, reduced }) {
       if (depth === 0) open = typeof msgs.animate === 'function' ? { before: near(), sent: false, moves: false } : null;
       depth += 1;
     },
-    /** After it, once the list stands where it will. `moves` says that this change is to be seen, `sent` that a question left the field. */
-    end({ moves: seen = false, sent = false } = {}) {
+    /**
+     * After it, once the list stands where it will. `moves` says that this change is to be seen, `sent` that a question
+     * left the field, `from` how far down the view that question stood already, when it did.
+     */
+    end({ moves: seen = false, sent = false, from } = {}) {
       depth -= 1;
       if (open === null) return;
       open.moves ||= seen;
       open.sent ||= sent;
+      open.from ??= from;
       if (depth > 0) return;
       const change = open;
       open = null;

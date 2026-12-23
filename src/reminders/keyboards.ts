@@ -12,6 +12,11 @@ export const STOP_PREFIX = 'm:';
 export const GOT_IT_PREFIX = 'g:';
 export const SNOOZE_PREFIX = 'z:';
 
+/** Go through the tasks of a message, from the task at this place on. */
+export const WALK_PREFIX = 'w:';
+/** Back from one task to the whole list. */
+export const LIST_DATA = 'l:';
+
 export const doneData = (issueId: string): string => `${DONE_PREFIX}${issueId}`;
 export const stopData = (issueId: string): string => `${STOP_PREFIX}${issueId}`;
 export const gotItData = (issueId: string): string => `${GOT_IT_PREFIX}${issueId}`;
@@ -28,6 +33,18 @@ export function reminderKeyboard(issueId: string, issueUrl?: string): InlineKeyb
   const url = issueUrl === undefined ? null : safeUrl(issueUrl);
   if (url !== null) keyboard.row().url(button.openInLinear, url);
   return keyboard;
+}
+
+export const walkData = (from: number): string => `${WALK_PREFIX}${from}`;
+
+/** Under a message that lists several tasks. */
+export const listKeyboard = (): InlineKeyboard => new InlineKeyboard().text(button.walk, walkData(0));
+
+/** The way on from one task of a list: Next while there are more, and Back to the list. */
+export function walkKeyboard(next: number | null, task?: { issueId: string; url: string }): InlineKeyboard {
+  const keyboard = task === undefined ? new InlineKeyboard() : reminderKeyboard(task.issueId, task.url).row();
+  if (next !== null) keyboard.text(button.next, walkData(next));
+  return keyboard.text(button.backToList, LIST_DATA);
 }
 
 /** At most this many tasks get a URL button under the /tasks answer. */

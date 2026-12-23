@@ -89,7 +89,7 @@ describe('/help', () => {
 });
 
 describe('the reminder message', () => {
-  it('carries the four task buttons and one Open in Linear link button', async () => {
+  it('carries the four task buttons, Open in Linear and, in the group, the way into the private chat', async () => {
     const message = await remindedAmina({ url: 'https://linear.app/example/issue/OPS-1/pay-the-invoice' });
     expect(message.buttons).toEqual([
       { text: '✅ Done', data: `d:${qid('i1')}` },
@@ -97,6 +97,7 @@ describe('the reminder message', () => {
       { text: '💤 Tomorrow', data: `z:${qid('i1')}` },
       { text: '🔕 Stop for this task', data: `m:${qid('i1')}` },
       { text: 'Open in Linear', url: 'https://linear.app/example/issue/OPS-1/pay-the-invoice' },
+      { text: 'Open Rais', url: 'https://t.me/raisbobo_test_bot' },
     ]);
     expect(message.html).toContain('<a href="https://linear.app/example/issue/OPS-1/pay-the-invoice">OPS-1 Pay the invoice</a>');
   });
@@ -208,10 +209,16 @@ describe('Done', () => {
       expect(await mutedIds()).toEqual(new Set());
     });
 
-    it('ends when the task returns to open work without any due date, and sends nothing for it', async () => {
+    it('ends at the next poll when the task returns to open work without any due date, and a date set later is reminded, even the old one', async () => {
       const posts = await doneThenNextMorning({ dueDate: null });
       expect(posts).toEqual([]);
+      await h.app.newTasks.run();
       expect(await mutedIds()).toEqual(new Set());
+      h.tg.reset();
+      assign({ id: 'i1', identifier: 'OPS-1', title: 'Pay the invoice', dueDate: TODAY });
+      h.now.value = new Date(h.now.value.getTime() + 3 * 24 * 60 * 60 * 1000);
+      await h.app.reminders.run();
+      expect(h.tg.textsIn(GROUP.chatId, GROUP.opsTopic)).toHaveLength(1);
     });
 
     it('treats a Done mute stored without a date as different from any date the task has now', async () => {
@@ -326,6 +333,7 @@ describe('Done', () => {
       const message = await remindedBek();
       await press(h, TG.bek, message, `m:${qid('b1')}`);
       h.linear.setIssue(makeIssue({ id: 'b2', identifier: 'OPS-3', dueDate: TODAY, assigneeId: LINEAR_IDS.bek }));
+      h.now.value = new Date(h.now.value.getTime() + 24 * 60 * 60 * 1000);
       await h.app.reminders.run();
       const second = h.tg.latestIn(GROUP.chatId, GROUP.opsTopic);
       expect(second.html).toContain(`tg://user?id=${TG.bek.id}`);
@@ -351,7 +359,7 @@ describe('Done', () => {
     expect(h.linear.issues.get('i1')!.state.name).toBe('In Progress');
     expect(h.tg.answers).toEqual([{ text: 'The team Design has no state named In Review. Nothing was changed.', alert: true }]);
     expect(h.tg.callsOf('editMessageText')).toEqual([]);
-    expect(h.tg.message(message.chatId, message.messageId).buttons).toHaveLength(5);
+    expect(h.tg.message(message.chatId, message.messageId).buttons).toHaveLength(6);
     const person = (await personOf(h, TG.amina));
     expect(await h.store.mutedIssueIds(person.id)).toEqual(new Set());
   });
@@ -489,7 +497,7 @@ describe('Stop reminding', () => {
     expect(await h.store.mutedIssueIds(amina.id)).toEqual(new Set());
     const bek = (await personOf(h, TG.bek));
     expect(await h.store.mutedIssueIds(bek.id)).toEqual(new Set());
-    expect(h.tg.message(message.chatId, message.messageId).buttons).toHaveLength(5);
+    expect(h.tg.message(message.chatId, message.messageId).buttons).toHaveLength(6);
   });
 
   it('says the button is out of date when the bot has no record of the message', async () => {

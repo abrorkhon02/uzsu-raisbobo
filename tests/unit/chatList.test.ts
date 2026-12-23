@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { submitFollowUp } from '../../site/answer-page/page.js';
 import { FakeElement, fire } from '../helpers/fakeDom';
 import { flush, openPage, type Page, type Reply } from '../helpers/miniApp';
 
@@ -18,7 +19,7 @@ const a = (id: number, markdown: string): Row => ({ id, role: 'rais', at: at(id)
 const ok = (body: unknown = {}): Reply => ({ status: 200, body });
 
 const VIEW = 300;
-const HEIGHTS: Record<string, number> = { me: 100, ai: 100, mrow: 100, acts: 40, ts: 20 };
+const HEIGHTS: Record<string, number> = { me: 100, ai: 100, mrow: 100, mw: 100, ans: 60, acts: 40, ts: 20 };
 const isList = (node: FakeElement | null): boolean => node?.id === 'msgs';
 const heightOf = (node: FakeElement): number => HEIGHTS[node.className.split(' ')[0] ?? ''] ?? 0;
 const topOf = (node: FakeElement): number => {
@@ -30,6 +31,7 @@ interface Move {
   node: FakeElement;
   frames: Array<Record<string, unknown>>;
   running: boolean;
+  run: { onfinish: (() => void) | null };
 }
 /** Every animation a script has started since the page opened. */
 let moves: Move[] = [];
@@ -56,9 +58,10 @@ function addLayout(): void {
     return { top, left: 0, right: 0, bottom: top + heightOf(row), width: 0, height: heightOf(row) };
   };
   const animate = function (this: FakeElement, frames: Move['frames']) {
-    const move: Move = { node: this, frames, running: true };
+    const run = { effect: { getComputedTiming: () => ({ progress: 0 }) }, onfinish: null, finished: Promise.resolve(), cancel: () => void (move.running = false) };
+    const move: Move = { node: this, frames, running: true, run };
     moves.push(move);
-    return { effect: { getComputedTiming: () => ({ progress: 0 }) }, onfinish: null, finished: Promise.resolve(), cancel: () => void (move.running = false) };
+    return run;
   };
   Object.defineProperties(FakeElement.prototype, {
     offsetTop: { configurable: true, get: function (this: FakeElement) { return topOf(this); } },
@@ -70,7 +73,7 @@ function addLayout(): void {
 
 /** The page over a server whose rows a test may change, with the list at its end. */
 async function open(rows: Row[], { reduced = false, other = [] as Row[] } = {}) {
-  const server = { rows, send: (): Reply | Promise<Reply> => new Promise(() => undefined) };
+  const server = { rows, send: (_body: Record<string, unknown>): Reply | Promise<Reply> => new Promise(() => undefined) };
   const page = await openPage('index.html', {
     layout,
     serve: {
@@ -80,7 +83,7 @@ async function open(rows: Row[], { reduced = false, other = [] as Row[] } = {}) 
         return ok({ rows: body.before === undefined ? server.rows : [], mark: JSON.stringify(server.rows) });
       },
       '/api/chat/conversations': () => ok({ conversations: [SEPARATE] }),
-      '/api/chat/send': () => server.send(),
+      '/api/chat/send': (body) => server.send(body),
     },
   });
   if (reduced) vi.stubGlobal('matchMedia', (query: string) => ({ matches: query.includes('reduced-motion'), addEventListener() {}, removeEventListener() {} }));
@@ -105,6 +108,18 @@ const send = async (page: Page, value: string): Promise<void> => {
   await page.type(page.byId('text'), value);
   await page.click(page.byId('go'));
 };
+/** Brings everything on its way to its place, and forgets it. */
+const arrive = (): void => {
+  for (const move of moves.splice(0)) {
+    if (move.running) move.run.onfinish?.();
+    move.running = false;
+  }
+};
+const DOWN: Reply = { status: 500, body: null };
+const answered = (id: number, markdown: string): Reply => ok({ question: { id, at: at(id) }, answer: { id: id + 1, at: at(id + 1), markdown } });
+/** The bubble of a question sent here, by its words. */
+const asked = (page: Page, words: string): FakeElement => page.byId('msgs').querySelectorAll('.me').find((node) => node.querySelector('p')?.textContent === words)!;
+const tryAgain = (page: Page): FakeElement[] => page.byId('msgs').querySelectorAll('[data-action="retry"]');
 const bubble = (page: Page, id: number): FakeElement => page.find(`.me[data-id="${id}"], .ai[data-id="${id}"]`, page.byId('msgs'));
 const texts = (page: Page): string[] => page.byId('msgs').querySelectorAll('.me, .ai').map((node) => node.querySelector('p')?.textContent ?? '');
 
@@ -166,6 +181,42 @@ describe('the message list: its nodes', () => {
 
     expect(sent?.querySelector('p')?.textContent).toBe('Three?');
     expect(bubble(page, 20) === sent).toBe(true);
+  });
+
+  it('keeps the node of a question that was not sent when it is tried again and gets its id', async () => {
+    const { page, server } = await open(FOUR);
+    server.send = () => DOWN;
+    await send(page, 'Three?');
+    const unsent = asked(page, 'Three?');
+    expect(tryAgain(page)).toHaveLength(1);
+
+    let answer: (reply: Reply) => void = () => undefined;
+    server.send = () => new Promise((resolve) => (answer = resolve));
+    await page.click(tryAgain(page)[0]!);
+    const again = asked(page, 'Three?');
+    answer(answered(20, 'Third.'));
+    await flush();
+
+    expect(texts(page)).toEqual(['One?', 'First.', 'Two?', 'Second.', 'Three?', 'Third.']);
+    expect([again === unsent, bubble(page, 20) === unsent]).toEqual([true, true]);
+  });
+
+  it('keeps the node of a question whose reply was lost when news brings its id and answer', async () => {
+    const { page, server } = await open(FOUR);
+    let clientId: unknown;
+    server.send = (body) => {
+      clientId = body.clientId;
+      return DOWN;
+    };
+    await send(page, 'Three?');
+    const unsent = asked(page, 'Three?');
+
+    server.rows = [...FOUR, { ...q(20, 'Three?'), clientId } as Row, { ...a(21, 'Third.'), clientId } as Row];
+    await news();
+
+    expect(texts(page)).toEqual(['One?', 'First.', 'Two?', 'Second.', 'Three?', 'Third.']);
+    expect(tryAgain(page)).toHaveLength(0);
+    expect(bubble(page, 20) === unsent).toBe(true);
   });
 
   it('writes a changed text into the row that is there', async () => {
@@ -280,6 +331,87 @@ describe('the message list: its movement', () => {
     }
 
     expect(places).toEqual([720, 720, 720]);
+  });
+
+  /** A question that was not sent, with one asked and answered after it. */
+  const unsentAbove = async (options = {}) => {
+    const opened = await open(EIGHT, options);
+    opened.server.send = () => DOWN;
+    await send(opened.page, 'Five?');
+    opened.server.send = () => answered(20, 'Sixth.');
+    await send(opened.page, 'Six?');
+    opened.server.send = () => new Promise(() => undefined);
+    scrollTo(opened.page, 100_000);
+    arrive();
+    return opened;
+  };
+
+  it('brings a question that is tried again down to its new place from where it stood', async () => {
+    const { page, msgs } = await unsentAbove();
+    // Its top is 40 px above the view, under 820 px of rows in a list of 1160.
+    expect([texts(page).slice(-3), msgs.scrollTop]).toEqual([['Five?', 'Six?', 'Sixth.'], 860]);
+
+    await page.click(tryAgain(page)[0]!);
+
+    // It ends 100 px below the top of the view, over the thinking bubble.
+    expect([texts(page).slice(-4, -1), msgs.scrollTop]).toEqual([['Six?', 'Sixth.', 'Five?'], 920]);
+    const row = asked(page, 'Five?').parentElement;
+    expect(slides().filter(({ node }) => node === row).map(startOf)).toEqual([-140]);
+  });
+
+  it('puts a question that is tried again in its new place at once under reduced motion', async () => {
+    const { page } = await unsentAbove({ reduced: true });
+
+    await page.click(tryAgain(page)[0]!);
+
+    expect(texts(page).slice(-4, -1)).toEqual(['Six?', 'Sixth.', 'Five?']);
+    expect(slides().map(startOf)).toEqual([]);
+  });
+
+  it('brings an answer in above a question that was not sent', async () => {
+    const { page, server } = await open(EIGHT);
+    server.send = () => DOWN;
+    await send(page, 'Five?');
+    await send(page, 'Six?');
+    let answer: (reply: Reply) => void = () => undefined;
+    server.send = () => new Promise((resolve) => (answer = resolve));
+    await page.click(tryAgain(page)[0]!);
+
+    answer(answered(20, 'Fifth.'));
+    await flush();
+
+    expect(texts(page).slice(-3)).toEqual(['Five?', 'Fifth.', 'Six?']);
+    expect(bubble(page, 21).classList.contains('enter')).toBe(true);
+  });
+
+  it('brings a question from an answer page to its place from where it waited, not from the field', async () => {
+    const PAGE = 'p'.repeat(22);
+    const storage = new Map<string, string>();
+    submitFollowUp({ setItem: (key: string, value: string) => void storage.set(key, value) }, PAGE, 'Until when?', '', () => {});
+    let read: (reply: Reply) => void = () => undefined;
+    const page = await openPage('index.html', {
+      layout,
+      storage,
+      serve: {
+        '/api/chat/changes': () => ok({ mark: 'm' }),
+        '/api/chat/history': (body) => (body.conversation === 't1' ? new Promise<Reply>((resolve) => (read = resolve)) : ok({ rows: [q(1, 'The hall?'), { ...a(2, 'Booked.'), pageId: PAGE }], mark: 'm' })),
+        '/api/chat/conversations': () => ok({ conversations: [{ id: 't1', kind: 'thread', title: 'Hall', at: at(4), parent: 'main', pageId: PAGE, messageId: 2, messages: 2 }] }),
+        [`/api/answers/${PAGE}`]: () => ok({ question: 'The hall?', createdAt: at(2), removeAt: at(50), markdown: 'Booked.' }),
+        '/api/chat/send': () => new Promise(() => undefined),
+      },
+    });
+    page.byId('msgs').clientHeight = VIEW;
+    // Under the 60 px of the answer, while the messages are read.
+    expect(topOf(asked(page, 'Until when?'))).toBe(60);
+    moves = [];
+
+    read(ok({ rows: [q(21, 'Is it free?'), a(22, 'Yes.')], mark: 't' }));
+    await flush();
+
+    // It ends 100 px below the top of the view, over the thinking bubble.
+    expect(texts(page).slice(0, -1)).toEqual(['Is it free?', 'Yes.', 'Until when?']);
+    const row = asked(page, 'Until when?').parentElement;
+    expect(slides().filter(({ node }) => node === row).map(startOf)).toEqual([-40]);
   });
 
   it('moves no row under reduced motion', async () => {

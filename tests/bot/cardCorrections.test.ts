@@ -1,5 +1,6 @@
 import { afterAll, describe, expect, it } from 'vitest';
 import type { AccessRegister } from '../../src/accessRegister';
+import { turnContent } from '../helpers/context';
 import { ask as askWeb, post, signed, startChatServer } from '../helpers/chatWeb';
 import { encryptForUser } from '../../src/calendar/crypto';
 import { ACCOUNT_EMAIL, ADMIN_ID, FakeGoogle, FULL_SCOPE, testSettings } from '../helpers/fakeGoogle';
@@ -119,7 +120,7 @@ describe('a card that corrects a waiting one', () => {
 
   /** The text blocks of the last answering request that name the card a correction means. */
   const namedCard = (h: Harness): string[] => {
-    const content = h.model.requests.at(-1)!.messages[0]!.content;
+    const content = turnContent(h.model.requests.at(-1)!);
     return typeof content === 'string' ? [] : content.flatMap((block) => (block.type === 'text' && block.text.startsWith('The last card you sent this person') ? [block.text] : []));
   };
 
@@ -192,7 +193,7 @@ describe('a card that corrects a waiting one', () => {
     await h.send(privateText(TG.amina, 'no, order lanyards'));
 
     expect(instructions(h)).toBe(FAILED_BLOCK);
-    const request = JSON.stringify(h.model.requests.at(-1)!.messages[0]);
+    const request = JSON.stringify(turnContent(h.model.requests.at(-1)!));
     expect(request).toContain('[card, failed]');
     expect(request).toContain('it did not go through in full or was not confirmed, so all or part of it may exist: look it up before making it again.');
   });

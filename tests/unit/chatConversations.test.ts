@@ -17,6 +17,7 @@ interface Told {
   title: string;
   at: string;
   unread?: boolean;
+  startedBy?: string;
   parent?: string;
 }
 
@@ -160,8 +161,53 @@ describe('the menu of chats', () => {
 
     expect(headings(page)).toEqual(['Chats', 'Threads']);
     expect(rowTitles(page)).toEqual(['Budget', 'Venue', 'Spring fair', 'Old charter', 'Leave rules']);
-    expect(drawer(page).querySelectorAll('.rm2').map((node) => node.textContent)).toEqual(['9:30 AM', 'Sat', 'Feb 20', 'Nov 5, 2025', '8:00 AM']);
-    expect(drawer(page).querySelector('.mainrow')!.textContent).toBe('RaisBobo');
+    expect(drawer(page).querySelectorAll('.trow').map((node) => node.querySelector('.rm2')!.textContent)).toEqual(['9:30 AM', 'Sat', 'Feb 20', 'Nov 5, 2025', '8:00 AM']);
+  });
+
+  const mainRow = (page: Page): FakeElement => drawer(page).querySelector('.mainrow')!;
+  const mainTime = (page: Page): string => mainRow(page).querySelector('.rm2')!.textContent;
+
+  it('offers the main chat by name, as the one of Telegram, with the time of its last message', async () => {
+    const page = await open(world());
+    await openMenu(page);
+
+    expect([mainRow(page).querySelector('.mt')!.textContent, mainRow(page).querySelector('.ms')!.textContent, mainTime(page)]).toEqual(['Main chat', 'Same as in Telegram', '9:00 AM']);
+    expect(mainRow(page).getAttribute('aria-label')).toBe('Main chat with RaisBobo');
+  });
+
+  it('shows no time on the main chat while nothing was said in it', async () => {
+    const page = await open(world([], { main: [] }));
+    await openMenu(page);
+
+    expect(mainTime(page)).toBe('');
+  });
+
+  it('gives the main chat the time of a question still on its way', async () => {
+    const server = world();
+    server.send = () => held().reply;
+    const page = await open(server);
+    await ask(page, 'And on Friday?');
+    await openMenu(page);
+
+    expect(mainTime(page)).toBe('12:00 PM');
+  });
+
+  it('marks the main chat with a dot and in its name for a reply that came while another chat was open', async () => {
+    const reply = held();
+    const server = world([chatOf('c1', 'Budget', '2026-03-10T09:30:00.000Z')]);
+    server.send = () => reply.reply;
+    const page = await open(server);
+    await ask(page, 'And on Friday?');
+    await goTo(page, 'Budget');
+    await reply.finish(stored(3, 'Fridays too.'));
+    await openMenu(page);
+    const marks = () => [mainRow(page).querySelectorAll('[aria-label="New reply"]').length, mainRow(page).getAttribute('aria-label')];
+
+    expect(marks()).toEqual([1, 'Main chat with RaisBobo, new reply']);
+
+    await page.click(mainRow(page));
+    await openMenu(page);
+    expect(marks()).toEqual([0, 'Main chat with RaisBobo']);
   });
 
   it('leaves out the heading of a section with nothing in it', async () => {
@@ -1316,6 +1362,169 @@ describe('Undo of a delete whose reply is lost', () => {
   });
 });
 
+describe('a new chat whose first question is being answered', () => {
+  const forbidden: Reply = { status: 403, body: { state: 'not_available' } };
+  /** A server that lists a new chat from its first question on, and answers when the test does; a chat it does not list is refused. */
+  function thinking() {
+    const server = world();
+    const running = new Map<string, ReturnType<typeof held>>();
+    server.send = (body) => {
+      const id = `n${running.size + 1}`;
+      server.conversations = [chatOf(id, `Titled ${String(body.text)}`, `2026-03-10T12:0${running.size}:00.000Z`, { startedBy: body.clientId as string }), ...server.conversations];
+      const reply = held();
+      running.set(id, reply);
+      return reply.reply;
+    };
+    const stands = (body: Record<string, unknown>): boolean => body.conversation === undefined || server.conversations.some((item) => item.id === body.conversation);
+    const { [HISTORY]: history, '/api/chat/changes': changes } = server.serve;
+    server.serve[HISTORY] = (body) => (stands(body) ? history!(body) : forbidden);
+    server.serve['/api/chat/changes'] = (body) => (stands(body) ? changes!(body) : forbidden);
+    return Object.assign(server, {
+      finish: (id: string, reply: Reply) => running.get(id)!.finish(reply),
+      /** The turn came to nothing, which leaves no chat. */
+      drop: () => void (server.conversations = []),
+      /** The next question is answered at once, in this chat. */
+      answers(id: string) {
+        const chat = chatOf(id, 'Titled Hall', '2026-03-10T12:00:00.000Z');
+        server.send = () => {
+          server.conversations = [chat];
+          return stored(20, 'The blue one.', chat);
+        };
+      },
+    });
+  }
+  const startsWith = async (page: Page, words: string): Promise<void> => {
+    await newChat(page);
+    await ask(page, words);
+  };
+  const readList = async (page: Page): Promise<string[]> => {
+    await openMenu(page);
+    await flush();
+    const titles = rowTitles(page);
+    await closeMenu(page);
+    return titles;
+  };
+
+  it('has one row when the list names it before the reply arrives', async () => {
+    const server = thinking();
+    const page = await open(server);
+    await startsWith(page, 'Hall');
+
+    expect(await readList(page)).toEqual(['Titled Hall']);
+    expect(asked(page)).toEqual(['Hall']);
+
+    await server.finish('n1', stored(20, 'The blue one.', chatOf('n1', 'Titled Hall', '2026-03-10T12:00:00.000Z')));
+    expect(await readList(page)).toEqual(['Titled Hall']);
+    expect(messages(page).at(-1)).toContain('The blue one.');
+  });
+
+  it('keeps its own question when two are answered at once', async () => {
+    const server = thinking();
+    const page = await open(server);
+    await startsWith(page, 'Hall');
+    await startsWith(page, 'Lunch');
+
+    expect(await readList(page)).toEqual(['Titled Lunch', 'Titled Hall']);
+    await goTo(page, 'Titled Hall');
+    const hall = asked(page);
+    await goTo(page, 'Titled Lunch');
+
+    expect([hall, asked(page)]).toEqual([['Hall'], ['Lunch']]);
+  });
+
+  it('stays one chat when the listed one is gone with its failed question, and Retry starts it again', async () => {
+    const server = thinking();
+    const page = await open(server);
+    await startsWith(page, 'Hall');
+    await readList(page);
+
+    server.drop();
+    await server.finish('n1', DOWN);
+    await flush();
+    expect([asked(page), retries(page), await readList(page)]).toEqual([['Hall'], 1, ['Titled Hall']]);
+
+    // The server has no such chat, so the page no longer asks about it.
+    const before = page.requests.length;
+    await vi.advanceTimersByTimeAsync(60_000);
+    await flush();
+    expect(page.requests.slice(before).filter((request) => (request.body as Record<string, unknown> | undefined)?.conversation === 'n1')).toEqual([]);
+    expect([asked(page), retries(page)]).toEqual([['Hall'], 1]);
+
+    server.answers('n1');
+    await page.click(page.find('[data-action="retry"]', page.byId('msgs')));
+
+    const [first, second] = bodies(page, SEND);
+    expect([second!.new, second!.conversation, second!.clientId === first!.clientId]).toEqual(['chat', undefined, true]);
+    expect([messages(page).at(-1)!.includes('The blue one.'), retries(page)]).toEqual([true, 0]);
+  });
+
+  it.each([
+    ['on screen', false],
+    ['off screen', true],
+  ])('stays with its Try again when the list named it once after the reply was lost and no longer does, %s', async (_name, away) => {
+    const server = thinking();
+    const page = await open(server);
+    await startsWith(page, 'Hall');
+    const named = server.conversations;
+    server.drop();
+    await server.finish('n1', DOWN);
+    if (away) await goToMain(page);
+    server.conversations = named;
+    server.rows.n1 = [];
+    const during = await readList(page);
+
+    server.drop();
+    const after = await readList(page);
+    if (away) await goTo(page, 'Titled Hall');
+    await vi.advanceTimersByTimeAsync(8000);
+    await flush();
+
+    expect([during, after]).toEqual([['Titled Hall'], ['Titled Hall']]);
+    expect([asked(page), retries(page)]).toEqual([['Hall'], 1]);
+  });
+
+  it('is found in the list again after its reply was lost, though the server no longer says who started it', async () => {
+    const server = thinking();
+    const page = await open(server);
+    await startsWith(page, 'Hall');
+    await readList(page);
+
+    delete server.conversations[0]!.startedBy;
+    await server.finish('n1', { status: 0, body: null });
+    await flush();
+
+    expect(await readList(page)).toEqual(['Titled Hall']);
+  });
+
+  it.each([
+    ['has ended', true],
+    ['is about to end', false],
+  ])('keeps its question after a delete and an Undo when the turn %s without a chat to restore', async (_name, ended) => {
+    const server = thinking();
+    const page = await open(server);
+    await startsWith(page, 'Hall');
+    await readList(page);
+    await titleAction(page, 'delete');
+    server.drop();
+    server.restore = () => forbidden;
+    const refuse = () => server.finish('n1', forbidden);
+
+    if (ended) await refuse();
+    await page.click(page.find('[data-nav="undo"]', page.byId('toastw')));
+    if (!ended) await refuse();
+    await flush();
+
+    expect([asked(page), retries(page), await readList(page)]).toEqual([['Hall'], 1, ['Titled Hall']]);
+    server.answers('n2');
+    await page.click(page.find('[data-action="retry"]', page.byId('msgs')));
+
+    const [first, second] = bodies(page, SEND);
+    // The server refuses every repeat of the send whose chat was deleted.
+    expect([second!.new, second!.text, second!.clientId === first!.clientId]).toEqual(['chat', 'Hall', false]);
+    expect(messages(page).at(-1)).toContain('The blue one.');
+  });
+});
+
 describe('a new chat whose first reply is lost', () => {
   const fair = chatOf('n1', 'Plan for the fair', '2026-03-10T12:00:00.000Z');
   const venue = chatOf('c2', 'Venue', '2026-03-10T12:05:00.000Z', { unread: true });
@@ -1332,7 +1541,7 @@ describe('a new chat whose first reply is lost', () => {
     const running = held();
     server.send = () => running.reply;
     /** The question is stored with its answer, and the reply to the page is lost. */
-    const lose = async (page: Page, list?: () => Reply): Promise<void> => {
+    const lose = async (page: Page, list?: () => Reply | Promise<Reply>): Promise<void> => {
       const { clientId } = bodies(page, SEND)[0]!;
       server.rows.n1 = [row(20, 'user', 'Help me plan the fair'), row(21, 'rais', 'Start with the hall.')].map((item) => ({ ...item, clientId }));
       server.conversations = [...server.conversations, { ...fair, unread: true }];
@@ -1358,6 +1567,8 @@ describe('a new chat whose first reply is lost', () => {
     await start(page);
 
     await server.lose(page);
+    // The look through the newest chats takes a few calls of its own.
+    await flush();
 
     expect([header(page), asked(page), retries(page)]).toEqual(['Plan for the fair', ['Help me plan the fair'], 0]);
     expect(messages(page).at(-1)).toContain('Start with the hall.');
@@ -1425,6 +1636,96 @@ describe('a new chat whose first reply is lost', () => {
 
     expect(bodies(page, HISTORY).filter((body) => body.conversation === 'c2')).toHaveLength(1);
     expect(retries(page)).toBe(1);
+  });
+
+  /** The page after the first question was lost, while the look for its chat waits for the list. */
+  const sought = async (store: boolean) => {
+    const server = lossy();
+    const page = await open(server, { finePointer: true });
+    await start(page);
+    const list = server.list;
+    const reading = held();
+    if (store) await server.lose(page, () => reading.reply);
+    else {
+      server.list = () => reading.reply;
+      await server.running.finish(DOWN);
+    }
+    server.send = () => stored(30, 'Noted.', store ? fair : chatOf('n2', 'Parking', '2026-03-10T12:10:00.000Z'));
+    const ends = async (reply?: Reply) => {
+      server.list = list;
+      await reading.finish(reply ?? (await list()));
+      await flush();
+    };
+    return { server, page, ends };
+  };
+  const sendOn = (page: Page) => page.byId('go').classList.contains('on');
+  /** The sends after the first: the words, and the chat they name. */
+  const later = (page: Page) => bodies(page, SEND).slice(1).map((body) => [body.text, body.conversation ?? body.new]);
+
+  it('holds a second question in the field while that chat is looked for, and sends it there once it is found', async () => {
+    const { page, ends } = await sought(true);
+
+    await ask(page, 'And parking?');
+    fire(field(page), 'keydown', { key: 'Enter' });
+    await flush();
+    const during = [sendOn(page), field(page).value, later(page)];
+    await ends();
+    const free = sendOn(page);
+    fire(field(page), 'keydown', { key: 'Enter' });
+    await flush();
+
+    expect(during).toEqual([false, 'And parking?', []]);
+    expect([free, later(page), field(page).value]).toEqual([true, [['And parking?', 'n1']], '']);
+  });
+
+  it('lets a second question go once no chat was found', async () => {
+    const { page, ends } = await sought(false);
+    await page.type(field(page), 'And parking?');
+    const during = sendOn(page);
+
+    await ends();
+    const free = sendOn(page);
+    await page.click(page.byId('go'));
+
+    expect([during, free, later(page)]).toEqual([false, true, [['And parking?', 'chat']]]);
+  });
+
+  it('goes on holding a second question after a list the server was too busy for, until the next check', async () => {
+    const { page, ends } = await sought(true);
+    await page.type(field(page), 'And parking?');
+
+    await ends({ status: 503, body: { state: 'busy' } });
+    const busy = sendOn(page);
+    await vi.advanceTimersByTimeAsync(4000);
+    await flush();
+    const free = sendOn(page);
+    await page.click(page.byId('go'));
+
+    expect([busy, free, later(page)]).toEqual([false, true, [['And parking?', 'n1']]]);
+  });
+
+  it('goes on holding a second question while the messages of a listed chat cannot be read', async () => {
+    const { server, page, ends } = await sought(true);
+    const history = server.history;
+    server.history = (body) => (body.conversation === 'n1' ? { status: 503, body: { state: 'busy' } } : history(body));
+    await page.type(field(page), 'And parking?');
+
+    await ends();
+    const busy = sendOn(page);
+    server.history = history;
+    await vi.advanceTimersByTimeAsync(4000);
+    await flush();
+
+    expect([busy, sendOn(page)]).toEqual([false, true]);
+  });
+
+  it('can be tried again under its own id while its chat is looked for', async () => {
+    const { page } = await sought(false);
+
+    await page.click(page.find('[data-action="retry"]', page.byId('msgs')));
+
+    const [first, second] = bodies(page, SEND);
+    expect([second!.text, second!.new, second!.clientId === first!.clientId]).toEqual(['Help me plan the fair', 'chat', true]);
   });
 
   it('asks the server for no list after a question it refused', async () => {

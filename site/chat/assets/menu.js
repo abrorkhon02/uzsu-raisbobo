@@ -2,7 +2,7 @@
 // a thread, and the one Undo after a delete. It draws what the store holds; showing a conversation is chat.js's work.
 
 import { icon } from './common.js?v=4c3843422647';
-import { isUsed, titleFor, whenLabel } from './conversations.js?v=0093a28c709b';
+import { isUsed, titleFor, whenLabel } from './conversations.js?v=d5a4d89053a3';
 import { mount } from './markdown.js?v=8bae4ea4b20c';
 
 const SEARCH_ABOVE = 8;
@@ -188,6 +188,21 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
   /** Where the rows of the list stand, to slide them to their new places. */
   const rowTops = (list) => new Map([...list.querySelectorAll('.trow')].map((node) => [node.dataset.row, node.getBoundingClientRect().top]));
 
+  /** The main chat's row: the mark of the chat on screen, the dot of a new reply and when it was last written to. */
+  const drawMain = (node, here) => {
+    const { unread, chat } = store.main;
+    if (here.main) node.setAttribute('aria-current', 'page');
+    else node.removeAttribute('aria-current');
+    node.classList.toggle('on', here.main);
+    node.classList.toggle('new', unread);
+    node.setAttribute('aria-label', unread ? 'Main chat with RaisBobo, new reply' : 'Main chat with RaisBobo');
+    const time = node.querySelector('.rm2');
+    const dot = node.querySelector('.nd');
+    if (unread && dot === null) node.insertBefore(make('span', { class: 'nd', role: 'img', 'aria-label': 'New reply' }), time);
+    else if (!unread) dot?.remove();
+    time.textContent = whenLabel(chat?.state.rows.findLast((item) => item.at)?.at ?? '', ctx());
+  };
+
   const drawList = () => {
     const here = current();
     const list = drawer.querySelector('.dlist');
@@ -200,10 +215,7 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
       renaming?.where === 'menu' ? renaming.entry.key : null,
       [...chats, ...threads].map((entry) => [entry.key, entry.kind, entry.id, titleFor(entry), whenLabel(entry.at, ctx()), entry.unread]),
     ]);
-    const main = drawer.querySelector('.mainrow');
-    if (here.main) main.setAttribute('aria-current', 'page');
-    else main.removeAttribute('aria-current');
-    main.classList.toggle('on', here.main);
+    drawMain(drawer.querySelector('.mainrow'), here);
     if (print === printedList) return;
     printedList = print;
 
@@ -249,7 +261,14 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
     if (drawer.firstElementChild === null) {
       drawer.replaceChildren(
         make('div', { class: 'searchslot' }),
-        make('button', { class: 'mainrow', type: 'button', 'data-nav': 'main' }, make('img', { class: 'av', src: avatar, width: 28, height: 28, alt: '' }), make('span', {}, 'RaisBobo')),
+        make(
+          'button',
+          { class: 'mainrow', type: 'button', 'data-nav': 'main', 'aria-describedby': 'mainsub maintime' },
+          make('img', { class: 'av', src: avatar, width: 36, height: 36, alt: '' }),
+          make('span', { class: 'mt' }, 'Main chat'),
+          make('span', { class: 'ms', id: 'mainsub' }, 'Same as in Telegram'),
+          make('span', { class: 'rm2', id: 'maintime' }),
+        ),
         make('div', { class: 'dlist' }),
       );
     }

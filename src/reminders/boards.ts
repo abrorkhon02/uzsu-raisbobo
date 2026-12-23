@@ -8,7 +8,7 @@ import type { People } from '../people';
 import type { Store } from '../store/types';
 import { boardBody, boardFooter, board as boardCopy, type BoardLine, type BoardSection } from './copy';
 import { berlinDate, berlinTime } from './dates';
-import type { DepartmentEntry, DepartmentsConfig } from './departments';
+import { isGroupTask, type DepartmentEntry, type DepartmentsConfig } from './departments';
 import { HTML_OPTIONS, visibleLength } from './html';
 import { assigneeLabel, isDoneState, isRemoved, listBoardIssues, OPEN_STATE_TYPES, orderTasks } from './issues';
 
@@ -31,7 +31,7 @@ export interface BoardServiceOptions {
 /** What one refresh did, in counts only. */
 export interface BoardSummary {
   departments: number;
-  /** Open issues considered. */
+  /** Open issues of the group's workspace. */
   issues: number;
   /** Open issues with no assignee. */
   unassigned: number;
@@ -74,7 +74,8 @@ function isNotModified(error: unknown): boolean {
 
 /**
  * One message per department in its topic of the group: three sections of
- * open tasks (to do, in progress, in review) by the department's members.
+ * open tasks (to do, in progress, in review) by the department's members,
+ * from the group's own Linear workspace only.
  * The message is edited only when its content changed, never when only the
  * footer's time would.
  */
@@ -103,7 +104,7 @@ export class BoardService {
     const { linear, logger, clock, config } = this.options;
     const now = clock();
     const today = berlinDate(now);
-    const all = (await listBoardIssues(linear)).filter((issue) => !isRemoved(issue) && OPEN_STATE_TYPES.includes(issue.state.type));
+    const all = (await listBoardIssues(linear)).filter((issue) => isGroupTask(config, issue.id) && !isRemoved(issue) && OPEN_STATE_TYPES.includes(issue.state.type));
 
     const owners = departmentByEmail(config);
     const byDepartment = new Map<string, LinearIssue[]>();

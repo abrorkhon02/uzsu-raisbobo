@@ -34,6 +34,9 @@ class Style {
   right = '';
   display = '';
   transform = '';
+  copy(): Style {
+    return Object.assign(new Style(), this, { props: new Map(this.props) });
+  }
   setProperty(name: string, value: string): void {
     this.props.set(name, value);
   }
@@ -97,10 +100,20 @@ export class FakeNode {
   removeChild<T extends FakeNode>(child: T): T {
     const at = this.childNodes.indexOf(child);
     if (at >= 0) {
+      // As in a browser, one that is taken out loses the focus, also when it is put back at once.
+      if (child.nodeType === 1) {
+        const element = child as unknown as FakeElement;
+        if (element.contains(element.ownerDocument.activeElement)) element.ownerDocument.activeElement = element.ownerDocument.body;
+      }
       this.childNodes.splice(at, 1);
       child.parentNode = null;
     }
     return child;
+  }
+  cloneNode(deep = false): FakeNode {
+    const copy = Object.assign(Object.create(Object.getPrototypeOf(this) as object) as FakeNode, this, { parentNode: null, childNodes: [] });
+    if (deep) for (const child of this.childNodes) copy.appendChild(child.cloneNode(true));
+    return copy;
   }
   replaceChildren(...nodes: FakeNode[]): void {
     for (const child of this.childNodes) child.parentNode = null;
@@ -246,6 +259,11 @@ export class FakeElement extends FakeNode {
     this.ownerDocument = doc;
     this.tagName = tagName;
     this.classList = new TokenList(this);
+  }
+  /** As in a browser: the copy has its own attributes, data, style and classes, and no listeners. */
+  override cloneNode(deep = false): FakeNode {
+    const copy = super.cloneNode(deep) as FakeElement;
+    return Object.assign(copy, { attrs: new Map(this.attrs), dataset: { ...this.dataset }, style: this.style.copy(), classList: new TokenList(copy), listeners: new Map() });
   }
   get id(): string {
     return this.attrs.get('id') ?? '';

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { describeEmailChange } from '../helpers/emailChange';
 import { MemoryStore } from '../helpers/memoryStore';
 
 const NOW = new Date('2026-12-01T10:00:00.000Z');
@@ -58,3 +59,5 @@ describe('register refusals in the memory store', () => {
     expect((await store.getPending(ACTION))?.state).toBe('running');
   });
 });
+
+describeEmailChange(() => Promise.resolve(new MemoryStore()));

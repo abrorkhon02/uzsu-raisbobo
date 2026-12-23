@@ -199,15 +199,27 @@ describe('a recording', () => {
     expect([during, page.confirmations]).toEqual([[true], [true, false]]);
   });
 
-  it('keeps going when Telegram Back closes the menu open during it', async () => {
+  it('keeps going when Telegram Back closes the menu open during it, and at the next Back, which leaves no thread', async () => {
     const page = await open();
+    await openThread(page);
+    const inside = header(page);
     await page.click(page.byId('mic'));
-    await openMore(page, 2);
-    const before = [page.button.shown, msgs(page).querySelectorAll('.moremenu').length];
+    // Telegram asks before closing from the moment the microphone runs until it stops.
+    await vi.waitFor(() => expect(page.confirmations).toEqual([true]));
+    await openMore(page, 22);
+    const seen = () => [msgs(page).querySelectorAll('.moremenu').length, page.byId('rec').hidden, page.confirmations.length, header(page) === inside];
+    const steps = [seen()];
 
-    await page.back();
+    for (let step = 0; step < 2; step += 1) {
+      await page.back();
+      steps.push(seen());
+    }
 
-    expect([before, msgs(page).querySelectorAll('.moremenu').length, page.byId('rec').hidden]).toEqual([[true, 1], 0, false]);
+    expect(steps).toEqual([
+      [1, false, 1, true],
+      [0, false, 1, true],
+      [0, false, 1, true],
+    ]);
   });
 });
 

@@ -504,14 +504,29 @@ describe('voice messages: Telegram Back during a recording', () => {
 });
 
 describe('voice messages: after a typed question that was not sent', () => {
-  it('puts the typed text back into the field as the recording takes its place', async () => {
+  it('keeps the typed question above the recording', async () => {
     const page = await open({ send: [{ status: 500, body: null }, answered()] });
     await submit(page, 'Who books the hall?');
 
     await speak(page);
     await heard();
 
-    expect([field(page), bubbles(page).length, retries(page), sends(page).map((body) => body.voice)]).toEqual(['Who books the hall?', 1, 0, [undefined, true]]);
+    expect([field(page), bubbles(page).length, retries(page), sends(page).map((body) => body.voice)]).toEqual(['', 1, 1, [undefined, true]]);
+  });
+
+  it('sends a recording that was not sent once by Try again, after a typed question was not sent either', async () => {
+    const page = await open({ send: [{ status: 500, body: null }, { status: 500, body: null }, answered()] });
+    await speak(page);
+    await heard();
+    await submit(page, 'Who books the hall?');
+    const waiting = [bubbles(page).length, retries(page)];
+
+    await page.click(list(page).querySelector('[data-action="retry"]')!);
+
+    expect(waiting).toEqual([1, 2]);
+    expect(sends(page).map((body) => [body.voice ?? false, body.text ?? null])).toEqual([[true, null], [false, 'Who books the hall?'], [true, null]]);
+    expect(sends(page)[2]!.clientId).toBe(sends(page)[0]!.clientId);
+    expect([bubbles(page).length, retries(page), FakeXhr.sent.length]).toEqual([1, 1, 1]);
   });
 });
 
@@ -542,6 +557,22 @@ describe('voice messages: between the send and the finished recording', () => {
     await flush();
 
     expect([between, FakeXhr.sent.length, bubbles(page).length]).toEqual([1, 1, 1]);
+  });
+
+  it('takes no Try again while a recording is being finished, and takes it again after', async () => {
+    const page = await open({ send: [{ status: 500, body: null }] });
+    await submit(page, 'first');
+    FakeRecorder.slow = true;
+    FakeRecorder.silent = true;
+    const locked = () => page.find('[data-action="retry"]', list(page)).hasAttribute('disabled');
+    const before = locked();
+    await speak(page);
+
+    const during = locked();
+    FakeRecorder.made[0]!.deliver();
+    await flush();
+
+    expect([before, during, locked()]).toEqual([false, true, false]);
   });
 
   it('says so when nothing was recorded, and takes the next question', async () => {
@@ -919,7 +950,7 @@ describe('voice messages: an upload that fails', () => {
     chat.keep({ reply: null, pageId: 'page-1' });
     await chat.sendVoice({ blob: new Blob(['spoken']), type: 'audio/mp4', seconds: 2, bars: [1] });
 
-    await chat.retry();
+    await chat.retry('l-client-1');
 
     expect([uploads, chat.state.rows[0]!.markdown]).toEqual([2, 'heard 2']);
   });

@@ -1,8 +1,9 @@
 /** A node of a rendered tree: text, or an element with attributes and children. */
 export type ViewNode = string | { tag: string; attrs?: Record<string, string>; children?: ViewNode[] };
 
+/** What a question replies to; without a message its quote is of the answer the thread follows. */
 export interface ChatReplyRef {
-  messageId: number;
+  messageId?: number;
   quote?: string;
 }
 
@@ -23,6 +24,8 @@ export interface ChatRow {
   summary?: boolean;
   /** The page of this summary does not open for the reader: `markdown` says so in place of its text. */
   closed?: boolean;
+  /** The server could not tell just now whether the page of the row opens. */
+  unproven?: boolean;
   local?: boolean;
   /** The id a question of this visit had on the page before the server gave it its own. */
   localId?: string;
@@ -69,6 +72,8 @@ export interface ChatFile {
   voice?: true;
   /** The id the page gave a chosen file, under which it goes up. */
   fileId?: string;
+  /** The bubble of the question not sent that this file of the tray belongs to: it goes with the retry of that one alone. */
+  waitsFor?: string;
   /** The object URL of a chosen picture, while the chat holds it. */
   url?: string;
   error?: string;
@@ -86,8 +91,10 @@ export interface ChatSheet {
 
 /** The reply bar's draft: the message replied to, the quoted text and its label. */
 export interface ChatReplyDraft {
-  messageId: number | string;
+  messageId?: number | string;
   quote: string;
+  /** Where a quote of the answer a thread follows stands in its plain text: all that storage keeps of it. */
+  at?: { start: number; end: number };
   label: string;
   icon: 'reply' | 'quote';
   /** The quote is text of a chat summary. */
@@ -108,8 +115,11 @@ export interface ChatState {
   pending: { clientId: string; text: string; pageId?: string; reply?: ChatReplyRef; localId: string; uploading?: boolean; voice?: ChatVoice } | null;
   /** The files of the composer: going up, waiting for their question, or refused. */
   tray: ChatFile[];
-  /** With `withTray` its files are in the tray, and a retry takes them along. */
-  failed: { clientId: string; text: string; localId: string; withTray?: boolean; pageId?: string; reply?: ChatReplyRef } | null;
+  /**
+   * The questions that were not sent; the rows give their order. A `lost` one may be stored all the same; while it is
+   * `seeking`, the conversation it may have started is looked for and no other question goes out.
+   */
+  failed: { clientId: string; text: string; localId: string; pageId?: string; reply?: ChatReplyRef; lost?: true; seeking?: true; crowded?: true }[];
   limit: boolean;
   draft: { text: string } | null;
   /** The answer page the composer's kept follow-up belongs to. */
@@ -151,8 +161,10 @@ export interface ChatApi {
   history(before?: { at: string; id: number | string }): Promise<ChatReply>;
   /** Every row from the given place on; counts as failed once it takes too long. */
   news(from: { at: string; id: number | string }): Promise<ChatReply>;
-  /** The mark of the chat's newest state, and whether Rais is answering. */
-  changes(): Promise<ChatReply>;
+  /** The mark of the chat's newest state, and whether Rais is answering. `seeking` says that it is still open whether a lost first send started this conversation. */
+  changes(): Promise<ChatReply & { seeking?: boolean }>;
+  /** Whether the server is not known to hold this conversation yet. */
+  unborn?(): boolean;
   send(text: string, clientId: string, pageId?: string, reply?: ChatReplyRef, fileIds?: string[]): Promise<ChatReply>;
   voice(blob: Blob, clientId: string, type: string): Promise<ChatReply>;
   sendVoice(clientId: string, pageId?: string, reply?: ChatReplyRef): Promise<ChatReply>;
@@ -176,13 +188,15 @@ export interface ChatController {
   /** The reader opened the chat or came back to it: the next `sync` reads the history, also with an unchanged mark. */
   reread(): void;
   loadOlder(): Promise<void>;
-  send(text: string, pageId?: string | null): Promise<void>;
+  send(text: string, pageId?: string | null, quoted?: ChatReplyDraft): Promise<void>;
   holdSend(): void;
   detailsFirst(): boolean;
   sendVoice(recording: ChatRecording): Promise<void>;
   voiceNote(line: string): void;
   clearVoiceNote(): void;
-  retry(): Promise<void>;
+  retry(localId: string): Promise<void>;
+  /** The place a quote stands for while its words are not known. */
+  placeOf(reply: ChatReplyRef | undefined): { start: number; end: number } | undefined;
   freeRoom(): void;
   addFiles(chosen: Blob[], options?: { pasted?: boolean }): void;
   removeFile(key: string): void;
@@ -192,6 +206,8 @@ export interface ChatController {
   select(id: number | string): void;
   startReply(id: number | string, text?: string): void;
   startQuote(id: number | string, text: string): void;
+  /** Quotes the answer a thread follows; `bar.at` is where the words stand in it. */
+  quoteAnswer(bar: ChatReplyDraft & { at: { start: number; end: number } }): void;
   cancelReply(): void;
   keep(draft: { reply: ChatReplyDraft | null; pageId: string | null }): void;
   dropPage(): void;
@@ -234,7 +250,7 @@ export interface Screen {
 export const AVATAR_SRC: string;
 /** The longest quote a reply carries, after trimming. */
 export const MAX_QUOTE_CHARS: number;
-export function createChat(deps: { api: ChatApi; newId: () => string; now: () => Date; urls?: { createObjectURL(blob: Blob): string; revokeObjectURL(url: string): void }; fits?: (text: string) => boolean; blank?: () => boolean; held?: () => boolean; sending?: () => void; fileKey?: () => number }): ChatController;
+export function createChat(deps: { api: ChatApi; newId: () => string; now: () => Date; urls?: { createObjectURL(blob: Blob): string; revokeObjectURL(url: string): void }; fits?: (text: string) => boolean; blank?: () => boolean; held?: () => boolean; sending?: () => void; placed?: (at: { start: number; end: number }) => Promise<string | null>; fileKey?: () => number }): ChatController;
 export function view(state: ChatState, ctx: ViewContext, options?: { thread?: boolean; started?: (row: { id: unknown; pageId?: string }) => boolean }): Screen;
 export function formatStamp(iso: string, ctx: ViewContext): string;
 export function titleOf(markdown: string): string;
@@ -269,8 +285,8 @@ export function hideBackOnPageshow(
  * or returns the entry to keep while the chat is not ready.
  */
 export function deliverFollowUp(
-  chat: Pick<ChatController, 'state' | 'send'>,
-  entry: { pageId: string; text: string } | null,
+  chat: Pick<ChatController, 'state' | 'send'> & Partial<Pick<ChatController, 'keep'>>,
+  entry: { pageId: string; text: string; reply?: ChatReplyDraft } | null,
   field: { value: string },
 ): Promise<{ pageId: string; text: string } | null>;
 /**
@@ -278,7 +294,7 @@ export function deliverFollowUp(
  * before it is parsed, so a reload never sends it twice. Null when storage is absent, the entry is missing, malformed
  * or outside the limits.
  */
-export function takeFollowUp(storage: { getItem(key: string): string | null; removeItem(key: string): void } | undefined): { pageId: string; text: string } | null;
+export function takeFollowUp(storage: { getItem(key: string): string | null; removeItem(key: string): void } | undefined): { pageId: string; text: string; quote?: { start: number; end: number } } | null;
 export function initials(title: string): string;
 export function submitFrom(chat: Pick<ChatController, 'state' | 'send'>, field: { value: string }): boolean;
 export function icon(name: string, size?: number, width?: string): ViewNode;

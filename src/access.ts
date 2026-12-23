@@ -153,6 +153,16 @@ export class Access {
   }
 
   /**
+   * Whether the user may use RaisBobo at all right now, in any tier: an exec
+   * in an exec group, or, while the member tier is on, anyone in a configured
+   * group. `unknown` is a failed lookup that no other group made up for.
+   */
+  async useStatus(userId: number, options: { fresh?: boolean } = {}): Promise<AccessStatus> {
+    if (this.options.register.members === null) return this.status(userId, options);
+    return this.membershipStatus(this.options.register.groups, userId, options.fresh === true);
+  }
+
+  /**
    * The exec rule in one chat: a private chat (positive id) or a configured
    * group of kind `exec`, and the user an exec right now. `denied` in a
    * members group or a chat the register does not know, otherwise the answer

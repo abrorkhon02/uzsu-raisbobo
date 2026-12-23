@@ -4,9 +4,10 @@
 
 import { linkOf, openLink } from './links.js?v=52288b8c5115';
 import { cards, mount as mountTree, sourceRow } from './markdown.js?v=8bae4ea4b20c';
-import { FOLLOWUP_KEY, followUpEntry, takeFromChat } from './handoff.js?v=3732c1d73aec';
+import { FOLLOWUP_KEY, followUpEntry, takeFromChat } from './handoff.js?v=3566f8853dde';
+import { answerText, placeOf, quoteAt, quoting, replyBar, replying, selectionPop } from './quote.js?v=844811d11d52';
 
-export { FOLLOWUP_KEY, FROM_CHAT_KEY, followUpEntry, takeFromChat } from './handoff.js?v=3732c1d73aec';
+export { FOLLOWUP_KEY, FROM_CHAT_KEY, followUpEntry, takeFromChat } from './handoff.js?v=3566f8853dde';
 
 const AVATAR_SRC = '/a/assets/rais.png';
 
@@ -89,9 +90,9 @@ export function backToChat({ fromChat, hash, back, replace }) {
   else replace(`/app${hash}`);
 }
 
-/** Stores the follow-up and opens the chat with the launch hash: 'sent', 'empty' when there is nothing to send, or 'refused' when storage refuses it. */
-export function submitFollowUp(storage, pageId, value, hash, replace = (url) => location.replace(url)) {
-  const entry = followUpEntry(pageId, value);
+/** Stores the follow-up, with `quote` as the place of the quoted words, and opens the chat with the launch hash: 'sent', 'empty' when there is nothing to send, or 'refused' when storage refuses it. */
+export function submitFollowUp(storage, pageId, value, hash, replace = (url) => location.replace(url), quote = undefined) {
+  const entry = followUpEntry(pageId, value, quote);
   if (entry === null) return 'empty';
   if (storage === undefined) return 'refused';
   try {
@@ -169,6 +170,7 @@ function boot() {
   const composer = document.getElementById('followup');
   const field = document.getElementById('text');
   const send = document.getElementById('go');
+  const slot = document.getElementById('replyslot');
   const id = location.pathname.split('/').filter(Boolean).pop() ?? '';
   let storage;
   try {
@@ -201,9 +203,33 @@ function boot() {
   };
   const hideComposer = () => {
     if (composer !== null) composer.hidden = true;
+    pop.clear();
+    quote(null);
     app.classList.remove('has-followup');
     app.style.removeProperty('--bar-h');
   };
+
+  const build = (nodes) => nodes.map((node) => mount(document, node));
+  /** The plain text of the answer on screen. */
+  let words = '';
+  /** What the bar above the field quotes, and its place in that text. */
+  let quoted = null;
+  const quote = (next) => {
+    quoted = next;
+    slot?.replaceChildren(...(quoted === null ? [] : build([replyBar(quoted)])));
+    measure();
+  };
+  const pop = selectionPop({
+    build,
+    // Without a composer there is nothing to quote for.
+    hostOf: (element) => (composer !== null && !composer.hidden && app.contains(element) ? app : null),
+    pick: (host, range) => {
+      const at = placeOf(host, range, words);
+      return at === null ? null : { at, words: quoteAt(words, at) };
+    },
+    clips: () => true,
+    bounds: () => ({ top: 0, bottom: composer?.getBoundingClientRect().top ?? globalThis.innerHeight }),
+  });
   const showComposer = () => {
     // The follow-up reaches the chat only through session storage: where the WebView refuses it, no composer is offered.
     if (composer === null || field === null || send === null || storage === undefined) return;
@@ -217,7 +243,7 @@ function boot() {
     const status = document.getElementById('followup-status');
     // A follow-up the WebView refuses to hand over stays in the field, marked as not sent until it changes.
     const submit = () => {
-      if (submitFollowUp(storage, id, field.value, location.hash, (url) => location.replace(url)) !== 'refused') return;
+      if (submitFollowUp(storage, id, field.value, location.hash, (url) => location.replace(url), quoted?.at) !== 'refused') return;
       composer.classList.add('failed');
       field.setAttribute('aria-invalid', 'true');
       if (status !== null) status.textContent = 'Follow-up wasn’t sent';
@@ -259,6 +285,7 @@ function boot() {
     app.replaceChildren(...skeleton.map((child) => child.cloneNode(true)));
     const result = await load(id, webApp?.initData ?? '');
     if (result.state === 'answer') {
+      words = answerText(result.answer.markdown);
       show('rb', answerTree(result.answer, navigator.language, undefined));
       showComposer();
     } else if (result.state === 'not_available') {
@@ -276,6 +303,22 @@ function boot() {
     event.preventDefault();
     void openLink(webApp, address);
   };
+  document.addEventListener('click', (event) => {
+    const action = event.target instanceof Element ? event.target.closest('[data-action]')?.dataset.action : undefined;
+    if (action === 'cancel-reply') quote(null);
+    else if (action === 'quote-sel' || action === 'reply-sel') {
+      const picked = pop.take();
+      if (picked === null) return;
+      quote({ ...(action === 'quote-sel' ? quoting : replying)(picked.words), at: picked.at });
+    } else return;
+    field?.focus();
+  });
+  document.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape' || event.isComposing || (!pop.isOpen() && quoted === null)) return;
+    event.preventDefault();
+    if (pop.isOpen()) pop.take();
+    else quote(null);
+  });
   app.addEventListener('click', follow);
   app.addEventListener('keydown', follow);
   void run();

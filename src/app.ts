@@ -48,7 +48,7 @@ import { MailAccess } from './mail/access';
 import type { Mailbox } from './mail/config';
 import type { MailClient } from './mail/types';
 import type { ModelClient } from './model/client';
-import { memberSystemBlocks, officerSystemBlocks, systemBlocks } from './model/prompt';
+import { groupRules, memberSystemBlocks, officerSystemBlocks, systemBlocks } from './model/prompt';
 import { SpendLedger } from './model/spend';
 import type { Transcriber } from './model/transcribe';
 import type { People } from './people';
@@ -147,7 +147,7 @@ export interface AppOptions {
   mailboxes?: readonly Mailbox[];
   /** Builds the read-only client of one mailbox; present with mailboxes. */
   mailClientFor?: (mailbox: Mailbox) => MailClient;
-  /** The Goose takeover (reminders, notices, boards); absent when config/departments.json is. */
+  /** The Goose takeover (reminders, notices, boards); absent when REMINDERS_MODE is off. */
   reminders?: RemindersOptions;
   /** The door of the member chat; absent when the door features are off. */
   door?: DoorOptions;
@@ -293,6 +293,7 @@ export function createApp(options: AppOptions): App {
     memory,
     linkTargets,
     ideasInbox: options.ideasOwner != null,
+    stateKeptFor: options.people.all.map((person) => person.telegramId),
     ...(meetings ? { meetings } : {}),
     ...(options.knowledgeIndex ? { knowledge: options.knowledgeIndex } : {}),
     ...(options.notionSources ? { notionSources: options.notionSources } : {}),
@@ -355,20 +356,20 @@ export function createApp(options: AppOptions): App {
     const links = unaskedPolicy(withBotUsername(linkTargets, botUsername()));
     return truncate(filterPlainLinks(text, links), TELEGRAM_MAX_TEXT);
   };
-  /** The prompts and tool lists, with the details form's tools and prompt line or without them. */
+  /** The prompts, tool lists and group rules, with the details form's tools or without them. */
   const offer = (details: boolean) => {
     const features = { ...toolFeatures, details };
-    const prompt = { notion, ideas: ideasOn, details };
     const memberKnowledge = options.memberKnowledge ?? null;
     return {
-      system: systemBlocks(options.knowledge, { ...prompt, mail: mail !== null, webSearch: webSearchOn }),
+      system: systemBlocks(options.knowledge, { notion, webSearch: webSearchOn, details, ideas: ideasOn }),
       toolDefinitions: toolList(features),
-      memberSystem: memberSystemBlocks(memberKnowledge, { ...prompt, webSearch: webSearchOn }),
+      memberSystem: memberSystemBlocks(memberKnowledge, { notion, webSearch: webSearchOn, details, ideas: ideasOn }),
       memberTools: memberToolList(features),
-      officerSystem: officerSystemBlocks(memberKnowledge, prompt),
+      officerSystem: officerSystemBlocks(memberKnowledge, { notion, details, ideas: ideasOn }),
       officerTools: officerToolList(features),
-      officerUnlinkedSystem: officerSystemBlocks(memberKnowledge, { ...prompt, linked: false }),
+      officerUnlinkedSystem: officerSystemBlocks(memberKnowledge, { notion, linked: false, details, ideas: ideasOn }),
       officerUnlinkedTools: officerToolList({ ...features, linked: false }),
+      groupRules: { exec: groupRules('exec', { notion, mail: mail !== null, details }), officer: groupRules('officer', { notion, details }), member: groupRules('member', { notion, details }) },
     };
   };
   const withForm = offer(true);
@@ -382,6 +383,7 @@ export function createApp(options: AppOptions): App {
     tools,
     store: options.store,
     memory,
+    people: options.people,
     clock,
     ...(options.random ? { random: options.random } : {}),
     logger,
@@ -393,6 +395,9 @@ export function createApp(options: AppOptions): App {
       return offered().toolDefinitions;
     },
     ...(mail ? { mail: mail.access } : {}),
+    get groupRules() {
+      return offered().groupRules;
+    },
     defaultModel: options.defaultModel ?? DEFAULT_MODEL,
     strongModel: options.strongModel ?? STRONG_MODEL,
     spend,
@@ -449,9 +454,13 @@ export function createApp(options: AppOptions): App {
         logger,
         clock,
         api: bot.api,
-        departments: options.reminders.departments,
-        doneStateName: options.reminders.doneStateName,
-        reminderHour: options.reminders.reminderHour,
+        ...options.reminders,
+        groupChatId: options.groupChatId,
+        briefRecipients: register.brief,
+        botUsername,
+        // Without config/access.json only the people of people.json are written to.
+        mayUse: (userId: number) =>
+          register.on ? access.useStatus(userId, { fresh: true }) : Promise.resolve(options.people.byTelegramId(userId) ? 'allowed' : 'denied'),
         details,
         // Without config/access.json the reminders keep their people.json rules.
         ...(register.on

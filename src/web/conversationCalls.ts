@@ -12,6 +12,8 @@ export interface ConversationCallDeps {
   now: () => Date;
   /** Told the ids of messages just removed, so nothing still held in memory shows them. */
   removed: (userId: number, messageIds: readonly number[]) => void;
+  /** The send that started each conversation of this person not long ago, and whether its turn still runs, by conversation. */
+  startedBy: (userId: number) => ReadonlyMap<string, { clientId: string; running: boolean }>;
 }
 
 export type ConversationAction = 'conversations' | 'rename' | 'delete' | 'restore' | 'remove';
@@ -34,7 +36,7 @@ export function conversationName(row: Conversation): Record<string, unknown> {
  * waits for a running turn (see the locks in the store): the turn finds its conversation or its question gone and
  * stores nothing.
  */
-export function conversationCalls({ answer, conversations, now, removed }: ConversationCallDeps): Record<ConversationAction, (userId: number, body: Record<string, unknown>) => Promise<ChatOutcome>> {
+export function conversationCalls({ answer, conversations, now, removed, startedBy }: ConversationCallDeps): Record<ConversationAction, (userId: number, body: Record<string, unknown>) => Promise<ChatOutcome>> {
   const { store, access } = answer;
 
   /** The separate conversation a call names, whatever became of the answer it started from, for a person with a tier. */
@@ -52,6 +54,7 @@ export function conversationCalls({ answer, conversations, now, removed }: Conve
       if (tier === null) return { kind: 'busy' };
       if (tier.kind === 'none') return { kind: 'refused' };
       const rows = await store.listConversations(userId, LIST_MAX);
+      const starts = startedBy(userId);
       const threads = rows.filter((row) => row.kind === 'thread').map((row) => row.id);
       const messages = threads.length === 0 ? new Map<string, number>() : await store.countConversationMessages(userId, threads);
       return {
@@ -61,8 +64,10 @@ export function conversationCalls({ answer, conversations, now, removed }: Conve
           conversations: rows.map((row) => ({
             ...conversationName(row),
             at: row.lastMessageAt.toISOString(),
-            unread: row.seenAt === null || row.seenAt < row.lastMessageAt,
+            // Nothing is answered yet while the question that started it runs.
+            unread: starts.get(row.id)?.running !== true && (row.seenAt === null || row.seenAt < row.lastMessageAt),
             ...(row.kind === 'thread' ? { messages: messages.get(row.id) ?? 0 } : {}),
+            ...(starts.has(row.id) ? { startedBy: starts.get(row.id)?.clientId } : {}),
           })),
         },
       };

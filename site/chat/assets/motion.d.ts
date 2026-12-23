@@ -4,7 +4,7 @@ export function pillMotion(page: { rec: unknown; wave: unknown; send: unknown; r
 };
 export function listMotion(page: { msgs: unknown; stage: unknown; field: unknown; reduced: () => boolean }): {
   begin(): void;
-  end(change?: { moves?: boolean; sent?: boolean }): void;
+  end(change?: { moves?: boolean; sent?: boolean; from?: number }): void;
   height(): number;
   shift(node: unknown): number;
 };

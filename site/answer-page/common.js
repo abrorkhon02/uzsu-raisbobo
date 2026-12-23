@@ -1,0 +1,1 @@
+../chat/assets/common.js
