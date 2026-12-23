@@ -22,7 +22,7 @@ const SENT: Reply = {
 
 /** The server; a test sets what the answer page and a send give. */
 function world() {
-  const server = { page: ANSWER, send: SENT, limited: false, thread: [] as object[] };
+  const server = { page: ANSWER, send: SENT as Reply | Promise<Reply>, limited: false, thread: [] as object[] };
   const main = [
     { id: 1, role: 'user', at: at(1), markdown: 'The hall?' },
     { id: 2, role: 'rais', at: at(2), markdown: 'Hall B is booked.', pageId: PAGE },
@@ -32,7 +32,7 @@ function world() {
     '/api/chat/changes': (): Reply => ({ status: 200, body: { mark: `m${server.thread.length}` } }),
     '/api/chat/conversations': (): Reply => ({ status: 200, body: { conversations: [] } }),
     [`/api/answers/${PAGE}`]: (): Reply => server.page,
-    [SEND]: (): Reply => server.send,
+    [SEND]: (): Reply | Promise<Reply> => server.send,
   };
   return Object.assign(server, { serve });
 }
@@ -56,7 +56,7 @@ async function select(within: FakeElement, words: string): Promise<void> {
   const node = nodes(within).find((item) => (item as unknown as { data: string }).data === words)!;
   const range = { startContainer: node, startOffset: 0, endContainer: node, endOffset: words.length, intersectsNode: (other: FakeNode) => other === node, getBoundingClientRect: () => ({ top: 200, bottom: 220, left: 0, right: 100 }), cloneRange: () => range };
   const { document: doc } = globalThis as unknown as { document: { getSelection: () => unknown; listeners: Map<string, Array<() => void>> } };
-  doc.getSelection = () => ({ rangeCount: 1, isCollapsed: false, toString: () => words, getRangeAt: () => range, removeAllRanges: () => {} });
+  doc.getSelection = () => ({ rangeCount: 1, isCollapsed: false, anchorNode: node, toString: () => words, getRangeAt: () => range, removeAllRanges: () => {} });
   for (const listener of doc.listeners.get('selectionchange') ?? []) listener();
   await flush();
 }
@@ -299,6 +299,38 @@ describe('the pop-up over selected words', () => {
     expect(held(page.storage)).toContain('Until when?');
     expect(held(page.storage)).toContain('\\"start\\":25,\\"end\\":41');
     expect(held(page.storage)).not.toContain('Nilufar');
+  });
+
+  it('stays over the selected words when an answer comes in below them', async () => {
+    const server = world();
+    const page = await openThread(server);
+    let reply: (value: Reply) => void = () => undefined;
+    server.send = new Promise<Reply>((resolve) => (reply = resolve));
+    await ask(page, 'Until when?');
+    await select(msgs(page).querySelector('.ans')!, 'Nilufar at night');
+    const shown = msgs(page).querySelector('.qpop');
+
+    reply(SENT);
+    await flush();
+
+    expect(msgs(page).querySelector('.ai[data-id="501"]')?.textContent).toContain('Noted.');
+    expect(shown).not.toBeNull();
+    expect(msgs(page).querySelector('.qpop') === shown).toBe(true);
+  });
+
+  it('goes when the daily limit is reached while it is open', async () => {
+    const server = world();
+    const page = await openThread(server);
+    let reply: (value: Reply) => void = () => undefined;
+    server.send = new Promise<Reply>((resolve) => (reply = resolve));
+    await ask(page, 'Until when?');
+    await select(msgs(page).querySelector('.ans')!, 'Nilufar at night');
+    const during = msgs(page).querySelectorAll('.qpop').length;
+
+    reply(LIMIT);
+    await flush();
+
+    expect([during, msgs(page).querySelectorAll('.qpop').length]).toEqual([1, 0]);
   });
 
   it('does not show over an answer or a message once the daily limit is reached', async () => {

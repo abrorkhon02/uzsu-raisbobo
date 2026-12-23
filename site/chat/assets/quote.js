@@ -102,9 +102,10 @@ const elementOf = (node) => (node instanceof Element ? node : node.parentElement
  * The pop-up with Quote and Reply over selected words. `hostOf` gives the element the words are quoted from by the one
  * the selection starts in, `pick(host, range, words)` what is quoted there; null from either shows none. `clips(host)`
  * says that `pick` takes only what stands in the host. `opening` runs before it shows, `bounds` gives the top and bottom
- * it stays between.
+ * it stays between. `parting(node)` is called before it goes and what that returns after; one that follows a
+ * selection still being made only takes the place of the last.
  */
-export function selectionPop({ build, hostOf, pick, clips = () => false, opening = () => {}, bounds }) {
+export function selectionPop({ build, hostOf, pick, clips = () => false, opening = () => {}, bounds, parting = () => () => {} }) {
   let pop = null;
 
   /** Places it above the selected range, or below it, inside the bounds. */
@@ -129,8 +130,12 @@ export function selectionPop({ build, hostOf, pick, clips = () => false, opening
   };
 
   const clear = () => {
-    pop?.node.remove();
+    if (pop === null) return;
+    const { node } = pop;
     pop = null;
+    const go = node.parentNode === null ? null : parting(node);
+    node.remove();
+    go?.();
   };
 
   const update = () => {
@@ -143,9 +148,10 @@ export function selectionPop({ build, hostOf, pick, clips = () => false, opening
     // Three clicks on the last paragraph select up to the very start of what follows it.
     if (!host.contains(range.endContainer) && !(clips(host) && range.endOffset === 0)) return clear();
     if (pop !== null && pop.host === host && pop.words === words && pop.node.parentElement === host) return;
-    clear();
     const picked = pick(host, range, words);
-    if (picked === null) return;
+    if (picked === null) return clear();
+    pop?.node.remove();
+    pop = null;
     opening();
     const [node] = build([
       el(

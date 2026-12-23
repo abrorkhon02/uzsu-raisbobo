@@ -29,7 +29,7 @@ const LIST = '/api/chat/conversations';
 
 const row = (id: number, role: 'user' | 'rais', markdown: string): Row => ({ id, role, at: new Date(Date.UTC(2026, 2, 10, 9, 0, id)).toISOString(), markdown });
 const chatOf = (id: string, title: string, at: string, more: Partial<Told> = {}): Told => ({ id, kind: 'chat', title, at, ...more });
-const threadOf = (id: string, title: string, at: string, parent = 'main', more: Partial<Told> = {}): Told => ({ id, kind: 'thread', title, at, parent, ...more });
+const threadOf = (id: string, title: string, at: string, parent?: string, more: Partial<Told> = {}): Told => ({ id, kind: 'thread', title, at, ...(parent === undefined ? {} : { parent }), ...more });
 
 /** A reply a test gives when it wants to. */
 function held() {
@@ -635,6 +635,199 @@ describe('the main chat beside the others', () => {
   });
 });
 
+describe('the post sheet in motion', () => {
+  const layer = (page: Page) => page.byId('layer');
+  const openSheet = async (page: Page) => {
+    await page.click(page.find('[data-action="more"]', page.byId('msgs')));
+    await page.click(page.find('[data-action="post-open"]', page.byId('msgs')));
+  };
+  const standing = (page: Page, transform: string, opacity: string) => {
+    const at = new Map([
+      [layer(page).querySelector('.sheet')!, { transform, opacity: '1' }],
+      [layer(page).querySelector('.scrim')!, { transform: 'none', opacity }],
+    ]);
+    vi.stubGlobal('getComputedStyle', (element: FakeElement) => at.get(element) ?? { maxHeight: '144px' });
+  };
+  const from = (page: Page) => ['--sheet-from', '--scrim-from'].map((name) => layer(page).style.getPropertyValue(name));
+
+  it('closes from where it stands, out of reach at once, when it is closed as it opens', async () => {
+    const page = await open(world());
+    await openSheet(page);
+    standing(page, 'matrix(1, 0, 0, 1, 0, 90)', '0.4');
+    await press(page, 'Escape');
+
+    expect(from(page)).toEqual(['matrix(1, 0, 0, 1, 0, 90)', '0.4']);
+    expect(layer(page).children.map((node) => [node.classList.contains('leaving'), node.inert])).toEqual([[true, true], [true, true]]);
+  });
+
+  it('opens again from where it stands when it was still closing', async () => {
+    const page = await open(world());
+    await openSheet(page);
+    await press(page, 'Escape');
+    standing(page, 'matrix(1, 0, 0, 1, 0, 120)', '0.3');
+    await openSheet(page);
+
+    expect(from(page)).toEqual(['matrix(1, 0, 0, 1, 0, 120)', '0.3']);
+    expect(layer(page).children.map((node) => node.classList.contains('entering'))).toEqual([true, true]);
+  });
+
+  it('opens from below once the last one is gone', async () => {
+    const page = await open(world());
+    await openSheet(page);
+    standing(page, 'matrix(1, 0, 0, 1, 0, 90)', '0.4');
+    await press(page, 'Escape');
+    await vi.advanceTimersByTimeAsync(200);
+    await openSheet(page);
+
+    expect(from(page)).toEqual(['', '']);
+  });
+});
+
+describe('pulling the post sheet down', () => {
+  const sheet = (page: Page) => page.byId('layer').querySelector('.sheet');
+  /** The open sheet, 600 px high. */
+  async function opened(server = world(), options = {}) {
+    const height = vi.spyOn(FakeElement.prototype, 'offsetHeight', 'get').mockImplementation(function (this: FakeElement) {
+      return this.classList.contains('sheet') ? 600 : 0;
+    });
+    onTestFinished(() => height.mockRestore());
+    const page = await open(server, options);
+    await page.click(page.find('[data-action="more"]', page.byId('msgs')));
+    await page.click(page.find('[data-action="post-open"]', page.byId('msgs')));
+    return page;
+  }
+  const finger = async (page: Page, type: string, y: number, at: number, { x = 200, on = '.sh-h' } = {}) => {
+    fire(sheet(page)!.querySelector(on)!, type, { pointerType: 'touch', clientX: x, clientY: y, timeStamp: at });
+    await flush();
+  };
+  const leaving = (page: Page) => sheet(page)!.classList.contains('leaving');
+
+  it('follows the finger from the handle and closes when let go past a third', async () => {
+    const page = await opened();
+    await finger(page, 'pointerdown', 100, 0, { on: '.grab' });
+    await finger(page, 'pointermove', 301, 400, { on: '.grab' });
+    expect(sheet(page)!.style.transform).toBe('translateY(201px)');
+
+    await finger(page, 'pointerup', 301, 900, { on: '.grab' });
+
+    expect(leaving(page)).toBe(true);
+    await vi.advanceTimersByTimeAsync(200);
+    expect(sheet(page)).toBeNull();
+  });
+
+  it('goes back up when let go at a third', async () => {
+    const page = await opened();
+    await finger(page, 'pointerdown', 100, 0);
+    await finger(page, 'pointermove', 300, 400);
+    await finger(page, 'pointerup', 300, 900);
+
+    expect([leaving(page), sheet(page)!.style.transform]).toEqual([false, '']);
+  });
+
+  it('closes on a quick flick short of a third', async () => {
+    const page = await opened();
+    await finger(page, 'pointerdown', 100, 0);
+    await finger(page, 'pointermove', 140, 40);
+    await finger(page, 'pointerup', 140, 50);
+
+    expect(leaving(page)).toBe(true);
+  });
+
+  it('takes the downward finger from Telegram only while the sheet is open', async () => {
+    const page = await open(world());
+    const told: string[] = [];
+    Object.assign((globalThis as unknown as { Telegram: { WebApp: object } }).Telegram.WebApp, { disableVerticalSwipes: () => told.push('off'), enableVerticalSwipes: () => told.push('on') });
+    await page.click(page.find('[data-action="more"]', page.byId('msgs')));
+    await page.click(page.find('[data-action="post-open"]', page.byId('msgs')));
+    expect(told).toEqual(['off']);
+
+    await press(page, 'Escape');
+    expect(told).toEqual(['off', 'on']);
+  });
+
+  it('leaves a drag over the list to its scroll', async () => {
+    const page = await opened(world(), { serve: { ...world().serve, '/api/chat/targets': () => ok([{ chatId: 7, title: 'Team' }]) } });
+    await finger(page, 'pointerdown', 300, 0, { on: '.rg' });
+    await finger(page, 'pointermove', 600, 400, { on: '.rg' });
+    expect(sheet(page)!.style.transform).toBe('');
+    await finger(page, 'pointerup', 600, 900, { on: '.rg' });
+
+    expect(leaving(page)).toBe(false);
+  });
+
+  it('lets go of a finger that turns aside', async () => {
+    const page = await opened();
+    await finger(page, 'pointerdown', 100, 0);
+    await finger(page, 'pointermove', 160, 100);
+    await finger(page, 'pointermove', 170, 200, { x: 100 });
+    await finger(page, 'pointermove', 500, 300, { x: 100 });
+    expect(sheet(page)!.style.transform).toBe('');
+    await finger(page, 'pointerup', 500, 900, { x: 100 });
+
+    expect(leaving(page)).toBe(false);
+  });
+
+  it('lets go of a finger that turns back up', async () => {
+    const page = await opened();
+    await finger(page, 'pointerdown', 100, 0);
+    await finger(page, 'pointermove', 400, 100);
+    await finger(page, 'pointermove', 391, 200);
+    await finger(page, 'pointerup', 391, 900);
+
+    expect(leaving(page)).toBe(false);
+  });
+
+  it('keeps its edge under the finger when the chats are read meanwhile', async () => {
+    const targets = held();
+    const page = await opened(world(), { serve: { ...world().serve, '/api/chat/targets': () => targets.reply } });
+    await finger(page, 'pointerdown', 100, 0);
+    await finger(page, 'pointermove', 180, 400);
+    await targets.finish(ok([{ chatId: 7, title: 'Team' }]));
+
+    expect(sheet(page)!.textContent).toContain('Team');
+    expect(sheet(page)!.style.transform).toBe('translateY(80px)');
+  });
+
+  it('stays with the first finger when a second one touches, moves and lifts', async () => {
+    const page = await opened();
+    const second = async (type: string, y: number, at: number) => {
+      fire(sheet(page)!.querySelector('.sh-h')!, type, { pointerType: 'touch', isPrimary: false, clientX: 300, clientY: y, timeStamp: at });
+      await flush();
+    };
+    await finger(page, 'pointerdown', 100, 0);
+    await second('pointerdown', 120, 50);
+    await finger(page, 'pointermove', 180, 100);
+    await second('pointermove', 500, 200);
+    await second('pointerup', 500, 300);
+    expect([leaving(page), sheet(page)!.style.transform]).toEqual([false, 'translateY(80px)']);
+
+    await finger(page, 'pointermove', 301, 400);
+    await finger(page, 'pointerup', 301, 900);
+
+    expect(leaving(page)).toBe(true);
+  });
+
+  it('fades out within 120 ms under reduced motion', async () => {
+    const page = await opened();
+    vi.stubGlobal('matchMedia', (query: string) => ({ matches: query.includes('reduced-motion') }));
+    await press(page, 'Escape');
+    await vi.advanceTimersByTimeAsync(119);
+    expect(leaving(page)).toBe(true);
+
+    await vi.advanceTimersByTimeAsync(1);
+    expect(sheet(page)).toBeNull();
+  });
+
+  it('fades in under reduced motion', async () => {
+    const page = await open(world());
+    vi.stubGlobal('matchMedia', (query: string) => ({ matches: query.includes('reduced-motion') }));
+    await page.click(page.find('[data-action="more"]', page.byId('msgs')));
+    await page.click(page.find('[data-action="post-open"]', page.byId('msgs')));
+
+    expect(page.byId('layer').children.map((node) => node.classList.contains('entering'))).toEqual([true, true]);
+  });
+});
+
 describe('what the browser keeps', () => {
   it('writes no title or message of a conversation into its storage', async () => {
     const server = world([chatOf('c1', 'Budget', '2026-03-10T09:00:00.000Z')], { c1: [row(3, 'user', 'What is the budget?')] });
@@ -709,7 +902,7 @@ function animations(): Move[] {
         abort();
       });
       moves.push(move);
-      return { finished };
+      return { finished, cancel: ends.get(move)! };
     },
     getAnimations(this: FakeElement) {
       return moves.filter((move) => move.node === this && move.state !== 'cancelled').map((move) => ({ cancel: ends.get(move)! }));
@@ -789,14 +982,198 @@ describe('the drawer in motion', () => {
     expect(menuOpen(page)).toBe(false);
   });
 
-  it('fades from one chat to another on the curve of the design', async () => {
+  it('shows the chosen chat and marks its row in the frame of the tap, while the menu still closes', async () => {
+    const moves = animations();
+    const page = await open(budget());
+    await goTo(page, 'Budget');
+    for (const move of moves) if (move.state === 'running') await move.finish();
+    await openMenu(page);
+    const before = moves.length;
+
+    fire(page.find('[data-nav="main"]', drawer(page)), 'click', { detail: 1 });
+
+    expect(page.byId('msgs').textContent).toContain('Your line manager approves it.');
+    expect(page.find('[data-nav="main"]', drawer(page)).getAttribute('aria-current')).toBe('page');
+    expect(inRow(page, 'Budget').getAttribute('aria-current')).toBeNull();
+    expect(drawer(page).hidden).toBe(false);
+    expect(moves.slice(before).filter((move) => move.node === page.byId('msgs'))).toEqual([]);
+    await flush();
+  });
+
+  it('shows a thread chosen in the menu without a slide of its own', async () => {
+    const moves = animations();
+    const page = await open(world([threadOf('t1', 'Friday', '2026-03-10T09:00:00.000Z')], { t1: [row(3, 'user', 'Is it free on Friday?')] }));
+    await openMenu(page);
+
+    fire(inRow(page, 'Friday'), 'click', { detail: 1 });
+
+    expect(page.byId('chattl').textContent).toContain('Friday');
+    expect(page.byId('root').querySelectorAll('.tghost')).toEqual([]);
+    expect(moves.filter((move) => move.node === page.byId('stage'))).toEqual([]);
+    await flush();
+  });
+
+  it('takes no tap and no focus while it closes, and does again once it is opened anew', async () => {
+    animations();
+    const page = await open(budget());
+    await openMenu(page);
+    await closeMenu(page);
+    expect([drawer(page).hidden, drawer(page).inert, page.byId('navscrim').inert]).toEqual([false, true, true]);
+
+    fire(page.byId('menubtn'), 'click');
+    expect([drawer(page).inert, page.byId('navscrim').inert]).toEqual([false, false]);
+    await flush();
+  });
+
+  it('closes on the curve of the design, its scrim with it', async () => {
     const moves = animations();
     const page = await open(budget());
     await openMenu(page);
-    await page.click(inRow(page, 'Budget'));
-    for (const move of moves) if (move.state === 'running') await move.finish();
+    await closeMenu(page);
 
-    expect(movesOf(moves, page.byId('msgs')).at(-1)!.options).toEqual({ duration: 160, easing: 'cubic-bezier(.2,.8,.2,1)' });
+    const last = (node: FakeElement) => movesOf(moves, node).at(-1)!.options;
+    expect(last(drawer(page))).toMatchObject({ duration: 200, easing: 'cubic-bezier(.2,.8,.2,1)' });
+    expect(last(page.byId('navscrim'))).toMatchObject({ duration: 200, easing: 'cubic-bezier(.2,.8,.2,1)' });
+  });
+});
+
+describe('what is read and what changes its name', () => {
+  const fades = (moves: Move[], cls: string) => moves.filter((move) => move.node.classList.contains(cls) && move.frames[0]!.opacity !== undefined).map((move) => [move.frames[0]!.opacity, move.frames.at(-1)!.opacity, move.options.duration]);
+  const bones = (opacity: string) => vi.stubGlobal('getComputedStyle', () => ({ opacity, transform: 'none', maxHeight: '144px' }));
+
+  it('fades the messages in as the placeholders of a long wait fade out', async () => {
+    const moves = animations();
+    const history = held();
+    const page = await open(world(), { serve: { ...world().serve, [HISTORY]: () => history.reply } });
+    bones('0.5');
+    await history.finish(ok({ rows: [row(1, 'user', 'Who approves leave?')], mark: 'm' }));
+
+    expect(messages(page)).toEqual(['Who approves leave?']);
+    expect(fades(moves, 'msgs')).toEqual([[0, 1, 160]]);
+    expect(fades(moves, 'skb')).toEqual([[0.5, 0, 160], [0.5, 0, 160], [0.5, 0, 160]]);
+  });
+
+  it('shows nothing of the placeholders when the messages come before they were seen', async () => {
+    const moves = animations();
+    const history = held();
+    const page = await open(world(), { serve: { ...world().serve, [HISTORY]: () => history.reply } });
+    bones('0');
+    await history.finish(ok({ rows: [row(1, 'user', 'Who approves leave?')], mark: 'm' }));
+
+    expect(page.byId('stage').querySelectorAll('.skb')).toEqual([]);
+    expect(fades(moves, 'msgs')).toEqual([[0, 1, 160]]);
+  });
+
+  it('fades the name of the chosen chat in over the one before it', async () => {
+    const page = await open(world([chatOf('c1', 'Budget', '2026-03-10T10:00:00.000Z')]));
+    await openMenu(page);
+    const moves = animations();
+    bones('1');
+    await page.click(inRow(page, 'Budget'));
+
+    const names = moves.filter(({ node }) => node.classList.contains('who')).map(({ node, frames, options }) => [node.textContent.trim(), frames.at(-1)!.opacity, options.duration]);
+    expect(names).toEqual([['Rais', 0, 140], ['Budget', 1, 140]]);
+  });
+
+  it('leaves the header without a name after a reload until the server gives it', async () => {
+    const server = world([chatOf('c1', 'Budget', '2026-03-10T10:00:00.000Z')], { c1: [row(5, 'user', 'How much is left?')] });
+    const history = held();
+    const page = await open(server, { storage: new Map([['rais.open', '{"conversation":"c1"}']]), serve: { ...server.serve, [HISTORY]: () => history.reply, [LIST]: () => DOWN } });
+    expect(header(page)).toBe('');
+
+    await history.finish(server.history({ conversation: 'c1' }));
+    expect(header(page)).toBe('Budget');
+  });
+
+  it('brings a restored row in from above, and the heading of its section with it', async () => {
+    const page = await open(world([threadOf('t1', 'Friday', '2026-03-10T10:00:00.000Z')]));
+    await openMenu(page);
+    await rowAction(page, 'Friday', 'delete');
+    const moves = animations();
+    await page.click(page.find('.undo', page.byId('toastw')));
+
+    const list = moves.filter(({ node }) => ['trow', 'dg'].some((name) => node.classList.contains(name)));
+    expect(list.map(({ node, frames, options }) => [node.tagName.toLowerCase(), frames[0], options.duration])).toEqual([
+      ['h2', { opacity: 0 }, 120],
+      ['li', { opacity: 0, transform: 'translateY(-6px)' }, 200],
+    ]);
+  });
+
+  it('lets the heading of a section fade when its last row was deleted', async () => {
+    const page = await open(world([threadOf('t1', 'Friday', '2026-03-10T10:00:00.000Z')]));
+    await openMenu(page);
+    const moves = animations();
+    bones('1');
+    await page.click(inRow(page, 'Friday', 'rowmenu'));
+    await page.click(page.find('[data-nav="delete"]', page.byId('navpop')));
+    await moves.find(({ node }) => node.classList.contains('trow'))!.finish();
+
+    const heads = moves.filter(({ node }) => node.classList.contains('dg')).map(({ node, frames, options }) => [node.textContent, frames, options.duration]);
+    expect(heads).toEqual([['Threads', [{ opacity: '1', transform: 'none' }, { opacity: 0, transform: 'none' }], 120]]);
+  });
+
+  it('lets the line of a thread come and go by a fade, and the count in it change by one', async () => {
+    const thread = { ...threadOf('t1', 'Friday', '2026-03-10T10:00:00.000Z'), messageId: 2, messages: 2 };
+    const server = world([thread]);
+    const page = await open(server);
+    const moves = animations();
+    bones('1');
+    server.conversations = [{ ...thread, messages: 4 } as Told];
+    await openMenu(page);
+    expect(fades(moves, 'tw2')).toEqual([[0, 1, 140]]);
+    await page.click(inRow(page, 'Friday', 'rowmenu'));
+    await page.click(page.find('[data-nav="delete"]', page.byId('navpop')));
+    await moves.find(({ node }) => node.classList.contains('trow'))!.finish();
+    await page.click(page.find('.undo', page.byId('toastw')));
+
+    expect(fades(moves, 'tline')).toEqual([['1', 0, 120], [0, 1, 120]]);
+  });
+
+  it('lets the toolbar of a message go without the room it made below it', async () => {
+    const page = await open(world([], { main: [row(1, 'user', 'Who approves leave?'), row(2, 'rais', 'Your line manager.'), row(3, 'user', 'And travel?'), row(4, 'rais', 'The treasurer.')] }));
+    const tap = () => page.click(page.find('.ai[data-id="2"]', page.byId('msgs')));
+    const bars = (name: string) => page.byId('msgs').querySelectorAll(name).length;
+    await tap();
+    expect(bars('.pick.on')).toBe(1);
+    animations();
+    bones('1');
+
+    await tap();
+
+    expect([bars('.pick.leaving'), bars('.pick.on')]).toEqual([1, 0]);
+  });
+
+  it('lets the words of the last offer of Undo fade out under those of the next', async () => {
+    const page = await open(world([chatOf('c1', 'Budget', '2026-03-10T10:00:00.000Z'), threadOf('t1', 'Friday', '2026-03-10T10:00:00.000Z')]));
+    await openMenu(page);
+    await rowAction(page, 'Budget', 'delete');
+    const moves = animations();
+    bones('1');
+    await page.click(inRow(page, 'Friday', 'rowmenu'));
+    await page.click(page.find('[data-nav="delete"]', page.byId('navpop')));
+    await moves.find(({ node }) => node.classList.contains('trow'))!.finish();
+
+    const words = moves.filter(({ node }) => node.textContent.endsWith(' deleted') && node.tagName.toLowerCase() === 'span');
+    expect(words.map(({ node, frames }) => [node.textContent, frames.at(-1)!.opacity])).toEqual([['Chat deleted', 0], ['Thread deleted', 1]]);
+  });
+
+  it('slides the post sheet up by what the chats read add to its height, its button staying in place', async () => {
+    const targets = held();
+    const page = await open(world(), { serve: { ...world().serve, '/api/chat/targets': () => targets.reply } });
+    await page.click(page.find('[data-action="more"]', page.byId('msgs')));
+    await page.click(page.find('[data-action="post-open"]', page.byId('msgs')));
+    const moves = animations();
+    bones('1');
+    const waiting = page.byId('layer').querySelector('.sheet')!;
+    const height = vi.spyOn(FakeElement.prototype, 'offsetHeight', 'get').mockImplementation(function (this: FakeElement) {
+      return this === waiting ? 316 : 552;
+    });
+    onTestFinished(() => height.mockRestore());
+    await targets.finish(ok([{ chatId: 7, title: 'Team' }]));
+
+    const slid = moves.filter(({ node }) => ['sheet', 'sh-f'].some((name) => node.classList.contains(name)));
+    expect(slid.map(({ node, frames, options }) => [node.className, frames[0]!.transform, options.duration])).toEqual([['sheet', 'translateY(236px)', 200], ['sh-f', 'translateY(-236px)', 200]]);
+    expect(fades(moves, 'rg')).toEqual([[0, 1, 160]]);
   });
 });
 
@@ -845,6 +1222,18 @@ describe('swiping the menu away', () => {
     expect(menuOpen(page)).toBe(false);
   });
 
+  it('leaves after a flick as fast as the finger was', async () => {
+    const page = await opened();
+    const moves = animations();
+    vi.spyOn(drawer(page), 'getBoundingClientRect').mockReturnValue({ left: -40, right: 200, top: 0, bottom: 800, width: 240, height: 800 });
+    await finger(page, 'pointerdown', 260, 0);
+    await finger(page, 'pointermove', 220, 40);
+    await finger(page, 'pointerup', 220, 20);
+
+    // 40 px in 20 ms are 2 px per ms: over 200 px in 200 ms that is twice the average speed, a first slope of 2.
+    expect(movesOf(moves, drawer(page)).at(-1)!.options).toMatchObject({ duration: 200, easing: 'cubic-bezier(.2,0.400,.2,1)' });
+  });
+
   it('leaves an upward drag to the list', async () => {
     const page = await opened();
     await finger(page, 'pointerdown', 260, 0);
@@ -866,6 +1255,247 @@ describe('swiping the menu away', () => {
     await finger(page, 'pointerup', 120, 900);
 
     expect(menuOpen(page)).toBe(false);
+  });
+});
+
+describe('one view for another', () => {
+  const calm = () => vi.stubGlobal('matchMedia', (query: string) => ({ matches: query.includes('reduced-motion') }));
+  const FRIDAY = () => world([threadOf('t1', 'Friday', '2026-03-10T09:00:00.000Z')], { t1: [row(3, 'user', 'Is it free on Friday?')] });
+  /** What moves of the list, the stage and the header, and the copies over them with the words they hold. */
+  const seen = (page: Page, moves: Move[]) => ({
+    page: moves.filter(({ node }) => [page.byId('msgs'), page.byId('stage'), page.byId('root').querySelector('.hdr')].includes(node)).length,
+    copies: moves.filter(({ node }) => node.classList.contains('tghost')).map(({ node, frames, options }) => [node.textContent.includes('Your line manager'), frames, options.duration]),
+  });
+
+  it('lets the chat stand at once under the fading copy of a thread under reduced motion', async () => {
+    const page = await open(FRIDAY());
+    calm();
+    await goTo(page, 'Friday');
+    const moves = animations();
+
+    await page.click(page.find('[data-nav="back"]', page.byId('chattl')));
+
+    expect(page.byId('msgs').textContent).toContain('Your line manager approves it.');
+    expect(seen(page, moves)).toEqual({ page: 0, copies: [[false, [{ opacity: 1 }, { opacity: 0 }], 120]] });
+    for (const move of moves) if (move.state === 'running') await move.finish();
+    expect(page.byId('root').querySelectorAll('.tghost')).toEqual([]);
+  });
+
+  it('lets a chat that is read as it comes stand under the fading copy of its thread under reduced motion', async () => {
+    const page = await open(world([chatOf('c1', 'Budget', '2026-03-10T09:00:00.000Z'), threadOf('t1', 'Stalls', '2026-03-10T08:30:00.000Z', 'c1')], { c1: [row(3, 'user', 'How much is left?')], t1: [row(4, 'user', 'And for stalls?')] }));
+    calm();
+    await goTo(page, 'Stalls');
+    const moves = animations();
+
+    await page.click(page.find('[data-nav="back"]', page.byId('chattl')));
+
+    expect(messages(page)).toEqual(['How much is left?']);
+    expect(seen(page, moves)).toEqual({ page: 0, copies: [[false, [{ opacity: 1 }, { opacity: 0 }], 120]] });
+  });
+
+  it('lets a new chat stand at once under the fading copy of the last one under reduced motion', async () => {
+    const page = await open(world());
+    calm();
+    const moves = animations();
+
+    await newChat(page);
+
+    expect(seen(page, moves)).toEqual({ page: 0, copies: [[true, [{ opacity: 1 }, { opacity: 0 }], 120]] });
+  });
+
+  it('fades the plus and the words of the field out and in between a chat and a thread', async () => {
+    const page = await open(FRIDAY());
+    const moves = animations();
+    const field = () => moves.splice(0).filter(({ node }) => node.getAttribute('aria-label') === 'Add files and photos' || node.tagName === 'TEXTAREA').map(({ node, frames }) => [node.tagName === 'TEXTAREA' ? (node as unknown as { placeholder: string }).placeholder : 'plus', node.inert, frames[0]!.opacity === 0 ? 'in' : 'out']);
+    await goTo(page, 'Friday');
+    expect(field()).toEqual([['plus', true, 'out'], ['Message', true, 'out'], ['Ask a follow-up', false, 'in']]);
+
+    await page.click(page.find('[data-nav="back"]', page.byId('chattl')));
+    expect(field()).toEqual([['Ask a follow-up', true, 'out'], ['plus', false, 'in'], ['Message', false, 'in']]);
+  });
+
+  it('leaves typed text alone when only the plus goes', async () => {
+    const server = FRIDAY();
+    const page = await open(server);
+    await goTo(page, 'Friday');
+    await page.type(page.byId('text'), 'Until when?');
+    await page.click(page.find('[data-nav="back"]', page.byId('chattl')));
+    const moves = animations();
+    await goTo(page, 'Friday');
+
+    expect(page.byId('text').value).toBe('Until when?');
+    expect(moves.filter(({ node }) => node.tagName === 'TEXTAREA')).toEqual([]);
+  });
+});
+
+describe('the menu of the title', () => {
+  it('grows down from the title and follows it when the window gets narrower', async () => {
+    const resize = resizing();
+    const page = await open(budget());
+    await goTo(page, 'Budget');
+    let left = 150;
+    const rect = vi.spyOn(FakeElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: FakeElement) {
+      return this.dataset.nav === 'titlemenu' ? { left, right: left + 100, top: 10, bottom: 50, width: 100, height: 40 } : { left: 0, right: 0, top: 0, bottom: 0, width: 0, height: 0 };
+    });
+    onTestFinished(() => rect.mockRestore());
+    await page.click(page.find('[data-nav="titlemenu"]', page.byId('chattl')));
+    const menu = page.byId('navpop').querySelector('.moremenu')!;
+    expect([menu.classList.contains('below'), menu.style.left, menu.style.top]).toEqual([true, '200px', '56px']);
+
+    left = 120;
+    resize(page.byId('root'));
+    expect(menu.style.left).toBe('170px');
+  });
+});
+
+describe('pulling the menu in from the edge', () => {
+  const finger = (page: Page, type: string, x: number, at: number, y = 400) => fire(page.byId('msgs'), type, { pointerType: 'touch', clientX: x, clientY: y, timeStamp: at });
+  /** A slow pull from `start` over `by` px, held still before it is let go. */
+  const pull = async (page: Page, by: number, start = 10) => {
+    finger(page, 'pointerdown', start, 0);
+    finger(page, 'pointermove', start + 20, 200);
+    finger(page, 'pointermove', start + by, 400);
+    finger(page, 'pointerup', start + by, 900);
+    await flush();
+  };
+
+  it('brings the menu along with the finger and opens it when let go past a third', async () => {
+    const page = await open(budget());
+    finger(page, 'pointerdown', 10, 0);
+    finger(page, 'pointermove', 130, 300);
+    expect([drawer(page).hidden, drawer(page).style.transform]).toEqual([false, 'translateX(-192px)']);
+    expect(page.byId('menubtn').getAttribute('aria-expanded')).toBe('false');
+
+    finger(page, 'pointerup', 130, 900);
+    await flush();
+
+    expect(menuOpen(page)).toBe(true);
+    expect([drawer(page).style.transform, page.byId('menubtn').getAttribute('aria-expanded'), focused(page)]).toEqual(['', 'true', 'main']);
+  });
+
+  it('hides it again when let go short of a third, the focus staying in the field', async () => {
+    const page = await open(budget());
+    page.byId('text').focus();
+    await pull(page, 100);
+
+    expect([drawer(page).hidden, page.byId('navscrim').hidden, focused(page)]).toEqual([true, true, 'text']);
+  });
+
+  it('opens on a quick flick short of a third', async () => {
+    const page = await open(budget());
+    finger(page, 'pointerdown', 10, 0);
+    finger(page, 'pointermove', 50, 40);
+    finger(page, 'pointerup', 50, 50);
+    await flush();
+
+    expect(menuOpen(page)).toBe(true);
+  });
+
+  it('stays with the first finger when a second one touches, moves and lifts', async () => {
+    const page = await open(budget());
+    const second = (type: string, x: number, at: number) => fire(page.byId('msgs'), type, { pointerType: 'touch', isPrimary: false, clientX: x, clientY: 500, timeStamp: at });
+    finger(page, 'pointerdown', 10, 0);
+    finger(page, 'pointermove', 130, 300);
+    second('pointerdown', 330, 350);
+    second('pointermove', 340, 400);
+    second('pointerup', 340, 450);
+    expect(drawer(page).style.transform).toBe('translateX(-192px)');
+
+    finger(page, 'pointerup', 130, 900);
+    await flush();
+
+    expect([menuOpen(page), drawer(page).style.transform]).toEqual([true, '']);
+  });
+
+  it.each([
+    ['the More menu', '[data-action="more"]', '.moremenu'],
+    ['the reaction picker', '[data-action="react"]', '.rxp'],
+  ])('closes %s as the pull starts', async (_name, button, popover) => {
+    const page = await open(budget());
+    const shown = () => page.byId('msgs').querySelectorAll(popover).filter((node) => !node.inert).length;
+    await page.click(page.find(button, page.byId('msgs')));
+    expect(shown()).toBe(1);
+
+    finger(page, 'pointerdown', 10, 0);
+    finger(page, 'pointermove', 130, 300);
+
+    expect([shown(), drawer(page).hidden]).toEqual([0, false]);
+  });
+
+  it('closes the plus menu as the pull starts', async () => {
+    const page = await open(budget());
+    await page.click(page.byId('add'));
+    expect(page.byId('add').getAttribute('aria-expanded')).toBe('true');
+
+    finger(page, 'pointerdown', 10, 0);
+    finger(page, 'pointermove', 130, 300);
+
+    expect([page.byId('add').getAttribute('aria-expanded'), drawer(page).hidden]).toEqual(['false', false]);
+  });
+
+  it('takes a finger that starts 24 px from the edge and not one at 25', async () => {
+    const page = await open(budget());
+    await pull(page, 200, 25);
+    expect(menuOpen(page)).toBe(false);
+
+    await pull(page, 200, 24);
+    expect(menuOpen(page)).toBe(true);
+  });
+
+  it('leaves a drag down the edge to the list', async () => {
+    const page = await open(budget());
+    finger(page, 'pointerdown', 10, 0);
+    finger(page, 'pointermove', 20, 40, 440);
+    finger(page, 'pointermove', 200, 80, 460);
+    finger(page, 'pointerup', 200, 90, 460);
+    await flush();
+
+    expect(drawer(page).hidden).toBe(true);
+  });
+
+  it('does not open it in a thread', async () => {
+    const page = await open(world([threadOf('t1', 'Friday', '2026-03-10T09:00:00.000Z')], { t1: [row(3, 'user', 'Is it free on Friday?')] }));
+    await goTo(page, 'Friday');
+    await pull(page, 200);
+
+    expect(menuOpen(page)).toBe(false);
+  });
+
+  it('does not open it over an open post sheet', async () => {
+    const page = await open(budget());
+    await page.click(page.find('[data-action="more"]', page.byId('msgs')));
+    await page.click(page.find('[data-action="post-open"]', page.byId('msgs')));
+    await pull(page, 200);
+
+    expect(menuOpen(page)).toBe(false);
+  });
+
+  it('does not open it while the page is zoomed in', async () => {
+    const page = await open(budget(), { viewport: { height: 752, scale: 2 } });
+    await pull(page, 200);
+
+    expect(menuOpen(page)).toBe(false);
+  });
+
+  it('does not open it while text is selected', async () => {
+    const page = await open(budget());
+    Object.assign(page.doc, { getSelection: () => ({ isCollapsed: false, rangeCount: 0 }) });
+    await pull(page, 200);
+
+    expect(menuOpen(page)).toBe(false);
+  });
+
+  it('opens it under reduced motion without moving it with the finger', async () => {
+    const page = await open(budget());
+    vi.stubGlobal('matchMedia', (query: string) => ({ matches: query.includes('reduced-motion') }));
+    finger(page, 'pointerdown', 10, 0);
+    finger(page, 'pointermove', 210, 300);
+    expect(drawer(page).hidden).toBe(true);
+
+    finger(page, 'pointerup', 210, 900);
+    await flush();
+
+    expect(menuOpen(page)).toBe(true);
   });
 });
 
@@ -894,6 +1524,50 @@ describe('the Undo toast', () => {
     const held = shownToast(page).length;
     fire(node!, off, { relatedTarget: null });
     await vi.advanceTimersByTimeAsync(1900);
+    const before = shownToast(page).length;
+    await vi.advanceTimersByTimeAsync(200);
+
+    expect([held, before, shownToast(page).length]).toEqual([1, 1, 0]);
+  });
+
+  /** Deletes Budget and then Venue, both from the menu; `between` runs before the second one. */
+  async function twice(between: (page: Page) => void = () => {}) {
+    const page = await open(budget());
+    await openMenu(page);
+    const remove = async (title: string) => {
+      await page.click(inRow(page, title, 'rowmenu'));
+      await page.click(page.find('[data-nav="delete"]', page.byId('navpop')));
+    };
+    await remove('Budget');
+    const [first] = toastNodes(page);
+    between(page);
+    await remove('Venue');
+    return { page, first: first! };
+  }
+
+  it('keeps its box for the next offer, whose Undo brings back the later chat only', async () => {
+    const { page, first } = await twice();
+    expect(toastNodes(page)).toEqual([first]);
+
+    await page.click(page.find('.undo', first));
+    expect(rowTitles(page)).toEqual(['Venue']);
+  });
+
+  it('fades the words of the next offer in once, not again with every draw', async () => {
+    const { page, first } = await twice();
+    const moves = animations();
+    await closeMenu(page);
+    await openMenu(page);
+
+    expect(movesOf(moves, page.find('span', first))).toEqual([]);
+  });
+
+  it('goes on waiting for a pointer that rests on it when the next offer takes it over', async () => {
+    const { page, first } = await twice((at) => void fire(toastNodes(at)[0]!, 'pointerenter'));
+    await vi.advanceTimersByTimeAsync(60_000);
+    const held = shownToast(page).length;
+    fire(first, 'pointerleave');
+    await vi.advanceTimersByTimeAsync(5900);
     const before = shownToast(page).length;
     await vi.advanceTimersByTimeAsync(200);
 

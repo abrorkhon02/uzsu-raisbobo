@@ -65,6 +65,6 @@ export function pageHold({ sheet, menu, behindBoth, behindSheet }) {
     const over = overSheet || menu() !== null;
     // A part the page does not have is passed over.
     for (const node of behindBoth) if (node !== null) node.inert = over;
-    for (const node of behindSheet) if (node !== null) node.inert = overSheet;
+    for (const node of behindSheet) if (node !== null) node.inert = overSheet || node.classList.contains('leaving');
   };
 }

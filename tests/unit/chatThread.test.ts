@@ -272,6 +272,22 @@ describe('a thread as a view in its chat', () => {
     expect(shown(page)).toEqual(['How many seats?', 'One hundred and twenty.', 'Is there a projector?', 'Noted.']);
   });
 
+  it.each([
+    ['who was at the end to the end, under what came in there meanwhile', 1500, 1536],
+    ['who was a little above the end to that place', 1460, 1460],
+  ])('takes a reader %s', async (_who, left, back) => {
+    const page = await open(world([venue]));
+    msgs(page).scrollTop = left;
+    fire(msgs(page), 'scroll');
+    await openLine(page);
+    // The line of the thread makes the chat 36 px longer.
+    msgs(page).measure = () => 2036;
+
+    await goBack(page);
+
+    expect(msgs(page).scrollTop).toBe(back);
+  });
+
   it('goes back to the place the reader left in the chat', async () => {
     const page = await open(world([venue]));
     msgs(page).scrollTop = 700;
@@ -282,6 +298,44 @@ describe('a thread as a view in its chat', () => {
     await goBack(page);
 
     expect(msgs(page).scrollTop).toBe(700);
+  });
+
+  /** The page with a composer that takes its height from the field, 24 px a line, and leaves the list the rest of 524 px. */
+  async function draftInThread() {
+    const page = await open(world([venue]));
+    await openLine(page);
+    const text = page.byId('text');
+    let height = '';
+    let stands = 24;
+    // A height that eases is written at once and reached later.
+    Object.defineProperty(text.style, 'height', { get: () => height, set: (value: string) => {
+      height = value;
+      if ((text.style as unknown as { transition: string }).transition === 'none') stands = Number.parseFloat(value);
+    } });
+    Object.defineProperty(text, 'clientHeight', { get: () => stands });
+    Object.defineProperty(msgs(page), 'clientHeight', { get: () => 524 - stands });
+    text.measure = () => Math.max(24 * text.value.split('\n').length, stands);
+    await page.type(text, 'a\nb\nc\nd');
+    stands = 96;
+    return page;
+  }
+  const roomAndPlace = (page: Page) => [msgs(page).clientHeight, msgs(page).scrollTop];
+
+  it('has the composer at the height of the chat’s draft as the chat comes back from a longer one', async () => {
+    const page = await draftInThread();
+
+    await goBack(page);
+
+    expect(roomAndPlace(page)).toEqual([500, 1500]);
+  });
+
+  it('opens a thread at its end over the draft that waits in it', async () => {
+    const page = await draftInThread();
+    await goBack(page);
+
+    await openLine(page);
+
+    expect(roomAndPlace(page)).toEqual([428, 1572]);
   });
 
   it('opens the same thread from its menu row, at its newest message, and leads back to the chat', async () => {
@@ -369,7 +423,7 @@ describe('a thread as a view in its chat', () => {
     expect(shown(page)).toEqual(['How many seats?', 'One hundred and twenty.']);
   });
 
-  it('keeps the end of the chat clear of the Undo offer after its thread is deleted from the thread', async () => {
+  it('leaves the chat where it stands when Undo comes up over it after its thread is deleted from the thread', async () => {
     const observers: Array<() => void> = [];
     vi.stubGlobal(
       'ResizeObserver',
@@ -389,12 +443,11 @@ describe('a thread as a view in its chat', () => {
     await page.click(page.byId('thdots'));
     await page.click(page.find('[data-nav="delete"]', page.byId('navpop')));
     await wait(400);
-    // The offer has added room under the last message, so the list stands that much above its end.
     msgs(page).scrollTop = 1436;
     resized();
 
     expect(toast(page)).toBe('Thread deleted');
-    expect(msgs(page).scrollTop).toBe(1500);
+    expect(msgs(page).scrollTop).toBe(1436);
   });
 
   it('asks a busy server again after 4 and then 8 seconds, with the answer alone until the messages come', async () => {
