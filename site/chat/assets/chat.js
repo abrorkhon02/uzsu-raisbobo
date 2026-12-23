@@ -9,7 +9,7 @@ import { answerText, placeOf, quoteAt, quoteOf, quoting, replyBar, replying, sel
 import { DRAFT_KEY, MAX_MESSAGE_ID, MAX_QUOTE_CHARS, MAX_TEXT_CHARS, MIN_MESSAGE_ID, PAGE_ID, STARTED_KEY, sessionStore, takeFollowUp } from './handoff.js?v=3566f8853dde';
 import { bubbleFiles, fileRecord, goesAlong, HEIC, paintProgress, refusalLine, refusalOf, splitStored, uploadLine } from './files.js?v=54dca3ed000a';
 import { keyedList } from './list.js?v=48998ff98ced';
-import { appear, farewell, listMotion } from './motion.js?v=3a2580461b6a';
+import { appear, CURVE, farewell, fingerSpeed, FLICK_PX_PER_MS, listMotion, SWIPE_SLOP_PX, wayOut } from './motion.js?v=3a2580461b6a';
 import { longTexts } from './fold.js?v=042e24fff7b6';
 import { attachMenu, trayDrawing } from './attach.js?v=7c655e803d25';
 import { chatCalls, conversationStore } from './conversations.js?v=cd3878f4aae6';
@@ -1942,7 +1942,7 @@ function boot() {
     render(chat.state);
     menu?.draw();
   };
-  const threads = threadViews({ root, msgs, stage, composer, store, avatar: AVATAR_SRC, ctx, build, reduced, current: () => entry, show: (next, how) => show(next, how), redraw, heldBubble, height: () => motion.height(), answer: calls.answer, say, stateOf: (item) => {
+  const threads = threadViews({ root, msgs, stage, composer, store, avatar: AVATAR_SRC, ctx, build, reduced, current: () => entry, show: (next, how) => show(next, how), redraw, heldBubble, height: () => motion.height(), shift: (node) => motion.shift(node), answer: calls.answer, say, stateOf: (item) => {
     if (item.chat === null) void chatFor(item).load();
     return item.chat.state;
   } });
@@ -2438,6 +2438,7 @@ function boot() {
     const { transform } = globalThis.getComputedStyle(sheet);
     const { opacity } = globalThis.getComputedStyle(scrim);
     layer.style.setProperty('--sheet-from', transform);
+    layer.style.setProperty('--sheet-seen', globalThis.getComputedStyle(sheet).opacity);
     layer.style.setProperty('--scrim-from', opacity);
   };
   const isSheetNode = (node) => node instanceof globalThis.HTMLElement && (node.classList.contains('scrim') || node.classList.contains('sheet'));
@@ -2450,14 +2451,10 @@ function boot() {
       window.clearTimeout(sheetLeaveTimer);
       sheetLeaveTimer = 0;
       sheetOpen = false;
-    } else if (!sheetOpen) for (const name of ['--sheet-from', '--scrim-from']) layer.style.removeProperty(name);
+    } else if (!sheetOpen) for (const name of ['--sheet-from', '--sheet-seen', '--scrim-from']) layer.style.removeProperty(name);
     if (!sheetOpen) {
       sheetOpen = true;
-      if (reduced()) {
-        sheetEntering = false;
-        swapSheet(layer, nodes);
-        return;
-      }
+      keepsVertical(true);
       sheetEntering = true;
       sheetEnteredAt = nowMs;
       for (const node of nodes) if (isSheetNode(node)) node.classList.add('entering');
@@ -2466,9 +2463,16 @@ function boot() {
       sheetEnterTimer = window.setTimeout(stopSheetEnter, 300);
       return;
     }
+    if (pull?.moving) {
+      // The edge under the finger stays there, whatever comes in below it.
+      const height = layer.querySelector('.sheet').offsetHeight;
+      swapSheet(layer, nodes);
+      pull.from += layer.querySelector('.sheet').offsetHeight - height;
+      return drag(pull);
+    }
     const grown = sheetGrowth();
     swapSheet(layer, nodes);
-    if (sheetEntering && !reduced()) {
+    if (sheetEntering) {
       const elapsed = nowMs - sheetEnteredAt;
       if (elapsed < 300) {
         for (const node of layer.querySelectorAll('.scrim, .sheet')) {
@@ -2479,15 +2483,26 @@ function boot() {
     }
     grown();
   };
-  /** The slide of a sheet that changed its height. */
+  /** Telegram takes a finger that goes down for its own way out of the app; while a sheet is open it is the sheet's. */
+  const keepsVertical = (on) => {
+    try {
+      if (on) webApp?.disableVerticalSwipes?.();
+      else webApp?.enableVerticalSwipes?.();
+    } catch {
+      // Older clients lack the calls.
+    }
+  };
+  /** The moves of an open sheet: the slide of one that changed its height, or its way back from a finger. */
   let sheetSlides = [];
+  /** How far down from its place the sheet stands right now. */
+  const sheetOff = (sheet) => Number(/^matrix\(([^)]*)\)$/.exec(globalThis.getComputedStyle(sheet).transform ?? '')?.[1].split(',')[5] ?? 0);
   const sheetWaits = (sheet) => sheet.querySelector('.rg')?.getAttribute('aria-busy') === 'true';
   /** Notes how high the open sheet stands; called after it was built anew, what this returns slides it by the difference. */
   const sheetGrowth = () => {
     const old = layer.querySelector('.sheet');
     if (old === null || typeof old.animate !== 'function') return () => {};
     const from = old.offsetHeight;
-    const off = Number(/^matrix\(([^)]*)\)$/.exec(globalThis.getComputedStyle(old).transform ?? '')?.[1].split(',')[5] ?? 0);
+    const off = sheetOff(old);
     const waited = sheetWaits(old);
     return () => {
       const sheet = layer.querySelector('.sheet');
@@ -2509,16 +2524,105 @@ function boot() {
       };
     };
   };
-  const closeSheetDom = () => {
-    if (!sheetOpen || sheetLeaving) return;
-    if (reduced()) {
+
+  /** A finger on the head of the sheet that may be pulling it down. */
+  let pull = null;
+  let pulled = false;
+  const pulledTo = ({ from, y, last }) => Math.max(0, from + last - y);
+  const drag = (finger) => {
+    if (reduced()) return;
+    const sheet = layer.querySelector('.sheet');
+    const by = pulledTo(finger);
+    sheet.style.transform = `translateY(${by}px)`;
+    layer.querySelector('.scrim').style.opacity = String(Math.max(0, 1 - by / (sheet.offsetHeight || 1)));
+  };
+  /** Lets the sheet go back up from where the finger left it. */
+  const springBack = () => {
+    pull = null;
+    const parts = ['.sheet', '.scrim'].map((name) => layer.querySelector(name));
+    if (reduced() || parts.includes(null)) return;
+    const { transform } = globalThis.getComputedStyle(parts[0]);
+    const { opacity } = globalThis.getComputedStyle(parts[1]);
+    for (const node of parts) node.style.transform = node.style.opacity = '';
+    if (typeof parts[0].animate !== 'function') return;
+    const timing = { duration: 280, easing: CURVE };
+    const slides = [parts[0].animate([{ transform }, { transform: 'none' }], timing), parts[1].animate([{ opacity }, { opacity: 1 }], timing)];
+    sheetSlides = slides;
+    slides[0].onfinish = () => {
+      if (sheetSlides === slides) sheetSlides = [];
+    };
+  };
+  layer.addEventListener('pointerdown', (event) => {
+    pulled = false;
+    if (pull?.moving) return;
+    pull = null;
+    if (!sheetOpen || sheetLeaving || event.pointerType === 'mouse' || event.isPrimary === false) return;
+    if (event.target.closest?.('.grab, .sh-h') == null) return;
+    pull = { x: event.clientX, y: event.clientY, last: event.clientY, low: event.clientY, from: 0, moving: false, trail: [{ pos: event.clientY, at: event.timeStamp }] };
+  });
+  // The rows are made anew under the finger, so the page is listened to and not the sheet.
+  root.addEventListener('pointermove', (event) => {
+    if (pull === null || event.isPrimary === false) return;
+    const down = event.clientY - pull.y;
+    const aside = Math.abs(event.clientX - pull.x);
+    if (!pull.moving) {
+      if (Math.max(Math.abs(down), aside) <= SWIPE_SLOP_PX) return;
+      if (down <= aside) {
+        pull = null;
+        return;
+      }
+      pull.moving = pulled = true;
+      // A move under way is taken over where it stands.
+      pull.from = reduced() ? 0 : sheetOff(layer.querySelector('.sheet'));
       stopSheetEnter();
-      swapSheet(layer, []);
-      sheetOpen = false;
+      for (const slide of sheetSlides) slide.cancel();
+      sheetSlides = [];
+    }
+    pull.last = event.clientY;
+    pull.low = Math.max(pull.low, event.clientY);
+    if (aside > down || pull.low - event.clientY > SWIPE_SLOP_PX) return springBack();
+    pull.trail.push({ pos: event.clientY, at: event.timeStamp });
+    drag(pull);
+  });
+  const releasePull = (event) => {
+    if (pull === null || event.isPrimary === false) return;
+    const was = pull;
+    if (!was.moving) {
+      pull = null;
       return;
     }
+    const speed = fingerSpeed(was.trail, event.clientY, event.timeStamp);
+    const height = layer.querySelector('.sheet')?.offsetHeight ?? 0;
+    const by = pulledTo(was);
+    if (event.type !== 'pointerup' || (by <= height / 3 && speed <= FLICK_PX_PER_MS)) return springBack();
+    pull = null;
+    sheetExit = wayOut(height - by, speed);
+    chat.closeSheet();
+  };
+  for (const type of ['pointerup', 'pointercancel']) root.addEventListener(type, releasePull);
+  // A drag is no tap on Close, should the browser still send one.
+  layer.addEventListener(
+    'click',
+    (event) => {
+      if (!pulled || event.detail === 0) return;
+      pulled = false;
+      event.stopPropagation();
+    },
+    true,
+  );
+
+  /** How the sheet leaves after a finger has flicked it; null when it is closed in another way. */
+  let sheetExit = null;
+  const closeSheetDom = () => {
+    if (!sheetOpen || sheetLeaving) return;
     sheetLeaving = true;
+    pull = null;
+    keepsVertical(false);
     holdSheet();
+    const { duration, easing } = sheetExit ?? wayOut(0);
+    sheetExit = null;
+    layer.style.setProperty('--sheet-ms', `${Math.round(duration)}ms`);
+    layer.style.setProperty('--sheet-ease', easing);
     stopSheetEnter();
     for (const slide of sheetSlides) slide.cancel();
     sheetSlides = [];
@@ -2533,7 +2637,7 @@ function boot() {
       swapSheet(layer, []);
       sheetOpen = false;
       sheetLeaving = false;
-    }, 200);
+    }, reduced() ? 120 : 200);
   };
 
   const hideNote = () => {
@@ -2659,6 +2763,22 @@ function boot() {
     void answer.offsetWidth;
     answer.classList.add('hl');
     answerLit = window.setTimeout(() => answer.classList.remove('hl'), 1800);
+  };
+
+  /** Whether the field of this page has been drawn: what it starts with just shows. */
+  let fielded = false;
+  /** The plus, which is not there on a `bare` field, and the words of an empty one: each fades as it comes and goes. */
+  const syncField = ({ bare, words }) => {
+    const plus = add.hidden !== bare;
+    const other = text.placeholder !== words;
+    const seen = fielded && !composer.hidden && (plus || other);
+    fielded = true;
+    // The copy of the field stands after that of the plus, which is what gives it its room beside one.
+    const gone = !seen ? [] : [...(plus && bare ? [add] : []), ...(text.value === '' ? [text] : [])].map((node) => farewell(node, { reduced, host: pill, to: 'none' }));
+    add.hidden = bare;
+    text.placeholder = words;
+    for (const go of gone) go();
+    if (seen) appear([...(plus && !bare ? [add] : []), ...(text.value === '' ? [text] : [])]);
   };
 
   /** Swaps the copy icons for the confirmation and back, and keeps the timer that takes it away. */
@@ -2955,8 +3075,7 @@ function boot() {
 
     syncNote(state, screen);
     syncReply(was, state, screen);
-    add.hidden = state.draftPage !== null || inThread;
-    text.placeholder = inThread ? FOLLOW_UP : asked.placeholder;
+    syncField({ bare: state.draftPage !== null || inThread, words: inThread ? FOLLOW_UP : asked.placeholder });
     text.setAttribute('aria-label', inThread ? FOLLOW_UP : asked.label);
     add.disabled = screen.composer.locked || unnamed();
     mic.disabled = unnamed();
@@ -3254,6 +3373,7 @@ function boot() {
   /** `exact` keeps the place left to the pixel; `quiet` leaves the change to the motion of the thread view. */
   const show = (next, { exact = false, quiet = false } = {}) => {
     if (next === entry) return Promise.resolve();
+    const fade = !quiet && reduced() && typeof stage.animate === 'function' ? threads.hold() : null;
     leaveConversation({ exact });
     entry = next;
     const made = next.chat === null;
@@ -3285,7 +3405,8 @@ function boot() {
     threads.head();
     fadeStamps();
     menu?.draw();
-    if (!quiet) msgs.animate?.([{ opacity: 0 }, { opacity: 1 }], reduced() ? { duration: 120, easing: 'linear' } : { duration: 160, easing: 'cubic-bezier(.2,.8,.2,1)' });
+    if (fade !== null) fade();
+    else if (!quiet) msgs.animate?.([{ opacity: 0 }, { opacity: 1 }], { duration: 160, easing: CURVE });
     if (made || chat.state.phase === 'failed') return chat.load();
     readNewest();
     return Promise.resolve();
@@ -3310,7 +3431,9 @@ function boot() {
     chat.clearNote();
     chat.notify(line);
   };
-  menu = navigation({ root, store, avatar: AVATAR_SRC, ctx, reduced, current: () => entry, show: visit, showThread, back, home: threads.home, fresh, notify, opened: refreshList, reread: refreshList, listChanged: redrawLines, say, holdPage: () => holdPage?.(), syncBack: () => syncBack?.() });
+  /** A finger at the left edge pulls the menu in, but in a thread, over a sheet, while recording or with text selected. */
+  const edgeIsFree = () => !threads.isThread(entry) && chat.state.sheet === null && !recorder.active() && !selPop.isOpen() && (document.getSelection?.()?.isCollapsed ?? true);
+  menu = navigation({ root, store, avatar: AVATAR_SRC, ctx, reduced, current: () => entry, show: visit, showThread, back, home: threads.home, fresh, notify, free: edgeIsFree, opened: refreshList, reread: refreshList, listChanged: redrawLines, say, holdPage: () => holdPage?.(), syncBack: () => syncBack?.() });
 
   holdPage = pageHold({
     sheet: () => (chat.state.sheet === null ? null : [...(layer.querySelector('.sheet')?.querySelectorAll('button, [tabindex="0"]') ?? [])].filter((node) => !node.disabled)),

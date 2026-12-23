@@ -435,7 +435,7 @@ p.note{position:absolute;z-index:6;left:0;right:0;bottom:100%;margin-inline:auto
 /* Scrim and sheet */
 .vp.ui.gate.blocked{--ground:var(--bg)}
 .composer[hidden]{display:none}
-.pb:not([hidden])~textarea{padding-inline:4px}
+.pb:not([hidden])+textarea{padding-inline:4px}
 .pb{position:relative;display:grid;place-items:center;flex:none;width:40px;height:40px;padding:0;border:0;border-radius:50%;background:none;color:var(--muted);cursor:pointer;transition:transform .12s ease-out}
 .pb[hidden]{display:none}
 .pb::after{content:"";position:absolute;inset:-2px}
@@ -493,16 +493,20 @@ p.note{position:absolute;z-index:6;left:0;right:0;bottom:100%;margin-inline:auto
 .photos>.photo{width:100%;aspect-ratio:1;border-radius:12px}
 .scrim{position:absolute;inset:0;z-index:4;background:rgba(0,0,0,.5)}
 .scrim.entering{animation:scrimIn .24s ease-out both}
-.scrim.leaving{animation:scrimOut .2s cubic-bezier(.2,.8,.2,1) both}
+.scrim.leaving{animation:scrimOut var(--sheet-ms,.2s) var(--sheet-ease,cubic-bezier(.2,.8,.2,1)) both}
 .sheet{position:absolute;left:0;right:0;bottom:0;z-index:5;padding:var(--s2) var(--pad) calc(var(--s4) + var(--safe));border-radius:24px 24px 0 0;background:var(--bg);box-shadow:0 -1px 0 var(--line);font-family:var(--sans);max-height:90%;display:flex;flex-direction:column;overflow:hidden}
 .sheet.entering{animation:sheetIn .28s cubic-bezier(.2,.8,.2,1) both}
-.sheet.leaving{animation:sheetOut .2s cubic-bezier(.2,.8,.2,1) both}
+.sheet.leaving{animation:sheetOut var(--sheet-ms,.2s) var(--sheet-ease,cubic-bezier(.2,.8,.2,1)) both}
 @keyframes scrimIn{from{opacity:var(--scrim-from,0)}to{opacity:1}}
 @keyframes scrimOut{from{opacity:var(--scrim-from,1)}to{opacity:0}}
 @keyframes sheetIn{from{transform:var(--sheet-from,translateY(100%))}to{transform:translateY(0)}}
+@keyframes sheetSeen{from{opacity:var(--sheet-seen,0)}to{opacity:1}}
+@keyframes sheetGone{from{opacity:var(--sheet-seen,1)}to{opacity:0}}
 @keyframes sheetOut{from{transform:var(--sheet-from,translateY(0))}to{transform:translateY(100%)}}
 @container vp (min-width:480px){.sheet{left:calc((100cqw - 480px) / 2);right:calc((100cqw - 480px) / 2)}}
 .grab{display:block;flex:none;width:36px;height:4px;margin:0 auto var(--s2);border-radius:2px;background:color-mix(in srgb,var(--text) 25%,var(--bg))}
+/* A finger on the handle or the head pulls the sheet down; the list below keeps its scroll. */
+.grab,.sh-h{touch-action:none}
 .sh-h{flex:none;display:flex;align-items:flex-start;justify-content:space-between;gap:var(--s3);margin-bottom:var(--s3)}
 .sh-tt{min-width:0}
 .sh-tt h2{font:600 20px/26px var(--sans)}
@@ -545,6 +549,8 @@ p.note{position:absolute;z-index:6;left:0;right:0;bottom:100%;margin-inline:auto
 .drawer{position:absolute;top:0;bottom:0;left:0;z-index:5;width:min(312px,86%);display:flex;flex-direction:column;overflow:hidden;padding:var(--s3) var(--s3) var(--safe);background:var(--ground);box-shadow:0 0 32px rgba(0,0,0,.35);font-family:var(--sans)}
 /* A sideways finger closes the menu; up and down stays with the browser. */
 .drawer,.dlist,.navscrim{touch-action:pan-y}
+/* So one from the left edge can pull it in. */
+.msgs,.hdr{touch-action:pan-y pinch-zoom}
 /* What a row of the menu wears under a mouse, under a press and as the chat on screen; the main chat rests on a card */
 .drawer{--hover:color-mix(in srgb,var(--text) 6%,var(--ground));--press:color-mix(in srgb,var(--text) 12%,var(--ground));--mark:color-mix(in srgb,var(--accent) 16%,var(--ground));--mark-press:color-mix(in srgb,var(--accent) 24%,var(--ground));--main-hover:color-mix(in srgb,var(--text) 11%,var(--ground));--main-press:color-mix(in srgb,var(--text) 17%,var(--ground))}
 html[data-scheme="dark"] .drawer{--hover:color-mix(in srgb,var(--text) 11%,var(--ground));--press:color-mix(in srgb,var(--text) 18%,var(--ground));--mark:color-mix(in srgb,var(--accent) 24%,var(--ground));--mark-press:color-mix(in srgb,var(--accent) 32%,var(--ground));--main-hover:color-mix(in srgb,var(--text) 19%,var(--ground));--main-press:color-mix(in srgb,var(--text) 25%,var(--ground))}
@@ -605,6 +611,7 @@ html[data-scheme="dark"] .drawer{--hover:color-mix(in srgb,var(--text) 11%,var(-
 .navpop{position:absolute;inset:0;z-index:7;pointer-events:none}
 .navpop>*{pointer-events:auto}
 .navpop .moremenu{right:auto;bottom:auto;width:204px}
+.navpop .moremenu.below{animation-name:popDown}
 .moremenu button.del,.moremenu button.del svg{color:var(--danger)}
 
 /* Undo after a delete: one place above the composer, stays until dismissed */
@@ -633,7 +640,7 @@ html[data-scheme="dark"] .drawer{--hover:color-mix(in srgb,var(--text) 11%,var(-
     .ai>.pick.auto{transform:none;transition:opacity .14s ease-out .25s,visibility 0s linear .39s}
     .ai:hover>.pick.auto,.ai:focus-within>.pick.auto{transition-delay:0s}
   }
-  .moremenu,.qpop,.rxp,.rxp.below{animation:popFade .12s linear both}
+  .moremenu,.navpop .moremenu.below,.qpop,.rxp,.rxp.below{animation:popFade .12s linear both}
   .rxp.leaving{animation:popFade .12s linear reverse both}
   .rxp.still{animation:none}
   .rx.pop{animation:msgFade .12s linear both}
@@ -655,9 +662,10 @@ html[data-scheme="dark"] .drawer{--hover:color-mix(in srgb,var(--text) 11%,var(-
   .ai.think .tw{transition:opacity .12s linear;transform:none}
   .skl,.gr.sk .tile.g,.gr.sk .radio{animation:none}
   .skb{opacity:.5;animation:skIn .12s linear calc(.15s - var(--waited,0ms)) backwards}
-  .scrim.entering,.scrim.leaving,.sheet.entering,.sheet.leaving{animation:none}
-  .sheet.entering,.sheet.leaving{transform:none}
-  .scrim.entering,.scrim.leaving{opacity:1}
+  .scrim.entering{animation:scrimIn .12s linear both}
+  .scrim.leaving{animation:scrimOut .12s linear both}
+  .sheet.entering{animation:sheetSeen .12s linear both}
+  .sheet.leaving{animation:sheetGone .12s linear both}
   .pill textarea{transition:none}
   .popmenu,.pend.enter{animation:popFade .12s linear both}
   .popmenu.leaving{animation:popFade .12s linear reverse both}

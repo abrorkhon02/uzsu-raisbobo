@@ -15,6 +15,8 @@ const OUT_MS = 240;
 /** How far the view underneath gives way, as a share of the width, and how much it darkens. */
 const UNDER = 0.24;
 const SHADED = 'brightness(.6)';
+/** All that moves under reduced motion: one view fades off the other. */
+const CALM_MS = 120;
 const COUNT_MS = 140;
 const LINE_MS = 120;
 const RETRY_MS = 4000;
@@ -39,9 +41,9 @@ const skeleton = () => [
  * `current` is the entry on screen, `show` puts another one there, `redraw` draws the chat on screen again, `answer`
  * reads an answer page, `stateOf` gives the state of a chat and reads it if it was not, `build` mounts a tree. `avatar`
  * is Rais's picture, `heldBubble` draws the question a thread holds until its messages are read, `height` is
- * that of the list's content.
+ * that of the list's content and `shift` how far a row of it still is from its place.
  */
-export function threadViews({ root, msgs, stage, composer, store, avatar, ctx, build, reduced, current, show, redraw, heldBubble, height, answer, stateOf, say }) {
+export function threadViews({ root, msgs, stage, composer, store, avatar, ctx, build, reduced, current, show, redraw, heldBubble, height, shift, answer, stateOf, say }) {
   /** The thread whose loading was told, so that drawing its skeleton again says nothing. */
   let toldLoading = null;
   /** When that was. Its skeleton is made anew with every draw and goes on from there. */
@@ -93,6 +95,24 @@ export function threadViews({ root, msgs, stage, composer, store, avatar, ctx, b
     ghost.style.bottom = `${composer.offsetHeight}px`;
     return ghost;
   };
+  /** Holds a still copy of the view over the page; what this returns lets it fade off the one that has taken its place. */
+  const hold = () => {
+    const ghost = still(root.querySelector('.hdr'));
+    const top = msgs.scrollTop;
+    stop();
+    ghost.classList.add('over');
+    root.appendChild(ghost);
+    const list = ghost.querySelector('.msgs');
+    if (list !== null) list.scrollTop = top;
+    return () => {
+      const mine = { ghost, running: [ghost.animate([{ opacity: 1 }, { opacity: 0 }], { duration: CALM_MS, easing: 'linear', fill: 'forwards' })] };
+      run = mine;
+      void mine.running[0].finished.then(
+        () => run === mine && stop(),
+        () => {},
+      );
+    };
+  };
   /**
    * Runs `swap`, which puts the other view on screen, and moves from the one to the other: `into` a thread or back out
    * of it. A move taken over while another runs starts where that one stands.
@@ -101,9 +121,9 @@ export function threadViews({ root, msgs, stage, composer, store, avatar, ctx, b
     const header = root.querySelector('.hdr');
     if (typeof stage.animate !== 'function' || typeof stage.cloneNode !== 'function') return swap();
     if (reduced()) {
-      stop();
+      const fade = hold();
       const done = swap();
-      for (const node of [header, stage]) node.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 120, easing: 'linear' });
+      fade();
       return done;
     }
     const width = root.offsetWidth;
@@ -396,7 +416,7 @@ export function threadViews({ root, msgs, stage, composer, store, avatar, ctx, b
     // While the answer is read, and once the thread is removed, the way back stands alone in the middle; without a heading
     // it stands where it does over a title.
     const bare = msgs.querySelector('.skb') !== null || current().chat.state.phase === 'removed';
-    header.classList.toggle('titled', thread && (heading === null ? !bare : heading.getBoundingClientRect().bottom < header.getBoundingClientRect().bottom));
+    header.classList.toggle('titled', thread && (heading === null ? !bare : heading.getBoundingClientRect().bottom - shift(heading.parentElement) < header.getBoundingClientRect().bottom));
     header.classList.toggle('scrolled', thread && msgs.scrollTop > 2);
   };
 
@@ -454,5 +474,5 @@ export function threadViews({ root, msgs, stage, composer, store, avatar, ctx, b
     return true;
   };
 
-  return { of, home, open, openAnswer, openFrom, back, paint, place, lines, head, words, textIn, isThread, awaits, recheck };
+  return { of, home, hold, open, openAnswer, openFrom, back, paint, place, lines, head, words, textIn, isThread, awaits, recheck };
 }

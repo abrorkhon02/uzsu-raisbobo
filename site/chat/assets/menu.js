@@ -4,18 +4,22 @@
 import { icon } from './common.js?v=4c3843422647';
 import { isUsed, titleFor, whenLabel } from './conversations.js?v=cd3878f4aae6';
 import { mount } from './markdown.js?v=8bae4ea4b20c';
-import { appear, CURVE as OUT, farewell, wayOut } from './motion.js?v=3a2580461b6a';
+import { appear, CURVE as OUT, farewell, fingerSpeed, FLICK_PX_PER_MS, SWIPE_SLOP_PX, wayOut } from './motion.js?v=3a2580461b6a';
 
 const SEARCH_ABOVE = 8;
 const NAME_MS = 140;
 const HEAD_MS = 120;
 const HOLD_MS = 450;
 const HOLD_SLACK_PX = 8;
-const SWIPE_SLOP_PX = 8;
-const FLICK_PX_PER_MS = 0.4;
+/** How near the left edge a finger starts that pulls the menu in. */
+const EDGE_PX = 24;
+/** What takes a finger at the edge itself: the field, and what scrolls sideways. */
+const OWN_FINGER = '.composer, pre, .tbl, .sugs, input';
 /** Where the drawer and its scrim come from when the menu opens. */
 const AWAY = { drawer: { transform: 'translateX(-100%)', opacity: 1 }, scrim: { opacity: 0 } };
 const IN = 'cubic-bezier(.4,0,1,1)';
+/** The width of the drawer on all but the narrowest phones. */
+const DRAWER_PX = 312;
 export const DELETE_FAILED = 'Couldn’t delete. Try again.';
 /** How long a delete can be undone. */
 const UNDO_MS = 6000;
@@ -34,9 +38,9 @@ const glyph = (name, size, width) => mount(document, icon(name, size, width));
 /**
  * `current` is the entry on screen, `show` and `showThread` put another one there, `back` leaves the thread on screen
  * for the view `home` names, `fresh` opens an empty chat and `notify` writes a passing line above the composer.
- * `avatar` is Rais's picture.
+ * `avatar` is Rais's picture. `free` says whether a finger at the edge may pull the menu in.
  */
-export function navigation({ root, store, avatar, ctx, reduced, current, show, showThread, back, home, fresh, notify, opened, reread, listChanged, say, holdPage, syncBack }) {
+export function navigation({ root, store, avatar, ctx, reduced, current, show, showThread, back, home, fresh, notify, free, opened, reread, listChanged, say, holdPage, syncBack }) {
   const byId = (id) => document.getElementById(id);
   const parts = { menubtn: byId('menubtn'), who: byId('who'), chattl: byId('chattl'), newchat: byId('newchat'), thdots: byId('thdots'), renok: byId('renok'), scrim: byId('navscrim'), drawer: byId('drawer'), popslot: byId('navpop'), toastslot: byId('toastw'), composer: byId('composer'), text: byId('text') };
   if (Object.values(parts).includes(null)) return null;
@@ -339,6 +343,7 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
     // The title's menu hangs from its middle; a row's, and a thread's, from the right edge of its button.
     const middle = pop.where === 'title' && pop.entry.kind !== 'thread';
     const left = middle ? box.left - frame.left + box.width / 2 - menu.offsetWidth / 2 : Math.max(8, Math.min(root.offsetWidth - menu.offsetWidth - 8, right - menu.offsetWidth));
+    menu.classList.toggle('below', !up);
     menu.style.left = `${left}px`;
     menu.style.top = `${up ? box.top - frame.top - menu.offsetHeight - 6 : box.bottom - frame.top + 6}px`;
     menu.style.transformOrigin = `${middle ? '50%' : `${Math.round(right - left - 20)}px`} ${up ? '100%' : '0'}`;
@@ -384,17 +389,34 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
     }
   };
 
-  const openMenu = () => {
-    if (open) return;
-    open = true;
+  /** Puts the drawer and its scrim on the page, on their way in or under a finger. */
+  const unveil = () => {
     turn += 1;
-    const from = drawer.hidden ? AWAY : stands();
     query = '';
     printedList = '';
     hadRows = false;
     scrim.hidden = false;
     drawer.hidden = false;
     reach(true);
+  };
+  /** Takes them off again; `speed` is that of the finger that let go, in px per ms. */
+  const withdraw = async (speed) => {
+    const mine = (turn += 1);
+    const from = stands();
+    const { duration, easing } = wayOut(drawer.getBoundingClientRect().right - root.getBoundingClientRect().left, speed);
+    settle();
+    await Promise.all([leave(drawer, [from.drawer, { transform: 'translateX(-100%)', opacity: reduced() ? 0 : 1 }], duration, easing), leave(scrim, [from.scrim, { opacity: 0 }], duration, easing)]);
+    if (mine !== turn) return;
+    drawer.hidden = true;
+    scrim.hidden = true;
+    settle();
+  };
+
+  const openMenu = () => {
+    if (open) return;
+    open = true;
+    const from = drawer.hidden ? AWAY : stands();
+    unveil();
     menubtn.setAttribute('aria-expanded', 'true');
     draw();
     rise(from);
@@ -407,7 +429,6 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
   const closeMenu = async (refocus = true, speed = 0) => {
     if (!open) return;
     open = false;
-    const mine = (turn += 1);
     pop = null;
     popslot.replaceChildren();
     if (renaming?.where === 'menu') renaming = null;
@@ -416,14 +437,7 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
     draw();
     if (refocus) focus(menubtn);
     syncBack();
-    const from = stands();
-    const { duration, easing } = wayOut(drawer.getBoundingClientRect().right - root.getBoundingClientRect().left, speed);
-    settle();
-    await Promise.all([leave(drawer, [from.drawer, { transform: 'translateX(-100%)', opacity: reduced() ? 0 : 1 }], duration, easing), leave(scrim, [from.scrim, { opacity: 0 }], duration, easing)]);
-    if (mine !== turn) return;
-    drawer.hidden = true;
-    scrim.hidden = true;
-    settle();
+    await withdraw(speed);
   };
 
   /** The rename field of a row stays in view, also when the phone keyboard takes half the window. */
@@ -743,20 +757,21 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
     if (pop === null) hold(button);
   });
 
-  /** A finger on the drawer or the scrim that may be swiping the menu away. */
+  /** A finger that may be swiping the menu away, from the drawer or the scrim, or pulling it in from the edge. */
   let swipe = null;
   let swiped = false;
   const follow = (by) => {
     drawer.style.transform = `translateX(${by}px)`;
-    scrim.style.opacity = String(Math.max(0, 1 + by / (drawer.offsetWidth || 312)));
+    scrim.style.opacity = String(Math.max(0, 1 + by / (drawer.offsetWidth || DRAWER_PX)));
   };
   root.addEventListener('pointerdown', (event) => {
     swipe = null;
     swiped = false;
     const origin = event.target instanceof Element ? event.target : null;
-    if (!open || event.pointerType === 'mouse' || event.isPrimary === false || origin === null) return;
-    if (origin.closest('.drawer, .navscrim') === null || origin.closest('input') !== null) return;
-    swipe = { x: event.clientX, y: event.clientY, from: 0, by: 0, moving: false, trail: [{ x: event.clientX, at: event.timeStamp }] };
+    if (event.pointerType === 'mouse' || event.isPrimary === false || origin === null) return;
+    const pulls = !open && event.clientX - root.getBoundingClientRect().left <= EDGE_PX && origin.closest(OWN_FINGER) === null && free();
+    if (!pulls && (!open || origin.closest('.drawer, .navscrim') === null || origin.closest('input') !== null)) return;
+    swipe = { pulls, x: event.clientX, y: event.clientY, from: 0, by: 0, moving: false, trail: [{ pos: event.clientX, at: event.timeStamp }] };
   });
   root.addEventListener('pointermove', (event) => {
     if (swipe === null) return;
@@ -765,28 +780,41 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
       const dy = Math.abs(event.clientY - swipe.y);
       if (Math.max(Math.abs(dx), dy) <= SWIPE_SLOP_PX) return;
       // Up and down is the list's own scroll, and a row held long enough has its popover.
-      if (held || dx >= 0 || dy >= -dx) {
+      const along = swipe.pulls ? dx : -dx;
+      if (held || along <= 0 || dy >= along || (swipe.pulls && !free())) {
         swipe = null;
         return;
       }
       swipe.moving = swiped = true;
       closePop();
-      // An opening still under way is taken over where it stands.
-      swipe.from = drawer.getBoundingClientRect().left - root.getBoundingClientRect().left;
+      const away = drawer.hidden;
+      if (swipe.pulls && !reduced()) {
+        unveil();
+        draw();
+      }
+      // A move still under way is taken over where it stands.
+      swipe.from = away ? -(drawer.offsetWidth || DRAWER_PX) : drawer.getBoundingClientRect().left - root.getBoundingClientRect().left;
       if (!reduced()) settle();
     }
     swipe.by = Math.min(0, swipe.from + dx);
-    swipe.trail.push({ x: event.clientX, at: event.timeStamp });
+    swipe.trail.push({ pos: event.clientX, at: event.timeStamp });
     if (!reduced()) follow(swipe.by);
   });
   const letGo = (event) => {
     const was = swipe;
     swipe = null;
-    if (was === null || !was.moving || !open) return;
-    const recent = was.trail.find((point) => event.timeStamp - point.at <= 100);
-    const speed = recent === undefined || event.timeStamp === recent.at ? 0 : (recent.x - event.clientX) / (event.timeStamp - recent.at);
-    const far = -was.by > (drawer.offsetWidth || 312) / 3;
-    if (event.type === 'pointerup' && (far || speed > FLICK_PX_PER_MS)) void closeMenu(true, speed);
+    if (was === null || !was.moving || open === was.pulls) return;
+    const speed = fingerSpeed(was.trail, event.clientX, event.timeStamp);
+    const width = drawer.offsetWidth || DRAWER_PX;
+    const lifted = event.type === 'pointerup';
+    if (was.pulls) {
+      const far = was.by + width > width / 3 && speed > -FLICK_PX_PER_MS;
+      if (lifted && (far || speed > FLICK_PX_PER_MS)) openMenu();
+      else if (!reduced()) void withdraw(-speed);
+      return;
+    }
+    const far = -was.by > width / 3;
+    if (lifted && (far || -speed > FLICK_PX_PER_MS)) void closeMenu(true, -speed);
     else if (!reduced()) rise(stands());
   };
   for (const type of ['pointerup', 'pointercancel']) root.addEventListener(type, letGo);
@@ -856,6 +884,7 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
   if (typeof globalThis.ResizeObserver === 'function') {
     new globalThis.ResizeObserver(seatToast).observe(composer);
     new globalThis.ResizeObserver(keepInView).observe(drawer);
+    new globalThis.ResizeObserver(placePop).observe(root);
   }
 
   return {

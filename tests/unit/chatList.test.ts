@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { submitFollowUp } from '../../site/answer-page/page.js';
 import { FakeElement, fire } from '../helpers/fakeDom';
 import { flush, openPage, type Page, type Reply } from '../helpers/miniApp';
@@ -30,6 +30,7 @@ const topOf = (node: FakeElement): number => {
 interface Move {
   node: FakeElement;
   frames: Array<Record<string, unknown>>;
+  timing: { duration: number };
   running: boolean;
   run: { onfinish: (() => void) | null };
 }
@@ -62,9 +63,9 @@ function addLayout(): void {
     const top = topOf(row) - list.scrollTop;
     return { top, left: 0, right: 0, bottom: top + heightOf(row), width: 0, height: heightOf(row) };
   };
-  const animate = function (this: FakeElement, frames: Move['frames']) {
+  const animate = function (this: FakeElement, frames: Move['frames'], timing: Move['timing']) {
     const run = { effect: { getComputedTiming: () => ({ progress: 0 }) }, onfinish: null, finished: Promise.resolve(), cancel: () => void (move.running = false) };
-    const move: Move = { node: this, frames, running: true, run };
+    const move: Move = { node: this, frames, timing, running: true, run };
     moves.push(move);
     return run;
   };
@@ -418,6 +419,34 @@ describe('the message list: its movement', () => {
     expect(texts(page).slice(0, -1)).toEqual(['Is it free?', 'Yes.', 'Until when?']);
     const row = asked(page, 'Until when?').parentElement;
     expect(slides().filter(({ node }) => node === row).map(startOf)).toEqual([-40]);
+  });
+
+  it('glides from the top of a long answer down to the first question asked under it', async () => {
+    const PAGE = 'p'.repeat(22);
+    HEIGHTS.ans = 1000;
+    onTestFinished(() => void (HEIGHTS.ans = 60));
+    const page = await openPage('index.html', {
+      layout,
+      serve: {
+        '/api/chat/changes': () => ok({ mark: 'm' }),
+        '/api/chat/history': () => ok({ rows: [q(1, 'The hall?'), { ...a(2, 'Booked.'), pageId: PAGE }], mark: 'm' }),
+        '/api/chat/conversations': () => ok({ conversations: [] }),
+        [`/api/answers/${PAGE}`]: () => ok({ question: 'The hall?', createdAt: at(2), removeAt: at(50), markdown: 'Booked.' }),
+        '/api/chat/send': () => new Promise(() => undefined),
+      },
+    });
+    page.byId('msgs').clientHeight = VIEW;
+    await page.click(page.find('.open', page.byId('msgs')));
+    moves = [];
+
+    await send(page, 'Until when?');
+
+    // The question, its time and the thinking bubble add 220 px under the 1000 of the answer, in a view of 300.
+    const answer = page.find('.ans', page.byId('msgs'));
+    expect(page.byId('msgs').scrollTop).toBe(920);
+    const row = asked(page, 'Until when?').parentElement;
+    const cameBy = (one: unknown) => slides().filter(({ node }) => node === one).map((move) => [startOf(move), move.timing.duration]);
+    expect([cameBy(answer), cameBy(page.find('.ts', page.byId('msgs'))), cameBy(row)]).toEqual([[[920, 320]], [[920, 320]], [[920, 320]]]);
   });
 
   it('moves no row under reduced motion', async () => {

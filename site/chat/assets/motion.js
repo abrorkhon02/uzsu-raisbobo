@@ -4,6 +4,8 @@
 export const CURVE = 'cubic-bezier(.2,.8,.2,1)';
 const GLIDE_MS = 240;
 const SEND_MS = 280;
+/** A change that takes the reader further than one view, as from the top of a long answer to the question under it. */
+const FAR_MS = 320;
 const GONE_MS = 100;
 const CALM_MS = 120;
 const THINK = { delay: 120, duration: 200 };
@@ -67,6 +69,16 @@ export function wayOut(distance, speed = 0, ms = 200) {
   if (speed <= 0 || distance <= 0) return { duration: ms, easing: CURVE };
   const duration = Math.max(80, Math.min(ms, (5 * distance) / speed));
   return { duration, easing: `cubic-bezier(.2,${Math.min(1, (0.2 * speed * duration) / distance).toFixed(3)},.2,1)` };
+}
+
+/** A drag that ends faster than this, in px per ms, is a flick. */
+export const FLICK_PX_PER_MS = 0.4;
+/** How far a finger goes before it counts as a drag. */
+export const SWIPE_SLOP_PX = 8;
+/** The speed a finger has at `now`, in px per ms along the way it went; `trail` holds where it was as { pos, at }. */
+export function fingerSpeed(trail, pos, now) {
+  const recent = trail.find((point) => now - point.at <= 100);
+  return recent === undefined || now === recent.at ? 0 : (pos - recent.pos) / (now - recent.at);
 }
 
 /** `msgs` is the list in `stage`; a question sent from here starts at `field`. */
@@ -152,6 +164,14 @@ export function listMotion({ msgs, stage, field, reduced }) {
     const room = msgs.clientHeight;
     const seen = ({ top, height }) => top < room && top + height > 0;
     const thought = [...before.values()].find(({ node }) => node.classList.contains('think') && node.parentNode === null);
+    // A row taller than the view that stays in it fills the way however far that is, and takes its neighbours along.
+    const long = [...after].find(([row, now]) => {
+      const was = before.get(row);
+      return was !== undefined && seen(was) && seen(now) && Math.abs(was.top - now.top) > room;
+    });
+    /** How far the list comes from as one, null for a change within the view. */
+    const far = long === undefined ? null : before.get(long[0]).top + before.get(long[0]).y - long[1].top;
+    const reach = far === null ? room : Infinity;
     const shifts = new Map();
     const lines = [];
     const news = [];
@@ -164,7 +184,7 @@ export function listMotion({ msgs, stage, field, reduced }) {
         // One that keeps its place keeps the move it is in.
         if (calm || (was.top === now.top && was.node === now.node)) continue;
         const y = was.top + was.y - now.top;
-        if ((seen(was) || seen(now)) && Math.abs(y) >= 1 && Math.abs(y) <= room) start(row, now.node, { y, scale: was.scale }, { duration: GLIDE_MS });
+        if ((seen(was) || seen(now)) && Math.abs(y) >= 1 && Math.abs(y) <= reach) start(row, now.node, { y, scale: was.scale }, { duration: far === null ? GLIDE_MS : FAR_MS });
         else {
           moves.get(row)?.run.cancel();
           moves.delete(row);
@@ -180,6 +200,9 @@ export function listMotion({ msgs, stage, field, reduced }) {
           start(row, node, { y: 8, scale: 0.96 }, THINK);
           fade(node, THINK);
         }
+      } else if (node.classList.contains('ts')) {
+        // The time over a question from far down comes up with it, not across the text on its way.
+        if (!calm && far !== null) start(row, node, { y: far }, { duration: FAR_MS });
       } else if (node.classList.contains('acts')) fade(node, { duration: calm ? CALM_MS : 160 });
       else if (row.classList.contains('enter') && row.classList.contains('ai')) {
         answer = now;
@@ -187,7 +210,8 @@ export function listMotion({ msgs, stage, field, reduced }) {
         const y = thought === undefined ? 0 : thought.top + thought.y - now.top;
         if (!calm && Math.abs(y) >= 1 && Math.abs(y) <= room) start(row, node, { y }, { duration: GLIDE_MS });
       } else if (!calm && row.classList.contains('enter') && row.classList.contains('me')) {
-        if (from !== undefined) start(row, node, { y: from - now.top }, { duration: GLIDE_MS });
+        if (far !== null) start(row, node, { y: far }, { duration: FAR_MS });
+        else if (from !== undefined) start(row, node, { y: from - now.top }, { duration: GLIDE_MS });
         else {
           const y = sent ? field.getBoundingClientRect().bottom - msgs.getBoundingClientRect().top - now.top - now.height : 12;
           start(row, node, sent ? { y, scale: 0.96 } : { y }, { duration: sent ? SEND_MS : GLIDE_MS });
