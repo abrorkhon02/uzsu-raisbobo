@@ -3,7 +3,7 @@
 // answer and the motion between the two views. chat.js holds the conversations; nothing of an answer is stored.
 
 import { centered, el, icon } from './common.js?v=4c3843422647';
-import { cutTitle } from './conversations.js?v=02e45434b19e';
+import { cutTitle } from './conversations.js?v=8fc3613aa117';
 import { byAge } from './sync.js?v=2279a2694695';
 import { cards, sourceRow } from './markdown.js?v=8bae4ea4b20c';
 import { answerText } from './quote.js?v=7e59770dc57b';
@@ -135,16 +135,22 @@ export function threadViews({ root, msgs, stage, composer, store, avatar, ctx, b
 
   // The ways in and back.
 
-  /** Shows the thread `entry`, coming from `from`, at the top of its answer or at its end. */
-  const open = (entry, { from, at }) => {
+  /** Puts the other view on screen with no move of its own. */
+  const cut = (swap) => {
+    stop();
+    return swap();
+  };
+
+  /** Shows the thread `entry`, coming from `from`, at the top of its answer or at its end; `still` without a slide. */
+  const open = (entry, { from, at, still: unmoved = false }) => {
     const here = current();
     if (entry === here) return Promise.resolve();
     entry.from = from;
     entry.place = at;
     const reopen = entry.source?.state === 'failed';
     if (reopen) delete entry.source;
-    const swap = () => show(entry, { exact: true, quiet: !isThread(here) });
-    return isThread(here) ? swap() : move(true, swap);
+    const swap = () => show(entry, { exact: true, quiet: unmoved || !isThread(here) });
+    return unmoved ? cut(swap) : isThread(here) ? swap() : move(true, swap);
   };
 
   /** An answer without a page, as a thread not stored yet shows it: from its row, under the question it answered. */
@@ -184,12 +190,13 @@ export function threadViews({ root, msgs, stage, composer, store, avatar, ctx, b
   };
 
   /** Back to where the thread on screen was opened from, to the place the reader left there. */
-  const back = () => {
+  const back = ({ still: unmoved = false } = {}) => {
     const left = current();
     if (!isThread(left)) return Promise.resolve();
     const dest = home(left);
     const hadLine = dest.lines?.has(left.messageId) === true;
-    const done = move(false, () => show(dest, { quiet: true }));
+    const swap = () => show(dest, { quiet: true });
+    const done = unmoved ? cut(swap) : move(false, swap);
     const line = [...msgs.querySelectorAll('.tline')].find((node) => node.dataset.id === String(left.messageId));
     const link = [...msgs.querySelectorAll('.ai[data-id]')].find((node) => node.dataset.id === String(left.messageId))?.querySelector('.open');
     (line ?? link ?? document.getElementById('menubtn'))?.focus({ preventScroll: true });

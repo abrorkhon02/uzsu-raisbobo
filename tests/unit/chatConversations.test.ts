@@ -635,6 +635,54 @@ describe('the main chat beside the others', () => {
   });
 });
 
+describe('the post sheet in motion', () => {
+  const layer = (page: Page) => page.byId('layer');
+  const openSheet = async (page: Page) => {
+    await page.click(page.find('[data-action="more"]', page.byId('msgs')));
+    await page.click(page.find('[data-action="post-open"]', page.byId('msgs')));
+  };
+  const standing = (page: Page, transform: string, opacity: string) => {
+    const at = new Map([
+      [layer(page).querySelector('.sheet')!, { transform, opacity: '1' }],
+      [layer(page).querySelector('.scrim')!, { transform: 'none', opacity }],
+    ]);
+    vi.stubGlobal('getComputedStyle', (element: FakeElement) => at.get(element) ?? { maxHeight: '144px' });
+  };
+  const from = (page: Page) => ['--sheet-from', '--scrim-from'].map((name) => layer(page).style.getPropertyValue(name));
+
+  it('closes from where it stands, out of reach at once, when it is closed as it opens', async () => {
+    const page = await open(world());
+    await openSheet(page);
+    standing(page, 'matrix(1, 0, 0, 1, 0, 90)', '0.4');
+    await press(page, 'Escape');
+
+    expect(from(page)).toEqual(['matrix(1, 0, 0, 1, 0, 90)', '0.4']);
+    expect(layer(page).children.map((node) => [node.classList.contains('leaving'), node.inert])).toEqual([[true, true], [true, true]]);
+  });
+
+  it('opens again from where it stands when it was still closing', async () => {
+    const page = await open(world());
+    await openSheet(page);
+    await press(page, 'Escape');
+    standing(page, 'matrix(1, 0, 0, 1, 0, 120)', '0.3');
+    await openSheet(page);
+
+    expect(from(page)).toEqual(['matrix(1, 0, 0, 1, 0, 120)', '0.3']);
+    expect(layer(page).children.map((node) => node.classList.contains('entering'))).toEqual([true, true]);
+  });
+
+  it('opens from below once the last one is gone', async () => {
+    const page = await open(world());
+    await openSheet(page);
+    standing(page, 'matrix(1, 0, 0, 1, 0, 90)', '0.4');
+    await press(page, 'Escape');
+    await vi.advanceTimersByTimeAsync(200);
+    await openSheet(page);
+
+    expect(from(page)).toEqual(['', '']);
+  });
+});
+
 describe('what the browser keeps', () => {
   it('writes no title or message of a conversation into its storage', async () => {
     const server = world([chatOf('c1', 'Budget', '2026-03-10T09:00:00.000Z')], { c1: [row(3, 'user', 'What is the budget?')] });
@@ -789,14 +837,58 @@ describe('the drawer in motion', () => {
     expect(menuOpen(page)).toBe(false);
   });
 
-  it('fades from one chat to another on the curve of the design', async () => {
+  it('shows the chosen chat and marks its row in the frame of the tap, while the menu still closes', async () => {
+    const moves = animations();
+    const page = await open(budget());
+    await goTo(page, 'Budget');
+    for (const move of moves) if (move.state === 'running') await move.finish();
+    await openMenu(page);
+    const before = moves.length;
+
+    fire(page.find('[data-nav="main"]', drawer(page)), 'click', { detail: 1 });
+
+    expect(page.byId('msgs').textContent).toContain('Your line manager approves it.');
+    expect(page.find('[data-nav="main"]', drawer(page)).getAttribute('aria-current')).toBe('page');
+    expect(inRow(page, 'Budget').getAttribute('aria-current')).toBeNull();
+    expect(drawer(page).hidden).toBe(false);
+    expect(moves.slice(before).filter((move) => move.node === page.byId('msgs'))).toEqual([]);
+    await flush();
+  });
+
+  it('shows a thread chosen in the menu without a slide of its own', async () => {
+    const moves = animations();
+    const page = await open(world([threadOf('t1', 'Friday', '2026-03-10T09:00:00.000Z')], { t1: [row(3, 'user', 'Is it free on Friday?')] }));
+    await openMenu(page);
+
+    fire(inRow(page, 'Friday'), 'click', { detail: 1 });
+
+    expect(page.byId('chattl').textContent).toContain('Friday');
+    expect(page.byId('root').querySelectorAll('.tghost')).toEqual([]);
+    expect(moves.filter((move) => move.node === page.byId('stage'))).toEqual([]);
+    await flush();
+  });
+
+  it('takes no tap and no focus while it closes, and does again once it is opened anew', async () => {
+    animations();
+    const page = await open(budget());
+    await openMenu(page);
+    await closeMenu(page);
+    expect([drawer(page).hidden, drawer(page).inert, page.byId('navscrim').inert]).toEqual([false, true, true]);
+
+    fire(page.byId('menubtn'), 'click');
+    expect([drawer(page).inert, page.byId('navscrim').inert]).toEqual([false, false]);
+    await flush();
+  });
+
+  it('closes on the curve of the design, its scrim with it', async () => {
     const moves = animations();
     const page = await open(budget());
     await openMenu(page);
-    await page.click(inRow(page, 'Budget'));
-    for (const move of moves) if (move.state === 'running') await move.finish();
+    await closeMenu(page);
 
-    expect(movesOf(moves, page.byId('msgs')).at(-1)!.options).toEqual({ duration: 160, easing: 'cubic-bezier(.2,.8,.2,1)' });
+    const last = (node: FakeElement) => movesOf(moves, node).at(-1)!.options;
+    expect(last(drawer(page))).toMatchObject({ duration: 200, easing: 'cubic-bezier(.2,.8,.2,1)' });
+    expect(last(page.byId('navscrim'))).toMatchObject({ duration: 200, easing: 'cubic-bezier(.2,.8,.2,1)' });
   });
 });
 
@@ -843,6 +935,18 @@ describe('swiping the menu away', () => {
     await finger(page, 'pointerup', 220, 50);
 
     expect(menuOpen(page)).toBe(false);
+  });
+
+  it('leaves after a flick as fast as the finger was', async () => {
+    const page = await opened();
+    const moves = animations();
+    vi.spyOn(drawer(page), 'getBoundingClientRect').mockReturnValue({ left: -40, right: 200, top: 0, bottom: 800, width: 240, height: 800 });
+    await finger(page, 'pointerdown', 260, 0);
+    await finger(page, 'pointermove', 220, 40);
+    await finger(page, 'pointerup', 220, 20);
+
+    // 40 px in 20 ms are 2 px per ms: over 200 px in 200 ms that is twice the average speed, a first slope of 2.
+    expect(movesOf(moves, drawer(page)).at(-1)!.options).toMatchObject({ duration: 200, easing: 'cubic-bezier(.2,0.400,.2,1)' });
   });
 
   it('leaves an upward drag to the list', async () => {
@@ -894,6 +998,50 @@ describe('the Undo toast', () => {
     const held = shownToast(page).length;
     fire(node!, off, { relatedTarget: null });
     await vi.advanceTimersByTimeAsync(1900);
+    const before = shownToast(page).length;
+    await vi.advanceTimersByTimeAsync(200);
+
+    expect([held, before, shownToast(page).length]).toEqual([1, 1, 0]);
+  });
+
+  /** Deletes Budget and then Venue, both from the menu; `between` runs before the second one. */
+  async function twice(between: (page: Page) => void = () => {}) {
+    const page = await open(budget());
+    await openMenu(page);
+    const remove = async (title: string) => {
+      await page.click(inRow(page, title, 'rowmenu'));
+      await page.click(page.find('[data-nav="delete"]', page.byId('navpop')));
+    };
+    await remove('Budget');
+    const [first] = toastNodes(page);
+    between(page);
+    await remove('Venue');
+    return { page, first: first! };
+  }
+
+  it('keeps its box for the next offer, whose Undo brings back the later chat only', async () => {
+    const { page, first } = await twice();
+    expect(toastNodes(page)).toEqual([first]);
+
+    await page.click(page.find('.undo', first));
+    expect(rowTitles(page)).toEqual(['Venue']);
+  });
+
+  it('fades the words of the next offer in once, not again with every draw', async () => {
+    const { page, first } = await twice();
+    const moves = animations();
+    await closeMenu(page);
+    await openMenu(page);
+
+    expect(movesOf(moves, page.find('span', first))).toEqual([]);
+  });
+
+  it('goes on waiting for a pointer that rests on it when the next offer takes it over', async () => {
+    const { page, first } = await twice((at) => void fire(toastNodes(at)[0]!, 'pointerenter'));
+    await vi.advanceTimersByTimeAsync(60_000);
+    const held = shownToast(page).length;
+    fire(first, 'pointerleave');
+    await vi.advanceTimersByTimeAsync(5900);
     const before = shownToast(page).length;
     await vi.advanceTimersByTimeAsync(200);
 

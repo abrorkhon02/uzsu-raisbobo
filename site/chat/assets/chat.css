@@ -492,14 +492,14 @@ p.note{position:absolute;z-index:6;left:0;right:0;bottom:100%;margin-inline:auto
 .photos>.photo{width:100%;aspect-ratio:1;border-radius:12px}
 .scrim{position:absolute;inset:0;z-index:4;background:rgba(0,0,0,.5)}
 .scrim.entering{animation:scrimIn .24s ease-out both}
-.scrim.leaving{animation:scrimOut .16s ease-in both}
+.scrim.leaving{animation:scrimOut .2s cubic-bezier(.2,.8,.2,1) both}
 .sheet{position:absolute;left:0;right:0;bottom:0;z-index:5;padding:var(--s2) var(--pad) calc(var(--s4) + var(--safe));border-radius:24px 24px 0 0;background:var(--bg);box-shadow:0 -1px 0 var(--line);font-family:var(--sans);max-height:90%;display:flex;flex-direction:column;overflow:hidden}
 .sheet.entering{animation:sheetIn .28s cubic-bezier(.2,.8,.2,1) both}
-.sheet.leaving{animation:sheetOut .2s cubic-bezier(.4,0,1,1) both}
-@keyframes scrimIn{from{opacity:0}to{opacity:1}}
-@keyframes scrimOut{from{opacity:1}to{opacity:0}}
-@keyframes sheetIn{from{transform:translateY(100%)}to{transform:translateY(0)}}
-@keyframes sheetOut{from{transform:translateY(0)}to{transform:translateY(100%)}}
+.sheet.leaving{animation:sheetOut .2s cubic-bezier(.2,.8,.2,1) both}
+@keyframes scrimIn{from{opacity:var(--scrim-from,0)}to{opacity:1}}
+@keyframes scrimOut{from{opacity:var(--scrim-from,1)}to{opacity:0}}
+@keyframes sheetIn{from{transform:var(--sheet-from,translateY(100%))}to{transform:translateY(0)}}
+@keyframes sheetOut{from{transform:var(--sheet-from,translateY(0))}to{transform:translateY(100%)}}
 @container vp (min-width:480px){.sheet{left:calc((100cqw - 480px) / 2);right:calc((100cqw - 480px) / 2)}}
 .grab{display:block;flex:none;width:36px;height:4px;margin:0 auto var(--s2);border-radius:2px;background:color-mix(in srgb,var(--text) 25%,var(--bg))}
 .sh-h{flex:none;display:flex;align-items:flex-start;justify-content:space-between;gap:var(--s3);margin-bottom:var(--s3)}
@@ -607,14 +607,13 @@ html[data-scheme="dark"] .drawer{--hover:color-mix(in srgb,var(--text) 11%,var(-
 
 /* Undo after a delete: one place above the composer, stays until dismissed */
 .toastw{position:absolute;left:0;right:0;z-index:6;display:flex;justify-content:center;padding:0 var(--s3);pointer-events:none}
-.toast{display:flex;align-items:center;justify-content:center;gap:4px;max-width:100%;min-height:48px;padding:2px 2px 2px 16px;border-radius:24px;background:var(--raise);box-shadow:0 0 0 1px var(--edge),0 6px 16px -8px rgba(0,0,0,.45);color:var(--text);font:500 15px/20px var(--sans);pointer-events:auto}
+.toast{position:relative;display:flex;align-items:center;justify-content:center;gap:4px;max-width:100%;min-height:48px;padding:2px 2px 2px 16px;border-radius:24px;background:var(--raise);box-shadow:0 0 0 1px var(--edge),0 6px 16px -8px rgba(0,0,0,.45);color:var(--text);font:500 15px/20px var(--sans);pointer-events:auto}
 .toast svg{flex:none;color:var(--accent)}
 .toast span{margin-right:8px;white-space:nowrap}
 .toast button{position:relative;flex:none;height:44px;border:0;border-radius:22px;background:none;cursor:pointer}
 .ui .toast .undo{padding:0 12px;color:var(--ink);font:600 15px/20px var(--sans)}
 .toast .tx2{display:grid;place-items:center;width:44px;padding:0;color:var(--muted)}
 .toast .tx2 svg{color:var(--muted)}
-#root.toasted .msgs{padding-bottom:64px}
 #root.toasted .dlist{padding-bottom:168px}
 
 @media (prefers-reduced-motion:reduce){

@@ -1,7 +1,7 @@
 // The movement of the message list. A change is applied at once, with its final scroll place; what stays in view then
 // travels there from where it was, by transform alone, so nothing is laid out again on the way.
 
-const CURVE = 'cubic-bezier(.2,.8,.2,1)';
+export const CURVE = 'cubic-bezier(.2,.8,.2,1)';
 const GLIDE_MS = 240;
 const SEND_MS = 280;
 const GONE_MS = 100;
@@ -53,6 +53,16 @@ export function farewell(node, { reduced, host = node.parentElement, to = 'trans
 /** Lets nodes that were added come in by a short fade, or a text that was exchanged. */
 export function appear(nodes, ms = CALM_MS) {
   for (const node of nodes) node.animate?.([{ opacity: 0 }, { opacity: 1 }], { duration: ms, easing: 'linear' });
+}
+
+/**
+ * The timing of what leaves over `distance` px. After a flick of `speed` px per ms it sets out as fast as the finger
+ * was; `ms` is the longest it takes.
+ */
+export function wayOut(distance, speed = 0, ms = 200) {
+  if (speed <= 0 || distance <= 0) return { duration: ms, easing: CURVE };
+  const duration = Math.max(80, Math.min(ms, (5 * distance) / speed));
+  return { duration, easing: `cubic-bezier(.2,${Math.min(1, (0.2 * speed * duration) / distance).toFixed(3)},.2,1)` };
 }
 
 /** `msgs` is the list in `stage`; a question sent from here starts at `field`. */

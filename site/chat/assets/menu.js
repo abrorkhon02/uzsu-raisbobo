@@ -2,8 +2,9 @@
 // a thread, and the one Undo after a delete. It draws what the store holds; showing a conversation is chat.js's work.
 
 import { icon } from './common.js?v=4c3843422647';
-import { isUsed, titleFor, whenLabel } from './conversations.js?v=02e45434b19e';
+import { isUsed, titleFor, whenLabel } from './conversations.js?v=8fc3613aa117';
 import { mount } from './markdown.js?v=8bae4ea4b20c';
+import { appear, CURVE as OUT, farewell, wayOut } from './motion.js?v=2f0ab1142e3d';
 
 const SEARCH_ABOVE = 8;
 const HOLD_MS = 450;
@@ -12,7 +13,6 @@ const SWIPE_SLOP_PX = 8;
 const FLICK_PX_PER_MS = 0.4;
 /** Where the drawer and its scrim come from when the menu opens. */
 const AWAY = { drawer: { transform: 'translateX(-100%)', opacity: 1 }, scrim: { opacity: 0 } };
-const OUT = 'cubic-bezier(.2,.8,.2,1)';
 const IN = 'cubic-bezier(.4,0,1,1)';
 export const DELETE_FAILED = 'Couldn’t delete. Try again.';
 /** How long a delete can be undone. */
@@ -328,6 +328,14 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
     syncBack();
   };
 
+  /** On its way out the menu takes no tap and no focus. */
+  const reach = (on) => {
+    for (const node of [drawer, scrim]) {
+      node.classList.toggle('leaving', !on);
+      node.inert = !on;
+    }
+  };
+
   const openMenu = () => {
     if (open) return;
     open = true;
@@ -338,6 +346,7 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
     hadRows = false;
     scrim.hidden = false;
     drawer.hidden = false;
+    reach(true);
     menubtn.setAttribute('aria-expanded', 'true');
     draw();
     rise(from);
@@ -346,7 +355,8 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
     opened();
   };
 
-  const closeMenu = async (refocus = true) => {
+  /** `speed` is that of the finger that flicked the menu away, in px per ms. */
+  const closeMenu = async (refocus = true, speed = 0) => {
     if (!open) return;
     open = false;
     const mine = (turn += 1);
@@ -354,12 +364,14 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
     popslot.replaceChildren();
     if (renaming?.where === 'menu') renaming = null;
     menubtn.setAttribute('aria-expanded', 'false');
+    reach(false);
     draw();
     if (refocus) focus(menubtn);
     syncBack();
     const from = stands();
+    const { duration, easing } = wayOut(drawer.getBoundingClientRect().right - root.getBoundingClientRect().left, speed);
     settle();
-    await Promise.all([leave(drawer, [from.drawer, { transform: 'translateX(-100%)', opacity: reduced() ? 0 : 1 }], 200), leave(scrim, [from.scrim, { opacity: 0 }], 160)]);
+    await Promise.all([leave(drawer, [from.drawer, { transform: 'translateX(-100%)', opacity: reduced() ? 0 : 1 }], duration, easing), leave(scrim, [from.scrim, { opacity: 0 }], duration, easing)]);
     if (mine !== turn) return;
     drawer.hidden = true;
     scrim.hidden = true;
@@ -428,7 +440,19 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
     root.classList.toggle('toasted', toast !== null);
     if (toast === null) return void retire(shown);
     seatToast();
-    if (shown?.toast === toast && !shown.classList.contains('leaving')) return;
+    const stays = shown !== null && !shown.classList.contains('leaving');
+    if (stays && shown.toast === toast) return;
+    if (toast.quiet !== true) say(toast.words);
+    // The next offer takes over the toast that stands: only the words change.
+    if (stays) {
+      const words = shown.querySelector('span');
+      const go = farewell(words, { reduced, host: shown, to: 'none' });
+      shown.toast = toast;
+      words.textContent = toast.words;
+      go();
+      appear([words]);
+      return;
+    }
     const node = make(
       'div',
       { class: 'toast' },
@@ -445,7 +469,6 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
       if (!node.contains(event.relatedTarget)) freeToast('focus');
     });
     toastslot.replaceChildren(node);
-    if (toast.quiet !== true) say(toast.words);
     void animate(node, [{ opacity: 0, transform: 'translateY(8px)' }, { opacity: 1, transform: 'none' }], 200);
   };
 
@@ -457,9 +480,10 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
     const over = toast;
     window.clearTimeout(toastTimer);
     toast = next;
-    toastHeld.clear();
+    // A pointer or the focus on the toast stays on it when the next offer takes it over.
+    if (over === null || next === null) toastHeld.clear();
     toastLeft = UNDO_MS;
-    if (next !== null) runToast();
+    if (next !== null && toastHeld.size === 0) runToast();
     if (over !== next) over?.commit?.(keepalive);
   };
 
@@ -576,7 +600,8 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
   function draw() {
     if (renaming !== null && renaming.entry.removed) renaming = null;
     drawTitle();
-    if (open) drawDrawer();
+    // A menu that is closing still shows what was chosen in it.
+    if (open || !drawer.hidden) drawDrawer();
     drawToast();
     syncBack();
     holdPage();
@@ -594,9 +619,10 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
 
   const choose = async (entry, keyboard) => {
     leaveForAnother();
-    await closeMenu(false);
+    void closeMenu(false);
     const same = entry === current();
-    const shown = same ? null : entry.kind === 'thread' ? showThread(entry) : show(entry);
+    // It is there under the scrim at once, so all that moves is the menu.
+    const shown = same ? null : (entry.kind === 'thread' ? showThread : show)(entry, { still: true });
     if (!keyboard) return same ? focus(menubtn) : undefined;
     focus(text);
     // A chat read for the first time takes no text until it is there.
@@ -712,7 +738,7 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
     const recent = was.trail.find((point) => event.timeStamp - point.at <= 100);
     const speed = recent === undefined || event.timeStamp === recent.at ? 0 : (recent.x - event.clientX) / (event.timeStamp - recent.at);
     const far = -was.by > (drawer.offsetWidth || 312) / 3;
-    if (event.type === 'pointerup' && (far || speed > FLICK_PX_PER_MS)) void closeMenu();
+    if (event.type === 'pointerup' && (far || speed > FLICK_PX_PER_MS)) void closeMenu(true, speed);
     else if (!reduced()) rise(stands());
   };
   for (const type of ['pointerup', 'pointercancel']) root.addEventListener(type, letGo);

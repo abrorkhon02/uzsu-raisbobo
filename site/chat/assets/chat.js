@@ -9,15 +9,15 @@ import { answerText, placeOf, quoteAt, quoteOf, quoting, replyBar, replying, sel
 import { DRAFT_KEY, MAX_MESSAGE_ID, MAX_QUOTE_CHARS, MAX_TEXT_CHARS, MIN_MESSAGE_ID, PAGE_ID, STARTED_KEY, sessionStore, takeFollowUp } from './handoff.js?v=3566f8853dde';
 import { bubbleFiles, fileRecord, goesAlong, HEIC, paintProgress, refusalLine, refusalOf, splitStored, uploadLine } from './files.js?v=54dca3ed000a';
 import { keyedList } from './list.js?v=48998ff98ced';
-import { appear, farewell, listMotion } from './motion.js?v=19bd3f6dabd3';
-import { longTexts } from './fold.js?v=10418b1ec0d4';
+import { appear, farewell, listMotion } from './motion.js?v=2f0ab1142e3d';
+import { longTexts } from './fold.js?v=874a6fcbe3cd';
 import { attachMenu, trayDrawing } from './attach.js?v=7c655e803d25';
-import { chatCalls, conversationStore } from './conversations.js?v=02e45434b19e';
-import { threadViews } from './thread.js?v=a9457854bb36';
-import { announcer, backSteps, pageHold } from './layers.js?v=0c31afa6e647';
-import { DELETE_FAILED, navigation } from './menu.js?v=940f7ee69633';
+import { chatCalls, conversationStore } from './conversations.js?v=8fc3613aa117';
+import { threadViews } from './thread.js?v=9e4d878e7d6d';
+import { announcer, backSteps, pageHold } from './layers.js?v=042c171b2880';
+import { DELETE_FAILED, navigation } from './menu.js?v=f123453b79f8';
 import { asksElsewhere, byAge, mergeRows, placeUnsent, printed, watchChanges } from './sync.js?v=2279a2694695';
-import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=1e57465c21c5';
+import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=6e205ef43a1e';
 
 export { DRAFT_KEY, FOLLOWUP_KEY, FROM_CHAT_KEY, MAX_QUOTE_CHARS, STARTED_KEY, markFromChat, takeFollowUp } from './handoff.js?v=3566f8853dde';
 export { icon } from './common.js?v=4c3843422647';
@@ -2430,16 +2430,27 @@ function boot() {
       node.style.animationDelay = '';
     }
   };
+  /** Holds where the sheet and its scrim stand now, for the move that takes over from there. */
+  const holdSheet = () => {
+    const sheet = layer.querySelector('.sheet');
+    const scrim = layer.querySelector('.scrim');
+    if (sheet === null || scrim === null) return;
+    const { transform } = globalThis.getComputedStyle(sheet);
+    const { opacity } = globalThis.getComputedStyle(scrim);
+    layer.style.setProperty('--sheet-from', transform);
+    layer.style.setProperty('--scrim-from', opacity);
+  };
   const isSheetNode = (node) => node instanceof globalThis.HTMLElement && (node.classList.contains('scrim') || node.classList.contains('sheet'));
   const mountSheet = (screen) => {
     const nodes = build(screen.sheet);
     const nowMs = globalThis.performance?.now?.() ?? Date.now();
     if (sheetLeaving) {
+      holdSheet();
       sheetLeaving = false;
       window.clearTimeout(sheetLeaveTimer);
       sheetLeaveTimer = 0;
       sheetOpen = false;
-    }
+    } else if (!sheetOpen) for (const name of ['--sheet-from', '--scrim-from']) layer.style.removeProperty(name);
     if (!sheetOpen) {
       sheetOpen = true;
       if (reduced()) {
@@ -2475,8 +2486,12 @@ function boot() {
       return;
     }
     sheetLeaving = true;
+    holdSheet();
     stopSheetEnter();
-    for (const node of layer.querySelectorAll('.scrim, .sheet')) node.classList.add('leaving');
+    for (const node of layer.querySelectorAll('.scrim, .sheet')) {
+      node.classList.add('leaving');
+      node.inert = true;
+    }
     window.clearTimeout(sheetLeaveTimer);
     sheetLeaveTimer = window.setTimeout(() => {
       sheetLeaveTimer = 0;
@@ -3245,9 +3260,9 @@ function boot() {
     const left = store.all().find((item) => item.kind === 'chat' && !item.removed && isBlank(item));
     void show(left ?? store.fresh(new Date().toISOString())).then(() => text.focus({ preventScroll: true }));
   };
-  const showThread = (item) => threads.open(item, { from: undefined, at: 'end' });
+  const showThread = (item, { still = false } = {}) => threads.open(item, { from: undefined, at: 'end', still });
   /** The chat a thread leads back to is gone back to; any other one is switched to. */
-  const visit = (next) => (threads.isThread(entry) && next === threads.home(entry) ? threads.back() : show(next));
+  const visit = (next, { still = false } = {}) => (threads.isThread(entry) && next === threads.home(entry) ? threads.back({ still }) : show(next, { quiet: still }));
   /** The one button back of a thread. */
   const back = () => {
     if (chat.state.sheet !== null) return chat.closeSheet();
@@ -3404,9 +3419,8 @@ function boot() {
     let box = { thread: false, size: '' };
     new globalThis.ResizeObserver(() => {
       msgs.firstElementChild?.style.removeProperty('margin-top');
-      // Into a thread and back only the room under the header changes, and the reader's place stays. A toast that
-      // comes with the way back takes room at the end, so a list at its end is kept there.
-      const now = { thread: msgs.classList.contains('inthread'), size: `${msgs.clientWidth}x${msgs.clientHeight} ${root.classList.contains('toasted')}` };
+      // Into a thread and back only the room under the header changes, and the reader's place stays.
+      const now = { thread: msgs.classList.contains('inthread'), size: `${msgs.clientWidth}x${msgs.clientHeight}` };
       const switched = now.thread !== box.thread && now.size === box.size;
       box = now;
       if (stuck && !switched) msgs.scrollTop = motion.height();

@@ -369,7 +369,7 @@ describe('a thread as a view in its chat', () => {
     expect(shown(page)).toEqual(['How many seats?', 'One hundred and twenty.']);
   });
 
-  it('keeps the end of the chat clear of the Undo offer after its thread is deleted from the thread', async () => {
+  it('leaves the chat where it stands when Undo comes up over it after its thread is deleted from the thread', async () => {
     const observers: Array<() => void> = [];
     vi.stubGlobal(
       'ResizeObserver',
@@ -389,12 +389,11 @@ describe('a thread as a view in its chat', () => {
     await page.click(page.byId('thdots'));
     await page.click(page.find('[data-nav="delete"]', page.byId('navpop')));
     await wait(400);
-    // The offer has added room under the last message, so the list stands that much above its end.
     msgs(page).scrollTop = 1436;
     resized();
 
     expect(toast(page)).toBe('Thread deleted');
-    expect(msgs(page).scrollTop).toBe(1500);
+    expect(msgs(page).scrollTop).toBe(1436);
   });
 
   it('asks a busy server again after 4 and then 8 seconds, with the answer alone until the messages come', async () => {
