@@ -246,7 +246,8 @@ export function voiceComposer({ nodes: { pill, mic, field, rec, time, wave, send
     mic.hidden = type === null || !open() || !empty();
     if (live === null) return;
     if (!open()) return cancel();
-    send.disabled = !ready();
+    // Nothing can be sent before the microphone runs.
+    send.disabled = recording === null || !ready();
   };
 
   /** Puts the composer back; a focus that was on the pill goes to the microphone, or to the field where that is hidden. */
@@ -284,7 +285,8 @@ export function voiceComposer({ nodes: { pill, mic, field, rec, time, wave, send
     swap.grow();
     fill();
     sync();
-    (send.disabled ? rec.querySelector('button') : send).focus({ preventScroll: true });
+    const drop = rec.querySelector('button');
+    drop.focus({ preventScroll: true });
     // The pill is on screen before the microphone is opened, which can hold the page up.
     await nextFrame();
     if (live !== ticket) return meter.close();
@@ -324,6 +326,9 @@ export function voiceComposer({ nodes: { pill, mic, field, rec, time, wave, send
     rec.classList.remove('starting');
     // A page hidden during the permission question has stopped the recording already.
     rec.classList.toggle('stopped', made.stopped());
+    sync();
+    // The focus moves on to send, unless it was taken elsewhere during the permission question.
+    if (!send.disabled && document.activeElement === drop) send.focus({ preventScroll: true });
     announce('Recording');
   };
 

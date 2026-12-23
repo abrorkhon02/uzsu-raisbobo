@@ -1190,13 +1190,14 @@ sign-in header.
 
 **Voice messages.** While the field is empty and no file waits, the composer
 shows a microphone, only where the browser records `audio/webm` with Opus,
-`audio/mp4` or `audio/ogg` with Opus. A tap asks for the microphone and puts a
-recording pill (cancel, clock, live level bars, send) in the composer's place. A
+`audio/mp4` or `audio/ogg` with Opus. A tap puts a recording pill (cancel,
+clock, live level bars, send) in the composer's place and, once that is on
+screen, asks for the microphone; send is disabled until the microphone runs. A
 refused, missing or failing microphone shows one line where refusals of files
 stand. Recording stops by itself at 295 seconds, when the page is hidden or left,
 when the system ends the track and when it keeps it muted for more than a second,
-and keeps what it has; stopping releases the microphone. Cancel, Escape and a
-send under one second drop the recording. From the tap on send until the
+and keeps what it has; stopping releases the microphone. Cancel and a send
+under one second drop the recording. From the tap on send until the
 recording is finished no other question starts, a typed one stays in the field,
 and an empty recording shows a line. The site is `site/chat/assets/voice.js`; the
 calls are under "Web chat" in "Voice messages".
@@ -1208,6 +1209,12 @@ the bubble goes, after `failed` it stays with Retry under the same client id. On
 `voice_gone` the page sends the recording again once. A stored voice message has
 no audio: its bubble says `Voice message`, shows its caption and the transcript,
 and copy takes the words. A forwarded recording stays plain text.
+
+The recording pill grows out of the microphone and fades when it goes, shrinking
+back when the recording is dropped. While a recording plays, its button shows
+pause and the progress moves every frame. With reduced motion the pill appears
+and goes at once, the live bars keep one still shape and the progress moves in
+whole bars with the player's own ticks.
 
 ## Cross-chat summaries
 

@@ -3,7 +3,7 @@
 // answer and the motion between the two views. chat.js holds the conversations; nothing of an answer is stored.
 
 import { centered, el, icon } from './common.js?v=4c3843422647';
-import { cutTitle } from './conversations.js?v=4135633faaa0';
+import { cutTitle } from './conversations.js?v=0093a28c709b';
 import { byAge } from './sync.js?v=614a4d6f7f8a';
 import { cards, sourceRow } from './markdown.js?v=8bae4ea4b20c';
 

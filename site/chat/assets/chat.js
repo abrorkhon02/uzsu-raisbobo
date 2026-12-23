@@ -11,12 +11,12 @@ import { keyedList } from './list.js?v=a593b608618c';
 import { listMotion } from './motion.js?v=3692245ce979';
 import { longTexts } from './fold.js?v=2e1d17eb7968';
 import { attachMenu, trayDrawing } from './attach.js?v=7c655e803d25';
-import { chatCalls, conversationStore } from './conversations.js?v=4135633faaa0';
-import { threadViews } from './thread.js?v=0beae435b5d8';
+import { chatCalls, conversationStore } from './conversations.js?v=0093a28c709b';
+import { threadViews } from './thread.js?v=5bb35aefb85c';
 import { announcer, backSteps, pageHold } from './layers.js?v=0c31afa6e647';
-import { DELETE_FAILED, navigation } from './menu.js?v=978fed53fa0e';
+import { DELETE_FAILED, navigation } from './menu.js?v=a4ee654f358c';
 import { asksElsewhere, byAge, mergeRows, printed, watchChanges } from './sync.js?v=614a4d6f7f8a';
-import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=097a5ca4396e';
+import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=6916f7570958';
 
 export { DRAFT_KEY, FOLLOWUP_KEY, FROM_CHAT_KEY, MAX_QUOTE_CHARS, STARTED_KEY, markFromChat, takeFollowUp } from './handoff.js?v=3732c1d73aec';
 export { icon } from './common.js?v=4c3843422647';

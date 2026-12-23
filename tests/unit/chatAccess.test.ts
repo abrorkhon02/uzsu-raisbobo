@@ -189,6 +189,8 @@ describe('a recording', () => {
   it('has Telegram ask before closing for as long as it runs', async () => {
     const page = await open();
     await page.click(page.byId('mic'));
+    // The microphone is asked for one frame after the tap.
+    await vi.waitFor(() => expect(page.confirmations).toEqual([true]));
     await press(page, 'Escape');
     const during = [...page.confirmations];
 
