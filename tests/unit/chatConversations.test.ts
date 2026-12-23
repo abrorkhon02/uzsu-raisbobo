@@ -1812,6 +1812,8 @@ function windowOf(width: number, height: number) {
 describe('the menu beside the chat on a wide window', () => {
   const budget = () => world([chatOf('c1', 'Budget', '2026-03-10T09:30:00.000Z')], { c1: [row(3, 'user', 'What is left?'), row(4, 'rais', 'Two hundred euros.')] });
   const toggle = (page: Page) => [page.byId('menubtn').getAttribute('aria-label'), page.byId('menubtn').getAttribute('aria-expanded')];
+  /** The parts of the page as Tab meets them. */
+  const order = (page: Page) => page.byId('root').children.map((node) => node.id).filter((id) => ['menubtn', 'newchat', 'drawer', 'pane'].includes(id));
 
   it('stands open from the start, with nothing on the page inert', async () => {
     windowOf(872, 600);
@@ -1821,6 +1823,7 @@ describe('the menu beside the chat on a wide window', () => {
     expect(toggle(page)).toEqual(['Hide menu', 'true']);
     expect(page.byId('navscrim').hidden).toBe(true);
     expect(['stage', 'composer', 'drawer'].map((id) => Boolean(page.byId(id).inert))).toEqual([false, false, false]);
+    expect(order(page)).toEqual(['menubtn', 'newchat', 'drawer', 'pane']);
   });
 
   it('stays open when a chat is chosen, and marks its row', async () => {
@@ -1847,6 +1850,23 @@ describe('the menu beside the chat on a wide window', () => {
     expect([menuOpen(second), ...toggle(second)]).toEqual([false, 'Show menu', 'false']);
   });
 
+  it('keeps the pop-up of selected words inside the chat, clear of the menu', async () => {
+    windowOf(872, 600);
+    const page = await open(budget());
+    await page.click(inRow(page, 'Budget'));
+    page.byId('msgs').getBoundingClientRect = () => ({ top: 0, bottom: 600, left: 312, right: 872, width: 560, height: 600 });
+    const node = page.byId('msgs').querySelector('.ai[data-id="4"] p')!.childNodes[0]!;
+    const select = async (words: string, right: number) => {
+      const range = { startContainer: node, endContainer: node, cloneRange: () => range, getBoundingClientRect: () => ({ top: 100, bottom: 120, left: right - 6, right }) };
+      Object.assign(page.doc, { getSelection: () => ({ rangeCount: 1, isCollapsed: false, toString: () => words, getRangeAt: () => range }) });
+      fire(page.doc.body, 'selectionchange');
+      await flush();
+      return page.byId('msgs').querySelector('.qpop')!.style.left;
+    };
+
+    expect([await select('Two', 318), await select('euros', 2000)]).toEqual(['320px', '864px']);
+  });
+
   it('closes when the window passes under 872 px of width or 600 px of height, and what is written stays', async () => {
     const screen = windowOf(872, 600);
     const page = await open(budget());
@@ -1855,6 +1875,7 @@ describe('the menu beside the chat on a wide window', () => {
     await screen.resize(871, 600);
     expect([menuOpen(page), ...toggle(page)]).toEqual([false, 'Open history', 'false']);
     expect(page.byId('text').value).toBe('Half a question');
+    expect(order(page)).toEqual(['pane', 'drawer']);
 
     await screen.resize(872, 600);
     expect(menuOpen(page)).toBe(true);

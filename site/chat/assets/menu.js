@@ -68,9 +68,10 @@ const glyph = (name, size, width) => mount(document, icon(name, size, width));
  * `current` is the entry on screen, `show` and `showThread` put another one there, `back` leaves the thread on screen
  * for the view `home` names, `fresh` opens an empty chat and `notify` writes a passing line above the composer.
  * `avatar` is Rais's picture. `free` says whether a finger at the edge may pull the menu in; `closeSmall`
- * closes the popovers and menus of the page as it does.
+ * closes the popovers and menus of the page as it does. `keepingPlace` makes a change that re-wraps the chat and leaves
+ * the reader where they were.
  */
-export function navigation({ root, store, avatar, ctx, reduced, current, show, showThread, back, home, fresh, notify, free, closeSmall, opened, reread, listChanged, say, holdPage, syncBack }) {
+export function navigation({ root, store, avatar, ctx, reduced, current, show, showThread, back, home, fresh, notify, free, closeSmall, opened, reread, listChanged, say, holdPage, syncBack, keepingPlace }) {
   const byId = (id) => document.getElementById(id);
   const parts = { menubtn: byId('menubtn'), who: byId('who'), chattl: byId('chattl'), newchat: byId('newchat'), thdots: byId('thdots'), renok: byId('renok'), scrim: byId('navscrim'), drawer: byId('drawer'), popslot: byId('navpop'), toastslot: byId('toastw'), composer: byId('composer'), text: byId('text') };
   if (Object.values(parts).includes(null)) return null;
@@ -463,18 +464,6 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
     hadRows = false;
   };
 
-  /** Makes `change`, which re-wraps the chat, and leaves the reader where they were: at the end, or at the same message. */
-  const keepingPlace = (change) => {
-    const list = byId('msgs');
-    const atEnd = list.scrollHeight - list.scrollTop - list.clientHeight < 4;
-    const top = list.getBoundingClientRect().top;
-    const mark = [...list.children].find((node) => node.getBoundingClientRect().bottom > top);
-    const before = mark?.getBoundingClientRect().top;
-    change();
-    if (atEnd) list.scrollTop = list.scrollHeight;
-    else if (mark) list.scrollTop += mark.getBoundingClientRect().top - before;
-  };
-
   /** What the styles of a wide window go by, and nothing else does. */
   const dress = () => {
     if (wide) root.setAttribute('data-side', tucked ? 'closed' : 'open');
@@ -483,7 +472,9 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
 
   /**
    * Follows the window across the limit. The two buttons move between the header and the window's corner, an open drawer
-   * stays as the menu beside the chat, and on the way back the drawer is closed. A blocked page has no menu to stand.
+   * stays as the menu beside the chat, and on the way back the drawer is closed. Beside the chat the buttons and the menu
+   * stand before it in the document, so that Tab goes through them in the order they are seen. A blocked page has no menu
+   * to stand.
    */
   const judge = () => {
     const next = !root.classList.contains('blocked') && roomBeside(wide);
@@ -503,20 +494,26 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
     if (!stayed) startList();
     keepingPlace(() => {
       dress();
+      // A list that is moved in the document starts again at its top.
+      const list = drawer.querySelector('.dlist');
+      const at = list?.scrollTop;
       if (wide) {
-        root.insertBefore(menubtn, drawer);
-        root.insertBefore(newchat, drawer);
+        const pane = byId('pane');
+        for (const node of [menubtn, newchat, drawer]) root.insertBefore(node, pane);
       } else {
         header.insertBefore(menubtn, who);
         header.insertBefore(newchat, thdots);
+        root.insertBefore(drawer, popslot);
       }
+      if (list) list.scrollTop = at;
       settle();
       reach(true);
       scrim.hidden = true;
       drawer.hidden = !beside();
     });
+    // What is moved in the document loses the focus.
     if (held === menubtn || held === newchat) focus(held);
-    else if (inMenu && !wide) focus(menubtn);
+    else if (inMenu) focus(wide ? held : menubtn);
     placePop();
     if (beside()) opened();
   };
@@ -526,9 +523,14 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
     const mine = (turn += 1);
     const pane = byId('pane');
     const pill = byId('pill');
-    for (const node of [drawer, pane, newchat]) restored(node);
+    // With reduced motion only the opacity of these frames is played.
+    const away = { transform: 'translateX(-100%)', opacity: reduced() ? 0 : 1 };
+    const here = { transform: 'none', opacity: 1 };
+    // Read before the moves under way are stopped: a button pressed again halfway turns round where things stand.
     const from = pill.getBoundingClientRect();
     const cornerWas = newchat.getBoundingClientRect().left;
+    const drawerWas = drawer.hidden ? away : reduced() ? here : stands().drawer;
+    for (const node of [drawer, pane, newchat]) restored(node);
     tucked = !tucked;
     keepHidden(tucked);
     if (!tucked) startList();
@@ -541,14 +543,11 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
     if (!tucked) opened();
     const to = pill.getBoundingClientRect();
     const [duration, easing] = tucked ? [200, IN] : [280, OUT];
-    // With reduced motion only the opacity of these frames is played.
-    const away = { transform: 'translateX(-100%)', opacity: reduced() ? 0 : 1 };
-    const here = { transform: 'none', opacity: 1 };
     const moved = from.left + from.width / 2 - (to.left + to.width / 2);
     void animate(pane, [{ transform: `translateX(${moved}px)`, opacity: reduced() ? 0 : 1 }, here], duration, easing);
     void animate(newchat, [{ transform: `translateX(${cornerWas - newchat.getBoundingClientRect().left}px)` }, { transform: 'none' }], duration, easing);
     if (Math.abs(from.width - to.width) > 1) void animate(byId('msgs'), [{ opacity: 0 }, { opacity: 1 }], 160, 'linear');
-    await (tucked ? leave(drawer, [here, away], duration, easing) : animate(drawer, [away, here], duration, easing));
+    await (tucked ? leave(drawer, [drawerWas, away], duration, easing) : animate(drawer, [drawerWas, here], duration, easing));
     if (mine !== turn) return;
     drawer.hidden = tucked;
     restored(drawer);

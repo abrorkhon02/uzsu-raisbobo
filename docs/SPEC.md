@@ -1132,6 +1132,12 @@ there. A thread the list does not hold yet marks its chat's row. Below the limit
 narrows closes it, an open drawer in a window that widens stays as the menu, and a tablet's keyboard takes nothing away
 while a text field has the focus (`menu.js`, which alone holds the limit and sets `data-side` on the page).
 
+When the menu is shown or hidden, or the window gets another width, the reader keeps their place: the
+end stays the end, otherwise the first message below the header stays where it was. A finger on the
+list or a jump under way is left alone. Beside the chat, Tab goes through Hide menu, New chat, the
+menu, the chat and the composer. An open sheet dims the whole window, and a press on the menu closes
+it. The Quote and Reply pop-up stays inside the chat's part of the window.
+
 **The press.** Every control that reacts to a tap, in the Mini App and on the answer page, shows that it is pressed,
 in its own shape. A round or icon control shrinks to 90 percent, with a round fill behind a bare icon or a slightly
 darker fill. A pill, a button with words or a card that is one button, a message bubble included, shrinks to 97 percent

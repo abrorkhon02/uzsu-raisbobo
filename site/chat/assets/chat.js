@@ -8,18 +8,19 @@ import { linkOf, openLink } from './links.js?v=52288b8c5115';
 import { cardsOf, drawNumbered, isSource, mount as mountTree, parseInline, readBlocks, takeSources, textOf } from './markdown.js?v=1dfb22f56072';
 import { keepsVertical, sheetOff, sheetPull } from './sheet.js?v=e489801aa9ee';
 import { sourceLayers, sourceRow } from './sources.js?v=104f4d83e975';
-import { answerText, placeOf, quoteAt, quoteOf, quoting, replyBar, replying, selectionPop } from './quote.js?v=9cb5bb343a9f';
+import { answerText, placeOf, quoteAt, quoteOf, quoting, replyBar, replying, selectionPop } from './quote.js?v=47f17b1e8293';
 import { DRAFT_KEY, MAX_MESSAGE_ID, MAX_QUOTE_CHARS, MAX_TEXT_CHARS, MIN_MESSAGE_ID, PAGE_ID, STARTED_KEY, sessionStore, takeFollowUp } from './handoff.js?v=3566f8853dde';
 import { bubbleFiles, fileRecord, goesAlong, HEIC, paintProgress, refusalLine, refusalOf, splitStored, uploadLine } from './files.js?v=54dca3ed000a';
 import { keyedList } from './list.js?v=eb5c6f10bdc3';
 import { appear, CALM_MS, CURVE, farewell, listMotion, rowSlot, wayOut } from './motion.js?v=ac9ad2234f83';
 import { longTexts } from './fold.js?v=c347965eea4a';
+import { readingPlace } from './place.js?v=cd97092d4cff';
 import { attachMenu, trayDrawing } from './attach.js?v=972b5798a99a';
 import { chatCalls, conversationStore } from './conversations.js?v=194013ca0049';
-import { threadViews } from './thread.js?v=94b0935046d5';
+import { threadViews } from './thread.js?v=4e2bf74a65ed';
 import { answeredPicks, droppedLine, joinPicks, MAX_PICKS, mentionBox, pickBody, pickRow, readPicks, wordsOf as typedWords } from './mention.js?v=d4ea45bcd296';
 import { announcer, backSteps, pageHold } from './layers.js?v=042c171b2880';
-import { DELETE_FAILED, navigation } from './menu.js?v=19794f8db715';
+import { DELETE_FAILED, navigation } from './menu.js?v=0fa9a6253cf2';
 import { asksElsewhere, byAge, mergeRows, placeUnsent, printed, watchChanges } from './sync.js?v=c33c6c6dbb8f';
 import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=e9b96cde351c';
 import { cardsView } from './cards.js?v=2e0d7fe43946';
@@ -30,7 +31,7 @@ import { joinWaiting, keepWaiting, keptWaiting, waitingRow } from './waiting.js?
 
 export { DRAFT_KEY, FOLLOWUP_KEY, FROM_CHAT_KEY, MAX_QUOTE_CHARS, STARTED_KEY, markFromChat, takeFollowUp } from './handoff.js?v=3566f8853dde';
 export { icon } from './common.js?v=4c3843422647';
-export { quoteOf } from './quote.js?v=9cb5bb343a9f';
+export { quoteOf } from './quote.js?v=47f17b1e8293';
 
 export const AVATAR_SRC = '/app/assets/rais-avatar.png?v=5aefdc30220a';
 /** The details form, a page of its own, and the start parameter that asks for it. */
@@ -3054,6 +3055,10 @@ function boot() {
   };
   /** With an answer kept, only the very end counts as the end: the button shows and nothing carries the list on. */
   const nearEnd = (within = keptStart === null ? 80 : 2) => motion.height() - msgs.scrollTop - msgs.clientHeight < within;
+  /** A finger is on the list, and where a jump to a message is still on its way. */
+  let touching = false;
+  let jumpingTo = null;
+  const reading = readingPlace({ list: msgs, covered: HEADER, shift: (node) => motion.shift(node), atEnd: () => nearEnd(4), toEnd, fit: () => folds.fit(), moving: () => touching || jumpingTo !== null || scrollAnim !== 0 || follow !== null });
   let stuck = true;
   /** Brings the arrows, the fade above the composer and the unread mark in line with where the list now stands. */
   const syncEnd = () => {
@@ -3067,6 +3072,7 @@ function boot() {
   /** Hands the list to the reader: the walk, the settle and the reveal end, and the list stays where it is. */
   const yieldToReader = () => {
     keptStart = null;
+    jumpingTo = null;
     if (reveal === null && scrollAnim === 0) return;
     window.cancelAnimationFrame(scrollAnim);
     scrollAnim = 0;
@@ -3107,7 +3113,11 @@ function boot() {
       chat.closePicker();
     },
     clips: (host) => host.classList.contains('ans'),
-    bounds: () => ({ top: HEADER, bottom: composer.getBoundingClientRect().top || globalThis.innerHeight }),
+    // Beside a menu the chat is only a part of the window, and what stands under the menu takes no tap.
+    bounds: () => {
+      const { left, right } = msgs.getBoundingClientRect();
+      return { top: HEADER, bottom: composer.getBoundingClientRect().top || globalThis.innerHeight, left, right: right || globalThis.innerWidth };
+    },
   });
 
   const stopSheetEnter = () => {
@@ -3395,7 +3405,9 @@ function boot() {
     const free = msgs.clientHeight - CLEAR - foot;
     const dest = rect.height > free ? top - CLEAR : top - CLEAR - (free - rect.height) / 2;
     const end = Math.max(0, motion.height() - msgs.clientHeight);
-    msgs.scrollTo({ top: Math.max(0, Math.min(dest, end)), behavior: reduced() ? 'auto' : 'smooth' });
+    const to = Math.max(0, Math.min(dest, end));
+    jumpingTo = reduced() || Math.abs(to - msgs.scrollTop) <= 1 ? null : to;
+    msgs.scrollTo({ top: to, behavior: reduced() ? 'auto' : 'smooth' });
   };
 
   let answerLit = 0;
@@ -3818,6 +3830,7 @@ function boot() {
     fadeStamps();
     syncPicker(was, state);
     selPop.place();
+    reading.note();
     // Not for older messages coming in above, nor for messages that come or go elsewhere while the reader is further up.
     const sameRows = was !== null && was.rows.length === state.rows.length && was.rows.every((row, at) => row.id === state.rows[at].id);
     motion.end({ moves: was?.phase === 'ready' && state.phase === 'ready' && !older && (before.atEnd || !background || sameRows), sent: (anchor === 'end' || before.atEnd) && state.rows.some((row) => row.local === true && animated.has(String(row.id))), from, rise });
@@ -4232,7 +4245,7 @@ function boot() {
     chat.closePicker();
     chat.closeMenu();
   };
-  menu = navigation({ root, store, avatar: AVATAR_SRC, ctx, reduced, current: () => entry, show: visit, showThread, back, home: threads.home, fresh, notify, free: edgeIsFree, closeSmall, opened: refreshList, reread: refreshList, listChanged: redrawLines, say, holdPage: () => holdPage?.(), syncBack: () => syncBack?.() });
+  menu = navigation({ root, store, avatar: AVATAR_SRC, ctx, reduced, current: () => entry, show: visit, showThread, back, home: threads.home, fresh, notify, free: edgeIsFree, closeSmall, opened: refreshList, reread: refreshList, listChanged: redrawLines, say, holdPage: () => holdPage?.(), syncBack: () => syncBack?.(), keepingPlace: reading.across });
 
   const sourcesLayer = sourceLayers({
     host: root,
@@ -4401,6 +4414,8 @@ function boot() {
     // The reader going up ends the reveal. A clamp after a resize also lowers the position, but lands on the end.
     if (top < lastScrollTop - 2 && motion.height() - top - msgs.clientHeight > 2) finishReveal();
     lastScrollTop = top;
+    if (jumpingTo !== null && Math.abs(top - jumpingTo) <= 1) jumpingTo = null;
+    reading.note();
     fadeStamps();
     threads.head();
     if (chat.state.picker !== null && Math.abs(msgs.scrollTop - pickerTop) > 4) chat.closePicker();
@@ -4412,6 +4427,9 @@ function boot() {
   // Reader input that scrolls counts on the event itself, before another frame can move the list.
   msgs.addEventListener('wheel', yieldToReader, { passive: true });
   msgs.addEventListener('pointerdown', yieldToReader);
+  msgs.addEventListener('touchstart', () => (touching = true), { passive: true });
+  for (const type of ['touchend', 'touchcancel']) msgs.addEventListener(type, (event) => (touching = event.touches?.length > 0), { passive: true });
+  globalThis.addEventListener?.('resize', reading.rewrapped);
   msgs.addEventListener('pointerout', (event) => {
     const bubble = spent === null ? null : event.target.closest?.(`.ai[data-id="${spent}"]`);
     if (bubble && !bubble.contains(event.relatedTarget)) unspend();
@@ -4422,16 +4440,18 @@ function boot() {
     if (SCROLL_KEYS.has(event.key) && (event.target === document.body || msgs.contains(event.target))) yieldToReader();
   });
   if (typeof globalThis.ResizeObserver === 'function') {
-    let box = { thread: false, size: '' };
+    let box = { thread: false, size: '', width: 0 };
     new globalThis.ResizeObserver(() => {
       msgs.firstElementChild?.style.removeProperty('margin-top');
       // Into a thread and back only the room under the header changes, and the reader's place stays.
-      const now = { thread: msgs.classList.contains('inthread'), size: `${msgs.clientWidth}x${msgs.clientHeight}` };
+      const now = { thread: msgs.classList.contains('inthread'), size: `${msgs.clientWidth}x${msgs.clientHeight}`, width: msgs.clientWidth };
       const switched = now.thread !== box.thread && now.size === box.size;
+      // What another width moved is the reading place's to put back; only a change of height follows the end here.
+      const widened = box.width !== 0 && now.width !== box.width;
       box = now;
       // A turned phone breaks the text into other lines.
       if (sized.width > 0 && text.clientWidth > 0 && text.clientWidth !== sized.width) autosize({ instant: true });
-      if (stuck && !switched) toEnd();
+      if (stuck && !switched && !widened) toEnd();
       syncLatest();
     }).observe(msgs);
   }

@@ -812,6 +812,10 @@ html[data-scheme="dark"] .drawer{--hover:color-mix(in srgb,var(--text) 11%,var(-
 .ui[data-side]>.pane{position:absolute;inset:0;display:flex;flex-direction:column;overflow:hidden;container:vp/inline-size}
 .ui[data-side]>.tghost{container:vp/inline-size}
 .ui[data-side="open"]>:is(.pane,.tghost,.toastw,.src-layer){left:312px}
+/* A sheet dims the menu and its two buttons with its own scrim, so both fade as one and a press there closes the sheet: the
+   chat's box stands over them while it holds a sheet, and the scrim alone reaches past its left edge. */
+.ui[data-side]>.pane:has(>#layer>*){z-index:6;overflow:visible}
+.ui[data-side="open"]>.pane>#layer>.scrim{left:-312px}
 .ui[data-side]>.drawer{width:312px;padding-top:calc(60px + var(--s3));border-right:1px solid var(--line);box-shadow:none}
 .ui[data-side]>.ib{position:absolute;top:6px;left:8px;z-index:6}
 .ui[data-side]>#newchat{left:56px}
