@@ -1,10 +1,13 @@
 import { Composer, GrammyError } from 'grammy';
-import { toast, WHATS_NEW_CALLBACK_PREFIX, whatsNewPageFromCallback } from '../copy';
+import { noteLine, toast, WHATS_NEW_CALLBACK_PREFIX, whatsNewPageFromCallback } from '../copy';
 import type { Access, LookupLog } from '../access';
 import type { KeyedLock } from '../keyedLock';
 import { errorSummary, logError, type Logger } from '../logger';
 import { parseCallbackData, type ActionService, type PressResult } from '../services/actions';
+import type { Clock } from '../clock';
+import type { NoteStore } from '../notes/types';
 import type { BotContext } from './context';
+import { afterUndo, parseNotePress, type ShownMessage } from './noteLines';
 
 export interface CallbackHandlerOptions {
   access: Access;
@@ -132,6 +135,80 @@ export function earlyCallbacksComposer(logger: Logger): Composer<BotContext> {
     }
     if (!OLD_DETAILS_DATA.test(data)) return next();
     await ctx.answerCallbackQuery({ text: toast.stale }).catch((error: unknown) => logError(logger, error, 'press_answer_failed'));
+  });
+  return composer;
+}
+
+export interface NoteUndoOptions {
+  notes: NoteStore;
+  access: Pick<Access, 'provenTier'>;
+  clock: Clock;
+  logger: Logger;
+}
+
+/** How many messages with a pressed arrow are kept as they read now. */
+const PRESSED_KEPT = 200;
+
+/**
+ * Presses on the arrow under an answer that changed the notes about its asker. They count in the person's own private
+ * chat only, and the store takes back a change of the person who presses only. The line then says what became of the note
+ * and its button goes; a change that cannot be taken back any more gets a short alert and leaves everything as it is.
+ */
+export function noteUndoComposer({ notes, access, clock, logger }: NoteUndoOptions): Composer<BotContext> {
+  const composer = new Composer<BotContext>();
+  // A press carries the message as it read when it was pressed: a second press made before the first edit arrived would
+  // bring the first line back.
+  const pressed = new Map<string, ShownMessage>();
+
+  const undo = async (userId: number, { change, all }: { change: string; all: boolean }) => {
+    const now = clock();
+    const beside = await notes.besideChange(userId, change, now);
+    const own = beside.find(({ id }) => id === change);
+    if (own === undefined) return { alert: toast.noteGone };
+    if (!all) {
+      const result = await notes.undo(userId, change, now);
+      if (result.state !== 'undone') return { alert: result.state === 'full' ? toast.notesFull : toast.noteGone };
+      return { verb: own.verb, before: own.text, after: result.text };
+    }
+    const forgotten = beside.filter(({ verb }) => verb === 'forgot').map(({ id }) => id);
+    const result = await notes.undoForgotten(userId, forgotten, now);
+    if (result.state !== 'undone') return { alert: result.state === 'full' ? toast.notesFull : toast.noteGone };
+    return { verb: 'forgot' as const, before: noteLine.many(forgotten.length), after: noteLine.many(result.count) };
+  };
+
+  composer.on('callback_query:data', async (ctx, next) => {
+    const { data, message } = ctx.callbackQuery;
+    const press = parseNotePress(data);
+    if (press === null) return next();
+    const userId = ctx.from.id;
+    const answer = (other: Parameters<typeof ctx.answerCallbackQuery>[0] = {}) => ctx.answerCallbackQuery(other).catch((error: unknown) => logError(logger, error, 'press_answer_failed'));
+    if (message?.chat.type !== 'private' || message.chat.id !== userId) return answer();
+    let undone: Awaited<ReturnType<typeof undo>>;
+    try {
+      const tier = await access.provenTier(userId, { fresh: true });
+      if (tier === null) return await answer({ text: toast.unchecked });
+      if (tier.kind === 'none') return await answer();
+      undone = await undo(userId, press);
+    } catch (error) {
+      logError(logger, error, 'note_undo_failed');
+      return answer({ text: toast.unchecked });
+    }
+    if ('alert' in undone) return answer({ text: undone.alert, show_alert: true });
+    await answer();
+    if (message.text === undefined) return;
+    const key = `${message.chat.id}:${message.message_id}`;
+    const now = pressed.get(key) ?? { text: message.text, entities: message.entities ?? [], rows: message.reply_markup?.inline_keyboard ?? [] };
+    const shown = afterUndo(now, data, undone.verb, undone.before, undone.after);
+    pressed.delete(key);
+    pressed.set(key, shown);
+    if (pressed.size > PRESSED_KEPT) pressed.delete(pressed.keys().next().value!);
+    await ctx.api
+      .editMessageText(message.chat.id, message.message_id, shown.text, {
+        entities: [...shown.entities],
+        link_preview_options: { is_disabled: true },
+        reply_markup: { inline_keyboard: shown.rows.map((row) => [...row]) },
+      })
+      .catch((error: unknown) => logError(logger, error, 'note_line_edit_failed'));
   });
   return composer;
 }

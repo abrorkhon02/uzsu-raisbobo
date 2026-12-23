@@ -536,12 +536,13 @@ async function runTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: Path,
  * Puts what the turn did to the notes under its answer, as the answer shows it from now on. The notes are changed
  * already, so a failure here ends nothing: the changes are then told as the tools made them.
  */
-async function placedNotes({ store, clock, logger }: Pick<AnswerTurnDeps, 'store' | 'clock' | 'logger'>, userId: number, answerId: number, { notes = [] }: TurnFacts): Promise<{ memory?: ShownNoteChange[] }> {
+export async function placedNotes({ store, clock, logger }: Pick<AnswerTurnDeps, 'store' | 'clock' | 'logger'>, userId: number, answerId: number, { notes = [] }: TurnFacts): Promise<{ memory?: ShownNoteChange[] }> {
   if (notes.length === 0) return {};
   try {
-    await store.notes.placeChanges(userId, notes.map(({ id }) => id), answerId);
+    const order = notes.map(({ id }) => id);
+    await store.notes.placeChanges(userId, order, answerId);
     const memory = (await store.notes.changesOf(userId, [answerId], clock())).get(answerId);
-    return memory === undefined ? {} : { memory };
+    return memory === undefined ? {} : { memory: memory.toSorted((a, b) => order.indexOf(a.id) - order.indexOf(b.id)) };
   } catch (error) {
     logError(logger, error, 'notes_place_failed');
     return { memory: notes.map((change) => ({ ...change, undoable: true })) };

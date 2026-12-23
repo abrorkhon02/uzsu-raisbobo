@@ -55,6 +55,8 @@ export interface NoteStore {
   edit(userId: number, id: string, version: number, text: string, now: Date): Promise<Note | 'changed' | 'gone'>;
   /** Takes back one change, only while its note is as that change left it. */
   undo(userId: number, change: string, now: Date): Promise<UndoResult>;
+  /** Brings back all the notes these changes forgot, or none when they do not all fit; what cannot come back any more is left out. */
+  undoForgotten(userId: number, changes: readonly string[], now: Date): Promise<{ state: 'undone'; count: number } | { state: 'gone' | 'full' }>;
   /** Brings back a note forgotten less than UNDO_MS ago. */
   restore(userId: number, id: string, now: Date): Promise<UndoResult>;
   /** Removes every note and every trace of one, hidden ones included. */

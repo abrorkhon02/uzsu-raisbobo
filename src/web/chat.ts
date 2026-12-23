@@ -29,6 +29,10 @@ import { conversationCalls, conversationName, type ConversationAction } from './
 import { Conversations, isMessageId, parseConversation, type NewConversationTarget, type OpenConversation } from './conversations';
 import { mentionCalls, type MentionAction } from './mentionCalls';
 import { uploadCall, WaitingFiles, type HeldFiles, type UploadInput, type UploadOutcome } from './files';
+import { noteLines, type ShownNoteLine } from '../notes/shown';
+import type { NoteTextProblem } from '../notes/text';
+import type { ShownNoteChange } from '../notes/types';
+import { noteCalls, type NoteAction } from './noteCalls';
 import { shownAnswers, type ShownAnswer } from './shownAnswers';
 import { HeldVoices, voiceCall, type VoiceInput, type VoiceOutcome } from './voice';
 
@@ -43,12 +47,12 @@ export interface ChatDeps {
   now?: () => Date;
 }
 
-export type ChatAction = 'send' | 'history' | 'changes' | 'targets' | 'post' | 'confirm' | 'react' | 'unload' | MentionAction | ConversationAction;
+export type ChatAction = 'send' | 'history' | 'changes' | 'targets' | 'post' | 'confirm' | 'react' | 'unload' | MentionAction | ConversationAction | NoteAction;
 
-/** The result of one chat call: a body to send, a refusal that answers the one 403 body, the details form that comes first, a request over a limit, a reader whose access could not be checked, a thread whose answer no longer opens, files or a transcript no longer waiting, files refused, or a malformed request. */
+/** The result of one chat call: a body to send, a refusal that answers the one 403 body, the details form that comes first, a request over a limit, a reader whose access could not be checked, a thread whose answer no longer opens, files or a transcript no longer waiting, files refused, a note whose text breaks a rule, or a malformed request. */
 /** Nothing can be decided or run now. `crowded`: the person has RUNNING_MAX turns running already. */
 export type Busy = { kind: 'busy'; crowded?: true };
-export type ChatOutcome = { kind: 'ok'; body: unknown; count?: number } | { kind: 'partial'; count: number } | { kind: 'refused' } | { kind: 'details' } | { kind: 'limited' } | Busy | { kind: 'removed' } | { kind: 'files_gone' } | { kind: 'voice_gone' } | { kind: 'file_refused'; refusal: FileRefusal } | { kind: 'bad_request' };
+export type ChatOutcome = { kind: 'ok'; body: unknown; count?: number } | { kind: 'partial'; count: number } | { kind: 'refused' } | { kind: 'details' } | { kind: 'limited' } | Busy | { kind: 'removed' } | { kind: 'files_gone' } | { kind: 'voice_gone' } | { kind: 'file_refused'; refusal: FileRefusal } | { kind: 'note_refused'; reason: NoteTextProblem } | { kind: 'bad_request' };
 
 export interface ChatApi {
   handle(action: ChatAction, userId: number, body: Record<string, unknown>): Promise<ChatOutcome>;
@@ -75,6 +79,8 @@ export const REACT_LIMIT = 60;
 export const UPLOAD_LIMIT = 30;
 /** Recordings one person may send within LIMIT_WINDOW_MS, refused and repeated ones included. */
 export const VOICE_LIMIT = 30;
+/** Changes one person may make to the notes about them on the page within LIMIT_WINDOW_MS. */
+export const NOTE_LIMIT = 60;
 /** Conversations of one person, the main chat included, in which a turn may run at once. */
 export const RUNNING_MAX = 3;
 const LIMIT_WINDOW_MS = 10 * 60 * 1000;
@@ -187,6 +193,14 @@ function summaryFields(part: SummaryRowPart | undefined): { summary?: true; firs
   return { summary: true, ...(part.state === 'open' ? { firstPart: part.firstPart } : part.state === 'closed' ? { closed: true } : {}) };
 }
 
+const NOTE_ACTIONS: ReadonlySet<string> = new Set<NoteAction>(['notes', 'noteedit', 'notedelete', 'noterestore', 'notesclear', 'noteswitch', 'noteundo']);
+const isNoteAction = (action: ChatAction): action is NoteAction => NOTE_ACTIONS.has(action);
+
+/** What an answer did to the notes, as the field of its message; none when it did nothing that still stands. */
+function memoryField(changes: readonly ShownNoteChange[] = []): { memory?: ShownNoteLine[] } {
+  return changes.length === 0 ? {} : { memory: noteLines(changes) };
+}
+
 /** Counts one call by a person; false once `limit` of them fall within the last LIMIT_WINDOW_MS. */
 function perPerson(limit: number): (userId: number, at: number) => boolean {
   const calls = new Map<number, number[]>();
@@ -225,6 +239,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
   const mayReact = perPerson(REACT_LIMIT);
   const mayUpload = perPerson(UPLOAD_LIMIT);
   const mayVoice = perPerson(VOICE_LIMIT);
+  const mayNote = perPerson(NOTE_LIMIT);
   const conversations = new Conversations(answer, now);
   const waiting = new WaitingFiles(() => now().getTime());
   const voices = new HeldVoices(() => now().getTime());
@@ -265,6 +280,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
   };
 
   const { calls: fieldCalls, picksNow, rowPicks } = mentionCalls({ answer });
+  const notes = noteCalls({ answer, now, mayChange: (userId) => mayNote(userId, now().getTime()) });
   const calls = conversationCalls({
     answer,
     conversations,
@@ -525,6 +541,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     // Over the daily cap: nothing was stored, so there is no question to show, only the limit.
     if (result.kind === 'limit') return { kind: 'ok', body: LIMIT_BODY };
     const answerRow = result.answer;
+    const memory = await memoryNow(userId, result.memory, replayed !== undefined);
     const shown = answerRow === null ? {} : await shownNow(userId, conversationId, answerRow);
     if (shown.whole !== undefined && answerRow !== null && answerRow.ofSummary !== true) {
       const { kind } = await answer.access.tier(userId, { fresh: true });
@@ -547,7 +564,10 @@ export function createChatApi(deps: ChatDeps): ChatApi {
                 ...(answerRow.ofSummary === true ? { summary: true } : {}),
                 ...(answerRow.unsaved === true ? { unsaved: true } : {}),
                 ...sources,
+                ...memory,
               },
+        // No answer to stand under: the notes were changed all the same.
+        ...(answerRow === null ? memory : {}),
         ...(result.dropped === undefined ? {} : { dropped: result.dropped }),
         ...(result.notice === undefined ? {} : { notice: result.notice }),
         ...(result.steps === undefined ? {} : { steps: result.steps }),
@@ -626,6 +646,27 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     }
   };
 
+  /** The lines of what a turn did to the notes; for a send that comes again, as the changes stand now. */
+  const memoryNow = async (userId: number, changed: readonly ShownNoteChange[] | undefined, replayed: boolean): Promise<{ memory?: ShownNoteLine[] }> => {
+    if (changed === undefined) return {};
+    try {
+      return memoryField(replayed ? await answer.store.notes.besideChange(userId, changed[0]!.id, now()) : changed);
+    } catch (error) {
+      logError(answer.logger, error, 'notes_read_failed');
+      return {};
+    }
+  };
+
+  /** What the answers of a read history did to the notes, by message. What cannot be read costs the lines, never the history. */
+  const rowMemory = async (userId: number, rows: readonly ChatContextRow[]): Promise<ReadonlyMap<number, readonly ShownNoteChange[]>> => {
+    try {
+      return await answer.store.notes.changesOf(userId, rows.filter((row) => row.bot).map((row) => row.messageId), now());
+    } catch (error) {
+      logError(answer.logger, error, 'notes_read_failed');
+      return new Map();
+    }
+  };
+
   /** How an answer just given shows in its conversation, as a read of the history shows it. What cannot be read leaves the answer as it was given. */
   const shownNow = async (userId: number, conversationId: ConversationId, { id, at, markdown, pageId, unsaved }: AnswerTurnAnswer): Promise<ShownAnswer> => {
     // No thread can start from an answer that is neither stored nor on a page.
@@ -670,12 +711,13 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     // message that arrives during the read stays new.
     const row = before === undefined ? target.row : undefined;
     const read = shownAnswers(answer, { userId, conversationId: target.id, tier: () => tier.kind }, rows, decision, now);
-    const [limit, details, { summaries, shown, unproven, shut, shutQuotes }, sources, mentions] = await Promise.all([
+    const [limit, details, { summaries, shown, unproven, shut, shutQuotes }, sources, mentions, memory] = await Promise.all([
       tier.kind !== 'exec' && answer.assistant.memberCapReached(userId),
       before === undefined && owes(),
       read,
       read.then(({ shown }) => rowSources(userId, rows, tier.kind, decision, shown)),
       rowPicks(userId, rows, tier.kind),
+      rowMemory(userId, rows),
       row !== undefined && markSeen(userId, row),
     ]);
     return {
@@ -707,6 +749,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
             ...summaryFields(state === undefined ? summaries.get(row.messageId) : { state }),
             ...(unproven.has(row.messageId) ? { unproven: true } : {}),
             ...shown.get(row.messageId),
+            ...memoryField(memory.get(row.messageId)),
             clientId: origins.get(`${userId}:${row.messageId}`)?.clientId,
           };
         }),
@@ -956,6 +999,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
       if (action === 'react') return react(userId, body);
       if (action === 'targets') return targets(userId);
       if (action === 'mentions' || action === 'skills') return fieldCalls[action](userId, body);
+      if (isNoteAction(action)) return notes[action](userId, body);
       return calls[action](userId, body);
     },
   };

@@ -1,4 +1,4 @@
-import { GrammyError, type Api, type InlineKeyboard } from 'grammy';
+import { GrammyError, InlineKeyboard, type Api } from 'grammy';
 import { TIER_RANK, type Access, type DecisionLookups } from '../access';
 import type { Clock } from '../clock';
 import type { AnswerSource } from '../format/answer';
@@ -9,7 +9,8 @@ import { logError, type Logger } from '../logger';
 import type { AnswerRank, Store } from '../store/types';
 import { judgeOrigins, type PageReads } from '../pages/pageAccess';
 import { summaryEvidence } from '../summaries/summaryAccess';
-import { splitMessage, TELEGRAM_MAX_TEXT, truncate, type Sleep } from '../text';
+import { splitMessage, TELEGRAM_MAX_TEXT, truncate, visibleLength, type Sleep } from '../text';
+import type { NoteTail } from './noteLines';
 import { MAX_RETRY_ATTEMPTS, MAX_RETRY_DELAY_SECONDS, withoutRetry } from './rateLimitRetry';
 
 /** One person in their private chat with the bot, answered at `rank`. `sourceChats`: chats whose files the answer was drawn from, which the person must be able to read. `originChatId`: the group the answer is bound to, which they must be in. */
@@ -33,7 +34,11 @@ export interface DeliveryPlacement {
   replyTo?: number;
 }
 
-export type AnswerPayload = AnswerRender & { kind: 'answer'; text: string; sources: readonly AnswerSource[] };
+/**
+ * `notes`: the lines about the asker's notes and their buttons, which go out at the end of the last message when they fit
+ * into it, else in a message after it. They are the asker's alone and in no text the delivery reports as sent.
+ */
+export type AnswerPayload = AnswerRender & { kind: 'answer'; text: string; sources: readonly AnswerSource[]; notes?: NoteTail };
 /** Plain text, cut at Telegram's limit. */
 export type TextPayload = { kind: 'text'; text: string };
 /** One HTML message; when Telegram refuses the markup, `plain` (or the text the HTML shows) goes out in plain pieces. */
@@ -128,7 +133,8 @@ export class AnswerDelivery {
       } else {
         const messages = outgoingOf(payload);
         if (messages.withheld) this.deps.logger.info({ event: 'answer_output_withheld' }, 'answer withheld by its output screen');
-        result = await this.send(audience, chatId, placement, messages.messages, acknowledged, (outcome) => {
+        const notes = payload.kind === 'answer' && audience.kind === 'private' ? payload.notes : undefined;
+        result = await this.send(audience, chatId, placement, messages.messages, notes, acknowledged, (outcome) => {
           button = outcome;
         });
       }
@@ -151,6 +157,7 @@ export class AnswerDelivery {
     chatId: number,
     placement: DeliveryPlacement,
     messages: readonly Outgoing[],
+    notes: NoteTail | undefined,
     acknowledged: { messageId: number; text: string }[],
     onButton: (outcome: ButtonOutcome) => void,
   ): Promise<Omit<DeliveryResult, 'acknowledged' | 'button'>> {
@@ -159,15 +166,19 @@ export class AnswerDelivery {
     const reply = (first: boolean) =>
       first && placement.replyTo !== undefined ? { reply_parameters: { message_id: placement.replyTo, allow_sending_without_reply: true } } : {};
     const markup = (keyboard: InlineKeyboard | undefined) => (keyboard === undefined ? {} : { reply_markup: keyboard });
+    let notesShown = notes === undefined;
     for (const [index, message] of messages.entries()) {
       const firstMessage = index === 0;
       if (message.html !== null) {
-        const html = message.html;
+        const tail = index === messages.length - 1 && notes !== undefined && visibleLength(message.html) + 2 + notes.widest <= TELEGRAM_MAX_TEXT ? notes : undefined;
+        const html = tail === undefined ? message.html : `${message.html}\n\n${tail.html}`;
         const outcome = await this.gated(audience, () => {
-          const other = { ...thread, ...reply(firstMessage), ...markup(message.keyboard?.()), parse_mode: 'HTML' as const, link_preview_options: { is_disabled: true } };
+          const keyboard = message.keyboard?.();
+          const other = { ...thread, ...reply(firstMessage), ...markup(tail === undefined ? keyboard : withNotes(tail, keyboard)), parse_mode: 'HTML' as const, link_preview_options: { is_disabled: true } };
           return (signal) => api.sendMessage(chatId, html, other, signal);
         });
         if (outcome.kind === 'sent') {
+          if (tail !== undefined) notesShown = true;
           acknowledged.push({ messageId: outcome.value.message_id, text: message.plain });
           if (message.button) onButton({ state: 'sent', messageId: outcome.value.message_id });
           continue;
@@ -204,6 +215,14 @@ export class AnswerDelivery {
         }
         return { state: 'failed', error: outcome.error };
       }
+    }
+    // The answer is out already: what becomes of this message changes nothing about it.
+    if (notes !== undefined && !notesShown) {
+      const outcome = await this.gated(audience, () => {
+        const other = { ...thread, ...markup(withNotes(notes, undefined)), parse_mode: 'HTML' as const, link_preview_options: { is_disabled: true } };
+        return (signal) => api.sendMessage(chatId, notes.html, other, signal);
+      });
+      if (outcome.kind !== 'sent') logger.warn({ event: 'note_lines_unsent', outcome: outcome.kind }, 'lines about the notes not sent');
     }
     return { state: 'complete' };
   }
@@ -346,6 +365,12 @@ export class AnswerDelivery {
       this.deps.logger.warn({ event: 'answer_page_drop_failed', pageId: id }, 'answer page of an undelivered answer not deleted');
     }
   }
+}
+
+/** The keyboard of a message that ends with the lines about the notes: their buttons stand next to them, on top. */
+function withNotes(notes: NoteTail, keyboard: InlineKeyboard | undefined): InlineKeyboard | undefined {
+  const rows = [...notes.rows, ...(keyboard?.inline_keyboard ?? [])];
+  return rows.length === 0 ? undefined : new InlineKeyboard(rows);
 }
 
 /** The chat an audience is answered in. */

@@ -1,11 +1,12 @@
 import type Anthropic from '@anthropic-ai/sdk';
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it, onTestFinished } from 'vitest';
 import type { AccessRegister } from '../../src/accessRegister';
 import { answerTurn, type AnswerTurnInput } from '../../src/bot/answerTurn';
 import { aMailbox, FakeMailClient } from '../helpers/fakeMail';
 import { message, text, tool, tools } from '../helpers/fakeModel';
+import { PAGES, post, signed, startChatServer } from '../helpers/chatWeb';
 import { createHarness, GROUP_ID, START_TIME, testPrisma, TG, type Harness } from '../helpers/harness';
-import { BOT_MENTION, groupText, privateText } from '../helpers/telegram';
+import { BOT_MENTION, callback, groupText, privateText, type ShownMessage } from '../helpers/telegram';
 
 // The tools and the block of Rais's notes in a whole turn: the real runner and store, a scripted model.
 
@@ -191,6 +192,14 @@ describe('where no note may be made', () => {
         return h.send(privateText(TG.amina, 'what does he want?', { reply_to_message: forward }));
       },
     ],
+    [
+      'a reply to a message of another chat',
+      (h) => {
+        h.model.script(NOTED, text('Understood.'));
+        const external = { origin: { type: 'user', date: 0, sender_user: TG.bek }, chat: { id: GROUP_ID, type: 'supergroup', title: 'Superheroes' }, message_id: 77 };
+        return h.send(privateText(TG.amina, 'is that so?', { external_reply: external, quote: { text: 'Never call me before 10', position: 0 } }));
+      },
+    ],
   ])('%s: the tool is refused and nothing is kept', async (_where, turn) => {
     const h = await harness();
 
@@ -261,6 +270,196 @@ describe('forgetting', () => {
     await ask(h, 'forget the one about trains');
 
     expect(await kept()).toEqual(['No calls before 10', 'Prefers trains']);
+  });
+});
+
+describe('an answer in Telegram', () => {
+  const inTelegram = (): Promise<Harness> => createHarness({ register, pages: PAGES });
+  const shown = (h: Harness): ShownMessage => [...h.tg.shown.values()].filter(({ chatId }) => chatId === AMINA).at(-1)!;
+  const answersStored = async (): Promise<string[]> => (await prisma.chatMessage.findMany({ where: { askerId: { not: null } }, orderBy: { messageId: 'asc' } })).map((row) => row.text);
+  /** A press on a button of the message as it read at that moment. */
+  const press = (h: Harness, who: typeof TG.amina, on: ShownMessage, data: string, chatId = who.id): Promise<void> => {
+    const update = callback(who, chatId, data, on.messageId, undefined, on.buttons);
+    return h.send({ ...update, callback_query: { ...update.callback_query!, message: { ...update.callback_query!.message!, text: on.text } } });
+  };
+  const alerts = (h: Harness): unknown[] => h.tg.calls.filter(({ method }) => method === 'answerCallbackQuery').map(({ payload }) => payload.text);
+
+  it('ends with the line of the note, linked to Memory, and an arrow', async () => {
+    const h = await inTelegram();
+    h.model.script(NOTED, text('Understood.'));
+
+    await h.send(privateText(TG.amina, 'please never call me before 10'));
+
+    const [change] = await prisma.memoryChange.findMany();
+    expect(shown(h).html).toBe('Understood.\n\n🔖 <a href="https://t.me/raisbobo_test_bot/rais_app?startapp=memory">Remembered</a>: No calls before 10');
+    expect(shown(h).buttons).toEqual([{ text: '↩', data: `mn:${change!.id}` }]);
+    expect(change!.messageId).toBe(shown(h).messageId);
+  });
+
+  it('is stored without the line', async () => {
+    const h = await inTelegram();
+    h.model.script(NOTED, text('Understood.'));
+
+    await h.send(privateText(TG.amina, 'please never call me before 10'));
+
+    expect(await answersStored()).toEqual(['Understood.']);
+  });
+
+  const LINE = '🔖 Remembered: No calls before 10';
+  it.each([
+    ['of 4057 characters takes the line in, with room for it once taken back', 4057, (long: string) => [`${long}\n\n${LINE}`]],
+    ['of 4058 characters gets the line in a second message', 4058, (long: string) => [long, LINE]],
+  ])('%s', async (_what, length, messages) => {
+    const h = await inTelegram();
+    const long = 'a'.repeat(length);
+    h.model.script(NOTED, text(long));
+
+    await h.send(privateText(TG.amina, 'please never call me before 10'));
+
+    expect(h.tg.textsTo(AMINA)).toEqual(messages(long));
+    expect(shown(h).buttons.map((button) => button.text)).toEqual(['↩']);
+    expect(await answersStored()).toEqual([long]);
+  });
+
+  it('that fails still tells of the note', async () => {
+    const h = await inTelegram();
+    h.model.script(NOTED).repeat(new Error('the model is down'));
+
+    await h.send(privateText(TG.amina, 'please never call me before 10'));
+
+    expect(shown(h).text).toBe('🔖 Remembered: No calls before 10');
+  });
+
+  it('shows both notes as taken back after two arrows pressed at once', async () => {
+    const h = await inTelegram();
+    await keep(h, 'Prefers trains');
+    const old = await prisma.memoryNote.findFirstOrThrow();
+    h.model.script(tools({ name: 'remember', input: { text: 'No calls before 10' } }, { name: 'remember', input: { text: 'Prefers long distance buses', replaces: old.id } }), text('Understood.'));
+    await h.send(privateText(TG.amina, 'no calls before 10, and buses now'));
+    const before = shown(h);
+    expect(before.buttons.map((button) => button.text)).toEqual(['↩ No calls before 10', '↩ Prefers long distance']);
+
+    await press(h, TG.amina, before, before.buttons[0]!.data!);
+    await press(h, TG.amina, before, before.buttons[1]!.data!);
+
+    expect(shown(h).text).toBe('Understood.\n\n🔖 Not remembered: No calls before 10\n🔖 Kept: Prefers trains');
+    expect(shown(h).buttons).toEqual([]);
+    expect(await kept()).toEqual(['Prefers trains']);
+  });
+
+  it('keeps the note when another person presses its arrow', async () => {
+    const h = await inTelegram();
+    h.model.script(NOTED, text('Understood.'));
+    await h.send(privateText(TG.amina, 'please never call me before 10'));
+    const answer = shown(h);
+
+    await press(h, TG.bek, answer, answer.buttons[0]!.data!);
+    await press(h, TG.bek, answer, answer.buttons[0]!.data!, AMINA);
+
+    expect(alerts(h)).toEqual(['This note has changed since, or it is gone.', undefined]);
+    expect(await kept()).toEqual(['No calls before 10']);
+    expect(shown(h)).toEqual(answer);
+  });
+
+  it('that forgot four notes counts them, and one arrow brings them all back', async () => {
+    const h = await inTelegram();
+    for (const words of ['A plan', 'B plan', 'C plan', 'D plan']) await keep(h, words);
+    h.model.script(tool('forget_notes', { all: true }), text('Done.'));
+    await h.send(privateText(TG.amina, 'forget everything you know about me'));
+    const answer = shown(h);
+    expect(answer.text).toBe('Done.\n\n🔖 Forgot: 4 notes');
+
+    await press(h, TG.amina, answer, answer.buttons[0]!.data!);
+
+    expect(shown(h).text).toBe('Done.\n\n🔖 Kept: 4 notes');
+    expect(await kept()).toEqual(['A plan', 'B plan', 'C plan', 'D plan']);
+  });
+});
+
+describe('the calls of the app', () => {
+  const BEK = TG.bek.id;
+  const CALLS = ['notes', 'noteedit', 'notedelete', 'noterestore', 'notesclear', 'noteswitch', 'noteundo'];
+  const start = async () => {
+    const server = await startChatServer({ register });
+    onTestFinished(server.close);
+    const call = async (userId: number, action: string, body: Record<string, unknown> = {}) => {
+      const reply = await post(server.port, action, { initData: signed(server.h, userId), ...body });
+      return { status: reply.status, body: JSON.parse(reply.body) as unknown };
+    };
+    return { ...server, call };
+  };
+
+  it('refuse an id of another person, an unknown and a malformed one alike', async () => {
+    const { h, call } = await start();
+    await keep(h, 'No calls before 10');
+    await keep(h, 'Prefers trains');
+    const [calls, trains] = await prisma.memoryNote.findMany({ orderBy: { text: 'asc' } });
+    const [change] = await prisma.memoryChange.findMany({ where: { noteId: calls!.id } });
+    const [forgot] = await h.rawStore.notes.forget(AMINA, [trains!.id], START_TIME);
+    const unknown = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+
+    const replies = [];
+    for (const note of [calls!.id, unknown, 'x']) replies.push(await call(BEK, 'noteedit', { id: note, version: 1, text: 'Calls any time' }), await call(BEK, 'notedelete', { id: note }));
+    for (const note of [trains!.id, unknown, 'x']) replies.push(await call(BEK, 'noterestore', { id: note }));
+    for (const id of [change!.id, unknown, 'x']) replies.push(await call(BEK, 'noteundo', { change: id }));
+    for (const id of [forgot!.id, unknown, 'x']) replies.push(await call(BEK, 'noteundo', { changes: [id] }));
+
+    expect(replies).toEqual(Array.from({ length: 15 }, () => ({ status: 403, body: { state: 'not_available' } })));
+    expect(await kept()).toEqual(['No calls before 10']);
+  });
+
+  it('show, clear and switch off the notes of the signed-in person only', async () => {
+    const { h, call } = await start();
+    await keep(h, 'No calls before 10');
+
+    expect(await call(BEK, 'notes')).toEqual({ status: 200, body: { enabled: true, notes: [] } });
+    expect(await call(BEK, 'notesclear')).toEqual({ status: 200, body: { state: 'cleared' } });
+    expect(await call(BEK, 'noteswitch', { enabled: false })).toEqual({ status: 200, body: { enabled: false } });
+
+    const { id } = await prisma.memoryNote.findFirstOrThrow();
+    expect(await call(AMINA, 'notes')).toEqual({ status: 200, body: { enabled: true, notes: [{ id, text: 'No calls before 10', at: '2026-11-08T12:00:00.000Z', version: 1, source: { conversation: null, title: null } }] } });
+  });
+
+  it.each(CALLS)('%s refuses a launch signed with another key', async (action) => {
+    const { h, port } = await start();
+    await keep(h, 'No calls before 10');
+    const { id } = await prisma.memoryNote.findFirstOrThrow();
+
+    const reply = await post(port, action, { initData: signed(h, AMINA, '123456:another-key'), id, change: id, version: 1, text: 'Calls any time', enabled: false });
+
+    expect([reply.status, JSON.parse(reply.body)]).toEqual([403, { state: 'not_available' }]);
+    expect(await h.rawStore.notes.list(AMINA)).toMatchObject({ enabled: true, notes: [{ text: 'No calls before 10' }] });
+  });
+
+  it('read, edit and delete a note while the notes are off', async () => {
+    const { h, call } = await start();
+    await keep(h, 'No calls before 10');
+    await call(AMINA, 'noteswitch', { enabled: false });
+    const { id } = await prisma.memoryNote.findFirstOrThrow();
+
+    expect(await call(AMINA, 'noteedit', { id, version: 1, text: 'No calls before 9' })).toMatchObject({ status: 200, body: { state: 'saved', note: { id, text: 'No calls before 9', version: 2 } } });
+    expect(await call(AMINA, 'noteedit', { id, version: 1, text: 'No calls at all' })).toEqual({ status: 200, body: { state: 'changed' } });
+    expect(await call(AMINA, 'noteedit', { id, version: 2, text: 'See example.org' })).toEqual({ status: 422, body: { state: 'note_refused', reason: 'link' } });
+    expect(await call(AMINA, 'notes')).toMatchObject({ body: { enabled: false, notes: [{ text: 'No calls before 9' }] } });
+    expect(await call(AMINA, 'notedelete', { id })).toEqual({ status: 200, body: { state: 'deleted' } });
+    expect(await kept()).toEqual([]);
+  });
+
+  it('bring the line of a note with its answer until it is taken back', async () => {
+    const { h, call } = await start();
+    h.model.script(NOTED, text('Understood.'));
+    const line = async () => ((await call(AMINA, 'history')).body as { rows: { memory?: unknown }[] }).rows.map((row) => row.memory);
+
+    const sent = await call(AMINA, 'send', { text: 'please never call me before 10', clientId: 'client-0001' });
+
+    const { id: change } = await prisma.memoryChange.findFirstOrThrow();
+    const memory = [{ change, verb: 'remembered', text: 'No calls before 10', undoable: true }];
+    expect(sent.body).toMatchObject({ answer: { markdown: 'Understood.', memory } });
+    expect(await line()).toEqual([undefined, memory]);
+    expect(await call(AMINA, 'noteundo', { change })).toEqual({ status: 200, body: { state: 'undone', verb: 'remembered', text: 'No calls before 10' } });
+    expect(await line()).toEqual([undefined, undefined]);
+    // The same send again, whose result was kept from before the undo.
+    expect((await call(AMINA, 'send', { text: 'please never call me before 10', clientId: 'client-0001' })).body).not.toHaveProperty('answer.memory');
   });
 });
 

@@ -42,6 +42,7 @@ import { keepAnswer } from './keepAnswer';
 import { sendSummaryAnswer, summarySender } from './summarySender';
 import { audienceOf, boundTo, keepDeps, keepRow, placementOf, rethrow, sender, sourced, storeRow, type Turn } from './turn';
 import { summaryReply } from './summaryReply';
+import { changedNotes, tellNotes, type ChangedNotes } from './turnNotes';
 import { ChatFiles } from './chatFiles';
 import { fitLoaded, fitTurn, type TurnLimit } from './fitFiles';
 import { candidateOf, isForwardedCopy, carriesFile, cutNotes, declaredBytes, isStill, leftOutLine, precheck, prepareFile, prepareStill, requestCandidate, stillNote, totalBytesRefusal, VOICE_MARKER, memoryText, forwardLabel, isForwarded, isUploadedVideo, type Candidate, type FileFetcher } from './attachments';
@@ -414,7 +415,7 @@ export function messageComposer(options: MessageHandlerOptions): { composer: Com
     // A forward, another person's recording, or an uploaded audio or video file, is untrusted input like a file: no pinging in that turn.
     const untrusted = forwarded.length > 0 || voices.some(untrustedVoice(from.id));
     if (untrusted) closePings(facts.pings);
-    if (replied !== undefined && replied.from?.id !== ctx.me.id && (replied.from?.id !== from.id || isForwarded(replied))) facts.othersText = true;
+    if (launch.othersWords) facts.othersText = true;
     return {
       ctx,
       options,
@@ -575,6 +576,7 @@ export function messageComposer(options: MessageHandlerOptions): { composer: Com
       siblingIds: ids,
       followUp: burst.followUp,
       inviteEligible,
+      othersWords: parts.some((part) => bringsOthersWords(part.message, part.ctx.me.id)),
     });
   }
   return { composer, flushBursts: () => bursts.flushAll() };
@@ -610,6 +612,13 @@ export function inviteSource(message: Message, botId: number): boolean {
     message.quote === undefined &&
     ![...(message.entities ?? []), ...(message.caption_entities ?? [])].some((entity) => entity.type === 'blockquote' || entity.type === 'expandable_blockquote')
   );
+}
+
+/** Whether a message replies to words its sender did not write: another person's message, a forward, or a message of another chat. Rais's own messages are none. */
+function bringsOthersWords(message: Message, botId: number): boolean {
+  if (message.external_reply !== undefined) return true;
+  const reply = message.reply_to_message;
+  return reply !== undefined && reply.from?.id !== botId && (reply.from?.id !== message.from?.id || isForwarded(reply));
 }
 
 /** Whether a message carries a real reply (not a topic's opening message), which anchors a turn of its own. */
@@ -669,6 +678,7 @@ function mergeLaunches(launches: readonly Launch[]): Launch {
     alsoStored: launches.flatMap((launch) => launch.alsoStored),
     siblingIds: [...ids],
     inviteEligible: !mediaDropped && launches.every((launch) => launch.inviteEligible),
+    othersWords: launches.some((launch) => launch.othersWords),
   };
 }
 
@@ -763,6 +773,8 @@ interface Launch {
   followUp: boolean;
   /** Every message of the launch is plain text or an own voice message (`inviteSource`): the one fact a Linear invite may run on. */
   inviteEligible: boolean;
+  /** A message of the turn replies to words the asker did not write. */
+  othersWords: boolean;
 }
 
 /** A recording of a turn, before it is downloaded. */
@@ -949,6 +961,17 @@ function noteMissingDetails(turn: Turn, command: string | null): Promise<void> {
 function replySender(turn: Turn, tier: 'exec' | 'member'): (reply: Reply | null) => Promise<boolean> {
   const { ctx, placement, options } = turn;
   return async (reply) => {
+    const notes = await changedNotes(turn);
+    if (notes === undefined) return send(reply, undefined);
+    try {
+      return await send(reply, notes);
+    } finally {
+      // A fixed line, silence or an answer that did not go out in full: the changes stand, so they are told on their own.
+      if (!notes.told) await tellNotes(turn, notes);
+    }
+  };
+
+  async function send(reply: Reply | null, notes: ChangedNotes | undefined): Promise<boolean> {
     if (reply === null) return false;
     // On its own, so a summary still opens with its header and a withheld code answer takes nothing along.
     if (reply.kind !== 'fixed' && reply.alreadyDone !== undefined) await sender(turn)(reply.alreadyDone);
@@ -1002,9 +1025,15 @@ function replySender(turn: Turn, tier: 'exec' | 'member'): (reply: Reply | null)
         // A group page whose button message is known not to have gone out is deleted by the delivery.
         ...(kept.page?.button === undefined ? {} : { paged: { summary: kept.page.telegramSummary, button: kept.page.button, ...(turn.isPrivate ? {} : { newGroupPage: kept.page.id }) } }),
         links,
+        ...(notes === undefined ? {} : { notes: notes.tail }),
       },
       placement: placementOf(turn),
     });
+    if (notes !== undefined) {
+      notes.told = result.state === 'complete';
+      const under = result.acknowledged.at(-1)?.messageId;
+      if (under !== undefined) storeRow(turn, options.store.notes.placeChanges(turn.asker.id, notes.changes, under));
+    }
     // The page is linked to the row of the message that carried its button, known once Telegram returned that message.
     const buttonMessage = result.button.state === 'sent' ? result.button.messageId : undefined;
     // The sources stand under the last message of a complete answer; a withheld one lists none.
@@ -1025,7 +1054,7 @@ function replySender(turn: Turn, tier: 'exec' | 'member'): (reply: Reply | null)
     }
     // A fixed line of a code question, or a withheld code answer, is not the model's answer.
     return result.state === 'complete' && reply.fixed !== true && !(reply.code === true && withholdAnswer(reply.text));
-  };
+  }
 }
 
 /** The brief's parts go out through the delivery authority; false when it stopped the brief before a part went out. */

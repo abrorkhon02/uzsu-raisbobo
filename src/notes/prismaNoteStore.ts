@@ -17,6 +17,9 @@ interface Previous {
 const previousOf = (note: MemoryNote): Prisma.InputJsonObject => ({ text: note.text, conversationId: note.conversationId, at: note.notedAt.toISOString() });
 const shown = ({ id, verb, text }: MemoryChange): NoteChange => ({ id, verb: verb as NoteVerb, text: text ?? '' });
 
+/** Rolls back an undo of several notes that do not all fit. */
+class NotesFull extends Error {}
+
 /** The notes in Postgres. Every write of one person's notes holds that person's lock, so the limit and the versions hold. */
 export class PrismaNoteStore implements NoteStore {
   constructor(private readonly prisma: PrismaClient) {}
@@ -79,6 +82,25 @@ export class PrismaNoteStore implements NoteStore {
 
   undo(userId: number, change: string, now: Date): Promise<UndoResult> {
     return this.locked(userId, async (tx) => takeBack(tx, userId, await tx.memoryChange.findFirst({ where: { id: change, userId: BigInt(userId) } }), now));
+  }
+
+  async undoForgotten(userId: number, changes: readonly string[], now: Date): Promise<{ state: 'undone'; count: number } | { state: 'gone' | 'full' }> {
+    try {
+      const count = await this.locked(userId, async (tx) => {
+        const rows = await tx.memoryChange.findMany({ where: { id: { in: [...changes] }, userId: BigInt(userId), verb: 'forgot' }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] });
+        let back = 0;
+        for (const row of rows) {
+          const { state } = await takeBack(tx, userId, row, now);
+          if (state === 'full') throw new NotesFull();
+          if (state === 'undone') back += 1;
+        }
+        return back;
+      });
+      return count === 0 ? { state: 'gone' } : { state: 'undone', count };
+    } catch (error) {
+      if (error instanceof NotesFull) return { state: 'full' };
+      throw error;
+    }
   }
 
   restore(userId: number, id: string, now: Date): Promise<UndoResult> {

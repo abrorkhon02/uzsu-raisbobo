@@ -265,7 +265,7 @@ type RawAction = 'upload' | 'voice';
 
 const isRaw = (action: string | null | undefined): action is RawAction => action === 'upload' || action === 'voice';
 
-const CHAT_ACTIONS: ReadonlySet<string> = new Set<ChatAction | RawAction>(['send', 'history', 'changes', 'targets', 'post', 'confirm', 'react', 'unload', 'conversations', 'rename', 'delete', 'restore', 'remove', 'mentions', 'skills', 'upload', 'voice']);
+const CHAT_ACTIONS: ReadonlySet<string> = new Set<ChatAction | RawAction>(['send', 'history', 'changes', 'targets', 'post', 'confirm', 'react', 'unload', 'conversations', 'rename', 'delete', 'restore', 'remove', 'mentions', 'skills', 'notes', 'noteedit', 'notedelete', 'noterestore', 'notesclear', 'noteswitch', 'noteundo', 'upload', 'voice']);
 
 /** The chat action of a /api/chat/<action> URL, or null for any other path. */
 function matchChat(pathname: string): ChatAction | RawAction | null {
@@ -362,6 +362,8 @@ function outcomeReply(outcome: ChatOutcome | UploadOutcome | VoiceOutcome, userI
       const body = { state: 'file_refused', ...outcome.refusal };
       return { reply: jsonReply(422, body), userId, file: body };
     }
+    case 'note_refused':
+      return { reply: jsonReply(422, { state: 'note_refused', reason: outcome.reason }), userId };
     case 'voice_gone':
       return { reply: jsonReply(409, { state: 'voice_gone' }), userId };
     case 'voice_refused': {
