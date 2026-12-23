@@ -623,6 +623,15 @@ describe('a card drawn from a chat', () => {
     expect(asked(s, MEMBERS)).toBe(1);
   });
 
+  it('is judged with one lookup for all cards of a press', async () => {
+    const s = await setup();
+    const [first, second] = [await waiting(s), await waiting(s, LIST)];
+
+    expect(await confirm(s, { cards: [first.id, second.id] })).toEqual([200, { cards: [{ id: first.id, state: 'done' }, { id: second.id, state: 'done' }] }]);
+
+    expect(asked(s, MEMBERS)).toBe(1);
+  });
+
   it('is unknown to a check at once when Telegram limits the lookup', async () => {
     const s = await setup();
     await waiting(s);
@@ -731,6 +740,96 @@ describe('a card drawn from a chat', () => {
 
     // The second one is the note under the new task that says who asked for it.
     expect(s.h.linear.mutations).toMatchObject([{ method: 'createIssue', args: [{ title: 'Spend the 40 on lamps' }] }, { method: 'addComment' }]);
+  });
+
+  describe('of several pages in Telegram', () => {
+    const STALE = 'This button no longer works.';
+    const UNCHECKED = 'I could not check the message just now. Press again in a moment.';
+    /** A list of forty new tasks asked for on the quoted answer, which was drawn from the members group or from `from`; pressed when `ended`. */
+    async function long(ended: boolean, from: { sourceChatIds?: number[] } = FROM): Promise<Started> {
+      const s = await setup();
+      await exchange(s.h, null, QUESTION, 'lamps', AMINA, { text: 'The lamp budget is 40.', ...from });
+      const steps = Array.from({ length: 40 }, (_, i) => ({ action: 'create', team: 'OPS', title: `Lamp ${i + 1} ${'x'.repeat(80)}` }));
+      s.h.model.script(tool('linear_batch', { steps }), text('Card is up.'));
+      await ask(s, 'make tasks of that', { reply: REPLY });
+      if (ended) await s.h.press(TG.amina, s.h.tg.latestShown(AMINA), '✅ Do it');
+      await s.h.app.idle();
+      return s;
+    }
+    const shown = (s: Started): string => s.h.tg.latestShown(AMINA).text;
+    async function turn(s: Started, button = 'Next ›'): Promise<string | undefined> {
+      await s.h.press(TG.amina, s.h.tg.latestShown(AMINA), button);
+      await s.h.app.idle();
+      return s.h.tg.toasts.at(-1);
+    }
+
+    it.each([
+      ['that waits', false],
+      ['that ended', true],
+    ])('%s turns no page once its asker left that chat', async (_what, ended) => {
+      const s = await long(ended);
+      const before = shown(s);
+      expect(before).toContain('Lamp 1 ');
+      leave(s);
+
+      expect(await turn(s)).toBe(STALE);
+
+      expect(shown(s)).toBe(before);
+    });
+
+    it.each([
+      ['that waits', false],
+      ['that ended', true],
+    ])('%s turns no page while Telegram does not answer for that chat, and turns it after', async (_what, ended) => {
+      const s = await long(ended);
+      const before = shown(s);
+      failLookups(s.h, MEMBERS);
+
+      expect(await turn(s)).toBe(UNCHECKED);
+
+      expect(shown(s)).toBe(before);
+      recover(s);
+      expect(await turn(s)).toBeUndefined();
+      expect(shown(s)).toMatch(/\b2 of \d/);
+      expect(shown(s)).not.toContain('Lamp 1 ');
+    });
+
+    it('turns its page without a lookup of any chat it was not drawn from', async () => {
+      const s = await long(false, {});
+      const before = asked(s, MEMBERS);
+
+      expect(await turn(s)).toBeUndefined();
+
+      expect(shown(s)).not.toContain('Lamp 1 ');
+      expect(asked(s, MEMBERS)).toBe(before);
+    });
+
+    it('goes by what it was drawn from when its message is not in the history', async () => {
+      const s = await long(false);
+      await s.h.rawStore.deleteChatMessage(AMINA, null, s.h.tg.latestShown(AMINA).messageId);
+      expect(await turn(s)).toBeUndefined();
+      const second = shown(s);
+      expect(second).not.toContain('Lamp 1 ');
+      leave(s);
+
+      expect(await turn(s, '‹ Previous')).toBe(STALE);
+
+      expect(shown(s)).toBe(second);
+    });
+
+    it('turns no page when nothing says any more what it was drawn from', async () => {
+      const s = await setup();
+      const { id, messageId } = await waiting(s, { ...LIST, steps: Array.from({ length: 40 }, (_, i) => step(`Lamp ${i + 1} ${'x'.repeat(80)}`)) }, {});
+      const press = async (): Promise<string | undefined> => {
+        await s.h.press(TG.amina, { chatId: AMINA, messageId, text: '', html: '', buttons: [{ text: 'Next ›', data: `act:pg:${id}:2` }] }, 'Next ›');
+        await s.h.app.idle();
+        return s.h.tg.toasts.at(-1);
+      };
+      expect(await press()).toBeUndefined();
+      await s.h.rawStore.deleteChatMessage(AMINA, null, messageId);
+
+      expect(await press()).toBe(STALE);
+    });
   });
 
   describe('that the asker takes back', () => {

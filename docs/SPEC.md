@@ -193,7 +193,12 @@ person gets no tier.
   card, each raw and after the link rule) and never inside a step. The header reads
   "N Linear changes · page P of M"; Previous and Next buttons (`act:pg:<id>:<page>`)
   edit the message to that page, ahead of Do it and Cancel, which act on every step.
-  Only the person who asked may turn pages, and a page press leaves no audit row. A card that
+  Only the person who asked may turn pages, and a page press leaves no audit row. Another page
+  holds steps the message has not shown yet, so of a card drawn from other chats a page is turned,
+  while it waits and on its results, only while those chats are open to the asker ("Answers drawn
+  from other chats"). Once they are closed the press says "This button no longer works.", after a
+  failed lookup "I could not check the message just now. Press again in a moment.", and the
+  message stays as it is. A card that
   fits one message has no page buttons. A step too long for a page of its own refuses
   the call and nothing is proposed.
 - One press of a `linear_batch` card runs every step in order. A card of more steps
@@ -1038,6 +1043,12 @@ each set of chats once. A lookup that failed counts as not open.
   when a lookup failed, and no sources, quote, thread or post. An open page keeps the text on the screen until its next
   read of the history.
 - A thread, a follow-up and Post to chat take the chats of the answer on to what they make.
+- A confirmation card holds the chats of the answer it was proposed from on its own row and closes with them: in the list
+  of the Mini App (`cards`), at a press there ("Confirming cards in the app"), at a page turn in Telegram, and in the words
+  of the last or a replaced card the model is told, where the neutral line stands instead. One decision judges all cards
+  of a check, a press or a turn, so each set of chats is looked up once, and a card drawn from none costs no lookup. "Do it" and
+  "Cancel" in Telegram go by the access checks of a press alone, since the message there shows its text already. A card whose
+  message has no row is judged at a page turn by what it was posted with; after a restart that is gone and the card turns no page.
 - A reply that quotes such an answer hands its chats and its group on to the new answer and to a card proposed from it.
   In the Mini App the quote is dropped when the answer is not open to the person, or when the new answer cannot be bound
   to all it is drawn from: a thread under an answer of another group, or under a summary of other chats. On Telegram the
@@ -1149,17 +1160,24 @@ the place in the list counted from 1. An item is `{ what, title, text?, facts: [
 title of the issue, whose key is the fact `Task`), the whole description, comment or message as `text`, and only the
 facts that exist. `before` is the old value of a change as it was when the card was proposed; it is absent when there
 was none or none is known. `leftOut: true` marks a step the person left out of a card that runs. An invited address is
-masked, a message to forget is named without its text, and every string has the link rule applied. The `state` of an open card is `waiting` or `running`, and
+masked, no other e-mail address stands in a `title` of `items`, in the old title of a change or in the same words in `lines` (`withoutAddresses` in
+`src/tools/actions.ts`; the card in Telegram keeps them), a message to forget is named without its text, and every string has the link rule applied. The `state` of an open card is `waiting` or `running`, and
 `doAll` says whether Do all may run the card. A card that appears, starts or ends changes the `mark`. A card shows
 only while the rank its row is stored with is open to the asker, as for every row of the history, and while the asker
 may still press it.
 
+What a card drawn from other chats says is told, besides, only while those chats are open to the asker. Once they are
+closed a waiting card is left out, a running one is `{ id, messageId, kind, state }`, and an ended one comes without
+`results`. When the lookup of such a chat fails, a card that waits or runs makes the cards unknown as below, and an ended
+one comes without `results`.
+
 An open page takes the end of a card from this list and never from the text of the chat; for a card that ended longer
 ago it says only that it no longer waits.
 
-Who may see the cards is asked of Telegram only when one waits or runs. `history` asks afresh and answers 503
+Who may see the cards is asked of Telegram only when one waits or runs, or an ended one has results. `history` asks afresh and answers 503
 `{"state":"busy"}` when Telegram cannot say. `changes` takes a membership answer remembered for up to 30 seconds and
-never waits out a rate limit. That one answer decides for every card, with no lookup per card. When it gets no answer, it returns the rest, leaves `cards` out and adds
+never waits out a rate limit. That one answer decides for every card. Besides it there is one fresh lookup for each chat the cards were drawn from,
+however many cards name it, and none for a card drawn from no other chat. When a card that waits or runs gets no answer, `changes` returns the rest, leaves `cards` out and adds
 `cardsUnknown: true`, so the page keeps the cards it shows.
 
 A group lookup that fails is no refusal: `changes`, and `history` with `from`, answer 503 `{"state":"busy"}` and the
@@ -1189,6 +1207,11 @@ it too), invites, polls, pins, ideas, saved facts, forgetting a message, meeting
 cancelling a meeting. These need `own`; named in `cards`, a waiting one answers `refused`. A card that saves a fact asks
 who may read it, so it is confirmed in Telegram only and `own` answers `refused` too. Any waiting card can be skipped.
 
+A waiting card drawn from other chats is pressed or skipped here only while those chats are open to the person, also when
+another press gave it back meanwhile. Closed, it answers `refused`, as another person's card does, also to a step number it does not have.
+After a failed lookup it answers `failed` with `again: true`. Either way it still waits and nothing is done. A press on
+the buttons in Telegram does not ask this.
+
 The answer is `{ cards: [{ id, state, again? }] }`, first the cards to run and then the skipped ones:
 
 | Outcome of the card | Answer |
@@ -1197,9 +1220,9 @@ The answer is `{ cards: [{ id, state, again? }] }`, first the cards to run and t
 | Some of the changes of a list or of an invite were made, or a Notion text was written in part. | `partly` |
 | The change was possibly made: Linear, Telegram, Notion, Google or the database did not confirm it, a new meeting is in the calendar but could be neither stored nor removed, the run was interrupted, the stored card no longer says how it failed, or the card cannot be read back after an error. | `unconfirmed` |
 | Nothing was made: the change did not work, a list stopped before any of its changes was made, or the card was cancelled because Telegram could not say whether the asker still has access. The card never runs again. | `failed` |
-| The card was not started and still waits: the server is stopping, a check failed, or the source message of a save or forget card could not be looked up, by this press or by another one it waited for. It can be pressed again. | `failed` with `again: true` |
+| The card was not started and still waits: the server is stopping, a check failed (also that of a chat it was drawn from), or the source message of a save or forget card could not be looked up, by this press or by another one it waited for. It can be pressed again. | `failed` with `again: true` |
 | A corrected card took its place, or what it changes is no longer what it showed, such as the source message of a save or forget card that the asker can no longer use, or an invited address that has an account or an open invite by now. | `changed` |
-| This call may not press the card, it does not exist, or access ended before the change. | `refused` |
+| This call may not press the card, it does not exist, a chat it was drawn from is closed to the person, or access ended before the change. | `refused` |
 | Another press is still at work on the card. | `running` |
 | The asker cancelled the card, by this call or before it. | `skipped` |
 | Nobody pressed the card in its ten minutes. | `expired` |

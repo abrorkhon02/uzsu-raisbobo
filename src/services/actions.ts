@@ -65,6 +65,7 @@ import {
 import { MAX_CHAT_REMINDERS, MAX_MEETING_INVITEES, MAX_MEMBER_MEETINGS_PER_DAY } from '../tools/definitions';
 import { BatchPages, callbackData, notModified, pageCallbackData, pendingKeyboard, resultsWithinTier, withinTier, type BatchPage } from './batchPages';
 import { builtResults, cardEnd, finishKeeping, keptResults, mayHaveLanded, REPLACED, storedEnd, wasReplaced, WriteStands, type CardEnd, type CardResult, type EndedRow } from './cardEnd';
+import { judgeCard } from './confirmCards';
 import { correctedCards, type PostedCard } from './corrections';
 import { failedIds, foundNote, LinearRejection, withWriteIds, writeGate, writeIdsFor, type AskerRole, type WriteGateDeps, type WriteIds } from './linearWrites';
 import { dropCancelled, runIssues, withOfficerLock, type CancelDeps } from './updateIssues';
@@ -369,6 +370,11 @@ export class ActionService {
   private readonly waiting = new Map<string, PostedCard[]>();
   /** The runs that may still give their card back, by its id, with the card that corrected it meanwhile. */
   private readonly returnable = new Map<string, { replacedBy: string | null }>();
+  /**
+   * What the cards posted by this process were drawn from, by id, with the time of the post: for a page turn of a card whose
+   * message has no row in the history (an officer's card in an exec group, a result sent anew as its card could not be edited).
+   */
+  private readonly drawnFrom = new Map<string, { origins: ListedCard['origins']; postedAt: Date }>();
   private readonly saveFact: FactSink;
   private readonly pages: BatchPages;
 
@@ -497,6 +503,7 @@ export class ActionService {
       }, card.plain, { onSent: (_id, text) => (shown = text), plainPiece: card.plainPiece });
       postedId = messageId;
       await store.setCardMessage(id, messageId);
+      this.drawnFrom.set(id, { origins, postedAt: now });
       if (question && this.options.memory) {
         // Not awaited here: the turn awaits it before it ends, and the memory's per-message order keeps a later card
         // edit behind this insert. It never rejects.
@@ -737,7 +744,7 @@ export class ActionService {
       if (input.choice !== 'pg') await this.log(input.fromId, row, payload, 'refused');
       return { toast: toast.notYours };
     }
-    if (input.choice === 'pg') return this.pages.press(row, payload, input.page, role === 'exec');
+    if (input.choice === 'pg') return this.pages.press(row, payload, input.page, role === 'exec', () => judgeCard(store, { ...row, cardMessageId: input.messageId }, this.judgeFor(input.fromId), this.drawnFrom.get(row.id)?.origins));
     if (row.state !== 'pending') return row.state === 'expired' ? { toast: toast.expired } : { toast: toast.handled, taken: true };
     if (!payload) return { toast: toast.stale };
     if (payload.kind === 'send_idea' && input.choice !== 'no' && this.options.ideasInbox !== true) return { toast: toast.stale };
@@ -1569,6 +1576,7 @@ export class ActionService {
       new Date(now.getTime() - RESOLVED_RETENTION_MS),
       new Date(now.getTime() - MAX_ACTION_AGE_MS),
     );
+    for (const [id, { postedAt }] of this.drawnFrom) if (postedAt.getTime() <= now.getTime() - MAX_ACTION_AGE_MS) this.drawnFrom.delete(id);
     const history = await store.purgeHistory(historyCutoff(now));
     if (expired > 0 || interrupted > 0 || purged > 0 || history.actionLog > 0 || history.usage > 0) {
       logger.info({ event: 'sweep', expired, interrupted, purged, historyActionLog: history.actionLog, historyUsage: history.usage }, 'sweep');

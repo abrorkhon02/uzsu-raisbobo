@@ -7,9 +7,11 @@ import { htmlToPlain } from '../format/html';
 import { filterLinks, filterPlainLinks, type LinkPolicy } from '../format/links';
 import { logError, type Logger } from '../logger';
 import type { ChatMemory } from '../memory/chatMemory';
+import type { PageVerdict } from '../pages/pageAccess';
 import type { PendingAction, PendingKind, Store } from '../store/types';
 import { TELEGRAM_MAX_TEXT, visibleLength } from '../text';
 import { MAX_MEMBER_BATCH_CARD_STEPS } from '../tools/definitions';
+import type { PressResult } from './actions';
 import { endedFields, type EndedRow } from './cardEnd';
 import { batchProblemLines } from './updateIssues';
 import {
@@ -278,9 +280,10 @@ export class BatchPages {
    * A press on a page button: the same asker rule as Do it, answered at once;
    * the card shows the page once any work on the card has finished. Nothing is
    * written, so an expired, cancelled or running card answers as it does to Do it.
-   * A card that waits shows its pages only to someone whose tier may run them.
+   * A card that waits shows its pages only to someone whose tier may run them. Another page holds steps the message has
+   * not shown yet, so it opens only while `judge` opens the chats the card was drawn from.
    */
-  press(row: PendingAction, payload: ActionPayload | null, page: number | undefined, exec: boolean): { toast?: string; after?: () => Promise<void> } {
+  async press(row: PendingAction, payload: ActionPayload | null, page: number | undefined, exec: boolean, judge: () => Promise<PageVerdict>): Promise<PressResult> {
     if (page === undefined) return { toast: toast.stale };
     if (row.state !== 'pending' && row.state !== 'done' && row.state !== 'failed' && row.state !== 'interrupted') {
       return { toast: row.state === 'expired' ? toast.expired : toast.handled };
@@ -288,6 +291,8 @@ export class BatchPages {
     if (row.state === 'pending' && row.expiresAt <= this.deps.clock()) return { toast: toast.expired };
     if (row.state === 'pending' && (payload === null || !withinTier(payload, exec))) return { toast: toast.stale };
     if (row.state !== 'pending' && !keptWithinTier(parseBatchResult(row.payload), exec)) return { toast: toast.stale };
+    const verdict = await judge();
+    if (verdict !== 'open') return verdict === 'unknown' ? { unproven: true } : { toast: toast.stale };
     return { after: () => this.show(row.id, page - 1, exec) };
   }
 

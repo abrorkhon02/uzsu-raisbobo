@@ -2,7 +2,7 @@ import type { Access } from '../access';
 import type { KeyedLock } from '../keyedLock';
 import { logError, type Logger } from '../logger';
 import { messageOrigins, type ChatMemory } from '../memory/chatMemory';
-import { newDecision, originsJudge, type OriginsJudge } from '../pages/pageAccess';
+import { newDecision, originsJudge, type AnswerOrigins, type OriginsJudge, type PageVerdict } from '../pages/pageAccess';
 import type { PendingAction, Store } from '../store/types';
 import { MAX_BATCH_CARD_STEPS, MAX_MEMBER_BATCH_CARD_STEPS } from '../tools/definitions';
 import { asksWhichYes, namesSteps, parsePayload, runsWithOthers } from '../tools/actions';
@@ -90,13 +90,21 @@ function ownCard(row: PendingAction, userId: number): row is PendingAction & { c
 }
 
 /**
- * What a waiting card answers that was drawn from chats not proven open to the person now, by the rule of its row in the
- * history: as another person's card once they are closed, as after any check that failed while that is not known. Null
- * when it may be pressed. A card whose row is gone names no chats, so it counts as closed.
+ * Whether the chats a posted card was drawn from are open to the person `judge` judges for now, by the rule of its row in
+ * the history. A card without a row counts as closed, unless the caller knows what it was drawn from (`posted`).
+ */
+export async function judgeCard(store: Pick<Store, 'getChatMessage'>, row: PendingAction & { cardMessageId: number }, judge: OriginsJudge, posted?: AnswerOrigins): Promise<PageVerdict> {
+  const stored = await store.getChatMessage(row.chatId, null, row.cardMessageId);
+  const origins = stored === null ? posted : messageOrigins(stored);
+  return origins === undefined ? 'closed' : judge(origins);
+}
+
+/**
+ * What a waiting card answers that was drawn from chats not proven open to the person now: as another person's card once
+ * they are closed, as after any check that failed while that is not known. Null when it may be pressed.
  */
 async function shutAnswer({ store }: Pick<ConfirmDeps, 'store'>, row: PendingAction & { cardMessageId: number }, judge: OriginsJudge): Promise<Omit<ConfirmedCard, 'id'> | null> {
-  const stored = await store.getChatMessage(row.chatId, null, row.cardMessageId);
-  const verdict = stored === null ? 'closed' : await judge(messageOrigins(stored));
+  const verdict = await judgeCard(store, row, judge);
   return verdict === 'open' ? null : verdict === 'closed' ? { state: 'refused' } : { state: 'failed', again: true };
 }
 

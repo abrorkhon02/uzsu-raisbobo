@@ -900,13 +900,13 @@ export function asksWhichYes(payload: ActionPayload): boolean {
 
 /**
  * A waiting card as lines of text for the Mini App, whole and without the addresses behind its links: its header first, a
- * quote with its `> ` prefix. The `title` of a single action holds no e-mail address, as in its item, and that of an invite
- * is masked; the card in Telegram keeps both.
+ * quote with its `> ` prefix. What each action is about holds no e-mail address, as in `cardItems`; the card in Telegram keeps it.
  */
 export function cardLines(payload: ActionPayload, today: string): string[] {
-  const { header, body } = cardSections('title' in payload ? { ...payload, title: redactEmails(payload.title) } : payload, 'pending', undefined, today);
-  const text = htmlToPlain(`${header}\n${body}`.replace(/<\/?a\b[^>]*>/g, ''));
-  return (payload.kind === 'linear_invite' ? maskAddresses(text) : text).split('\n').filter((line) => line.trim() !== '');
+  const { header, body } = cardSections(withoutAddresses(payload), 'pending', undefined, today);
+  return htmlToPlain(`${header}\n${body}`.replace(/<\/?a\b[^>]*>/g, ''))
+    .split('\n')
+    .filter((line) => line.trim() !== '');
 }
 
 /** One thing a card shows about an action; `before` is the old value of a change, when it is known. */
@@ -944,10 +944,10 @@ function issueChangeItem(ref: { identifier: string; title: string }, change: Iss
   const { newTitle, stateName, stateNameBefore, dueDate, dueDateBefore, assigneeId, assigneeName, assigneeNameBefore, priority, priorityBefore } = change;
   return {
     what: 'Change a task in Linear',
-    title: redactEmails(singleLine(ref.title)),
+    title: singleLine(ref.title),
     facts: [
       ...fact('Task', shown(ref.identifier, 32)),
-      ...(newTitle === undefined ? [] : fact('Title', singleLine(newTitle), redactEmails(singleLine(ref.title)))),
+      ...(newTitle === undefined ? [] : fact('Title', singleLine(newTitle), singleLine(ref.title))),
       ...labelsFact('Add labels', change.addedLabelNames),
       ...labelsFact('Remove labels', change.removedLabelNames),
       ...(stateName === undefined ? [] : fact('Status', shown(stateName), stateNameBefore && shown(stateNameBefore))),
@@ -960,17 +960,46 @@ function issueChangeItem(ref: { identifier: string; title: string }, change: Iss
 
 const textOf = (text: string | null | undefined): { text?: string } => (text == null || text.trim() === '' ? {} : { text: textBlock(text) });
 
-const maskAddresses = (text: string): string => text.replace(/[^\s()<>]+@[^\s()<>]+/g, maskEmail);
-
 /** The person of an invite card; the label of someone without a register name is the address itself. */
-const maskedLabel = ({ personLabel }: Extract<ActionPayload, { kind: 'linear_invite' }>): string => maskAddresses(shown(personLabel, MAX_TITLE_ON_CARD));
+const maskedLabel = ({ personLabel }: Extract<ActionPayload, { kind: 'linear_invite' }>): string => shown(personLabel, MAX_TITLE_ON_CARD).replace(/[^\s()<>]+@[^\s()<>]+/g, maskEmail);
+
+/** The payload as the Mini App may show it: no e-mail address in what an action is about, whichever field of its kind names that. */
+function withoutAddresses(payload: BatchPayload): BatchPayload;
+function withoutAddresses(payload: Exclude<ActionPayload, BatchPayload>): Exclude<ActionPayload, BatchPayload>;
+function withoutAddresses(payload: ActionPayload): ActionPayload;
+function withoutAddresses(payload: ActionPayload): ActionPayload {
+  const ruled = (title: string): string => redactEmails(singleLine(title));
+  switch (payload.kind) {
+    case 'linear_batch':
+      return { ...payload, steps: payload.steps.map((step) => ({ ...step, title: ruled(step.title) })) };
+    case 'linear_invite':
+      return { ...payload, personLabel: maskedLabel(payload) };
+    case 'save_fact':
+      return { ...payload, sourceChatTitle: payload.sourceChatTitle && ruled(payload.sourceChatTitle) };
+    case 'forget_message':
+      return { ...payload, chatTitle: payload.chatTitle && ruled(payload.chatTitle) };
+    case 'update_person':
+      return { ...payload, personName: ruled(payload.personName) };
+    case 'notion_append':
+    case 'notion_update_property':
+      return { ...payload, targetTitle: ruled(payload.targetTitle) };
+    case 'create_poll':
+    case 'close_poll':
+      return { ...payload, question: ruled(payload.question) };
+    case 'pin_message':
+    case 'unpin_message':
+      return { ...payload, pollQuestion: payload.pollQuestion && ruled(payload.pollQuestion) };
+    case 'chat_reminder':
+      return { ...payload, text: ruled(payload.text) };
+    default:
+      return { ...payload, title: ruled(payload.title) };
+  }
+}
 
 /** One card's action as data, with no e-mail address in a title. A list of Linear changes has one item per step, in the order of the step numbers. */
 export function cardItems(payload: ActionPayload, today: string): CardItem[] {
-  // The address of an invite is masked in its title already.
-  if (payload.kind === 'linear_invite') return [cardItem(payload, today)];
-  if (payload.kind !== 'linear_batch') return [redacted(cardItem(payload, today))];
-  return payload.steps.map((step, index) => ({ ...redacted(cardItem(stepPayload(payload.askerName, step), today)), ...(isLeftOut(payload, index) ? { leftOut: true as const } : {}) }));
+  if (payload.kind !== 'linear_batch') return [cardItem(withoutAddresses(payload), today)];
+  return withoutAddresses(payload).steps.map((step, index) => ({ ...cardItem(stepPayload(payload.askerName, step), today), ...(isLeftOut(payload, index) ? { leftOut: true as const } : {}) }));
 }
 
 function cardItem(payload: Exclude<ActionPayload, BatchPayload>, today: string): CardItem {
@@ -1002,7 +1031,7 @@ function cardItem(payload: Exclude<ActionPayload, BatchPayload>, today: string):
     case 'linear_invite':
       return {
         what: payload.userId === null ? 'Invite to Linear' : 'Add in Linear',
-        title: maskedLabel(payload),
+        title: singleLine(payload.personLabel),
         facts: [
           ...fact('Workspace', payload.workspace === null ? null : shown(payload.workspace, 32)),
           ...fact('Team', payload.teamName === null ? null : shown(payload.teamName)),
@@ -1405,8 +1434,6 @@ export function cardResults(payload: ActionPayload, run: CardRun, today: string)
   const identifier = payload.kind === 'create_issue' ? created?.identifier : 'identifier' in payload ? payload.identifier : undefined;
   return [toldResult(items[0]!, state, identifier, cardResultLink(payload, outcome, created)?.url ?? null, state === 'done' ? null : actionSentence(payload, state, outcome, note, targets))];
 }
-
-const redacted = (item: CardItem): CardItem => ({ ...item, title: redactEmails(item.title) });
 
 function toldResult({ what, title }: CardItem, state: CardResult['state'], identifier: string | undefined, url: string | null, sentence: string | null): CardResult {
   return {
