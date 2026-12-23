@@ -248,6 +248,9 @@ button.rx:active{transform:scale(.94)}
 .waitrow .wt{display:-webkit-box;overflow:hidden;-webkit-box-orient:vertical;-webkit-line-clamp:2;white-space:pre-line;text-wrap:pretty}
 .waitrow .wn{color:var(--danger);font:500 13px/18px var(--sans)}
 .waitrow .wf{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted);font:400 13px/18px var(--sans)}
+.waitrow .wfm{display:flex;gap:var(--s2)}
+.waitrow .wfn{overflow:hidden;text-overflow:ellipsis}
+.waitrow .wfx{flex:none}
 .waitrow .ib{width:44px;height:44px;border-radius:50%;color:var(--muted)}
 .waitrow .ib::after{inset:0}
 .waitrow .ib+.ib{margin-left:calc(-1 * var(--s2))}

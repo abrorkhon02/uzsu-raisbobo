@@ -1300,7 +1300,7 @@ tokens.
 - A quote kept with a draft while the details form is open is kept by its place too. No words of an answer that a thread follows are in `sessionStorage` or `localStorage`.
 - A tap on the quote in a sent question goes to the answer on top of the thread and marks it for a moment.
 
-**A message that waits.** A message sent while Rais answers leaves the field at once and waits in a row above it, one per conversation, with a clock, its words, the names of its files, a pencil and an x.
+**A message that waits.** A message sent while Rais answers leaves the field at once and waits in a row above it, one per conversation, with a clock, its words, the names of its files, a pencil and an x. Once it is held, "Not sent" stands in the clock's place. The names take two lines at most, the second ending with the count of the rest, such as "+3".
 
 | What happens | The waiting message |
 | --- | --- |
@@ -1310,7 +1310,7 @@ tokens.
 | The arrow beside the empty field, once nothing runs | is sent |
 | Another message is sent before it goes | takes it as a new line. The new one stays in the field when both hold a quote, when they name different answer pages, when files would join a follow-up to an answer page, past 4000 characters, or when either is a recording |
 | The pencil | returns to the composer with its quote and files, ahead of what is typed there. It stays when both hold a quote or the text has no room. A recording has no pencil |
-| The x | is gone, with Undo; its files are given up when the offer ends. After Undo it waits again while the answer still runs, else it is "Not sent" |
+| The x | is gone, with Undo; its files are given up when the offer ends. After Undo it waits again while the answer still runs, else it is "Not sent". By finger or mouse neither the x nor Undo moves the focus; by keyboard it goes to Undo and then to the x of the row that is back |
 | A file still goes up at its turn | is in the thread and waits for the upload |
 | A file is refused | loses that file and stays as "Not sent" |
 | The daily limit at its turn | returns to an empty field with the notice; with text in the field, in a conversation that is not open, or as a recording it stays as "Not sent" |

@@ -17,10 +17,10 @@ import { attachMenu, trayDrawing } from './attach.js?v=7c655e803d25';
 import { chatCalls, conversationStore } from './conversations.js?v=4ec7da431b29';
 import { threadViews } from './thread.js?v=2cf0447aa3f1';
 import { announcer, backSteps, pageHold } from './layers.js?v=042c171b2880';
-import { DELETE_FAILED, navigation } from './menu.js?v=a75733e3eaf9';
+import { DELETE_FAILED, navigation } from './menu.js?v=054f54c3d103';
 import { asksElsewhere, byAge, mergeRows, placeUnsent, printed, watchChanges } from './sync.js?v=9f87f43d381c';
 import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=9f13b95f9117';
-import { joinWaiting, keepWaiting, keptWaiting, waitingRow } from './waiting.js?v=92ec95c2351d';
+import { joinWaiting, keepWaiting, keptWaiting, waitingRow } from './waiting.js?v=a5d8dd6cc4db';
 
 export { DRAFT_KEY, FOLLOWUP_KEY, FROM_CHAT_KEY, MAX_QUOTE_CHARS, STARTED_KEY, markFromChat, takeFollowUp } from './handoff.js?v=3566f8853dde';
 export { icon } from './common.js?v=4c3843422647';
@@ -3798,6 +3798,10 @@ function boot() {
     waitRow.give(composer.offsetHeight - height);
     return true;
   };
+  // A pointer on the x leaves the focus where it is: a field that has it keeps it, and the phone keyboard with it.
+  waitSlot.addEventListener('mousedown', (event) => {
+    if (event.target.closest?.('[data-action="waiting-remove"]')) event.preventDefault();
+  });
   const submit = () => {
     if (asOne(() => levelled(() => submitFrom(chat, text)))) text.focus({ preventScroll: true });
   };
@@ -3928,9 +3932,11 @@ function boot() {
   };
 
   /** Offers Undo for a message removed before it was sent; its files are given up once that ends. */
-  const offerBack = (removed, keyboard, back) => {
-    if (removed === null) return;
+  const offerBack = (remove, keyboard, back) => {
+    // Left on the control that goes, the redraw would hand the focus to the field and call up the keyboard.
     if (!keyboard && document.activeElement instanceof globalThis.HTMLElement && document.activeElement !== text) document.activeElement.blur();
+    const removed = remove();
+    if (removed === null) return;
     menu.offer({
       words: 'Message removed',
       undo: (byKey) => {
@@ -4048,12 +4054,8 @@ function boot() {
       // The button is gone with the send.
       if (keyboard && document.activeElement === document.body) focusField();
     }
-    else if (action === 'unsent-remove') offerBack(chat.removeUnsent(id), keyboard, `[data-action="unsent-remove"][data-id="${id}"]`);
-    else if (action === 'waiting-remove') {
-      offerBack(chat.removeWaiting(), keyboard, '[data-action="waiting-remove"]');
-      // By keyboard the focus is on Undo by now.
-      if (!keyboard) focusField();
-    }
+    else if (action === 'unsent-remove') offerBack(() => chat.removeUnsent(id), keyboard, `[data-action="unsent-remove"][data-id="${id}"]`);
+    else if (action === 'waiting-remove') offerBack(() => chat.removeWaiting(), keyboard, '[data-action="waiting-remove"]');
     else if (action === 'waiting-edit') {
       // The words stand in the field at once, in part of the room the row is still giving up.
       asOne(() => levelled(() => {

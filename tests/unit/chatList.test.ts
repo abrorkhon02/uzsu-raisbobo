@@ -1151,16 +1151,13 @@ describe('a message that waits while Rais answers', () => {
     expect([first, page.byId('announce').textContent]).toEqual(['Next message waiting', '']);
   });
 
-  it('says once that the message was not sent, after what else is told with it', async () => {
+  it('says that the message was not sent, after what else is told with it', async () => {
     const { page, reply } = await asking();
     await send(page, 'By date');
 
     await reply(0, DOWN);
-    const told = page.byId('announce').textContent;
-    page.byId('announce').textContent = '';
-    await send(page, 'UK only');
 
-    expect([told, page.byId('announce').textContent]).toEqual(['Couldn’t send. Try again. Next message not sent', '']);
+    expect(page.byId('announce').textContent).toBe('Couldn’t send. Try again. Next message not sent');
   });
 
   /** Where the reader is: a control by its name, the field by its id. */
@@ -1184,6 +1181,50 @@ describe('a message that waits while Rais answers', () => {
     await act(page, 'waiting-remove');
 
     expect(page.doc.activeElement === field).toBe(true);
+  });
+
+  /** Presses the control as a mouse does; true when the focus is left where it was. */
+  const pressed = (control: FakeElement): boolean => {
+    let kept = false;
+    fire(control, 'mousedown', { preventDefault: () => (kept = true) });
+    return kept;
+  };
+
+  it('does not take the focus as a pointer presses the x', async () => {
+    const { page } = await asking();
+    await send(page, 'By date');
+
+    expect(pressed(page.find('[data-action="waiting-remove"]'))).toBe(true);
+  });
+
+  it('does not take the focus as a pointer presses Undo', async () => {
+    const { page } = await asking();
+    await send(page, 'By date');
+    await act(page, 'waiting-remove');
+
+    expect(pressed(page.find('.undo', page.byId('toastw')))).toBe(true);
+  });
+
+  it('does not bring the reader to the field after an x pressed from elsewhere', async () => {
+    const { page, field } = await asking();
+    await send(page, 'By date');
+    field.blur();
+    // Some browsers give a pressed button the focus.
+    page.find('[data-action="waiting-remove"]').focus();
+
+    await act(page, 'waiting-remove');
+
+    expect([waits(page), page.doc.activeElement === field]).toEqual([null, false]);
+  });
+
+  it('leaves the focus where it was after Undo by pointer, not on the menu button', async () => {
+    const { page, field } = await asking();
+    await send(page, 'By date');
+    await act(page, 'waiting-remove');
+
+    await page.click(page.find('.undo', page.byId('toastw')));
+
+    expect([waits(page), page.doc.activeElement === field]).toEqual(['By date', true]);
   });
 
   it('takes a reader by keyboard to Undo after the x, and from there to the x of the row that is back', async () => {

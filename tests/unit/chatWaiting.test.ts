@@ -532,6 +532,35 @@ describe('the limit reached at the turn of a waiting message', () => {
 });
 
 describe('a file that waits', () => {
+  it('does not say again that a held message was not sent when its file is refused', async () => {
+    const rais = server();
+    const page = await rais.open();
+    await ask(page, 'List the ops tasks');
+    await choose(page, 'a.pdf');
+    await ask(page, 'Add this');
+    await rais.answer(0, { status: 500, body: {} });
+    page.byId('announce').textContent = '';
+
+    await upload(0, 415, { error: 'unsupported_type' });
+
+    expect([row(page), waitingFiles(page)]).toEqual([['Not sent', 'Add this'], []]);
+    expect(page.byId('announce').textContent).not.toContain('Next message not sent');
+  });
+
+  it.each([
+    [2, ['a.pdf', 'b.pdf']],
+    [3, ['a.pdf', 'b.pdf+1']],
+    [5, ['a.pdf', 'b.pdf+3']],
+  ])('names %i files in two lines at most, the second with the count of the rest', async (count, lines) => {
+    const rais = server();
+    const page = await rais.open();
+    await ask(page, 'List the ops tasks');
+    for (const name of ['a', 'b', 'c', 'd', 'e'].slice(0, count)) await choose(page, `${name}.pdf`);
+    await ask(page, 'Add these');
+
+    expect(waitingFiles(page)).toEqual(lines);
+  });
+
   /** The first question is under way and `plan.pdf` was sent after it with these words. */
   async function withFile(words: string, before = async () => {}) {
     const rais = server();

@@ -29,6 +29,16 @@ export function joinWaiting(first, more, stage) {
   return { ...first, text, files, bar: first.bar ?? more.bar, pageId, stage };
 }
 
+/** The names of the files in two lines at most; the second one ends with how many more there are. */
+function fileLines(files) {
+  const rest = files.length - 2;
+  return files.slice(0, 2).map((file, at) =>
+    at === 1 && rest > 0
+      ? el('span', { class: 'wf wfm' }, el('span', { class: 'wfn' }, file.name), el('span', { class: 'wfx' }, `+${rest}`))
+      : el('span', { class: 'wf' }, file.name),
+  );
+}
+
 /** The row above the field: its sign, the words, the names of the files, the pencil and the x. A recording has no pencil. */
 export function waitingRow(waiting) {
   const held = waiting.stage === 'held';
@@ -43,7 +53,7 @@ export function waitingRow(waiting) {
       { class: 'wb' },
       ...(held ? [el('span', { class: 'wn', 'aria-hidden': 'true' }, 'Not sent')] : []),
       ...(words === '' ? [] : [el('span', { class: 'wt' }, words)]),
-      ...waiting.files.map((file) => el('span', { class: 'wf' }, file.name)),
+      ...fileLines(waiting.files),
     ),
     ...(waiting.voice === undefined ? [el('button', { class: 'ib', type: 'button', 'aria-label': 'Edit next message', 'data-action': 'waiting-edit' }, icon('edit', 20))] : []),
     el('button', { class: 'ib', type: 'button', 'aria-label': 'Remove next message', 'data-action': 'waiting-remove' }, icon('close', 20)),

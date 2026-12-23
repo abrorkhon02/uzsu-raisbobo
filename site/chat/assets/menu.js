@@ -647,7 +647,8 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
     window.clearTimeout(toastTimer);
     toast = null;
     draw();
-    focus(open ? find(drawer, 'main') : menubtn);
+    // Only for the keyboard: by finger or mouse the focus stays where it is.
+    if (keyboard) focus(open ? find(drawer, 'main') : menubtn);
     void mine.undo(keyboard);
   };
 
@@ -883,6 +884,9 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
     true,
   );
 
+  toastslot.addEventListener('mousedown', (event) => {
+    if (event.target.closest?.('[data-nav="undo"]')) event.preventDefault();
+  });
   toastslot.addEventListener('focusin', (event) => {
     if (event.relatedTarget && !toastslot.contains(event.relatedTarget)) cameFrom = event.relatedTarget;
   });
