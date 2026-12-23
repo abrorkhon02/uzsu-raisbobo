@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { fire, type FakeElement } from '../helpers/fakeDom';
+import { fire, pressDown, type FakeElement } from '../helpers/fakeDom';
 import { flush, openPage, type OpenOptions, type Page, type Reply } from '../helpers/miniApp';
 import { PACKAGE_FORMATS, REFUSED_ENDINGS, TEXT_FORMATS } from '../../src/files/names';
 
@@ -159,6 +159,21 @@ describe('chat files: the plus menu, paste and drop', () => {
 
     const accepts = page.byId(id).getAttribute('accept')!.split(',');
     expect([opened, accepts.includes('image/webp'), accepts.includes('application/pdf'), accepts.includes('.xlsx')]).toEqual([1, true, takesDocuments, takesDocuments]);
+  });
+
+  it('leaves the focus in the field by touch while a picker is chosen, so that the keyboard stays', async () => {
+    const page = await open({ coarsePointer: true });
+    Object.assign(page.byId('pick-photo'), { click: () => {} });
+    const at: string[] = [];
+    page.byId('text').focus();
+
+    for (const control of [() => page.byId('add'), () => items(page)[0]!]) {
+      pressDown(control());
+      await page.click(control());
+      at.push(page.doc.activeElement.id);
+    }
+
+    expect(at).toEqual(['text', 'text']);
   });
 
   it('moves in the menu with the arrows and closes it on Escape, back on the plus', async () => {

@@ -129,7 +129,6 @@ html[data-scheme="dark"] .ui{--bg:#121212;--ground:#000000;--text:#ededed;--surf
 .tbl th,.tbl td{padding:10px 14px;text-align:left;white-space:nowrap;overflow-wrap:normal;border-top:1px solid var(--tline)}
 .tbl thead th{border-top:0;background:color-mix(in srgb,var(--text) 6%,var(--surface));font-weight:600}
 .tbl tbody th{font-weight:500}
-/* The way into a thread is offered as a button of its own, in the accent */
 
 /* A number behind a sentence: its digit is drawn, never text. Links stand above the area around it. */
 .cite{position:relative;margin-left:4px;padding:2.5px 7px;border-radius:9px;background:color-mix(in srgb,var(--text) 9%,transparent);color:var(--muted);font:600 11px/1 var(--sans);font-variant-numeric:tabular-nums;vertical-align:1px;white-space:nowrap;cursor:pointer}
@@ -820,8 +819,7 @@ html[data-scheme="dark"] .drawer{--hover:color-mix(in srgb,var(--text) 11%,var(-
 .toastw{position:absolute;left:0;right:0;z-index:6;display:flex;justify-content:center;padding:0 var(--s3);pointer-events:none}
 /* A wide window: the menu stands beside the chat, and all that lines up with the chat stays in the chat's part. */
 .ui[data-side]>.pane{position:absolute;inset:0;display:flex;flex-direction:column;overflow:hidden;container:vp/inline-size}
-.ui[data-side]>.tghost{container:vp/inline-size}
-.ui[data-side="open"]>:is(.pane,.tghost,.toastw,.src-layer){left:312px}
+.ui[data-side="open"]>:is(.pane,.toastw,.src-layer){left:312px}
 /* A sheet dims the menu and its two buttons with its own scrim, so both fade as one and a press there closes the sheet: the
    chat's box stands over them while it holds a sheet, and the scrim alone reaches past its left edge. */
 .ui[data-side]>.pane:has(>#layer>*){z-index:6;overflow:visible}
