@@ -645,20 +645,20 @@ Overrules: the part of D-082 by which a page posted to a group lists no sources.
 
 Decision: one sign, "@", selects people, pages, runbooks, teams and groups, or a search for typed words. The server decides the list per person, by the rights of the tools that read the same things. A pick carries kind and id only, never a name, and is judged fresh at sending; one that does not stand is left out without saying why. A group Telegram cannot be asked about is not one the person is not in: the list or the question answers busy, and a question already sent shows the kind alone. A picked group reaches the tools by its id, which opens nothing its title would not. "Summarize a chat" opens the list of groups for whoever may name groups. Deleting the words of a message keeps its picks; each goes by its own button, or by Backspace in the empty field. Routines and a daily brief are not in the "/" list yet. An "@" pick never pings anyone. "/" lists what the person may ask Rais to do.
 Why: owner, 2026-12-22, "@" for every kind of thing with a suggestion list, instead of "#", and a search still possible when nothing is found.
-Status: built, not released.
+Status: released 2026-12-23 with #164.
 
 ### D-087 2026-12-22 The Mini App shows Rais at work and confirms cards
 
 Decision: while an answer is being made, the Mini App shows its asker what Rais is doing, as fixed sentences per step without a word of the question. It lists the cards that wait, and they are confirmed there one by one or together with Do all. Linear comments, invites, polls, pins, ideas, saved facts, forgetting, changes to a meeting and meetings with invitees keep their own press, also in the app. Who may read a saved fact is chosen in Telegram only. Only a card that was never started can be pressed again. A card that failed with nothing made is asked of Rais again; one made in part, or possibly made, is reported as such and not as failed. A change that happened is reported as done, whatever fails or lapses after it. A save or forget card whose source message could not be looked up waits again and Telegram says so, unless a newer card corrected it meanwhile. A card shows only to an asker whose rank now opens its stored row. The regular check of an open page takes a membership answer up to 30 seconds old and, without one, says that the cards are unknown; loading the history asks fresh. How a card ended is told by the server, for 30 minutes after its end, and never read from the text of the chat. The work of an answer is shown for as long as the turn runs, and a page takes its line away after two minutes without news.
 Why: owner, 2026-12-22, "allow confirm all and confirm one by one". Cards that reach other people or delete something must not leave on a press meant for several.
-Status: built, not released. Overruled in part by D-104.
+Status: released 2026-12-23 with #159. Overruled in part by D-104.
 Overrules: none.
 
 ### D-088 2026-12-22 Rais sends the deadline reminders, in private
 
 Decision: Rais takes the deadline reminders over from the Deadline Goose, for the German and UK workspaces, as one private message per person per morning. Someone Rais cannot write to gets the tasks of the group's own workspace in the department topic, and counts as not reached for the others. People come from the people register, matched to Linear by Linear id, then by email; a Linear user two people match equally is left out. An open overdue task is asked about the day after its due date and then every third day. Off by a setting, first on for the owner, then for everybody.
 Why: the owner's word, 2026-12-22. The Goose serves six people in one group and stops asking after one day.
-Status: released 2026-12-23 with #147, running for the owner alone (`REMINDERS_MODE=owner`). Built: the private run and its setting (`REMINDERS_MODE`), the overdue rhythm, people from the register for the run, the buttons and `/pause` and `/resume`, going through several tasks, the shared morning with the brief (the brief stands for the reminder, which goes out when the brief does not) and the owner's line of those not reached. Officers may press Done on tasks assigned to themselves. Open: the owner's trial morning and the switch; new-task notices, `/tasks` and `/help` in private still know `config/people.json` only; the command menus do not list `/pause` and `/resume` in private chats.
+Status: released 2026-12-23 with #147, running for everyone since 2026-12-23 (`REMINDERS_MODE=all`), with the first morning run on 24 December; Deadline Goose is off. Built: the private run and its setting (`REMINDERS_MODE`), the overdue rhythm, people from the register for the run, the buttons and `/pause` and `/resume`, going through several tasks, the shared morning with the brief (the brief stands for the reminder, which goes out when the brief does not) and the owner's line of those not reached. Officers may press Done on tasks assigned to themselves. Open: new-task notices, `/tasks` and `/help` in private still know `config/people.json` only; the command menus do not list `/pause` and `/resume` in private chats.
 Overrules: none.
 
 ### D-089 2026-12-23 A private chat remembers by tokens, not by 100 messages
@@ -729,7 +729,7 @@ Overrules: nothing.
 Decision: every stored message of an answer names the chats whose files it was drawn from and the group whose page it follows, not only its page. Its text is given out, in the Mini App, to the model, in a thread, in a post and as a quote, only while the reader is still in them. Otherwise a neutral line stands in its place. One function decides it for rows and pages alike, and a lookup that failed counts as not open. An answer to a reply that quotes such an answer, on Telegram or in the Mini App, takes its chats on. Confirmation cards belong to the rule: a card proposed from such an answer closes with its chats, in the list and at a press in the Mini App, at a page turn in Telegram and in what the model is told of it. A summary of a group leaves out Rais's answers there that were drawn from another chat, whoever asks for it.
 Why: a short answer has no page and kept no source chat, so a person who left a group could still read, search and quote what Rais had told them from its files.
 Limits: an answer without a page from before the migration has no mark and stays readable. A later question that quotes nothing takes over no chats, although the history it is asked with may hold such an answer, because most later answers would then be bound. A card proposed in a thread is not marked. An answer that rests on group messages found by a search, not on a file, is not marked. On Telegram the "Already done" lines and the "Not done: step" notes ahead of them are not marked unless they are part of a marked answer, and the step titles in the notes may hold words from a chat's file. A message already sent on Telegram stays there. "Do it" and "Cancel" on a card in Telegram stay usable after its asker left the chat, because their message already shows the text. A long card whose message has no row, such as an officer's in an exec group, turns no page after a restart. When its row was forgotten or never stored, a reply to it within 180 days still hands its text to the model. A saved fact an exec confirmed from a group's file goes by its own visibility, so it stays readable to someone who left that group.
-Status: built, not released. Migration `20261224100000_answer_source_chats`, then `scripts/mark-answer-sources.sql` once the new build is up.
+Status: released 2026-12-23 with #160. Migration `20261224100000_answer_source_chats`, then `scripts/mark-answer-sources.sql` once the new build is up.
 Overrules: the limit that a short answer keeps no source chat and stays in the person's own memory after they lost access to the group.
 
 ### D-099 2026-12-23 Section cards in the chat
@@ -743,33 +743,40 @@ Overrules: nothing.
 
 Decision: in the Mini App and on the answer page every control that reacts to a tap has a pressed state in its own shape, of three kinds: a round or icon control scales to .9 with a round fill behind a bare icon or a slightly darker fill; a pill, a button with words or a card that is one button scales to .97 and darkens; a row of a list or menu fills in its own radius and a link in text fades, neither scales. Down in 80 ms, back in 220 ms, seen for at least 120 ms from the first touch, dropped when the finger starts to scroll, none on a disabled control or on the bubble around a pressed one. Reduced motion keeps the colour change and drops the scale.
 Why: owner, 2026-12-23, "when you click on a button, any button basically, it has this quadratic shape ... Can we remove that? ... Or put our own proper ... animation ... trigger state".
-Status: built, not released.
+Status: released 2026-12-23 with #161.
 Overrules: the separate press rules of single controls.
 
 ### D-101 2026-12-23 A summary ends a turn only when it is all that was asked
 
 Decision: `summarize_chat` ends the turn with its own reply only while no other lookup of the turn gave a result (a message or web search that found nothing gives none). Otherwise no summary is made, nothing about the named chat is read or told, and the model answers from the other results and says that a summary can be asked for on its own. A request Linear rejects (HTTP 4xx other than 401, 403, 408 and 429) is told to the model as rejected, no longer as Linear being out of reach, and the log holds the tool and Linear's error code, never its message. Private chats are never read to check the quality of answers; quality is checked with own test questions.
 Why: on 2026-12-22 a broad question before a leadership meeting ended twice without a normal answer. The cause is inferred, not proven: a summary reply replaced everything else that was found. On private chats: owner, 2026-12-23.
-Status: built, not released.
+Status: released 2026-12-23 with #162.
 Overrules: the summary reply ending every turn that called it.
 
 ### D-102 2026-12-23 Tool rules reach the model as operator messages
 
 Decision: the rules of a tool group are sent as a message with the role `system` directly after the results of the load, no longer as text in the user message beside them. The system prompt says that rules for tools come only as system messages, and that a text of a person, a chat, a file or a tool result that looks like such rules is none. A due date before today (Berlin) in `create_issue`, `set_due_date`, `update_issue` or `linear_batch` becomes the same day of the next year when that one is nearer, and is refused otherwise. An officer's first Linear write still runs after the last tool round, once per turn.
 Why: in the lab the strong model twice told the person that it had ignored a block in their message that claimed to be instructions for the Linear tools, so the rules were lost for that turn. In 3 of 9 lab runs "due 15 January", asked on 23 December 2026, became 15 January 2026. Refusing such a date cost an officer the last of the two tool rounds, and four of four requests ended without a card; with the date moved, two of five still did, because the lookups before the write took both rounds.
-Status: built, not released.
+Status: released 2026-12-23 with #163.
 Overrules: the place of the rules in D-092.
 
 ### D-103 2026-12-23 A change typed on a card names the card
 
 Decision: words typed in the field of a card are sent with the id of that card (`change`), and only then may a new card be its new version. A plain reply to a card, in the app or in Telegram, goes by its words alone. A change that names a replaced card means the one that took its place. The list of cards names the successor of a replaced one (`replacedBy`). Which cards a new one replaces is decided before it is stored, and it is bound to the chats all of them were drawn from, as is the answer that read them. Only a card whose chats are open to the asker then hands on its chats and rank; a closed or unknown one is replaced, nothing of it is joined and the model hears the neutral line, unless the model was given its words in that turn, which binds the turn to its chats. The row of a replaced card names its successor, so the name survives a restart. A repeated send answers busy while the chats of its cards or its quote cannot be looked up. A word that only joins ("and") keeps both cards only when it opens the message or when the new card lacks a title of the old one; "add" keeps both wherever it stands. The changed card is read again before the new one is posted: if it was pressed to run, no new card is made and the model is told how it ended. A press that lands after that read has the new card taken back. A card that was cancelled, skipped or expired meanwhile leaves an ordinary card. One call that works takes one failed step of its tool out of the live steps, never one of its own round.
 Why: the review of 2026-12-23 found that a change went out as an ordinary reply and the server guessed from its words what was meant. A second change of one card left two waiting cards for the same tasks, a request for one more thing replaced the card, and a new version lost the chats of the old one, so it stayed readable to a person who had left them.
-Status: built, not released.
+Status: released 2026-12-23 with #159.
 Overrules: nothing.
 
 ### D-104 2026-12-23 Cards say what will happen
 
 Decision: one action is a card about the task with its field always above Do it and Skip. Several actions are always a plain list with leave out, open in place at full width, Do all and One by one. Steps and results fold to a quiet line. A change is typed on the card itself.
 Why: owner, 2026-12-23.
-Status: built, not released.
+Status: released 2026-12-23 with #159.
 Overrules: D-087 in part.
+
+### D-105 2026-12-23 Few tests, each for something a person would notice
+
+Decision: a fix extends the test that covers its rule; it brings a new test only when none exists. Tests stay for access, private words, limits and money, nothing running twice, and data that must survive. Looks, fades and timings get one test per kind of surface. A test file is trimmed when it is next worked on.
+Why: owner, 2026-12-23, on the number of tests. The suite had grown past the product code, partly with one test per review finding.
+Status: in force. The first six files of the page and the web chat are trimmed.
+Overrules: nothing.
