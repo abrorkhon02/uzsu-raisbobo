@@ -211,7 +211,10 @@ export class Conversations {
       markdown: row.text,
       ...(row.sources === undefined ? {} : { sources: row.sources }),
       requiredTier: rank,
-      stillOpen: async () => typeof (await this.origin(userId, thread)) === 'object',
+      verdictNow: async () => {
+        const again = await this.origin(userId, thread);
+        return typeof again === 'string' ? again : 'open';
+      },
       // A message of the main chat goes by its own age, one of a conversation with the conversation.
       expired: () => (parent.id === null && this.now().getTime() - record.date.getTime() > MEMORY_MS) || origin?.expired() === true,
     };

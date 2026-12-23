@@ -318,14 +318,14 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     // Deleted first so the entry moves to the newest position, which the pruning relies on.
     replays.delete(key);
     replays.set(key, entry);
-    // A turn that failed, was refused or waits for the details form is not replayed, but the slot it took stays with the key.
+    // A turn that failed, was refused, could not be decided or waits for the details form is not replayed, but the slot it took stays with the key.
     const release = (): void => {
       if (replays.get(key) === entry) entry.sent = undefined;
     };
     sent.then(
       (outcome) => {
         entry.ended = true;
-        if (outcome.kind === 'refused' || outcome.kind === 'details' || outcome.kind === 'failed' || outcome.kind === 'file_refused') release();
+        if (outcome.kind === 'refused' || outcome.kind === 'busy' || outcome.kind === 'details' || outcome.kind === 'failed' || outcome.kind === 'file_refused') release();
         entry.answered = outcome.kind === 'answered' && outcome.unanswered !== true;
         // The conversation now stands: what is left of the send belongs to it.
         if (start !== undefined && outcome.kind === 'answered') held.moveTo(conversationId);
@@ -454,6 +454,8 @@ export function createChatApi(deps: ChatDeps): ChatApi {
       throw error;
     }
     if (result.kind === 'refused') return refusal();
+    // Nothing of a turn that could not be decided is shown; the same send may be repeated, by anyone not proven without access.
+    if (result.kind === 'busy') return (await answer.access.provenTier(userId, { fresh: true }))?.kind === 'none' ? refusal() : { kind: 'busy' };
     // Deleted since its turn decided, or since the send this one repeats: the answer went with the conversation.
     const standsIn = result.kind === 'answered' ? await conversations.find(userId, conversationId ?? undefined) : undefined;
     if (standsIn === null || replays.get(key)?.removed === true) return { kind: 'refused' };
@@ -470,7 +472,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     }
     if (!decided) {
       // What a replayed answer follows or quotes is judged first, so the rank read below is the last read and no lower one follows it.
-      const pageOpen = replayed === undefined || ((await followUp?.stillOpen()) !== false && (await current?.quoted?.stillOpen()) !== false);
+      const pageOpen = replayed === undefined || (((await followUp?.verdictNow()) ?? 'open') === 'open' && ((await current?.quoted?.verdictNow()) ?? 'open') === 'open');
       const [tier, scoped] = await Promise.all([
         answer.access.tier(userId, { fresh: true }),
         result.kind !== 'answered' || result.summary === undefined ? true : deps.delivery.summaryAllowed({ kind: 'summary', originId: userId, ...result.summary }),

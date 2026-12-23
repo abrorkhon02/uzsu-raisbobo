@@ -267,3 +267,43 @@ describe('the migration of earlier answers', () => {
     expect(await heard()).toEqual(['question 1', CLOSED, 'question 3', 'The pier is long.']);
   });
 });
+
+describe('the script for the answers an older build stored after the migration', () => {
+  it('marks an unmarked row by its page, leaves the mark another has, and changes nothing the second time', async () => {
+    const { answer } = setup();
+    await store.createAnswerPage({ id: PAGE, chatId: AMINA, askerId: AMINA, threadId: null, requiredTier: 'exec', posted: false, question: 'lamps?', markdown: 'All about lamps.', createdAt: NOW, sourceChatIds: [CREW] });
+    await answer(1, ['The lamp budget is 40.']);
+    await answer(3, ['The pier is long.'], { sourceChatIds: [HARBOUR] });
+    await answer(5, ['The ropes are new.']);
+    await prisma.$executeRaw`UPDATE "chat_messages" SET "page_id" = ${PAGE} WHERE "message_id" IN (2, 4)`;
+    const sql = readFileSync(join(__dirname, '../../scripts/mark-answer-sources.sql'), 'utf8');
+
+    const changed = [await prisma.$executeRawUnsafe(sql), await prisma.$executeRawUnsafe(sql)];
+
+    expect(changed).toEqual([1, 0]);
+    const rows = await prisma.$queryRaw<{ id: number; chats: bigint[] }[]>`SELECT "message_id" AS "id", "source_chat_ids" AS "chats" FROM "chat_messages" WHERE "message_id" IN (2, 4, 6) ORDER BY "message_id"`;
+    expect(rows.map(({ id, chats }) => [id, chats.map(Number)])).toEqual([[2, [CREW]], [4, [HARBOUR]], [6, []]]);
+  });
+});
+
+describe('the quote of an answer drawn from the files of a chat', () => {
+  it.each([
+    ['purged', () => store.purgeChatMessages(new Date(NOW.getTime() + 30 * 60_000))],
+    ['forgotten', () => store.deleteChatMessage(AMINA, null, 2)],
+  ])('goes for good when the answer is %s', async (_how, remove) => {
+    const { answer, now } = setup();
+    await answer(1, ['The lamp budget is 40.'], { sourceChatIds: [CREW] });
+    now.value = new Date(NOW.getTime() + 60 * 60_000);
+    await store.recordChatMessage({
+      chatId: AMINA, conversationId: null, threadId: null, messageId: 10, senderId: AMINA, senderName: 'Amina', chatTitle: null,
+      date: now.value, text: 'is that enough?', reply: { messageId: 2, quote: 'The lamp budget is 40.' }, quoteRank: 'exec',
+    });
+    const stored = () => prisma.$queryRaw`SELECT "quoted_message_id" AS "answer", "quote_text" AS "quote", "quote_rank" AS "rank" FROM "chat_messages" WHERE "message_id" = 10`;
+    expect(await stored()).toEqual([{ answer: 2, quote: 'The lamp budget is 40.', rank: 'exec' }]);
+
+    await remove();
+
+    expect(await stored()).toEqual([{ answer: 2, quote: null, rank: null }]);
+    expect(await store.getChatMessage(AMINA, null, 2)).toBeNull();
+  });
+});

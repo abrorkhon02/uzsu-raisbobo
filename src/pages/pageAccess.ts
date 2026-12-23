@@ -72,7 +72,7 @@ export interface AnswerOrigins {
  * they are in the group it is bound to and may read every chat its files came from, on fresh lookups. An answer drawn from
  * neither is open without a lookup. A lookup that failed is `unknown`, never `open` and never proof that it closed.
  */
-export async function judgeOrigins(access: Access, userId: number, { kind, rank, sourceChatIds = [], originChatId }: AnswerOrigins, reads?: PageReads): Promise<PageVerdict> {
+export async function judgeOrigins(access: Access, userId: number, { kind, rank, sourceChatIds = [], originChatId }: AnswerOrigins, reads?: PageReads, lookups?: DecisionLookups): Promise<PageVerdict> {
   const log: LookupLog = { failed: false };
   const readsSources = async (): Promise<boolean> => {
     if (sourceChatIds.length === 0) return true;
@@ -80,7 +80,7 @@ export async function judgeOrigins(access: Access, userId: number, { kind, rank,
     return kind === 'summary' ? reads.summarisesAll(userId, sourceChatIds, log) : reads.readsAll(userId, rank ?? 'member', sourceChatIds, log);
   };
   try {
-    if ((await inOriginGroup(access, userId, originChatId, { log })) && (await readsSources())) return 'open';
+    if ((await inOriginGroup(access, userId, originChatId, { log, ...(lookups === undefined ? {} : { lookups }) })) && (await readsSources())) return 'open';
     return log.failed ? 'unknown' : 'closed';
   } catch {
     return 'unknown';

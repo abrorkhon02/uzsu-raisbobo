@@ -1023,9 +1023,13 @@ each set of chats once. A lookup that failed counts as not open.
   (`src/bot/summaryReply.ts`), and left out of the turn when that is not open or cannot be read. A message of Rais
   without either is taken as an ordinary one until it is 180 days old, when every row is purged, and its text is left
   out after that. The new answer is judged again before it goes out, and a repeated send of the Mini App once more.
-- Not marked: the "Already done" lines on Telegram; an answer from before 2026-12-24 that has no page; a later question
-  that quotes nothing, though its history holds such an answer; a card proposed in a thread; an answer that rests on
-  group messages a search found, not on a file.
+  When a lookup of that last check in the Mini App fails, the answer is dropped and the send gets the 503 `busy`; a
+  question already stored stays, and the same send takes it over.
+- A fixed line in place of an answer (busy, a limit, a refusal, a failed call) holds nothing of the chats and is not
+  bound to them. One that also tells what the turn did in the Mini App is.
+- Not marked: the "Already done" lines on Telegram; a saved fact, which goes by its own visibility; an answer from
+  before 2026-12-24 that has no page; a later question that quotes nothing, though its history holds such an answer; a
+  card proposed in a thread; an answer that rests on group messages a search found, not on a file.
 
 **Summaries in the chat history.** A row whose answer is shown on a summary page holds its neutral line in
 `markdown`. `POST /api/chat/history`, the first read and the `from` catch-up alike, adds `summary: true` with

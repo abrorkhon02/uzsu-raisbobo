@@ -259,6 +259,106 @@ describe('a quote of an answer', () => {
       expect((await history(s, TRIP)).rows.map(({ id }) => id)).toEqual([QUESTION, ANSWER]);
     });
 
+    it.each([
+      ['main chat, whose question is stored before the answer is made', null, {}],
+      ['thread, whose question is stored with the answer', TRIP, { new: 'thread', conversation: TRIP, messageId: ANSWER }],
+    ])('puts the send off when Telegram stops answering while it is made, and answers the repeated one, in a %s', async (_where, conversation, into) => {
+      const s = await setup();
+      await exchange(s.h, conversation, QUESTION, 'lamps', AMINA, { text: 'The lamp budget is 40.', ...FROM });
+      s.h.model.script(
+        () => {
+          failLookups(s.h, MEMBERS);
+          return text('Dropped.');
+        },
+        text('Yes, 40 is enough.'),
+      );
+      const send = () => ask(s, 'is that enough?', { ...into, reply: REPLY });
+      expect(outcome(await send())).toEqual(BUSY);
+      recover(s);
+
+      const { answer, conversation: begun } = answered(await send());
+
+      expect(answer!.markdown).toBe('Yes, 40 is enough.');
+      const rows = (await history(s, begun?.id ?? null)).rows.map(({ markdown }) => markdown);
+      expect(rows.slice(-2)).toEqual(['is that enough?', 'Yes, 40 is enough.']);
+      expect(rows.filter((markdown) => markdown === 'is that enough?')).toHaveLength(1);
+    });
+
+    it('leaves the question in the history when Telegram stops answering while the answer is made', async () => {
+      const s = await setup();
+      await exchange(s.h, null, QUESTION, 'lamps', AMINA, { text: 'The lamp budget is 40.', ...FROM });
+      s.h.model.script(() => {
+        failLookups(s.h, MEMBERS);
+        return text('Dropped.');
+      });
+
+      await ask(s, 'is that enough?', { reply: REPLY });
+
+      recover(s);
+      expect((await history(s, null)).rows.map(({ markdown }) => markdown)).toEqual(['lamps question', 'The lamp budget is 40.', 'is that enough?']);
+    });
+
+    it('tells what the turn did, once, when Telegram stops answering after it', async () => {
+      const s = await setup();
+      await exchange(s.h, null, QUESTION, 'lamps', AMINA, { text: 'The lamp budget is 40.', ...FROM });
+      s.h.model.script(tool('set_reminder', { text: 'Receipts', due: '2026-11-13T09:00:00+01:00', target: 'me' }), () => {
+        failLookups(s.h, MEMBERS);
+        return text('Set.');
+      });
+      const send = async () => answered(await ask(s, 'remind me of that', { reply: REPLY })).answer!.markdown;
+      const first = await send();
+      recover(s);
+
+      const told = 'Already done: your private reminder for 13 Nov 2026, 09:00 Berlin is set.\n⚠️ The rest did not work, and it is my fault.';
+      expect([first, await send()]).toEqual([told, told]);
+      expect(s.h.model.requests).toHaveLength(2);
+    });
+
+    describe('and gets a fixed line in place of an answer', () => {
+      /** The stored row of the line that answers a question about the quoted answer. */
+      async function lineOf(s: Started, body: object): Promise<{ markdown: string; stored: Record<string, unknown> }> {
+        const { answer, conversation } = answered(await ask(s, 'is that enough?', body));
+        const row = await s.h.rawStore.getChatMessage(AMINA, conversation?.id ?? null, answer!.id);
+        return { markdown: answer!.markdown, stored: { ...row } };
+      }
+
+      it.each([
+        ['a quote', { reply: REPLY }],
+        ['a thread under it', { new: 'thread', messageId: ANSWER }],
+      ])('does not bind the line to the chats of the answer, after %s', async (_what, body) => {
+        const s = await setup();
+        await exchange(s.h, null, QUESTION, 'lamps', AMINA, { text: 'The lamp budget is 40.', ...FROM, originChatId: MEMBERS });
+        s.h.model.script(new Error('overloaded'));
+
+        const { markdown, stored } = await lineOf(s, body);
+
+        expect(markdown).toBe('⚠️ That did not work, and it is my fault. Try again in a bit.');
+        expect(stored).toMatchObject({ text: markdown });
+        expect(stored).not.toHaveProperty('answerSourceChatIds');
+        expect(stored).not.toHaveProperty('answerOriginChatId');
+      });
+
+      it('does not bind the line of a failed code question either', async () => {
+        const down = () => Promise.reject(new Error('down'));
+        const s = await setup({ code: { source: { tree: down, read: down, search: down, recent: down }, repos: ['example-org/verifier-app'] } });
+        await exchange(s.h, null, QUESTION, 'lamps', AMINA, { text: 'The lamp budget is 40.', ...FROM });
+        s.h.model.script(tool('ask_code', { question: 'How does the scan work?' }), new Error('overloaded'));
+
+        const { markdown, stored } = await lineOf(s, { reply: REPLY });
+
+        expect(markdown).toBe('The code could not be read right now.');
+        expect(stored).not.toHaveProperty('answerSourceChatIds');
+      });
+
+      it('binds a line that also tells what the turn did', async () => {
+        const s = await setup();
+        await exchange(s.h, null, QUESTION, 'lamps', AMINA, { text: 'The lamp budget is 40.', ...FROM });
+        s.h.model.script(tool('set_reminder', { text: 'Receipts', due: '2026-11-13T09:00:00+01:00', target: 'me' }), new Error('overloaded'));
+
+        expect((await lineOf(s, { reply: REPLY })).stored).toMatchObject({ answerSourceChatIds: [MEMBERS] });
+      });
+    });
+
     it('gives a repeated send its answer again, and no longer once its reader left the chat', async () => {
       const s = await setup();
       await exchange(s.h, TRIP, QUESTION, 'lamps', AMINA, { text: 'The lamp budget is 40.', ...FROM });
@@ -345,22 +445,22 @@ describe('a quote of an answer', () => {
 
     expect((await rowOf(s, null, ANSWER + 10)).reply).toEqual(REPLY);
   });
+});
 
-  it.each([
-    ['purged', async (s: Started) => void (await s.h.rawStore.purgeChatMessages(new Date(s.h.now.value.getTime() - DAY)))],
-    ['forgotten', async (s: Started) => void (await s.h.rawStore.deleteChatMessage(AMINA, null, ANSWER))],
-  ])('goes for good when the answer is %s', async (_how, remove) => {
+describe('a question that quotes nothing', () => {
+  it('is put off, and stays, when Telegram can no longer say who asked once the answer is made', async () => {
     const s = await setup();
-    const now = s.h.now.value;
-    s.h.now.value = new Date(now.getTime() - 2 * DAY);
-    await exchange(s.h, null, QUESTION, 'lamps', AMINA, { text: 'The lamp budget is 40.', ...FROM });
-    s.h.now.value = now;
-    await asked(s);
-    expect((await rowOf(s, null, ANSWER + 10)).reply).toEqual(REPLY);
+    s.h.model.script(() => {
+      s.h.now.value = new Date(s.h.now.value.getTime() + 5 * 60_000);
+      failLookups(s.h, GROUP_ID);
+      return text('Dropped.');
+    }, text('In the cellar.'));
+    const send = () => ask(s, 'where is the ladder?');
+    expect(outcome(await send())).toEqual(BUSY);
+    recover(s);
 
-    await remove(s);
+    expect(answered(await send()).answer!.markdown).toBe('In the cellar.');
 
-    expect((await history(s, null)).rows.map(({ id, reply }) => [id, reply])).toContainEqual([ANSWER + 10, { messageId: ANSWER }]);
-    expect(await s.h.rawStore.getChatMessage(AMINA, null, ANSWER)).toBeNull();
+    expect((await history(s, null)).rows.map(({ markdown }) => markdown)).toEqual(['where is the ladder?', 'In the cellar.']);
   });
 });
