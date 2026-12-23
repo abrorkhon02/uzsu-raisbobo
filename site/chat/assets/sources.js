@@ -112,7 +112,7 @@ export function sourceLayers({ host, webApp, changed = () => {} }) {
     open = null;
     gone.trigger.setAttribute('aria-expanded', 'false');
     gone.layer.classList.add('leaving');
-    setTimeout(() => gone.layer.remove(), gone.popover ? POPOVER_OUT_MS : SHEET_OUT_MS);
+    window.setTimeout(() => gone.layer.remove(), gone.popover ? POPOVER_OUT_MS : SHEET_OUT_MS);
     // What was held behind a sheet is freed before the focus goes back into it.
     changed();
     if (back) refocus(gone);
