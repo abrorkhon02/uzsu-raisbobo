@@ -536,11 +536,12 @@ describe('status reply scope', () => {
 
     await h.send(replyToBotInTopic(TG.amina, GROUP_ID, OPS_TOPIC, 500, 'all good, finished yesterday'));
 
-    const [, loads, given] = h.model.requests[before]!.messages;
+    const [, loads, given, rules] = h.model.requests[before]!.messages;
     expect((loads!.content as { input: unknown }[]).map((block) => block.input)).toEqual([{ group: 'linear_changes' }, { group: 'status' }]);
     expect(JSON.stringify(given)).toContain('{"type":"tool_reference","tool_name":"linear_batch"}');
     expect(JSON.stringify(given)).toContain('{"type":"tool_reference","tool_name":"status_round"}');
-    expect(JSON.stringify(given)).toContain('Status rounds: status_round asks people about their Linear issues');
+    expect(rules!.role).toBe('system');
+    expect(rules!.content).toContain('Status rounds: status_round asks people about their Linear issues');
   });
 
   it('shows an officer only the asked issues of their own teams', async () => {

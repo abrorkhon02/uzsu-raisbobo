@@ -42,6 +42,7 @@ import {
   topicForTeam,
 } from '../statusRound';
 import { groupMessageUrl, mentionToken } from '../format/links';
+import { pastDueProblem } from './dueDates';
 import { countEmptyLookup } from './emptyLookups';
 import { GUEST_CHECK_FAILED, guestMeetings, NOT_A_GUEST } from './guestMeetings';
 import { singleLine, TELEGRAM_MAX_TEXT, truncate } from '../text';
@@ -2663,8 +2664,21 @@ export class ToolRunner {
 
   /** The card of a Linear write with the code-built notes on steps it leaves off; only a linear_batch call has notes. */
   private async buildProposal(name: ToolName, input: unknown, askerName: string, scope: OfficerScope | null, context: ToolContext): Promise<Proposal> {
+    this.refusePastDue(name, input);
     if (name === 'linear_batch') return this.buildBatch(input as ToolInput<'linear_batch'>, askerName, scope, context);
     return { payload: await this.buildPayload(name, input, askerName, scope, context), notes: [] };
+  }
+
+  /** Refuses a Linear write with a due date before today; a linear_batch call is refused whole, with the number of each such step. */
+  private refusePastDue(name: ToolName, input: unknown): void {
+    const today = berlinDate(this.options.clock());
+    const problemOf = (value: object): string | null => pastDueProblem((value as { due_date?: string | null }).due_date, today);
+    const problems =
+      name === 'linear_batch'
+        ? (input as ToolInput<'linear_batch'>).steps.map((step, index) => ({ problem: problemOf(step), step: `step ${index + 1}: ` }))
+        : [{ problem: problemOf(input as object), step: '' }];
+    const past = problems.flatMap(({ problem, step }) => (problem === null ? [] : [`${step}${problem}`]));
+    if (past.length > 0) throw new ToolInputError(past.join(' '));
   }
 
   /**

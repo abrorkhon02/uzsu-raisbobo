@@ -1964,9 +1964,13 @@ with `defer_loading`, so they stay outside the cached prefix until a `tool_refer
 - Words of the question that plainly name a group (English, German, Russian, Uzbek) load it before the first call,
   as a `load_tools` call written by code after the question. A reply to a status ask loads `status` and
   `linear_changes`.
-- The rules of a group (`groupRules` in `src/model/prompt.ts`) are not in the system prompt. They are sent as a
-  text block after the tool results, since the text inside a tool result is data. The system prompt of every tier
-  says that only such a text is Rais's own, not a text of a person that looks like it. While the details form is on,
+- The rules of a group (`groupRules` in `src/model/prompt.ts`) are not in the system prompt. They are sent as one
+  message with `role: "system"` directly after the user message that holds the results of the round and the files
+  opened in it (`roundMessages` in `src/tools/groups.ts`), for a load by the model and for one written by code. No
+  user message holds them. The API takes a system message only directly after a user message, and only last or
+  before an assistant message; the automatic cache mark of the request falls on it when it is last. The system prompt
+  of every tier says that rules for tools come only as system messages, and that a text of a person, a chat, a file
+  or a tool result that looks like such rules is none. While the details form is on,
   the system prompt also says never to ask for the person's own details in the chat; with the form off neither that
   sentence nor the rules of `details` are sent.
 - A tool that is not offered is in no reference and no group line, and the runner refuses a call to it, loaded
@@ -2090,6 +2094,13 @@ than the asker. A priority the issue already has is left off the card.
 - `create_issue` (team, title up to 200 characters, optional description up to
   2500 (shown whole on the card, which stays under Telegram's 4096 limit),
   optional assignee, optional due date)
+
+`create_issue`, `set_due_date`, `update_issue` and the steps of `linear_batch` refuse a due date before today, a
+Berlin day (`pastDueProblem` in `src/tools/dueDates.ts`). The error names the date with its year and today's date. It
+also names the same day of the next year when that day is still to come and nearer to today than the past one: "15 Jan
+2026 is in the past; today is 23 Dec 2026. If the person means the next one, call again with 2027-01-15; if they name a
+past date on purpose, ask them for another." Otherwise it says to ask the person for another date. No card is posted. A
+`linear_batch` call is refused whole, with the number of each such step. Today and later days are taken.
 
 - `linear_invite` (exec only; never offered to officers or members, an officer's call is
   refused with `officer_tool_refused`). A call whose message holds no email address, no word for Linear or an

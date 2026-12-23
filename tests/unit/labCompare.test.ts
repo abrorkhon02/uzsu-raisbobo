@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { asExpected, compareTable, mayAsk, measure, readCalls, type CompareRun, type CompareResult, type ModelCall } from '../../lab/compare/measure';
 import { COMPARE_QUESTIONS } from '../../lab/compare/questions';
 import { scriptedModel } from '../../lab/scripted';
+import { CHECK_FIRST } from '../../src/model/unchecked';
 import { TOOL_GROUPS, TOOL_PLACES } from '../../src/tools/groups';
 
 const call = (fields: Partial<ModelCall>): ModelCall => ({ answer: true, tools: [], input: 0, cacheRead: 0, cacheWrite: 0, output: 0, costUsd: 0, failed: false, ...fields });
@@ -110,11 +111,29 @@ describe('the scripted model', () => {
         { role: 'assistant', content: [{ type: 'tool_use', id: 'toolu_load', name: 'load_tools', input: { group: 'linear_changes' } }] },
         {
           role: 'user',
-          content: [
-            { type: 'tool_result', tool_use_id: 'toolu_load', content: [{ type: 'tool_reference', tool_name: 'create_issue' }] },
-            { type: 'text', text: 'Rules of the group.' },
-          ],
+          content: [{ type: 'tool_result', tool_use_id: 'toolu_load', content: [{ type: 'tool_reference', tool_name: 'create_issue' }] }],
         },
+        { role: 'system', content: 'Rules of the group.' },
+      ],
+    });
+
+    expect(response.content.flatMap((block) => (block.type === 'tool_use' ? [block.name] : []))).toEqual(['create_issue']);
+  });
+});
+
+describe('the scripted model after an answer was sent back', () => {
+  it('answers the question again, not the rules of the group loaded for it', async () => {
+    const response = await scriptedModel.createMessage({
+      model: 'claude-sonnet-5-6',
+      max_tokens: 100,
+      tools: [{ name: 'create_issue', input_schema: { type: 'object' } }],
+      messages: [
+        { role: 'user', content: 'create a task for the hall' },
+        { role: 'assistant', content: [{ type: 'tool_use', id: 'toolu_load', name: 'load_tools', input: { group: 'linear_changes' } }] },
+        { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_load', content: [{ type: 'tool_reference', tool_name: 'create_issue' }] }] },
+        { role: 'system', content: 'Rules of the group.' },
+        { role: 'assistant', content: 'I checked, it is there.' },
+        { role: 'user', content: CHECK_FIRST },
       ],
     });
 
