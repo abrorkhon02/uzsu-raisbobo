@@ -658,7 +658,7 @@ Overrules: none.
 
 Decision: Rais takes the deadline reminders over from the Deadline Goose, for the German and UK workspaces, as one private message per person per morning. Someone Rais cannot write to gets the tasks of the group's own workspace in the department topic, and counts as not reached for the others. People come from the people register, matched to Linear by Linear id, then by email; a Linear user two people match equally is left out. An open overdue task is asked about the day after its due date and then every third day. Off by a setting, first on for the owner, then for everybody.
 Why: the owner's word, 2026-12-22. The Goose serves six people in one group and stops asking after one day.
-Status: released 2026-12-23 with #147, running for everyone since 2026-12-23 (`REMINDERS_MODE=all`), with the first morning run on 24 December; Deadline Goose is off. Built: the private run and its setting (`REMINDERS_MODE`), the overdue rhythm, people from the register for the run, the buttons and `/pause` and `/resume`, going through several tasks, the shared morning with the brief (the brief stands for the reminder, which goes out when the brief does not) and the owner's line of those not reached. Officers may press Done on tasks assigned to themselves. Open: new-task notices, `/tasks` and `/help` in private still know `config/people.json` only; the command menus do not list `/pause` and `/resume` in private chats.
+Status: released 2026-12-23 with #147, running for everyone since 2026-12-23 (`REMINDERS_MODE=all`), with the first morning run on 24 December; Deadline Goose is off. Built: the private run and its setting (`REMINDERS_MODE`), the overdue rhythm, people from the register for the run, the buttons and `/pause` and `/resume`, going through several tasks, the shared morning with the brief (the brief stands for the reminder, which goes out when the brief does not) and the owner's line of those not reached. Officers may press Done on tasks assigned to themselves. Open: new-task notices, `/tasks` and `/help` in private still know `config/people.json` only; the command menus do not list `/pause` and `/resume` in private chats. Overruled in part by D-112: reminders are no longer private first, with the group only as the way back.
 Overrules: none.
 
 ### D-089 2026-12-23 A private chat remembers by tokens, not by 100 messages
@@ -808,3 +808,20 @@ Decision: a concrete question about working with or in UzSU gets a friendly, pla
 Why: owner, 2026-12-23.
 Status: built, not released.
 Overrules: the rule that every answer carries a little humour, and D-007 for concrete work questions.
+
+### D-112 2026-12-24 Tasks are reminded in the group of their board
+
+Decision: the Linear board of a task names the group that shows it.
+
+| Linear board | Goes to |
+|---|---|
+| Superheroes (workspace DE_IT, team UZSP) | Superheroes group, topic of the person's department |
+| Executive Circle (workspace UK_EXEC, team UZC) | UK Executive Circle group, topic of the person's department |
+| Either board, with the label "leadership" (any case) | DE: Supreme Council. UK: Star Chamber |
+| Either board, person listed in `leadershipFor` | the leadership group of that country |
+| Any other board | private message only, never one of these groups |
+
+Each task gets a silent post in its place, and the person gets one private message with sound that links to the posts of the groups they are in. Tasks are sorted by person. The exec and leadership groups come first; department groups with a "Task Mgmt" topic come after the test. The Global team is not part of the leadership rule.
+Why: owner, 2026-12-24. A task belongs where its team talks, and the private message alone was not seen by the team.
+Status: built, not released.
+Overrules: private reminders only (2026-12-22) and the private-first part of D-088.

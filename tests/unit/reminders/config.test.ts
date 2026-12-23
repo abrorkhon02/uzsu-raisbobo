@@ -120,4 +120,28 @@ describe('loadDepartments', () => {
     writeFileSync(path, '{"chatId": -1001, "departments": []}');
     expect(() => loadDepartments(-1001, [-1001], path)).toThrow(ConfigError);
   });
+
+  it('refuses settings that could show a task to the wrong people', () => {
+    const path = join(dir, 'audience.json');
+    const load = (settings: unknown, register: number[]) => {
+      writeFileSync(path, JSON.stringify(settings));
+      return () => loadDepartments(-1001, register, path);
+    };
+    const exec = {
+      chatId: -1001,
+      boards: [{ workspace: 'DE_IT', team: 'UZSP' }],
+      departments: [{ key: 'ops', name: 'Ops', emoji: 'x', topicId: 2, members: ['a@example.org'] }],
+    };
+    const single = { chatId: -1002, boards: [{ workspace: 'DE_OPS', team: 'DEOP' }], topic: { key: 'field', name: 'Task Mgmt', topicId: 3 } };
+
+    expect(load({ groups: [exec, single] }, [-1001, -1002])).toThrow(
+      new ConfigError('config/departments.json: a group with one topic for all its tasks is not supported yet'),
+    );
+    expect(load({ groups: [exec], leadership: { DE: { chatId: -1001 } } }, [-1001])).toThrow(
+      new ConfigError('config/departments.json: leadership.DE.chatId: must not be one of the groups'),
+    );
+    expect(load({ groups: [exec], leadership: { DE: { chatId: -1003 } } }, [-1001])).toThrow(
+      new ConfigError('config/departments.json: every chatId must be a group of the access register'),
+    );
+  });
 });

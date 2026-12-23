@@ -3755,17 +3755,17 @@ with a reason code (`no_database_url` or `no_routes_file`), or
 RaisBobo replaces the Deadline Goose. The behaviour is the Goose's, ported one
 to one; only the speaker changed: the Goose's honk is a psst. `🪿 HONK.` became
 `👴 PSST.`, `🪿 Honk.` became `👴 Psst.` and `Nothing open. 🪿` became
-`Nothing open. 👴`. All other wording of the group posts is the Goose's. The
-morning message goes to each person in private; the group is the way back for
-people who cannot be reached there.
+`Nothing open. 👴`. All other wording of the group posts is the Goose's. In the
+morning each task of a configured Linear board is posted in the group of that
+board, and each person gets one private message.
 
 `REMINDERS_MODE` decides who is served. `off` (the default): the features do not
 exist, nothing is read and nothing is sent, and startup logs `reminders_off`.
 `owner`: only the register's `owner`, only in private, no group posts, boards or
 group commands; without an `owner` in `config/access.json` the start is refused.
 `all`: everyone, with boards, group commands and group posts when
-`config/departments.json` exists and names a known workspace; without that
-nothing is posted in the group.
+`config/departments.json` exists. A group whose boards name no known workspace
+gets nothing and one `group_posts_off` warning is logged for it at start.
 
 Everything below uses Telegram HTML parse mode with link previews
 off, every interpolated value escaped. RaisBobo's own answers are formatted by their own
@@ -3783,14 +3783,37 @@ converter (see "Answer format").
   accepted. The new-task notices and `/help` and `/tasks` in private know the people
   of `config/people.json`. A button press is matched by Telegram id only. The mention
   in the group is a `tg://user?id=` link with the first name.
-- `config/departments.json` has `chatId` (it must equal `GROUP_CHAT_ID`) and
-  departments `{ key, name, emoji, topicId, members }`, and `workspace`, the
-  label of the one Linear workspace the group belongs to. Group reminders,
-  new-task posts, boards and `/tasks` in the group hold tasks of that workspace
-  only. When `workspace` is missing or unknown, nothing is posted in the group and
-  one `group_posts_off` warning is logged at start. `members` are Linear
-  emails. A member is in one department only. A person with no department
-  has no way back in the group.
+- The Linear board of a task, a team in a workspace, names the group that may show
+  it:
+
+  | Linear board | Goes to |
+  |---|---|
+  | Superheroes (workspace `DE_IT`, team `UZSP`) | Superheroes group, topic of the person's department |
+  | Executive Circle (workspace `UK_EXEC`, team `UZC`) | UK Executive Circle group, topic of the person's department |
+  | Either board, with the label `leadership` (any case) | DE: Supreme Council. UK: Star Chamber |
+  | Either board, person listed in `leadershipFor` | the leadership group of that country |
+  | Any other board (`UZS`, `DEOP`, `DEINF`, `UKOPER`, `UKIT`, `UKINF` and every other) | private message only, never one of these groups |
+
+  The label decides before the person. The country is the prefix of the workspace
+  label. A task whose country has no leadership group, or whose person has no
+  department in the group, is shown in no group. The boards and chats come from
+  `config/departments.json`, not from the code.
+- `config/departments.json`, form for several groups: `groups`, each with
+  `chatId`, `boards` (`{ workspace, team }`), `departments`
+  (`{ key, name, emoji, topicId, members }`) and optionally `leadershipFor`; and
+  `leadership`, per country `DE` or `UK` a `chatId` and optionally a `topicId`.
+  `members` and `leadershipFor` are Linear emails. Within a group a person is in
+  one place only. Keys are unique in the file. No chat and no board is listed
+  twice, a leadership chat is none of the groups, and every chat is a group of the
+  access register.
+- A group with one `topic` for all its tasks in place of departments (a
+  department's own group) is part of the schema. The start refuses it until its
+  access check exists.
+- The form for one group has `chatId` (it must equal `GROUP_CHAT_ID`),
+  `departments` and `workspace`, the label of the one Linear workspace the group
+  shows. Every board of that workspace goes there by department, and the label
+  `leadership` changes nothing. When `workspace` is missing or unknown, nothing is
+  posted in the group.
 - Stored per person, keyed by lower-case Linear email: the pause, the seeding
   marker, reminder claims, mutes, snoozes, seen issues. No Telegram id and no
   Linear user id is stored. When the e-mail of a register person changes, the
@@ -3833,37 +3856,58 @@ converter (see "Answer format").
   `In Review`, by name, ignoring case) and not muted. Kinds: `BEFORE` (3 days
   ahead), `DUE` (today), `OVERDUE` (the day after the due date, then every third
   day while the task stays open). Days are Berlin calendar days.
-- One private message per person and day, with sound. One task: its line, link, team
-  and date, with the four buttons and `Open in Linear`. Several tasks: the sections
-  `Today`, `In 3 days`, `Late` and `Back from yesterday`, at most 15 tasks, then
-  `and N more in Linear`, with the one button `Go through them`. The first message a person ever gets ends
-  with one line that says why it comes and that `/pause` stops it.
-- Claim, then send. The person's day (`reminders:<date>:<person id>`) is claimed
-  first, then each task by person, issue, kind and due date; for `OVERDUE` and
-  `SNOOZE` the day of sending takes the place of the due date. A crash between claim
-  and send loses that person's message of the day and never sends two. Only slots this
-  day itself would claim count as such a crash. An early reminder told the day before
-  is left out, and the other tasks go out. A task whose
-  claim cannot be written is left out, counted as a failure and keeps its snooze,
-  while the others go out; when no task could be claimed the person is tried again.
-- A refused send releases the claims and is tried again. A connection that broke
-  while the message may already be out, or a 5xx answer from Telegram, is
-  `uncertain`. It keeps the claims and is never repeated, in private and in the group.
-- A person who has not started the bot, or blocked it (403 or `chat not found`), gets
-  one silent post per task in the topic of their department, with a mention, the task
-  link, the team, the due date, the same buttons and `Open Rais`, which opens the
-  private chat. Without a department they get nothing and count as `unreached`. A
-  403 of the group itself is not a failure and closes the person's day.
-- The run summary is logged in counts only: `people` (with something due, allowed and
-  not paused), `sent`, `posted`, `unreached`, `uncertain`, `duplicates`, `paused`,
-  `withheld`, `briefed`, `waiting`, `unproven`, `failures`.
+- Posts come first, then the private message. Each task with a place is posted
+  there, one silent post per task, with a mention, the task link, the team, the
+  due date, the four buttons, `Open in Linear` and `Open Rais`, which opens the
+  private chat. A paused person and `owner` mode get no posts. With the access
+  register a post goes out only for an exec and only in a group of kind `exec`.
+- One private message per person and day, with sound, for all their tasks of
+  every board. One task: its line, link, team and date, with the four buttons and
+  `Open in Linear`. Several tasks: the sections `Today`, `In 3 days`, `Late` and
+  `Back from yesterday`, at most 15 tasks, then `and N more in Linear`, with the
+  one button `Go through them`. The first message a person ever gets ends with one
+  line that says why it comes and that `/pause` stops it.
+- A task in the private message has an `Open in group` link to its post only when
+  the person is in that group at that moment. A person who is not in the group, or
+  whose membership Telegram does not answer, gets the message without the link.
+- One post per task and person: a new post removes the older one, also in another
+  group when the place of the task changed. At each poll a post whose group may no
+  longer show the task is removed (see "Honks").
+- Claim, then send. A post is claimed per person, task and day
+  (`reminder-post:<date>:<telegram id>:<issue id>`). The person's day
+  (`reminders:<date>:<person id>`) is claimed next, then each task by person,
+  issue, kind and due date; for `OVERDUE` and `SNOOZE` the day of sending takes
+  the place of the due date. A repeat of the day's run or a restart sends nothing
+  twice: a `reminder-post:` row left `running` counts as told. A crash between
+  claim and send of the private message loses that person's message of the day and
+  never sends two. Only slots this day itself would claim count as such a crash.
+  An early reminder told the day before is left out, and the other tasks go out. A
+  task whose claim cannot be written is left out, counted as a failure and keeps
+  its snooze, while the others go out; when no task could be claimed the person is
+  tried again.
+- A refused post is counted under `failures`, frees its claim and is tried again
+  with the run 10 minutes later, until 20:00; the private message still goes out,
+  without that link. A refused private message releases the task claims and is
+  tried again. A connection that broke while a message may already be out, or a
+  5xx answer from Telegram, is `uncertain`. It keeps the claims and is never
+  repeated, in private and in the group.
+- A person who has not started the bot, or blocked it (403 or `chat not found`),
+  has the posts as their reminder. A task without a post then counts them as
+  `unreached`. A 403 of a group itself is not a failure; that post is not tried
+  again that day by the running process.
+- The run summary is logged as `reminder_run`, in counts only: `people` (with
+  something due, allowed and not paused), `sent` (private messages), `posted`
+  (posts), `unreached`, `unplaced` (people with a task of a configured group that
+  knows no department for them), `uncertain`, `duplicates`, `paused`, `withheld`,
+  `briefed`, `waiting`, `unproven`, `failures`.
 - A paused person is skipped, and a snooze that falls into a pause is deleted.
 
 ### The shared morning of brief and reminder
 
 This applies in `all` mode to the recipients of the morning brief. The brief
 holds their overdue tasks, those due today, those due in three days and those put
-off with Tomorrow, so the reminder stands back when the brief went out.
+off with Tomorrow, so the private reminder stands back when the brief went out.
+The posts in the groups go out either way.
 
 - Brief sent: the reminder is not sent, the run counts the person as `briefed`,
   and the snoozes of that day are dropped.
@@ -3882,11 +3926,10 @@ off with Tomorrow, so the reminder stands back when the brief went out.
 
 ### Could not reach
 
-A person who got nothing at all in a run (not reachable in private and nothing
-posted for them in the group), a person with a task of another workspace than the
-group's who is not reachable in private, and a register person with a Linear id,
-a task to be told and no e-mail are noted for that day (`reminder-unreached:`, kept
-30 days). So is a person whose message or group post Telegram refused; a later try
+A person who is not reachable in private and has a task with no post in a group,
+and a register person with a Linear id, a task to be told and no e-mail are noted
+for that day (`reminder-unreached:`, kept 30 days). So is a person whose private
+message Telegram refused; a later try
 that day takes the note back before it sends, so it stays only when the refusals
 last until 20:00. The owner's brief ends with `Could not reach: <names>`, in alphabetical
 order, from today's run once it has finished or failed, else from yesterday's.
@@ -3899,8 +3942,11 @@ counts only.
 Only the person the task is assigned to may press, and they must be allowed to use
 RaisBobo at that moment; an officer may press on a task of their own. Anyone else
 gets `Only {first name} can do this.` and nothing changes. A press in a chat that
-is neither private nor the reminders group answers that the button is out of date.
-The buttons are
+is neither private nor one of the groups that show tasks answers that the button
+is out of date. A press under a post checks where the task belongs now, after it
+took effect: when this group may no longer show it, the message becomes
+`↪️ This task has moved.` and names no task. When Linear does not answer that
+question, the line of the press stays. The buttons are
 `✅ Done`, `👍 Got it`, `💤 Tomorrow` and `🔕 Stop for this task`, with callback
 data `d:`, `g:`, `z:`, `m:` and the composite issue id (workspace label, colon,
 Linear id). Each press edits the message to one line and removes the keyboard; in a
@@ -3946,15 +3992,16 @@ announced and nothing is forgotten. Tasks that left the person are forgotten,
 so a returning task is new again. Tasks already in the done state or closed are
 marked seen silently. Between 22:00 and 08:00 Berlin the notices are held and
 go out at the first poll after 08:00. With the access register, a person who fails the exec rule in the reminders chat is skipped and counted as `withheld`. Sending is claim-then-send. The notice goes
-to the person in private, or, when they cannot be reached there, to the topic of
-their department with `Open Rais` added; without a department it counts as
-`unreached`. A 403 of the group is not retried and a send that may have arrived is
+to the person in private, or, when they cannot be reached there, to the place of
+the task with `Open Rais` added; without a place it counts as `unreached`. A 403 of the group is not retried and a send that may have arrived is
 not repeated; any other failure releases the claim. The message has the same four
 buttons.
 
 ### Boards
 
-One message per department in its topic, sent and pinned silently. Sections in
+Each place has one pinned board: every department topic of a group and every
+leadership group. It holds the tasks whose place it is. The board is one message,
+sent and pinned silently. Sections in
 order: `🛠 In progress` (state type `started`, review excluded), `👀 In review`
 (the `DONE_STATE_NAME` state, by name) and `📝 To do` (state type `unstarted`).
 Empty sections are left out. Lines are capped at 12, 10, 8, 6, 4, 3, 2, 1 per
@@ -3966,14 +4013,15 @@ body without the `Updated HH:MM` footer changes, re-posted when deleted or
 stored for another topic, and a failed pin is retried at every poll ("already
 pinned" counts as pinned). The query is one read per poll over all workspaces:
 state type `unstarted` or `started`, trashed and archived excluded. Tasks with
-no assignee, or with an assignee in no department, are counted and ignored.
+no assignee, or with no place, are counted and ignored.
 
 ### Honks
 
 - Every reminder, snooze and notice posted in a topic is a row; private messages are not. A press marks it
   handled and removes it 24 hours later. A newer message about the same person
-  and task deletes the older live one at once. At each poll a live message
-  whose task left the person's open work (closed, in the done state, trashed,
+  and task deletes the older live one at once, in the same group or another one.
+  At each poll a message whose group may no longer show its task is removed. A
+  live message whose task left the person's open work (closed, in the done state, trashed,
   archived, reassigned) is removed after a check of the issue itself, and
   nothing is removed while Linear cannot be read.
 - A delete that Telegram refuses (4xx) cuts the message instead: a handled one
@@ -3985,18 +4033,20 @@ no assignee, or with an assignee in no department, are counted and ignored.
 
 ### Commands
 
-- In the Superheroes group, in any topic: `/pause`, `/resume`, `/tasks`,
+- In a group that shows tasks, in any topic: `/pause`, `/resume`, `/tasks`,
   `/board` and `/help`, also as `/cmd@botname`. They act on the sender only. A
   person neither the people register nor `people.json` knows is ignored without an
   answer, and so is a sender without the right the command needs. The command message
   is deleted at once, and a failed delete is ignored. Answers are silent, in the
   topic of the command, and removed by an in-memory timer: 20 seconds for
   confirmations, the `/board` hint and usage errors, 60 seconds for `/tasks`
-  and `/help`. A restart in that window leaves the message behind.
+  and `/help`. A restart in that window leaves the message behind. `/tasks` in a
+  group lists only the tasks that have their place in that group.
 - `/pause [Nd]` pauses reminders, snoozes and new-task messages for 1 to 14
   days (default 7) and ends at the reminder hour of the end date. It posts
-  `⏸ {mention} paused reminders until {date}.` in the person's department topic,
-  removed after 20 seconds. `/resume` ends the pause (`▶️ {mention}'s reminders
+  `⏸ {mention} paused reminders until {date}.` in the person's own topic of each
+  group (the department topic, or the leadership group for a person of
+  `leadershipFor`), removed after 20 seconds. `/resume` ends the pause (`▶️ {mention}'s reminders
   are back.`). The expiry is announced once, by the daily run or the poll.
 - `/board` refreshes the board of the topic it is sent in and answers nothing
   there. Elsewhere it answers `Use /board in a department topic.`
@@ -4024,7 +4074,7 @@ no assignee, or with an assignee in no department, are counted and ignored.
   and a date; at every start each note not yet
   announced is sent once to the owner (claim key `patch-note:<id>`; only the
   newest on the very first run). The `whats_new` tool returns version and date
-  per note and accepts an optional version. The Superheroes group menu is
+  per note and accepts an optional version. The menu of each group that shows tasks is
   `pause, resume, tasks, board, whatsnew, help`. The Goose's
   profile-text sync is not ported.
 

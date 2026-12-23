@@ -175,7 +175,7 @@ To go back, delete `config/access.json`, restore `BRIEF_TELEGRAM_ID` and the mai
 
 ### Reminders, notices and boards (the Deadline Goose takeover)
 
-RaisBobo takes over the Deadline Goose: the daily deadline reminders, the new-task notices and the department boards. Each person gets one private message a day; the department topic is the way back for people who have not started the bot. `REMINDERS_MODE` in `.env` switches them:
+RaisBobo takes over the Deadline Goose: the daily deadline reminders, the new-task notices and the department boards. Each person gets one private message a day, and each task of a configured board is posted in the group of that board. `REMINDERS_MODE` in `.env` switches them:
 
 - `off`, or unset: nothing is read and nothing is sent.
 - `owner`: only the `owner` of `config/access.json`, only in private. The start is refused without an `owner`.
@@ -188,23 +188,70 @@ sudo -u raisbobo -i
 cd ~/app
 cp config/departments.example.json config/departments.json
 chmod 600 config/departments.json
-# edit: chatId, workspace, then one entry per department
+# edit: every chatId, topicId, board and email
 ```
 
-- `chatId` must equal `GROUP_CHAT_ID`. RaisBobo stays in the Superheroes group only, and the department topics are in it. A different id stops the start.
-- `workspace` is the label of the one Linear workspace the group belongs to, as configured for Linear. Only its tasks are shown in the group. When the field is missing or names no configured workspace, nothing is posted in the group and the start logs `group_posts_off`.
-- Each department has `key` (2 to 32 lower-case characters, unique), `name`, `emoji`, `topicId` (the forum topic, unique) and `members`, the Linear emails of its people. A member may be in one department only. New-task notices go only to people listed in `config/people.json`; reminders, the buttons, `/pause` and `/resume` use the people register, with that file as the addition for people the register does not hold.
+The form for several groups, with invented ids:
+
+```json
+{
+  "groups": [
+    {
+      "chatId": -1001111111111,
+      "boards": [{ "workspace": "DE_IT", "team": "UZSP" }],
+      "departments": [
+        { "key": "de_operations", "name": "Operations", "emoji": "🛠", "topicId": 11, "members": ["amina@example.org"] }
+      ],
+      "leadershipFor": ["lead.de@example.org"]
+    },
+    {
+      "chatId": -1002222222222,
+      "boards": [{ "workspace": "UK_EXEC", "team": "UZC" }],
+      "departments": [
+        { "key": "uk_operations", "name": "Operations", "emoji": "🛠", "topicId": 21, "members": ["bek@example.org"] }
+      ]
+    }
+  ],
+  "leadership": {
+    "DE": { "chatId": -1003333333333 },
+    "UK": { "chatId": -1004444444444, "topicId": 31 }
+  }
+}
+```
+
+- `boards` names the Linear boards of the group: the workspace label as configured for Linear and the team key. The label starts with `DE_` or `UK_` where the leadership rule applies. A group with an unknown workspace gets nothing and the start logs `group_posts_off`.
+- Each department has `key` (2 to 32 lower-case characters, unique in the file), `name`, `emoji`, `topicId` (the forum topic, unique in its group) and `members`, the Linear emails of its people. Within a group a person is in one place only, a department or `leadershipFor`.
+- `leadershipFor` lists the people whose tasks from these boards go to the leadership group of the country. A task with the label `leadership` goes there too.
+- `leadership` has one entry per country, `topicId` only for a group with topics. A leadership chat must not be one of the `groups`.
+- Every `chatId` must be a group of `config/access.json`. The leadership groups need an entry there with kind `exec`; a group of another kind gets no posts.
+- A group with one `topic` in place of `departments` stops the start: department groups are not supported yet.
+- The form for one group (`chatId`, `workspace`, `departments`) keeps working. Its `chatId` must equal `GROUP_CHAT_ID`, and the label `leadership` changes nothing there.
+- New-task notices go only to people listed in `config/people.json`; reminders, the buttons, `/pause` and `/resume` use the people register, with that file as the addition for people the register does not hold.
 - Optional variables in `.env`: `DONE_STATE_NAME` (default `In Review`: the Linear state that the Done button moves a task to, matched by name ignoring case, and the board's "In review" section) and `REMINDER_HOUR` (Berlin hour of the daily run, 0 to 19, default 9).
 - Linear is read as the union of every configured workspace, by each person's Linear email. Each Linear key must belong to a user with edit-issue and comment rights in every team that gets reminders. Done uses the state of the issue's own team, so every team needs a state named like `DONE_STATE_NAME`, otherwise the press answers with an alert and changes nothing.
-- Rights of the bot in the Superheroes group: administrator with **pin messages** and **delete messages** (the pin of the boards, the deletion of handled, replaced and closed messages, the removal of commands and of short answers). Without the pin right every board poll retries the pin and logs it; without the delete right Telegram refuses and the messages are cut to one line instead.
-- With the access register, the private message goes to anyone who may use RaisBobo right now. The posts in the topics and the new-task notices go only to execs in the reminders group.
-- A person presses Start in a private chat with the bot once. Until then Telegram refuses private messages (403) and the tasks are posted in the topic of their department with an `Open Rais` button; without a department they get nothing and the run counts them as `unreached`.
+- Rights of the bot in every group of the file: administrator with **pin messages**, **manage topics** and **delete messages** (the pin of the boards, posting in closed topics, the deletion of handled, replaced, moved and closed messages, the removal of commands and of short answers). Without the pin right every board poll retries the pin and logs it; without the delete right Telegram refuses and the messages are cut to one line instead.
+- With the access register, the private message goes to anyone who may use RaisBobo right now. The posts and the new-task notices in groups go only to execs, in groups of kind `exec`.
+- A person presses Start in a private chat with the bot once. Until then Telegram refuses private messages (403) and only the posts in the groups reach them; a task without a post counts them as `unreached`.
+
+**Check the file before a start.** As `raisbobo` in `~/app`, after the build of the release, run the loader the bot starts with. It prints the chats that may show tasks, or the rule that the file breaks:
+
+```sh
+node --env-file=.env -e '
+const { parseEnv } = require("./dist/config");
+const { loadRuntimeConfig } = require("./dist/runtimeConfig");
+const { loadDepartments, taskChats } = require("./dist/reminders/departments");
+const env = parseEnv(process.env);
+const { register } = loadRuntimeConfig(env, process.env);
+const file = loadDepartments(env.GROUP_CHAT_ID, register.groups.map((group) => group.chatId));
+console.log(file ? "valid, chats: " + taskChats(file).join(" ") : "no config/departments.json");
+'
+```
 
 **The owner's trial morning.** Set `REMINDERS_MODE=owner` in `.env` and restart RaisBobo before the reminder hour. The Goose keeps running for everybody else; the owner hears from both, and in this mode gets the reminder besides the morning brief. Nothing is posted in the group. When the start falls after the reminder hour, the first message comes the next morning. Check after the hour: the private message, its buttons (`Go through them` on a message with several tasks) and the `reminder_run` log line (`sent` 1, `failures` 0).
 
 **The switch to everybody, in this order, never both at once.** Stop the Goose the same morning as RaisBobo starts in `all` mode, before 09:00 Berlin time (or before `REMINDER_HOUR` when it is set otherwise), so that the Goose has not sent that day's reminders and RaisBobo does.
 
-1. Release RaisBobo (section 2) with its migrations first. Then copy `config/departments.json` to RaisBobo, with `chatId` set to `GROUP_CHAT_ID` and `workspace` set, and make RaisBobo an administrator of the group with the two rights above. The release comes before the file because an older build posts in the group whenever the file exists.
+1. Release RaisBobo (section 2) with its migrations first. Then copy `config/departments.json` to RaisBobo, with every chat, board and topic set, and make RaisBobo an administrator of each group with the rights above. The release comes before the file because an older build posts in the group whenever the file exists.
 2. Stop the Goose: `pm2 stop uzsu-task-reminder-bot` as `taskreminderbot`, then `pm2 save` so a server restart does not bring it back. Confirm with `pm2 list` that it is stopped.
 3. Set `REMINDERS_MODE=all` in `.env` and restart RaisBobo (section 3). Its first poll records every person's current tasks silently (seeding), so nobody gets a flood of "new task" notices, and posts and pins the boards.
 4. After the reminder hour read the `reminder_run` log line: `sent` and `posted` are the messages, `unreached` got nothing, `briefed` had their tasks in the morning brief, `failures` is 0 or falls to 0 in a run ten minutes later. From the next morning the owner's brief names those not reached in the last run (`Could not reach: ...`). Brief recipients get one message in the morning, not two: the brief, or the reminder when the brief failed or is off.
@@ -213,6 +260,8 @@ chmod 600 config/departments.json
 When the first start in `all` mode falls after the reminder hour, RaisBobo marks the day as done and begins the next morning, so nobody hears twice. This protection works once per mode: on a later switch back to `all` after the hour, the day's reminders go out at once unless that day's run has already finished.
 
 The Goose's state is not imported: its sent reminders, mutes and snoozes stay in its own database (`uzsu_task_reminder`), which RaisBobo never reads. A task that someone had stopped or marked done in the Goose is reminded again under RaisBobo; tell the people concerned.
+
+**The way back from several groups.** Put the form for one group back into `config/departments.json`, or remove the file, and restart RaisBobo. The posts and pinned boards in groups that left the file stay there; delete them by hand. A build that does not know the form for several groups refuses to start with such a file.
 
 **The way back.** Before any rollback of the code to an older build, remove `config/departments.json` (move it out of `config/`), because an older build posts in the group whenever the file exists. After a new release, the file is put back second. To stop the reminders, set `REMINDERS_MODE=off`, restart RaisBobo and confirm the log line `reminders_off`; the morning brief keeps running. Then start the Goose: `pm2 start uzsu-task-reminder-bot` and `pm2 save` as `taskreminderbot`. If RaisBobo has already sent that day's reminders, start the Goose the next morning before the reminder hour, because its start may send the day's reminders again. RaisBobo's reminder tables can stay, and the rest of RaisBobo keeps running. Going back from `all` to `owner` works the same way, with the Goose started again for everybody else.
 
