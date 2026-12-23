@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { Citations, movedMarks, placedMarks } from '../../src/format/citations';
-import type { LinkPolicy } from '../../src/format/links';
-import { shownSources } from '../../src/format/sources';
+import { filterMarkdownLinks, type LinkPolicy } from '../../src/format/links';
+import { listedSources, parseStoredSources, shownSources, storedSources } from '../../src/format/sources';
 
 // The marks of a model answer: which are read, what is left of the text, and where they stand after the text changed.
 
@@ -35,6 +35,7 @@ describe('reading the marks', () => {
     ['two in one pair of brackets', 'Book it [[s1, s2]].', 'Book it.', [{ at: 7, url: A }, { at: 7, url: B }]],
     ['on a line of its own', 'Book it.\n\n[[s1]]\n\nThen go.', 'Book it.\n\nThen go.', [{ at: 8, url: A }]],
     ['before the next word', 'Book it [[s1]] then go.', 'Book it then go.', [{ at: 7, url: A }]],
+    ['written against the next word', 'Book it [[s1]]then go.', 'Book it then go.', [{ at: 7, url: A }]],
     ['after an emoji, counted in UTF-16 units', '👍 Go [[s1]].', '👍 Go.', [{ at: 5, url: A }]],
   ])('keeps the place of a mark %s', (_, answer, text, marks) => {
     expect(turn().read(answer)).toEqual({ text, marks });
@@ -59,8 +60,20 @@ describe('reading the marks', () => {
     expect(turn().read('Go.\n[[s1]] Book it.')).toEqual({ text: 'Go.\nBook it.', marks: [] });
   });
 
-  it.each(['The rule says "[1]" and [2].', 'Take the [S1](https://s-bahn.example) or [S1].', 'A matrix [[1]].', 'Use `row[s1]` here.'])('leaves other brackets as they are: %s', (answer) => {
+  it.each(['The rule says "[1]" and [2].', 'Take the [S1](https://s-bahn.example) or [S1].', 'A matrix [[1]].', 'Use `[s1]` here.', 'Use `if [[s1` here.'])('leaves other brackets as they are: %s', (answer) => {
     expect(turn().read(answer)).toEqual({ text: answer, marks: [] });
+  });
+});
+
+describe('a text the model writes for a tool', () => {
+  it('has no mark, however deep it stands in the input, and keeps everything else', () => {
+    expect(turn().withoutMarks({ title: 'Book it [[s1]].', due: 5, me: true, team: null, blocks: [{ text: 'Go [[s2]][[s1]] now' }, 'Pay [[s9]]', 'Row [1]'] })).toEqual({
+      title: 'Book it.',
+      due: 5,
+      me: true,
+      team: null,
+      blocks: [{ text: 'Go now' }, 'Pay', 'Row [1]'],
+    });
   });
 });
 
@@ -83,6 +96,7 @@ describe('the place of a mark in the text that is shown', () => {
     ['inline code', 'Run `npm test` now', 8],
     ['a code block', 'Run:\n```\nnpm test\n```\nDone', 13],
     ['the closing fence of a code block', 'Run:\n```\nnpm test\n```\nDone', 21],
+    ['the last line of a code block that is never closed', 'Run:\n```\nnpm test', 17],
     ['the end of a table row', '| a | b |\n| - | - |\n| 1 | 2 |', 29],
     ['a list marker', '- Book it', 1],
   ])('is dropped inside %s', (_, text, at) => {
@@ -91,6 +105,38 @@ describe('the place of a mark in the text that is shown', () => {
 
   it('is kept behind inline code', () => {
     expect(placed('Run `npm test` now', 14)).toEqual([14]);
+  });
+
+  it('is kept for the marks around one that is dropped', () => {
+    // Shown as "Go to [x.example](https://x.example/a) now. Then pay."
+    expect(placed('Go to https://x.example/a now. Then pay.', 5, 15, 29, 39)).toEqual([5, 42, 52]);
+  });
+
+  it('is kept behind links that touch, which the rule parts with a space', () => {
+    // Shown as "See [a](https://x.example/a) [b](https://y.example/b) now."
+    expect(placed('See [a](https://x.example/a)[b](https://y.example/b) now.', 28, 56)).toEqual([28, 57]);
+  });
+
+  it('puts the sources in the order of their first marks, those without one last', () => {
+    expect(placedMarks([{ id: 'a' }, { id: 'b', marks: [16] }, { id: 'c' }, { id: 'd', marks: [7, 16] }], 'Book it. Then go.', policy, 'exec')).toEqual([{ id: 'd', marks: [7, 16] }, { id: 'b', marks: [16] }, { id: 'a' }, { id: 'c' }]);
+  });
+
+  // Before, every mark cost a run over the text in front of it, 25 to 50 runs in all.
+  it.each([
+    ['sentences with addresses', 'See https://x.example/a or z.example at noon.\n'],
+    ['opening brackets', '[['],
+  ])('costs less than 8 runs of the link rule for 40 marks in 20,000 characters: %s', (_, unit) => {
+    const text = unit.repeat(20_000 / unit.length + 1).slice(0, 20_000);
+    const marks = Array.from({ length: 40 }, (_, i) => (i + 1) * 500);
+    const fastest = (run: () => unknown): number =>
+      Math.min(
+        ...Array.from({ length: 8 }, () => {
+          const from = performance.now();
+          run();
+          return performance.now() - from;
+        }),
+      );
+    expect(fastest(() => placed(text, ...marks)) / fastest(() => filterMarkdownLinks(text, policy))).toBeLessThan(8);
   });
 
   it('moves over the details marker', () => {
@@ -117,5 +163,33 @@ describe('the numbers of stored marks', () => {
       sources: [{ title: 'c.example: C', url: 'https://c.example/' }, { title: 'a.example: A', url: 'https://a.example/' }, { title: 'b.example: B', url: 'https://b.example/' }],
       marks: [{ at: 8, n: 1 }, { at: 30, n: 1 }, { at: 30, n: 2 }],
     });
+  });
+
+  it('count at most eight sources, and no mark of a ninth', () => {
+    const nine = Array.from({ length: 9 }, (_, i) => ({ title: `T${i + 1}`, url: `https://t${i + 1}.example/`, marks: [i + 1] }));
+    const { sources, marks } = shownSources(nine, { tier: 'exec', memberPage: undefined }, 'x'.repeat(30), 'marks');
+    expect(sources!.map(({ url }) => url)).toEqual([1, 2, 3, 4, 5, 6, 7, 8].map((n) => `https://t${n}.example/`));
+    expect(marks).toEqual([1, 2, 3, 4, 5, 6, 7, 8].map((n) => ({ at: n, n })));
+  });
+
+  it('name in Telegram the first three the reader may see', () => {
+    const five = ['a', 'b', 'c', 'd', 'e'].map((id) => ({ title: id, url: `https://uzsu.notion.site/${id}`, pageId: id }));
+    const memberPage = (id: string) => (id === 'b' ? null : { title: id, url: `https://uzsu.notion.site/${id}` });
+    expect(listedSources(five, { tier: 'member', memberPage }, 'Book it.').map(({ title }) => title)).toEqual(['a', 'c', 'd']);
+  });
+});
+
+describe('marks in the stored row', () => {
+  const answer = [{ title: 'A', url: A, pageId: 'a', marks: [7, 40] }, { title: 'B', url: B, pageId: 'b' }];
+
+  it('come back as they were stored, those of the row and those of the page', () => {
+    expect(parseStoredSources(JSON.parse(JSON.stringify(storedSources(answer, { row: 'Book it.', page: true }))))).toEqual([
+      { title: 'A', url: A, pageId: 'a', marks: [7], pageMarks: [7, 40] },
+      { title: 'B', url: B, pageId: 'b' },
+    ]);
+  });
+
+  it.each([['no list', '7'], ['a place that is no number', [7, '9']], ['a place before the text', [-1]], ['half a place', [1.5]]])('are left out when they are %s, and their source stays', (_, marks) => {
+    expect(parseStoredSources([{ title: 'A', url: A, pageId: 'a', marks, pageMarks: marks }])).toEqual([{ title: 'A', url: A, pageId: 'a' }]);
   });
 });

@@ -8,7 +8,7 @@ import { takeSources } from './sources';
 // marks the model writes with them, and their places while the text changes. A text that leaves this module holds no
 // mark; a place is a UTF-16 offset beside it, and it is dropped wherever it cannot be carried over for certain.
 
-/** The most places read from one answer; each costs a run of the link rule over the text before it. */
+/** The most places read from one answer. */
 const MAX_MARKS = 40;
 
 /** Around the number of a citation of the API. Both are Unicode noncharacters, and they are taken out of what the model writes, so it cannot make one. */
@@ -16,7 +16,7 @@ const API_OPEN = '\uFDD0';
 const API_CLOSE = '\uFDD1';
 const API_CHARS = /[\uFDD0\uFDD1]/g;
 
-const NAMED = '(?:(?:[Cc]ite|[Ss]ources?)[ \\t]*[:=]?[ \\t]*)?[sS]\\d{1,4}';
+const NAMED = '(?:(?:[Cc]ite|[Ss]ources?)[ \\t]*(?:[:=][ \\t]*)?)?[sS]\\d{1,4}';
 const LIST = `[ \\t]*${NAMED}(?:[ \\t]*[,;|&][ \\t]*${NAMED})*[ \\t]*`;
 /** What is taken off as a mark: the asked form, one with a page id, one with a bracket missing or of another kind, and a citation of the API. */
 const MARK = [
@@ -29,12 +29,19 @@ const MARK = [
   '(?<![\\p{L}\\p{N}\\[\\]])\\[s\\d{1,4}\\](?![(:\\[\\]])',
   `${API_OPEN}\\d+${API_CLOSE}`,
 ].join('|');
-const RUN = new RegExp(`(?:${MARK})(?:[ \\t]*[,;]?[ \\t]*(?:${MARK}))*`, 'gu');
+const RUN = new RegExp(`(?:${MARK})(?:[ \\t]*(?:[,;][ \\t]*)?(?:${MARK}))*`, 'gu');
 const ONE = new RegExp(MARK, 'gu');
 /** The form the prompt asks for, the only one of the model that becomes a number; a list of ids counts as one mark for each. */
 const ASKED = /^\[\[[ \t]*(s\d{1,4}(?:[ \t]*[,;][ \t]*s\d{1,4})*)[ \t]*\]\]$/;
 /** Forms that are ordinary text in code, such as an index `a[s1]`. */
 const LOOSE = /^(?:\[(?!\[)|\[\[(?!.*\]\]))/;
+
+/** A text without the spaces and tabs at its end. */
+function withoutEndSpace(text: string): string {
+  let end = text.length;
+  while (text[end - 1] === ' ' || text[end - 1] === '\t') end -= 1;
+  return text.slice(0, end);
+}
 
 /** One place in a text and the address of the source it names. */
 export interface Mark {
@@ -112,7 +119,7 @@ export class Citations {
       const end = run.index + run[0].length;
       if (LOOSE.test(run[0]) && code.some(({ from, to }) => from < run.index && run.index < to)) continue;
       const written = text + answer.slice(last, run.index);
-      const kept = written.replace(/[ \t]+$/, '');
+      const kept = withoutEndSpace(written);
       const rest = answer.slice(end);
       const opens = kept === '' || kept.endsWith('\n');
       last = end;
@@ -129,6 +136,14 @@ export class Citations {
       if (/^[\p{L}\p{N}]/u.test(rest)) text = written;
     }
     return { text: text + answer.slice(last), marks };
+  }
+
+  /** What a tool gets of an input the model wrote: every text in it without its marks, by the rule of the answer. */
+  withoutMarks(input: unknown): unknown {
+    if (typeof input === 'string') return this.read(input).text;
+    if (Array.isArray(input)) return input.map((entry) => this.withoutMarks(entry));
+    if (typeof input !== 'object' || input === null) return input;
+    return Object.fromEntries(Object.entries(input).map(([key, value]) => [key, this.withoutMarks(value)]));
   }
 
   /** The addresses the valid marks of one run name. */
@@ -162,6 +177,19 @@ const withoutMarker = (text: string): string =>
     .map((line) => (line.trim() === DETAILS_MARKER ? ' '.repeat(line.length) : line))
     .join('\n');
 
+/** How many characters that are no white space stand before each place. */
+function countsOf(text: string, places: ReadonlySet<number>): Map<number, number> {
+  const counts = new Map<number, number>();
+  let count = 0;
+  let last = 0;
+  for (const at of rising(places)) {
+    count += text.slice(last, at).replace(/\s/g, '').length;
+    counts.set(at, count);
+    last = at;
+  }
+  return counts;
+}
+
 /**
  * The places moved from one text to another that holds the same words, with other white space, with or without the details
  * marker, and perhaps with text before or after them. Without the same words every place is dropped.
@@ -171,41 +199,72 @@ export function movedMarks<S extends { marks?: readonly number[] }>(sources: rea
   const source = withoutMarker(from);
   const target = withoutMarker(to);
   const words = source.replace(/\s/g, '');
+  const wordsBefore = countsOf(source, new Set(sources.flatMap(({ marks = [] }) => marks)));
   const start = target.replace(/\s/g, '').lastIndexOf(words);
   if (words === '' || start < 0) return withPlaces(sources, () => []);
   // Where each character that is no white space ends in the target.
   const ends = [...target.matchAll(/\S/g)].map((match) => match.index + 1);
   return withPlaces(sources, ({ marks = [] }) =>
     marks.flatMap((at) => {
-      const count = source.slice(0, at).replace(/\s/g, '').length;
+      const count = wordsBefore.get(at)!;
       return count === 0 ? [] : ends[start + count - 1]!;
     }),
   );
 }
 
+/** How many characters the link rule may read again for the places of one answer; the places after them are dropped. */
+const MAX_REREAD_CHARS = 40_000;
+
 /**
- * The places of the marks in the Markdown an answer is shown as: `text` after the link rule, with its details whole. A
- * place is kept when the rule makes of the text before it the start of what it makes of the whole.
+ * The places in what the link rule makes of a text. The text is cut at each place, and a place is kept when what the rule
+ * makes of the pieces up to it is the start of what it makes of the whole. Where the rule joins two pieces in another way,
+ * as with links that touch, the text up to the place is read in one piece.
+ */
+function filteredPlaces(text: string, filtered: string, places: Iterable<number>, policy: LinkPolicy): Map<number, number> {
+  const spans = markdownSpans(text);
+  const moved = new Map<number, number>();
+  let from = 0;
+  let to = 0;
+  let left = MAX_REREAD_CHARS;
+  const endOf = (start: number, at: number, out: number): number | undefined => {
+    left -= at - start;
+    if (left < 0) return undefined;
+    const piece = filterMarkdownLinks(text.slice(start, at), policy);
+    return filtered.startsWith(piece, out) ? out + piece.length : undefined;
+  };
+  for (const at of rising(places)) {
+    if (!stands(text, spans, at)) continue;
+    const end = endOf(from, at, to) ?? (from === 0 ? undefined : endOf(0, at, 0));
+    if (end === undefined) continue;
+    from = at;
+    to = end;
+    moved.set(at, to);
+  }
+  return moved;
+}
+
+const firstPlace = ({ marks = [] }: { marks?: readonly number[] }): number => marks[0] ?? Infinity;
+
+/**
+ * The sources with the places of their marks in the Markdown an answer is shown as: `text` after the link rule, with its
+ * details whole. They come in the order of their numbers, by first mark, then those without one, which every surface keeps.
  */
 export function placedMarks<S extends { marks?: readonly number[] }>(sources: readonly S[], text: string, policy: LinkPolicy, tier: AnswerTier): S[] {
   if (sources.every((source) => source.marks === undefined)) return [...sources];
   const filtered = filterMarkdownLinks(text, policy);
-  const places = new Map<number, number[]>();
-  for (const at of new Set(sources.flatMap((source) => source.marks ?? []))) {
-    const before = filterMarkdownLinks(text.slice(0, at), policy);
-    places.set(at, filtered.startsWith(before) ? [before.length] : []);
-  }
+  const places = filteredPlaces(text, filtered, sources.flatMap((source) => source.marks ?? []), policy);
   const shown = wholeText(parseAnswer(filtered, tier, Infinity));
   const moved = movedMarks(withPlaces(sources, ({ marks = [] }) => marks.flatMap((at) => places.get(at) ?? [])), filtered, shown);
   const spans = markdownSpans(shown);
-  return withPlaces(moved, ({ marks = [] }) => marks.filter((at) => stands(shown, spans, at)));
+  // Infinity less Infinity is no number, and then the order stays.
+  return withPlaces(moved, ({ marks = [] }) => marks.filter((at) => stands(shown, spans, at))).sort((a, b) => firstPlace(a) - firstPlace(b) || 0);
 }
 
 /** Whether a number may stand at a place: behind words on its line, and not inside a word, a link or code. */
 function stands(text: string, spans: ReturnType<typeof markdownSpans>, at: number): boolean {
   const line = text.slice(text.lastIndexOf('\n', at - 1) + 1, at);
   if (!/[\p{L}\p{N}]/u.test(line.replace(/^\s*(?:(?:[-*+>]|#+|\d+[.)])\s*)+/, ''))) return false;
-  // Behind the last bar of a table row, or the fence that closes a code block, it would break the row or the fence.
+  // Behind the last bar of a table row it would break the row, and at the end of a code block that is never closed it would be code.
   if (line.endsWith('|') || spans.some(({ from, to, code }) => (from < at && at < to) || (code && at === to && text.startsWith('```', from)))) return false;
   const after = text.slice(at, at + 4);
   if (/^[\p{M}\u200D\p{Emoji_Modifier}\uDC00-\uDFFF]/u.test(after)) return false;

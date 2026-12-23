@@ -586,7 +586,7 @@ export class Assistant {
     const finish = (reply: string): Ending => ({
       kind: 'model',
       text: reply,
-      sources: markedSources(sources.sources(used), cited, reply),
+      sources: markedSources(sources.sources(used, cited.marks.map(({ url }) => url)), cited, reply),
       turnUrls,
       pointedUrls: sources.pointed(used),
       ...(reaction === undefined ? {} : { reaction }),
@@ -699,7 +699,8 @@ export class Assistant {
           messages.push({ role: 'assistant', content: response.content });
           continue;
         case 'tool_use': {
-          const calls = response.content.filter((block): block is Anthropic.ToolUseBlock => block.type === 'tool_use');
+          // No tool gets a mark, so none reaches a card, a reminder or a stored text.
+          const calls = response.content.filter((block): block is Anthropic.ToolUseBlock => block.type === 'tool_use').map((call) => ({ ...call, input: citations.withoutMarks(call.input) }));
           if (calls.length > 0) {
             if (lastCall) return noOther(this.tooManySteps(turn.maxRounds));
             const refusedLinear = this.refusedLinearWrites(calls, turn);

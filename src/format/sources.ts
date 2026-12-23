@@ -1,5 +1,5 @@
 import type { StoredSource } from '../store/types';
-import { MAX_SOURCES, sourceLabel, type AnswerSource, type AnswerTier } from './answer';
+import { MAX_APP_SOURCES, MAX_SOURCES, sourceLabel, type AnswerSource, type AnswerTier } from './answer';
 import { holdsLink, linkAllowed, type LinkPolicy } from './links';
 import { notionPageOnWeb } from '../notion/link';
 import { truncate } from '../text';
@@ -13,7 +13,7 @@ export const SOURCES_RULE =
 
 /** Said right after SOURCES_RULE: how a sentence names the page it rests on. */
 export const MARKS_RULE =
-  'Marks: every knowledge page you are given carries a short id in `cite`, such as s1. Right behind each sentence that rests on such a page, write its id in double square brackets: "Sign in at the portal [[s1]]." Two pages behind one sentence are [[s1]][[s2]]. Use only ids given to you in this turn, only for pages you also name in the sources line, and only in the answer itself, never in a tool call, a heading, a link or code. Write no mark behind what you know from chat memory, saved facts, names or your own knowledge, and none for a web result, whose place is known without it. The marks are taken off before the person sees the answer: never mention them.';
+  'Marks: every knowledge page you are given carries a short id in `cite`, such as s1. Right behind each sentence that rests on such a page, write its id in double square brackets, also when the sources line leaves the page out: "Sign in at the portal [[s1]]." Two pages behind one sentence are [[s1]][[s2]]. Use only ids given to you in this turn, and only in the answer itself, never in a tool call, a heading, a link or code. Write no mark behind what you know from chat memory, saved facts, names or your own knowledge, and none for a web result, whose place is known without it. The marks are taken off before the person sees the answer: never mention them.';
 
 /** What the model may wrap the marker in. */
 const WRAP = /(?:\*\*|__|`{1,3})?/.source;
@@ -197,8 +197,8 @@ function readableSources<S extends StoredSource>(sources: readonly S[], reader: 
 }
 
 /**
- * The sources that stand under one text, as its reader may see them at this moment, at most MAX_SOURCES. `text` is what
- * this surface shows, after the link rule: a web result is listed only when it holds no link.
+ * The sources that stand under one Telegram message, as its reader may see them at this moment, the first MAX_SOURCES in
+ * the order of their numbers, which is the order given (`placedMarks`). `text` is what the message shows, after the link rule: a web result is listed only when it holds no link.
  */
 export const listedSources = <S extends StoredSource>(sources: readonly S[], reader: SourceReader, text: string): S[] => readableSources(sources, reader, text).slice(0, MAX_SOURCES);
 
@@ -212,13 +212,13 @@ export interface ShownSources {
 
 /**
  * The sources of one text as the pages of the Mini App get them, numbered for this reader: those cited in the text by their
- * first mark, then the others. A source the reader may not see takes its marks along, and nothing tells that it was there.
+ * first mark, then the others, at most MAX_APP_SOURCES. A source the reader may not see takes its marks along, and nothing tells that it was there.
  * `places` says which marks belong to the text, those of the row or those of the page.
  */
 export function shownSources(sources: readonly StoredSource[], reader: SourceReader, text: string, places: 'marks' | 'pageMarks'): ShownSources {
   const cited = readableSources(sources, reader, text).map((source) => ({ source, at: (source[places] ?? []).filter((at) => at <= text.length) }));
   const first = ({ at }: { at: readonly number[] }): number => at[0] ?? text.length + 1;
-  const listed = cited.sort((a, b) => first(a) - first(b)).slice(0, MAX_SOURCES);
+  const listed = cited.sort((a, b) => first(a) - first(b)).slice(0, MAX_APP_SOURCES);
   if (listed.length === 0) return {};
   const marks = listed.length < 2 ? [] : listed.flatMap(({ at }, index) => at.map((place) => ({ at: place, n: index + 1 }))).sort((a, b) => a.at - b.at || a.n - b.n);
   return { sources: listed.map(({ source }) => ({ title: sourceLabel(source), url: source.url })), ...(marks.length === 0 ? {} : { marks }) };

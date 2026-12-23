@@ -469,12 +469,14 @@ Answers and Sources, option A). Code: `src/format/`.
   the answer, also doubled, in bold, over several lines, with other dashes or as
   `Quellen`. Closed and alone on a line it goes wherever it stands, any other form only at
   the end of the text: the same words inside a sentence stay. The
-  answer lists what it names. Without a
+  answer lists what it names and what its marks name (below). Without a mark and a
   readable marker, or when it names nothing the turn was given, the pages opened with
   `get_knowledge_page` count, with none the top `search_knowledge` hits, and the web
   results the text cites. A page given with the question before any search counts only when
-  the marker names it. At most three, deduplicated by url, as buttons under the
-  Telegram message and as the source row in the Mini App. A web result is listed only
+  the marker or a mark names it. Deduplicated by url, at most three (`MAX_SOURCES`) as
+  buttons under the Telegram message, the first three in the order of their numbers, and at
+  most eight (`MAX_APP_SOURCES`) as the source row in the Mini App. Both limits count only what
+  the reader may see. A web result is listed only
   where the text shown holds no link, decided for each place: a Telegram message may
   carry the link while the app, whose stored text has none, lists the result. An address
   in code is no link. A Notion
@@ -482,8 +484,25 @@ Answers and Sources, option A). Code: `src/format/`.
   since a page chooses its own title. A bare host in the text opens the address the
   answer names, then the one it cites, then the only one on that site; with several it
   opens the site's front page.
-- Sources are stored with the answer's row (`chat_messages.sources`: title, address and
-  Notion page id), apart from the text the model reads back. The chat history and the page
+- Marks (`src/format/citations.ts`): code gives each knowledge page of a turn a short id,
+  `cite` (`s1`, `s2`), beside its result, and the model writes `[[s1]]` behind a sentence that
+  rests on it (`MARKS_RULE`). A valid mark makes its page a source, also when the marker leaves
+  it out. A web result gets its place from the citations of the API, never from a mark of the
+  model. Every mark is taken off before anything reads the answer, one with an unknown id or a
+  malformed one without leaving a place, so stored text, history, Telegram and posts hold none.
+  They are also taken out of every text in a tool's input before the call runs. Places are UTF-16 offsets beside the
+  text and move with it through the link rule and the details marker; one that cannot be
+  carried over for certain, or that would stand inside a word, a link or code, is dropped, and
+  its source stays. At most 40 marks of an answer are read.
+- Numbers: sources count from 1 in the order of their first marks, then come those without
+  one. `shownSources` numbers what the reader may see, after the others are taken out with
+  their marks, so nothing tells that one is missing. The Mini App gets `marks: [{ at, n }]` beside
+  `sources` with a sent answer, in the history, for the answer a thread follows and on the page of a long
+  answer; `n` stands at offset `at` of the text. None come with a single source, with an
+  answer from before marks, or with the row of a Telegram message. The page does not show the
+  numbers yet.
+- Sources are stored with the answer's row (`chat_messages.sources`: title, address,
+  Notion page id, `marks` for the row's text and `pageMarks` for its page), apart from the text the model reads back. The chat history and the page
   of a long answer give them back through `shownSources`, judged at every read: anyone but
   an exec gets only the pages members may read at that moment, and none when that cannot
   be told; this holds for a Notion page the web search found too. A summary, an answer to a question about a summary
@@ -1521,7 +1540,7 @@ Read tools (run immediately):
   the question's words, and at least two of them, are sent with the message as quoted data. They come from the scope
   `search_knowledge` has in that turn: published pages for a member, an officer and anyone in a members group, all
   pages for leadership in private and in exec groups. A follow-up on an answer page and a turn without the knowledge
-  tools get none. They are sources of the answer only when it names them.
+  tools get none. They are sources of the answer only when its marker or a mark names them.
 - Nothing found (`src/tools/emptyLookups.ts`): the second time the same lookup (tool and input, whatever its case,
   punctuation and `limit`) finds nothing in a turn, its result carries a note not to repeat it. The fourth empty
   result of one text search (`search_knowledge` or `search_chat_memory`), whatever the wording, carries a note to stop

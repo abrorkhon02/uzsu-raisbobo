@@ -640,3 +640,10 @@ Decision: an answer posted to a group lists its sources in the group text and on
 Why: user test 3, 2026-12-22, posted answers carried no sources, so the group could not check them.
 Status: built, not released. Needs the additive migration `20261222200000_posted_page_sources`.
 Overrules: the part of D-082 by which a page posted to a group lists no sources. A summary and an answer drawn from one still list none.
+
+### D-091 2026-12-23 Numbers in an answer show which source a sentence rests on
+
+Decision: under an answer stands one quiet line with its sources, and small numbers in the text show which sentence rests on which source. Code gives each source its id, so a number is never invented. A source with a valid mark counts even when the model's sources line leaves it out. The app shows up to eight sources, Telegram the first three in the order of the numbers and no numbers in the text. A source the reader may not see goes with its numbers, and the rest is numbered again. With one source there are no numbers.
+Why: owner, 2026-12-23, "B for sure but add citation numbers too why not". B is the drawn quiet line with its sheet and popover.
+Status: server built, page and quality check open. Before release, 20 questions on the real model are checked by hand; if more than 1 mark in 20 stands at a wrong sentence, the numbers stay off and only the line ships.
+Overrules: the limit of D-082 to three sources, for the Mini App.

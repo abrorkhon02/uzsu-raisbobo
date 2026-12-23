@@ -22,7 +22,8 @@ const register: AccessRegister = {
   members: { dailyRequests: 20, maxAnswerTokens: 2000 },
 };
 
-const pages = ['rooms', 'fees', 'keys'].map((name) => knowledgePage({ id: `page-${name}`, title: `About ${name}`, text: `All on ${name}.`, publicUrl: `https://uzsu.notion.site/${name}` }));
+const EXTRA = ['p4', 'p5', 'p6', 'p7', 'p8', 'p9'];
+const pages = ['rooms', 'fees', 'keys', ...EXTRA].map((name) => knowledgePage({ id: `page-${name}`, title: `About ${name}`, text: `All on ${name}.`, publicUrl: `https://uzsu.notion.site/${name}` }));
 const ROOMS = { title: 'About rooms', url: 'https://uzsu.notion.site/rooms' };
 const FEES = { title: 'About fees', url: 'https://uzsu.notion.site/fees' };
 const KEYS = { title: 'About keys', url: 'https://uzsu.notion.site/keys' };
@@ -44,7 +45,7 @@ const publish = (...names: string[]): void => index.applyListing('DE', pages.map
 async function start(): Promise<{ h: Harness; port: number }> {
   index = new KnowledgeIndex(['DE']);
   index.load(pages);
-  publish('rooms', 'fees', 'keys');
+  publish('rooms', 'fees', 'keys', ...EXTRA);
   const h = await createHarness({ register, notion: true, knowledgeIndex: index, webSearchDailyPerUser: 50, pages: PAGES });
   const deps = h.app.answerDeps;
   server = await startWebServer({
@@ -130,11 +131,42 @@ describe('numbers in an answer', () => {
     expect(cited(await live(h, port, TG.member.id))).toEqual({ markdown: 'Book a room. It is free.', sources: [ROOMS, FEES, KEYS], marks: [{ at: 11, n: 1 }] });
   });
 
-  it('are not made for a page the sources line does not name', async () => {
+  it('are made for a page the sources line does not name', async () => {
     const { h, port } = await start();
     h.model.script(readAll, text('Book a room [[s1]]. It is free [[s2]]. Ask for a key [[s3]].\n---sources: s1, s3---'));
 
-    expect(cited(await live(h, port, TG.member.id))).toEqual({ markdown: 'Book a room. It is free. Ask for a key.', sources: [ROOMS, KEYS], marks: [{ at: 11, n: 1 }, { at: 38, n: 2 }] });
+    expect(cited(await live(h, port, TG.member.id))).toEqual({ markdown: 'Book a room. It is free. Ask for a key.', sources: [ROOMS, FEES, KEYS], marks: [{ at: 11, n: 1 }, { at: 23, n: 2 }, { at: 38, n: 3 }] });
+  });
+
+  it('are made without a sources line, and then a page that was only read is no source', async () => {
+    const { h, port } = await start();
+    h.model.script(readAll, text('Ask for a key [[s3]]. It is free [[s2]].'));
+
+    expect(cited(await live(h, port, TG.member.id))).toEqual({ markdown: 'Ask for a key. It is free.', sources: [KEYS, FEES], marks: [{ at: 13, n: 1 }, { at: 25, n: 2 }] });
+  });
+
+  it('go up to eight in the app, and the first three of them stand in Telegram', async () => {
+    const { h, port } = await start();
+    const names = ['rooms', 'fees', 'keys', ...EXTRA];
+    const read = tools(...names.map((name) => ({ name: 'get_knowledge_page', input: { id: `page-${name}` } })));
+    // The marks run backwards, so the page read last is number 1. The line names only the ninth page, which has no mark.
+    const answer = text(`${names.slice(1).map((_, i) => `Fact ${i} [[s${9 - i}]].`).join(' ')}\n---sources: s1---`);
+    h.model.script(read, answer, read, answer);
+    const shown = await live(h, port, TG.amina.id);
+    expect(shown.sources!.map(({ title }) => title)).toEqual(['About p9', 'About p8', 'About p7', 'About p6', 'About p5', 'About p4', 'About keys', 'About fees']);
+    expect(shown.marks).toEqual([1, 2, 3, 4, 5, 6, 7, 8].map((n) => ({ at: 6 + (n - 1) * 8, n })));
+
+    await h.send(privateText(TG.amina, 'what now?'));
+    expect(h.tg.latestShown(TG.amina.id).buttons.map((button) => button.text)).toEqual(['About p9', 'About p8', 'About p7']);
+  });
+
+  it('are in no reminder and on no card', async () => {
+    const { h } = await start();
+    h.model.script(readAll, tools({ name: 'set_reminder', input: { text: 'Book a room [[s1]]', due: '2026-11-13T09:00:00+01:00', target: 'me' } }, { name: 'create_issue', input: { team: 'OPS', title: 'Order keys [[s3]]' } }), text(''));
+    await h.send(privateText(TG.amina, 'remind me to book a room, and create a task to order keys'));
+
+    expect((await h.rawStore.listActiveChatReminders({ createdBy: TG.amina.id })).map((reminder) => reminder.text)).toEqual(['Book a room']);
+    expect(h.tg.cardsIn(TG.amina.id)[0]!.text).toBe('Create issue in Operations\n\nOrder keys');
   });
 
   it('stand where the web search cites a result, and not where the model writes a mark for one', async () => {
@@ -153,7 +185,7 @@ describe('numbers in an answer', () => {
 
   it('are left out under a single source, and without any source', async () => {
     const { h, port } = await start();
-    h.model.script(readAll, text('Book a room [[s1]].\n---sources: page-rooms---'), readAll, text('Ask at the desk [[s1]].\n---sources: none---'));
+    h.model.script(readAll, text('Book a room [[s1]].\n---sources: page-rooms---'), readAll, text('Ask at the desk [[s9]].\n---sources: none---'));
 
     expect(cited(await live(h, port, TG.member.id))).toEqual({ markdown: 'Book a room.', sources: [ROOMS], marks: undefined });
     expect(cited(await live(h, port, TG.member.id, 'client-0002'))).toEqual({ markdown: 'Ask at the desk.', sources: undefined, marks: undefined });
@@ -254,7 +286,7 @@ describe('numbers in a long answer', () => {
     h.model.script(readAll, text(LONG));
     const answer = await live(h, port, TG.member.id);
 
-    expect(cited(answer)).toEqual({ markdown: 'Book a room.', sources: [FEES, ROOMS, KEYS], marks: [{ at: 11, n: 1 }] });
+    expect(cited(answer)).toEqual({ markdown: 'Book a room.', sources: [FEES, KEYS, ROOMS], marks: [{ at: 11, n: 1 }] });
     expect(cited(await reloaded(h, port, TG.member.id))).toEqual(cited(answer));
     const opened = await openedPage(h, port, TG.member.id, answer.pageId!);
     expect(opened.markdown.slice(0, 11)).toBe('Book a room');
@@ -269,9 +301,9 @@ describe('numbers in a long answer', () => {
 
     const { text: sent, buttons } = { text: String(h.tg.messagesTo(TG.member.id).at(-1)!.payload.text), buttons: h.tg.latestShown(TG.member.id).buttons };
     expect(sent).toBe('Book a room.');
-    expect(buttons.map((button) => button.text)).toEqual(['Open full answer', 'About rooms', 'About fees', 'About keys']);
+    expect(buttons.map((button) => button.text)).toEqual(['Open full answer', 'About fees', 'About keys', 'About rooms']);
     const row = await reloaded(h, port, TG.member.id);
-    expect(cited(row)).toEqual({ markdown: 'Book a room.', sources: [ROOMS, FEES, KEYS], marks: undefined });
+    expect(cited(row)).toEqual({ markdown: 'Book a room.', sources: [FEES, KEYS, ROOMS], marks: undefined });
     expect((await openedPage(h, port, TG.member.id, row.pageId!)).marks).toEqual([{ at: 11, n: 1 }, { at: END, n: 2 }]);
   });
 
