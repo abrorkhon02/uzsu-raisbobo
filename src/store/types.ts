@@ -338,6 +338,8 @@ export interface ChatContextRow {
   groupBound?: true;
   /** On a person's question row sent as a reply in the web chat; the quote is left out for a reader below its rank. */
   reply?: ChatReplyRef;
+  /** Beside a quote of an answer drawn from other chats, the row of that answer: the quote is given only while its text is. */
+  quoted?: Pick<ChatContextRow, 'text' | 'rank' | 'originChatId' | 'sourceChatIds'>;
   /** On one of the bot's rows the person's reaction, on a person's row Rais's; absent without one. */
   reaction?: string;
 }
@@ -412,6 +414,8 @@ export interface ChatMessageQuery {
   senderIds?: readonly number[];
   /** Only messages of people that end in a file marker; with no terms every one of them matches. */
   filesOnly?: boolean;
+  /** Leaves out the bot's answers drawn from any chat but the one they stand in. */
+  ownChatOnly?: boolean;
 }
 
 /** Who reads a saved fact: execs only, or members too. */

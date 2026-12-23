@@ -228,10 +228,10 @@ describe('an answer drawn from a page that can close', () => {
     return { s, body, answerId: answer.id };
   }
 
-  /** `row`: whether the row is still open to its reader, so that the model finds its text. */
+  /** `row`: whether the row is still open to its reader, so that the history shows its text and the model finds it. */
   async function expectGone({ s, body, answerId }: Awaited<ReturnType<typeof give>>, row: boolean): Promise<void> {
     const history = await call(s, 'history', body);
-    expect(history.body).toContain('Hall B is free.');
+    expect(history.body.includes('Hall B is free.')).toBe(row);
     expect(history.body).not.toContain(END);
     // After 31 days the model reads the row only when it searches for it.
     s.h.model.script(tool('search_chat_memory', { query: 'Hall' }), text('No.'));
@@ -253,7 +253,7 @@ describe('an answer drawn from a page that can close', () => {
     expect(answer.pageId !== undefined).toBe(stored);
   });
 
-  it.each(cases)('of %s from %s in %s is only its first part, and nothing to the model, once its reader left the group', async (_what, _from, _where, details, from, conversationId) => {
+  it.each(cases)('of %s from %s in %s is gone from the history and from what the model reads once its reader left the group', async (_what, _from, _where, details, from, conversationId) => {
     const given = await give(details, from, conversationId);
 
     given.s.h.tg.setStatus(MEMBERS, AMINA, 'left');

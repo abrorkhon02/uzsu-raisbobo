@@ -2685,6 +2685,7 @@ export class ToolRunner {
             conversationId: context.conversationId,
             chatTitle: context.turn.chatTitle,
             rank: context.tier === 'exec' ? 'exec' : context.officer === true ? 'officer' : 'member',
+            ...(context.turn.chatFiles === undefined ? {} : { sourceChatIds: context.turn.chatFiles.sourceChats() }),
             ...(context.turn.stored ? { stored: context.turn.stored } : {}),
             ...(context.turn.askerText === undefined ? {} : { words: context.turn.askerText }),
             replaced,

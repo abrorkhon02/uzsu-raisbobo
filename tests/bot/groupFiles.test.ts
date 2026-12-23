@@ -886,6 +886,20 @@ describe('a turn that opened a file', () => {
     expect(contextOf(h.model.requests.at(-1)!).recent.join('\n')).toContain('Already done: your private reminder for 9 Nov 2026, 09:00 Berlin is set.');
   });
 
+  it('gives the text of a card it proposed after the file to later questions only while the asker is in the chat of the file', async () => {
+    const h = await harness();
+    const ref = await postTranscript(h);
+    h.model.script(search('ops meeting transcript'), open(ref), tool('create_issue', { team: 'OPS', title: 'Buy nine lamps' }), text('Card is up.'), text('Yes.'), text('No.'));
+    await h.send(privateText(TG.amina, FIND));
+    await h.send(privateText(TG.amina, 'and the ropes?'));
+    expect(contextOf(h.model.requests.at(-1)!).recent.join('\n')).toContain('Buy nine lamps');
+
+    h.tg.setStatus(STAR, TG.amina.id, 'left');
+    await h.send(privateText(TG.amina, 'and the sails?'));
+
+    expect(contextOf(h.model.requests.at(-1)!).recent.join('\n')).not.toContain('Buy nine lamps');
+  });
+
   it('gives its short answer to later questions only while the asker is in the chat of the file', async () => {
     const h = await harness();
     const ref = await postTranscript(h);

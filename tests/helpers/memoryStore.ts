@@ -870,6 +870,14 @@ export class MemoryStore extends MemoryReminderStore implements Store {
   private dropRow(key: string): boolean {
     this.forgetSummary(key);
     this.chatReactions.delete(key);
+    const [chatId, messageId] = key.split(':').map(Number);
+    if (this.boundAnswer(chatId!, messageId) !== undefined) {
+      for (const row of this.chatMessages.values()) {
+        if (row.chatId !== chatId || row.reply?.messageId === undefined || row.reply.messageId !== messageId) continue;
+        row.reply = { messageId };
+        delete row.quoteRank;
+      }
+    }
     this.chatAnswers.delete(key);
     return this.chatMessages.delete(key);
   }
@@ -1029,6 +1037,15 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     return Promise.resolve(this.retitled(rowConversation(chatId, conversationId), () => this.dropRow(`${chatId}:${messageId}`)));
   }
 
+  /** The answer a quote names, when it was drawn from other chats. */
+  private boundAnswer(chatId: number, messageId: number | undefined): ChatContextRow['quoted'] {
+    const key = `${chatId}:${messageId}`;
+    const [row, answer] = [this.chatMessages.get(key), this.chatAnswers.get(key)];
+    const { originChatId, sourceChatIds = [] } = answer ?? {};
+    if (row === undefined || answer === undefined || (originChatId === undefined && sourceChatIds.length === 0)) return undefined;
+    return { text: row.text, rank: answer.rank, ...(originChatId === undefined ? {} : { originChatId }), ...(sourceChatIds.length === 0 ? {} : { sourceChatIds: [...sourceChatIds] }) };
+  }
+
   private groupBound({ originChatId, sourceChatIds = [], pageId }: Pick<ChatAnswerOf, 'originChatId' | 'sourceChatIds' | 'pageId'>): boolean {
     if (originChatId !== undefined || sourceChatIds.length > 0) return true;
     if (pageId === undefined) return false;
@@ -1053,6 +1070,7 @@ export class MemoryStore extends MemoryReminderStore implements Store {
       const quoteShown =
         quoteRank === 'member' || (quoteRank === 'officer' && query.includeOfficerRows !== false) || (quoteRank === 'exec' && query.includeExecRows);
       const quote = quoteShown ? message.reply?.quote : undefined;
+      const quoted = quote === undefined ? undefined : this.boundAnswer(query.chatId, message.reply?.messageId);
       const reaction = this.chatReactions.get(key);
       rows.push({
         messageId: message.messageId,
@@ -1070,6 +1088,7 @@ export class MemoryStore extends MemoryReminderStore implements Store {
         ...(query.forSummary === true && answer !== undefined && this.groupBound(answer) ? { groupBound: true as const } : {}),
         ...(answer?.sources === undefined || answer.sources.length === 0 ? {} : { sources: answer.sources.map((source) => ({ ...source })) }),
         ...(message.reply?.messageId !== undefined ? { reply: { messageId: message.reply.messageId, ...(quote === undefined ? {} : { quote }) } } : quote === undefined ? {} : { reply: { quote } }),
+        ...(quoted === undefined ? {} : { quoted }),
         ...(reaction === undefined ? {} : { reaction }),
       });
     }
@@ -1102,6 +1121,10 @@ export class MemoryStore extends MemoryReminderStore implements Store {
       .filter((m) => {
         const answer = this.chatAnswers.get(`${m.chatId}:${m.messageId}`);
         return !answer || this.chatMessages.has(`${m.chatId}:${answer.replyTo}`);
+      })
+      .filter((m) => {
+        const { originChatId = m.chatId, sourceChatIds = [] } = this.chatAnswers.get(`${m.chatId}:${m.messageId}`) ?? {};
+        return query.ownChatOnly !== true || [originChatId, ...sourceChatIds].every((chatId) => chatId === m.chatId);
       })
       .filter((m) => query.filesOnly !== true || (!this.chatAnswers.has(`${m.chatId}:${m.messageId}`) && new RegExp(FILE_MARKER_PATTERN).test(m.text)))
       .filter((m) => (query.senderIds === undefined ? (query.filesOnly === true && query.terms.length === 0) || textMatches(m.text, query.terms, query.match) : m.senderId !== null && query.senderIds.includes(m.senderId) && m.text !== ''))

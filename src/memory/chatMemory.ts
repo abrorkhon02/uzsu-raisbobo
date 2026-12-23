@@ -193,8 +193,8 @@ export interface AnswerRow {
 }
 
 /** What the rows of a context read and the stored messages were drawn from. The row of a summary is told by its neutral line. */
-const rowOrigins = ({ text, rank, sourceChatIds, originChatId }: ChatContextRow): AnswerOrigins => ({ ...(isSummaryLine(text) ? { kind: 'summary' } : {}), rank: rank ?? null, sourceChatIds, originChatId });
-const messageOrigins = (row: ChatMessageRecord): AnswerOrigins =>
+export const rowOrigins = ({ text, rank, sourceChatIds, originChatId }: Pick<ChatContextRow, 'text' | 'rank' | 'sourceChatIds' | 'originChatId'>): AnswerOrigins => ({ ...(isSummaryLine(text) ? { kind: 'summary' } : {}), rank: rank ?? null, sourceChatIds, originChatId });
+export const messageOrigins = (row: ChatMessageRecord): AnswerOrigins =>
   ({ ...(isSummaryLine(row.text) ? { kind: 'summary' } : {}), rank: row.answerRank ?? null, sourceChatIds: row.answerSourceChatIds, originChatId: row.answerOriginChatId });
 
 /** How many rows one page of private chat history holds unless the caller asks for fewer or more. */

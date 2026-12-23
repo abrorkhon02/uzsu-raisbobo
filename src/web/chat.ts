@@ -1,4 +1,4 @@
-import { rankReaches, TIER_RANK, type LookupLog, type Tier } from '../access';
+import { rankReaches, TIER_RANK, type Tier } from '../access';
 import { answerTurn, drawnFrom, openFollowUp, privateTurnKey, sameReply, withoutQuote, type AnswerTurnAnswer, type AnswerTurnDeps, type AnswerTurnResult, type ConversationStart, type FollowUpContext, type SlotClaim } from '../bot/answerTurn';
 import { keepAnswer } from '../bot/keepAnswer';
 import type { AnswerDelivery } from '../bot/answerDelivery';
@@ -12,7 +12,8 @@ import { movedMarks, placedMarks } from '../format/citations';
 import { shownSources, type ShownSources } from '../format/sources';
 import { logError } from '../logger';
 import { isPageId, pageEnd, pageExpired, pageLink } from '../pages/answerPages';
-import { inOriginGroup, newDecision, type Decision } from '../pages/pageAccess';
+import { CLOSED_ANSWER_LINE, judgeOrigins, newDecision, originsJudge, type Decision } from '../pages/pageAccess';
+import { messageOrigins, rowOrigins } from '../memory/chatMemory';
 import type { AnswerPage, ChatContextRow, ChatReplyRef, ChatRowCursor, Conversation, ConversationId, PageOrigin, StoredSource } from '../store/types';
 import { isLong } from '../pages/wholeAnswers';
 import { pagedRowParts, type SummaryRowPart } from '../summaries/summaryRows';
@@ -284,6 +285,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
    * client's word. A summary shown without a row, or whose page is gone, leaves nothing to tell it by, so a quote is then
    * dropped unless the row itself holds it. Of an answer shown whole the page must hold the quote; in a separate chat or a
    * thread the row must when the page does not open for this person now. While that cannot be told the quote stays as sent.
+   * An answer drawn from other chats, page or not, is quoted only while those are proven open to this person.
    * `summary` is the summary page the row shows.
    */
   const repliedTo = async (userId: number, conversationId: ConversationId, reply: ChatReplyRef, origin: FollowUpContext | undefined, decision: Decision): Promise<Named> => {
@@ -291,8 +293,10 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     if (reply.messageId === undefined) return origin !== undefined && reply.quote !== undefined && holdsQuote(origin.markdown, reply.quote) ? { reply } : {};
     const row = await answer.store.getChatMessage(userId, conversationId, reply.messageId);
     if (row === null) return { reply: withoutQuote(reply) };
+    const page = row.answerPageId === undefined ? null : await answer.store.getAnswerPage(row.answerPageId);
+    // The page of a summary decides for its row, below and as the question follows it.
+    if (page?.kind !== 'summary' && (await originsJudge(() => decision, userId)(messageOrigins(row))) !== 'open') return { reply: withoutQuote(reply) };
     if (row.answerPageId === undefined) return { reply };
-    const page = await answer.store.getAnswerPage(row.answerPageId);
     const parts = page === null ? undefined : await pagedRowParts(answer, userId, [{ messageId: reply.messageId, bot: true, pageId: page.id, text: row.text }], now, decision);
     const text = parts?.whole.get(reply.messageId);
     const inPart = page !== null && conversationId === null && (text === undefined || isLong(text));
@@ -534,13 +538,14 @@ export function createChatApi(deps: ChatDeps): ChatApi {
   const sourcesFor = (stored: readonly StoredSource[], reader: Exclude<Tier['kind'], 'none'>, text: string, places: 'marks' | 'pageMarks' = 'marks'): ShownSources =>
     shownSources(stored, { tier: reader === 'exec' ? 'exec' : 'member', memberPage: answer.memberPage }, text, places);
 
-  /** The sources of the rows of one read, by message id; an answer bound to a group lists them only for someone in that group now. `shown` has the page's text of rows shown whole. */
-  const rowSources = async (userId: number, rows: readonly ChatContextRow[], reader: Exclude<Tier['kind'], 'none'>, { access }: Decision, shown: ReadonlyMap<number, ShownAnswer> = new Map()): Promise<Map<number, ShownSources>> => {
+  /** The sources of the rows of one read, by message id; an answer drawn from other chats lists them only while it is open to the reader. `shown` has the page's text of rows shown whole. */
+  const rowSources = async (userId: number, rows: readonly ChatContextRow[], reader: Exclude<Tier['kind'], 'none'>, decision: Decision, shown: ReadonlyMap<number, ShownAnswer> = new Map()): Promise<Map<number, ShownSources>> => {
+    const judge = originsJudge(() => decision, userId);
     const listed = await Promise.all(
       rows.map(async (row) => {
         const page = shown.get(row.messageId)?.whole;
         const sources = page === undefined ? sourcesFor(row.sources ?? [], reader, row.text) : sourcesFor(row.sources ?? [], reader, page, 'pageMarks');
-        const open = sources.sources !== undefined && (await inOriginGroup(access, userId, row.originChatId).catch(() => false));
+        const open = sources.sources !== undefined && (await judge(rowOrigins(row))) === 'open';
         return open ? [[row.messageId, sources] as const] : [];
       }),
     );
@@ -601,7 +606,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     // message that arrives during the read stays new.
     const row = before === undefined ? target.row : undefined;
     const read = shownAnswers(answer, { userId, conversationId: target.id, tier: () => tier.kind }, rows, decision, now);
-    const [limit, details, { summaries, shown, unproven }, sources] = await Promise.all([
+    const [limit, details, { summaries, shown, unproven, shut, shutQuotes }, sources] = await Promise.all([
       tier.kind !== 'exec' && answer.assistant.memberCapReached(userId),
       before === undefined && owes(),
       read,
@@ -619,21 +624,26 @@ export function createChatApi(deps: ChatDeps): ChatApi {
         ...(unproven.size === 0 ? {} : { mark: undefined }),
         ...(row === undefined ? {} : { conversation: { ...conversationName(row), ...(target.origin === undefined ? {} : { origin: target.origin.markdown }), ...originSources, ...(target.origin?.kind === 'summary' ? { summary: true } : {}) } }),
         ...(more ? { more: true } : {}),
-        rows: rows.map((row) => ({
-          id: row.messageId,
-          role: row.bot ? 'rais' : 'user',
-          at: row.date.toISOString(),
-          markdown: row.text,
-          ...(row.pageId === undefined ? {} : { pageId: row.pageId }),
-          ...(row.reply === undefined ? {} : { reply: row.reply }),
-          ...(row.reaction === undefined ? {} : { reaction: row.reaction }),
-          ...sources.get(row.messageId),
-          ...(row.card ? { card: true } : {}),
-          ...summaryFields(summaries.get(row.messageId)),
-          ...(unproven.has(row.messageId) ? { unproven: true } : {}),
-          ...shown.get(row.messageId),
-          clientId: origins.get(`${userId}:${row.messageId}`)?.clientId,
-        })),
+        rows: rows.map((row) => {
+          const state = shut.get(row.messageId);
+          const reply = row.reply !== undefined && shutQuotes.has(row.messageId) ? withoutQuote(row.reply) : row.reply;
+          return {
+            id: row.messageId,
+            role: row.bot ? 'rais' : 'user',
+            at: row.date.toISOString(),
+            markdown: state === undefined ? row.text : CLOSED_ANSWER_LINE,
+            ...(row.pageId === undefined || state !== undefined ? {} : { pageId: row.pageId }),
+            ...(reply === undefined ? {} : { reply }),
+            ...(row.reaction === undefined ? {} : { reaction: row.reaction }),
+            ...sources.get(row.messageId),
+            ...(row.card ? { card: true } : {}),
+            // A shut answer is sent as a summary that does not open, which the page already shows without its text and its buttons.
+            ...summaryFields(state === undefined ? summaries.get(row.messageId) : { state }),
+            ...(unproven.has(row.messageId) ? { unproven: true } : {}),
+            ...shown.get(row.messageId),
+            clientId: origins.get(`${userId}:${row.messageId}`)?.clientId,
+          };
+        }),
       },
     };
   };
@@ -720,14 +730,13 @@ export function createChatApi(deps: ChatDeps): ChatApi {
       if (page?.kind === 'summary') return { kind: 'refused' };
       if (page === null || page.chatId !== userId || page.askerId !== userId || pageExpired(page, now())) return { kind: 'refused' };
       if (TIER_RANK[page.requiredTier] > TIER_RANK[rank]) rank = page.requiredTier;
-      if (!(await reads.readsAll(userId, rank, page.sourceChatIds ?? []))) return { kind: 'refused' };
     }
     // An answer of a thread was drawn from the thread's own answer, and so from the chats of that one, page or not.
-    const sourceChats = [...new Set([...(page?.sourceChatIds ?? []), ...(conversation.origin?.sourceChatIds ?? [])])];
-    // One drawn from the page of a group goes out only while its poster is in that group, as the page itself would open.
+    const sourceChats = [...new Set([...(row.sourceChatIds ?? []), ...(page?.sourceChatIds ?? []), ...(conversation.origin?.sourceChatIds ?? [])])];
+    // It goes out only while its poster may read all of those chats and is in the group whose page it was drawn from.
     const originChatId = record.answerOriginChatId ?? page?.originChatId ?? conversation.origin?.originChatId;
-    const log: LookupLog = { failed: false };
-    if (!(await inOriginGroup(access, userId, originChatId, { log }))) return { kind: log.failed ? 'busy' : 'refused' };
+    const verdict = await judgeOrigins(access, userId, { rank, sourceChatIds: sourceChats, originChatId }, reads);
+    if (verdict !== 'open') return { kind: verdict === 'unknown' ? 'busy' : 'refused' };
     /** Whether a poster holding `kind` may post this answer into the target group. */
     const fits = (kind: Tier['kind']): boolean => kind !== 'none' && rankReaches(kind, rank) && target.kind === (rank !== 'member' || kind !== 'member' ? 'exec' : 'members');
     if (!fits(tier.kind) || !(await access.inGroup(userId, target.chatId, { fresh: true }))) return { kind: 'refused' };

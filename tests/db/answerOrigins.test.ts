@@ -10,6 +10,7 @@ import { createLogger } from '../../src/logger';
 import { ChatMemory, type WindowKey } from '../../src/memory/chatMemory';
 import { People } from '../../src/people';
 import { PrismaStore } from '../../src/store/prismaStore';
+import { collectSummaryMaterial } from '../../src/summaries/chatSummaries';
 import { testPrisma, truncateAll } from '../helpers/harness';
 
 // An answer drawn from other chats: its text is given to its reader only while they may read those chats. The bot's rows are
@@ -223,6 +224,30 @@ describe('the line that stands for a chat summary', () => {
     await answer(1, ['Bek paints.'], summary);
 
     expect(await heard()).toEqual(['question 1', CLOSED]);
+  });
+});
+
+describe('a summary of a group', () => {
+  it('leaves out the answers in it that were drawn from another chat, and keeps those drawn from itself', async () => {
+    const row = { chatId: CREW, conversationId: null, threadId: null, chatTitle: 'Crew', senderName: 'x', senderId: null };
+    await store.recordChatMessage({ ...row, messageId: 1, senderId: AMINA, date: new Date(NOW.getTime() - 60_000), text: 'What is new?' });
+    const said = [
+      ['The crew paints on Friday.', {}],
+      ['The crew list has nine names.', { sourceChatIds: [CREW] }],
+      ['The harbour closes in May.', { sourceChatIds: [CREW, HARBOUR] }],
+      ['The board met on Monday.', { originChatId: BOARD }],
+    ] as const;
+    for (const [index, [text, from]] of said.entries()) {
+      await store.recordChatMessage({ ...row, messageId: index + 2, date: new Date(NOW.getTime() - 50_000 + index), text, answer: { replyTo: 1, askerId: AMINA, tier: 'member', rank: 'member', card: false, ...from, ...('sourceChatIds' in from ? { sourceChatIds: [...from.sourceChatIds] } : {}) } });
+    }
+
+    const material = await collectSummaryMaterial(store, { chatId: CREW, key: 'crew' }, { exec: true, officer: true }, NOW, { people: PEOPLE, logger });
+
+    expect(material.messages).toBe(3);
+    expect(material.text).toContain('The crew paints on Friday.');
+    expect(material.text).toContain('The crew list has nine names.');
+    expect(material.text).not.toContain('The harbour closes in May.');
+    expect(material.text).not.toContain('The board met on Monday.');
   });
 });
 
