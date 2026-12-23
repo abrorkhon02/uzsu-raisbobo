@@ -31,27 +31,69 @@ afterAll(async () => {
 
 const load = (group: string): Anthropic.Message => tool('load_tools', { group });
 const last = (index: number): Anthropic.ContentBlockParam[] => h.model.requests[index]!.messages.at(-1)!.content as Anthropic.ContentBlockParam[];
+/** The system messages of a request, in order. */
+const rulesIn = (index: number): string[] => h.model.requests[index]!.messages.flatMap(({ role, content }) => (role === 'system' ? [content as string] : []));
+const userTexts = (index: number): string => JSON.stringify(h.model.requests[index]!.messages.filter(({ role }) => role === 'user'));
 const cached = (index: number): string => {
   const { system, tools: sent } = h.model.requests[index]!;
   return JSON.stringify([system, (sent as Anthropic.Tool[]).filter((entry) => entry.defer_loading !== true)]);
 };
 
 describe('tools in groups', () => {
-  it('loads the group its words name before the first call, with the rules beside the references', async () => {
+  it('loads the group its words name before the first call, with the rules in a system message right after the references', async () => {
     h.model.script(text('When?'));
 
     await h.send(privateText(TG.amina, 'remind me about the venue'));
 
     expect(h.model.requests).toHaveLength(1);
     const { messages } = h.model.requests[0]!;
-    expect(messages.map((message) => message.role)).toEqual(['user', 'assistant', 'user']);
-    expect(last(0)[0]).toEqual({
-      type: 'tool_result',
-      tool_use_id: 'toolu_words_reminders',
-      content: [{ type: 'tool_reference', tool_name: 'set_reminder' }, { type: 'tool_reference', tool_name: 'list_reminders' }, { type: 'tool_reference', tool_name: 'cancel_reminder' }],
-    });
-    expect((last(0)[1] as Anthropic.TextBlockParam).text).toContain('Reminders: set_reminder with target "me" sends a private message');
+    expect(messages.map((message) => message.role)).toEqual(['user', 'assistant', 'user', 'system']);
+    expect(messages[2]!.content).toEqual([
+      {
+        type: 'tool_result',
+        tool_use_id: 'toolu_words_reminders',
+        content: [{ type: 'tool_reference', tool_name: 'set_reminder' }, { type: 'tool_reference', tool_name: 'list_reminders' }, { type: 'tool_reference', tool_name: 'cancel_reminder' }],
+      },
+    ]);
+    expect(rulesIn(0)).toHaveLength(1);
+    expect(rulesIn(0)[0]).toMatch(/^Rules for the tools of the group reminders:\nReminders: set_reminder with target "me" sends a private message/);
+    expect(userTexts(0)).not.toContain('Reminders: set_reminder');
     expect(JSON.stringify(h.model.requests[0]!.system)).not.toContain('Reminders: set_reminder');
+  });
+
+  it('puts the rules of a load by the model in a system message right after the results, and keeps it there in later calls', async () => {
+    h.model.script(tools({ name: 'load_tools', input: { group: 'polls' } }, { name: 'list_reminders', input: {} }), tool('list_reminders'), text('None.'));
+
+    await h.send(privateText(TG.amina, 'and?'));
+
+    const [, second, third] = h.model.requests.map((request) => request.messages);
+    expect(second!.map((message) => message.role)).toEqual(['user', 'assistant', 'user', 'system']);
+    expect((second![2]!.content as Anthropic.ContentBlockParam[]).map((block) => block.type)).toEqual(['tool_result', 'tool_result']);
+    expect(rulesIn(1)[0]).toMatch(/^Rules for the tools of the group polls:\nPolls and pins: /);
+    expect(userTexts(1)).not.toContain('Polls and pins: ');
+    expect(third!.map((message) => message.role)).toEqual(['user', 'assistant', 'user', 'system', 'assistant', 'user']);
+    expect(third!.slice(0, 4)).toEqual(second);
+  });
+
+  it('gives the rules of two groups loaded at once in one system message', async () => {
+    h.model.script(tools({ name: 'load_tools', input: { group: 'polls' } }, { name: 'load_tools', input: { group: 'reminders' } }), text('Hello.'));
+
+    await h.send(privateText(TG.amina, 'and?'));
+
+    expect(h.model.requests[1]!.messages.map((message) => message.role)).toEqual(['user', 'assistant', 'user', 'system']);
+    expect(rulesIn(1)[0]!.match(/^Rules for the tools of the group \w+:$/gm)).toEqual(['Rules for the tools of the group polls:', 'Rules for the tools of the group reminders:']);
+  });
+
+  it('caches up to the end of the request, the system message of the rules included', async () => {
+    h.model.script(load('polls'), text('Hello.'));
+
+    await h.send(privateText(TG.amina, 'and?'));
+
+    const { cache_control, messages } = h.model.requests[1]!;
+    // The mark of the whole request falls on its last block; none inside the messages stands before it.
+    expect(cache_control).toEqual({ type: 'ephemeral' });
+    expect(messages.at(-1)!.role).toBe('system');
+    expect(JSON.stringify(messages)).not.toContain('cache_control');
   });
 
   it('runs an offered tool that was never loaded', async () => {
@@ -141,7 +183,7 @@ describe('tools in groups', () => {
     await h.send(privateText(TG.amina, 'remind me about the ladder'));
 
     expect(h.model.requests).toHaveLength(2);
-    expect(h.model.requests[1]!.messages.map((message) => message.role)).toEqual(['user', 'assistant', 'user', 'assistant', 'user']);
+    expect(h.model.requests[1]!.messages.map((message) => message.role)).toEqual(['user', 'assistant', 'user', 'system', 'assistant', 'user']);
     expect(JSON.stringify(last(1))).toContain('The person has not seen that answer');
     expect(h.tg.textsTo(TG.amina.id)).toEqual(['Not sure.']);
   });
@@ -173,9 +215,9 @@ describe('tools in groups', () => {
 
     expect(h.model.requests).toHaveLength(3);
     const again = h.model.requests[2]!.messages;
-    expect(again.map((message) => message.role)).toEqual(['user', 'assistant', 'user']);
+    expect(again.map((message) => message.role)).toEqual(['user', 'assistant', 'user', 'system']);
     expect(JSON.stringify(again)).not.toContain('ladder');
-    expect((last(2)[0] as Anthropic.ToolResultBlockParam).content).toEqual([
+    expect((again[2]!.content[0] as Anthropic.ToolResultBlockParam).content).toEqual([
       { type: 'tool_reference', tool_name: 'set_reminder' },
       { type: 'tool_reference', tool_name: 'list_reminders' },
       { type: 'tool_reference', tool_name: 'cancel_reminder' },

@@ -34,7 +34,7 @@ import { summaryDays, summaryExtent, summaryHeader, summaryPeriod, withoutOwnHea
 import { summaryPlacement } from './summaries/scope';
 import type { Pick } from './text';
 import { CALENDAR_TOOL_NAMES, FOLLOW_UP_TOOLS, inputSchemas, isToolName, LINEAR_WRITE_TOOLS, LOOKUP_TOOLS, mailTools, TOOLS } from './tools/definitions';
-import { CARD_GROUPS, groupedTools, groupsNamedIn, LOAD_TOOLS, loadedContent, TurnGroups, type GroupRules } from './tools/groups';
+import { CARD_GROUPS, groupedTools, groupsNamedIn, LOAD_TOOLS, roundMessages, TurnGroups, type GroupRules } from './tools/groups';
 import { closePings, noteMeetLinks, noteRecalledMeetLinks, type ExecToolContext, type FileTurn, type MemberToolContext, type ToolContext, type ToolOutcome, type ToolRunner, type TurnFacts } from './tools/runner';
 
 export const MAX_TOOL_ROUNDS = 6;
@@ -800,7 +800,7 @@ export class Assistant {
             const calls = asks.filter((call) => call.name !== LOAD_TOOLS);
             // A response that only loads tools takes no round.
             if (calls.length === 0 && groups.mayLoad) {
-              said.push({ role: 'assistant', content: response.content }, { role: 'user', content: loadedContent(loads.map((call) => groups.load(call))) });
+              said.push({ role: 'assistant', content: response.content }, ...roundMessages({ loads: loads.map((call) => groups.load(call)) }));
               continue;
             }
             const refusedLinear = this.refusedLinearWrites(calls, turn);
@@ -834,7 +834,7 @@ export class Assistant {
             }
             failedTools += results.filter((result, index) => result.is_error === true && (!refusedLinear.has(index) || guardRefusalCounts)).length;
             said.push({ role: 'assistant', content: response.content });
-            said.push({ role: 'user', content: [...results, ...loadedContent(loads.map((call) => groups.load(call))), ...turn.files.slice(held).map(fileBlock)] });
+            said.push(...roundMessages({ results, loads: loads.map((call) => groups.load(call)), files: turn.files.slice(held).map(fileBlock) }));
             continue;
           }
           break;

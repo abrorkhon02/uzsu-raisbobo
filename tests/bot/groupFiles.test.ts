@@ -157,6 +157,20 @@ const LONG = `The hall is booked.\n---details---\n${DETAILS}`;
 const pageId = (h: Harness): string => h.tg.latestShown(TG.amina.id).buttons[0]!.webApp!.split('/a/')[1]!;
 
 describe('a file posted in a group', () => {
+  it('stands beside the results of its round, before the rules of a group loaded in the same round', async () => {
+    const h = await harness();
+    const ref = await postTranscript(h);
+    h.model.script(search('ops meeting transcript'), tools({ name: 'open_chat_file', input: { ref } }, { name: 'load_tools', input: { group: 'polls' } }), text('Here it is.'));
+
+    await h.send(privateText(TG.amina, 'find ops meeting transcript from starchamber'));
+
+    const [round, rules] = h.model.requests[2]!.messages.slice(-2);
+    expect(round!.role).toBe('user');
+    expect((round!.content as Anthropic.ContentBlockParam[]).map((block) => block.type)).toEqual(['tool_result', 'tool_result', 'document']);
+    expect(rules!.role).toBe('system');
+    expect(rules!.content).toMatch(/^Rules for the tools of the group polls:\n/);
+  });
+
   it('is found, forwarded once, and a new message without a reply is answered from it', async () => {
     const h = await harness();
     const ref = await postTranscript(h);

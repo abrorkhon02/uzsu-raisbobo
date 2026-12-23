@@ -94,7 +94,8 @@ export class ScriptedModel implements ModelClient {
   /** The tool results the bot sent in a request, by tool_use id order. */
   toolResults(requestIndex: number): Anthropic.ToolResultBlockParam[] {
     const request = this.requests[requestIndex];
-    const last = request?.messages.at(-1);
+    // The rules of a loaded group follow the results in a system message.
+    const last = request?.messages.findLast((message) => message.role !== 'system');
     if (!last || typeof last.content === 'string') return [];
     return last.content.flatMap((b) => (b.type === 'tool_result' ? [b] : []));
   }
