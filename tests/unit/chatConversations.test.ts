@@ -788,6 +788,25 @@ describe('pulling the post sheet down', () => {
     expect(sheet(page)!.style.transform).toBe('translateY(80px)');
   });
 
+  it('stays with the first finger when a second one touches, moves and lifts', async () => {
+    const page = await opened();
+    const second = async (type: string, y: number, at: number) => {
+      fire(sheet(page)!.querySelector('.sh-h')!, type, { pointerType: 'touch', isPrimary: false, clientX: 300, clientY: y, timeStamp: at });
+      await flush();
+    };
+    await finger(page, 'pointerdown', 100, 0);
+    await second('pointerdown', 120, 50);
+    await finger(page, 'pointermove', 180, 100);
+    await second('pointermove', 500, 200);
+    await second('pointerup', 500, 300);
+    expect([leaving(page), sheet(page)!.style.transform]).toEqual([false, 'translateY(80px)']);
+
+    await finger(page, 'pointermove', 301, 400);
+    await finger(page, 'pointerup', 301, 900);
+
+    expect(leaving(page)).toBe(true);
+  });
+
   it('fades out within 120 ms under reduced motion', async () => {
     const page = await opened();
     vi.stubGlobal('matchMedia', (query: string) => ({ matches: query.includes('reduced-motion') }));
@@ -1108,6 +1127,20 @@ describe('what is read and what changes its name', () => {
     await page.click(page.find('.undo', page.byId('toastw')));
 
     expect(fades(moves, 'tline')).toEqual([['1', 0, 120], [0, 1, 120]]);
+  });
+
+  it('lets the toolbar of a message go without the room it made below it', async () => {
+    const page = await open(world([], { main: [row(1, 'user', 'Who approves leave?'), row(2, 'rais', 'Your line manager.'), row(3, 'user', 'And travel?'), row(4, 'rais', 'The treasurer.')] }));
+    const tap = () => page.click(page.find('.ai[data-id="2"]', page.byId('msgs')));
+    const bars = (name: string) => page.byId('msgs').querySelectorAll(name).length;
+    await tap();
+    expect(bars('.pick.on')).toBe(1);
+    animations();
+    bones('1');
+
+    await tap();
+
+    expect([bars('.pick.leaving'), bars('.pick.on')]).toEqual([1, 0]);
   });
 
   it('lets the words of the last offer of Undo fade out under those of the next', async () => {
@@ -1432,6 +1465,13 @@ describe('pulling the menu in from the edge', () => {
     const page = await open(budget());
     await page.click(page.find('[data-action="more"]', page.byId('msgs')));
     await page.click(page.find('[data-action="post-open"]', page.byId('msgs')));
+    await pull(page, 200);
+
+    expect(menuOpen(page)).toBe(false);
+  });
+
+  it('does not open it while the page is zoomed in', async () => {
+    const page = await open(budget(), { viewport: { height: 752, scale: 2 } });
     await pull(page, 200);
 
     expect(menuOpen(page)).toBe(false);

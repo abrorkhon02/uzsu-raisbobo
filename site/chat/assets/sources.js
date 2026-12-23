@@ -86,9 +86,9 @@ function rowOf(source, number) {
 /**
  * The sheet and the popover of one page, added to `host` while open. `press(event)` takes a click or a key of the page and
  * says whether it was for the sources. `changed()` runs as something opens or closes, so the page can hold what is behind
- * a sheet and show Telegram's Back.
+ * a sheet and show Telegram's Back. `focusElse()` takes the focus of one that closed after its answer went.
  */
-export function sourceLayers({ host, webApp, changed = () => {} }) {
+export function sourceLayers({ host, webApp, changed = () => {}, focusElse = () => {} }) {
   /** What is open: its layer, its dialog, the control that opened it and where that stands. Null while nothing is. */
   let open = null;
   /** The press a click ends: where and when it began, and what was selected then. */
@@ -104,30 +104,40 @@ export function sourceLayers({ host, webApp, changed = () => {} }) {
   /** Where `trigger` stands, to find it again in a list that was drawn anew. */
   const placeOf = (trigger) => {
     const answer = trigger.closest(ANSWER);
-    return { id: answer.dataset.id, index: [...answer.querySelectorAll(TRIGGERS)].indexOf(trigger), key: keyOf(trigger) };
+    return { id: answer.dataset.id, index: [...answer.querySelectorAll(TRIGGERS)].indexOf(trigger), number: trigger.getAttribute('data-n'), key: keyOf(trigger) };
   };
-  /** The control `open` came from, as the page holds it now; undefined once its answer was drawn away. */
-  const current = ({ trigger, place }) => {
-    // A list that keeps its nodes may hold the same control for other sources now.
-    if (host.contains(trigger) && keyOf(trigger) === place.key) return trigger;
+  /** The controls of the answer at `place`, the one that stands there first. */
+  const triggersAt = (place) => {
     // The still copy of a view sliding out is not the page.
     const answer = [...host.querySelectorAll(ANSWER)].find((node) => node.dataset.id === place.id && node.closest('.tghost') === null);
     const triggers = [...(answer?.querySelectorAll(TRIGGERS) ?? [])];
-    return [triggers[place.index], ...triggers].find((node) => node !== undefined && keyOf(node) === place.key);
+    return triggers[place.index] === undefined ? triggers : [triggers[place.index], ...triggers];
   };
-  const refocus = (gone) => current(gone)?.focus({ preventScroll: true });
+  /** The control `open` came from, as the page holds it now; undefined once its answer was drawn away or has other sources. */
+  const current = ({ trigger, place }) => {
+    // A list that keeps its nodes may hold the same control for other sources now.
+    if (host.contains(trigger) && keyOf(trigger) === place.key) return trigger;
+    return triggersAt(place).find((node) => keyOf(node) === place.key);
+  };
+  /** Gives the focus to what opened `gone`; where its sources changed, one that `held` it leaves it to the same number. */
+  const refocus = (gone, held) => {
+    const back = current(gone) ?? (held ? triggersAt(gone.place).find((node) => node.getAttribute('data-n') === gone.place.number) : undefined);
+    if (back !== undefined) back.focus({ preventScroll: true });
+    else if (held) focusElse();
+  };
 
   /** Closes what is open. `back` returns the focus to what opened it. */
   const close = (back = true) => {
     if (open === null) return;
     const gone = open;
+    const held = gone.layer.contains(document.activeElement);
     open = null;
     gone.trigger.setAttribute('aria-expanded', 'false');
     gone.layer.classList.add('leaving');
     window.setTimeout(() => gone.layer.remove(), gone.popover ? POPOVER_OUT_MS : SHEET_OUT_MS);
     // What was held behind a sheet is freed before the focus goes back into it.
     changed();
-    if (back) refocus(gone);
+    if (back) refocus(gone, held);
   };
 
   /** Puts the popover above what opened it, or below where there is no room, and never over the composer. */
@@ -156,16 +166,16 @@ export function sourceLayers({ host, webApp, changed = () => {} }) {
   const standing = (at) => `${at.left} ${at.top} ${globalThis.innerWidth} ${globalThis.innerHeight}`;
 
   /**
-   * Keeps the open popover at what opened it, frame by frame, as the page moves by itself: a new message, a refresh.
-   * It closes once that has left the screen or its answer was drawn away.
+   * Follows what opened the sheet or the popover, frame by frame, as the page changes by itself: a new message, a refresh.
+   * Both close once its answer was drawn away or has other sources; a popover stays at it and closes once it left the screen.
    */
   const track = (mine) => {
     if (open !== mine) return;
     const trigger = current(mine);
-    const at = trigger?.getBoundingClientRect();
-    const where = at === undefined ? '' : standing(at);
+    const at = mine.popover ? trigger?.getBoundingClientRect() : undefined;
+    const where = at === undefined ? mine.where : standing(at);
     const moved = where !== mine.where;
-    if (at === undefined || (moved && offScreen(at))) return close(mine.layer.contains(document.activeElement));
+    if (trigger === undefined || (moved && offScreen(at))) return close(mine.layer.contains(document.activeElement));
     if (trigger !== mine.trigger) {
       mine.trigger = trigger;
       trigger.setAttribute('aria-expanded', 'true');
@@ -248,7 +258,7 @@ export function sourceLayers({ host, webApp, changed = () => {} }) {
     });
     changed();
     dialog.focus({ preventScroll: true });
-    if (popover) globalThis.requestAnimationFrame?.(() => track(mine));
+    globalThis.requestAnimationFrame?.(() => track(mine));
   };
 
   /** Whether a click ends a tap: a long press and a drag that selects text open nothing. A key is always one. */

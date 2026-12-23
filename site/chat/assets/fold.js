@@ -1,14 +1,14 @@
 // A person's own long message is shortened to its first lines, with a button that opens it in place.
 
-import { appear } from './motion.js?v=3454b7630781';
+import { appear, CURVE } from './motion.js?v=6852adcac25d';
 import { el } from './common.js?v=4c3843422647';
 
 /** A text of more lines than this is shortened to the nine lines of `.cut`, so shortening always saves at least four. */
 const LINES = 12;
 const MORE = 'Show more';
 const LESS = 'Show less';
-/** The page's own curve, for the height of a message that opens or closes. */
-const MOTION = { duration: 220, easing: 'cubic-bezier(.2,.8,.2,1)' };
+/** The height of a message that opens or closes. */
+const MOTION = { duration: 220, easing: CURVE };
 
 /** A CSS length in pixels, 0 for anything else. */
 const px = (value) => Number.parseFloat(value) || 0;

@@ -2,9 +2,9 @@
 // a thread, and the one Undo after a delete. It draws what the store holds; showing a conversation is chat.js's work.
 
 import { icon } from './common.js?v=4c3843422647';
-import { isUsed, titleFor, whenLabel } from './conversations.js?v=0e3cd9b37647';
+import { isUsed, titleFor, whenLabel } from './conversations.js?v=80ef8e95cab0';
 import { mount } from './markdown.js?v=515c66728472';
-import { appear, CURVE as OUT, farewell, fingerSpeed, FLICK_PX_PER_MS, SWIPE_SLOP_PX, wayOut } from './motion.js?v=3454b7630781';
+import { appear, CALM_MS, CURVE as OUT, farewell, fingerSpeed, FLICK_PX_PER_MS, SWIPE_SLOP_PX, wayOut } from './motion.js?v=6852adcac25d';
 
 const SEARCH_ABOVE = 8;
 const NAME_MS = 140;
@@ -86,13 +86,13 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
   const animate = (node, frames, duration, easing = OUT, delay = 0) => {
     if (typeof node?.animate !== 'function') return Promise.resolve();
     const shown = reduced() ? frames.map((frame) => ({ opacity: frame.opacity ?? 1 })) : frames;
-    return node.animate(shown, { duration: reduced() ? 120 : duration, easing: reduced() ? 'linear' : easing, delay: reduced() ? 0 : delay, fill: 'backwards' }).finished.catch(() => {});
+    return node.animate(shown, { duration: reduced() ? CALM_MS : duration, easing: reduced() ? 'linear' : easing, delay: reduced() ? 0 : delay, fill: 'backwards' }).finished.catch(() => {});
   };
   /** An exit: the element keeps its last frame until the caller takes it away. */
   const leave = (node, frames, duration, easing = IN) => {
     if (typeof node?.animate !== 'function') return Promise.resolve();
     const shown = reduced() ? frames.map((frame) => ({ opacity: frame.opacity ?? 1 })) : frames;
-    return node.animate(shown, { duration: reduced() ? 120 : duration, easing: reduced() ? 'linear' : easing, fill: 'forwards' }).finished.catch(() => {});
+    return node.animate(shown, { duration: reduced() ? CALM_MS : duration, easing: reduced() ? 'linear' : easing, fill: 'forwards' }).finished.catch(() => {});
   };
   const restored = (node) => {
     for (const running of node.getAnimations?.() ?? []) running.cancel();

@@ -180,7 +180,6 @@ const answerOf = (env: Mounted, id: number): FakeElement => {
 };
 const delayOf = (node: FakeElement): number => Number.parseFloat(node.style.getPropertyValue('--rd'));
 
-/** A chat whose live answer is three screens long: 2000 px before it lands and 3000 px after, on an 800 px list. */
 /** Answers a question from a list that ends at 1200 px, in a view of 800; the answer makes the list `height` high. */
 async function mountLongAnswer(height = 3000): Promise<Mounted> {
   const pending = held();
@@ -615,6 +614,66 @@ describe('chat motion: composer, separators and copy', () => {
     env.text.scrollHeight = 400;
     fire(env.text, 'input');
     expect(env.text.style.height).toBe('144px');
+  });
+
+  /** The field in a page that can be resized, with letters 10 px wide on lines 24 px high. */
+  async function measuredField(value: string, width: number) {
+    let resized = (): void => {};
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(private readonly run: () => void) {}
+        observe(element: FakeElement) {
+          if (element.id === 'msgs') resized = this.run;
+        }
+      },
+    );
+    const { text } = await mountWith(QUESTION);
+    const box = Object.assign(text, { clientWidth: width });
+    // As in a browser: never less than the field stands high, and nothing while it is hidden.
+    text.measure = () => (box.clientWidth === 0 ? 0 : Math.max(Math.ceil((text.value.length * 10) / box.clientWidth) * 24, text.style.height === '0px' ? 0 : text.clientHeight));
+    const type = (next: string) => {
+      text.value = next;
+      fire(text, 'input');
+    };
+    type(value);
+    return { text, type, resize: (to: number) => {
+      box.clientWidth = to;
+      resized();
+    } };
+  }
+
+  it.each([
+    ['narrower', 200, '72px'],
+    ['wider', 600, '24px'],
+  ])('fits the field to its text when the page gets %s', async (_way, width, height) => {
+    const { text, resize } = await measuredField('x'.repeat(60), 300);
+    text.clientHeight = 48;
+    expect(text.style.height).toBe('48px');
+
+    resize(width);
+
+    expect(text.style.height).toBe(height);
+  });
+
+  it('keeps the height of a field that a recording hides', async () => {
+    const { text, resize } = await measuredField('x'.repeat(60), 300);
+    text.clientHeight = 0;
+
+    resize(0);
+
+    expect(text.style.height).toBe('48px');
+  });
+
+  it('measures the text and not the field while that is still on its way down', async () => {
+    const { text, type } = await measuredField('x'.repeat(120), 300);
+    text.clientHeight = 96;
+    type('x'.repeat(10));
+    text.clientHeight = 60;
+
+    type('x'.repeat(11));
+
+    expect(text.style.height).toBe('24px');
   });
 
   it('cross-fades the copy icon to a check', async () => {

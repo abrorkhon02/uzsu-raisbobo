@@ -404,6 +404,104 @@ describe('the sheet of a narrow screen', () => {
   });
 });
 
+describe('a sheet or a number card whose answer changes under it', () => {
+  const GONE = [answer(3, 'Something else.')];
+  const OTHER = [answer(2, TEXT, { sources: [GUIDE, BUDGET], marks: MARKS })];
+  const mouse = () => vi.stubGlobal('matchMedia', (query: string) => ({ matches: query.includes('pointer:fine'), addEventListener() {}, removeEventListener() {} }));
+  const redraw = async (page: Awaited<ReturnType<typeof chat>>, rows: Stored[]) => {
+    page.server.rows = rows;
+    page.server.mark = 'n';
+    await later(5000);
+  };
+  const lastNumber = (page: Page) => numbers(bubble(page)).at(-1)!;
+
+  it.each([
+    ['the sources of its answer change', OTHER],
+    ['its answer goes', GONE],
+  ])('closes the sheet once %s', async (_what, rows) => {
+    const page = await chat();
+    await press(page, lineOf(bubble(page)));
+
+    await redraw(page, rows);
+
+    expect([isOpen(page), page.button.shown]).toEqual([false, false]);
+  });
+
+  it('keeps the sheet open while the sources stay the same', async () => {
+    const page = await chat();
+    await press(page, lineOf(bubble(page)));
+
+    await redraw(page, [answer(2, 'Hall C is booked. Lunch is at one.', CITED), answer(3, 'Also the keys.')]);
+
+    expect(bubble(page).textContent).toContain('Hall C');
+    expect(titles(page)).toEqual(['Travel guide', 'Hall plan']);
+    expect(lineOf(bubble(page)).getAttribute('aria-expanded')).toBe('true');
+  });
+
+  it('gives the focus of a sheet to the line with the new sources', async () => {
+    const page = await chat();
+    await press(page, lineOf(bubble(page)));
+
+    await redraw(page, OTHER);
+
+    expect(focused(page) === lineOf(bubble(page))).toBe(true);
+  });
+
+  it('gives the focus of a number card to the same number with its new source', async () => {
+    const page = await chat();
+    expect(lastNumber(page).getAttribute('data-n')).toBe('2');
+    await press(page, lastNumber(page));
+
+    await redraw(page, OTHER);
+
+    expect(isOpen(page)).toBe(false);
+    expect(focused(page) === lastNumber(page)).toBe(true);
+  });
+
+  it.each([
+    ['the sheet', (page: Page) => lineOf(bubble(page))],
+    ['a number card', lastNumber],
+  ])('gives the focus of %s to the message field once the answer is gone, on a page with a mouse', async (_what, opener) => {
+    const page = await chat();
+    mouse();
+    await press(page, opener(page));
+
+    await redraw(page, GONE);
+
+    expect(focused(page) === page.byId('text')).toBe(true);
+  });
+
+  it('brings up no keyboard on a phone once the answer is gone', async () => {
+    const page = await chat();
+    await press(page, lineOf(bubble(page)));
+
+    await redraw(page, GONE);
+
+    expect(focused(page) === page.doc.body).toBe(true);
+  });
+
+  it('leaves a focus that is elsewhere where it is', async () => {
+    const page = await chat();
+    mouse();
+    await press(page, lastNumber(page));
+    page.byId('menubtn').focus();
+
+    await redraw(page, OTHER);
+
+    expect(isOpen(page)).toBe(false);
+    expect(focused(page) === page.byId('menubtn')).toBe(true);
+  });
+
+  it('closes a number card as a finger pulls the menu in from the edge', async () => {
+    const page = await chat();
+    await press(page, lastNumber(page));
+
+    for (const [type, x, at] of [['pointerdown', 10, 0], ['pointermove', 130, 300]] as const) fire(page.byId('msgs'), type, { pointerType: 'touch', clientX: x, clientY: 400, timeStamp: at });
+
+    expect([isOpen(page), page.byId('drawer').hidden]).toEqual([false, false]);
+  });
+});
+
 describe('the popover of a wide screen', () => {
   it('lists the sources without holding the page', async () => {
     const page = await chat();

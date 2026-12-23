@@ -320,6 +320,26 @@ describe('voice messages: the end of a recording', () => {
     expect(page.byId('drawer').hidden).toBe(false);
   });
 
+  it('shows words that came back to the field meanwhile at their full height once the recording is dropped', async () => {
+    const page = await open();
+    const text = page.byId('text');
+    const hidden = () => page.byId('pill').hidden;
+    Object.defineProperty(text, 'clientWidth', { get: () => (hidden() ? 0 : 300) });
+    text.measure = () => (hidden() ? 0 : 24 * text.value.split('\n').length);
+    fire(page.byId('composer'), 'paste', { clipboardData: { files: [new File(['notes'], 'notes.pdf', { type: 'application/pdf' })], getData: () => '' } } as never);
+    await flush();
+    await page.type(text, 'a\nb\nc\nd');
+    await page.click(page.byId('go'));
+    expect(text.style.height).toBe('24px');
+    await record(page);
+    await answer(0, 500, null);
+    expect([recording(page), field(page), text.style.height]).toEqual([true, 'a\nb\nc\nd', '24px']);
+
+    await page.click(page.find('[data-action="voice-cancel"]'));
+
+    expect(text.style.height).toBe('96px');
+  });
+
   it('drops a cancelled recording and releases the microphone', async () => {
     const page = await open();
     await record(page);

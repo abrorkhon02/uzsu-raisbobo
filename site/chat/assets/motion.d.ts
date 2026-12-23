@@ -1,5 +1,11 @@
-export function farewell(node: unknown, how: { reduced: () => boolean; host?: unknown; to?: string; foot?: boolean }): () => void;
+export const CURVE: string;
+export const CALM_MS: number;
+export const FLICK_PX_PER_MS: number;
+export const SWIPE_SLOP_PX: number;
+export function farewell(node: unknown, how: { reduced: () => boolean; host?: unknown; to?: string; foot?: boolean; ms?: number }): () => void;
 export function appear(nodes: unknown[], ms?: number): void;
+export function wayOut(distance: number, speed?: number, ms?: number): { duration: number; easing: string };
+export function fingerSpeed(trail: { pos: number; at: number }[], pos: number, now: number): number;
 export function pillMotion(page: { rec: unknown; wave: unknown; send: unknown; reduced: () => boolean }): {
   grow(): void;
   leave(how: { shrink: boolean }): void;

@@ -7,7 +7,8 @@ const SEND_MS = 280;
 /** A change that takes the reader further than one view, as from the top of a long answer to the question under it. */
 const FAR_MS = 320;
 const GONE_MS = 100;
-const CALM_MS = 120;
+/** All that moves under reduced motion: one short fade. */
+export const CALM_MS = 120;
 const THINK = { delay: 120, duration: 200 };
 const GROW_MS = 200;
 const SHRINK_MS = 140;

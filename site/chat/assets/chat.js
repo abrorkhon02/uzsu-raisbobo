@@ -5,20 +5,20 @@
 import { applyTheme, centered, el, icon } from './common.js?v=4c3843422647';
 import { linkOf, openLink } from './links.js?v=52288b8c5115';
 import { drawNumbered, isSource, mount as mountTree, parseInline, readBlocks, takeSources, textOf } from './markdown.js?v=515c66728472';
-import { sourceLayers, sourceRow } from './sources.js?v=57ae88d3b016';
+import { sourceLayers, sourceRow } from './sources.js?v=96fa9069e011';
 import { answerText, placeOf, quoteAt, quoteOf, quoting, replyBar, replying, selectionPop } from './quote.js?v=477f0e8a823d';
 import { DRAFT_KEY, MAX_MESSAGE_ID, MAX_QUOTE_CHARS, MAX_TEXT_CHARS, MIN_MESSAGE_ID, PAGE_ID, STARTED_KEY, sessionStore, takeFollowUp } from './handoff.js?v=3566f8853dde';
 import { bubbleFiles, fileRecord, goesAlong, HEIC, paintProgress, refusalLine, refusalOf, splitStored, uploadLine } from './files.js?v=54dca3ed000a';
 import { keyedList } from './list.js?v=26a6f2581157';
-import { appear, CURVE, farewell, fingerSpeed, FLICK_PX_PER_MS, listMotion, SWIPE_SLOP_PX, wayOut } from './motion.js?v=3454b7630781';
-import { longTexts } from './fold.js?v=29dbcda8ebd9';
+import { appear, CALM_MS, CURVE, farewell, fingerSpeed, FLICK_PX_PER_MS, listMotion, SWIPE_SLOP_PX, wayOut } from './motion.js?v=6852adcac25d';
+import { longTexts } from './fold.js?v=88872f55618f';
 import { attachMenu, trayDrawing } from './attach.js?v=7c655e803d25';
-import { chatCalls, conversationStore } from './conversations.js?v=0e3cd9b37647';
-import { threadViews } from './thread.js?v=9006c6598d19';
+import { chatCalls, conversationStore } from './conversations.js?v=80ef8e95cab0';
+import { threadViews } from './thread.js?v=c4e9df7f31e6';
 import { announcer, backSteps, pageHold } from './layers.js?v=042c171b2880';
-import { DELETE_FAILED, navigation } from './menu.js?v=28279559b47f';
+import { DELETE_FAILED, navigation } from './menu.js?v=4bfd6021ddaf';
 import { asksElsewhere, byAge, mergeRows, placeUnsent, printed, watchChanges } from './sync.js?v=937fe877e192';
-import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=fe605c4a200e';
+import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=7b6821887f0f';
 
 export { DRAFT_KEY, FOLLOWUP_KEY, FROM_CHAT_KEY, MAX_QUOTE_CHARS, STARTED_KEY, markFromChat, takeFollowUp } from './handoff.js?v=3566f8853dde';
 export { icon } from './common.js?v=4c3843422647';
@@ -1782,8 +1782,9 @@ function newId() {
   return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
 }
 
-/** The easing function of a CSS cubic-bezier curve, for the scroll-to-latest motion. */
-function bezierEase(x1, y1, x2, y2) {
+/** The easing function of a CSS `cubic-bezier(...)`, for the scroll-to-latest motion. */
+function bezierEase(curve) {
+  const [x1, y1, x2, y2] = curve.match(/[\d.]+/g).map(Number);
   const cx = 3 * x1;
   const bx = 3 * (x2 - x1) - cx;
   const ax = 1 - cx - bx;
@@ -2072,10 +2073,12 @@ function boot() {
   /** Fits the field to its text. One read for each input; the height is written only when it changes. */
   const autosize = ({ instant = false } = {}) => {
     const { value } = text;
+    const width = text.clientWidth;
+    // Hidden behind a recording it has no size to read; it is measured once it is back.
+    if (width === 0 && sized.width > 0) return;
     let content = text.scrollHeight;
     // Where it stands now, which on its way to a height is not yet that height.
     const stands = text.clientHeight || sized.height;
-    const width = text.clientWidth;
     // The field is never read lower than it stands, so after a cut, on its way down or at a new width it is measured at 0 px.
     const shorter = sized.height > sized.least && (!value.startsWith(sized.value) || width !== sized.width);
     const falling = sized.height > 0 && stands > sized.height;
@@ -2138,6 +2141,8 @@ function boot() {
     started: () => player.stop(),
     refused: (line) => chat.voiceNote(line),
     announce: say,
+    // The field may hold the draft of another chat by now.
+    closed: () => autosize({ instant: true }),
     // While a recording is held, closing the Mini App asks first.
     holding: (on) => {
       try {
@@ -2526,7 +2531,7 @@ function boot() {
       if (waited && !sheetWaits(sheet)) appear([...sheet.querySelectorAll('.rg, .sh-line')], reduced() ? undefined : 160);
       if (reduced() || (by === 0 && sheetSlides.length === 0)) return;
       const y = by + off;
-      const timing = { duration: 200, easing: 'cubic-bezier(.2,.8,.2,1)' };
+      const timing = { duration: 200, easing: CURVE };
       sheet.classList.remove('entering');
       // One that gets lower keeps the ground under it filled on its way down.
       const ground = y < 0 ? { boxShadow: `0 ${-y}px 0 var(--bg)` } : {};
@@ -2569,10 +2574,12 @@ function boot() {
     };
   };
   layer.addEventListener('pointerdown', (event) => {
+    // A second finger leaves the first one its pull.
+    if (event.isPrimary === false) return;
     pulled = false;
     if (pull?.moving) return;
     pull = null;
-    if (!sheetOpen || sheetLeaving || event.pointerType === 'mouse' || event.isPrimary === false) return;
+    if (!sheetOpen || sheetLeaving || event.pointerType === 'mouse') return;
     if (event.target.closest?.('.grab, .sh-h') == null) return;
     pull = { x: event.clientX, y: event.clientY, last: event.clientY, low: event.clientY, from: 0, moving: false, trail: [{ pos: event.clientY, at: event.timeStamp }] };
   });
@@ -2653,7 +2660,7 @@ function boot() {
       swapSheet(layer, []);
       sheetOpen = false;
       sheetLeaving = false;
-    }, reduced() ? 120 : 200);
+    }, reduced() ? CALM_MS : 200);
   };
 
   const hideNote = () => {
@@ -2741,7 +2748,7 @@ function boot() {
     }
     const start = msgs.scrollTop;
     const began = globalThis.performance?.now?.() ?? Date.now();
-    const ease = bezierEase(0.2, 0.8, 0.2, 1);
+    const ease = bezierEase(CURVE);
     const step = (at) => {
       const t = Math.min(1, (at - began) / 280);
       // What came in on the way moves the end.
@@ -2825,7 +2832,7 @@ function boot() {
     panel.parentElement.classList.remove('open');
     panel.classList.add('leaving');
     panel.inert = true;
-    window.setTimeout(() => panel.remove(), reduced() ? 120 : 100);
+    window.setTimeout(() => panel.remove(), reduced() ? CALM_MS : 100);
   };
   /** The change of the open picker's height that is under way. */
   let picking = null;
@@ -3420,11 +3427,16 @@ function boot() {
     unread = false;
     syncSlow(false);
     text.value = next.draft;
-    const placed = threads.isThread(next) && next.place !== undefined;
+    const at = threads.isThread(next) ? next.place : undefined;
+    // The composer stands at its height before the list is placed above it, so the list comes in by one move.
+    trayslot.style.transition = 'none';
     render(chat.state);
-    autosize();
+    autosize({ instant: true });
+    void trayslot.offsetHeight;
+    trayslot.style.transition = '';
     syncSend();
-    if (!threads.place(chat.state) && !placed) msgs.scrollTop = next.scroll ?? msgs.scrollHeight;
+    // The draw has placed a thread already, but over the composer of the view before.
+    if (!threads.place(chat.state) && at !== 'top') msgs.scrollTop = (at === 'end' ? null : next.scroll) ?? msgs.scrollHeight;
     syncEnd();
     threads.head();
     fadeStamps();
@@ -3471,6 +3483,10 @@ function boot() {
   const sourcesLayer = sourceLayers({
     host: root,
     webApp,
+    // A phone would bring its keyboard up.
+    focusElse: () => {
+      if (globalThis.matchMedia?.('(hover:hover) and (pointer:fine)').matches === true) focusField();
+    },
     changed: () => {
       holdPage?.();
       syncBack?.();
@@ -3626,7 +3642,7 @@ function boot() {
       const switched = now.thread !== box.thread && now.size === box.size;
       box = now;
       // A turned phone breaks the text into other lines.
-      if (sized.width > 0 && text.clientWidth !== sized.width) autosize({ instant: true });
+      if (sized.width > 0 && text.clientWidth > 0 && text.clientWidth !== sized.width) autosize({ instant: true });
       if (stuck && !switched) msgs.scrollTop = motion.height();
       syncLatest();
     }).observe(msgs);

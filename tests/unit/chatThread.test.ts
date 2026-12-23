@@ -284,6 +284,44 @@ describe('a thread as a view in its chat', () => {
     expect(msgs(page).scrollTop).toBe(700);
   });
 
+  /** The page with a composer that takes its height from the field, 24 px a line, and leaves the list the rest of 524 px. */
+  async function draftInThread() {
+    const page = await open(world([venue]));
+    await openLine(page);
+    const text = page.byId('text');
+    let height = '';
+    let stands = 24;
+    // A height that eases is written at once and reached later.
+    Object.defineProperty(text.style, 'height', { get: () => height, set: (value: string) => {
+      height = value;
+      if ((text.style as unknown as { transition: string }).transition === 'none') stands = Number.parseFloat(value);
+    } });
+    Object.defineProperty(text, 'clientHeight', { get: () => stands });
+    Object.defineProperty(msgs(page), 'clientHeight', { get: () => 524 - stands });
+    text.measure = () => Math.max(24 * text.value.split('\n').length, stands);
+    await page.type(text, 'a\nb\nc\nd');
+    stands = 96;
+    return page;
+  }
+  const roomAndPlace = (page: Page) => [msgs(page).clientHeight, msgs(page).scrollTop];
+
+  it('has the composer at the height of the chat’s draft as the chat comes back from a longer one', async () => {
+    const page = await draftInThread();
+
+    await goBack(page);
+
+    expect(roomAndPlace(page)).toEqual([500, 1500]);
+  });
+
+  it('opens a thread at its end over the draft that waits in it', async () => {
+    const page = await draftInThread();
+    await goBack(page);
+
+    await openLine(page);
+
+    expect(roomAndPlace(page)).toEqual([428, 1572]);
+  });
+
   it('opens the same thread from its menu row, at its newest message, and leads back to the chat', async () => {
     const page = await open(world([venue]));
     await openLine(page);

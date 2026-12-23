@@ -2,7 +2,7 @@
 // and the one upload request. The chat only wires these together.
 
 import { el, icon } from './common.js?v=4c3843422647';
-import { pillMotion } from './motion.js?v=3454b7630781';
+import { pillMotion } from './motion.js?v=6852adcac25d';
 
 /** The types asked for, in this order; the first one the browser records is used. */
 export const VOICE_TYPES = ['audio/webm;codecs=opus', 'audio/mp4', 'audio/ogg;codecs=opus'];
@@ -216,7 +216,7 @@ const MIC_LINES = new Map([
  * the composer takes a question at all, `empty()` whether it holds neither text nor a file, `ready()` whether a send
  * would go out now.
  */
-export function voiceComposer({ nodes: { pill, mic, field, rec, time, wave, send }, reduced, open, empty, ready, opening, started, refused, announce, holding, hold, deliver }) {
+export function voiceComposer({ nodes: { pill, mic, field, rec, time, wave, send }, reduced, open, empty, ready, opening, started, closed, refused, announce, holding, hold, deliver }) {
   const type = voiceType();
   const swap = pillMotion({ rec, wave, send, reduced });
   /** Stands for the pill on screen, from the tap until it goes; `recording` follows once the microphone is there. */
@@ -257,6 +257,7 @@ export function voiceComposer({ nodes: { pill, mic, field, rec, time, wave, send
     recording = null;
     holding(false);
     pill.hidden = false;
+    closed();
     rec.classList.remove('starting');
     swap.leave({ shrink });
     sync();
