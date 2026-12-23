@@ -151,6 +151,8 @@ describe('the start of the history', () => {
     expect(await texts(null)).toEqual(['budget main question', 'budget main answer']);
     expect(await store.historyStart(AMINA, HALL)).toBeNull();
     expect(await texts(HALL)).toEqual(['budget hall question', 'budget hall answer']);
+    // A first start: where the rows were read from, 30 days back, before every message id of that moment.
+    expect(await store.historyStart(AMINA, HALL)).toEqual({ date: ago(30 * 24 * 60), messageId: -2147483648 });
     expect(await store.historyStart(AMINA, TRIP)).toEqual({ date: ago(496), messageId: 4 });
   });
 

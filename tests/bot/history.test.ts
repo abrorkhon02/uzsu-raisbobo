@@ -261,9 +261,12 @@ describe('the history of a private conversation', () => {
     expect(placed(last).filter((each) => each.marked)).toEqual([]);
   });
 
-  it('gives the person no time that the answer copied from it', async () => {
+  it.each([
+    ['this question', '2026-11-08 13:01'],
+    ['an earlier message', '2026-11-08 13:00'],
+  ])('gives the person no time that the answer copied from %s', async (_from, time) => {
     const h = await createHarness({ register });
-    h.model.script(text('In the cellar.'), text('[2026-11-08 13:01] Behind the door.'));
+    h.model.script(text('In the cellar.'), text(`[${time}] Behind the door.`));
     await say(h, 'Where is the ladder?');
     await say(h, 'Where exactly?');
 

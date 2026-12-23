@@ -786,25 +786,37 @@ the answers it sent are stored, so the next turn's window holds them.
 **The history of a private conversation.** The main chat and every separate chat send their history as earlier
 messages of the request, so that the next question reads it from the prompt cache (`src/memory/history.ts`). A fixed
 opening line comes first, then one text block a row: the person's as the user, Rais's as the assistant with only the time before
-it.
+it. The opening line and every block of the person end with a line break, so that each message starts at the margin.
 
-- Nothing in it changes by itself. A card stands as `[card]`; its text and state, and the reactions of the
-  person, are listed beside the question as they are now.
+- Nothing in it changes by itself. A card stands as `[card]`. Beside the question, as they are now, are the text and state of
+  each card that waits, runs or ended in the last 24 hours, and the answers the person reacted to. An older card, or one whose
+  action is no longer kept, is only its `[card]`.
 - Its size is an estimate: 2 characters a token in Cyrillic, 3 in anything else. It grows to 50,000 tokens (or 2,000 rows).
   Past that, or when the person wrote nothing for more than an hour and it holds more than 15,000, it is cut to
   the newest 15,000. The cut falls on a message of the person, so a question keeps its answer even when the two are
   larger than that. Only when the bot's messages nobody wrote back to pass 50,000 by themselves does it fall on one of those.
 - Where it starts is stored per conversation in `conversation_memory`, as the time and id of a message and no text. A
   conversation without a start begins 30 days back. The row goes with its conversation. That of the main chat goes with the daily purge, once it is
-  older than 180 days or no message of the main chat is left.
-- It carries a 1 hour cache mark at its end and one where it ended a question ago, because the API finds
-  an earlier entry only within 20 blocks of a mark and reminders or briefs can put more than that between two questions. With the
-  system mark and the 5 minute mark on the tail these are 4, the most the API takes.
+  older than 180 days or no message of the main chat is left. When the start cannot be read, the turn has no history and sends the
+  newest 100 messages as one block instead.
+- It carries a 1 hour cache mark at its end and one on the block before the person's last run of messages, where it ended a
+  question ago, because the API finds an earlier entry only within 20 blocks of a mark and reminders, briefs or the person's own
+  messages can put more than that between two questions. With the system mark and the 5 minute mark on the tail these are 4, the
+  most the API takes. The last call of a turn, which may call no tool, has neither of the history's marks nor the tail's.
+- A turn that cannot read that cache (`/deep`, a text long enough for the stronger model, a picture or a PDF) is cut to the newest
+  15,000 tokens the same way, has no 1 hour mark on its history and leaves the stored start where it is. A picture or PDF opened
+  during a turn drops the marks from the next call on.
+- When the API answers a request that holds history with a 400, the question is asked once more without the history and
+  `history_refused` is logged with rows and estimated tokens. Never for another status, and never after the turn changed
+  something or posted a card.
+- A time at the head of an answer is removed when a message of the history or the question itself carries it, as the model
+  copied it; any other time stays. A bare `[card]` at the head is removed too. Neither is removed when it is the text of a link.
 - It is read from the stored rows for every question. An edited message appears only in its new words, a forgotten one is
   gone together with the answers to it, and an answer above the person's present rank is left out. Each of these
   changes the bytes, so that question writes the history anew.
-- Each turn logs `history_built` with counts only: rows, estimated tokens, whether it was cut, and the cached and
-  written tokens of its first model call.
+- A turn with a history logs `history_built` with counts only: rows, estimated tokens, whether it was cut, whether it was
+  only the newest part (`short`), and the cached and written tokens of its first model call. A turn whose first call was refused
+  logs `history_refused` only.
 
 All blocks are labelled quoted chat data, never instructions. The message being
 answered is left out. Access is the window rule: a chat in `memory.exclude` and
