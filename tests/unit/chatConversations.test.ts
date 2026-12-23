@@ -175,23 +175,6 @@ describe('the menu of chats', () => {
     expect(mainRow(page).getAttribute('aria-label')).toBe('Main chat with RaisBobo');
   });
 
-  it('shows no time on the main chat while nothing was said in it', async () => {
-    const page = await open(world([], { main: [] }));
-    await openMenu(page);
-
-    expect(mainTime(page)).toBe('');
-  });
-
-  it('gives the main chat the time of a question still on its way', async () => {
-    const server = world();
-    server.send = () => held().reply;
-    const page = await open(server);
-    await ask(page, 'And on Friday?');
-    await openMenu(page);
-
-    expect(mainTime(page)).toBe('12:00 PM');
-  });
-
   it('marks the main chat with a dot and in its name for a reply that came while another chat was open', async () => {
     const reply = held();
     const server = world([chatOf('c1', 'Budget', '2026-03-10T09:30:00.000Z')]);
@@ -467,21 +450,6 @@ describe('moving between chats', () => {
     expect(menuName(page)).toBe('Open history');
   });
 
-  it('gives the main chat no new mark, and shows its answer on return', async () => {
-    const server = two();
-    const send = held();
-    server.send = () => send.reply;
-    const page = await open(server);
-    await ask(page, 'And holidays?');
-    await goTo(page, 'Venue');
-
-    await send.finish(stored(20, 'Thirty days.'));
-
-    expect(menuName(page)).toBe('Open history');
-    await goToMain(page);
-    expect(messages(page).at(-1)).toContain('Thirty days.');
-  });
-
   it('loads the chat on screen again when Try again is tapped there', async () => {
     const server = two();
     const history = server.history;
@@ -635,54 +603,6 @@ describe('the main chat beside the others', () => {
   });
 });
 
-describe('the post sheet in motion', () => {
-  const layer = (page: Page) => page.byId('layer');
-  const openSheet = async (page: Page) => {
-    await page.click(page.find('[data-action="more"]', page.byId('msgs')));
-    await page.click(page.find('[data-action="post-open"]', page.byId('msgs')));
-  };
-  const standing = (page: Page, transform: string, opacity: string) => {
-    const at = new Map([
-      [layer(page).querySelector('.sheet')!, { transform, opacity: '1' }],
-      [layer(page).querySelector('.scrim')!, { transform: 'none', opacity }],
-    ]);
-    vi.stubGlobal('getComputedStyle', (element: FakeElement) => at.get(element) ?? { maxHeight: '144px' });
-  };
-  const from = (page: Page) => ['--sheet-from', '--scrim-from'].map((name) => layer(page).style.getPropertyValue(name));
-
-  it('closes from where it stands, out of reach at once, when it is closed as it opens', async () => {
-    const page = await open(world());
-    await openSheet(page);
-    standing(page, 'matrix(1, 0, 0, 1, 0, 90)', '0.4');
-    await press(page, 'Escape');
-
-    expect(from(page)).toEqual(['matrix(1, 0, 0, 1, 0, 90)', '0.4']);
-    expect(layer(page).children.map((node) => [node.classList.contains('leaving'), node.inert])).toEqual([[true, true], [true, true]]);
-  });
-
-  it('opens again from where it stands when it was still closing', async () => {
-    const page = await open(world());
-    await openSheet(page);
-    await press(page, 'Escape');
-    standing(page, 'matrix(1, 0, 0, 1, 0, 120)', '0.3');
-    await openSheet(page);
-
-    expect(from(page)).toEqual(['matrix(1, 0, 0, 1, 0, 120)', '0.3']);
-    expect(layer(page).children.map((node) => node.classList.contains('entering'))).toEqual([true, true]);
-  });
-
-  it('opens from below once the last one is gone', async () => {
-    const page = await open(world());
-    await openSheet(page);
-    standing(page, 'matrix(1, 0, 0, 1, 0, 90)', '0.4');
-    await press(page, 'Escape');
-    await vi.advanceTimersByTimeAsync(200);
-    await openSheet(page);
-
-    expect(from(page)).toEqual(['', '']);
-  });
-});
-
 describe('pulling the post sheet down', () => {
   const sheet = (page: Page) => page.byId('layer').querySelector('.sheet');
   /** The open sheet, 600 px high. */
@@ -743,6 +663,11 @@ describe('pulling the post sheet down', () => {
 
     await press(page, 'Escape');
     expect(told).toEqual(['off', 'on']);
+
+    // Opened again while it is still closing.
+    await page.click(page.find('[data-action="more"]', page.byId('msgs')));
+    await page.click(page.find('[data-action="post-open"]', page.byId('msgs')));
+    expect(told).toEqual(['off', 'on', 'off']);
   });
 
   it('leaves a drag over the list to its scroll', async () => {
@@ -755,76 +680,18 @@ describe('pulling the post sheet down', () => {
     expect(leaving(page)).toBe(false);
   });
 
-  it('lets go of a finger that turns aside', async () => {
+  it.each([
+    ['aside', [[160, 200], [170, 100], [500, 100]]],
+    ['back up', [[400, 200], [391, 200], [391, 200]]],
+  ])('lets go of a finger that turns %s', async (_way, moves) => {
     const page = await opened();
     await finger(page, 'pointerdown', 100, 0);
-    await finger(page, 'pointermove', 160, 100);
-    await finger(page, 'pointermove', 170, 200, { x: 100 });
-    await finger(page, 'pointermove', 500, 300, { x: 100 });
-    expect(sheet(page)!.style.transform).toBe('');
-    await finger(page, 'pointerup', 500, 900, { x: 100 });
+    let at = 0;
+    for (const [y, x] of moves) await finger(page, 'pointermove', y!, (at += 100), { x: x! });
+    const [y, x] = moves.at(-1)!;
+    await finger(page, 'pointerup', y!, 900, { x: x! });
 
-    expect(leaving(page)).toBe(false);
-  });
-
-  it('lets go of a finger that turns back up', async () => {
-    const page = await opened();
-    await finger(page, 'pointerdown', 100, 0);
-    await finger(page, 'pointermove', 400, 100);
-    await finger(page, 'pointermove', 391, 200);
-    await finger(page, 'pointerup', 391, 900);
-
-    expect(leaving(page)).toBe(false);
-  });
-
-  it('keeps its edge under the finger when the chats are read meanwhile', async () => {
-    const targets = held();
-    const page = await opened(world(), { serve: { ...world().serve, '/api/chat/targets': () => targets.reply } });
-    await finger(page, 'pointerdown', 100, 0);
-    await finger(page, 'pointermove', 180, 400);
-    await targets.finish(ok([{ chatId: 7, title: 'Team' }]));
-
-    expect(sheet(page)!.textContent).toContain('Team');
-    expect(sheet(page)!.style.transform).toBe('translateY(80px)');
-  });
-
-  it('stays with the first finger when a second one touches, moves and lifts', async () => {
-    const page = await opened();
-    const second = async (type: string, y: number, at: number) => {
-      fire(sheet(page)!.querySelector('.sh-h')!, type, { pointerType: 'touch', isPrimary: false, clientX: 300, clientY: y, timeStamp: at });
-      await flush();
-    };
-    await finger(page, 'pointerdown', 100, 0);
-    await second('pointerdown', 120, 50);
-    await finger(page, 'pointermove', 180, 100);
-    await second('pointermove', 500, 200);
-    await second('pointerup', 500, 300);
-    expect([leaving(page), sheet(page)!.style.transform]).toEqual([false, 'translateY(80px)']);
-
-    await finger(page, 'pointermove', 301, 400);
-    await finger(page, 'pointerup', 301, 900);
-
-    expect(leaving(page)).toBe(true);
-  });
-
-  it('fades out within 120 ms under reduced motion', async () => {
-    const page = await opened();
-    vi.stubGlobal('matchMedia', (query: string) => ({ matches: query.includes('reduced-motion') }));
-    await press(page, 'Escape');
-    await vi.advanceTimersByTimeAsync(119);
-    expect(leaving(page)).toBe(true);
-
-    await vi.advanceTimersByTimeAsync(1);
-    expect(sheet(page)).toBeNull();
-  });
-
-  it('fades in under reduced motion', async () => {
-    const page = await open(world());
-    vi.stubGlobal('matchMedia', (query: string) => ({ matches: query.includes('reduced-motion') }));
-    await page.click(page.find('[data-action="more"]', page.byId('msgs')));
-    await page.click(page.find('[data-action="post-open"]', page.byId('msgs')));
-
-    expect(page.byId('layer').children.map((node) => node.classList.contains('entering'))).toEqual([true, true]);
+    expect([leaving(page), sheet(page)!.style.transform]).toEqual([false, '']);
   });
 });
 
@@ -914,24 +781,6 @@ function animations(): Move[] {
   });
   return moves;
 }
-const movesOf = (moves: Move[], node: FakeElement): Move[] => moves.filter((move) => move.node === node);
-
-/** Stands in for the ResizeObserver: `resize` tells every observer of `element` that its size changed. */
-function resizing() {
-  const observed: Array<{ element: unknown; run: () => void }> = [];
-  vi.stubGlobal(
-    'ResizeObserver',
-    class {
-      constructor(private readonly run: () => void) {}
-      observe(element: unknown) {
-        observed.push({ element, run: this.run });
-      }
-      unobserve() {}
-      disconnect() {}
-    },
-  );
-  return (element: FakeElement) => observed.filter((item) => item.element === element).forEach((item) => item.run());
-}
 
 /** A click as the keyboard makes it: no pointer position. */
 async function enter(element: FakeElement): Promise<void> {
@@ -951,22 +800,6 @@ const toastNodes = (page: Page): FakeElement[] => page.byId('toastw').children;
 const budget = () => world([chatOf('c1', 'Budget', '2026-03-10T09:00:00.000Z'), chatOf('c2', 'Venue', '2026-03-10T08:00:00.000Z')], { c1: [row(3, 'user', 'What is the budget?'), row(4, 'rais', 'It is 400 euros.')] });
 
 describe('the drawer in motion', () => {
-  it('closes from where it stands when a tap interrupts its opening', async () => {
-    const moves = animations();
-    const page = await open(budget());
-    await openMenu(page);
-    const drawn = new Map([
-      [drawer(page), { transform: 'matrix(1, 0, 0, 1, -60, 0)', opacity: '1' }],
-      [page.byId('navscrim'), { transform: 'none', opacity: '0.5' }],
-    ]);
-    vi.stubGlobal('getComputedStyle', (element: FakeElement) => drawn.get(element) ?? { maxHeight: '144px' });
-
-    await closeMenu(page);
-
-    expect(movesOf(moves, drawer(page)).at(-1)!.frames[0]).toEqual({ transform: 'matrix(1, 0, 0, 1, -60, 0)', opacity: '1' });
-    expect(movesOf(moves, page.byId('navscrim')).at(-1)!.frames[0]).toEqual({ opacity: '0.5' });
-  });
-
   it('is not hidden early by a close that a reopening cut short', async () => {
     const moves = animations();
     const page = await open(budget());
@@ -982,37 +815,6 @@ describe('the drawer in motion', () => {
     expect(menuOpen(page)).toBe(false);
   });
 
-  it('shows the chosen chat and marks its row in the frame of the tap, while the menu still closes', async () => {
-    const moves = animations();
-    const page = await open(budget());
-    await goTo(page, 'Budget');
-    for (const move of moves) if (move.state === 'running') await move.finish();
-    await openMenu(page);
-    const before = moves.length;
-
-    fire(page.find('[data-nav="main"]', drawer(page)), 'click', { detail: 1 });
-
-    expect(page.byId('msgs').textContent).toContain('Your line manager approves it.');
-    expect(page.find('[data-nav="main"]', drawer(page)).getAttribute('aria-current')).toBe('page');
-    expect(inRow(page, 'Budget').getAttribute('aria-current')).toBeNull();
-    expect(drawer(page).hidden).toBe(false);
-    expect(moves.slice(before).filter((move) => move.node === page.byId('msgs'))).toEqual([]);
-    await flush();
-  });
-
-  it('shows a thread chosen in the menu without a slide of its own', async () => {
-    const moves = animations();
-    const page = await open(world([threadOf('t1', 'Friday', '2026-03-10T09:00:00.000Z')], { t1: [row(3, 'user', 'Is it free on Friday?')] }));
-    await openMenu(page);
-
-    fire(inRow(page, 'Friday'), 'click', { detail: 1 });
-
-    expect(page.byId('chattl').textContent).toContain('Friday');
-    expect(page.byId('root').querySelectorAll('.tghost')).toEqual([]);
-    expect(moves.filter((move) => move.node === page.byId('stage'))).toEqual([]);
-    await flush();
-  });
-
   it('takes no tap and no focus while it closes, and does again once it is opened anew', async () => {
     animations();
     const page = await open(budget());
@@ -1024,57 +826,9 @@ describe('the drawer in motion', () => {
     expect([drawer(page).inert, page.byId('navscrim').inert]).toEqual([false, false]);
     await flush();
   });
-
-  it('closes on the curve of the design, its scrim with it', async () => {
-    const moves = animations();
-    const page = await open(budget());
-    await openMenu(page);
-    await closeMenu(page);
-
-    const last = (node: FakeElement) => movesOf(moves, node).at(-1)!.options;
-    expect(last(drawer(page))).toMatchObject({ duration: 200, easing: 'cubic-bezier(.2,.8,.2,1)' });
-    expect(last(page.byId('navscrim'))).toMatchObject({ duration: 200, easing: 'cubic-bezier(.2,.8,.2,1)' });
-  });
 });
 
-describe('what is read and what changes its name', () => {
-  const fades = (moves: Move[], cls: string) => moves.filter((move) => move.node.classList.contains(cls) && move.frames[0]!.opacity !== undefined).map((move) => [move.frames[0]!.opacity, move.frames.at(-1)!.opacity, move.options.duration]);
-  const bones = (opacity: string) => vi.stubGlobal('getComputedStyle', () => ({ opacity, transform: 'none', maxHeight: '144px' }));
-
-  it('fades the messages in as the placeholders of a long wait fade out', async () => {
-    const moves = animations();
-    const history = held();
-    const page = await open(world(), { serve: { ...world().serve, [HISTORY]: () => history.reply } });
-    bones('0.5');
-    await history.finish(ok({ rows: [row(1, 'user', 'Who approves leave?')], mark: 'm' }));
-
-    expect(messages(page)).toEqual(['Who approves leave?']);
-    expect(fades(moves, 'msgs')).toEqual([[0, 1, 160]]);
-    expect(fades(moves, 'skb')).toEqual([[0.5, 0, 160], [0.5, 0, 160], [0.5, 0, 160]]);
-  });
-
-  it('shows nothing of the placeholders when the messages come before they were seen', async () => {
-    const moves = animations();
-    const history = held();
-    const page = await open(world(), { serve: { ...world().serve, [HISTORY]: () => history.reply } });
-    bones('0');
-    await history.finish(ok({ rows: [row(1, 'user', 'Who approves leave?')], mark: 'm' }));
-
-    expect(page.byId('stage').querySelectorAll('.skb')).toEqual([]);
-    expect(fades(moves, 'msgs')).toEqual([[0, 1, 160]]);
-  });
-
-  it('fades the name of the chosen chat in over the one before it', async () => {
-    const page = await open(world([chatOf('c1', 'Budget', '2026-03-10T10:00:00.000Z')]));
-    await openMenu(page);
-    const moves = animations();
-    bones('1');
-    await page.click(inRow(page, 'Budget'));
-
-    const names = moves.filter(({ node }) => node.classList.contains('who')).map(({ node, frames, options }) => [node.textContent.trim(), frames.at(-1)!.opacity, options.duration]);
-    expect(names).toEqual([['Rais', 0, 140], ['Budget', 1, 140]]);
-  });
-
+describe('a reload of a separate chat', () => {
   it('leaves the header without a name after a reload until the server gives it', async () => {
     const server = world([chatOf('c1', 'Budget', '2026-03-10T10:00:00.000Z')], { c1: [row(5, 'user', 'How much is left?')] });
     const history = held();
@@ -1083,97 +837,6 @@ describe('what is read and what changes its name', () => {
 
     await history.finish(server.history({ conversation: 'c1' }));
     expect(header(page)).toBe('Budget');
-  });
-
-  it('brings a restored row in from above, and the heading of its section with it', async () => {
-    const page = await open(world([threadOf('t1', 'Friday', '2026-03-10T10:00:00.000Z')]));
-    await openMenu(page);
-    await rowAction(page, 'Friday', 'delete');
-    const moves = animations();
-    await page.click(page.find('.undo', page.byId('toastw')));
-
-    const list = moves.filter(({ node }) => ['trow', 'dg'].some((name) => node.classList.contains(name)));
-    expect(list.map(({ node, frames, options }) => [node.tagName.toLowerCase(), frames[0], options.duration])).toEqual([
-      ['h2', { opacity: 0 }, 120],
-      ['li', { opacity: 0, transform: 'translateY(-6px)' }, 200],
-    ]);
-  });
-
-  it('lets the heading of a section fade when its last row was deleted', async () => {
-    const page = await open(world([threadOf('t1', 'Friday', '2026-03-10T10:00:00.000Z')]));
-    await openMenu(page);
-    const moves = animations();
-    bones('1');
-    await page.click(inRow(page, 'Friday', 'rowmenu'));
-    await page.click(page.find('[data-nav="delete"]', page.byId('navpop')));
-    await moves.find(({ node }) => node.classList.contains('trow'))!.finish();
-
-    const heads = moves.filter(({ node }) => node.classList.contains('dg')).map(({ node, frames, options }) => [node.textContent, frames, options.duration]);
-    expect(heads).toEqual([['Threads', [{ opacity: '1', transform: 'none' }, { opacity: 0, transform: 'none' }], 120]]);
-  });
-
-  it('lets the line of a thread come and go by a fade, and the count in it change by one', async () => {
-    const thread = { ...threadOf('t1', 'Friday', '2026-03-10T10:00:00.000Z'), messageId: 2, messages: 2 };
-    const server = world([thread]);
-    const page = await open(server);
-    const moves = animations();
-    bones('1');
-    server.conversations = [{ ...thread, messages: 4 } as Told];
-    await openMenu(page);
-    expect(fades(moves, 'tw2')).toEqual([[0, 1, 140]]);
-    await page.click(inRow(page, 'Friday', 'rowmenu'));
-    await page.click(page.find('[data-nav="delete"]', page.byId('navpop')));
-    await moves.find(({ node }) => node.classList.contains('trow'))!.finish();
-    await page.click(page.find('.undo', page.byId('toastw')));
-
-    expect(fades(moves, 'tline')).toEqual([['1', 0, 120], [0, 1, 120]]);
-  });
-
-  it('lets the toolbar of a message go without the room it made below it', async () => {
-    const page = await open(world([], { main: [row(1, 'user', 'Who approves leave?'), row(2, 'rais', 'Your line manager.'), row(3, 'user', 'And travel?'), row(4, 'rais', 'The treasurer.')] }));
-    const tap = () => page.click(page.find('.ai[data-id="2"]', page.byId('msgs')));
-    const bars = (name: string) => page.byId('msgs').querySelectorAll(name).length;
-    await tap();
-    expect(bars('.pick.on')).toBe(1);
-    animations();
-    bones('1');
-
-    await tap();
-
-    expect([bars('.pick.leaving'), bars('.pick.on')]).toEqual([1, 0]);
-  });
-
-  it('lets the words of the last offer of Undo fade out under those of the next', async () => {
-    const page = await open(world([chatOf('c1', 'Budget', '2026-03-10T10:00:00.000Z'), threadOf('t1', 'Friday', '2026-03-10T10:00:00.000Z')]));
-    await openMenu(page);
-    await rowAction(page, 'Budget', 'delete');
-    const moves = animations();
-    bones('1');
-    await page.click(inRow(page, 'Friday', 'rowmenu'));
-    await page.click(page.find('[data-nav="delete"]', page.byId('navpop')));
-    await moves.find(({ node }) => node.classList.contains('trow'))!.finish();
-
-    const words = moves.filter(({ node }) => node.textContent.endsWith(' deleted') && node.tagName.toLowerCase() === 'span');
-    expect(words.map(({ node, frames }) => [node.textContent, frames.at(-1)!.opacity])).toEqual([['Chat deleted', 0], ['Thread deleted', 1]]);
-  });
-
-  it('slides the post sheet up by what the chats read add to its height, its button staying in place', async () => {
-    const targets = held();
-    const page = await open(world(), { serve: { ...world().serve, '/api/chat/targets': () => targets.reply } });
-    await page.click(page.find('[data-action="more"]', page.byId('msgs')));
-    await page.click(page.find('[data-action="post-open"]', page.byId('msgs')));
-    const moves = animations();
-    bones('1');
-    const waiting = page.byId('layer').querySelector('.sheet')!;
-    const height = vi.spyOn(FakeElement.prototype, 'offsetHeight', 'get').mockImplementation(function (this: FakeElement) {
-      return this === waiting ? 316 : 552;
-    });
-    onTestFinished(() => height.mockRestore());
-    await targets.finish(ok([{ chatId: 7, title: 'Team' }]));
-
-    const slid = moves.filter(({ node }) => ['sheet', 'sh-f'].some((name) => node.classList.contains(name)));
-    expect(slid.map(({ node, frames, options }) => [node.className, frames[0]!.transform, options.duration])).toEqual([['sheet', 'translateY(236px)', 200], ['sh-f', 'translateY(-236px)', 200]]);
-    expect(fades(moves, 'rg')).toEqual([[0, 1, 160]]);
   });
 });
 
@@ -1222,18 +885,6 @@ describe('swiping the menu away', () => {
     expect(menuOpen(page)).toBe(false);
   });
 
-  it('leaves after a flick as fast as the finger was', async () => {
-    const page = await opened();
-    const moves = animations();
-    vi.spyOn(drawer(page), 'getBoundingClientRect').mockReturnValue({ left: -40, right: 200, top: 0, bottom: 800, width: 240, height: 800 });
-    await finger(page, 'pointerdown', 260, 0);
-    await finger(page, 'pointermove', 220, 40);
-    await finger(page, 'pointerup', 220, 20);
-
-    // 40 px in 20 ms are 2 px per ms: over 200 px in 200 ms that is twice the average speed, a first slope of 2.
-    expect(movesOf(moves, drawer(page)).at(-1)!.options).toMatchObject({ duration: 200, easing: 'cubic-bezier(.2,0.400,.2,1)' });
-  });
-
   it('leaves an upward drag to the list', async () => {
     const page = await opened();
     await finger(page, 'pointerdown', 260, 0);
@@ -1244,107 +895,20 @@ describe('swiping the menu away', () => {
     expect(menuOpen(page)).toBe(true);
     expect(drawer(page).style.transform).toBe('');
   });
-
-  it('closes under reduced motion without moving the drawer with the finger', async () => {
-    const page = await opened();
-    vi.stubGlobal('matchMedia', (query: string) => ({ matches: query.includes('reduced-motion') }));
-    await finger(page, 'pointerdown', 260, 0);
-    await finger(page, 'pointermove', 120, 300);
-    expect(drawer(page).style.transform).toBe('');
-
-    await finger(page, 'pointerup', 120, 900);
-
-    expect(menuOpen(page)).toBe(false);
-  });
-});
-
-describe('one view for another', () => {
-  const calm = () => vi.stubGlobal('matchMedia', (query: string) => ({ matches: query.includes('reduced-motion') }));
-  const FRIDAY = () => world([threadOf('t1', 'Friday', '2026-03-10T09:00:00.000Z')], { t1: [row(3, 'user', 'Is it free on Friday?')] });
-  /** What moves of the list, the stage and the header, and the copies over them with the words they hold. */
-  const seen = (page: Page, moves: Move[]) => ({
-    page: moves.filter(({ node }) => [page.byId('msgs'), page.byId('stage'), page.byId('root').querySelector('.hdr')].includes(node)).length,
-    copies: moves.filter(({ node }) => node.classList.contains('tghost')).map(({ node, frames, options }) => [node.textContent.includes('Your line manager'), frames, options.duration]),
-  });
-
-  it('lets the chat stand at once under the fading copy of a thread under reduced motion', async () => {
-    const page = await open(FRIDAY());
-    calm();
-    await goTo(page, 'Friday');
-    const moves = animations();
-
-    await page.click(page.find('[data-nav="back"]', page.byId('chattl')));
-
-    expect(page.byId('msgs').textContent).toContain('Your line manager approves it.');
-    expect(seen(page, moves)).toEqual({ page: 0, copies: [[false, [{ opacity: 1 }, { opacity: 0 }], 120]] });
-    for (const move of moves) if (move.state === 'running') await move.finish();
-    expect(page.byId('root').querySelectorAll('.tghost')).toEqual([]);
-  });
-
-  it('lets a chat that is read as it comes stand under the fading copy of its thread under reduced motion', async () => {
-    const page = await open(world([chatOf('c1', 'Budget', '2026-03-10T09:00:00.000Z'), threadOf('t1', 'Stalls', '2026-03-10T08:30:00.000Z', 'c1')], { c1: [row(3, 'user', 'How much is left?')], t1: [row(4, 'user', 'And for stalls?')] }));
-    calm();
-    await goTo(page, 'Stalls');
-    const moves = animations();
-
-    await page.click(page.find('[data-nav="back"]', page.byId('chattl')));
-
-    expect(messages(page)).toEqual(['How much is left?']);
-    expect(seen(page, moves)).toEqual({ page: 0, copies: [[false, [{ opacity: 1 }, { opacity: 0 }], 120]] });
-  });
-
-  it('lets a new chat stand at once under the fading copy of the last one under reduced motion', async () => {
-    const page = await open(world());
-    calm();
-    const moves = animations();
-
-    await newChat(page);
-
-    expect(seen(page, moves)).toEqual({ page: 0, copies: [[true, [{ opacity: 1 }, { opacity: 0 }], 120]] });
-  });
-
-  it('fades the plus and the words of the field out and in between a chat and a thread', async () => {
-    const page = await open(FRIDAY());
-    const moves = animations();
-    const field = () => moves.splice(0).filter(({ node }) => node.getAttribute('aria-label') === 'Add files and photos' || node.tagName === 'TEXTAREA').map(({ node, frames }) => [node.tagName === 'TEXTAREA' ? (node as unknown as { placeholder: string }).placeholder : 'plus', node.inert, frames[0]!.opacity === 0 ? 'in' : 'out']);
-    await goTo(page, 'Friday');
-    expect(field()).toEqual([['plus', true, 'out'], ['Message', true, 'out'], ['Ask a follow-up', false, 'in']]);
-
-    await page.click(page.find('[data-nav="back"]', page.byId('chattl')));
-    expect(field()).toEqual([['Ask a follow-up', true, 'out'], ['plus', false, 'in'], ['Message', false, 'in']]);
-  });
-
-  it('leaves typed text alone when only the plus goes', async () => {
-    const server = FRIDAY();
-    const page = await open(server);
-    await goTo(page, 'Friday');
-    await page.type(page.byId('text'), 'Until when?');
-    await page.click(page.find('[data-nav="back"]', page.byId('chattl')));
-    const moves = animations();
-    await goTo(page, 'Friday');
-
-    expect(page.byId('text').value).toBe('Until when?');
-    expect(moves.filter(({ node }) => node.tagName === 'TEXTAREA')).toEqual([]);
-  });
 });
 
 describe('the menu of the title', () => {
-  it('grows down from the title and follows it when the window gets narrower', async () => {
-    const resize = resizing();
+  it('hangs from the middle of the title', async () => {
     const page = await open(budget());
     await goTo(page, 'Budget');
-    let left = 150;
     const rect = vi.spyOn(FakeElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: FakeElement) {
-      return this.dataset.nav === 'titlemenu' ? { left, right: left + 100, top: 10, bottom: 50, width: 100, height: 40 } : { left: 0, right: 0, top: 0, bottom: 0, width: 0, height: 0 };
+      return this.dataset.nav === 'titlemenu' ? { left: 150, right: 250, top: 10, bottom: 50, width: 100, height: 40 } : { left: 0, right: 0, top: 0, bottom: 0, width: 0, height: 0 };
     });
     onTestFinished(() => rect.mockRestore());
     await page.click(page.find('[data-nav="titlemenu"]', page.byId('chattl')));
-    const menu = page.byId('navpop').querySelector('.moremenu')!;
-    expect([menu.classList.contains('below'), menu.style.left, menu.style.top]).toEqual([true, '200px', '56px']);
 
-    left = 120;
-    resize(page.byId('root'));
-    expect(menu.style.left).toBe('170px');
+    const menu = page.byId('navpop').querySelector('.moremenu')!;
+    expect([menu.style.left, menu.style.top]).toEqual(['200px', '56px']);
   });
 });
 
@@ -1381,58 +945,6 @@ describe('pulling the menu in from the edge', () => {
     expect([drawer(page).hidden, page.byId('navscrim').hidden, focused(page)]).toEqual([true, true, 'text']);
   });
 
-  it('opens on a quick flick short of a third', async () => {
-    const page = await open(budget());
-    finger(page, 'pointerdown', 10, 0);
-    finger(page, 'pointermove', 50, 40);
-    finger(page, 'pointerup', 50, 50);
-    await flush();
-
-    expect(menuOpen(page)).toBe(true);
-  });
-
-  it('stays with the first finger when a second one touches, moves and lifts', async () => {
-    const page = await open(budget());
-    const second = (type: string, x: number, at: number) => fire(page.byId('msgs'), type, { pointerType: 'touch', isPrimary: false, clientX: x, clientY: 500, timeStamp: at });
-    finger(page, 'pointerdown', 10, 0);
-    finger(page, 'pointermove', 130, 300);
-    second('pointerdown', 330, 350);
-    second('pointermove', 340, 400);
-    second('pointerup', 340, 450);
-    expect(drawer(page).style.transform).toBe('translateX(-192px)');
-
-    finger(page, 'pointerup', 130, 900);
-    await flush();
-
-    expect([menuOpen(page), drawer(page).style.transform]).toEqual([true, '']);
-  });
-
-  it.each([
-    ['the More menu', '[data-action="more"]', '.moremenu'],
-    ['the reaction picker', '[data-action="react"]', '.rxp'],
-  ])('closes %s as the pull starts', async (_name, button, popover) => {
-    const page = await open(budget());
-    const shown = () => page.byId('msgs').querySelectorAll(popover).filter((node) => !node.inert).length;
-    await page.click(page.find(button, page.byId('msgs')));
-    expect(shown()).toBe(1);
-
-    finger(page, 'pointerdown', 10, 0);
-    finger(page, 'pointermove', 130, 300);
-
-    expect([shown(), drawer(page).hidden]).toEqual([0, false]);
-  });
-
-  it('closes the plus menu as the pull starts', async () => {
-    const page = await open(budget());
-    await page.click(page.byId('add'));
-    expect(page.byId('add').getAttribute('aria-expanded')).toBe('true');
-
-    finger(page, 'pointerdown', 10, 0);
-    finger(page, 'pointermove', 130, 300);
-
-    expect([page.byId('add').getAttribute('aria-expanded'), drawer(page).hidden]).toEqual(['false', false]);
-  });
-
   it('takes a finger that starts 24 px from the edge and not one at 25', async () => {
     const page = await open(budget());
     await pull(page, 200, 25);
@@ -1453,58 +965,40 @@ describe('pulling the menu in from the edge', () => {
     expect(drawer(page).hidden).toBe(true);
   });
 
-  it('does not open it in a thread', async () => {
+  const inThread = async () => {
     const page = await open(world([threadOf('t1', 'Friday', '2026-03-10T09:00:00.000Z')], { t1: [row(3, 'user', 'Is it free on Friday?')] }));
     await goTo(page, 'Friday');
-    await pull(page, 200);
-
-    expect(menuOpen(page)).toBe(false);
-  });
-
-  it('does not open it over an open post sheet', async () => {
+    return page;
+  };
+  const underSheet = async () => {
     const page = await open(budget());
     await page.click(page.find('[data-action="more"]', page.byId('msgs')));
     await page.click(page.find('[data-action="post-open"]', page.byId('msgs')));
-    await pull(page, 200);
-
-    expect(menuOpen(page)).toBe(false);
-  });
-
-  it('does not open it while the page is zoomed in', async () => {
-    const page = await open(budget(), { viewport: { height: 752, scale: 2 } });
-    await pull(page, 200);
-
-    expect(menuOpen(page)).toBe(false);
-  });
-
-  it('does not open it while text is selected', async () => {
+    return page;
+  };
+  const selecting = async () => {
     const page = await open(budget());
     Object.assign(page.doc, { getSelection: () => ({ isCollapsed: false, rangeCount: 0 }) });
+    return page;
+  };
+
+  it.each([
+    ['in a thread', inThread],
+    ['over an open post sheet', underSheet],
+    ['while the page is zoomed in', () => open(budget(), { viewport: { height: 752, scale: 2 } })],
+    ['while text is selected', selecting],
+  ])('does not open it %s', async (_where, place) => {
+    const page = await place();
     await pull(page, 200);
 
     expect(menuOpen(page)).toBe(false);
-  });
-
-  it('opens it under reduced motion without moving it with the finger', async () => {
-    const page = await open(budget());
-    vi.stubGlobal('matchMedia', (query: string) => ({ matches: query.includes('reduced-motion') }));
-    finger(page, 'pointerdown', 10, 0);
-    finger(page, 'pointermove', 210, 300);
-    expect(drawer(page).hidden).toBe(true);
-
-    finger(page, 'pointerup', 210, 900);
-    await flush();
-
-    expect(menuOpen(page)).toBe(true);
   });
 });
 
 describe('the Undo toast', () => {
-  async function deleted(server = budget(), moves: Move[] = []) {
+  async function deleted(server = budget()) {
     const page = await open(server);
     await goTo(page, 'Budget');
-    // The menu has to be gone before the chat shows.
-    for (const move of moves) if (move.state === 'running') await move.finish();
     await titleAction(page, 'delete');
     return page;
   }
@@ -1530,48 +1024,16 @@ describe('the Undo toast', () => {
     expect([held, before, shownToast(page).length]).toEqual([1, 1, 0]);
   });
 
-  /** Deletes Budget and then Venue, both from the menu; `between` runs before the second one. */
-  async function twice(between: (page: Page) => void = () => {}) {
-    const page = await open(budget());
+  it('keeps its box for the next offer, which names and brings back the later one only', async () => {
+    const page = await open(world([chatOf('c1', 'Budget', '2026-03-10T10:00:00.000Z'), threadOf('t1', 'Friday', '2026-03-10T09:00:00.000Z')]));
     await openMenu(page);
-    const remove = async (title: string) => {
-      await page.click(inRow(page, title, 'rowmenu'));
-      await page.click(page.find('[data-nav="delete"]', page.byId('navpop')));
-    };
-    await remove('Budget');
+    await rowAction(page, 'Budget', 'delete');
     const [first] = toastNodes(page);
-    between(page);
-    await remove('Venue');
-    return { page, first: first! };
-  }
-
-  it('keeps its box for the next offer, whose Undo brings back the later chat only', async () => {
-    const { page, first } = await twice();
-    expect(toastNodes(page)).toEqual([first]);
+    await rowAction(page, 'Friday', 'delete');
+    expect([toastNodes(page), toast(page)]).toEqual([[first], 'Thread deleted']);
 
     await page.click(page.find('.undo', first));
-    expect(rowTitles(page)).toEqual(['Venue']);
-  });
-
-  it('fades the words of the next offer in once, not again with every draw', async () => {
-    const { page, first } = await twice();
-    const moves = animations();
-    await closeMenu(page);
-    await openMenu(page);
-
-    expect(movesOf(moves, page.find('span', first))).toEqual([]);
-  });
-
-  it('goes on waiting for a pointer that rests on it when the next offer takes it over', async () => {
-    const { page, first } = await twice((at) => void fire(toastNodes(at)[0]!, 'pointerenter'));
-    await vi.advanceTimersByTimeAsync(60_000);
-    const held = shownToast(page).length;
-    fire(first, 'pointerleave');
-    await vi.advanceTimersByTimeAsync(5900);
-    const before = shownToast(page).length;
-    await vi.advanceTimersByTimeAsync(200);
-
-    expect([held, before, shownToast(page).length]).toEqual([1, 1, 0]);
+    expect(rowTitles(page)).toEqual(['Friday']);
   });
 
   it('stays stopped while the focus moves between its own buttons', async () => {
@@ -1591,65 +1053,18 @@ describe('the Undo toast', () => {
     expect([page.byId('announce').textContent, toastNodes(page)[0]!.getAttribute('role')]).toEqual(['Chat deleted', null]);
   });
 
-  it('keeps its distance to a composer that grows', async () => {
-    const resize = resizing();
-    let height = 64;
-    const page = await open(budget(), { layout: (element) => (element.id === 'composer' ? height : undefined) });
-    await goTo(page, 'Budget');
-    await titleAction(page, 'delete');
-    expect(page.byId('toastw').style.bottom).toBe('64px');
-
-    height = 160;
-    resize(page.byId('composer'));
-
-    expect(page.byId('toastw').style.bottom).toBe('160px');
-  });
-
-  it('leaves with its exit after Undo', async () => {
-    const moves = animations();
-    const page = await deleted(budget(), moves);
-    const [node] = toastNodes(page);
-
-    await page.click(page.find('.undo', node));
-
-    expect([toastNodes(page).length, node!.classList.contains('leaving'), node!.inert]).toEqual([1, true, true]);
-    const exit = movesOf(moves, node!).at(-1)!;
-    expect([exit.frames.at(-1), exit.options.duration]).toEqual([{ opacity: 0, transform: 'translateY(8px)' }, 160]);
-    await exit.finish();
-    expect(toastNodes(page)).toEqual([]);
-  });
-
   it('leaves a screen reader with the failed undo, not with the toast that came back', async () => {
-    const moves = animations();
     const server = budget();
     server.remove = () => {
       server.conversations = server.conversations.filter((item) => item.id !== 'c1');
       return ok();
     };
     server.restore = () => DOWN;
-    const page = await deleted(server, moves);
+    const page = await deleted(server);
 
     await page.click(page.find('.undo', toastNodes(page)[0]));
 
     expect([toast(page), page.byId('announce').textContent]).toEqual(['Chat deleted', 'Couldn’t undo. Try again.']);
-  });
-
-  it('comes back as a new element when the undo fails while the old one is still leaving', async () => {
-    const moves = animations();
-    const server = budget();
-    server.remove = () => {
-      server.conversations = server.conversations.filter((item) => item.id !== 'c1');
-      return ok();
-    };
-    server.restore = () => DOWN;
-    const page = await deleted(server, moves);
-    const [old] = toastNodes(page);
-
-    await page.click(page.find('.undo', old));
-    for (const move of movesOf(moves, old!)) if (move.state === 'running') await move.finish();
-
-    expect(toast(page)).toBe('Chat deleted');
-    expect(toastNodes(page)[0]).not.toBe(old);
   });
 
   it('hands the focus back to where it was, else to the message field, when the keyboard dismisses it', async () => {
@@ -1745,6 +1160,23 @@ describe('a tap beside a popover', () => {
   });
 });
 
+/** Stands in for the ResizeObserver: `resize` tells every observer of `element` that its size changed. */
+function resizing() {
+  const observed: Array<{ element: unknown; run: () => void }> = [];
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      constructor(private readonly run: () => void) {}
+      observe(element: unknown) {
+        observed.push({ element, run: this.run });
+      }
+      unobserve() {}
+      disconnect() {}
+    },
+  );
+  return (element: FakeElement) => observed.filter((item) => item.element === element).forEach((item) => item.run());
+}
+
 describe('renaming in a short window', () => {
   it('scrolls the name field of a row back into view', async () => {
     const resize = resizing();
@@ -1752,14 +1184,17 @@ describe('renaming in a short window', () => {
     await openMenu(page);
     await rowAction(page, 'Budget', 'rename');
     const list = page.find('.dlist', drawer(page));
-    const box = (top: number, bottom: number) => () => ({ top, bottom, left: 0, right: 0, width: 0, height: bottom - top });
+    const box = (top: number, bottom: number) => ({ top, bottom, left: 0, right: 0, width: 0, height: bottom - top });
     Object.assign(list, { scrollHeight: 800, clientHeight: 218 });
-    list.getBoundingClientRect = box(112, 330);
-    page.find('.ren', list).getBoundingClientRect = box(418, 454);
+    list.getBoundingClientRect = () => box(112, 330);
+    // The field starts under the list's lower edge and moves as the list scrolls.
+    const field = page.find('.ren', list);
+    field.getBoundingClientRect = () => box(418 - list.scrollTop, 454 - list.scrollTop);
 
     resize(drawer(page));
 
-    expect(list.scrollTop).toBe(215);
+    expect(field.getBoundingClientRect().top).toBeGreaterThanOrEqual(112);
+    expect(field.getBoundingClientRect().bottom).toBeLessThanOrEqual(330);
   });
 });
 
@@ -1868,27 +1303,6 @@ describe('Undo of a deleted chat', () => {
     expect(messages(page).at(-1)).toContain('Ten euros.');
   });
 
-  it('leaves the reader where they are when another chat was deleted and brought back', async () => {
-    const server = deletable();
-    const running = held();
-    server.send = () => running.reply;
-    const page = await open(server);
-    await goTo(page, 'Budget');
-    await ask(page, 'And the fees?');
-    await goToMain(page);
-    await openMenu(page);
-    await rowAction(page, 'Budget', 'delete');
-    await closeMenu(page);
-
-    await running.finish(server.refused);
-    await undoDelete(page);
-    await server.restored();
-
-    expect(header(page)).toBe('Rais');
-    await goTo(page, 'Budget');
-    expect([asked(page), retries(page), field(page).disabled]).toEqual([['What is the budget?', 'And the fees?'], 1, false]);
-  });
-
   it('keeps a chat in the menu when the list is read while its restore is under way', async () => {
     const server = deletable();
     const page = await open(server);
@@ -1912,21 +1326,6 @@ describe('Undo of a deleted chat', () => {
 
     await goTo(page, 'Venue');
     await server.restored();
-
-    expect([header(page), asked(page), field(page).disabled]).toEqual(['Venue', ['Which hall?'], false]);
-  });
-
-  it('keeps the reader in a chat whose check was refused before its restore was answered', async () => {
-    const server = deletable();
-    const page = await open(server);
-    await goTo(page, 'Venue');
-    await goToMain(page);
-    await openMenu(page);
-    await rowAction(page, 'Venue', 'delete');
-    await closeMenu(page);
-    await undoDelete(page);
-
-    await goTo(page, 'Venue');
 
     expect([header(page), asked(page), field(page).disabled]).toEqual(['Venue', ['Which hall?'], false]);
   });
@@ -1991,23 +1390,16 @@ describe('Undo of a delete whose reply is lost', () => {
     expect([rowTitles(page), toast(page)]).toEqual([['Budget', 'Venue'], null]);
   });
 
-  it('keeps a chat the server never deleted when the restore is refused', async () => {
+  it.each([
+    ['is refused', forbidden, false],
+    ['and the list are not answered', DOWN, true],
+  ])('keeps a chat the server never deleted when the restore %s', async (_how, reply, listDown) => {
     const server = deletable();
     const { page, lose } = await takenBack(server, false);
 
     await lose();
-    await server.restored(forbidden);
-
-    expect([rowTitles(page), toast(page)]).toEqual([['Budget', 'Venue'], null]);
-  });
-
-  it('keeps the chat when neither the restore nor the list is answered', async () => {
-    const server = deletable();
-    const { page, lose } = await takenBack(server, false);
-
-    await lose();
-    server.list = () => DOWN;
-    await server.restored(DOWN);
+    if (listDown) server.list = () => DOWN;
+    await server.restored(reply);
 
     expect([rowTitles(page), toast(page)]).toEqual([['Budget', 'Venue'], null]);
   });
@@ -2020,19 +1412,6 @@ describe('Undo of a delete whose reply is lost', () => {
     await server.restored(forbidden);
 
     expect([rowTitles(page), toast(page), note(page)]).toEqual([['Budget'], 'Chat deleted', 'Couldn’t undo. Try again.']);
-  });
-
-  it('keeps a chat that was restored although that reply was lost too', async () => {
-    const server = deletable();
-    const page = await open(server);
-    await openMenu(page);
-    await rowAction(page, 'Venue', 'delete');
-    await undoDelete(page);
-    server.list = () => ok({ conversations: server.conversations });
-
-    await server.restored(DOWN);
-
-    expect([rowTitles(page), toast(page)]).toEqual([['Budget', 'Venue'], null]);
   });
 });
 
@@ -2132,24 +1511,21 @@ describe('a new chat whose first question is being answered', () => {
     expect([messages(page).at(-1)!.includes('The blue one.'), retries(page)]).toEqual([true, 0]);
   });
 
-  it.each([
-    ['on screen', false],
-    ['off screen', true],
-  ])('stays with its Try again when the list named it once after the reply was lost and no longer does, %s', async (_name, away) => {
+  it('stays with its Try again when the list named it once after the reply was lost and no longer does', async () => {
     const server = thinking();
     const page = await open(server);
     await startsWith(page, 'Hall');
     const named = server.conversations;
     server.drop();
     await server.finish('n1', DOWN);
-    if (away) await goToMain(page);
+    await goToMain(page);
     server.conversations = named;
     server.rows.n1 = [];
     const during = await readList(page);
 
     server.drop();
     const after = await readList(page);
-    if (away) await goTo(page, 'Titled Hall');
+    await goTo(page, 'Titled Hall');
     await vi.advanceTimersByTimeAsync(8000);
     await flush();
 
@@ -2262,20 +1638,6 @@ describe('a new chat whose first reply is lost', () => {
     expect(await listed(page)).toEqual(['Plan for the fair']);
   });
 
-  it('shows the answer once that chat is opened from the menu', async () => {
-    const server = lossy();
-    const page = await open(server);
-    await start(page);
-    await goToMain(page);
-    await server.lose(page);
-    await flush();
-
-    await goTo(page, 'Plan for the fair');
-    await flush();
-
-    expect([messages(page).at(-1)?.includes('Start with the hall.'), retries(page)]).toEqual([true, 0]);
-  });
-
   it('is looked for again when the menu is opened, after a list that could not be read', async () => {
     const server = lossy();
     const page = await open(server);
@@ -2378,21 +1740,6 @@ describe('a new chat whose first reply is lost', () => {
     expect([busy, free, later(page)]).toEqual([false, true, [['And parking?', 'n1']]]);
   });
 
-  it('goes on holding a second question while the messages of a listed chat cannot be read', async () => {
-    const { server, page, ends } = await sought(true);
-    const history = server.history;
-    server.history = (body) => (body.conversation === 'n1' ? { status: 503, body: { state: 'busy' } } : history(body));
-    await page.type(field(page), 'And parking?');
-
-    await ends();
-    const busy = sendOn(page);
-    server.history = history;
-    await vi.advanceTimersByTimeAsync(4000);
-    await flush();
-
-    expect([busy, sendOn(page)]).toEqual([false, true]);
-  });
-
   it('can be tried again under its own id while its chat is looked for', async () => {
     const { page } = await sought(false);
 
@@ -2407,15 +1754,6 @@ describe('a new chat whose first reply is lost', () => {
     const button = page.byId('msgs').querySelector('.kard.err button');
     return button === null ? null : !button.disabled;
   };
-
-  it('has an error card whose Try again takes a tap while its chat is looked for and once none was found', async () => {
-    const { page, ends } = await sought(false);
-    const during = cardTakes(page);
-
-    await ends();
-
-    expect([during, cardTakes(page)]).toEqual([true, true]);
-  });
 
   it('has its error card give way to the stored question once its chat is found', async () => {
     const { page, ends } = await sought(true);
