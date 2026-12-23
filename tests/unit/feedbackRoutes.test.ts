@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import example from '../../config/feedback.example.json';
 import { liveCircles, parseFeedback } from '../../src/feedback/circles';
 import { DailyLimit } from '../../src/feedback/dailyLimit';
-import { routeOf, routingNow, type CaseFacts, type Circle, type Circles, type GroupPlace, type Subject } from '../../src/feedback/routes';
+import { routeOf, routingNow, type CaseFacts, type Circle, type Circles, type GroupPlace, type Route, type Subject } from '../../src/feedback/routes';
 import { createLogger } from '../../src/logger';
 
 const [OWNER, SHIRIN, OTABEK, BEK, DILNOZA, AMINA, UMAR, STRANGER] = [1, 2, 3, 4, 5, 6, 7, 8] as const;
@@ -26,7 +26,7 @@ const circles: Circles = {
 };
 const { DE, UK } = circles.countries;
 
-const about = (telegramId: number | null, country: Subject['country'] = 'DE'): Subject => ({ telegramId, registerId: null, country });
+const about = (telegramId: number | null, country: Subject['country'] = 'DE'): Subject => ({ telegramId, country });
 const facts = (over: Partial<CaseFacts>): CaseFacts => ({ kind: 'PERSON', country: 'DE', subjects: [], globalOnly: false, ...over });
 const byGlobal = { route: 'global', readers: [OWNER], groups: [], people: [OWNER] };
 
@@ -35,6 +35,7 @@ describe('the readers of a case', () => {
     ['about UzSU Global: the people named for it', { subjects: [about(OWNER, 'Global')] }, {}, { route: 'about_global', readers: [SHIRIN, OTABEK], groups: [], people: [SHIRIN, OTABEK] }],
     ['about UzSU Global and one of those people: the others', { subjects: [about(OWNER), about(OTABEK)] }, {}, { route: 'about_global', readers: [SHIRIN], groups: [], people: [SHIRIN] }],
     ['about UzSU Global with nobody named for it: none', { subjects: [about(OWNER)] }, { aboutGlobal: [] }, { state: 'no_reader' }],
+    ['about UzSU Global and a person who was not resolved: none', { subjects: [about(OWNER), about(null)] }, {}, { state: 'no_reader' }],
     ['"UzSU Global only" chosen', { kind: 'IDEA', globalOnly: true }, {}, byGlobal],
     ['about a person of globalOnlyAbout', { subjects: [about(OTABEK, 'Global')] }, {}, byGlobal],
     ['about a person who was not resolved', { subjects: [about(UMAR), about(null)] }, {}, byGlobal],
@@ -54,9 +55,13 @@ describe('the readers of a case', () => {
     expect(routeOf(facts(over), { ...circles, ...change })).toMatchObject(expected);
   });
 
-  it('are never more than those the sender was shown', () => {
-    // At the sending it was for UzSU Global alone; by the rules of now it would go to the Star Chamber.
-    expect(routingNow('global', facts({ subjects: [about(OTABEK)] }), { ...circles, globalOnlyAbout: [] })).toMatchObject(byGlobal);
+  it.each<[string, Route, Partial<CaseFacts>, Partial<Circles>, object]>([
+    ['sent to UzSU Global, now by the rules for the Star Chamber', 'global', { subjects: [about(OTABEK)] }, { globalOnlyAbout: [] }, byGlobal],
+    ['sent to the confidential readers about nobody, who are no longer set', 'confidential', { kind: 'COMPLIANCE' }, { countries: { DE: { ...DE, confidential: null }, UK } }, byGlobal],
+    ['sent to UzSU Global about a person who now is UzSU Global', 'global', { subjects: [about(UMAR)] }, { global: [UMAR] }, { state: 'no_reader' }],
+    ['sent to the Star Chamber about such a person: those of aboutGlobal who are in it', 'star', { subjects: [about(BEK)] }, { global: [BEK], starChamber: circle(STAR, OWNER, SHIRIN) }, { route: 'about_global', readers: [SHIRIN], groups: [], people: [SHIRIN] }],
+  ])('stay within the route it was sent on: %s', (_title, stored, over, change, expected) => {
+    expect(routingNow(stored, facts(over), { ...circles, ...change })).toMatchObject(expected);
   });
 });
 
@@ -90,7 +95,7 @@ describe('the settings', () => {
 
 it('a person sends five cases on one Berlin day, one more for each that was not sent', () => {
   let now = new Date('2026-12-23T22:59:59.999Z');
-  const limit = new DailyLimit(5, () => now);
+  const limit = new DailyLimit(() => now);
   expect([1, 2, 3, 4, 5, 6].map(() => limit.take(AMINA))).toEqual([true, true, true, true, true, false]);
   expect(limit.take(UMAR)).toBe(true);
   limit.giveBack(AMINA);

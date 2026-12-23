@@ -1,5 +1,6 @@
 import { createHmac, randomBytes } from 'node:crypto';
 import { berlinDate, type Clock } from '../clock';
+import { CASES_PER_DAY } from './types';
 
 /**
  * Counts what a person did today without knowing who: the counters hang on an HMAC of the Telegram id under a key that
@@ -11,8 +12,8 @@ export class DailyLimit {
   private readonly counts = new Map<string, number>();
 
   constructor(
-    private readonly limit: number,
     private readonly clock: Clock,
+    private readonly limit = CASES_PER_DAY,
   ) {}
 
   /** Counts one; false when the person has had all of today's. */

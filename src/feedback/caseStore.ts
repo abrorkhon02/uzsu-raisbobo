@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { Prisma, type FeedbackEvent, type PrismaClient } from '@prisma/client';
 import { berlinDate, type Clock } from '../clock';
 import { hashKey, newKey, newReference } from './keys';
-import { routeOf, routingNow, type CaseCountry, type CaseFacts, type CaseKind, type Circles, type Route, type Routing } from './routes';
+import { commonCountry, routeOf, routingNow, type CaseCountry, type CaseFacts, type CaseKind, type Circles, type Route, type Routing, type Subject } from './routes';
 import {
   DETAILS_PER_DAY,
   READER_TEXT_MAX,
@@ -14,7 +14,7 @@ import {
   type Copy,
   type CopyKind,
   type CreateResult,
-  type Delivery,
+  type Deliveries,
   type EventKind,
   type NewCase,
   type Push,
@@ -33,9 +33,9 @@ import {
 
 type Tx = Prisma.TransactionClient;
 
-const FULL = { sender: true, subjects: { orderBy: { id: 'asc' } }, events: { orderBy: { seq: 'asc' } } } satisfies Prisma.FeedbackCaseInclude;
+const FULL = { sender: true, events: { orderBy: { seq: 'asc' } } } satisfies Prisma.FeedbackCaseInclude;
 type CaseRow = Prisma.FeedbackCaseGetPayload<{ include: typeof FULL }>;
-type SummaryRow = Omit<CaseRow, 'sender' | 'subjects' | 'events'>;
+type SummaryRow = Omit<CaseRow, 'sender' | 'events'>;
 
 /** How far along a status is. */
 const STEP: Record<CaseStatus, number> = { RECEIVED: 0, SEEN: 1, IN_PROGRESS: 2, IMPLEMENTED: 3, DECLINED: 3, WITHDRAWN: 3 };
@@ -63,13 +63,13 @@ export class PrismaCaseStore implements CaseStore {
     private readonly clock: Clock,
   ) {}
 
-  async create(draft: NewCase, sender: Sender | null): Promise<CreateResult> {
+  async create(draft: NewCase, sender: Sender | null, shown: readonly number[]): Promise<CreateResult> {
     const body = readText(draft.body, SENDER_TEXT_MAX);
     if (typeof body !== 'string') return body;
-    const { kind, country, globalOnly } = draft;
-    const subjects = draft.subjects.filter(({ telegramId }, index, all) => telegramId === null || all.findIndex((other) => other.telegramId === telegramId) === index);
-    const routing = routeOf({ kind, country, globalOnly, subjects }, await this.circles());
-    if (routing.state === 'no_reader') return { state: 'no_reader' };
+    const { kind, country, globalOnly, subjects } = draft;
+    const routing = routeOf(draft, await this.circles());
+    if (routing.state === 'no_reader') return routing;
+    if (routing.readers.some((reader) => !shown.includes(reader))) return { state: 'readers_changed', routing };
     const now = this.clock();
     const key = sender === null ? newKey() : null;
     return this.transaction(async (tx) => {
@@ -84,7 +84,9 @@ export class PrismaCaseStore implements CaseStore {
         country,
         route: routing.route,
         globalOnly,
-        subjectCount: subjects.length,
+        subjectIds: [...new Set(subjects.flatMap(({ telegramId }) => telegramId ?? []))].map(BigInt),
+        subjectUnresolved: subjects.some(({ telegramId }) => telegramId === null),
+        subjectCountry: commonCountry(subjects),
         body,
         submittedOn: today(now),
         submittedAt: sender === null ? null : now,
@@ -93,11 +95,7 @@ export class PrismaCaseStore implements CaseStore {
       for (let tries = 0; tries < REFERENCE_TRIES; tries += 1) {
         const reference = newReference();
         const { count } = await tx.feedbackCase.createMany({ data: [{ ...data, reference }], skipDuplicates: true });
-        if (count === 0) continue;
-        await tx.feedbackSubject.createMany({
-          data: subjects.map((subject) => ({ id: randomUUID(), caseId: id, telegramId: big(subject.telegramId), registerId: subject.registerId, country: subject.country })),
-        });
-        return { state: 'sent', id, reference, key };
+        if (count > 0) return { state: 'sent', id, reference, key };
       }
       throw new FeedbackStoreError('no_free_reference');
     });
@@ -172,30 +170,41 @@ export class PrismaCaseStore implements CaseStore {
     return rows.map((row) => row.id);
   }
 
-  async deliveriesOf(caseId: string): Promise<Delivery[]> {
+  async deliveriesOf(caseId: string): Promise<Deliveries> {
     const circles = await this.circles();
     return this.transaction(async (tx) => {
       const row = await locked(tx, Prisma.sql`"id" = ${caseId}::uuid`);
-      if (row === null) return [];
+      if (row === null) return { state: 'ok', owed: [] };
+      const withdrawn = row.status === 'WITHDRAWN';
+      if (withdrawn) {
+        // Not done at the withdrawal: a card on its way at that moment must still find its copy, to be brought up to date.
+        await tx.feedbackCopy.deleteMany({ where: { caseId, messageId: null } });
+        await tx.feedbackCase.update({ where: { id: caseId }, data: { deliveryPending: false } });
+      }
       const routing = routingOf(row, circles);
-      if (routing.state === 'no_reader') return [];
+      if (routing.state === 'no_reader') return routing;
       const read = () => tx.feedbackCopy.findMany({ where: { caseId }, include: { notices: { where: { deliveryPending: true }, orderBy: { event: { seq: 'asc' } } } }, orderBy: { id: 'asc' } });
       const isOwed = (copy: Awaited<ReturnType<typeof read>>[number]): boolean => copy.deliveryPending || copy.refreshPending || copy.notices.length > 0;
-      if (!row.deliveryPending && !(await read()).some(isOwed)) return [];
-      await tx.feedbackCopy.createMany({
-        data: [
-          ...routing.groups.map(({ kind, chatId, topicId }) => ({ id: randomUUID(), caseId, kind, chatId: BigInt(chatId), threadId: topicId })),
-          ...routing.people.map((person) => ({ id: randomUUID(), caseId, kind: 'PRIVATE', chatId: BigInt(person) })),
-        ],
-        skipDuplicates: true,
-      });
-      // With the members of a group unknown the usual readers are still to come.
-      if (row.deliveryPending && !routing.unread) await tx.feedbackCase.update({ where: { id: caseId }, data: { deliveryPending: false } });
+      if (!withdrawn && (row.deliveryPending || (await read()).some(isOwed))) {
+        await tx.feedbackCopy.createMany({
+          data: [
+            ...routing.groups.map(({ kind, chatId }) => ({ id: randomUUID(), caseId, kind, chatId: BigInt(chatId) })),
+            ...routing.people.map((person) => ({ id: randomUUID(), caseId, kind: 'PRIVATE', chatId: BigInt(person) })),
+          ],
+          skipDuplicates: true,
+        });
+        // A card that was not sent yet goes to the topic of the settings of now.
+        for (const { kind, chatId, topicId } of routing.groups) {
+          await tx.feedbackCopy.updateMany({ where: { caseId, kind, chatId: BigInt(chatId), messageId: null }, data: { threadId: topicId } });
+        }
+        // With the members of a group unknown the usual readers are still to come.
+        if (row.deliveryPending && !routing.unread) await tx.feedbackCase.update({ where: { id: caseId }, data: { deliveryPending: false } });
+      }
       const shown = toReaderCase(row);
       // A card that its place may not have now keeps what it is owed until it may.
       const allowed = ({ kind, chatId }: { kind: string; chatId: bigint }): boolean =>
         kind === 'PRIVATE' ? mayRead(Number(chatId), routing) : routing.groups.some((group) => group.kind === kind && group.chatId === Number(chatId));
-      return (await read())
+      const owed = (await read())
         .filter((copy) => isOwed(copy) && allowed(copy))
         .map((copy) => ({
           copy: toCopy(copy),
@@ -204,6 +213,7 @@ export class PrismaCaseStore implements CaseStore {
           refresh: copy.refreshPending,
           notices: copy.notices.map((notice) => ({ id: notice.id, event: shown.events.find((event) => event.id === notice.eventId)! })),
         }));
+      return { state: 'ok', owed };
     });
   }
 
@@ -341,15 +351,18 @@ function readText(text: string, max: number): string | { state: TextProblem } {
 const written = (reference: string): string => reference.trim().toUpperCase();
 const today = (now: Date): Date => new Date(`${berlinDate(now)}T00:00:00.000Z`);
 const isoDate = (date: Date): string => date.toISOString().slice(0, 10);
-const big = (id: number | null): bigint | null => (id === null ? null : BigInt(id));
-const plain = (id: bigint | null): number | null => (id === null ? null : Number(id));
+
+function subjectsOf({ subjectIds, subjectUnresolved, subjectCountry }: CaseRow): Subject[] {
+  const country = subjectCountry as CaseCountry | null;
+  return [...subjectIds.map(Number), ...(subjectUnresolved ? [null] : [])].map((telegramId) => ({ telegramId, country }));
+}
 
 function factsOf(row: CaseRow): CaseFacts {
   return {
     kind: row.kind as CaseKind,
     country: row.country as CaseCountry,
     globalOnly: row.globalOnly,
-    subjects: row.subjects.map(({ telegramId, registerId, country }) => ({ telegramId: plain(telegramId), registerId, country: country as CaseCountry | null })),
+    subjects: subjectsOf(row),
   };
 }
 
@@ -376,7 +389,7 @@ function toReaderCase(row: CaseRow): ReaderCase {
   return {
     ...toSummary(row),
     route: row.route as Route,
-    subjects: [...factsOf(row).subjects],
+    subjects: subjectsOf(row),
     sender: sender === null ? null : { telegramId: Number(sender.telegramId), username: sender.username, displayName: sender.displayName },
     events: row.events.map((event): ReaderEvent => ({ ...toEvent(event), actor: event.actorId === null ? null : { telegramId: Number(event.actorId), name: event.actorName! } })),
   };

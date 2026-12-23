@@ -820,7 +820,7 @@ Feedback goes through Rais (D-111). So far the tables, the routing rules, the se
 
 | Case | Readers | Route |
 |---|---|---|
-| About UzSU Global itself (`global`) | The people of `aboutGlobal`; with nobody there the case cannot be sent | `about_global` |
+| About UzSU Global itself (`global`) | The people of `aboutGlobal`; with nobody there, or with a person without a known Telegram id beside UzSU Global, the case cannot be sent | `about_global` |
 | "UzSU Global only" chosen, about a person of `globalOnlyAbout`, or about a person without a known Telegram id | UzSU Global | `global` |
 | About a member of the Star Chamber or of a leadership group (`team` of a country) | Star Chamber | `star` |
 | About anybody else | The confidential readers of that person's country and the Star Chamber; for several countries, an unknown one or one without confidential readers, the Star Chamber alone | `confidential`, `star` |
@@ -830,14 +830,17 @@ Feedback goes through Rais (D-111). So far the tables, the routing rules, the se
 Then, always:
 - Nobody reads feedback about themselves. The persons concerned are taken out of the readers, and a group with one of them in it gets nothing: its other members get a private message each.
 - With no reader left, or when the members of a group cannot be read, only UzSU Global reads the case. Usual readers who were missed that way get their cards once the group can be read again, unless the case was already sent under that rule.
-- The readers are worked out anew for every card, update and action, from members at most 60 seconds old. The route is kept for life. Later changes of the settings or of the groups can only narrow the audience of a case, never widen it past its route.
+- The sender is shown the readers and the case goes to nobody else. If somebody not shown would read it at the sending, nothing is stored and the sender is shown the new readers (`readers_changed`). Fewer readers than shown are fine.
+- The readers are worked out anew for every card, update and action, from members at most 60 seconds old. The table applies to a case when it is sent, and its route is kept for life. Later changes of the settings or of the groups can narrow the audience, never bring in a reader whom the route would not give. The current members of its groups read it, and UzSU Global stays the fallback of every route but `about_global`.
+- Two changes would widen a stored case by the table and do not. When a person concerned becomes UzSU Global, only those of `aboutGlobal` stay who are readers under the stored route. When the confidential readers of a country are taken out of the settings, a case about nobody in particular goes to UzSU Global only, not to the Star Chamber.
+- A stored case can lose its last reader that way. The store then answers `no_reader` when asked what the case is owed, which is not the same as nothing owed: whatever is owed waits, and stage 2 logs it and tells the operator.
 - A person who may not read a case gets the same answer as for one that does not exist.
 
 **The settings.** `config/feedback.json`, server-only; `config/feedback.example.json` shows the format. Without the file feedback is off. A wrong file is refused by the name of the field, never with an id. Every chat may be listed once, so a confidential topic is never inside a leadership group. The source of the members must fail when it cannot be sure that nobody is missing.
 
-**Life of a case.** `RECEIVED`, `SEEN`, `IN_PROGRESS`, then `IMPLEMENTED` with a result or `DECLINED` with a reason. Readers move it forward only and may skip steps. The sender may withdraw it while it is open (`WITHDRAWN`) and add up to 10 details on a Berlin day. A closed case stays closed. Readers write public replies and internal notes, at most 800 characters, also after the closing. The sender sees results, reasons and replies, never a note and never who wrote. Of two actions at once one wins.
+**Life of a case.** `RECEIVED`, `SEEN`, `IN_PROGRESS`, then `IMPLEMENTED` with a result or `DECLINED` with a reason. Readers move it forward only and may skip steps. The sender may withdraw it while it is open (`WITHDRAWN`) and add up to 10 details on a Berlin day. A withdrawn case gets no new card; the cards that were sent are brought up to date and say so. A closed case stays closed. Readers write public replies and internal notes, at most 800 characters, also after the closing. The sender sees results, reasons and replies, never a note and never who wrote. Of two actions at once one wins.
 
-**What the database holds to.** An anonymous case has no sender and no time of day. Kind, country, route, persons concerned and sender never change. A copy fits its route: a leadership copy only for an idea or feedback about nobody, private copies only on `global` and `about_global`. A person concerned never has a private copy and never acts on the case. A closed status is final, and one sender row belongs to one case.
+**What the database holds to.** An anonymous case has no sender and no time of day. Kind, country, route, persons concerned and sender never change. A copy fits its route: a leadership copy only for an idea or feedback about nobody, a Star Chamber copy of a confidential case only when it is about somebody, private copies only on `global` and `about_global`. A case about a person without a known Telegram id is on `global`. A person concerned never has a private copy and never acts on the case. A closed status is final, and one sender row belongs to one case.
 
 **Anonymity and its limits.** Anonymous is a setting of the case. The store is given nothing about the sender. The case and what its sender does later carry a date without a time, and the key, 80 random bits, is shown once and kept only as a SHA-256. The daily limit counts in memory under a key that is made new each Berlin day, so a restart starts the count at zero. What this cannot do:
 - Telegram tells the bot who writes. That nothing of it is kept rests on the code, and people with access to the server are trusted.
@@ -850,7 +853,7 @@ Then, always:
 
 **Logs.** Event names, kinds, routes, counts and error codes only. An error of the store carries the code of the database and never its message, which can quote a whole row.
 
-**Storage.** `feedback_cases`, `feedback_senders`, `feedback_subjects` (ids and a country, no name), `feedback_events`, `feedback_copies` and `feedback_notices`.
+**Storage.** `feedback_cases` (with the Telegram ids of the persons concerned, whether one is not known, and their common country; no name), `feedback_senders`, `feedback_events`, `feedback_copies` and `feedback_notices`.
 
 ## Discussion memory
 

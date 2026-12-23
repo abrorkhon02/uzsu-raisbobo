@@ -943,42 +943,44 @@ model MemorySetting {
 // Feedback cases (SPEC "Feedback"). The CHECKs and triggers of the migration hold the rules of the anonymous case, of the
 // readers and of the life cycle. An anonymous case has no sender and no time of day; no table links it to a person.
 model FeedbackCase {
-  id              String    @id @db.Uuid
+  id                String    @id @db.Uuid
   // UZ-XXXX, random.
-  reference       String    @unique @db.VarChar(7)
+  reference         String    @unique @db.VarChar(7)
   // SHA-256 of the key of an anonymous case, which is shown once and stored nowhere.
-  accessKeyHash   String?   @unique @map("access_key_hash") @db.Char(64)
-  anonymous       Boolean
+  accessKeyHash     String?   @unique @map("access_key_hash") @db.Char(64)
+  anonymous         Boolean
   // IDEA, FEEDBACK, PERSON or COMPLIANCE.
-  kind            String    @db.VarChar(10)
+  kind              String    @db.VarChar(10)
   // DE, UK or Global.
-  country         String    @db.VarChar(6)
+  country           String    @db.VarChar(6)
   // team, confidential, star, global or about_global.
-  route           String    @db.VarChar(12)
+  route             String    @db.VarChar(12)
   // The sender chose "UzSU Global only".
-  globalOnly      Boolean   @map("global_only")
-  // How many FeedbackSubject rows the case was created with, and has for life.
-  subjectCount    Int       @map("subject_count") @db.SmallInt
+  globalOnly        Boolean   @map("global_only")
+  // The Telegram ids of the persons the case is about, no name. Nothing marks one of them as the sender.
+  subjectIds        BigInt[]  @map("subject_ids")
+  // It is also about a person whose Telegram id is not known.
+  subjectUnresolved Boolean   @map("subject_unresolved")
+  // The one country of all these persons, as at the sending; null when they are of several or it is not known.
+  subjectCountry    String?   @map("subject_country") @db.VarChar(6)
   // RECEIVED, SEEN, IN_PROGRESS, IMPLEMENTED, DECLINED or WITHDRAWN.
-  status          String    @default("RECEIVED") @db.VarChar(11)
-  body            String    @db.VarChar(1200)
-  submittedOn     DateTime  @map("submitted_on") @db.Date
-  submittedAt     DateTime? @map("submitted_at") @db.Timestamptz(3)
-  closedOn        DateTime? @map("closed_on") @db.Date
+  status            String    @default("RECEIVED") @db.VarChar(11)
+  body              String    @db.VarChar(1200)
+  submittedOn       DateTime  @map("submitted_on") @db.Date
+  submittedAt       DateTime? @map("submitted_at") @db.Timestamptz(3)
+  closedOn          DateTime? @map("closed_on") @db.Date
   // The seq of the newest event.
-  eventSeq        Int       @default(0) @map("event_seq")
+  eventSeq          Int       @default(0) @map("event_seq")
   // Its copies are not all made yet.
-  deliveryPending Boolean   @default(true) @map("delivery_pending")
-  senderId        String?   @unique @map("sender_id") @db.Uuid
+  deliveryPending   Boolean   @default(true) @map("delivery_pending")
+  senderId          String?   @unique @map("sender_id") @db.Uuid
 
-  sender   FeedbackSender?   @relation(fields: [senderId], references: [id], onDelete: Restrict, onUpdate: NoAction)
-  subjects FeedbackSubject[]
-  events   FeedbackEvent[]
-  copies   FeedbackCopy[]
+  sender FeedbackSender? @relation(fields: [senderId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  events FeedbackEvent[]
+  copies FeedbackCopy[]
 
   @@index([route, status])
   @@index([closedOn])
-  @@index([deliveryPending])
   @@map("feedback_cases")
 }
 
@@ -992,20 +994,6 @@ model FeedbackSender {
 
   @@index([telegramId])
   @@map("feedback_senders")
-}
-
-// A person the case is about; never the sender's data, and no name. Without a Telegram id the person was not resolved.
-model FeedbackSubject {
-  id         String       @id @db.Uuid
-  caseId     String       @map("case_id") @db.Uuid
-  telegramId BigInt?      @map("telegram_id")
-  registerId String?      @map("register_id") @db.Uuid
-  // DE, UK or Global, as at the sending.
-  country    String?      @db.VarChar(6)
-  case       FeedbackCase @relation(fields: [caseId], references: [id], onDelete: Cascade, onUpdate: NoAction)
-
-  @@unique([caseId, telegramId])
-  @@map("feedback_subjects")
 }
 
 model FeedbackEvent {
@@ -1030,7 +1018,6 @@ model FeedbackEvent {
   notices FeedbackNotice[]
 
   @@unique([caseId, seq])
-  @@index([pushPending])
   @@map("feedback_events")
 }
 
@@ -1051,8 +1038,6 @@ model FeedbackCopy {
   notices FeedbackNotice[]
 
   @@unique([caseId, kind, chatId])
-  @@index([deliveryPending])
-  @@index([refreshPending])
   @@map("feedback_copies")
 }
 
@@ -1067,6 +1052,5 @@ model FeedbackNotice {
 
   @@unique([copyId, eventId])
   @@index([eventId])
-  @@index([deliveryPending])
   @@map("feedback_notices")
 }

@@ -11,7 +11,9 @@ CREATE TABLE "feedback_cases" (
     "country" VARCHAR(6) NOT NULL,
     "route" VARCHAR(12) NOT NULL,
     "global_only" BOOLEAN NOT NULL,
-    "subject_count" SMALLINT NOT NULL,
+    "subject_ids" BIGINT[] NOT NULL,
+    "subject_unresolved" BOOLEAN NOT NULL,
+    "subject_country" VARCHAR(6),
     "status" VARCHAR(11) NOT NULL DEFAULT 'RECEIVED',
     "body" VARCHAR(1200) NOT NULL,
     "submitted_on" DATE NOT NULL,
@@ -32,17 +34,6 @@ CREATE TABLE "feedback_senders" (
     "display_name" VARCHAR(256) NOT NULL,
 
     CONSTRAINT "feedback_senders_pkey" PRIMARY KEY ("id")
-);
-
--- CreateTable
-CREATE TABLE "feedback_subjects" (
-    "id" UUID NOT NULL,
-    "case_id" UUID NOT NULL,
-    "telegram_id" BIGINT,
-    "register_id" UUID,
-    "country" VARCHAR(6),
-
-    CONSTRAINT "feedback_subjects_pkey" PRIMARY KEY ("id")
 );
 
 -- CreateTable
@@ -103,25 +94,10 @@ CREATE INDEX "feedback_cases_route_status_idx" ON "feedback_cases"("route", "sta
 CREATE INDEX "feedback_cases_closed_on_idx" ON "feedback_cases"("closed_on");
 
 -- CreateIndex
-CREATE INDEX "feedback_cases_delivery_pending_idx" ON "feedback_cases"("delivery_pending");
-
--- CreateIndex
 CREATE INDEX "feedback_senders_telegram_id_idx" ON "feedback_senders"("telegram_id");
 
 -- CreateIndex
-CREATE UNIQUE INDEX "feedback_subjects_case_id_telegram_id_key" ON "feedback_subjects"("case_id", "telegram_id");
-
--- CreateIndex
-CREATE INDEX "feedback_events_push_pending_idx" ON "feedback_events"("push_pending");
-
--- CreateIndex
 CREATE UNIQUE INDEX "feedback_events_case_id_seq_key" ON "feedback_events"("case_id", "seq");
-
--- CreateIndex
-CREATE INDEX "feedback_copies_delivery_pending_idx" ON "feedback_copies"("delivery_pending");
-
--- CreateIndex
-CREATE INDEX "feedback_copies_refresh_pending_idx" ON "feedback_copies"("refresh_pending");
 
 -- CreateIndex
 CREATE UNIQUE INDEX "feedback_copies_case_id_kind_chat_id_key" ON "feedback_copies"("case_id", "kind", "chat_id");
@@ -130,16 +106,10 @@ CREATE UNIQUE INDEX "feedback_copies_case_id_kind_chat_id_key" ON "feedback_copi
 CREATE INDEX "feedback_notices_event_id_idx" ON "feedback_notices"("event_id");
 
 -- CreateIndex
-CREATE INDEX "feedback_notices_delivery_pending_idx" ON "feedback_notices"("delivery_pending");
-
--- CreateIndex
 CREATE UNIQUE INDEX "feedback_notices_copy_id_event_id_key" ON "feedback_notices"("copy_id", "event_id");
 
 -- AddForeignKey
 ALTER TABLE "feedback_cases" ADD CONSTRAINT "feedback_cases_sender_id_fkey" FOREIGN KEY ("sender_id") REFERENCES "feedback_senders"("id") ON DELETE RESTRICT ON UPDATE NO ACTION;
-
--- AddForeignKey
-ALTER TABLE "feedback_subjects" ADD CONSTRAINT "feedback_subjects_case_id_fkey" FOREIGN KEY ("case_id") REFERENCES "feedback_cases"("id") ON DELETE CASCADE ON UPDATE NO ACTION;
 
 -- AddForeignKey
 ALTER TABLE "feedback_events" ADD CONSTRAINT "feedback_events_case_id_fkey" FOREIGN KEY ("case_id") REFERENCES "feedback_cases"("id") ON DELETE CASCADE ON UPDATE NO ACTION;
@@ -165,25 +135,25 @@ ALTER TABLE "feedback_cases" ADD CONSTRAINT "feedback_cases_values_check" CHECK 
     AND "kind" IN ('IDEA', 'FEEDBACK', 'PERSON', 'COMPLIANCE')
     AND "country" IN ('DE', 'UK', 'Global')
     AND "body" <> ''
-    AND "subject_count" >= 0
+    AND 0 < ALL ("subject_ids") AND array_position("subject_ids", NULL) IS NULL
+    AND "subject_country" IN ('DE', 'UK', 'Global') IS NOT FALSE
 );
--- The open leadership topic is for ideas and feedback that concern nobody. "UzSU Global only" is kept.
+-- The open leadership topic is for ideas and feedback that concern nobody. "UzSU Global only" is kept. Nobody can tell
+-- which groups an unresolved person is in, so a case about one stays with UzSU Global.
 ALTER TABLE "feedback_cases" ADD CONSTRAINT "feedback_cases_route_check" CHECK (
-    ("route" = 'team' AND "kind" IN ('IDEA', 'FEEDBACK') AND "country" <> 'Global' AND "subject_count" = 0 AND NOT "global_only")
-    OR ("route" = 'confidential' AND ("kind" IN ('PERSON', 'COMPLIANCE') OR "subject_count" > 0) AND NOT "global_only")
+    ("route" = 'team' AND "kind" IN ('IDEA', 'FEEDBACK') AND "country" <> 'Global' AND "subject_ids" = '{}' AND NOT "global_only")
+    OR ("route" = 'confidential' AND ("kind" IN ('PERSON', 'COMPLIANCE') OR "subject_ids" <> '{}') AND NOT "global_only")
     OR ("route" = 'star' AND NOT "global_only")
     OR "route" = 'global'
-    OR ("route" = 'about_global' AND "subject_count" > 0)
+    OR ("route" = 'about_global' AND "subject_ids" <> '{}')
 );
+ALTER TABLE "feedback_cases" ADD CONSTRAINT "feedback_cases_unresolved_check" CHECK ("route" = 'global' OR NOT "subject_unresolved");
 ALTER TABLE "feedback_cases" ADD CONSTRAINT "feedback_cases_status_check" CHECK (
     ("status" IN ('RECEIVED', 'SEEN', 'IN_PROGRESS') AND "closed_on" IS NULL)
     OR ("status" IN ('IMPLEMENTED', 'DECLINED', 'WITHDRAWN') AND "closed_on" IS NOT NULL)
 );
 
 ALTER TABLE "feedback_senders" ADD CONSTRAINT "feedback_senders_telegram_id_check" CHECK ("telegram_id" > 0);
-ALTER TABLE "feedback_subjects" ADD CONSTRAINT "feedback_subjects_values_check" CHECK (
-    "telegram_id" > 0 IS NOT FALSE AND "country" IN ('DE', 'UK', 'Global') IS NOT FALSE
-);
 
 -- What a reader does names the reader and the time; what the sender does names nobody. Only a named sender is told, and
 -- only of a new status or a reply. A closing carries its result or reason.
@@ -213,8 +183,8 @@ ALTER TABLE "feedback_copies" ADD CONSTRAINT "feedback_copies_message_check" CHE
 -- What decides the readers, and whether there is a sender, is settled at the creation. A closed case stays closed.
 CREATE FUNCTION "feedback_cases_fixed"() RETURNS trigger AS $$
 BEGIN
-    IF (NEW."id", NEW."kind", NEW."country", NEW."route", NEW."global_only", NEW."subject_count", NEW."anonymous", NEW."sender_id")
-        IS DISTINCT FROM (OLD."id", OLD."kind", OLD."country", OLD."route", OLD."global_only", OLD."subject_count", OLD."anonymous", OLD."sender_id") THEN
+    IF (NEW."id", NEW."kind", NEW."country", NEW."route", NEW."global_only", NEW."subject_ids", NEW."subject_unresolved", NEW."subject_country", NEW."anonymous", NEW."sender_id")
+        IS DISTINCT FROM (OLD."id", OLD."kind", OLD."country", OLD."route", OLD."global_only", OLD."subject_ids", OLD."subject_unresolved", OLD."subject_country", OLD."anonymous", OLD."sender_id") THEN
         RAISE EXCEPTION 'a feedback case keeps its kind, country, route, subjects and sender' USING ERRCODE = 'check_violation';
     END IF;
     IF OLD."status" IN ('IMPLEMENTED', 'DECLINED', 'WITHDRAWN')
@@ -227,55 +197,14 @@ $$ LANGUAGE plpgsql;
 CREATE TRIGGER "feedback_cases_fixed" BEFORE UPDATE ON "feedback_cases"
     FOR EACH ROW EXECUTE FUNCTION "feedback_cases_fixed"();
 
--- The subjects of a case are those it was created with: at the commit their number must be the one the case holds, no
--- row changes, and none goes before its case does.
-CREATE FUNCTION "feedback_subjects_complete"() RETURNS trigger AS $$
-DECLARE
-    of_case UUID;
-    expected INTEGER;
-BEGIN
-    IF TG_TABLE_NAME = 'feedback_cases' THEN of_case := NEW."id"; ELSE of_case := NEW."case_id"; END IF;
-    SELECT "subject_count" INTO expected FROM "feedback_cases" WHERE "id" = of_case;
-    IF expected IS NOT NULL AND expected <> (SELECT count(*) FROM "feedback_subjects" WHERE "case_id" = of_case) THEN
-        RAISE EXCEPTION 'a feedback case keeps the subjects it was created with' USING ERRCODE = 'check_violation';
-    END IF;
-    RETURN NULL;
-END;
-$$ LANGUAGE plpgsql;
-CREATE CONSTRAINT TRIGGER "feedback_cases_subjects_complete" AFTER INSERT ON "feedback_cases"
-    DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION "feedback_subjects_complete"();
-CREATE CONSTRAINT TRIGGER "feedback_subjects_complete" AFTER INSERT ON "feedback_subjects"
-    DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION "feedback_subjects_complete"();
-
-CREATE FUNCTION "feedback_subjects_fixed"() RETURNS trigger AS $$
-BEGIN
-    IF TG_OP = 'DELETE' THEN
-        IF EXISTS (SELECT 1 FROM "feedback_cases" WHERE "id" = OLD."case_id") THEN
-            RAISE EXCEPTION 'a feedback case keeps its subjects' USING ERRCODE = 'check_violation';
-        END IF;
-        RETURN OLD;
-    END IF;
-    IF TG_OP = 'UPDATE' THEN
-        RAISE EXCEPTION 'a feedback case keeps its subjects' USING ERRCODE = 'check_violation';
-    END IF;
-    -- Nobody can tell which groups a person without a Telegram id is in.
-    IF NEW."telegram_id" IS NULL
-        AND EXISTS (SELECT 1 FROM "feedback_cases" WHERE "id" = NEW."case_id" AND "route" NOT IN ('global', 'about_global')) THEN
-        RAISE EXCEPTION 'a case about an unresolved person stays with UzSU Global' USING ERRCODE = 'check_violation';
-    END IF;
-    RETURN NEW;
-END;
-$$ LANGUAGE plpgsql;
-CREATE TRIGGER "feedback_subjects_fixed" BEFORE INSERT OR UPDATE OR DELETE ON "feedback_subjects"
-    FOR EACH ROW EXECUTE FUNCTION "feedback_subjects_fixed"();
-
 -- What the sender of an anonymous case does has a date and no time, and an anonymous sender is never written to.
 -- Nobody acts on a case about themselves.
 CREATE FUNCTION "feedback_events_match_case"() RETURNS trigger AS $$
 DECLARE
     is_anonymous BOOLEAN;
+    subjects BIGINT[];
 BEGIN
-    SELECT "anonymous" INTO is_anonymous FROM "feedback_cases" WHERE "id" = NEW."case_id";
+    SELECT "anonymous", "subject_ids" INTO is_anonymous, subjects FROM "feedback_cases" WHERE "id" = NEW."case_id";
     IF is_anonymous IS NULL THEN
         RETURN NEW; -- The foreign key reports a missing case.
     END IF;
@@ -285,7 +214,7 @@ BEGIN
     IF is_anonymous AND NEW."push_pending" THEN
         RAISE EXCEPTION 'an anonymous sender is never written to' USING ERRCODE = 'check_violation';
     END IF;
-    IF EXISTS (SELECT 1 FROM "feedback_subjects" WHERE "case_id" = NEW."case_id" AND "telegram_id" = NEW."actor_id") THEN
+    IF NEW."actor_id" = ANY (subjects) THEN
         RAISE EXCEPTION 'nobody acts on a case about themselves' USING ERRCODE = 'check_violation';
     END IF;
     RETURN NEW;
@@ -294,13 +223,15 @@ $$ LANGUAGE plpgsql;
 CREATE TRIGGER "feedback_events_match_case" BEFORE INSERT OR UPDATE ON "feedback_events"
     FOR EACH ROW EXECUTE FUNCTION "feedback_events_match_case"();
 
--- The copies each route allows: TEAM on team, CONFIDENTIAL on confidential, STAR on confidential and star, PRIVATE on
--- every route, so global and about_global hold private copies only. Never one in the private chat of a subject.
+-- The copies each route allows: TEAM on team, CONFIDENTIAL on confidential, STAR on star and on a confidential case about
+-- somebody, PRIVATE on every route, so global and about_global hold private copies only. Never one in the private chat of
+-- a subject.
 CREATE FUNCTION "feedback_copies_match_case"() RETURNS trigger AS $$
 DECLARE
     case_route VARCHAR;
+    subjects BIGINT[];
 BEGIN
-    SELECT "route" INTO case_route FROM "feedback_cases" WHERE "id" = NEW."case_id";
+    SELECT "route", "subject_ids" INTO case_route, subjects FROM "feedback_cases" WHERE "id" = NEW."case_id";
     IF case_route IS NULL THEN
         RETURN NEW; -- The foreign key reports a missing case.
     END IF;
@@ -308,11 +239,11 @@ BEGIN
         NEW."kind" = 'PRIVATE'
         OR (NEW."kind" = 'TEAM' AND case_route = 'team')
         OR (NEW."kind" = 'CONFIDENTIAL' AND case_route = 'confidential')
-        OR (NEW."kind" = 'STAR' AND case_route IN ('confidential', 'star'))
+        OR (NEW."kind" = 'STAR' AND (case_route = 'star' OR (case_route = 'confidential' AND subjects <> '{}')))
     ) THEN
         RAISE EXCEPTION 'this route has no copy of this kind' USING ERRCODE = 'check_violation';
     END IF;
-    IF EXISTS (SELECT 1 FROM "feedback_subjects" WHERE "case_id" = NEW."case_id" AND "telegram_id" = NEW."chat_id") THEN
+    IF NEW."chat_id" = ANY (subjects) THEN
         RAISE EXCEPTION 'nobody gets a copy of a case about themselves' USING ERRCODE = 'check_violation';
     END IF;
     RETURN NEW;

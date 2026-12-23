@@ -1,5 +1,5 @@
 import type { IsoDate } from '../clock';
-import type { CaseCountry, CaseFacts, CaseKind, GroupKind, Route, Subject } from './routes';
+import type { CaseCountry, CaseFacts, CaseKind, GroupKind, Readers, Route, Subject } from './routes';
 
 /** The most characters of what a sender writes. */
 export const SENDER_TEXT_MAX = 1200;
@@ -81,8 +81,14 @@ export interface ReaderCase extends CaseSummary {
 
 export type TextProblem = 'empty' | 'too_long';
 
-/** `key` is given here once and stored nowhere; a named case has none. */
-export type CreateResult = { state: 'sent'; id: string; reference: string; key: string | null } | { state: 'no_reader' | TextProblem };
+/**
+ * `key` is given here once and stored nowhere; a named case has none. `readers_changed`: somebody would read it whom the
+ * sender was not shown, so nothing is stored; the sender decides again with the readers of `routing`.
+ */
+export type CreateResult =
+  | { state: 'sent'; id: string; reference: string; key: string | null }
+  | { state: 'readers_changed'; routing: Readers }
+  | { state: 'no_reader' | TextProblem };
 
 /** `not_found` is the one answer for a case that does not exist and for one this person may not read. */
 export type ReaderResult<Refusal extends string = never> = { state: 'done'; case: ReaderCase } | { state: 'not_found' | Refusal };
@@ -110,6 +116,9 @@ export interface Delivery {
   notices: { id: string; event: ReaderEvent }[];
 }
 
+/** `no_reader`: nobody may read the case now, so whatever it is owed waits; the operator has to know. */
+export type Deliveries = { state: 'ok'; owed: Delivery[] } | { state: 'no_reader' };
+
 /** What a named sender has not been told yet, oldest first. */
 export interface Push {
   telegramId: number;
@@ -122,8 +131,11 @@ export interface Push {
  * reads or changes the case; a person the case is about is never one of them.
  */
 export interface CaseStore {
-  /** `sender` is null for an anonymous case: then nothing about the sender reaches the store. */
-  create(draft: NewCase, sender: Sender | null): Promise<CreateResult>;
+  /**
+   * `sender` is null for an anonymous case: then nothing about the sender reaches the store. `shown` are the Telegram ids
+   * of the readers the sender was shown; the case goes to nobody else.
+   */
+  create(draft: NewCase, sender: Sender | null, shown: readonly number[]): Promise<CreateResult>;
 
   /** The case as its sender sees it. */
   ofSender(proof: SenderProof): Promise<SenderResult>;
@@ -144,8 +156,11 @@ export interface CaseStore {
 
   /** The cases that owe a card, a refresh or a notice. */
   casesToDeliver(): Promise<string[]>;
-  /** Makes the copies the readers of this moment need, and gives what is owed to those who may still have it. */
-  deliveriesOf(caseId: string): Promise<Delivery[]>;
+  /**
+   * Makes the copies the readers of this moment need, and gives what is owed to those who may still have it. A withdrawn
+   * case gets no new card; those that were sent are still brought up to date.
+   */
+  deliveriesOf(caseId: string): Promise<Deliveries>;
   /** The card was sent, or brought up to date, with the case as it was at `seq`. */
   delivered(copyId: string, messageId: number, seq: number): Promise<void>;
   noticeDelivered(noticeId: string): Promise<void>;
