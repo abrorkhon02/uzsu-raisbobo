@@ -765,6 +765,47 @@ question asked in Telegram, a reload) the card makes way for the answer. The lin
 the send fails, the chat is removed, the server says the turn has ended, or two minutes pass
 without news.
 
+## Memory notes
+
+Rais keeps short notes of lasting things a person says about themselves, how they work or what they prefer. The notes belong to that person alone, are the same in Telegram and in the app, and are used only in their own private chat with Rais. They are never used in a group and never shown to anyone else.
+
+**What a note is.** One line of plain text, at most 160 characters, at most 50 notes per person. A link, an e-mail address, a phone number, a password or a key is refused in code. The prompt forbids health, money, passwords, private matters of other people, and the person's name, city, position and e-mail, which the register holds. UzSU sources win over a note.
+
+**When one is made.** Through `remember` (with `replaces` for a note that no longer holds) and `forget_notes`, at most three notes in one turn. Both are refused in code outside the person's private chat, in a thread, in a follow-up on an answer page, with memory off, and in a turn that holds a file, a web search, a mail, a summary, a message found by a chat search that the person did not write, a forward, or a reply to words of somebody else. Forgetting everything needs the person's own words for it. A thread is asked with the notes and cannot change them.
+
+**What the person sees.** The answer ends with "Remembered", "Updated memory" or "Forgot" and the note, with a curved arrow that takes the change back within ten minutes for a forgotten note, and otherwise as long as the note is as that change left it. More than three forgotten notes are one line with one arrow. In Telegram the lines stand at the end of the last message, or in a message of their own when they do not fit, and are not part of the stored answer. An arrow counts for the person in their private chat only.
+
+**Chats and notes.** Deleting a chat hides the notes that came from it, and undoing the deletion shows them again. When the deleted chat is purged its notes go too. A chat purged for its age leaves its notes, without a source.
+
+**Off and clear.** With memory off nothing is used or noted, while the notes can still be read, edited and deleted. "Delete all" removes every note and has no undo.
+
+**Storage.** `memory_notes`, `memory_changes` and `memory_settings`. The text of a forgotten note is cleared once it can no longer be brought back. Logs hold ids and counts only.
+
+**Calls of the app.** Each is `POST /api/chat/<action>` and acts for the person of the verified `initData`, at most 60 changes in ten minutes.
+
+| Call | Request | Success (200) |
+|---|---|---|
+| `notes` | `{}` | `{enabled, notes:[{id,text,at,version,source?:{conversation,title}}]}` |
+| `noteedit` | `{id,version,text}` | `{state:'saved',note}` or `{state:'changed'}` |
+| `notedelete` | `{id}` | `{state:'deleted'}` |
+| `noterestore` | `{id}` | `{state:'restored',note}` or `{state:'full'}` |
+| `notesclear` | `{}` | `{state:'cleared'}` |
+| `noteswitch` | `{enabled}` | `{enabled}` |
+| `noteundo` | `{change}` | `{state:'undone',verb,text}` or `{state:'full'}` |
+| `noteundo` | `{changes:[…]}` | `{state:'undone',verb:'forgot',count}` or `{state:'full'}` |
+
+**Refusals**
+- 403 `{state:'not_available'}`: a foreign, unknown, malformed or no longer undoable id, no access, or a bad sign-in.
+- 422 `{state:'note_refused',reason}`: `reason` is `empty`, `long`, `link`, `email`, `phone` or `secret`.
+- 400 `{state:'bad_request'}`: wrong type of `version`, `text` or `enabled`.
+- 429 `{state:'rate_limited',notice:'limit'}`: over the per-person limit. The per-address limit answers without `notice`.
+- 503 `{state:'busy'}`: access could not be checked.
+
+**`memory` on a message**
+- Shape: `[{change,verb,text,undoable}]`. More than three forgotten: `{verb:'forgot',count,changes:[…]}`.
+- It sits on `answer` in `send` and on the row in `history`, which is also the call that opens a chat.
+- If `send` has `answer: null`, it is at the top level of the body.
+
 ## Discussion memory
 
 RaisBobo keeps the chat messages it receives and the answers it sends, word for
