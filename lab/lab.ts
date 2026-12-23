@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { allowedUpdates, createApp } from '../src/app';
+import { STRONG_MODEL } from '../src/config';
 import { createBriefBuilder } from '../src/brief/build';
 import { CHAT_REMINDER_TICK_MS, runChatReminderTick } from '../src/chatReminders';
 import { systemClock } from '../src/clock';
@@ -134,6 +135,8 @@ export async function startLab(settings: LabSettings, logger: Logger, parts: Lab
     knowledgeIndex,
     notionSources,
     model,
+    // The execs of the real bot are answered by this one; everybody else gets the cheap one in both.
+    defaultModel: STRONG_MODEL,
     linear,
     code: { source: labCode(now), repos: [...LAB_REPOS] },
     brief,
