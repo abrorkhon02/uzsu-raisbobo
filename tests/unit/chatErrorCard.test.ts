@@ -48,11 +48,12 @@ describe('a turn that did not work', () => {
     server.confirm = () => ok({ cards: [{ id: 'OPS-1', state: 'partly' }] });
     await page.tap('Do it');
     await settled();
-    const before = page.kard().querySelector('.phead') !== null;
+    const line = () => page.kard().querySelector('.line .sum')?.textContent ?? null;
+    const before = line();
 
     await tryAgain(page);
 
-    expect([before, page.kard().querySelector('.phead') !== null]).toEqual([false, true]);
+    expect([before, line()]).toEqual([null, 'Partly done in Linear']);
   });
 
   it('only reads as not sent after a busy server', async () => {

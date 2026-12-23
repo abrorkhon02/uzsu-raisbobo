@@ -21,7 +21,7 @@ import { announcer, backSteps, pageHold } from './layers.js?v=042c171b2880';
 import { DELETE_FAILED, navigation } from './menu.js?v=9544c0d209c5';
 import { asksElsewhere, byAge, mergeRows, placeUnsent, printed, watchChanges } from './sync.js?v=05c13ad01a39';
 import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=e9b96cde351c';
-import { answeredCards, cardsBusy, cardsView, changeCards, deckSpots, nextDecks, pressable, readCards, seenCards, underChange } from './cards.js?v=39985a7d069a';
+import { answeredCards, cardsBusy, cardsView, changeCards, deckSpots, nextDecks, pressable, readCards, seenCards, underChange } from './cards.js?v=32eaf02ff2eb';
 import { nextRun, planOf, QUIET_MS, showsRun, workView } from './work.js?v=d27ccd69eb75';
 import { joinWaiting, keepWaiting, keptWaiting, waitingRow } from './waiting.js?v=d443ebb606a5';
 
@@ -2671,22 +2671,21 @@ function boot() {
   /**
    * The jump button shows once the newest message is more than a screen below, and takes over from the arrow beside the
    * question. With an answer kept in view it shows for anything below: the message that went by itself is there.
+   * It never lies over a control of an action card: the rows of a long list run under its whole column, so it leaves.
    */
   const syncLatest = () => {
-    const far = follow === null && motion.height() - msgs.scrollTop - msgs.clientHeight > (keptStart === null ? msgs.clientHeight : 2);
+    const below = follow === null && motion.height() - msgs.scrollTop - msgs.clientHeight > (keptStart === null ? msgs.clientHeight : 2);
+    const far = below && !overCard();
     latest.classList.toggle('on', far);
     latest.classList.toggle('unread', far && unread);
-    // The buttons of a long list stand at the view's end, where the jump button rests: it steps up over them.
-    const floor = far ? msgs.getBoundingClientRect().bottom : 0;
-    latest.classList.toggle(
-      'high',
-      far &&
-        [...msgs.querySelectorAll('.bfoot')].some((foot) => {
-          const box = foot.getBoundingClientRect();
-          return foot.firstChild !== null && box.top < floor - 16 && box.bottom > floor - 60;
-        }),
-    );
     msgs.classList.toggle('far', far);
+  };
+  const overCard = () => {
+    const spot = latest.getBoundingClientRect();
+    return [...msgs.querySelectorAll('.kard button, .kard input, .kard a')].some((node) => {
+      const box = node.getBoundingClientRect();
+      return box.top < spot.bottom && box.bottom > spot.top && box.left < spot.right && box.right > spot.left;
+    });
   };
   /** The cards of each conversation, kept while the page shows another one. */
   const cards = new WeakMap();

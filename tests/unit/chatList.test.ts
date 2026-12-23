@@ -1047,17 +1047,18 @@ describe('a card between the messages', () => {
   });
 
   it.each([
-    ['steps up over the buttons of a list that stand at the end of the view', 220, true],
-    ['rests in its place once the buttons of a list are clear of it', 120, false],
-  ])('the jump button %s', async (_name, top, high) => {
+    ['is not shown while a control of a card lies under it', { top: 620, bottom: 664, left: 330, right: 374 }, false],
+    ['is shown once the controls of the card end above it', { top: 535, bottom: 579, left: 330, right: 374 }, true],
+    ['is shown beside a control of a card that ends left of it', { top: 620, bottom: 664, left: 40, right: 329 }, true],
+  ])('the jump button %s', async (_name, control, shown) => {
     const { page, msgs } = await open([...EIGHT, { ...a(9, 'A card'), card: true }], { cards: [BATCH] });
-    const at = (node: FakeElement, from: number, to: number) => Object.assign(node, { getBoundingClientRect: () => ({ top: from, bottom: to, left: 0, right: 0, width: 0, height: to - from }) });
-    at(msgs, 0, VIEW);
-    at(page.find('.bfoot', msgs), top, top + 76);
+    const at = (node: FakeElement, box: { top: number; bottom: number; left: number; right: number }) => Object.assign(node, { getBoundingClientRect: () => ({ ...box, width: box.right - box.left, height: box.bottom - box.top }) });
+    at(page.find('.latest'), { top: 600, bottom: 644, left: 330, right: 374 });
+    at(page.find('.kard [aria-label="Leave out: Hall"]', msgs), control);
 
     scrollTo(page, 0);
 
-    expect([page.find('.latest').classList.contains('on'), page.find('.latest').classList.contains('high')]).toEqual([true, high]);
+    expect(page.find('.latest').classList.contains('on')).toBe(shown);
   });
 
   it('leaves the chat on screen where it is when a card answered in another chat gives way', async () => {

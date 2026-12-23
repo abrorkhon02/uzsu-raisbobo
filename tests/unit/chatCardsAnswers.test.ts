@@ -61,7 +61,7 @@ describe('what a press of a card can answer', () => {
 
     expect(page.calls()).toEqual([{ own: 'OPS-1' }, { own: 'OPS-1' }]);
     await settled();
-    expect(page.kard().querySelector('.line .sum')!.textContent).toBe('Create OPS-1');
+    expect(page.kard().querySelector('.line .sum')!.textContent).toBe('1 task created in Linear');
   });
 
   it.each([

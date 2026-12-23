@@ -260,7 +260,7 @@ describe('chat motion: thinking', () => {
 
     const above = answerOf(env, 21).previousElementSibling as FakeElement;
     const head = above.querySelector('.phead') as FakeElement;
-    expect(above.getAttribute('class')).toBe('turn');
+    expect(above.getAttribute('class')).toBe('turn quietline');
     expect(head.querySelector('.sum')?.textContent).toBe('3 steps');
     expect(head.getAttribute('aria-label')).toBe('3 steps, 1 failed');
     expect(head.getAttribute('aria-expanded')).toBe('false');

@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { cardsNamed, checked, fakeClock, oneByOne, open, settled, world } from '../helpers/cardWorld';
+import { cardsNamed, checked, fakeClock, oneByOne, settled, world, type CardPage } from '../helpers/cardWorld';
 
 fakeClock();
 
 /** The word and the line under it on the first card, and its buttons. */
-const first = (page: Awaited<ReturnType<typeof open>>): unknown[] => {
+const first = (page: CardPage): unknown[] => {
   const slide = page.slides()[0]!;
   return [slide.querySelector('.outcome b')?.textContent, slide.querySelector('.outcome small')?.textContent, slide.querySelectorAll('button').map((node) => node.textContent)];
 };

@@ -269,7 +269,7 @@ export function doneLine(items) {
 export const tallyOf = (items) =>
   TALLY.map((state) => [state, items.filter((item) => item.state === state).length])
     .filter(([, count]) => count > 0)
-    .map(([state, count]) => `${count} ${state === 'changed' ? 'changed' : WORDS[state]}`)
+    .map(([state, count]) => `${count} ${WORDS[state]}`)
     .join(', ');
 
 const markOf = (state) => {
@@ -289,7 +289,6 @@ export function cardsView({ doc, reduced, say, inPlace, moved, act }) {
   const tools = kit(doc, reduced);
   const { make, words, icon, chev, star, fade, reshape, unfold } = tools;
   const { detail, field } = itemNodes(tools);
-  let msgsNode = null;
 
   const svg = (name, size = '16', width = '2.4', cls = name) => icon(name, cls, size, width);
   const button = (cls, key, attrs, ...children) => make('button', { type: 'button', class: cls, 'data-key': key, ...attrs }, ...children);
@@ -667,7 +666,7 @@ export function cardsView({ doc, reduced, say, inPlace, moved, act }) {
     const [first] = items;
     const { text } = doneLine(items);
     // The end of the one card on screen was just read out with its title: the line only repeats it.
-    const read = items.length === 1 && !TOLD.has(first.state) && record.told === `${first.title}, ${WORDS[first.state]}`;
+    const read = record.told === tallyOf(items) || (items.length === 1 && !TOLD.has(first.state) && record.told === `${first.title}, ${WORDS[first.state]}`);
     if (!read && text !== record.told) say(text);
     record.told = null;
   };
@@ -717,7 +716,8 @@ export function cardsView({ doc, reduced, say, inPlace, moved, act }) {
       record.run = null;
       record.ran = true;
       record.current = null;
-      sayEnd(record, tallyOf(deck.items));
+      // A run that closes the deck is read out as its closing line, which says it once.
+      sayEnd(record, closedDeck(deck) ? doneLine(deck.items).text : tallyOf(deck.items));
       settle(record, 900, record.card.contains(doc.activeElement));
     } else if (!ran && ended.length > 0) {
       const item = ended.at(-1);
@@ -844,8 +844,13 @@ export function cardsView({ doc, reduced, say, inPlace, moved, act }) {
       if (had && target.disabled) (has('next') ? record.prev : record.next).focus();
     } else if (has('bring')) act.leave(item.id);
     else if (has('again1')) act.press([item.id], item.doAll && stepped(item) ? 'cards' : 'own');
-    else if (has('yes')) stepped(item) ? mark(record, entry, 'go') : act.press([item.id], 'own');
-    else if (has('no')) stepped(item) ? mark(record, entry, 'out') : skip(record, [item.id]);
+    else if (has('yes')) {
+      if (stepped(item)) mark(record, entry, 'go');
+      else act.press([item.id], 'own');
+    } else if (has('no')) {
+      if (stepped(item)) mark(record, entry, 'out');
+      else skip(record, [item.id]);
+    }
   };
   /** A row opens in place, one at a time; one that ended some other way opens its reason, and counts as seen once shut again. */
   const open = (record, target) => {
@@ -938,7 +943,6 @@ export function cardsView({ doc, reduced, say, inPlace, moved, act }) {
   return {
     /** Fills the row the list `msgs` holds for each deck. `focused` had the focus before the list was drawn again. */
     paint(msgs, decks, focused = null) {
-      msgsNode = msgs;
       const keys = new Set(decks.map((deck) => deck.key));
       for (const [key, record] of records) {
         if (keys.has(key)) continue;

@@ -40,8 +40,16 @@ export interface Item {
   facts: { label: string; value: string; before?: string }[];
 }
 export const item = (title: string, extra: Partial<Item> = {}): Item => ({ what: 'New task in Linear', title, facts: [{ label: 'Team', value: 'Operations' }], ...extra });
+/** What became of one action of an ended card. */
+export interface Outcome {
+  what: string;
+  title: string;
+  state: string;
+  url?: string;
+  sentence?: string;
+}
 /** A card that ended, as the server tells it for a while. */
-type Listed = Card | (Pick<Card, 'id' | 'messageId' | 'kind'> & { state: string; replaced?: true });
+type Listed = Card | (Pick<Card, 'id' | 'messageId' | 'kind'> & { state: string; replaced?: true; results?: Outcome[] });
 export const card = (name: string, messageId: number, extra: Partial<Card> = {}): Card => ({ id: name, messageId, kind: 'create_issue', title: `Create ${name}`, lines: ['Operations'], state: 'waiting', doAll: true, items: [item(extra.title ?? `Create ${name}`)], ...extra });
 
 /** One question, one answer and the card rows 3, 4, ... of its cards. */
@@ -91,7 +99,7 @@ export function world(cards: Card[] = [], rows: Row[] = turn(cards)) {
       server.mark += 1;
     },
     /** A card ends in Telegram or by a press: the list says how, and nothing else of it. */
-    end(id: string, state: string, extra: { replaced?: true } = {}): void {
+    end(id: string, state: string, extra: { replaced?: true; results?: Outcome[] } = {}): void {
       server.cards.main = server.cards.main!.map((item) => (item.id === id ? { id, messageId: item.messageId, kind: item.kind, state, ...extra } : item));
       server.changed();
     },

@@ -10,7 +10,7 @@ const four = () => [card('OPS-1', 3), card('OPS-2', 4), card('OPS-3', 5), card('
 
 const rows = (page: CardPage): [string, string][] => page.kard().querySelectorAll('.rows li').map((li) => [li.querySelector('.rt')!.textContent, li.getAttribute('data-st')!]);
 const foot = (page: CardPage): string[] => page.kard().querySelectorAll('.bfoot button').map((node) => node.textContent);
-const closedLine = (page: CardPage): string => page.kard().querySelector('.phead .sum')!.textContent;
+const closedLine = (page: CardPage): string => page.kard().querySelector('.line .sum')!.textContent;
 
 async function listOf(cards = four()) {
   const server = world(cards);
@@ -135,7 +135,7 @@ describe('two or more actions of a turn', () => {
     await settled();
 
     expect(page.calls()).toEqual([{ cards: ['OPS-1', 'OPS-2', 'OPS-3', 'OPS-4'] }, { own: 'poll' }, { own: 'pin' }]);
-    expect(closedLine(page)).toBe('6 done');
+    expect(closedLine(page)).toBe('6 actions done');
   });
 
   it('go back from the first card that asks first to the list', async () => {
@@ -163,6 +163,6 @@ describe('two or more actions of a turn', () => {
     await page.tap('Do it');
     await settled();
 
-    expect(closedLine(page)).toBe('5 done, 1 changed');
+    expect(closedLine(page)).toBe('5 actions done, 1 changed meanwhile');
   });
 });
