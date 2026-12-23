@@ -12,8 +12,13 @@ import type { ContextLine } from './lines';
 // The running summary of a private conversation: what of it stood before the start of the history. `planStep` decides what
 // one step takes in and whom the result is for; `ConversationSummaries` claims, has it written, stores and logs.
 
-/** Writes the running summary anew from the one so far and the messages after it, oldest first; null when it can not. Never rejects. */
-export type SummaryWriter = (earlier: string | null, messages: readonly ContextLine[]) => Promise<string | null>;
+/** What the writer gave: null when it could not write, and whether its model call was sent at all. */
+export interface WrittenSummary {
+  text: string | null;
+  sent: boolean;
+}
+/** Writes the running summary anew from the one so far and the messages after it, oldest first. Never rejects. */
+export type SummaryWriter = (earlier: string | null, messages: readonly ContextLine[]) => Promise<WrittenSummary>;
 
 /** Whether the summary covers everything before the start of the history. */
 export const reachesStart = (summary: ConversationSummary | null, start: ChatRowCursor | null): boolean => start === null || (summary !== null && !isBefore(summary.to, start));
@@ -65,7 +70,7 @@ export function planStep(earlier: ConversationSummary | null, found: readonly Ch
 
 /** The rows of a conversation as one lookup of the reader's access allows them. */
 export interface RowReader {
-  /** The highest rank of the bot's rows among them. */
+  /** The highest rank this reader may read. */
   rank: AnswerRank;
   /** The rows dated `since` or later. */
   rows: (since: Date, limit: number) => Promise<ChatContextRow[]>;
@@ -83,7 +88,7 @@ export interface ConversationSummariesOptions {
 const conversationOf = (key: WindowKey): string => `${key.chatId}:${key.conversationId}`;
 
 export class ConversationSummaries {
-  /** When the writer last failed, by conversation; for SUMMARY_RETRY_MS after it the conversation is not tried again. */
+  /** When a call of the writer that was sent last gave nothing, by conversation; for SUMMARY_RETRY_MS after it the conversation is not tried again. */
   private readonly failures = new Map<string, number>();
 
   constructor(private readonly options: ConversationSummariesOptions) {}
@@ -103,10 +108,10 @@ export class ConversationSummaries {
    * One step of the running summary: takes in the messages between its end and the stored start of the history, at most
    * SUMMARY_STEP_CHARS of them, and stores it. A stored summary this reader may not have, or that left out rows they may
    * read, is thrown away first and made again from the oldest message. The rows are read as for the history, after the
-   * claim, so what is forgotten meanwhile ends it. Null when it was not written: another question is writing it, the writer
-   * failed now or within SUMMARY_RETRY_MS, or a message it covers was forgotten. Never rejects.
+   * claim, so what is forgotten meanwhile ends it. Not written when another question is writing it, the writer fails now or
+   * failed within SUMMARY_RETRY_MS, or a message it covers was forgotten. Never rejects.
    */
-  async fill(key: WindowKey, write: SummaryWriter): Promise<ConversationSummary | null> {
+  async fill(key: WindowKey, write: SummaryWriter): Promise<void> {
     const { store, clock, logger } = this.options;
     const { chatId, conversationId } = key;
     let claim: SummaryClaim | null = null;
@@ -114,15 +119,15 @@ export class ConversationSummaries {
     let stored = false;
     let taken = 0;
     try {
-      if (this.heldBack(key)) return null;
+      if (this.heldBack(key)) return;
       // One lookup decides whom the summary is for and which rows go in.
       const reader = await this.options.reader(key);
-      if (reader === null) return null;
+      if (reader === null) return;
       const view = reader.rank;
       const before = await store.conversationSummary(chatId, conversationId);
       const at = clock();
       claim = await store.claimSummary(chatId, conversationId, { at, staleBefore: new Date(at.getTime() - SUMMARY_CLAIM_MS), discard: before !== null && summaryFor(before, view) === null });
-      if (claim === null) return null;
+      if (claim === null) return;
       const { start } = claim;
       const earlier = summaryFor(claim.summary, view);
       if (earlier !== null && reachesStart(earlier, start)) {
@@ -130,27 +135,26 @@ export class ConversationSummaries {
       } else {
         const { rows, ...result } = planStep(earlier, await reader.rows(earlier?.to.date ?? new Date(0), SUMMARY_STEP_ROWS), start, view);
         taken = rows.length;
-        const text = await this.written(earlier?.text ?? null, rows, write);
-        if (rows.length > 0 && text === null) this.holdBack(key);
-        else next = { ...result, text, rank: text === null ? 'member' : result.rank };
+        const { text, sent } = await this.written(earlier?.text ?? null, rows, write);
+        if (sent && text === null) this.holdBack(key);
+        if (rows.length === 0 || text !== null) next = { ...result, text, rank: text === null ? 'member' : result.rank };
       }
     } catch (error) {
       logError(logger, error, 'conversation_summary_not_filled');
       next = null;
     }
-    if (claim === null) return null;
+    if (claim === null) return;
     try {
       stored = await store.settleSummary(chatId, conversationId, claim.epoch, next);
     } catch (error) {
       logError(logger, error, 'conversation_summary_not_stored');
     }
     logger.info({ event: 'conversation_summary', rows: taken, outcome: next === null ? 'failed' : stored ? 'stored' : 'overtaken' }, 'conversation summary step ended');
-    return stored ? next : null;
   }
 
   /** The text of the summary with these rows added, the one so far when there are none. */
-  private written(earlier: string | null, rows: readonly ChatContextRow[], write: SummaryWriter): Promise<string | null> {
-    if (rows.length === 0) return Promise.resolve(earlier);
+  private written(earlier: string | null, rows: readonly ChatContextRow[], write: SummaryWriter): Promise<WrittenSummary> {
+    if (rows.length === 0) return Promise.resolve({ text: earlier, sent: false });
     return write(earlier, rows.map((row) => this.options.toLine({ ...row, text: truncate(row.text, SUMMARY_STEP_CHARS) })));
   }
 

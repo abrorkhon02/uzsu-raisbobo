@@ -843,15 +843,16 @@ it. The opening line and every block of the person end with a line break, so tha
   when it does not reach the start of the history, from the summary so far and the messages after it, by `claude-haiku-5-5`
   asked for at most 350 words, one fact a line, the newest and the decided ones first, with at most 1,500 output tokens and
   160,000 characters or 1,000 rows a step, more than one ordinary move leaves out. A text cut off at the token limit is used up to its last
-  whole line or sentence.
+  whole line, or to its last whole sentence when it has no line break.
 - The question waits at most 8 seconds for the step and the brief together, beside the other lookups. The brief, of the messages the
-  stored summary leaves out, starts when the step has taken 3 seconds, or at once when it failed before that or ended short of the start.
+  stored summary leaves out, starts when the step has taken 4.5 seconds, or at once when it failed before that or ended short of the start.
   Whichever is ready first ends the wait: a finished summary that reaches the start goes out without the brief, and a brief that is ready
   before the step goes out with the summary stored so far, if there is one. The step then goes on, up to 25 seconds, and is stored
-  for the next question. With neither, one line tells the model that earlier messages are not shown. Without a new summary the stored
-  one is read again before it is used, so one forgotten meanwhile does not go out.
-- A step that failed, was refused, came back empty or was cut off before its first whole line or sentence is not tried again for this
-  conversation for 10 minutes, held in the process; the brief stands in. Both calls pass the budget check and are recorded as usage, a
+  for the next question. With neither, one line tells the model that earlier messages are not shown. The summary that goes out is
+  always the stored one as this reader may have it, read again after the step and after the brief, so one forgotten meanwhile does not
+  go out; the same line then tells of messages the brief does not cover. A brief nobody waits for any more is not sent.
+- A step whose call was sent and failed, was refused, came back empty or was cut off before its first whole line or sentence is not tried again for this
+  conversation for 10 minutes, held in the process; the brief stands in. One the budget check kept from being sent is tried with the next question. Both calls pass the budget check and are recorded as usage, a
   brief nobody waited for included, and neither is made for a person at the hourly limit.
 - One call writes the summary of a conversation at a time: it holds a claim, which ends by itself after 60 seconds. A thread has none, nor has a group.
 - The summary carries the highest rank of its rows and the rank of the reader it was written for. A reader below the first does not get

@@ -1103,44 +1103,47 @@ export class Assistant {
   /**
    * What is told of a private conversation before its history: the running summary, brought up to the start when it does not
    * reach it, and a brief of the older messages the summary does not cover. The brief is started once the step has taken
-   * BRIEF_BESIDE_MS, or at once when it gave nothing, and is stopped when a summary that reaches the start is there first. The
-   * turn waits BRIEF_TIMEOUT_MS for both together; a step that takes longer is stored for the next question. Without a new
-   * summary the stored one is read again, since a message it covers may have been forgotten meanwhile. Earlier messages in
-   * neither are told as a gap.
+   * BRIEF_BESIDE_MS, or at once when it gave nothing or ended short of the start. The turn waits BRIEF_TIMEOUT_MS for both
+   * together; a step that takes longer is stored for the next question, a brief nobody waits for any more is stopped. The
+   * summary is always the stored one as this reader may have it, read again after every wait, since a message it covers may
+   * have been forgotten meanwhile. Earlier messages in neither are told as a gap.
    */
   private async earlierPart(turn: Turn, key: WindowKey, { older, start, summary: stored, rank }: ConversationHistory): Promise<EarlierPart> {
     const { memory, clock, briefTimeoutMs = BRIEF_TIMEOUT_MS } = this.options;
     const startedAt = clock().getTime();
     const beyond = (summary: ConversationSummary | null): readonly ContextLine[] => (summary === null ? older : older.filter((line) => !isBefore(line, summary.to)));
     const stop = new AbortController();
-    const briefOn = (lines: readonly ContextLine[]): { lines: readonly ContextLine[]; text: Promise<string | null> } => {
-      const timeoutMs = briefTimeoutMs - (clock().getTime() - startedAt);
-      return { lines, text: lines.length === 0 || timeoutMs <= 0 ? Promise.resolve(null) : this.briefOf(turn, key, lines, { timeoutMs, stop: stop.signal }) };
-    };
     const timers: ReturnType<typeof setTimeout>[] = [];
     const after = (ms: number): Promise<null> => new Promise((resolve) => timers.push(setTimeout(() => resolve(null), ms)));
     const end = after(briefTimeoutMs);
+    // One brief a turn, of the lines it is first asked for.
+    let started: Promise<{ text: string; rows: number } | null> | undefined;
+    const briefOn = (lines: readonly ContextLine[]): NonNullable<typeof started> => {
+      const write = async (): Promise<{ text: string; rows: number } | null> => {
+        const timeoutMs = briefTimeoutMs - (clock().getTime() - startedAt);
+        const text = lines.length === 0 || timeoutMs <= 0 ? null : await this.briefOf(turn, key, lines, { timeoutMs, stop: stop.signal });
+        return text === null ? null : { text, rows: lines.length };
+      };
+      return (started ??= write());
+    };
     try {
       let summary = stored;
-      let beside: ReturnType<typeof briefOn> | undefined;
+      let brief: Awaited<ReturnType<typeof briefOn>> = null;
       if (!reachesStart(stored, start) && this.limiter.hasRoom(turn.userId, startedAt)) {
         const step = memory.summaries.fill(key, (earlier, messages) => this.brief.condense(earlier, transcript(messages, markedAsker(key)), { pool: turn.pool, userId: turn.userId }));
-        const slow = await Promise.race([step.then(() => false), after(BRIEF_BESIDE_MS).then(() => true), end.then(() => false)]);
-        if (slow) beside = briefOn(beyond(stored));
-        // A brief that is there first ends the wait for the step; one that failed does not.
-        const written = await Promise.race([step, end, ...(beside === undefined ? [] : [beside.text.then((text) => (text === null ? end : null))])]);
-        summary = written ?? (await memory.summaries.stored(key, rank));
+        // Only a wait: a brief that is there first ends it, one that failed does not.
+        await Promise.race([step, end, after(BRIEF_BESIDE_MS).then(async () => (await briefOn(beyond(stored))) ?? end)]);
+        summary = await memory.summaries.stored(key, rank);
       }
-      const uncovered = beyond(summary);
-      if (uncovered.length === 0) {
-        stop.abort();
-        return { summary: summary?.text ?? null, brief: null, older, gap: !reachesStart(summary, start) };
+      if (beyond(summary).length > 0) {
+        brief = await Promise.race([briefOn(beyond(summary)), end]);
+        summary = await memory.summaries.stored(key, rank);
       }
-      beside ??= briefOn(uncovered);
-      const brief = await Promise.race([beside.text, end]);
       // A summary forgotten after the brief began leaves messages that neither tells of.
-      return { summary: summary?.text ?? null, brief, older, gap: brief === null || uncovered.length > beside.lines.length };
+      const uncovered = beyond(summary).length;
+      return { summary: summary?.text ?? null, brief: brief?.text ?? null, older, gap: uncovered === 0 ? !reachesStart(summary, start) : uncovered > (brief?.rows ?? 0) };
     } finally {
+      stop.abort();
       timers.forEach(clearTimeout);
     }
   }

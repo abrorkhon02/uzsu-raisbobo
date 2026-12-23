@@ -45,7 +45,7 @@ export const SUMMARY_STEP_CHARS = 160_000;
 export const SUMMARY_STEP_ROWS = 1000;
 /** After this long the claim of a summary whose writer never came back, as in a restart, is free again. */
 export const SUMMARY_CLAIM_MS = 60 * 1000;
-/** How long a conversation is left alone after a step whose summary could not be written; the brief stands in. */
+/** How long a conversation is left alone after a step whose call was sent and gave no summary; the brief stands in. */
 export const SUMMARY_RETRY_MS = 10 * 60 * 1000;
 
 /** The sender name stored with the bot's own rows. */

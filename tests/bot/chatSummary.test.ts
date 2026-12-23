@@ -131,7 +131,7 @@ describe('the running summary of a private conversation', () => {
     ['is empty', text('')],
     ['is cut off before its first whole line or sentence', cutOff('Friday was settl')],
   ])('that %s gives way to the brief at once, and the next question does not try it again', async (_, step) => {
-    // No time passes: a brief that waited for the step's three seconds would never begin.
+    // No time passes: a brief that waited for the step's 4.5 seconds would never begin.
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     const h = await quietChat();
     h.model.script(step, text('the brief'), text('One.'), text('the second brief'), text('Two.'));
@@ -158,7 +158,8 @@ describe('the running summary of a private conversation', () => {
 
   it.each([
     ['line', 'Friday 14:00 was settled.\nThe room is bo'],
-    ['sentence', 'Friday 14:00 was settled. The hall is free from 3. May on, and th'],
+    ['line, not to a sentence of the cut one', 'Friday 14:00 was settled.\nThe room is booked. The hall is fr'],
+    ['sentence without a line break', 'Friday 14:00 was settled. The hall is free from 3. May on, and th'],
   ])('that is cut off at the token limit is used up to its last whole %s', async (_, words) => {
     const h = await quietChat();
     h.model.script(cutOff(words), text('One.'));
@@ -175,14 +176,14 @@ describe('the running summary of a private conversation', () => {
     expect(texts(answering(h)[0]!)).toContain(EARLIER_GAP);
   });
 
-  it('that takes 3 seconds gets a brief beside it, which goes out when it is there first, and is stored behind it for the next question', async () => {
+  it('that takes 4.5 seconds gets a brief beside it, which goes out when it is there first, and is stored behind it for the next question', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     const h = await quietChat();
     const { step, begun, end } = heldStep();
     h.model.script(step, text('the brief'), text('One.'), text('Two.'));
     const asked = say(h, 'What did we settle?');
     await begun;
-    await vi.advanceTimersByTimeAsync(2999);
+    await vi.advanceTimersByTimeAsync(4499);
     expect(h.model.requests).toHaveLength(1);
     await vi.advanceTimersByTimeAsync(1);
     await asked;
@@ -204,7 +205,7 @@ describe('the running summary of a private conversation', () => {
     h.model.script(summary.step, brief.step, text('One.'));
     const asked = say(h, 'What did we settle?');
     await summary.begun;
-    await vi.advanceTimersByTimeAsync(3000);
+    await vi.advanceTimersByTimeAsync(4500);
     await brief.begun;
     summary.end(text('the summary'));
     await asked;
@@ -223,7 +224,7 @@ describe('the running summary of a private conversation', () => {
     h.model.script(summary.step, brief.step, text('One.'));
     const asked = say(h, 'What did we settle?');
     await summary.begun;
-    await vi.advanceTimersByTimeAsync(3000);
+    await vi.advanceTimersByTimeAsync(4500);
     await brief.begun;
     summary.end(text(''));
     await vi.waitFor(() => expect(h.logs.join('')).toContain('"outcome":"failed"'));
@@ -232,6 +233,91 @@ describe('the running summary of a private conversation', () => {
 
     expect(h.model.requests).toHaveLength(3);
     expect(turnContent(answering(h)[0]!).some((block) => block.type === 'text' && block.text === `${BRIEF_BLOCK}\nthe brief`)).toBe(true);
+  });
+
+  it('ends the wait of a question whose brief has failed before it', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const h = await quietChat();
+    const summary = heldStep();
+    h.model.script(summary.step, new Error('down'), text('One.'));
+    const asked = say(h, 'What did we settle?');
+    await summary.begun;
+    await vi.advanceTimersByTimeAsync(4500);
+    await vi.waitFor(() => expect(h.logs.join('')).toContain('context_brief_failed'));
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(h.model.requests).toHaveLength(2);
+    summary.end(text('the summary'));
+    await asked;
+
+    expect(texts(answering(h)[0]!)[0]).toBe(`${SUMMARY_BLOCK}\n  the summary\n`);
+  });
+
+  it.each([
+    ['the summary is there', 0],
+    ['the 8 seconds are over', 3500],
+  ])('leaves a brief not sent yet unsent once %s', async (_, wait) => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const h = await quietChat();
+    const flush = h.app.spend.flush.bind(h.app.spend);
+    let letGo: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => (letGo = resolve));
+    let checks = 0;
+    // The summary passes the spend check, the brief beside it hangs there.
+    h.app.spend.flush = async (pool) => {
+      checks += 1;
+      if (checks === 2) await held;
+      return flush(pool);
+    };
+    const summary = heldStep();
+    h.model.script(summary.step, text('One.'), text('the brief'));
+    const asked = say(h, 'What did we settle?');
+    await summary.begun;
+    await vi.advanceTimersByTimeAsync(4500);
+    await vi.waitFor(() => expect(checks).toBe(2));
+    if (wait === 0) summary.end(text('the summary'));
+    else await vi.advanceTimersByTimeAsync(wait);
+    await asked;
+    letGo();
+    await vi.waitFor(() => expect(h.model.requests.length === 3 || h.logs.join('').includes('not_needed')).toBe(true));
+
+    expect(h.model.requests.map((request) => [isSummary(request), typeof request.system === 'string'])).toEqual([[true, true], [false, false]]);
+    summary.end(text('the summary'));
+  });
+
+  it('drawn from an exec answer is not given to the person as a member while another call holds its claim', async () => {
+    const h = await quietChat({ 1: { text: 'The exec budget is 900.', rank: 'exec' } });
+    h.model.script(text('The budget is 900.'), text('One.'));
+    await say(h, 'What did we settle?');
+    demote(h, TG.amina.id);
+    await h.rawStore.claimSummary(TG.amina.id, null, { at: h.now.value, staleBefore: new Date(0), discard: false });
+    h.model.script(text('the brief'), text('Two.'));
+    await say(h, 'And now?');
+
+    expect((await h.rawStore.conversationSummary(TG.amina.id, null))?.text).toBe('The budget is 900.');
+    expect(summaryCalls(h)).toHaveLength(1);
+    expect(hasBrief(answering(h)[1]!)).toBe(true);
+    expect(JSON.stringify(h.model.requests.slice(2).map(({ messages }) => messages))).not.toContain('900');
+  });
+
+  it('written from an exec answer is not given to a question whose messages were read for a member', async () => {
+    const h = await quietChat({ 1: { text: 'The exec budget is 900.', rank: 'exec' } });
+    const historyStart = h.rawStore.historyStart.bind(h.rawStore);
+    const conversationSummary = h.rawStore.conversationSummary.bind(h.rawStore);
+    // Out of the exec group right before the messages of the question are read, and back in before the summary is written.
+    vi.spyOn(h.rawStore, 'historyStart').mockImplementationOnce((...args) => {
+      demote(h, TG.amina.id);
+      return historyStart(...args);
+    });
+    vi.spyOn(h.rawStore, 'conversationSummary').mockImplementationOnce((...args) => {
+      h.tg.setStatus(GROUP_ID, TG.amina.id, 'member');
+      minutes(h, MEMBERSHIP_TTL_MS / 60_000 + 1);
+      return conversationSummary(...args);
+    });
+    h.model.repeat(((request: Request) => (isSummary(request) ? text('The budget is 900.') : text('One.'))));
+    await say(h, 'What did we settle?');
+
+    expect(await h.rawStore.conversationSummary(TG.amina.id, null)).toMatchObject({ text: 'The budget is 900.', rank: 'exec' });
+    expect(JSON.stringify(answering(h)[0]!.messages)).not.toContain('900');
   });
 
   it('drawn from an exec answer stays closed to the person as a member after a second step that took in member rows only', async () => {
@@ -369,6 +455,55 @@ describe('the running summary of a private conversation', () => {
     expect(JSON.stringify(last.messages)).not.toContain('Row 2');
   });
 
+  it.each<[string, number, (h: Harness) => void | Promise<void>]>([
+    ['failed', 20, (h) => void h.model.script(new Error('down'))],
+    ['is left out after a failure', 20, async (h) => {
+      h.model.script(new Error('down'), text('the brief'), text('Two.'));
+      await say(h, 'And for whom?');
+    }],
+    ['ended short of the start', 70, (h) => void h.model.script(text('Row 2 and more was settled.'))],
+  ])('that was stored is not used once a message it covers is deleted while the brief is written, when the step %s', async (_, count, before) => {
+    const h = await quietChat();
+    h.model.script(text('Row 2 was settled.'), text('One.'));
+    await say(h, 'What did we settle?');
+    await writeMore(h, 'later', count);
+    await before(h);
+    let forgotten = false;
+    const forgetful = async () => {
+      forgotten = (await h.rawStore.conversationSummary(TG.amina.id, null))?.text?.startsWith('Row 2') === true;
+      await h.rawStore.deleteChatMessage(TG.amina.id, null, 903);
+      return text('the brief');
+    };
+    h.model.script(forgetful, text('Three.'));
+    await say(h, 'Sure?');
+
+    const last = answering(h).at(-1)!;
+    expect([forgotten, hasBrief(last)]).toEqual([true, true]);
+    expect(JSON.stringify(last.messages)).not.toContain('Row 2');
+  });
+
+  it('forgotten beside a running brief that does not tell of its messages leaves a line that tells of the gap', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const h = await quietChat();
+    h.model.script(text('Row 2 was settled.'), text('One.'));
+    await say(h, 'What did we settle?');
+    await writeMore(h, 'later', 20);
+    const [summary, brief] = [heldStep(), heldStep()];
+    h.model.script(summary.step, brief.step, text('Two.'));
+    const asked = say(h, 'Sure?');
+    await summary.begun;
+    await vi.advanceTimersByTimeAsync(4500);
+    await brief.begun;
+    await h.rawStore.deleteChatMessage(TG.amina.id, null, 903);
+    brief.end(text('the brief'));
+    await asked;
+    summary.end(text('Row 2 and more was settled.'));
+
+    const last = answering(h).at(-1)!;
+    expect(hasBrief(last)).toBe(true);
+    expect(texts(last)).toContain(EARLIER_GAP);
+  });
+
   it('still being written is not written a second time by the next question, which takes the brief', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     const h = await quietChat();
@@ -376,7 +511,7 @@ describe('the running summary of a private conversation', () => {
     h.model.repeat(((request: Request) => (isSummary(request) ? step() : typeof request.system === 'string' ? text('the brief') : text('One.'))));
     const asked = say(h, 'What did we settle?', 0);
     await begun;
-    await vi.advanceTimersByTimeAsync(3000);
+    await vi.advanceTimersByTimeAsync(4500);
     await asked;
     await say(h, 'And for whom?', 0);
     expect(summaryCalls(h)).toHaveLength(1);
@@ -395,9 +530,9 @@ describe('the running summary of a private conversation', () => {
     h.model.script(summary.step, brief.step, text('One.'));
     const asked = h.send(privateText(TG.amina, 'What did we settle?'));
     await summary.begun;
-    await vi.advanceTimersByTimeAsync(3000);
+    await vi.advanceTimersByTimeAsync(4500);
     await brief.begun;
-    await vi.advanceTimersByTimeAsync(4999);
+    await vi.advanceTimersByTimeAsync(3499);
     expect(h.model.requests).toHaveLength(2);
     await vi.advanceTimersByTimeAsync(1);
     await asked;
@@ -479,6 +614,20 @@ describe('the running summary of a private conversation', () => {
 
     expect(h.model.requests).toHaveLength(1);
     expect(texts(answering(h)[0]!)).toContain(EARLIER_GAP);
+  });
+
+  it('that the spend guard kept from being sent is written with the next question', async () => {
+    const h = await quietChat();
+    const flush = h.app.spend.flush.bind(h.app.spend);
+    let checks = 0;
+    h.app.spend.flush = (pool) => ((checks += 1) === 1 ? Promise.resolve(false) : flush(pool));
+    h.model.script(text('the brief'), text('One.'), text('the summary'), text('Two.'));
+    await say(h, 'What did we settle?');
+    expect(summaryCalls(h)).toHaveLength(0);
+    await say(h, 'Sure?');
+
+    expect(summaryCalls(h)).toHaveLength(1);
+    expect(texts(answering(h)[1]!)[0]).toBe(`${SUMMARY_BLOCK}\n  the summary\n`);
   });
 
   it('is not written for a question over the hourly limit', async () => {
