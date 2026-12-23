@@ -14,6 +14,7 @@ const ICONS = {
   up: [['path', { d: 'M12 19V5M6 11l6-6 6 6' }]],
   undo: [['path', { d: 'M9 14L4 9l5-5' }], ['path', { d: 'M4 9h10a6 6 0 0 1 0 12h-3' }]],
   alert: [['circle', { cx: '12', cy: '12', r: '9' }], ['path', { d: 'M12 8v5M12 16.5h.01' }]],
+  out: [['path', { d: 'M7 17L17 7M9 7h8v8' }]],
   dropped: [['path', { d: 'M7 12h10' }]],
   changed: [['path', { d: 'M19.5 9A8 8 0 0 0 5 8' }], ['path', { d: 'M5 4v4h4' }], ['path', { d: 'M4.5 15A8 8 0 0 0 19 16' }], ['path', { d: 'M19 20v-4h-4' }]],
   create: [['rect', { x: '4', y: '4', width: '16', height: '16', rx: '4' }], ['path', { d: 'M12 8.5v7M8.5 12h7' }]],

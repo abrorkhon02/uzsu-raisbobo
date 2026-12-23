@@ -1028,18 +1028,36 @@ describe('a card between the messages', () => {
     expect([msgs.querySelector('.stw')?.hidden, msgs.scrollTop, cameBy(page, 21), heights()]).toEqual([true, top, [60], []]);
   });
 
-  /** Four actions of the last answer, which wait to be done together or one by one. */
+  /** Four actions of the last answer, one card each. */
   const ACTIONS = [9, 10, 11, 12].map((id) => ({ id: `c${id}`, messageId: id, kind: 'create_issue', title: `Create ${id}`, lines: ['Operations'], state: 'waiting', doAll: true }));
   const ASKED = [...FOUR, ...ACTIONS.map(({ messageId }): Row => ({ ...a(messageId, 'A card'), card: true }))];
+  const STEPS = ['Hall', 'Posters', 'Call'].map((title) => ({ what: 'New task in Linear', title, facts: [] }));
+  const BATCH = { id: 'B', messageId: 9, kind: 'linear_batch', title: '3 tasks in Linear', lines: [], items: STEPS, state: 'waiting', doAll: true };
 
-  it('has the rows above the action cards glide up as their list opens, for a reader at the end', async () => {
-    const { page, msgs } = await open(ASKED, { cards: ACTIONS });
+  it('has the rows above a card glide up as its list comes back from one by one, for a reader at the end', async () => {
+    const { page, msgs } = await open([...FOUR, { ...a(9, 'A card'), card: true }], { cards: [BATCH] });
+    await page.click(page.find('.bfoot .one', msgs));
+    arrive();
     const top = msgs.scrollTop;
 
-    await page.click(page.find('.doall', msgs));
+    await page.click(page.find('.tolist', msgs));
 
-    // The list adds 60 px.
-    expect([msgs.querySelectorAll('.rows li').length, msgs.scrollTop - top, cameBy(page, 4), heights()]).toEqual([4, 60, [60], []]);
+    // The list is 60 px of the card.
+    expect([msgs.querySelectorAll('.rows li').length, msgs.scrollTop - top, cameBy(page, 4), heights()]).toEqual([3, 60, [60], []]);
+  });
+
+  it.each([
+    ['steps up over the buttons of a list that stand at the end of the view', 220, true],
+    ['rests in its place once the buttons of a list are clear of it', 120, false],
+  ])('the jump button %s', async (_name, top, high) => {
+    const { page, msgs } = await open([...EIGHT, { ...a(9, 'A card'), card: true }], { cards: [BATCH] });
+    const at = (node: FakeElement, from: number, to: number) => Object.assign(node, { getBoundingClientRect: () => ({ top: from, bottom: to, left: 0, right: 0, width: 0, height: to - from }) });
+    at(msgs, 0, VIEW);
+    at(page.find('.bfoot', msgs), top, top + 76);
+
+    scrollTo(page, 0);
+
+    expect([page.find('.latest').classList.contains('on'), page.find('.latest').classList.contains('high')]).toEqual([true, high]);
   });
 
   it('leaves the chat on screen where it is when a card answered in another chat gives way', async () => {

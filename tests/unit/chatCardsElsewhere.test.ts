@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cardsNamed, checked, fakeClock, settled, world, oneByOne } from '../helpers/cardWorld';
+import { cardsNamed, checked, fakeClock, oneByOne, open, settled, world } from '../helpers/cardWorld';
 
 fakeClock();
 

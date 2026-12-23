@@ -215,6 +215,7 @@ describe('chat screen: history', () => {
       'cancelFile',
       'cancelReply',
       'changeRequest',
+      'chooseStep',
       'clearCopied',
       'clearHighlight',
       'clearNote',

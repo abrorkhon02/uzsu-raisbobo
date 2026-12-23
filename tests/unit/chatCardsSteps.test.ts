@@ -119,6 +119,46 @@ describe('the steps of a list card', () => {
     expect([page.title(), page.slides().length]).toEqual(['Post the poll', 1]);
   });
 
+  it('leave another step open to be marked while words stand in one step field', async () => {
+    const page = await open(world([batch()]));
+    await page.press('One by one');
+    await page.type(page.shown().querySelector('input')!, 'Make it 300');
+    const own = off(page.button('Do it'));
+
+    await page.press('Next request');
+    await settled();
+
+    expect([own, page.counter(), off(page.button('Do it'))]).toEqual([true, '2 of 3', false]);
+  });
+
+  it('are not sent by the last mark while words stand on a marked step, and go once the words are gone', async () => {
+    const page = await open(world([batch()]));
+    await page.press('One by one');
+    await step(page, 'Do it');
+    await step(page, 'Do it');
+    const back = async (): Promise<void> => {
+      await page.press('Previous request');
+      await settled();
+    };
+    await back();
+    await back();
+    await page.type(page.shown().querySelector('input')!, 'Make it 300');
+    await page.press('Next request');
+    await settled();
+    await page.press('Next request');
+    await settled();
+
+    await step(page, 'Do it');
+    const held = [page.calls(), page.said.at(-1)];
+    await back();
+    await back();
+    const own = off(page.button('Do it'));
+    await page.type(page.shown().querySelector('input')!, '');
+    await step(page, 'Do it');
+
+    expect([held, own, page.calls()]).toEqual([[[], 'Send the call, will be done'], true, [{ cards: ['b'] }]]);
+  });
+
   it('send the words typed on a step under its title', async () => {
     const page = await open(world([batch()]));
     await page.click(page.kard().querySelectorAll('.rows .rtx')[1]!);

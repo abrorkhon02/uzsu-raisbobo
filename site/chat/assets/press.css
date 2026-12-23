@@ -21,7 +21,7 @@
 
 /* bare icons: a round fill; the radius stays while it fades */
 :root :is(.ib,.ab,.emo-b,.pb,.rowx,.search .sx,.toast .tx2,.rb-x,.turn .pager button,.turn .rdrop)[data-press]{border-radius:999px}
-:root :is(.ib,.ab,.emo-b,.pb,.rowx,.search .sx,.toast .tx2,.rb-x,.hdr .who.chattl,.way,.tline,.toast .undo,.moremenu button,.popmenu button,.turn .pager button,.turn .rdrop,.turn .swap button,.turn .rtx:not([aria-disabled]),.turn .phead,.turn .steps button.row,.turn .done-list button.row)[data-press="down"]{background-color:var(--box,color-mix(in srgb,var(--text) 9%,var(--bg)))}
+:root :is(.ib,.ab,.emo-b,.pb,.rowx,.search .sx,.toast .tx2,.rb-x,.hdr .who.chattl,.way,.tline,.toast .undo,.moremenu button,.popmenu button,.turn .pager button,.turn .rdrop,.turn .swap button,.turn .rtx:not([aria-disabled]),.turn .phead,.turn .steps button.row,.turn a.dres)[data-press="down"]{background-color:var(--box,color-mix(in srgb,var(--text) 9%,var(--bg)))}
 :root :is(.src .src-line,.src-layer a.src-row)[data-press="down"]{background-color:var(--src-box)}
 /* the selection popover is filled with the accent: its buttons darken what is under them */
 :root .qp[data-press="down"]{background-color:rgba(0,0,0,.16)}

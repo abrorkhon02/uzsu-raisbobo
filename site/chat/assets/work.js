@@ -1,7 +1,7 @@
 // Rais at work while an answer runs: what the page keeps of the `work` a check brings and for how long, and the line
 // or plan card that shows it, which folds to one line when the answer comes with its steps. The first part is pure;
 // `workView` builds and patches the nodes, every word of them set as text.
-import { kit, rehome } from './draw.js?v=462d2d58f94f';
+import { kit, rehome } from './draw.js?v=cca0ce295f0b';
 import { CURVE } from './motion.js?v=ac9ad2234f83';
 
 /** How long a run is shown without news of it from the server. */
@@ -208,7 +208,7 @@ export function workView({ doc, reduced, say, inPlace }) {
   const fold = (record, { steps }) => {
     if (record.folded) return;
     record.folded = true;
-    record.node.setAttribute('class', 'turn');
+    record.node.setAttribute('class', 'turn quietline');
     record.node.removeAttribute('role');
     record.node.removeAttribute('aria-label');
     const live = record.head !== null;
@@ -219,6 +219,7 @@ export function workView({ doc, reduced, say, inPlace }) {
     record.head.replaceChildren(make('span', { class: 'slot' }, icon(worst, worst, '16', '2.4')), sum, chev());
     record.head.setAttribute('data-worst', worst);
     record.head.setAttribute('aria-label', `${steps.length} steps, ${note}`);
+    record.head.parentElement.setAttribute('class', 'kard plan folded');
     const shown = live && record.head.getAttribute('aria-expanded') === 'true';
     record.head.setAttribute('aria-expanded', 'false');
     record.part.hidden = true;
