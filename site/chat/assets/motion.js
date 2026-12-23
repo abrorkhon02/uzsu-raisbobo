@@ -14,6 +14,8 @@ const GROW_MS = 200;
 const SHRINK_MS = 140;
 /** A transcript waits a moment, so the bubble above it has made room. */
 const LINE = { delay: 60, duration: 160 };
+/** A row that comes back, or in between others, waits until these have made most of its room. */
+const COME = { delay: 120, duration: 160 };
 /** What leaves the list and is seen going. */
 const LEAVING = '.acts, .think, .rxs';
 /** What stands around a question that was not sent; it comes and goes while the bubble stays. */
@@ -95,6 +97,11 @@ export function listMotion({ msgs, stage, field, reduced }) {
 
   /** The newest question is in a row with its arrow, one not sent in a block with Try again; these come and go, the bubble stays. */
   const rowOf = (node) => (node.matches('.mrow, .mw') ? (node.querySelector('.me') ?? node) : node);
+  /** What the list holds, by row and by the id of its message: a row may be made anew for the same message. */
+  const heldNow = () => {
+    const rows = [...msgs.children].map(rowOf);
+    return new Set([...rows, ...rows.map((row) => row.dataset.id).filter((id) => id !== undefined)]);
+  };
   const place = (node) => node.offsetTop - msgs.scrollTop;
   /** How far a row is from its place right now. */
   const away = (row) => {
@@ -163,7 +170,7 @@ export function listMotion({ msgs, stage, field, reduced }) {
     }
   };
 
-  const play = ({ before, sent, from }) => {
+  const play = ({ before, held, sent, from }) => {
     const after = near();
     const calm = reduced();
     const room = msgs.clientHeight;
@@ -180,6 +187,9 @@ export function listMotion({ msgs, stage, field, reduced }) {
     const shifts = new Map();
     const lines = [];
     const news = [];
+    /** Messages that come in with no entry of their own, such as one whose delete was taken back, and what is new around them. */
+    const back = [...after].filter(([row, now]) => seen(now) && row.matches('.me, .ai') && !row.matches('.enter, .rev, .think') && !held.has(row) && !held.has(row.dataset.id));
+    const comers = back.length === 0 ? [] : [...after].filter(([row, now]) => seen(now) && !held.has(row) && (back.some(([other]) => other === row) || now.node.matches('.ts, .acts, .rxs, .tline, .tr')));
     let answer = null;
     for (const [row, now] of after) {
       const was = before.get(row);
@@ -196,7 +206,7 @@ export function listMotion({ msgs, stage, field, reduced }) {
         }
         continue;
       }
-      if (!seen(now)) continue;
+      if (!seen(now) || comers.some(([other]) => other === row)) continue;
       const { node } = now;
       if (node.classList.contains('tr')) lines.push([row, node]);
       else if (node.classList.contains('think')) {
@@ -223,6 +233,8 @@ export function listMotion({ msgs, stage, field, reduced }) {
         }
       }
     }
+    const pushed = [...shifts.values()].some((by) => Math.abs(by) >= 1);
+    for (const [, { node }] of comers) fade(node, calm ? { duration: CALM_MS } : { ...COME, delay: pushed ? COME.delay : 0 });
     // The words of a recording come in under its bubble and travel with it, so the two never cross.
     for (const [row, node] of lines) {
       const above = node.previousElementSibling;
@@ -257,7 +269,7 @@ export function listMotion({ msgs, stage, field, reduced }) {
   return {
     /** Before a change of the list or of the room it has. Changes nest: the outermost one moves. */
     begin() {
-      if (depth === 0) open = typeof msgs.animate === 'function' ? { before: near(), sent: false, moves: false } : null;
+      if (depth === 0) open = typeof msgs.animate === 'function' ? { before: near(), held: heldNow(), sent: false, moves: false } : null;
       depth += 1;
     },
     /**

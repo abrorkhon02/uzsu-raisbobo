@@ -5,6 +5,8 @@
 import { el, icon } from './common.js?v=4c3843422647';
 import { linkOf, openLink } from './links.js?v=52288b8c5115';
 import { isSource, link, mount, numberOf, siteOf, sourcesOf, under } from './markdown.js?v=515c66728472';
+import { CALM_MS, wayOut } from './motion.js?v=ec08355477e0';
+import { keepsVertical, sheetPull } from './sheet.js?v=8d484c8ffd35';
 
 const POPOVER_FROM = '(min-width: 560px)';
 /** Room between a popover and the window's edges, and between it and what opened it. */
@@ -13,7 +15,7 @@ const GAP = 8;
 /** A press held this long, or moved this far, is a selection or a scroll and not a tap. */
 const HELD_MS = 500;
 const MOVED_PX = 10;
-/** How long a sheet and a popover take to leave, as sources.css draws it. */
+/** How long a sheet that was not pulled and a popover take to leave; sources.css draws it. */
 const SHEET_OUT_MS = 180;
 const POPOVER_OUT_MS = 120;
 /** A scroll this soon after a wheel, a finger or a key that scrolls is the person's own. */
@@ -96,6 +98,7 @@ export function sourceLayers({ host, webApp, changed = () => {}, focusElse = () 
   /** Whether a pointer is down and when the person last did what scrolls. */
   let held = false;
   let scrolledAt = 0;
+  const reduced = () => globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true;
   const selected = () => String(document.getSelection() ?? '');
 
   const TRIGGERS = '.cite, .src-line';
@@ -126,19 +129,42 @@ export function sourceLayers({ host, webApp, changed = () => {}, focusElse = () 
     else if (held) focusElse();
   };
 
-  /** Closes what is open. `back` returns the focus to what opened it. */
-  const close = (back = true) => {
+  /** Holds where the sheet stands now, maybe under a finger, for its way out, which takes `exit`. */
+  const letGo = ({ layer, dialog }, exit) => {
+    grip.drop();
+    keepsVertical(webApp, false);
+    const { transform } = globalThis.getComputedStyle(dialog);
+    const { opacity } = globalThis.getComputedStyle(layer.querySelector('.src-scrim'));
+    layer.style.setProperty('--src-from', transform);
+    layer.style.setProperty('--src-seen', opacity);
+    layer.style.setProperty('--src-ms', `${Math.round(exit.duration)}ms`);
+    layer.style.setProperty('--src-out', exit.easing);
+    grip.settle();
+  };
+
+  /** Closes what is open. `back` returns the focus to what opened it; `exit` is how a sheet that was pulled leaves. */
+  const close = (back = true, exit = wayOut(0, 0, SHEET_OUT_MS)) => {
     if (open === null) return;
     const gone = open;
     const held = gone.layer.contains(document.activeElement);
     open = null;
     gone.trigger.setAttribute('aria-expanded', 'false');
+    if (!gone.popover) letGo(gone, exit);
     gone.layer.classList.add('leaving');
-    window.setTimeout(() => gone.layer.remove(), gone.popover ? POPOVER_OUT_MS : SHEET_OUT_MS);
+    window.setTimeout(() => gone.layer.remove(), gone.popover ? POPOVER_OUT_MS : Math.max(exit.duration, reduced() ? CALM_MS : 0));
     // What was held behind a sheet is freed before the focus goes back into it.
     changed();
     if (back) refocus(gone, held);
   };
+
+  const grip = sheetPull({
+    root: host,
+    head: '.src-grab, .src-head',
+    open: () => (open === null || open.popover ? null : { sheet: open.dialog, scrim: open.layer.querySelector('.src-scrim') }),
+    reduced,
+    taken: () => open.layer.classList.add('taken'),
+    close: (exit) => close(true, exit),
+  });
 
   /** Puts the popover above what opened it, or below where there is no room, and never over the composer. */
   const position = (dialog, layer, trigger) => {
@@ -215,6 +241,7 @@ export function sourceLayers({ host, webApp, changed = () => {}, focusElse = () 
     // Focused as a whole, so a screen reader starts at its name and Tab at its first control.
     dialog.setAttribute('tabindex', '-1');
     host.appendChild(layer);
+    if (!popover) keepsVertical(webApp, true);
     open = { layer, dialog, trigger, place: placeOf(trigger), popover };
     trigger.setAttribute('aria-expanded', 'true');
 

@@ -48,6 +48,7 @@ const CONVERSATIONS_JS = 'chat/assets/conversations.js';
 const MENU_JS = 'chat/assets/menu.js';
 const LIST_JS = 'chat/assets/list.js';
 const MOTION_JS = 'chat/assets/motion.js';
+const SHEET_JS = 'chat/assets/sheet.js';
 const LAYERS_JS = 'chat/assets/layers.js';
 const QUOTE_JS = 'chat/assets/quote.js';
 const THREAD_JS = 'chat/assets/thread.js';
@@ -77,8 +78,10 @@ const leaves = {
   'motion.js': hash(read(MOTION_JS)),
 };
 const quoteJs = stamped(read(QUOTE_JS), leaves);
-const sourcesJs = stamped(read(SOURCES_JS), leaves);
-const quoted = { ...leaves, 'quote.js': hash(quoteJs) };
+const sheetJs = stamped(read(SHEET_JS), leaves);
+const sheets = { ...leaves, 'sheet.js': hash(sheetJs) };
+const sourcesJs = stamped(read(SOURCES_JS), sheets);
+const quoted = { ...sheets, 'quote.js': hash(quoteJs) };
 const answering = { ...quoted, 'sources.js': hash(sourcesJs) };
 const filesJs = stamped(read(FILES_JS), leaves);
 const attachJs = stamped(read(ATTACH_JS), { 'files.js': hash(filesJs) });
@@ -101,7 +104,7 @@ const detailsShell = stamped(read(DETAILS_SHELL), {
   'rais-avatar.png': leaves['rais-avatar.png'],
 });
 
-const next = new Map([[MARKDOWN, markdownJs], [QUOTE_JS, quoteJs], [SOURCES_JS, sourcesJs], [FILES_JS, filesJs], [ATTACH_JS, attachJs], [VOICE_JS, voiceJs], [FOLD_JS, foldJs], [CONVERSATIONS_JS, conversationsJs], [MENU_JS, menuJs], [THREAD_JS, threadJs], [CHAT_JS, chatJs], [DETAILS_JS, detailsJs], [PAGE_JS, pageJs], [SHELL, shell], [DETAILS_SHELL, detailsShell], [PAGE_SHELL, pageShell]]);
+const next = new Map([[MARKDOWN, markdownJs], [QUOTE_JS, quoteJs], [SHEET_JS, sheetJs], [SOURCES_JS, sourcesJs], [FILES_JS, filesJs], [ATTACH_JS, attachJs], [VOICE_JS, voiceJs], [FOLD_JS, foldJs], [CONVERSATIONS_JS, conversationsJs], [MENU_JS, menuJs], [THREAD_JS, threadJs], [CHAT_JS, chatJs], [DETAILS_JS, detailsJs], [PAGE_JS, pageJs], [SHELL, shell], [DETAILS_SHELL, detailsShell], [PAGE_SHELL, pageShell]]);
 const stale = [...next].filter(([name, text]) => read(name) !== text).map(([name]) => name);
 
 if (process.argv.includes('--check')) {

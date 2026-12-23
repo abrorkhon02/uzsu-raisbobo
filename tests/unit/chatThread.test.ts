@@ -272,6 +272,22 @@ describe('a thread as a view in its chat', () => {
     expect(shown(page)).toEqual(['How many seats?', 'One hundred and twenty.', 'Is there a projector?', 'Noted.']);
   });
 
+  it.each([
+    ['who was at the end to the end, under what came in there meanwhile', 1500, 1536],
+    ['who was a little above the end to that place', 1460, 1460],
+  ])('takes a reader %s', async (_who, left, back) => {
+    const page = await open(world([venue]));
+    msgs(page).scrollTop = left;
+    fire(msgs(page), 'scroll');
+    await openLine(page);
+    // The line of the thread makes the chat 36 px longer.
+    msgs(page).measure = () => 2036;
+
+    await goBack(page);
+
+    expect(msgs(page).scrollTop).toBe(back);
+  });
+
   it('goes back to the place the reader left in the chat', async () => {
     const page = await open(world([venue]));
     msgs(page).scrollTop = 700;

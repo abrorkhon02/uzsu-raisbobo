@@ -488,6 +488,57 @@ describe('the message list: its movement', () => {
   });
 });
 
+describe('the message list: a delete that is taken back', () => {
+  /** Deletes a message, lets the list stand, and takes the delete back. */
+  async function deleteAndUndo(page: Page, id: number): Promise<void> {
+    const control = () => page.byId('msgs').querySelector(`[data-action="delete"][data-id="${id}"]`);
+    if (control() === null) await page.click(page.byId('msgs').querySelector(`[data-action="more"][data-id="${id}"]`) ?? page.find(`[data-action="select"][data-id="${id}"]`, page.byId('msgs')));
+    await page.click(control()!);
+    expect(page.byId('msgs').querySelector(`.me[data-id="${id}"], .ai[data-id="${id}"]`) === null).toBe(true);
+    arrive();
+    moves = [];
+    await page.click(page.find('[data-nav="undo"]', page.byId('toastw')));
+  }
+  /** The fades of a row: from and to which opacity, after how long and for how long. */
+  const fadesOf = (row: FakeElement) =>
+    moves.filter(({ node, frames }) => node === row && frames.every((frame) => 'opacity' in frame)).map(({ frames, timing }) => [frames[0]!.opacity, frames.at(-1)!.opacity, (timing as { delay?: number }).delay ?? 0, timing.duration]);
+
+  it.each([
+    ['an answer in the middle', 6, 100_000],
+    ['the last answer', 8, 100_000],
+    ['a question in the middle', 5, 200],
+    ['the first question', 1, 0],
+  ])('fades %s in once the others have made room', async (_what, id, top) => {
+    const { page } = await open(EIGHT);
+    scrollTo(page, top);
+
+    await deleteAndUndo(page, id);
+
+    expect(slides().length).toBeGreaterThan(0);
+    const back = bubble(page, id);
+    // The newest question stands in a row with its arrow.
+    expect(fadesOf(isList(back.parentElement) ? back : back.parentElement!)).toEqual([[0, 1, 120, 160]]);
+  });
+
+  it('only fades it in under reduced motion, at once', async () => {
+    const { page } = await open(EIGHT, { reduced: true });
+
+    await deleteAndUndo(page, 6);
+
+    expect([slides().length, fadesOf(bubble(page, 6))]).toEqual([0, [[0, 1, 0, 120]]]);
+  });
+
+  it('does not fade rows in that were only further down', async () => {
+    const { page } = await open([...EIGHT, ...EIGHT.map((row) => ({ ...row, id: row.id + 8, at: at(row.id + 8) }))]);
+    scrollTo(page, 0);
+
+    await send(page, 'Five?');
+
+    expect(bubble(page, 16).getBoundingClientRect().top).toBe(0);
+    expect(fadesOf(bubble(page, 16))).toEqual([]);
+  });
+});
+
 describe('the message list: what is open on a row', () => {
   it('does not bring an open toolbar in again with news', async () => {
     const { page, server } = await open(FOUR);

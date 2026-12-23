@@ -404,6 +404,108 @@ describe('the sheet of a narrow screen', () => {
   });
 });
 
+describe('pulling the sources sheet down', () => {
+  const sheet = (page: Page): FakeElement => page.find('.src-sheet', page.doc.body);
+  const transform = (page: Page) => sheet(page).style.transform;
+  /** The open sheet, 300 px high, and what Telegram was told about its own vertical swipe. */
+  async function opened(where: 'chat' | 'answer page' = 'chat') {
+    vi.spyOn(FakeElement.prototype, 'offsetHeight', 'get').mockImplementation(function (this: FakeElement) {
+      return this.classList.contains('src-sheet') ? 300 : 0;
+    });
+    const page = where === 'chat' ? await chat() : await answerPage();
+    const told: string[] = [];
+    Object.assign((globalThis as unknown as { Telegram: { WebApp: object } }).Telegram.WebApp, { disableVerticalSwipes: () => told.push('off'), enableVerticalSwipes: () => told.push('on') });
+    await press(page, page.find('.src-line', page.doc.body));
+    return Object.assign(page, { told });
+  }
+  const finger = async (page: Page, type: string, y: number, at: number, { on = '.src-head', isPrimary = true } = {}): Promise<void> => {
+    fire(sheet(page).querySelector(on)!, type, { pointerType: 'touch', isPrimary, clientX: 200, clientY: y, timeStamp: at });
+    await flush();
+  };
+
+  it.each(['chat', 'answer page'] as const)('follows a finger on the handle and closes past a third, in the %s', async (where) => {
+    const page = await opened(where);
+    await finger(page, 'pointerdown', 500, 0, { on: '.src-grab' });
+    await finger(page, 'pointermove', 601, 400, { on: '.src-grab' });
+    expect(transform(page)).toBe('translateY(101px)');
+
+    await finger(page, 'pointerup', 601, 900, { on: '.src-grab' });
+
+    expect(isOpen(page)).toBe(false);
+    await later();
+    expect(page.doc.body.querySelectorAll('.src-layer').length).toBe(0);
+  });
+
+  it('goes back up when let go at a third', async () => {
+    const page = await opened();
+    await finger(page, 'pointerdown', 500, 0);
+    await finger(page, 'pointermove', 600, 400);
+    expect(transform(page)).toBe('translateY(100px)');
+    await finger(page, 'pointerup', 600, 900);
+
+    expect([isOpen(page), transform(page)]).toEqual([true, '']);
+  });
+
+  it('closes on a quick flick short of a third', async () => {
+    const page = await opened();
+    await finger(page, 'pointerdown', 500, 0);
+    await finger(page, 'pointermove', 540, 40);
+    await finger(page, 'pointerup', 540, 50);
+
+    expect(isOpen(page)).toBe(false);
+  });
+
+  it('leaves from where the finger let it go', async () => {
+    const page = await opened();
+    vi.stubGlobal('getComputedStyle', (node: FakeElement) => (node.classList.contains('src-sheet') ? { transform: 'matrix(1, 0, 0, 1, 0, 101)', opacity: '1' } : { transform: 'none', opacity: '0.66' }));
+    const layer = layers(page)[0]!;
+    await escape(page);
+
+    expect(['--src-from', '--src-seen'].map((name) => layer.style.getPropertyValue(name))).toEqual(['matrix(1, 0, 0, 1, 0, 101)', '0.66']);
+  });
+
+  it('leaves a drag over the rows to their scroll', async () => {
+    const page = await opened();
+    await finger(page, 'pointerdown', 600, 0, { on: '.src-rows' });
+    await finger(page, 'pointermove', 750, 400, { on: '.src-rows' });
+    expect(transform(page)).toBe('');
+    await finger(page, 'pointerup', 750, 900, { on: '.src-rows' });
+
+    expect(isOpen(page)).toBe(true);
+  });
+
+  it('stays with the first finger when a second one moves and lifts', async () => {
+    const page = await opened();
+    await finger(page, 'pointerdown', 500, 0);
+    await finger(page, 'pointermove', 550, 100);
+    await finger(page, 'pointermove', 780, 200, { isPrimary: false });
+    await finger(page, 'pointerup', 780, 300, { isPrimary: false });
+
+    expect([isOpen(page), transform(page)]).toEqual([true, 'translateY(50px)']);
+  });
+
+  it('takes the downward finger from Telegram only while the sheet is open', async () => {
+    const page = await opened();
+    expect(page.told).toEqual(['off']);
+
+    await escape(page);
+
+    expect(page.told).toEqual(['off', 'on']);
+  });
+
+  it('stands still under the finger with reduced motion and closes past a third all the same', async () => {
+    const page = await opened();
+    vi.stubGlobal('matchMedia', (query: string) => ({ matches: query.includes('reduced-motion') }));
+    await finger(page, 'pointerdown', 500, 0);
+    await finger(page, 'pointermove', 601, 400);
+    expect([isOpen(page), transform(page)]).toEqual([true, '']);
+
+    await finger(page, 'pointerup', 601, 900);
+
+    expect(isOpen(page)).toBe(false);
+  });
+});
+
 describe('a sheet or a number card whose answer changes under it', () => {
   const GONE = [answer(3, 'Something else.')];
   const OTHER = [answer(2, TEXT, { sources: [GUIDE, BUDGET], marks: MARKS })];
