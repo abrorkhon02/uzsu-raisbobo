@@ -1053,13 +1053,139 @@ describe('a message that waits while Rais answers', () => {
     const { page, reply } = await asking();
     Object.defineProperty(page.byId('waiting'), 'getBoundingClientRect', { value: () => ({ top: 500 }) });
     await send(page, 'By date');
-    await reply(0, answered(20, LONG));
+    await reply(0, answered(20, 'Yes.'));
     await later(480);
-    arrive();
-    await later(80);
     const own = slides().filter(({ node }) => node.contains(asked(page, 'By date'))).map((move) => [(move.node as FakeElement & { offsetTop: number }).offsetTop - page.byId('msgs').scrollTop + startOf(move), move.timing.duration]);
 
     expect([waits(page), own]).toEqual([null, [[500, 320]]]);
+  });
+
+  // In the three lists below the long answer starts 520 px down, so 436 leaves it just under the header.
+  /** A question under way with one waiting behind it, then the long answer, walked and settled. */
+  async function keeping(options: Parameters<typeof asking>[0] = {}) {
+    const opened = await asking(options);
+    await send(opened.page, 'By date');
+    await opened.reply(0, answered(20, LONG));
+    await later(600);
+    arrive();
+    return opened;
+  }
+
+  it('keeps the start of a long answer under the header when the message goes by itself', async () => {
+    const { msgs, sent } = await keeping();
+
+    expect([sent, msgs.scrollTop, msgs.classList.contains('up')]).toEqual([['Three?', 'By date'], 436, true]);
+  });
+
+  it('walks down with the words only until the answer starts under the header', async () => {
+    const rect = FakeElement.prototype.getBoundingClientRect;
+    // Every word stands far below the view, so the walk would go to the end of the list.
+    FakeElement.prototype.getBoundingClientRect = function (this: FakeElement) {
+      return this.tagName === 'SPAN' ? { top: 5000, left: 0, right: 0, bottom: 5000, width: 0, height: 0 } : rect.call(this);
+    };
+
+    const { msgs } = await keeping();
+
+    expect(Math.floor(msgs.scrollTop)).toBe(436);
+  });
+
+  it('keeps the start of a long answer under the header under reduced motion', async () => {
+    const { msgs, sent } = await keeping({ reduced: true });
+
+    expect([sent, msgs.scrollTop]).toEqual([['Three?', 'By date'], 436]);
+  });
+
+  it('moves down after a short answer only until that answer starts under the header', async () => {
+    const { page, msgs, sent, reply } = await asking({ reduced: true });
+    await send(page, 'By date');
+
+    await reply(0, answered(20, 'Yes.'));
+
+    // The end is 84 px further down.
+    expect([sent, msgs.scrollTop, msgs.scrollHeight - msgs.clientHeight]).toEqual([['Three?', 'By date'], 436, 520]);
+  });
+
+  it('takes the list to the end after a short answer in a view with room for it', async () => {
+    const { page, msgs, sent, reply } = await asking({ reduced: true });
+    await send(page, 'By date');
+    Object.defineProperty(msgs, 'clientHeight', { configurable: true, value: 600 });
+
+    await reply(0, answered(20, 'Yes.'));
+
+    expect([sent, msgs.scrollTop, msgs.classList.contains('up')]).toEqual([['Three?', 'By date'], 220, false]);
+  });
+
+  it('leaves a reader further up in place when a file of the message that went is uploaded', async () => {
+    const uploads: { onload?: () => void; status?: number; responseText?: string }[] = [];
+    vi.stubGlobal(
+      'XMLHttpRequest',
+      class {
+        upload = {};
+        open(): void {}
+        setRequestHeader(): void {}
+        send(): void {
+          uploads.push(this);
+        }
+      },
+    );
+    const { page, msgs, sent, reply } = await asking({ reduced: true });
+    const input = page.byId('pick-file');
+    Object.assign(input, { files: [{ name: 'plan.pdf', type: 'application/pdf', size: 1000 }] });
+    fire(input, 'change');
+    await flush();
+    await send(page, 'By date');
+    scrollTo(page, 100);
+    await reply(0, answered(20, LONG));
+    const before = [[...sent], msgs.scrollTop];
+
+    Object.assign(uploads[0]!, { status: 200, responseText: JSON.stringify({ fileId: 'f1', kind: 'pdf', name: 'plan.pdf', bytes: 1000, pages: 1 }) });
+    uploads[0]!.onload!();
+    await flush();
+
+    expect(before).toEqual([['Three?'], 100]);
+    expect([sent, msgs.scrollTop]).toEqual([['Three?', 'By date'], 100]);
+  });
+
+  it('takes a message the reader sends after it to the end', async () => {
+    const { page, msgs, reply } = await keeping({ reduced: true });
+    // The message that went gets no answer, so nothing but the next send leaves the start of the first one.
+    await reply(1, DOWN);
+    const kept = msgs.scrollTop;
+
+    await send(page, 'Thanks');
+
+    expect([kept, msgs.scrollTop]).toEqual([436, msgs.scrollHeight - msgs.clientHeight]);
+  });
+
+  it('goes to the end by the button to the end', async () => {
+    const { page, msgs } = await keeping({ reduced: true });
+
+    await page.click(page.find('[data-action="jump"]'));
+
+    expect([msgs.scrollTop, msgs.scrollHeight - msgs.clientHeight]).toEqual([820, 820]);
+  });
+
+  it('follows the next answer again once the reader has moved the list', async () => {
+    const { page, msgs, reply } = await keeping({ reduced: true });
+    fire(msgs, 'wheel', { deltaY: 10 });
+    scrollTo(page, msgs.scrollHeight - msgs.clientHeight - 40);
+
+    await reply(1, answered(22, 'Done.'));
+
+    expect(msgs.scrollTop).toBe(msgs.scrollHeight - msgs.clientHeight);
+  });
+
+  it('counts a reader 40 px short of the end of another chat as being at its end', async () => {
+    const other = [...EIGHT];
+    const { page, msgs } = await keeping({ reduced: true, other });
+    await visit(page, 'Budget');
+    scrollTo(page, msgs.scrollHeight - msgs.clientHeight - 40);
+
+    // A question asked there from another device.
+    other.push(q(9, 'Five?'));
+    await news();
+
+    expect(msgs.scrollTop).toBe(msgs.scrollHeight - msgs.clientHeight);
   });
 
   /** How the height of the row's slot was moved: from, to and how long. */

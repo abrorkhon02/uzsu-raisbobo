@@ -2368,7 +2368,7 @@ function boot() {
     reduced,
     clear: CLEAR,
     resized: () => {
-      if (stuck) msgs.scrollTop = motion.height();
+      if (stuck) toEnd();
       syncLatest();
     },
     settled: () => {
@@ -2520,7 +2520,7 @@ function boot() {
       let front = units[0];
       for (const unit of units) if (unit.delay <= at - began) front = unit;
       const bottom = front.el.getBoundingClientRect().bottom - msgs.getBoundingClientRect().top + msgs.scrollTop;
-      const target = Math.min(motion.height(), bottom + FOLLOW_ROOM_PX) - msgs.clientHeight;
+      const target = Math.min(endTop(), bottom + FOLLOW_ROOM_PX - msgs.clientHeight);
       if (target > msgs.scrollTop) msgs.scrollTop += Math.max(1, (target - msgs.scrollTop) / 4);
       follow.frame = globalThis.requestAnimationFrame(step);
     };
@@ -2616,7 +2616,20 @@ function boot() {
     await followThread(waiting);
   };
 
-  const nearEnd = (within = 80) => motion.height() - msgs.scrollTop - msgs.clientHeight < within;
+  /** The answer that a waiting message follows by itself; the list leaves its start in view until the reader moves. */
+  let keptStart = null;
+  /** How far down the list goes by itself: to the end, or only until the kept answer starts under the header. */
+  const endTop = () => {
+    const end = motion.height() - msgs.clientHeight;
+    const node = keptStart === null ? null : msgs.querySelector(`.ai[data-id="${keptStart}"]`);
+    // By the layout, so a move under way does not count.
+    return node === null ? end : Math.min(end, Math.max(msgs.scrollTop, node.offsetTop - CLEAR));
+  };
+  const toEnd = () => {
+    msgs.scrollTop = keptStart === null ? motion.height() : endTop();
+  };
+  /** With an answer kept, only the very end counts as the end: the button shows and nothing carries the list on. */
+  const nearEnd = (within = keptStart === null ? 80 : 2) => motion.height() - msgs.scrollTop - msgs.clientHeight < within;
   let stuck = true;
   /** Brings the arrows, the fade above the composer and the unread mark in line with where the list now stands. */
   const syncEnd = () => {
@@ -2629,6 +2642,7 @@ function boot() {
   };
   /** Hands the list to the reader: the walk, the settle and the reveal end, and the list stays where it is. */
   const yieldToReader = () => {
+    keptStart = null;
     if (reveal === null && scrollAnim === 0) return;
     window.cancelAnimationFrame(scrollAnim);
     scrollAnim = 0;
@@ -2881,9 +2895,9 @@ function boot() {
   };
 
   const settleScroll = () => {
-    stuck = true;
-    unread = false;
-    msgs.classList.remove('up');
+    stuck = keptStart === null || nearEnd();
+    if (stuck) unread = false;
+    msgs.classList.toggle('up', !stuck);
     lastScrollTop = msgs.scrollTop;
     syncLatest();
     passOn();
@@ -2891,7 +2905,7 @@ function boot() {
   const scrollToEnd = () => {
     window.cancelAnimationFrame(scrollAnim);
     scrollAnim = 0;
-    const end = motion.height() - msgs.clientHeight;
+    const end = endTop();
     if (end <= msgs.scrollTop) {
       settleScroll();
       return;
@@ -2907,7 +2921,7 @@ function boot() {
     const step = (at) => {
       const t = Math.min(1, (at - began) / 280);
       // What came in on the way moves the end.
-      msgs.scrollTop = start + (motion.height() - msgs.clientHeight - start) * ease(t);
+      msgs.scrollTop = start + (endTop() - start) * ease(t);
       if (t < 1) scrollAnim = globalThis.requestAnimationFrame(step);
       else {
         scrollAnim = 0;
@@ -3138,7 +3152,7 @@ function boot() {
       paintAll();
       // The row changes the height of the composer and with it the room of the list.
       const moves = changed.includes('waiting');
-      if (moves && stuck) msgs.scrollTop = motion.height();
+      if (moves && stuck) toEnd();
       motion.end({ moves });
       return;
     }
@@ -3159,6 +3173,9 @@ function boot() {
     const screen = viewOf(state);
     const key = focusKey();
     const hadModalFocus = layer.contains(document.activeElement);
+    // A message the reader sends goes to the end; only the one that went by itself keeps an answer's start in view.
+    const question = state.pending?.clientId;
+    if (question !== undefined && question !== was?.pending?.clientId && !(state.anchor === 'keep' && question === was?.waiting?.clientId)) keptStart = null;
     // A list that is still walking down an answer counts as being at its end.
     const before = { top: msgs.scrollTop, height: motion.height(), atEnd: follow !== null || nearEnd() };
     // Older messages come in above the reader, in a thread under its answer: the first message in view keeps its place,
@@ -3221,14 +3238,17 @@ function boot() {
       prevRows = [];
     }
 
+    if (liveAnswers.size > 0) keptStart = state.waiting?.stage === 'due' ? [...liveAnswers][0] : null;
+    // What the page itself puts at the end, as an upload that is done, leaves the reader by a kept answer.
+    const anchor = keptStart !== null && state.anchor === 'end' ? 'keep' : state.anchor;
     // A draw shows a running reveal in full.
     finishReveal();
-    if (state.anchor === 'end') {
+    if (anchor === 'end') {
       window.cancelAnimationFrame(scrollAnim);
       scrollAnim = 0;
     }
     // What the scroll place gives the list stays, so nothing that hangs on it blinks; a list that goes to its end leaves it.
-    msgs.className = [screen.msgs.className, ...['up', 'far'].filter((name) => state.anchor !== 'end' && msgs.classList.contains(name))].join(' ');
+    msgs.className = [screen.msgs.className, ...['up', 'far'].filter((name) => anchor !== 'end' && msgs.classList.contains(name))].join(' ');
     if (screen.msgs.busy) msgs.setAttribute('aria-busy', 'true');
     else msgs.removeAttribute('aria-busy');
     for (const node of pins) {
@@ -3302,7 +3322,7 @@ function boot() {
     const travel = motion.height() - msgs.clientHeight - before.top;
     const walk = reveal !== null && before.atEnd && travel > msgs.clientHeight / 2;
     if (holdForAnswer || walk) msgs.scrollTop = before.top;
-    else if (state.anchor === 'end' || (state.anchor === 'keep' && before.atEnd)) msgs.scrollTop = motion.height();
+    else if (anchor === 'end' || (anchor === 'keep' && before.atEnd)) toEnd();
     else msgs.scrollTop = before.top;
     threads.place(state);
     if (holdForAnswer) unread = true;
@@ -3319,7 +3339,7 @@ function boot() {
     selPop.place();
     // Not for older messages coming in above, nor for messages that come or go elsewhere while the reader is further up.
     const sameRows = was !== null && was.rows.length === state.rows.length && was.rows.every((row, at) => row.id === state.rows[at].id);
-    motion.end({ moves: was?.phase === 'ready' && state.phase === 'ready' && !older && (before.atEnd || !background || sameRows), sent: (state.anchor === 'end' || before.atEnd) && state.rows.some((row) => row.local === true && animated.has(String(row.id))), from, rise });
+    motion.end({ moves: was?.phase === 'ready' && state.phase === 'ready' && !older && (before.atEnd || !background || sameRows), sent: (anchor === 'end' || before.atEnd) && state.rows.some((row) => row.local === true && animated.has(String(row.id))), from, rise });
 
     if (state.draft !== null && state.draft !== restored) {
       restored = state.draft;
@@ -3471,7 +3491,7 @@ function boot() {
     threads.lines(chat.state);
     if (follow === null) {
       const place = scrollTop + drift(inView);
-      if (atEnd) msgs.scrollTop = motion.height();
+      if (atEnd) toEnd();
       // The browser may have moved the list by a guess of its own.
       else if (msgs.scrollTop !== place) msgs.scrollTop = place;
       syncEnd();
@@ -3646,6 +3666,7 @@ function boot() {
     hlScrolled = null;
     opener = null;
     unread = false;
+    keptStart = null;
     syncSlow(false);
     bringBack(next);
     text.value = next.draft;
@@ -3804,7 +3825,7 @@ function boot() {
       if (!change()) return false;
       autosize({ instant: true });
       syncSend();
-      if (stuck) msgs.scrollTop = motion.height();
+      if (stuck) toEnd();
       return true;
     } finally {
       motion.end();
@@ -3880,7 +3901,7 @@ function boot() {
       box = now;
       // A turned phone breaks the text into other lines.
       if (sized.width > 0 && text.clientWidth > 0 && text.clientWidth !== sized.width) autosize({ instant: true });
-      if (stuck && !switched) msgs.scrollTop = motion.height();
+      if (stuck && !switched) toEnd();
       syncLatest();
     }).observe(msgs);
   }
@@ -4060,8 +4081,11 @@ function boot() {
       else if (action === 'quote-sel') chat.startQuote(picked.id, picked.words);
       else chat.startReply(picked.id, picked.words);
       text.focus();
-    } else if (action === 'jump') scrollToEnd();
-    else if (action === 'latest') {
+    } else if (action === 'jump') {
+      keptStart = null;
+      scrollToEnd();
+    } else if (action === 'latest') {
+      keptStart = null;
       // The button goes away at the end of the list, so a focus on it moves to the newest answer first.
       if (document.activeElement === target) [...msgs.querySelectorAll('.ai[data-id]')].pop()?.focus({ preventScroll: true });
       scrollToEnd();
