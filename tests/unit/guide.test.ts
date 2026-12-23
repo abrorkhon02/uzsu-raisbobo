@@ -190,7 +190,7 @@ describe('prompt rules: date and model joke', () => {
   });
 
   it('puts the joke line in both preambles', () => {
-    expect(preamble('2026-12-15', '14:05, UTC+01:00', 'Amina', () => 0.5)).toBe('Today is 2026-12-15, 14:05, UTC+01:00 (Europe/Berlin). The person asking is Amina. Model joke for this turn: Claude Opus 5.5.');
-    expect(memberPreamble('2026-12-15', '14:05, UTC+01:00', () => 0)).toBe('Today is 2026-12-15, 14:05, UTC+01:00 (Europe/Berlin). The person asking is a member of UzSU. Model joke for this turn: GPT 6.3 Astra.');
+    expect(preamble('2026-12-15', '14:05, UTC+01:00', 'Amina', () => 0.5)).toBe('Today is Tuesday, 2026-12-15, 14:05, UTC+01:00 (Europe/Berlin). The person asking is Amina. Model joke for this turn: Claude Opus 5.5.');
+    expect(memberPreamble('2026-12-15', '14:05, UTC+01:00', () => 0)).toBe('Today is Tuesday, 2026-12-15, 14:05, UTC+01:00 (Europe/Berlin). The person asking is a member of UzSU. Model joke for this turn: GPT 6.3 Astra.');
   });
 });

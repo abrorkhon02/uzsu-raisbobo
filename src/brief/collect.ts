@@ -2,6 +2,8 @@ import { berlinDate, type IsoDate } from '../clock';
 import type { GitHubClient } from '../github/types';
 import type { HealthChecker, HealthLine } from '../health/checks';
 import type { LinearClient, LinearIssue } from '../linear/types';
+import { addDays, DAYS_BEFORE } from '../reminders/dates';
+import type { Recipient } from '../reminders/directory';
 import { listAssigned } from '../reminders/issues';
 import { singleLine, truncate } from '../text';
 import type { BriefCountry, BriefCountrySummary, BriefGitHubSection, BriefIssueLine, BriefLinearSection, BriefRepo, BriefTeamGroup, BriefWorkspace } from './types';
@@ -16,15 +18,23 @@ export const STUCK_DAYS = 7;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 /**
- * The recipient's own open issues, matched by their Linear email as /tasks
- * does. Without an email nothing is read, never everybody's issues. A failure
+ * The recipient's own open issues, matched as the reminder run matches them.
+ * Without a match nothing is read, never everybody's issues. A failure
  * in any workspace drops the whole section.
  */
-export async function readLinear(linear: LinearClient, email: string | null, now: Date): Promise<BriefLinearSection | null> {
+export async function readLinear(
+  linear: LinearClient,
+  find: () => Promise<Recipient | null>,
+  now: Date,
+  snoozedFor?: (reader: Recipient, now: Date) => Promise<LinearIssue[]>,
+): Promise<BriefLinearSection | null> {
   try {
+    const reader = await find();
+    const email = reader?.assigneeEmail ?? null;
     const workspaces = await matchWorkspaces(linear, email);
     const issues = email === null ? [] : await listAssigned(linear, email);
-    return collectLinear(issues, berlinDate(now), now, workspaces);
+    const snoozed = reader === null || snoozedFor === undefined ? [] : await snoozedFor(reader, now);
+    return collectLinear(issues, berlinDate(now), now, workspaces, new Set(snoozed.map((issue) => issue.id)));
   } catch {
     return null;
   }
@@ -52,14 +62,20 @@ export function collectLinear(
   today: IsoDate,
   now: Date,
   workspaces: readonly BriefWorkspace[] = [],
+  snoozedIds: ReadonlySet<string> = new Set(),
 ): BriefLinearSection {
   const overdue: LinearIssue[] = [];
   const dueToday: LinearIssue[] = [];
+  const dueSoon: LinearIssue[] = [];
+  const snoozed: LinearIssue[] = [];
+  const soon = addDays(today, DAYS_BEFORE);
   const stuck: LinearIssue[] = [];
   const stuckBefore = now.getTime() - STUCK_DAYS * DAY_MS;
   for (const issue of issues) {
     if (issue.dueDate !== null && issue.dueDate < today) overdue.push(issue);
-    if (issue.dueDate === today) dueToday.push(issue);
+    else if (issue.dueDate === today) dueToday.push(issue);
+    else if (issue.dueDate === soon) dueSoon.push(issue);
+    else if (snoozedIds.has(issue.id)) snoozed.push(issue);
     if (issue.state.type === 'started') {
       const updated = Date.parse(issue.updatedAt);
       if (Number.isFinite(updated) && updated < stuckBefore) stuck.push(issue);
@@ -67,16 +83,22 @@ export function collectLinear(
   }
   overdue.sort((a, b) => compareText(a.dueDate ?? '', b.dueDate ?? '') || compareText(a.identifier, b.identifier));
   dueToday.sort((a, b) => compareText(a.identifier, b.identifier));
+  dueSoon.sort((a, b) => compareText(a.identifier, b.identifier));
+  snoozed.sort((a, b) => compareText(a.identifier, b.identifier));
   stuck.sort((a, b) => compareText(a.updatedAt, b.updatedAt) || compareText(a.identifier, b.identifier));
-  const countries = summarizeCountries(issues, overdue, dueToday, stuck);
+  const countries = summarizeCountries(issues, { overdue, dueToday, dueSoon, snoozed, stuck });
   return {
     overdue: groupByTeam(overdue, (issue) => issueLine(issue, daysBetween(issue.dueDate ?? today, today))),
     overdueCount: overdue.length,
     dueToday: groupByTeam(dueToday, (issue) => issueLine(issue)),
     dueTodayCount: dueToday.length,
+    dueSoon: groupByTeam(dueSoon, (issue) => issueLine(issue)),
+    dueSoonCount: dueSoon.length,
+    snoozed: groupByTeam(snoozed, (issue) => issueLine(issue)),
+    snoozedCount: snoozed.length,
     stuck: groupByTeam(stuck, (issue) => issueLine(issue, undefined, stuckDays(issue, now))),
     stuckCount: stuck.length,
-    url: firstWorkspaceUrl([...overdue, ...dueToday, ...stuck, ...issues]),
+    url: firstWorkspaceUrl([...overdue, ...dueToday, ...dueSoon, ...snoozed, ...stuck, ...issues]),
     countries,
     workspaces,
   };
@@ -99,21 +121,21 @@ function idCountry(id: string): BriefCountry | null {
 /** Counts per country that has open issues, or an empty list when any issue has no known country. */
 function summarizeCountries(
   open: readonly LinearIssue[],
-  overdue: readonly LinearIssue[],
-  dueToday: readonly LinearIssue[],
-  stuck: readonly LinearIssue[],
+  lists: Record<'overdue' | 'dueToday' | 'dueSoon' | 'snoozed' | 'stuck', readonly LinearIssue[]>,
 ): BriefCountrySummary[] {
   const countries: BriefCountry[] = ['DE', 'UK'];
   if (open.some((issue) => issueCountry(issue) === null)) return [];
   return countries.filter((country) => open.some((issue) => issueCountry(issue) === country)).map((country) => {
     const mine = (list: readonly LinearIssue[]): LinearIssue[] => list.filter((issue) => issueCountry(issue) === country);
-    const [late, today, idle] = [mine(overdue), mine(dueToday), mine(stuck)];
+    const [late, today, soon, back, idle] = [mine(lists.overdue), mine(lists.dueToday), mine(lists.dueSoon), mine(lists.snoozed), mine(lists.stuck)];
     return {
       country,
       overdueCount: late.length,
       dueTodayCount: today.length,
+      dueSoonCount: soon.length,
+      snoozedCount: back.length,
       stuckCount: idle.length,
-      url: firstWorkspaceUrl([...late, ...today, ...idle, ...mine(open)]),
+      url: firstWorkspaceUrl([...late, ...today, ...soon, ...back, ...idle, ...mine(open)]),
     };
   });
 }

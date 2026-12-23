@@ -3,6 +3,7 @@ import Anthropic from '@anthropic-ai/sdk';
 import { FILE_TURN_REFUSAL, PING_TURN_REFUSAL } from '../../src/tools/runner';
 import type { AccessRegister } from '../../src/accessRegister';
 import { FILE_QUESTION } from '../../src/model/files';
+import { turnContent } from '../helpers/context';
 import { createHarness as createDoor, join } from '../helpers/doorHarness';
 import { text, tool, tools, type Step } from '../helpers/fakeModel';
 import { createHarness, GROUP_ID, MEMBER_GROUP_ID, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
@@ -51,7 +52,7 @@ async function harness(): Promise<Harness> {
 }
 
 function userBlocks(h: Harness, index = 0): Anthropic.ContentBlockParam[] {
-  const content = h.model.requests[index]!.messages[0]!.content;
+  const content = turnContent(h.model.requests[index]!);
   return typeof content === 'string' ? [] : content;
 }
 
@@ -221,7 +222,9 @@ describe('photos and PDFs', () => {
     expect(h.model.requests).toHaveLength(0);
     expect(h.tg.lastTextTo(TG.amina.id)).toBe('⚠️ I could not get that file from Telegram. Send it again.');
     h.tg.failDownloads = false;
-    h.model.script(new Anthropic.BadRequestError(400, { type: 'error' }, 'bad request', new Headers()));
+    // Refused with the history of the first question, and again without it.
+    const refused = () => new Anthropic.BadRequestError(400, { type: 'error' }, 'bad request', new Headers());
+    h.model.script(refused(), refused());
     await h.send(photoMessage(TG.amina, privateChat(TG.amina), [{ id: 'f1', size: JPEG.length, width: 100 }], 'look'));
     expect(h.tg.lastTextTo(TG.amina.id)).toBe('⚠️ I could not read that file. Try another one.');
   });

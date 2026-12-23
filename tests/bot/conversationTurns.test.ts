@@ -105,10 +105,11 @@ describe('what the model is given', () => {
     ['the main chat', null, 'main', 'trip'],
   ] as [string, ConversationId, string, string][])('in the summary of the older part and the recalled messages of %s is its own part only', async (_name, conversationId, own, other) => {
     const h = await harness();
+    // The fillers hold more than 15,000 tokens together, so the seeded rows have left the history.
     // Only the older rows carry the words looked for below, so they reach the model through the summary and the recall alone.
     for (let index = 0; index < RECENT_MESSAGES; index += 1) {
-      await put(h, null, 910_000 + index, `filler ${index}`, 20);
-      await put(h, TRIP, 920_000 + index, `filler ${index}`, 20);
+      await put(h, null, 910_000 + index, `filler ${index} ${'a'.repeat(480)}`, 20);
+      await put(h, TRIP, 920_000 + index, `filler ${index} ${'a'.repeat(480)}`, 20);
     }
     expect(OLDER_MESSAGES).toBeGreaterThanOrEqual(2);
     h.model.script(text('A short brief.'), text('The noon ferry.'));

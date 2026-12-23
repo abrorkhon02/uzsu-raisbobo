@@ -270,6 +270,8 @@ export interface ActionServiceOptions {
   linkTargets?: TelegramTargets;
   /** The Linear teams of officers; absent, no officer card is proposed or run. */
   officers?: OfficerScopes;
+  /** The Telegram ids of config/people.json: their reminder state stays under that file's e-mail. */
+  stateKeptFor?: readonly number[];
   /** Google Calendar meetings; absent while the calendar is off, and then no meeting card is proposed or run. */
   meetings?: Meetings;
   /** Whether the idea inbox is on; with it off, an idea card press stores nothing and answers the stale toast. */
@@ -1189,7 +1191,7 @@ export class ActionService {
         await this.quietly('pending_finish_failed', () => store.finishPending(row.id, 'failed', clock()));
       } else {
         try {
-          const applied = await store.applyRegisterChange({ actionId: row.id, personId: payload.personId, before, after, updatedBy: row.telegramUserId, now: clock() });
+          const applied = await store.applyRegisterChange({ actionId: row.id, personId: payload.personId, before, after, stateKeptFor: this.options.stateKeptFor ?? [], updatedBy: row.telegramUserId, now: clock() });
           if (applied === 'not_running') {
             logger.info({ event: 'action_dropped_not_running', kind: payload.kind }, 'action dropped, no longer running');
             return;

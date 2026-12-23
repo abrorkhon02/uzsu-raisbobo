@@ -29,10 +29,11 @@ describe('the reminder variables of the environment', () => {
   it('reads the variables', () => {
     const env = parseEnv({ ...GOOD_ENV, DONE_STATE_NAME: 'Ready for QA', REMINDER_HOUR: '7' });
     expect(env).toMatchObject({ DONE_STATE_NAME: 'Ready for QA', REMINDER_HOUR: 7 });
+    expect(parseEnv({ ...GOOD_ENV, REMINDER_HOUR: '19' }).REMINDER_HOUR).toBe(19);
   });
 
   it('rejects a reminder hour outside the day', () => {
-    expect(() => parseEnv({ ...GOOD_ENV, REMINDER_HOUR: '24' })).toThrow(/REMINDER_HOUR/);
+    expect(() => parseEnv({ ...GOOD_ENV, REMINDER_HOUR: '20' })).toThrow(/REMINDER_HOUR/);
     expect(() => parseEnv({ ...GOOD_ENV, REMINDER_HOUR: '-1' })).toThrow(/REMINDER_HOUR/);
     expect(() => parseEnv({ ...GOOD_ENV, REMINDER_HOUR: '9.5' })).toThrow(/REMINDER_HOUR/);
     expect(() => parseEnv({ ...GOOD_ENV, REMINDER_HOUR: 'nine' })).toThrow(/REMINDER_HOUR/);

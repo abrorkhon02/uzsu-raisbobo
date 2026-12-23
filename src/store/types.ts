@@ -314,6 +314,8 @@ export interface ChatContextRow {
   card: boolean;
   /** What became of that card's action; absent once the action's row is purged, a day after it ended. */
   cardState?: PendingState;
+  /** When that action reached its final state; absent while it is open and once its row is purged. */
+  cardEndedAt?: Date;
   /** The answer page one of the bot's rows links to; absent when it links to none. */
   pageId?: string;
   /** The access rank of one of the bot's answers; null on a row written before ranks, absent on a person's row. */
@@ -715,6 +717,8 @@ export interface RegisterChange {
   after: Partial<RegisterFields>;
   /** The values the card showed, for an existing entry its name among them; the change applies only while the entry still holds them. */
   before: Partial<RegisterFields>;
+  /** The Telegram ids whose reminder state stays under its e-mail when the entry's e-mail changes: config/people.json holds their key. */
+  stateKeptFor?: readonly number[];
   updatedBy: number;
   now: Date;
 }
@@ -1197,6 +1201,10 @@ export interface Store extends ReminderStore {
    * the exec tier.
    */
   chatContext(query: ChatContextQuery): Promise<ChatContextRow[]>;
+  /** Where the word for word history of a private conversation starts; null before its first turn. A place in the order, which may hold no message any more. */
+  historyStart(chatId: number, conversationId: ConversationId): Promise<ChatRowCursor | null>;
+  /** Sets that place. It goes with its conversation, and in the main chat with `purgeChatMessages`, once it is older than what is kept or no message of the chat is left. */
+  setHistoryStart(chatId: number, conversationId: ConversationId, start: ChatRowCursor, at: Date): Promise<void>;
   /**
    * An opaque mark of the rows of one conversation of the chat outside topics dated at or after `since`: it changes when a row is added, removed
    * or edited, or its reaction changes.
@@ -1260,7 +1268,8 @@ export interface Store extends ReminderStore {
   /**
    * Applies a confirmed card in one transaction with the action's running -> done, under a lock on the entry (a
    * change) after the register lock. A change applies only while every before-value still holds; a name already
-   * held by another entry, and any clash, is 'conflict'.
+   * held by another entry, and any clash, is 'conflict'. When the e-mail of an entry changes, the pause, mutes,
+   * snoozes, seen issues, sent reminders and honks kept under the old one move to the new one with it.
    */
   applyRegisterChange(change: RegisterChange): Promise<RegisterChangeOutcome>;
   /** Stores a poll Rais created; a repeated Telegram poll id returns the stored poll unchanged. */

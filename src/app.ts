@@ -147,7 +147,7 @@ export interface AppOptions {
   mailboxes?: readonly Mailbox[];
   /** Builds the read-only client of one mailbox; present with mailboxes. */
   mailClientFor?: (mailbox: Mailbox) => MailClient;
-  /** The Goose takeover (reminders, notices, boards); absent when config/departments.json is. */
+  /** The Goose takeover (reminders, notices, boards); absent when REMINDERS_MODE is off. */
   reminders?: RemindersOptions;
   /** The door of the member chat; absent when the door features are off. */
   door?: DoorOptions;
@@ -293,6 +293,7 @@ export function createApp(options: AppOptions): App {
     memory,
     linkTargets,
     ideasInbox: options.ideasOwner != null,
+    stateKeptFor: options.people.all.map((person) => person.telegramId),
     ...(meetings ? { meetings } : {}),
     ...(options.knowledgeIndex ? { knowledge: options.knowledgeIndex } : {}),
     ...(options.notionSources ? { notionSources: options.notionSources } : {}),
@@ -450,9 +451,13 @@ export function createApp(options: AppOptions): App {
         logger,
         clock,
         api: bot.api,
-        departments: options.reminders.departments,
-        doneStateName: options.reminders.doneStateName,
-        reminderHour: options.reminders.reminderHour,
+        ...options.reminders,
+        groupChatId: options.groupChatId,
+        briefRecipients: register.brief,
+        botUsername,
+        // Without config/access.json only the people of people.json are written to.
+        mayUse: (userId: number) =>
+          register.on ? access.useStatus(userId, { fresh: true }) : Promise.resolve(options.people.byTelegramId(userId) ? 'allowed' : 'denied'),
         details,
         // Without config/access.json the reminders keep their people.json rules.
         ...(register.on

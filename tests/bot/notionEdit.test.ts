@@ -7,7 +7,7 @@ import { NotionError, NotionPartialWriteError } from '../../src/notion/types';
 import { memberToolList } from '../../src/tools/definitions';
 import { MEMBER_TOOL_REFUSAL } from '../../src/tools/runner';
 import { FakeNotion, knowledgePage, notionPage } from '../helpers/fakeNotion';
-import { chatLine, contextOf } from '../helpers/context';
+import { chatLine, contextOf, turnContent } from '../helpers/context';
 import { text, tool, tools } from '../helpers/fakeModel';
 import { createHarness, GROUP_ID, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
 import { privateText } from '../helpers/telegram';
@@ -195,7 +195,7 @@ describe('notion_append', () => {
 
     h.model.script(text('ok'));
     await h.send(privateText(TG.amina, 'what food for the spring event sign-ups, and cups?'));
-    const looked = JSON.parse((h.model.requests.at(-1)!.messages[0]!.content as { type: string; text?: string }[])
+    const looked = JSON.parse((turnContent(h.model.requests.at(-1)!) as { type: string; text?: string }[])
       .find((block) => block.text?.startsWith('UzSU pages that may answer'))!.text!.split('\n').at(-1)!) as { results: { excerpt: string }[] };
     expect(looked.results[0]!.excerpt.endsWith('\n…\nBring paper cups.')).toBe(true);
   });

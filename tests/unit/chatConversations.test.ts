@@ -160,8 +160,53 @@ describe('the menu of chats', () => {
 
     expect(headings(page)).toEqual(['Chats', 'Threads']);
     expect(rowTitles(page)).toEqual(['Budget', 'Venue', 'Spring fair', 'Old charter', 'Leave rules']);
-    expect(drawer(page).querySelectorAll('.rm2').map((node) => node.textContent)).toEqual(['9:30 AM', 'Sat', 'Feb 20', 'Nov 5, 2025', '8:00 AM']);
-    expect(drawer(page).querySelector('.mainrow')!.textContent).toBe('RaisBobo');
+    expect(drawer(page).querySelectorAll('.trow').map((node) => node.querySelector('.rm2')!.textContent)).toEqual(['9:30 AM', 'Sat', 'Feb 20', 'Nov 5, 2025', '8:00 AM']);
+  });
+
+  const mainRow = (page: Page): FakeElement => drawer(page).querySelector('.mainrow')!;
+  const mainTime = (page: Page): string => mainRow(page).querySelector('.rm2')!.textContent;
+
+  it('offers the main chat by name, as the one of Telegram, with the time of its last message', async () => {
+    const page = await open(world());
+    await openMenu(page);
+
+    expect([mainRow(page).querySelector('.mt')!.textContent, mainRow(page).querySelector('.ms')!.textContent, mainTime(page)]).toEqual(['Main chat', 'Same as in Telegram', '9:00 AM']);
+    expect(mainRow(page).getAttribute('aria-label')).toBe('Main chat with RaisBobo');
+  });
+
+  it('shows no time on the main chat while nothing was said in it', async () => {
+    const page = await open(world([], { main: [] }));
+    await openMenu(page);
+
+    expect(mainTime(page)).toBe('');
+  });
+
+  it('gives the main chat the time of a question still on its way', async () => {
+    const server = world();
+    server.send = () => held().reply;
+    const page = await open(server);
+    await ask(page, 'And on Friday?');
+    await openMenu(page);
+
+    expect(mainTime(page)).toBe('12:00 PM');
+  });
+
+  it('marks the main chat with a dot and in its name for a reply that came while another chat was open', async () => {
+    const reply = held();
+    const server = world([chatOf('c1', 'Budget', '2026-03-10T09:30:00.000Z')]);
+    server.send = () => reply.reply;
+    const page = await open(server);
+    await ask(page, 'And on Friday?');
+    await goTo(page, 'Budget');
+    await reply.finish(stored(3, 'Fridays too.'));
+    await openMenu(page);
+    const marks = () => [mainRow(page).querySelectorAll('[aria-label="New reply"]').length, mainRow(page).getAttribute('aria-label')];
+
+    expect(marks()).toEqual([1, 'Main chat with RaisBobo, new reply']);
+
+    await page.click(mainRow(page));
+    await openMenu(page);
+    expect(marks()).toEqual([0, 'Main chat with RaisBobo']);
   });
 
   it('leaves out the heading of a section with nothing in it', async () => {

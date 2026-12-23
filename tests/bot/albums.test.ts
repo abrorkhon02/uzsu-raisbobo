@@ -3,7 +3,7 @@ import type Anthropic from '@anthropic-ai/sdk';
 import type { Update } from 'grammy/types';
 import type { AccessRegister } from '../../src/accessRegister';
 import { BURST_MAX_FILES, BurstCollector, type BurstPart } from '../../src/bot/bursts';
-import { contextOf } from '../helpers/context';
+import { contextOf, turnContent } from '../helpers/context';
 import { text } from '../helpers/fakeModel';
 import { createHarness as createDoor } from '../helpers/doorHarness';
 import { createHarness, GROUP_ID, MEMBER_GROUP_ID, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
@@ -23,7 +23,7 @@ afterEach(() => {
 const JPEG = Buffer.from('fake-jpeg-bytes');
 
 function blocks(h: Harness, index = 0): Anthropic.ContentBlockParam[] {
-  const content = h.model.requests[index]!.messages[0]!.content;
+  const content = turnContent(h.model.requests[index]!);
   return typeof content === 'string' ? [] : content;
 }
 const imageBlocks = (h: Harness) => blocks(h).filter((b) => b.type === 'image');
