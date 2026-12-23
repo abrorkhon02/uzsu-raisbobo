@@ -35,7 +35,7 @@ function msg(messageId: number, text: string, over: Partial<ChatMessageRecord> =
 }
 
 function query(over: Partial<ChatMessageQuery> = {}): ChatMessageQuery {
-  return { chatIds: [CHAT], conversationId: null, terms: [], match: 'all', since: at(-10_000), limit: 50, includeExecRows: true, ...over };
+  return { chatIds: [CHAT], privateRows: { only: null }, terms: [], match: 'all', since: at(-10_000), limit: 50, includeExecRows: true, ...over };
 }
 
 const ids = (rows: ChatMessageRecord[]) => rows.map((row) => row.messageId);

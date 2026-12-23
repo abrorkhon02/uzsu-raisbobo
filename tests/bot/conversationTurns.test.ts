@@ -3,7 +3,8 @@ import type { AccessRegister } from '../../src/accessRegister';
 import { answerTurn, SILENT_STATUS } from '../../src/bot/answerTurn';
 import { cardStatus, DO_IT_BUTTON, forgetStatus, SAVE_FOR_EXECS_BUTTON, saveStatus } from '../../src/copy';
 import { OLDER_MESSAGES, RECENT_MESSAGES } from '../../src/memory/chatMemory';
-import type { ConversationId } from '../../src/store/types';
+import { OTHER_CHATS_BLOCK } from '../../src/model/prompt';
+import type { ConversationId, NewConversation } from '../../src/store/types';
 import { FORGET_NOT_FOUND, newTurnPings } from '../../src/tools/runner';
 import { post, signed, startChatServer, type Started } from '../helpers/chatWeb';
 import { text, tool } from '../helpers/fakeModel';
@@ -11,7 +12,8 @@ import { createHarness, GROUP_ID, testPrisma, TG, usingPrisma, type Harness } fr
 import { privateText } from '../helpers/telegram';
 
 // What a whole turn, a card and the web chat reach of a person's separate conversations. The main chat is Telegram's
-// private chat and today's web chat; a turn given a conversation reads and writes that conversation only.
+// private chat and today's web chat; a turn given a conversation reads and writes that conversation only, but for the
+// recall, which finds messages of the person's other chats.
 
 afterAll(async () => {
   if (usingPrisma()) await testPrisma().$disconnect();
@@ -35,7 +37,8 @@ const register: AccessRegister = {
 const AMINA = TG.amina.id;
 /** Ids of stored rows, away from those the harness's Telegram gives out. */
 const MAIN_ROW = 900_001;
-const TRIP_ROW = 900_003;
+// A separate chat is written in the app alone, whose messages have ids below zero.
+const TRIP_ROW = -2_000_000_003;
 
 async function put(h: Harness, conversationId: ConversationId, messageId: number, words: string, minutesAgo = 30): Promise<void> {
   const date = new Date(h.now.value.getTime() - minutesAgo * 60_000);
@@ -80,43 +83,69 @@ function given(h: Harness): string[] {
 const textsOf = async (h: Harness, conversationId: ConversationId) => (await h.app.answerDeps.memory.dmHistory(AMINA, conversationId, 'exec')).map((row) => row.text);
 
 describe('what the model is given', () => {
-  // The question has words enough for the automatic recall, and both tools read the history on top of it.
+  // The question is too short for the automatic recall, which reads the other conversations too.
   const script = (h: Harness) =>
-    h.model.script(tool('search_chat_memory', { query: 'ferry' }), tool('ask_chat_history', { question: 'which ferry?', range: 'deep' }), text('The noon ferry.'), text('Noon.'));
+    h.model.script(tool('ask_chat_history', { question: 'which ferry?', range: 'deep' }), text('The noon ferry.'), text('Noon.'));
 
   it('in a turn of a conversation is that conversation, and nothing of the main chat', async () => {
     const h = await harness();
     script(h);
-    await ask(h, TRIP, 'which ferry question did we settle?');
-    expect(h.model.requests).toHaveLength(4);
+    await ask(h, TRIP, 'which ferry?');
+    expect(h.model.requests).toHaveLength(3);
     expect(given(h)).toEqual(['ferry trip question', 'ferry trip answer']);
   });
 
   it('in a Telegram turn is the main chat, and nothing of a conversation', async () => {
     const h = await harness();
     script(h);
-    await h.send(privateText(TG.amina, 'which ferry question did we settle?'));
-    expect(h.model.requests).toHaveLength(4);
+    await h.send(privateText(TG.amina, 'which ferry?'));
+    expect(h.model.requests).toHaveLength(3);
     expect(given(h)).toEqual(['ferry main question', 'ferry main answer']);
   });
 
   it.each([
     ['a conversation', TRIP, 'trip', 'main'],
     ['the main chat', null, 'main', 'trip'],
-  ] as [string, ConversationId, string, string][])('in the summary of the older part and the recalled messages of %s is its own part only', async (_name, conversationId, own, other) => {
+  ] as [string, ConversationId, string, string][])('in the summary of the older part of %s is its own part only', async (_name, conversationId, own, other) => {
     const h = await harness();
     // The fillers hold more than 15,000 tokens together, so the seeded rows have left the history.
-    // Only the older rows carry the words looked for below, so they reach the model through the summary and the recall alone.
+    // Only the older rows carry the words looked for below, so they reach the model through the summary alone.
     for (let index = 0; index < RECENT_MESSAGES; index += 1) {
       await put(h, null, 910_000 + index, `filler ${index} ${'a'.repeat(480)}`, 20);
       await put(h, TRIP, 920_000 + index, `filler ${index} ${'a'.repeat(480)}`, 20);
     }
     expect(OLDER_MESSAGES).toBeGreaterThanOrEqual(2);
     h.model.script(text('A short brief.'), text('The noon ferry.'));
-    await ask(h, conversationId, 'which ferry question did we settle?');
+    await ask(h, conversationId, 'which ferry?');
     expect(h.model.requests).toHaveLength(2);
     expect(given(h)).toEqual([`ferry ${own} question`, `ferry ${own} answer`]);
     expect(JSON.stringify(h.model.requests)).not.toContain(`ferry ${other}`);
+  });
+
+  it("holds, for a longer question, the messages found in the person's other chats, each with the chat's name", async () => {
+    const h = await harness();
+    h.model.script(text('At noon.'));
+    await ask(h, null, 'which ferry trip question did we settle?');
+    expect(JSON.stringify(h.model.requests[0])).toContain(JSON.stringify('your chat "Harbour trip", Amina] ferry trip question').slice(1, -1));
+  });
+
+  it("names the person's eight newest other separate chats beside the question, and none in a thread", async () => {
+    const h = await harness();
+    const day = (index: number) => new Date(Date.UTC(2026, 5, index, 22, 30));
+    const start = (id: string, title: string, createdAt: Date, over: Partial<NewConversation> = {}) =>
+      h.rawStore.createConversation({ id, userId: AMINA, kind: 'chat', title, originPageId: null, originMessageId: null, parentConversationId: null, createdAt, ...over });
+    for (let index = 1; index <= 9; index += 1) await start(`0000000${index}-1111-4111-8111-111111111111`, `Plan ${index}`, day(index));
+    const THREAD = '77777777-7777-4777-8777-777777777777';
+    await start(THREAD, 'Boat price', day(11), { kind: 'thread', originMessageId: TRIP_ROW + 1, parentConversationId: TRIP });
+    h.model.script(text('At noon.'), text('At one.'));
+    await ask(h, TRIP, 'which ferry?');
+    await ask(h, THREAD, 'which ferry?');
+    const [chat, thread] = h.model.requests.map((request) => request.messages.flatMap(({ content }) => (typeof content === 'string' ? [] : content)).filter((block) => block.type === 'text' && block.text.includes('Plan 9')));
+    // 22:30 UTC in June is the next day in Berlin.
+    const lines = ['"Plan 9", 2026-06-10', '"Plan 8", 2026-06-09', '"Plan 7", 2026-06-08', '"Plan 6", 2026-06-07', '"Plan 5", 2026-06-06', '"Plan 4", 2026-06-05', '"Plan 3", 2026-06-04', '"Plan 2", 2026-06-03'];
+    expect(chat).toEqual([{ type: 'text', text: `${OTHER_CHATS_BLOCK}\n${lines.join('\n')}` }]);
+    expect(thread).toEqual([]);
+    expect(h.model.requests).toHaveLength(2);
   });
 });
 
@@ -137,22 +166,22 @@ describe("a member's turn in a conversation", () => {
 
   it('reads and stores that conversation only', async () => {
     const h = await memberSeeded();
-    h.model.script(tool('search_chat_memory', { query: 'ferry' }), text('The noon ferry.'));
-    const result = await answerTurn(h.app.answerDeps, { userId: MEMBER, conversationId: BOAT, senderName: 'Member', text: 'which ferry question did we settle?' });
+    h.model.script(text('The noon ferry.'));
+    const result = await answerTurn(h.app.answerDeps, { userId: MEMBER, conversationId: BOAT, senderName: 'Member', text: 'which ferry?' });
     if (result.kind !== 'answered') throw new Error(result.kind);
     expect(result.rank).not.toBe('exec');
     const sent = JSON.stringify(h.model.requests);
     expect(sent).toContain('ferry boat question');
     expect(sent).not.toContain('ferry main question');
     const stored = async (conversationId: ConversationId) => (await h.app.answerDeps.memory.dmHistory(MEMBER, conversationId, 'officer')).map((row) => row.text);
-    expect(await stored(BOAT)).toEqual(['ferry boat question', 'which ferry question did we settle?', 'The noon ferry.']);
+    expect(await stored(BOAT)).toEqual(['ferry boat question', 'which ferry?', 'The noon ferry.']);
     expect(await stored(null)).toEqual(['ferry main question']);
   });
 
   it('leaves that conversation out of a Telegram turn of the same member', async () => {
     const h = await memberSeeded();
-    h.model.script(tool('search_chat_memory', { query: 'ferry' }), text('The noon ferry.'));
-    await h.send(privateText(TG.member, 'which ferry question did we settle?'));
+    h.model.script(text('The noon ferry.'));
+    await h.send(privateText(TG.member, 'which ferry?'));
     const sent = JSON.stringify(h.model.requests);
     expect(sent).toContain('ferry main question');
     expect(sent).not.toContain('ferry boat question');
@@ -216,6 +245,22 @@ describe('a card about a private message', () => {
     await ask(h, conversationId, 'forget that');
     expect(h.tg.cardsIn(AMINA)).toEqual([]);
     expect(JSON.stringify(h.model.requests)).toContain(FORGET_NOT_FOUND);
+  });
+
+  it.each([
+    ['chat', 'your chat "Harbour trip". It can be forgotten only from there, so nothing was done here. Tell the person to open that chat and ask for it there.'],
+    ['thread', 'your thread "Harbour trip". A single message of a thread cannot be forgotten, so nothing was done. Tell the person that deleting the thread removes it.'],
+  ] as const)('is not posted for a found message of another %s: the person is told what they can do', async (kind, line) => {
+    const h = await harness();
+    const BOAT = '55555555-5555-4555-8555-555555555555';
+    await h.rawStore.createConversation({ id: BOAT, userId: AMINA, kind, title: 'Harbour trip', originPageId: null, originMessageId: kind === 'thread' ? MAIN_ROW : null, parentConversationId: null, createdAt: h.now.value });
+    await put(h, BOAT, TRIP_ROW + 10, 'when is the oar race');
+    h.model.script(tool('search_chat_memory', { query: 'oar race' }), tool('forget_message', { ref: `${AMINA}:${TRIP_ROW + 10}` }), text('Not here.'));
+    await ask(h, null, 'forget that');
+    expect(h.tg.cardsIn(AMINA)).toEqual([]);
+    const results = h.model.requests.at(-1)!.messages.flatMap(({ content }) => (typeof content === 'string' ? [] : content)).filter((block) => block.type === 'tool_result');
+    expect(JSON.parse(results.at(-2)!.content as string)).toMatchObject({ messages: [{ chat: `your ${kind} "Harbour trip"`, text: 'when is the oar race' }] });
+    expect(JSON.parse(results.at(-1)!.content as string)).toEqual({ error: `That message is in another conversation of this person: ${line}` });
   });
 
   it('saves a fact from a message of the conversation it was asked in, on the press', async () => {

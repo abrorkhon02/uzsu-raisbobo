@@ -60,10 +60,10 @@ describe('the conversation a call names', () => {
     const s = await start();
     await seed(s.h);
     s.h.model.script(text('At noon.'));
-    const body = answered(await ask(s, 'when does the ferry leave again?', { conversation: TRIP }));
+    const body = answered(await ask(s, 'which ferry, again?', { conversation: TRIP }));
     expect(body).not.toHaveProperty('conversation');
     expect(given(s.h.model.requests)).toEqual(['ferry trip question', 'ferry trip answer']);
-    expect(await textsIn(s, TRIP)).toEqual(['ferry trip question', 'ferry trip answer', 'when does the ferry leave again?', 'At noon.']);
+    expect(await textsIn(s, TRIP)).toEqual(['ferry trip question', 'ferry trip answer', 'which ferry, again?', 'At noon.']);
     expect(await textsIn(s, BOAT)).toEqual(['ferry boat question', 'ferry boat answer']);
     expect(await textsIn(s, null)).toEqual(['ferry main question', 'ferry main answer']);
   });
@@ -160,12 +160,12 @@ describe('a new chat', () => {
     const s = await start();
     await seed(s.h);
     s.h.model.script(text('Two events, then.'), text('The second in the hall.'));
-    const { id, ...named } = await started(s, 'which ferry question did we settle?', { new: 'chat' });
-    expect(named).toEqual({ kind: 'chat', title: 'which ferry question did we settle?' });
+    const { id, ...named } = await started(s, 'which ferry then?', { new: 'chat' });
+    expect(named).toEqual({ kind: 'chat', title: 'which ferry then?' });
     answered(await ask(s, 'and the second?', { conversation: id, clientId: 'client-0002' }));
     expect(given(s.h.model.requests)).toEqual([]);
     expect(JSON.stringify(s.h.model.requests[1])).toContain('Two events, then.');
-    expect(await textsIn(s, id)).toEqual(['which ferry question did we settle?', 'Two events, then.', 'and the second?', 'The second in the hall.']);
+    expect(await textsIn(s, id)).toEqual(['which ferry then?', 'Two events, then.', 'and the second?', 'The second in the hall.']);
     expect(await textsIn(s, null)).toEqual(['ferry main question', 'ferry main answer']);
   });
 

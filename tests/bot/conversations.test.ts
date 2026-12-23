@@ -5,12 +5,13 @@ import { Access } from '../../src/access';
 import type { AccessRegister } from '../../src/accessRegister';
 import { createLogger } from '../../src/logger';
 import { ChatMemory, OLDER_MESSAGES, RECENT_MESSAGES, type WindowKey } from '../../src/memory/chatMemory';
+import type { MemoryAsker } from '../../src/memory/memoryAccess';
 import { People } from '../../src/people';
 import type { ActionFactSave, AnswerPage, ChatContextQuery, ChatMessageQuery, ChatMessageRecord, ConversationId, NewConversation, Store } from '../../src/store/types';
 import { makeStore, testPrisma, usingPrisma } from '../helpers/harness';
 
 // Which rows of a person's private chat each read and write reaches: those of the conversation it is asked in and no
-// other. Every read is made from the main chat, from two conversations of one person, and with another person's
+// other, but for a recall, which reads all of them unless it is asked in a thread. Every read is made from the main chat, from two conversations of one person, and with another person's
 // conversation.
 
 afterAll(async () => {
@@ -120,11 +121,10 @@ const READS: [string, (conversationId: ConversationId) => Promise<string[]>][] =
   ['the history of a turn', async (id) => (await memory.conversation(windowOf(id)))!.history.map((line) => line.text)],
   ['the short range of ask_chat_history', async (id) => (await memory.history(windowOf(id), 'recent', 'budget')).map((line) => line.text)],
   ['the deep range of ask_chat_history', async (id) => (await memory.history(windowOf(id), 'deep', 'budget')).map((line) => line.text)],
-  ['a recall by words', async (id) => (await memory.recall(exec(AMINA), AMINA, id, { query: 'budget' })).map((hit) => hit.text).reverse()],
   [
     'a store search',
     async (id) => {
-      const query: ChatMessageQuery = { chatIds: [AMINA], conversationId: id, terms: ['budget'], match: 'all', since: ago(600), limit: 50, includeExecRows: true };
+      const query: ChatMessageQuery = { chatIds: [AMINA], privateRows: { only: id }, terms: ['budget'], match: 'all', since: ago(600), limit: 50, includeExecRows: true };
       return (await store.searchChatMessages(query)).map((row) => row.text).reverse();
     },
   ],
@@ -171,10 +171,9 @@ describe('the start of the history', () => {
 
 describe('a recall that names a person', () => {
   it.each([
-    ['the main chat', null, ['budget main question']],
-    ['one conversation', TRIP, ['budget trip question']],
+    ['the main chat', null, ['budget hall question', 'budget trip question', 'budget main question']],
     ["another person's conversation", BEKS, []],
-  ] as [string, ConversationId, string[]][])('from %s finds their messages of that conversation only', async (_from, conversationId, texts) => {
+  ] as [string, ConversationId, string[]][])('from %s finds their own messages only', async (_from, conversationId, texts) => {
     expect((await memory.recall(exec(AMINA), AMINA, conversationId, { query: 'Amina' })).map((hit) => hit.text)).toEqual(texts);
   });
 });
@@ -193,11 +192,79 @@ describe('the older part of a turn, which is summarised', () => {
 });
 
 describe('a recall across the private chat and the groups', () => {
-  it('finds group messages from any conversation, and private ones of that conversation only', async () => {
+  const UNDER = '66666666-6666-4666-8666-666666666666';
+  const from = async (conversationId: ConversationId, asker: MemoryAsker = exec(AMINA), askedIn = AMINA) =>
+    (await memory.recall(asker, askedIn, conversationId, { query: 'budget' })).map((hit) => [hit.elsewhere ?? 'here', hit.text]);
+
+  beforeEach(async () => {
     await store.recordChatMessage(said(GROUP, null, 9, 'budget in the group'));
-    const from = async (conversationId: ConversationId) => (await memory.recall(exec(AMINA), AMINA, conversationId, { query: 'budget' })).map((hit) => hit.text);
-    expect(await from(TRIP)).toEqual(['budget in the group', 'budget trip answer', 'budget trip question']);
-    expect(await from(null)).toEqual(['budget in the group', 'budget main answer', 'budget main question']);
+    await store.createConversation(started(UNDER, AMINA, { kind: 'thread', title: 'Boat price', originMessageId: 4, parentConversationId: TRIP }));
+    await store.recordChatMessage(said(AMINA, UNDER, 10, 'budget thread question'));
+  });
+
+  it('from the main chat finds every conversation of the person, each other one named by its title', async () => {
+    expect(await from(null)).toEqual([
+      ['your thread "Boat price"', 'budget thread question'],
+      ['here', 'budget in the group'],
+      ['your chat "Harbour trip"', 'budget hall answer'],
+      ['your chat "Harbour trip"', 'budget hall question'],
+      ['your chat "Harbour trip"', 'budget trip answer'],
+      ['your chat "Harbour trip"', 'budget trip question'],
+      ['here', 'budget main answer'],
+      ['here', 'budget main question'],
+    ]);
+  });
+
+  it('from a separate chat finds the main chat and the other chats, its own messages unnamed', async () => {
+    expect(await from(TRIP)).toEqual([
+      ['your thread "Boat price"', 'budget thread question'],
+      ['here', 'budget in the group'],
+      ['your chat "Harbour trip"', 'budget hall answer'],
+      ['your chat "Harbour trip"', 'budget hall question'],
+      ['here', 'budget trip answer'],
+      ['here', 'budget trip question'],
+      ['your main chat', 'budget main answer'],
+      ['your main chat', 'budget main question'],
+    ]);
+  });
+
+  it('from a thread finds that thread and the groups only', async () => {
+    expect(await from(UNDER)).toEqual([
+      ['here', 'budget thread question'],
+      ['here', 'budget in the group'],
+    ]);
+  });
+
+  it('finds an answer drawn from another chat in its own conversation only', async () => {
+    const bound = answered(AMINA, TRIP, 11, 3, 'budget of the group');
+    await store.recordChatMessage({ ...bound, answer: { ...bound.answer!, sourceChatIds: [GROUP] } });
+    const texts = async (conversationId: ConversationId) => (await from(conversationId)).map(([, text]) => text).filter((text) => text === 'budget of the group');
+    expect(await texts(TRIP)).toEqual(['budget of the group']);
+    expect(await texts(HALL)).toEqual([]);
+  });
+
+  it('from a group finds no private message', async () => {
+    expect(await from(null, exec(AMINA), GROUP)).toEqual([['here', 'budget in the group']]);
+  });
+
+  it('finds nothing of a deleted conversation and of the thread deleted with it', async () => {
+    await store.deleteConversation(AMINA, TRIP, NOW);
+    expect(await from(null)).toEqual([
+      ['here', 'budget in the group'],
+      ['your chat "Harbour trip"', 'budget hall answer'],
+      ['your chat "Harbour trip"', 'budget hall question'],
+      ['here', 'budget main answer'],
+      ['here', 'budget main question'],
+    ]);
+  });
+
+  it('leaves the exec answers of another chat out for a person who is no longer an exec', async () => {
+    expect(await from(HALL, { id: AMINA, tier: 'member' })).toEqual([
+      ['your thread "Boat price"', 'budget thread question'],
+      ['here', 'budget hall question'],
+      ['your chat "Harbour trip"', 'budget trip question'],
+      ['your main chat', 'budget main question'],
+    ]);
   });
 });
 

@@ -780,3 +780,10 @@ Decision: a fix extends the test that covers its rule; it brings a new test only
 Why: owner, 2026-12-23, on the number of tests. The suite had grown past the product code, partly with one test per review finding.
 Status: in force. The first seven files of the page and the web chat are trimmed.
 Overrules: nothing.
+
+### D-106 2026-12-23 Rais knows the person's other app chats
+
+Decision: a search of the chat memory asked in a person's main chat or a separate chat reads all their own conversations that are not deleted, threads included; asked in a thread or a group it reads what it read before. A hit of another conversation carries the name of that chat, and an answer that rests on it names the chat and the day. The prompt lists up to 8 other separate chats by title and date. Rank and origins are still judged per message, and an answer drawn from a group or its files is found only in the conversation it is in. A message is forgotten or saved only from the conversation it is in.
+Why: owner, 2026-12-23, use of other chats "yes". What was settled in a separate chat was not found from the main chat.
+Status: built, not released.
+Overrules: none.

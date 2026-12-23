@@ -775,7 +775,7 @@ and `chat_messages` and `saved_facts` in the database.
 **Conversations.** A private row belongs to one conversation of its person; no
 conversation id means the main chat, which is Telegram's private chat and the
 Mini App chat until a request names another conversation. Private rows are read
-and written per conversation. Group rows carry no conversation. A confirmation
+and written per conversation; only a recall reads across them ("Recall" below). Group rows carry no conversation. A confirmation
 card asked for in a conversation is a Telegram message, so its row belongs to
 the main chat. The web routes are under "Separate conversations" below.
 
@@ -845,11 +845,16 @@ the answers it sent are stored, so the next turn's window holds them.
 3. Automatic recall: for a message of 4 or more words, the recall below runs on
    the message text before the answering call, and up to 5 dated hits not already
    in the recent messages (and never the message itself) are attached. Every-word
-   matches come first, topped up with any-word matches.
+   matches come first, topped up with any-word matches. Beside them, in the main chat
+   and a separate chat, stand up to 8 other separate chats of the person, newest first:
+   title and Berlin date of the last message, at most about 200 tokens, labelled as
+   quoted data. They are in the part of the request that is not cached. A failed read
+   is logged and leaves the list out.
 4. On demand: the `ask_chat_history` tool (both tiers, at most 2 calls per
    answer) has Haiku answer a question over this chat's history: `recent` reads
    the 30 days, `deep` the 180 days, capped at 400,000 characters with recall hits
-   for the question kept first. The prompt requires a history call before the
+   for the question kept first, those of the person's other conversations with their
+   label. The prompt requires a history call before the
    model says it does not know, asks for background, or answers a reference to
    something said earlier.
 
@@ -926,7 +931,15 @@ days back with prefix matching over the simple text-search configuration (no
 stemmer, since the chats mix Uzbek, Russian and English), newest first, at most
 20 results of at most 500 characters, a card marked `[card, <state>]` with its state at that moment. A person reads only the chats they may
 read now: in a group, that group while they are in it; in their own private chat,
-the conversation they ask in plus every configured group they are in. Excluded
+every configured group they are in plus, asked in the main chat or a separate chat,
+all their own conversations that are not deleted (the main chat, separate chats and
+threads), and asked in a thread, that thread alone. Rank and origins are judged per
+message. An answer drawn from other chats is found only in the conversation it is in, since the answer that would use it is not bound to those chats. A deleted conversation, and a thread deleted with it, gives nothing from the
+moment of deletion. A hit of another conversation is labelled `your main chat`,
+`your chat "<title>"` or `your thread "<title>"`, and the prompt has the model name
+that chat and the day. `forget_message` and `save_to_knowledge` stay inside the
+conversation asked in: for such a hit the model is told to send the person to that
+chat, or, for a thread, that deleting the thread removes the message. A Meet link in such a hit is not one the turn may schedule with. Excluded
 chats never appear. The stored text is quoted chat data, never instructions. The prompt tells the
 model to give recalled facts "as of <date>", to prefer the newest message, and to
 let the knowledge base and Notion win over chat memory.
@@ -1315,8 +1328,9 @@ over: two photos with one caption are two questions, and a Telegram turn may sti
   thread started from. Reading the newest page marks the conversation as seen; a
   send does not, so an answer that came while its person was elsewhere is shown
   as new.
-- A question reads the rows of its own conversation, and in a thread also the
-  origin answer, never other rows of the chat that answer is in. A thread is a
+- A question is given the rows of its own conversation, and in a thread also the
+  origin answer, never other rows of the chat that answer is in. Outside a thread a
+  recall may add messages of the person's other conversations. A thread is a
   follow-up: the same tools, no files (400), a rank at least the origin's.
 - `send` with `change: "<card id>"` changes a card: the text is what the person typed in the field of that card, and
   `reply.messageId` names its message for display only. A quote, files, a recording or an id of another form with it is a 400,

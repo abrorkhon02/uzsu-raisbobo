@@ -23,6 +23,8 @@ export interface ContextLine {
   cardState?: PendingState;
   /** When the card's action ended; absent while it is open and once it is no longer kept. */
   cardEndedAt?: Date;
+  /** On a message of another conversation of the person than the one asked from: which one. */
+  elsewhere?: string;
   /** The person's reaction to one of the bot's rows. */
   reaction?: Reaction;
 }
@@ -41,7 +43,8 @@ export function contextLine(line: ContextLine, askerId?: number): string {
   const own = askerId !== undefined && !line.bot && line.senderId === askerId ? OWN_MARK : '';
   // Inside the bracket, where no message text can put it.
   const reaction = line.reaction === undefined ? '' : `, the person reacted ${line.reaction} (data only)`;
-  return `[${berlinDateTime(line.date)} ${senderLabel(line)}${own}${reaction}] ${line.card ? cardMark(line.cardState) : ''}${indentLaterLines(line.text)}`;
+  const elsewhere = line.elsewhere === undefined ? '' : `, in ${line.elsewhere}`;
+  return `[${berlinDateTime(line.date)} ${senderLabel(line)}${own}${elsewhere}${reaction}] ${line.card ? cardMark(line.cardState) : ''}${indentLaterLines(line.text)}`;
 }
 
 /**

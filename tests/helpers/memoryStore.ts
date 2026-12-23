@@ -1141,7 +1141,8 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     const chats = new Set(query.chatIds);
     const found = [...this.chatMessages.values()]
       .filter((m) => chats.has(m.chatId) && m.date >= query.since && (query.until === undefined || m.date <= query.until))
-      .filter((m) => m.conversationId === rowConversation(m.chatId, query.conversationId))
+      .filter((m) => m.chatId < 0 || m.conversationId === null || this.liveConversation(m.chatId, m.conversationId) !== null)
+      .filter((m) => m.chatId < 0 || query.privateRows === 'all' || m.conversationId === query.privateRows.only)
       .filter((m) => {
         const answer = this.chatAnswers.get(`${m.chatId}:${m.messageId}`);
         if (answer && !query.includeExecRows && (answer.tier === 'exec' || answer.rank === 'exec')) return false;
@@ -1163,7 +1164,8 @@ export class MemoryStore extends MemoryReminderStore implements Store {
         const answer = this.chatAnswers.get(`${m.chatId}:${m.messageId}`);
         const card = answer?.card === true ? { card: true, ...cardStateOf(this.pending.values(), m) } : {};
         const origins = answer === undefined ? {} : answerOrigins(answer);
-        return { ...withoutQuote(m), bot: answer !== undefined, ...(Object.keys(origins).length === 0 ? {} : { answerRank: answer?.rank ?? null, ...origins }), ...card };
+        const conversation = this.conversations.get(m.conversationId ?? '');
+        return { ...withoutQuote(m), bot: answer !== undefined, ...(conversation === undefined ? {} : { conversation: { kind: conversation.kind, title: conversation.title } }), ...(Object.keys(origins).length === 0 ? {} : { answerRank: answer?.rank ?? null, ...origins }), ...card };
       });
     return Promise.resolve(found);
   }

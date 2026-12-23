@@ -252,6 +252,8 @@ export interface ChatMessageRecord {
   /** Set by `searchChatMessages` on a confirmation card: what became of its action, absent once that is no longer kept. Writes ignore both. */
   card?: boolean;
   cardState?: PendingState;
+  /** Set by `searchChatMessages` on a row of a separate chat or a thread. Writes ignore it. */
+  conversation?: Pick<Conversation, 'kind' | 'title'>;
   /** Set by `getChatMessage` on the bot's own answers: the tier the answer was stored under. Writes ignore it. */
   answerTier?: 'exec' | 'member';
   /** Set by `getChatMessage` on the bot's own answers: the answer's access rank, null on a row written before ranks. Writes ignore it. `searchChatMessages` sets it, the origin group and the source chats only on an answer that has one of the two. */
@@ -412,11 +414,17 @@ export interface ChatContextQuery {
 /** How several search terms combine: every term, or any of them. */
 export type TextMatch = 'all' | 'any';
 
+/**
+ * The rows of a private chat a search reads: those of one conversation, or of all of them, the main chat and the threads
+ * included. A deleted conversation gives none either way.
+ */
+export type PrivateRows = 'all' | { only: ConversationId };
+
 /** A chat memory search. Only messages of `chatIds` dated at or after `since` qualify. */
 export interface ChatMessageQuery {
   chatIds: readonly number[];
-  /** Of the private chats among `chatIds`, only the rows of this conversation; the groups among them are searched as ever. */
-  conversationId: ConversationId;
+  /** Which rows of the private chats among `chatIds` are searched; the groups among them are searched as ever. */
+  privateRows: PrivateRows;
   /** Lowercase letter and digit tokens, each matched as a word prefix; empty matches every text. */
   terms: readonly string[];
   match: TextMatch;

@@ -1107,17 +1107,19 @@ export class PrismaStore extends PrismaReminderStore implements Store {
     const text = query.senderIds === undefined && !(query.filesOnly === true && query.terms.length === 0) ? textCondition(query.terms, query.match) : Prisma.empty;
     const files = query.filesOnly === true ? Prisma.sql`AND "reply_to" IS NULL AND "text" ~ ${FILE_MARKER_PATTERN}` : Prisma.empty;
     const own = query.ownChatOnly === true ? Prisma.sql`AND ("origin_chat_id" IS NULL OR "origin_chat_id" = "chat_id") AND "source_chat_ids" <@ ARRAY["chat_id"]` : Prisma.empty;
-    const rows = await this.prisma.$queryRaw<(ChatMessageRow & { bot: boolean; card: boolean; card_state: PendingState | null; answer_rank: AnswerRank | null; origin_chat_id: bigint | null; source_chat_ids: bigint[] })[]>`
+    const privateRows = query.privateRows === 'all' ? IN_LIVE_CONVERSATION : Prisma.sql`(${conversationIs(query.privateRows.only)} AND ${IN_LIVE_CONVERSATION})`;
+    const rows = await this.prisma.$queryRaw<(ChatMessageRow & { bot: boolean; card: boolean; card_state: PendingState | null; answer_rank: AnswerRank | null; origin_chat_id: bigint | null; source_chat_ids: bigint[]; conversation: Pick<Conversation, 'kind' | 'title'> | null })[]>`
       SELECT ${CHAT_MESSAGE_COLUMNS}, ("reply_to" IS NOT NULL) AS "bot", "card", "answer_rank", "origin_chat_id", "source_chat_ids",
+        (SELECT json_build_object('kind', c."kind", 'title', c."title") FROM "conversations" c WHERE c."id" = "chat_messages"."conversation_id") AS "conversation",
         CASE WHEN "card" THEN (SELECT p."state"::text FROM "pending_actions" p WHERE p."chat_id" = "chat_messages"."chat_id" AND p."card_message_id" = "chat_messages"."message_id" LIMIT 1) END AS "card_state"
       FROM "chat_messages"
       WHERE "chat_id" = ANY(${chatIds}::bigint[]) AND "sent_at" >= ${query.since}
-        AND ("chat_id" < 0 OR ${conversationIs(query.conversationId)}) ${until} ${tier} ${rank} ${senders} ${text} ${files} ${own}
+        AND ("chat_id" < 0 OR ${privateRows}) ${until} ${tier} ${rank} ${senders} ${text} ${files} ${own}
         AND ("reply_to" IS NULL OR EXISTS (
           SELECT 1 FROM "chat_messages" q WHERE q."chat_id" = "chat_messages"."chat_id" AND q."message_id" = "chat_messages"."reply_to"))
       ORDER BY "sent_at" DESC, "message_id" DESC
       LIMIT ${query.limit}`;
-    return rows.map((row) => ({ ...toChatMessage(row), bot: row.bot, ...(row.origin_chat_id === null && row.source_chat_ids.length === 0 ? {} : { answerRank: row.answer_rank, ...toAnswerOrigins(row) }), ...(row.card ? { card: true, ...(row.card_state === null ? {} : { cardState: row.card_state }) } : {}) }));
+    return rows.map((row) => ({ ...toChatMessage(row), bot: row.bot, ...(row.conversation === null ? {} : { conversation: row.conversation }), ...(row.origin_chat_id === null && row.source_chat_ids.length === 0 ? {} : { answerRank: row.answer_rank, ...toAnswerOrigins(row) }), ...(row.card ? { card: true, ...(row.card_state === null ? {} : { cardState: row.card_state }) } : {}) }));
   }
 
   async chatContext(query: ChatContextQuery): Promise<ChatContextRow[]> {
@@ -2388,6 +2390,10 @@ function conversationIs(conversationId: ConversationId, alias = Prisma.empty): P
 function inConversation(chatId: number, conversationId: ConversationId, alias = Prisma.empty): Prisma.Sql {
   return conversationIs(rowConversation(chatId, conversationId), alias);
 }
+
+/** The row of `chat_messages` is in the main chat or in a conversation of its chat's person that is not deleted. */
+const IN_LIVE_CONVERSATION = Prisma.sql`("chat_messages"."conversation_id" IS NULL OR EXISTS (
+  SELECT 1 FROM "conversations" c WHERE c."id" = "chat_messages"."conversation_id" AND c."user_id" = "chat_messages"."chat_id" AND c."deleted_at" IS NULL))`;
 
 /** Whether a conversation of anybody, a deleted one still open to an undo included, started from the page `p`. */
 const STARTED_A_THREAD = Prisma.sql`EXISTS (SELECT 1 FROM "conversations" c WHERE c."origin_page_id" = p."id")`;

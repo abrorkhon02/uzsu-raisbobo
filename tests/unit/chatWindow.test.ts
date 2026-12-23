@@ -435,6 +435,14 @@ describe('the history reads of ask_chat_history', () => {
     expect(transcript(lines).length).toBeLessThanOrEqual(DEEP_MAX_CHARS);
     expect(texts(lines)).toContain('the vendor email is dilshod@example.org');
     expect(lines.length).toBeLessThan(11);
+
+    // In a private chat the recall finds messages of the person's other chats too, and each says where it is from.
+    const TRIP = '11111111-1111-4111-8111-111111111111';
+    const date = new Date(NOW.getTime() - 60 * 24 * 41 * MINUTE);
+    await store.createConversation({ id: TRIP, userId: AMINA, kind: 'chat', title: 'Harbour trip', originPageId: null, originMessageId: null, parentConversationId: null, createdAt: date });
+    await store.recordChatMessage({ chatId: AMINA, conversationId: TRIP, threadId: null, messageId: nextId++, senderId: AMINA, senderName: 'Amina', chatTitle: null, date, text: 'the vendor email is bek@example.org' });
+    for (let i = 0; i < 10; i += 1) await say(store, { chatId: AMINA, agoMinutes: 60 * 24 * 40 - i, text: `${big}${i}` });
+    expect(transcript(await memory.history(key({ chatId: AMINA }), 'deep', 'vendor email')).split('\n')[0]).toBe('[2026-11-04 13:00 Amina, in your chat "Harbour trip"] the vendor email is bek@example.org');
   });
 });
 

@@ -6,15 +6,15 @@ import { isReaction } from '../format/reactions';
 import { tokenize } from '../knowledge/index';
 import { logError, type Logger } from '../logger';
 import type { People } from '../people';
-import type { AnswerRank, ChatContextRow, ChatMessageQuery, ChatMessageRecord, ChatRowCursor, ConversationId, ConversationSummary, NewConversation, PurgedConversations, SavedFact, Store, StoredSource } from '../store/types';
+import type { AnswerRank, ChatContextRow, ChatMessageQuery, ChatMessageRecord, ChatRowCursor, ConversationId, ConversationSummary, NewConversation, PrivateRows, PurgedConversations, SavedFact, Store, StoredSource } from '../store/types';
 import { STATUS_ASK_RETENTION_DAYS } from '../statusRoundRules';
-import { truncate } from '../text';
+import { singleLine, truncate } from '../text';
 import { BOT_LABEL, BOT_NAME, FILE_MARKER_PATTERN, HISTORY_MAX_ROWS, MEMORY_DAYS, MEMORY_MS, OLDER_MESSAGES, RECENT_MAX_CHARS, RECENT_MESSAGES, UNDO_MS, WINDOW_DAYS, WINDOW_MAX_CHARS, WINDOW_MS } from './constants';
 import { ConversationSummaries, type RowReader } from './conversationSummary';
-import { cutHistory, uncachedCut } from './history';
+import { cutHistory, estimateTokens, uncachedCut } from './history';
 import { cardMark, contextLine, senderLabel, transcript, type ContextLine } from './lines';
 import { MemoryAccess, type AccessCheck, type MemoryAsker, type ReadScope } from './memoryAccess';
-import { CLOSED_ANSWER_LINE, newDecision, originsJudge, type AnswerOrigins, type OriginsJudge, type PageReads } from '../pages/pageAccess';
+import { CLOSED_ANSWER_LINE, drawnFromChats, newDecision, originsJudge, type AnswerOrigins, type OriginsJudge, type PageReads } from '../pages/pageAccess';
 import { summaryEvidence } from '../summaries/summaryAccess';
 import { isSummaryLine } from '../summaries/summaryPage';
 
@@ -27,6 +27,11 @@ export { MEMORY_DAYS, MEMORY_MS, OLDER_MESSAGES, RECENT_MAX_CHARS, RECENT_MESSAG
 export const RECALL_LIMIT = 20;
 /** The longest text of one recalled message, in characters. */
 export const RECALL_TEXT_MAX = 500;
+/** The most other separate chats a private turn is told of, and the most estimated tokens of their lines. */
+export const OTHER_CHATS_MAX = 8;
+export const OTHER_CHATS_MAX_TOKENS = 200;
+/** The most conversations read for them: threads stand among the chats. */
+const OTHER_CHATS_READ = 200;
 const FILE_MARKER = new RegExp(FILE_MARKER_PATTERN);
 
 /** Whether the file of a stored message can be opened: Telegram holds the message (a web chat message has a negative id) and it carries a marker. */
@@ -46,6 +51,18 @@ export { contextLine, indentLaterLines, OWN_MARK, senderLabel, transcript, type 
 /** Search terms beyond this many are ignored. */
 const MAX_TERMS = 12;
 
+/** A conversation title as the models read it: in quotes on one line, so no title can end its own label. */
+const quotedTitle = (title: string): string => JSON.stringify(singleLine(title));
+
+/** How a conversation of the person asking is named beside a message of it: their main chat, a separate chat or a thread. */
+function conversationLabel(conversation: ChatMessageRecord['conversation']): string {
+  if (conversation === undefined) return 'your main chat';
+  return `your ${conversation.kind} ${quotedTitle(conversation.title)}`;
+}
+
+/** Whether a `conversationLabel` names a thread. */
+export const isThreadLabel = (label: string): boolean => label.startsWith('your thread ');
+
 /** One recalled message, newest first in a recall. */
 export interface RecalledMessage {
   /** `<chatId>:<messageId>`: how a person or the model names this message to forget or save it. */
@@ -54,6 +71,8 @@ export interface RecalledMessage {
   messageId: number;
   date: Date;
   chatTitle: string | null;
+  /** On a message of another conversation of the asker's private chat than the one asked from: which one, as `conversationLabel` words it. */
+  elsewhere?: string;
   senderName: string;
   /** The person asking wrote it. */
   own?: true;
@@ -61,6 +80,12 @@ export interface RecalledMessage {
   text: string;
   /** The message carries a photo, an image or a document that can be opened. */
   file?: true;
+}
+
+/** One row of a search, with the `elsewhere` of its recalled message. */
+interface FoundRow {
+  row: ChatMessageRecord;
+  elsewhere?: string;
 }
 
 export interface RecallQuery {
@@ -448,17 +473,19 @@ export class ChatMemory {
    * The messages ask_chat_history hands the history model, oldest first, under the same access rule as the window.
    * `recent` reads the short-term window, `deep` every message of the chat, conversation and thread kept for MEMORY_DAYS. Both
    * keep at most DEEP_MAX_CHARS of transcript. When the chat holds more, the messages a recall of `question` finds
-   * in this chat and thread go in first, then the newest messages up to the cap. A failed read gives nothing.
+   * in this chat and thread, or in another conversation of the person, go in first, then the newest messages up to the
+   * cap. A failed read gives nothing.
    */
   async history(key: WindowKey, range: HistoryRange, question: string): Promise<ContextLine[]> {
     const judge = this.judgeFor(askerOf(key).id);
-    const read = await this.rows(key, this.ago(range === 'deep' ? MEMORY_MS : WINDOW_MS), range === 'deep' ? DEEP_ROWS : WINDOW_ROWS, judge);
+    const since = this.ago(range === 'deep' ? MEMORY_MS : WINDOW_MS);
+    const read = await this.rows(key, since, range === 'deep' ? DEEP_ROWS : WINDOW_ROWS, judge);
     if (read === null || read.rows.length === 0) return [];
     const lines = read.rows.map((row) => this.toLine(row));
     if (transcript(lines).length <= DEEP_MAX_CHARS) return lines.reverse();
-    let found: RecalledMessage[] = [];
+    let found: FoundRow[] = [];
     try {
-      found = await this.recall(askerOf(key), key.chatId, key.conversationId, { query: question, ...(key.inChat === true ? { inChat: true } : {}) }, judge);
+      found = await this.search(askerOf(key), key.chatId, key.conversationId, { query: question, from: since, ...(key.inChat === true ? { inChat: true } : {}) }, judge);
     } catch (error) {
       logError(this.options.logger, error, 'memory_window_failed');
     }
@@ -473,8 +500,9 @@ export class ChatMemory {
       picked.set(line.messageId, line);
       return true;
     };
-    for (const hit of found) {
-      const line = hit.chatId === key.chatId ? byId.get(hit.messageId) : undefined;
+    for (const { row, elsewhere } of found) {
+      const own = row.chatId === key.chatId ? byId.get(row.messageId) : undefined;
+      const line = elsewhere === undefined ? own : { ...this.toLine({ ...row, bot: row.bot === true, card: row.card === true }), elsewhere };
       if (line) add(line);
     }
     for (const line of lines) if (!add(line)) break;
@@ -658,9 +686,36 @@ export class ChatMemory {
    * registered person (by name or @username), that person's newest messages in
    * the same chats and range follow the text matches, whatever their words. An
    * answer drawn from other chats is found only while the asker may read them
-   * (`judgeOrigins`), and takes no place of the limit otherwise.
+   * (`judgeOrigins`), and takes no place of the limit otherwise. Asked in the main chat or a separate chat, every
+   * conversation of the asker's private chat is searched, each row under the same rank and origin rules, but for answers
+   * drawn from other chats, which only their own conversation finds; asked in a thread, of the private chat that thread
+   * alone.
    */
-  async recall(asker: MemoryAsker, askedIn: number, conversationId: ConversationId, query: RecallQuery, judge = this.judgeFor(asker.id)): Promise<RecalledMessage[]> {
+  async recall(asker: MemoryAsker, askedIn: number, conversationId: ConversationId, query: RecallQuery): Promise<RecalledMessage[]> {
+    return (await this.search(asker, askedIn, conversationId, query, this.judgeFor(asker.id))).map(({ row, elsewhere }) => ({
+      ref: `${row.chatId}:${row.messageId}`,
+      chatId: row.chatId,
+      messageId: row.messageId,
+      date: row.date,
+      chatTitle: row.chatTitle,
+      ...(elsewhere === undefined ? {} : { elsewhere }),
+      senderName: senderLabel({ bot: row.bot === true, person: row.bot === true ? undefined : this.personOf(row.senderId), senderName: row.senderName }),
+      ...(row.bot !== true && row.senderId === asker.id ? { own: true as const } : {}),
+      // A card says what became of it wherever it is read, a search of the memory included.
+      text: `${row.card === true ? cardMark(row.cardState) : ''}${truncate(row.text, RECALL_TEXT_MAX)}`,
+      ...(row.bot !== true && noteCarriesFile(row) ? { file: true as const } : {}),
+    }));
+  }
+
+  /** Which conversations of the asker's private chat a search asked from this one reads. One that is not theirs, or gone, is no way to the others. */
+  private async privateRows(asker: MemoryAsker, askedIn: number, conversationId: ConversationId): Promise<PrivateRows> {
+    if (askedIn !== asker.id) return { only: null };
+    if (conversationId === null) return 'all';
+    return (await this.options.store.getConversation(asker.id, conversationId))?.kind === 'chat' ? 'all' : { only: conversationId };
+  }
+
+  /** The rows of a `recall`. */
+  private async search(asker: MemoryAsker, askedIn: number, conversationId: ConversationId, query: RecallQuery, judge: OriginsJudge): Promise<FoundRow[]> {
     const terms = [...new Set(tokenize(query.query))].slice(0, MAX_TERMS);
     const named = this.namedPeople(query.query);
     const everyFile = query.filesOnly === true && query.query.trim() === '';
@@ -672,7 +727,7 @@ export class ChatMemory {
     if (query.to !== undefined && query.to < since) return [];
     const base = {
       chatIds: chats,
-      conversationId,
+      privateRows: await this.privateRows(asker, askedIn, conversationId),
       terms,
       since,
       // Excluded rows can take slots of the limit, so each query reads that many more and the result is still full.
@@ -682,13 +737,15 @@ export class ChatMemory {
       ...(query.filesOnly === true ? { filesOnly: true } : {}),
       ...(query.to === undefined ? {} : { until: query.to }),
     };
+    const isElsewhere = (row: ChatMessageRecord): boolean => row.chatId > 0 && row.conversationId !== conversationId;
     // Answers closed to the asker take slots of the limit too, and how many is known only once they are judged: then more is read.
     const search = async (wanted: Pick<ChatMessageQuery, 'match' | 'senderIds'> & { terms?: string[] }): Promise<ChatMessageRecord[]> => {
       for (let limit = base.limit; ; limit *= 4) {
         const found = await this.options.store.searchChatMessages({ ...base, ...wanted, limit });
         const kept = found.filter((row) => query.exclude?.has(`${row.chatId}:${row.messageId}`) !== true);
         const verdicts = await Promise.all(kept.map((row) => judge(messageOrigins(row))));
-        const open = kept.filter((_row, index) => verdicts[index] === 'open');
+        // The answer that uses a recalled one is not bound to its chats, so one of another conversation stays where its bound holds.
+        const open = kept.filter((row, index) => verdicts[index] === 'open' && !(isElsewhere(row) && drawnFromChats(messageOrigins(row))));
         if (open.length >= RECALL_LIMIT || found.length < limit) return open;
       }
     };
@@ -709,18 +766,26 @@ export class ChatMemory {
     return rows
       .filter((row) => allowed.has(row.chatId) && row.date >= floor && row.text.trim() !== '')
       .slice(0, RECALL_LIMIT)
-      .map((row) => ({
-        ref: `${row.chatId}:${row.messageId}`,
-        chatId: row.chatId,
-        messageId: row.messageId,
-        date: row.date,
-        chatTitle: row.chatTitle,
-        senderName: senderLabel({ bot: row.bot === true, person: row.bot === true ? undefined : this.personOf(row.senderId), senderName: row.senderName }),
-        ...(row.bot !== true && row.senderId === asker.id ? { own: true as const } : {}),
-        // A card says what became of it wherever it is read, a search of the memory included.
-        text: `${row.card === true ? cardMark(row.cardState) : ''}${truncate(row.text, RECALL_TEXT_MAX)}`,
-        ...(row.bot !== true && noteCarriesFile(row) ? { file: true as const } : {}),
-      }));
+      .map((row) => (isElsewhere(row) ? { row, elsewhere: conversationLabel(row.conversation) } : { row }));
+  }
+
+  /**
+   * The other separate chats of the person, newest first, one line each: the title in quotes and the Berlin date of the
+   * last message. None in a group, in a thread and for an excluded chat. A failed read throws.
+   */
+  async otherChats({ chatId, conversationId, askerId }: Pick<WindowKey, 'chatId' | 'conversationId' | 'askerId'>): Promise<string[]> {
+    if (chatId !== askerId || this.policy.excluded(chatId)) return [];
+    const chats = (await this.options.store.listConversations(askerId, OTHER_CHATS_READ)).filter((row) => row.kind === 'chat');
+    if (conversationId !== null && !chats.some((row) => row.id === conversationId)) return [];
+    const lines: string[] = [];
+    let tokens = 0;
+    for (const { title, lastMessageAt } of chats.filter((row) => row.id !== conversationId).slice(0, OTHER_CHATS_MAX)) {
+      const line = `${quotedTitle(title)}, ${berlinDate(lastMessageAt)}`;
+      tokens += estimateTokens(line);
+      if (tokens > OTHER_CHATS_MAX_TOKENS) break;
+      lines.push(line);
+    }
+    return lines;
   }
 
   /**
