@@ -1,8 +1,8 @@
 // Rais at work while an answer runs: what the page keeps of the `work` a check brings and for how long, and the line
 // or plan card that shows it, which folds to one line when the answer comes with its steps. The first part is pure;
 // `workView` builds and patches the nodes, every word of them set as text.
-import { kit, rehome } from './draw.js?v=371a823285a5';
-import { CURVE } from './motion.js?v=031e9fe61591';
+import { kit, rehome } from './draw.js?v=365c0c806e27';
+import { CURVE } from './motion.js?v=1fed07fab00a';
 
 /** How long a run is shown without news of it from the server. */
 export const QUIET_MS = 2 * 60 * 1000;

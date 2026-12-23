@@ -22,6 +22,13 @@ const LEAVING = '.acts, .think, .rxs';
 const AROUND = '.fi, .retry, .why';
 const POP_MS = 160;
 const PART_MS = 140;
+/** What comes with an answer, or a card on its own, shows at its place when that is clear, one after another. */
+const FOLLOW_MS = 200;
+const FOLLOW_STEP_MS = 50;
+const FOLLOW_Y = 8;
+const FOLLOW_ORDER = ['.deckrow', 'button.open', '.acts'];
+/** The share of a move after which its rows have made room: CURVE has them all but there. */
+const ROOM = 0.75;
 /** A list that was read comes in as its placeholders go. */
 const READ_MS = 160;
 
@@ -88,10 +95,23 @@ export function fingerSpeed(trail, pos, now) {
   return recent === undefined || now === recent.at ? 0 : (pos - recent.pos) / (now - recent.at);
 }
 
+const progressOf = (run, unknown) => run.effect?.getComputedTiming().progress ?? unknown;
+
+/** How long the words of an answer that is being revealed still take; the button into a thread follows them. */
+const wordsLeft = (answer) =>
+  Math.max(
+    0,
+    ...(answer.getAnimations?.({ subtree: true }) ?? [])
+      .filter(({ effect }) => effect.target.matches('.w, .rb') && !effect.target.matches('button.open'))
+      .map((run) => run.effect.getComputedTiming().endTime - (run.currentTime ?? 0)),
+  );
+
 /** `msgs` is the list in `stage`; a question sent from here starts at `field`. */
 export function listMotion({ msgs, stage, field, reduced }) {
   /** The moves under way, by row: { node, run, y, scale }. */
   const moves = new Map();
+  /** What follows and does not show yet, by node. */
+  const waiting = new Map();
   let depth = 0;
   let open = null;
 
@@ -107,17 +127,41 @@ export function listMotion({ msgs, stage, field, reduced }) {
   const away = (row) => {
     const move = moves.get(row);
     if (move === undefined) return { y: 0, scale: 1 };
-    const left = 1 - (move.run.effect?.getComputedTiming().progress ?? 1);
+    const left = 1 - progressOf(move.run, 1);
     return { y: move.y * left, scale: 1 - (1 - move.scale) * left };
   };
   const start = (row, node, { y, scale = 1 }, timing) => {
     moves.get(row)?.run.cancel();
     const run = node.animate([{ transform: `translateY(${y}px) scale(${scale})` }, { transform: 'translateY(0) scale(1)' }], { easing: CURVE, fill: 'backwards', ...timing });
-    const move = { node, run, y, scale };
+    const move = { node, run, y, scale, ms: (timing.delay ?? 0) + timing.duration };
     moves.set(row, move);
     run.onfinish = () => moves.get(row) === move && moves.delete(row);
   };
   const fade = (node, timing) => node.animate([{ opacity: 0 }, { opacity: 1 }], { easing: 'linear', fill: 'backwards', ...timing });
+  /** How long until the rows that are moving have made room. */
+  const making = () => ROOM * Math.max(0, ...[...moves.values()].map(({ run, ms }) => (1 - progressOf(run, 1)) * ms));
+
+  /**
+   * Shows `nodes` after `wait` ms, at their place; until then they are not there to be tapped or read. One that already
+   * waits comes in with them, never sooner than it was going to, and one that is coming in is left alone.
+   */
+  const follow = (nodes, wait) => {
+    const calm = reduced();
+    for (const [node, { run }] of waiting) if (node.parentNode === null || progressOf(run, 0) > 0) waiting.delete(node);
+    const ready = Math.max(wait, ...[...waiting.values()].map((held) => held.ready - (held.run.currentTime ?? 0)));
+    const rank = (node) => FOLLOW_ORDER.findIndex((kind) => node.matches(kind));
+    const due = [...new Set([...waiting.keys(), ...nodes])].sort((one, other) => rank(one) - rank(other));
+    due.forEach((node, at) => {
+      waiting.get(node)?.run.cancel();
+      // A card's own way in gives way to this one.
+      if (node.matches('.deckrow')) for (const run of node.firstElementChild?.getAnimations?.() ?? []) run.cancel();
+      // `translate`, so that a move of the row, which is a transform, goes on under it.
+      const [from, to] = calm ? [{}, {}] : [{ translate: `0 ${FOLLOW_Y}px` }, { translate: '0 0' }];
+      const run = node.animate([{ opacity: 0, visibility: 'hidden', ...from }, { opacity: 1, visibility: 'visible', ...to }], { duration: calm ? CALM_MS : FOLLOW_MS, delay: ready + (calm ? 0 : at * FOLLOW_STEP_MS), easing: calm ? 'linear' : CURVE, fill: 'backwards' });
+      waiting.set(node, { run, ready });
+      run.onfinish = () => waiting.get(node)?.run === run && waiting.delete(node);
+    });
+  };
 
   /** Where the things around a question that was not sent stand in its block. */
   const partsOf = (node) => {
@@ -191,6 +235,9 @@ export function listMotion({ msgs, stage, field, reduced }) {
     const back = [...after].filter(([row, now]) => seen(now) && row.matches('.me, .ai') && !row.matches('.enter, .rev, .think') && !held.has(row) && !held.has(row.dataset.id));
     const comers = back.length === 0 ? [] : [...after].filter(([row, now]) => seen(now) && !held.has(row) && (back.some(([other]) => other === row) || now.node.matches('.ts, .acts, .rxs, .tline, .tr')));
     let answer = null;
+    const arrived = [...after].find(([row]) => !before.has(row) && row.matches('.ai.enter, .ai.rev'))?.[1];
+    const cards = [...after.keys()].filter((row) => row.matches('.deckrow') && !before.has(row) && !held.has(row)).reverse();
+    const brings = arrived !== undefined || cards.length > 0;
     for (const [row, now] of after) {
       const was = before.get(row);
       if (seen(now) || (was !== undefined && seen(was))) around(was, now);
@@ -218,7 +265,9 @@ export function listMotion({ msgs, stage, field, reduced }) {
       } else if (node.classList.contains('ts')) {
         // The time over a question from far down comes up with it, not across the text on its way.
         if (!calm && far !== null) start(row, node, { y: far }, { duration: FAR_MS });
-      } else if (node.classList.contains('acts')) fade(node, { duration: calm ? CALM_MS : 160 });
+      } else if (node.classList.contains('acts')) {
+        if (!brings) fade(node, { duration: calm ? CALM_MS : 160 });
+      }
       else if (row.classList.contains('enter') && row.classList.contains('ai')) {
         answer = now;
         if (thought === undefined) news.push([row, node]);
@@ -248,6 +297,18 @@ export function listMotion({ msgs, stage, field, reduced }) {
       const y = moves.get(above === undefined ? null : rowOf(above.node))?.y ?? 0;
       start(row, node, { y: y === 0 ? 8 : y }, { duration: GLIDE_MS });
     }
+    // The line of the work goes before anything shows where it stood.
+    const cleared = thought === undefined ? 0 : calm ? CALM_MS : GONE_MS;
+    if (arrived !== undefined) {
+      // A row on its way to below the answer, as a card that was up before it, gets out of its place first.
+      const crossed = [...after].some(([row, now]) => before.has(row) && now.top > arrived.top && before.get(row).top + before.get(row).y < arrived.top + arrived.height);
+      const wait = Math.max(cleared, crossed && !calm ? making() : 0);
+      if (wait > 0) fade(arrived.node, { duration: calm ? CALM_MS : GONE_MS, delay: wait });
+    }
+    const thread = arrived?.node.querySelector('button.open');
+    const acts = brings ? [...after.keys()].filter((row) => row.matches('.acts') && !before.has(row)) : [];
+    const words = Math.max(0, ...[...after.keys()].filter((row) => row.matches('.ai.rv')).map(wordsLeft));
+    follow([...cards, ...(thread && !thread.hidden ? [thread] : []), ...acts], Math.max(cleared, calm ? 0 : making(), words));
     // From the last one up, so the row a leaving node stood under is the next one still there.
     const all = [...before];
     all.forEach(([row, was], at) => {
@@ -311,9 +372,12 @@ export function listMotion({ msgs, stage, field, reduced }) {
     /** The height of the list's content. A row on its way from below the end stretches what the browser reports, so it is read with every row in its place. */
     height() {
       const nodes = [...moves.values()].map(({ node }) => node);
+      const coming = [...waiting.keys()];
       for (const node of nodes) node.style.setProperty('transform', 'none', 'important');
+      for (const node of coming) node.style.setProperty('translate', 'none', 'important');
       const height = msgs.scrollHeight;
       for (const node of nodes) node.style.removeProperty('transform');
+      for (const node of coming) node.style.removeProperty('translate');
       return height;
     },
     /** How far the row of `node` still is from its place, in pixels down. */
