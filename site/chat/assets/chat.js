@@ -16,7 +16,7 @@ import { appear, CALM_MS, CURVE, farewell, listMotion, rowSlot, wayOut } from '.
 import { longTexts } from './fold.js?v=c347965eea4a';
 import { attachMenu, trayDrawing } from './attach.js?v=9f6db6a16321';
 import { chatCalls, conversationStore } from './conversations.js?v=194013ca0049';
-import { threadViews } from './thread.js?v=94b0935046d5';
+import { threadViews } from './thread.js?v=39a212b547ef';
 import { answeredPicks, droppedLine, joinPicks, MAX_PICKS, mentionBox, pickBody, pickRow, readPicks, wordsOf as typedWords } from './mention.js?v=4de5cc057f13';
 import { announcer, backSteps, pageHold } from './layers.js?v=042c171b2880';
 import { DELETE_FAILED, navigation } from './menu.js?v=c1d7516d9b57';
@@ -1857,7 +1857,7 @@ function answerBubble(row, state, withRow, options) {
   const wide = !deck && blocks.some(isTable);
   const children = deck ? blocks.map((node) => (node.attrs.class === 'rais' ? { ...node, children: node.children.map(namedTable) } : node)) : blocks.map(namedTable);
   if (row.thread !== undefined) {
-    children.push(el('button', { class: 'open into', type: 'button', 'data-action': 'thread-start', 'data-id': String(row.id) }, icon('thread', 18), 'Continue in a thread', icon('chevron', 16, '2.25')));
+    children.push(el('button', { class: row.thread === 'offer' ? 'open offer' : 'open', type: 'button', 'data-action': 'thread-start', 'data-id': String(row.id) }, icon('thread', 18), 'Continue in a thread', icon('chevron', 16, '2.25')));
   }
   const line = sourceRow(lineSources(row, taken));
   if (line !== null) children.push(line);

@@ -375,7 +375,7 @@ export function threadViews({ root, msgs, stage, composer, store, avatar, ctx, b
       // The keyboard goes from the one to the other.
       const held = way !== null && way === document.activeElement;
       if (way !== null) {
-        if (count > 0 && way.classList.contains('quiet')) way.hidden = true;
+        if (count > 0 && way.classList.contains('offer')) way.hidden = true;
         else if (way.hidden) offers.push(way);
       }
       if (count === 0) continue;
