@@ -718,3 +718,10 @@ Why: a short answer has no page and kept no source chat, so a person who left a 
 Limits: an answer without a page from before the migration has no mark and stays readable. A later question that quotes nothing takes over no chats, although the history it is asked with may hold such an answer, because most later answers would then be bound. A card proposed in a thread is not marked. An answer that rests on group messages found by a search, not on a file, is not marked. A message already sent on Telegram stays there. When its row was forgotten or never stored, a reply to it within 180 days still hands its text to the model.
 Status: built, not released. Migration `20261224100000_answer_source_chats`.
 Overrules: the limit that a short answer keeps no source chat and stays in the person's own memory after they lost access to the group.
+
+### D-099 2026-12-23 Section cards in the chat
+
+Decision: in the Mini App an answer with two or more sections shows as cards in the main chat, in separate chats and among the follow-ups of a thread, as a thread shows it, one step smaller. The text before the first section stays a bubble. With one section or none the answer stays the bubble it was. A quote made in a card belongs to the whole answer, and the jump back marks the whole answer. Telegram messages, the answer page and the model's instructions are unchanged.
+Why: owner, 2026-12-23, "Can we have the formatting from threads in normal chat? It's really amazing and I would love to have similar one in normal chats, even if a bit narrower version".
+Status: built, not released.
+Overrules: nothing.

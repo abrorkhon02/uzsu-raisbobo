@@ -4,10 +4,10 @@
 
 import { applyTheme, centered, el, icon } from './common.js?v=4c3843422647';
 import { linkOf, openLink } from './links.js?v=52288b8c5115';
-import { drawNumbered, isSource, mount as mountTree, parseInline, readBlocks, takeSources, textOf } from './markdown.js?v=515c66728472';
+import { cardsOf, drawNumbered, isSource, mount as mountTree, parseInline, readBlocks, takeSources, textOf } from './markdown.js?v=ad622aaec4c1';
 import { keepsVertical, sheetOff, sheetPull } from './sheet.js?v=7aa356954b89';
-import { sourceLayers, sourceRow } from './sources.js?v=6a50c2fc6043';
-import { answerText, placeOf, quoteAt, quoteOf, quoting, replyBar, replying, selectionPop } from './quote.js?v=477f0e8a823d';
+import { sourceLayers, sourceRow } from './sources.js?v=e51bd7579a9d';
+import { answerText, placeOf, quoteAt, quoteOf, quoting, replyBar, replying, selectionPop } from './quote.js?v=cb58ce38d017';
 import { DRAFT_KEY, MAX_MESSAGE_ID, MAX_QUOTE_CHARS, MAX_TEXT_CHARS, MIN_MESSAGE_ID, PAGE_ID, STARTED_KEY, sessionStore, takeFollowUp } from './handoff.js?v=3566f8853dde';
 import { bubbleFiles, fileRecord, goesAlong, HEIC, paintProgress, refusalLine, refusalOf, splitStored, uploadLine } from './files.js?v=54dca3ed000a';
 import { keyedList } from './list.js?v=26a6f2581157';
@@ -15,16 +15,16 @@ import { appear, CALM_MS, CURVE, farewell, listMotion, rowSlot, wayOut } from '.
 import { longTexts } from './fold.js?v=b17a062dfa13';
 import { attachMenu, trayDrawing } from './attach.js?v=7c655e803d25';
 import { chatCalls, conversationStore } from './conversations.js?v=b01de7185f75';
-import { threadViews } from './thread.js?v=153b70a0ffaa';
+import { threadViews } from './thread.js?v=b61210360468';
 import { announcer, backSteps, pageHold } from './layers.js?v=042c171b2880';
-import { DELETE_FAILED, navigation } from './menu.js?v=9f83552086ed';
+import { DELETE_FAILED, navigation } from './menu.js?v=91317fd7b93f';
 import { asksElsewhere, byAge, mergeRows, placeUnsent, printed, watchChanges } from './sync.js?v=9f87f43d381c';
 import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=9f13b95f9117';
 import { joinWaiting, keepWaiting, keptWaiting, waitingRow } from './waiting.js?v=a5d8dd6cc4db';
 
 export { DRAFT_KEY, FOLLOWUP_KEY, FROM_CHAT_KEY, MAX_QUOTE_CHARS, STARTED_KEY, markFromChat, takeFollowUp } from './handoff.js?v=3566f8853dde';
 export { icon } from './common.js?v=4c3843422647';
-export { quoteOf } from './quote.js?v=477f0e8a823d';
+export { quoteOf } from './quote.js?v=cb58ce38d017';
 
 export const AVATAR_SRC = '/app/assets/rais-avatar.png?v=5aefdc30220a';
 /** The details form, a page of its own, and the start parameter that asks for it. */
@@ -1622,14 +1622,24 @@ function lineSources(row, taken) {
   return all;
 }
 
+/** A card of the chat takes the text styles a thread gives the whole answer. */
+const richCard = (node) => (node.attrs.class === 'rais' ? node : { ...node, attrs: { class: `${node.attrs.class} rich` } });
+
+const isTable = (node) => node.tag === 'div' && node.attrs?.class === 'tbl';
+const namedTable = (node) => (isTable(node) ? { ...node, attrs: { ...node.attrs, role: 'region', 'aria-label': 'Table, scrolls sideways' } } : node);
+
 function answerBubble(row, state, withRow, options) {
   let taken = [];
+  // Two sections or more stand as cards, the text before them as a bubble.
+  const deck = readBlocks(row.markdown).filter((block) => block.opener !== undefined).length > 1;
   const blocks = drawNumbered(row.markdown, row, (text) => {
     taken = [];
-    return takeSources(readBlocks(text).map((block) => (block.opener === undefined ? block.node : el('p', null, el('b', null, ...parseInline(block.opener))))), taken);
+    const drawn = deck ? cardsOf(text).map(richCard) : readBlocks(text).map((block) => (block.opener === undefined ? block.node : el('p', null, el('b', null, ...parseInline(block.opener)))));
+    return takeSources(drawn, taken);
   });
-  const wide = blocks.some((node) => node.tag === 'div' && node.attrs?.class === 'tbl');
-  const children = blocks.map((node) => (node.tag === 'div' && node.attrs?.class === 'tbl' ? { ...node, attrs: { ...node.attrs, role: 'region', 'aria-label': 'Table, scrolls sideways' } } : node));
+  // The tables of a card are laid out as in a thread; those of a bubble scroll sideways.
+  const wide = !deck && blocks.some(isTable);
+  const children = deck ? blocks.map((node) => (node.attrs.class === 'rais' ? { ...node, children: node.children.map(namedTable) } : node)) : blocks.map(namedTable);
   if (row.thread !== undefined) {
     children.push(el('button', { class: row.thread === 'offer' ? 'open quiet' : 'open', type: 'button', 'data-action': 'thread-start', 'data-id': String(row.id) }, 'Continue in a thread', icon('chevron', 16, '2.25')));
   }
@@ -1639,6 +1649,7 @@ function answerBubble(row, state, withRow, options) {
   const selectable = !withRow && row.closed !== true;
   if (selectable) children.push(toolbar(row, state, options));
   const classes = ['ai'];
+  if (deck) classes.push('deck');
   if (wide) classes.push('wide');
   if (state.highlight === row.id) classes.push('hl');
   return el('div', { class: classes.join(' '), 'data-id': String(row.id), ...(selectable ? { 'data-action': 'select', tabindex: '0' } : {}) }, ...children);
@@ -2473,7 +2484,8 @@ function boot() {
     const tag = node.tagName.toLowerCase();
     return tag === 'code' || tag === 'a' || node.classList.contains('cite');
   };
-  const isRevealText = (node) => ['p', 'h3', 'li'].includes(node.tagName.toLowerCase());
+  // A card lifts in like a paragraph, so none stands empty ahead of its words.
+  const isRevealText = (node) => ['p', 'h3', 'li'].includes(node.tagName.toLowerCase()) || node.classList.contains('card');
   /** Wraps each word of a text node in an inline span, so line breaks and link underlines stay as they were. */
   const wrapWords = (node, parent, units) => {
     for (const part of node.data.split(/(\s+)/)) {

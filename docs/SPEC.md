@@ -1183,6 +1183,14 @@ over: two photos with one caption are two questions, and a Telegram turn may sti
   colour. Characters are counted as the reader sees them: no markup, addresses, source
   marks or sources. An answer given in Telegram is stored as plain text, so its headings do
   not count.
+- An answer with two or more sections (a heading of level 1 or 2, or a paragraph that is one
+  bold line) stands as cards in the main chat, in separate chats and among the follow-ups of a
+  thread: the text before the first section is a bubble, then one card per section. With one
+  section or none it is a bubble. The cards are those of a thread, one step smaller, with the
+  chat's text size; one function draws both (`cardsOf` in `site/chat/assets/markdown.js`) and
+  one set of rules in `chat.css` styles both. The button into a thread and the sources line
+  stand under the last card, and the actions, reaction chip and highlight ring stay those of
+  the one answer. Telegram messages and the answer page are not affected.
 - An offer does not come right after one that was ignored, which means that no thread was
   started from that answer before the next one came. A thread started later adds no offer
   below it. Offers are not stored: once a thread is deleted, its answer counts as ignored
