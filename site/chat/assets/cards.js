@@ -384,7 +384,9 @@ export function cardsView({ doc, reduced, say, inPlace, moved, intoView, act }) 
     const failed = retryRows(deck).length;
     const left = entries.some((entry) => leftOut(entry) && OPEN.has(entry.card.state));
     const typed = typedAny(record);
-    const one = (cls) => off(button(`${cls} one`, 'one', {}, doc.createTextNode('One by one')), running || typed);
+    // Nothing can be pressed while the only cards left wait for their new version, and the buttons keep their places.
+    const held = open === 0 ? listed(deck).filter((item) => item.state === 'waiting' && item.changing === 'sent') : [];
+    const one = (cls) => off(button(`${cls} one`, 'one', {}, doc.createTextNode('One by one')), running || typed || held.length > 0);
     const skipping = deck.items.some((item) => item.pending === 'skip');
     const press = (cls, key, name, text, disabled) => off(button(cls, key, record.run?.by === name || (name === 'do' && skipping) ? { 'aria-busy': 'true' } : {}, doc.createTextNode(text)), disabled || running || skipping);
     const gone = listed(deck).filter((item) => item.state === 'left');
@@ -392,11 +394,11 @@ export function cardsView({ doc, reduced, say, inPlace, moved, intoView, act }) 
     const all = entriesOf(listed(deck)).length;
     const doIt = () => {
       if (skipAll) return press('no do', 'do', 'do', gone.length === deck.items.length ? 'Skip all' : `Skip ${entriesOf(gone).length}`, gone.some(fixed));
-      const count = running ? record.run.label : open;
+      const count = running ? record.run.label : held.length > 0 ? entriesOf(held).filter((entry) => !isOut(entry)).length : open;
       return press(`yes do`, 'do', 'do', count === all && all === entries.length ? `Do all ${count}` : `Do ${count}`, open === 0 || typed);
     };
     const retry = () => press('yes retry', 'retry', 'retry', 'Try again', typed);
-    const nothing = open === 0 && !skipAll && !running;
+    const nothing = open === 0 && held.length === 0 && !skipAll && !running;
     const buttons = running ? record.run.buttons : failed > 0 && undone > 0 ? 'both' : failed > 0 ? 'again' : undone > 0 || left ? 'pick' : 'none';
     const foot = {
       both: () => [make('div', { class: 'btns' }, doIt(), retry()), one('no wide')],

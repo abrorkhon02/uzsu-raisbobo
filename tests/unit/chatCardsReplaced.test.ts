@@ -195,7 +195,7 @@ describe('a second change of a card that was replaced meanwhile', () => {
       { text: 'Print posters: Make it 300', reply: { messageId: 3 }, change: 'b' },
       { text: 'Send the call: Friday', reply: { messageId: 6 }, change: 'b2' },
     ]);
-    expect(during).toEqual([['One by one', false]]);
+    expect(during).toEqual([['Do all 3', true], ['One by one', true]]);
     expect(foot(page)).toEqual([['Do all 3', false], ['One by one', false]]);
   });
 
@@ -218,7 +218,7 @@ describe('a second change of a card that was replaced meanwhile', () => {
 
     await page.click(page.find('[data-action="retry"]', page.msgs));
 
-    expect(held).toEqual([['One by one', false]]);
+    expect(held).toEqual([['Do all 3', true], ['One by one', true]]);
     expect(sent(page)[1]).toEqual({ text: 'Print posters: Make it 300', reply: { messageId: 6 }, change: 'b2' });
   });
 
@@ -228,7 +228,7 @@ describe('a second change of a card that was replaced meanwhile', () => {
 
     await page.click(page.find('[data-action="retry"]', page.msgs));
 
-    expect(held).toEqual([['One by one', false]]);
+    expect(held).toEqual([['Do all 3', true], ['One by one', true]]);
     expect(sent(page)[1]).toEqual({ text: 'Print posters: Make it 300', reply: { messageId: 3 }, change: 'b' });
   });
 
@@ -246,7 +246,7 @@ describe('a second change of a card that was replaced meanwhile', () => {
     await page.click(page.find('[data-action="ask-again"]', page.msgs));
 
     expect(sent(page)[1]).toEqual({ text: 'Print posters: Make it 300', reply: { messageId: 6 }, change: 'b2' });
-    expect(foot(page)).toEqual([['One by one', false]]);
+    expect(foot(page)).toEqual([['Do all 3', true], ['One by one', true]]);
   });
 
   it('goes out for the new version from the message field it was taken back to', async () => {
@@ -263,7 +263,7 @@ describe('a second change of a card that was replaced meanwhile', () => {
 
     await page.click(page.byId('go'));
 
-    expect(held).toEqual([['One by one', false]]);
+    expect(held).toEqual([['Do all 3', true], ['One by one', true]]);
     expect(sent(page)[1]).toEqual({ text: 'Print posters: Make it 300', reply: { messageId: 6 }, change: 'b2' });
   });
 });
@@ -363,7 +363,7 @@ describe('a change taken back to the message field', () => {
     await page.click(page.find('[data-action="waiting-edit"]', page.byId('waiting')));
     return page;
   };
-  const held: [string, boolean][] = [['One by one', false]];
+  const held: [string, boolean][] = [['Do all 3', true], ['One by one', true]];
   const free: [string, boolean][] = [['Do all 3', false], ['One by one', false]];
 
   it('goes out as a change of its card while it is words alone', async () => {
