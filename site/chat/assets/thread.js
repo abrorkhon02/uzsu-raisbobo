@@ -3,9 +3,10 @@
 // answer and the motion between the two views. chat.js holds the conversations; nothing of an answer is stored.
 
 import { centered, el, icon } from './common.js?v=4c3843422647';
-import { cutTitle } from './conversations.js?v=f1bed7d9679b';
-import { byAge } from './sync.js?v=614a4d6f7f8a';
+import { cutTitle } from './conversations.js?v=19554c4812e6';
+import { byAge } from './sync.js?v=2279a2694695';
 import { cards, sourceRow } from './markdown.js?v=8bae4ea4b20c';
+import { answerText } from './quote.js?v=844811d11d52';
 
 const CURVE = 'cubic-bezier(.2,.8,.2,1)';
 const IN_MS = 320;
@@ -34,9 +35,9 @@ const skeleton = () => [
 /**
  * `current` is the entry on screen, `show` puts another one there, `redraw` draws the chat on screen again, `answer`
  * reads an answer page, `stateOf` gives the state of a chat and reads it if it was not, `build` mounts a tree. `avatar`
- * is Rais's picture.
+ * is Rais's picture, `heldBubble` draws the question a thread holds until its messages are read.
  */
-export function threadViews({ root, msgs, stage, composer, store, avatar, ctx, build, reduced, current, show, redraw, answer, stateOf, say }) {
+export function threadViews({ root, msgs, stage, composer, store, avatar, ctx, build, reduced, current, show, redraw, heldBubble, answer, stateOf, say }) {
   /** The thread whose loading was told, so that drawing its skeleton again says nothing. */
   let toldLoading = null;
   const isThread = (entry) => entry.kind === 'thread';
@@ -298,22 +299,34 @@ export function threadViews({ root, msgs, stage, composer, store, avatar, ctx, b
       const paged = entry.pageId !== undefined;
       const head = page.state === 'ready' ? [el('h1', null, page.question), el('p', { class: 'by' }, el('time', { datetime: page.createdAt }, day(page.createdAt, ctx())))] : [];
       const [node] = build([el('div', { class: paged ? 'ans' : 'ans short' }, ...head, ...cards(markdown, avatar), ...(sources === null ? [] : [sources]))]);
-      entry.block = { print, node };
+      entry.block = { print, node, text: answerText(markdown) };
     }
     return entry.block.node;
   };
 
-  // The line under an answer that has a thread.
+  /** The plain text of the answer the thread on screen follows, drawn yet or not; undefined while it is not read. */
+  const words = () => {
+    block(current());
+    return current().block?.text;
+  };
+
+  /** The plain text of the answer on screen, by its block; undefined while it does not show. */
+  const textIn = (node = msgs.querySelector('.ans')) => {
+    const { block: shown } = current();
+    return node !== null && shown?.node === node ? shown.text : undefined;
+  };
+
+  // The line under an answer that has a thread. Inside a thread there is none: a thread under it opens from the menu.
 
   const lines = (state) => {
     const entry = current();
     entry.lines = new Set();
     // A line that says the same stays the node it was, so the focus on it stays too.
     const old = new Map([...msgs.querySelectorAll('.tline')].map((node) => [node.dataset.id, node]));
-    for (const bubble of state.phase === 'ready' ? msgs.querySelectorAll('.ai[data-id]') : []) {
+    for (const bubble of state.phase === 'ready' && !isThread(entry) ? msgs.querySelectorAll('.ai[data-id]') : []) {
       const row = state.rows.find((item) => String(item.id) === bubble.dataset.id);
       const thread = row === undefined ? undefined : of(row);
-      const count = thread === undefined || thread === entry ? 0 : (thread.messages ?? 0);
+      const count = thread === undefined ? 0 : (thread.messages ?? 0);
       if (count === 0) continue;
       const words = `${count} ${count === 1 ? 'message' : 'messages'}`;
       const label = `Thread, ${words}${thread.unread ? ', new reply' : ''}`;
@@ -370,16 +383,21 @@ export function threadViews({ root, msgs, stage, composer, store, avatar, ctx, b
       return;
     }
     const node = block(entry);
+    const held = state.phase !== 'ready' && entry.followUp !== undefined ? heldBubble(entry) : [];
     if (node !== null) toldLoading = null;
     else {
       if (toldLoading !== entry) say(LOADING_THREAD);
       toldLoading = entry;
-      msgs.className = 'msgs load inthread';
-      msgs.replaceChildren(...build(skeleton()));
+      // What was asked here on this visit stands under the skeleton, and at the end of the list once the answer is there.
+      const asked = state.phase === 'ready' && state.rows.some((row) => row.local === true || row.localId !== undefined);
+      if (asked) entry.place = 'end';
+      msgs.classList.remove('center', 'empty');
+      msgs.classList.add('msgs', 'load', 'inthread');
+      msgs.replaceChildren(...build(skeleton()), ...(asked ? msgs.children : held));
       return;
     }
     // While the thread's messages are read, or the server is too busy for them, the answer stands alone.
-    if (state.phase === 'loading' || (state.phase === 'failed' && state.busy)) msgs.replaceChildren();
+    if (state.phase === 'loading' || (state.phase === 'failed' && state.busy)) msgs.replaceChildren(...held);
     if (state.phase !== 'failed' || state.busy) msgs.className = 'msgs';
     if (node !== undefined) msgs.insertBefore(node, msgs.firstElementChild);
     else if (entry.source?.state === 'failed' && entry.id === null && state.rows.length === 0) {
@@ -398,5 +416,5 @@ export function threadViews({ root, msgs, stage, composer, store, avatar, ctx, b
     return true;
   };
 
-  return { of, home, open, openAnswer, openFrom, back, paint, place, lines, head, isThread, awaits, recheck };
+  return { of, home, open, openAnswer, openFrom, back, paint, place, lines, head, words, textIn, isThread, awaits, recheck };
 }

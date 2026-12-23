@@ -48,6 +48,22 @@ describe('answer page shell and assets', () => {
     expect(shell.body).toContain(`/a/assets/page.js?v=${stamp('page.js')}`);
   });
 
+  it('serves every module its script loads, and those these load', async () => {
+    const port = await start();
+    const type = async (file: string): Promise<[string, number, unknown]> => {
+      const { status, headers } = await send(port, 'GET', file, '');
+      return [file, status, headers['content-type']];
+    };
+    const seen = new Set<string>(['/a/assets/page.js']);
+    for (const file of seen) {
+      const { body } = await send(port, 'GET', file, '');
+      for (const [, name] of body.matchAll(/^(?:import|export)\b[^;]*?from '\.\/([\w-]+\.js)[^']*'/gm)) seen.add(`/a/assets/${name}`);
+    }
+
+    expect([...seen]).toContain('/a/assets/quote.js');
+    expect(await Promise.all([...seen].map(type))).toEqual([...seen].map((file) => [file, 200, 'text/javascript; charset=utf-8']));
+  });
+
   it('keeps unsafe-inline out of the script sources of the page policy', async () => {
     const shell = await send(await start(), 'GET', SHELL_PATH, null);
     const csp = String(shell.headers['content-security-policy']);

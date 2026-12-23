@@ -268,12 +268,9 @@ export interface ChatMessageRecord {
 /**
  * The reply a web chat question carries: the id of the message replied to (no foreign key, never read to build a
  * prompt or a history) and the text the asker quoted, trimmed and at most 500 characters. The quote is untrusted user
- * text, kept apart from the question's `text`.
+ * text, kept apart from the question's `text`. Without an id the quote is of the answer the question's thread follows.
  */
-export interface ChatReplyRef {
-  messageId: number;
-  quote?: string;
-}
+export type ChatReplyRef = { messageId: number; quote?: string } | { messageId?: undefined; quote: string };
 
 /** The exchange one of the bot's own rows belongs to: the question it answered and who asked it. */
 export interface ChatAnswerOf {
@@ -1433,6 +1430,8 @@ export interface Store extends ReminderStore {
   createAnswerPage(page: AnswerPage): Promise<void>;
   /** The page, null while the conversation it was made in is deleted; `threadAt` is that of the reader named. */
   getAnswerPage(id: string, readerId?: number): Promise<AnswerPage | null>;
+  /** `getAnswerPage` for several ids in one read, in no order; an id it would answer with null is left out. */
+  listAnswerPages(ids: readonly string[], readerId?: number): Promise<AnswerPage[]>;
   /** The pages of chat summaries among these ids, in no order; other pages and unknown ids are left out. */
   listSummaryPages(ids: readonly string[]): Promise<AnswerPage[]>;
   /** Deletes a page no one was given a link to (a post that did not go out); leaves no tombstone. */

@@ -1762,17 +1762,21 @@ export class PrismaStore extends PrismaReminderStore implements Store {
   }
 
   async getAnswerPage(id: string, readerId?: number): Promise<AnswerPage | null> {
+    return (await this.listAnswerPages([id], readerId))[0] ?? null;
+  }
+
+  async listAnswerPages(ids: readonly string[], readerId?: number): Promise<AnswerPage[]> {
+    if (ids.length === 0) return [];
     const reader = readerId === undefined ? null : BigInt(readerId);
     // A thread from a short answer opens only while the thread above it does, so its messages keep the page too.
     const rows = await this.prisma.$queryRaw<(AnswerPageRow & { thread_at: Date | null })[]>`
       WITH RECURSIVE "threads" AS (
-        SELECT c."id", c."last_message_at" FROM "conversations" c WHERE c."user_id" = ${reader}::bigint AND c."origin_page_id" = ${id} AND c."deleted_at" IS NULL
-        UNION SELECT c."id", c."last_message_at" FROM "threads" t JOIN "conversations" c ON c."parent_conversation_id" = t."id"
+        SELECT c."id", c."last_message_at", c."origin_page_id" AS "page_id" FROM "conversations" c WHERE c."user_id" = ${reader}::bigint AND c."origin_page_id" = ANY(${[...ids]}::varchar[]) AND c."deleted_at" IS NULL
+        UNION SELECT c."id", c."last_message_at", t."page_id" FROM "threads" t JOIN "conversations" c ON c."parent_conversation_id" = t."id"
           WHERE c."user_id" = ${reader}::bigint AND c."origin_page_id" IS NULL AND c."deleted_at" IS NULL)
-      SELECT ${ANSWER_PAGE_COLUMNS}, (SELECT max("last_message_at") FROM "threads") AS "thread_at"
-      FROM "answer_pages" p WHERE "id" = ${id} AND NOT ${WENT_WITH_CONVERSATION}`;
-    const row = rows[0];
-    return row === undefined ? null : { ...toAnswerPage(row), ...(row.thread_at === null ? {} : { threadAt: row.thread_at }) };
+      SELECT ${ANSWER_PAGE_COLUMNS}, (SELECT max(t."last_message_at") FROM "threads" t WHERE t."page_id" = p."id") AS "thread_at"
+      FROM "answer_pages" p WHERE "id" = ANY(${[...ids]}::varchar[]) AND NOT ${WENT_WITH_CONVERSATION}`;
+    return rows.map((row) => ({ ...toAnswerPage(row), ...(row.thread_at === null ? {} : { threadAt: row.thread_at }) }));
   }
 
   async listSummaryPages(ids: readonly string[]): Promise<AnswerPage[]> {
@@ -1783,7 +1787,10 @@ export class PrismaStore extends PrismaReminderStore implements Store {
   }
 
   async deleteAnswerPage(id: string): Promise<void> {
-    await this.prisma.$executeRaw`DELETE FROM "answer_pages" WHERE "id" = ${id}`;
+    await this.prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`DELETE FROM "answer_pages" WHERE "id" = ${id}`;
+      await clearPageQuotes(tx, [id]);
+    });
   }
 
   async getAnswerPageTombstone(id: string): Promise<AnswerPageTombstone | null> {
@@ -1802,9 +1809,11 @@ export class PrismaStore extends PrismaReminderStore implements Store {
       const due = Prisma.sql`((p."created_at" < ${pagesBefore} AND (cardinality(p."source_chat_ids") > 0 OR NOT ${STARTED_A_THREAD}))
           OR (p."conversation_id" IS NOT NULL AND p."created_at" < ${new Date(now.getTime() - PAGE_ROW_MS)} AND NOT ${STARTED_A_THREAD}
             AND NOT EXISTS (SELECT 1 FROM "chat_messages" m WHERE m."conversation_id" = p."conversation_id" AND m."page_id" = p."id")))`;
-      // A thread being started holds its page. The delete looks for threads again under the lock, so it sees one stored meanwhile.
-      const held = await tx.$queryRaw<{ id: string }[]>`SELECT p."id" FROM "answer_pages" p WHERE ${due} ORDER BY p."id" FOR UPDATE`;
-      const pages = held.length === 0 ? 0 : await deletePages(tx, Prisma.sql`p."id" = ANY(${held.map((row) => row.id)}::varchar[]) AND ${due}`, now);
+      // Never waits for a row, so it can stop nobody: a page or a quote of it that is held leaves the page to the next run. A
+      // thread being started holds its page. The delete looks for threads again under the lock, so it sees one stored meanwhile.
+      const held = await tx.$queryRaw<{ id: string }[]>`SELECT p."id" FROM "answer_pages" p WHERE ${due} FOR UPDATE SKIP LOCKED`;
+      const free = await withQuotesHeld(tx, held.map((row) => row.id));
+      const pages = free.length === 0 ? 0 : await deletePages(tx, Prisma.sql`p."id" = ANY(${free}::varchar[]) AND ${due}`, now);
       return { pages, tombstones };
     });
   }
@@ -2283,8 +2292,36 @@ async function deletePages(tx: Prisma.TransactionClient, which: Prisma.Sql, now:
         ${gone.map((row) => row.asker_id)}::bigint[], ${gone.map((row) => row.required_tier)}::varchar[],
         ${gone.map((row) => row.posted)}::boolean[]) AS g("id", "chat_id", "asker_id", "required_tier", "posted")
       ON CONFLICT ("id") DO UPDATE SET "deleted_at" = EXCLUDED."deleted_at"`;
+    await clearPageQuotes(tx, gone.map((row) => row.id));
   }
   return gone.length;
+}
+
+/**
+ * The page the quote of the row `m` in the conversation `c` is of. One that names no message is of the page its thread
+ * started from, and one that names an answer inside a thread is of the page of that answer, which a thread shows whole.
+ * Outside a thread only words of the answer's own row can be quoted, so such a quote is of no page.
+ */
+const QUOTED_PAGE = Prisma.sql`CASE WHEN m."quoted_message_id" IS NULL THEN c."origin_page_id" WHEN c."kind" = 'thread' THEN
+  (SELECT q."page_id" FROM "chat_messages" q WHERE q."chat_id" = m."chat_id" AND q."message_id" = m."quoted_message_id") END`;
+
+/** The quotes `m` of these pages in the conversations `c`, whoever asked with them. */
+const quotesOf = (pageIds: readonly string[]): Prisma.Sql => Prisma.sql`m."conversation_id" = c."id" AND m."quote_text" IS NOT NULL AND ${QUOTED_PAGE} = ANY(${[...pageIds]}::varchar[])`;
+
+/** Clears the quotes of these pages, whose rows the caller holds or has deleted. */
+async function clearPageQuotes(tx: Prisma.TransactionClient, pageIds: readonly string[]): Promise<void> {
+  if (pageIds.length === 0) return;
+  await tx.$executeRaw`UPDATE "chat_messages" m SET "quote_text" = NULL, "quote_rank" = NULL FROM "conversations" c WHERE ${quotesOf(pageIds)}`;
+}
+
+/** Holds the quotes of these pages, which the caller holds, without waiting; the pages none of whose quotes someone else holds. */
+async function withQuotesHeld(tx: Prisma.TransactionClient, pageIds: readonly string[]): Promise<string[]> {
+  if (pageIds.length === 0) return [];
+  const quotes = (lock: Prisma.Sql) => tx.$queryRaw<{ page_id: string; key: string }[]>`
+    SELECT ${QUOTED_PAGE} AS "page_id", m."chat_id" || ':' || m."message_id" AS "key" FROM "chat_messages" m, "conversations" c WHERE ${quotesOf(pageIds)} ${lock}`;
+  const held = new Set((await quotes(Prisma.sql`FOR UPDATE OF m SKIP LOCKED`)).map((row) => row.key));
+  const busy = new Set((await quotes(Prisma.empty)).filter((row) => !held.has(row.key)).map((row) => row.page_id));
+  return pageIds.filter((id) => !busy.has(id));
 }
 
 // Locks of conversations. A turn holds its turn lock (KeyedLock, in this process) before any row lock; a delete, a
@@ -2295,6 +2332,8 @@ async function deletePages(tx: Prisma.TransactionClient, which: Prisma.Sql, now:
 // this order for a delete, a removal and a restore, `holdInOrder` for what a new or restored thread starts from. The
 // purge locks by id, but skips a conversation that is locked and takes it on its next run, so it never waits for one. In
 // the main chat a removal holds its question, the answers and their pages instead, before it looks for the threads under them.
+// The quotes of a page are locked after it: a removal waits for them, the purge of old pages takes neither when one is
+// held, and a message, which holds its thread, stores no quote of a page that is held.
 
 /** Holds the person's standing conversation until the commit; false when there is none. */
 async function lockConversation(tx: Prisma.TransactionClient, userId: number, id: string): Promise<boolean> {
@@ -2467,10 +2506,20 @@ function insertChatMessage(db: Prisma.TransactionClient, message: ChatMessageRec
       : Prisma.sql`WHERE EXISTS (SELECT 1 FROM "chat_messages" WHERE "chat_id" = ${BigInt(message.chatId)} AND "message_id" = ${answer.replyTo} FOR KEY SHARE)`;
   // The lock puts the removal of a quoted answer wholly before this, and no quote is stored, or after it, and it clears the quote.
   const { reply } = message;
+  // The page a quote is of (`QUOTED_PAGE`) has its delete held off or found the same way, but never waited for: a removal
+  // that holds the page goes on to this thread. A quote of a short answer goes with the thread or with that answer.
   const quoted =
     reply?.quote === undefined
-      ? Prisma.sql`FALSE`
-      : Prisma.sql`EXISTS (SELECT 1 FROM "chat_messages" WHERE "chat_id" = ${BigInt(message.chatId)} AND "message_id" = ${reply.messageId} AND ${conversationIs(repliesIn)} FOR KEY SHARE)`;
+      ? Prisma.sql`TRUE`
+      : reply.messageId === undefined
+        ? Prisma.sql`EXISTS (SELECT 1 FROM "conversations" c WHERE c."id" = ${message.conversationId}::uuid
+            AND (c."origin_page_id" IS NULL OR EXISTS (SELECT 1 FROM "answer_pages" p WHERE p."id" = c."origin_page_id" FOR KEY SHARE SKIP LOCKED)))`
+        : Prisma.sql`EXISTS (
+            WITH "named" AS MATERIALIZED (
+              SELECT "page_id" FROM "chat_messages" WHERE "chat_id" = ${BigInt(message.chatId)} AND "message_id" = ${reply.messageId} AND ${conversationIs(repliesIn)} FOR KEY SHARE)
+            SELECT 1 FROM "named" n WHERE CASE
+              WHEN n."page_id" IS NULL OR NOT EXISTS (SELECT 1 FROM "conversations" c WHERE c."id" = ${message.conversationId}::uuid AND c."kind" = 'thread') THEN TRUE
+              ELSE EXISTS (SELECT 1 FROM "answer_pages" p WHERE p."id" = n."page_id" FOR KEY SHARE SKIP LOCKED) END)`;
   return db.$executeRaw`
     WITH "quoted" AS MATERIALIZED (SELECT ${quoted} AS "stands")
     INSERT INTO "chat_messages" ("chat_id", "message_id", "thread_id", "sender_id", "sender_name", "chat_title", "sent_at", "text",
@@ -2506,7 +2555,7 @@ const CHAT_MESSAGE_COLUMNS = Prisma.sql`"chat_id", "message_id", "thread_id", "s
 
 /** The reply of a question row from its two columns, mapped in one place for every read. */
 function replyOf(row: { quoted_message_id: number | null; quote_text: string | null }): { reply?: ChatReplyRef } {
-  if (row.quoted_message_id === null) return {};
+  if (row.quoted_message_id === null) return row.quote_text === null ? {} : { reply: { quote: row.quote_text } };
   return { reply: { messageId: row.quoted_message_id, ...(row.quote_text === null ? {} : { quote: row.quote_text }) } };
 }
 

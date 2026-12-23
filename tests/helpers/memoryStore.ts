@@ -813,8 +813,21 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     for (const { id, chatId, askerId, requiredTier, posted } of gone) {
       this.answerPages.delete(id);
       this.answerPageTombstones.set(id, { id, chatId, askerId, requiredTier, posted, deletedAt: now });
+      this.clearPageQuotes(id);
     }
     return gone.length;
+  }
+
+  private clearPageQuotes(pageId: string): void {
+    for (const row of this.chatMessages.values()) {
+      const thread = this.conversations.get(row.conversationId ?? '');
+      const named = row.reply?.messageId;
+      const quoted = named === undefined ? thread?.originPageId : thread?.kind === 'thread' ? this.chatAnswers.get(`${row.chatId}:${named}`)?.pageId : undefined;
+      if (row.reply?.quote === undefined || quoted !== pageId) continue;
+      if (named === undefined) delete row.reply;
+      else row.reply = { messageId: named };
+      delete row.quoteRank;
+    }
   }
 
   private keepCards(question: (key: string) => boolean): void {
@@ -883,7 +896,7 @@ export class MemoryStore extends MemoryReminderStore implements Store {
       for (const id of ids) this.dropRow(`${userId}:${id}`);
     });
     for (const row of this.chatMessages.values()) {
-      if (row.chatId !== userId || row.reply === undefined || !ids.includes(row.reply.messageId)) continue;
+      if (row.chatId !== userId || row.reply?.messageId === undefined || !ids.includes(row.reply.messageId)) continue;
       row.reply = { messageId: row.reply.messageId };
       delete row.quoteRank;
     }
@@ -920,8 +933,15 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     }
     if (message.conversationId !== null && this.liveConversation(message.chatId, message.conversationId) === null) return Promise.resolve(false);
     const { answer, reply: named, quoteRank, ...row } = message;
-    const quoted = named?.quote !== undefined && this.chatMessages.get(`${message.chatId}:${named.messageId}`)?.conversationId === repliesIn;
-    const reply = named === undefined || quoted ? named : { messageId: named.messageId };
+    // A quote without a message is of the page its thread started from, or of a short answer, and goes with that. One that
+    // names an answer inside a thread is of the page of that answer.
+    const thread = this.conversations.get(message.conversationId ?? '');
+    const ofThread = thread !== undefined && (thread.originPageId === null || this.answerPages.has(thread.originPageId));
+    const namedKey = `${message.chatId}:${named?.messageId}`;
+    const namedPage = thread?.kind === 'thread' ? this.chatAnswers.get(namedKey)?.pageId : undefined;
+    const ofAnswer = this.chatMessages.get(namedKey)?.conversationId === repliesIn && (namedPage === undefined || this.answerPages.has(namedPage));
+    const stands = named?.messageId === undefined ? ofThread : ofAnswer;
+    const reply = named === undefined || stands ? named : named.messageId === undefined ? undefined : { messageId: named.messageId };
     if (answer !== undefined && !answer.card && message.chatId > 0 && answer.replyTo < 0 && !this.chatMessages.has(`${message.chatId}:${answer.replyTo}`)) return Promise.resolve(false);
     // As the table: the rank is kept only with a quote.
     this.chatMessages.set(key, {
@@ -1030,7 +1050,7 @@ export class MemoryStore extends MemoryReminderStore implements Store {
         ...(answer === undefined ? {} : { rank: answer.rank }),
         ...(answer?.originChatId === undefined ? {} : { originChatId: answer.originChatId }),
         ...(answer?.sources === undefined || answer.sources.length === 0 ? {} : { sources: answer.sources.map((source) => ({ ...source })) }),
-        ...(message.reply === undefined ? {} : { reply: { messageId: message.reply.messageId, ...(quote === undefined ? {} : { quote }) } }),
+        ...(message.reply?.messageId !== undefined ? { reply: { messageId: message.reply.messageId, ...(quote === undefined ? {} : { quote }) } } : quote === undefined ? {} : { reply: { quote } }),
         ...(reaction === undefined ? {} : { reaction }),
       });
     }
@@ -2001,12 +2021,18 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     return Promise.resolve({ ...shown, ...(dates.length === 0 ? {} : { threadAt: new Date(Math.max(...dates)) }) });
   }
 
+  async listAnswerPages(ids: readonly string[], readerId?: number): Promise<AnswerPage[]> {
+    const pages = await Promise.all([...new Set(ids)].map((id) => this.getAnswerPage(id, readerId)));
+    return pages.filter((page) => page !== null);
+  }
+
   listSummaryPages(ids: readonly string[]): Promise<AnswerPage[]> {
     return Promise.resolve([...this.answerPages.values()].filter((page) => page.kind === 'summary' && ids.includes(page.id) && !this.isDeleted(page.conversationId)).map((page) => structuredClone(page)));
   }
 
   deleteAnswerPage(id: string): Promise<void> {
     this.answerPages.delete(id);
+    this.clearPageQuotes(id);
     return Promise.resolve();
   }
 
