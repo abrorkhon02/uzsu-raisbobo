@@ -62,7 +62,7 @@ describe('the items of a waiting card', () => {
       { what: 'Comment in Linear', title: 'Archive old photos', text: 'The kites are packed.', facts: [{ label: 'Task', value: 'OPS-14' }] },
     ]);
     const shown = s.h.tg.message(AMINA, card.messageId).text;
-    expect(shown).toContain('2. OPS-12: move to Done (was Todo), move due date to 30 Nov (was 20 Nov), assign to Bek (was Amina)');
+    expect(shown).toContain('2. OPS-12 Book the hall for the winter meetup: move to Done (was Todo), move due date to 30 Nov (was 20 Nov), assign to Bek (was Amina)');
   });
 
   it.each([

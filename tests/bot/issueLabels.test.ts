@@ -265,6 +265,6 @@ describe('limits', () => {
     const second = h.tg.message(TG.amina.id, card.messageId);
     expect(second.text.split('\n')[0]).toBe('10 Linear changes · page 2 of 2');
     expect(second.text.endsWith('priority: Urgent')).toBe(true);
-    expect(second.text).toContain('10. OPS-2009: rename to');
+    expect(second.text).toContain(`10. OPS-2009 ${'y'.repeat(119)}…: rename to`);
   });
 });

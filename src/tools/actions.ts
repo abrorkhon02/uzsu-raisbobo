@@ -605,12 +605,13 @@ function updateChangeLines(change: IssueChangeFields, today?: string): string[] 
   return lines;
 }
 
-/** The identifier of an existing issue on a step line, as a link to its page when the link is safe. */
-function stepIssue(ref: { identifier: string; url?: string | undefined; owner?: string | undefined }): string {
+/** The identifier of an existing issue on a step line, as a link to its page when the link is safe, then the title it had at the proposal. */
+function stepIssue(ref: { identifier: string; title: string; url?: string | undefined; owner?: string | undefined }): string {
   const identifier = escapeHtml(shown(ref.identifier, 32));
   const url = ref.url === undefined ? null : safeUrl(ref.url);
   const owner = ref.owner === undefined ? '' : ` (assigned to ${escapeHtml(shown(ref.owner))})`;
-  return `${url === null ? identifier : `<a href="${escapeHtml(url)}">${identifier}</a>`}${owner}`;
+  const title = escapeHtml(shown(redactEmails(ref.title), MAX_TITLE_ON_CARD));
+  return `${url === null ? identifier : `<a href="${escapeHtml(url)}">${identifier}</a>`}${title === '' ? '' : ` ${title}`}${owner}`;
 }
 
 /** The comment text the person asked for, without the prefix naming them. */

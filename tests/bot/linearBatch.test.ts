@@ -95,7 +95,7 @@ describe('linear_batch for an exec', () => {
 
     const card = h.tg.cardsIn(TG.amina.id)[0]!;
     expect(card.text).toBe(
-      ['3 Linear changes', '', '1. Create in Operations: Print posters', '2. OPS-12: move due date to 22 Nov (was 20 Nov)', '3. Comment on OPS-13 (assigned to Bek):', 'Tea is ordered.'].join('\n'),
+      ['3 Linear changes', '', '1. Create in Operations: Print posters', '2. OPS-12 Book the hall for the winter meetup: move due date to 22 Nov (was 20 Nov)', '3. Comment on OPS-13 Order tea for the meetup (assigned to Bek):', 'Tea is ordered.'].join('\n'),
     );
 
     await h.press(TG.amina, card, DO_IT);
@@ -203,7 +203,7 @@ describe('linear_batch for an exec', () => {
         '1. Create in Operations: Print posters, from the replied message',
         'A3, colour.',
         'Fifty copies & a proof first.',
-        '2. Comment on OPS-13 (assigned to Bek):',
+        '2. Comment on OPS-13 Order tea for the meetup (assigned to Bek):',
         comment,
       ].join('\n'),
     );

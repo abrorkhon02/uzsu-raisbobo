@@ -186,7 +186,8 @@ person gets no tier.
   `linear_invite` card.
 - The card shows everything each step writes: a create step's description and a
   comment in full, as on their single cards, and "from the replied message" when a
-  create step links its source. A card longer than one Telegram message stays one
+  create step links its source. An update or comment step names its issue by key and
+  title, the title cut at 120 characters and without e-mail addresses. A card longer than one Telegram message stays one
   message shown page by page: pages are cut by size (the 4096 limit less a 300
   character margin, measured for the pending card, the plain fallback and the result
   card, each raw and after the link rule) and never inside a step. The header reads
