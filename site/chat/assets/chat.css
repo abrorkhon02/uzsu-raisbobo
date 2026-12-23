@@ -1139,3 +1139,93 @@ html[data-scheme="dark"] .drawer{--hover:color-mix(in srgb,var(--text) 11%,var(-
 @keyframes atOut{from{opacity:1}to{opacity:0}}
 .atpanel .spin{animation:none}
 }
+
+/* Memory: a page of its own in the chat's place, under the menu on a phone and beside it on a wide window */
+.mempage,.mempop,.memdlg{position:absolute;inset:0;font-family:var(--sans)}
+.mempage{z-index:4;display:flex;flex-direction:column;background:var(--ground)}
+.mempop{z-index:7}
+.memdlg{z-index:7;display:grid;place-items:center;padding:24px}
+.mempage[hidden],.mempop[hidden],.memdlg[hidden]{display:none}
+.ui[data-side="open"]>:is(.mempage,.mempop,.memdlg){left:312px}
+/* The menu's two buttons would cover the way back while the menu is hidden. */
+.ui[data-side="closed"]>.mempage .mhead{grid-template-columns:192px minmax(0,1fr) 192px}
+.ui[data-side="closed"]>.mempage .mback{margin-left:96px}
+.mhead{flex:none;display:grid;grid-template-columns:96px minmax(0,1fr) 96px;align-items:center;height:56px;padding:6px 8px}
+.mhead h2{margin:0;text-align:center;font:600 17px/22px var(--sans);outline:0}
+.mempage.scrolled .mhead{box-shadow:0 1px 0 var(--line)}
+.ui .mback{justify-self:start;display:inline-flex;align-items:center;height:44px;padding:0 10px 0 2px;border:0;border-radius:12px;background:none;color:var(--ink);font:500 15px/20px var(--sans);cursor:pointer}
+.mmore{position:relative;justify-self:end;display:grid;place-items:center;width:36px;height:36px;margin-right:4px;padding:0;border:0;border-radius:50%;background:var(--box);color:var(--muted);cursor:pointer}
+.mmore::after{content:"";position:absolute;inset:-4px}
+.mmore.ghost{visibility:hidden}
+.mbody{position:relative;flex:1;min-height:0;overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:none;padding:var(--s2) max(16px,calc((100% - 640px) / 2)) calc(var(--s4) + var(--safe))}
+.mbody::-webkit-scrollbar{display:none}
+.mbody.below{-webkit-mask-image:linear-gradient(to bottom,#000 calc(100% - 32px),transparent);mask-image:linear-gradient(to bottom,#000 calc(100% - 32px),transparent)}
+.swrow{display:flex;align-items:center;justify-content:space-between;gap:var(--s3);width:100%;height:56px;padding:0 var(--s4);border:0;border-radius:16px;background:var(--card);color:var(--text);text-align:left;cursor:pointer;font:500 17px/22px var(--sans)}
+.sw{position:relative;flex:none;width:51px;height:31px;border-radius:16px;background:color-mix(in srgb,var(--text) 50%,var(--card))}
+.sw::after{content:"";position:absolute;left:2px;top:2px;width:27px;height:27px;border-radius:50%;background:#fff;box-shadow:0 2px 6px rgba(0,0,0,.3);transition:transform .2s cubic-bezier(.2,.8,.2,1)}
+[aria-checked="true"]>.sw{background:var(--accent)}
+[aria-checked="true"]>.sw::after{transform:translateX(20px)}
+.mempage .notes{display:grid;grid-template-columns:minmax(0,1fr);gap:var(--s2);margin:var(--s4) 0 0;padding:0;list-style:none}
+.mnote{position:relative;min-width:0;border-radius:16px;background:var(--card)}
+.nb{display:grid;gap:2px;width:100%;padding:12px 16px;border:0;border-radius:16px;background:none;color:var(--text);text-align:left;cursor:pointer}
+.nb .tx{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;font:400 16px/23px var(--sans);overflow-wrap:break-word;hyphens:auto}
+.nb .when{color:var(--muted);font:400 13px/18px var(--sans);font-variant-numeric:tabular-nums}
+.notes.off .tx{color:var(--muted)}
+.ed{padding:var(--s2)}
+.ed textarea{display:block;width:100%;min-height:72px;resize:none;overflow:hidden;margin:0;padding:8px 10px;border:0;border-radius:12px;background:var(--ground);color:var(--text);box-shadow:inset 0 0 0 1.5px var(--accent);font:400 16px/23px var(--sans);outline:0}
+.ui .ed textarea:focus-visible{outline:0}
+.ed-meta{display:flex;align-items:center;justify-content:space-between;gap:var(--s2);min-height:44px;padding:0 2px 0 8px;color:var(--muted);font:400 13px/18px var(--sans);font-variant-numeric:tabular-nums}
+.ui .msrc{display:inline-flex;align-items:center;gap:6px;min-width:0;height:44px;padding:0;border:0;background:none;color:var(--ink);cursor:pointer;font:500 14px/20px var(--sans)}
+.msrc svg{flex:none}
+.msrc span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* What the note says now, under what is being typed. */
+.ed .newer{margin:0 0 var(--s2);padding:8px 10px;border-radius:12px;box-shadow:inset 0 0 0 1px var(--edge);color:var(--muted);font:400 15px/22px var(--sans);overflow-wrap:break-word}
+.ed .err{display:flex;align-items:center;min-height:32px;margin:0;padding:0 8px;color:var(--danger);font:500 14px/20px var(--sans)}
+.ed-acts{display:flex;align-items:center;gap:var(--s2)}
+.ed-acts .gap{flex:1}
+.mb{position:relative;display:inline-flex;align-items:center;justify-content:center;gap:6px;height:44px;min-width:80px;padding:0 16px;border:0;border-radius:12px;cursor:pointer;font:600 15px/20px var(--sans);background:none;color:var(--text)}
+.ui .mb.pri{background:var(--accent);color:var(--on-accent)}
+.ui .mb.sec{background:var(--box)}
+.ui .mb.del{color:var(--danger);min-width:44px;padding:0 10px}
+.ui .mb.dang{background:var(--danger);color:var(--on-danger)}
+.mb.busy{cursor:default}
+.mb.busy .lb{visibility:hidden}
+.mb .spin{position:absolute;left:50%;top:50%;margin:-9px 0 0 -9px}
+.mempage .mempty{margin:var(--s6) 0 0;text-align:center;color:var(--muted);font:400 15px/22px var(--sans)}
+.mcenter{display:grid;justify-items:center;gap:var(--s4);padding-top:64px;color:var(--text);font:500 17px/24px var(--sans);text-align:center}
+.mcenter p{margin:0}
+.mcenter .mb{padding:0 20px}
+.msk{display:block;height:64px;border-radius:16px;background:var(--card);position:relative;list-style:none}
+.msk::before,.msk::after{content:"";position:absolute;left:16px;height:10px;border-radius:5px;background:color-mix(in srgb,var(--text) 14%,var(--card))}
+.msk::before{top:17px;width:64%}
+.msk::after{top:39px;width:18%}
+.msk.big{height:56px}
+.msk.big::after{display:none}
+.msk.big::before{top:23px;width:36%}
+.mloading .msk{animation:skPulse 1.4s ease-in-out infinite alternate}
+.mempop .popm{position:absolute;top:52px;right:12px;width:204px;padding:6px;border-radius:18px;background:var(--raise);box-shadow:0 0 0 1px var(--edge),0 10px 24px -8px rgba(0,0,0,.5);transform-origin:right top;animation:popIn .16s cubic-bezier(.2,.8,.2,1) both}
+.popm button{display:flex;align-items:center;gap:10px;width:100%;height:44px;padding:0 12px;border:0;border-radius:12px;background:none;cursor:pointer;font:500 15px/20px var(--sans)}
+.ui .popm button{color:var(--danger)}
+.memscrim{position:absolute;inset:0;background:rgba(0,0,0,.5);animation:fadeIn .2s ease-out both}
+.dlg{position:relative;width:100%;max-width:320px;padding:20px 16px 16px;border-radius:24px;background:var(--raise);color:var(--text);box-shadow:0 0 0 1px var(--line),0 24px 48px -16px rgba(0,0,0,.6);animation:popIn .2s cubic-bezier(.2,.8,.2,1) both}
+.dlg h2{margin:0;font:600 19px/26px var(--sans);text-align:center;text-wrap:balance}
+.dlg .row2{display:flex;gap:var(--s2);margin-top:var(--s5)}
+.dlg .mb{flex:1}
+
+/* The person's row at the foot of the menu, which opens Memory */
+.merow{display:flex;align-items:center;gap:10px;flex:none;width:100%;height:56px;margin:var(--s1) 0 var(--s2);padding:0 var(--s3) 0 10px;border:0;border-radius:16px;background:none;color:var(--text);text-align:left;cursor:pointer}
+.merow .pic{display:grid;place-items:center;flex:none;width:36px;height:36px;border-radius:50%;background:var(--you);color:var(--you-ink);font:600 13px/18px var(--sans)}
+.merow .t{flex:1;min-width:0;display:grid}
+.merow b{font:500 16px/20px var(--sans);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.merow small{color:var(--muted);font:400 13px/18px var(--sans)}
+.merow>svg{color:var(--muted)}
+@media (hover:hover) and (pointer:fine){.merow:hover{background:var(--hover)}}
+.merow.on{background:var(--mark)}
+/* Memory is what is on screen, so no chat is marked beside it. */
+.drawer:has(>.merow.on) :is(.mainrow.on,.trow.on){--fill:var(--card)}
+.drawer:has(>.merow.on) .trow.on{--fill:transparent}
+@media (prefers-reduced-motion:reduce){
+  .mempop .popm,.dlg{animation:fadeIn .12s linear both}
+  .sw::after{transition:none}
+  .mloading .msk{animation:none}
+}

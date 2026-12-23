@@ -229,6 +229,8 @@ export function chatCalls(initData, told = () => {}) {
     list: () => within(CHECK_LIMIT_MS, '/api/chat/conversations', {}),
     mentions: (asked) => within(CHECK_LIMIT_MS, '/api/chat/mentions', asked),
     skills: () => within(CHECK_LIMIT_MS, '/api/chat/skills', {}),
+    /** One call of the Memory page, such as `notes` or `noteedit`. */
+    note: (action, body) => within(CHECK_LIMIT_MS, `/api/chat/${action}`, body),
     rename: (id, title) => call('/api/chat/rename', { conversation: id, title }),
     remove: (id) => call('/api/chat/delete', { conversation: id }),
     restore: (id) => call('/api/chat/restore', { conversation: id }),

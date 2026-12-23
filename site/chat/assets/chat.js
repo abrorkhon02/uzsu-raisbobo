@@ -17,11 +17,12 @@ import { longTexts } from './fold.js?v=33e3d15dc6ad';
 import { readingPlace } from './place.js?v=cd97092d4cff';
 import { attachMenu, trayDrawing } from './attach.js?v=9f6db6a16321';
 import { lineKey, lineUndone, linesCome, memoryLines, memoryOf, NOTE_CHANGED, NOTE_FULL, NOTE_UNDO_FAILED } from './memory.js?v=1cec92883e2f';
-import { chatCalls, conversationStore } from './conversations.js?v=a0a6a4ffec06';
-import { threadViews } from './thread.js?v=69f7fc893db1';
+import { memoryPage } from './notes.js?v=65299d0138e1';
+import { chatCalls, conversationStore } from './conversations.js?v=3d97606f23f6';
+import { threadViews } from './thread.js?v=a492fe917e7b';
 import { answeredPicks, droppedLine, joinPicks, MAX_PICKS, mentionBox, pickBody, pickRow, readPicks, wordsOf as typedWords } from './mention.js?v=4810dede2677';
-import { announcer, backSteps, pageHold } from './layers.js?v=042c171b2880';
-import { DELETE_FAILED, navigation } from './menu.js?v=c25152608312';
+import { announcer, backSteps, pageHold } from './layers.js?v=25f450368393';
+import { DELETE_FAILED, navigation } from './menu.js?v=b95daeaea91a';
 import { asksElsewhere, byAge, mergeRows, placeUnsent, printed, watchChanges } from './sync.js?v=963756307cc3';
 import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=2f619771bebd';
 import { cardsView } from './cards.js?v=eb134e6e646b';
@@ -38,6 +39,7 @@ export const AVATAR_SRC = '/app/assets/rais-avatar.png?v=5aefdc30220a';
 /** The details form, a page of its own, and the start parameter that asks for it. */
 const DETAILS_PATH = '/app/details';
 const DETAILS_PARAM = 'details';
+const MEMORY_PARAM = 'memory';
 const FOLLOW_UP = 'Ask a follow-up';
 const RETRY_MS = 4000;
 const MAX_RETRY_MS = 60000;
@@ -2351,6 +2353,27 @@ function bezierEase(curve) {
   };
 }
 
+/** Whether this launch asks for Memory, once per launch as for a page. */
+function opensMemory(webApp, storage) {
+  if (webApp?.initDataUnsafe?.start_param !== MEMORY_PARAM || storage === undefined) return false;
+  const launch = `${MEMORY_PARAM}@${webApp.initDataUnsafe.auth_date}`;
+  try {
+    if (storage.getItem(STARTED_KEY) === launch) return false;
+    storage.setItem(STARTED_KEY, launch);
+  } catch {
+    return false;
+  }
+  return true;
+}
+
+/** The name and initials for the person's row in the menu; null when the launch names nobody. */
+function personOf(webApp) {
+  const user = webApp?.initDataUnsafe?.user;
+  const parts = [user?.first_name, user?.last_name].filter((part) => typeof part === 'string' && part.trim() !== '').map((part) => part.trim());
+  if (parts.length === 0) return null;
+  return { name: parts.join(' '), initials: parts.map((part) => [...part][0]).join('').toUpperCase() };
+}
+
 function boot() {
   const storage = sessionStore();
   // A follow-up waiting from an answer page runs in the chat even when the launch link also names a page to open.
@@ -4222,7 +4245,29 @@ function boot() {
   };
 
   /** `exact` keeps the place left to the pixel; `quiet` leaves the change to the motion of the thread view. */
+  const notes = memoryPage({
+    root,
+    behind: [root.querySelector('.hdr'), stage, composer].filter((node) => node !== null),
+    api: calls,
+    ctx,
+    reduced,
+    toast: { offer: (offer, keyboard) => menu?.offer(offer, keyboard), tell: (words) => menu?.tell(words), drop: (offer) => menu?.drop(offer) },
+    source: (conversation) => void show(conversation === null ? store.main : store.known(conversation)),
+    // Lines and arrows of notes that changed here are stale in every chat read so far.
+    changed: () => {
+      for (const item of store.all()) item.chat?.reread();
+      void chat.sync();
+    },
+    opened: () => closeSmall(),
+    moved: () => {
+      menu?.draw();
+      holdPage?.();
+      syncBack?.();
+    },
+    focusElse: () => document.getElementById('menubtn')?.focus({ preventScroll: true }),
+  });
   const show = (next, { exact = false, quiet = false } = {}) => {
+    notes.close({ refocus: false });
     if (next === entry) return Promise.resolve();
     jumpingTo = null;
     const fade = !quiet && reduced() && typeof stage.animate === 'function' ? threads.hold() : null;
@@ -4293,7 +4338,7 @@ function boot() {
   const zoomed = () => (globalThis.visualViewport?.scale ?? 1) > 1;
   globalThis.visualViewport?.addEventListener?.('resize', () => root.classList.toggle('zoomed', zoomed()));
   /** A finger at the left edge pulls the menu in, but in a thread, over a sheet, while recording, zoomed in or with text selected. */
-  const edgeIsFree = () => !zoomed() && !threads.isThread(entry) && chat.state.sheet === null && sourcesLayer.stops() === null && !recorder.active() && !selPop.isOpen() && (document.getSelection?.()?.isCollapsed ?? true);
+  const edgeIsFree = () => !notes.isOpen() && !zoomed() && !threads.isThread(entry) && chat.state.sheet === null && sourcesLayer.stops() === null && !recorder.active() && !selPop.isOpen() && (document.getSelection?.()?.isCollapsed ?? true);
   /** A pull of the menu closes what a tap on its button closes. */
   const closeSmall = () => {
     sourcesLayer.close(false);
@@ -4301,7 +4346,7 @@ function boot() {
     chat.closePicker();
     chat.closeMenu();
   };
-  menu = navigation({ root, store, avatar: AVATAR_SRC, ctx, reduced, current: () => entry, show: visit, showThread, back, home: threads.home, fresh, notify, free: edgeIsFree, closeSmall, opened: refreshList, reread: refreshList, listChanged: redrawLines, say, holdPage: () => holdPage?.(), syncBack: () => syncBack?.(), keepingPlace: reading.across });
+  menu = navigation({ root, store, avatar: AVATAR_SRC, ctx, reduced, current: () => entry, show: visit, showThread, back, home: threads.home, fresh, notify, free: edgeIsFree, closeSmall, opened: refreshList, reread: refreshList, listChanged: redrawLines, say, holdPage: () => holdPage?.(), syncBack: () => syncBack?.(), person: personOf(webApp), memory: notes, keepingPlace: reading.across });
 
   const sourcesLayer = sourceLayers({
     host: root,
@@ -4317,8 +4362,9 @@ function boot() {
   });
 
   holdPage = pageHold({
-    sheet: () => sourcesLayer.stops() ?? (chat.state.sheet === null ? null : [...(layer.querySelector('.sheet')?.querySelectorAll('button, [tabindex="0"]') ?? [])].filter((node) => !node.disabled)),
+    sheet: () => sourcesLayer.stops() ?? notes.stops() ?? (chat.state.sheet === null ? null : [...(layer.querySelector('.sheet')?.querySelectorAll('button, [tabindex="0"]') ?? [])].filter((node) => !node.disabled)),
     menu: () => menu?.stops() ?? null,
+    page: notes.isOpen,
     behindBoth: [root.querySelector('.hdr'), stage, composer],
     // On a wide window the menu's two buttons stand outside the header.
     behindSheet: ['drawer', 'navpop', 'toastw', 'menubtn', 'newchat'].map((id) => document.getElementById(id)),
@@ -4347,6 +4393,7 @@ function boot() {
       { open: mention.isOpen, close: mention.close },
       { open: plusMenu.isOpen, close: () => plusMenu.back() },
       ...(menu === null ? [] : [menu.layers.popover, menu.layers.rename]),
+      ...notes.layers,
       { open: () => chat.state.sheet !== null, close: () => chat.closeSheet() },
       { open: () => chat.state.menu !== null, close: closeMore },
       { open: () => chat.state.picker !== null, close: closeReactions },
@@ -4629,6 +4676,7 @@ function boot() {
       if (row !== undefined) await followIn(threads.openAnswer(row), keyboard);
     } else if (action === 'delete') deleteMessage(id, keyboard);
     else if (action === 'memory-undo') await undoLine(id, keyboard);
+    else if (action === 'memory-open') notes.open(target);
     else if (action === 'thread-retry') {
       delete entry.source;
       redraw();
@@ -4917,6 +4965,8 @@ function boot() {
   document.addEventListener('visibilitychange', () => !hidden() && refreshList());
   webApp?.onEvent?.('activated', refreshList);
   store.main.chat.freeRoom();
+  // Opened last, so that nothing the launch still shows closes it.
+  if (opensMemory(webApp, storage)) notes.open(null);
 }
 
 if (typeof document !== 'undefined' && document.getElementById('root') !== null) boot();

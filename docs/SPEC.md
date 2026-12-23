@@ -775,6 +775,8 @@ Rais keeps short notes of lasting things a person says about themselves, how the
 
 **What the person sees.** The answer ends with "Remembered", "Updated memory" or "Forgot" and the note, with a curved arrow that takes the change back within ten minutes for a forgotten note, and otherwise as long as the note is as that change left it. More than three forgotten notes are one line with one arrow. In Telegram the lines stand at the end of the last message, or in a message of their own when they do not fit, and are not part of the stored answer. An arrow counts for the person in their private chat only.
 
+**The Memory page.** The person's row at the foot of the app's menu, a line under an answer and the link `startapp=memory` open it; on a wide window it stands beside the menu. It holds the "Use memory" switch and the notes, newest first. A note opens in place with its source chat, Save, Cancel and Delete. A deleted note can be brought back from a toast that stays until it is dismissed or the page is left; when that fails, the arrow is offered again. "Delete all" asks once. Nothing of a note is kept in the browser.
+
 **Chats and notes.** Deleting a chat hides the notes that came from it, and undoing the deletion shows them again. When the deleted chat is purged its notes go too. A chat purged for its age leaves its notes, without a source.
 
 **Off and clear.** With memory off nothing is used or noted, while the notes can still be read, edited and deleted. "Delete all" removes every note and has no undo.

@@ -45,10 +45,11 @@ export function backSteps({ layers, webApp }) {
 
 /**
  * While a sheet or the menu is open, what is behind it takes neither taps nor focus, and Tab goes round inside it.
- * `sheet()` and `menu()` give the controls of the open one in order, null while it is closed. Returns the call that
+ * `sheet()` and `menu()` give the controls of the open one in order, null while it is closed. `page()` says whether a
+ * page stands in the chat's place, which holds the chat but not what stands beside it. Returns the call that
  * brings the page in line with what is open.
  */
-export function pageHold({ sheet, menu, behindBoth, behindSheet }) {
+export function pageHold({ sheet, menu, page = () => false, behindBoth, behindSheet }) {
   document.addEventListener('keydown', (event) => {
     if (event.key !== 'Tab') return;
     const stops = sheet() ?? menu();
@@ -64,7 +65,7 @@ export function pageHold({ sheet, menu, behindBoth, behindSheet }) {
     const overSheet = sheet() !== null;
     const over = overSheet || menu() !== null;
     // A part the page does not have is passed over.
-    for (const node of behindBoth) if (node !== null) node.inert = over;
+    for (const node of behindBoth) if (node !== null) node.inert = over || page();
     for (const node of behindSheet) if (node !== null) node.inert = overSheet || node.classList.contains('leaving');
   };
 }
