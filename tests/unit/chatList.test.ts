@@ -39,6 +39,11 @@ const slides = () => moves.filter(({ frames }) => frames.some((frame) => 'transf
 const startOf = ({ frames }: Move): number => Number(/translateY\((-?[\d.]+)px\)/.exec(String(frames[0]?.transform))?.[1] ?? 0);
 
 function layout(node: FakeElement): number | undefined {
+  // The words of a message are as high as their lines, 20 px each, as the page's line height.
+  if (node.tagName === 'P') return (node.querySelectorAll('br').length + node.textContent.split('\n').length) * 20;
+  // The composer stands on its foot and is higher by the reply bar and its gap.
+  if (node.className.split(' ').includes('replybar')) return 48;
+  if (node.id === 'composer') return node.querySelectorAll('.replybar').some((bar) => !bar.inert) ? 116 : 60;
   if (!isList(node)) return isList(node.parentElement) ? heightOf(node) : undefined;
   const low = slides()
     .filter((move) => move.running && move.node.parentElement === node && move.node.style.getPropertyValue('transform') !== 'none')
@@ -84,6 +89,7 @@ async function open(rows: Row[], { reduced = false, other = [] as Row[] } = {}) 
       },
       '/api/chat/conversations': () => ok({ conversations: [SEPARATE] }),
       '/api/chat/send': (body) => server.send(body),
+      '/api/chat/react': (body) => ok({ reaction: body.emoji }),
     },
   });
   if (reduced) vi.stubGlobal('matchMedia', (query: string) => ({ matches: query.includes('reduced-motion'), addEventListener() {}, removeEventListener() {} }));
@@ -460,6 +466,183 @@ describe('the message list: what is open on a row', () => {
 
     const toolbar = page.find('.pick', bubble(page, 2));
     expect([toolbar.classList.contains('on'), toolbar.classList.contains('still')]).toEqual([true, false]);
+  });
+});
+
+describe('the message list: what comes and goes', () => {
+  /** How the nodes that `selector` names were moved, by the first and last frame. */
+  const movesOf = (selector: string) => moves.filter(({ node }) => node.matches(selector)).map(({ frames }) => [frames[0], frames.at(-1)]);
+  /** The nodes in `root` that are only seen going: whether each is out of reach and what in it still answers to a tap. */
+  const going = (root: FakeElement, selector: string) =>
+    root
+      .querySelectorAll(selector)
+      .filter((node) => node.inert)
+      .map((node) => ({ hidden: node.getAttribute('aria-hidden'), actions: [node, ...node.querySelectorAll('[data-action]')].filter((one) => one.getAttribute('data-action') !== null).length }));
+  const GOING = [{ hidden: 'true', actions: 0 }];
+  /** Uses an action of the newest answer. */
+  const act = (page: Page, action: string): Promise<void> => page.click(page.byId('msgs').querySelectorAll(`[data-action="${action}"]`).at(-1)!);
+  const stage = (page: Page): FakeElement => page.byId('stage');
+  const composer = (page: Page): FakeElement => page.byId('composer');
+  const escape = async (page: Page): Promise<void> => {
+    fire(page.doc.body, 'keydown', { key: 'Escape' });
+    await flush();
+  };
+  async function select(page: Page, id: number, words: string): Promise<void> {
+    const node = bubble(page, id).querySelector('p')!.childNodes[0]!;
+    const range = { startContainer: node, endContainer: node, cloneRange: () => range, getBoundingClientRect: () => ({ top: 100, bottom: 120, left: 0, right: 80 }) };
+    Object.assign(page.doc, { getSelection: () => ({ rangeCount: 1, isCollapsed: words === '', toString: () => words, getRangeAt: () => range, removeAllRanges: () => undefined }) });
+    fire(page.doc.body, 'selectionchange');
+    await flush();
+  }
+
+  it('grows Try again and its mark in when sending fails', async () => {
+    const { page, server } = await open(EIGHT);
+    server.send = () => DOWN;
+
+    await send(page, 'Five?');
+
+    const grown = [[{ opacity: 0, transform: 'scale(.9)' }, { opacity: 1, transform: 'scale(1)' }]];
+    expect([movesOf('.retry'), movesOf('.fi')]).toEqual([grown, grown]);
+  });
+
+  it('only fades Try again in under reduced motion', async () => {
+    const { page, server } = await open(EIGHT, { reduced: true });
+    server.send = () => DOWN;
+
+    await send(page, 'Five?');
+
+    expect(movesOf('.retry')).toEqual([[{ opacity: 0 }, { opacity: 1 }]]);
+  });
+
+  it('lets Try again fade out of reach once it is pressed', async () => {
+    const { page, server } = await open(EIGHT);
+    server.send = () => DOWN;
+    await send(page, 'Five?');
+    arrive();
+    server.send = () => new Promise(() => undefined);
+
+    await page.click(tryAgain(page)[0]!);
+
+    expect(going(stage(page), '.retry')).toEqual(GOING);
+    arrive();
+    expect(stage(page).querySelectorAll('.retry')).toEqual([]);
+  });
+
+  it('lets the reply bar fade where it was when it is cancelled', async () => {
+    const { page } = await open(EIGHT);
+    await act(page, 'reply');
+
+    await page.click(page.find('[data-action="cancel-reply"]', composer(page)));
+
+    expect(page.byId('reply').children).toEqual([]);
+    expect(going(composer(page), '.replybar')).toEqual(GOING);
+    expect(composer(page).querySelectorAll('.replybar').map((bar) => bar.style.getPropertyValue('bottom') || bar.style.bottom)).toEqual(['68px']);
+    arrive();
+    expect(composer(page).querySelectorAll('.replybar')).toEqual([]);
+  });
+
+  it('opens a new reply bar while the last one is still going', async () => {
+    const { page } = await open(EIGHT);
+    await act(page, 'reply');
+    await page.click(page.find('[data-action="cancel-reply"]', composer(page)));
+
+    await act(page, 'reply');
+
+    expect(page.byId('reply').querySelectorAll('.replybar').map((bar) => bar.inert)).toEqual([false]);
+  });
+
+  it('lets the More menu fade when Escape closes it', async () => {
+    const { page, msgs } = await open(EIGHT);
+    await act(page, 'more');
+
+    await escape(page);
+
+    expect(going(msgs, '.moremenu')).toEqual(GOING);
+    arrive();
+    expect(msgs.querySelectorAll('.moremenu')).toEqual([]);
+  });
+
+  it('lets the toolbar of an older message fade when a second tap closes it', async () => {
+    const { page } = await open(EIGHT);
+    await page.click(bubble(page, 2));
+
+    await page.click(bubble(page, 2));
+
+    expect(going(bubble(page, 2), '.pick')).toEqual(GOING);
+  });
+
+  it('lets Quote and Reply fade when the selection ends', async () => {
+    const { page } = await open(EIGHT);
+    await select(page, 8, 'Fourth.');
+
+    await select(page, 8, '');
+
+    expect(going(bubble(page, 8), '.qpop')).toEqual(GOING);
+  });
+
+  it('leaves no trail of Quote and Reply while a selection grows', async () => {
+    const { page } = await open(EIGHT);
+    await select(page, 8, 'Four');
+
+    await select(page, 8, 'Fourth.');
+
+    expect(bubble(page, 8).querySelectorAll('.qpop').map((pop) => pop.inert)).toEqual([false]);
+  });
+
+  it('lets a removed reaction shrink away', async () => {
+    const { page } = await open(EIGHT);
+    await act(page, 'react');
+    await page.click(page.find('.emo-b', page.byId('msgs')));
+    arrive();
+
+    await page.click(page.find('button.rx', page.byId('msgs')));
+
+    expect(going(stage(page), '.rxs')).toEqual(GOING);
+    expect(stage(page).querySelectorAll('.rx').map((chip) => chip.classList.contains('pop'))).toEqual([false]);
+    expect(movesOf('.rx')).toEqual([[{ transform: 'scale(1)' }, { transform: 'scale(.82)' }]]);
+  });
+
+  it('fades the further reactions in', async () => {
+    const { page } = await open(EIGHT);
+    await act(page, 'react');
+
+    await page.click(page.find('.plus', page.byId('msgs')));
+
+    expect(movesOf('.xtra')[0]).toEqual([{ opacity: 0 }, { opacity: 1 }]);
+  });
+
+  it('fades the first lines in when a message is closed from further down', async () => {
+    const long = Array.from({ length: 30 }, (_, line) => `Point ${line + 1}`).join('\n');
+    const { page } = await open([q(1, long), ...EIGHT.slice(1)]);
+    await page.click(page.find('.fold', bubble(page, 1)));
+    arrive();
+    scrollTo(page, 50);
+
+    await page.click(page.find('.fold', bubble(page, 1)));
+
+    expect(movesOf('P, p')).toEqual([[{ opacity: 0 }, { opacity: 1 }]]);
+  });
+
+  it('takes the More menu along into no thread slide', async () => {
+    const { page } = await open(EIGHT);
+    await act(page, 'more');
+
+    await act(page, 'thread-start');
+
+    const slid = moves.filter(({ node }) => node.matches('.tghost'));
+    expect(slid.map(({ node }) => node.querySelectorAll('.moremenu').length)).toEqual([0]);
+  });
+
+  it('brings short news up with the list as one', async () => {
+    const { page, server, msgs } = await open(EIGHT);
+    const end = msgs.scrollTop;
+    server.rows = [...EIGHT, a(9, 'The hall is closed.')];
+
+    await news();
+
+    expect(msgs.scrollTop - end).toBe(100);
+    const start = (id: number) => moves.filter(({ node }) => node === bubble(page, id)).map(startOf).find((y) => y !== 0);
+    expect([start(8), start(9)]).toEqual([100, 100]);
   });
 });
 

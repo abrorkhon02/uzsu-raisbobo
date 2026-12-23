@@ -3,10 +3,10 @@
 // answer and the motion between the two views. chat.js holds the conversations; nothing of an answer is stored.
 
 import { centered, el, icon } from './common.js?v=4c3843422647';
-import { cutTitle } from './conversations.js?v=d5a4d89053a3';
+import { cutTitle } from './conversations.js?v=02e45434b19e';
 import { byAge } from './sync.js?v=2279a2694695';
 import { cards, sourceRow } from './markdown.js?v=8bae4ea4b20c';
-import { answerText } from './quote.js?v=844811d11d52';
+import { answerText } from './quote.js?v=7e59770dc57b';
 
 const CURVE = 'cubic-bezier(.2,.8,.2,1)';
 const IN_MS = 320;
@@ -80,6 +80,8 @@ export function threadViews({ root, msgs, stage, composer, store, avatar, ctx, b
     for (const node of [header, stage]) {
       const copy = node.cloneNode(true);
       for (const named of [copy, ...copy.querySelectorAll('[id]')]) named.removeAttribute('id');
+      // What is open over the list does not come in again with the copy.
+      for (const over of copy.querySelectorAll('.moremenu, .rxp, .qpop, .leaving')) over.remove();
       ghost.appendChild(copy);
     }
     ghost.inert = true;

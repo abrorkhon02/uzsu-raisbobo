@@ -1,5 +1,6 @@
 // A person's own long message is shortened to its first lines, with a button that opens it in place.
 
+import { appear } from './motion.js?v=19bd3f6dabd3';
 import { el } from './common.js?v=4c3843422647';
 
 /** A text of more lines than this is shortened to the nine lines of `.cut`, so shortening always saves at least four. */
@@ -79,6 +80,7 @@ export function longTexts({ msgs, build, rows, reduced, clear, resized, settled 
     if (!opening && was < clear) {
       msgs.scrollTop += above() - clear;
       done();
+      appear([text], reduced() ? undefined : 150);
       return;
     }
     const to = text.offsetHeight;

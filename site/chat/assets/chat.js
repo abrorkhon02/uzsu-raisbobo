@@ -5,23 +5,23 @@
 import { applyTheme, centered, el, icon } from './common.js?v=4c3843422647';
 import { linkOf, openLink, webAddress } from './links.js?v=52288b8c5115';
 import { link, mount as mountTree, parseInline, readBlocks, takeSources, textOf } from './markdown.js?v=8bae4ea4b20c';
-import { answerText, placeOf, quoteAt, quoteOf, quoting, replyBar, replying, selectionPop } from './quote.js?v=844811d11d52';
+import { answerText, placeOf, quoteAt, quoteOf, quoting, replyBar, replying, selectionPop } from './quote.js?v=7e59770dc57b';
 import { DRAFT_KEY, MAX_MESSAGE_ID, MAX_QUOTE_CHARS, MAX_TEXT_CHARS, MIN_MESSAGE_ID, PAGE_ID, STARTED_KEY, sessionStore, takeFollowUp } from './handoff.js?v=3566f8853dde';
 import { bubbleFiles, fileRecord, goesAlong, HEIC, paintProgress, refusalLine, refusalOf, splitStored, uploadLine } from './files.js?v=54dca3ed000a';
 import { keyedList } from './list.js?v=48998ff98ced';
-import { listMotion } from './motion.js?v=726aea03dde1';
-import { longTexts } from './fold.js?v=2e1d17eb7968';
+import { appear, farewell, listMotion } from './motion.js?v=19bd3f6dabd3';
+import { longTexts } from './fold.js?v=10418b1ec0d4';
 import { attachMenu, trayDrawing } from './attach.js?v=7c655e803d25';
-import { chatCalls, conversationStore } from './conversations.js?v=d5a4d89053a3';
-import { threadViews } from './thread.js?v=9532756616d5';
+import { chatCalls, conversationStore } from './conversations.js?v=02e45434b19e';
+import { threadViews } from './thread.js?v=a9457854bb36';
 import { announcer, backSteps, pageHold } from './layers.js?v=0c31afa6e647';
-import { DELETE_FAILED, navigation } from './menu.js?v=3ae718379cdc';
+import { DELETE_FAILED, navigation } from './menu.js?v=940f7ee69633';
 import { asksElsewhere, byAge, mergeRows, placeUnsent, printed, watchChanges } from './sync.js?v=2279a2694695';
-import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=76f96a88bda0';
+import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=1e57465c21c5';
 
 export { DRAFT_KEY, FOLLOWUP_KEY, FROM_CHAT_KEY, MAX_QUOTE_CHARS, STARTED_KEY, markFromChat, takeFollowUp } from './handoff.js?v=3566f8853dde';
 export { icon } from './common.js?v=4c3843422647';
-export { quoteOf } from './quote.js?v=844811d11d52';
+export { quoteOf } from './quote.js?v=7e59770dc57b';
 
 export const AVATAR_SRC = '/app/assets/rais-avatar.png?v=5aefdc30220a';
 /** The details form, a page of its own, and the start parameter that asks for it. */
@@ -2000,7 +2000,17 @@ function boot() {
     if (back instanceof globalThis.HTMLElement) focusControl(back);
   };
   /** The More menu's items that take focus, in order. */
-  const menuItems = () => [...msgs.querySelectorAll('.moremenu button')].filter((node) => node instanceof globalThis.HTMLElement && !node.hasAttribute('disabled'));
+  const menuItems = () => [...msgs.querySelectorAll('.moremenu')].filter((menu) => !menu.inert).flatMap((menu) => [...menu.querySelectorAll('button')]).filter((node) => node instanceof globalThis.HTMLElement && !node.hasAttribute('disabled'));
+  /** Notes the menu and the toolbars that a tap opened, before a draw; what this returns lets those that it closed fade. */
+  const closing = () => {
+    const open = [...msgs.querySelectorAll('.moremenu, .pick.on')].filter((node) => !node.inert).map((node) => {
+      const host = node.parentElement;
+      return { node, host, go: farewell(node, { reduced, to: node.matches('.pick') ? 'translateY(-4px)' : undefined }) };
+    });
+    return () => {
+      for (const { node, host, go } of open) if (msgs.contains(host) && (!host.contains(node) || (node.matches('.pick') && !node.matches('.on')))) go();
+    };
+  };
   /** The reaction picker that is open, not one on its way out. */
   const openPanel = () => [...msgs.querySelectorAll('.rxp')].find((node) => !node.classList.contains('leaving')) ?? null;
   const pickerOptions = () => [...(openPanel()?.querySelectorAll('.emo-b') ?? [])];
@@ -2387,6 +2397,7 @@ function boot() {
 
   const selPop = selectionPop({
     build,
+    parting: (node) => farewell(node, { reduced }),
     hostOf: (element) => {
       const host = element?.closest('.ai, .ans') ?? null;
       return host === null || !msgs.contains(host) || host.classList.contains('think') ? null : host;
@@ -2527,13 +2538,16 @@ function boot() {
       }, 2500);
     }
   };
-  const syncReply = (state, screen) => {
+  const syncReply = (was, state, screen) => {
     const draft = state.reply;
     const quote = draft === null ? '' : takeQuoted(state, draft);
     const key = draft === null ? null : `${draft.messageId}\u0001${draft.label}\u0001${quote}`;
     if (key === replyKey) return;
     replyKey = key;
+    const bar = was === null || draft !== null ? null : replySlot.firstElementChild;
+    const go = bar === null ? null : farewell(bar, { reduced, host: composer, to: 'translateY(6px)', foot: true });
     replySlot.replaceChildren(...(draft === null ? [] : build([draft.at === undefined ? screen.reply : replyBar({ ...draft, quote })])));
+    go?.();
   };
 
   const settleScroll = () => {
@@ -2648,7 +2662,11 @@ function boot() {
       // The plus adds or takes the second rows in place, so it keeps its focus; a reaction only moves the pressed state.
       if (picker.more !== (panel.querySelector('.plus').getAttribute('aria-expanded') === 'true')) {
         for (const node of panel.querySelectorAll('.xtra')) node.remove();
-        if (picker.more) for (const node of build(reactionButtons(row, state, QUICK_REACTIONS))) panel.appendChild(node);
+        if (picker.more) {
+          const more = build(reactionButtons(row, state, QUICK_REACTIONS));
+          for (const node of more) panel.appendChild(node);
+          appear(more);
+        }
         panel.querySelector('.plus').setAttribute('aria-expanded', String(picker.more));
       }
       const current = reactionIn(state, row);
@@ -2721,7 +2739,9 @@ function boot() {
     const closedMenu = drawn?.phase === 'ready' && drawn.menu !== null && state.menu === null && Object.keys(state).every((key) => key === 'menu' || key === 'anchor' || state[key] === drawn[key]) ? drawn.menu : null;
     drawn = state;
     if (closedMenu !== null) {
+      const closed = closing();
       list.sync(viewOf(state).msgs.nodes, listId);
+      closed();
       return;
     }
     if (onlyCopied) {
@@ -2840,7 +2860,9 @@ function boot() {
       if (!folds.holds(node)) node.style.marginTop = '';
     }
     pins.clear();
+    const closed = was === null ? null : closing();
     list.sync(screen.msgs.nodes, listId);
+    closed?.();
     if (spent !== null) toolbarOf(spent)?.classList.add('spent');
     threads.paint(state);
     // What is open on a row that was drawn anew does not enter a second time.
@@ -2881,7 +2903,7 @@ function boot() {
     holdPage?.();
 
     syncNote(state, screen);
-    syncReply(state, screen);
+    syncReply(was, state, screen);
     add.hidden = state.draftPage !== null || inThread;
     text.placeholder = inThread ? FOLLOW_UP : asked.placeholder;
     text.setAttribute('aria-label', inThread ? FOLLOW_UP : asked.label);
@@ -2899,7 +2921,9 @@ function boot() {
 
     // A live answer never pulls a reader who scrolled up, and a long one is walked down rather than jumped to.
     const holdForAnswer = liveAnswers.size > 0 && !before.atEnd;
-    const walk = reveal !== null && before.atEnd && motion.height() - msgs.clientHeight > before.top + 1;
+    // Short news that nobody here waited for is not walked: it comes up with the list in one move.
+    const travel = motion.height() - msgs.clientHeight - before.top;
+    const walk = reveal !== null && before.atEnd && travel > (was !== null && !thinks(was) ? msgs.clientHeight / 2 : 1);
     if (holdForAnswer || walk) msgs.scrollTop = before.top;
     else if (state.anchor === 'end' || (state.anchor === 'keep' && before.atEnd)) msgs.scrollTop = motion.height();
     else msgs.scrollTop = before.top;

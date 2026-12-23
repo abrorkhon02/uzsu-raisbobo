@@ -1,3 +1,5 @@
+export function farewell(node: unknown, how: { reduced: () => boolean; host?: unknown; to?: string; foot?: boolean }): () => void;
+export function appear(nodes: unknown[], ms?: number): void;
 export function pillMotion(page: { rec: unknown; wave: unknown; send: unknown; reduced: () => boolean }): {
   grow(): void;
   leave(how: { shrink: boolean }): void;

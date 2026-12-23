@@ -5,7 +5,7 @@
 import { linkOf, openLink } from './links.js?v=52288b8c5115';
 import { cards, mount as mountTree, sourceRow } from './markdown.js?v=8bae4ea4b20c';
 import { FOLLOWUP_KEY, followUpEntry, takeFromChat } from './handoff.js?v=3566f8853dde';
-import { answerText, placeOf, quoteAt, quoting, replyBar, replying, selectionPop } from './quote.js?v=844811d11d52';
+import { answerText, placeOf, quoteAt, quoting, replyBar, replying, selectionPop } from './quote.js?v=7e59770dc57b';
 
 export { FOLLOWUP_KEY, FROM_CHAT_KEY, followUpEntry, takeFromChat } from './handoff.js?v=3566f8853dde';
 
