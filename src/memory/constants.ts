@@ -39,12 +39,14 @@ export const HISTORY_QUIET_MS = 60 * 60 * 1000;
 /** How long after its end a confirmation card of the history is still told beside the question. */
 export const CARD_TOLD_MS = DAY_MS;
 
-/** The most characters of messages one step of the running summary takes in; what is left waits for the next question. */
-export const SUMMARY_STEP_CHARS = 100_000;
+/** The most characters of messages one step of the running summary takes in: more than one move of the start leaves out. What is left waits for the next question. */
+export const SUMMARY_STEP_CHARS = 160_000;
 /** The most rows of one such step. */
 export const SUMMARY_STEP_ROWS = 1000;
 /** After this long the claim of a summary whose writer never came back, as in a restart, is free again. */
 export const SUMMARY_CLAIM_MS = 60 * 1000;
+/** How long a conversation is left alone after a step whose summary could not be written; the brief stands in. */
+export const SUMMARY_RETRY_MS = 10 * 60 * 1000;
 
 /** The sender name stored with the bot's own rows. */
 export const BOT_NAME = 'RaisBobo';

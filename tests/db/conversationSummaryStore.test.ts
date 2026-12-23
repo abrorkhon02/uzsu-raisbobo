@@ -1,3 +1,4 @@
+import { PrismaClient } from '@prisma/client';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { PrismaStore } from '../../src/store/prismaStore';
 import type { ChatAnswerOf, ConversationId, ConversationSummary } from '../../src/store/types';
@@ -32,6 +33,7 @@ async function summarised(conversationId: ConversationId): Promise<void> {
   const claim = await store.claimSummary(AMINA, conversationId, claimAt(NOW));
   await store.settleSummary(AMINA, conversationId, claim!.epoch, SUMMARY);
 }
+const summaryRows = () => store.chatContext({ chatId: AMINA, conversationId: null, threadId: null, since: NOW, excludeMessageId: null, limit: 5, includeExecRows: true, forSummary: true });
 const summary = (conversationId: ConversationId = null) => store.conversationSummary(AMINA, conversationId);
 
 beforeEach(() => truncateAll(prisma));
@@ -75,6 +77,17 @@ describe('the running summary in the database', () => {
     expect(await store.historyStart(AMINA, null)).toEqual({ messageId: 3, date: day(3) });
   });
 
+  it('lets a purge of 5,000 messages of one chat finish within a second', async () => {
+    await summarised(null);
+    await prisma.$executeRaw`
+      INSERT INTO "chat_messages" ("chat_id", "message_id", "sender_id", "sender_name", "sent_at", "text")
+      SELECT ${AMINA}, 100 + n, ${AMINA}, 'Amina', ${day(1)}::timestamptz, 'row ' || n FROM generate_series(1, 5000) n`;
+    const startedAt = performance.now();
+    expect(await store.purgeChatMessages(day(2))).toBe(5001);
+    expect(performance.now() - startedAt).toBeLessThan(1000);
+    expect(await summary()).toBeNull();
+  });
+
   it('goes for good with its conversation', async () => {
     await summarised(TRIP);
     await store.purgeConversations({ deletedUpTo: NOW, idleUpTo: day(9), now: day(9) });
@@ -98,6 +111,32 @@ describe('the running summary in the database', () => {
     await store.deleteChatMessage(AMINA, null, 1);
     expect(await store.settleSummary(AMINA, null, claim!.epoch, SUMMARY)).toBe(false);
     expect(await summary()).toBeNull();
+  });
+
+  it('is not stored for the first time when a message before the start went after the claim', async () => {
+    await put(null, 1, day(1));
+    await store.setHistoryStart(AMINA, null, place(3, day(3)), NOW);
+    const claim = await store.claimSummary(AMINA, null, claimAt(NOW));
+    await store.deleteChatMessage(AMINA, null, 1);
+    expect(await store.settleSummary(AMINA, null, claim!.epoch, SUMMARY)).toBe(false);
+    expect(await summary()).toBeNull();
+  });
+
+  it('lets two removals at once end when the later question quotes the answer of the earlier one', async () => {
+    const other = new PrismaClient({ datasourceUrl: process.env.TEST_DATABASE_URL!, log: [] });
+    try {
+      for (let round = 0; round < 20; round += 1) {
+        await truncateAll(prisma);
+        await summarised(null);
+        await put(null, 11, day(1));
+        await put(null, 12, day(1), { replyTo: 11 });
+        await store.recordChatMessage({ chatId: AMINA, conversationId: null, threadId: null, messageId: 13, senderId: AMINA, senderName: 'Amina', chatTitle: null, date: day(1), text: 'row 13', replyQuote: { messageId: 12, text: 'row 12', rank: 'member' } });
+        const gone = await Promise.all([store.removeChatMessage(AMINA, null, 11, NOW), new PrismaStore(other).removeChatMessage(AMINA, null, 13, NOW)]);
+        expect(gone).toEqual([[11, 12], [13]]);
+      }
+    } finally {
+      await other.$disconnect();
+    }
   });
 
   it('is claimed only after a deletion still open in the chat has ended', async () => {
@@ -149,17 +188,24 @@ describe('the running summary in the database', () => {
     expect(await store.claimSummary(AMINA, THREAD, claimAt(NOW))).toBeNull();
   });
 
-  it('reads its rows oldest first and tells the answers bound to a group', async () => {
-    const page = (id: string, more: object) => store.createAnswerPage({ id: id.padEnd(22, 'x'), chatId: AMINA, askerId: AMINA, threadId: null, requiredTier: 'member', posted: false, question: 'q', markdown: 'm', createdAt: NOW, ...more });
-    await page('own', {});
-    await page('file', { sourceChatIds: [GROUP] });
-    await put(null, 1, day(1));
-    await put(null, 2, day(2), { pageId: 'own'.padEnd(22, 'x') });
-    await put(null, 3, day(3), { pageId: 'file'.padEnd(22, 'x') });
-    await put(null, 4, day(4), { pageId: 'gone'.padEnd(22, 'x') });
-    await put(null, 5, day(5), { originChatId: GROUP });
-    await put(null, 6, day(6), {});
-    const rows = await store.chatContext({ chatId: AMINA, conversationId: null, threadId: null, since: NOW, excludeMessageId: null, limit: 5, includeExecRows: true, forSummary: true });
-    expect(rows.map((row) => [row.messageId, row.groupBound === true])).toEqual([[1, false], [2, false], [3, true], [4, true], [5, true]]);
+  it('reads its rows oldest first', async () => {
+    for (const id of [3, 1, 2]) await put(null, id, day(id));
+    expect((await summaryRows()).map((row) => row.messageId)).toEqual([1, 2, 3]);
+  });
+
+  const OWN_PAGE = 'own'.padEnd(22, 'x');
+  it.each<[string, boolean, object, Partial<ChatAnswerOf>]>([
+    ['on a page of the private chat is not bound', false, {}, { pageId: OWN_PAGE }],
+    ['without a page is not bound', false, {}, {}],
+    ['drawn from a page of a group is bound', true, {}, { originChatId: GROUP }],
+    ['whose page is gone is bound', true, {}, { pageId: 'gone'.padEnd(22, 'x') }],
+    ['on a page of a summary is bound', true, { kind: 'summary' }, { pageId: OWN_PAGE }],
+    ['on a page drawn from a page of a group is bound', true, { originChatId: GROUP }, { pageId: OWN_PAGE }],
+    ['on a page of a group is bound', true, { chatId: GROUP }, { pageId: OWN_PAGE }],
+    ['on a page that read a file of a group is bound', true, { sourceChatIds: [GROUP] }, { pageId: OWN_PAGE }],
+  ])('tells that an answer %s to a group', async (_, bound, page, answer) => {
+    await store.createAnswerPage({ id: OWN_PAGE, chatId: AMINA, askerId: AMINA, threadId: null, requiredTier: 'member', posted: false, question: 'q', markdown: 'm', createdAt: NOW, ...page });
+    await put(null, 1, day(1), answer);
+    expect((await summaryRows()).map((row) => row.groupBound === true)).toEqual([bound]);
   });
 });

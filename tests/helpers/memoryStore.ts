@@ -1115,7 +1115,7 @@ export class MemoryStore extends MemoryReminderStore implements Store {
   private forgetSummary(messageKey: string): void {
     const message = this.chatMessages.get(messageKey);
     const row = message === undefined ? undefined : this.historyStarts.get(`${message.chatId}:${message.conversationId}`);
-    if (message === undefined || row === undefined) return;
+    if (message === undefined || row === undefined || (!row.summary && !row.claimedAt)) return;
     if (isBefore(message, row.start) || (row.summary && isBefore(message, row.summary.to))) Object.assign(row, { summary: null, claimedAt: null, epoch: (row.epoch ?? 0) + 1 });
   }
 

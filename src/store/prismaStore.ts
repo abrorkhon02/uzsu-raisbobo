@@ -985,9 +985,11 @@ export class PrismaStore extends PrismaReminderStore implements Store {
       await deleteWithThreads(tx, userId, threads.map((row) => row.id), null, now);
       const removal = async (): Promise<number[]> => {
         await keepCards(tx, Prisma.sql`q."chat_id" = ${BigInt(userId)} AND q."message_id" = ${messageId}`);
-        const gone = await tx.$queryRaw<{ message_id: number }[]>`DELETE FROM "chat_messages" WHERE ${chat} AND "message_id" = ANY(${ids}::integer[]) RETURNING "message_id"`;
+        // Every row of another message is changed before the DELETE: its trigger locks the summary of the chat, and a removal
+        // that waited for a message after that would wait for one that itself waits for the summary.
         await tx.$executeRaw`
           UPDATE "chat_messages" SET "quote_text" = NULL, "quote_rank" = NULL WHERE "chat_id" = ${BigInt(userId)} AND "quoted_message_id" = ANY(${ids}::integer[])`;
+        const gone = await tx.$queryRaw<{ message_id: number }[]>`DELETE FROM "chat_messages" WHERE ${chat} AND "message_id" = ANY(${ids}::integer[]) RETURNING "message_id"`;
         return gone.map((row) => row.message_id);
       };
       const gone = conversationId === null ? await removal() : await retitled(tx, conversationId, removal);

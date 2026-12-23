@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { TIER_RANK, type LookupLog, type Tier } from '../access';
+import { rankReaches, type LookupLog, type Tier } from '../access';
 import { openFollowUp, type AnswerTurnDeps, type ConversationStart, type FollowUpContext, type Shut } from '../bot/answerTurn';
 import { conversationTitle, titleOfStored } from '../conversationTitle';
 import { MEMORY_MS } from '../memory/constants';
@@ -17,9 +17,6 @@ const MAX_MESSAGE_ID = 2147483646;
 const CONVERSATION_ID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/;
 
 export const isMessageId = (value: unknown): value is number => typeof value === 'number' && Number.isInteger(value) && value >= MIN_MESSAGE_ID && value <= MAX_MESSAGE_ID;
-
-/** Whether someone holding `now` may see again an answer given at `rank`. */
-export const holds = (now: Tier['kind'], rank: AnswerRank): boolean => TIER_RANK[now] >= TIER_RANK[rank];
 
 /** The conversation a request names: the main chat when it names none, undefined for anything but a UUID as stored. */
 export function parseConversation(value: unknown): ConversationId | undefined {
@@ -184,7 +181,7 @@ export class Conversations {
     if (tier === null) return 'unknown';
     if (tier.kind === 'none') return 'closed';
     const shown = await this.shownAnswer(userId, conversationId, tier.kind, messageId);
-    if (shown === null || !holds(tier.kind, shown.rank)) return 'closed';
+    if (shown === null || !rankReaches(tier.kind, shown.rank)) return 'closed';
     const log: LookupLog = { failed: false };
     if (await inOriginGroup(access, userId, shown.record.answerOriginChatId, { log })) return shown;
     return log.failed ? 'unknown' : 'closed';

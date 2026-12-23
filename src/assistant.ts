@@ -6,8 +6,9 @@ import { berlinClockLabel, berlinDate, berlinDateTime, spokenDateTime, spokenDay
 import { DEFAULT_MODEL, EXEC_MAX_TOKENS } from './config';
 import { afterChange, line, memberCappedLine } from './copy';
 import { logError, type Logger } from './logger';
-import { indentLaterLines, transcript, type ChatMemory, type ContextLine, type ConversationHistory, type RecalledMessage, type WindowKey, OWN_MARK, reachesStart } from './memory/chatMemory';
-import { BRIEF_TIMEOUT_MS, ContextBrief, within } from './memory/contextBrief';
+import { indentLaterLines, transcript, type ChatMemory, type ContextLine, type ConversationHistory, type RecalledMessage, type WindowKey, OWN_MARK } from './memory/chatMemory';
+import { reachesStart } from './memory/conversationSummary';
+import { BRIEF_BESIDE_MS, BRIEF_TIMEOUT_MS, ContextBrief } from './memory/contextBrief';
 import { historyMessages, historyTokens, isBefore, requestMessages, stateLines, withoutCopiedMark, type HistoryMessage } from './memory/history';
 import type { MailAccess, MailChat } from './mail/access';
 import type { ModelClient } from './model/client';
@@ -27,7 +28,7 @@ import { takesBack } from './services/corrections';
 import { CHECK_FIRST, claimsUnchecked } from './model/unchecked';
 import { maxRequestCostMicroUsd, type SpendLedger } from './model/spend';
 import { containsEmail } from './notion/write';
-import type { AnswerRank, MemberRequestOutcome, SpendPool, Store } from './store/types';
+import type { AnswerRank, ConversationSummary, MemberRequestOutcome, SpendPool, Store } from './store/types';
 import { canSummariseGroup, collectSummaryMaterial, fitSummary, loadSummaryRoles, redact, resolveSummaryTarget, SUMMARY_ASK_THERE, SUMMARY_ASK_THERE_AFTER, SUMMARY_DENIED, SUMMARY_OWN_CHAT, SUMMARY_WRONG_DAYS, SUMMARY_UNREACHABLE, summaryNoMessages, summaryRange, summaryRefusal, type SummaryMaterial, type SummaryRange, type TargetResolution } from './summaries/chatSummaries';
 import { summaryDays, summaryExtent, summaryHeader, summaryPeriod, withoutOwnHeading, type SummaryAbout } from './summaries/summaryPage';
 import { summaryPlacement } from './summaries/scope';
@@ -1101,28 +1102,53 @@ export class Assistant {
 
   /**
    * What is told of a private conversation before its history: the running summary, brought up to the start when it does not
-   * reach it, for which the turn waits BRIEF_TIMEOUT_MS at most; a step that takes longer is stored for the next question. The
-   * brief stands in, in the time that is left, for the older messages the summary does not cover, and with neither the turn is told of the gap.
+   * reach it, and a brief of the older messages the summary does not cover. The brief is started once the step has taken
+   * BRIEF_BESIDE_MS, or at once when it gave nothing, and is stopped when a summary that reaches the start is there first. The
+   * turn waits BRIEF_TIMEOUT_MS for both together; a step that takes longer is stored for the next question. Without a new
+   * summary the stored one is read again, since a message it covers may have been forgotten meanwhile. Earlier messages in
+   * neither are told as a gap.
    */
-  private async earlierPart(turn: Turn, key: WindowKey, { older, start, summary: stored }: ConversationHistory): Promise<EarlierPart> {
+  private async earlierPart(turn: Turn, key: WindowKey, { older, start, summary: stored, rank }: ConversationHistory): Promise<EarlierPart> {
     const { memory, clock, briefTimeoutMs = BRIEF_TIMEOUT_MS } = this.options;
     const startedAt = clock().getTime();
-    let summary = stored;
-    if (!reachesStart(summary, start) && this.limiter.hasRoom(turn.userId, startedAt)) {
-      const step = memory.fillSummary(key, (earlier, messages) => this.brief.condense(earlier, transcript(messages, markedAsker(key)), { pool: turn.pool, userId: turn.userId }));
-      summary = (await within(step, briefTimeoutMs).catch(() => null)) ?? summary;
+    const beyond = (summary: ConversationSummary | null): readonly ContextLine[] => (summary === null ? older : older.filter((line) => !isBefore(line, summary.to)));
+    const stop = new AbortController();
+    const briefOn = (lines: readonly ContextLine[]): { lines: readonly ContextLine[]; text: Promise<string | null> } => {
+      const timeoutMs = briefTimeoutMs - (clock().getTime() - startedAt);
+      return { lines, text: lines.length === 0 || timeoutMs <= 0 ? Promise.resolve(null) : this.briefOf(turn, key, lines, { timeoutMs, stop: stop.signal }) };
+    };
+    const timers: ReturnType<typeof setTimeout>[] = [];
+    const after = (ms: number): Promise<null> => new Promise((resolve) => timers.push(setTimeout(() => resolve(null), ms)));
+    const end = after(briefTimeoutMs);
+    try {
+      let summary = stored;
+      let beside: ReturnType<typeof briefOn> | undefined;
+      if (!reachesStart(stored, start) && this.limiter.hasRoom(turn.userId, startedAt)) {
+        const step = memory.summaries.fill(key, (earlier, messages) => this.brief.condense(earlier, transcript(messages, markedAsker(key)), { pool: turn.pool, userId: turn.userId }));
+        const slow = await Promise.race([step.then(() => false), after(BRIEF_BESIDE_MS).then(() => true), end.then(() => false)]);
+        if (slow) beside = briefOn(beyond(stored));
+        // A brief that is there first ends the wait for the step; one that failed does not.
+        const written = await Promise.race([step, end, ...(beside === undefined ? [] : [beside.text.then((text) => (text === null ? end : null))])]);
+        summary = written ?? (await memory.summaries.stored(key, rank));
+      }
+      const uncovered = beyond(summary);
+      if (uncovered.length === 0) {
+        stop.abort();
+        return { summary: summary?.text ?? null, brief: null, older, gap: !reachesStart(summary, start) };
+      }
+      beside ??= briefOn(uncovered);
+      const brief = await Promise.race([beside.text, end]);
+      // A summary forgotten after the brief began leaves messages that neither tells of.
+      return { summary: summary?.text ?? null, brief, older, gap: brief === null || uncovered.length > beside.lines.length };
+    } finally {
+      timers.forEach(clearTimeout);
     }
-    const reach = summary?.to;
-    const uncovered = reach === undefined ? older : older.filter((line) => !isBefore(line, reach));
-    const left = briefTimeoutMs - (clock().getTime() - startedAt);
-    const brief = uncovered.length > 0 && left > 0 ? await this.briefOf(turn, key, uncovered, left) : null;
-    return { summary: summary?.text ?? null, brief, older, gap: brief === null && (uncovered.length > 0 || !reachesStart(summary, start)) };
   }
 
   /** The brief of these messages for the question. It is not a question and takes no slot of the hourly limit, but a person already at the limit gets none: the turn ends without a model call. */
-  private briefOf(turn: Turn, key: WindowKey, older: readonly ContextLine[], timeoutMs?: number): Promise<string | null> {
+  private briefOf(turn: Turn, key: WindowKey, older: readonly ContextLine[], limits?: { timeoutMs: number; stop: AbortSignal }): Promise<string | null> {
     if (!this.limiter.hasRoom(turn.userId, this.options.clock().getTime())) return Promise.resolve(null);
-    return this.brief.brief(transcript(older, markedAsker(key)), turn.text, { pool: turn.pool, userId: turn.userId }, timeoutMs);
+    return this.brief.brief(transcript(older, markedAsker(key)), turn.text, { pool: turn.pool, userId: turn.userId }, limits);
   }
 
   /**

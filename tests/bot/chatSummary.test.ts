@@ -6,7 +6,7 @@ import { CONVERSATION_SUMMARY_SYSTEM } from '../../src/memory/contextBrief';
 import { BRIEF_BLOCK, EARLIER_GAP, HISTORY_INTRO, SUMMARY_BLOCK } from '../../src/model/prompt';
 import type { ChatAnswerOf } from '../../src/store/types';
 import { turnContent } from '../helpers/context';
-import { text } from '../helpers/fakeModel';
+import { message, text } from '../helpers/fakeModel';
 import { createHarness, GROUP_ID, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
 import { BOT_MENTION, groupText, privateText } from '../helpers/telegram';
 import { answered, ask, start } from '../helpers/webConversations';
@@ -43,8 +43,8 @@ const texts = (request: Request): string[] => request.messages.flatMap(({ conten
 /** The answering requests: everything but the calls that write a summary or a brief. */
 const answering = (h: Harness): Request[] => h.model.requests.filter((request) => typeof request.system !== 'string');
 const hasBrief = (request: Request): boolean => texts(request).some((part) => part.startsWith(BRIEF_BLOCK));
-const say = async (h: Harness, words: string, later = 1): Promise<void> => {
-  await h.send(privateText(TG.amina, words));
+const say = async (h: Harness, words: string, later = 1, who: typeof TG.amina | typeof TG.member = TG.amina): Promise<void> => {
+  await h.send(privateText(who, words));
   minutes(h, later);
 };
 
@@ -58,21 +58,45 @@ function heldStep(): { step: () => Promise<Anthropic.Message>; begun: Promise<vo
 }
 
 type Answer = Partial<ChatAnswerOf> & { text: string };
-/** Twenty rows of 1,000 tokens, `answers` among them, an hour ago: the next question keeps 5 to 19 and 0 to 4 leave. */
-async function quietChat(answers: Record<number, Answer> = {}, options: Parameters<typeof createHarness>[0] = {}, own?: Harness): Promise<Harness> {
+/** Twenty rows of 1,000 tokens in the chat of `who`, `answers` among them, an hour ago: the next question keeps 5 to 19 and 0 to 4 leave. */
+async function quietChat(answers: Record<number, Answer> = {}, options: Parameters<typeof createHarness>[0] = {}, own?: Harness, who: typeof TG.amina | typeof TG.member = TG.amina): Promise<Harness> {
   const h = own ?? (await createHarness({ register, ...options }));
-  h.tg.setStatus(MEMBERS, TG.amina.id, 'member');
+  h.tg.setStatus(MEMBERS, who.id, 'member');
   for (let index = 0; index < 20; index += 1) {
     const { text: words, ...answer } = answers[index] ?? { text: `row ${index} ${'a'.repeat(2967)}` };
     await h.rawStore.recordChatMessage({
-      chatId: TG.amina.id, conversationId: null, threadId: null, messageId: 901 + index, senderId: answers[index] ? null : TG.amina.id, senderName: answers[index] ? 'RaisBobo' : 'Amina', chatTitle: null, date: h.now.value, text: words,
-      ...(answers[index] ? { answer: { replyTo: 900 + index, askerId: TG.amina.id, tier: 'exec', card: false, rank: 'member', ...answer } } : {}),
+      chatId: who.id, conversationId: null, threadId: null, messageId: 901 + index, senderId: answers[index] ? null : who.id, senderName: answers[index] ? 'RaisBobo' : who.first_name, chatTitle: null, date: h.now.value, text: words,
+      ...(answers[index] ? { answer: { replyTo: 900 + index, askerId: who.id, tier: 'exec', card: false, rank: 'member', ...answer } } : {}),
     });
   }
-  await h.rawStore.setHistoryStart(TG.amina.id, null, { date: h.now.value, messageId: 901 }, h.now.value);
+  await h.rawStore.setHistoryStart(who.id, null, { date: h.now.value, messageId: 901 }, h.now.value);
   minutes(h, 61);
   return h;
 }
+
+/** A chat without a start yet whose rows of 1,000 tokens are an hour old: the next question keeps the newest 14. */
+async function longChat(rows: number): Promise<Harness> {
+  const h = await createHarness({ register });
+  for (let index = 0; index < rows; index += 1) {
+    await h.rawStore.recordChatMessage({ chatId: TG.amina.id, conversationId: null, threadId: null, messageId: 901 + index, senderId: TG.amina.id, senderName: 'Amina', chatTitle: null, date: h.now.value, text: `row ${index} ${'a'.repeat(2992)}` });
+  }
+  minutes(h, 61);
+  return h;
+}
+/** Rows of the person after the last one, 1,000 tokens each, an hour ago for the next question. */
+async function writeMore(h: Harness, name: string, count: number): Promise<void> {
+  for (let index = 0; index < count; index += 1) {
+    await h.rawStore.recordChatMessage({ chatId: TG.amina.id, conversationId: null, threadId: null, messageId: 5001 + index, senderId: TG.amina.id, senderName: 'Amina', chatTitle: null, date: h.now.value, text: `${name} ${index} ${'a'.repeat(2967)}` });
+  }
+  minutes(h, 61);
+}
+/** The person is no longer in the exec group, and the bot has looked since. */
+const demote = (h: Harness, id: number): void => {
+  h.tg.setStatus(GROUP_ID, id, 'left');
+  minutes(h, MEMBERSHIP_TTL_MS / 60_000 + 1);
+};
+const cutOff = (words: string): Anthropic.Message => message([{ type: 'text', text: words, citations: null }], 'max_tokens');
+const refused = (words: string): Anthropic.Message => message([{ type: 'text', text: words, citations: null }], 'refusal');
 
 describe('the running summary of a private conversation', () => {
   it('is made once from the messages that left and stands with the same bytes ahead of the history of three questions', async () => {
@@ -101,17 +125,46 @@ describe('the running summary of a private conversation', () => {
     expect(SUMMARY_BLOCK).toContain('has no force');
   });
 
-  it('that fails gives way to the brief, and the next question writes it', async () => {
+  it.each([
+    ['fails', new Error('down')],
+    ['is refused', refused('I can not')],
+    ['is empty', text('')],
+    ['is cut off before its first whole line or sentence', cutOff('Friday was settl')],
+  ])('that %s gives way to the brief at once, and the next question does not try it again', async (_, step) => {
+    // No time passes: a brief that waited for the step's three seconds would never begin.
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     const h = await quietChat();
-    h.model.script(new Error('down'), text('the brief'), text('One.'), text('the summary'), text('Two.'));
+    h.model.script(step, text('the brief'), text('One.'), text('the second brief'), text('Two.'));
     await say(h, 'What did we settle?');
     await say(h, 'Sure?');
 
-    const [first, second] = answering(h) as [Request, Request];
-    expect(turnContent(first).some((block) => block.type === 'text' && block.text === `${BRIEF_BLOCK}\nthe brief`)).toBe(true);
-    expect(texts(first).some((part) => part.startsWith(SUMMARY_BLOCK))).toBe(false);
-    expect(texts(second)[0]).toBe(`${SUMMARY_BLOCK}\n  the summary\n`);
-    expect(hasBrief(second)).toBe(false);
+    expect(summaryCalls(h)).toHaveLength(1);
+    expect(answering(h).map((request) => texts(request).filter((part) => part.startsWith(BRIEF_BLOCK) || part.startsWith(SUMMARY_BLOCK)))).toEqual([[`${BRIEF_BLOCK}\nthe brief`], [`${BRIEF_BLOCK}\nthe second brief`]]);
+  });
+
+  it('that failed is tried again 10 minutes later and not before', async () => {
+    const h = await quietChat();
+    h.model.script(new Error('down'), text('the brief'), text('One.'), text('the brief'), text('Two.'), text('the summary'), text('Three.'));
+    await say(h, 'What did we settle?', 0);
+    h.now.value = new Date(h.now.value.getTime() + 599_999);
+    await say(h, 'Sure?', 0);
+    expect(summaryCalls(h)).toHaveLength(1);
+    h.now.value = new Date(h.now.value.getTime() + 1);
+    await say(h, 'Really?');
+
+    expect(summaryCalls(h)).toHaveLength(2);
+    expect(texts(answering(h)[2]!)[0]).toBe(`${SUMMARY_BLOCK}\n  the summary\n`);
+  });
+
+  it.each([
+    ['line', 'Friday 14:00 was settled.\nThe room is bo'],
+    ['sentence', 'Friday 14:00 was settled. The hall is free from 3. May on, and th'],
+  ])('that is cut off at the token limit is used up to its last whole %s', async (_, words) => {
+    const h = await quietChat();
+    h.model.script(cutOff(words), text('One.'));
+    await say(h, 'What did we settle?');
+
+    expect(texts(answering(h)[0]!)[0]).toBe(`${SUMMARY_BLOCK}\n  Friday 14:00 was settled.\n`);
   });
 
   it('that fails together with the brief leaves a line that tells of the gap', async () => {
@@ -122,22 +175,113 @@ describe('the running summary of a private conversation', () => {
     expect(texts(answering(h)[0]!)).toContain(EARLIER_GAP);
   });
 
-  it('that takes longer than a question waits is stored behind it for the next one', async () => {
+  it('that takes 3 seconds gets a brief beside it, which goes out when it is there first, and is stored behind it for the next question', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     const h = await quietChat();
     const { step, begun, end } = heldStep();
     h.model.script(step, text('the brief'), text('One.'), text('Two.'));
     const asked = say(h, 'What did we settle?');
     await begun;
-    await vi.advanceTimersByTimeAsync(8000);
+    await vi.advanceTimersByTimeAsync(2999);
+    expect(h.model.requests).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1);
     await asked;
-    await vi.advanceTimersByTimeAsync(16_000);
+    expect(texts(answering(h)[0]!).filter((part) => part.startsWith(BRIEF_BLOCK) || part.startsWith(SUMMARY_BLOCK))).toEqual([`${BRIEF_BLOCK}\nthe brief`]);
+
+    await vi.advanceTimersByTimeAsync(20_000);
     end(text('the late summary'));
     await vi.waitFor(async () => expect((await h.rawStore.conversationSummary(TG.amina.id, null))?.text).toBe('the late summary'));
     await say(h, 'Sure?');
-
     expect(summaryCalls(h)).toHaveLength(1);
     expect(texts(answering(h).at(-1)!)[0]).toBe(`${SUMMARY_BLOCK}\n  the late summary\n`);
+  });
+
+  it('that ends before the brief beside it goes out without waiting for the brief, whose call is still counted as spend', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const h = await quietChat();
+    const recorded = vi.spyOn(h.rawStore, 'recordUsage');
+    const [summary, brief] = [heldStep(), heldStep()];
+    h.model.script(summary.step, brief.step, text('One.'));
+    const asked = say(h, 'What did we settle?');
+    await summary.begun;
+    await vi.advanceTimersByTimeAsync(3000);
+    await brief.begun;
+    summary.end(text('the summary'));
+    await asked;
+
+    const [request] = answering(h) as [Request];
+    expect([texts(request)[0], hasBrief(request)]).toEqual([`${SUMMARY_BLOCK}\n  the summary\n`, false]);
+    expect(recorded).toHaveBeenCalledTimes(2);
+    brief.end(text('the brief'));
+    await vi.waitFor(() => expect(recorded).toHaveBeenCalledTimes(3));
+  });
+
+  it('that failed once the brief beside it had begun leaves that brief to go out', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const h = await quietChat();
+    const [summary, brief] = [heldStep(), heldStep()];
+    h.model.script(summary.step, brief.step, text('One.'));
+    const asked = say(h, 'What did we settle?');
+    await summary.begun;
+    await vi.advanceTimersByTimeAsync(3000);
+    await brief.begun;
+    summary.end(text(''));
+    await vi.waitFor(() => expect(h.logs.join('')).toContain('"outcome":"failed"'));
+    brief.end(text('the brief'));
+    await asked;
+
+    expect(h.model.requests).toHaveLength(3);
+    expect(turnContent(answering(h)[0]!).some((block) => block.type === 'text' && block.text === `${BRIEF_BLOCK}\nthe brief`)).toBe(true);
+  });
+
+  it('drawn from an exec answer stays closed to the person as a member after a second step that took in member rows only', async () => {
+    const h = await quietChat({ 1: { text: 'The exec budget is 900.', rank: 'exec' } });
+    h.model.script(text('The budget is 900.'), text('One.'));
+    await say(h, 'What did we settle?');
+    // The answer itself is of the exec rank; without it only rows of the person are left to move.
+    const read = await h.rawStore.chatContext({ chatId: TG.amina.id, conversationId: null, threadId: null, since: new Date(0), excludeMessageId: null, limit: 100, includeExecRows: true });
+    await h.rawStore.deleteChatMessage(TG.amina.id, null, read.find((row) => row.text === 'One.')!.messageId);
+    await writeMore(h, 'later', 20);
+    h.model.script(text('Still 900.'), text('Two.'));
+    await say(h, 'Sure?');
+    expect(material(summaryCalls(h)[1]!)).toContain('<summary_so_far>\nThe budget is 900.\n</summary_so_far>');
+    demote(h, TG.amina.id);
+    h.model.script(text('Nothing settled.'), text('Three.'));
+    await say(h, 'And now?');
+
+    const last = answering(h).at(-1)!;
+    expect(texts(last)[0]).toBe(`${SUMMARY_BLOCK}\n  Nothing settled.\n`);
+    expect(JSON.stringify([summaryCalls(h)[2]!.messages, last.messages])).not.toContain('900');
+  });
+
+  it('made for an officer holds the officer answers but no exec one, is kept for the officer and closed to the same person as a member', async () => {
+    const h = await quietChat({ 1: { text: 'The shift plan is B.', tier: 'member', rank: 'officer' }, 2: { text: 'The exec budget is 900.', rank: 'exec' } }, {}, undefined, TG.member);
+    h.tg.setStatus(GROUP_ID, TG.member.id, 'member');
+    h.model.script(text('Plan B was settled.'), text('One.'), text('Two.'));
+    await say(h, 'What did we settle?', 0, TG.member);
+    await say(h, 'Sure?', 1, TG.member);
+    expect(summaryCalls(h).map((call) => [material(call).includes('plan is B'), material(call).includes('900')])).toEqual([[true, false]]);
+    expect(texts(answering(h)[1]!)[0]).toBe(`${SUMMARY_BLOCK}\n  Plan B was settled.\n`);
+    demote(h, TG.member.id);
+    h.model.script(text('Nothing settled.'), text('Three.'));
+    await say(h, 'And now?', 1, TG.member);
+
+    expect(material(summaryCalls(h)[1]!)).not.toContain('plan is B');
+    expect(texts(answering(h)[2]!)[0]).toBe(`${SUMMARY_BLOCK}\n  Nothing settled.\n`);
+  });
+
+  it('holds the exec answers it is stored as holding, also when the person leaves the exec group while it is made', async () => {
+    const h = await quietChat({ 1: { text: 'The exec budget is 900.', rank: 'exec' } });
+    const claimSummary = h.rawStore.claimSummary.bind(h.rawStore);
+    vi.spyOn(h.rawStore, 'claimSummary').mockImplementationOnce((...args) => {
+      demote(h, TG.amina.id);
+      return claimSummary(...args);
+    });
+    h.model.script(text('The budget is 900.'), text('One.'));
+    await say(h, 'What did we settle?');
+
+    expect(material(summaryCalls(h)[0]!)).toContain('The exec budget is 900.');
+    expect(await h.rawStore.conversationSummary(TG.amina.id, null)).toMatchObject({ rank: 'exec', view: 'exec' });
   });
 
   it('made from an exec answer is not given to the person as a member, for whom it is made again without that answer', async () => {
@@ -208,11 +352,32 @@ describe('the running summary of a private conversation', () => {
     expect(await h.rawStore.conversationSummary(TG.amina.id, null)).toBeNull();
   });
 
+  it('that was stored is not used once a message it covers is deleted while the next step runs', async () => {
+    const h = await quietChat();
+    h.model.script(text('Row 2 was settled.'), text('One.'));
+    await say(h, 'What did we settle?');
+    await writeMore(h, 'later', 20);
+    const forgetful = async () => {
+      await h.rawStore.deleteChatMessage(TG.amina.id, null, 903);
+      return text('Row 2 and more was settled.');
+    };
+    h.model.script(forgetful, text('the brief'), text('Two.'));
+    await say(h, 'Sure?');
+
+    const last = answering(h).at(-1)!;
+    expect(hasBrief(last)).toBe(true);
+    expect(JSON.stringify(last.messages)).not.toContain('Row 2');
+  });
+
   it('still being written is not written a second time by the next question, which takes the brief', async () => {
-    const h = await quietChat({}, { briefTimeoutMs: 20 });
-    const { step, end } = heldStep();
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const h = await quietChat();
+    const { step, begun, end } = heldStep();
     h.model.repeat(((request: Request) => (isSummary(request) ? step() : typeof request.system === 'string' ? text('the brief') : text('One.'))));
-    await say(h, 'What did we settle?', 0);
+    const asked = say(h, 'What did we settle?', 0);
+    await begun;
+    await vi.advanceTimersByTimeAsync(3000);
+    await asked;
     await say(h, 'And for whom?', 0);
     expect(summaryCalls(h)).toHaveLength(1);
     end(text('the summary'));
@@ -223,39 +388,60 @@ describe('the running summary of a private conversation', () => {
     expect(answering(h).map((request) => [texts(request)[0]!.startsWith(SUMMARY_BLOCK), hasBrief(request)])).toEqual([[false, true], [false, true], [true, false]]);
   });
 
-  it('holds a question up for 8 seconds at most, the brief in its place included', async () => {
+  it('holds a question up for 8 seconds at most, the brief beside it included', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     const h = await quietChat();
-    const { step, begun } = heldStep();
-    h.model.script(step, text('One.'));
+    const [summary, brief] = [heldStep(), heldStep()];
+    h.model.script(summary.step, brief.step, text('One.'));
     const asked = h.send(privateText(TG.amina, 'What did we settle?'));
-    await begun;
+    await summary.begun;
     await vi.advanceTimersByTimeAsync(7999);
-    expect(h.model.requests).toHaveLength(1);
-    h.now.value = new Date(h.now.value.getTime() + 8000);
+    expect(h.model.requests).toHaveLength(2);
     await vi.advanceTimersByTimeAsync(1);
     await asked;
 
-    expect(h.model.requests).toHaveLength(2);
+    expect(h.model.requests).toHaveLength(3);
     expect(texts(answering(h)[0]!)).toContain(EARLIER_GAP);
   });
 
+  it('takes in what one ordinary move leaves out with one call', async () => {
+    const h = await longChat(50);
+    h.model.script(text('the summary'), text('One.'));
+    await say(h, 'What did we settle?');
+
+    expect(h.model.requests).toHaveLength(2);
+    const rows = material(summaryCalls(h)[0]!).match(/row \d+/g)!;
+    expect([rows.length, rows[0], rows.at(-1)]).toEqual([36, 'row 0', 'row 35']);
+  });
+
   it('takes a long past in steps, and the brief covers what it does not reach yet', async () => {
+    const h = await longChat(70);
+    h.model.script(text('the first part'), text('the brief'), text('One.'), text('the whole'), text('Two.'));
+    await say(h, 'What did we settle?');
+    await say(h, 'Sure?');
+
+    const [first, second] = summaryCalls(h).map((call) => material(call).match(/row \d+/g) as string[]) as [string[], string[]];
+    expect([first[0], first.at(-1)]).toEqual(['row 0', 'row 52']);
+    expect([second[0], second.at(-1)]).toEqual(['row 53', 'row 55']);
+    expect(material(h.model.requests[1]!).match(/row \d+/g)).toEqual(['row 53', 'row 54', 'row 55']);
+    expect(material(summaryCalls(h)[1]!)).toContain('<summary_so_far>\nthe first part\n</summary_so_far>');
+    expect(answering(h).map((request) => texts(request)[0])).toEqual([`${SUMMARY_BLOCK}\n  the first part\n`, `${SUMMARY_BLOCK}\n  the whole\n`]);
+  });
+
+  it('takes in a thousand rows a step and leaves the rest to the next question', async () => {
     const h = await createHarness({ register });
-    for (let index = 0; index < 50; index += 1) {
-      await h.rawStore.recordChatMessage({ chatId: TG.amina.id, conversationId: null, threadId: null, messageId: 901 + index, senderId: TG.amina.id, senderName: 'Amina', chatTitle: null, date: h.now.value, text: `row ${index} ${'a'.repeat(2992)}` });
+    for (let index = 0; index < 1003; index += 1) {
+      await h.rawStore.recordChatMessage({ chatId: TG.amina.id, conversationId: null, threadId: null, messageId: 901 + index, senderId: TG.amina.id, senderName: 'Amina', chatTitle: null, date: new Date(h.now.value.getTime() + index), text: `row ${index}` });
     }
+    await h.rawStore.setHistoryStart(TG.amina.id, null, { date: new Date(h.now.value.getTime() + 2000), messageId: 1 }, h.now.value);
     minutes(h, 61);
     h.model.script(text('the first part'), text('the brief'), text('One.'), text('the whole'), text('Two.'));
     await say(h, 'What did we settle?');
     await say(h, 'Sure?');
 
     const [first, second] = summaryCalls(h).map((call) => material(call).match(/row \d+/g) as string[]) as [string[], string[]];
-    expect([first[0], first.at(-1)]).toEqual(['row 0', 'row 32']);
-    expect([second[0], second.at(-1)]).toEqual(['row 33', 'row 35']);
-    expect(material(h.model.requests[1]!).match(/row \d+/g)).toEqual(['row 33', 'row 34', 'row 35']);
-    expect(material(summaryCalls(h)[1]!)).toContain('<summary_so_far>\nthe first part\n</summary_so_far>');
-    expect(answering(h).map((request) => texts(request)[0])).toEqual([`${SUMMARY_BLOCK}\n  the first part\n`, `${SUMMARY_BLOCK}\n  the whole\n`]);
+    expect([first.length, first[0], first.at(-1)]).toEqual([1000, 'row 0', 'row 999']);
+    expect(second).toEqual(['row 1000', 'row 1001', 'row 1002']);
   });
 
   it('is logged as counts and the outcome only', async () => {
