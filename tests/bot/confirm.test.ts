@@ -15,7 +15,7 @@ afterAll(async () => {
   if (usingPrisma()) await testPrisma().$disconnect();
 });
 
-const DUE_CARD = `Move due date to 30 Nov
+const DUE_CARD = `Move due date to 30 Nov (was 20 Nov)
 
 Book the hall for the winter meetup OPS-12`;
 
@@ -253,7 +253,7 @@ describe('each write tool', () => {
 
   it('set_due_date with null clears the date', async () => {
     const card = await confirm('set_due_date', { identifier: 'OPS-12', due_date: null });
-    expect(card).toBe('Remove due date\n\nBook the hall for the winter meetup OPS-12');
+    expect(card).toBe('Remove due date (was 20 Nov)\n\nBook the hall for the winter meetup OPS-12');
     expect(h.tg.cardsIn(TG.amina.id).at(-1)!.text).toBe('Due date of OPS-12 removed.');
     expect(h.linear.mutations).toEqual([
       { method: 'updateIssue', args: ['issue-OPS-12', { dueDate: null }] },
@@ -263,7 +263,7 @@ describe('each write tool', () => {
 
   it("set_state maps the choice to the team's workflow state", async () => {
     const card = await confirm('set_state', { identifier: 'IT-7', state: 'done' });
-    expect(card).toBe('Move to Shipped\n\nRenew the domain IT-7');
+    expect(card).toBe('Move to Shipped (was Todo)\n\nRenew the domain IT-7');
     expect(h.tg.cardsIn(TG.amina.id).at(-1)!.text).toBe('IT-7 moved to Shipped.');
     expect(h.linear.mutations).toEqual([
       { method: 'updateIssue', args: ['issue-IT-7', { stateId: 'it-done' }] },
@@ -284,7 +284,7 @@ describe('each write tool', () => {
 
   it('assign resolves the person to their Linear user, and "nobody" removes the assignee', async () => {
     const card = await confirm('assign', { identifier: 'OPS-12', person: 'bek' });
-    expect(card).toBe('Assign to Bek\n\nBook the hall for the winter meetup OPS-12');
+    expect(card).toBe('Assign to Bek (was Amina)\n\nBook the hall for the winter meetup OPS-12');
     expect(h.tg.cardsIn(TG.amina.id).at(-1)!.text).toBe('OPS-12 assigned to Bek.');
     await confirm('assign', { identifier: 'OPS-12', person: 'nobody' });
     expect(h.tg.cardsIn(TG.amina.id).at(-1)!.text).toBe('Assignee removed from OPS-12.');
@@ -460,7 +460,7 @@ describe('prompt injection', () => {
     expect(h.linear.mutations).toEqual([]);
     const cards = h.tg.cardsIn(TG.amina.id);
     expect(cards.map((c) => c.text)).toEqual([
-      'Move due date to 1 Jan\n\nOrder tea for the meetup OPS-13\nAssigned to Bek',
+      'Move due date to 1 Jan (was 10 Nov)\n\nOrder tea for the meetup OPS-13\nAssigned to Bek',
     ]);
     expect(h.model.toolResults(3)[0]).toMatchObject({
       is_error: true,

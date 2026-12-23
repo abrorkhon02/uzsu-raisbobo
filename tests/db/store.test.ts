@@ -68,6 +68,28 @@ describe('PrismaStore pending actions', () => {
     expect((await store.getPending(a.id))?.state).toBe('running');
   });
 
+  it('keeps the payload of the claim that won, and of no other', async () => {
+    const a = action();
+    await store.createPending(a);
+    const chosen = [1, 2, 3, 4].map((step) => ({ leftOut: [step] }));
+
+    const results = await Promise.all(chosen.map((payload) => store.claimPending(a.id, T0, payload)));
+
+    expect(results.filter(Boolean)).toHaveLength(1);
+    expect(await store.getPending(a.id)).toMatchObject({ state: 'running', payload: chosen[results.indexOf(true)] });
+    expect(await store.claimPending(a.id, T0, { leftOut: [9] })).toBe(false);
+    expect((await store.getPending(a.id))?.payload).toEqual(chosen[results.indexOf(true)]);
+  });
+
+  it('keeps the stored payload when a claim brings none', async () => {
+    const a = action();
+    await store.createPending(a);
+
+    await store.claimPending(a.id, T0);
+
+    expect((await store.getPending(a.id))?.payload).toEqual(a.payload);
+  });
+
   it('lets exactly one of two processes claim, each with its own connection', async () => {
     const a = action();
     await store.createPending(a);

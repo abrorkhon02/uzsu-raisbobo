@@ -167,7 +167,7 @@ describe('the history of a private conversation', () => {
     const [first, second] = h.model.requests.slice(-2) as [Request, Request];
     const waiting = [
       '[2026-11-08 13:00] [card]',
-      '[2026-11-08 13:00 RaisBobo (bot)] [card, waiting] Move due date to 30 Nov\n  \n  Book the hall for the winter meetup (https://linear.app/example/issue/OPS-12) OPS-12',
+      '[2026-11-08 13:00 RaisBobo (bot)] [card, waiting] Move due date to 30 Nov (was 20 Nov)\n  \n  Book the hall for the winter meetup (https://linear.app/example/issue/OPS-12) OPS-12',
     ];
     expect(cardIn(first)).toEqual(waiting);
     expect(cardIn(second)).toEqual(waiting);

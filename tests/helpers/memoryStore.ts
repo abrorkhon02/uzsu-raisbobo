@@ -205,8 +205,8 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     return Promise.resolve(true);
   }
 
-  claimPending(id: string, now: Date): Promise<boolean> {
-    return this.transition(id, (r) => r.state === 'pending' && r.expiresAt > now, { state: 'running', claimedAt: now });
+  claimPending(id: string, now: Date, payload?: unknown): Promise<boolean> {
+    return this.transition(id, (r) => r.state === 'pending' && r.expiresAt > now, { state: 'running', claimedAt: now, ...(payload === undefined ? {} : { payload: structuredClone(payload) }) });
   }
 
   async releasePending(id: string): Promise<boolean> {

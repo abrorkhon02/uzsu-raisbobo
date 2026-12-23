@@ -13,6 +13,7 @@ import { MAX_MEMBER_BATCH_CARD_STEPS } from '../tools/definitions';
 import { batchProblemLines } from './updateIssues';
 import {
   parsePayload,
+  stepsToRun,
   cardPlain,
   cardResultLinks,
   cardResultText,
@@ -310,10 +311,11 @@ export class BatchPages {
     await this.showResultPage(row, kept.pages, index, true);
   }
 
-  /** Shows how many steps of a long card have run. The edit carries no buttons, so none can be pressed while it runs. */
+  /** Shows how many of the steps to run of a long card have run. The edit carries no buttons, so none can be pressed while it runs. */
   async showProgress(row: PendingAction, payload: BatchPayload, done: number): Promise<void> {
     if (row.cardMessageId === null) return;
-    const html = `${updateIssuesStatus.progressHeader(payload.steps.length)}\n\n${updateIssuesStatus.running(done, payload.steps.length)}`;
+    const total = stepsToRun(payload).length;
+    const html = `${updateIssuesStatus.progressHeader(total)}\n\n${updateIssuesStatus.running(done, total)}`;
     try {
       await editHtmlMessage(this.deps.api, this.deps.logger, row.chatId, row.cardMessageId, html, htmlToPlain(html));
     } catch (error) {

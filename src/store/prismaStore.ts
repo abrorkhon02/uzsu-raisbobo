@@ -280,10 +280,10 @@ export class PrismaStore extends PrismaReminderStore implements Store {
     return rows.map(toPending);
   }
 
-  async claimPending(id: string, now: Date): Promise<boolean> {
+  async claimPending(id: string, now: Date, payload?: unknown): Promise<boolean> {
     const result = await this.prisma.pendingAction.updateMany({
       where: { id, state: 'pending', expiresAt: { gt: now } },
-      data: { state: 'running', claimedAt: now },
+      data: { state: 'running', claimedAt: now, ...(payload === undefined ? {} : { payload: payload as Prisma.InputJsonValue }) },
     });
     return result.count === 1;
   }

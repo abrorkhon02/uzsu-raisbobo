@@ -22,23 +22,28 @@ import { REGISTER_COUNTRIES, type ActionLogEntry, type ActionOutcome, type Answe
 import {
   cardText,
   cardPlain,
+  cardItems,
   cardLines,
   cardResultText,
   cardResultPlain,
   cardResultLinks,
   executeAction,
   isChatAction,
+  isLeftOut,
   isMeetingAction,
   isNotionAction,
   IDEA_KINDS,
   MEETING_KINDS,
+  namesSteps,
   parsePayload,
   runsWithOthers,
   payloadIdentifier,
   singleIssueLink,
   stepPayload,
+  stepsToRun,
   type ActionPayload,
   type BatchPayload,
+  type CardItem,
   type CardState,
   type ChatActionPayload,
   type MeetingActionPayload,
@@ -238,6 +243,8 @@ export interface PressInput {
   id: string;
   /** The page a page button asks for, counted from 1. */
   page?: number;
+  /** With `do` on a linear_batch card, the step numbers (counted from 1) not to run; all of them cancel the card. */
+  leaveOut?: readonly number[];
 }
 
 /** The message a card answers, so the stored card belongs to its exchange. */
@@ -285,6 +292,8 @@ export interface OpenCard {
   title: string;
   /** Every line under it, all steps of a long card included. */
   lines: string[];
+  /** The card as data: one item per action, for a list of Linear changes one per step, step 1 first. */
+  items: CardItem[];
   state: 'waiting' | 'running';
   /** Whether it may run together with others on one press. */
   doAll: boolean;
@@ -614,9 +623,20 @@ export class ActionService {
       const role = payload === null ? null : this.privateRole(proven.kind, row.kind);
       if (payload === null || row.cardMessageId === null || role === null || !withinTier(payload, role === 'exec')) continue;
       const [title = '', ...lines] = cardLines(payload, today).map((line) => filterPlainLinks(line, this.cardLinkPolicy()));
-      cards.push({ id: row.id, messageId: row.cardMessageId, kind: row.kind, title, lines, state: row.state === 'running' ? 'running' : 'waiting', doAll: runsWithOthers(payload) });
+      cards.push({ id: row.id, messageId: row.cardMessageId, kind: row.kind, title, lines, items: this.shownItems(payload, today), state: row.state === 'running' ? 'running' : 'waiting', doAll: runsWithOthers(payload) });
     }
     return { cards, mark };
+  }
+
+  /** The items of a card with the link rule applied to every string, as to its lines. */
+  private shownItems(payload: ActionPayload, today: string): CardItem[] {
+    const ruled = (text: string): string => filterPlainLinks(text, this.cardLinkPolicy());
+    return cardItems(payload, today).map((item) => ({
+      ...item,
+      title: ruled(item.title),
+      ...(item.text === undefined ? {} : { text: ruled(item.text) }),
+      facts: item.facts.map(({ label, value, before }) => ({ label: ruled(label), value: ruled(value), ...(before === undefined ? {} : { before: ruled(before) }) })),
+    }));
   }
 
   /**
@@ -654,7 +674,10 @@ export class ActionService {
 
     const { clock } = this.options;
     const now = clock();
-    if (input.choice === 'no') {
+    const leaveOut = input.choice === 'no' ? [] : (input.leaveOut ?? []);
+    if (leaveOut.length > 0 && !namesSteps(payload, leaveOut)) return { toast: toast.stale };
+    const chosen = payload.kind === 'linear_batch' && leaveOut.length > 0 ? { ...payload, leftOut: [...leaveOut].sort((a, b) => a - b) } : payload;
+    if (input.choice === 'no' || (chosen.kind === 'linear_batch' && stepsToRun(chosen).length === 0)) {
       if (!(await store.cancelPending(row.id, now))) return this.notPending(row.id, payload);
       return {
         after: async () => {
@@ -663,9 +686,9 @@ export class ActionService {
         },
       };
     }
-    if (!(await store.claimPending(row.id, now))) return this.notPending(row.id, payload);
+    if (!(await (chosen === payload ? store.claimPending(row.id, now) : store.claimPending(row.id, now, chosen)))) return this.notPending(row.id, payload);
     const visibility: SavedFactVisibility = input.choice === 'dm' ? 'members' : 'exec';
-    return { after: () => this.run(row, payload.kind === 'save_fact' ? { ...payload, visibility } : payload) };
+    return { after: () => this.run(row, chosen.kind === 'save_fact' ? { ...chosen, visibility } : chosen) };
   }
 
   /**
@@ -1549,7 +1572,7 @@ export class ActionService {
     if (logged.includes(null)) return [];
     const missing: UnloggedChange[] = [];
     for (const [index, step] of payload.steps.entries()) {
-      if (logged.includes(index + 1)) continue;
+      if (logged.includes(index + 1) || isLeftOut(payload, index)) continue;
       const ids = await writeIdsFor(this.options, row, stepPayload(payload.askerName, step));
       missing.push({ step: index + 1, linearIdentifier: step.action === 'create' ? null : step.identifier, ids });
     }

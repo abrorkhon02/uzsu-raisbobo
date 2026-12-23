@@ -301,8 +301,8 @@ describe('reply to a status ask', () => {
       [
         '2 Linear changes',
         '',
-        '1. OPS-12: move to Done',
-        '2. OPS-13: move to In Review, move due date to 13 Nov',
+        '1. OPS-12: move to Done (was Todo)',
+        '2. OPS-13: move to In Review (was In Progress), move due date to 13 Nov (was 10 Nov)',
       ].join('\n'),
     );
     expect(cards[0]!.buttons.map((button) => button.text)).toEqual(['✅ Do it', 'Cancel']);

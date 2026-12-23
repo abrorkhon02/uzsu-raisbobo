@@ -22,7 +22,7 @@ export type CardEnd = (typeof CARD_ENDS)[number];
 export interface EndedCard {
   state: 'done' | 'failed' | 'unconfirmed' | 'interrupted' | 'cancelled' | 'expired';
   note?: CardNote | undefined;
-  /** What became of each change of a card that makes several: the steps of a list, or the targets of an invite. */
+  /** What became of each change of a card that makes several: the steps of a list, or the targets of an invite. A step the asker left out does not count. */
   parts?: readonly (IssuesItemResult['state'] | InviteTargetResult['outcome'])[] | undefined;
   /** Of a card cancelled because its asker may not run it: whether Telegram said so, or could not be asked. */
   access?: 'refused' | 'unknown';
@@ -34,7 +34,8 @@ const CHANGED_NOTES: readonly CardNote[] = ['field', 'page', 'stale', 'missing',
 /** The notes of an invite that sent nothing: the address has an account or an open invite by now. */
 const NOT_INVITED_NOTES: readonly CardNote[] = ['pending', 'existing'];
 
-export function cardEnd({ state, note, parts = [], access }: EndedCard): CardEnd {
+export function cardEnd({ state, note, parts: all = [], access }: EndedCard): CardEnd {
+  const parts = all.filter((part) => part !== 'left_out');
   if (access !== undefined) return access === 'refused' ? 'refused' : 'failed';
   if (state === 'expired') return 'expired';
   if (state === 'cancelled') return 'changed';

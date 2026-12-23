@@ -707,15 +707,27 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     };
   };
 
-  /** The cards a call of `confirm` names: lists to run and to skip, each card once, or one card on its own; null for anything else. */
-  const pressedCards = ({ cards, skip, own }: Record<string, unknown>): PressedCards | null => {
+  /**
+   * The cards a call of `confirm` names: lists to run and to skip, each card once, or one card on its own, with the step
+   * numbers to leave out of a card it runs, each once; null for anything else.
+   */
+  const pressedCards = ({ cards, skip, own, without = {} }: Record<string, unknown>): PressedCards | null => {
     const isId = (value: unknown): value is string => typeof value === 'string' && CARD_ID.test(value);
     const isIds = (value: unknown): value is string[] => Array.isArray(value) && value.every(isId);
-    if (own !== undefined) return isId(own) && cards === undefined && skip === undefined ? { own } : null;
+    const isSteps = (value: unknown): value is number[] =>
+      Array.isArray(value) && value.length > 0 && new Set(value).size === value.length && value.every((step) => Number.isInteger(step) && step >= 1);
+    if (typeof without !== 'object' || without === null || Array.isArray(without)) return null;
+    const leaveOut = new Map<string, readonly number[]>();
+    const toRun: unknown[] = own === undefined ? (Array.isArray(cards) ? cards : []) : [own];
+    for (const [id, steps] of Object.entries(without)) {
+      if (!toRun.includes(id) || !isSteps(steps)) return null;
+      leaveOut.set(id, steps);
+    }
+    if (own !== undefined) return isId(own) && cards === undefined && skip === undefined ? { own, without: leaveOut } : null;
     const lists = { cards: cards ?? [], skip: skip ?? [] };
     if (!isIds(lists.cards) || !isIds(lists.skip)) return null;
     const named = [...lists.cards, ...lists.skip];
-    return named.length === 0 || new Set(named).size !== named.length ? null : { cards: lists.cards, skip: lists.skip };
+    return named.length === 0 || new Set(named).size !== named.length ? null : { cards: lists.cards, skip: lists.skip, without: leaveOut };
   };
 
   /** Runs several waiting cards on one press and cancels those to skip, or runs one on its own; each answers for itself. */
@@ -723,7 +735,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     const pressed = pressedCards(body);
     if (pressed === null) return { kind: 'bad_request' };
     const outcome = await answer.confirmCards(userId, pressed);
-    if (outcome.kind === 'too_many') return { kind: 'bad_request' };
+    if (outcome.kind === 'too_many' || outcome.kind === 'no_such_step') return { kind: 'bad_request' };
     return outcome.kind === 'ok' ? { kind: 'ok', count: outcome.cards.length, body: { cards: outcome.cards } } : outcome;
   };
 

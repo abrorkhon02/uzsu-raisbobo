@@ -66,9 +66,9 @@ describe('linear_batch', () => {
       [
         '3 Linear changes',
         '',
-        '1. UZSP-112: move to Done',
-        '2. UZSP-91: move due date to 22 Nov',
-        '3. UZSP-92: move due date to 22 Nov',
+        '1. UZSP-112: move to Done (was Todo)',
+        '2. UZSP-91: move due date to 22 Nov (was 10 Nov)',
+        '3. UZSP-92: move due date to 22 Nov (was 15 Nov)',
       ].join('\n'),
     );
     expect(card.buttons.map((button) => button.text)).toEqual(['✅ Do it', 'Cancel']);
@@ -251,7 +251,7 @@ describe('linear_batch', () => {
       [
         '2 Linear changes',
         '',
-        '1. UZSP-112: assign to Bek',
+        '1. UZSP-112: assign to Bek (was Amina)',
         '2. UZSP-91: priority: Medium → High',
       ].join('\n'),
     );
@@ -469,7 +469,7 @@ describe('linear_batch for an officer', () => {
 
     const cards = target.tg.cardsIn(GROUP_ID);
     expect(cards).toHaveLength(1);
-    expect(cards[0]!.text).toBe('1 Linear change\n\n1. OPS-12 (assigned to Amina): move to Done');
+    expect(cards[0]!.text).toBe('1 Linear change\n\n1. OPS-12 (assigned to Amina): move to Done (was Todo)');
     expect(JSON.parse(target.model.toolResults(1)[0]!.content as string)).toMatchObject({
       status: 'awaiting_confirmation',
       not_on_card: ['Not done: step 2 (IT-7): no issue IT-7 in Linear'],
@@ -840,7 +840,7 @@ describe('linear_batch for an officer', () => {
 
     const cards = target.tg.cardsIn(GROUP_ID);
     expect(cards).toHaveLength(1);
-    expect(cards[0]!.text).toBe('1 Linear change\n\n1. OPS-12 (assigned to Amina): move due date to 30 Nov');
+    expect(cards[0]!.text).toBe('1 Linear change\n\n1. OPS-12 (assigned to Amina): move due date to 30 Nov (was 20 Nov)');
     expect(JSON.parse(target.model.toolResults(3)[0]!.content as string)).toMatchObject({ not_on_card: ['Not done: step 2 (IT-7): no issue IT-7 in Linear'] });
     expect(JSON.stringify(target.tg.messagesTo(GROUP_ID))).not.toContain('Renew the domain');
     expect(JSON.stringify(target.model.toolResults(3))).not.toContain('Renew the domain');

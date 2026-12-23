@@ -1082,12 +1082,19 @@ send that is unknown, has ended or belongs to somebody else answers `{}`.
 
 `changes`, and `history` without `before`, also carry `cards`: the confirmation cards of this conversation that wait or
 run, oldest first, to their asker only, and absent when there are none. Each is
-`{ id, messageId, kind, title, lines, state, doAll }`. For 30 minutes after a card ended (`ENDED_CARDS_MS`) the list
+`{ id, messageId, kind, title, lines, items, state, doAll }`. For 30 minutes after a card ended (`ENDED_CARDS_MS`) the list
 keeps `{ id, messageId, kind, state }` of it, where `state` is how it ended in the words of the table below, and
 `replaced: true` when a corrected card took its place. A card past its ten minutes is `expired` there at once, before
 the sweep has ended it. `messageId` is the `id` of the card's row in the history of the
 main chat, where every card is stored, so the page shows a card once. `title` and `lines` are the text of the chat
-message without markup, a long list of changes whole instead of in pages. The `state` of an open card is `waiting` or `running`, and
+message without markup, a long list of changes whole instead of in pages. `items` is the card as data (`cardItems` in
+`src/tools/actions.ts`): one item per action, and for a list of Linear changes one per step, so that the step number is
+the place in the list counted from 1. An item is `{ what, title, text?, facts: [{ label, value, before? }], leftOut? }`:
+`what` will happen and where ("New task in Linear"), the `title` of what it is about (for a change or a comment the
+title of the issue, whose key is the fact `Task`), the whole description, comment or message as `text`, and only the
+facts that exist. `before` is the old value of a change as it was when the card was proposed; it is absent when there
+was none or none is known. `leftOut: true` marks a step the person left out of a card that runs. An invited address is
+masked, a message to forget is named without its text, and every string has the link rule applied. The `state` of an open card is `waiting` or `running`, and
 `doAll` says whether Do all may run the card. A card that appears, starts or ends changes the `mark`. A card shows
 only while the rank its row is stored with is open to the asker, as for every row of the history, and while the asker
 may still press it.
@@ -1110,6 +1117,15 @@ through that group), kept for one minute.
 - `{ initData, cards?: [ids], skip?: [ids] }` is Do all: "Cancel" on every card of `skip`, then "Do it" on every card
   of `cards`, one at a time in the order named. Each list takes at most 100 cards from an exec and 10 from anyone else.
 - `{ initData, own: id }` is "Do it" on exactly one card. Together with `cards` or `skip` it is a 400.
+
+Both forms take `without: { "<card id>": [step numbers] }`, the steps to leave out of a list of Linear changes, counted
+from 1. It is a 400, and no card of the call is pressed, when a card in it is not in `cards` or `own`, a list is empty,
+or a waiting card does not have a number or gets it twice. The selection is stored in the write that claims the card
+(`leftOut` in its payload), so of two presses the one that wins decides alone and a restart keeps it. A step left out
+is not sent to Linear and has no audit row, the others keep their numbers, and the chat message ends with "Left out:"
+and the names. The card's end counts only the steps that were to run. With every step left out the card is cancelled
+and answers `skipped`. Who may run a card is decided by all its steps: one of more than 10 stays refused to anyone but
+an exec, and a list with a comment in it stays a card for `own`, whatever is left out.
 
 Every card goes through the press of the Telegram button: the same fresh access checks, the same single claim, the same
 edit of the chat message. A card that fails stops no other. Do all leaves out the kinds with their own yes, which are
@@ -2096,7 +2112,8 @@ state resolvable), stores a pending action and returns
 `{ "status": "awaiting_confirmation" }` to the model. The bot then posts one
 confirmation card in the chat: an HTML summary of the exact change, built by
 code from the validated input (not model text): a bold header ("Move due date to
-18 Dec", "Assign to X", "Comment", "Create issue in Team"), the issue as a link to
+18 Dec (was 10 Dec)", "Assign to X (was Y)", "Comment", "Create issue in Team"; the old due date, state or assignee is
+read when the card is proposed and left out when there was none), the issue as a link to
 its https URL plus its key in `<code>`, and the person's own text (comment body,
 issue description) in an escaped `<blockquote>`, with buttons "✅ Do it" and
 "Cancel". The end states append one line: `✅ Done`, `✅ Created` (the title then links

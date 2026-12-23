@@ -25,6 +25,7 @@ interface Card {
   kind: string;
   title: string;
   lines: string[];
+  items: { what: string; title: string; text?: string; facts: { label: string; value: string; before?: string }[]; leftOut?: true }[];
   state: string;
   doAll: boolean;
 }
@@ -102,8 +103,10 @@ describe('the cards of a conversation', () => {
     const listed = (await shown(s)).cards;
 
     expect(listed).toEqual([
-      { id: expect.any(String) as string, messageId: expect.any(Number) as number, kind: 'set_due_date', title: 'Move due date to 30 Nov', lines: ['Book the hall for the winter meetup OPS-12'], state: 'waiting', doAll: true },
-      { id: expect.any(String) as string, messageId: expect.any(Number) as number, kind: 'add_comment', title: 'Comment', lines: ['Archive old photos OPS-14', '> The kites are packed.'], state: 'waiting', doAll: false },
+      { id: expect.any(String) as string, messageId: expect.any(Number) as number, kind: 'set_due_date', title: 'Move due date to 30 Nov (was 20 Nov)', lines: ['Book the hall for the winter meetup OPS-12'],
+        items: [{ what: 'Change a task in Linear', title: 'Book the hall for the winter meetup', facts: [{ label: 'Task', value: 'OPS-12' }, { label: 'Due', value: '30 Nov', before: '20 Nov' }] }], state: 'waiting', doAll: true },
+      { id: expect.any(String) as string, messageId: expect.any(Number) as number, kind: 'add_comment', title: 'Comment', lines: ['Archive old photos OPS-14', '> The kites are packed.'],
+        items: [{ what: 'Comment in Linear', title: 'Archive old photos', text: 'The kites are packed.', facts: [{ label: 'Task', value: 'OPS-14' }] }], state: 'waiting', doAll: false },
     ]);
     expect((JSON.parse((await call(s, 'history', {})).body) as { cards: Card[] }).cards).toEqual(listed);
   });
@@ -147,7 +150,7 @@ describe('the cards of a conversation', () => {
     s.h.model.script(tool(DUE.name, DUE.input), text('The card is ready.'));
     const { id } = await started(s, 'move the hall', { new: 'chat' });
 
-    expect((await shown(s, { conversation: id })).cards?.map(({ title }) => title)).toEqual(['Move due date to 30 Nov']);
+    expect((await shown(s, { conversation: id })).cards?.map(({ title }) => title)).toEqual(['Move due date to 30 Nov (was 20 Nov)']);
     expect((await shown(s)).cards).toBeUndefined();
   });
 

@@ -18,7 +18,7 @@ afterAll(async () => {
 });
 
 const POLL_CARD = 'Post a poll\n\nLunch?\n1. Pizza\n2. Sushi';
-const DUE_CARD = 'Move due date to 30 Nov\n\nBook the hall for the winter meetup OPS-12';
+const DUE_CARD = 'Move due date to 30 Nov (was 20 Nov)\n\nBook the hall for the winter meetup OPS-12';
 const sentTexts = (): string[] => h.tg.textsTo(TG.amina.id);
 
 /** A model step that reports when the bot reached it and answers once released. */

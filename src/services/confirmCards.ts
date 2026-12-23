@@ -3,7 +3,7 @@ import type { KeyedLock } from '../keyedLock';
 import { logError, type Logger } from '../logger';
 import type { PendingAction, Store } from '../store/types';
 import { MAX_BATCH_CARD_STEPS, MAX_MEMBER_BATCH_CARD_STEPS } from '../tools/definitions';
-import { asksWhichYes, parsePayload, runsWithOthers } from '../tools/actions';
+import { asksWhichYes, namesSteps, parsePayload, runsWithOthers } from '../tools/actions';
 import type { ActionService, PressResult } from './actions';
 import { storedEnd, type CardEnd } from './cardEnd';
 
@@ -18,8 +18,11 @@ export interface ConfirmDeps {
   stopping: () => boolean;
 }
 
-/** The cards of one call, by id: those to run together, in order, and those to cancel; or one card pressed on its own. */
-export type PressedCards = { cards: readonly string[]; skip: readonly string[] } | { own: string };
+/**
+ * The cards of one call, by id: those to run together, in order, and those to cancel; or one card pressed on its own.
+ * `without` gives the step numbers to leave out, by the id of the linear_batch card they are on.
+ */
+export type PressedCards = ({ cards: readonly string[]; skip: readonly string[] } | { own: string }) & { without?: ReadonlyMap<string, readonly number[]> };
 
 /** Do it as one of several, Do it on one card alone, or Cancel. */
 type Press = 'do' | 'own' | 'no';
@@ -32,7 +35,7 @@ export interface ConfirmedCard {
   again?: true;
 }
 
-export type ConfirmOutcome = { kind: 'ok'; cards: ConfirmedCard[] } | { kind: 'refused' } | { kind: 'busy' } | { kind: 'too_many' };
+export type ConfirmOutcome = { kind: 'ok'; cards: ConfirmedCard[] } | { kind: 'refused' } | { kind: 'busy' } | { kind: 'too_many' } | { kind: 'no_such_step' };
 
 /** What a card that this call did not press itself has come to. `refused`: whether its press was, by the rule and not for a failed check or another press at work. */
 function standing(row: PendingAction | null, refused: boolean): Omit<ConfirmedCard, 'id'> {
@@ -46,7 +49,8 @@ function standing(row: PendingAction | null, refused: boolean): Omit<ConfirmedCa
  * skip; or "Do it" on one card alone, which may be of a kind that keeps its own press. Every card goes through
  * `ActionService.press`, so each has the fresh access checks and the one claim of a press in Telegram, and one that
  * fails stops no other. Two calls of one person run one after the other; a card that has already ended answers how it
- * ended and never runs again.
+ * ended and never runs again. A step number to leave out that a waiting card does not have refuses the whole call before
+ * any card is pressed.
  */
 export async function confirmCards(deps: ConfirmDeps, userId: number, asked: PressedCards): Promise<ConfirmOutcome> {
   const tier = await deps.access.provenTier(userId, { fresh: true });
@@ -55,10 +59,18 @@ export async function confirmCards(deps: ConfirmDeps, userId: number, asked: Pre
   const pressed = 'own' in asked ? { cards: [asked.own], skip: [], yes: 'own' as const } : { ...asked, yes: 'do' as const };
   const most = tier.kind === 'exec' ? MAX_BATCH_CARD_STEPS : MAX_MEMBER_BATCH_CARD_STEPS;
   if (pressed.cards.length > most || pressed.skip.length > most) return { kind: 'too_many' };
+  const without = asked.without ?? new Map<string, readonly number[]>();
   return deps.lock.run(`confirm:${userId}`, async () => {
+    for (const [id, steps] of without) {
+      const row = await deps.store.getPending(id);
+      // A card that is not this person's to press, or has ended, answers for itself below.
+      if (row === null || !ownCard(row, userId) || row.state !== 'pending') continue;
+      const payload = parsePayload(row.payload);
+      if (payload !== null && !namesSteps(payload, steps)) return { kind: 'no_such_step' as const };
+    }
     const pressAll = async (ids: readonly string[], press: Press): Promise<ConfirmedCard[]> => {
       const cards: ConfirmedCard[] = [];
-      for (const id of ids) cards.push({ id, ...(await pressCard(deps, userId, id, press)) });
+      for (const id of ids) cards.push({ id, ...(await pressCard(deps, userId, id, press, without.get(id))) });
       return cards;
     };
     const skipped = await pressAll(pressed.skip, 'no');
@@ -66,13 +78,18 @@ export async function confirmCards(deps: ConfirmDeps, userId: number, asked: Pre
   });
 }
 
-async function pressCard({ actions, store, lock, logger, stopping }: ConfirmDeps, userId: number, id: string, press: Press): Promise<Omit<ConfirmedCard, 'id'>> {
+/** Whether this is a posted card of the person's private chat. */
+function ownCard(row: PendingAction, userId: number): row is PendingAction & { cardMessageId: number } {
+  return row.telegramUserId === userId && row.chatId === userId && row.cardMessageId !== null;
+}
+
+async function pressCard({ actions, store, lock, logger, stopping }: ConfirmDeps, userId: number, id: string, press: Press, leaveOut: readonly number[] = []): Promise<Omit<ConfirmedCard, 'id'>> {
   if (stopping()) return { state: 'failed', again: true };
-  const pressOnce = (row: PendingAction, messageId: number): Promise<PressResult> => actions.press({ fromId: userId, chatId: row.chatId, messageId, choice: press === 'no' ? 'no' : 'do', id });
+  const pressOnce = (row: PendingAction, messageId: number): Promise<PressResult> => actions.press({ fromId: userId, chatId: row.chatId, messageId, choice: press === 'no' ? 'no' : 'do', id, ...(leaveOut.length === 0 ? {} : { leaveOut }) });
   try {
     const row = await store.getPending(id);
     // Another person's card, or one in a group, answers like one that does not exist.
-    if (row === null || row.telegramUserId !== userId || row.chatId !== userId || row.cardMessageId === null) return { state: 'refused' };
+    if (row === null || !ownCard(row, userId)) return { state: 'refused' };
     let beside = row.state === 'running';
     let refused = false;
     if (row.state === 'pending') {

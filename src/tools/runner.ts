@@ -45,7 +45,7 @@ import { countEmptyLookup } from './emptyLookups';
 import { GUEST_CHECK_FAILED, guestMeetings, NOT_A_GUEST } from './guestMeetings';
 import { singleLine, TELEGRAM_MAX_TEXT, truncate } from '../text';
 import { CARD_MARGIN } from '../services/batchPages';
-import { cardPlain, cardText, commentBody, factSource, type ActionPayload, type BatchPayload, type BatchStep } from './actions';
+import { cardPlain, cardText, commentBody, factSource, maskEmail, type ActionPayload, type BatchPayload, type BatchStep } from './actions';
 import {
   inputSchemas,
   CALENDAR_TOOL_NAMES,
@@ -2755,13 +2755,15 @@ export class ToolRunner {
       if (!target) throw new ToolInputError(`team ${issue.team.name} has no workflow state for "${state}"`);
       change.stateId = target.id;
       change.stateName = target.name;
+      change.stateNameBefore = issue.state.name;
     }
-    if (due_date !== undefined) change.dueDate = due_date;
+    if (due_date !== undefined) Object.assign(change, { dueDate: due_date }, this.dueBefore(issue));
     if (priority !== undefined && PRIORITY_VALUES[priority] !== issue.priority) {
       change.priority = PRIORITY_VALUES[priority];
       if (issue.priority !== undefined) change.priorityBefore = issue.priority;
     }
     if (person !== undefined) {
+      Object.assign(change, this.assigneeBefore(issue));
       if (person.toLowerCase() === 'nobody') {
         change.assigneeId = null;
         change.assigneeName = null;
@@ -2780,23 +2782,23 @@ export class ToolRunner {
       case 'set_due_date': {
         const { identifier, due_date } = input as ToolInput<'set_due_date'>;
         const issue = await this.findIssue(identifier, scope);
-        return { kind: 'set_due_date', askerName, ...this.ref(issue, askerName), dueDate: due_date };
+        return { kind: 'set_due_date', askerName, ...this.ref(issue, askerName), dueDate: due_date, ...this.dueBefore(issue) };
       }
       case 'set_state': {
         const { identifier, state } = input as ToolInput<'set_state'>;
         const issue = await this.findIssue(identifier, scope);
         const target = resolveState(await this.options.linear.listTeamStates(issue.team.id), state);
         if (!target) throw new ToolInputError(`team ${issue.team.name} has no workflow state for "${state}"`);
-        return { kind: 'set_state', askerName, ...this.ref(issue, askerName), stateId: target.id, stateName: target.name };
+        return { kind: 'set_state', askerName, ...this.ref(issue, askerName), stateId: target.id, stateName: target.name, stateNameBefore: issue.state.name };
       }
       case 'assign': {
         const { identifier, person } = input as ToolInput<'assign'>;
         const issue = await this.findIssue(identifier, scope);
         if (person.toLowerCase() === 'nobody') {
-          return { kind: 'assign', askerName, ...this.ref(issue, askerName), assigneeId: null, assigneeName: null };
+          return { kind: 'assign', askerName, ...this.ref(issue, askerName), assigneeId: null, assigneeName: null, ...this.assigneeBefore(issue) };
         }
         const user = await this.assigneeFor(person, issue.team, scope);
-        return { kind: 'assign', askerName, ...this.ref(issue, askerName), assigneeId: user.id, assigneeName: user.name };
+        return { kind: 'assign', askerName, ...this.ref(issue, askerName), assigneeId: user.id, assigneeName: user.name, ...this.assigneeBefore(issue) };
       }
       case 'update_issue':
         return this.buildIssueUpdate(askerName, input as ToolInput<'update_issue'>, scope);
@@ -2909,6 +2911,16 @@ export class ToolRunner {
         return { action: 'comment', ...fields };
       }
     }
+  }
+
+  /** The due date and the assignee an issue has now, for the card of a change to them; nothing when it has none. */
+  private dueBefore({ dueDate }: LinearIssue): { dueDateBefore?: string } {
+    return dueDate === null ? {} : { dueDateBefore: dueDate };
+  }
+
+  private assigneeBefore(issue: LinearIssue): { assigneeNameBefore?: string } {
+    const name = this.assigneeName(issue);
+    return name === null ? {} : { assigneeNameBefore: linearName(name) };
   }
 
   private ref(issue: LinearIssue, askerName: string) {
@@ -3208,12 +3220,6 @@ const MAX_VIEW_DESCRIPTION_CHARS = 300;
 /** A name Linear gave, masked when it is an address: Linear falls back to the email when a user has no name. */
 function linearName(name: string): string {
   return INVITE_EMAIL.test(name.trim()) ? maskEmail(name.trim()) : name;
-}
-
-/** An address with all but its first letter hidden, for a card outside a private chat. */
-function maskEmail(email: string): string {
-  const at = email.indexOf('@');
-  return at <= 0 ? '***' : `${email[0]}***${email.slice(at)}`;
 }
 
 /**

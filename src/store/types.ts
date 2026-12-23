@@ -939,8 +939,11 @@ export interface Store extends ReminderStore {
    * as `chatContext` leaves out their rows.
    */
   openCards(userId: number, conversationId: ConversationId, endedSince: Date, reader: Pick<ChatContextQuery, 'includeExecRows' | 'includeOfficerRows'>): Promise<PendingAction[]>;
-  /** pending -> running when not expired at `now`, stamping the claim time; true when this call won the claim. */
-  claimPending(id: string, now: Date): Promise<boolean>;
+  /**
+   * pending -> running when not expired at `now`, stamping the claim time; true when this call won the claim. A `payload`
+   * takes the place of the stored one in the same write, so only the press that won decides what runs.
+   */
+  claimPending(id: string, now: Date, payload?: unknown): Promise<boolean>;
   /** running -> pending, giving back the claim of a run that started nothing; true when the card waits again. */
   releasePending(id: string): Promise<boolean>;
   /** running -> done | failed | cancelled. The payload is cleared by `clearPayload`, in its own step. */
