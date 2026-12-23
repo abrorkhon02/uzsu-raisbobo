@@ -36,6 +36,8 @@ export const HISTORY_KEPT_TOKENS = 15_000;
 export const HISTORY_MAX_ROWS = 2000;
 /** The life of the cached history: after this long without a message of the person it is written anew. */
 export const HISTORY_QUIET_MS = 60 * 60 * 1000;
+/** How long after its end a confirmation card of the history is still told beside the question. */
+export const CARD_TOLD_MS = DAY_MS;
 
 /** The sender name stored with the bot's own rows. */
 export const BOT_NAME = 'RaisBobo';

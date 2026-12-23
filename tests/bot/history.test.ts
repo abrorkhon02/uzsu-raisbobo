@@ -1,11 +1,12 @@
-import type Anthropic from '@anthropic-ai/sdk';
+import Anthropic from '@anthropic-ai/sdk';
 import { afterAll, describe, expect, it } from 'vitest';
 import type { AccessRegister } from '../../src/accessRegister';
 import { MEMBERSHIP_TTL_MS } from '../../src/access';
 import { contextOf, turnContent } from '../helpers/context';
 import { text, tool } from '../helpers/fakeModel';
 import { createHarness, GROUP_ID, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
-import { BOT_MENTION, edited, groupText, privateText } from '../helpers/telegram';
+import { BOT_MENTION, edited, groupText, photoMessage, privateChat, privateText } from '../helpers/telegram';
+import { answered, ask, chat, start, TRIP } from '../helpers/webConversations';
 
 // The history of a private conversation in the request: what two turns share, and what may never change it.
 
@@ -77,11 +78,11 @@ describe('the history of a private conversation', () => {
     const [, second, third] = h.model.requests as [Request, Request, Request];
     expect(reads(third, second)).toBe(true);
     expect(upToMark(second).map(({ role, block }) => [role, (block as Anthropic.TextBlockParam).text]).slice(1)).toEqual([
-      ['user', '[2026-11-08 13:00 Amina] Where is the ladder?'],
+      ['user', '[2026-11-08 13:00 Amina] Where is the ladder?\n'],
       ['assistant', '[2026-11-08 13:00] In the cellar.'],
     ]);
     expect(upToMark(third).map(({ role, block }) => [role, (block as Anthropic.TextBlockParam).text]).slice(3)).toEqual([
-      ['user', '[2026-11-08 13:07 Amina] Where exactly?'],
+      ['user', '[2026-11-08 13:07 Amina] Where exactly?\n'],
       ['assistant', '[2026-11-08 13:07] Behind the door.'],
     ]);
     expect((turnContent(third).at(-1) as Anthropic.TextBlockParam).text).toBe('Is it heavy?');
@@ -212,7 +213,7 @@ describe('the history of a private conversation', () => {
   it('starts anew from what the brief covers after a quiet hour, and then grows from there', async () => {
     const h = await createHarness({ register });
     for (let index = 0; index < 20; index += 1) {
-      await h.rawStore.recordChatMessage({ chatId: TG.amina.id, conversationId: null, threadId: null, messageId: 901 + index, senderId: TG.amina.id, senderName: 'Amina', chatTitle: null, date: h.now.value, text: `row ${index} ${'a'.repeat(2968)}` });
+      await h.rawStore.recordChatMessage({ chatId: TG.amina.id, conversationId: null, threadId: null, messageId: 901 + index, senderId: TG.amina.id, senderName: 'Amina', chatTitle: null, date: h.now.value, text: `row ${index} ${'a'.repeat(2967)}` });
     }
     await h.rawStore.setHistoryStart(TG.amina.id, null, { date: h.now.value, messageId: 901 }, h.now.value);
     minutes(h, 61);
@@ -241,8 +242,8 @@ describe('the history of a private conversation', () => {
     await say(h, 'Sure?');
 
     const built = h.logs.map((entry) => JSON.parse(entry) as Record<string, unknown>).filter((entry) => entry['event'] === 'history_built');
-    // 45 characters of the question and 33 of the answer, at 3 a token.
-    expect(built.map(({ rows, estimated_tokens, moved, cached_tokens, written_tokens }) => ({ rows, estimated_tokens, moved, cached_tokens, written_tokens }))).toEqual([{ rows: 2, estimated_tokens: 26, moved: false, cached_tokens: 0, written_tokens: 0 }]);
+    // 46 characters of the question and 33 of the answer, at 3 a token.
+    expect(built.map(({ rows, estimated_tokens, moved, cached_tokens, written_tokens }) => ({ rows, estimated_tokens, moved, cached_tokens, written_tokens }))).toEqual([{ rows: 2, estimated_tokens: 27, moved: false, cached_tokens: 0, written_tokens: 0 }]);
     expect(JSON.stringify(built)).not.toContain('ladder');
   });
 
@@ -267,6 +268,152 @@ describe('the history of a private conversation', () => {
     await say(h, 'Where exactly?');
 
     expect(h.tg.textsTo(TG.amina.id)).toEqual(['In the cellar.', 'Behind the door.']);
+  });
+
+  it('keeps a time of its own that the answer starts with', async () => {
+    const h = await createHarness({ register });
+    h.model.script(text('In the cellar.'), text('[2026-11-09 15:00] Board meeting.'));
+    await say(h, 'Where is the ladder?');
+    await say(h, 'What is tomorrow?');
+
+    expect(h.tg.textsTo(TG.amina.id)).toEqual(['In the cellar.', '[2026-11-09 15:00] Board meeting.']);
+  });
+
+  it('keeps its bytes and loses the text beside the question a day after a card was decided', async () => {
+    const h = await createHarness({ register });
+    h.model.script(tool('set_due_date', { identifier: 'OPS-12', due_date: '2026-11-30' }), text('Card is up.'));
+    await say(h, 'move OPS-12 to the 30th');
+    await h.press(TG.amina, h.tg.cardsIn(TG.amina.id)[0]!, '✅ Do it');
+    h.model.script(text('It is moved.'));
+    await say(h, 'and now?');
+    minutes(h, 24 * 60);
+    h.model.script(text('Still moved.'));
+    await say(h, 'and today?');
+
+    const [before, after] = h.model.requests.slice(-2) as [Request, Request];
+    expect(JSON.stringify(turnContent(before))).toContain('[card, done] ');
+    expect(reads(after, before)).toBe(true);
+    expect(JSON.stringify(turnContent(after))).not.toContain('[card, ');
+    expect(JSON.stringify(after.messages)).toContain('[2026-11-08 13:00] [card]');
+  });
+
+  describe('of a turn that can not read the cache', () => {
+    const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4]);
+    const deep = (h: Harness) => h.send(privateText(TG.amina, '/deep and why?'));
+    const picture = async (h: Harness) => {
+      h.tg.addFile('p1', JPEG);
+      await h.send(photoMessage(TG.amina, privateChat(TG.amina), [{ id: 'p1', size: JPEG.length, width: 90 }], 'and this?'));
+    };
+
+    it.each([
+      ['another model', deep],
+      ['a picture', picture],
+    ])('with %s is only its newest 15,000 tokens without a mark, and the next plain turn has the whole of it', async (_name, send) => {
+      const h = await createHarness({ register });
+      const first = h.now.value;
+      for (let index = 0; index < 20; index += 1) {
+        await h.rawStore.recordChatMessage({ chatId: TG.amina.id, conversationId: null, threadId: null, messageId: 901 + index, senderId: TG.amina.id, senderName: 'Amina', chatTitle: null, date: first, text: `row ${index} ${'a'.repeat(2967)}` });
+      }
+      await h.rawStore.setHistoryStart(TG.amina.id, null, { date: first, messageId: 901 }, first);
+      minutes(h, 1);
+      h.model.repeat((params) => text(typeof params.system === 'string' ? 'the brief' : 'Yes.'));
+      await say(h, 'still there?');
+      await send(h);
+      minutes(h, 1);
+      const special = h.model.requests.at(-1)!;
+      expect(await h.rawStore.historyStart(TG.amina.id, null)).toEqual({ date: first, messageId: 901 });
+      await say(h, 'sure?');
+
+      // The 14 newest rows of 1,000 tokens each, the plain question and its answer.
+      expect(contextOf(special).recent).toHaveLength(16);
+      expect(contextOf(special).recent[0]!.slice(25, 32)).toBe('row 6 a');
+      expect(placed(special).filter((each) => each.marked)).toEqual([]);
+      const last = h.model.requests.at(-1)!;
+      expect(contextOf(last).recent.filter((line) => line.slice(25).startsWith('row '))).toHaveLength(20);
+      expect(placed(last).filter((each) => each.marked)).toHaveLength(2);
+    });
+  });
+
+  describe('that the API refuses', () => {
+    const refusal = (status: number) => new Anthropic.APIError(status, { type: 'error' }, 'refused', new Headers());
+    const events = (h: Harness) => h.logs.map((entry) => JSON.parse(entry) as Record<string, unknown>).filter((entry) => entry['event'] === 'history_refused');
+
+    it('is left out of one more request, which is answered', async () => {
+      const h = await createHarness({ register });
+      h.model.script(text('In the cellar.'), refusal(400), text('Behind the door.'));
+      await say(h, 'Where is the ladder?');
+      await say(h, 'Where exactly?');
+
+      expect(h.tg.textsTo(TG.amina.id)).toEqual(['In the cellar.', 'Behind the door.']);
+      const again = h.model.requests[2]!;
+      expect(again.messages).toHaveLength(1);
+      expect(JSON.stringify(again.messages)).not.toContain('ladder');
+      expect(turnContent(again)).toEqual(turnContent(h.model.requests[1]!));
+      expect(events(h).map(({ rows, estimated_tokens }) => ({ rows, estimated_tokens }))).toEqual([{ rows: 2, estimated_tokens: 27 }]);
+      expect(JSON.stringify(events(h))).not.toContain('ladder');
+    });
+
+    it('is left out once: a second refusal ends the turn', async () => {
+      const h = await createHarness({ register });
+      h.model.script(text('In the cellar.'), refusal(400), refusal(400), text('Too late.'));
+      await say(h, 'Where is the ladder?');
+      await say(h, 'Where exactly?');
+
+      expect(h.model.requests).toHaveLength(3);
+      expect(h.tg.textsTo(TG.amina.id)).not.toContain('Too late.');
+    });
+
+    it.each([403, 413, 500])('is not left out after the status %i', async (status) => {
+      const h = await createHarness({ register });
+      h.model.script(text('In the cellar.'), refusal(status), text('Too late.'));
+      await say(h, 'Where is the ladder?');
+      await say(h, 'Where exactly?');
+
+      expect(h.model.requests).toHaveLength(2);
+    });
+
+    it('is not left out once the turn posted a card', async () => {
+      const h = await createHarness({ register });
+      h.model.script(text('In the cellar.'), tool('set_due_date', { identifier: 'OPS-12', due_date: '2026-11-30' }), refusal(400), text('Too late.'));
+      await say(h, 'Where is the ladder?');
+      await say(h, 'move OPS-12 to the 30th');
+
+      expect(h.model.requests).toHaveLength(3);
+      expect(h.tg.cardsIn(TG.amina.id)).toHaveLength(1);
+    });
+  });
+
+  it('gives way to the newest messages in one block when its start can not be read', async () => {
+    const h = await createHarness({ register });
+    h.model.script(text('In the cellar.'), text('Behind the door.'));
+    await say(h, 'Where is the ladder?');
+    h.store.historyStart = () => Promise.reject(new Error('no connection'));
+    await say(h, 'Where exactly?');
+
+    const request = h.model.requests[1]!;
+    expect(request.messages).toHaveLength(1);
+    expect(contextOf(request).recent).toEqual(['[2026-11-08 13:00 Amina] Where is the ladder?', '[2026-11-08 13:00 RaisBobo (bot)] In the cellar.']);
+  });
+
+  it('of a separate chat grows from turn to turn and holds nothing of the main chat', async () => {
+    const s = await start({ register });
+    await chat(s.h, TRIP, TG.amina.id, 'Harbour trip');
+    s.h.model.script(text('In the cellar.'), text('At noon.'), text('From the pier.'), text('Yes.'));
+    await say(s.h, 'Where is the ladder?');
+    for (const [index, question] of ['When do we leave?', 'From where?', 'Sure?'].entries()) {
+      answered(await ask(s, question, { conversation: TRIP, clientId: `client-000${index}` }));
+      minutes(s.h, 1);
+    }
+
+    const [, first, second, third] = s.h.model.requests as [Request, Request, Request, Request];
+    expect(contextOf(first).recent).toEqual([]);
+    expect(upToMark(third).slice(1).map(({ role, block }) => [role, (block as Anthropic.TextBlockParam).text])).toEqual([
+      ['user', '[2026-11-08 13:01 Amina] When do we leave?\n'],
+      ['assistant', '[2026-11-08 13:01] At noon.'],
+      ['user', '[2026-11-08 13:02 Amina] From where?\n'],
+      ['assistant', '[2026-11-08 13:02] From the pier.'],
+    ]);
+    expect(reads(third, second)).toBe(true);
   });
 
   it('is not used in a group, whose turn stays one message', async () => {

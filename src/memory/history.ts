@@ -1,7 +1,8 @@
 import type Anthropic from '@anthropic-ai/sdk';
 import { berlinDateTime } from '../clock';
 import type { ChatRowCursor } from '../store/types';
-import { HISTORY_KEPT_TOKENS, HISTORY_MAX_ROWS, HISTORY_QUIET_MS, HISTORY_WARM_TOKENS } from './constants';
+import { truncate } from '../text';
+import { CARD_TOLD_MS, HISTORY_KEPT_TOKENS, HISTORY_MAX_ROWS, HISTORY_QUIET_MS, HISTORY_WARM_TOKENS } from './constants';
 import { contextLine, type ContextLine } from './lines';
 
 // The history of a private conversation as the messages of the request. The next turn sends the same bytes again and
@@ -10,8 +11,9 @@ import { contextLine, type ContextLine } from './lines';
 
 /** The history's line for a confirmation card, whose text and state change after it was sent. */
 const CARD_STUB = '[card]';
-/** What the time and the card stub of an earlier answer look like at the start of a new one that copies them. */
-const COPIED_MARK = /^\s*\[\d{4}-\d{2}-\d{2} \d{2}:\d{2}\][ \t]*(?:\[card\])?\s*/;
+/** A time at the start of an answer, as an earlier answer carries it. One followed by a bracket is the text of a link. */
+const LEADING_TIME = /^\s*\[(\d{4}-\d{2}-\d{2} \d{2}:\d{2})\](?![([])\s*/;
+const LEADING_CARD_STUB = /^\s*\[card\](?![([])\s*/;
 /** The most characters of an answer that names the one a reaction is on. */
 const REACTED_MAX_CHARS = 120;
 
@@ -24,25 +26,32 @@ export function estimateTokens(text: string): number {
   return Math.ceil(cyrillic / 2 + (text.length - cyrillic) / 3);
 }
 
-/** One row as it stands in the history. A person's carries the sender, one of the bot's only its time: the role says whose it is. */
+/**
+ * One row as it stands in the history. A person's carries the sender, one of the bot's only its time: the role says whose
+ * it is. A person's ends with a line break, since the API joins the blocks of a message without one and a row must start at the margin.
+ */
 function historyText(line: ContextLine, askerId?: number): string {
-  if (!line.bot) return contextLine(line, askerId).trimEnd();
+  if (!line.bot) return `${contextLine(line, askerId).trimEnd()}\n`;
   return `[${berlinDateTime(line.date)}] ${line.card ? CARD_STUB : line.text.trimEnd()}`;
 }
 
-/** The lines beside the question: every card of the history with its text and state by now, and every answer the person reacted to. */
-export function stateLines(lines: readonly ContextLine[]): string[] {
+/** Whether a card is still told beside the question: it waits, runs, or ended within CARD_TOLD_MS. An older one is only its stub. */
+const cardTold = (line: ContextLine, now: Date): boolean =>
+  line.cardState === 'pending' || line.cardState === 'running' || (line.cardEndedAt !== undefined && now.getTime() - line.cardEndedAt.getTime() <= CARD_TOLD_MS);
+
+/** The lines beside the question: the open and the lately ended cards of the history with their text and state, and every answer the person reacted to. */
+export function stateLines(lines: readonly ContextLine[], now: Date): string[] {
   return lines.flatMap((line) => {
-    if (line.card) return [contextLine(line)];
+    if (line.card) return cardTold(line, now) ? [contextLine(line)] : [];
     if (line.reaction === undefined) return [];
-    return [contextLine({ ...line, text: line.text.length > REACTED_MAX_CHARS ? `${line.text.slice(0, REACTED_MAX_CHARS)}...` : line.text })];
+    return [contextLine({ ...line, text: truncate(line.text, REACTED_MAX_CHARS) })];
   });
 }
 
 /** What one row costs a request: its line in the history and, for a card or a reaction, the one beside the question. */
-const rowTokens = (line: ContextLine): number => estimateTokens(historyText(line)) + stateLines([line]).reduce((sum, text) => sum + estimateTokens(text), 0);
+const rowTokens = (line: ContextLine, now: Date): number => estimateTokens(historyText(line)) + stateLines([line], now).reduce((sum, text) => sum + estimateTokens(text), 0);
 
-export const historyTokens = (lines: readonly ContextLine[]): number => lines.reduce((sum, line) => sum + rowTokens(line), 0);
+export const historyTokens = (lines: readonly ContextLine[], now: Date): number => lines.reduce((sum, line) => sum + rowTokens(line, now), 0);
 
 const cursorOf = (line: ContextLine): ChatRowCursor => ({ date: line.date, messageId: line.messageId });
 const isBefore = (line: ContextLine, mark: ChatRowCursor): boolean =>
@@ -64,17 +73,18 @@ export interface HistoryCut {
  * HISTORY_WARM_TOKENS, or holds more than HISTORY_KEPT_TOKENS when nothing of it can be in the cache any more: the
  * person wrote nothing for HISTORY_QUIET_MS, or there is no mark yet. The bot's own messages in between, such as a
  * reminder, keep no cache alive. A first start that cuts nothing is the place `since` the rows were read from, not the first of
- * them: the message being answered is not among the rows and may be older than they are.
+ * them: the message being answered is not among the rows and may be older than they are. `short` is for a turn that can not
+ * read the cache: it is cut like a cold one, and its start is for that turn only.
  */
-export function cutHistory(lines: readonly ContextLine[], mark: ChatRowCursor | null, now: Date, since: Date): HistoryCut {
+export function cutHistory(lines: readonly ContextLine[], mark: ChatRowCursor | null, now: Date, since: Date, short = false): HistoryCut {
   const from = mark === null ? 0 : lines.filter((line) => isBefore(line, mark)).length;
   const kept = lines.slice(from);
   if (kept.length === 0) return { history: [], left: lines.slice(), start: mark, moved: false };
   const lastWritten = kept.findLast((line) => !line.bot);
-  const cold = mark === null || lastWritten === undefined || now.getTime() - lastWritten.date.getTime() > HISTORY_QUIET_MS;
-  const tokens = historyTokens(kept);
+  const cold = short || mark === null || lastWritten === undefined || now.getTime() - lastWritten.date.getTime() > HISTORY_QUIET_MS;
+  const tokens = historyTokens(kept, now);
   const over = tokens > HISTORY_WARM_TOKENS || kept.length > HISTORY_MAX_ROWS || (cold && tokens > HISTORY_KEPT_TOKENS);
-  const cut = over ? cutAt(kept) : 0;
+  const cut = over ? cutAt(kept, now) : 0;
   if (cut === 0) return { history: kept, left: lines.slice(0, from), start: mark ?? { date: since, messageId: LOWEST_ID }, moved: false };
   return { history: kept.slice(cut), left: lines.slice(0, from + cut), start: cursorOf(kept[cut]!), moved: true };
 }
@@ -84,13 +94,13 @@ export function cutHistory(lines: readonly ContextLine[], mark: ChatRowCursor | 
  * their last message, so a question never loses its answer. Only when what followed that one passes the warm limit by
  * itself, as months of briefs nobody wrote back to, does it fall on a row of the bot.
  */
-function cutAt(kept: readonly ContextLine[]): number {
+function cutAt(kept: readonly ContextLine[], now: Date): number {
   let person: number | undefined;
   let any = kept.length - 1;
   let size = 0;
   for (let index = kept.length - 1; index >= 0; index -= 1) {
     const line = kept[index]!;
-    size += rowTokens(line);
+    size += rowTokens(line, now);
     if (size <= HISTORY_KEPT_TOKENS) any = index;
     else if (person !== undefined) break;
     if (line.bot) continue;
@@ -110,11 +120,11 @@ export interface HistoryMessage {
 /**
  * The history as messages of the request, oldest first: the person's rows as the user, the bot's as the assistant, one
  * text block a row and neighbours of one role in one message, so a later row only ever adds blocks. `intro` opens it,
- * which also makes the first message the user's when the first row is the bot's. Nothing for no rows.
+ * which also makes the first message the user's when the first row is the bot's. Every block of the user ends with a line break. Nothing for no rows.
  */
 export function historyMessages(lines: readonly ContextLine[], intro: string, askerId?: number): HistoryMessage[] {
   if (lines.length === 0) return [];
-  const messages: HistoryMessage[] = [{ role: 'user', content: [{ type: 'text', text: intro }] }];
+  const messages: HistoryMessage[] = [{ role: 'user', content: [{ type: 'text', text: `${intro}\n` }] }];
   for (const line of lines) {
     const role = line.bot ? 'assistant' : 'user';
     const block: Anthropic.TextBlockParam = { type: 'text', text: historyText(line, askerId) };
@@ -126,31 +136,37 @@ export function historyMessages(lines: readonly ContextLine[], intro: string, as
 }
 
 /**
- * The history with the blocks of this turn after it, joined to its last message when that is the person's. Its last block
- * carries `mark`, and so does the block the history ended with one question ago: the API finds an earlier cache entry only
- * within 20 blocks of a mark, and briefs, reminders and posts can put more than that between two questions. `unmark`
- * takes the marks off again.
+ * The messages of one request: the history, the blocks of this turn's `question`, joined to the history's last message when that is
+ * the person's, and the `rounds` of the turn so far. With a `mark` the last block of the history carries it, and so does the block
+ * the history ended with one question ago: the API finds an earlier cache entry only within 20 blocks of a mark, and
+ * briefs, reminders and posts can put more than that between two questions. The history itself is never changed.
  */
-export function withQuestion(history: readonly HistoryMessage[], question: Anthropic.ContentBlockParam[], mark: Anthropic.CacheControlEphemeral): { messages: Anthropic.MessageParam[]; unmark: () => void } {
-  const earlier = history.map(({ role, content }) => ({ role, content: content.map((block) => ({ ...block })) }));
-  const marked = [previousEnd(earlier), earlier.at(-1)?.content.at(-1)].filter((block) => block !== undefined);
-  for (const block of marked) block.cache_control = mark;
+export function requestMessages(
+  history: readonly HistoryMessage[],
+  question: readonly Anthropic.ContentBlockParam[],
+  rounds: readonly Anthropic.MessageParam[],
+  mark: Anthropic.CacheControlEphemeral | null,
+): Anthropic.MessageParam[] {
+  const marked = new Set(mark === null ? [] : [previousEnd(history), history.at(-1)?.content.at(-1)]);
+  const earlier = history.map(({ role, content }) => ({ role, content: content.map((block) => (marked.has(block) ? { ...block, cache_control: mark } : block)) }));
   const last = earlier.at(-1);
-  return {
-    messages: last?.role === 'user' ? [...earlier.slice(0, -1), { role: 'user', content: [...last.content, ...question] }] : [...earlier, { role: 'user', content: question }],
-    unmark: () => {
-      for (const block of marked) delete block.cache_control;
-    },
-  };
+  const asked: Anthropic.MessageParam[] =
+    last?.role === 'user' ? [...earlier.slice(0, -1), { role: 'user', content: [...last.content, ...question] }] : [...earlier, { role: 'user', content: [...question] }];
+  return [...asked, ...rounds];
 }
 
-/** The block right before the person's last message, where the history of the turn that answered it ended; none when only the opening line stands there. */
-function previousEnd(messages: readonly HistoryMessage[]): Anthropic.TextBlockParam | undefined {
-  const index = messages.findLastIndex(({ role }) => role === 'user');
-  const before = messages[index]?.content.at(-2);
-  if (before !== undefined) return index === 0 && messages[0]!.content.length === 2 ? undefined : before;
-  return messages[index - 1]?.content.at(-1);
-}
+/**
+ * The block before the person's last run of messages, where the history of the turn that answered the run ended; none when
+ * only the opening line stands there. Not the block before the last message: a run can be longer than the 20 blocks.
+ */
+const previousEnd = (messages: readonly HistoryMessage[]): Anthropic.TextBlockParam | undefined => messages[messages.findLastIndex(({ role }) => role === 'user') - 1]?.content.at(-1);
 
-/** An answer without the time or the card stub it copied from the earlier answers. */
-export const withoutCopiedMark = (answer: string): string => answer.replace(COPIED_MARK, '');
+/**
+ * An answer without the time or the bare card stub it copied from the earlier answers. Only a time the model was given
+ * as that of a message, one of `times`, is a copy; any other is the answer's own.
+ */
+export function withoutCopiedMark(answer: string, times: ReadonlySet<string>): string {
+  const time = LEADING_TIME.exec(answer);
+  const rest = time !== null && times.has(time[1]!) ? answer.slice(time[0].length) : answer;
+  return rest.replace(LEADING_CARD_STUB, '');
+}

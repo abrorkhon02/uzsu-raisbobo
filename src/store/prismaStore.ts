@@ -1096,7 +1096,8 @@ export class PrismaStore extends PrismaReminderStore implements Store {
         : Prisma.sql`AND (m."sent_at", m."message_id") < (${query.before.date}::timestamptz, ${query.before.messageId}::bigint)`;
     const rows = await this.prisma.$queryRaw<ChatContextSqlRow[]>`
       SELECT m."message_id", m."sent_at", m."sender_id", m."sender_name", m."text", (m."reply_to" IS NOT NULL) AS "bot", m."card", m."page_id",
-        CASE WHEN m."card" THEN (SELECT p."state"::text FROM "pending_actions" p WHERE p."chat_id" = m."chat_id" AND p."card_message_id" = m."message_id" LIMIT 1) END AS "card_state", m."answer_rank", m."reaction", m."sources", m."origin_chat_id",
+        CASE WHEN m."card" THEN (SELECT p."state"::text FROM "pending_actions" p WHERE p."chat_id" = m."chat_id" AND p."card_message_id" = m."message_id" LIMIT 1) END AS "card_state",
+        CASE WHEN m."card" THEN (SELECT p."resolved_at" FROM "pending_actions" p WHERE p."chat_id" = m."chat_id" AND p."card_message_id" = m."message_id" LIMIT 1) END AS "card_ended_at", m."answer_rank", m."reaction", m."sources", m."origin_chat_id",
         m."quoted_message_id", CASE WHEN m."quote_rank" = ANY(${quoteRanks}::text[]) THEN m."quote_text" END AS "quote_text"
       FROM "chat_messages" m
       WHERE m."chat_id" = ${BigInt(query.chatId)} AND ${inConversation(query.chatId, query.conversationId, Prisma.sql`m.`)} AND m."thread_id" IS NOT DISTINCT FROM ${query.threadId}
@@ -1115,6 +1116,7 @@ export class PrismaStore extends PrismaReminderStore implements Store {
       bot: row.bot,
       card: row.card,
       ...(row.card_state === null ? {} : { cardState: row.card_state }),
+      ...(row.card_ended_at === null ? {} : { cardEndedAt: row.card_ended_at }),
       ...(row.origin_chat_id === null ? {} : { originChatId: Number(row.origin_chat_id) }),
       ...(row.page_id === null ? {} : { pageId: row.page_id }),
       ...(row.bot ? { rank: row.answer_rank } : {}),
@@ -2227,6 +2229,7 @@ interface ChatContextSqlRow {
   bot: boolean;
   card: boolean;
   card_state: PendingState | null;
+  card_ended_at: Date | null;
   page_id: string | null;
   answer_rank: AnswerRank | null;
   quoted_message_id: number | null;

@@ -222,7 +222,9 @@ describe('photos and PDFs', () => {
     expect(h.model.requests).toHaveLength(0);
     expect(h.tg.lastTextTo(TG.amina.id)).toBe('⚠️ I could not get that file from Telegram. Send it again.');
     h.tg.failDownloads = false;
-    h.model.script(new Anthropic.BadRequestError(400, { type: 'error' }, 'bad request', new Headers()));
+    // Refused with the history of the first question, and again without it.
+    const refused = () => new Anthropic.BadRequestError(400, { type: 'error' }, 'bad request', new Headers());
+    h.model.script(refused(), refused());
     await h.send(photoMessage(TG.amina, privateChat(TG.amina), [{ id: 'f1', size: JPEG.length, width: 100 }], 'look'));
     expect(h.tg.lastTextTo(TG.amina.id)).toBe('⚠️ I could not read that file. Try another one.');
   });

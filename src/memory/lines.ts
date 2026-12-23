@@ -21,6 +21,8 @@ export interface ContextLine {
   card: boolean;
   /** What became of the card; absent when its action is no longer kept. */
   cardState?: PendingState;
+  /** When the card's action ended; absent while it is open and once it is no longer kept. */
+  cardEndedAt?: Date;
   /** The person's reaction to one of the bot's rows. */
   reaction?: Reaction;
 }

@@ -117,6 +117,7 @@ const READS: [string, (conversationId: ConversationId) => Promise<string[]>][] =
   ['the page history', async (id) => (await memory.dmHistory(AMINA, id, 'exec')).map((row) => row.text)],
   ['the catch-up of an open page', async (id) => (await memory.dmHistoryFrom(AMINA, id, 'exec', { date: ago(600), messageId: 0 })).rows.map((row) => row.text)],
   ['the recent messages of a turn', async (id) => (await memory.context(windowOf(id))).recent.map((line) => line.text)],
+  ['the history of a turn', async (id) => (await memory.conversation(windowOf(id)))!.history.map((line) => line.text)],
   ['the short range of ask_chat_history', async (id) => (await memory.history(windowOf(id), 'recent', 'budget')).map((line) => line.text)],
   ['the deep range of ask_chat_history', async (id) => (await memory.history(windowOf(id), 'deep', 'budget')).map((line) => line.text)],
   ['a recall by words', async (id) => (await memory.recall(exec(AMINA), AMINA, id, { query: 'budget' })).map((hit) => hit.text).reverse()],
@@ -139,6 +140,30 @@ const READS: [string, (conversationId: ConversationId) => Promise<string[]>][] =
 describe.each(READS)('%s', (_name, read) => {
   it.each(SCOPES)('from %s holds the rows of that conversation only', async (_from, conversationId, texts) => {
     expect(await read(conversationId)).toEqual(texts);
+  });
+});
+
+describe('the start of the history', () => {
+  it('is read and set for its own conversation only', async () => {
+    await store.setHistoryStart(AMINA, TRIP, { date: ago(496), messageId: 4 }, NOW);
+    const texts = async (id: ConversationId) => (await memory.conversation(windowOf(id)))!.history.map((line) => line.text);
+    expect(await texts(TRIP)).toEqual(['budget trip answer']);
+    expect(await texts(null)).toEqual(['budget main question', 'budget main answer']);
+    expect(await store.historyStart(AMINA, HALL)).toBeNull();
+    expect(await texts(HALL)).toEqual(['budget hall question', 'budget hall answer']);
+    expect(await store.historyStart(AMINA, TRIP)).toEqual({ date: ago(496), messageId: 4 });
+  });
+
+  it('keeps its first message past 30 days while the clock moves on during the read', async () => {
+    let time = NOW.getTime();
+    const clock = () => new Date((time += 1));
+    const people = new People([{ name: 'Amina', telegramId: AMINA, linearEmail: 'amina@uzsu.example' }]);
+    const api = { getChatMember: () => Promise.resolve({ status: 'member' }) } as unknown as Api;
+    const moving = new ChatMemory({ store, access: new Access({ api, people, register: REGISTER, clock, logger }), clock, logger, people });
+    const old = ago(40 * 24 * 60);
+    await store.recordChatMessage(said(AMINA, HALL, 50, 'the plan of autumn', { date: old }));
+    await store.setHistoryStart(AMINA, HALL, { date: old, messageId: 50 }, NOW);
+    expect((await moving.conversation(windowOf(HALL)))!.history.map((line) => line.text)).toEqual(['the plan of autumn', 'budget hall question', 'budget hall answer']);
   });
 });
 

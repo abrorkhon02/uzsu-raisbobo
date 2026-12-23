@@ -102,6 +102,12 @@ function cardStateOf(actions: Iterable<PendingAction>, message: { chatId: number
   return {};
 }
 
+/** The same with when the action ended, as a context read gives it. */
+function cardOf(actions: Iterable<PendingAction>, message: { chatId: number; messageId: number }): { cardState?: PendingAction['state']; cardEndedAt?: Date } {
+  for (const action of actions) if (action.chatId === message.chatId && action.cardMessageId === message.messageId) return { cardState: action.state, ...(action.resolvedAt === null ? {} : { cardEndedAt: action.resolvedAt }) };
+  return {};
+}
+
 /** In-memory Store with the same rules as the database. */
 export class MemoryStore extends MemoryReminderStore implements Store {
   readonly pending = new Map<string, PendingAction>();
@@ -1019,7 +1025,7 @@ export class MemoryStore extends MemoryReminderStore implements Store {
         text: message.text,
         bot: answer !== undefined,
         card: answer?.card ?? false,
-        ...(answer?.card === true ? cardStateOf(this.pending.values(), message) : {}),
+        ...(answer?.card === true ? cardOf(this.pending.values(), message) : {}),
         ...(answer?.pageId === undefined ? {} : { pageId: answer.pageId }),
         ...(answer === undefined ? {} : { rank: answer.rank }),
         ...(answer?.originChatId === undefined ? {} : { originChatId: answer.originChatId }),

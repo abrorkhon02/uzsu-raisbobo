@@ -39,13 +39,14 @@ function blocks(request: Anthropic.MessageCreateParamsNonStreaming): string[] {
   return turnContent(request).flatMap((part) => (part.type === 'text' ? [part.text] : []));
 }
 
-/** The history as one line a row, in the form of the recent-messages block, each card with its text and state from the block beside the question. */
+/** The history as one line a row, in the form of the recent-messages block, each card told beside the question with its text and state from there, any other as its stub. */
 function historyLines(request: Anthropic.MessageCreateParamsNonStreaming, states: string[]): string[] {
   const cards = states.join('\n').split(/\n(?=\[)/).filter((line) => /^\[[^\]]*\] \[card, /.test(line));
   return parts(request).history.flatMap(({ role, block }) => {
     if (block.type !== 'text') return [];
-    if (role === 'user') return block.text.split('\n');
-    if (block.text.endsWith('] [card]')) return (cards.shift() ?? block.text).split('\n');
+    if (role === 'user') return block.text.replace(/\n$/, '').split('\n');
+    const time = block.text.slice(0, block.text.indexOf(']'));
+    if (block.text.endsWith('] [card]') && cards[0]?.startsWith(time) === true) return cards.shift()!.split('\n');
     return block.text.replace(/^\[([^\]]*)\]/, '[$1 RaisBobo (bot)]').replaceAll('\n', '\n  ').split('\n');
   });
 }
