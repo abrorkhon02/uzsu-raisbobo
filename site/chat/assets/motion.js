@@ -272,16 +272,17 @@ export function listMotion({ msgs, stage, field, reduced }) {
     },
     /**
      * Notes the placeholders of a list that is being read. What this returns is called after the next draw: when they
-     * have given way, what was read fades in as they fade out.
+     * have given way, what was read fades in as they fade out. Under a copy of the last view that still fades over the
+     * page (`covered`) it stands at once: that fade shows it, and a second one would let the ground through.
      */
-    reading() {
+    reading(covered) {
       const bones = [...msgs.querySelectorAll('.skb')].map((node) => ({ node, top: place(node), left: node.offsetLeft, width: node.offsetWidth, y: 0, opacity: Number(globalThis.getComputedStyle(node).opacity) }));
       if (bones.length === 0 || typeof msgs.animate !== 'function') return () => {};
       const held = new Set(msgs.children);
       return () => {
         if (msgs.querySelector('.skb') !== null) return;
         const read = [...msgs.children].filter((node) => !held.has(node));
-        appear(read.length === msgs.children.length ? [msgs] : read, reduced() ? CALM_MS : READ_MS);
+        if (!covered) appear(read.length === msgs.children.length ? [msgs] : read, reduced() ? CALM_MS : READ_MS);
         // Those of a short wait were never seen.
         for (const bone of bones) {
           if (!(bone.opacity > 0)) continue;

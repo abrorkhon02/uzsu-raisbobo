@@ -29,7 +29,7 @@ const LIST = '/api/chat/conversations';
 
 const row = (id: number, role: 'user' | 'rais', markdown: string): Row => ({ id, role, at: new Date(Date.UTC(2026, 2, 10, 9, 0, id)).toISOString(), markdown });
 const chatOf = (id: string, title: string, at: string, more: Partial<Told> = {}): Told => ({ id, kind: 'chat', title, at, ...more });
-const threadOf = (id: string, title: string, at: string, parent = 'main', more: Partial<Told> = {}): Told => ({ id, kind: 'thread', title, at, parent, ...more });
+const threadOf = (id: string, title: string, at: string, parent?: string, more: Partial<Told> = {}): Told => ({ id, kind: 'thread', title, at, ...(parent === undefined ? {} : { parent }), ...more });
 
 /** A reply a test gives when it wants to. */
 function held() {
@@ -883,7 +883,7 @@ function animations(): Move[] {
         abort();
       });
       moves.push(move);
-      return { finished };
+      return { finished, cancel: ends.get(move)! };
     },
     getAnimations(this: FakeElement) {
       return moves.filter((move) => move.node === this && move.state !== 'cancelled').map((move) => ({ cancel: ends.get(move)! }));
@@ -1243,10 +1243,21 @@ describe('one view for another', () => {
     await page.click(page.find('[data-nav="back"]', page.byId('chattl')));
 
     expect(page.byId('msgs').textContent).toContain('Your line manager approves it.');
-    console.log(moves.map((m) => [m.node.id, m.node.className, JSON.stringify(m.frames), m.options.duration]));
     expect(seen(page, moves)).toEqual({ page: 0, copies: [[false, [{ opacity: 1 }, { opacity: 0 }], 120]] });
     for (const move of moves) if (move.state === 'running') await move.finish();
     expect(page.byId('root').querySelectorAll('.tghost')).toEqual([]);
+  });
+
+  it('lets a chat that is read as it comes stand under the fading copy of its thread under reduced motion', async () => {
+    const page = await open(world([chatOf('c1', 'Budget', '2026-03-10T09:00:00.000Z'), threadOf('t1', 'Stalls', '2026-03-10T08:30:00.000Z', 'c1')], { c1: [row(3, 'user', 'How much is left?')], t1: [row(4, 'user', 'And for stalls?')] }));
+    calm();
+    await goTo(page, 'Stalls');
+    const moves = animations();
+
+    await page.click(page.find('[data-nav="back"]', page.byId('chattl')));
+
+    expect(messages(page)).toEqual(['How much is left?']);
+    expect(seen(page, moves)).toEqual({ page: 0, copies: [[false, [{ opacity: 1 }, { opacity: 0 }], 120]] });
   });
 
   it('lets a new chat stand at once under the fading copy of the last one under reduced motion', async () => {
@@ -1254,10 +1265,9 @@ describe('one view for another', () => {
     calm();
     const moves = animations();
 
-    fire(page.byId('newchat'), 'click', { detail: 1 });
+    await newChat(page);
 
     expect(seen(page, moves)).toEqual({ page: 0, copies: [[true, [{ opacity: 1 }, { opacity: 0 }], 120]] });
-    await flush();
   });
 
   it('fades the plus and the words of the field out and in between a chat and a thread', async () => {

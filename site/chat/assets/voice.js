@@ -2,7 +2,7 @@
 // and the one upload request. The chat only wires these together.
 
 import { el, icon } from './common.js?v=4c3843422647';
-import { pillMotion } from './motion.js?v=3a2580461b6a';
+import { pillMotion } from './motion.js?v=7aa049996551';
 
 /** The types asked for, in this order; the first one the browser records is used. */
 export const VOICE_TYPES = ['audio/webm;codecs=opus', 'audio/mp4', 'audio/ogg;codecs=opus'];

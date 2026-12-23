@@ -9,15 +9,15 @@ import { answerText, placeOf, quoteAt, quoteOf, quoting, replyBar, replying, sel
 import { DRAFT_KEY, MAX_MESSAGE_ID, MAX_QUOTE_CHARS, MAX_TEXT_CHARS, MIN_MESSAGE_ID, PAGE_ID, STARTED_KEY, sessionStore, takeFollowUp } from './handoff.js?v=3566f8853dde';
 import { bubbleFiles, fileRecord, goesAlong, HEIC, paintProgress, refusalLine, refusalOf, splitStored, uploadLine } from './files.js?v=54dca3ed000a';
 import { keyedList } from './list.js?v=48998ff98ced';
-import { appear, CURVE, farewell, fingerSpeed, FLICK_PX_PER_MS, listMotion, SWIPE_SLOP_PX, wayOut } from './motion.js?v=3a2580461b6a';
-import { longTexts } from './fold.js?v=042e24fff7b6';
+import { appear, CURVE, farewell, fingerSpeed, FLICK_PX_PER_MS, listMotion, SWIPE_SLOP_PX, wayOut } from './motion.js?v=7aa049996551';
+import { longTexts } from './fold.js?v=e6bf6d859ffa';
 import { attachMenu, trayDrawing } from './attach.js?v=7c655e803d25';
-import { chatCalls, conversationStore } from './conversations.js?v=cd3878f4aae6';
-import { threadViews } from './thread.js?v=75c924a9c788';
+import { chatCalls, conversationStore } from './conversations.js?v=766ca20fa464';
+import { threadViews } from './thread.js?v=8b1a051303e8';
 import { announcer, backSteps, pageHold } from './layers.js?v=042c171b2880';
-import { DELETE_FAILED, navigation } from './menu.js?v=ccebded80e0f';
+import { DELETE_FAILED, navigation } from './menu.js?v=786cbea2529a';
 import { asksElsewhere, byAge, mergeRows, placeUnsent, printed, watchChanges } from './sync.js?v=2279a2694695';
-import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=043afb3748e5';
+import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=cd0dfa69c06e';
 
 export { DRAFT_KEY, FOLLOWUP_KEY, FROM_CHAT_KEY, MAX_QUOTE_CHARS, STARTED_KEY, markFromChat, takeFollowUp } from './handoff.js?v=3566f8853dde';
 export { icon } from './common.js?v=4c3843422647';
@@ -3030,7 +3030,7 @@ function boot() {
     }
     pins.clear();
     const closed = was === null ? null : closing();
-    const read = was === null ? null : motion.reading();
+    const read = was === null ? null : motion.reading(threads.covering());
     list.sync(screen.msgs.nodes, listId);
     closed?.();
     if (spent !== null) toolbarOf(spent)?.classList.add('spent');

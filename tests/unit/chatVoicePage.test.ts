@@ -305,6 +305,21 @@ describe('voice messages: the upload and the send', () => {
 });
 
 describe('voice messages: the end of a recording', () => {
+  it('keeps the menu away from a finger at the left edge until the recording is dropped', async () => {
+    const page = await open();
+    const pull = async () => {
+      for (const [type, x, at] of [['pointerdown', 10, 0], ['pointermove', 210, 300], ['pointerup', 210, 900]] as const) fire(list(page), type, { pointerType: 'touch', clientX: x, clientY: 400, timeStamp: at });
+      await flush();
+    };
+    await record(page);
+    await pull();
+    expect([recording(page), page.byId('drawer').hidden]).toEqual([true, true]);
+
+    await page.click(page.find('[data-action="voice-cancel"]'));
+    await pull();
+    expect(page.byId('drawer').hidden).toBe(false);
+  });
+
   it('drops a cancelled recording and releases the microphone', async () => {
     const page = await open();
     await record(page);

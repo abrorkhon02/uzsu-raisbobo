@@ -268,6 +268,13 @@ export class FakeElement extends FakeNode {
   get id(): string {
     return this.attrs.get('id') ?? '';
   }
+  /** As in a browser: the attribute, which a copy keeps. */
+  get placeholder(): string {
+    return this.attrs.get('placeholder') ?? '';
+  }
+  set placeholder(value: string) {
+    this.setAttribute('placeholder', value);
+  }
   get className(): string {
     return this.attrs.get('class') ?? '';
   }

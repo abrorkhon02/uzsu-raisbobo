@@ -3,10 +3,10 @@
 // answer and the motion between the two views. chat.js holds the conversations; nothing of an answer is stored.
 
 import { centered, el, icon } from './common.js?v=4c3843422647';
-import { cutTitle } from './conversations.js?v=cd3878f4aae6';
+import { cutTitle } from './conversations.js?v=766ca20fa464';
 import { byAge } from './sync.js?v=2279a2694695';
 import { cards, sourceRow } from './markdown.js?v=8bae4ea4b20c';
-import { appear, farewell } from './motion.js?v=3a2580461b6a';
+import { appear, farewell } from './motion.js?v=7aa049996551';
 import { answerText } from './quote.js?v=7e59770dc57b';
 
 const CURVE = 'cubic-bezier(.2,.8,.2,1)';
@@ -105,7 +105,7 @@ export function threadViews({ root, msgs, stage, composer, store, avatar, ctx, b
     const list = ghost.querySelector('.msgs');
     if (list !== null) list.scrollTop = top;
     return () => {
-      const mine = { ghost, running: [ghost.animate([{ opacity: 1 }, { opacity: 0 }], { duration: CALM_MS, easing: 'linear', fill: 'forwards' })] };
+      const mine = { ghost, calm: true, running: [ghost.animate([{ opacity: 1 }, { opacity: 0 }], { duration: CALM_MS, easing: 'linear', fill: 'forwards' })] };
       run = mine;
       void mine.running[0].finished.then(
         () => run === mine && stop(),
@@ -113,6 +113,8 @@ export function threadViews({ root, msgs, stage, composer, store, avatar, ctx, b
       );
     };
   };
+  /** Whether such a copy fades over the page right now. */
+  const covering = () => run?.calm === true;
   /**
    * Runs `swap`, which puts the other view on screen, and moves from the one to the other: `into` a thread or back out
    * of it. A move taken over while another runs starts where that one stands.
@@ -474,5 +476,5 @@ export function threadViews({ root, msgs, stage, composer, store, avatar, ctx, b
     return true;
   };
 
-  return { of, home, hold, open, openAnswer, openFrom, back, paint, place, lines, head, words, textIn, isThread, awaits, recheck };
+  return { of, home, hold, covering, open, openAnswer, openFrom, back, paint, place, lines, head, words, textIn, isThread, awaits, recheck };
 }
