@@ -1078,11 +1078,12 @@ describe('a message that waits while Rais answers', () => {
   });
 
   it('walks down with the words only until the answer starts under the header', async () => {
-    const rect = FakeElement.prototype.getBoundingClientRect;
+    const rect = Object.getOwnPropertyDescriptor(FakeElement.prototype, 'getBoundingClientRect')!.value as (this: FakeElement) => unknown;
     // Every word stands far below the view, so the walk would go to the end of the list.
-    FakeElement.prototype.getBoundingClientRect = function (this: FakeElement) {
+    const value = function (this: FakeElement): unknown {
       return this.tagName === 'SPAN' ? { top: 5000, left: 0, right: 0, bottom: 5000, width: 0, height: 0 } : rect.call(this);
     };
+    Object.defineProperty(FakeElement.prototype, 'getBoundingClientRect', { configurable: true, value });
 
     const { msgs } = await keeping();
 
@@ -1103,6 +1104,8 @@ describe('a message that waits while Rais answers', () => {
 
     // The end is 84 px further down.
     expect([sent, msgs.scrollTop, msgs.scrollHeight - msgs.clientHeight]).toEqual([['Three?', 'By date'], 436, 520]);
+    // Less than a screen, yet the message that went lies there.
+    expect(page.find('.latest').classList.contains('on')).toBe(true);
   });
 
   it('takes the list to the end after a short answer in a view with room for it', async () => {
@@ -1121,6 +1124,9 @@ describe('a message that waits while Rais answers', () => {
       'XMLHttpRequest',
       class {
         upload = {};
+        onload?: () => void;
+        status?: number;
+        responseText?: string;
         open(): void {}
         setRequestHeader(): void {}
         send(): void {

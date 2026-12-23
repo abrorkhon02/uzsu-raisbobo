@@ -2391,9 +2391,12 @@ function boot() {
     !unnamed() &&
     // A recording in a new conversation becomes its first question.
     !(!entry.main && entry.id === null && recorder.active());
-  /** The jump button shows once the newest message is more than a screen below, and takes over from the arrow beside the question. */
+  /**
+   * The jump button shows once the newest message is more than a screen below, and takes over from the arrow beside the
+   * question. With an answer kept in view it shows for anything below: the message that went by itself is there.
+   */
   const syncLatest = () => {
-    const far = follow === null && motion.height() - msgs.scrollTop - msgs.clientHeight > msgs.clientHeight;
+    const far = follow === null && motion.height() - msgs.scrollTop - msgs.clientHeight > (keptStart === null ? msgs.clientHeight : 2);
     latest.classList.toggle('on', far);
     latest.classList.toggle('unread', far && unread);
     msgs.classList.toggle('far', far);

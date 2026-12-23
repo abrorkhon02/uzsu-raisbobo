@@ -509,14 +509,14 @@ Overrules: none.
 
 Decision: a follow-up to a full answer is asked and answered on that page, as a thread of its own. The main chat shows only that the thread exists, and a menu lists the main chat and all threads so each can be continued. Threads are private to the asker.
 Why: owner's word, 2026-12-22. Today the follow-up lands in the main chat under unrelated messages.
-Status: design approved (owner, 2026-12-22, "amazing, great job"), built, not released. A thread and its full answer are kept for 180 days after the last message (owner, 2026-12-22, "keep for 180 days"); a full answer without a thread is still deleted after 30 days. A chat summary is the exception: its page ends after 30 days whatever thread hangs on it (D-077).
+Status: design approved (owner, 2026-12-22, "amazing, great job"), released 2026-12-22 with #144. A thread and its full answer are kept for 180 days after the last message (owner, 2026-12-22, "keep for 180 days"); a full answer without a thread is still deleted after 30 days. A chat summary is the exception: its page ends after 30 days whatever thread hangs on it (D-077).
 Overrules: the hand-over of page follow-ups to the main chat, once built.
 
 ### D-068 2026-12-22 People can open their own separate chats
 
 Decision: besides the main chat a person can start separate chats in the Mini App, each a completely new conversation with its own context. A thread is only the follow-up to one of Rais's answers. The main chat stays the private Telegram chat and is listed first as RaisBobo with his profile photo; the photo at the top of the menu stays. Separate chats are kept for 180 days after the last message, like threads, and count toward the same daily limits.
 Why: owner, 2026-12-22, people may want to concentrate on something else there, as in ChatGPT or Claude.
-Status: design approved (owner, 2026-12-22, "Yes, it's great. BUT, START ASAP"); built, not released. Started at once instead of on 25 December.
+Status: design approved (owner, 2026-12-22, "Yes, it's great. BUT, START ASAP"); released 2026-12-22 with #144. Started at once instead of on 25 December.
 Overrules: the round-5 board where the top right button opens an empty thread and the menu says "Main chat".
 
 ### D-069 2026-12-22 Files sent in the Mini App are kept
@@ -631,14 +631,14 @@ How it is written: every accepted address is its own anchor in Telegram, and Tel
 
 Decision: an answer that names Rais's own card when none was posted and none waits goes back to the model once, with a note. Code never cuts or replaces what a person gets: the second answer goes out as it is, and the first one when the second is empty or fails. This and the rule for unchecked claims together add at most one model call to a turn. A reminder with the target `team` is not set in private: Rais says so and names the group to ask in. A reminder for the asker says that only they get it; code does not guess from their words whom they mean. A refused summary costs the same Telegram lookups whether the chat exists or not. Pages of the asker's own country rank first. A page that is not found is never said not to exist, only that it is not among the pages the person may read.
 Why: user test 3, 2026-12-22, answers told people to confirm a card that was not there, set a reminder for the asker alone and called it the team's, sent UK members to German pages and denied pages that exist.
-Status: built, not released.
+Status: released 2026-12-22 with #142.
 Overrules: none.
 
 ### D-085 2026-12-22 A posted answer shows the sources its whole group may read
 
 Decision: an answer posted to a group lists its sources in the group text and on the posted page. A source shows only if every member of the group may read it: a web result, or a Notion page members may read. It is judged at posting for the group text and at every reading for the page, and a Notion page is listed by its published address, also when an exec posts. A page only execs may read never shows in a group, whatever the group's rank, and the poster is not told that one was left out.
 Why: user test 3, 2026-12-22, posted answers carried no sources, so the group could not check them.
-Status: built, not released. Needs the additive migration `20261222200000_posted_page_sources`.
+Status: released 2026-12-22 with #142. Needs the additive migration `20261222200000_posted_page_sources`.
 Overrules: the part of D-082 by which a page posted to a group lists no sources. A summary and an answer drawn from one still list none.
 
 ### D-088 2026-12-22 Rais sends the deadline reminders, in private
@@ -702,4 +702,11 @@ Overrules: the first part with "Open full answer" for answers with a table or a 
 Decision: every change on the chat page has a transition. The message list keeps the node of each row, and `site/chat/assets/motion.js` alone moves it: a change is applied at once with its final scroll place, and the rows in view travel there in one move. A bottom sheet follows the finger from its handle and closes past a third or on a flick; a finger from the left edge pulls the menu in. An answer no taller than half the view comes up with its words in one move, a longer one is walked down, and while a message waits only as far as its start stays under the header. The bar above the field and the height of the composer change at once, since their travel would lay the list out on every frame. The row of a waiting message is the exception: it opens and closes its height within 240 ms, and the list holds its reader.
 Why: owner, 2026-12-22: "everything needs an animation and transition", "we need to make the mini app as smooth as possible".
 Status: released 2026-12-23 with #154. Not tried in Telegram on a phone.
+Overrules: nothing.
+
+### D-097 2026-12-23 A thread shows its answers whole and can quote them
+
+Decision: a thread always shows an answer in full. It starts no thread of its own, and links to useful pages stay. Every answer in it, the one it grew from included, can be quoted and replied to. A quote made in a thread goes with the page of the answer the thread belongs to.
+Why: owner, 2026-12-22, "threads do not create another inner threads, always show a full answer in a thread unless it leads to useful pages", and "quotes in replys in threads are created right? apparently the init thread answer doesnt have that".
+Status: released 2026-12-23 with #149.
 Overrules: nothing.
