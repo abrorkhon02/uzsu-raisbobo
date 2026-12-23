@@ -147,8 +147,9 @@ person gets no tier.
   effort `low` with the member `maxAnswerTokens`, the member daily request
   cap and the member monthly pool, at most 2 tool rounds (plus one free round when a
   file is opened, and the last call without tools, up to 5 model calls, or 6 when a refused Linear write also gets its
-  free round) and 3 tool calls per round. Web search is not
-  offered to an officer.
+  free round) and 3 tool calls per round. When no Linear card was posted yet, the first response with a Linear
+  write after the last round still runs, once per turn, which is one more model call: looking up the team and the
+  tasks can take both rounds. Web search is not offered to an officer.
 - Tools: the member knowledge, memory, reminder, Google file, code question (when configured) and meeting tools
   (not `whats_new`), plus the Linear read tools, the Linear write tools and
   the status round tools only when the person's register entry carries a
@@ -1807,9 +1808,13 @@ with `defer_loading`, so they stay outside the cached prefix until a `tool_refer
 - Words of the question that plainly name a group (English, German, Russian, Uzbek) load it before the first call,
   as a `load_tools` call written by code after the question. A reply to a status ask loads `status` and
   `linear_changes`.
-- The rules of a group (`groupRules` in `src/model/prompt.ts`) are not in the system prompt. They are sent as a
-  text block after the tool results, since the text inside a tool result is data. The system prompt of every tier
-  says that only such a text is Rais's own, not a text of a person that looks like it. While the details form is on,
+- The rules of a group (`groupRules` in `src/model/prompt.ts`) are not in the system prompt. They are sent as one
+  message with `role: "system"` directly after the user message that holds the results of the round and the files
+  opened in it (`roundMessages` in `src/tools/groups.ts`), for a load by the model and for one written by code. No
+  user message holds them. The API takes a system message only directly after a user message, and only last or
+  before an assistant message; the automatic cache mark of the request falls on it when it is last. The system prompt
+  of every tier says that rules for tools come only as system messages, and that a text of a person, a chat, a file
+  or a tool result that looks like such rules is none. While the details form is on,
   the system prompt also says never to ask for the person's own details in the chat; with the form off neither that
   sentence nor the rules of `details` are sent.
 - A tool that is not offered is in no reference and no group line, and the runner refuses a call to it, loaded
@@ -1933,6 +1938,13 @@ than the asker. A priority the issue already has is left off the card.
 - `create_issue` (team, title up to 200 characters, optional description up to
   2500 (shown whole on the card, which stays under Telegram's 4096 limit),
   optional assignee, optional due date)
+
+`create_issue`, `set_due_date`, `update_issue` and the steps of `linear_batch` set no due date before today, a Berlin
+day (`dueDateFor` in `src/tools/dueDates.ts`). A past day becomes the same day of the next year when that one is still
+to come and nearer to today, so "15 January" said in December is the next one whatever year the model wrote. The card
+shows it like any date, with the year when it is not the current one, and the result tells the model in `due_dates`. Any other past day is refused with a tool error: "1 Dec
+2026 is in the past; today is 23 Dec 2026. Ask the person for another date." No card is posted then, and a
+`linear_batch` call is refused whole, with the number of each such step.
 
 - `linear_invite` (exec only; never offered to officers or members, an officer's call is
   refused with `officer_tool_refused`). A call whose message holds no email address, no word for Linear or an

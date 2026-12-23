@@ -1,4 +1,3 @@
-import type Anthropic from '@anthropic-ai/sdk';
 import { afterAll, describe, expect, it } from 'vitest';
 import type { AccessRegister } from '../../src/accessRegister';
 import { encryptForUser } from '../../src/calendar/crypto';
@@ -114,14 +113,15 @@ describe('a word on a card', () => {
     expect(await said(h, 'no, for Friday')).toEqual(['linear_changes']);
   });
 
-  it('gives the rules of the group beside its tools', async () => {
+  it('gives the rules of the group in a system message after its tools', async () => {
     const h = await createHarness();
     await privateCard(h, 'create_issue', ISSUE);
 
     await said(h, 'add Bek too');
 
-    const content = h.model.requests.at(-1)!.messages.at(-1)!.content as Anthropic.ContentBlockParam[];
-    expect((content[0] as { content: { tool_name: string }[] }).content.map((part) => part.tool_name)).toContain('create_issue');
-    expect((content[1] as Anthropic.TextBlockParam).text).toContain('Make a task from a reply:');
+    const [given, rules] = h.model.requests.at(-1)!.messages.slice(-2);
+    expect((given!.content[0] as { content: { tool_name: string }[] }).content.map((part) => part.tool_name)).toContain('create_issue');
+    expect(rules!.role).toBe('system');
+    expect(rules!.content).toContain('Make a task from a reply:');
   });
 });

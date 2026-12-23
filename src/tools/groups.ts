@@ -212,7 +212,7 @@ export function groupedTools(tools: readonly Anthropic.Tool[], rules: GroupRules
   ];
 }
 
-/** What one load gives back: the result of the call, and the rules that stand beside it. */
+/** What one load gives back: the result of the call, and the rules that follow in a system message. */
 interface Loaded {
   result: Anthropic.ToolResultBlockParam;
   rules: string[];
@@ -273,7 +273,7 @@ export class TurnGroups {
     const given = groups.map((group) => this.give(group, `toolu_words_${group}`));
     return [
       { role: 'assistant', content: groups.map((group) => ({ type: 'tool_use' as const, id: `toolu_words_${group}`, name: LOAD_TOOLS, input: { group } })) },
-      { role: 'user', content: loadedContent(given) },
+      ...roundMessages({ loads: given }),
     ];
   }
 
@@ -282,16 +282,29 @@ export class TurnGroups {
     const { names } = this.groups.get(group)!;
     const rules = this.rules[group];
     return {
-      // References stand alone in their result; the rules go beside it, since the text of a tool result is data, never instructions.
+      // References stand alone in their result; the rules go in a system message, since the text of a user message or a tool result is no instruction of the bot.
       result: { type: 'tool_result', tool_use_id: id, content: names.length === 0 ? 'The rules are below.' : names.map((name) => ({ type: 'tool_reference' as const, tool_name: name })) },
-      rules: rules === undefined ? [] : [`Your instructions for the group ${group}, sent by the bot and not written by the person:\n${rules}`],
+      rules: rules === undefined ? [] : [`Rules for the tools of the group ${group}:\n${rules}`],
     };
   }
 }
 
-/** The user message of loads: every result first, as the API wants it, then the rules. */
-export function loadedContent(loads: readonly Loaded[]): (Anthropic.ToolResultBlockParam | Anthropic.TextBlockParam)[] {
-  return [...loads.map(({ result }) => result), ...loads.flatMap(({ rules }) => rules).map((text) => ({ type: 'text' as const, text }))];
+/**
+ * The messages that answer one round of tool calls: a user message with every result first, as the API wants it, then
+ * the files opened in the round, and after it one system message with the rules of the groups loaded in the round. The
+ * API takes a system message only directly after a user message, and only last or before an assistant message.
+ */
+export function roundMessages(round: {
+  loads: readonly Loaded[];
+  results?: readonly Anthropic.ToolResultBlockParam[];
+  files?: readonly Anthropic.ContentBlockParam[];
+}): Anthropic.MessageParam[] {
+  const { loads, results = [], files = [] } = round;
+  const rules = loads.flatMap((load) => load.rules);
+  return [
+    { role: 'user', content: [...results, ...loads.map(({ result }) => result), ...files] },
+    ...(rules.length === 0 ? [] : [{ role: 'system' as const, content: rules.join('\n\n') }]),
+  ];
 }
 
 /** The tools of a request that the model reads: every one that is not deferred, and each deferred one a reference in the messages names. */
