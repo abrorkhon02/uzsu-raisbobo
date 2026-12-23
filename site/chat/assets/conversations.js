@@ -74,7 +74,7 @@ export function cutTitle(text) {
 const firstAsked = (chat) => chat?.state.rows.find((row) => row.role === 'user');
 
 /** Whether anything was said in the conversation: only then does a chat the server has not named show in the menu. */
-export const isUsed = (entry) => entry.id !== null || entry.chat?.state.rows.length > 0;
+export const isUsed = (entry) => entry.id !== null || entry.chat?.state.rows.length > 0 || entry.chat?.state.waiting != null;
 
 /** The title an entry shows: the server's, else the first words of what was asked, else what was recorded. */
 export function titleFor(entry) {
