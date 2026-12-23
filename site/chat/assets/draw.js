@@ -1,6 +1,6 @@
 // What the run's card (work.js) and the action cards (cards.js) are drawn with: the nodes, the icons and the movements
 // they share. Every word is set as text.
-import { CURVE, GLIDE_MS } from './motion.js?v=ac9ad2234f83';
+import { CURVE, GLIDE_MS } from './motion.js?v=22ceab49f190';
 
 const SVG = 'http://www.w3.org/2000/svg';
 const ICONS = {

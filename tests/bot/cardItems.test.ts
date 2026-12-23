@@ -180,7 +180,7 @@ describe('the lines of a waiting card', () => {
     const { messageId, title, lines } = await proposed(s, { name: 'set_due_date', input: { identifier: 'OPS-12', due_date: '2026-11-30' } });
 
     expect([title, ...lines]).toEqual(['Move due date to 30 Nov (was 20 Nov)', 'Ask [redacted email] for the keys OPS-12']);
-    expect(s.h.tg.message(AMINA, messageId).text).toContain('Ask bek[@]example[.]test for the keys OPS-12');
+    expect(s.h.tg.message(AMINA, messageId).text).toContain('Ask bek@example.test for the keys OPS-12');
   });
 });
 

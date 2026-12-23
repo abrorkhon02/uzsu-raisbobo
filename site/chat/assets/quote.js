@@ -105,7 +105,7 @@ const elementOf = (node) => (node instanceof Element ? node : node.parentElement
  * The pop-up with Quote and Reply by selected words. `hostOf` gives the element the words are quoted from by the one
  * the selection starts in, `pick(host, range, words)` what is quoted there; null from either shows none. `clips(host)`
  * says that `pick` takes only what stands in the host. `opening` runs before it shows, `bounds` gives the top and bottom
- * it stays between. `parting(node)` is called before it goes and what that returns after; one that follows a
+ * it stays between, and the left and right where those are not the window's. `parting(node)` is called before it goes and what that returns after; one that follows a
  * selection still being made only takes the place of the last.
  */
 export function selectionPop({ build, hostOf, pick, clips = () => false, opening = () => {}, bounds, parting = () => () => {} }) {
@@ -121,9 +121,9 @@ export function selectionPop({ build, hostOf, pick, clips = () => false, opening
     const width = node.offsetWidth;
     const height = node.offsetHeight;
     const rect = range.getBoundingClientRect();
-    const { top: highest, bottom: lowest } = bounds();
+    const { top: highest, bottom: lowest, left: nearest = 0, right: farthest = document.documentElement.clientWidth } = bounds();
     const touch = globalThis.matchMedia?.('(pointer:coarse)').matches === true;
-    const left = Math.max(EDGE, Math.min(rect.right - width, document.documentElement.clientWidth - width - EDGE));
+    const left = Math.max(nearest + EDGE, Math.min(rect.right - width, farthest - width - EDGE));
     const above = rect.top - height - (touch ? PHONE_MENU : EDGE);
     const below = rect.bottom + (touch ? HANDLES : EDGE);
     const fitsAbove = above >= highest + EDGE;

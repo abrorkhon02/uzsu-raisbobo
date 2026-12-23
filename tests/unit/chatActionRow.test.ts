@@ -80,13 +80,21 @@ afterEach(() => {
 });
 
 describe('action row: a question sent from the chat', () => {
-  it('takes the row off the last answer as the question is sent', async () => {
-    const page = await open(chatServer());
+  it('takes the actions off the last answer as the question is sent, and leaves its thread button where it was', async () => {
+    const server = chatServer();
+    server.rows = [HISTORY[0]!, { ...HISTORY[1], thread: 'button' }];
+    const page = await open(server);
+    const under = () => page.find('.ai[data-id="2"]', list(page)).nextElementSibling!;
+    const buttons = () => under().querySelectorAll('button').map((node) => node.getAttribute('data-action'));
+    const way = page.find('[data-action="thread-start"]', list(page));
     expect(rowUnder(page)).toEqual(['2']);
+    expect(buttons()).toEqual(['thread-start', 'copy', 'react', 'reply', 'more']);
 
     await ask(page, 'And travel?');
 
     expect(rowUnder(page)).toEqual([]);
+    expect(buttons()).toEqual(['thread-start']);
+    expect(under().querySelector('button')).toBe(way);
   });
 
   it('changes nothing above the new answer when it arrives', async () => {

@@ -1,7 +1,7 @@
 import type Anthropic from '@anthropic-ai/sdk';
 import { DETAILS_MARKER } from './html';
 import { parseAnswer, wholeText, type AnswerSource, type AnswerTier } from './answer';
-import { filterMarkdownLinks, markdownSpans, type LinkPolicy } from './links';
+import { filterMarkdownLinks, markdownSpans, normalEmails, type LinkPolicy } from './links';
 import { beforeReaction } from './reactions';
 import { takeSources } from './sources';
 
@@ -156,9 +156,9 @@ export class Citations {
     return { text: text + answer.slice(last), marks };
   }
 
-  /** What a tool gets of an input the model wrote: every text in it without the marks of this turn (`givenOnly`). Everything else is the text's own, word for word. */
+  /** What a tool gets of an input the model wrote: every text in it without the marks of this turn (`givenOnly`) and with its email addresses written normally. Everything else is the text's own, word for word. */
   withoutMarks(input: unknown): unknown {
-    if (typeof input === 'string') return this.read(input, true).text;
+    if (typeof input === 'string') return this.read(normalEmails(input), true).text;
     if (Array.isArray(input)) return input.map((entry) => this.withoutMarks(entry));
     if (typeof input !== 'object' || input === null) return input;
     return Object.fromEntries(Object.entries(input).map(([key, value]) => [key, this.withoutMarks(value)]));

@@ -2,9 +2,9 @@
 // a thread, and the one Undo after a delete. It draws what the store holds; showing a conversation is chat.js's work.
 
 import { icon } from './common.js?v=4c3843422647';
-import { isUsed, titleFor, whenLabel } from './conversations.js?v=194013ca0049';
+import { isUsed, titleFor, whenLabel } from './conversations.js?v=8904f232b9a1';
 import { mount } from './markdown.js?v=1dfb22f56072';
-import { appear, CALM_MS, CURVE as OUT, farewell, fingerSpeed, FLICK_PX_PER_MS, SWIPE_SLOP_PX, wayOut } from './motion.js?v=ac9ad2234f83';
+import { appear, CALM_MS, CURVE as OUT, farewell, fingerSpeed, FLICK_PX_PER_MS, SWIPE_SLOP_PX, wayOut } from './motion.js?v=22ceab49f190';
 
 const SEARCH_ABOVE = 8;
 const NAME_MS = 140;
@@ -20,6 +20,35 @@ const AWAY = { drawer: { transform: 'translateX(-100%)', opacity: 1 }, scrim: { 
 const IN = 'cubic-bezier(.4,0,1,1)';
 /** The width of the drawer on all but the narrowest phones. */
 const DRAWER_PX = 312;
+/** The menu stands beside the chat in a window this wide and this tall; in any other it is the drawer. */
+const WIDE_ENOUGH = '(min-width: 872px)';
+const ROOM_BESIDE = `${WIDE_ENOUGH} and (min-height: 600px)`;
+/** Where the device keeps that the menu beside the chat is hidden. */
+const SIDE_KEY = 'rais.menu';
+/** How long a keyboard takes to leave the window after its field lost the focus. */
+const KEYBOARD_MS = 400;
+const fits = (query) => globalThis.matchMedia?.(query).matches === true;
+const typing = () => document.activeElement?.matches?.('input, textarea') === true;
+/**
+ * The one rule for where the menu is. A tablet's keyboard shortens the window, so a menu that already stands beside the
+ * chat stays while a field is typed in.
+ */
+const roomBeside = (standing) => fits(ROOM_BESIDE) || (standing && typing() && fits(WIDE_ENOUGH));
+const keptHidden = () => {
+  try {
+    return globalThis.localStorage?.getItem(SIDE_KEY) === 'closed';
+  } catch {
+    return false;
+  }
+};
+const keepHidden = (hidden) => {
+  try {
+    if (hidden) globalThis.localStorage?.setItem(SIDE_KEY, 'closed');
+    else globalThis.localStorage?.removeItem(SIDE_KEY);
+  } catch {
+    // A webview that refuses storage forgets the choice with the page.
+  }
+};
 export const DELETE_FAILED = 'Couldn’t delete. Try again.';
 /** How long a delete can be undone. */
 const UNDO_MS = 6000;
@@ -39,15 +68,23 @@ const glyph = (name, size, width) => mount(document, icon(name, size, width));
  * `current` is the entry on screen, `show` and `showThread` put another one there, `back` leaves the thread on screen
  * for the view `home` names, `fresh` opens an empty chat and `notify` writes a passing line above the composer.
  * `avatar` is Rais's picture. `free` says whether a finger at the edge may pull the menu in; `closeSmall`
- * closes the popovers and menus of the page as it does.
+ * closes the popovers and menus of the page as it does. `keepingPlace` makes a change that re-wraps the chat and leaves
+ * the reader where they were.
  */
-export function navigation({ root, store, avatar, ctx, reduced, current, show, showThread, back, home, fresh, notify, free, closeSmall, opened, reread, listChanged, say, holdPage, syncBack }) {
+export function navigation({ root, store, avatar, ctx, reduced, current, show, showThread, back, home, fresh, notify, free, closeSmall, opened, reread, listChanged, say, holdPage, syncBack, keepingPlace }) {
   const byId = (id) => document.getElementById(id);
   const parts = { menubtn: byId('menubtn'), who: byId('who'), chattl: byId('chattl'), newchat: byId('newchat'), thdots: byId('thdots'), renok: byId('renok'), scrim: byId('navscrim'), drawer: byId('drawer'), popslot: byId('navpop'), toastslot: byId('toastw'), composer: byId('composer'), text: byId('text') };
   if (Object.values(parts).includes(null)) return null;
   const { menubtn, who, chattl, newchat, thdots, renok, scrim, drawer, popslot, toastslot, composer, text } = parts;
 
   let open = false;
+  /** Whether the window has room beside the chat; the menu then stands there unless it was hidden. */
+  let wide = false;
+  let tucked = keptHidden();
+  const beside = () => wide && !tucked;
+  /** Whether the list of conversations is on screen, as the drawer or beside the chat. */
+  const onScreen = () => open || beside();
+  const header = menubtn.parentElement;
   /** Counts the openings and closings: a close that another one followed hides nothing. */
   let turn = 0;
   let query = '';
@@ -160,19 +197,24 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
     const from = thread ? home(entry) : null;
     const backTo = from === null ? '' : from.main ? 'Rais' : titleFor(from);
     const held = gone || entry.id === null;
-    const print = JSON.stringify([entry.key, entry.main, entry.id, title, editing, unread, pop?.entry === entry && pop.where === 'title', thread, backTo, held]);
+    const print = JSON.stringify([entry.key, entry.main, entry.id, title, editing, unread, pop?.entry === entry && pop.where === 'title', thread, backTo, held, wide, tucked]);
     if (print === printedTitle) return;
     printedTitle = print;
     const swapped = titleSwap(entry);
 
-    menubtn.setAttribute('aria-label', unread ? 'Open history, new reply' : 'Open history');
+    // Beside the chat the list shows its own dots.
+    const dot = unread && !beside();
+    const name = wide ? (tucked ? 'Show menu' : 'Hide menu') : 'Open history';
+    menubtn.setAttribute('aria-label', dot ? `${name}, new reply` : name);
+    menubtn.setAttribute('aria-expanded', String(onScreen()));
     menubtn.querySelector('.nd')?.remove();
-    if (unread) menubtn.appendChild(make('span', { class: 'nd', 'aria-hidden': 'true' }));
+    if (dot) menubtn.appendChild(make('span', { class: 'nd', 'aria-hidden': 'true' }));
 
     const heldHere = chattl.contains(document.activeElement);
     who.hidden = !entry.main;
     chattl.hidden = entry.main;
-    newchat.hidden = editing || thread;
+    // In the header its place is taken by what a thread or a rename needs; at the menu's corner it always has one.
+    newchat.hidden = !wide && (editing || thread);
     renok.hidden = !editing;
     thdots.hidden = editing || !thread || held;
     thdots.setAttribute('data-key', entry.key);
@@ -250,14 +292,16 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
     const list = drawer.querySelector('.dlist');
     const chats = store.listed('chat', query);
     const threads = store.listed('thread', query);
+    // Beside the chat, a thread the list does not hold yet marks the chat it belongs to.
+    const marked = beside() && here.kind === 'thread' && !isUsed(here) ? home(here) : here;
     const print = JSON.stringify([
-      here.key,
+      marked.key,
       query,
       pop?.where === 'row' ? pop.entry.key : null,
       renaming?.where === 'menu' ? renaming.entry.key : null,
       [...chats, ...threads].map((entry) => [entry.key, entry.kind, entry.id, titleFor(entry), whenLabel(entry.at, ctx()), entry.unread]),
     ]);
-    drawMain(drawer.querySelector('.mainrow'), here);
+    drawMain(drawer.querySelector('.mainrow'), marked);
     if (print === printedList) return;
     printedList = print;
 
@@ -274,7 +318,7 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
     const sections = [
       ['Chats', chats, false],
       ['Threads', threads, true],
-    ].flatMap(([name, entries, thread]) => (entries.length === 0 ? [] : [make('h2', { class: 'dg' }, name), make('ul', {}, ...entries.map((entry) => row(entry, here, thread)))]));
+    ].flatMap(([name, entries, thread]) => (entries.length === 0 ? [] : [make('h2', { class: 'dg' }, name), make('ul', {}, ...entries.map((entry) => row(entry, marked, thread)))]));
     if (sections.length === 0 && query !== '') sections.push(make('p', { class: 'none' }, 'Nothing found'));
     list.replaceChildren(...sections);
     list.scrollTop = at;
@@ -390,12 +434,19 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
     }
   };
 
+  /** The list starts afresh each time it comes into view. */
+  const startList = () => {
+    query = '';
+    const words = drawer.querySelector('.search input');
+    if (words !== null) words.value = '';
+    printedList = '';
+    hadRows = false;
+  };
+
   /** Puts the drawer and its scrim on the page, on their way in or under a finger. */
   const unveil = () => {
     turn += 1;
-    query = '';
-    printedList = '';
-    hadRows = false;
+    startList();
     scrim.hidden = false;
     drawer.hidden = false;
     reach(true);
@@ -411,6 +462,97 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
     drawer.hidden = true;
     scrim.hidden = true;
     settle();
+  };
+
+  /** What the styles of a wide window go by, and nothing else does. */
+  const dress = () => {
+    if (wide) root.setAttribute('data-side', tucked ? 'closed' : 'open');
+    else root.removeAttribute('data-side');
+  };
+
+  /**
+   * Follows the window across the limit. The two buttons move between the header and the window's corner, an open drawer
+   * stays as the menu beside the chat, and on the way back the drawer is closed. Beside the chat the buttons and the menu
+   * stand before it in the document, so that Tab goes through them in the order they are seen. A blocked page has no menu
+   * to stand.
+   */
+  const judge = () => {
+    const next = !root.classList.contains('blocked') && roomBeside(wide);
+    if (next === wide) return;
+    wide = next;
+    const held = document.activeElement;
+    const inMenu = drawer.contains(held);
+    const stayed = open;
+    if (wide && open) tucked = false;
+    open = false;
+    turn += 1;
+    if (pop?.where === 'row') {
+      pop = null;
+      popslot.replaceChildren();
+    }
+    if (renaming?.where === 'menu') renaming = null;
+    if (!stayed) startList();
+    keepingPlace(() => {
+      dress();
+      // A list that is moved in the document starts again at its top.
+      const list = drawer.querySelector('.dlist');
+      const at = list?.scrollTop;
+      if (wide) {
+        const pane = byId('pane');
+        for (const node of [menubtn, newchat, drawer]) root.insertBefore(node, pane);
+      } else {
+        header.insertBefore(menubtn, who);
+        header.insertBefore(newchat, thdots);
+        root.insertBefore(drawer, popslot);
+      }
+      if (list) list.scrollTop = at;
+      settle();
+      reach(true);
+      scrim.hidden = true;
+      drawer.hidden = !beside();
+    });
+    // What is moved in the document loses the focus.
+    if (held === menubtn || held === newchat) focus(held);
+    else if (inMenu) focus(wide ? held : menubtn);
+    placePop();
+    if (beside()) opened();
+  };
+
+  /** Hides or shows the menu beside the chat: it slides, and the chat takes or gives up the room. */
+  const turnSide = async () => {
+    const mine = (turn += 1);
+    const pane = byId('pane');
+    const pill = byId('pill');
+    // With reduced motion only the opacity of these frames is played.
+    const away = { transform: 'translateX(-100%)', opacity: reduced() ? 0 : 1 };
+    const here = { transform: 'none', opacity: 1 };
+    // Read before the moves under way are stopped: a button pressed again halfway turns round where things stand.
+    const from = pill.getBoundingClientRect();
+    const cornerWas = newchat.getBoundingClientRect().left;
+    const drawerWas = drawer.hidden ? away : reduced() ? here : stands().drawer;
+    for (const node of [drawer, pane, newchat]) restored(node);
+    tucked = !tucked;
+    keepHidden(tucked);
+    if (tucked && renaming?.where === 'menu') renaming = null;
+    if (!tucked) startList();
+    drawer.hidden = false;
+    reach(!tucked);
+    keepingPlace(() => {
+      dress();
+      draw();
+    });
+    if (!tucked) opened();
+    const to = pill.getBoundingClientRect();
+    const [duration, easing] = tucked ? [200, IN] : [280, OUT];
+    const moved = from.left + from.width / 2 - (to.left + to.width / 2);
+    void animate(pane, [{ transform: `translateX(${moved}px)`, opacity: reduced() ? 0 : 1 }, here], duration, easing);
+    void animate(newchat, [{ transform: `translateX(${cornerWas - newchat.getBoundingClientRect().left}px)` }, { transform: 'none' }], duration, easing);
+    if (Math.abs(from.width - to.width) > 1) void animate(byId('msgs'), [{ opacity: 0 }, { opacity: 1 }], 160, 'linear');
+    await (tucked ? leave(drawer, [drawerWas, away], duration, easing) : animate(drawer, [drawerWas, here], duration, easing));
+    if (mine !== turn) return;
+    drawer.hidden = tucked;
+    restored(drawer);
+    reach(true);
   };
 
   const openMenu = () => {
@@ -604,7 +746,7 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
         listChanged();
         draw();
         // With the keyboard the focus goes to what came back: its row in the menu, or else its title button.
-        const toRow = keyboard && open ? find(drawer, 'open', entry.key) : null;
+        const toRow = keyboard && onScreen() ? find(drawer, 'open', entry.key) : null;
         focus(toRow);
         if (await back) {
           // Back into what was open, unless the reader has gone elsewhere since. A read refused on the way is done again.
@@ -634,7 +776,7 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
     const returns = inside && current() === rest && !here.removed;
     if (returns) show(here);
     draw();
-    if (returns) focus(open ? find(drawer, 'open', here.key) : titleButton(here));
+    if (returns) focus(onScreen() ? find(drawer, 'open', here.key) : titleButton(here));
     notify(DELETE_FAILED);
     // A delete whose reply was lost may have happened.
     reread();
@@ -648,7 +790,7 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
     toast = null;
     draw();
     // Only for the keyboard: by finger or mouse the focus stays where it is.
-    if (keyboard) focus(open ? find(drawer, 'main') : menubtn);
+    if (keyboard) focus(onScreen() ? find(drawer, 'main') : menubtn);
     void mine.undo(keyboard);
   };
 
@@ -657,15 +799,16 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
     setToast(null);
     draw();
     // Only for the keyboard: a tap must not call up the phone keyboard.
-    if (keyboard && held) focus([cameFrom, open ? find(drawer, 'main') : text, menubtn].find(usable));
+    if (keyboard && held) focus([cameFrom, onScreen() ? find(drawer, 'main') : text, menubtn].find(usable));
   };
 
   /** Brings the title, the menu and the toast in line with the store; safe to call after every draw of the chat. */
   function draw() {
+    judge();
     if (renaming !== null && renaming.entry.removed) renaming = null;
     drawTitle();
     // A menu that is closing still shows what was chosen in it.
-    if (open || !drawer.hidden) drawDrawer();
+    if (onScreen() || !drawer.hidden) drawDrawer();
     drawToast();
     syncBack();
     holdPage();
@@ -687,7 +830,9 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
     const same = entry === current();
     // It is there under the scrim at once, so all that moves is the menu.
     const shown = same ? null : (entry.kind === 'thread' ? showThread : show)(entry, { still: true });
-    if (!keyboard) return same ? focus(menubtn) : undefined;
+    // Beside the chat nothing covers the change, so the list of messages fades in.
+    if (!same && beside()) void animate(byId('msgs'), [{ opacity: 0 }, { opacity: 1 }], 160, 'linear');
+    if (!keyboard) return same && !beside() ? focus(menubtn) : undefined;
     focus(text);
     // A chat read for the first time takes no text until it is there.
     await shown;
@@ -696,7 +841,8 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
 
   const act = (target, keyboard) => {
     const { nav, key } = target.dataset;
-    if (nav === 'menu') openMenu();
+    if (nav === 'menu' && wide) void turnSide();
+    else if (nav === 'menu') openMenu();
     else if (nav === 'close') void closeMenu();
     else if (nav === 'back') {
       leaveForAnother();
@@ -773,7 +919,7 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
     swiped = false;
     const origin = event.target instanceof Element ? event.target : null;
     if (event.pointerType === 'mouse' || origin === null) return;
-    const pulls = !open && event.clientX - root.getBoundingClientRect().left <= EDGE_PX && origin.closest(OWN_FINGER) === null && free();
+    const pulls = !wide && !open && event.clientX - root.getBoundingClientRect().left <= EDGE_PX && origin.closest(OWN_FINGER) === null && free();
     if (!pulls && (!open || origin.closest('.drawer, .navscrim') === null || origin.closest('input') !== null)) return;
     swipe = { pulls, x: event.clientX, y: event.clientY, from: 0, by: 0, moving: false, trail: [{ pos: event.clientX, at: event.timeStamp }] };
   });
@@ -850,7 +996,7 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
     if (target !== null) act(target, event.detail === 0);
   });
   root.addEventListener('input', (event) => {
-    if (!open || !(event.target instanceof Element) || event.target.getAttribute('type') !== 'search') return;
+    if (!onScreen() || !(event.target instanceof Element) || event.target.getAttribute('type') !== 'search') return;
     query = event.target.value;
     draw();
   });
@@ -895,6 +1041,12 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
     new globalThis.ResizeObserver(keepInView).observe(drawer);
     new globalThis.ResizeObserver(placePop).observe(root);
   }
+
+  for (const limit of [ROOM_BESIDE, WIDE_ENOUGH]) globalThis.matchMedia?.(limit).addEventListener?.('change', () => draw());
+  // A menu that stayed for the keyboard's sake is judged again once the field is left and the keyboard is gone.
+  root.addEventListener('focusout', () => {
+    if (wide && !fits(ROOM_BESIDE)) window.setTimeout(draw, KEYBOARD_MS);
+  });
 
   return {
     draw,

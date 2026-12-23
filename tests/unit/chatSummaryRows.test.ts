@@ -22,7 +22,7 @@ const open = (rows: unknown[], send?: Reply): Promise<Page> =>
   openPage('index.html', { replies: { '/api/chat/history': [ok({ rows })], ...(send === undefined ? {} : { '/api/chat/send': [send] }) } });
 
 const bubble = (page: Page) => page.find('.ai[data-id="2"]');
-const links = (page: Page) => bubble(page).querySelectorAll('button.open').map((node) => [node.getAttribute('data-action'), node.textContent]);
+const links = (page: Page) => page.byId('msgs').querySelectorAll('[data-action="thread-start"][data-id="2"]').map((node) => [node.getAttribute('data-action'), node.textContent]);
 
 /** Selects `words` of the summary bubble, which offers Quote and Reply over them. */
 async function select(page: Page, words: string): Promise<void> {

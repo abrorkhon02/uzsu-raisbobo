@@ -23,8 +23,8 @@ const ok = (body: unknown = {}): Reply => ({ status: 200, body });
 const VIEW = 300;
 const HEIGHTS: Record<string, number> = { turn: 100, me: 100, ai: 100, mrow: 100, mw: 100, broke: 200, ans: 60, acts: 40, ts: 20 };
 const isList = (node: FakeElement | null): boolean => node?.id === 'msgs';
-/** An answer is higher by the button into a thread while that shows. */
-const buttonOf = (node: FakeElement): number => (node.className.split(' ')[0] === 'ai' && node.querySelector('button.open')?.hidden === false ? 34 : 0);
+/** The row under an answer: with the actions it is one line of 40; the button into a thread alone is 34, and nothing while it is hidden. */
+const buttonOf = (node: FakeElement): number => (node.className === 'foot acts' ? 40 : node.className === 'foot' && node.querySelector('button.open')?.hidden === false ? 34 : 0);
 /** Each open part of a card adds 60 to it. */
 const partsOf = (node: FakeElement): number => (node.className.split(' ')[0] === 'turn' ? node.querySelectorAll('.stw, .whyt, .rows').filter((part) => !part.hidden).length * 60 : 0);
 /** An answer that says so is 400 px high, more than the view. */
@@ -342,13 +342,13 @@ describe('the button into a thread under an answer', () => {
     server.conversations = [THREAD];
     await page.telegram('activated');
 
-    expect([bubble(page, 2).querySelector('button.open')?.hidden, msgs.querySelectorAll('.tline').length]).toEqual([true, 1]);
+    expect([page.find('[data-action="thread-start"][data-id="2"]', msgs).hidden, msgs.querySelectorAll('.tline').length]).toEqual([true, 1]);
     expect(msgs.scrollTop).toBe(50);
   });
 
   it('hands the keyboard to the line of its thread', async () => {
     const { page, server } = await open(OFFERED);
-    page.find('button.open', bubble(page, 2)).focus();
+    page.find('[data-action="thread-start"][data-id="2"]', page.byId('msgs')).focus();
 
     server.conversations = [THREAD];
     await page.telegram('activated');

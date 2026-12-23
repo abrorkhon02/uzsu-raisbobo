@@ -699,10 +699,12 @@ the pages holds for answers too.
   they name a person a ping-granting tool returned in the turn (`LinkPolicy.register`).
   Any other `@` gets a zero-width joiner after it, so Telegram neither links nor notifies.
   A `tg://user?id=` link stays only for an id of the same granted set.
-- A plain email address that Telegram would link is shown in a `<code>` span (kept in one
-  it already sits in); a surrounding formatting tag is closed and reopened around the code
-  span. An email split by a tag or inside a spoiler is made inert instead, and the plain
-  text fallback makes every email inert.
+- A plain email address always stays as written, so it can be copied. Where Telegram would link
+  it, it is shown in a `<code>` span (kept in one it already sits in); a surrounding formatting
+  tag is closed and reopened around the code span. An email split by a tag, inside a spoiler or
+  in plain text has no code span. An address the model copies from an older message in the
+  earlier form (`anna[@]example[.]com`) is written normally again before the answer is stored or
+  shown, and a mail link becomes its label and address.
 - Web chat and answer pages: `filterMarkdownLinks` applies the same rule to Markdown and
   writes every link itself, in one form, `[label](https address)`; the pages show no other
   link. An allowed Markdown link and a bare allowed https address (named by its site, such
@@ -1123,6 +1125,21 @@ third of its height or on a flick, else it goes back; its list keeps its own scr
 the left edge pulls the menu in, but not in a thread, over a sheet, while a recording runs, with text selected or while
 the page is zoomed in. Only the first finger counts. Reduced motion shows the end at once, with a fade of 120 ms.
 
+**The menu beside the chat.** From 872 px of width and 600 px of height the menu stands open beside the chat as a
+column of 312 px, part of the page: no scrim, nothing inert, no swipe, no Escape or Telegram Back, and choosing a
+conversation leaves it open. The menu button hides and shows it and the device remembers a hidden one (`localStorage`
+key `rais.menu`, value `closed`). New chat stands at the menu's right corner, or beside the menu button while the menu
+is hidden. The chat keeps its own column in the room that is left, and sheets, popovers, notices and dropped files stay
+there. A thread the list does not hold yet marks its chat's row. Below the limit the menu is the drawer: a window that
+narrows closes it, an open drawer in a window that widens stays as the menu, and a tablet's keyboard takes nothing away
+while a text field has the focus (`menu.js`, which alone holds the limit and sets `data-side` on the page).
+
+When the menu is shown or hidden, or the window gets another width, the reader keeps their place: the
+end stays the end, otherwise the first message below the header stays where it was. A finger on the
+list or a jump under way is left alone. Beside the chat, Tab goes through Hide menu, New chat, the
+menu, the chat and the composer. An open sheet dims the whole window, and a press on the menu closes
+it. The Quote and Reply pop-up stays inside the chat's part of the window.
+
 **The press.** Every control that reacts to a tap, in the Mini App and on the answer page, shows that it is pressed,
 in its own shape. A round or icon control shrinks to 90 percent, with a round fill behind a bare icon or a slightly
 darker fill. A pill, a button with words or a card that is one button, a message bubble included, shrinks to 97 percent
@@ -1422,6 +1439,13 @@ over: two photos with one caption are two questions, and a Telegram turn may sti
   all pages of a history in one read). A page that is gone or closed to the reader gives
   no `whole` and no `thread`: the row then shows the stored first part alone, or the closed
   line for a summary, and leaves no way to the page.
+- "Continue in a thread" is a button in the accent with the thread icon in front, alike under a cut
+  answer and an answer shown whole. It stands under the bubble, first from the left; the actions of the
+  newest answer follow it on the same line, or below it where the screen is too narrow for both. The
+  toolbar of an older answer opens under it. Under an answer shown whole it gives way to the thread line.
+- On a phone, with the composer's keyboard open, the plus menu opens and closes without taking the
+  focus from the field. A press on a person in a sent message takes the focus off it, so their card
+  never comes with the keyboard.
 - Nothing inside a thread leads into another thread: no "Continue in a thread", no thread
   line under an answer and no "Start thread" in its menu. A thread already under one of
   its answers opens from the menu.
@@ -1517,7 +1541,7 @@ tokens.
 
 **Follow-ups.** An answer page in the `answer` state shows a follow-up composer docked at the bottom, matching the Mini App chat's composer, with the placeholder "Ask a follow-up". Submitting 1 to 4000 trimmed characters stores `{ pageId, text, quote? }` in `sessionStorage` under `rais.followup` and opens `/app` with the Telegram launch hash; the question never goes into a URL or a log. The chat reads and removes that entry on boot, opens the thread of that page and sends it there: into the thread the person has, named by `conversation`, else as the first send of a new one with `new: "thread"` and the page id. A group's reader starts their own thread. When the answer is in one of the reader's own separate chats, or in a thread of one, `POST /api/answers/<page>` names that chat as `conversation`; a new thread is started in it, and Back from the thread leads there. Otherwise a new thread leads back to the main chat. A reader who went to another conversation while the follow-up waited stays there: the thread answers off screen and is marked as new. The server checks the page fresh on every send, replays included: a missing page, a page past 30 days, or a reader who fails the page's access check gets the common 403. When allowed, the model receives the page's question and Markdown as the earlier answer the follow-up continues, and the stored question row stays the user's text only. The follow-up answer's rank is at least the page's required tier. In Telegram the page shows the WebApp back button: the chat marks the answer page it opens in `sessionStorage` under `rais.fromChat`, and the page returns to the chat through history when this visit carries that mark for its own page id, otherwise it replaces the location with `/app` and the launch hash. The footer under an answer reads "Kept until <date>".
 
-**Quoting a full answer.** Words selected in a full answer, on its page or on top of its thread, get the same Quote and Reply pop-up as a bubble. With a mouse it stands above the words. By touch it stands below them, clear of the handles, because Android and iOS put their own menu right above a selection; where there is no room below, it stands above that menu. There is none, over a bubble either, while the page has no composer or the chat is at the daily limit. The answer page does not know the limit: a follow-up it hands over then returns to the chat's composer with its quote. On the answer page Escape closes the pop-up first, then the bar above the field.
+**Quoting a full answer.** Words selected in a full answer, on its page or on top of its thread, get the same Quote and Reply pop-up as a bubble. It is gray in the dark scheme and in the accent in the light one. With a mouse it stands above the words. By touch it stands below them, clear of the handles, because Android and iOS put their own menu right above a selection; where there is no room below, it stands above that menu. There is none, over a bubble either, while the page has no composer or the chat is at the daily limit. The answer page does not know the limit: a follow-up it hands over then returns to the chat's composer with its quote. On the answer page Escape closes the pop-up first, then the bar above the field.
 
 - The quote is cut at 500 characters. The title, the date, Rais's name and the host under a source are no part of it.
 - The answer page hands a quote over as `quote: { start, end }`, its place in the plain text of the answer, never as words. The chat reads the page and takes the words from there; a place that does not fit the text gives no quote. When that read fails the question is not sent: it stays in the thread with Try again, which reads the page again. Its bubble shows the quote as soon as the page can be read, and stands under the skeleton until then.
@@ -2037,6 +2061,10 @@ chat is in.
   logged by class and status only. `stop_reason: "refusal"` gets a fixed line.
 
 ## Voice
+
+A concrete question about working with or in UzSU gets a friendly, plain answer without a joke,
+in private and in groups. Banter and questions that are not fully serious may be joked with; in
+doubt the answer is serious. The rest of this section describes the voice outside such questions.
 
 Funny and sometimes sarcastic: the wise, slightly smug grandpa of UzSU
 Germany, in the same family as the Deadline Goose, the Feedback Toaster and
@@ -3491,8 +3519,8 @@ Rais) can ask for a meeting. Rais's own Google account is the organizer; invitee
 Every write posts a confirm card first (title, time, duration, invitees) and changes Google
 only when the asker presses "Do it". Nobody else can press. After the press the card says what happened; for a
 new meeting it shows the Meet link. A create or update card shows an address the asker typed in full, because the
-asker checks it; a cancel card shows no address to readers who may not see addresses (Disclosure, below). The link rule of the bot (`filterLinks`) makes email addresses inert on the
-card (`anna[@]example[.]com`); the Meet link of a created meeting is the one address kept as written.
+asker checks it; a cancel card shows no address to readers who may not see addresses (Disclosure, below). Email addresses stand on the
+card as written; the Meet link of a created meeting is the one web address kept clickable.
 
 **Open access.** After the event is created the Meet space is set to open access (read the conference code,
 resolve the space, patch `config.accessType` to `OPEN`). If that step fails the meeting stays created and the

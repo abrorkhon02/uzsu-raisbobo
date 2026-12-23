@@ -6,31 +6,32 @@ import './press.js?v=0d2309d2454c';
 import { applyTheme, centered, el, icon } from './common.js?v=4c3843422647';
 import { linkOf, openLink } from './links.js?v=52288b8c5115';
 import { cardsOf, drawNumbered, isSource, mount as mountTree, parseInline, readBlocks, takeSources, textOf } from './markdown.js?v=1dfb22f56072';
-import { keepsVertical, sheetOff, sheetPull } from './sheet.js?v=e489801aa9ee';
-import { sourceLayers, sourceRow } from './sources.js?v=104f4d83e975';
-import { answerText, placeOf, quoteAt, quoteOf, quoting, replyBar, replying, selectionPop } from './quote.js?v=9cb5bb343a9f';
+import { keepsVertical, sheetOff, sheetPull } from './sheet.js?v=7da7c9a7e478';
+import { sourceLayers, sourceRow } from './sources.js?v=ed88ac5e53e9';
+import { answerText, placeOf, quoteAt, quoteOf, quoting, replyBar, replying, selectionPop } from './quote.js?v=47f17b1e8293';
 import { DRAFT_KEY, MAX_MESSAGE_ID, MAX_QUOTE_CHARS, MAX_TEXT_CHARS, MIN_MESSAGE_ID, PAGE_ID, STARTED_KEY, sessionStore, takeFollowUp } from './handoff.js?v=3566f8853dde';
 import { bubbleFiles, fileRecord, goesAlong, HEIC, paintProgress, refusalLine, refusalOf, splitStored, uploadLine } from './files.js?v=54dca3ed000a';
 import { keyedList } from './list.js?v=eb5c6f10bdc3';
-import { appear, CALM_MS, CURVE, farewell, listMotion, rowSlot, wayOut } from './motion.js?v=ac9ad2234f83';
-import { longTexts } from './fold.js?v=c347965eea4a';
-import { attachMenu, trayDrawing } from './attach.js?v=972b5798a99a';
-import { chatCalls, conversationStore } from './conversations.js?v=194013ca0049';
-import { threadViews } from './thread.js?v=94b0935046d5';
-import { answeredPicks, droppedLine, joinPicks, MAX_PICKS, mentionBox, pickBody, pickRow, readPicks, wordsOf as typedWords } from './mention.js?v=d4ea45bcd296';
+import { appear, CALM_MS, CURVE, farewell, listMotion, rowSlot, wayOut } from './motion.js?v=22ceab49f190';
+import { longTexts } from './fold.js?v=33e3d15dc6ad';
+import { readingPlace } from './place.js?v=cd97092d4cff';
+import { attachMenu, trayDrawing } from './attach.js?v=9f6db6a16321';
+import { chatCalls, conversationStore } from './conversations.js?v=8904f232b9a1';
+import { threadViews } from './thread.js?v=aa980f1371d6';
+import { answeredPicks, droppedLine, joinPicks, MAX_PICKS, mentionBox, pickBody, pickRow, readPicks, wordsOf as typedWords } from './mention.js?v=4810dede2677';
 import { announcer, backSteps, pageHold } from './layers.js?v=042c171b2880';
-import { DELETE_FAILED, navigation } from './menu.js?v=c1d7516d9b57';
+import { DELETE_FAILED, navigation } from './menu.js?v=49b0a8aa5c44';
 import { asksElsewhere, byAge, mergeRows, placeUnsent, printed, watchChanges } from './sync.js?v=c33c6c6dbb8f';
-import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=e9b96cde351c';
-import { cardsView } from './cards.js?v=2e0d7fe43946';
+import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=2f619771bebd';
+import { cardsView } from './cards.js?v=eb134e6e646b';
 import { answeredCards, cardsBusy, changeCards, deckSpots, heirsOf, newestOf, nextDecks, pressable, readCards, seenCards, underChange } from './decks.js?v=593a26d7d04f';
 import { chooseStep, fixed, leaveCard, wantStep } from './steps.js?v=e169a2903f80';
-import { nextRun, planOf, QUIET_MS, showsRun, workView } from './work.js?v=d27ccd69eb75';
-import { joinWaiting, keepWaiting, keptWaiting, waitingRow } from './waiting.js?v=6f0a3c5488bb';
+import { nextRun, planOf, QUIET_MS, showsRun, workView } from './work.js?v=ee8a3309320e';
+import { joinWaiting, keepWaiting, keptWaiting, waitingRow } from './waiting.js?v=2bdb1b39392c';
 
 export { DRAFT_KEY, FOLLOWUP_KEY, FROM_CHAT_KEY, MAX_QUOTE_CHARS, STARTED_KEY, markFromChat, takeFollowUp } from './handoff.js?v=3566f8853dde';
 export { icon } from './common.js?v=4c3843422647';
-export { quoteOf } from './quote.js?v=9cb5bb343a9f';
+export { quoteOf } from './quote.js?v=47f17b1e8293';
 
 export const AVATAR_SRC = '/app/assets/rais-avatar.png?v=5aefdc30220a';
 /** The details form, a page of its own, and the start parameter that asks for it. */
@@ -1765,8 +1766,21 @@ function toolbar(row, state, options) {
   );
 }
 
+/** The button into the thread of an answer. */
+const threadWay = (row) =>
+  el('button', { class: row.thread === 'offer' ? 'open offer' : 'open', type: 'button', 'data-action': 'thread-start', 'data-id': String(row.id) }, icon('thread', 18), 'Continue in a thread', icon('chevron', 16, '2.25'));
+
+/**
+ * The row under an answer: the button into its thread first, then the actions of the newest answer. An older answer keeps
+ * the button alone. Both rows are of the class `foot`, so the node stays and the button with it as the actions go. The
+ * menu stands beside the actions, not in them, to be placed by the whole row.
+ */
 function actsBar(row, state, options) {
-  return el('div', { class: 'acts', role: 'toolbar', 'aria-label': 'Message actions' }, ...answerTools(row, state, 'ab', options));
+  const tools = answerTools(row, state, 'ab', options);
+  const attrs = { class: 'acts', role: 'toolbar', 'aria-label': 'Message actions' };
+  if (row.thread === undefined) return el('div', attrs, ...tools);
+  const isMenu = (node) => node.attrs.class === 'moremenu';
+  return el('div', { ...attrs, class: 'foot acts' }, threadWay(row), el('div', { class: 'tools' }, ...tools.filter((node) => !isMenu(node))), ...tools.filter(isMenu));
 }
 
 function jumpButton() {
@@ -1856,9 +1870,6 @@ function answerBubble(row, state, withRow, options) {
   // The tables of a card are laid out as in a thread; those of a bubble scroll sideways.
   const wide = !deck && blocks.some(isTable);
   const children = deck ? blocks.map((node) => (node.attrs.class === 'rais' ? { ...node, children: node.children.map(namedTable) } : node)) : blocks.map(namedTable);
-  if (row.thread !== undefined) {
-    children.push(el('button', { class: row.thread === 'offer' ? 'open quiet' : 'open', type: 'button', 'data-action': 'thread-start', 'data-id': String(row.id) }, 'Continue in a thread', icon('chevron', 16, '2.25')));
-  }
   const line = sourceRow(lineSources(row, taken));
   if (line !== null) children.push(line);
   // A closed summary has no actions, so it is neither selected nor given an empty toolbar.
@@ -1984,9 +1995,13 @@ function messageNodes(state, ctx, options) {
       place(spots.after.get(row.id));
     } else {
       const withRow = acted !== undefined && acted.id === row.id;
-      nodes.push(...(state.plans ?? []).filter((plan) => plan.before === row.id).map(PLAN), answerBubble(row, state, withRow, options), ...chip);
+      const actions = withRow && row.closed !== true ? actsBar(row, state, options) : null;
+      const under = actions ?? (row.thread === undefined ? null : el('div', { class: 'foot' }, threadWay(row)));
+      // The button stands right under the answer, where the line of its thread comes; actions without one follow the cards.
+      const close = row.thread === undefined ? [] : [under];
+      nodes.push(...(state.plans ?? []).filter((plan) => plan.before === row.id).map(PLAN), answerBubble(row, state, withRow, options), ...chip, ...close);
       place(spots.after.get(row.id));
-      if (withRow && row.closed !== true) nodes.push(actsBar(row, state, options));
+      if (actions !== null && row.thread === undefined) nodes.push(actions);
     }
   }
   place(tail);
@@ -2521,11 +2536,15 @@ function boot() {
   };
   /** The More menu's items that take focus, in order. */
   const menuItems = () => [...msgs.querySelectorAll('.moremenu')].filter((menu) => !menu.inert).flatMap((menu) => [...menu.querySelectorAll('button')]).filter((node) => node instanceof globalThis.HTMLElement && !node.hasAttribute('disabled'));
-  /** Notes the menu and the toolbars that a tap opened, before a draw; what this returns lets those that it closed fade. */
+  /**
+   * Notes the menu, the toolbars that a tap opened and the actions beside a thread button, before a draw; what this
+   * returns lets those that it took away fade.
+   */
   const closing = () => {
-    const open = [...msgs.querySelectorAll('.moremenu, .pick.on')].filter((node) => !node.inert).map((node) => {
+    const open = [...msgs.querySelectorAll('.moremenu, .pick.on, .foot>.tools')].filter((node) => !node.inert).map((node) => {
       const host = node.parentElement;
-      return { node, host, go: farewell(node, { reduced, to: node.matches('.pick') ? 'translateY(-4px)' : undefined }) };
+      const to = node.matches('.pick') ? 'translateY(-4px)' : node.matches('.tools') ? 'none' : undefined;
+      return { node, host, go: farewell(node, { reduced, to }) };
     });
     return () => {
       for (const { node, host, go } of open) if (msgs.contains(host) && (!host.contains(node) || (node.matches('.pick') && !node.matches('.on')))) go();
@@ -2627,6 +2646,7 @@ function boot() {
   const plusMenu = attachMenu({
     add,
     attach,
+    field: text,
     reduced,
     opening: () => {
       chat.closeMenu();
@@ -2823,10 +2843,10 @@ function boot() {
     const tag = node.tagName.toLowerCase();
     return tag === 'img' || tag === 'svg' || tag === 'br' || node.classList.contains('pick');
   };
-  /** Shown in one piece: code, a table, the sources, a number, the button into a thread and any link, so its underline never shows ahead of its words. */
+  /** Shown in one piece: code, a table, the sources, a number and any link, so its underline never shows ahead of its words. */
   const isRevealWhole = (node) => {
     const tag = node.tagName.toLowerCase();
-    return tag === 'pre' || tag === 'code' || tag === 'a' || node.classList.contains('cite') || node.classList.contains('tbl') || node.classList.contains('src') || node.classList.contains('open');
+    return tag === 'pre' || tag === 'code' || tag === 'a' || node.classList.contains('cite') || node.classList.contains('tbl') || node.classList.contains('src');
   };
   /** Inline code, a number and a link in the text only fade: a transform does not apply to them. */
   const isInlineWhole = (node) => {
@@ -3054,6 +3074,10 @@ function boot() {
   };
   /** With an answer kept, only the very end counts as the end: the button shows and nothing carries the list on. */
   const nearEnd = (within = keptStart === null ? 80 : 2) => motion.height() - msgs.scrollTop - msgs.clientHeight < within;
+  /** A finger is on the list, and where a jump to a message is still on its way. */
+  let touching = false;
+  let jumpingTo = null;
+  const reading = readingPlace({ list: msgs, covered: HEADER, shift: (node) => motion.shift(node), atEnd: () => nearEnd(4), toEnd, fit: () => folds.fit(), moving: () => touching || jumpingTo !== null || scrollAnim !== 0 || follow !== null });
   let stuck = true;
   /** Brings the arrows, the fade above the composer and the unread mark in line with where the list now stands. */
   const syncEnd = () => {
@@ -3067,6 +3091,7 @@ function boot() {
   /** Hands the list to the reader: the walk, the settle and the reveal end, and the list stays where it is. */
   const yieldToReader = () => {
     keptStart = null;
+    jumpingTo = null;
     if (reveal === null && scrollAnim === 0) return;
     window.cancelAnimationFrame(scrollAnim);
     scrollAnim = 0;
@@ -3107,7 +3132,11 @@ function boot() {
       chat.closePicker();
     },
     clips: (host) => host.classList.contains('ans'),
-    bounds: () => ({ top: HEADER, bottom: composer.getBoundingClientRect().top || globalThis.innerHeight }),
+    // Beside a menu the chat is only a part of the window, and what stands under the menu takes no tap.
+    bounds: () => {
+      const { left, right } = msgs.getBoundingClientRect();
+      return { top: HEADER, bottom: composer.getBoundingClientRect().top || globalThis.innerHeight, left, right: right || globalThis.innerWidth };
+    },
   });
 
   const stopSheetEnter = () => {
@@ -3328,6 +3357,7 @@ function boot() {
   };
   /** Moves the list to where `aim` says, at once with reduced motion; the reader's own input stops it on the way. */
   const glide = (aim, done) => {
+    jumpingTo = null;
     window.cancelAnimationFrame(scrollAnim);
     scrollAnim = 0;
     if (reduced()) {
@@ -3352,6 +3382,7 @@ function boot() {
   };
 
   const scrollToEnd = () => {
+    jumpingTo = null;
     if (endTop() > msgs.scrollTop) {
       glide(endTop, settleScroll);
       return;
@@ -3395,7 +3426,9 @@ function boot() {
     const free = msgs.clientHeight - CLEAR - foot;
     const dest = rect.height > free ? top - CLEAR : top - CLEAR - (free - rect.height) / 2;
     const end = Math.max(0, motion.height() - msgs.clientHeight);
-    msgs.scrollTo({ top: Math.max(0, Math.min(dest, end)), behavior: reduced() ? 'auto' : 'smooth' });
+    const to = Math.max(0, Math.min(dest, end));
+    jumpingTo = reduced() || Math.abs(to - msgs.scrollTop) <= 1 ? null : to;
+    msgs.scrollTo({ top: to, behavior: reduced() ? 'auto' : 'smooth' });
   };
 
   let answerLit = 0;
@@ -3818,6 +3851,7 @@ function boot() {
     fadeStamps();
     syncPicker(was, state);
     selPop.place();
+    reading.note();
     // Not for older messages coming in above, nor for messages that come or go elsewhere while the reader is further up.
     const sameRows = was !== null && was.rows.length === state.rows.length && was.rows.every((row, at) => row.id === state.rows[at].id);
     motion.end({ moves: was?.phase === 'ready' && state.phase === 'ready' && !older && (before.atEnd || !background || sameRows), sent: (anchor === 'end' || before.atEnd) && state.rows.some((row) => row.local === true && animated.has(String(row.id))), from, rise });
@@ -4156,6 +4190,7 @@ function boot() {
   /** `exact` keeps the place left to the pixel; `quiet` leaves the change to the motion of the thread view. */
   const show = (next, { exact = false, quiet = false } = {}) => {
     if (next === entry) return Promise.resolve();
+    jumpingTo = null;
     const fade = !quiet && reduced() && typeof stage.animate === 'function' ? threads.hold() : null;
     leaveConversation({ exact });
     entry = next;
@@ -4232,7 +4267,7 @@ function boot() {
     chat.closePicker();
     chat.closeMenu();
   };
-  menu = navigation({ root, store, avatar: AVATAR_SRC, ctx, reduced, current: () => entry, show: visit, showThread, back, home: threads.home, fresh, notify, free: edgeIsFree, closeSmall, opened: refreshList, reread: refreshList, listChanged: redrawLines, say, holdPage: () => holdPage?.(), syncBack: () => syncBack?.() });
+  menu = navigation({ root, store, avatar: AVATAR_SRC, ctx, reduced, current: () => entry, show: visit, showThread, back, home: threads.home, fresh, notify, free: edgeIsFree, closeSmall, opened: refreshList, reread: refreshList, listChanged: redrawLines, say, holdPage: () => holdPage?.(), syncBack: () => syncBack?.(), keepingPlace: reading.across });
 
   const sourcesLayer = sourceLayers({
     host: root,
@@ -4251,7 +4286,8 @@ function boot() {
     sheet: () => sourcesLayer.stops() ?? (chat.state.sheet === null ? null : [...(layer.querySelector('.sheet')?.querySelectorAll('button, [tabindex="0"]') ?? [])].filter((node) => !node.disabled)),
     menu: () => menu?.stops() ?? null,
     behindBoth: [root.querySelector('.hdr'), stage, composer],
-    behindSheet: ['drawer', 'navpop', 'toastw'].map((id) => document.getElementById(id)),
+    // On a wide window the menu's two buttons stand outside the header.
+    behindSheet: ['drawer', 'navpop', 'toastw', 'menubtn', 'newchat'].map((id) => document.getElementById(id)),
   });
 
   /** A message's More menu closes and gives the focus back to its button. */
@@ -4275,13 +4311,7 @@ function boot() {
     layers: [
       { open: sourcesLayer.isOpen, close: () => sourcesLayer.close() },
       { open: mention.isOpen, close: mention.close },
-      {
-        open: plusMenu.isOpen,
-        close: () => {
-          plusMenu.close();
-          add.focus({ preventScroll: true });
-        },
-      },
+      { open: plusMenu.isOpen, close: () => plusMenu.back() },
       ...(menu === null ? [] : [menu.layers.popover, menu.layers.rename]),
       { open: () => chat.state.sheet !== null, close: () => chat.closeSheet() },
       { open: () => chat.state.menu !== null, close: closeMore },
@@ -4325,6 +4355,8 @@ function boot() {
   root.addEventListener('drop', (event) => {
     if (!carriesFiles(event)) return;
     event.preventDefault();
+    // A menu that stands beside the chat is no part of where files are dropped.
+    if (root.getAttribute('data-side') === 'open' && event.target.closest?.('.pane') == null) return;
     if (threads.isThread(entry)) chat.notify(THREAD_FILES_NOTE);
     else if (takesFiles()) chat.addFiles([...event.dataTransfer.files]);
   });
@@ -4398,6 +4430,8 @@ function boot() {
     // The reader going up ends the reveal. A clamp after a resize also lowers the position, but lands on the end.
     if (top < lastScrollTop - 2 && motion.height() - top - msgs.clientHeight > 2) finishReveal();
     lastScrollTop = top;
+    if (jumpingTo !== null && Math.abs(top - jumpingTo) <= 1) jumpingTo = null;
+    reading.note();
     fadeStamps();
     threads.head();
     if (chat.state.picker !== null && Math.abs(msgs.scrollTop - pickerTop) > 4) chat.closePicker();
@@ -4409,6 +4443,9 @@ function boot() {
   // Reader input that scrolls counts on the event itself, before another frame can move the list.
   msgs.addEventListener('wheel', yieldToReader, { passive: true });
   msgs.addEventListener('pointerdown', yieldToReader);
+  msgs.addEventListener('touchstart', () => (touching = true), { passive: true });
+  for (const type of ['touchend', 'touchcancel']) msgs.addEventListener(type, (event) => (touching = event.touches?.length > 0), { passive: true });
+  globalThis.addEventListener?.('resize', reading.rewrapped);
   msgs.addEventListener('pointerout', (event) => {
     const bubble = spent === null ? null : event.target.closest?.(`.ai[data-id="${spent}"]`);
     if (bubble && !bubble.contains(event.relatedTarget)) unspend();
@@ -4419,16 +4456,18 @@ function boot() {
     if (SCROLL_KEYS.has(event.key) && (event.target === document.body || msgs.contains(event.target))) yieldToReader();
   });
   if (typeof globalThis.ResizeObserver === 'function') {
-    let box = { thread: false, size: '' };
+    let box = { thread: false, size: '', width: 0 };
     new globalThis.ResizeObserver(() => {
       msgs.firstElementChild?.style.removeProperty('margin-top');
       // Into a thread and back only the room under the header changes, and the reader's place stays.
-      const now = { thread: msgs.classList.contains('inthread'), size: `${msgs.clientWidth}x${msgs.clientHeight}` };
+      const now = { thread: msgs.classList.contains('inthread'), size: `${msgs.clientWidth}x${msgs.clientHeight}`, width: msgs.clientWidth };
       const switched = now.thread !== box.thread && now.size === box.size;
+      // What another width moved is the reading place's to put back; only a change of height follows the end here.
+      const widened = box.width !== 0 && now.width !== box.width;
       box = now;
       // A turned phone breaks the text into other lines.
       if (sized.width > 0 && text.clientWidth > 0 && text.clientWidth !== sized.width) autosize({ instant: true });
-      if (stuck && !switched) toEnd();
+      if (stuck && !switched && !widened) toEnd();
       syncLatest();
     }).observe(msgs);
   }
@@ -4545,8 +4584,7 @@ function boot() {
       if (plusMenu.isOpen()) plusMenu.close();
       else plusMenu.open();
     } else if (action === 'attach-photo' || action === 'attach-file' || action === 'attach-camera') {
-      plusMenu.close();
-      add.focus({ preventScroll: true });
+      plusMenu.back();
       pickers[action.slice('attach-'.length)].click();
     } else if (action === 'mic') {
       if (!chat.detailsFirst()) await recorder.start();

@@ -283,7 +283,7 @@ describe('a chat or thread opened again', () => {
 });
 
 describe('a thread nothing was asked in yet, come back to', () => {
-  const fullAnswer = (page: Page) => page.click(page.find('.open', page.find('.ai[data-id="2"]', msgs(page))));
+  const fullAnswer = (page: Page) => page.click(page.find('[data-action="thread-start"][data-id="2"]', msgs(page)));
 
   it('says it was removed once its page is refused', async () => {
     const server = world({ thread: false });

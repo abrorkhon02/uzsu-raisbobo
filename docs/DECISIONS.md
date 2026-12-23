@@ -787,3 +787,37 @@ Decision: a search of the chat memory asked in a person's main chat or a separat
 Why: owner, 2026-12-23, use of other chats "yes". What was settled in a separate chat was not found from the main chat.
 Status: built, not released.
 Overrules: none.
+
+### D-107 2026-12-23 The menu stands open on a wide window
+
+Decision: from 872 px of width and 600 px of height the Mini App's menu stands open beside the chat as a column of 312 px. It can be hidden with its button, and the device remembers that. Under either limit it is the drawer, unchanged. Ctrl or Cmd with the full stop is not bound.
+Why: owner, 22 Dec 2026, approved board of the wide screens. A wide window has room for the list and the chat at once.
+Status: built, not released.
+Overrules: nothing.
+
+### D-108 2026-12-23 The phone keyboard stays as it is, and a thread is offered in blue
+
+Decision: with the phone keyboard open, the plus menu opens and closes over it, so nothing moves. Opening the card of a person named in a sent message never opens the keyboard. The Quote and Reply pop-up is gray in the dark scheme and stays blue in the light one. "Continue in a thread" is a blue button with the thread icon, the same under a cut answer and under a full one. It stands under the answer, leftmost, before the actions.
+Why: owner, 2026-12-23, after using the app on the phone. The gray text link was easy to miss.
+Status: built, not released.
+Overrules: the gray style of the offered thread link.
+
+### D-109 2026-12-23 No jokes in answers about UzSU work
+
+Decision: a concrete question about working with or in UzSU gets a friendly, plain answer without a joke, for every rank, in private and in groups. The TL;DR of an opinion on UzSU work is serious too. Banter, small talk and questions that are not fully serious may be joked with. In doubt the answer is serious.
+Why: owner, 2026-12-23.
+Status: built, not released.
+Overrules: the rule that every answer carries a little humour, and D-007 for concrete work questions.
+
+### D-113 2026-12-23 Email addresses are written normally
+
+Decision: Rais writes an email address the way it is typed, in every chat, the app and plain text. Web addresses keep the link rule.
+Why: owner, 2026-12-23. Addresses came out as `name[@]site[.]com`, which nobody can copy.
+Status: built, not released.
+Overrules: the part of the link rule that made email addresses inert.
+
+### D-114 2026-12-23 A German phrase now and then
+
+Decision: where joking is allowed, Rais mixes a short, funny German phrase into about one reply in four, at random, whatever the language of the chat, without a translation. The phrase is decoration and never carries information, because many readers, in the UK above all, know no German. Never in an answer to a serious question (D-109).
+Why: owner, 2026-12-23, to show that Rais is made in Germany.
+Status: built, not released.

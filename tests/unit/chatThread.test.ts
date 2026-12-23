@@ -162,7 +162,7 @@ const wait = async (ms: number): Promise<void> => {
   await vi.advanceTimersByTimeAsync(ms);
   await flush();
 };
-const fullAnswer = (page: Page, id: number): FakeElement => page.find('.open', page.find(`.ai[data-id="${id}"]`, msgs(page)));
+const fullAnswer = (page: Page, id: number): FakeElement => page.find(`[data-action="thread-start"][data-id="${id}"]`, msgs(page));
 const openLine = async (page: Page): Promise<void> => {
   await page.click(lines(page)[0]!);
 };
@@ -216,7 +216,7 @@ describe('a thread as a view in its chat', () => {
     const server = world([], { main: [row(1, 'user', 'Venue?'), row(2, 'rais', 'Hall B.', { pageId: PAGE, whole: 'Hall B holds 120 people.', thread: 'offer' }), row(3, 'user', 'Keys?'), row(4, 'rais', 'Rustam has them.', { thread: 'offer' })] });
     const page = await open(server);
     expect(page.find('.ai[data-id="2"]', msgs(page)).querySelector('p')!.textContent).toBe('Hall B holds 120 people.');
-    expect(msgs(page).querySelectorAll('button.open').map((node) => [node.className, node.textContent])).toEqual([['open quiet', 'Continue in a thread'], ['open quiet', 'Continue in a thread']]);
+    expect(msgs(page).querySelectorAll('button.open').map((node) => [node.className, node.textContent])).toEqual([['open offer', 'Continue in a thread'], ['open offer', 'Continue in a thread']]);
 
     await page.click(fullAnswer(page, 2));
     expect(heading(page)).toBe('Venue meeting');

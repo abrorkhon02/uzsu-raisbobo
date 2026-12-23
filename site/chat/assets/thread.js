@@ -3,12 +3,12 @@
 // answer and the motion between the two views. chat.js holds the conversations; nothing of an answer is stored.
 
 import { centered, el, icon } from './common.js?v=4c3843422647';
-import { cutTitle } from './conversations.js?v=194013ca0049';
+import { cutTitle } from './conversations.js?v=8904f232b9a1';
 import { byAge } from './sync.js?v=c33c6c6dbb8f';
 import { cards } from './markdown.js?v=1dfb22f56072';
-import { sourceRow } from './sources.js?v=104f4d83e975';
-import { answerText } from './quote.js?v=9cb5bb343a9f';
-import { appear, CALM_MS, CURVE, farewell } from './motion.js?v=ac9ad2234f83';
+import { sourceRow } from './sources.js?v=ed88ac5e53e9';
+import { answerText } from './quote.js?v=47f17b1e8293';
+import { appear, CALM_MS, CURVE, farewell } from './motion.js?v=22ceab49f190';
 
 const IN_MS = 320;
 const OUT_MS = 240;
@@ -99,7 +99,7 @@ export function threadViews({ root, msgs, stage, composer, store, avatar, ctx, b
     const top = msgs.scrollTop;
     stop();
     ghost.classList.add('over');
-    root.appendChild(ghost);
+    stage.parentElement.appendChild(ghost);
     const list = ghost.querySelector('.msgs');
     if (list !== null) list.scrollTop = top;
     return () => {
@@ -126,13 +126,13 @@ export function threadViews({ root, msgs, stage, composer, store, avatar, ctx, b
       fade();
       return done;
     }
-    const width = root.offsetWidth;
+    const width = stage.offsetWidth;
     const under = -UNDER * width;
     const was = run === null ? null : { live: offset(stage), ghost: offset(run.ghost) };
     const ghost = still(header);
     const top = msgs.scrollTop;
     stop();
-    root.appendChild(ghost);
+    stage.parentElement.appendChild(ghost);
     const list = ghost.querySelector('.msgs');
     if (list !== null) list.scrollTop = top;
     const done = swap();
@@ -223,7 +223,7 @@ export function threadViews({ root, msgs, stage, composer, store, avatar, ctx, b
     const swap = () => show(dest, { quiet: true });
     const done = unmoved ? cut(swap) : move(false, swap);
     const line = [...msgs.querySelectorAll('.tline')].find((node) => node.dataset.id === String(left.messageId));
-    const link = [...msgs.querySelectorAll('.ai[data-id]')].find((node) => node.dataset.id === String(left.messageId))?.querySelector('button.open');
+    const link = msgs.querySelector(`[data-action="thread-start"][data-id="${left.messageId}"]`);
     (line ?? link ?? document.getElementById('menubtn'))?.focus({ preventScroll: true });
     if (line !== undefined && !hadLine) {
       line.animate?.(reduced() ? [{ opacity: 0 }, { opacity: 1 }] : [{ opacity: 0, transform: 'translateY(6px)' }, { opacity: 1, transform: 'none' }], { duration: reduced() ? 120 : 220, delay: reduced() ? 0 : 80, easing: CURVE, fill: 'backwards' });
@@ -371,11 +371,11 @@ export function threadViews({ root, msgs, stage, composer, store, avatar, ctx, b
       const thread = row === undefined ? undefined : of(row);
       const count = thread === undefined ? 0 : (thread.messages ?? 0);
       // The line stands in place of an offer to start the thread.
-      const way = bubble.querySelector('button.open');
+      const way = msgs.querySelector(`[data-action="thread-start"][data-id="${bubble.dataset.id}"]`);
       // The keyboard goes from the one to the other.
       const held = way !== null && way === document.activeElement;
       if (way !== null) {
-        if (count > 0 && way.classList.contains('quiet')) way.hidden = true;
+        if (count > 0 && way.classList.contains('offer')) way.hidden = true;
         else if (way.hidden) offers.push(way);
       }
       if (count === 0) continue;

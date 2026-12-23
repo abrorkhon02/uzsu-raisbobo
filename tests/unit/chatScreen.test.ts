@@ -114,7 +114,7 @@ describe('chat screen: history', () => {
     const screen = view(chat.state, CTX);
 
     expect(screen.msgs.className).toBe('msgs');
-    expect(screen.msgs.nodes.map(textIn)).toEqual(['Today 9:12 AM', 'Who approves leave?', 'Your line manager approves it.Continue in a thread', '', 'Thanks']);
+    expect(screen.msgs.nodes.map(textIn)).toEqual(['Today 9:12 AM', 'Who approves leave?', 'Your line manager approves it.', 'Continue in a thread', 'Thanks']);
     const open = withClass(screen.msgs.nodes, 'open');
     expect(open.map((node) => [node.tag, node.attrs?.['data-id']])).toEqual([['button', '2']]);
   });
@@ -389,7 +389,7 @@ describe('chat screen: toolbar', () => {
     expect(menu.map((node) => allElements([node]).filter((item) => item.tag === 'button').map((item) => [textIn(item), item.attrs?.disabled]))).toEqual([
       [['Start thread', undefined], ['Post to chat', undefined], ['Delete', undefined]],
     ]);
-    expect(withClass(view(chat.state, CTX).msgs.nodes, 'acts')[0]?.attrs).toEqual({ class: 'acts', role: 'toolbar', 'aria-label': 'Message actions' });
+    expect(withClass(view(chat.state, CTX).msgs.nodes, 'acts')[0]?.attrs).toEqual({ class: 'foot acts', role: 'toolbar', 'aria-label': 'Message actions' });
 
     await chat.openSheet(2);
     expect(chat.state.menu).toBeNull();

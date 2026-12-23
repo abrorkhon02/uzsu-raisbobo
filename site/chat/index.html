@@ -5,11 +5,11 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex">
 <title>Rais</title>
-<link rel="stylesheet" href="/app/assets/chat.css?v=47a498f5268c">
+<link rel="stylesheet" href="/app/assets/chat.css?v=a6367bd8c343">
 <link rel="stylesheet" href="/app/assets/sources.css?v=910683ba9dac">
-<link rel="stylesheet" href="/app/assets/press.css?v=1b91618fe6ad">
+<link rel="stylesheet" href="/app/assets/press.css?v=56b93389d9e9">
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
-<script type="module" src="/app/assets/chat.js?v=b5a3bd3b3b07"></script>
+<script type="module" src="/app/assets/chat.js?v=fd8c653321e4"></script>
 </head>
 <body>
 <svg class="sprite" width="0" height="0" aria-hidden="true" focusable="false">
@@ -58,6 +58,7 @@
   <symbol id="i-edit" viewBox="0 0 24 24"><path d="M4 20h4L19.5 8.5a2.1 2.1 0 0 0-3-3L5 17z"/><path d="M14.5 7.5l3 3"/></symbol>
 </svg>
 <div class="ui vp" id="root">
+  <div class="pane" id="pane">
   <header class="hdr">
     <button class="ib lg nav-l" id="menubtn" type="button" data-nav="menu" aria-label="Open history" aria-expanded="false"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-menu"/></svg></button>
     <div class="who" id="who"><span class="avw"><img class="av" src="/app/assets/rais-avatar.png?v=5aefdc30220a" width="44" height="44" alt=""></span><span class="nm">Rais</span></div>
@@ -95,6 +96,7 @@
   </form>
   <p class="vh" id="announce" aria-live="polite"></p>
   <div id="layer"></div>
+  </div>
   <div class="scrim navscrim" id="navscrim" data-nav="close" hidden></div>
   <nav class="drawer" id="drawer" aria-label="History" hidden></nav>
   <div class="navpop" id="navpop"></div>
