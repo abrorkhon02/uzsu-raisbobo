@@ -610,7 +610,7 @@ export class Assistant {
     ]);
     // Undefined outside a private conversation, and once the API refused the request it was in.
     let history = built;
-    const lookups: Lookups = { historyCalls: 0, gaveResult: false };
+    const lookups: Lookups = { historyCalls: 0, gaveResult: false, summaryHeld: false };
     const pages = await this.pagesFor(turn);
     const citations = new Citations();
     const groups = new TurnGroups(turn.tools, turn.groupRules, (name) => this.options.tools.whyNotOffered(name, turn.context));
@@ -772,7 +772,7 @@ export class Assistant {
 
       if (response.content.some(isSearchBlock)) {
         searchedInTurn = true;
-        if (response.content.some((block) => block.type === 'web_search_tool_result' && Array.isArray(block.content))) lookups.gaveResult = true;
+        if (response.content.some((block) => block.type === 'web_search_tool_result' && Array.isArray(block.content) && block.content.length > 0)) lookups.gaveResult = true;
         // Search results are untrusted: earlier grants are dropped and no more are given in this turn, and no invite either.
         closePings(turn.context.turn?.pings);
         if (turn.context.turn) turn.context.turn.inviteEligible = false;
@@ -852,11 +852,12 @@ export class Assistant {
       reaction = turn.reactions === true ? marked.reaction : undefined;
       // A posted confirmation card is the whole answer: its own text says what will happen and its done line follows the press.
       // A short one-paragraph note beside it only restates the card and is withheld; text is sent when a tool failed,
-      // the model asks the person something, or the answer carries more than the card (several paragraphs or a long text).
+      // a summary was held back, the model asks the person something, or the answer carries more than the card (several
+      // paragraphs or a long text).
       const cardsPosted = turn.context.turn?.cards?.posted ?? 0;
       if (cardsPosted > 0) {
         const { notDone, rest } = splitNotDone(text);
-        if (rest.length === 0 || restatesCard(rest, failedTools)) {
+        if (rest.length === 0 || (!lookups.summaryHeld && restatesCard(rest, failedTools))) {
           logger.info({ event: 'answer_withheld', cards: cardsPosted, not_done: notDone.length > 0 }, 'the text beside a posted card is withheld');
           return { ...finish(notDone), withheld: true };
         }
@@ -1043,6 +1044,8 @@ export class Assistant {
       }
       if (!(await turn.stillServed())) return null;
       if (call.name === 'summarize_chat' && offers(call.name) && lookups.gaveResult) {
+        lookups.summaryHeld = true;
+        this.options.logger.info({ event: 'summary_held' }, 'a chat summary beside other lookups is not made');
         results[index] = { type: 'tool_result', tool_use_id: call.id, content: SUMMARY_NOT_ALONE };
         continue;
       }
@@ -1058,7 +1061,7 @@ export class Assistant {
       if (outcome.fixedReply !== undefined) return { kind: 'fixed', text: outcome.fixedReply, record: false, ...(outcome.after === undefined ? {} : { after: outcome.after }) };
       if (outcome.file !== undefined) turn.files.push(outcome.file);
       if (outcome.changed !== undefined) changed.push(outcome.changed);
-      if (!outcome.isError && LOOKUP_TOOLS.has(call.name)) lookups.gaveResult = true;
+      if (!outcome.isError && outcome.empty !== true && LOOKUP_TOOLS.has(call.name)) lookups.gaveResult = true;
       if (!outcome.isError) sources.note(call.name, outcome.content, call.input);
       // Only the structured addresses a tool opted in; never anything read from its text.
       if (!outcome.isError) for (const url of outcome.links ?? []) addTurnUrl(turnUrls, url);
@@ -1247,7 +1250,7 @@ export class Assistant {
     const { question, range } = parsed.data;
     const lines = await this.options.memory.history(windowKey(turn.context), range, question);
     noteMeetLinks(turn.context.turn, lines.filter((line) => !line.bot).map((line) => line.text));
-    if (lines.length === 0) return { content: JSON.stringify({ range, answer: 'No stored messages of this chat in that range.' }), isError: false };
+    if (lines.length === 0) return { content: JSON.stringify({ range, answer: 'No stored messages of this chat in that range.' }), isError: false, empty: true };
     const answer = await this.brief.ask(transcript(lines), question, { pool: turn.pool, userId: turn.userId });
     if (answer === null) return fail('The chat history could not be read right now. Answer from what you have.');
     return { content: JSON.stringify({ notice: HISTORY_NOTICE, range, answer }), isError: false };
@@ -1429,14 +1432,15 @@ interface Lookups {
   historyCalls: number;
   /** Whether a lookup gave a result; from then on a summary is not all that was asked. */
   gaveResult: boolean;
+  /** Whether a summary was not made for that reason: the answer says so, beside a card too. */
+  summaryHeld: boolean;
 }
 
 /** The calls of a response with their positions, each summarize_chat moved behind the last lookup. */
 function summariesAfterLookups(calls: readonly Anthropic.ToolUseBlock[]): [number, Anthropic.ToolUseBlock][] {
   const last = calls.findLastIndex((call) => LOOKUP_TOOLS.has(call.name));
-  const waits = ([index, call]: [number, Anthropic.ToolUseBlock]): boolean => call.name === 'summarize_chat' && index < last;
-  const entries = [...calls.entries()];
-  return [...entries.slice(0, last + 1).filter((entry) => !waits(entry)), ...entries.filter(waits), ...entries.slice(last + 1)];
+  const place = ([index, call]: [number, Anthropic.ToolUseBlock]): number => (call.name === 'summarize_chat' && index < last ? last + 0.5 : index);
+  return [...calls.entries()].sort((a, b) => place(a) - place(b));
 }
 
 /** A block of the model's own web search: the search call or its results. */

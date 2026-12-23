@@ -626,7 +626,8 @@ Events worth knowing:
 | `action_interrupted_before_dispatch` | The claim was 5 minutes old when its Linear call was about to start; no Linear call, the action is `interrupted`. |
 | `action_dropped_not_running`, `pending_read_failed` | Right before the Linear call the action was no longer running (recovery interrupted it) or could not be read; no Linear call, no card edit. |
 | `linear_issue_list_capped` | An issue list reached the 500-issue scan limit; the soonest-due issues among those 500 were shown. |
-| `tool_failed` | A tool could not reach Linear; the model got an error result. |
+| `tool_failed` | A tool failed, for example because Linear was out of reach or rejected the request; `tool` names it, `reason` holds Linear's code. The model got an error result. |
+| `summary_held` | A chat summary was not made because the question also needed other lookups; the answer goes on without it. |
 | `usage_record_failed` | A usage row could not be stored. The answer stops with the fixed failure line, and every later question gets that line without a model call until the held rows are written, oldest first. |
 | `left_unknown_chat` | The bot was added to another group or channel and left it. |
 | `sweep` | One sweep expired cards, interrupted stranded actions or deleted old actions; carries the `expired`, `interrupted` and `purged` counts. |

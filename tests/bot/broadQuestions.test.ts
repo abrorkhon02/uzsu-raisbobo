@@ -73,6 +73,27 @@ describe('a chat summary beside other lookups', () => {
     expect(lastSent(h)).toBe(ANSWER);
   });
 
+  it('gives each of two summaries before another lookup its own result', async () => {
+    const h = await leader();
+
+    await ask(h, tools(SUMMARY, { name: 'summarize_chat', input: { chat: 'UK Infocom' } }, TASKS), text(ANSWER));
+
+    expect(results(h, 1).slice(0, 2)).toEqual([NOTICE, NOTICE]);
+    expect(h.model.toolResults(1).map((result) => result.tool_use_id)).toEqual(
+      (h.model.requests[1]!.messages.at(-2)!.content as Anthropic.ToolUseBlockParam[]).map((block) => block.id),
+    );
+  });
+
+  it('is offered in one line that also stands beside a card', async () => {
+    const h = await leader();
+    const line = 'The card is ready. Ask me for a summary of DE Infocom on its own.';
+
+    await ask(h, tools(TASKS), tools({ name: 'create_issue', input: { team: 'OPS', title: 'Order badges' } }, SUMMARY), text(line));
+
+    expect(results(h, 2)[1]).toBe(NOTICE);
+    expect(lastSent(h)).toBe(line);
+  });
+
   it('is not made after an earlier round found something', async () => {
     const h = await leader();
 
@@ -135,7 +156,7 @@ describe('a chat summary beside other lookups', () => {
 
   it('is not made for a member either', async () => {
     const h = await leader();
-    h.model.script(tools({ name: 'search_chat_memory', input: { query: 'poster' } }, SUMMARY), text('The poster is late.'));
+    h.model.script(tools({ name: 'list_reminders', input: {} }, SUMMARY), text('The poster is late.'));
 
     await h.send(privateText(TG.member, QUESTION));
 
@@ -155,6 +176,19 @@ describe('a chat summary beside other lookups', () => {
 
 describe('a chat summary that is all that was asked', () => {
   const MADE = 'Summary of the chat:\n\nThe poster is late.';
+
+  it.each([
+    ['ask_chat_history', { question: 'What happened in DE Infocom?', range: 'recent' }],
+    ['search_chat_memory', { query: 'zeppelin' }],
+  ])('ends the turn after %s found no message', async (name, input) => {
+    const h = await leader();
+
+    await ask(h, tool(name, input), tools(SUMMARY), text('The poster is late.'));
+
+    expect(h.model.toolResults(1)[0]!.is_error).toBeUndefined();
+    expect(summariesMade(h)).toBe(1);
+    expect(lastSent(h)).toBe(MADE);
+  });
 
   it('ends the turn after a round that only loaded tools', async () => {
     const h = await leader();
@@ -223,6 +257,7 @@ describe('a request Linear does not answer', () => {
     [401, 'UNAUTHORIZED'],
     [403, 'UNAUTHORIZED'],
     [429, 'RATE_LIMITED'],
+    [408, 'HTTP_408'],
     [503, 'HTTP_503'],
   ])('still says that Linear could not be reached on HTTP %i', async (status, code) => {
     expect(await failedWith(status, {})).toEqual({ told: UNREACHED, line: { err: { name: 'LinearError', code }, tool: 'get_issue', msg: 'tool_failed' } });
