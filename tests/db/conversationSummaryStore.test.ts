@@ -77,15 +77,14 @@ describe('the running summary in the database', () => {
     expect(await store.historyStart(AMINA, null)).toEqual({ messageId: 3, date: day(3) });
   });
 
-  it('lets a purge of 5,000 messages of one chat finish within a second', async () => {
+  it('is forgotten once by a purge of 5,000 messages it covers, not once for each of them', async () => {
     await summarised(null);
     await prisma.$executeRaw`
       INSERT INTO "chat_messages" ("chat_id", "message_id", "sender_id", "sender_name", "sent_at", "text")
       SELECT ${AMINA}, 100 + n, ${AMINA}, 'Amina', ${day(1)}::timestamptz, 'row ' || n FROM generate_series(1, 5000) n`;
-    const startedAt = performance.now();
     expect(await store.purgeChatMessages(day(2))).toBe(5001);
-    expect(performance.now() - startedAt).toBeLessThan(1000);
-    expect(await summary()).toBeNull();
+    // The claim that wrote the summary was the first, forgetting it is the second change and this claim the third.
+    expect(await store.claimSummary(AMINA, null, claimAt(NOW))).toMatchObject({ epoch: 3, summary: null });
   });
 
   it('goes for good with its conversation', async () => {
@@ -130,9 +129,9 @@ describe('the running summary in the database', () => {
         await summarised(null);
         await put(null, 11, day(1));
         await put(null, 12, day(1), { replyTo: 11 });
-        await store.recordChatMessage({ chatId: AMINA, conversationId: null, threadId: null, messageId: 13, senderId: AMINA, senderName: 'Amina', chatTitle: null, date: day(1), text: 'row 13', replyQuote: { messageId: 12, text: 'row 12', rank: 'member' } });
+        await store.recordChatMessage({ chatId: AMINA, conversationId: null, threadId: null, messageId: 13, senderId: AMINA, senderName: 'Amina', chatTitle: null, date: day(1), text: 'row 13', reply: { messageId: 12, quote: 'row 12' }, quoteRank: 'member' });
         const gone = await Promise.all([store.removeChatMessage(AMINA, null, 11, NOW), new PrismaStore(other).removeChatMessage(AMINA, null, 13, NOW)]);
-        expect(gone).toEqual([[11, 12], [13]]);
+        expect(gone.map((ids) => ids?.sort((a, b) => a - b))).toEqual([[11, 12], [13]]);
       }
     } finally {
       await other.$disconnect();
@@ -199,7 +198,7 @@ describe('the running summary in the database', () => {
     ['without a page is not bound', false, {}, {}],
     ['drawn from a page of a group is bound', true, {}, { originChatId: GROUP }],
     ['whose page is gone is bound', true, {}, { pageId: 'gone'.padEnd(22, 'x') }],
-    ['on a page of a summary is bound', true, { kind: 'summary' }, { pageId: OWN_PAGE }],
+    ['on a page of a summary is bound', true, { kind: 'summary', sourceChatIds: [GROUP] }, { pageId: OWN_PAGE }],
     ['on a page drawn from a page of a group is bound', true, { originChatId: GROUP }, { pageId: OWN_PAGE }],
     ['on a page of a group is bound', true, { chatId: GROUP }, { pageId: OWN_PAGE }],
     ['on a page that read a file of a group is bound', true, { sourceChatIds: [GROUP] }, { pageId: OWN_PAGE }],

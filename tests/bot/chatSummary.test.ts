@@ -43,7 +43,7 @@ const texts = (request: Request): string[] => request.messages.flatMap(({ conten
 /** The answering requests: everything but the calls that write a summary or a brief. */
 const answering = (h: Harness): Request[] => h.model.requests.filter((request) => typeof request.system !== 'string');
 const hasBrief = (request: Request): boolean => texts(request).some((part) => part.startsWith(BRIEF_BLOCK));
-const say = async (h: Harness, words: string, later = 1, who: typeof TG.amina | typeof TG.member = TG.amina): Promise<void> => {
+const say = async (h: Harness, words: string, later = 1, who: typeof TG.amina = TG.amina): Promise<void> => {
   await h.send(privateText(who, words));
   minutes(h, later);
 };
@@ -59,7 +59,7 @@ function heldStep(): { step: () => Promise<Anthropic.Message>; begun: Promise<vo
 
 type Answer = Partial<ChatAnswerOf> & { text: string };
 /** Twenty rows of 1,000 tokens in the chat of `who`, `answers` among them, an hour ago: the next question keeps 5 to 19 and 0 to 4 leave. */
-async function quietChat(answers: Record<number, Answer> = {}, options: Parameters<typeof createHarness>[0] = {}, own?: Harness, who: typeof TG.amina | typeof TG.member = TG.amina): Promise<Harness> {
+async function quietChat(answers: Record<number, Answer> = {}, options: Parameters<typeof createHarness>[0] = {}, own?: Harness, who: typeof TG.amina = TG.amina): Promise<Harness> {
   const h = own ?? (await createHarness({ register, ...options }));
   h.tg.setStatus(MEMBERS, who.id, 'member');
   for (let index = 0; index < 20; index += 1) {
@@ -395,7 +395,9 @@ describe('the running summary of a private conversation', () => {
     h.model.script(summary.step, brief.step, text('One.'));
     const asked = h.send(privateText(TG.amina, 'What did we settle?'));
     await summary.begun;
-    await vi.advanceTimersByTimeAsync(7999);
+    await vi.advanceTimersByTimeAsync(3000);
+    await brief.begun;
+    await vi.advanceTimersByTimeAsync(4999);
     expect(h.model.requests).toHaveLength(2);
     await vi.advanceTimersByTimeAsync(1);
     await asked;

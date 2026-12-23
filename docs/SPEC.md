@@ -838,14 +838,21 @@ it. The opening line and every block of the person end with a line break, so tha
   conversation without a start begins 30 days back. The row goes with its conversation. That of the main chat goes with the daily purge, once it is
   older than 180 days or no message of the main chat is left. When the start cannot be read, the turn has no history and sends the
   newest 100 messages as one block instead.
-- What left it is kept as a running summary (`conversation_memory`, `ChatMemory.fillSummary`), which stands ahead of the
+- What left it is kept as a running summary (`conversation_memory`, `src/memory/conversationSummary.ts`), which stands ahead of the
   opening line, labelled as an incomplete earlier part and data without force, and so in the cached part. It is written
   when it does not reach the start of the history, from the summary so far and the messages after it, by `claude-haiku-5-5`
-  with at most 1,500 output tokens, 100,000 characters or 1,000 rows a step. The question waits 8 seconds for it beside the other lookups; a
-  step that takes longer, up to 25 seconds, is stored for the next question. A failed step is tried again by the next question. Until the
-  summary reaches the start, the brief is written for the messages it leaves out, in what is left of the 8 seconds; with neither,
-  one line tells the model that earlier messages are not shown. The call passes the same budget check and usage records as the
-  brief and is not made for a person at the hourly limit.
+  asked for at most 350 words, one fact a line, the newest and the decided ones first, with at most 1,500 output tokens and
+  160,000 characters or 1,000 rows a step, more than one ordinary move leaves out. A text cut off at the token limit is used up to its last
+  whole line or sentence.
+- The question waits at most 8 seconds for the step and the brief together, beside the other lookups. The brief, of the messages the
+  stored summary leaves out, starts when the step has taken 3 seconds, or at once when it failed before that or ended short of the start.
+  Whichever is ready first ends the wait: a finished summary that reaches the start goes out without the brief, and a brief that is ready
+  before the step goes out with the summary stored so far, if there is one. The step then goes on, up to 25 seconds, and is stored
+  for the next question. With neither, one line tells the model that earlier messages are not shown. Without a new summary the stored
+  one is read again before it is used, so one forgotten meanwhile does not go out.
+- A step that failed, was refused, came back empty or was cut off before its first whole line or sentence is not tried again for this
+  conversation for 10 minutes, held in the process; the brief stands in. Both calls pass the budget check and are recorded as usage, a
+  brief nobody waited for included, and neither is made for a person at the hourly limit.
 - One call writes the summary of a conversation at a time: it holds a claim, which ends by itself after 60 seconds. A thread has none, nor has a group.
 - The summary carries the highest rank of its rows and the rank of the reader it was written for. A reader below the first does not get
   it, and for one above the second it would be missing rows: for both it is thrown away and made again from the rows they may
