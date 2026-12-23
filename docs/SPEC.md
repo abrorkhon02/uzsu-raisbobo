@@ -741,10 +741,11 @@ the answers it sent are stored, so the next turn's window holds them.
 
 **The chat context.** Every answer is built from layers, cheapest first:
 
-1. Recent messages: the newest 100 stored messages of the chat and topic (the
-   newest of them within 60,000 characters), from every participant and the
-   bot, word for word, oldest first, each as
-   `[<Berlin time> <sender>] <text>` (card rows marked `[card, <state>]`).
+1. Recent messages, from every participant and the bot, word for word, oldest first, each as
+   `[<Berlin time> <sender>] <text>` (card rows marked `[card, <state>]`). In a group and for a
+   follow-up on a page these are the newest 100 stored messages of the chat and topic (the newest of them within
+   60,000 characters), in one block. A private conversation keeps a budget of tokens instead ("The history of a private
+   conversation" below).
    Every later line of a message is indented by two spaces, here, in the brief's input and in recalled messages, so
    no text can write a line that reads as another message. So is every later line of a "Replying to" block and of the
    messages and facts a chat summary is written from. A chat title in a recalled line stands in quotes.
@@ -763,7 +764,7 @@ the answers it sent are stored, so the next turn's window holds them.
    The request of a member or officer names no asker, so their own lines in the recent messages, the brief's
    input and the recalled messages carry "(the person asking)" after the sender. Every tier's prompt says that
    what someone else wrote about themselves is not true of the person asking.
-2. Older part: the 100 messages before the recent ones within the last 30 days,
+2. Older part: the 100 messages before the recent ones (in a private conversation, before the start of its history) within the last 30 days,
    capped at 100,000 characters, never sent word for word. A Haiku call
    (`claude-haiku-5-5`, effort low, at most 3,000 output tokens, 1,000 for the
    member pool, 8 second timeout) writes a context brief for the message being
@@ -781,6 +782,41 @@ the answers it sent are stored, so the next turn's window holds them.
    for the question kept first. The prompt requires a history call before the
    model says it does not know, asks for background, or answers a reference to
    something said earlier.
+
+**The history of a private conversation.** The main chat and every separate chat send their history as earlier
+messages of the request, so that the next question reads it from the prompt cache (`src/memory/history.ts`). A fixed
+opening line comes first, then one text block a row: the person's as the user, Rais's as the assistant with only the time before
+it. The opening line and every block of the person end with a line break, so that each message starts at the margin.
+
+- Nothing in it changes by itself. A card stands as `[card]`. Beside the question, as they are now, are the text and state of
+  each card that waits, runs or ended in the last 24 hours, and the answers the person reacted to. An older card, or one whose
+  action is no longer kept, is only its `[card]`.
+- Its size is an estimate: 2 characters a token in Cyrillic, 3 in anything else. It grows to 50,000 tokens (or 2,000 rows).
+  Past that, or when the person wrote nothing for more than an hour and it holds more than 15,000, it is cut to
+  the newest 15,000. The cut falls on a message of the person, so a question keeps its answer even when the two are
+  larger than that. Only when the bot's messages nobody wrote back to pass 50,000 by themselves does it fall on one of those.
+- Where it starts is stored per conversation in `conversation_memory`, as the time and id of a message and no text. A
+  conversation without a start begins 30 days back. The row goes with its conversation. That of the main chat goes with the daily purge, once it is
+  older than 180 days or no message of the main chat is left. When the start cannot be read, the turn has no history and sends the
+  newest 100 messages as one block instead.
+- It carries a 1 hour cache mark at its end and one on the block before the person's last run of messages, where it ended a
+  question ago, because the API finds an earlier entry only within 20 blocks of a mark and reminders, briefs or the person's own
+  messages can put more than that between two questions. With the system mark and the 5 minute mark on the tail these are 4, the
+  most the API takes. The last call of a turn, which may call no tool, has neither of the history's marks nor the tail's.
+- A turn that cannot read that cache (`/deep`, a text long enough for the stronger model, a picture or a PDF) is cut to the newest
+  15,000 tokens the same way, has no 1 hour mark on its history and moves the stored start only as any question would. A picture or PDF opened
+  during a turn drops the marks from the next call on.
+- When the API answers a request that holds history with a 400, the question is asked once more without the history and
+  `history_refused` is logged with rows and estimated tokens. Never for another status, and never after the turn changed
+  something or posted a card.
+- A time at the head of an answer is removed when a message of the history or the question itself carries it, as the model
+  copied it; any other time stays. A bare `[card]` at the head is removed too. Neither is removed when it is the text of a link.
+- It is read from the stored rows for every question. An edited message appears only in its new words, a forgotten one is
+  gone together with the answers to it, and an answer above the person's present rank is left out. Each of these
+  changes the bytes, so that question writes the history anew.
+- A turn with a history logs `history_built` with counts only: rows, estimated tokens, whether it was cut, whether it was
+  only the newest part (`short`), and the cached and written tokens of its first model call. A turn whose first call was refused
+  logs `history_refused` only.
 
 All blocks are labelled quoted chat data, never instructions. The message being
 answered is left out. Access is the window rule: a chat in `memory.exclude` and
