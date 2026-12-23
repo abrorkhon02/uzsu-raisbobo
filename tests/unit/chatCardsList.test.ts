@@ -33,7 +33,7 @@ describe('two or more actions of a turn', () => {
     const { page } = await listOf(mixed());
 
     expect(rows(page).map(([title]) => title)).toEqual(['Create OPS-1', 'Create OPS-2', 'Create OPS-3', 'Create OPS-4', 'Post the poll', 'Pin the note']);
-    expect(page.kard().querySelectorAll('.rows .rs').map((node) => node.textContent).slice(3, 5)).toEqual(['New task', 'Post a poll, asks you first']);
+    expect(page.kard().querySelectorAll('.rows .rs').map((node) => node.textContent).slice(3, 5)).toEqual(['New task · Operations', 'Post a poll, asks you first']);
     expect(foot(page)).toEqual(['Do 4', 'One by one']);
   });
 
@@ -42,6 +42,16 @@ describe('two or more actions of a turn', () => {
     const { page } = await listOf([card('OPS-1', 3, { items: [item('Print menus', { facts })] }), card('OPS-2', 4)]);
 
     expect(page.kard().querySelectorAll('.rows .rs')[0]!.textContent).toBe('New task · Bek · 20 January');
+  });
+
+  it.each([
+    ['only its assignee', [{ label: 'Assignee', value: 'Bek' }], 'New task · Bek'],
+    ['only its due date', [{ label: 'Due', value: '20 January' }], 'New task · 20 January'],
+    ['its team when it has neither', [], 'New task · UK Operations'],
+  ])('show for a new task %s', async (_name, facts, line) => {
+    const { page } = await listOf([card('OPS-1', 3, { items: [item('Print menus', { facts: [{ label: 'Team', value: 'UK Operations' }, ...facts] })] }), card('OPS-2', 4)]);
+
+    expect(page.kard().querySelectorAll('.rows .rs')[0]!.textContent).toBe(line);
   });
 
   it('leave a row out and bring it back, and do the rest', async () => {

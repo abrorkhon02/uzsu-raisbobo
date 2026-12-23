@@ -30,8 +30,12 @@ export function readParts(card) {
 }
 
 export const shortOf = (part) => part.what.replace(/ in (Linear|Google Calendar)$/, '');
-/** The small line of a row: what, who and when. */
-export const metaOf = (part) => [shortOf(part), ...['Assignee', 'Due', 'When'].map((label) => part.facts.find((fact) => fact.label === label)?.value ?? '')].filter(Boolean).join(' · ');
+/** The small line of a row: what, who and when. A new task with neither names its team. */
+export const metaOf = (part) => {
+  const said = (labels) => labels.map((label) => part.facts.find((fact) => fact.label === label)?.value ?? '').filter(Boolean);
+  const facts = said(['Assignee', 'Due', 'When']);
+  return [shortOf(part), ...(facts.length === 0 && part.what.startsWith('New task') ? said(['Team']) : facts)].filter(Boolean).join(' · ');
+};
 export const yesOf = (kind) => TAKES[kind];
 export const uncut = (kind, part) => SENT.has(kind) || part.what.startsWith('Comment');
 export const iconOf = (kind, part) => {

@@ -2,7 +2,7 @@
 // pressed itself, and the card that shows them: one action as one card, more as one list, and both one by one. The first
 // part is pure; `cardsView` builds and patches the nodes, every word of them set as text.
 import { kit, rehome } from './draw.js?v=cca0ce295f0b';
-import { iconOf, itemNodes, measure, metaOf, readParts, shortOf, yesOf } from './items.js?v=6bda3550fe56';
+import { iconOf, itemNodes, measure, metaOf, readParts, shortOf, yesOf } from './items.js?v=32f1b645ee97';
 import { linkAttributes, webAddress } from './links.js?v=52288b8c5115';
 import { allOut, cardOf, changeText, entriesOf, goes, going, isOut, keepOut, leftOut, nextAt, stepped, toDecide, unsent } from './steps.js?v=bcee429bde7a';
 
@@ -312,7 +312,7 @@ export function cardsView({ doc, reduced, say, inPlace, moved, act }) {
     let record = records.get(key);
     if (record !== undefined) return record;
     const card = make('div', { class: 'kard ask', tabindex: '-1' });
-    record = { key, node: make('div', { class: 'turn deckrow' }, card), card, deck: null, view: null, shown: null, at: 0, entry: null, order: [], listOpen: false, why: new Set(), full: new Set(), opened: null, rows: new Map(), drafts: new Map(), sig: '', frame: null, slides: [], moving: 0, settling: null, states: new Map(), unskipped: new Set(), run: null };
+    record = { key, node: make('div', { class: 'turn deckrow' }, card), card, deck: null, view: null, shown: null, at: 0, entry: null, order: [], listOpen: false, why: new Set(), full: new Set(), opened: null, rows: new Map(), drafts: new Map(), sig: '', frame: null, slides: [], moving: 0, settling: null, marking: false, states: new Map(), unskipped: new Set(), run: null };
     card.addEventListener('click', (event) => click(record, event));
     card.addEventListener('submit', (event) => submit(record, event));
     card.addEventListener('input', (event) => typed(record, event));
@@ -373,16 +373,20 @@ export function cardsView({ doc, reduced, say, inPlace, moved, act }) {
 
   // The carousel
 
+  const busyOf = (item) => item.pending !== undefined || item.state === 'running';
+  /** The press a card is under, also between two checks of one at work. */
+  const pressOf = (item) => item.pending ?? (item.state === 'running' ? item.ask : undefined);
   const answer = (record, entry) => {
     const { card: item, key } = entry;
-    const busy = item.pending !== undefined || item.state === 'running';
+    const busy = busyOf(item);
+    const skipping = pressOf(item) === 'skip';
     if (item.state === 'waiting' || item.state === 'running' || item.state === 'left') {
       if (item.state === 'left' && !stepped(item)) return [stood(item, 'Left out', '', button('no bring', `bring-${key}`, {}, doc.createTextNode('Bring back')))];
       const chosen = (name) => (goes(entry) || isOut(entry) ? { 'aria-pressed': String(name === (goes(entry) ? 'yes' : 'no')) } : {});
       const danger = yesOf(item.kind);
       const tick = (name) => (chosen(name)['aria-pressed'] === 'true' ? [svg('done', '16', '2.4', 'tick')] : []);
-      const yes = off(button(`yes${danger === undefined ? '' : ' danger'}`, `yes-${key}`, { ...chosen('yes'), ...(item.pending !== 'skip' && busy ? { 'aria-busy': 'true' } : {}) }, ...tick('yes'), doc.createTextNode(danger ?? 'Do it')), busy);
-      const no = off(button('no', `no-${key}`, { ...chosen('no'), ...(item.pending === 'skip' ? { 'aria-busy': 'true' } : {}) }, ...tick('no'), doc.createTextNode('Skip')), busy);
+      const yes = off(button(`yes${danger === undefined ? '' : ' danger'}`, `yes-${key}`, { ...chosen('yes'), ...(!skipping && busy ? { 'aria-busy': 'true' } : {}) }, ...tick('yes'), doc.createTextNode(danger ?? 'Do it')), busy);
+      const no = off(button('no', `no-${key}`, { ...chosen('no'), ...(skipping ? { 'aria-busy': 'true' } : {}) }, ...tick('no'), doc.createTextNode('Skip')), busy);
       const told = item.notSkipped === true ? [words('p', { class: 'unskipped' }, `${NOT_SKIPPED}. ${SENTENCES.again[1]}.`)] : [];
       return [...told, field(key, busy), make('div', { class: 'btns' }, yes, no), ...(stepped(item) ? [button('yes sendmarks', `marks-${key}`, {})] : [])];
     }
@@ -397,7 +401,9 @@ export function cardsView({ doc, reduced, say, inPlace, moved, act }) {
     make('div', { class: `outcome ${state}` }, make('span', { class: 'tile' }, svg(mark, '20')), make('span', {}, words('b', {}, word), ...(small === '' ? [] : [words('small', {}, small)])));
   const stood = (item, word, small, control) => make('div', { class: 'stood' }, outcome(item.state === 'left' ? 'skipped' : 'failed', markOf(item.state), word, small), control);
 
-  const answerSig = (entry) => `${entry.card.state} ${entry.card.pending ?? ''} ${entry.card.again === true} ${entry.card.asked === true} ${entry.card.notSkipped === true} ${isOut(entry)} ${goes(entry)}`;
+  /** What an answer block shows. A card sent and a card at work look the same, and so do two checks of one at work. */
+  const phaseOf = (item) => (busyOf(item) && (item.state === 'waiting' || item.state === 'running') ? `busy ${pressOf(item) === 'skip'}` : `${item.state} ${item.pending ?? ''}`);
+  const answerSig = (entry) => `${phaseOf(entry.card)} ${entry.card.again === true} ${entry.card.asked === true} ${entry.card.notSkipped === true} ${isOut(entry)} ${goes(entry)}`;
 
   /** Builds the cards one by one once for their set; a change of one redraws its own answer block only. */
   const carousel = (record, fresh) => {
@@ -468,7 +474,9 @@ export function cardsView({ doc, reduced, say, inPlace, moved, act }) {
     if (yes !== null) yes.disabled = typed || !(pressable(free) || (stepped(item) && item.state === 'left' && item.pending === undefined && free.changing !== true));
     const marks = root.querySelector('.sendmarks');
     if (marks === null) return;
-    marks.hidden = !unsent(item) || held || !pressable(item);
+    // It stands as long as the hold does, so that words typed or deleted never move the field and the buttons over it.
+    marks.hidden = !unsent(item) || record.marking;
+    marks.disabled = held || !pressable(item);
     marks.textContent = `Do ${going(item)}`;
   };
 
@@ -478,6 +486,7 @@ export function cardsView({ doc, reduced, say, inPlace, moved, act }) {
     const changed = to !== record.at;
     record.at = to;
     record.entry = entries[to].key;
+    record.marking = false;
     if (!changed) return place(record);
     record.moving = Date.now() + MOVING_MS;
     moved(() => carousel(record, false));
@@ -696,12 +705,20 @@ export function cardsView({ doc, reduced, say, inPlace, moved, act }) {
     record.told = null;
   };
 
+  /** The button of the marks waits while the step just marked gives way, and comes with the next drawing after that. */
+  const endMarking = (record) => {
+    if (!record.marking) return;
+    record.marking = false;
+    record.sig = '';
+  };
+
   /**
    * Once the card has shown its result, the next one comes; a card that did not go through stays in view, and so does one
    * still to be decided, which the person went to meanwhile.
    */
   const advance = (record, focus) => {
     record.settling = null;
+    endMarking(record);
     if (inTurn(record.shown)) {
       const entries = slideItems(record);
       const entry = entries[record.at];
@@ -807,21 +824,28 @@ export function cardsView({ doc, reduced, say, inPlace, moved, act }) {
   /**
    * Do it or Skip on one step of a list card only marks it. The card is sent once its last step is marked: the skipped
    * ones are left out, and with every one skipped it is a skip. Nothing is sent past a change: while words stand in a
-   * step's field or a change is on its way the marks wait, and are sent by their own button once it is over. That button
+   * step's field or a change is on its way the marks wait, and are sent by their own button once it is over. The button
+   * comes with the step the page goes to, or at once where the page stays, and takes no press until the hold is over. It
    * also sends a card that was left out whole and is taken back, as its other steps may be wanted back as well.
    */
   const mark = (record, entry, choice) => {
     const focus = record.card.contains(doc.activeElement);
     record.moving = Date.now() + SETTLE_MS;
     if (choice === 'out') takeTyped(record, [entry.key])();
+    const taken = entry.card.state === 'left';
+    // A button that stands already stays.
+    record.marking = !taken && !unsent(entry.card);
     act.choose(entry.card.id, entry.step, choice);
     const card = record.deck.items.find((item) => item.id === entry.card.id);
+    const entries = slideItems(record);
+    const next = nextAt(entries, record.at, ({ key }) => hasWords(record.drafts.get(key)));
+    if (allOut(card) || next < 0 || next === record.at) endMarking(record);
     if (allOut(card)) return skip(record, [card.id]);
-    const taken = entry.card.state === 'left';
     if (!unsent(card) || taken || typedOn(record, card.id) || !pressable(card)) {
       say(`${entry.part.title}, ${choice === 'go' ? 'will be done' : 'skipped'}`);
       // The step taken back stays in view, as its card is sent from there.
       if (taken) return undefined;
+      moved(() => draw(record));
       return settle(record, SETTLE_MS, focus);
     }
     return sendMarks(card);

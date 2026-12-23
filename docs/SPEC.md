@@ -1522,10 +1522,10 @@ tokens.
 the rules for the steps of a list are `steps.js`, how one action is drawn is `items.js`).
 
 - One action is one card: a quiet line saying what will happen and where, the title, the text up to four lines with "Show more", the facts with the old value of a change, the field "Change something", then Do it and Skip. An act that cannot be taken back has a red button that names it ("Cancel meeting").
-- Two or more actions, also the steps of one list of Linear changes, are a plain list, with a count above only when they are of different kinds. The x of a row leaves it out and gives it back, a tap opens it in place. "Do all 3" becomes "Do 2" when one is left out, and "Skip all" when none is left. The buttons stay at the end of the view above the composer while a long list scrolls.
+- Two or more actions, also the steps of one list of Linear changes, are a plain list, with a count above only when they are of different kinds. The x of a row leaves it out and gives it back, a tap opens it in place. The row of a new task names its assignee and its due date, or its team when it has neither. "Do all 3" becomes "Do 2" when one is left out, and "Skip all" when none is left. The buttons stay at the end of the view above the composer while a long list scrolls.
 - The field always stands above Do it and Skip. While words stand in it Do it, Do all and One by one take no press. Escape empties it. Sent, the words are a reply to the card, under the title of the step they are for, with a line "Leave out: <title>" for every other step the person left out. Such a step stays left out in the new version where exactly one of its steps has the same `what` and title.
 - Cards with their own yes are rows of the list too. Do all leaves them, and they are asked one at a time after it. A list that holds one card only runs as a whole, with `own` when that card needs its own yes.
-- One by one shows one action at a time. On a list of Linear changes Do it and Skip only mark a step, and the last mark sends the card once, with `without`, or as `skip` when every step was skipped. While words stand in the field of a step, or a change of the card is on its way, nothing is sent: the page goes to the step with the words, and once the hold ends a button "Do 2" sends the marks. The shown action is kept by its id and step, not by its place. When it goes, the next one is shown and takes no press for a moment.
+- One by one shows one action at a time. On a list of Linear changes Do it and Skip only mark a step, and the last mark sends the card once, with `without`, or as `skip` when every step was skipped. While words stand in the field of a step, or a change of the card is on its way, nothing is sent: the page goes to the step with the words, or stays where it is, and with that a button "Do 2" comes at the end of the card. It takes no press while the words stand or the change is on its way, as Do it does, and then sends the marks. Typing and deleting words never changes the height of the card. The button goes when a mark is taken back, the marks are sent or the card is replaced. The shown action is kept by its id and step, not by its place. When it goes, the next one is shown and takes no press for a moment.
 - A card that ends closes to one line that reads what was done ("2 of 3 tasks created in Linear", "Not confirmed in Linear"). With `results` it opens to a list of them, with links; without, it is no button.
 - A card that comes without a title says its state only. It changes a card the page holds and is never shown as a new one. A list with an item that cannot be read gives no choice of steps and runs as a whole.
 - The button that jumps to the end of the chat is hidden while it would lie over a control of a card.
@@ -2233,10 +2233,12 @@ cancelled, expired, interrupted). A new card that corrects a waiting one takes i
 "Already handled.", and its card loses its buttons and reads "Replaced by the card below." The application
 decides, never the model. Both cards must be of the same asker, chat and topic and answer different messages.
 A reply comes first: the message replies to the old card, in the Mini App or in Telegram, and that card still waits. The new card
-takes the place of that card when it writes everything the old one would, whatever the words are. Otherwise it does when
+takes the place of that card when it writes everything the old one would, whatever the words are, but not when the words
+ask for one more and it makes the task of the same title in another team ("also for the UK"). Otherwise it does when
 the message has words of its own, none of them asks for one more or something new, the two cards have a kind of action in
-common (all changes of one task are one kind, a list has the kinds of its steps), and the new one has at least as many
-actions. Steps named in a line "Leave out: <title>" count for neither. Those lines and the title of the changed step
+common (all changes of one task are one kind, a list has the kinds of its steps), the new one has at least as many
+actions, and, when the old one makes nothing new, both act on at least one same task, meeting, person, page, poll or
+message ("OPS-13 to done", said to a card about OPS-12, is a request of its own). Steps named in a line "Leave out: <title>" count for neither. Those lines and the title of the changed step
 before the colon come from the page and are not read as words of the person. Without such a
 reply, or when it does not hold, one of these must hold.
 (a) The new one writes everything the old one would on the same existing issue, meeting, person or page.

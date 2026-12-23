@@ -19,6 +19,7 @@ interface Listed {
 interface Task {
   title: string;
   due_date?: string;
+  team?: string;
 }
 
 const task = (title: string, extra: Partial<Task> = {}): Task => ({ title, ...extra });
@@ -116,6 +117,58 @@ describe('a card made on a reply to a waiting card', () => {
     await asked(s, 'move OPS-12 to the 30th', [{ name: 'set_due_date', input: { identifier: 'OPS-12', due_date: '2026-11-30' } }], replyTo(old));
 
     expect((await cardsOf(s)).map(({ kind, state }) => [kind, state])).toEqual([['create_issue', 'waiting'], ['set_due_date', 'waiting']]);
+  });
+
+  const state = (identifier: string): Call => ({ name: 'set_state', input: { identifier, state: 'done' } });
+  const comment = (identifier: string, words: string): Call => ({ name: 'add_comment', input: { identifier, text: words } });
+  const kinds = async (s: Started): Promise<[string, string][]> => (await cardsOf(s)).map(({ kind, state: at }) => [kind, at]);
+
+  it.each([
+    ['a change', state('OPS-12'), state('OPS-13'), 'set_state'],
+    ['a comment', comment('OPS-12', 'The hall is booked.'), comment('OPS-13', 'The tea is here.'), 'add_comment'],
+  ])('stands beside %s of one task when it is for another task', async (_name, before, after, kind) => {
+    const s = await start();
+    const old = await asked(s, 'OPS-12 please', [before]);
+
+    await asked(s, 'OPS-13 to done', [after], replyTo(old));
+
+    expect(await kinds(s)).toEqual([[kind, 'waiting'], [kind, 'waiting']]);
+  });
+
+  it('takes the place of a change of the same task that sets another part', async () => {
+    const s = await start();
+    const old = await asked(s, 'OPS-12 to done', [state('OPS-12')]);
+
+    await asked(s, 'the 30th is enough', [{ name: 'set_due_date', input: { identifier: 'OPS-12', due_date: '2026-11-30' } }], replyTo(old));
+
+    expect(await kinds(s)).toEqual([['set_state', 'changed'], ['set_due_date', 'waiting']]);
+  });
+
+  it('stands beside it when the words ask for the same task in another team too', async () => {
+    const s = await start();
+    const old = await asked(s, 'menus please', [one('Print menus')]);
+
+    await asked(s, 'also for Germany IT', [{ name: 'create_issue', input: { team: 'IT', title: 'Print menus' } }], replyTo(old));
+
+    expect(await waiting(s)).toEqual([['Print menus'], ['Print menus']]);
+  });
+
+  it('takes its place when it holds the task for both teams', async () => {
+    const s = await start();
+    const old = await asked(s, 'menus please', [one('Print menus')]);
+
+    await asked(s, 'also for Germany IT', [list(task('Print menus'), task('Print menus', { team: 'IT' }))], replyTo(old));
+
+    expect(await waiting(s)).toEqual([['Print menus', 'Print menus']]);
+  });
+
+  it('takes its place when the words only name another team for the task', async () => {
+    const s = await start();
+    const old = await asked(s, 'menus please', [one('Print menus')]);
+
+    await asked(s, 'the new team, Germany IT', [{ name: 'create_issue', input: { team: 'IT', title: 'Print menus' } }], replyTo(old));
+
+    expect(await waiting(s)).toEqual([['Print menus']]);
   });
 
   it('stands beside it when the message only names steps to leave out and another step is missing too', async () => {

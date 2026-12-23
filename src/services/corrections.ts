@@ -225,20 +225,68 @@ function writeOf(step: Step): Write & { once: boolean } {
   return { ...writes[0]!, once: named };
 }
 
-/** Whether `next` writes everything these steps do. */
-function writesAll(next: readonly Step[], steps: readonly Step[]): boolean {
-  const free = next.map(writeOf);
-  return steps.map(writeOf).every((write) => {
+/** Whether `next` writes everything these steps do. With `sameTeam`, a new task of one title in another team is another task. */
+function writesAll(next: readonly Step[], steps: readonly Step[], sameTeam: boolean): boolean {
+  const placed = (step: Step): Write & { once: boolean } => {
+    const write = writeOf(step);
+    return sameTeam && step.kind === 'create_issue' ? { ...write, target: `${write.target}:${step.teamId}` } : write;
+  };
+  const free = next.map(placed);
+  return steps.map(placed).every((write) => {
     const at = free.findIndex((other) => other.target === write.target && write.parts.every((part) => other.parts.includes(part)));
     if (at >= 0 && write.once) free.splice(at, 1);
     return at >= 0;
   });
 }
 
+/** The existing thing a step acts on, whichever part of it the step sets. Null for a step that makes a new thing. */
+function thingOf(step: Step): string | null {
+  switch (step.kind) {
+    case 'set_due_date':
+    case 'set_state':
+    case 'assign':
+    case 'update_issue':
+    case 'add_comment':
+      return `issue:${step.issueId}`;
+    case 'notion_append':
+    case 'notion_update_property':
+      return `page:${step.targetId}`;
+    case 'meeting_update':
+    case 'meeting_cancel':
+      return `meeting:${step.meetingId}`;
+    case 'update_person':
+      return step.personId === null ? null : `person:${step.personId}`;
+    case 'close_poll':
+      return `poll:${step.pollId}`;
+    case 'pin_message':
+    case 'unpin_message':
+      return `message:${step.messageId}`;
+    case 'forget_message':
+      return `message:${step.chatId}:${step.messageId}`;
+    // An invite and a saved fact are made by the press, like a task.
+    case 'linear_invite':
+    case 'save_fact':
+    case 'create_issue':
+    case 'notion_create_page':
+    case 'create_poll':
+    case 'chat_reminder':
+    case 'send_idea':
+    case 'meeting_create':
+      return null;
+  }
+}
+
+/** Whether `steps` act on existing things only and `next` on none of them: then `next` is a request of its own. */
+function onOtherThings(next: readonly Step[], steps: readonly Step[]): boolean {
+  const things = steps.map(thingOf);
+  return !things.includes(null) && !next.some((step) => things.includes(thingOf(step)));
+}
+
 /**
  * Whether `next` is the new version of the card the asker replied to. It is when it writes everything that card would,
- * whatever the words are; else when the words ask for nothing more or new, both hold a kind of action in common and
- * `next` holds no fewer of them. The steps the message leaves out do not count.
+ * whatever the words are, but for words that ask for one more and a task of the same title in another team. Else it is
+ * when the words ask for nothing more or new, both hold a kind of action in common, `next` holds no fewer of them, and
+ * a card that only changes existing things shares one of them with `next`. The steps the message leaves out do not count.
  */
 function newVersion(next: ActionPayload, old: ActionPayload, titles: readonly string[], words: string): boolean {
   const list = old.kind === 'linear_batch';
@@ -249,8 +297,9 @@ function newVersion(next: ActionPayload, old: ActionPayload, titles: readonly st
   const leftOut = [...out].reduce((sum, [title, times]) => sum + Math.min(times, named(title)), 0);
   const steps = stepsOf(next);
   if (kept.length === 0) return false;
-  if (writesAll(steps, kept)) return true;
-  if (own === '' || ADDS.test(own) || ASKS_ANEW.test(own)) return false;
+  const adds = ADDS.test(own);
+  if (writesAll(steps, kept, adds)) return true;
+  if (own === '' || adds || ASKS_ANEW.test(own) || onOtherThings(steps, kept)) return false;
   const families = new Set(kept.map((step) => familyOf(step.kind)));
   return steps.some((step) => families.has(familyOf(step.kind))) && steps.length >= stepsOf(old).length - leftOut;
 }

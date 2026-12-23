@@ -9,7 +9,7 @@ import { maxRequestCostMicroUsd } from '../../src/model/spend';
 import type { SpendPool } from '../../src/store/types';
 import { contextOf } from '../helpers/context';
 import { ask as askWeb, post, signed, startChatServer, type Started } from '../helpers/chatWeb';
-import { message, text, tool, tools, type Step } from '../helpers/fakeModel';
+import { message, text, tool, tools, type Call, type Step } from '../helpers/fakeModel';
 import { createHarness, GROUP_ID, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
 import { BOT_MENTION, documentMessage, groupChat, groupText, photoMessage, privateChat, privateText } from '../helpers/telegram';
 
@@ -115,24 +115,37 @@ describe('a change beside a posted card', () => {
   });
 });
 
-describe('the steps of a turn that a chat summary ends', () => {
+describe('the steps of a turn that asks for a chat summary', () => {
   const NOT_REACHED = { state: 'failed', note: 'Rais did not get to this. The answer goes on without it.' };
+  const stepsOf = async (days: object, calls: { before: Call[]; after: Call[] }, next: Step): Promise<object[]> => {
+    server = await startChatServer({ register: REGISTER, pages: true });
+    await withSummary(server.h);
+    server.h.model.script(tools(...calls.before, { name: 'summarize_chat', input: { chat: 'DE Infocom', ...days } }, ...calls.after), next);
+    const { body } = await askWeb(server.port, signed(server.h, TG.amina.id), 'summarise DE Infocom');
+    return (JSON.parse(body) as { steps: object[] }).steps;
+  };
+
+  it('have it as not reached when a look-up asked for after it found something', async () => {
+    const steps = await stepsOf({}, { before: [], after: [{ name: 'list_teams', input: {} }, { name: 'list_people', input: {} }] }, text('Two teams, and Bek is in both.'));
+
+    expect(steps).toEqual([
+      { id: '1', text: 'Summarize a chat', ...NOT_REACHED },
+      { id: '2', text: 'Look up Linear teams', state: 'done' },
+      { id: '3', text: 'Look up people in Linear', state: 'done' },
+    ]);
+  });
 
   it.each([
     ['done when it was made', {}, text('Bek found a hall.'), { state: 'done' }],
     ['done when the days asked hold no message', { from: '2026-11-05', to: '2026-11-05' }, text('never asked'), { state: 'done' }],
     ['failed when it was not', {}, new Error('boom'), { state: 'failed', note: 'This did not work. The answer goes on without it.' }],
-  ])('have the summary %s, and what came after it as not reached', async (_name, days, made, summary) => {
-    server = await startChatServer({ register: REGISTER, pages: true });
-    await withSummary(server.h);
-    server.h.model.script(tools({ name: 'list_teams', input: {} }, { name: 'summarize_chat', input: { chat: 'DE Infocom', ...days } }, { name: 'list_people', input: {} }), made);
+  ])('have it, when no look-up found anything, as %s, and the task asked for after it as not reached', async (_name, days, made, summary) => {
+    const steps = await stepsOf(days, { before: [{ name: 'search_chat_memory', input: { query: 'zebra' } }], after: [CARD] }, made);
 
-    const { body } = await askWeb(server.port, signed(server.h, TG.amina.id), 'summarise DE Infocom');
-
-    expect((JSON.parse(body) as { steps: object[] }).steps).toEqual([
-      { id: '1', text: 'Look up Linear teams', state: 'done' },
-      { id: '2', text: expect.any(String) as string, ...summary },
-      { id: '3', text: 'Look up people in Linear', ...NOT_REACHED },
+    expect(steps).toEqual([
+      { id: '1', text: 'Search the chat history', state: 'done' },
+      { id: '2', text: 'Summarize a chat', ...summary },
+      { id: '3', text: 'Prepare a Linear task', ...NOT_REACHED },
     ]);
   });
 });

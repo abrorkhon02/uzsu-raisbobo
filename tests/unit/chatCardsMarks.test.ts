@@ -127,16 +127,19 @@ describe('a list card with every step marked', () => {
     await settled();
 
     await step(page, 'Do it');
-    const holding = [page.title(), seen(page), page.calls()];
-    await page.type(page.shown().querySelector('input')!, '');
-    const free = seen(page);
+    const holding = [page.title(), seen(page), live(page)];
     const button = page.button('Do 3');
+    await page.click(button);
+    const pressed = page.calls();
+    await page.type(page.shown().querySelector('input')!, '');
+    const free = [page.button('Do 3') === button, live(page)];
     await page.click(button);
     await page.click(button);
     await settled();
 
-    expect(holding).toEqual(['Print posters', ['Do it', 'Skip'], []]);
-    expect(free).toEqual(['Do it', 'Skip', 'Do 3']);
+    expect(holding).toEqual(['Print posters', ['Do it', 'Skip', 'Do 3'], ['Skip']]);
+    expect(pressed).toEqual([]);
+    expect(free).toEqual([true, ['Do it', 'Skip', 'Do 3']]);
     expect(page.calls()).toEqual([{ cards: ['b'] }]);
   });
 
@@ -149,15 +152,70 @@ describe('a list card with every step marked', () => {
     await page.type(page.shown().querySelector('input')!, 'Send it later');
     await page.click(page.button('Send the change'));
     await step(page, 'Skip');
-    const during = [page.calls(), seen(page)];
+    const during = [page.calls(), seen(page), live(page)];
 
     await answered(server);
     const after = live(page);
     await page.tap('Do 2');
 
-    expect(during).toEqual([[], ['Do it', 'Skip']]);
+    expect(during).toEqual([[], ['Do it', 'Skip', 'Do 2'], ['Skip']]);
     expect(after).toEqual(['Do it', 'Skip', 'Do 2']);
     expect(page.calls()).toEqual([{ cards: ['b'], without: { b: [3] } }]);
+  });
+
+  /** Every step marked, with words in the field of the second one, which the page went to. */
+  const heldPage = async (): Promise<CardPage> => {
+    const page = await open(world([batch()]));
+    await page.press('One by one');
+    await step(page, 'Do it');
+    await step(page, 'Do it');
+    await back(page);
+    await page.type(page.shown().querySelector('input')!, 'Make it 300');
+    await page.press('Next request');
+    await settled();
+    await page.tap('Do it');
+    return page;
+  };
+
+  it('gets its button with the step the page goes to, not on the step just marked', async () => {
+    const page = await heldPage();
+    const marked = [page.title(), seen(page)];
+    await settled();
+
+    expect(marked).toEqual(['Send the call', ['Do it', 'Skip']]);
+    expect([page.title(), seen(page)]).toEqual(['Print posters', ['Do it', 'Skip', 'Do 3']]);
+  });
+
+  it('keeps its button, switched off again, when words are typed anew', async () => {
+    const page = await heldPage();
+    await settled();
+    const input = page.shown().querySelector('input')!;
+    await page.type(input, '');
+    await page.type(input, 'Make it 400');
+
+    expect([seen(page), live(page)]).toEqual([['Do it', 'Skip', 'Do 3'], ['Skip']]);
+  });
+
+  it('keeps its button in place when the mark of another step is changed', async () => {
+    const page = await heldPage();
+    await settled();
+    await back(page);
+    await page.tap('Skip');
+
+    expect([page.title(), seen(page), live(page)]).toEqual(['Pay the deposit', ['Do it', 'Skip', 'Do 2'], ['Do it', 'Skip']]);
+  });
+
+  it('loses its button when a mark is taken back', async () => {
+    const page = await heldPage();
+    await settled();
+    await page.press('Show list');
+    await page.press('Leave out: Pay the deposit');
+    await page.press('Bring back: Pay the deposit');
+    await page.type(page.kard().querySelector('.rows input')!, '');
+    await page.press('One by one');
+    await settled();
+
+    expect([page.title(), seen(page), page.calls()]).toEqual(['Pay the deposit', ['Do it', 'Skip'], []]);
   });
 
   it('is taken back with Do it when all were left out, and sent by its own button', async () => {

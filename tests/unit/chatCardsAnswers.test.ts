@@ -64,6 +64,33 @@ describe('what a press of a card can answer', () => {
     expect(page.kard().querySelector('.line .sum')!.textContent).toBe('1 task created in Linear');
   });
 
+  it('keeps the nodes of a card at work while the checks bring nothing new', async () => {
+    const server = world(cardsNamed('OPS-1'));
+    server.confirm = () => ok({ cards: [{ id: 'OPS-1', state: 'running' }] });
+    const page = await oneByOne(server);
+    await page.tap('Do it');
+    server.cards.main = [card('OPS-1', 3, { state: 'running' })];
+    server.changed();
+    const before = page.shown().querySelector('.field');
+
+    await checked();
+    await checked();
+
+    expect(page.calls().length).toBeGreaterThan(1);
+    expect(page.shown().querySelector('.field') === before).toBe(true);
+    expect(page.button('Do it').getAttribute('aria-busy')).toBe('true');
+  });
+
+  it('shows Skip at work between the checks of a skip', async () => {
+    const server = world(cardsNamed('OPS-1'));
+    server.confirm = () => ok({ cards: [{ id: 'OPS-1', state: 'running' }] });
+    const page = await oneByOne(server);
+
+    await page.tap('Skip');
+
+    expect(['Do it', 'Skip'].map((name) => page.button(name).getAttribute('aria-busy'))).toEqual([null, 'true']);
+  });
+
   it.each([
     ['a network failure', () => Promise.reject(new Error('offline'))],
     ['a gateway that gave up waiting', (): Reply => ({ status: 504, body: null })],
