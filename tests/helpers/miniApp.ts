@@ -152,8 +152,11 @@ export async function openPage(shell: Shell, options: OpenOptions = {}) {
 
   vi.stubGlobal('document', doc);
   stubPageWindow();
-  vi.stubGlobal('addEventListener', () => {});
-  vi.stubGlobal('scrollTo', () => {});
+  // The answer page calls these on `window`; a test that listens for the chat's own window events keeps its stubs.
+  if (shell === 'answer') {
+    vi.stubGlobal('addEventListener', () => {});
+    vi.stubGlobal('scrollTo', () => {});
+  }
   vi.stubGlobal('location', { pathname: options.pathname ?? '/', hash: '#tgWebAppData=TEST', assign: (url: string) => navigations.push(url), replace: (url: string) => navigations.push(url) });
   vi.stubGlobal('Telegram', { WebApp: webApp });
   vi.stubGlobal('visualViewport', viewport);

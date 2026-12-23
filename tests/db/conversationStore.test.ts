@@ -515,6 +515,16 @@ describe('the quotes of a page in the threads that started from it', () => {
     expect(await quotes()).toEqual([{ message_id: -3, ...CLEARED }, { message_id: -4, ...CLEARED }, { message_id: -5, ...KEPT }]);
   });
 
+  it('keep the page for the next purge while the page itself is held, which the purge does not wait for', async () => {
+    await prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT 1 FROM "answer_pages" WHERE "id" = ${PAGE} FOR UPDATE`;
+      const purged = purge();
+      expect(await Promise.race([purged, waiting(1).then(() => 'waits')])).toEqual({ pages: 0, tombstones: 0 });
+    });
+
+    expect(await purge()).toEqual({ pages: 1, tombstones: 0 });
+  });
+
   it('keep the page for the next purge while one of them is held', async () => {
     await prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT 1 FROM "chat_messages" WHERE "message_id" = -4 FOR UPDATE`;

@@ -205,7 +205,7 @@ describe('an answer and a summary drawn from the same chat', () => {
     await h.rawStore.createAnswerPage({ id: root, chatId: AMINA, askerId: AMINA, threadId: null, requiredTier: 'exec', posted: false, question: 'Where?', markdown: 'In the cellar.', createdAt: h.now.value });
     const conversation = '11111111-1111-4111-8111-111111111111';
     await h.rawStore.createConversation({ id: conversation, userId: AMINA, kind: 'thread', title: 'Where?', originPageId: root, originMessageId: null, parentConversationId: null, createdAt: h.now.value });
-    const answer = await shown(h, 1, { ...plain, sourceChatIds: [DE_INFOCOM], conversationId: conversation } as Partial<AnswerPage>, 'The ladder is in the cellar.');
+    const answer = await shown(h, 1, { ...plain, sourceChatIds: [DE_INFOCOM], conversationId: conversation }, 'The ladder is in the cellar.');
     const summary = await shown(h, 2, { conversationId: conversation });
 
     const { rows } = (await call('history', { conversation })).body;
