@@ -1,4 +1,4 @@
-import type Anthropic from '@anthropic-ai/sdk';
+import Anthropic from '@anthropic-ai/sdk';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { text, tool, tools } from '../helpers/fakeModel';
 import { createHarness, GROUP_ID, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
@@ -65,15 +65,28 @@ describe('tools in groups', () => {
     expect(JSON.parse(result!.content as string)).toMatchObject({ reminders: [] });
   });
 
-  it('refuses a tool that was not offered, before and after a load', async () => {
+  it('refuses a tool that is switched off, before and after a load, with its reason', async () => {
     h.model.script(tools({ name: 'ask_code', input: { question: 'how?' } }, { name: 'load_tools', input: { group: 'code' } }), tool('ask_code', { question: 'how?' }), text('No.'));
 
     await h.send(privateText(TG.amina, 'hello'));
 
     expect(h.model.toolResults(1).map((result) => result.is_error)).toEqual([true, true]);
-    expect(h.model.toolResults(1)[0]!.content).toBe('{"error":"This tool is not available here."}');
-    expect(h.model.toolResults(1)[1]!.content).not.toMatch(/ask_code|\bcode\b/);
-    expect(h.model.toolResults(2)[0]!.content).toBe('{"error":"This tool is not available here."}');
+    const off = '{"error":"Code questions are not available here."}';
+    expect(h.model.toolResults(1).map((result) => result.content)).toEqual([off, off]);
+    expect(h.model.toolResults(2)[0]!.content).toBe(off);
+  });
+
+  it.each([
+    ['no name', {}],
+    ['an unknown name', { group: 'calendar' }],
+  ])('answers a load with %s with the groups of this person, never with the reason of a feature', async (_name, input) => {
+    h.model.script(tool('load_tools', input), text('Hello.'), tool('load_tools', input), text('Hello.'));
+
+    await h.send(privateText(TG.amina, 'hello'));
+    await h.send(privateText(TG.member, 'hello'));
+
+    expect(h.model.toolResults(1)[0]!.content).toBe('{"error":"There is no such group. The groups are: linear_lists, linear_changes, status, reminders, polls, memory, details, google_files, ideas, about."}');
+    expect(h.model.toolResults(3)[0]!.content).toBe('{"error":"There is no such group. The groups are: reminders, memory, google_files, ideas, about."}');
   });
 
   it('gives the reason of a missing group the person may know about, and none to a person who may not', async () => {
@@ -120,6 +133,54 @@ describe('tools in groups', () => {
     expect(h.model.requests[4]!.tools).toEqual(h.model.requests[0]!.tools);
     expect(h.model.toolResults(4).map((result) => result.is_error)).toEqual([true, true]);
     expect(h.tg.lastTextTo(TG.member.id)).toContain('That is all I found.');
+  });
+
+  it('sends an answer that claims a check back once, after a load by the words of the question', async () => {
+    h.model.script(text('I checked, Bek is invited.'), text('Not sure.'));
+
+    await h.send(privateText(TG.amina, 'remind me about the ladder'));
+
+    expect(h.model.requests).toHaveLength(2);
+    expect(h.model.requests[1]!.messages.map((message) => message.role)).toEqual(['user', 'assistant', 'user', 'assistant', 'user']);
+    expect(JSON.stringify(last(1))).toContain('The person has not seen that answer');
+    expect(h.tg.textsTo(TG.amina.id)).toEqual(['Not sure.']);
+  });
+
+  it('sends an answer that claims a check back once, after a load by the model', async () => {
+    h.model.script(load('polls'), text('I checked, Bek is invited.'), text('Not sure.'));
+
+    await h.send(privateText(TG.amina, 'and?'));
+
+    expect(h.model.requests).toHaveLength(3);
+    expect(JSON.stringify(last(2))).toContain('The person has not seen that answer');
+    expect(h.tg.textsTo(TG.amina.id)).toEqual(['Not sure.']);
+  });
+
+  it('lets an answer that claims a check stand once a tool ran beside a load', async () => {
+    h.model.script(tools({ name: 'load_tools', input: { group: 'polls' } }, { name: 'list_reminders', input: {} }), text('I checked, Bek is invited.'));
+
+    await h.send(privateText(TG.amina, 'and?'));
+
+    expect(h.model.requests).toHaveLength(2);
+    expect(h.tg.textsTo(TG.amina.id)).toEqual(['I checked, Bek is invited.']);
+  });
+
+  it('keeps the loaded group when the API refuses the history, and answers once', async () => {
+    h.model.script(text('In the cellar.'), new Anthropic.APIError(400, { type: 'error' }, 'refused', new Headers()), text('When?'));
+
+    await h.send(privateText(TG.amina, 'Where is the ladder?'));
+    await h.send(privateText(TG.amina, 'remind me to fetch it'));
+
+    expect(h.model.requests).toHaveLength(3);
+    const again = h.model.requests[2]!.messages;
+    expect(again.map((message) => message.role)).toEqual(['user', 'assistant', 'user']);
+    expect(JSON.stringify(again)).not.toContain('ladder');
+    expect((last(2)[0] as Anthropic.ToolResultBlockParam).content).toEqual([
+      { type: 'tool_reference', tool_name: 'set_reminder' },
+      { type: 'tool_reference', tool_name: 'list_reminders' },
+      { type: 'tool_reference', tool_name: 'cancel_reminder' },
+    ]);
+    expect(h.tg.textsTo(TG.amina.id)).toEqual(['In the cellar.', 'When?']);
   });
 
   it('keeps the cached part the same for two people of a tier, whatever is loaded', async () => {

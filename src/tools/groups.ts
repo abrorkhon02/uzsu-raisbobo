@@ -101,20 +101,26 @@ const placeOf = (name: string): Place | undefined => (Object.hasOwn(TOOL_PLACES,
 
 const words = (pattern: string): RegExp => new RegExp(`(?<![\\p{L}\\p{N}])(?:${pattern})`, 'iu');
 
+/** An issue key such as OPS-12, and the verbs that ask for a change of the issue they stand near; every gap is bounded, since a question may be long. */
+const ISSUE_KEY = '(?<![\\p{L}\\p{N}])[a-z][a-z0-9]{1,9}-\\d';
+const CHANGE_VERB =
+  '(?:(?:move|set|change|push|postpone|assign|reassign|mark|close|reopen|rename|cancel|add|put|give(?! (?:me|us|an?|the)(?!\\p{L}))|update(?! (?:on|about|for)(?!\\p{L})))(?!\\p{L})|verschieb|verleg|setz|änder|schließ|markier|gib(?! (?:mir|uns)(?!\\p{L}))|перенес|передвин|сдвин|передай|назнач|измени|поменяй|закрой|поставь|ko[\'ʻ’‘`]?chir|o[\'ʻ’‘`]?zgartir|кўчир|ўзгартир|\\p{L}{2,30}(?<!men|biz)ga ber)';
+
 /** Words that plainly name a group, in English, German, Russian and Uzbek; what they miss the model loads itself. */
 const GROUP_WORDS: Partial<Record<ToolGroup, RegExp>> = {
   linear_changes: words(
-    '(?:create|make|add|open|file) (?:an? |the |this |new |it )*(?:linear )?(?:task|issue|ticket)|assign (?!ed)|mark .{1,60} (?:as )?(?:done|canceled)|(?:move|set|change|push) (?:the |its )?(?:deadline|due date)|erstell\\p{L}* .{0,30}(?:aufgabe|ticket|issue)|(?:созда|постав|заве)\\p{L}* .{0,30}(?:задач|тикет)|(?:vazifa|task|topshiriq)\\p{L}* .{0,30}(?:yarat|qo[\'ʻ’‘`]?sh|och)|вазифа\\p{L}* .{0,30}(?:ярат|қўш)',
+    `${CHANGE_VERB}.{0,60}${ISSUE_KEY}|${ISSUE_KEY}.{0,60}(?<![\\p{L}\\p{N}])${CHANGE_VERB}|` +
+      '(?:create|make|add|open|file) (?:an? |the |this |new |it )*(?:linear )?(?:task|issue|ticket)|assign (?!ed)|mark .{1,60} (?:as )?(?:done|canceled)|(?:move|set|change|push) (?:the |its )?(?:deadline|due date)|erstell\\p{L}* .{0,30}(?:aufgabe|ticket|issue)|mach\\p{L}* (?:daraus|das|dies\\p{L}*) .{0,30}(?:aufgabe|ticket|issue)|(?:созда|постав|заве)\\p{L}* .{0,30}(?:задач|тикет)|сделай(?:те)? (?:из )?это\\p{L}* .{0,30}(?:задач|тикет)|(?:vazifa|task|topshiriq)\\p{L}* .{0,30}(?:yarat|qo[\'ʻ’‘`]?sh|och)|(?:bundan|shundan) .{0,20}(?:vazifa|task|topshiriq)|вазифа\\p{L}* .{0,30}(?:ярат|қўш)|(?:бундан|шундан) .{0,20}вазифа',
   ),
   status: words('status rounds?|statusrunde|статус[- ]?раунд|(?:who|wer) .{0,30}(?:status round|statusrunde)|ask .{1,60} about (?:their|his|her) (?:tasks?|issues?)|status so[\'ʻ’‘`]?rov'),
   meetings: words(
     '(?:schedule|set up|book|create|plan|arrange|cancel|move|reschedule) (?:an? |the |our |my )?(?:\\p{L}+ )?(?:call|meeting|meet)(?!\\p{L})|meetings?(?!\\p{L})|besprechung|(?:termin|treffen|anruf) .{0,40}(?:planen|ansetzen|erstellen|verschieben|absagen)|созвон|встреч[уиае](?!\\p{L})|uchrashuv|yig[\'ʻ’‘`]?ilish|учрашув|йиғилиш',
   ),
   reminders: words('remind (?:me|us|my|them|him|her|the|every)|reminders?(?!\\p{L})|erinner\\p{L}* (?:mich|uns|sie|ihn|das)|erinnerung|напомн|напомина|eslat(?!ma)|эслат'),
-  polls: words('polls?(?!\\p{L})|(?:un)?pin (?:this|it|that|the)|umfrage|abstimmung|(?:pinn|hefte)\\p{L}* .{0,30}(?:nachricht|an(?!\\p{L}))|опрос|голосовани|закреп|открепи|so[\'ʻ’‘`]?rovnoma|сўровнома|ovoz berish|qadab qo[\'ʻ’‘`]?y|(?:ping|tag) (?:everyone|them|him|her|those|the|@)'),
+  polls: words('polls?(?!\\p{L})|(?:un)?pin (?:this|it|that|the)|umfrage|abstimmung|(?:pinn|hefte)\\p{L}* .{0,30}(?:nachricht|an(?!\\p{L}))|опрос|голосовани|закреп|открепи|so[\'ʻ’‘`]?rovnoma|сўровнома|ovoz berish|qadab qo[\'ʻ’‘`]?y|ping (?!(?:me|is|was|pong|time)(?!\\p{L}))\\p{L}|(?:ping|tag) (?:everyone|them|him|her|those|the|@)'),
   notion_edit: words('(?:create|add|write|append|update|change|edit|put) .{0,60}(?:notion)|(?:schreib|erstell|änder|ergänz)\\p{L}* .{0,60}notion|(?:созда|добав|запиш|измен)\\p{L}* .{0,60}(?:notion|ноушен)|notion\\p{L}* .{0,40}(?:qo[\'ʻ’‘`]?sh|yoz|yarat|o[\'ʻ’‘`]?zgartir)'),
-  memory: words('forget (?:this|that|my) (?:message)|save (?:this|that|it) (?:to|in|for|as)|vergiss (?:diese|meine) nachricht|забудь (?:это |моё |мое )?сообщени|сохрани (?:это|в)|(?:bu |shu )?xabarni unut|bilimlar bazasiga'),
-  details: words('(?:change|update|correct|show|see) my (?:name|e-?mail|position|details)|(?:ändere|zeig\\p{L}*) (?:mir )?(?:meine[nr]? )(?:namen?|e-?mail|position|daten)|(?:измени|покажи|обнови|поменяй)\\p{L}* (?:мо[йиюеё]\\p{L}* )(?:имя|почт|должност|данны)|(?:ismim|emailim|lavozimim|ma[\'ʻ’‘`]?lumotlarim)\\p{L}* .{0,30}(?:o[\'ʻ’‘`]?zgartir|ko[\'ʻ’‘`]?rsat)'),
+  memory: words('forget (?:this|that|my) (?:message)|(?<!(?:n[\'’]t|not|never) )forget (?:this|that)(?= *(?:please *)?(?:[.,!?\n]|$))|save (?:this|that|it) (?:to|in|for|as)|vergiss (?:diese|meine) nachricht|забудь (?:это |моё |мое )?сообщени|сохрани (?:это|в)|(?:bu |shu )?xabarni unut|bilimlar bazasiga'),
+  details: words('(?:change|update|correct|show|see) my (?:name|e-?mail|position|details)|my (?:(?:first |last |sur)?name|e-?mail(?: address)?|position|details) (?:is|are) .{0,30}(?:wrong|incorrect|outdated|out of date|misspel|not (?:right|correct))|i(?:[\'’]ve)? (?:got|have) a new (?:e-?mail address|(?:last |sur)?name|position)(?!\\p{L})|(?:ändere|zeig\\p{L}*) (?:mir )?(?:meine[nr]? )(?:namen?|e-?mail|position|daten)|(?:измени|покажи|обнови|поменяй)\\p{L}* (?:мо[йиюеё]\\p{L}* )(?:имя|почт|должност|данны)|(?:ismim|emailim|lavozimim|ma[\'ʻ’‘`]?lumotlarim)\\p{L}* .{0,30}(?:o[\'ʻ’‘`]?zgartir|ko[\'ʻ’‘`]?rsat)'),
   mail: words('(?:e-?mails?|inbox|mailbox|posteingang|postfach)(?!\\p{L})|mails?(?!\\p{L})|почт[уеаы](?!\\p{L})|(?:письм[оаe]|письма)(?!\\p{L})|pochta'),
   google_files: /docs\.google\.com|drive\.google\.com/iu,
   code: words('source code|codebase|quellcode|исходн\\p{L}* код|(?:in|of) (?:the |your )?(?:code|repo|repository)(?!\\p{L})|dastur kodi'),
@@ -157,7 +163,7 @@ export const CARD_GROUPS: Readonly<Record<PendingKind, ToolGroup>> = {
 };
 
 /** The tools of a group, offered or not. */
-const toolsIn = (group: unknown): ToolName[] => (Object.keys(TOOL_PLACES) as ToolName[]).filter((name) => (TOOL_PLACES[name] as { group?: ToolGroup }).group === group);
+const toolsIn = (group: ToolGroup): ToolName[] => (Object.keys(TOOL_PLACES) as ToolName[]).filter((name) => (TOOL_PLACES[name] as { group?: ToolGroup }).group === group);
 
 /** The groups of an offered list, each with its offered tools; a group with nothing to give is absent. */
 function groupsOf(tools: readonly { name: string }[], rules: GroupRules): Map<ToolGroup, { names: string[]; does: string[] }> {
@@ -246,10 +252,11 @@ export class TurnGroups {
     if (!this.mayLoad) return fail(`At most ${MAX_LOADS_PER_TURN} groups are loaded for one message. Answer with the tools you have.`);
     this.loads += 1;
     const asked = (call.input as { group?: unknown } | null)?.group;
-    const group = [...this.groups.keys()].find((name) => name === asked);
-    const reason = group === undefined ? toolsIn(asked).map(this.whyNot).find((why) => why !== null) : undefined;
-    if (reason !== undefined && reason !== null) return fail(reason);
-    if (group === undefined) return fail(`There is no such group. The groups are: ${[...this.groups.keys()].join(', ')}.`);
+    const group = TOOL_GROUPS.find((name) => name === asked);
+    if (group === undefined || !this.groups.has(group)) {
+      const reason = group === undefined ? undefined : toolsIn(group).map(this.whyNot).find((why) => why !== null);
+      return fail(reason ?? `There is no such group. The groups are: ${[...this.groups.keys()].join(', ')}.`);
+    }
     if (this.loaded.has(group)) return { result: { type: 'tool_result', tool_use_id: call.id, content: 'These tools are loaded already.' }, rules: [] };
     return this.give(group, call.id);
   }

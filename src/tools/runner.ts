@@ -426,6 +426,7 @@ const REPLACED_CARDS_NOTE =
   'This card took the place of the card in "replaced": that one now reads "Replaced by the card below.", cannot be pressed and is not waiting, whatever the messages above say. Write nothing about it unless the person asks.';
 const MAIL_OFF = 'mail is not configured';
 const NO_MAILBOX = 'no mailbox can be read in this chat';
+const CODE_OFF = 'Code questions are not available here.';
 const KNOWLEDGE_OFF = 'the knowledge base is not configured';
 const MEETINGS_OFF = 'Meetings are not available: Google Calendar is not connected. Tell the person that leadership can connect it with /calendar. Nothing was done.';
 /** Reminders one list shows. */
@@ -702,6 +703,7 @@ export class ToolRunner {
     if (name === 'search_mail' || name === 'get_mail') return this.options.mail ? NO_MAILBOX : MAIL_OFF;
     if (name === 'open_my_details' || name === 'list_missing_details') return DETAILS_OFF;
     if (name === 'propose_idea') return IDEA_OFF_REFUSAL;
+    if (name === 'ask_code') return CODE_OFF;
     if (name === 'get_knowledge_page') return KNOWLEDGE_OFF;
     return null;
   }
@@ -2250,7 +2252,7 @@ export class ToolRunner {
    */
   private async askCode(input: ToolInput<'ask_code'>, context: ToolContext): Promise<ToolOutcome> {
     const agent = this.options.code;
-    if (!agent) return fail('Code questions are not available here.');
+    if (!agent) return fail(CODE_OFF);
     const repo = input.repo === undefined || input.repo === '' ? undefined : agent.repos.resolve(input.repo);
     if (repo === null) return fail(`Unknown repository. Use one of: ${agent.repos.shortNames.join(', ')}, rais.`);
     const userId = context.tier === 'exec' ? context.asker.telegramId : context.askerId;

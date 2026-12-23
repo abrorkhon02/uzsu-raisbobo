@@ -7,7 +7,7 @@ import { toast } from '../../src/copy';
 import { IDEA_PROMPT } from '../../src/model/prompt';
 import { escapeHtml, visibleLength } from '../../src/text';
 import { createHarness, GROUP_ID, makeStore, START_TIME, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
-import { text, tool } from '../helpers/fakeModel';
+import { text, tool, tools } from '../helpers/fakeModel';
 import { callback, privateText, user } from '../helpers/telegram';
 import type { Update } from 'grammy/types';
 import type { Store } from '../../src/store/types';
@@ -323,6 +323,14 @@ describe('the idea card payload', () => {
 });
 
 describe('the inbox switched off', () => {
+  const IDEAS_OFF = '{"error":"Ideas are not collected just now. Say nothing about ideas; answer without proposing one."}';
+
+  /** The model asks for the group of ideas and proposes one in the same step. */
+  async function loadAndPropose(who: Who): Promise<void> {
+    h.model.script(tools({ name: 'load_tools', input: { group: 'ideas' } }, { name: 'propose_idea', input: { title: TITLE, summary: SUMMARY } }), text('Offered.'));
+    await h.send(privateText(who, 'please add a weekly digest'));
+  }
+
   it('leaves the idea prompt out, refuses a propose_idea call that arrives anyway, and posts no card', async () => {
     h = await createHarness({ register: REGISTER, ideasOwner: null });
     let counted = 0;
@@ -330,12 +338,12 @@ describe('the inbox switched off', () => {
       counted += 1;
     });
 
-    const result = await propose(OWNER);
+    await loadAndPropose(OWNER);
 
-    const request = h.model.requests[0]!;
+    const request = h.model.requests[1]!;
+    expect(JSON.stringify(request)).not.toContain(IDEA_PROMPT);
     expect((request.tools as { name: string }[]).map((t) => t.name)).not.toContain('propose_idea');
-    expect(JSON.stringify(request.system)).not.toContain(IDEA_PROMPT);
-    expect(JSON.stringify(result)).toContain('Ideas are not collected just now. Say nothing about ideas; answer without proposing one.');
+    expect(h.model.toolResults(1).map((result) => result.content)).toEqual([IDEAS_OFF, IDEAS_OFF]);
     expect(counted).toBe(0);
     expect(h.tg.cardsIn(OWNER.id)).toEqual([]);
     expect(await ideas()).toEqual([]);
@@ -346,10 +354,10 @@ describe('the inbox switched off', () => {
     h.tg.setStatus(GROUP_ID, TG.member.id, 'left');
     h.tg.setStatus(MEMBERS, TG.member.id, 'member');
 
-    const result = await propose(TG.member);
+    await loadAndPropose(TG.member);
 
-    expect(JSON.stringify(h.model.requests[0]!.system)).not.toContain(IDEA_PROMPT);
-    expect(JSON.stringify(result)).toContain('Ideas are not collected just now. Say nothing about ideas; answer without proposing one.');
+    expect(JSON.stringify(h.model.requests[1]!)).not.toContain(IDEA_PROMPT);
+    expect(h.model.toolResults(1).map((result) => result.content)).toEqual([IDEAS_OFF, IDEAS_OFF]);
     expect(h.tg.cardsIn(TG.member.id)).toEqual([]);
   });
 

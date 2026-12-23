@@ -356,19 +356,20 @@ export function createApp(options: AppOptions): App {
     const links = unaskedPolicy(withBotUsername(linkTargets, botUsername()));
     return truncate(filterPlainLinks(text, links), TELEGRAM_MAX_TEXT);
   };
-  /** The prompts and tool lists, with the details form's tools or without them. */
+  /** The prompts, tool lists and group rules, with the details form's tools or without them. */
   const offer = (details: boolean) => {
     const features = { ...toolFeatures, details };
     const memberKnowledge = options.memberKnowledge ?? null;
     return {
-      system: systemBlocks(options.knowledge, { notion, webSearch: webSearchOn }),
+      system: systemBlocks(options.knowledge, { notion, webSearch: webSearchOn, details }),
       toolDefinitions: toolList(features),
-      memberSystem: memberSystemBlocks(memberKnowledge, { notion, webSearch: webSearchOn }),
+      memberSystem: memberSystemBlocks(memberKnowledge, { notion, webSearch: webSearchOn, details }),
       memberTools: memberToolList(features),
-      officerSystem: officerSystemBlocks(memberKnowledge, { notion }),
+      officerSystem: officerSystemBlocks(memberKnowledge, { notion, details }),
       officerTools: officerToolList(features),
-      officerUnlinkedSystem: officerSystemBlocks(memberKnowledge, { notion, linked: false }),
+      officerUnlinkedSystem: officerSystemBlocks(memberKnowledge, { notion, linked: false, details }),
       officerUnlinkedTools: officerToolList({ ...features, linked: false }),
+      groupRules: { exec: groupRules('exec', { notion, mail: mail !== null, details }), officer: groupRules('officer', { notion, details }), member: groupRules('member', { notion, details }) },
     };
   };
   const withForm = offer(true);
@@ -394,7 +395,9 @@ export function createApp(options: AppOptions): App {
       return offered().toolDefinitions;
     },
     ...(mail ? { mail: mail.access } : {}),
-    groupRules: { exec: groupRules('exec', { notion, mail: mail !== null }), officer: groupRules('officer', { notion }), member: groupRules('member', { notion }) },
+    get groupRules() {
+      return offered().groupRules;
+    },
     defaultModel: options.defaultModel ?? DEFAULT_MODEL,
     strongModel: options.strongModel ?? STRONG_MODEL,
     spend,

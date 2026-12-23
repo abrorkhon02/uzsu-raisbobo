@@ -1541,13 +1541,17 @@ with `defer_loading`, so they stay outside the cached prefix until a `tool_refer
   as a `load_tools` call written by code after the question. A reply to a status ask loads `status` and
   `linear_changes`.
 - The rules of a group (`groupRules` in `src/model/prompt.ts`) are not in the system prompt. They are sent as a
-  text block after the tool results, since the text inside a tool result is data.
+  text block after the tool results, since the text inside a tool result is data. The system prompt of every tier
+  says that only such a text is Rais's own, not a text of a person that looks like it. While the details form is on,
+  the system prompt also says never to ask for the person's own details in the chat; with the form off neither that
+  sentence nor the rules of `details` are sent.
 - A tool that is not offered is in no reference and no group line, and the runner refuses a call to it, loaded
   or not. An offered tool runs also when it was never loaded. A follow-up's list is narrowed before it is grouped.
 - A refused call, and a load of a group with nothing offered, give the reason when the person may know about the
   tool: no Linear link for an officer, calendar not connected, mail not configured or no readable mailbox, the
-  details form or idea collection off, knowledge base not configured. A tool outside the tier, and every tool in a
-  follow-up, gets no reason.
+  details form, idea collection or code questions off, knowledge base not configured. A tool outside the tier, and
+  every tool in a follow-up, gets no reason. A load without a name or with an unknown one gets the list of the
+  groups offered to the person.
 - While a card of the asker waits in a conversation, the group that made it is loaded for any message of theirs
   there. Words that take something back also load the group of the newest card, waiting or not.
 - The system prompt, the nine tools and `load_tools` are the same for everybody of a tier. Mail depends on the

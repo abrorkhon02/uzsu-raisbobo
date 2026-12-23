@@ -523,8 +523,10 @@ describe('open_my_details', () => {
 
     expect(offered(h)).toContain('open_my_details');
     expect(offered(h).includes('list_missing_details')).toBe(exec);
+    expect(systemText(h)).toContain('Own details: never ask the person to type their own name, email or position in the chat.');
     expect(systemText(h)).not.toContain('open_my_details');
     expect(JSON.stringify(h.model.requests[1]!.messages.at(-1))).toContain('call open_my_details');
+    expect(JSON.stringify(h.model.requests[1]).includes('update_person')).toBe(exec);
   });
 
   it('is neither offered nor run while the form is off', async () => {
@@ -535,7 +537,8 @@ describe('open_my_details', () => {
 
     expect(offered(h)).not.toContain('open_my_details');
     expect(offered(h)).not.toContain('list_missing_details');
-    expect(systemText(h)).not.toContain('open_my_details');
+    expect(JSON.stringify(h.model.requests[0])).toContain('{"type":"tool_reference","tool_name":"update_person"}');
+    expect(JSON.stringify(h.model.requests[0])).not.toContain('open_my_details');
     expect(JSON.parse(result(h))).toEqual({ error: 'The details form is not available just now.' });
     expect(h.tg.textsTo(TG.amina.id)).toEqual(['Not now.']);
   });

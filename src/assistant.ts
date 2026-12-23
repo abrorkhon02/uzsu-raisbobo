@@ -627,8 +627,8 @@ export class Assistant {
     ];
     // What the model and the tools said since the question, a load of tools the words already asked for included.
     const said: Anthropic.MessageParam[] = [...groups.preload(named)];
-    // How many of them stand while nothing was looked up yet; a load of tools is no lookup.
-    let beforeLookups = said.length;
+    // Set once a tool ran; a load of tools is no lookup.
+    let lookedUp = false;
 
     const sources = new SourceCollector(this.options.labelSources === true);
     // The addresses the turn vouches for, normalized: its web search results and the structured links its tools returned.
@@ -780,7 +780,6 @@ export class Assistant {
             const calls = asks.filter((call) => call.name !== LOAD_TOOLS);
             // A response that only loads tools takes no round.
             if (calls.length === 0 && groups.mayLoad) {
-              if (said.length === beforeLookups) beforeLookups += 2;
               said.push({ role: 'assistant', content: response.content }, { role: 'user', content: loadedContent(loads.map((call) => groups.load(call))) });
               continue;
             }
@@ -803,6 +802,7 @@ export class Assistant {
             const guardRefusalCounts = turn.context.turn?.cards?.linearPosted === true;
             const held = turn.files.length;
             const results = await this.runTools(calls, turn, sources, historyCalls, searchedInTurn, refusedLinear, turnUrls, changed);
+            if (calls.length > 0) lookedUp = true;
             if (results === null) return lost();
             if (!Array.isArray(results)) {
               if (results.kind === 'model') logger.info({ event: 'answered', tier: turn.context.tier, model: turn.choice.model, rounds }, 'answered');
@@ -844,7 +844,7 @@ export class Assistant {
       // The marker of a follow-up with nothing to add says nothing of what the turn did on the way to it.
       if (leftBehind(left) && turn.followUpInstruction !== undefined && text.split(NO_CHANGE).join('').trim() === '') return noOther('noAnswer');
       // The first response is already the answer, so no tool ran: it is sent back once when it states what only a lookup shows.
-      const noLookup = said.length === beforeLookups && !searchedInTurn && turn.files.length === 0 && turn.context.turn?.followUpContext === undefined;
+      const noLookup = !lookedUp && !searchedInTurn && turn.files.length === 0 && turn.context.turn?.followUpContext === undefined;
       const unchecked = noLookup && claimsUnchecked(text, turn.text, rosters.length > 0);
       // The rows of cards stand in the main chat, so a separate chat asks for the newest card asked for in it.
       const noCard =
