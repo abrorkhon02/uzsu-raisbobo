@@ -73,21 +73,23 @@ export interface HistoryCut {
  * HISTORY_WARM_TOKENS, or holds more than HISTORY_KEPT_TOKENS when nothing of it can be in the cache any more: the
  * person wrote nothing for HISTORY_QUIET_MS, or there is no mark yet. The bot's own messages in between, such as a
  * reminder, keep no cache alive. A first start that cuts nothing is the place `since` the rows were read from, not the first of
- * them: the message being answered is not among the rows and may be older than they are. `short` is for a turn that can not
- * read the cache: it is cut like a cold one, and its start is for that turn only.
+ * them: the message being answered is not among the rows and may be older than they are.
  */
-export function cutHistory(lines: readonly ContextLine[], mark: ChatRowCursor | null, now: Date, since: Date, short = false): HistoryCut {
+export function cutHistory(lines: readonly ContextLine[], mark: ChatRowCursor | null, now: Date, since: Date): HistoryCut {
   const from = mark === null ? 0 : lines.filter((line) => isBefore(line, mark)).length;
   const kept = lines.slice(from);
   if (kept.length === 0) return { history: [], left: lines.slice(), start: mark, moved: false };
   const lastWritten = kept.findLast((line) => !line.bot);
-  const cold = short || mark === null || lastWritten === undefined || now.getTime() - lastWritten.date.getTime() > HISTORY_QUIET_MS;
+  const cold = mark === null || lastWritten === undefined || now.getTime() - lastWritten.date.getTime() > HISTORY_QUIET_MS;
   const tokens = historyTokens(kept, now);
   const over = tokens > HISTORY_WARM_TOKENS || kept.length > HISTORY_MAX_ROWS || (cold && tokens > HISTORY_KEPT_TOKENS);
   const cut = over ? cutAt(kept, now) : 0;
   if (cut === 0) return { history: kept, left: lines.slice(0, from), start: mark ?? { date: since, messageId: LOWEST_ID }, moved: false };
   return { history: kept.slice(cut), left: lines.slice(0, from + cut), start: cursorOf(kept[cut]!), moved: true };
 }
+
+/** How many of the oldest rows a turn that can not read the cache leaves out. */
+export const uncachedCut = (history: readonly ContextLine[], now: Date): number => (historyTokens(history, now) > HISTORY_KEPT_TOKENS ? cutAt(history, now) : 0);
 
 /**
  * The first row kept by a cut: the earliest message of the person from which the rest fits HISTORY_KEPT_TOKENS, else

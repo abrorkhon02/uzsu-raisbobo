@@ -804,7 +804,7 @@ it. The opening line and every block of the person end with a line break, so tha
   messages can put more than that between two questions. With the system mark and the 5 minute mark on the tail these are 4, the
   most the API takes. The last call of a turn, which may call no tool, has neither of the history's marks nor the tail's.
 - A turn that cannot read that cache (`/deep`, a text long enough for the stronger model, a picture or a PDF) is cut to the newest
-  15,000 tokens the same way, has no 1 hour mark on its history and leaves the stored start where it is. A picture or PDF opened
+  15,000 tokens the same way, has no 1 hour mark on its history and moves the stored start only as any question would. A picture or PDF opened
   during a turn drops the marks from the next call on.
 - When the API answers a request that holds history with a 400, the question is asked once more without the history and
   `history_refused` is logged with rows and estimated tokens. Never for another status, and never after the turn changed

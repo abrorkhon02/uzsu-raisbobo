@@ -10,7 +10,7 @@ import type { AnswerRank, ChatContextRow, ChatMessageRecord, ChatRowCursor, Conv
 import { STATUS_ASK_RETENTION_DAYS } from '../statusRoundRules';
 import { truncate } from '../text';
 import { BOT_LABEL, BOT_NAME, FILE_MARKER_PATTERN, HISTORY_MAX_ROWS, MEMORY_DAYS, MEMORY_MS, OLDER_MESSAGES, RECENT_MAX_CHARS, RECENT_MESSAGES, UNDO_MS, WINDOW_DAYS, WINDOW_MAX_CHARS, WINDOW_MS } from './constants';
-import { cutHistory } from './history';
+import { cutHistory, uncachedCut } from './history';
 import { cardMark, contextLine, senderLabel, transcript, type ContextLine } from './lines';
 import { MemoryAccess, type AccessCheck, type MemoryAsker, type ReadScope } from './memoryAccess';
 import type { PageReads } from '../pages/pageAccess';
@@ -383,9 +383,9 @@ export class ChatMemory {
    * The history of a private conversation, under the same access rule as the window: every row from its start mark on,
    * however old, and what left it in the last WINDOW_DAYS days. A conversation without a mark starts with the rows of those
    * days. The mark is stored when it is first set and when it moves (`cutHistory`); one that cannot be stored is
-   * worked out again next time. With `short`, for a turn that can not read the cache, it is cut to HISTORY_KEPT_TOKENS and the
-   * mark stays as it is. Null when the mark can not be read: the turn takes the window (`context`) instead. A failed read of
-   * the rows is logged and gives an empty history.
+   * worked out again next time. With `short`, for a turn that can not read the cache, only the newest
+   * HISTORY_KEPT_TOKENS of it are given, and the mark moves no further than it would for any turn. Null when the mark can not
+   * be read: the turn takes the window (`context`) instead. A failed read of the rows is logged and gives an empty history.
    */
   async conversation(key: WindowKey, short = false): Promise<ConversationHistory | null> {
     const { store, clock, logger } = this.options;
@@ -403,15 +403,16 @@ export class ChatMemory {
     // From the mark itself, not a length of time: the clock has moved on by the time of the read, and the first row would be lost.
     const rows = await this.rows(key, mark !== null && mark.date < since ? mark.date : since, HISTORY_MAX_ROWS + 1 + OLDER_MESSAGES);
     if (rows === null) return none;
-    const { history, left, start, moved } = cutHistory(rows.map((row) => this.toLine(row)).reverse(), mark, now, since, short);
-    if (!short && start !== null && start !== mark) {
+    const { history, left, start, moved } = cutHistory(rows.map((row) => this.toLine(row)).reverse(), mark, now, since);
+    if (start !== null && start !== mark) {
       try {
         await store.setHistoryStart(key.chatId, key.conversationId, start, now);
       } catch (error) {
         logError(logger, error, 'history_start_failed');
       }
     }
-    return { history, older: leaving(left.filter((line) => line.date >= since)), moved: moved && !short };
+    const cut = short ? uncachedCut(history, now) : 0;
+    return { history: history.slice(cut), older: leaving([...left, ...history.slice(0, cut)].filter((line) => line.date >= since)), moved };
   }
 
   /**

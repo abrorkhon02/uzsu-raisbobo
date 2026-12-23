@@ -335,6 +335,23 @@ describe('the history of a private conversation', () => {
       expect(contextOf(last).recent.filter((line) => line.slice(25).startsWith('row '))).toHaveLength(20);
       expect(placed(last).filter((each) => each.marked)).toHaveLength(2);
     });
+
+    it('stores the start of the history that a quiet hour cut, so the next plain turn does not write the old part again', async () => {
+      const h = await createHarness({ register });
+      const first = h.now.value;
+      for (let index = 0; index < 20; index += 1) {
+        await h.rawStore.recordChatMessage({ chatId: TG.amina.id, conversationId: null, threadId: null, messageId: 901 + index, senderId: TG.amina.id, senderName: 'Amina', chatTitle: null, date: first, text: `row ${index} ${'a'.repeat(2967)}` });
+      }
+      await h.rawStore.setHistoryStart(TG.amina.id, null, { date: first, messageId: 901 }, first);
+      minutes(h, 61);
+      h.model.repeat((params) => text(typeof params.system === 'string' ? 'the brief' : 'Yes.'));
+      await picture(h);
+      minutes(h, 1);
+      await say(h, 'sure?');
+
+      expect(await h.rawStore.historyStart(TG.amina.id, null)).toEqual({ date: first, messageId: 906 });
+      expect(contextOf(h.model.requests.at(-1)!).recent.filter((line) => line.slice(25).startsWith('row '))).toHaveLength(15);
+    });
   });
 
   describe('that the API refuses', () => {

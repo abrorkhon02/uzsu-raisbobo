@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type Anthropic from '@anthropic-ai/sdk';
-import { cutHistory, estimateTokens, historyMessages, requestMessages, stateLines, withoutCopiedMark } from '../../src/memory/history';
+import { cutHistory, uncachedCut, estimateTokens, historyMessages, requestMessages, stateLines, withoutCopiedMark } from '../../src/memory/history';
 import type { ContextLine } from '../../src/memory/lines';
 
 const NOON = new Date('2026-11-08T12:00:00.000Z');
@@ -85,8 +85,9 @@ const texts = (messages: readonly Anthropic.MessageParam[]) =>
 
 describe('the history of a turn that can not read the cache', () => {
   it('is the newest 15,000 tokens although the cache is warm', () => {
-    expect(ids(cutHistory(talk(20), START, NOON, SINCE).history)).toHaveLength(20);
-    expect(ids(cutHistory(talk(20), START, NOON, SINCE, true).history)).toEqual([7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]);
+    const { history } = cutHistory(talk(20), START, NOON, SINCE);
+    expect(ids(history)).toHaveLength(20);
+    expect(ids(history.slice(uncachedCut(history, NOON)))).toEqual([7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]);
   });
 });
 
