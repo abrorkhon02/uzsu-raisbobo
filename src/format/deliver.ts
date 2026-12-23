@@ -5,7 +5,7 @@ import { parseAnswer, sourceButtons, type AnswerSource, type AnswerTier } from '
 import { DETAILS_TITLE, OPEN_FULL_ANSWER_BUTTON } from '../copy';
 import { escapeText, expandableQuote, htmlToPlain, toPlainText, toTelegramHtml } from './html';
 import { splitMessage, truncate, visibleLength, TELEGRAM_MAX_TEXT } from '../text';
-import { filterLinks, filterPlainLinks, inertAddresses, withinEntityLimit, type LinkPolicy } from './links';
+import { filterLinks, filterPlainLinks, withinEntityLimit, type LinkPolicy } from './links';
 import { listedSources, type MemberPage } from './sources';
 import { splitHtml } from './split';
 
@@ -27,9 +27,7 @@ export function rejectedHtml(error: unknown): boolean {
 
 /**
  * Sends one HTML part. When Telegram refuses the markup, the same part goes
- * out once as plain text and `answer_html_rejected` is logged. The plain text
- * has every email address made inert: the HTML shows one only in a code span,
- * which plain text loses.
+ * out once as plain text and `answer_html_rejected` is logged.
  */
 export async function sendHtmlPart(
   api: SendApi,
@@ -68,9 +66,8 @@ export async function sendHtmlPart(
 
 /** The plain messages sent for a part Telegram refused as HTML; the plain text can be longer than the HTML (links become "title (url)"), so it may need several. */
 export function plainPieces(plain: string, rule?: (piece: string) => string): string[] {
-  const fallback = inertAddresses(plain);
-  const cut = splitMessage(fallback);
-  if (cut.length === 0) cut.push(fallback);
+  const cut = splitMessage(plain);
+  if (cut.length === 0) cut.push(plain);
   return rule === undefined ? cut : checkedPieces(cut, rule, splitMessage, (piece) => piece.length);
 }
 
@@ -78,7 +75,6 @@ export function plainPieces(plain: string, rule?: (piece: string) => string): st
  * Edits a message to HTML; when Telegram refuses the markup, the same edit goes
  * out once as plain text and `answer_html_rejected` is logged. The keyboard is
  * dropped, as with any edit that names none, unless `reply_markup` is given.
- * The plain text has every email address made inert, as in `sendHtmlPart`.
  * Returns the plain text the edit shows.
  */
 export async function editHtmlMessage(
@@ -96,7 +92,7 @@ export async function editHtmlMessage(
   } catch (error) {
     if (!rejectedHtml(error)) throw error;
     logger.warn({ event: 'answer_html_rejected' }, 'telegram rejected the answer markup, sent as plain text');
-    const shown = truncate(inertAddresses(plain), TELEGRAM_MAX_TEXT);
+    const shown = truncate(plain, TELEGRAM_MAX_TEXT);
     await api.editMessageText(chatId, messageId, shown, { link_preview_options: { is_disabled: true }, ...replyMarkup });
     return shown;
   }

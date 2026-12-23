@@ -548,7 +548,6 @@ describe('logs and stored data', () => {
     const cards = lines.filter((line) => line.bot);
     expect(cards.length).toBeGreaterThan(0);
     expect(JSON.stringify(cards)).not.toContain('anna@example.com');
-    expect(JSON.stringify(cards)).not.toContain('anna[@]example[.]com');
   });
 });
 

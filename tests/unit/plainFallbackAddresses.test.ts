@@ -29,29 +29,29 @@ describe('the plain fallback of a refused HTML message', () => {
     expect(html).toBe('<b>IT inbox</b> · 1 new\n\nFrom <b>Malika</b> (<code>malika@example.com</code>): mail <code>evil.com@gmail.com</code> back.');
   });
 
-  it('makes every address inert when a part goes out as plain text', async () => {
+  it('keeps every address as written when a part goes out as plain text', async () => {
     const { calls, api } = refusingApi();
     await sendHtmlPart(api, createLogger('silent'), 1, html, {});
     expect(calls.map((call) => call.html)).toEqual([true, false]);
-    expect(calls[1]!.text).toBe('IT inbox · 1 new\n\nFrom Malika (malika[@]example[.]com): mail evil[.]com[@]gmail[.]com back.');
+    expect(calls[1]!.text).toBe('IT inbox · 1 new\n\nFrom Malika (malika@example.com): mail evil.com@gmail.com back.');
   });
 
-  it('makes every address inert when an edit goes out as plain text', async () => {
+  it('keeps every address as written when an edit goes out as plain text', async () => {
     const { calls, api } = refusingApi();
     const shown = await editHtmlMessage(api, createLogger('silent'), 1, 2, html);
-    expect(shown).toBe('IT inbox · 1 new\n\nFrom Malika (malika[@]example[.]com): mail evil[.]com[@]gmail[.]com back.');
+    expect(shown).toBe('IT inbox · 1 new\n\nFrom Malika (malika@example.com): mail evil.com@gmail.com back.');
     expect(calls.at(-1)).toEqual({ text: shown, html: false });
   });
 
-  it('makes an address inert in a plain text the caller passed', async () => {
+  it('keeps an address as written in a plain text the caller passed', async () => {
     const { calls, api } = refusingApi();
     await sendHtmlPart(api, createLogger('silent'), 1, '<code>a@b.com</code>', {}, 'a@b.com');
-    expect(calls.at(-1)!.text).toBe('a[@]b[.]com');
+    expect(calls.at(-1)!.text).toBe('a@b.com');
   });
 
-  it('makes every address inert in a refused model answer', async () => {
+  it('writes every address normally in a model answer and in its plain text', async () => {
     const { calls, api } = refusingApi();
-    await sendAnswer(api, { tier: 'exec', links: { telegram: NO_TARGETS, asker: '' } }, 'Write to **a@b.com** or `c@d.org`.');
-    expect(calls.map((call) => call.text)).toEqual(['Write to <code>a@b.com</code> or <code>c@d.org</code>.', 'Write to a[@]b[.]com or c[@]d[.]org.']);
+    await sendAnswer(api, { tier: 'exec', links: { telegram: NO_TARGETS, asker: '' } }, 'Write to **a@b.com** or c@d.org.');
+    expect(calls.map((call) => call.text)).toEqual(['Write to <code>a@b.com</code> or <code>c@d.org</code>.', 'Write to a@b.com or c@d.org.']);
   });
 });
