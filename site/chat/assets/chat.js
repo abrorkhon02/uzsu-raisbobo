@@ -5,14 +5,14 @@
 import { applyTheme, centered, el, icon } from './common.js?v=4c3843422647';
 import { linkOf, openLink, webAddress } from './links.js?v=52288b8c5115';
 import { drawNumbered, mount as mountTree, parseInline, readBlocks, takeSources, textOf } from './markdown.js?v=aba878d04be6';
-import { sourceLayers, sourceRow } from './sources.js?v=a350986118ed';
+import { sourceLayers, sourceRow } from './sources.js?v=9b8fb76f538a';
 import { answerText, placeOf, quoteAt, quoteOf, quoting, replyBar, replying, selectionPop } from './quote.js?v=ea760dc2be11';
 import { DRAFT_KEY, MAX_MESSAGE_ID, MAX_QUOTE_CHARS, MAX_TEXT_CHARS, MIN_MESSAGE_ID, PAGE_ID, STARTED_KEY, sessionStore, takeFollowUp } from './handoff.js?v=3566f8853dde';
 import { bubbleFiles, fileRecord, goesAlong, HEIC, paintProgress, refusalLine, refusalOf, splitStored, uploadLine } from './files.js?v=54dca3ed000a';
 import { longTexts } from './fold.js?v=5fe9abe2e44e';
 import { attachMenu, trayDrawing } from './attach.js?v=7c655e803d25';
 import { chatCalls, conversationStore } from './conversations.js?v=9c1a23fa2519';
-import { threadViews } from './thread.js?v=522cd6c5cf51';
+import { threadViews } from './thread.js?v=ab66987a9bfe';
 import { announcer, backSteps, pageHold } from './layers.js?v=0c31afa6e647';
 import { DELETE_FAILED, navigation } from './menu.js?v=4a868304706f';
 import { asksElsewhere, byAge, mergeRows, printed, watchChanges } from './sync.js?v=93928426b5eb';

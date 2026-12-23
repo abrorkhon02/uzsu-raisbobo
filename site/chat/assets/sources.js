@@ -16,6 +16,9 @@ const MOVED_PX = 10;
 /** How long a sheet and a popover take to leave, as sources.css draws it. */
 const SHEET_OUT_MS = 180;
 const POPOVER_OUT_MS = 120;
+/** A scroll this soon after a wheel, a finger or a key that scrolls is the person's own. */
+const OWN_MS = 200;
+const SCROLL_KEYS = new Set(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' ']);
 const NOTION = ['notion.so', 'notion.com', 'notion.site'];
 /** What holds one answer and its line: a chat bubble, the answer of a thread, the answer page. */
 const ANSWER = '.ai, .ans, #app';
@@ -93,17 +96,28 @@ export function sourceLayers({ host, webApp, changed = () => {} }) {
   let open = null;
   /** The press a click ends: where and when it began, and what was selected then. */
   let down = null;
+  /** Whether a pointer is down and when the person last did what scrolls. */
+  let held = false;
+  let scrolledAt = 0;
   const selected = () => String(document.getSelection() ?? '');
 
+  const TRIGGERS = '.cite, .src-line';
+  /** What `trigger` names and lists: the same after its answer was drawn anew only while both still hold. */
+  const keyOf = (trigger) => JSON.stringify([trigger.getAttribute('data-n'), listed(trigger.closest(ANSWER))]);
   /** Where `trigger` stands, to find it again in a list that was drawn anew. */
   const placeOf = (trigger) => {
     const answer = trigger.closest(ANSWER);
-    return { id: answer.dataset.id, index: [...answer.querySelectorAll('.cite, .src-line')].indexOf(trigger) };
+    return { id: answer.dataset.id, index: [...answer.querySelectorAll(TRIGGERS)].indexOf(trigger), key: keyOf(trigger) };
   };
-  const refocus = ({ trigger, place }) => {
-    const node = host.contains(trigger) ? trigger : [...host.querySelectorAll(ANSWER)].find((answer) => answer.dataset.id === place.id)?.querySelectorAll('.cite, .src-line')[place.index];
-    node?.focus({ preventScroll: true });
+  /** The control `open` came from, as the page holds it now; undefined once its answer was drawn away. */
+  const current = ({ trigger, place }) => {
+    if (host.contains(trigger)) return trigger;
+    // The still copy of a view sliding out is not the page.
+    const answer = [...host.querySelectorAll(ANSWER)].find((node) => node.dataset.id === place.id && node.closest('.tghost') === null);
+    const triggers = [...(answer?.querySelectorAll(TRIGGERS) ?? [])];
+    return [triggers[place.index], ...triggers].find((node) => node !== undefined && keyOf(node) === place.key);
   };
+  const refocus = (gone) => current(gone)?.focus({ preventScroll: true });
 
   /** Closes what is open. `back` returns the focus to what opened it. */
   const close = (back = true) => {
@@ -130,6 +144,37 @@ export function sourceLayers({ host, webApp, changed = () => {} }) {
     dialog.style.left = `${left}px`;
     dialog.style.top = `${up ? above : Math.max(GAP, Math.min(at.bottom - box.top + GAP, floor - dialog.offsetHeight))}px`;
     dialog.style.transformOrigin = `${at.left - box.left - left + at.width / 2}px ${up ? '100%' : '0'}`;
+  };
+
+  /** Whether a number or a line is out of sight: past an edge of the screen, under the header or behind the composer. */
+  const offScreen = (at) => {
+    const header = host.querySelector('.hdr')?.getBoundingClientRect();
+    const composer = host.querySelector('.composer');
+    const floor = composer === null || composer.hidden ? globalThis.innerHeight : composer.getBoundingClientRect().top;
+    return at.bottom <= (header === undefined ? 0 : header.top + header.height / 2) || at.top >= floor || at.right <= 0 || at.left >= globalThis.innerWidth;
+  };
+
+  /** A control's place in the window, and the window's own size. */
+  const standing = (at) => `${at.left} ${at.top} ${globalThis.innerWidth} ${globalThis.innerHeight}`;
+
+  /**
+   * Keeps the open popover at what opened it, frame by frame, as the page moves by itself: a new message, a refresh.
+   * It closes once that has left the screen or its answer was drawn away.
+   */
+  const track = (mine) => {
+    if (open !== mine) return;
+    const trigger = current(mine);
+    const at = trigger?.getBoundingClientRect();
+    const where = at === undefined ? '' : standing(at);
+    const moved = where !== mine.where;
+    if (at === undefined || (moved && offScreen(at))) return close(mine.layer.contains(document.activeElement));
+    if (trigger !== mine.trigger) {
+      mine.trigger = trigger;
+      trigger.setAttribute('aria-expanded', 'true');
+    }
+    if (moved) position(mine.dialog, mine.layer, trigger);
+    mine.where = where;
+    globalThis.requestAnimationFrame?.(() => track(mine));
   };
 
   /** Opens the sources `numbers` names, counted from 1, at `trigger`; all of them when it names none. */
@@ -169,7 +214,11 @@ export function sourceLayers({ host, webApp, changed = () => {} }) {
     const fade = () => dialog.classList.toggle('more', rowList.scrollTop + rowList.clientHeight < rowList.scrollHeight - 2);
     rowList.addEventListener('scroll', fade);
     fade();
-    if (popover) position(dialog, layer, trigger);
+    const mine = open;
+    if (popover) {
+      position(dialog, layer, trigger);
+      mine.where = standing(trigger.getBoundingClientRect());
+    }
 
     const follow = (address) => {
       close();
@@ -201,6 +250,7 @@ export function sourceLayers({ host, webApp, changed = () => {} }) {
     });
     changed();
     dialog.focus({ preventScroll: true });
+    if (popover) globalThis.requestAnimationFrame?.(() => track(mine));
   };
 
   /** Whether a click ends a tap: a long press and a drag that selects text open nothing. A key is always one. */
@@ -231,25 +281,42 @@ export function sourceLayers({ host, webApp, changed = () => {} }) {
   document.addEventListener(
     'pointerdown',
     (event) => {
+      held = true;
       down = { x: event.clientX, y: event.clientY, at: Date.now(), selected: selected() };
     },
     true,
   );
+  const released = () => {
+    held = false;
+  };
+  document.addEventListener('pointerup', released, true);
+  document.addEventListener('pointercancel', released, true);
   // A click the page's handlers do not see, as on the composer, closes a popover too.
   document.addEventListener('click', (event) => {
     if (open?.popover === true && !open.layer.contains(event.target) && !open.trigger.contains(event.target)) close(false);
   });
-  // A popover belongs to the place it opened at.
+  // A scroll by the person closes a popover; one the page makes by itself does not (`track`).
+  const scrolls = () => {
+    scrolledAt = Date.now();
+  };
+  document.addEventListener('wheel', scrolls, { capture: true, passive: true });
+  document.addEventListener('touchmove', scrolls, { capture: true, passive: true });
   document.addEventListener(
-    'scroll',
+    'keydown',
     (event) => {
-      if (open?.popover === true && !open.layer.contains(event.target)) close();
+      if (SCROLL_KEYS.has(event.key)) scrolls();
     },
     true,
   );
-  globalThis.addEventListener?.('resize', () => {
-    if (open?.popover === true) close();
-  });
+  document.addEventListener(
+    'scroll',
+    (event) => {
+      if (open?.popover !== true || open.layer.contains(event.target)) return;
+      // A held pointer covers a scrollbar that is dragged and a selection that pulls the list along.
+      if (held || Date.now() - scrolledAt < OWN_MS) close();
+    },
+    true,
+  );
 
   return {
     press,

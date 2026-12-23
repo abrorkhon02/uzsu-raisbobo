@@ -44,6 +44,10 @@ html[data-scheme="dark"] .src-scrim{background:rgba(0,0,0,.6)}
 .src-x i{display:grid;place-items:center;width:32px;height:32px;border-radius:50%;background:var(--src-box)}
 .src-scrim{animation:src-fade .24s var(--src-ease) both}
 
+/* The answer page scrolls as a whole: it stands still behind a sheet. */
+html:has(.src-sheet){overflow:hidden}
+.src-scrim,.src-grab,.src-head{touch-action:none}
+
 .src-layer.pop{display:block;pointer-events:none}
 .src-pop{position:absolute;left:0;top:0;display:flex;flex-direction:column;width:min(360px,calc(100% - 24px));max-height:min(400px,calc(100% - 24px));padding:6px;border-radius:18px;background:var(--src-raise);box-shadow:0 0 0 1px var(--line),0 16px 32px -12px rgba(0,0,0,.45);pointer-events:auto;outline:0;animation:src-pop .16s var(--src-ease) both}
 .src-layer.card .src-pop{width:min(312px,calc(100% - 24px))}
@@ -61,6 +65,8 @@ html[data-scheme="dark"] .src-scrim{background:rgba(0,0,0,.6)}
 .src-mark{position:relative;flex:none}
 .src-num{position:absolute;right:-5px;bottom:-5px;display:grid;place-items:center;min-width:17px;height:17px;padding:0 4px;border-radius:9px;background:var(--text);color:var(--bg);box-shadow:0 0 0 2px var(--src-raise);font:700 10.5px/1 var(--sans);font-variant-numeric:tabular-nums}
 .more .src-rows{-webkit-mask-image:linear-gradient(#000 calc(100% - 40px),transparent);mask-image:linear-gradient(#000 calc(100% - 40px),transparent)}
+/* A sheet or a popover is focused as a whole, to be read from its name; the ring belongs to its controls. */
+.src-layer .src-sheet:focus-visible,.src-layer .src-pop:focus-visible{outline:0}
 .src .src-line:focus-visible,.src-layer .src-x:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .src-layer a.src-row:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
 @media (hover:hover) and (pointer:fine){.src-layer a.src-row:hover{background:var(--src-box)}}
