@@ -13,6 +13,7 @@ interface Row {
   markdown: string;
   whole?: string;
   thread?: 'button' | 'offer';
+  card?: true;
 }
 
 const at = (second: number): string => new Date(Date.UTC(2026, 2, 10, 9, 0, second)).toISOString();
@@ -21,11 +22,13 @@ const a = (id: number, markdown: string): Row => ({ id, role: 'rais', at: at(id)
 const ok = (body: unknown = {}): Reply => ({ status: 200, body });
 
 const VIEW = 300;
-const HEIGHTS: Record<string, number> = { turn: 100, me: 100, ai: 100, mrow: 100, mw: 100, ans: 60, acts: 40, ts: 20 };
+const HEIGHTS: Record<string, number> = { turn: 100, me: 100, ai: 100, mrow: 100, mw: 100, broke: 200, ans: 60, acts: 40, ts: 20 };
 const isList = (node: FakeElement | null): boolean => node?.id === 'msgs';
 /** An answer is higher by the button into a thread while that shows. */
 const buttonOf = (node: FakeElement): number => (node.className.split(' ')[0] === 'ai' && node.querySelector('button.open')?.hidden === false ? 34 : 0);
-const heightOf = (node: FakeElement): number => (HEIGHTS[node.className.split(' ')[0] ?? ''] ?? 0) + buttonOf(node);
+/** Each open part of a card adds 60 to it. */
+const partsOf = (node: FakeElement): number => (node.className.split(' ')[0] === 'turn' ? node.querySelectorAll('.stw, .whyt, .rows').filter((part) => !part.hidden).length * 60 : 0);
+const heightOf = (node: FakeElement): number => (HEIGHTS[node.className.split(' ')[0] ?? ''] ?? 0) + buttonOf(node) + partsOf(node);
 const topOf = (node: FakeElement): number => {
   const siblings = node.parentElement?.children ?? [];
   return siblings.slice(0, siblings.indexOf(node)).reduce((sum, one) => sum + heightOf(one), 0);
@@ -84,18 +87,19 @@ function addLayout(): void {
 }
 
 /** The page over a server whose rows a test may change, with the list at its end. */
-async function open(rows: Row[], { reduced = false, other = [] as Row[] } = {}) {
-  const server = { rows, conversations: [SEPARATE] as object[], send: (_body: Record<string, unknown>): Reply | Promise<Reply> => new Promise(() => undefined) };
+async function open(rows: Row[], { reduced = false, other = [] as Row[], cards = [] as object[] } = {}) {
+  const server = { rows, conversations: [SEPARATE] as object[], work: undefined as object | undefined, send: (_body: Record<string, unknown>): Reply | Promise<Reply> => new Promise(() => undefined) };
   const page = await openPage('index.html', {
     layout,
     serve: {
-      '/api/chat/changes': () => ok({ mark: JSON.stringify(server.rows) }),
+      '/api/chat/changes': () => ok({ mark: JSON.stringify(server.rows), ...(server.work === undefined ? {} : { answering: true, work: server.work }), cards }),
       '/api/chat/history': (body) => {
         if (body.conversation === 'c1') return ok({ rows: other, mark: 'c1', conversation: SEPARATE });
-        return ok({ rows: body.before === undefined ? server.rows : [], mark: JSON.stringify(server.rows) });
+        return ok({ rows: body.before === undefined ? server.rows : [], mark: JSON.stringify(server.rows), cards });
       },
       '/api/chat/conversations': () => ok({ conversations: server.conversations }),
       '/api/chat/send': (body) => server.send(body),
+      '/api/chat/confirm': (body) => ok({ cards: [{ id: body.own ?? (body.cards as string[])[0], state: 'done' }] }),
       '/api/chat/react': (body) => ok({ reaction: body.emoji }),
     },
   });
@@ -130,6 +134,7 @@ const arrive = (): void => {
 };
 /** The question was not taken; a 500 would show the card of an answer that broke instead. */
 const DOWN: Reply = { status: 503, body: null };
+const BROKE: Reply = { status: 500, body: null };
 const answered = (id: number, markdown: string): Reply => ok({ question: { id, at: at(id) }, answer: { id: id + 1, at: at(id + 1), markdown } });
 /** The bubble of a question sent here, by its words. */
 const asked = (page: Page, words: string): FakeElement => page.byId('msgs').querySelectorAll('.me').find((node) => node.querySelector('p')?.textContent === words)!;
@@ -213,6 +218,25 @@ describe('the message list: its nodes', () => {
 
     expect(texts(page)).toEqual(['One?', 'First.', 'Two?', 'Second.', 'Three?', 'Third.']);
     expect([again === unsent, bubble(page, 20) === unsent]).toEqual([true, true]);
+  });
+
+  it('keeps the node of a question whose answer broke when it is tried again, breaks again and gets its id', async () => {
+    const { page, server, msgs } = await open(FOUR);
+    server.send = () => BROKE;
+    await send(page, 'Three?');
+    const broken = asked(page, 'Three?');
+    const cards = () => msgs.querySelectorAll('.kard.err').length;
+    const seen = [cards()];
+
+    await page.click(tryAgain(page)[0]!);
+    seen.push(cards());
+    const again = asked(page, 'Three?');
+    server.send = () => answered(20, 'Third.');
+    await page.click(tryAgain(page)[0]!);
+
+    expect([...seen, cards()]).toEqual([1, 1, 0]);
+    expect(texts(page)).toEqual(['One?', 'First.', 'Two?', 'Second.', 'Three?', 'Third.']);
+    expect([again === broken, bubble(page, 20) === broken]).toEqual([true, true]);
   });
 
   it('keeps the node of a question whose reply was lost when news brings its id and answer', async () => {
@@ -895,5 +919,136 @@ describe('the message field', () => {
     await page.click(page.byId('go'));
 
     expect(field.style.height).toBe('40px');
+  });
+});
+
+describe('a card between the messages', () => {
+  const step = (id: number, state = 'done') => ({ id: String(id), text: `Step ${id}`, state });
+  const cameBy = (page: Page, id: number) => slides().filter(({ node }) => node === bubble(page, id)).map(startOf);
+  /** Animations of a height lay the list out again on every frame. */
+  const heights = () => moves.filter(({ frames }) => frames.some((frame) => 'height' in frame || 'maxHeight' in frame));
+  const plan = (page: Page): FakeElement => page.find('.phead', page.byId('msgs'));
+
+  /** The chat after a question was answered in two steps, which stand folded over its answer. */
+  async function planned({ reduced = false } = {}) {
+    const chat = await open(FOUR, { reduced });
+    chat.server.send = () => ok({ ...(answered(20, 'Third.').body as object), steps: [step(1), step(2)] });
+    await send(chat.page, 'Three?');
+    chat.server.rows = [...FOUR, q(20, 'Three?'), a(21, 'Third.')];
+    await news();
+    arrive();
+    return chat;
+  }
+
+  it('has the rows above an error card glide up by its height, for a reader at the end', async () => {
+    const { page, server, msgs } = await open(FOUR);
+    let fail: (reply: Reply) => void = () => undefined;
+    server.send = () => new Promise((resolve) => (fail = resolve));
+    await send(page, 'Three?');
+    arrive();
+    const top = msgs.scrollTop;
+
+    fail(BROKE);
+    await flush();
+
+    // The card and the actions of the answer above it take 40 px more than the line of the run did.
+    expect([msgs.scrollTop - top, cameBy(page, 4), heights()]).toEqual([40, [40], []]);
+  });
+
+  it('sends the question of an error card in the frame of the tap', async () => {
+    const { page, server } = await open(FOUR);
+    server.send = () => BROKE;
+    await send(page, 'Three?');
+    arrive();
+
+    fire(tryAgain(page)[0]!, 'click');
+
+    expect(page.byId('msgs').querySelectorAll('.kard.err').length).toBe(0);
+    expect(heights()).toEqual([]);
+  });
+
+  it('has the rows above a line that becomes a plan glide up by what it adds, for a reader at the end', async () => {
+    const { page, server, msgs } = await open(FOUR);
+    server.work = { verb: 'Reading', startedAt: '2026-03-10T09:01:00.000Z' };
+    await send(page, 'Three?');
+    await news();
+    arrive();
+    const top = msgs.scrollTop;
+
+    server.work = { verb: 'Reading', startedAt: '2026-03-10T09:01:00.000Z', steps: [step(1, 'running'), step(2, 'waiting')] };
+    await news();
+
+    // The steps add 60 px.
+    expect([msgs.scrollTop - top, cameBy(page, 4), heights()]).toEqual([60, [60], []]);
+  });
+
+  it('leaves a reader further up at the message in view when a line becomes a plan', async () => {
+    const { page, server, msgs } = await open(EIGHT);
+    server.work = { verb: 'Reading', startedAt: '2026-03-10T09:01:00.000Z' };
+    await send(page, 'Five?');
+    await news();
+    arrive();
+    scrollTo(page, 100);
+
+    server.work = { verb: 'Reading', startedAt: '2026-03-10T09:01:00.000Z', steps: [step(1, 'running'), step(2, 'waiting')] };
+    await news();
+
+    expect([plan(page).getAttribute('aria-expanded'), msgs.scrollTop, slides().filter(({ node }) => node.matches('.me, .ai'))]).toEqual(['true', 100, []]);
+  });
+
+  it('opens a plan under the finger, and the answer below it glides down by what it adds', async () => {
+    const { page, msgs } = await planned();
+    const top = msgs.scrollTop;
+
+    await page.click(plan(page));
+
+    expect([msgs.scrollTop, cameBy(page, 20), cameBy(page, 21), heights()]).toEqual([top, [], [-60], []]);
+  });
+
+  it('shuts a plan at once, and the answer below it glides up by what goes', async () => {
+    const { page, msgs } = await planned();
+    await page.click(plan(page));
+    arrive();
+    const top = msgs.scrollTop;
+
+    await page.click(plan(page));
+
+    expect([msgs.querySelector('.stw')?.hidden, msgs.scrollTop, cameBy(page, 21), heights()]).toEqual([true, top, [60], []]);
+  });
+
+  /** Four actions of the last answer, which wait to be done together or one by one. */
+  const ACTIONS = [9, 10, 11, 12].map((id) => ({ id: `c${id}`, messageId: id, kind: 'create_issue', title: `Create ${id}`, lines: ['Operations'], state: 'waiting', doAll: true }));
+  const ASKED = [...FOUR, ...ACTIONS.map(({ messageId }): Row => ({ ...a(messageId, 'A card'), card: true }))];
+
+  it('has the rows above the action cards glide up as their list opens, for a reader at the end', async () => {
+    const { page, msgs } = await open(ASKED, { cards: ACTIONS });
+    const top = msgs.scrollTop;
+
+    await page.click(page.find('.doall', msgs));
+
+    // The list adds 60 px.
+    expect([msgs.querySelectorAll('.rows li').length, msgs.scrollTop - top, cameBy(page, 4), heights()]).toEqual([4, 60, [60], []]);
+  });
+
+  it('leaves the chat on screen where it is when a card answered in another chat gives way', async () => {
+    const { page, msgs } = await open(ASKED.slice(0, 5), { cards: ACTIONS.slice(0, 1), other: EIGHT.map((row) => ({ ...row, id: row.id + 50 })) });
+    await page.click(page.find('.kard .yes', msgs));
+    await page.click(page.byId('menubtn'));
+    await page.click(page.byId('drawer').querySelectorAll('.trow').find((node) => node.textContent.includes('Budget'))!.querySelector('[data-nav="open"]')!);
+    // Near the end, but not at it.
+    scrollTo(page, msgs.scrollHeight - VIEW - 50);
+    const top = msgs.scrollTop;
+
+    await vi.advanceTimersByTimeAsync(1000);
+
+    expect([bubble(page, 58).textContent.includes('Fourth.'), msgs.scrollTop]).toEqual([true, top]);
+  });
+
+  it('moves nothing for a plan that is opened under reduced motion', async () => {
+    const { page, msgs } = await planned({ reduced: true });
+
+    await page.click(plan(page));
+
+    expect([msgs.querySelector('.stw')?.hidden, slides()]).toEqual([false, []]);
   });
 });

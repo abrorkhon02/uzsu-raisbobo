@@ -1,6 +1,7 @@
 // Rais at work while an answer runs: what the page keeps of the `work` a check brings and for how long, and the line
 // or plan card that shows it, which folds to one line when the answer comes with its steps. The first part is pure;
 // `workView` builds and patches the nodes, every word of them set as text.
+import { CURVE, GLIDE_MS } from './motion.js?v=031e9fe61591';
 
 /** How long a run is shown without news of it from the server. */
 export const QUIET_MS = 2 * 60 * 1000;
@@ -74,7 +75,6 @@ export function positionOf(steps) {
 }
 
 const SVG = 'http://www.w3.org/2000/svg';
-const EASE = 'cubic-bezier(.2,.8,.2,1)';
 const LENS = 'M16.25 9A4.5 4.5 0 1 1 25.25 9A4.5 4.5 0 1 1 16.25 9Q14 6.2 11.75 9A4.5 4.5 0 1 0 2.75 9A4.5 4.5 0 1 0 11.75 9Q14 6.2 16.25 9';
 const TEMPLES = 'M2.9 7.8L1 5.2M25.1 7.8L27 5.2';
 const ICONS = {
@@ -96,13 +96,11 @@ const ICONS = {
 };
 
 /** Moves what `record` shows into `row`, the node the list keeps for it. A row that holds it already is not touched. */
-export function rehome(record, row, observer) {
+export function rehome(record, row) {
   if (record.node === row) return;
-  observer?.unobserve(record.node);
   row.replaceChildren(...record.node.childNodes);
   record.node.remove();
   record.node = row;
-  observer?.observe(row);
 }
 
 /** The nodes and movements that the run's card and the action cards share. */
@@ -138,58 +136,56 @@ export function kit(doc, reduced) {
     return shape('svg', { class: 'star', width: '18', height: '18', viewBox: '0 0 20 20', 'aria-hidden': 'true' }, half([0, 120, 240]), half([60, 180, 300]));
   };
   const fade = (node, ms = 200, delay = 0, y = 0) =>
-    node?.animate?.(reduced() ? [{ opacity: 0 }, { opacity: 1 }] : [{ opacity: 0, transform: `translateY(${y}px)` }, { opacity: 1, transform: 'translateY(0)' }], { duration: reduced() ? 120 : ms, delay: reduced() ? 0 : delay, easing: EASE, fill: 'backwards' });
-  /** The height moves, so what follows grows or shrinks with it instead of jumping. */
-  const grow = (node, from, to, ms) => {
-    if (reduced() || Math.abs(from - to) < 1) return;
-    node.animate?.([{ height: `${from}px`, overflow: 'hidden' }, { height: `${to}px`, overflow: 'hidden' }], { duration: ms, easing: EASE });
-  };
-  const open = (part, ms) => {
-    for (const animation of part.getAnimations?.() ?? []) animation.cancel();
-    delete part.dataset.closing;
-    part.hidden = false;
-    grow(part, 0, part.offsetHeight, ms);
-    fade(part.firstElementChild);
-  };
-  const shut = (part, ms) => {
-    if (reduced() || typeof part.animate !== 'function') {
-      part.hidden = true;
-      return;
+    node?.animate?.(reduced() ? [{ opacity: 0 }, { opacity: 1 }] : [{ opacity: 0, transform: `translateY(${y}px)` }, { opacity: 1, transform: 'translateY(0)' }], { duration: reduced() ? 120 : ms, delay: reduced() ? 0 : delay, easing: CURVE, fill: 'backwards' });
+  /** What follows `part` in `card`, at any depth. */
+  const under = (part, card) => {
+    const found = [];
+    for (let at = part; at !== null && at !== card; at = at.parentElement) {
+      const all = [...(at.parentElement?.children ?? [])];
+      found.push(...all.slice(all.indexOf(at) + 1));
     }
-    // Kept closed until the part is hidden, so that no frame shows it open again.
-    const animation = part.animate([{ height: `${part.offsetHeight}px`, overflow: 'hidden', opacity: 1 }, { height: '0px', overflow: 'hidden', opacity: 0 }], { duration: ms, easing: EASE, fill: 'forwards' });
-    part.dataset.closing = 'yes';
-    animation.onfinish = () => {
-      if (part.dataset.closing) part.hidden = true;
-      animation.cancel();
-    };
+    return found;
+  };
+  /**
+   * Runs `change`, which gives `card` another height. It has that height at once and the list moves what stands around
+   * it; in the same time what is seen of a taller card opens downwards and what follows `part` in it goes to its place.
+   */
+  const reshape = (card, change, part = null) => {
+    if (reduced() || typeof card.animate !== 'function') return change();
+    const from = card.offsetHeight;
+    const topOf = (node) => node.getBoundingClientRect().top - card.getBoundingClientRect().top;
+    const lines = part === null ? [] : under(part, card).map((node) => ({ node, top: topOf(node) }));
+    const result = change();
+    const timing = { duration: GLIDE_MS, easing: CURVE };
+    const more = card.offsetHeight - from;
+    if (more >= 1) card.animate([{ clipPath: `inset(0 0 ${more}px 0 round 20px)` }, { clipPath: 'inset(0 0 0 0 round 20px)' }], timing);
+    for (const { node, top } of lines) {
+      const y = top - topOf(node);
+      if (Math.abs(y) >= 1) node.animate([{ transform: `translateY(${y}px)` }, { transform: 'translateY(0)' }], timing);
+    }
+    return result;
   };
   const unfold = (button, part) => {
     const opens = button.getAttribute('aria-expanded') !== 'true';
     button.setAttribute('aria-expanded', String(opens));
-    if (opens) open(part, 240);
-    else shut(part, 180);
+    reshape(button.closest('.kard'), () => (part.hidden = !opens), part);
+    if (opens) fade(part.firstElementChild);
     return opens;
   };
 
-  return { make, words, shape, icon, chev, star, fade, grow, open, shut, unfold };
+  return { make, words, shape, icon, chev, star, fade, reshape, unfold };
 }
 
 /**
  * The nodes of one conversation's runs. A run keeps one element from its first line to its folded one, so that what the
- * reader opened stays open through every redraw of the list. `say` reads a line out, `grown` hears that a card changed
- * its height by itself, `toggled` that the reader opened or closed something.
+ * reader opened stays open through every redraw of the list. `say` reads a line out, and `inPlace` runs a change by which
+ * the reader opens or closes something: the list makes room for it and stays under the finger.
  */
-export function workView({ doc, reduced, say, grown, toggled }) {
+export function workView({ doc, reduced, say, inPlace }) {
   const records = new Map();
-  const observer = typeof globalThis.ResizeObserver === 'function' ? new globalThis.ResizeObserver(() => grown()) : null;
 
-  const { make, words, shape, icon, chev, star, fade, grow, shut, unfold } = kit(doc, reduced);
-  /** The list stays under the finger. */
-  const toggle = (button, part) => {
-    toggled();
-    return unfold(button, part);
-  };
+  const { make, words, shape, icon, chev, star, fade, reshape, unfold } = kit(doc, reduced);
+  const toggle = (button, part) => inPlace(() => unfold(button, part));
   const glasses = () =>
     shape('svg', { class: 'mk', width: '28', height: '16', viewBox: '0 0 28 16', 'aria-hidden': 'true' }, shape('path', { class: 'temple', d: TEMPLES }), shape('path', { class: 'base', d: LENS }), shape('path', { class: 'run', pathLength: '100', d: LENS }));
   const stepIcon = (state) => (state === 'running' ? star() : icon(state, state, state === 'waiting' ? '14' : '16', state === 'done' || state === 'failed' ? '2.4' : '2'));
@@ -208,7 +204,7 @@ export function workView({ doc, reduced, say, grown, toggled }) {
       old.remove();
       return;
     }
-    const gone = old.animate(reduced() ? [{ opacity: 1 }, { opacity: 0 }] : [{ opacity: 1, transform: 'translateY(0)' }, { opacity: 0, transform: 'translateY(-6px)' }], { duration: reduced() ? 120 : 140, easing: EASE, fill: 'forwards' });
+    const gone = old.animate(reduced() ? [{ opacity: 1 }, { opacity: 0 }] : [{ opacity: 1, transform: 'translateY(0)' }, { opacity: 0, transform: 'translateY(-6px)' }], { duration: reduced() ? 120 : 140, easing: CURVE, fill: 'forwards' });
     gone.onfinish = () => old.remove();
     fade(next, 220, 60);
   };
@@ -218,7 +214,6 @@ export function workView({ doc, reduced, say, grown, toggled }) {
     if (record !== undefined) return record;
     const box = make('div', { class: 'box' });
     record = { node: make('div', { class: 'turn' }, box), box, verb: null, head: null, pos: null, list: null, part: null, rows: new Map(), why: new Set(), said: new Set(), folded: false };
-    observer?.observe(record.node);
     records.set(key, record);
     return record;
   };
@@ -288,10 +283,10 @@ export function workView({ doc, reduced, say, grown, toggled }) {
     record.node.setAttribute('aria-label', 'Rais is thinking');
     if (steps.length === 0) return line(record, verb);
     if (record.head === null) {
-      const from = record.box.offsetHeight;
-      card(record, verb);
-      rows(record, steps);
-      grow(record.box, from, record.box.offsetHeight, 420);
+      reshape(record.box, () => {
+        card(record, verb);
+        rows(record, steps);
+      });
       Array.from(record.list.children).forEach((li, at) => fade(li, 200, 60 + at * 90, 6));
     } else {
       setVerb(record.verb, verb);
@@ -324,10 +319,8 @@ export function workView({ doc, reduced, say, grown, toggled }) {
     record.head.setAttribute('aria-label', `${steps.length} steps, ${note}`);
     const shown = live && record.head.getAttribute('aria-expanded') === 'true';
     record.head.setAttribute('aria-expanded', 'false');
-    if (shown) {
-      shut(record.part, 260);
-      fade(sum);
-    } else record.part.hidden = true;
+    record.part.hidden = true;
+    if (shown) fade(sum);
   };
 
   return {
@@ -338,7 +331,6 @@ export function workView({ doc, reduced, say, grown, toggled }) {
       const kept = new Set([...plans.map((plan) => plan.key), ...(run === null ? [] : [run.key])]);
       for (const [key, record] of records) {
         if (kept.has(key)) continue;
-        observer?.unobserve(record.node);
         record.node.remove();
         records.delete(key);
       }
@@ -346,15 +338,14 @@ export function workView({ doc, reduced, say, grown, toggled }) {
         const row = msgs.querySelector(`[data-run="${plan.key}"]`);
         if (row === null) continue;
         const record = recordFor(plan.key);
-        // In place before it folds, so that its height can be measured.
-        rehome(record, row, observer);
+        rehome(record, row);
         fold(record, plan);
       }
       const spot = msgs.querySelector('.think');
       if (showsRun(run, now)) {
         const record = recordFor(run.key);
         if (spot === null) msgs.appendChild(record.node);
-        else rehome(record, spot, observer);
+        else rehome(record, spot);
         running(record, run);
       } else spot?.remove();
       if (focused !== null && msgs.contains(focused) && doc.activeElement !== focused) focused.focus({ preventScroll: true });

@@ -1,7 +1,7 @@
 // The requests that wait for the person's own yes: what the page keeps of the cards a check or a read brings, what it
 // pressed itself, and the card that shows them, one at a time or, from four on, as one list. The first part is pure;
 // `cardsView` builds and patches the nodes, every word of them set as text.
-import { kit, rehome } from './work.js?v=49357e5eb2b0';
+import { kit, rehome } from './work.js?v=ac65d44a100c';
 
 /** From this many requests of one turn on, they can also be done together from a list. */
 const LIST_FROM = 4;
@@ -215,12 +215,12 @@ const markOf = (state) => {
 /**
  * The nodes of one conversation's decks. A deck keeps one element for the visit, so that the card shown, a typed change
  * and what was opened stay through every redraw of the list. The presses go out through `act`: press(ids, how),
- * leave(id), seen(id), change(id, text) and askAgain(id).
+ * leave(id), seen(id), change(id, text) and askAgain(id). What the cards change by themselves goes through `moved`, by
+ * which the list makes room, or `inPlace`, by which it also stays under the finger.
  */
-export function cardsView({ doc, reduced, say, grown, toggled, act }) {
+export function cardsView({ doc, reduced, say, inPlace, moved, act }) {
   const records = new Map();
-  const observer = typeof globalThis.ResizeObserver === 'function' ? new globalThis.ResizeObserver(() => grown()) : null;
-  const { make, words, icon, chev, star, fade, grow, unfold } = kit(doc, reduced);
+  const { make, words, icon, chev, star, fade, reshape, unfold } = kit(doc, reduced);
   let msgsNode = null;
 
   const svg = (name, size = '16', width = '2.4', cls = name) => icon(name, cls, size, width);
@@ -241,7 +241,6 @@ export function cardsView({ doc, reduced, say, grown, toggled, act }) {
     card.addEventListener('input', (event) => typed(record, event));
     card.addEventListener('keydown', (event) => arrow(record, event));
     for (const type of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel']) card.addEventListener(type, (event) => drag(record, event));
-    observer?.observe(record.node);
     records.set(key, record);
     return record;
   };
@@ -367,7 +366,7 @@ export function cardsView({ doc, reduced, say, grown, toggled, act }) {
     record.at = to;
     if (!changed) return place(record);
     record.moving = Date.now() + MOVING_MS;
-    carousel(record, false);
+    moved(() => carousel(record, false));
     if (reduced()) fade(record.slides[to].node, 120);
     if (focus) record.slides[to].node.focus({ preventScroll: true });
     say(`${to + 1} of ${items.length}, ${items[to].title}${items[to].state === 'waiting' ? '' : `, ${WORDS[items[to].state]}`}`);
@@ -509,7 +508,6 @@ export function cardsView({ doc, reduced, say, grown, toggled, act }) {
   const draw = (record) => {
     const shown = viewOf(record);
     const changed = record.shown !== null && record.shown !== shown;
-    const from = changed ? record.card.offsetHeight : 0;
     const held = record.card.contains(doc.activeElement) ? (doc.activeElement.dataset?.key ?? '') : null;
     if (record.shown !== shown) {
       record.shown = shown;
@@ -521,12 +519,15 @@ export function cardsView({ doc, reduced, say, grown, toggled, act }) {
     const sig = signature(record);
     if (sig === record.sig) return;
     record.sig = sig;
-    if (shown === 'cards' || shown === 'own') carousel(record, false);
-    else if (shown === 'list') list(record);
-    else if (shown === 'choice') choice(record);
-    else closed(record);
-    if (changed) {
-      grow(record.card, from, record.card.offsetHeight, 320);
+    const fill = () => {
+      if (shown === 'cards' || shown === 'own') carousel(record, false);
+      else if (shown === 'list') list(record);
+      else if (shown === 'choice') choice(record);
+      else closed(record);
+    };
+    if (!changed) fill();
+    else {
+      reshape(record.card, fill);
       for (const child of record.card.children) fade(child, 220, 60);
       if (shown === 'closed') sayClosed(record);
     }
@@ -567,7 +568,7 @@ export function cardsView({ doc, reduced, say, grown, toggled, act }) {
     } else if (record.shown === 'list' && openRows(record.deck).length === 0 && retryRows(record.deck).length === 0 && !listed(record.deck).some(holds) && own(record.deck).some(holds)) {
       show(record, 'own');
     }
-    draw(record);
+    moved(() => draw(record));
   };
   const settle = (record, ms, focus) => {
     globalThis.clearTimeout(record.settling?.timer);
@@ -599,7 +600,7 @@ export function cardsView({ doc, reduced, say, grown, toggled, act }) {
   const show = (record, view) => {
     record.view = view;
     record.listOpen = false;
-    draw(record);
+    moved(() => draw(record));
     if (record.shown === 'list') {
       record.card.focus({ preventScroll: true });
       say(`${openRows(record.deck).length} actions to do, in one list`);
@@ -634,14 +635,12 @@ export function cardsView({ doc, reduced, say, grown, toggled, act }) {
     const items = record.shown === 'cards' || record.shown === 'own' ? slideItems(record) : [];
     const item = items[record.at];
     const id = target.dataset.id;
-    // A line opened in place stays under the finger; a change of view keeps a reader at the end at the end.
-    if (has('phead') || has('why')) toggled();
     if (has('phead')) {
-      record.listOpen = unfold(target, target.nextElementSibling);
+      record.listOpen = inPlace(() => unfold(target, target.nextElementSibling));
       record.sig = signature(record);
     } else if (has('ask-again')) act.askAgain(id ?? item.id);
     else if (has('why')) {
-      if (unfold(target, target.nextElementSibling)) record.why.add(id);
+      if (inPlace(() => unfold(target, target.nextElementSibling))) record.why.add(id);
       else record.why.delete(id);
       record.sig = signature(record);
     } else if (has('doall')) show(record, 'list');
@@ -671,12 +670,12 @@ export function cardsView({ doc, reduced, say, grown, toggled, act }) {
     if (why === undefined) {
       if (target.getAttribute('tabindex') === '-1') return;
       if (!record.full.delete(id)) record.full.add(id);
-      draw(record);
+      inPlace(() => draw(record));
       return;
     }
     const shown = record.why.delete(id);
     if (!shown) record.why.add(id);
-    draw(record);
+    inPlace(() => draw(record));
     if (shown) act.seen(id);
   };
 
@@ -740,7 +739,6 @@ export function cardsView({ doc, reduced, say, grown, toggled, act }) {
       const keys = new Set(decks.map((deck) => deck.key));
       for (const [key, record] of records) {
         if (keys.has(key)) continue;
-        observer?.unobserve(record.node);
         record.node.remove();
         records.delete(key);
       }
@@ -748,7 +746,7 @@ export function cardsView({ doc, reduced, say, grown, toggled, act }) {
         const spot = msgs.querySelector(`[data-deck="${deck.key}"]`);
         const known = records.has(deck.key);
         const record = recordFor(deck.key);
-        if (spot !== null) rehome(record, spot, observer);
+        if (spot !== null) rehome(record, spot);
         record.node.setAttribute('data-deck', deck.key);
         record.deck = deck;
         news(record, deck);

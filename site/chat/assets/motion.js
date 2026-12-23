@@ -2,7 +2,7 @@
 // travels there from where it was, by transform alone, so nothing is laid out again on the way.
 
 export const CURVE = 'cubic-bezier(.2,.8,.2,1)';
-const GLIDE_MS = 240;
+export const GLIDE_MS = 240;
 const SEND_MS = 280;
 /** A change that takes the reader further than one view, as from the top of a long answer to the question under it. */
 const FAR_MS = 320;

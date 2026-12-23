@@ -2402,6 +2402,30 @@ describe('a new chat whose first reply is lost', () => {
     expect([second!.text, second!.new, second!.clientId === first!.clientId]).toEqual(['Help me plan the fair', 'chat', true]);
   });
 
+  /** Try again on the card of a question whose answer broke: whether it takes a tap, null with no card. */
+  const cardTakes = (page: Page): boolean | null => {
+    const button = page.byId('msgs').querySelector('.kard.err button');
+    return button === null ? null : !button.disabled;
+  };
+
+  it('has an error card whose Try again takes a tap while its chat is looked for and once none was found', async () => {
+    const { page, ends } = await sought(false);
+    const during = cardTakes(page);
+
+    await ends();
+
+    expect([during, cardTakes(page)]).toEqual([true, true]);
+  });
+
+  it('has its error card give way to the stored question once its chat is found', async () => {
+    const { page, ends } = await sought(true);
+    const during = cardTakes(page);
+
+    await ends();
+
+    expect([during, cardTakes(page), page.byId('msgs').querySelectorAll('.me').length]).toEqual([true, null, 1]);
+  });
+
   it('asks the server for no list after a question it refused', async () => {
     const server = lossy();
     const page = await open(server);

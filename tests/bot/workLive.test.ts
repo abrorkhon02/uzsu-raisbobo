@@ -154,6 +154,23 @@ describe('the work of a running answer', () => {
     await sent;
   });
 
+  it('has no step for loading a group of tools', async () => {
+    const s = await start();
+    const last = heldStep(text('All is well.'));
+    s.h.model.script(tool('load_tools', { group: 'meetings' }), tools(LOOK[0]!, { name: 'load_tools', input: { group: 'linear_changes' } }, LOOK[1]!), tools(LOOK[2]!), last.step);
+    const sent = ask(s, 'how is it going?');
+    await last.arrived;
+
+    expect((await changes(s)).work?.steps?.map((step) => [step.id, step.text])).toEqual([
+      ['1', 'Look up Linear teams'],
+      ['2', 'Read a Linear task'],
+      ['3', 'Look up people in Linear'],
+    ]);
+
+    last.release();
+    await sent;
+  });
+
   it('never names a tool nobody knows', async () => {
     const s = await start();
     const last = heldStep(text('All is well.'));

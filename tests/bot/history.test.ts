@@ -154,6 +154,25 @@ describe('the history of a private conversation', () => {
     expect(JSON.stringify(turnContent(after))).not.toContain('[card, waiting] ');
   });
 
+  it('holds a card that still waits in the same bytes for two later questions', async () => {
+    const h = await createHarness({ register });
+    h.model.script(tool('set_due_date', { identifier: 'OPS-12', due_date: '2026-11-30' }), text('Card is up.'));
+    await say(h, 'move OPS-12 to the 30th');
+    h.model.script(text('It waits.'), text('It still waits.'));
+    await say(h, 'and now?');
+    await say(h, 'and now?');
+
+    /** What a request holds of the card: its row in the history, and from its line on, the block beside the question. */
+    const cardIn = (request: Request): string[] => placed(request).flatMap(({ block }) => /^\[[^\]]+\] \[card[^]*/m.exec((block as Anthropic.TextBlockParam).text ?? '') ?? []);
+    const [first, second] = h.model.requests.slice(-2) as [Request, Request];
+    const waiting = [
+      '[2026-11-08 13:00] [card]',
+      '[2026-11-08 13:00 RaisBobo (bot)] [card, waiting] Move due date to 30 Nov\n  \n  Book the hall for the winter meetup (https://linear.app/example/issue/OPS-12) OPS-12',
+    ];
+    expect(cardIn(first)).toEqual(waiting);
+    expect(cardIn(second)).toEqual(waiting);
+  });
+
   it('keeps its bytes when the person reacts to an answer of it', async () => {
     const h = await createHarness({ register });
     h.model.script(text('In the cellar.'), text('Behind the door.'), text('Yes.'));

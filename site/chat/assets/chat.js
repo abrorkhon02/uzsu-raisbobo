@@ -5,23 +5,23 @@
 import { applyTheme, centered, el, icon } from './common.js?v=4c3843422647';
 import { linkOf, openLink } from './links.js?v=52288b8c5115';
 import { drawNumbered, isSource, mount as mountTree, parseInline, readBlocks, takeSources, textOf } from './markdown.js?v=e53c3ecfbda0';
-import { keepsVertical, sheetOff, sheetPull } from './sheet.js?v=8d484c8ffd35';
-import { sourceLayers, sourceRow } from './sources.js?v=11e2f8d0f632';
+import { keepsVertical, sheetOff, sheetPull } from './sheet.js?v=0774050d19cb';
+import { sourceLayers, sourceRow } from './sources.js?v=634babe8853d';
 import { answerText, placeOf, quoteAt, quoteOf, quoting, replyBar, replying, selectionPop } from './quote.js?v=87e44908e5e2';
 import { DRAFT_KEY, MAX_MESSAGE_ID, MAX_QUOTE_CHARS, MAX_TEXT_CHARS, MIN_MESSAGE_ID, PAGE_ID, STARTED_KEY, sessionStore, takeFollowUp } from './handoff.js?v=3566f8853dde';
 import { bubbleFiles, fileRecord, goesAlong, HEIC, paintProgress, refusalLine, refusalOf, splitStored, uploadLine } from './files.js?v=54dca3ed000a';
 import { keyedList } from './list.js?v=eb5c6f10bdc3';
-import { appear, CALM_MS, CURVE, farewell, listMotion, wayOut } from './motion.js?v=ec08355477e0';
-import { longTexts } from './fold.js?v=dd387f38ade5';
+import { appear, CALM_MS, CURVE, farewell, listMotion, wayOut } from './motion.js?v=031e9fe61591';
+import { longTexts } from './fold.js?v=c212dc151c56';
 import { attachMenu, trayDrawing } from './attach.js?v=7c655e803d25';
-import { chatCalls, conversationStore } from './conversations.js?v=122221abfdb7';
-import { threadViews } from './thread.js?v=d07ab60aa1d2';
+import { chatCalls, conversationStore } from './conversations.js?v=477bece887bb';
+import { threadViews } from './thread.js?v=18a0b7827e45';
 import { announcer, backSteps, pageHold } from './layers.js?v=042c171b2880';
-import { DELETE_FAILED, navigation } from './menu.js?v=ca3457a4ef4a';
+import { DELETE_FAILED, navigation } from './menu.js?v=24ae42f0b706';
 import { asksElsewhere, byAge, mergeRows, placeUnsent, printed, watchChanges } from './sync.js?v=05c13ad01a39';
-import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=9c6a6fe68b32';
-import { answeredCards, cardsBusy, cardsView, changeCards, deckSpots, nextDecks, pressable, readCards, seenCards } from './cards.js?v=b4a0adcc9bbf';
-import { nextRun, planOf, QUIET_MS, showsRun, workView } from './work.js?v=49357e5eb2b0';
+import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=eebecb166959';
+import { answeredCards, cardsBusy, cardsView, changeCards, deckSpots, nextDecks, pressable, readCards, seenCards } from './cards.js?v=fa143090936c';
+import { nextRun, planOf, QUIET_MS, showsRun, workView } from './work.js?v=ac65d44a100c';
 
 export { DRAFT_KEY, FOLLOWUP_KEY, FROM_CHAT_KEY, MAX_QUOTE_CHARS, STARTED_KEY, markFromChat, takeFollowUp } from './handoff.js?v=3566f8853dde';
 export { icon } from './common.js?v=4c3843422647';
@@ -1525,7 +1525,6 @@ const failureOf = (state, row) => state.failed.find((item) => item.localId === r
 
 /** Under a question the server turned away because RUNNING_MAX others of this person still run. */
 const CROWDED = 'Rais is still answering three other questions. Try again when one is done.';
-const ERR_EASE = 'cubic-bezier(.2,.8,.2,1)';
 
 /** The turn did not work: one sentence and a way to try again, full width. */
 const errorCard = (attrs) =>
@@ -2290,7 +2289,7 @@ function boot() {
     reduced,
     clear: CLEAR,
     resized: () => {
-      if (stuck) msgs.scrollTop = motion.height();
+      if (stuck) goToEnd();
       syncLatest();
     },
     settled: () => {
@@ -2329,12 +2328,7 @@ function boot() {
         doc: document,
         reduced,
         say,
-        grown: () => {
-          if (stuck && follow === null) msgs.scrollTop = msgs.scrollHeight;
-        },
-        toggled: () => {
-          stuck = false;
-        },
+        inPlace,
       });
       cards.set(chat, view);
     }
@@ -2350,12 +2344,9 @@ function boot() {
         doc: document,
         reduced,
         say,
-        grown: () => {
-          if (stuck && follow === null) msgs.scrollTop = msgs.scrollHeight;
-        },
-        toggled: () => {
-          stuck = false;
-        },
+        inPlace,
+        // An answered card gives way by a timer, also once another chat is on screen.
+        moved: (change) => (own === chat ? rearrange(change) : change()),
         act: {
           press: (ids, how) => {
             void own.press(ids, how);
@@ -2373,43 +2364,14 @@ function boot() {
   };
   /** Which error card is which, so a redraw of one already up does not bring it in a second time. */
   const errorKeys = () => [...msgs.querySelectorAll('.kard.err button')].map((node) => `${node.dataset.action} ${node.dataset.id ?? ''}`);
-  /** A card that just came up grows and fades in; a reader at the end follows it down while it grows. */
-  const growErrors = (before, atEnd) => {
-    if (reduced()) return;
+  /** An error card that just came up fades in, where the list has made room for it. */
+  const showErrors = (before) => {
     const now = errorKeys();
-    [...msgs.querySelectorAll('.kard.err')].forEach((card, at) => {
-      if (before.includes(now[at])) return;
-      const turn = card.parentElement;
-      const entry = turn.animate?.([{ height: '0px', opacity: 0, overflow: 'hidden' }, { height: `${turn.offsetHeight}px`, opacity: 1, overflow: 'hidden' }], { duration: 320, easing: ERR_EASE });
-      if (entry === undefined || !atEnd) return;
-      const keepEnd = () => {
-        msgs.scrollTop = msgs.scrollHeight;
-        if (entry.playState === 'running') window.requestAnimationFrame(keepEnd);
-      };
-      window.requestAnimationFrame(keepEnd);
-    });
+    const come = [...msgs.querySelectorAll('.kard.err')].filter((_, at) => !before.includes(now[at]));
+    appear(come, reduced() ? CALM_MS : 200);
   };
-  /** The card leaves before the question it offers to send again goes out. */
-  const leaveError = (button, again) => {
-    const turn = button.closest('.kard.err')?.parentElement;
-    if (turn === undefined || reduced() || typeof turn.animate !== 'function') return void again();
-    if (turn.inert) return;
-    turn.inert = true;
-    const exit = turn.animate([{ height: `${turn.offsetHeight}px`, opacity: 1, overflow: 'hidden' }, { height: '0px', opacity: 0, overflow: 'hidden' }], { duration: 220, easing: ERR_EASE, fill: 'forwards' });
-    exit.onfinish = () => {
-      again();
-      // A retry the chat did not take leaves the card where it was.
-      turn.inert = false;
-      exit.cancel();
-    };
-  };
-  /** The cards alone change: a reader at the end follows them, any other keeps the place. */
-  const patchCards = (state) => {
-    const atEnd = follow === null && nearEnd();
-    actionsOf().paint(msgs, state.decks ?? []);
-    if (atEnd) msgs.scrollTop = msgs.scrollHeight;
-    syncEnd();
-  };
+  /** The cards alone change. */
+  const patchCards = (state) => rearrange(() => actionsOf().paint(msgs, state.decks ?? []));
   /** Draws the run and the folded plans into the list, and takes the run away once it has been silent too long. */
   const paintWork = (state) => {
     const at = Date.now();
@@ -2422,13 +2384,8 @@ function boot() {
     watch.hurry();
     quietTimer = window.setTimeout(() => patchWork(chat.state), state.run.news + QUIET_MS - at);
   };
-  /** The card alone changes: a reader at the end follows it, any other keeps the place. */
-  const patchWork = (state) => {
-    const atEnd = follow === null && nearEnd();
-    paintWork(state);
-    if (atEnd) msgs.scrollTop = msgs.scrollHeight;
-    syncEnd();
-  };
+  /** The card alone changes. */
+  const patchWork = (state) => rearrange(() => paintWork(state));
 
   // Live answer reveal. The whole answer is in the DOM from the first frame; CSS only fades words and lifts blocks.
   const isRevealSkip = (node) => {
@@ -2603,6 +2560,10 @@ function boot() {
   };
 
   const nearEnd = (within = 80) => motion.height() - msgs.scrollTop - msgs.clientHeight < within;
+  /** To the end of the content, not of what a row still on its way from below stretches it to. */
+  const goToEnd = () => {
+    msgs.scrollTop = motion.height() - msgs.clientHeight;
+  };
   let stuck = true;
   /** Brings the arrows, the fade above the composer and the unread mark in line with where the list now stands. */
   const syncEnd = () => {
@@ -3260,7 +3221,7 @@ function boot() {
     const travel = motion.height() - msgs.clientHeight - before.top;
     const walk = reveal !== null && before.atEnd && travel > msgs.clientHeight / 2;
     if (holdForAnswer || walk) msgs.scrollTop = before.top;
-    else if (state.anchor === 'end' || (state.anchor === 'keep' && before.atEnd)) msgs.scrollTop = motion.height();
+    else if (state.anchor === 'end' || (state.anchor === 'keep' && before.atEnd)) goToEnd();
     else msgs.scrollTop = before.top;
     threads.place(state);
     if (holdForAnswer) unread = true;
@@ -3272,7 +3233,7 @@ function boot() {
       syncLatest();
     } else syncEnd();
     // A chat that is loading or has just been switched to shows its card as it stands.
-    if (was?.phase === 'ready' && state.phase === 'ready') growErrors(errors, before.atEnd);
+    if (was?.phase === 'ready' && state.phase === 'ready') showErrors(errors);
     threads.head();
     fadeStamps();
     syncPicker(was, state);
@@ -3393,23 +3354,31 @@ function boot() {
       keepDraft(storage, { ...item.chat.unsent(), ...whereOf(item) });
     } else if (draftOwner === item) takeDraft(storage);
   };
-  /** The lines under the answers follow the list; a reader at the very end stays there, any other one at the message in view. */
-  const redrawLines = () => {
+  /**
+   * Runs `change`, by which something between the messages comes, goes or takes another height. A reader within `end` px
+   * of the end stays there, any other one at the message in view, and with `still` the list stays under the finger.
+   * What moves by it glides.
+   */
+  const rearrange = (change, { end = 80, still = false } = {}) => {
     const { scrollTop } = msgs;
-    const atEnd = motion.height() - scrollTop - msgs.clientHeight < 2;
+    const atEnd = !still && nearEnd(end);
     // What stands under the header is not in view.
-    const inView = atEnd ? [] : rowPlaces().filter(({ bottom }) => bottom > scrollTop + HEADER);
+    const inView = atEnd || still ? [] : rowPlaces().filter(({ top, bottom }) => bottom > scrollTop + HEADER && top < scrollTop + msgs.clientHeight);
     motion.begin();
-    threads.lines(chat.state);
+    const result = change();
     if (follow === null) {
       const place = scrollTop + drift(inView);
-      if (atEnd) msgs.scrollTop = motion.height();
+      if (atEnd) goToEnd();
       // The browser may have moved the list by a guess of its own.
       else if (msgs.scrollTop !== place) msgs.scrollTop = place;
       syncEnd();
+      fadeStamps();
     }
     motion.end({ moves: true });
+    return result;
   };
+  const inPlace = (change) => rearrange(change, { still: true });
+  const redrawLines = () => rearrange(() => threads.lines(chat.state), { end: 2 });
   /**
    * A new conversation whose first reply was lost is looked for, so that it is not listed a second time. One found while
    * off screen takes its new mark from the list.
@@ -3732,7 +3701,7 @@ function boot() {
       if (!submitFrom(chat, text)) return;
       autosize({ instant: true });
       syncSend();
-      if (stuck) msgs.scrollTop = motion.height();
+      if (stuck) goToEnd();
     } finally {
       motion.end();
       trayslot.style.transition = '';
@@ -3793,7 +3762,7 @@ function boot() {
       box = now;
       // A turned phone breaks the text into other lines.
       if (sized.width > 0 && text.clientWidth > 0 && text.clientWidth !== sized.width) autosize({ instant: true });
-      if (stuck && !switched) msgs.scrollTop = motion.height();
+      if (stuck && !switched) goToEnd();
       syncLatest();
     }).observe(msgs);
   }
@@ -3967,12 +3936,9 @@ function boot() {
     else if (action === 'pick') chat.pick(id);
     else if (action === 'post') void chat.post();
     else if (action === 'retry' || action === 'ask-again') {
-      const own = chat;
-      leaveError(target, () => {
-        void (action === 'retry' ? own.retry(id) : own.askAnswerAgain(id));
-        // The button is gone with the send.
-        if (keyboard && document.activeElement === document.body) focusField();
-      });
+      void (action === 'retry' ? chat.retry(id) : chat.askAnswerAgain(id));
+      // The button is gone with the send.
+      if (keyboard && document.activeElement === document.body) focusField();
     }
     else if (action === 'retry-targets') void chat.retryTargets();
     else if (action === 'reload') {

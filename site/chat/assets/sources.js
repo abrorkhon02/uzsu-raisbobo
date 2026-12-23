@@ -5,8 +5,8 @@
 import { el, icon } from './common.js?v=4c3843422647';
 import { linkOf, openLink } from './links.js?v=52288b8c5115';
 import { isSource, link, mount, numberOf, siteOf, sourcesOf, under } from './markdown.js?v=e53c3ecfbda0';
-import { CALM_MS, wayOut } from './motion.js?v=ec08355477e0';
-import { keepsVertical, sheetPull } from './sheet.js?v=8d484c8ffd35';
+import { CALM_MS, wayOut } from './motion.js?v=031e9fe61591';
+import { keepsVertical, sheetPull } from './sheet.js?v=0774050d19cb';
 
 const POPOVER_FROM = '(min-width: 560px)';
 /** Room between a popover and the window's edges, and between it and what opened it. */
