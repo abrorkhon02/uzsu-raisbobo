@@ -641,6 +641,13 @@ Why: user test 3, 2026-12-22, posted answers carried no sources, so the group co
 Status: released 2026-12-22 with #142. Needs the additive migration `20261222200000_posted_page_sources`.
 Overrules: the part of D-082 by which a page posted to a group lists no sources. A summary and an answer drawn from one still list none.
 
+### D-087 2026-12-22 The Mini App shows Rais at work and confirms cards
+
+Decision: while an answer is being made, the Mini App shows its asker what Rais is doing, as fixed sentences per step without a word of the question. It lists the cards that wait, and they are confirmed there one by one or together with Do all. Linear comments, invites, polls, pins, ideas, saved facts, forgetting, changes to a meeting and meetings with invitees keep their own press, also in the app. Who may read a saved fact is chosen in Telegram only. Only a card that was never started can be pressed again. A card that failed with nothing made is asked of Rais again; one made in part, or possibly made, is reported as such and not as failed. A change that happened is reported as done, whatever fails or lapses after it. A save or forget card whose source message could not be looked up waits again and Telegram says so, unless a newer card corrected it meanwhile. A card shows only to an asker whose rank now opens its stored row. The regular check of an open page takes a membership answer up to 30 seconds old and, without one, says that the cards are unknown; loading the history asks fresh. How a card ended is told by the server, for 30 minutes after its end, and never read from the text of the chat. The work of an answer is shown for as long as the turn runs, and a page takes its line away after two minutes without news.
+Why: owner, 2026-12-22, "allow confirm all and confirm one by one". Cards that reach other people or delete something must not leave on a press meant for several.
+Status: built, not released. Overruled in part by D-104.
+Overrules: none.
+
 ### D-088 2026-12-22 Rais sends the deadline reminders, in private
 
 Decision: Rais takes the deadline reminders over from the Deadline Goose, for the German and UK workspaces, as one private message per person per morning. Someone Rais cannot write to gets the tasks of the group's own workspace in the department topic, and counts as not reached for the others. People come from the people register, matched to Linear by Linear id, then by email; a Linear user two people match equally is left out. An open overdue task is asked about the day after its due date and then every third day. Off by a setting, first on for the owner, then for everybody.
@@ -687,7 +694,7 @@ Overrules: the brief of D-089 for private conversations, wherever the summary re
 
 Decision: in the Mini App a message sent while Rais answers waits in a slim row above the field and is sent by itself once the answer is on the page. One waits per conversation; a second one joins it as a new line. The pencil takes it back into the field and the x removes it with Undo. After a failure, a refusal, the details form or a fixed line in place of an answer the row says "Not sent" and it is never sent by itself, except when Try again on the question it waited for is answered. After a reload its words are a draft and are not sent. A question that was not sent can be removed on its own.
 Why: owner, 2026-12-23, "yes!" to a waiting line and "B" to the drawn row. A correction such as "make it 20:00" has to reach the card it corrects, so it goes after the answer and never into a failure.
-Status: built with the drawn look and motion, not released. A "Send now" that stops the running answer may come later; a queue of several messages and reordering are dropped.
+Status: released 2026-12-23 with #156. A "Send now" that stops the running answer may come later; a queue of several messages and reordering are dropped.
 Overrules: none.
 
 ### D-095 2026-12-23 Whole answers in the main chat, threads for the long ones
@@ -713,9 +720,9 @@ Overrules: nothing.
 
 ### D-098 2026-12-23 The row of an answer closes with the chats it was drawn from
 
-Decision: every stored message of an answer names the chats whose files it was drawn from and the group whose page it follows, not only its page. Its text is given out, in the Mini App, to the model, in a thread, in a post and as a quote, only while the reader is still in them. Otherwise a neutral line stands in its place. One function decides it for rows and pages alike, and a lookup that failed counts as not open. An answer to a reply that quotes such an answer, on Telegram or in the Mini App, takes its chats on. A summary of a group leaves out Rais's answers there that were drawn from another chat, whoever asks for it.
+Decision: every stored message of an answer names the chats whose files it was drawn from and the group whose page it follows, not only its page. Its text is given out, in the Mini App, to the model, in a thread, in a post and as a quote, only while the reader is still in them. Otherwise a neutral line stands in its place. One function decides it for rows and pages alike, and a lookup that failed counts as not open. An answer to a reply that quotes such an answer, on Telegram or in the Mini App, takes its chats on. Confirmation cards belong to the rule: a card proposed from such an answer closes with its chats, in the list and at a press in the Mini App, at a page turn in Telegram and in what the model is told of it. A summary of a group leaves out Rais's answers there that were drawn from another chat, whoever asks for it.
 Why: a short answer has no page and kept no source chat, so a person who left a group could still read, search and quote what Rais had told them from its files.
-Limits: an answer without a page from before the migration has no mark and stays readable. A later question that quotes nothing takes over no chats, although the history it is asked with may hold such an answer, because most later answers would then be bound. A card proposed in a thread is not marked. An answer that rests on group messages found by a search, not on a file, is not marked. On Telegram the "Already done" lines and the "Not done: step" notes ahead of them are not marked unless they are part of a marked answer, and the step titles in the notes may hold words from a chat's file. A message already sent on Telegram stays there. When its row was forgotten or never stored, a reply to it within 180 days still hands its text to the model. A saved fact an exec confirmed from a group's file goes by its own visibility, so it stays readable to someone who left that group.
+Limits: an answer without a page from before the migration has no mark and stays readable. A later question that quotes nothing takes over no chats, although the history it is asked with may hold such an answer, because most later answers would then be bound. A card proposed in a thread is not marked. An answer that rests on group messages found by a search, not on a file, is not marked. On Telegram the "Already done" lines and the "Not done: step" notes ahead of them are not marked unless they are part of a marked answer, and the step titles in the notes may hold words from a chat's file. A message already sent on Telegram stays there. "Do it" and "Cancel" on a card in Telegram stay usable after its asker left the chat, because their message already shows the text. A long card whose message has no row, such as an officer's in an exec group, turns no page after a restart. When its row was forgotten or never stored, a reply to it within 180 days still hands its text to the model. A saved fact an exec confirmed from a group's file goes by its own visibility, so it stays readable to someone who left that group.
 Status: built, not released. Migration `20261224100000_answer_source_chats`, then `scripts/mark-answer-sources.sql` once the new build is up.
 Overrules: the limit that a short answer keeps no source chat and stays in the person's own memory after they lost access to the group.
 
@@ -723,7 +730,7 @@ Overrules: the limit that a short answer keeps no source chat and stays in the p
 
 Decision: in the Mini App an answer with two or more sections shows as cards in the main chat, in separate chats and among the follow-ups of a thread, as a thread shows it, one step smaller. The text before the first section stays a bubble. With one section or none the answer stays the bubble it was. A quote made in a card belongs to the whole answer, and the jump back marks the whole answer. Telegram messages, the answer page and the model's instructions are unchanged.
 Why: owner, 2026-12-23, "Can we have the formatting from threads in normal chat? It's really amazing and I would love to have similar one in normal chats, even if a bit narrower version".
-Status: built, not released.
+Status: released 2026-12-23 with #157.
 Overrules: nothing.
 
 ### D-100 2026-12-23 Every control shows its own press
@@ -746,3 +753,17 @@ Decision: the rules of a tool group are sent as a message with the role `system`
 Why: in the lab the strong model twice told the person that it had ignored a block in their message that claimed to be instructions for the Linear tools, so the rules were lost for that turn. In 3 of 9 lab runs "due 15 January", asked on 23 December 2026, became 15 January 2026. Refusing such a date cost an officer the last of the two tool rounds, and four of four requests ended without a card; with the date moved, two of five still did, because the lookups before the write took both rounds.
 Status: built, not released.
 Overrules: the place of the rules in D-092.
+
+### D-103 2026-12-23 A change typed on a card names the card
+
+Decision: words typed in the field of a card are sent with the id of that card (`change`), and only then may a new card be its new version. A plain reply to a card, in the app or in Telegram, goes by its words alone. A change that names a replaced card means the one that took its place. The list of cards names the successor of a replaced one (`replacedBy`). Which cards a new one replaces is decided before it is stored, and it is bound to the chats all of them were drawn from, as is the answer that read them. Only a card whose chats are open to the asker then hands on its chats and rank; a closed or unknown one is replaced, nothing of it is joined and the model hears the neutral line, unless the model was given its words in that turn, which binds the turn to its chats. The row of a replaced card names its successor, so the name survives a restart. A repeated send answers busy while the chats of its cards or its quote cannot be looked up. A word that only joins ("and") keeps both cards only when it opens the message or when the new card lacks a title of the old one; "add" keeps both wherever it stands. The changed card is read again before the new one is posted: if it was pressed to run, no new card is made and the model is told how it ended. A press that lands after that read has the new card taken back. A card that was cancelled, skipped or expired meanwhile leaves an ordinary card. One call that works takes one failed step of its tool out of the live steps, never one of its own round.
+Why: the review of 2026-12-23 found that a change went out as an ordinary reply and the server guessed from its words what was meant. A second change of one card left two waiting cards for the same tasks, a request for one more thing replaced the card, and a new version lost the chats of the old one, so it stayed readable to a person who had left them.
+Status: built, not released.
+Overrules: nothing.
+
+### D-104 2026-12-23 Cards say what will happen
+
+Decision: one action is a card about the task with its field always above Do it and Skip. Several actions are always a plain list with leave out, open in place at full width, Do all and One by one. Steps and results fold to a quiet line. A change is typed on the card itself.
+Why: owner, 2026-12-23.
+Status: built, not released.
+Overrules: D-087 in part.

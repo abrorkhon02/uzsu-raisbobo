@@ -219,8 +219,8 @@ describe('a card about an existing task', () => {
     await h.send(privateText(TG.amina, 'close my hall task'));
 
     expect(h.tg.cardsIn(TG.amina.id).map((card) => card.text)).toEqual([
-      'Move to Done\n\nOrder tea for the meetup OPS-13\nAssigned to Bek',
-      'Move to Done\n\nBook the hall for the winter meetup OPS-12',
+      'Move to Done (was In Progress)\n\nOrder tea for the meetup OPS-13\nAssigned to Bek',
+      'Move to Done (was Todo)\n\nBook the hall for the winter meetup OPS-12',
     ]);
   });
 
@@ -230,6 +230,6 @@ describe('a card about an existing task', () => {
 
     await h.send(privateText(TG.amina, 'OPS-12 high, due on the 30th'));
 
-    expect(h.tg.cardsIn(TG.amina.id)[0]!.text).toBe('Move due date to 30 Nov\n\nBook the hall for the winter meetup OPS-12');
+    expect(h.tg.cardsIn(TG.amina.id)[0]!.text).toBe('Move due date to 30 Nov (was 20 Nov)\n\nBook the hall for the winter meetup OPS-12');
   });
 });

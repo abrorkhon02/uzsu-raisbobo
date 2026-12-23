@@ -74,6 +74,16 @@ export interface LookupLog {
   failed: boolean;
 }
 
+/** How one membership is looked up. */
+interface LookupOptions {
+  /** Past the cache. */
+  fresh?: boolean;
+  /** False: a 429 is passed on at once, never waited out. */
+  retry?: boolean;
+  /** The oldest cached answer that will do; without it, MEMBERSHIP_TTL_MS. */
+  maxAgeMs?: number;
+}
+
 export interface AccessOptions {
   api: Api;
   people: People;
@@ -134,6 +144,17 @@ export class Access {
     return this.options.register.groups.find((group) => group.chatId === chatId);
   }
 
+  /** This rule with `log` told of every lookup that fails: a refusal under it is proven only while the log stays clear. */
+  watched(log: LookupLog): Access {
+    const view = Object.create(this) as Access;
+    view.lookUp = async (chatId, userId, options) => {
+      const answer = await this.lookUp(chatId, userId, options);
+      if (answer === 'unknown' && !this.isRefused(`${chatId}:${userId}`)) log.failed = true;
+      return answer;
+    };
+    return view;
+  }
+
   /** The person behind a Telegram user id when they are an exec right now, otherwise null. */
   async allowedPerson(userId: number): Promise<Person | null> {
     const person = this.execPerson(userId);
@@ -142,7 +163,7 @@ export class Access {
   }
 
   /** The person when `execStatusIn` allows them in this chat, otherwise null; a failed lookup denies. */
-  async execIn(userId: number, chatId: number, options: { fresh?: boolean } = {}): Promise<Person | null> {
+  async execIn(userId: number, chatId: number, options: { fresh?: boolean; log?: LookupLog } = {}): Promise<Person | null> {
     if ((await this.execStatusIn(userId, chatId, options)) !== 'allowed') return null;
     return this.execPerson(userId) ?? null;
   }
@@ -152,9 +173,9 @@ export class Access {
    * `fresh`, every membership is asked of Telegram again, past the cached
    * answers, and the new answers replace them in the cache.
    */
-  async status(userId: number, options: { fresh?: boolean } = {}): Promise<AccessStatus> {
+  async status(userId: number, options: { fresh?: boolean; log?: LookupLog } = {}): Promise<AccessStatus> {
     if (!this.execPerson(userId)) return 'denied';
-    return this.membershipStatus(this.execGroups, userId, options.fresh === true);
+    return this.membershipStatus(this.execGroups, userId, options.fresh === true, undefined, options.log);
   }
 
   /**
@@ -173,7 +194,7 @@ export class Access {
    * members group or a chat the register does not know, otherwise the answer
    * of `status`, where `unknown` is a failed lookup.
    */
-  async execStatusIn(userId: number, chatId: number, options: { fresh?: boolean } = {}): Promise<AccessStatus> {
+  async execStatusIn(userId: number, chatId: number, options: { fresh?: boolean; log?: LookupLog } = {}): Promise<AccessStatus> {
     if (chatId <= 0 && this.group(chatId)?.kind !== 'exec') return 'denied';
     return this.status(userId, options);
   }
@@ -245,9 +266,10 @@ export class Access {
   /**
    * The private chat's tier as `tier` gives it, but null when Telegram could not be asked: for a caller that must tell
    * someone without access from someone it could not check. A group the bot is not in, or a user Telegram does not find
-   * in it, is an answer and gives no access, so one such group never leaves everybody unchecked for good.
+   * in it, is an answer and gives no access, so one such group never leaves everybody unchecked for good. With `maxAgeMs`,
+   * a remembered answer older than that is asked again.
    */
-  async provenTier(userId: number, options: { fresh?: boolean; retry?: boolean } = {}): Promise<Tier | null> {
+  async provenTier(userId: number, options: LookupOptions = {}): Promise<Tier | null> {
     const person = this.execPerson(userId);
     const membersOn = this.options.register.members !== null;
     if (!person && !membersOn) return { kind: 'none' };
@@ -325,15 +347,15 @@ export class Access {
 
   /**
    * This rule for one decision made of several checks: every fresh lookup is asked of Telegram once and its answer
-   * serves all of them. A later decision takes a new one.
+   * serves all of them. A later decision takes a new one. With `retry` false none of them waits out a rate limit.
    */
-  forDecision(): Access {
+  forDecision({ retry }: Pick<LookupOptions, 'retry'> = {}): Access {
     const asked: DecisionLookups = new Map();
     const view = Object.create(this) as Access;
-    view.lookUp = (chatId, userId, fresh, retry) => {
-      if (!fresh) return this.lookUp(chatId, userId, fresh, retry);
+    view.lookUp = (chatId, userId, options) => {
+      if (options.fresh !== true) return this.lookUp(chatId, userId, options);
       const key = `${chatId}:${userId}`;
-      const answer = asked.get(key) ?? this.lookUp(chatId, userId, fresh, retry);
+      const answer = asked.get(key) ?? this.lookUp(chatId, userId, retry === false ? { ...options, retry } : options);
       asked.set(key, answer);
       return answer;
     };
@@ -367,12 +389,12 @@ export class Access {
   }
 
   /** `membershipStatus` for `provenTier`: a refusal counts as denied, and is not asked again for as long as an answer is cached. */
-  private async provenStatus(groups: readonly AccessGroup[], userId: number, { fresh = false, retry = true }): Promise<AccessStatus> {
+  private async provenStatus(groups: readonly AccessGroup[], userId: number, options: LookupOptions): Promise<AccessStatus> {
     const isRefused = (chatId: number): boolean => this.isRefused(`${chatId}:${userId}`);
     let failed = false;
     for (const { chatId } of groups) {
-      if (!fresh && isRefused(chatId)) continue;
-      const answer = await this.lookUp(chatId, userId, fresh, retry);
+      if (options.fresh !== true && isRefused(chatId)) continue;
+      const answer = await this.lookUp(chatId, userId, options);
       if (answer === 'allowed') return 'allowed';
       if (answer === 'unknown' && !isRefused(chatId)) failed = true;
     }
@@ -386,7 +408,7 @@ export class Access {
   /** With `lookups`, the answer of this decision's own fresh lookup, made once; never the cache. */
   private async memberOf(chatId: number, userId: number, fresh: boolean, lookups?: DecisionLookups, log?: LookupLog): Promise<AccessStatus> {
     const key = `${chatId}:${userId}`;
-    const status = await (lookups === undefined ? this.lookUp(chatId, userId, fresh) : this.askedOnce(key, chatId, userId, lookups));
+    const status = await (lookups === undefined ? this.lookUp(chatId, userId, { fresh }) : this.askedOnce(key, chatId, userId, lookups));
     if (log !== undefined && status === 'unknown' && !this.isRefused(key)) log.failed = true;
     return status;
   }
@@ -394,18 +416,17 @@ export class Access {
   private askedOnce(key: string, chatId: number, userId: number, lookups: DecisionLookups): Promise<AccessStatus> {
     let answer = lookups.get(key);
     if (answer === undefined) {
-      answer = this.lookUp(chatId, userId, true);
+      answer = this.lookUp(chatId, userId, { fresh: true });
       lookups.set(key, answer);
     }
     return answer;
   }
 
-  /** With `retry` false a 429 is passed on at once, never waited out. */
-  private async lookUp(chatId: number, userId: number, fresh: boolean, retry = true): Promise<AccessStatus> {
+  private async lookUp(chatId: number, userId: number, { fresh = false, retry = true, maxAgeMs = MEMBERSHIP_TTL_MS }: LookupOptions): Promise<AccessStatus> {
     const key = `${chatId}:${userId}`;
     const now = this.options.clock().getTime();
     const cached = this.cache.get(key);
-    if (!fresh && cached && cached.until > now) return cached.member ? 'allowed' : 'denied';
+    if (!fresh && cached && cached.until > now && now - (cached.until - MEMBERSHIP_TTL_MS) <= maxAgeMs) return cached.member ? 'allowed' : 'denied';
     let member: boolean;
     try {
       const signal = retry ? undefined : (withoutRetry(new AbortController().signal) as unknown as Parameters<Api['getChatMember']>[2]);

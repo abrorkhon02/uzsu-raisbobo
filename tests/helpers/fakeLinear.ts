@@ -361,7 +361,7 @@ export class FakeLinear implements LinearClient {
   async updateIssue(issueId: string, update: IssueUpdate, authorize?: Authorize): Promise<void> {
     if (authorize !== undefined && !(await authorize())) throw new LinearError('the asker is no longer an exec', 'ACCESS_LAPSED');
     this.mutations.push({ method: 'updateIssue', args: [issueId, update] });
-    this.check();
+    this.check('updateIssue');
     await this.gate;
     const issue = this.issues.find((candidate) => candidate.id === issueId);
     if (issue && (update.addedLabelIds || update.removedLabelIds)) {

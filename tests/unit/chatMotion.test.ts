@@ -173,7 +173,6 @@ function scrollListTo(env: Mounted, top: number): void {
   fire(env.msgs, 'scroll');
 }
 
-const thinkingLine = (env: Mounted): string | undefined => env.msgs.querySelector('.tw')?.textContent;
 const answerOf = (env: Mounted, id: number): FakeElement => {
   const node = env.msgs.querySelector(`.ai[data-id="${id}"]`);
   if (node === null) throw new Error(`no answer ${id}`);
@@ -205,58 +204,67 @@ afterEach(() => {
 });
 
 describe('chat motion: thinking', () => {
-  it('adds the still-working line under the dots once eight seconds have passed', async () => {
+  const card = (env: Mounted): FakeElement | null => env.msgs.querySelector('.think');
+
+  it('takes the card and the header bob away after two minutes without news', async () => {
     const env = await mountWith(QUESTION, { send: [held().reply] });
     submitComposer(env, 'When is the meeting?');
     await env.flush();
 
-    await vi.advanceTimersByTimeAsync(7999);
-    expect(env.root.classList.contains('slow')).toBe(false);
-    expect(thinkingLine(env)).toBe('');
+    await vi.advanceTimersByTimeAsync(119_999);
+    expect(card(env)?.getAttribute('aria-label')).toBe('Rais is thinking');
+    expect(env.root.classList.contains('thinking')).toBe(true);
 
     await vi.advanceTimersByTimeAsync(1);
-    expect(env.root.classList.contains('slow')).toBe(true);
-    expect(thinkingLine(env)).toBe('Still working on it');
+    expect(card(env)).toBeNull();
+    expect(env.root.classList.contains('thinking')).toBe(false);
   });
 
-  it('keeps the still-working line when the pending chat is drawn again', async () => {
+  it('keeps the same card when the pending chat is drawn again', async () => {
     const env = await mountWith(HISTORY, { send: [held().reply] });
     submitComposer(env, 'When is the meeting?');
     await env.flush();
-    await vi.advanceTimersByTimeAsync(8000);
+    const first = card(env);
 
     fire(env.msgs.querySelector('.me[data-id="1"]') as FakeElement, 'click');
     await env.flush();
 
     expect(env.msgs.querySelector('.me[data-id="1"]')?.querySelector('.pick')?.getAttribute('aria-label')).toBe('Message actions');
-    expect(thinkingLine(env)).toBe('Still working on it');
+    expect(card(env)).toBe(first);
+    expect(first).not.toBeNull();
   });
 
-  it('takes the still-working line away when the answer lands', async () => {
+  it('takes the card away when an answer without steps lands', async () => {
     const pending = held();
     const env = await mountWith(QUESTION, { send: [pending.reply] });
     submitComposer(env, 'When is the meeting?');
     await env.flush();
-    await vi.advanceTimersByTimeAsync(8000);
 
     pending.answer(answerBody('Done.'));
     await env.flush();
 
-    expect(env.root.classList.contains('slow')).toBe(false);
-    expect(thinkingLine(env)).toBeUndefined();
+    expect(env.msgs.querySelectorAll('.turn')).toEqual([]);
+    expect(env.root.classList.contains('thinking')).toBe(false);
   });
 
-  it('counts the eight seconds anew for the next question', async () => {
-    const env = await mountWith(QUESTION, { send: [answerBody('Done.'), held().reply] });
-    submitComposer(env, 'Quick one');
-    await env.flush();
-    await vi.advanceTimersByTimeAsync(5000);
-    submitComposer(env, 'Slow one');
+  it('folds the steps the answer brings into one closed line above it', async () => {
+    const reply = answerBody('Done.');
+    const steps = [
+      { id: '1', text: 'Read the calendar', state: 'done' },
+      { id: '2', text: 'Look up the team', state: 'done' },
+      { id: '3', text: 'Read the tasks', state: 'failed', note: 'It did not work.' },
+    ];
+    const env = await mountWith(QUESTION, { send: [{ status: 200, body: { ...(reply.body as object), steps } }] });
+    submitComposer(env, 'What is left?');
     await env.flush();
 
-    await vi.advanceTimersByTimeAsync(7999);
-    expect(env.root.classList.contains('slow')).toBe(false);
-    expect(thinkingLine(env)).toBe('');
+    const above = answerOf(env, 21).previousElementSibling as FakeElement;
+    const head = above.querySelector('.phead') as FakeElement;
+    expect(above.getAttribute('class')).toBe('turn quietline');
+    expect(head.querySelector('.sum')?.textContent).toBe('3 steps');
+    expect(head.getAttribute('aria-label')).toBe('3 steps, 1 failed');
+    expect(head.getAttribute('aria-expanded')).toBe('false');
+    expect(env.root.classList.contains('thinking')).toBe(false);
   });
 });
 

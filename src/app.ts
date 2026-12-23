@@ -54,6 +54,8 @@ import type { Transcriber } from './model/transcribe';
 import type { People } from './people';
 import { createReminders, type Reminders, type RemindersOptions } from './reminders/app';
 import { ActionService } from './services/actions';
+import { confirmCards, type ConfirmOutcome, type PressedCards } from './services/confirmCards';
+import { LiveWork } from './bot/liveWork';
 import { ChatMemory } from './memory/chatMemory';
 import { membershipTracker } from './membership/tracker';
 import type { Store } from './store/types';
@@ -443,6 +445,14 @@ export function createApp(options: AppOptions): App {
     while (running.size > 0) await Promise.all([...running]);
   };
 
+  let stopping = false;
+  const confirm = (userId: number, pressed: PressedCards): Promise<ConfirmOutcome> => {
+    const run = confirmCards({ actions, store: options.store, access, memory, lock, logger, stopping: () => stopping }, userId, pressed);
+    background(async () => void (await run.catch(() => undefined)));
+    return run;
+  };
+
+  const work = new LiveWork(clock, pick);
   const answers = new GroupAnswers();
   const details = new DetailsService({ store: options.store, access, delivery, clock, logger, background, answers, enabled: detailsEnabled, pages: options.pages, botUsername });
 
@@ -554,6 +564,7 @@ export function createApp(options: AppOptions): App {
     linkTargets,
     ...(memberPage ? { memberPage } : {}),
     ...(options.pages ? { pages: options.pages } : {}),
+    work,
   });
   bot.use(messages.composer);
 
@@ -581,6 +592,7 @@ export function createApp(options: AppOptions): App {
   };
 
   const shutdown = async (): Promise<void> => {
+    stopping = true;
     await bot.stop().catch((error: unknown) => logError(logger, error, 'bot_stop_failed'));
     // A burst still waiting for its quiet time is answered now, not lost.
     messages.flushBursts();
@@ -597,6 +609,6 @@ export function createApp(options: AppOptions): App {
 
   return {
     bot, actions, recover, sweep, idle, flushBursts: messages.flushBursts, shutdown, mailAccess: mail?.access ?? null, spend, access, delivery, memory, reminders, door: doorService, linkTargets, calendar, google, details,
-    answerDeps: { access, details, assistant, lock, logger, store: options.store, memory, clock, linkTargets, spend, ...(options.transcribe ? { transcribe: options.transcribe } : {}), ...(memberPage ? { memberPage } : {}), ...(options.pages ? { pages: options.pages } : {}) },
+    answerDeps: { access, details, assistant, lock, logger, store: options.store, memory, clock, linkTargets, spend, work, confirmCards: confirm, openCards: (...asked) => actions.openCards(...asked), cardUnderChange: (...asked) => actions.cardUnderChange(...asked), ...(options.transcribe ? { transcribe: options.transcribe } : {}), ...(memberPage ? { memberPage } : {}), ...(options.pages ? { pages: options.pages } : {}) },
   };
 }

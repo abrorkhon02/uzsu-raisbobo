@@ -14,12 +14,13 @@ html[data-scheme="dark"] body{background:#000000;color:#ededed}
   --hh:72px;
   --safe:env(safe-area-inset-bottom,0px);
   --bg:#ffffff;--ground:#ffffff;--text:#000000;--surface:#f1f1f1;--card:#f1f1f1;--line:#dddddd;--raise:#ffffff;--accent:#1a64a5;--ink:#1a64a5;--soft:#f1f1f1;--on-accent:#ffffff;--danger:#b3261e;--on-danger:#ffffff;--pillbg:#1c1c1c;--you:#50709b;--you-ink:#ffffff;--me-tile:#ffffff;--me-tile-ink:#50709b;--me-arc:#50709b;--me-track:#d3dae6;
+  --bad:#b3261e;--kard:#f6f6f6;--kline:#dedede;
   --muted:color-mix(in srgb,var(--text) 64%,var(--ground));
   --edge:color-mix(in srgb,var(--text) 50%,var(--ground));
   --box:color-mix(in srgb,var(--text) 9%,var(--ground));
   --tline:color-mix(in srgb,var(--text) 20%,var(--surface));
 }
-html[data-scheme="dark"] .ui{--bg:#121212;--ground:#000000;--text:#ededed;--surface:#161616;--card:#1f1f1f;--line:#2b2b2b;--raise:#1f1f1f;--accent:#6ab3f3;--ink:#6ab3f3;--soft:#161616;--on-accent:#000000;--danger:#ff9a8f;--on-danger:#000000;--pillbg:#1f1f1f;--you:#50709b;--you-ink:#ffffff;--me-tile:#ffffff;--me-tile-ink:#50709b;--me-arc:#50709b;--me-track:#d3dae6}
+html[data-scheme="dark"] .ui{--bg:#121212;--ground:#000000;--text:#ededed;--surface:#161616;--card:#1f1f1f;--line:#2b2b2b;--raise:#1f1f1f;--accent:#6ab3f3;--ink:#6ab3f3;--soft:#161616;--on-accent:#000000;--danger:#ff9a8f;--on-danger:#000000;--pillbg:#1f1f1f;--you:#50709b;--you-ink:#ffffff;--me-tile:#ffffff;--me-tile-ink:#50709b;--me-arc:#50709b;--me-track:#d3dae6;--bad:#ff9a8f;--kard:#1c1c1c;--kline:#333333}
 .ui :where(button,textarea,input){font:inherit;color:inherit}
 .ui p,.ui h1,.ui h2,.ui h3,.ui ul,.ui ol{margin:0}
 .av{display:block;border-radius:50%;flex:none;object-fit:cover}
@@ -319,19 +320,207 @@ div.qblock{cursor:inherit}
 @keyframes skIn{from{opacity:0}to{opacity:.5}}
 @keyframes skPulse{from{opacity:.5}to{opacity:1}}
 
-/* Thinking: avatar bob, accent halo ring, three dots wave in sequence; the status slot below the bubble is reserved */
+/* Thinking: the avatar in the header bobs inside an accent halo while Rais works */
 .thinking .avw{animation:bob 1.2s ease-in-out infinite}
 .thinking .av{animation:glow 1.2s ease-out infinite}
-.ai.think{position:relative;display:flex;align-items:center;gap:var(--s3);margin-bottom:8px;padding:10px 20px 10px 10px;border-radius:24px}
-.ai.think .tw{position:absolute;left:50px;top:calc(100% + 4px);white-space:nowrap;color:var(--muted);font:400 13px/18px var(--sans);opacity:0;transform:translateY(-2px);transition:opacity .2s ease-out,transform .2s ease-out;pointer-events:none}
-.thinking.slow .ai.think .tw{opacity:1;transform:translateY(0)}
-.td{display:flex;align-items:center;gap:6px;height:28px}
-.td i{display:block;width:8px;height:8px;border-radius:50%;background:var(--text);opacity:.6;animation:tdot 1.2s ease-in-out infinite}
-.td i:nth-child(2){animation-delay:.15s}
-.td i:nth-child(3){animation-delay:.3s}
 @keyframes bob{0%,100%{transform:translateY(0)}50%{transform:translateY(-3px)}}
 @keyframes glow{0%{box-shadow:0 0 0 3px var(--ground),0 0 0 3px color-mix(in srgb,var(--accent) 65%,transparent)}100%{box-shadow:0 0 0 3px var(--ground),0 0 0 6px color-mix(in srgb,var(--accent) 0%,transparent)}}
-@keyframes tdot{0%,60%,100%{opacity:.45;transform:translateY(0) scale(.8)}30%{opacity:1;transform:translateY(-3px) scale(1)}}
+
+/* Rais at work: one element per run, from the line with the verb over the plan card to the folded line above its answer */
+.msgs>.turn{position:relative;display:flex;flex-direction:column;align-items:stretch;min-width:0}
+.msgs>.me+.turn,.msgs>.mrow+.turn{margin-top:var(--s3)}
+.msgs>.turn+.ai{margin-top:var(--s2)}
+.turn .box{min-width:0;width:100%}
+.turn .kard{position:relative;width:100%;min-width:0;border-radius:20px;background:var(--kard);box-shadow:inset 0 0 0 1px var(--kline);font:400 15px/20px var(--sans)}
+.turn .slot{display:grid;place-items:center;flex:none;width:28px;height:20px}
+.turn .chev{flex:none;transition:transform .2s cubic-bezier(.2,.8,.2,1)}
+.turn [aria-expanded="true"]>.chev{transform:rotate(90deg)}
+/* The glasses and the verb: alone for a simple question, the first line of the plan otherwise */
+.turn .wl,.ui .turn .phead{display:flex;align-items:center;gap:var(--s2);width:100%;min-width:0;min-height:44px;padding:0 var(--s4);color:var(--muted);font:500 15px/20px var(--sans);text-align:left}
+.ui .turn .phead{border:0;border-radius:20px;background:none;cursor:pointer}
+.turn .wl .slot,.turn .phead>.slot{color:var(--ink)}
+.turn .vb{display:grid;grid-template-columns:minmax(0,1fr);align-items:center;flex:1;min-width:0}
+/* Two lines of 20 px fit the 44 px line, so a long verb wraps and the card keeps its height */
+.turn .v{grid-area:1/1;text-wrap:balance}
+.turn .sum{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums}
+.turn .pos{flex:none;font:500 13px/18px var(--sans);font-variant-numeric:tabular-nums;white-space:nowrap}
+.turn .phead[aria-expanded="true"] .pos{display:none}
+.turn .phead[data-worst="done"]>.slot{color:var(--muted)}
+.turn .phead[data-worst="failed"]>.slot{color:var(--bad)}
+.turn .phead[data-worst="you"]>.slot{color:var(--ink)}
+/* His round glasses, a light running round one lens and over the bridge to the other */
+.turn .mk{display:block;overflow:visible}
+.turn .mk path{fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round}
+.turn .mk .base,.turn .mk .temple{opacity:.45}
+.turn .mk .run{stroke-dasharray:30 70;animation:run 2.4s linear infinite}
+@keyframes run{from{stroke-dashoffset:100}to{stroke-dashoffset:0}}
+/* The current step: a six ray star that turns while its two halves breathe in turn */
+.turn .star{display:block;color:var(--accent);animation:turn 3.6s linear infinite}
+.turn .star line{stroke:currentColor;stroke-width:2.2;stroke-linecap:round}
+.turn .star g{transform-box:view-box;transform-origin:10px 10px;animation:ray 1.2s ease-in-out infinite alternate}
+.turn .star g+g{animation-delay:-1.2s}
+@keyframes turn{to{transform:rotate(360deg)}}
+@keyframes ray{from{transform:scale(1)}to{transform:scale(.62)}}
+.turn .stw{display:flow-root;min-width:0}
+.turn .stw[hidden],.turn .whyt[hidden]{display:none}
+.ui .turn .steps{list-style:none;margin:0;padding:0 var(--s4) var(--s2)}
+.turn .steps li{color:var(--muted)}
+.turn .steps .row,.ui .turn .steps .row{display:flex;align-items:center;gap:var(--s2);width:100%;min-width:0;min-height:36px;padding:0;border:0;border-radius:10px;background:none;color:inherit;font:400 15px/20px var(--sans);text-align:left}
+.ui .turn .steps button.row{min-height:44px;cursor:pointer}
+.turn .st{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.turn .steps li[data-st="running"],.turn .steps li[data-st="failed"],.turn .steps li[data-st="you"]{color:var(--text)}
+.turn .steps li[data-st="running"] .st{font-weight:600}
+.turn .steps .slot,.turn .steps .chev{color:var(--muted)}
+.turn .steps li[data-st="failed"] .slot{color:var(--bad)}
+.turn .steps li[data-st="you"] .slot{color:var(--ink)}
+.turn .whyt{display:flow-root}
+.ui .turn .whyt p{padding:0 0 var(--s3) 36px;color:var(--text);font:400 14px/20px var(--sans);text-wrap:pretty}
+
+/* The requests that wait for a yes: the same card, one request at a time and from four on as one list */
+.msgs>*+.turn.deckrow{margin-top:var(--s2)}
+.msgs>.me+.turn.deckrow,.msgs>.mrow+.turn.deckrow,.msgs>.ts+.turn.deckrow,.msgs>.tr+.turn.deckrow{margin-top:var(--s3)}
+.msgs>.turn.deckrow+.acts{margin-top:var(--s1)}
+/* A question whose turn broke: its card takes the whole width under it */
+.mw.broke{align-self:stretch}
+.mw.broke>.turn{align-self:stretch;margin-top:var(--s2)}
+.turn .kard.ask,.turn .kard.err{flex:none;overflow-wrap:break-word}
+.turn .vps{overflow:hidden;border-radius:20px;touch-action:pan-y}
+.turn .track{display:flex;transition:transform .32s cubic-bezier(.2,.8,.2,1)}
+.turn .slide{flex:0 0 100%;min-width:0;display:flex;flex-direction:column;padding:var(--s2) var(--s4) var(--s4);outline-offset:-4px!important;border-radius:20px}
+.turn .answer{margin-top:auto;padding-top:var(--s4);height:112px}
+.turn .answer.told{height:140px}
+.turn .answer:has(.sendmarks:not([hidden])){height:164px}
+.ui .turn .sendmarks{width:100%;margin-top:var(--s2)}
+.turn .sendmarks[hidden]{display:none!important}
+.ui .turn .unskipped{height:20px;margin:0 0 var(--s2);color:var(--text);font:400 14px/20px var(--sans)}
+.turn .field{display:flex;align-items:center;height:44px;margin-bottom:var(--s2);border-radius:22px;background:var(--ground);box-shadow:inset 0 0 0 1px var(--edge)}
+.turn .field:focus-within{box-shadow:inset 0 0 0 2px var(--accent)}
+.ui .turn .field input{flex:1;min-width:0;width:100%;height:44px;padding:0 var(--s4);border:0;border-radius:22px;background:none;color:var(--text);font:400 16px/20px var(--sans);outline:0;caret-color:var(--accent)}
+.turn .field input::placeholder{color:var(--muted);opacity:1}
+.ui .turn .snd{position:relative;display:grid;place-items:center;flex:none;width:44px;height:44px;padding:0;border:0;border-radius:50%;background:none;cursor:pointer}
+.turn .snd[hidden]{display:none!important}
+.turn .snd span{display:grid;place-items:center;width:32px;height:32px;border-radius:50%;background:var(--accent);color:var(--on-accent)}
+.turn .btns{display:grid;grid-template-columns:1fr 1fr;gap:var(--s2)}
+.ui .turn .yes,.ui .turn .no{position:relative;height:44px;padding:0 var(--s4);border:0;border-radius:22px;font:600 15px/20px var(--sans);cursor:pointer;transition:transform .12s ease-out,opacity .15s ease-out}
+.ui .turn .yes{background:var(--accent);color:var(--on-accent)}
+.ui .turn .no{background:color-mix(in srgb,var(--text) 10%,var(--kard));color:var(--text)}
+.ui .turn .kard button:disabled{cursor:default;opacity:.4;transform:none}
+.ui .turn .kard button[aria-busy="true"]{opacity:1;color:transparent}
+.turn .kard button[aria-busy="true"]::after{content:"";position:absolute;left:50%;top:50%;width:18px;height:18px;margin:-9px;border-radius:50%;border:2px solid var(--on-accent);border-right-color:transparent;animation:turn .8s linear infinite}
+.turn .kard .no[aria-busy="true"]::after{border-color:var(--text);border-right-color:transparent}
+.turn .outcome{display:flex;align-items:center;justify-content:center;gap:var(--s3);height:96px;padding:0 var(--s4)}
+.turn .outcome .tile{display:grid;place-items:center;flex:none;width:36px;height:36px;border-radius:50%;background:color-mix(in srgb,var(--text) 10%,var(--kard));color:var(--muted)}
+.turn .outcome.done .tile{color:var(--ink)}
+.turn .outcome b{display:block;font-weight:600}
+.turn .outcome small{display:block;color:var(--text);font:400 14px/20px var(--sans)}
+.turn .outcome.failed .tile,.turn .outcome.partly .tile,.turn .outcome.unconfirmed .tile,.turn .outcome.refused .tile{color:var(--bad)}
+.turn .outcome.changed .tile,.turn .outcome.ended .tile{color:var(--ink)}
+/* A card answered some other way than done or skipped keeps the height of the answer block */
+.turn .stood{display:grid;gap:var(--s2);height:96px}
+.turn .stood .outcome{height:44px}
+.ui .turn .stood button{width:100%}
+.turn .pager{position:absolute;z-index:1;top:var(--s1);right:var(--s1);display:flex;align-items:center;height:44px}
+.ui .turn .pager button{display:grid;place-items:center;width:44px;height:44px;padding:0;border:0;border-radius:50%;background:none;color:var(--text);cursor:pointer}
+.ui .turn .pager button:disabled{opacity:.3;cursor:default;background:none}
+.turn .pager span{min-width:36px;color:var(--muted);font:500 13px/18px var(--sans);font-variant-numeric:tabular-nums;text-align:center;white-space:nowrap}
+/* Cut at the corners without becoming a scroll box, so the buttons of a long list can stay at the view's edge */
+.turn .batch{overflow:clip}
+.turn .bhead[hidden]{display:none}
+.turn .bhead{display:flex;align-items:center;gap:var(--s2);min-height:44px;padding:var(--s1) var(--s4) 0}
+.ui .turn .bhead h3{flex:1;min-width:0;font:600 16px/20px var(--sans);text-wrap:balance}
+.turn .bhead .pos{color:var(--muted)}
+/* The list is the one part that scrolls, so the button under it never leaves the card. A cut row shows there is more. */
+.turn .rt,.turn .rs{display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.turn .rs{color:var(--muted);font:400 13px/18px var(--sans)}
+.turn .rend{display:grid;place-items:center;flex:none;width:44px;height:52px;color:var(--muted)}
+.turn .rows li[data-st="left"] .rt{color:var(--muted);text-decoration:line-through}
+.turn .rows li[data-st="done"] .rt,.turn .rows li[data-st="skipped"] .rt{color:var(--muted)}
+.turn .rows li[data-st="running"] .rt{font-weight:600}
+.turn .rows li:is([data-st="failed"],[data-st="partly"],[data-st="unconfirmed"],[data-st="refused"]) .rline .slot{color:var(--bad)}
+.turn .rows li:is([data-st="changed"],[data-st="ended"]) .rline .slot{color:var(--ink)}
+.ui .turn .rows .whyt p{padding-inline-end:44px}
+/* The way to ask again from a reason */
+.ui .turn .whyt .link{display:flex;align-items:center;min-height:44px;margin:0;padding:0;border:0;background:none;color:var(--ink);font:600 14px/20px var(--sans);cursor:pointer}
+/* one action: what will happen, its words and facts */
+.ui .turn .where{min-height:28px;color:var(--muted);font:500 13px/18px var(--sans);padding-top:var(--s1)}
+.ui .turn .kard.multi .where{min-height:36px;padding-inline-end:124px}
+.ui .turn .slide h3{font:600 20px/26px var(--sans);letter-spacing:-.01em;text-wrap:balance}
+.ui .turn .desc{margin-top:var(--s2);color:var(--text);font:400 15px/22px var(--sans);white-space:pre-line;text-wrap:pretty}
+.ui .turn .desc.clamp{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:4;overflow:hidden}
+.ui .turn .more{display:flex;align-items:center;min-width:44px;min-height:44px;margin:-6px 0 -10px;padding:0;border:0;background:none;color:var(--ink);font:600 14px/20px var(--sans);cursor:pointer}
+.ui .turn .more[hidden]{display:none}
+.turn .facts{display:grid;grid-template-columns:minmax(68px,max-content) minmax(0,1fr);gap:var(--s2) var(--s3);margin:var(--s4) 0 0}
+.turn .facts dt{max-width:112px;color:var(--muted);font:400 13px/20px var(--sans)}
+.turn .facts dd{margin:0;color:var(--text);font:400 15px/20px var(--sans);font-variant-numeric:tabular-nums}
+.turn .facts s{color:var(--muted)}
+.turn .facts b{display:inline-block;font-weight:600}
+.turn .facts .arrow{margin:0 6px;vertical-align:-2px;color:var(--muted)}
+.ui .turn .yes.danger{background:var(--danger);color:var(--on-danger)}
+.turn .kard .yes.danger[aria-busy="true"]::after{border-color:var(--on-danger);border-right-color:transparent}
+/* what was chosen for a step that waits for the others */
+.turn .btns .tick{position:absolute;left:14px;top:14px}
+.ui .turn .btns button[aria-pressed="false"]{background:none;box-shadow:inset 0 0 0 1px var(--kline);color:var(--text)}
+/* the list */
+.ui .turn .rows{list-style:none;margin:0;padding:var(--s1) var(--s4) 0}
+.turn .rows>li+li{border-top:1px solid var(--kline)}
+.turn .rline{display:flex;align-items:flex-start;gap:var(--s1)}
+.ui .turn .rtx{display:flex;align-items:flex-start;gap:var(--s2);flex:1;min-width:0;min-height:60px;margin-left:-8px;padding:10px 0 10px 8px;border:0;border-radius:10px;background:none;color:var(--text);font:400 15px/20px var(--sans);text-align:left;cursor:pointer}
+.ui .turn .rtx[aria-disabled="true"]{cursor:default}
+.ui .turn .rtx:focus-visible{outline-offset:-2px}
+.turn .rtx>.slot{justify-items:start;width:28px;height:21px;color:var(--muted)}
+.turn .rtx>.tx{flex:1;min-width:0}
+.turn .rtx .rt{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;font:600 16px/21px var(--sans);white-space:normal;text-wrap:pretty}
+.turn .rtx[aria-expanded="true"] .rt{-webkit-line-clamp:none}
+.turn .rtx .rs{display:block;margin-top:1px;color:var(--muted);font:400 13px/18px var(--sans);white-space:normal;font-variant-numeric:tabular-nums}
+.turn .rs svg{margin-inline-end:4px;vertical-align:-2px;color:var(--ink)}
+.ui .turn .rdrop{display:grid;place-items:center;flex:none;width:44px;height:44px;margin:8px -12px 0 0;padding:0;border:0;border-radius:50%;background:none;color:var(--muted);cursor:pointer}
+.turn .open{padding-bottom:var(--s2)}
+.turn .open[hidden]{display:none}
+.ui .turn .open .desc{margin-top:0}
+.turn .open .facts{margin-top:var(--s3)}
+.turn .open .field{margin:var(--s4) 0 var(--s2)}
+/* The buttons of a long list stay at the visible bottom edge, just above the fade at the chat's end. There they close the card:
+   the ground shows past their round corners, and the rows that run on below are covered. At the card's end the cover is cut off. */
+.turn .bfoot{position:sticky;bottom:var(--s1);z-index:2;display:grid;gap:var(--s2);padding:var(--s4);background:var(--ground)}
+.turn .bfoot::before{content:"";position:absolute;z-index:-1;inset:0;border-radius:0 0 20px 20px;background:var(--kard);box-shadow:inset 0 0 0 1px var(--kline)}
+.turn .bfoot::after{content:"";position:absolute;top:100%;left:0;right:0;height:var(--s5);background:var(--ground)}
+.turn .bfoot:empty{position:static;padding:0 0 var(--s3);background:none}
+.turn .bfoot:empty::before,.turn .bfoot:empty::after{content:none}
+/* A control reached by keyboard scrolls clear of the header and of the list's buttons */
+.turn .rows button,.turn .rows input{scroll-margin-block:calc(var(--hh) + var(--s2)) 96px}
+.ui .turn .bfoot .wide{width:100%}
+.turn .swap{display:flex;justify-content:center;padding-bottom:var(--s1)}
+.ui .turn .swap button{min-width:120px;height:44px;padding:0 var(--s4);border:0;border-radius:22px;background:none;color:var(--ink);font:600 14px/20px var(--sans);font-variant-numeric:tabular-nums;cursor:pointer}
+/* After the last request, and a single request once answered: one line in the same card */
+/* The quiet line: the steps under an answer and what was done after a card. No box; opened, the list stands in its own. */
+.turn .kard.folded,.turn .kard.closed{background:none;box-shadow:none;border-radius:0;overflow:visible}
+.ui .msgs>.me+.turn.quietline,.ui .msgs>.ai+.turn.quietline,.ui .msgs>.turn.quietline+.ai,.ui .msgs>.turn.quietline+.acts{margin-top:0}
+.ui .turn .folded>.phead,.ui .turn .closed>.phead,.ui .turn .closed>.line{display:inline-flex;align-items:center;gap:var(--s2);width:auto;max-width:100%;min-height:44px;padding:var(--s1) var(--s4) var(--s1) 17px;border-radius:12px;color:var(--muted);font:500 15px/20px var(--sans);font-variant-numeric:tabular-nums;text-align:left}
+.ui .turn .folded>.phead>.slot,.ui .turn .closed>:is(.phead,.line)>.slot{color:var(--muted)}
+.ui .turn :is(.folded,.closed)>[data-worst="failed"]>.slot{color:var(--bad)}
+.ui .turn :is(.folded,.closed)>:is(.phead,.line)>.sum{flex:0 1 auto;white-space:normal}
+.ui .turn .folded .slot,.ui .turn .closed .slot{width:16px}
+.ui .turn .folded .steps .row{min-height:32px}
+.ui .turn .folded .steps button.row{min-height:44px}
+.ui .turn .folded .steps .whyt p{padding-inline:24px 0}
+.ui .turn .folded>.stw,.ui .turn .done-list{margin:0 0 var(--s5);padding:var(--s2) var(--s4);border-radius:20px;background:var(--kard);box-shadow:inset 0 0 0 1px var(--kline)}
+.ui .turn .folded .steps{padding:0}
+.turn .done-list{list-style:none}
+.turn .done-list[hidden]{display:none}
+/* a long list of results scrolls in its box */
+.ui .turn .batch.closed .done-list{max-height:clamp(182px,calc(var(--room,700px) - 360px),338px);overflow-y:auto;scrollbar-width:none}
+.turn .dres{display:flex;align-items:flex-start;gap:var(--s2);min-height:44px;padding:12px 0;border-radius:10px;color:var(--text);text-decoration:none}
+.turn .dres>.slot{color:var(--muted)}
+.turn li:is([data-st="failed"],[data-st="unconfirmed"])>.dres>.slot{color:var(--bad)}
+.turn .dres>.tx{flex:1;min-width:0;text-wrap:pretty}
+.turn .dres small{display:block;margin-top:var(--s1);font:400 14px/20px var(--sans)}
+.turn .dres>svg{flex:none;margin-top:2px;color:var(--muted)}
+/* The turn that broke */
+.turn .kard.err{padding:var(--s3) var(--s4) var(--s4)}
+.turn .errl{display:flex;gap:var(--s2);padding:var(--s1) 0 var(--s3)}
+.turn .errl .slot{color:var(--bad)}
+.ui .turn .errl p{flex:1;min-width:0;line-height:20px;text-wrap:pretty}
+.ui .turn .kard.err .yes{width:100%}
 
 /* Composer: one rounded pill pinned to the bottom */
 .composer{position:relative;flex:none;display:grid;grid-template-columns:minmax(0,1fr);gap:var(--s2);padding:var(--s2) calc(var(--pad) - 4px) calc(var(--s2) + var(--safe));background:var(--ground);font-family:var(--sans)}
@@ -653,9 +842,13 @@ html[data-scheme="dark"] .drawer{--hover:color-mix(in srgb,var(--text) 11%,var(-
   p.note{animation:fadeIn .12s linear both}
   .note.leaving{animation:fadeIn .12s linear reverse both}
   .spin{animation:none}
-  .thinking .avw,.thinking .av,.td i{animation:none}
-  .td i{opacity:.6;transform:none}
-  .ai.think .tw{transition:opacity .12s linear;transform:none}
+  .thinking .avw,.thinking .av{animation:none}
+  /* The mark and the star are still and whole */
+  .turn .mk .run{display:none}
+  .turn .mk .base,.turn .mk .temple{opacity:1}
+  .turn .star,.turn .star g{animation:none}
+  .turn .chev,.turn .track,.turn .yes,.turn .no{transition:none}
+  .turn .kard button[aria-busy="true"]::after{animation:none}
   .skl,.gr.sk .tile.g,.gr.sk .radio{animation:none}
   .skb{opacity:.5;animation:skIn .12s linear calc(.15s - var(--waited,0ms)) backwards}
   .scrim.entering{animation:scrimIn .12s linear both}
@@ -788,6 +981,10 @@ html[data-scheme="dark"] .drawer{--hover:color-mix(in srgb,var(--text) 11%,var(-
   .sug:first-child{margin-inline-start:auto}
   .sug:last-child{margin-inline-end:auto}
 }
+
+/* The page keeps the place itself when a card opens or folds. */
+.ui .msgs{overflow-anchor:none}
+
 /* An answer of two sections or more in the chat: the lead in a bubble, then the cards of a thread, one step smaller */
 .ai.deck{--card-gap:var(--s2);--card-radius:20px;--ch-gap:10px;--head-gap:var(--s3);--em:32px;--em-size:18px;--em-radius:10px;--title:600 17px/24px var(--sans);width:94%;max-width:94%;padding:0;border-radius:var(--card-radius);background:none}
 .ai.deck>.rais{width:fit-content;max-width:100%;padding:14px 20px;border-radius:24px;background:var(--surface)}

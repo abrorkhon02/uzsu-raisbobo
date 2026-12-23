@@ -8,6 +8,7 @@ import { tokenize } from '../../src/knowledge/index';
 import { FILE_MARKER_PATTERN } from '../../src/memory/constants';
 import type { MailWatchState } from '../../src/mail/types';
 import type { BatchResult } from '../../src/services/batchPages';
+import type { EndedRow } from '../../src/services/cardEnd';
 import { titleOfStored, UNTITLED } from '../../src/conversationTitle';
 import { FIRST_ALLOCATED_CHAT_MESSAGE_ID, PAGE_ROW_MS, pageBelongsTo, REMINDER_CLAIM_LEASE_MS, rowConversation } from '../../src/store/types';
 import { isBefore } from '../../src/memory/history';
@@ -55,6 +56,7 @@ import type {
   NewApplicationDelivery,
   NewConversation,
   NewMemberJoin,
+  ListedCard,
   NewPendingAction,
   NewRegisterPerson,
   NewPoll,
@@ -93,6 +95,10 @@ import type {
   StructureRoleInput,
   UsageEntry,
 } from '../../src/store/types';
+
+/** Whether an answer or card is of a higher rank than its reader's. */
+const rankHidden = (answer: { tier?: unknown; rank?: unknown }, reader: Pick<ChatContextQuery, 'includeExecRows' | 'includeOfficerRows'>): boolean =>
+  (!reader.includeExecRows && (answer.tier === 'exec' || answer.rank === 'exec')) || (reader.includeOfficerRows === false && answer.rank === 'officer');
 
 /** A row as searches and single reads return it: the quote comes back through chatContext only. */
 function withoutQuote({ reply: _reply, quoteRank: _rank, ...row }: ChatMessageRecord): ChatMessageRecord {
@@ -186,6 +192,24 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     return Promise.resolve(row ? { ...row, payload: structuredClone(row.payload) } : null);
   }
 
+  openCards(userId: number, conversationId: ConversationId, endedSince: Date, reader: Pick<ChatContextQuery, 'includeExecRows' | 'includeOfficerRows'>): Promise<ListedCard[]> {
+    const open = [...this.pending.values()].filter((row) => {
+      if (row.telegramUserId !== userId || row.chatId !== userId || !(row.state === 'running' || (row.state === 'pending' && row.expiresAt > endedSince) || (row.resolvedAt !== null && row.resolvedAt > endedSince))) return false;
+      const answer = this.chatAnswers.get(`${userId}:${row.cardMessageId}`);
+      const asked = answer?.replyTo;
+      if (typeof asked !== 'number' || rankHidden(answer!, reader)) return false;
+      const question = this.chatMessages.get(`${userId}:${asked}`);
+      return (question !== undefined || asked > 0) && (question?.conversationId ?? null) === conversationId;
+    });
+    open.sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime() || a.cardMessageId! - b.cardMessageId!);
+    return Promise.resolve(
+      open.map((row) => {
+        const { rank, originChatId, sourceChatIds = [] } = this.chatAnswers.get(`${userId}:${row.cardMessageId}`)!;
+        return { ...row, payload: structuredClone(row.payload), origins: { rank: rank ?? null, ...(originChatId === undefined ? {} : { originChatId }), ...(sourceChatIds.length === 0 ? {} : { sourceChatIds: [...sourceChatIds] }) } };
+      }),
+    );
+  }
+
   private transition(id: string, when: (row: PendingAction) => boolean, change: Partial<PendingAction>): Promise<boolean> {
     const row = this.pending.get(id);
     if (!row || !when(row)) return Promise.resolve(false);
@@ -193,8 +217,12 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     return Promise.resolve(true);
   }
 
-  claimPending(id: string, now: Date): Promise<boolean> {
-    return this.transition(id, (r) => r.state === 'pending' && r.expiresAt > now, { state: 'running', claimedAt: now });
+  claimPending(id: string, now: Date, payload?: unknown): Promise<boolean> {
+    return this.transition(id, (r) => r.state === 'pending' && r.expiresAt > now, { state: 'running', claimedAt: now, ...(payload === undefined ? {} : { payload: structuredClone(payload) }) });
+  }
+
+  async releasePending(id: string): Promise<boolean> {
+    return this.transition(id, (r) => r.state === 'running', { state: 'pending', claimedAt: null });
   }
 
   async interruptPending(id: string, now: Date, audit: readonly ActionLogEntry[] = []): Promise<boolean> {
@@ -214,16 +242,16 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     await this.transition(id, (r) => r.state === 'running', { state: outcome, resolvedAt: now });
   }
 
-  async clearPayload(id: string): Promise<void> {
-    await this.transition(id, () => true, { payload: {} });
+  async clearPayload(id: string, end?: string): Promise<void> {
+    await this.transition(id, () => true, { payload: end === undefined ? {} : { end } });
   }
 
-  finishWithResult(id: string, outcome: 'done' | 'failed' | 'interrupted', now: Date, result: BatchResult): Promise<boolean> {
+  finishWithResult(id: string, outcome: 'done' | 'failed' | 'interrupted', now: Date, result: BatchResult | EndedRow): Promise<boolean> {
     return this.transition(id, (r) => r.state === 'running', { state: outcome, resolvedAt: now, payload: structuredClone(result) });
   }
 
-  cancelPending(id: string, now: Date): Promise<boolean> {
-    return this.transition(id, (r) => r.state === 'pending' && r.expiresAt > now, { state: 'cancelled', resolvedAt: now, payload: {} });
+  cancelPending(id: string, now: Date, kept?: Pick<EndedRow, 'end' | 'by'>): Promise<boolean> {
+    return this.transition(id, (r) => r.state === 'pending' && r.expiresAt > now, { state: 'cancelled', resolvedAt: now, payload: { ...kept } });
   }
 
   expirePending(id: string, now: Date): Promise<boolean> {
@@ -1060,8 +1088,7 @@ export class MemoryStore extends MemoryReminderStore implements Store {
       if (message.conversationId !== rowConversation(query.chatId, query.conversationId)) continue;
       if (message.text === '' || message.messageId === query.excludeMessageId) continue;
       const answer = this.chatAnswers.get(key);
-      if (answer && !query.includeExecRows && (answer.tier === 'exec' || answer.rank === 'exec')) continue;
-      if (answer && query.includeOfficerRows === false && answer.rank === 'officer') continue;
+      if (answer && rankHidden(answer, query)) continue;
       if (answer && !this.chatMessages.has(`${query.chatId}:${answer.replyTo}`)) continue;
       const { before } = query;
       if (before && !(message.date < before.date || (message.date.getTime() === before.date.getTime() && message.messageId < before.messageId))) continue;
@@ -1383,7 +1410,7 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     const action = this.pending.get(change.actionId);
     if (!action || action.state !== 'running') return Promise.resolve('not_running');
     const done = (): RegisterChangeOutcome => {
-      Object.assign(action, { state: 'done', resolvedAt: change.now });
+      Object.assign(action, { state: 'done', resolvedAt: change.now, ...(change.kept === undefined ? {} : { payload: structuredClone(change.kept) }) });
       return 'done';
     };
     if (!fieldsAllowed(change.after)) return Promise.resolve('conflict');

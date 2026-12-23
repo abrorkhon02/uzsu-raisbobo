@@ -119,7 +119,9 @@ beforeEach(() => {
   vi.stubGlobal('removeEventListener', () => {});
 });
 
-afterEach(() => {
+afterEach(async () => {
+  // A check under way ends while its page still has a `window`.
+  await flush();
   vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
@@ -548,10 +550,11 @@ describe('a thread as a view in its chat', () => {
     vi.stubGlobal(
       'ResizeObserver',
       class {
-        constructor(changed: () => void) {
-          observers.push(changed);
+        constructor(private readonly changed: () => void) {}
+        // A browser tells of a size only where a node is watched.
+        observe(): void {
+          observers.push(this.changed);
         }
-        observe(): void {}
         disconnect(): void {}
       },
     );
@@ -1608,7 +1611,7 @@ describe('a question that waits while its answer page cannot be read', () => {
 
     expect(msgs(page).querySelectorAll(RETRY).map((node) => node.hasAttribute('disabled'))).toEqual([true]);
     const list = msgs(page).children.map((node) => node.className);
-    expect(list.indexOf('ai think')).toBe(list.indexOf('mw') - 1);
+    expect(list.indexOf('turn think')).toBe(list.indexOf('mw') - 1);
   });
 
   it('is still there with the second one after the thread was left and opened again', async () => {

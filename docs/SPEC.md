@@ -187,13 +187,19 @@ person gets no tier.
   `linear_invite` card.
 - The card shows everything each step writes: a create step's description and a
   comment in full, as on their single cards, and "from the replied message" when a
-  create step links its source. A card longer than one Telegram message stays one
+  create step links its source. An update or comment step names its issue by key and
+  title, the title cut at 120 characters and without e-mail addresses. A card longer than one Telegram message stays one
   message shown page by page: pages are cut by size (the 4096 limit less a 300
   character margin, measured for the pending card, the plain fallback and the result
   card, each raw and after the link rule) and never inside a step. The header reads
   "N Linear changes · page P of M"; Previous and Next buttons (`act:pg:<id>:<page>`)
   edit the message to that page, ahead of Do it and Cancel, which act on every step.
-  Only the person who asked may turn pages, and a page press leaves no audit row. A card that
+  Only the person who asked may turn pages, and a page press leaves no audit row. Another page
+  holds steps the message has not shown yet, so of a card drawn from other chats a page is turned,
+  while it waits and on its results, only while those chats are open to the asker ("Answers drawn
+  from other chats"). Once they are closed the press says "This button no longer works.", after a
+  failed lookup "I could not check the message just now. Press again in a moment.", and the
+  message stays as it is. A card that
   fits one message has no page buttons. A step too long for a page of its own refuses
   the call and nothing is proposed.
 - One press of a `linear_batch` card runs every step in order. A card of more steps
@@ -735,6 +741,30 @@ by event name only, and a 429 stops the edits and the rotation. The status text 
 stored in chat memory and never logged. A follow-up that may end without an answer gets no
 status message.
 
+The Mini App gets the same progress as data (`src/bot/liveWork.ts`). While a turn of a person's
+private chat runs, from Telegram or the web, `POST /api/chat/changes` and the first page of
+`POST /api/chat/history` carry `work: { verb, startedAt, steps? }` for that conversation, to its
+asker only. `verb` is a line of the same rotation. `steps` lists the tool calls from the third on
+(`STEPS_SHOWN_FROM`), each `{ id, text, state, note? }`: `text` is a fixed sentence per tool and
+never holds a word of the question or of what was found, a tool without one reads "Look something
+up", `state` is `waiting`, `running`, `done`, `failed` or `waiting_for_you` (the step posted a
+card), and a failed step has a fixed `note`. A chat summary that ends the turn is `done` when it was made and `failed`
+when a line stands in its place; a step the turn ended before is `failed`. When a call of a tool ends `done` or
+`waiting_for_you`, one `failed` step of the same tool from an earlier round of calls leaves the list, never one of its own
+round, since two calls of one round are two things; the other steps keep their `id`, and with
+fewer than three left there is no list. The work is held in memory only, is never logged,
+and is shown for as long as the turn runs, however long the answer takes.
+The response of `POST /api/chat/send` carries `steps`, the same list with the final states, when
+it has three or more; it comes from the turn's own status before that is dropped, is kept in
+memory only with the send that may be retried, and is neither stored nor logged.
+
+The page shows a line with the verb while an answer runs, and a card of the steps once there is a
+list. It checks every 1.5 seconds meanwhile. When the answer to its own send carries `steps`,
+the card folds to one line above the answer that opens again; without them (a second device, a
+question asked in Telegram, a reload) the card makes way for the answer. The line also leaves when
+the send fails, the chat is removed, the server says the turn has ended, or two minutes pass
+without news.
+
 ## Discussion memory
 
 RaisBobo keeps the chat messages it receives and the answers it sends, word for
@@ -1017,6 +1047,20 @@ each set of chats once. A lookup that failed counts as not open.
   when a lookup failed, and no sources, quote, thread or post. An open page keeps the text on the screen until its next
   read of the history.
 - A thread, a follow-up and Post to chat take the chats of the answer on to what they make.
+- A new card that takes the place of others is bound, from the moment its row is written, to its own chats and to those of every
+  card it takes the place of whose chats are open to the asker at that moment, at the highest of their ranks. A card whose chats
+  are closed, or cannot be looked up, is replaced all the same, nothing of it is joined, and the model is told the neutral line
+  only. The card a turn changes is judged again here. A row names one group, so an open card bound to another group than the
+  new one is not replaced and both stay. In a turn that changes a card the new cards and the answer hold the chats of that card
+  whether or not it is replaced, since the model read it. An answer holds the chats of a replaced card too when the model was
+  told its words, and a turn whose words correct the newest card holds the chats of that card from the start, so a chat that closes
+  while the model works closes what was made of it. Words of a card of another group than the quoted answer are not told. Those chats are looked up again before the answer is kept and before it is given a second time.
+- A confirmation card holds the chats of the answer it was proposed from on its own row and closes with them: in the list
+  of the Mini App (`cards`), at a press there ("Confirming cards in the app"), at a page turn in Telegram, and in the words
+  of the last or a replaced card the model is told, where the neutral line stands instead. One decision judges all cards
+  of a check, a press or a turn, so each set of chats is looked up once, and a card drawn from none costs no lookup. "Do it" and
+  "Cancel" in Telegram go by the access checks of a press alone, since the message there shows its text already. A card whose
+  message has no row is judged at a page turn by what it was posted with; after a restart that is gone and the card turns no page.
 - A reply that quotes such an answer hands its chats and its group on to the new answer and to a card proposed from it.
   In the Mini App the quote is dropped when the answer is not open to the person, or when the new answer cannot be bound
   to all it is drawn from: a thread under an answer of another group, or under a summary of other chats. On Telegram the
@@ -1024,6 +1068,8 @@ each set of chats once. A lookup that failed counts as not open.
   (`src/bot/summaryReply.ts`), and left out of the turn when that is not open or cannot be read. A message of Rais
   without either is taken as an ordinary one until it is 180 days old, when every row is purged, and its text is left
   out after that. The new answer is judged again before it goes out, and a repeated send of the Mini App once more.
+  A repeated send is refused when the quoted answer, or a chat the answer holds through a card, is closed by then, and gets
+  the 503 `busy` while one of them cannot be looked up.
   When a lookup of that last check in the Mini App fails, the answer is dropped and the send gets the 503 `busy`; a
   question already stored stays, and the same send takes it over. One with files or a recording is withdrawn instead,
   since the same send stores it anew.
@@ -1096,12 +1142,119 @@ summary line, a summary without a page); the page offers only Copy on it, and de
 Older messages that load on the way up leave the first message in view where it is on the screen, in a thread also while
 a part of the full answer is in view above it. With no message in view the lines of the answer keep their place.
 
-A group lookup that fails is no refusal: both calls answer 503 `{"state":"busy"}` and the page keeps what it shows.
-A group the bot is not in, or a user Telegram does not find in it, is an answer (no access through that group), kept for
-one minute.
+A new chat has no id until its first answer is there. Until then `changes` takes the `clientId` of the running send
+instead of `conversation` (both together are a 400) and answers for the chat that send starts, to its sender only. A
+send that is unknown, has ended or belongs to somebody else answers `{}`.
+
+`changes`, and `history` without `before`, also carry `cards`: the confirmation cards of this conversation that wait or
+run, oldest first, to their asker only, and absent when there are none. Each is
+`{ id, messageId, kind, title, lines, items, state, doAll }`. For 30 minutes after a card ended (`ENDED_CARDS_MS`) the list
+keeps `{ id, messageId, kind, state, replaced?, replacedBy?, results? }` of it, where `state` is how it ended in the words of the table
+below, and `replaced: true` when a new card took its place, with the id of that card as `replacedBy`. The row of the replaced
+card keeps `{ end: 'replaced', by }` in place of its payload, so `replacedBy` survives a restart; a row without `by` gives
+`replaced: true` alone. A card past its ten minutes is `expired` there at once,
+before the sweep has ended it. `results` says what became of each action (`cardResults` in `src/tools/actions.ts`): one
+`{ what, title, identifier?, url?, state, sentence? }` for a single action, and one per step for a list of Linear changes,
+in the order of the steps and at most 100. `what` and `title` are those of the card's item, the title cut at 120 characters;
+`identifier` is the key of the Linear issue; `url` is the page the Open button of the result in the chat leads to, so only
+an action that was made has one. `state` is `done`, `failed`, `unconfirmed` (it may have been made) or `not_run` (the run
+stopped before it); an action made only in part is `failed`. `sentence` says why an action is not `done`, in the words of the
+result in the chat and never those of an error. A step that was left out is not in the list.
+
+The results are written to the row of the card in place of its payload, in the write that finishes it, and go with the row
+a day later. They hold no description, comment, guest or e-mail address (that of an invite is masked). They are told by
+the rule of an open card: on a fresh answer of Telegram, to an asker whose rank may press a card of this kind and size now
+and may read the card's row. Anyone else gets the card without them, and so does everyone while Telegram cannot be asked. No results
+are kept of a card that expired, was cancelled or replaced, or whose run a restart broke off, nor of the two kinds that act
+on a stored message, `forget_message` and `save_fact`: a result would go on naming a message that is gone or may be
+forgotten at any time. `messageId` is the `id` of the card's row in the history of the
+main chat, where every card is stored, so the page shows a card once. `title` and `lines` are the text of the chat
+message without markup, a long list of changes whole instead of in pages. `items` is the card as data (`cardItems` in
+`src/tools/actions.ts`): one item per action, and for a list of Linear changes one per step, so that the step number is
+the place in the list counted from 1. An item is `{ what, title, text?, facts: [{ label, value, before? }], leftOut? }`:
+`what` will happen and where ("New task in Linear"), the `title` of what it is about (for a change or a comment the
+title of the issue, whose key is the fact `Task`), the whole description, comment or message as `text`, and only the
+facts that exist. `before` is the old value of a change as it was when the card was proposed; it is absent when there
+was none or none is known. `leftOut: true` marks a step the person left out of a card that runs. An invited address is
+masked, no other e-mail address stands in a `title` of `items`, in the old title of a change or in the same words in `lines` (`withoutAddresses` in
+`src/tools/actions.ts`; the card in Telegram keeps them), a message to forget is named without its text, and every string has the link rule applied. The `state` of an open card is `waiting` or `running`, and
+`doAll` says whether Do all may run the card. A card that appears, starts or ends changes the `mark`. A card shows
+only while the rank its row is stored with is open to the asker, as for every row of the history, and while the asker
+may still press it.
+
+What a card drawn from other chats says is told, besides, only while those chats are open to the asker. Once they are
+closed a waiting card is left out, a running one is `{ id, messageId, kind, state }`, and an ended one comes without
+`results`. When the lookup of such a chat fails, a card that waits or runs makes the cards unknown as below, and an ended
+one comes without `results`.
+
+An open page takes the end of a card from this list and never from the text of the chat; for a card that ended longer
+ago it says only that it no longer waits.
+
+Who may see the cards is asked of Telegram only when one waits or runs, or an ended one has results. `history` asks afresh and answers 503
+`{"state":"busy"}` when Telegram cannot say. `changes` takes a membership answer remembered for up to 30 seconds and
+never waits out a rate limit. That one answer decides for every card. Besides it there is one fresh lookup for each chat the cards were drawn from,
+however many cards name it, and none for a card drawn from no other chat. When a card that waits or runs gets no answer, `changes` returns the rest, leaves `cards` out and adds
+`cardsUnknown: true`, so the page keeps the cards it shows.
+
+A group lookup that fails is no refusal: `changes`, and `history` with `from`, answer 503 `{"state":"busy"}` and the
+page keeps what it shows. A group the bot is not in, or a user Telegram does not find in it, is an answer (no access
+through that group), kept for one minute.
+
+**Confirming cards in the app.** `POST /api/chat/confirm` presses cards of the person's private chat
+(`src/services/confirmCards.ts`), in one of two forms.
+
+- `{ initData, cards?: [ids], skip?: [ids] }` is Do all: "Cancel" on every card of `skip`, then "Do it" on every card
+  of `cards`, one at a time in the order named. Each list takes at most 100 cards from an exec and 10 from anyone else.
+- `{ initData, own: id }` is "Do it" on exactly one card. Together with `cards` or `skip` it is a 400.
+
+Both forms take `without: { "<card id>": [step numbers] }`, the steps to leave out of a list of Linear changes, counted
+from 1. It is a 400, and no card of the call is pressed, when a card in it is not in `cards` or `own`, a list is empty,
+or a waiting card does not have a number or gets it twice. The selection is stored in the write that claims the card
+(`leftOut` in its payload), so of two presses the one that wins decides alone and a restart keeps it. A step left out
+is not sent to Linear and has no audit row, the others keep their numbers, and the chat message ends with "Left out:"
+and the names. The card's end counts only the steps that were to run. With every step left out the card is cancelled
+and answers `skipped`. Who may run a card is decided by all its steps: one of more than 10 stays refused to anyone but
+an exec, and a list with a comment in it stays a card for `own`, whatever is left out.
+
+Every card goes through the press of the Telegram button: the same fresh access checks, the same single claim, the same
+edit of the chat message. A card that fails stops no other. Do all leaves out the kinds with their own yes, which are
+the cards that write to people or into a chat, or delete something: Linear comments (a list of changes with a comment in
+it too), invites, polls, pins, ideas, saved facts, forgetting a message, meetings with invitees, and changing or
+cancelling a meeting. These need `own`; named in `cards`, a waiting one answers `refused`. A card that saves a fact asks
+who may read it, so it is confirmed in Telegram only and `own` answers `refused` too. Any waiting card can be skipped.
+
+A waiting card drawn from other chats is pressed or skipped here only while those chats are open to the person, also when
+another press gave it back meanwhile. Closed, it answers `refused`, as another person's card does, also to a step number it does not have.
+After a failed lookup it answers `failed` with `again: true`. Either way it still waits and nothing is done. A press on
+the buttons in Telegram does not ask this.
+
+The answer is `{ cards: [{ id, state, again? }] }`, first the cards to run and then the skipped ones:
+
+| Outcome of the card | Answer |
+|---|---|
+| Every change was made. What fails or lapses afterwards, such as the note on the issue, the audit row, the edit of the chat message or the person's access, does not alter this. | `done` |
+| Some of the changes of a list or of an invite were made, or a Notion text was written in part. | `partly` |
+| The change was possibly made: Linear, Telegram, Notion, Google or the database did not confirm it, a new meeting is in the calendar but could be neither stored nor removed, the run was interrupted, the stored card no longer says how it failed, or the card cannot be read back after an error. | `unconfirmed` |
+| Nothing was made: the change did not work, a list stopped before any of its changes was made, or the card was cancelled because Telegram could not say whether the asker still has access. The card never runs again. | `failed` |
+| The card was not started and still waits: the server is stopping, a check failed (also that of a chat it was drawn from), or the source message of a save or forget card could not be looked up, by this press or by another one it waited for. It can be pressed again. | `failed` with `again: true` |
+| A corrected card took its place, or what it changes is no longer what it showed, such as the source message of a save or forget card that the asker can no longer use, or an invited address that has an account or an open invite by now. | `changed` |
+| This call may not press the card, it does not exist, a chat it was drawn from is closed to the person, or access ended before the change. | `refused` |
+| Another press is still at work on the card. | `running` |
+| The asker cancelled the card, by this call or before it. | `skipped` |
+| Nobody pressed the card in its ten minutes. | `expired` |
+
+A save or forget card whose source could not be looked up also waits again after a press in Telegram, and a message in
+the chat says "I could not check the message just now. Press again in a moment." A toast says the same when Telegram
+could not be asked who presses. A card that a newer one corrected while its source was looked up ends as replaced instead
+of waiting again. A skip that waited for a press which gave the card back cancels it. A card that has already ended answers how it ended. Two calls of one person run one after the other, and a card being pressed in
+Telegram is waited for, so two devices run each card once. The log holds the number of cards, never what they say.
+
 Only a reader proven to be in no group gets the common 403, which locks the page. A person may check 120 times a
 minute; checks that fail sign-in count per address, 60 a minute, apart from every other limit. Only a failed check is
 logged. A chat locked at the daily limit unlocks on a reload.
+
+A press whose answer did not arrive (no connection, or an error that is not the server's own `busy`) shows as not
+confirmed, without a button, until the next check says what became of the card.
 
 Known limit: the client ids are held in memory for 24 hours, 10,000 rows at most. After a restart of the server a
 question whose reply was lost may show twice, once with Retry, until the page is reloaded. The code is
@@ -1165,6 +1318,14 @@ over: two photos with one caption are two questions, and a Telegram turn may sti
 - A question reads the rows of its own conversation, and in a thread also the
   origin answer, never other rows of the chat that answer is in. A thread is a
   follow-up: the same tools, no files (400), a rank at least the origin's.
+- `send` with `change: "<card id>"` changes a card: the text is what the person typed in the field of that card, and
+  `reply.messageId` names its message for display only. A quote, files, a recording or an id of another form with it is a 400,
+  and so is a retry of the send that names another card or none. The card is looked up when the turn begins, after any turn
+  before it in the conversation: the person's own waiting card of the private chat, or, when it was replaced, the card that took its
+  place, followed to the end. For any other id, and for a card its person may not see now (ended, running, unknown, of another
+  person, drawn from a chat that is closed to them or could not be asked about), and in a follow-up or a thread, which post no card, the
+  message is an ordinary question; the response never says why. Otherwise the model gets the card's title and fields with a
+  fixed sentence (`changedCardBlock`), and the tools of its kind are loaded.
 - `send` with `reply: { quote }` and no `messageId` quotes the answer the thread
   follows, in the first send and in later ones. The server compares the words with
   that answer, read fresh. Words it does not hold, and a quote outside a thread, are
@@ -1354,9 +1515,11 @@ tokens.
 
 | What happens | The waiting message |
 | --- | --- |
-| The answer is on the page, with its cards; a card alone (`notice: "card_in_chat"`) is an answer too | is sent once, also when another conversation is open |
+| The answer is on the page, with its cards; a card alone (`notice: "card_in_chat"`) is an answer too | is sent once, also when another conversation is open. The page reads the cards right after the answer and waits for that one check; a card that still runs its action does not hold the message |
 | The answer failed, was refused, asks for the details form, is empty with no card or is only the fixed line (`unanswered: true`) | stays as "Not sent" and is not sent by itself |
-| Try again on the question it waited for is answered | is sent as if it had waited; an answer to any other question does not send it |
+| A change is typed into a card's own field while Rais answers | takes it as a new line and goes as a reply to that card. Where the two cannot be one message the words stay in the card's field. With nothing under way the change is sent at once, past a held message |
+| It holds a change of a card | keeps that card from Do it, as below, until it is removed or answered |
+| Try again on the question it waited for, or on the error card of its failed answer, is answered | is sent as if it had waited; an answer to any other question does not send it |
 | The arrow beside the empty field, once nothing runs | is sent |
 | Another message is sent before it goes | takes it as a new line. The new one stays in the field when both hold a quote, when they name different answer pages, when files would join a follow-up to an answer page, past 4000 characters, or when either is a recording |
 | The pencil | returns to the composer with its quote and files, ahead of what is typed there. It stays when both hold a quote or the text has no room. A recording has no pencil |
@@ -1365,14 +1528,33 @@ tokens.
 | A file is refused | loses that file and stays as "Not sent" |
 | The daily limit at its turn | returns to an empty field with the notice; with text in the field, in a conversation that is not open, or as a recording it stays as "Not sent" |
 | Its conversation is being deleted | is not sent, and is "Not sent" after Undo |
-| Its conversation was closed, removed or deleted on another device | its words, the questions not sent there and the text typed in its field return to the field of the main chat, also those an earlier visit left. What has no room there within 4000 characters stands in the main chat as a question not sent |
+| Its conversation was closed, removed or deleted on another device | its words, the questions not sent there and the text typed in its field return to the field of the main chat, also those an earlier visit left. What has no room there within 4000 characters stands in the main chat as a question not sent. What was said to a card there is left out |
 | The main chat refuses its reader | its words stay stored for a later visit |
 | It is a recording over the day's number of voice messages at its turn | is dropped with the notice, as any recording |
 | The page is reloaded | its words are a draft in its conversation, never sent by the page. Files and recordings do not outlast the page |
 
 - `/api/chat/send` returns `unanswered: true` with every kind of question when the turn ended with a fixed line in place of an answer, also on a replay. The line of a chat summary that was refused or failed is one; the line that a chat has no messages in the days asked for, or the question which chat is meant, is not. It is left out when the turn had changed something or posted a card before it failed.
+- A card takes no Do it while a change of it is on its way, since the press would run the old version: while words stand in its field, its reply bar is in the composer, it is in the waiting message, it is being answered or it stands as not sent, and after the answer until the cards are read again. This holds for a single card, for the list and for the keyboard. In a list the row shows the clock and is not counted in "Do N", which reads "Do all" and takes no press when no row is left to do. Once the change is taken back the card can be pressed again. A reload forgets that a change was on its way: the card can be pressed at once.
+- Skip stays possible all that time. Words typed in the field of a skipped card go to the composer, as do those on a card that ended elsewhere or was replaced; while a change of another card is in the composer they stand in the chat as a question not sent. A change already sent or waiting goes on.
+- A skip that did not get through leaves the card as it was, waiting or left out, and says "Not skipped". It never offers Try again, which would run the card.
 - The words are kept in `sessionStorage` under `rais.waiting`, each with the ids of its conversation; a quote of an answer that a thread follows is kept by its place only.
 - The daily limit counts the message when it is sent. A second try of its send uses the same client id.
+
+**Cards on the page.** The page shows the open cards of the main chat below the answer they came with (`site/chat/assets/cards.js`;
+which cards stand together and what a read, a press or a change makes of them are the pure rules of `decks.js`, the steps
+of a list are `steps.js`, how one action is drawn is `items.js`).
+
+- One action is one card: a quiet line saying what will happen and where, the title, the text up to four lines with "Show more", the facts with the old value of a change, the field "Change something", then Do it and Skip. An act that cannot be taken back has a red button that names it ("Cancel meeting").
+- Two or more actions, also the steps of one list of Linear changes, are a plain list, with a count above only when they are of different kinds. The x of a row leaves it out and gives it back, a tap opens it in place. A row that opens is scrolled into view: what it opened stands above the pinned buttons, and of a row taller than the view the title stands below the header. A row already in view stays, closing one and a redraw scroll nothing, the reader's own scroll stops the move, and with reduced motion it is made at once. The row of a new task names its assignee and its due date, or its team when it has neither. "Do all 3" becomes "Do 2" when one is left out, and "Skip all" when none is left. The buttons stay at the end of the view above the composer while a long list scrolls.
+- The field always stands above Do it and Skip. While words stand in it Do it, Do all and One by one take no press; in a list both buttons also keep their places and take no press while every card left waits for its new version. Escape empties it. Sent, the words are a reply to the card message and the call names the card in `change`; they stand under the title of the step they are for, with a line "Leave out: <title>" for every other step the person left out, and the step itself is no longer left out.
+- A change is on its way while it is in the reply bar or the waiting message, is being answered, stands as not sent, or was answered and the cards are not read yet. Its card takes no Do it, and a list card also keeps its steps as they are: none is left out or brought back, and the marks send nothing, a skip of all of them included. When the card is replaced meanwhile the change names the new version, in `change` and in the reply; only a retry of a send that may be stored goes word for word as the first. With files or as a recording the message is a plain reply without `change` and lets go of the card. While the waiting message holds a file, words typed on a card stay in its field.
+- A card is swapped for a new one, in its place, only along `replacedBy`, and the steps left out go with it where exactly one step of the new version has the same `what` and title; a card of one action left out stays left out as a whole. A new version that a check brought before the old card ended stands on its own until then, and moves into the old one's place with those marks. With `replaced` alone the old card goes and the new one is a card of its own. A card that ran or was skipped is never swapped.
+- When a card joins a deck on screen or takes another's place there, the deck takes no tap for a moment, as a list as well as one by one.
+- Cards with their own yes are rows of the list too. Do all leaves them, and they are asked one at a time after it. A list that holds one card only runs as a whole, with `own` when that card needs its own yes.
+- One by one shows one action at a time. On a list of Linear changes Do it and Skip only mark a step, and the last mark sends the card once, with `without`, or as `skip` when every step was skipped. While words stand in the field of a step, or a change of the card is on its way, nothing is sent: the page goes to the step with the words, or stays where it is, and with that a button "Do 2" comes at the end of the card. It takes no press while the words stand or the change is on its way, as Do it does, and then sends the marks. Typing and deleting words never changes the height of the card. The button goes when a mark is taken back, the marks are sent or the card is replaced. The shown action is kept by its id and step, not by its place. When it goes, the next one is shown and takes no press for a moment.
+- A card that ends closes to one line that reads what was done ("2 of 3 tasks created in Linear", "Not confirmed in Linear"). With `results` it opens to a list of them, with links; without, it is no button.
+- A card that comes without a title says its state only. It changes a card the page holds and is never shown as a new one. A list with an item that cannot be read gives no choice of steps and runs as a whole.
+- The button that jumps to the end of the chat is hidden while it would lie over a control of a card.
 
 **Reactions.** A message of the Mini App chat holds at most one emoji from one
 server list (`src/format/reactions.ts`): 👍 ❤️ 😂 🎉 🤔 🙏 🔥 👏 😍 😮 😢 👎 👀 💯 ✅ 🤝.
@@ -2073,7 +2255,8 @@ state resolvable), stores a pending action and returns
 `{ "status": "awaiting_confirmation" }` to the model. The bot then posts one
 confirmation card in the chat: an HTML summary of the exact change, built by
 code from the validated input (not model text): a bold header ("Move due date to
-18 Dec", "Assign to X", "Comment", "Create issue in Team"), the issue as a link to
+18 Dec (was 10 Dec)", "Assign to X (was Y)", "Comment", "Create issue in Team"; the old due date, state or assignee is
+read when the card is proposed and left out when there was none), the issue as a link to
 its https URL plus its key in `<code>`, and the person's own text (comment body,
 issue description) in an escaped `<blockquote>`, with buttons "✅ Do it" and
 "Cancel". The end states append one line: `✅ Done`, `✅ Created` (the title then links
@@ -2085,7 +2268,28 @@ expires after 10 minutes, and the card is edited to the outcome (done, failed,
 cancelled, expired, interrupted). A new card that corrects a waiting one takes its place
 (`src/services/corrections.ts`): the old action is cancelled in the store, so a press on it is refused with
 "Already handled.", and its card loses its buttons and reads "Replaced by the card below." The application
-decides, never the model. Both cards must be of the same asker, chat and topic and answer different messages, and one of these must hold.
+decides, never the model. Both cards must be of the same asker, chat and topic and answer different messages.
+A change comes first: the Mini App names the card it changes (`change` of `POST /api/chat/send`). A reply to a card, in the
+Mini App or in Telegram, is no change and goes by the words alone. The new card takes the place of the changed card when it
+writes everything that one would, whatever the words are, but not when the words
+ask for one more and it makes the task of the same title in another team ("also for the UK"). Otherwise it does when
+the message has words of its own, none of them asks for one more, asks to add ("add", "hinzufügen", "добавь", "qo'sh") or
+for something new, no word that only joins ("and", "plus", "und", "и", "va", "ва", "hamda", "ҳамда") opens the message, or
+stands anywhere in it while the new card lacks a title of the old one ("make it Friday and give it to Bek" is a change, a
+title of a step left out does not count), the two cards have a kind of action in
+common (all changes of one task are one kind, a list has the kinds of its steps), the new one has at least as many
+actions, when the old one makes nothing new, both act on at least one same task, meeting, person, page, poll or
+message ("OPS-13 to done", said to a card about OPS-12, is a request of its own), and an invite is for the same address or for the
+same team and project. Steps named in a line "Leave out: <title>" count for neither. Those lines and the title of the changed step
+before the colon come from the page and are not read as words of the person. When none of this holds both cards stay. Of several
+cards of one turn only one takes the place. In such a turn the words correct no other card; one that (a) holds for goes all the same.
+The changed card is read again before a new one is posted, and a card that took its place meanwhile is followed, but for one
+of the same turn. If it runs, or its run ended (done, failed, not confirmed or broken off), no card is posted and the tool
+fails, saying that the card was pressed meanwhile and how it ended, so nothing new is made unless the person asks. A press
+can still land after that read. When the old card then cannot be ended because it, or one that took its place, was pressed, the new card is taken back
+(cancelled) and the tool fails in the same way, so no card stands that repeats what was run. A card that was cancelled,
+skipped or expired meanwhile leaves the new one an ordinary card.
+In a turn without a change one of these must hold.
 (a) The new one writes everything the old one would on the same existing issue, meeting, person or page.
 (b) Both are for a new thing of the same title (task, meeting, reminder, poll, page, idea) or are texts for the same
 issue or page, and the words are a correction. Then only the last turn that left such a card is meant.
@@ -2104,7 +2308,7 @@ person to only one of its team and project, so it is looked up first like a fail
 went through is looked up first, each step of a list on its own, and only the rest is made again; when no tool can show
 it, the answer asks before making it again. `failed` is also stored when Linear's answer was lost and when a list made
 only part of its steps. The list of waiting cards is kept in memory: after a restart older
-cards stay pressable until they expire. Every Linear write of a single card (the change,
+cards stay pressable until they expire, except one a change names. Every Linear write of a single card (the change,
 the comment, the create and each log comment) asks for the asker's role fresh right
 before each send attempt, the retry after a rate limit included, and the role must
 still be the one the press ran with. A lapse before the card's first write ends it

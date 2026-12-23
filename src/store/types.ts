@@ -1,5 +1,6 @@
 import type { MailWatchState } from '../mail/types';
 import type { BatchResult } from '../services/batchPages';
+import type { EndedRow } from '../services/cardEnd';
 import type { TokenCounts } from '../model/cost';
 import type { ReminderStore } from '../reminders/storeTypes';
 
@@ -69,6 +70,11 @@ export interface PendingAction {
   claimedAt: Date | null;
   /** When the action reached a final state. */
   resolvedAt: Date | null;
+}
+
+/** A card of the person's private chat with what its row there is bound to, as the row of an answer is: its content is told by `judgeOrigins`. */
+export interface ListedCard extends PendingAction {
+  origins: { rank: AnswerRank | null; sourceChatIds?: readonly number[]; originChatId?: number };
 }
 
 export type NewPendingAction = Omit<PendingAction, 'cardMessageId' | 'state' | 'claimedAt' | 'resolvedAt'>;
@@ -759,6 +765,8 @@ export interface RegisterChange {
   stateKeptFor?: readonly number[];
   updatedBy: number;
   now: Date;
+  /** What the action's row holds in place of its payload once the change is made, written with it. */
+  kept?: EndedRow;
 }
 
 /** The values a fill may set on an entry; `expectEmail` guards an identity attach against a concurrent email edit. */
@@ -942,8 +950,20 @@ export interface Store extends ReminderStore {
   /** Removes an action whose card could not be posted. */
   deletePending(id: string): Promise<void>;
   getPending(id: string): Promise<PendingAction | null>;
-  /** pending -> running when not expired at `now`, stamping the claim time; true when this call won the claim. */
-  claimPending(id: string, now: Date): Promise<boolean>;
+  /**
+   * The cards in the person's private chat that run or wait, or that ended or ran out of time after `endedSince`, and
+   * were asked for in this conversation, oldest first. The question a card answers tells the conversation: one asked in Telegram is of the main chat, and a card
+   * whose web question is not stored, yet or any more, is left out. Cards of a higher rank than the reader's are left out
+   * as `chatContext` leaves out their rows. Each comes with the chats its row is bound to, not yet judged for the reader.
+   */
+  openCards(userId: number, conversationId: ConversationId, endedSince: Date, reader: Pick<ChatContextQuery, 'includeExecRows' | 'includeOfficerRows'>): Promise<ListedCard[]>;
+  /**
+   * pending -> running when not expired at `now`, stamping the claim time; true when this call won the claim. A `payload`
+   * takes the place of the stored one in the same write, so only the press that won decides what runs.
+   */
+  claimPending(id: string, now: Date, payload?: unknown): Promise<boolean>;
+  /** running -> pending, giving back the claim of a run that started nothing; true when the card waits again. */
+  releasePending(id: string): Promise<boolean>;
   /** running -> done | failed | cancelled. The payload is cleared by `clearPayload`, in its own step. */
   finishPending(id: string, outcome: 'done' | 'failed' | 'cancelled', now: Date): Promise<void>;
   /**
@@ -953,18 +973,19 @@ export interface Store extends ReminderStore {
   interruptPending(id: string, now: Date, audit?: readonly ActionLogEntry[]): Promise<boolean>;
   /** Running actions claimed at or before `cutoff`, or with no stored claim time. */
   runningClaimedBefore(cutoff: Date): Promise<PendingAction[]>;
-  /** Drops the payload of an action, since it can hold comment or issue text. */
-  clearPayload(id: string): Promise<void>;
+  /** Drops the payload of an action, since it can hold comment or issue text. `end` is kept in its place: how the card ended, for a later call. */
+  clearPayload(id: string, end?: string): Promise<void>;
   /**
    * running -> done | failed | interrupted in one write that also replaces the
-   * payload with what the card's page buttons show: the finished pages of a long
-   * Linear card (result lines and titles, never the comment or issue text the
-   * payload held). A crash cannot leave a finished row without its pages. The
-   * row's own purge deletes them with it. True when this call changed the row.
+   * payload with how the card ended, what became of each action, and for a long
+   * Linear card the finished pages its page buttons show (result lines and
+   * titles, never the comment or issue text the payload held). A crash cannot
+   * leave a finished row without them. The row's own purge deletes them with it.
+   * True when this call changed the row.
    */
-  finishWithResult(id: string, outcome: 'done' | 'failed' | 'interrupted', now: Date, result: BatchResult): Promise<boolean>;
-  /** pending -> cancelled when not expired at `now`, clearing the payload; true when this call changed it. */
-  cancelPending(id: string, now: Date): Promise<boolean>;
+  finishWithResult(id: string, outcome: 'done' | 'failed' | 'interrupted', now: Date, result: BatchResult | EndedRow): Promise<boolean>;
+  /** pending -> cancelled when not expired at `now`, clearing the payload, with `kept` in its place: how the card ended, and the card that took its place. True when this call changed it. */
+  cancelPending(id: string, now: Date, kept?: Pick<EndedRow, 'end' | 'by'>): Promise<boolean>;
   /** pending -> expired when expired at `now`, clearing the payload; true when this call changed it. */
   expirePending(id: string, now: Date): Promise<boolean>;
   /** Pending actions whose time ran out at `now`. */

@@ -5,7 +5,7 @@ import { AnswerDelivery } from '../../src/bot/answerDelivery';
 import { startWebServer } from '../../src/web/server';
 import type { Transcriber } from '../../src/model/transcribe';
 import { send, type Raw } from './answerPageWeb';
-import { createHarness, type Harness } from './harness';
+import { createHarness, type Harness, type HarnessOptions } from './harness';
 
 export const TOKEN = '123456:TEST-token-for-chat-api';
 export const PAGES = { origin: 'rais.example.org', shortName: 'rais_app' };
@@ -20,7 +20,7 @@ export interface Started {
   close: () => Promise<void>;
 }
 
-export interface ChatServerOptions {
+export interface ChatServerOptions extends Pick<HarnessOptions, 'calendar' | 'notion' | 'knowledgeIndex' | 'notionSources'> {
   register: AccessRegister;
   webSearchDailyPerUser?: number;
   /** Absent, nobody can be heard. */
@@ -46,6 +46,10 @@ export async function startChatServer(options: ChatServerOptions): Promise<Start
     ...(options.code === undefined ? {} : { code: options.code }),
     ...(options.pages === true ? { pages: PAGES } : {}),
     ...(options.newcomers === undefined ? {} : { newcomers: options.newcomers }),
+    ...(options.calendar === undefined ? {} : { calendar: options.calendar }),
+    ...(options.notion === undefined ? {} : { notion: options.notion }),
+    ...(options.knowledgeIndex === undefined ? {} : { knowledgeIndex: options.knowledgeIndex }),
+    ...(options.notionSources === undefined ? {} : { notionSources: options.notionSources }),
   });
   for (const { chatId, userId, status } of options.statuses ?? []) h.tg.setStatus(chatId, userId, status);
   const clockReads: Started['clockReads'] = { count: 0 };

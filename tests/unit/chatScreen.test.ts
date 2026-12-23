@@ -210,8 +210,12 @@ describe('chat screen: history', () => {
     expect(Object.keys(chat).sort()).toEqual([
       'addFiles',
       'addUnsent',
+      'askAboutCard',
+      'askAnswerAgain',
       'cancelFile',
       'cancelReply',
+      'changeRequest',
+      'chooseStep',
       'clearCopied',
       'clearHighlight',
       'clearNote',
@@ -227,6 +231,8 @@ describe('chat screen: history', () => {
       'holdSend',
       'jumpTo',
       'keep',
+      'keepTyped',
+      'leaveCard',
       'load',
       'loadOlder',
       'lookAgain',
@@ -237,6 +243,7 @@ describe('chat screen: history', () => {
       'pick',
       'placeOf',
       'post',
+      'press',
       'quoteAnswer',
       'react',
       'refuse',
@@ -247,6 +254,7 @@ describe('chat screen: history', () => {
       'reread',
       'retry',
       'retryTargets',
+      'seeCard',
       'select',
       'send',
       'sendVoice',
@@ -262,6 +270,7 @@ describe('chat screen: history', () => {
       'toggleMenu',
       'toggleMoreReactions',
       'togglePicker',
+      'typeOnCard',
       'unsent',
       'voiceNote',
     ]);
@@ -738,7 +747,7 @@ describe('chat screen: sending', () => {
   });
 
   it('keeps the failed message and retries it under the same clientId, once', async () => {
-    const { chat, calls, issued } = await readyWith([reply(500, null), reply(200, { question: { id: 20, at: '2026-03-10T10:00:01.000Z' }, answer: ANSWER })]);
+    const { chat, calls, issued } = await readyWith([reply(503, { state: 'busy' }), reply(200, { question: { id: 20, at: '2026-03-10T10:00:01.000Z' }, answer: ANSWER })]);
 
     await chat.send('Hello');
     const failed = view(chat.state, CTX);
@@ -755,7 +764,7 @@ describe('chat screen: sending', () => {
 
   it('keeps a question that was not sent where it stood when the chat is loaded again', async () => {
     const elsewhere = { id: 20, role: 'user', at: '2026-03-10T10:05:00.000Z', markdown: 'Asked elsewhere' };
-    const { api } = fakeApi({ history: [reply(200, { rows: HISTORY }), reply(200, { rows: [...HISTORY, elsewhere] })], send: [reply(500, null)] });
+    const { api } = fakeApi({ history: [reply(200, { rows: HISTORY }), reply(200, { rows: [...HISTORY, elsewhere] })], send: [reply(503, null)] });
     const { chat } = chatWith(api);
     await chat.load();
     await chat.send('Hello');

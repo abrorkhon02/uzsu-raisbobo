@@ -14,9 +14,10 @@ export function pillMotion(page: { rec: unknown; wave: unknown; send: unknown; r
   grow(): void;
   leave(how: { shrink: boolean }): void;
 };
-export function listMotion(page: { msgs: unknown; stage: unknown; field: unknown; reduced: () => boolean }): {
+export function listMotion(page: { msgs: unknown; stage: unknown; field: unknown; reduced: () => boolean; shown?: () => void }): {
   begin(): void;
   end(change?: { moves?: boolean; sent?: boolean; from?: number; rise?: number }): void;
   height(): number;
+  coming(): boolean;
   shift(node: unknown): number;
 };

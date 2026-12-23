@@ -4,6 +4,7 @@ import { parseStoredSources } from '../format/sources';
 import type { MailWatchState } from '../mail/types';
 import { FILE_MARKER_PATTERN } from '../memory/constants';
 import type { BatchResult } from '../services/batchPages';
+import type { EndedRow } from '../services/cardEnd';
 import { profileName, profileUsername } from '../membership/profile';
 import { normalizeName } from '../people';
 import { PrismaReminderStore } from '../reminders/prismaReminderStore';
@@ -72,6 +73,7 @@ import type {
   NewApplicationDelivery,
   NewConversation,
   NewMemberJoin,
+  ListedCard,
   NewPendingAction,
   NewRegisterPerson,
   NewPoll,
@@ -265,11 +267,35 @@ export class PrismaStore extends PrismaReminderStore implements Store {
     return row ? toPending(row) : null;
   }
 
-  async claimPending(id: string, now: Date): Promise<boolean> {
+  async openCards(userId: number, conversationId: ConversationId, endedSince: Date, reader: Pick<ChatContextQuery, 'includeExecRows' | 'includeOfficerRows'>): Promise<ListedCard[]> {
+    const open = await this.prisma.$queryRaw<{ id: string; answer_rank: AnswerRank | null; origin_chat_id: bigint | null; source_chat_ids: bigint[] }[]>`
+      SELECT a."id"::text AS "id", card."answer_rank", card."origin_chat_id", card."source_chat_ids"
+      FROM "pending_actions" a
+      JOIN "chat_messages" card ON card."chat_id" = a."chat_id" AND card."message_id" = a."card_message_id"
+      LEFT JOIN "chat_messages" question ON question."chat_id" = card."chat_id" AND question."message_id" = card."reply_to"
+      WHERE a."telegram_user_id" = ${BigInt(userId)} AND a."chat_id" = ${BigInt(userId)}
+        AND (a."state" = 'running' OR (a."state" = 'pending' AND a."expires_at" > ${endedSince}) OR a."resolved_at" > ${endedSince})
+        AND (question."message_id" IS NOT NULL OR card."reply_to" > 0)
+        AND question."conversation_id" IS NOT DISTINCT FROM ${conversationId}::uuid ${rankCondition(reader, Prisma.sql`card.`)}`;
+    if (open.length === 0) return [];
+    const bound = new Map(open.map((card) => [card.id, card]));
+    const rows = await this.prisma.pendingAction.findMany({ where: { id: { in: [...bound.keys()] } }, orderBy: [{ createdAt: 'asc' }, { cardMessageId: 'asc' }] });
+    return rows.map((row) => {
+      const { answer_rank: rank, origin_chat_id: origin, source_chat_ids: sources } = bound.get(row.id)!;
+      return { ...toPending(row), origins: { rank, ...(origin === null ? {} : { originChatId: Number(origin) }), ...(sources.length === 0 ? {} : { sourceChatIds: sources.map(Number) }) } };
+    });
+  }
+
+  async claimPending(id: string, now: Date, payload?: unknown): Promise<boolean> {
     const result = await this.prisma.pendingAction.updateMany({
       where: { id, state: 'pending', expiresAt: { gt: now } },
-      data: { state: 'running', claimedAt: now },
+      data: { state: 'running', claimedAt: now, ...(payload === undefined ? {} : { payload: payload as Prisma.InputJsonValue }) },
     });
+    return result.count === 1;
+  }
+
+  async releasePending(id: string): Promise<boolean> {
+    const result = await this.prisma.pendingAction.updateMany({ where: { id, state: 'running' }, data: { state: 'pending', claimedAt: null } });
     return result.count === 1;
   }
 
@@ -302,11 +328,11 @@ export class PrismaStore extends PrismaReminderStore implements Store {
     });
   }
 
-  async clearPayload(id: string): Promise<void> {
-    await this.prisma.pendingAction.updateMany({ where: { id }, data: { payload: CLEARED } });
+  async clearPayload(id: string, end?: string): Promise<void> {
+    await this.prisma.pendingAction.updateMany({ where: { id }, data: { payload: end === undefined ? CLEARED : { end } } });
   }
 
-  async finishWithResult(id: string, outcome: 'done' | 'failed' | 'interrupted', now: Date, result: BatchResult): Promise<boolean> {
+  async finishWithResult(id: string, outcome: 'done' | 'failed' | 'interrupted', now: Date, result: BatchResult | EndedRow): Promise<boolean> {
     const updated = await this.prisma.pendingAction.updateMany({
       where: { id, state: 'running' },
       data: { state: outcome, resolvedAt: now, payload: result },
@@ -314,10 +340,10 @@ export class PrismaStore extends PrismaReminderStore implements Store {
     return updated.count === 1;
   }
 
-  async cancelPending(id: string, now: Date): Promise<boolean> {
+  async cancelPending(id: string, now: Date, kept?: Pick<EndedRow, 'end' | 'by'>): Promise<boolean> {
     const result = await this.prisma.pendingAction.updateMany({
       where: { id, state: 'pending', expiresAt: { gt: now } },
-      data: { state: 'cancelled', resolvedAt: now, payload: CLEARED },
+      data: { state: 'cancelled', resolvedAt: now, payload: kept ?? CLEARED },
     });
     return result.count === 1;
   }
@@ -1094,8 +1120,6 @@ export class PrismaStore extends PrismaReminderStore implements Store {
 
   async chatContext(query: ChatContextQuery): Promise<ChatContextRow[]> {
     if (query.limit <= 0) return [];
-    const execRows = query.includeExecRows ? Prisma.empty : Prisma.sql`AND (m."tier" IS DISTINCT FROM 'exec') AND (m."answer_rank" IS DISTINCT FROM 'exec')`;
-    const officerRows = query.includeOfficerRows === false ? Prisma.sql`AND (m."answer_rank" IS DISTINCT FROM 'officer')` : Prisma.empty;
     // A stored quote follows the same rank rule as the answers: a quote without a rank is shown to no one.
     const quoteRanks = visibleQuoteRanks(query);
     const before =
@@ -1114,7 +1138,7 @@ export class PrismaStore extends PrismaReminderStore implements Store {
         AND m."sent_at" >= ${query.since} AND m."text" <> ''
         AND (${query.excludeMessageId}::integer IS NULL OR m."message_id" <> ${query.excludeMessageId}::integer)
         AND (m."reply_to" IS NULL OR EXISTS (
-          SELECT 1 FROM "chat_messages" q WHERE q."chat_id" = m."chat_id" AND q."message_id" = m."reply_to")) ${execRows} ${officerRows} ${before}
+          SELECT 1 FROM "chat_messages" q WHERE q."chat_id" = m."chat_id" AND q."message_id" = m."reply_to")) ${rankCondition(query, Prisma.sql`m.`)} ${before}
       ORDER BY ${query.forSummary === true ? Prisma.sql`m."sent_at", m."message_id"` : Prisma.sql`m."sent_at" DESC, m."message_id" DESC`}
       LIMIT ${query.limit}`;
     return rows.map((row) => ({
@@ -1440,7 +1464,7 @@ export class PrismaStore extends PrismaReminderStore implements Store {
             return gone ? 'missing' : 'not_running';
           }
         }
-        const finished = await tx.pendingAction.updateMany({ where: { id: change.actionId, state: 'running' }, data: { state: 'done', resolvedAt: change.now } });
+        const finished = await tx.pendingAction.updateMany({ where: { id: change.actionId, state: 'running' }, data: { state: 'done', resolvedAt: change.now, ...(change.kept === undefined ? {} : { payload: change.kept }) } });
         if (finished.count !== 1) return 'not_running';
         if (change.personId === null) {
           const name = change.after.name;
@@ -2660,6 +2684,13 @@ const CHAT_MESSAGE_COLUMNS = Prisma.sql`"chat_id", "message_id", "thread_id", "s
 function replyOf(row: { quoted_message_id: number | null; quote_text: string | null }): { reply?: ChatReplyRef } {
   if (row.quoted_message_id === null) return row.quote_text === null ? {} : { reply: { quote: row.quote_text } };
   return { reply: { messageId: row.quoted_message_id, ...(row.quote_text === null ? {} : { quote: row.quote_text }) } };
+}
+
+/** The rows of `table` (its alias with the dot) a reader of these ranks may see. */
+function rankCondition({ includeExecRows, includeOfficerRows }: Pick<ChatContextQuery, 'includeExecRows' | 'includeOfficerRows'>, table: Prisma.Sql): Prisma.Sql {
+  const exec = includeExecRows ? Prisma.empty : Prisma.sql`AND (${table}"tier" IS DISTINCT FROM 'exec') AND (${table}"answer_rank" IS DISTINCT FROM 'exec')`;
+  const officer = includeOfficerRows === false ? Prisma.sql`AND (${table}"answer_rank" IS DISTINCT FROM 'officer')` : Prisma.empty;
+  return Prisma.sql`${exec} ${officer}`;
 }
 
 /** The quote ranks a context read may return: those of the answers the same read may return. */

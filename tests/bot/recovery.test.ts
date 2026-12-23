@@ -58,6 +58,7 @@ describe('an action left running by a stopped process', () => {
 
   it('keeps the real outcome on the card when the run edited it but could not store its final state', async () => {
     const { card, id } = await proposeDueDate();
+    h.failStore('finishWithResult');
     h.failStore('finishPending');
 
     await h.press(TG.amina, card, '✅ Do it');

@@ -33,7 +33,7 @@ describe('update_issue', () => {
   it('posts one card listing every change, and applies them in one Linear call', async () => {
     const cards = await proposeBoth();
     expect(cards).toHaveLength(1);
-    expect(cards[0]!.text).toBe(`Move to In Progress\nMove due date to 30 Nov\n\n${ISSUE}`);
+    expect(cards[0]!.text).toBe(`Move to In Progress (was Todo)\nMove due date to 30 Nov (was 20 Nov)\n\n${ISSUE}`);
     expect(h.linear.mutations).toEqual([]);
 
     await h.press(TG.amina, cards[0]!, '✅ Do it');
@@ -49,7 +49,7 @@ describe('update_issue', () => {
     h.model.script(tool('update_issue', { identifier: 'OPS-12', state: 'in_progress', due_date: null, person: 'nobody' }), text('Card is waiting.'));
     await h.send(privateText(TG.amina, 'clean up OPS-12'));
     const card = h.tg.cardsIn(TG.amina.id)[0]!;
-    expect(card.text).toBe(`Move to In Progress\nRemove due date\nRemove assignee\n\n${ISSUE}`);
+    expect(card.text).toBe(`Move to In Progress (was Todo)\nRemove due date (was 20 Nov)\nRemove assignee (was Amina)\n\n${ISSUE}`);
 
     await h.press(TG.amina, card, '✅ Do it');
     expect(h.linear.mutations).toEqual([

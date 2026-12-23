@@ -5,7 +5,7 @@
 
 import { caller } from './common.js?v=4c3843422647';
 import { uploadRequest } from './files.js?v=54dca3ed000a';
-import { voiceRequest } from './voice.js?v=9f13b95f9117';
+import { voiceRequest } from './voice.js?v=e9b96cde351c';
 
 const UNLOAD_LIMIT_MS = 5000;
 const CHECK_LIMIT_MS = 20000;
@@ -196,18 +196,26 @@ export function chatCalls(initData, told = () => {}) {
       unborn,
       history: (before) => (unborn() ? empty() : hears(call('/api/chat/history', { ...own(), ...(before === undefined ? {} : { before }) }), { unstored: empty })),
       news: (from) => (unborn() ? empty() : hears(within(CHECK_LIMIT_MS, '/api/chat/history', { ...own(), from }), { unstored: empty })),
-      changes: async () => {
+      // A chat still without an id is known to the server by the send that starts it, which `clientId` names.
+      changes: async (clientId) => {
         const seeking = await adopt();
         const unstored = () => nothing({ mark: 'new' });
-        return unborn() ? { ...(await unstored()), seeking } : hears(within(CHECK_LIMIT_MS, '/api/chat/changes', own()), { unstored });
+        if (!unborn()) return hears(within(CHECK_LIMIT_MS, '/api/chat/changes', own()), { unstored });
+        if (clientId === undefined) return { ...(await unstored()), seeking };
+        const { status, body } = await within(CHECK_LIMIT_MS, '/api/chat/changes', { clientId });
+        if (status !== 200 || body === null || typeof body !== 'object') return { status, body, seeking };
+        // The reply may name the chat by now; only the work is taken from it.
+        return { status, body: { unborn: true, work: body.work }, seeking };
       },
-      send: (text, clientId, pageId, reply, files) => sends(clientId, pageId, { text, ...(reply === undefined ? {} : { reply }), ...(files === undefined ? {} : { files }) }),
+      send: (text, clientId, pageId, reply, files, change) => sends(clientId, pageId, { text, ...(reply === undefined ? {} : { reply }), ...(files === undefined ? {} : { files }), ...(change === undefined ? {} : { change }) }),
       sendVoice: (clientId, pageId, reply) => sends(clientId, pageId, { voice: true, ...(reply === undefined ? {} : { reply }) }),
       // Uploads wait for an unload, so one that gets no answer ends as a network failure.
       unload: (fileId) => within(UNLOAD_LIMIT_MS, '/api/chat/unload', { ...own(), ...(fileId === undefined ? {} : { fileId }) }),
       upload: (blob, fileId, sendName, onProgress) => upload(blob, fileId, sendName, onProgress, entry.id),
       voice: (blob, clientId, type) => voice(blob, clientId, type, opens(clientId) ? null : entry.id),
       targets: () => call('/api/chat/targets', {}),
+      // The press of a card's button, on the cards of the person's own chat.
+      confirm: (body) => call('/api/chat/confirm', body),
       post: (answerId, targetChatId) => call('/api/chat/post', { ...own(), answerId, targetChatId }),
       react: (messageId, emoji) => call('/api/chat/react', { ...own(), messageId, emoji }),
       removeMessage: (message, keepalive) => call('/api/chat/remove', { ...own(), message }, undefined, keepalive),

@@ -72,6 +72,12 @@ export class FakeNode {
     return null;
   }
 
+  get nextElementSibling(): FakeElement | null {
+    const siblings = this.parentNode?.childNodes ?? [];
+    const after = siblings.slice(siblings.indexOf(this) + 1);
+    return (after.find((node) => node.nodeType === 1) as FakeElement | undefined) ?? null;
+  }
+
   get firstElementChild(): FakeElement | null {
     return this.children[0] ?? null;
   }
@@ -170,6 +176,19 @@ class TokenList {
   }
 }
 
+/** A selector of compounds, each inside the one before it, as `.field input`. */
+function matchesPath(el: FakeElement, sel: string): boolean {
+  const parts = sel.split(/\s+(?![^[]*\])/);
+  if (!matchesCompound(el, parts.pop() ?? '')) return false;
+  let up = el.parentElement;
+  for (const part of parts.reverse()) {
+    while (up !== null && !matchesCompound(up, part)) up = up.parentElement;
+    if (up === null) return false;
+    up = up.parentElement;
+  }
+  return true;
+}
+
 function matchesCompound(el: FakeElement, sel: string): boolean {
   if (sel === '') return false;
   let rest = sel;
@@ -179,7 +198,10 @@ function matchesCompound(el: FakeElement, sel: string): boolean {
     rest = rest.slice(tag.length);
   }
   while (rest.length > 0) {
-    if (rest.startsWith('.')) {
+    if (rest.startsWith(':not(:disabled)')) {
+      if (el.disabled) return false;
+      rest = rest.slice(':not(:disabled)'.length);
+    } else if (rest.startsWith('.')) {
       const match = /^\.([\w-]+)/.exec(rest);
       if (match === null || !el.classList.contains(match[1] ?? '')) return false;
       rest = rest.slice(match[0].length);
@@ -240,14 +262,13 @@ export class FakeElement extends FakeNode {
     this.drawn = value;
   }
   value = '';
-  private off = false;
+  /** As in a browser: the property and the attribute are one, and a control that is disabled loses the focus. */
   get disabled(): boolean {
-    return this.off;
+    return this.hasAttribute('disabled');
   }
-  /** As in a browser: a control that is disabled loses the focus. */
   set disabled(value: boolean) {
-    this.off = value;
-    if (value && this.ownerDocument.activeElement === this) this.ownerDocument.activeElement = this.ownerDocument.body;
+    if (value) this.setAttribute('disabled', '');
+    else this.removeAttribute('disabled');
   }
   /** As in a browser: the attribute when it is there, else 0 for a control and -1 for anything else. */
   get tabIndex(): number {
@@ -295,6 +316,7 @@ export class FakeElement extends FakeNode {
   }
   setAttribute(name: string, value: string): void {
     this.attrs.set(name, String(value));
+    if (name === 'disabled' && this.ownerDocument.activeElement === this) this.ownerDocument.activeElement = this.ownerDocument.body;
     if (name.startsWith('data-')) {
       const key = name.slice(5).replace(/-([a-z])/g, (_all, letter: string) => letter.toUpperCase());
       this.dataset[key] = String(value);
@@ -353,7 +375,7 @@ export class FakeElement extends FakeNode {
     return { top: 0, left: 0, right: 0, bottom: 0, width: 0, height: 0 };
   }
   matches(selector: string): boolean {
-    return selector.split(',').some((part) => matchesCompound(this, part.trim()));
+    return selector.split(',').some((part) => matchesPath(this, part.trim()));
   }
   closest(selector: string): FakeElement | null {
     if (this.matches(selector)) return this;

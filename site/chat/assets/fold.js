@@ -1,6 +1,6 @@
 // A person's own long message is shortened to its first lines, with a button that opens it in place.
 
-import { appear, CURVE } from './motion.js?v=917b85c094b6';
+import { appear, CURVE } from './motion.js?v=ac9ad2234f83';
 import { el } from './common.js?v=4c3843422647';
 
 /** A text of more lines than this is shortened to the nine lines of `.cut`, so shortening always saves at least four. */

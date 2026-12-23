@@ -16,7 +16,7 @@ afterAll(async () => {
 
 const OFFICER = TG.member;
 const OFFICER_USER: LinearUser = { id: 'lu-olim', name: 'Olim Linear', email: 'olim@uzsu.example' };
-const CARD = 'Move due date to 30 Nov\n\nBook the hall for the winter meetup OPS-12\nAssigned to Amina';
+const CARD = 'Move due date to 30 Nov (was 20 Nov)\n\nBook the hall for the winter meetup OPS-12\nAssigned to Amina';
 
 function register(): AccessRegister {
   return {
@@ -312,7 +312,7 @@ describe('officer Linear changes', () => {
     await h.press(OFFICER, card, '✅ Do it');
 
     expect(linear.mutations).toEqual([]);
-    expect(h.tg.message(GROUP_ID, card.messageId).text).toBe('Move due date to 30 Nov\n\nBook the hall for the winter meetup OPS-12');
+    expect(h.tg.message(GROUP_ID, card.messageId).text).toBe('Move due date to 30 Nov (was 20 Nov)\n\nBook the hall for the winter meetup OPS-12');
   });
 });
 

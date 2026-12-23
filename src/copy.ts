@@ -1,6 +1,7 @@
 import { expandableQuote } from './format/html';
 import { splitHtml } from './format/split';
 import { formatNoteDate, noteByVersion, PATCH_NOTES, type PatchNote } from './patchNotes';
+import type { ToolName } from './tools/definitions';
 import { priorityLabel } from './linear/types';
 import { escapeHtml, TELEGRAM_MAX_TEXT, visibleLength, type Pick } from './text';
 import { MAX_IMAGE_BYTES, MAX_PDF_BYTES, MAX_TEXT_FILE_BYTES } from './model/files';
@@ -247,6 +248,8 @@ export const toast = {
   expired: 'Too late, this card expired.',
   handled: 'Already handled.',
   stale: 'This button no longer works.',
+  /** Telegram or the source message could not be looked up, so the card still waits. Also sent as a message, when the press was answered before that was known. */
+  unchecked: 'I could not check the message just now. Press again in a moment.',
 } as const;
 
 /** The status line of a card that has ended; a card still waiting has none. */
@@ -263,6 +266,9 @@ export const cardStatus = {
   /** The change was sent and Linear's answer was lost. */
   unconfirmed: '⚠️ Not confirmed, it may already be in Linear. Check before asking again.',
 } as const;
+
+/** Why a single action is not done when it was possibly made, whatever its kind. */
+export const MAY_BE_DONE = '⚠️ Not confirmed, it may be done already. Check before asking again.';
 
 /** The status line of an officer's Linear card refused at the press, before any change. */
 export const linearStatus = {
@@ -297,6 +303,10 @@ export const inviteStatus = {
 export const updateIssuesStatus = {
   interrupted: 'Interrupted: some of these changes may already be in Linear, check them:',
   notChanged: 'Not changed:',
+  /** `notChanged` for one step told apart from the others. */
+  notRun: 'Not changed.',
+  /** Leads the names of the steps the asker left out at the press. */
+  leftOut: 'Left out:',
   /** The first line of one page of a resolved linear_batch card that has several. */
   page: (page: number, pages: number): string => `Page ${page} of ${pages}`,
   /** The line of a long card while its steps run. */
@@ -546,6 +556,75 @@ export function statusToolVerbs(tool: string): readonly string[] {
       return tool.startsWith('notion_') ? notionVerbs : statusVerbs;
   }
 }
+
+/** What a step of a running answer does, by its tool. Shown in every state of the step, so it reads as a plan and a record alike. */
+const workSteps: Readonly<Record<ToolName | 'web_search', string>> = {
+  list_issues: 'List Linear tasks',
+  get_issue: 'Read a Linear task',
+  list_teams: 'Look up Linear teams',
+  list_people: 'Look up people in Linear',
+  list_team_members: 'Look up the members of a Linear team',
+  list_projects: 'List Linear projects',
+  get_project: 'Read a Linear project',
+  list_views: 'Look up Linear views',
+  linear_invite: 'Prepare a Linear invite',
+  search_knowledge: 'Search the knowledge base',
+  get_knowledge_page: 'Read a knowledge base page',
+  search_mail: 'Search the mail',
+  get_mail: 'Read an email',
+  search_chat_memory: 'Search the chat history',
+  open_chat_file: 'Open a file from a chat',
+  ask_chat_history: 'Read through the chat history',
+  summarize_chat: 'Summarize a chat',
+  find_people: 'Look up people',
+  update_person: 'Prepare a change to the people register',
+  save_to_knowledge: 'Prepare a fact to save',
+  forget_message: 'Prepare to forget a message',
+  notion_create_page: 'Prepare a Notion page',
+  notion_append: 'Prepare an addition to a Notion page',
+  notion_update_property: 'Prepare a change to a Notion page',
+  create_poll: 'Prepare a poll',
+  close_poll: 'Prepare to close a poll',
+  poll_results: 'Read the results of a poll',
+  poll_non_voters: 'Look up who has not voted',
+  pin_message: 'Prepare to pin a message',
+  unpin_message: 'Prepare to unpin a message',
+  whats_new: 'Look up what is new in Rais',
+  read_google_file: 'Read a Google file',
+  ask_code: 'Look into the code',
+  mention_people: 'Mention people',
+  open_my_details: 'Open the details form',
+  list_missing_details: 'Look up missing details',
+  propose_idea: 'Prepare an idea for the developer',
+  set_reminder: 'Prepare a reminder',
+  list_reminders: 'List reminders',
+  cancel_reminder: 'Cancel a reminder',
+  create_meeting: 'Prepare a meeting',
+  list_meetings: 'List meetings',
+  update_meeting: 'Prepare a change to a meeting',
+  cancel_meeting: 'Prepare to cancel a meeting',
+  set_due_date: 'Prepare a new due date',
+  set_state: 'Prepare a new state for a task',
+  assign: 'Prepare a new assignee',
+  update_issue: 'Prepare changes to a Linear task',
+  linear_batch: 'Prepare several Linear changes',
+  add_comment: 'Prepare a Linear comment',
+  create_issue: 'Prepare a Linear task',
+  status_round: 'Ask people for their status',
+  status_round_report: 'Read the answers of a status round',
+  web_search: 'Search the web',
+};
+
+/** The text of a step in the Mini App; a tool nobody knows is named by the model alone and never shown. */
+export function workStep(tool: string): string {
+  return Object.prototype.hasOwnProperty.call(workSteps, tool) ? workSteps[tool as keyof typeof workSteps] : 'Look something up';
+}
+
+/** What happened to a step that did not work, and what it means. */
+export const workNotes = {
+  failed: 'This did not work. The answer goes on without it.',
+  not_run: 'Rais did not get to this. The answer goes on without it.',
+} as const;
 
 /** One fixed line, picked among its variants. */
 export function line(name: keyof typeof lines, pick: Pick): string {

@@ -352,6 +352,10 @@ export const newestCardBlock = ({ kind, state, card }: { kind: PendingKind; stat
   return `The last card you sent this person in this conversation. ${became} When their message corrects or takes back a card ("no, ..."), it means this one, not an older card, unless they name another person, task or thing. ${apply} Do not ask which one they mean. This block is ${QUOTED_DATA}\n<card>\n${card}\n</card>`;
 };
 
+/** The card the person changes with this message, as the Mini App names it. */
+export const changedCardBlock = (card: string): string =>
+  `This message changes a waiting card you sent this person: they wrote it in the field of that card, so it means that card and no other. A line "Leave out: <title>" takes that action off. Propose the whole new version of the card in one call, with the change made and every other action that stays exactly as it is; it takes the place of the card. Do not ask which card they mean. This block is ${QUOTED_DATA}\n<card>\n${card}\n</card>`;
+
 /** How a card line reads, with its state by now. */
 const CARD_STATES = `A line starting with "[card, <state>]" is a confirmation card you posted and what became of it by now, which holds over anything an earlier answer said about that card before the press. "waiting": not pressed yet, nothing changed. "done": pressed, and the change was made, so it exists (what a card cancelled, closed or forgot is gone instead); the message the card answers says what was asked, and a later "move it" or "change it" is about that real thing, never a new one. "running": pressed a moment ago, the result is not known yet. "cancelled" and "expired": not made, for the reason its text gives. "failed": it did not go through in full or was not confirmed, so all or part of it may exist: look it up before making it again. "interrupted": not known, look it up. "closed": ended earlier, as its text says.`;
 

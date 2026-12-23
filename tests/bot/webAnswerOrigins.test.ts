@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import type { AccessRegister } from '../../src/accessRegister';
-import type { ChatReplyRef, StoredSource } from '../../src/store/types';
+import type { ChatReplyRef, PendingKind, StoredSource } from '../../src/store/types';
 import type { Started } from '../helpers/chatWeb';
 import { text, tool } from '../helpers/fakeModel';
-import { GROUP_ID } from '../helpers/harness';
-import { AMINA, answered, ask, BUSY, call, chat, DAY, exchange, failLookups, heard, MAIN_ROW, MEMBERS, outcome, page, PAGE_ID, REFUSED, register, REMOVED, speak, start, started, TRIP, TRIP_ROW, uploaded } from '../helpers/webConversations';
+import { GROUP_ID, MINUTE, TG } from '../helpers/harness';
+import { AMINA, answered, ask, BEK, BUSY, call, chat, DAY, exchange, failLookups, heard, MAIN_ROW, MEMBERS, outcome, page, PAGE_ID, REFUSED, register, REMOVED, speak, start, started, TRIP, TRIP_ROW, uploaded } from '../helpers/webConversations';
 
 // Answers without a page, drawn from a chat their reader may leave, over the HTTP routes of the web chat: what is left of
 // them in the history, in a thread, in a post and in a quote.
@@ -17,6 +17,7 @@ const BUDGET = `The lamp budget is 40.\n\n${Array.from({ length: 10 }, (_, i) =>
 const CHAIR: AccessRegister = { ...register, globalRoles: [{ telegramId: AMINA, level: 'chairperson', team: 'leadership' }] };
 const FROM = { sourceChatIds: [MEMBERS] };
 const [QUESTION, ANSWER] = [TRIP_ROW, TRIP_ROW + 1];
+const REPLY = { messageId: ANSWER, quote: 'The lamp budget is 40.' };
 
 interface Row {
   id: number;
@@ -168,7 +169,6 @@ describe('Post to chat of an answer without a page', () => {
 });
 
 describe('a quote of an answer', () => {
-  const REPLY = { messageId: ANSWER, quote: 'The lamp budget is 40.' };
 
   async function quoted(shut: (s: Started) => void, conversation: string | null = TRIP, paged = false): Promise<{ heard: string; stored: ChatReplyRef | undefined }> {
     const s = await setup();
@@ -435,6 +435,20 @@ describe('a quote of an answer', () => {
       expect(s.h.model.requests).toHaveLength(1);
     });
 
+    it('puts a repeated send off while Telegram does not answer for that chat, and gives the answer again after', async () => {
+      const s = await setup();
+      await exchange(s.h, TRIP, QUESTION, 'lamps', AMINA, { text: 'The lamp budget is 40.', ...FROM });
+      s.h.model.script(text('Yes, 40 is enough.'));
+      const send = () => ask(s, 'is that enough?', { conversation: TRIP, reply: REPLY });
+      await send();
+      failLookups(s.h, MEMBERS);
+
+      expect(outcome(await send())).toEqual(BUSY);
+
+      recover(s);
+      expect(answered(await send()).answer!.markdown).toBe('Yes, 40 is enough.');
+    });
+
     it('is left out of a thread under an answer bound to another group', async () => {
       const s = await setup();
       await exchange(s.h, TRIP, QUESTION, 'lamps', AMINA, { text: 'The lamp budget is 40.', originChatId: GROUP_ID });
@@ -506,6 +520,568 @@ describe('a quote of an answer', () => {
     leave(s);
 
     expect((await rowOf(s, null, ANSWER + 10)).reply).toEqual(REPLY);
+  });
+});
+
+describe('a card drawn from a chat', () => {
+  const ISSUE = { issueId: 'issue-OPS-12', identifier: 'OPS-12', title: 'Spend the 40 on lamps', url: 'https://linear.app/example/issue/OPS-12' };
+  const DUE = { kind: 'set_due_date' as const, askerName: 'Amina', ...ISSUE, dueDate: '2026-11-30' };
+  const step = (title: string) => ({ action: 'create', title, description: null, teamId: 'team-ops', teamName: 'Operations', assigneeId: null, assigneeName: null, dueDate: null });
+  const LIST = { kind: 'linear_batch' as const, askerName: 'Amina', steps: [step('Buy lamps'), step('Hang lamps')] };
+  const CHANGED = { what: 'Change a task in Linear', title: 'Spend the 40 on lamps', identifier: 'OPS-12', url: ISSUE.url, state: 'done' };
+
+  let made = 0;
+  /** A waiting card of the main chat whose row is bound to the members group, or to what `from` says. */
+  async function waiting({ h }: Started, payload: { kind: PendingKind } & Record<string, unknown> = DUE, from: { sourceChatIds?: number[]; originChatId?: number } = FROM, userId = AMINA): Promise<{ id: string; messageId: number }> {
+    const at = MAIN_ROW + 100 + 2 * (made += 1);
+    await exchange(h, null, at, 'lamps', userId, { text: 'Move OPS-12 to 30 Nov', card: true, ...from });
+    const id = `99999999-9999-4999-8999-${String(made).padStart(12, '0')}`;
+    await h.rawStore.createPending({ id, telegramUserId: userId, chatId: userId, kind: payload.kind, payload, createdAt: h.now.value, expiresAt: new Date(h.now.value.getTime() + 10 * MINUTE) });
+    await h.rawStore.setCardMessage(id, at + 1);
+    return { id, messageId: at + 1 };
+  }
+
+  const checked = async (s: Started): Promise<{ cards?: Record<string, unknown>[]; cardsUnknown?: true }> => {
+    const [status, body] = outcome(await call(s, 'changes', {}));
+    expect(status).toBe(200);
+    return body as { cards?: Record<string, unknown>[]; cardsUnknown?: true };
+  };
+  const cardsRead = async (s: Started): Promise<unknown> => (await history(s, null) as { cards?: unknown }).cards;
+  const confirm = async (s: Started, body: object) => outcome(await call(s, 'confirm', body));
+  const asked = ({ h }: Started, chatId: number): number => h.tg.callsOf('getChatMember').filter(({ payload }) => payload.chat_id === chatId).length;
+
+  it.each([
+    ['the files of a chat', FROM],
+    ['the page of a group', { originChatId: MEMBERS }],
+  ])('that waits, from %s, is listed with its text, and not at all once its asker left that chat', async (_what, from) => {
+    const s = await setup();
+    const { id } = await waiting(s, DUE, from);
+    expect((await checked(s)).cards).toMatchObject([{ id, state: 'waiting', items: [{ title: 'Spend the 40 on lamps' }] }]);
+    expect(await cardsRead(s)).toMatchObject([{ id }]);
+
+    leave(s);
+
+    expect(await checked(s)).not.toHaveProperty('cards');
+    expect(await cardsRead(s)).toBeUndefined();
+  });
+
+  it('that ended tells its results, and only how it ended once its asker left that chat', async () => {
+    const s = await setup();
+    const { id, messageId } = await waiting(s);
+    expect(await confirm(s, { own: id })).toEqual([200, { cards: [{ id, state: 'done' }] }]);
+    const ended = { id, messageId, kind: 'set_due_date', state: 'done' };
+    expect((await checked(s)).cards).toEqual([{ ...ended, results: [CHANGED] }]);
+
+    leave(s);
+
+    expect((await checked(s)).cards).toEqual([ended]);
+    expect(await cardsRead(s)).toEqual([ended]);
+  });
+
+  it('that ended keeps its results to itself beside a waiting card that is open', async () => {
+    const s = await setup();
+    const { id, messageId } = await waiting(s);
+    await confirm(s, { own: id });
+    const other = await waiting(s, DUE, {});
+    leave(s);
+
+    expect((await checked(s)).cards).toEqual([{ id, messageId, kind: 'set_due_date', state: 'done' }, expect.objectContaining({ id: other.id, title: expect.any(String) as string })]);
+  });
+
+  it('that runs tells only that it runs once its asker left that chat', async () => {
+    const s = await setup();
+    const { id, messageId } = await waiting(s);
+    await s.h.rawStore.claimPending(id, s.h.now.value);
+    expect((await checked(s)).cards).toMatchObject([{ id, state: 'running', items: [{ title: 'Spend the 40 on lamps' }] }]);
+
+    leave(s);
+
+    expect((await checked(s)).cards).toEqual([{ id, messageId, kind: 'set_due_date', state: 'running' }]);
+  });
+
+  it.each([
+    ['waits', false],
+    ['runs', true],
+  ])('that %s is unknown while Telegram does not answer for that chat', async (_what, runs) => {
+    const s = await setup();
+    const { id } = await waiting(s);
+    if (runs) await s.h.rawStore.claimPending(id, s.h.now.value);
+    failLookups(s.h, MEMBERS);
+
+    const state = await checked(s);
+
+    expect(state).not.toHaveProperty('cards');
+    expect(state.cardsUnknown).toBe(true);
+    expect(outcome(await call(s, 'history', {}))).toEqual(BUSY);
+  });
+
+  it('that ended tells only how it ended while Telegram does not answer for that chat', async () => {
+    const s = await setup();
+    const { id, messageId } = await waiting(s);
+    await confirm(s, { own: id });
+    failLookups(s.h, MEMBERS);
+
+    expect((await checked(s)).cards).toEqual([{ id, messageId, kind: 'set_due_date', state: 'done' }]);
+  });
+
+  it('is judged with one lookup for all cards of a check, and one from no chat with none', async () => {
+    const s = await setup();
+    await waiting(s, DUE, {});
+    await checked(s);
+    expect(asked(s, MEMBERS)).toBe(0);
+    await waiting(s);
+    await waiting(s);
+
+    expect((await checked(s)).cards).toHaveLength(3);
+
+    expect(asked(s, MEMBERS)).toBe(1);
+  });
+
+  it('is judged with one lookup for all cards of a press', async () => {
+    const s = await setup();
+    const [first, second] = [await waiting(s), await waiting(s, LIST)];
+
+    expect(await confirm(s, { cards: [first.id, second.id] })).toEqual([200, { cards: [{ id: first.id, state: 'done' }, { id: second.id, state: 'done' }] }]);
+
+    expect(asked(s, MEMBERS)).toBe(1);
+  });
+
+  it('is unknown to a check at once when Telegram limits the lookup', async () => {
+    const s = await setup();
+    await waiting(s);
+    await checked(s);
+    // The judge asks for the asker's rank first, then for the chat.
+    s.h.tg.rateLimitNext('getChatMember', 5, 2);
+
+    const state = await checked(s);
+
+    expect(state.cardsUnknown).toBe(true);
+    expect(s.h.sleeps).toEqual([]);
+  });
+
+  describe('pressed in the app once its asker left that chat', () => {
+    const forms: [string, (id: string) => object][] = [
+      ['as one of several', (id) => ({ cards: [id] })],
+      ['to skip it', (id) => ({ skip: [id] })],
+      ['on its own', (id) => ({ own: id })],
+    ];
+
+    it.each(forms)('%s, answers as a card of somebody else and does nothing', async (_what, body) => {
+      const s = await setup();
+      const strange = await waiting(s, DUE, {}, BEK);
+      const { id } = await waiting(s);
+      leave(s);
+
+      expect(await confirm(s, body(strange.id))).toEqual([200, { cards: [{ id: strange.id, state: 'refused' }] }]);
+      expect(await confirm(s, body(id))).toEqual([200, { cards: [{ id, state: 'refused' }] }]);
+
+      expect(s.h.linear.mutations).toEqual([]);
+      expect(await s.h.actionLog()).toEqual([]);
+      expect((await s.h.rawStore.getPending(id))!.state).toBe('pending');
+    });
+
+    it('without a step it does not have, answers as a card of somebody else, not that there is no such step', async () => {
+      const s = await setup();
+      const { id } = await waiting(s, LIST);
+      const body = { own: id, without: { [id]: [3] } };
+      expect((await confirm(s, body))[0]).toBe(400);
+
+      leave(s);
+
+      expect(await confirm(s, body)).toEqual([200, { cards: [{ id, state: 'refused' }] }]);
+    });
+  });
+
+  it.each([
+    ['as one of several', (id: string) => ({ cards: [id] })],
+    ['to skip it', (id: string) => ({ skip: [id] })],
+    ['on its own', (id: string) => ({ own: id })],
+  ])('pressed %s while Telegram does not answer for that chat, still waits and can be pressed again', async (_what, body) => {
+    const s = await setup();
+    const { id } = await waiting(s);
+    failLookups(s.h, MEMBERS);
+
+    expect(await confirm(s, body(id))).toEqual([200, { cards: [{ id, state: 'failed', again: true }] }]);
+
+    expect(s.h.linear.mutations).toEqual([]);
+    expect((await s.h.rawStore.getPending(id))!.state).toBe('pending');
+    recover(s);
+    expect(await confirm(s, { own: id })).toEqual([200, { cards: [{ id, state: 'done' }] }]);
+  });
+
+  it.each([
+    ['a press', (id: string) => ({ own: id })],
+    ['a skip', (id: string) => ({ skip: [id] })],
+  ])('given back by a press in Telegram, answers %s that waited for it as a card of somebody else once its asker left', async (_what, body) => {
+    const s = await setup();
+    await exchange(s.h, null, QUESTION, 'lamps', AMINA, { text: 'The lamp budget is 40.', ...FROM });
+    s.h.model.script(tool('forget_message', { ref: `${AMINA}:${QUESTION}` }), text('Card is up.'));
+    await ask(s, 'forget what I asked there', { reply: REPLY });
+    const [{ id }] = (await checked(s)).cards as [{ id: string }];
+    let arrive!: () => void;
+    let release!: () => void;
+    const arrived = new Promise<void>((resolve) => (arrive = resolve));
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    s.h.onStore('getChatMessage', async () => {
+      s.h.onStore('getChatMessage', null);
+      arrive();
+      await gate;
+      throw new Error('store unavailable');
+    });
+    const press = s.h.press(TG.amina, s.h.tg.latestShown(AMINA), '✅ Do it');
+    await arrived;
+    leave(s);
+    const read = new Promise<void>((resolve) => s.h.onStore('getPending', () => (resolve(), Promise.resolve())));
+    const answer = confirm(s, body(id));
+    await read;
+    release();
+    await press;
+    await s.h.app.idle();
+
+    expect(await answer).toEqual([200, { cards: [{ id, state: 'refused' }] }]);
+    expect((await s.h.rawStore.getPending(id))!.state).toBe('pending');
+  });
+
+  /** A card made of the quoted answer, and the row ids of what a new version of it leaves. */
+  async function newVersion(s: Started, words: string, body: (card: { id: string }) => object): Promise<{ answerId: number; cards: { id: string; messageId: number }[] }> {
+    await exchange(s.h, null, QUESTION, 'lamps', AMINA, { text: 'The lamp budget is 40.', ...FROM });
+    s.h.model.script(tool('create_issue', { team: 'OPS', title: 'Spend the 40 on lamps' }), text('Card is up.'));
+    await ask(s, 'make a task of that', { reply: REPLY });
+    const [old] = (await checked(s)).cards as [{ id: string }];
+    s.h.model.script(tool('create_issue', { team: 'OPS', title: 'Spend the 40 on lamps', due_date: '2026-11-30' }), text('Not done: the lamp budget of 40 stays as it is.'));
+    const { answer } = answered(await ask(s, words, { clientId: 'client-0002', ...body(old) }));
+    return { answerId: answer!.id, cards: (await checked(s)).cards as { id: string; messageId: number }[] };
+  }
+
+  it.each([
+    ['the page names', 'due 30 November', (card: { id: string }) => ({ change: card.id })],
+    ['the words correct', 'no, make it due 30 November', () => ({})],
+  ] as const)('that %s passes its chats on to the new card and to the answer', async (_how, words, body) => {
+    const s = await setup();
+
+    const { answerId, cards } = await newVersion(s, words, body);
+
+    expect(cards).toMatchObject([{ state: 'changed', replacedBy: cards[1]!.id }, { state: 'waiting' }]);
+    leave(s);
+    expect((await checked(s)).cards).toEqual([{ id: cards[0]!.id, messageId: cards[0]!.messageId, kind: 'create_issue', state: 'changed', replaced: true, replacedBy: cards[1]!.id }]);
+    expect(await rowOf(s, null, answerId)).toMatchObject({ markdown: CLOSED, closed: true });
+  });
+
+  it.each([
+    ['closed', leave],
+    ['unknown', (s: Started) => failLookups(s.h, MEMBERS)],
+  ])('that the words correct passes its chats on although they are %s by the time the new card is made, since the model read it', async (_what, shut) => {
+    const s = await setup();
+    await exchange(s.h, null, QUESTION, 'lamps', AMINA, { text: 'The lamp budget is 40.', ...FROM });
+    s.h.model.script(tool('create_issue', { team: 'OPS', title: 'Spend the 40 on lamps' }), text('Card is up.'));
+    answered(await ask(s, 'make a task of that', { reply: REPLY }));
+    s.h.model.script(() => {
+      shut(s);
+      return tool('create_issue', { team: 'OPS', title: 'Spend the 40 on lamps', due_date: '2026-11-30' });
+    }, text('Card is up.'));
+    await ask(s, 'no, make it due 30 November', { clientId: 'client-0002' });
+    recover(s);
+    leave(s);
+
+    const { cards } = await checked(s);
+
+    expect(cards).toHaveLength(1);
+    expect(cards![0]).toMatchObject({ state: 'changed', replaced: true });
+    expect(JSON.stringify(cards)).not.toContain('Spend the 40');
+  });
+
+  it('is not told to a turn that corrects it while quoting an answer of another group, since that turn could not be bound to both', async () => {
+    const s = await setup();
+    await exchange(s.h, null, QUESTION, 'lamps', AMINA, { text: 'The lamp budget is 40.', originChatId: MEMBERS });
+    s.h.model.script(tool('create_issue', { team: 'OPS', title: 'Spend the 40 on lamps' }), text('Card is up.'));
+    answered(await ask(s, 'make a task of that', { reply: REPLY }));
+    await exchange(s.h, null, QUESTION + 10, 'hall', AMINA, { text: 'The hall is free on 5 December.', originChatId: GROUP_ID });
+    s.h.model.script(text('Which one?'));
+
+    answered(await ask(s, 'no, make it that day', { clientId: 'client-0009', reply: { messageId: QUESTION + 11, quote: 'The hall is free on 5 December.' } }));
+
+    expect(JSON.stringify(s.h.model.requests.at(-1)!.messages)).not.toContain('The last card you sent this person');
+  });
+
+  it('passes its chats on to a new card that stands beside it, since the model read it', async () => {
+    const s = await setup();
+    const { id } = await waiting(s);
+    s.h.model.script(tool('create_issue', { team: 'OPS', title: 'Spend the 40' }), text('Card is up.'));
+    answered(await ask(s, 'and one for the 40', { change: id }));
+    expect((await checked(s)).cards!.map(({ state }) => state)).toEqual(['waiting', 'waiting']);
+
+    leave(s);
+
+    expect(await checked(s)).not.toHaveProperty('cards');
+  });
+
+  it.each([
+    ['closed to its asker', leave],
+    ['unknown', (s: Started) => failLookups(s.h, MEMBERS)],
+  ])('that is changed while its chats are %s never reaches the model', async (_what, shut) => {
+    const s = await setup();
+    const { id } = await waiting(s);
+    shut(s);
+    s.h.model.script(text('Which one?'));
+
+    expect(answered(await ask(s, 'the 28th instead', { change: id })).answer!.markdown).toBe('Which one?');
+
+    expect(JSON.stringify(s.h.model.requests)).not.toContain('Spend the 40 on lamps');
+    expect((await s.h.rawStore.getPending(id))!.state).toBe('pending');
+  });
+
+  it('of another person never reaches the model of who names it, and stays as it is', async () => {
+    const s = await setup();
+    const { id } = await waiting(s, DUE, {}, BEK);
+    s.h.model.script(tool('set_due_date', { identifier: 'OPS-12', due_date: '2026-11-28' }), text('Card is up.'));
+
+    answered(await ask(s, 'the 28th', { change: id }));
+
+    expect(JSON.stringify(s.h.model.requests)).not.toContain('Spend the 40 on lamps');
+    expect((await s.h.rawStore.getPending(id))!.state).toBe('pending');
+  });
+
+  it('that no process holds in memory is replaced all the same', async () => {
+    const s = await setup();
+    const { id } = await waiting(s);
+    s.h.model.script(tool('set_due_date', { identifier: 'OPS-12', due_date: '2026-11-28' }), text('Card is up.'));
+
+    answered(await ask(s, 'the 28th', { change: id }));
+
+    const cards = (await checked(s)).cards!;
+    expect(cards).toHaveLength(2);
+    const now = cards.find((card) => card.id !== id)!;
+    expect(now).toMatchObject({ kind: 'set_due_date', state: 'waiting' });
+    expect(cards.find((card) => card.id === id)).toMatchObject({ state: 'changed', replaced: true, replacedBy: now.id });
+  });
+
+  it('gives the answer to its change no second time once its asker left that chat', async () => {
+    const s = await setup();
+    const { id } = await waiting(s);
+    s.h.model.script(text('Spend the 40 on lamps it is.'));
+    const send = () => ask(s, 'keep it so', { change: id });
+    expect(answered(await send()).answer!.markdown).toBe('Spend the 40 on lamps it is.');
+
+    leave(s);
+
+    expect(outcome(await send())).toEqual(REFUSED);
+  });
+
+  it('keeps the answer to its change back when its asker left that chat while the model worked', async () => {
+    const s = await setup();
+    const { id } = await waiting(s);
+    s.h.model.script(() => {
+      leave(s);
+      return text('Spend the 40 on lamps it is.');
+    });
+
+    expect(outcome(await ask(s, 'keep it so', { change: id }))).toEqual(REFUSED);
+  });
+
+  it('puts a repeated send of its change off while Telegram does not answer for its chat, and gives the answer again after', async () => {
+    const s = await setup();
+    const { id } = await waiting(s);
+    s.h.model.script(text('Kept as it is.'));
+    const send = () => ask(s, 'keep it so', { change: id });
+    answered(await send());
+    failLookups(s.h, MEMBERS);
+
+    expect(outcome(await send())).toEqual(BUSY);
+
+    recover(s);
+    expect(answered(await send()).answer!.markdown).toBe('Kept as it is.');
+    expect(s.h.model.requests).toHaveLength(1);
+  });
+
+  /** A card on OPS-12 made of the quoted answer. */
+  async function madeOf(s: Started, from: object = FROM): Promise<{ id: string; messageId: number }> {
+    await exchange(s.h, null, QUESTION, 'lamps', AMINA, { text: 'The lamp budget is 40.', ...from });
+    s.h.model.script(tool('set_due_date', { identifier: 'OPS-12', due_date: '2026-11-30' }), text('Card is up.'));
+    answered(await ask(s, 'move OPS-12 as it says there', { reply: REPLY }));
+    return ((await checked(s)).cards as [{ id: string; messageId: number }])[0];
+  }
+  const toldReplaced = (s: Started): unknown => s.h.model.toolResults(s.h.model.requests.length - 1).map((result) => (JSON.parse(result.content as string) as { replaced?: unknown }).replaced);
+
+  it.each([
+    ['closed', leave, () => undefined],
+    ['unknown', (s: Started) => failLookups(s.h, MEMBERS), recover],
+  ])('leaves its place to a new request of its asker while its chats are %s, and binds that one to nothing', async (_what, shut, back) => {
+    const s = await setup();
+    const old = await madeOf(s);
+    shut(s);
+    s.h.model.script(tool('set_due_date', { identifier: 'OPS-12', due_date: '2026-12-05' }), text('Card is up.'));
+
+    answered(await ask(s, 'set OPS-12 due 5 December', { clientId: 'client-0009' }));
+
+    expect(toldReplaced(s)).toEqual([[CLOSED]]);
+    const cards = (await checked(s)).cards!;
+    expect(cards).toMatchObject([{ id: old.id, state: 'changed', replaced: true, replacedBy: cards[1]!.id }, { state: 'waiting' }]);
+    back(s);
+    expect(await confirm(s, { own: cards[1]!.id })).toEqual([200, { cards: [{ id: cards[1]!.id, state: 'done' }] }]);
+  });
+
+  it('that is changed and closes to its asker while the model works is replaced, and told by the neutral line', async () => {
+    const s = await setup();
+    const { id } = await waiting(s);
+    s.h.model.script(() => {
+      leave(s);
+      return tool('set_due_date', { identifier: 'OPS-12', due_date: '2026-11-28' });
+    }, text('Card is up.'));
+
+    await ask(s, 'the 28th', { change: id });
+
+    expect(toldReplaced(s)).toEqual([[CLOSED]]);
+    expect((await s.h.rawStore.getPending(id))!.state).toBe('cancelled');
+    // The model read the changed card while it was open, so the new one stays bound to its chats.
+    expect((await checked(s)).cards).toMatchObject([{ id, state: 'changed', replaced: true }]);
+  });
+
+  it('stays beside a new card that is bound to another group', async () => {
+    const s = await setup();
+    const old = await madeOf(s, { originChatId: MEMBERS });
+    await exchange(s.h, null, QUESTION + 10, 'hall', AMINA, { text: 'The hall is free on 5 December.', originChatId: GROUP_ID });
+    s.h.model.script(tool('set_due_date', { identifier: 'OPS-12', due_date: '2026-12-05' }), text('Card is up.'));
+
+    answered(await ask(s, 'move OPS-12 as it says there', { clientId: 'client-0009', reply: { messageId: QUESTION + 11, quote: 'The hall is free on 5 December.' } }));
+
+    const cards = (await checked(s)).cards!;
+    expect(cards).toMatchObject([{ id: old.id, state: 'waiting' }, { state: 'waiting' }]);
+  });
+
+  it('is still pressed in Telegram, where its message shows the text', async () => {
+    const s = await setup();
+    await exchange(s.h, null, QUESTION, 'lamps', AMINA, { text: 'The lamp budget is 40.', ...FROM });
+    s.h.model.script(tool('create_issue', { team: 'OPS', title: 'Spend the 40 on lamps' }), text('Card is up.'));
+    await ask(s, 'make a task of that', { reply: REPLY });
+    leave(s);
+
+    await s.h.press(TG.amina, s.h.tg.latestShown(AMINA), '✅ Do it');
+    await s.h.app.idle();
+
+    // The second one is the note under the new task that says who asked for it.
+    expect(s.h.linear.mutations).toMatchObject([{ method: 'createIssue', args: [{ title: 'Spend the 40 on lamps' }] }, { method: 'addComment' }]);
+  });
+
+  describe('of several pages in Telegram', () => {
+    const STALE = 'This button no longer works.';
+    const UNCHECKED = 'I could not check the message just now. Press again in a moment.';
+    /** A list of forty new tasks asked for on the quoted answer, which was drawn from the members group or from `from`; pressed when `ended`. */
+    async function long(ended: boolean, from: { sourceChatIds?: number[] } = FROM): Promise<Started> {
+      const s = await setup();
+      await exchange(s.h, null, QUESTION, 'lamps', AMINA, { text: 'The lamp budget is 40.', ...from });
+      const steps = Array.from({ length: 40 }, (_, i) => ({ action: 'create', team: 'OPS', title: `Lamp ${i + 1} ${'x'.repeat(80)}` }));
+      s.h.model.script(tool('linear_batch', { steps }), text('Card is up.'));
+      await ask(s, 'make tasks of that', { reply: REPLY });
+      if (ended) await s.h.press(TG.amina, s.h.tg.latestShown(AMINA), '✅ Do it');
+      await s.h.app.idle();
+      return s;
+    }
+    const shown = (s: Started): string => s.h.tg.latestShown(AMINA).text;
+    async function turn(s: Started, button = 'Next ›'): Promise<string | undefined> {
+      await s.h.press(TG.amina, s.h.tg.latestShown(AMINA), button);
+      await s.h.app.idle();
+      return s.h.tg.toasts.at(-1);
+    }
+
+    it.each([
+      ['that waits', false],
+      ['that ended', true],
+    ])('%s turns no page once its asker left that chat', async (_what, ended) => {
+      const s = await long(ended);
+      const before = shown(s);
+      expect(before).toContain('Lamp 1 ');
+      leave(s);
+
+      expect(await turn(s)).toBe(STALE);
+
+      expect(shown(s)).toBe(before);
+    });
+
+    it.each([
+      ['that waits', false],
+      ['that ended', true],
+    ])('%s turns no page while Telegram does not answer for that chat, and turns it after', async (_what, ended) => {
+      const s = await long(ended);
+      const before = shown(s);
+      failLookups(s.h, MEMBERS);
+
+      expect(await turn(s)).toBe(UNCHECKED);
+
+      expect(shown(s)).toBe(before);
+      recover(s);
+      expect(await turn(s)).toBeUndefined();
+      expect(shown(s)).toMatch(/\b2 of \d/);
+      expect(shown(s)).not.toContain('Lamp 1 ');
+    });
+
+    it('turns its page without a lookup of any chat it was not drawn from', async () => {
+      const s = await long(false, {});
+      const before = asked(s, MEMBERS);
+
+      expect(await turn(s)).toBeUndefined();
+
+      expect(shown(s)).not.toContain('Lamp 1 ');
+      expect(asked(s, MEMBERS)).toBe(before);
+    });
+
+    it('goes by what it was drawn from when its message is not in the history', async () => {
+      const s = await long(false);
+      await s.h.rawStore.deleteChatMessage(AMINA, null, s.h.tg.latestShown(AMINA).messageId);
+      expect(await turn(s)).toBeUndefined();
+      const second = shown(s);
+      expect(second).not.toContain('Lamp 1 ');
+      leave(s);
+
+      expect(await turn(s, '‹ Previous')).toBe(STALE);
+
+      expect(shown(s)).toBe(second);
+    });
+
+    it('turns no page when nothing says any more what it was drawn from', async () => {
+      const s = await setup();
+      const { id, messageId } = await waiting(s, { ...LIST, steps: Array.from({ length: 40 }, (_, i) => step(`Lamp ${i + 1} ${'x'.repeat(80)}`)) }, {});
+      const press = async (): Promise<string | undefined> => {
+        await s.h.press(TG.amina, { chatId: AMINA, messageId, text: '', html: '', buttons: [{ text: 'Next ›', data: `act:pg:${id}:2` }] }, 'Next ›');
+        await s.h.app.idle();
+        return s.h.tg.toasts.at(-1);
+      };
+      expect(await press()).toBeUndefined();
+      await s.h.rawStore.deleteChatMessage(AMINA, null, messageId);
+
+      expect(await press()).toBe(STALE);
+    });
+  });
+
+  describe('that the asker takes back', () => {
+    /** A register card made of the quoted answer, then the correction of it. */
+    async function corrected(gone: boolean): Promise<Started> {
+      const s = await setup();
+      await exchange(s.h, null, QUESTION, 'lamps', AMINA, { text: 'Timur keeps the lamps.', ...FROM });
+      const add = (team: string) => tool('update_person', { name: 'Timur Aliev', country: 'DE', team, role: 'Lampkeeper' });
+      s.h.model.script(add('Events'), text('Card is up.'));
+      await ask(s, 'add him to the people register', { reply: { messageId: ANSWER, quote: 'Timur keeps the lamps.' } });
+      if (gone) leave(s);
+      s.h.model.script(add('InfoCom'), text('Card is up.'));
+      answered(await ask(s, 'no, infocom not events', { clientId: 'client-0002' }));
+      return s;
+    }
+    const lastCard = (s: Started): string => /<card>\n([^]*)\n<\/card>/.exec(s.h.model.requests.flatMap(({ messages }) => messages).flatMap(({ content }) => (typeof content === 'string' ? [] : content)).flatMap((block) => (block.type === 'text' && block.text.startsWith('The last card you sent') ? [block.text] : [])).at(-1)!)![1]!;
+    const replaced = (s: Started): unknown => s.h.model.toolResults(s.h.model.requests.length - 1).map((result) => (JSON.parse(result.content as string) as { replaced?: unknown }).replaced);
+    const WORDS = 'Add to the people register\n\nTimur Aliev\nName: Timur Aliev\nCountry: DE\nTeam: Events\nRole: Lampkeeper';
+
+    it.each([
+      ['with its fields', false, WORDS],
+      ['by a neutral line once they left that chat', true, CLOSED],
+    ])('is named to the model %s', async (_what, gone, words) => {
+      expect(lastCard(await corrected(gone))).toBe(words);
+    });
+
+    it.each([
+      ['with its fields', false, WORDS],
+      ['by a neutral line once they left that chat', true, CLOSED],
+    ])('is told to the model as replaced %s', async (_what, gone, words) => {
+      expect(replaced(await corrected(gone))).toEqual([[words]]);
+    });
   });
 });
 

@@ -10,7 +10,7 @@ const classesOf = (item) => (item.attrs?.class ?? '').split(' ').filter(Boolean)
  * What a question's bubble may stand in: the row with its arrow for the newest one, or the block with Try again for one
  * that was not sent. By the class of the frame: which of its children, from the outside in, leads to the bubble.
  */
-const FRAMES = { mrow: [1], mw: [0, 1] };
+const FRAMES = { mrow: [1], mw: [0, 1], broke: [0] };
 const frameOf = (item) => {
   const [name] = classesOf(item);
   return name in FRAMES ? name : '';
@@ -121,6 +121,9 @@ export function keyedList({ msgs, build }) {
         const bubble = bubbleOf(item);
         const id = bubble.attrs?.['data-id'] ?? item.children?.[0]?.attrs?.['data-id'];
         const name = classesOf(bubble)[0] ?? '';
+        // Cards and the work on an answer are no messages and carry their own names.
+        const { 'data-deck': deck, 'data-run': run } = item.attrs ?? {};
+        if (deck !== undefined || run !== undefined) return { name, id: deck === undefined ? `run ${run}` : `deck ${deck}` };
         return { name, id: id === undefined ? '' : idOf(id) };
       })
       .reverse()

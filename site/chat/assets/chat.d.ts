@@ -103,6 +103,100 @@ export interface ChatReplyDraft {
   summary?: true;
 }
 
+export interface ChatStep {
+  id: string;
+  text: string;
+  state: 'waiting' | 'running' | 'done' | 'failed' | 'you';
+  note?: string;
+}
+
+export interface ChatRun {
+  /** The client id of this page's send, else the question asked elsewhere. */
+  key: string;
+  question: number | string;
+  own: boolean;
+  /** When the server last told of the work. */
+  news: number;
+  worked: boolean;
+  /** Checks with no work after one that had some. */
+  blank: number;
+  verb: string;
+  steps: ChatStep[];
+}
+
+export interface ChatPlan {
+  key: string;
+  /** The answer the folded steps stand above. */
+  before: number | string;
+  steps: ChatStep[];
+}
+
+export interface ChatCardPart {
+  /** Its place on the card, from 1: the number the server knows it by. */
+  step: number;
+  what: string;
+  title: string;
+  text?: string;
+  facts: { label: string; value: string; before?: string }[];
+  leftOut?: true;
+}
+
+export interface ChatCard {
+  id: string;
+  /** The id of the card's message as a row of the history. */
+  messageId: number;
+  kind: string;
+  title: string;
+  lines: string[];
+  /** The actions of the card, one per step. */
+  parts: ChatCardPart[];
+  state: 'waiting' | 'running';
+  doAll: boolean;
+}
+
+/** An open card told without its words: it changes the state of a card the page holds and is never shown by itself. */
+export interface ChatBareCard extends Pick<ChatCard, 'id' | 'messageId' | 'state'> {
+  bare: true;
+}
+
+/** A card that ended a short time ago, as the page reads it. */
+export interface ChatEndedCard extends Pick<ChatCard, 'id' | 'messageId'> {
+  state: 'done' | 'skipped' | 'changed' | 'failed' | 'partly' | 'unconfirmed' | 'refused' | 'expired';
+  ended: true;
+  /** A corrected card took its place; `replacedBy` is its id where the server still knows it. */
+  replaced: boolean;
+  replacedBy?: string;
+}
+
+/** A card as the page keeps it for the visit, with what became of it. */
+export interface ChatCardItem extends Omit<ChatCard, 'state'> {
+  state: 'waiting' | 'running' | 'left' | 'done' | 'skipped' | 'changed' | 'failed' | 'partly' | 'unconfirmed' | 'refused' | 'expired' | 'ended';
+  /** On a failed card that was never started: it can be pressed again. */
+  again?: true;
+  /** A press of this page is under way. */
+  pending?: 'do' | 'own' | 'skip';
+  /** Another press was at work: the next check asks again. */
+  ask?: 'do' | 'own' | 'skip';
+  /** On an unconfirmed card: the answer to its press did not arrive, and the next check settles it. */
+  lost?: true;
+  /** Words for a change stand in a field of the card, or were sent and no read of the cards came after their answer. */
+  changing?: 'typed' | 'sent';
+  /** The steps of a list card, by number, that are left out or skipped, and those marked to go. */
+  out?: number[];
+  go?: number[];
+  seen?: true;
+  asked?: true;
+}
+
+/** The cards of one turn. */
+export interface ChatDeck {
+  key: string;
+  turn: number | string | null;
+  /** The answer a deck of an unheld turn stands under. */
+  under?: number | string;
+  items: ChatCardItem[];
+}
+
 export interface ChatState {
   phase: 'loading' | 'ready' | 'blocked' | 'removed' | 'failed';
   /** A failed read that the server was too busy for. */
@@ -119,9 +213,10 @@ export interface ChatState {
   tray: ChatFile[];
   /**
    * The questions that were not sent; the rows give their order. A `lost` one may be stored all the same; while it is
-   * `seeking`, the conversation it may have started is looked for and no other question goes out.
+   * `seeking`, the conversation it may have started is looked for and no other question goes out. `broke`: the server
+   * failed while answering.
    */
-  failed: { clientId: string; text: string; localId: string; pageId?: string; reply?: ChatReplyRef; lost?: true; seeking?: true; crowded?: true }[];
+  failed: { clientId: string; text: string; localId: string; pageId?: string; reply?: ChatReplyRef; change?: string; lost?: true; seeking?: true; crowded?: true; broke?: true }[];
   limit: boolean;
   draft: { text: string } | null;
   /** The answer page the composer's kept follow-up belongs to. */
@@ -150,6 +245,12 @@ export interface ChatState {
   sealing: boolean;
   /** Rais is answering the last question, which was asked elsewhere. */
   answering: boolean;
+  /** The answer under way as far as the page knows it, null when there is none. */
+  run: ChatRun | null;
+  /** The steps of the answers this visit saw arrive, each shown folded above its answer. */
+  plans: ChatPlan[];
+  /** The requests that wait for the reader's yes, and those answered during this visit. */
+  decks: ChatDeck[];
   /** Messages taken off the page whose delete can still be undone. */
   hidden: number[];
 }
@@ -163,11 +264,15 @@ export interface ChatApi {
   history(before?: { at: string; id: number | string }): Promise<ChatReply>;
   /** Every row from the given place on; counts as failed once it takes too long. */
   news(from: { at: string; id: number | string }): Promise<ChatReply>;
-  /** The mark of the chat's newest state, and whether Rais is answering. `seeking` says that it is still open whether a lost first send started this conversation. */
-  changes(): Promise<ChatReply & { seeking?: boolean }>;
+  /**
+   * The mark of the chat's newest state, whether Rais is answering, and the work of that answer. `clientId` names the
+   * send that starts a chat still without an id. `seeking` says that it is still open whether a lost first send started
+   * this conversation.
+   */
+  changes(clientId?: string): Promise<ChatReply & { seeking?: boolean }>;
   /** Whether the server is not known to hold this conversation yet. */
   unborn?(): boolean;
-  send(text: string, clientId: string, pageId?: string, reply?: ChatReplyRef, fileIds?: string[]): Promise<ChatReply>;
+  send(text: string, clientId: string, pageId?: string, reply?: ChatReplyRef, fileIds?: string[], change?: string): Promise<ChatReply>;
   voice(blob: Blob, clientId: string, type: string): Promise<ChatReply>;
   sendVoice(clientId: string, pageId?: string, reply?: ChatReplyRef): Promise<ChatReply>;
   unload(fileId?: string): Promise<ChatReply>;
@@ -205,6 +310,13 @@ export interface ChatController {
   takeUnsent(): string[];
   /** The place a quote stands for while its words are not known. */
   placeOf(reply: ChatReplyRef | undefined): { start: number; end: number } | undefined;
+  press(ids: string[], how: 'own' | 'cards' | 'skip'): Promise<void>;
+  leaveCard(id: string, step?: number): void;
+  chooseStep(id: string, step: number, choice: 'go' | 'out' | 'back'): void;
+  seeCard(id: string): void;
+  changeRequest(id: string, text: string, step?: number): boolean;
+  askAboutCard(id: string): void;
+  askAnswerAgain(answerId: number | string): Promise<void>;
   freeRoom(): void;
   addFiles(chosen: Blob[], options?: { pasted?: boolean }): void;
   removeFile(key: string): void;

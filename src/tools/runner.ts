@@ -29,9 +29,10 @@ import type { MemoryAsker } from '../memory/memoryAccess';
 import { joinOrigins, type BoundTo } from '../pages/pageAccess';
 import { latestNotes, noteByVersion } from '../patchNotes';
 import type { People, Person } from '../people';
-import type { ActionService, Placement } from '../services/actions';
+import type { ActionService, CardQuestion, CardUnderChange, NewestCard, Placement, ReplacedCard } from '../services/actions';
+import type { CardEnd } from '../services/cardEnd';
 import { fieldProblem, normalizeField, normalizeUsername, REGISTER_FIELDS, type RegisterField } from '../register/fields';
-import { rowConversation, type CalendarMeeting, type ChatReminder, type ConversationId, type MemberDetails, type PendingKind, type PendingState, type Poll, type PollOptionSnapshot, type RegisterPerson, type Store } from '../store/types';
+import { rowConversation, type CalendarMeeting, type ChatReminder, type ConversationId, type MemberDetails, type PendingKind, type Poll, type PollOptionSnapshot, type RegisterPerson, type Store } from '../store/types';
 import { GENERAL_TOPIC_ID, GENERAL_TOPIC_NAME, MAX_STATUS_ROUND_ISSUES, STATUS_ROUND_REPORT_DAYS, normalizeThreadId } from '../statusRoundRules';
 import {
   displayIdentifier,
@@ -47,7 +48,7 @@ import { countEmptyLookup } from './emptyLookups';
 import { GUEST_CHECK_FAILED, guestMeetings, NOT_A_GUEST } from './guestMeetings';
 import { singleLine, TELEGRAM_MAX_TEXT, truncate } from '../text';
 import { CARD_MARGIN } from '../services/batchPages';
-import { cardPlain, cardText, commentBody, factSource, type ActionPayload, type BatchPayload, type BatchStep } from './actions';
+import { cardPlain, cardText, commentBody, factSource, maskEmail, type ActionPayload, type BatchPayload, type BatchStep } from './actions';
 import {
   inputSchemas,
   CALENDAR_TOOL_NAMES,
@@ -198,6 +199,8 @@ export interface TurnFacts {
   chatTitle: string | null;
   /** The message it replies to in the same chat, if any. */
   replyTo?: { messageId: number; date: Date; /** The topic of the replied message, null outside a topic. */ topicId?: number | null; /** The replied message was written by a bot (Rais itself included). */ fromBot?: boolean };
+  /** The waiting card the message changes, as the Mini App names it; `quoted` holds what it was drawn from. */
+  changes?: CardUnderChange;
   /** The other messages of the album this turn answers: part of the question, so left out of its context. */
   siblingIds?: readonly number[];
   /** The turn's pending stores; a card posted in the turn adds its own, so the turn ends only once the card is stored. */
@@ -214,7 +217,7 @@ export interface TurnFacts {
   statusContext?: string;
   /** The earlier answer page a follow-up question continues, sent to the model as quoted context only. */
   followUpContext?: string;
-  /** What the answer the question quotes was drawn from: whatever is kept of this turn is bound to it too. */
+  /** What the answer the question quotes, the card it changes and the cards a new one took the place of were drawn from: whatever is kept of this turn is bound to it too. */
   quoted?: BoundTo;
   /** Marks the status ask this message answered; the model loop runs it once, when the turn is admitted (after the quota and rate checks). */
   statusAnswered?: () => Promise<void>;
@@ -432,6 +435,18 @@ const GROUP_NOTE_RULE = 'Say "group_note" to the person as written, so they know
 const DUE_DATES_NOTE = 'These are the due dates on the card. The year in your call was wrong, not the person: write nothing about the year or about a past date.';
 const REPLACED_CARDS_NOTE =
   'This card took the place of the card in "replaced": that one now reads "Replaced by the card below.", cannot be pressed and is not waiting, whatever the messages above say. Write nothing about it unless the person asks.';
+/** What became of the card a message changes when its asker pressed it before the new version was up. */
+const PRESSED_CARD: Partial<Record<CardEnd | 'running', string>> = {
+  running: 'it is running now',
+  done: 'it is done',
+  partly: 'some of its changes were made and some were not',
+  unconfirmed: 'whether its change was made is not known, so making it again could make it twice',
+  failed: 'nothing was changed',
+  changed: 'nothing was changed, because what it showed is no longer so',
+};
+const pressedMeanwhile = (end: CardEnd | 'running'): string =>
+  `The person pressed the card this message changes while you worked, and ${PRESSED_CARD[end] ?? 'it ended'}. No new card was made. ` +
+  'Tell the person that the card was pressed and how it ended. Make no new card unless the person asks for one in a later message.';
 const MAIL_OFF = 'mail is not configured';
 const NO_MAILBOX = 'no mailbox can be read in this chat';
 const CODE_OFF = 'Code questions are not available here.';
@@ -668,7 +683,7 @@ export class ToolRunner {
   }
 
   /** The newest card the asker was sent in this conversation; null without one or when it cannot be read. */
-  async newestCard(context: ToolContext): Promise<{ kind: PendingKind; card: string; state: PendingState } | null> {
+  async newestCard(context: ToolContext): Promise<NewestCard | null> {
     try {
       return await this.options.actions.newestCard(context.tier === 'exec' ? context.asker.telegramId : context.askerId, context.placement, context.conversationId);
     } catch (error) {
@@ -2717,30 +2732,33 @@ export class ToolRunner {
 
   /** Posts the confirmation card of a payload; nothing changes until the asker presses. */
   private async post(payload: ActionPayload, context: ToolContext): Promise<ToolOutcome> {
-    const replaced: string[] = [];
+    const replaced: ReplacedCard[] = [];
+    const question: CardQuestion | undefined = context.turn && {
+      messageId: context.turn.messageId,
+      conversationId: context.conversationId,
+      chatTitle: context.turn.chatTitle,
+      rank: context.tier === 'exec' ? 'exec' : context.officer === true ? 'officer' : 'member',
+      ...joinOrigins({ sourceChatIds: context.turn.chatFiles?.sourceChats() }, context.turn.quoted),
+      ...(context.turn.stored ? { stored: context.turn.stored } : {}),
+      ...(context.turn.askerText === undefined ? {} : { words: context.turn.askerText }),
+      ...(context.turn.changes === undefined ? {} : { changes: context.turn.changes }),
+      replaced,
+    };
     const posted = await this.options.actions.propose(
       payload,
       context.tier === 'exec' ? context.asker.telegramId : context.askerId,
       context.placement,
-      context.turn
-        ? {
-            messageId: context.turn.messageId,
-            conversationId: context.conversationId,
-            chatTitle: context.turn.chatTitle,
-            rank: context.tier === 'exec' ? 'exec' : context.officer === true ? 'officer' : 'member',
-            ...joinOrigins({ sourceChatIds: context.turn.chatFiles?.sourceChats() }, context.turn.quoted),
-            ...(context.turn.stored ? { stored: context.turn.stored } : {}),
-            ...(context.turn.askerText === undefined ? {} : { words: context.turn.askerText }),
-            replaced,
-          }
-        : undefined,
+      question,
     );
+    // The model is told what these cards said, so its answer and every later card of the turn may repeat it.
+    if (context.turn && replaced.length > 0) context.turn.quoted = joinOrigins(context.turn.quoted, ...replaced.map(({ origins }) => origins));
     if (posted && context.turn?.cards) {
       context.turn.cards.posted += 1;
       if (LINEAR_WRITE_TOOLS.has(payload.kind)) context.turn.cards.linearPosted = true;
     }
+    if (question?.pressed !== undefined) return fail(pressedMeanwhile(question.pressed));
     if (!posted) return fail('The confirmation card could not be posted, so nothing will change. Tell the person to try again.');
-    return ok({ status: 'awaiting_confirmation', ...(replaced.length === 0 ? {} : { replaced, replaced_note: REPLACED_CARDS_NOTE }) });
+    return ok({ status: 'awaiting_confirmation', ...(replaced.length === 0 ? {} : { replaced: replaced.map(({ card }) => card), replaced_note: REPLACED_CARDS_NOTE }) });
   }
 
   /**
@@ -2799,13 +2817,15 @@ export class ToolRunner {
       if (!target) throw new ToolInputError(`team ${issue.team.name} has no workflow state for "${state}"`);
       change.stateId = target.id;
       change.stateName = target.name;
+      change.stateNameBefore = issue.state.name;
     }
-    if (due_date !== undefined) change.dueDate = due_date;
+    if (due_date !== undefined) Object.assign(change, { dueDate: due_date }, this.dueBefore(issue));
     if (priority !== undefined && PRIORITY_VALUES[priority] !== issue.priority) {
       change.priority = PRIORITY_VALUES[priority];
       if (issue.priority !== undefined) change.priorityBefore = issue.priority;
     }
     if (person !== undefined) {
+      Object.assign(change, this.assigneeBefore(issue));
       if (person.toLowerCase() === 'nobody') {
         change.assigneeId = null;
         change.assigneeName = null;
@@ -2824,23 +2844,23 @@ export class ToolRunner {
       case 'set_due_date': {
         const { identifier, due_date } = input as ToolInput<'set_due_date'>;
         const issue = await this.findIssue(identifier, scope);
-        return { kind: 'set_due_date', askerName, ...this.ref(issue, askerName), dueDate: due_date };
+        return { kind: 'set_due_date', askerName, ...this.ref(issue, askerName), dueDate: due_date, ...this.dueBefore(issue) };
       }
       case 'set_state': {
         const { identifier, state } = input as ToolInput<'set_state'>;
         const issue = await this.findIssue(identifier, scope);
         const target = resolveState(await this.options.linear.listTeamStates(issue.team.id), state);
         if (!target) throw new ToolInputError(`team ${issue.team.name} has no workflow state for "${state}"`);
-        return { kind: 'set_state', askerName, ...this.ref(issue, askerName), stateId: target.id, stateName: target.name };
+        return { kind: 'set_state', askerName, ...this.ref(issue, askerName), stateId: target.id, stateName: target.name, stateNameBefore: issue.state.name };
       }
       case 'assign': {
         const { identifier, person } = input as ToolInput<'assign'>;
         const issue = await this.findIssue(identifier, scope);
         if (person.toLowerCase() === 'nobody') {
-          return { kind: 'assign', askerName, ...this.ref(issue, askerName), assigneeId: null, assigneeName: null };
+          return { kind: 'assign', askerName, ...this.ref(issue, askerName), assigneeId: null, assigneeName: null, ...this.assigneeBefore(issue) };
         }
         const user = await this.assigneeFor(person, issue.team, scope);
-        return { kind: 'assign', askerName, ...this.ref(issue, askerName), assigneeId: user.id, assigneeName: user.name };
+        return { kind: 'assign', askerName, ...this.ref(issue, askerName), assigneeId: user.id, assigneeName: user.name, ...this.assigneeBefore(issue) };
       }
       case 'update_issue':
         return this.buildIssueUpdate(askerName, input as ToolInput<'update_issue'>, scope);
@@ -2953,6 +2973,16 @@ export class ToolRunner {
         return { action: 'comment', ...fields };
       }
     }
+  }
+
+  /** The due date and the assignee an issue has now, for the card of a change to them; nothing when it has none. */
+  private dueBefore({ dueDate }: LinearIssue): { dueDateBefore?: string } {
+    return dueDate === null ? {} : { dueDateBefore: dueDate };
+  }
+
+  private assigneeBefore(issue: LinearIssue): { assigneeNameBefore?: string } {
+    const name = this.assigneeName(issue);
+    return name === null ? {} : { assigneeNameBefore: linearName(name) };
   }
 
   private ref(issue: LinearIssue, askerName: string) {
@@ -3252,12 +3282,6 @@ const MAX_VIEW_DESCRIPTION_CHARS = 300;
 /** A name Linear gave, masked when it is an address: Linear falls back to the email when a user has no name. */
 function linearName(name: string): string {
   return INVITE_EMAIL.test(name.trim()) ? maskEmail(name.trim()) : name;
-}
-
-/** An address with all but its first letter hidden, for a card outside a private chat. */
-function maskEmail(email: string): string {
-  const at = email.indexOf('@');
-  return at <= 0 ? '***' : `${email[0]}***${email.slice(at)}`;
 }
 
 /**

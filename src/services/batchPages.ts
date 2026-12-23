@@ -7,12 +7,16 @@ import { htmlToPlain } from '../format/html';
 import { filterLinks, filterPlainLinks, type LinkPolicy } from '../format/links';
 import { logError, type Logger } from '../logger';
 import type { ChatMemory } from '../memory/chatMemory';
-import type { PendingAction, Store } from '../store/types';
+import type { PageVerdict } from '../pages/pageAccess';
+import type { PendingAction, PendingKind, Store } from '../store/types';
 import { TELEGRAM_MAX_TEXT, visibleLength } from '../text';
 import { MAX_MEMBER_BATCH_CARD_STEPS } from '../tools/definitions';
+import type { PressResult } from './actions';
+import { endedFields, type EndedRow } from './cardEnd';
 import { batchProblemLines } from './updateIssues';
 import {
   parsePayload,
+  stepsToRun,
   cardPlain,
   cardResultLinks,
   cardResultText,
@@ -71,8 +75,7 @@ export const batchResultSchema = z.object({
   pages: z
     .array(z.object({ html: z.string(), plain: z.string(), links: z.array(z.object({ label: z.string(), url: z.string() })) }))
     .min(2),
-  /** How many steps the card had; a row written before this was kept has none, and stays pageable by anyone who could press it. */
-  steps: z.number().int().positive().optional(),
+  ...endedFields,
 });
 
 export type BatchResult = z.infer<typeof batchResultSchema>;
@@ -120,6 +123,11 @@ export function notModified(error: unknown): boolean {
 /** What one person's tier lets them see and run of a card: only an exec's card may hold more steps than a member's. */
 export function withinTier(payload: ActionPayload, exec: boolean): boolean {
   return exec || payload.kind !== 'linear_batch' || payload.steps.length <= MAX_MEMBER_BATCH_CARD_STEPS;
+}
+
+/** `withinTier` for the results a finished card keeps; a list without its step count is an exec's only. */
+export function resultsWithinTier(kind: PendingKind, { steps }: EndedRow, exec: boolean): boolean {
+  return exec || kind !== 'linear_batch' || (steps !== undefined && steps <= MAX_MEMBER_BATCH_CARD_STEPS);
 }
 
 /** Whether someone of this tier may page the kept results: only an exec pages those of a card above a member's step limit; a row that does not hold its step count stays pageable. */
@@ -272,9 +280,10 @@ export class BatchPages {
    * A press on a page button: the same asker rule as Do it, answered at once;
    * the card shows the page once any work on the card has finished. Nothing is
    * written, so an expired, cancelled or running card answers as it does to Do it.
-   * A card that waits shows its pages only to someone whose tier may run them.
+   * A card that waits shows its pages only to someone whose tier may run them. Another page holds steps the message has
+   * not shown yet, so it opens only while `judge` opens the chats the card was drawn from.
    */
-  press(row: PendingAction, payload: ActionPayload | null, page: number | undefined, exec: boolean): { toast?: string; after?: () => Promise<void> } {
+  async press(row: PendingAction, payload: ActionPayload | null, page: number | undefined, exec: boolean, judge: () => Promise<PageVerdict>): Promise<PressResult> {
     if (page === undefined) return { toast: toast.stale };
     if (row.state !== 'pending' && row.state !== 'done' && row.state !== 'failed' && row.state !== 'interrupted') {
       return { toast: row.state === 'expired' ? toast.expired : toast.handled };
@@ -282,6 +291,8 @@ export class BatchPages {
     if (row.state === 'pending' && row.expiresAt <= this.deps.clock()) return { toast: toast.expired };
     if (row.state === 'pending' && (payload === null || !withinTier(payload, exec))) return { toast: toast.stale };
     if (row.state !== 'pending' && !keptWithinTier(parseBatchResult(row.payload), exec)) return { toast: toast.stale };
+    const verdict = await judge();
+    if (verdict !== 'open') return verdict === 'unknown' ? { unproven: true } : { toast: toast.stale };
     return { after: () => this.show(row.id, page - 1, exec) };
   }
 
@@ -308,10 +319,11 @@ export class BatchPages {
     await this.showResultPage(row, kept.pages, index, true);
   }
 
-  /** Shows how many steps of a long card have run. The edit carries no buttons, so none can be pressed while it runs. */
+  /** Shows how many of the steps to run of a long card have run. The edit carries no buttons, so none can be pressed while it runs. */
   async showProgress(row: PendingAction, payload: BatchPayload, done: number): Promise<void> {
     if (row.cardMessageId === null) return;
-    const html = `${updateIssuesStatus.progressHeader(payload.steps.length)}\n\n${updateIssuesStatus.running(done, payload.steps.length)}`;
+    const total = stepsToRun(payload).length;
+    const html = `${updateIssuesStatus.progressHeader(total)}\n\n${updateIssuesStatus.running(done, total)}`;
     try {
       await editHtmlMessage(this.deps.api, this.deps.logger, row.chatId, row.cardMessageId, html, htmlToPlain(html));
     } catch (error) {

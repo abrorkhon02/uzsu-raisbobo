@@ -68,6 +68,28 @@ describe('PrismaStore pending actions', () => {
     expect((await store.getPending(a.id))?.state).toBe('running');
   });
 
+  it('keeps the payload of the claim that won, and of no other', async () => {
+    const a = action();
+    await store.createPending(a);
+    const chosen = [1, 2, 3, 4].map((step) => ({ leftOut: [step] }));
+
+    const results = await Promise.all(chosen.map((payload) => store.claimPending(a.id, T0, payload)));
+
+    expect(results.filter(Boolean)).toHaveLength(1);
+    expect(await store.getPending(a.id)).toMatchObject({ state: 'running', payload: chosen[results.indexOf(true)] });
+    expect(await store.claimPending(a.id, T0, { leftOut: [9] })).toBe(false);
+    expect((await store.getPending(a.id))?.payload).toEqual(chosen[results.indexOf(true)]);
+  });
+
+  it('keeps the stored payload when a claim brings none', async () => {
+    const a = action();
+    await store.createPending(a);
+
+    await store.claimPending(a.id, T0);
+
+    expect((await store.getPending(a.id))?.payload).toEqual(a.payload);
+  });
+
   it('lets exactly one of two processes claim, each with its own connection', async () => {
     const a = action();
     await store.createPending(a);
@@ -117,6 +139,24 @@ describe('PrismaStore pending actions', () => {
 
     await store.clearPayload(a.id);
     expect(await store.getPending(a.id)).toMatchObject({ state: 'failed', payload: {} });
+  });
+
+  it('finishes a running action with its results in place of the payload, and leaves a waiting one alone', async () => {
+    const a = action();
+    const kept = { end: 'done', results: [{ what: 'Comment in Linear', title: 'T', identifier: 'OPS-12', url: 'https://linear.app/example/issue/OPS-12', state: 'done' as const }] };
+    await store.createPending(a);
+    expect(await store.finishWithResult(a.id, 'done', T0, kept)).toBe(false);
+    expect(await store.getPending(a.id)).toMatchObject({ state: 'pending', payload: a.payload });
+
+    await store.claimPending(a.id, T0);
+    expect(await store.finishWithResult(a.id, 'done', T0, kept)).toBe(true);
+
+    const row = await store.getPending(a.id);
+    expect(row).toMatchObject({ state: 'done', resolvedAt: T0 });
+    expect(row!.payload).toEqual({
+      end: 'done',
+      results: [{ what: 'Comment in Linear', title: 'T', identifier: 'OPS-12', url: 'https://linear.app/example/issue/OPS-12', state: 'done' }],
+    });
   });
 
   it('stamps the claim time and lists running actions claimed at or before a cutoff', async () => {
@@ -177,6 +217,15 @@ describe('PrismaStore pending actions', () => {
     expect(await store.getPending(a.id)).toMatchObject({ state: 'cancelled', payload: {} });
   });
 
+  it('keeps how a cancelled action ended and the one that took its place', async () => {
+    const a = action();
+    await store.createPending(a);
+
+    await store.cancelPending(a.id, T0, { end: 'replaced', by: '99999999-9999-4999-8999-000000000001' });
+
+    expect((await store.getPending(a.id))?.payload).toEqual({ end: 'replaced', by: '99999999-9999-4999-8999-000000000001' });
+  });
+
   it('purges resolved actions after the retention and any action past the maximum age', async () => {
     const resolvedOld = action();
     const resolvedNew = action();
@@ -194,6 +243,27 @@ describe('PrismaStore pending actions', () => {
     expect(await store.getPending(stuck.id)).toBeNull();
     expect(await store.getPending(resolvedNew.id)).not.toBeNull();
     expect(await store.getPending(open.id)).not.toBeNull();
+  });
+
+  it('lists each open card with the chats its own row is bound to', async () => {
+    const [CREW, HARBOUR, BOARD] = [-1001000000801, -1001000000802, -1001000000803];
+    const cards = [
+      { messageId: 11, from: { sourceChatIds: [CREW, HARBOUR] }, origins: { rank: 'member', sourceChatIds: [CREW, HARBOUR] } },
+      { messageId: 13, from: { originChatId: BOARD }, origins: { rank: 'member', originChatId: BOARD } },
+      { messageId: 15, from: {}, origins: { rank: 'member' } },
+    ];
+    const row = { chatId: BIG_USER, conversationId: null, threadId: null, chatTitle: null, date: T0 };
+    for (const { messageId, from } of cards) {
+      await store.recordChatMessage({ ...row, messageId: messageId - 1, senderName: 'Amina', senderId: BIG_USER, text: 'Move it' });
+      await store.recordChatMessage({ ...row, messageId, senderName: 'RaisBobo', senderId: null, text: 'Card', answer: { replyTo: messageId - 1, askerId: BIG_USER, tier: 'member', rank: 'member', card: true, ...from } });
+      const waiting = action({ chatId: BIG_USER });
+      await store.createPending(waiting);
+      await store.setCardMessage(waiting.id, messageId);
+    }
+
+    const listed = await store.openCards(BIG_USER, null, new Date(T0.getTime() - MINUTE), { includeExecRows: false, includeOfficerRows: false });
+
+    expect(listed.map(({ cardMessageId, origins }) => ({ messageId: cardMessageId, origins }))).toEqual(cards.map(({ messageId, origins }) => ({ messageId, origins })));
   });
 
   it('deletes an action whose card could not be posted', async () => {

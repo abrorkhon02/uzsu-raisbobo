@@ -8,15 +8,15 @@
 
 import { el, icon } from './common.js?v=4c3843422647';
 import { MAX_TEXT_CHARS } from './handoff.js?v=3566f8853dde';
-import { clock } from './voice.js?v=9f13b95f9117';
+import { clock } from './voice.js?v=e9b96cde351c';
 
 /** Where the waiting messages of this visit are kept, in sessionStorage only. */
 export const WAITING_KEY = 'rais.waiting';
 
 /**
  * `more` added to the waiting message as a new line, or null when the two cannot be one message: a recording holds no
- * text, a message has one quote and one answer page, a follow-up to an answer page takes no files, and the server takes
- * no longer text.
+ * text, a message has one quote and one answer page, a follow-up to an answer page and a change of a card take no files,
+ * and the server takes no longer text.
  */
 export function joinWaiting(first, more, stage) {
   if (first.voice !== undefined || more.voice !== undefined) return null;
@@ -25,8 +25,9 @@ export function joinWaiting(first, more, stage) {
   const text = [first.text, more.text].filter((part) => part !== '').join('\n');
   const files = [...first.files, ...more.files];
   const pageId = first.pageId ?? more.pageId;
-  if (text.length > MAX_TEXT_CHARS || (pageId !== null && files.length > 0)) return null;
-  return { ...first, text, files, bar: first.bar ?? more.bar, pageId, stage };
+  const bar = first.bar ?? more.bar;
+  if (text.length > MAX_TEXT_CHARS || ((pageId !== null || bar?.revises === true) && files.length > 0)) return null;
+  return { ...first, text, files, bar, pageId, stage };
 }
 
 /** The names of the files in two lines at most; the second one ends with how many more there are. */

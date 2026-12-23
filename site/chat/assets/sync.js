@@ -3,6 +3,7 @@
 
 /** How often an open chat checks for news, how much slower once the reader has been away, and how far failures stretch it. */
 const CHECK_MS = 4000;
+const QUICK_CHECK_MS = 1500;
 const IDLE_CHECK_MS = 15000;
 const IDLE_AFTER_MS = 2 * 60 * 1000;
 const MAX_CHECK_MS = 60000;
@@ -97,11 +98,13 @@ export const asksElsewhere = (rows, pending) => pending === null && rows.length 
 
 /**
  * Keeps an open chat current: `sync` every few seconds while the page is not `asleep`, slower once the reader has been
- * away and after failures (`sync` resolves to false). `start` begins with the next check, `check` catches up at once
- * and brings a page that slept back, `touch` notes that the reader or the chat did something.
+ * away and after failures (`sync` resolves to false), faster while `quick` says an answer is being made. `start` begins
+ * with the next check, `check` catches up at once and brings a page that slept back, `hurry` brings the next check
+ * forward to the quick pace, `touch` notes that the reader or the chat did something.
  */
-export function watchChanges(sync, asleep) {
+export function watchChanges(sync, asleep, quick = () => false) {
   let timer = 0;
+  let due = 0;
   let running = false;
   let again = false;
   let failures = 0;
@@ -109,10 +112,12 @@ export function watchChanges(sync, asleep) {
   const idle = () => Date.now() - active >= IDLE_AFTER_MS;
   const schedule = (ms) => {
     window.clearTimeout(timer);
+    due = Date.now() + ms;
     timer = window.setTimeout(run, ms);
   };
   const run = async () => {
     window.clearTimeout(timer);
+    due = 0;
     if (asleep()) return;
     if (running) {
       again = true;
@@ -126,13 +131,18 @@ export function watchChanges(sync, asleep) {
       again = false;
       return run();
     }
-    schedule(failures === 0 ? (idle() ? IDLE_CHECK_MS : CHECK_MS) : Math.min(CHECK_MS * 2 ** failures, MAX_CHECK_MS));
+    const pace = quick() ? QUICK_CHECK_MS : idle() ? IDLE_CHECK_MS : CHECK_MS;
+    schedule(failures === 0 ? pace : Math.min(CHECK_MS * 2 ** failures, MAX_CHECK_MS));
   };
   return {
     start: () => schedule(CHECK_MS),
     check() {
       failures = 0;
       void run();
+    },
+    hurry() {
+      // Only a later timer moves: a running check sets the next one itself, and failures keep their pause.
+      if (quick() && failures === 0 && !running && due - Date.now() > QUICK_CHECK_MS) schedule(QUICK_CHECK_MS);
     },
     touch() {
       if (idle() && failures === 0 && !running) schedule(CHECK_MS);
