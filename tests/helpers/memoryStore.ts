@@ -1301,6 +1301,9 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     }
     if (this.registerClash(change.personId, change.after)) return Promise.resolve('conflict');
     const after = change.after;
+    const email = after.email == null ? null : normalizeEmail(after.email);
+    const keyStays = row.telegramId !== null && (change.stateKeptFor ?? []).includes(row.telegramId);
+    if (row.email !== null && email !== null && email !== row.email && !keyStays) this.moveReminderState(row.email, email);
     if (after.name !== undefined) row.name = after.name;
     if (after.telegramUsername !== undefined) row.telegramUsername = after.telegramUsername === null ? null : normalizeUsername(after.telegramUsername);
     if (after.email !== undefined) row.email = after.email === null ? null : normalizeEmail(after.email);

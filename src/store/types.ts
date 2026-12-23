@@ -715,6 +715,8 @@ export interface RegisterChange {
   after: Partial<RegisterFields>;
   /** The values the card showed, for an existing entry its name among them; the change applies only while the entry still holds them. */
   before: Partial<RegisterFields>;
+  /** The Telegram ids whose reminder state stays under its e-mail when the entry's e-mail changes: config/people.json holds their key. */
+  stateKeptFor?: readonly number[];
   updatedBy: number;
   now: Date;
 }
@@ -1260,7 +1262,8 @@ export interface Store extends ReminderStore {
   /**
    * Applies a confirmed card in one transaction with the action's running -> done, under a lock on the entry (a
    * change) after the register lock. A change applies only while every before-value still holds; a name already
-   * held by another entry, and any clash, is 'conflict'.
+   * held by another entry, and any clash, is 'conflict'. When the e-mail of an entry changes, the pause, mutes,
+   * snoozes, seen issues, sent reminders and honks kept under the old one move to the new one with it.
    */
   applyRegisterChange(change: RegisterChange): Promise<RegisterChangeOutcome>;
   /** Stores a poll Rais created; a repeated Telegram poll id returns the stored poll unchanged. */

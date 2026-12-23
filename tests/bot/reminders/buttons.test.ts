@@ -98,7 +98,18 @@ describe('Got it', () => {
     await press(h, TG.bek, message, `g:${qid('i1')}`);
     expect(h.tg.answers.at(-1)).toEqual({ text: 'Only Amina can do this.', alert: false });
     expect(h.tg.callsOf('editMessageText')).toEqual([]);
-    expect(h.tg.message(message.chatId, message.messageId).buttons).toHaveLength(5);
+    expect(h.tg.message(message.chatId, message.messageId).buttons).toHaveLength(6);
+  });
+});
+
+describe('a second Done', () => {
+  it('leaves "done by" standing', async () => {
+    const message = await reminded();
+    await press(h, TG.amina, message, `d:${qid('i1')}`);
+
+    await press(h, TG.amina, message, `d:${qid('i1')}`);
+
+    expect(h.tg.message(message.chatId, message.messageId).text).toBe('✅ OPS-1 Book the hall · done by Amina');
   });
 });
 
@@ -127,7 +138,7 @@ describe('Tomorrow', () => {
     expect(ops()).toEqual(['👴 Psst. Snoozed from yesterday:\nAmina\nOPS-1 Book the hall\nTeam: Operations · Due: 31 Oct']);
     const sent = h.tg.messagesIn(GROUP.chatId, GROUP.opsTopic)[0]!;
     expect(sent.payload.disable_notification).toBe(true);
-    expect(h.tg.message(GROUP.chatId, sent.messageId!).buttons).toHaveLength(5);
+    expect(h.tg.message(GROUP.chatId, sent.messageId!).buttons).toHaveLength(6);
     expect(await snoozes()).toEqual([]);
 
     h.tg.reset();
@@ -141,7 +152,7 @@ describe('Tomorrow', () => {
     await press(h, TG.amina, message, `z:${qid('i1')}`);
     h.tg.reset();
     nextDay();
-    h.tg.failNext('sendMessage', 500, 'Internal Server Error');
+    h.tg.failNext('sendMessage', 400, 'Bad Request: message is too long');
     expect((await h.app.reminders.run()).failures).toBe(1);
     expect(await snoozes()).toEqual([`${qid('i1')}@2026-10-29`]);
     await h.app.reminders.run();

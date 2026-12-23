@@ -7,10 +7,11 @@ import type { People } from '../people';
 import type { Store } from '../store/types';
 import * as copy from './copy';
 import { addDays, berlinDate, berlinInstant } from './dates';
-import type { DepartmentsConfig } from './departments';
+import { isGroupTask, type DepartmentsConfig } from './departments';
 import { isOpen, listAssigned, orderTasks } from './issues';
+import { personByTelegramId } from './directory';
 import { tasksKeyboard } from './keyboards';
-import { identify, type Member } from './members';
+import { memberOf, type Member } from './members';
 import { mentionOf, postInTopic } from './pauses';
 
 export const MIN_PAUSE_DAYS = 1;
@@ -46,10 +47,10 @@ export type Connected = { ok: true; member: Member } | { ok: false; reason: 'str
 export function createMemberCommands(options: MemberCommandOptions) {
   const { store, linear, people, logger, clock, doneStateName, reminderHour, departments } = options;
 
-  /** The sender as a member, by Telegram id from config/people.json. Says nothing itself. */
+  /** The sender as a member, by Telegram id through the people register. Says nothing itself. */
   async function connect(ctx: BotContext): Promise<Connected> {
-    const known = await identify(ctx, store, people);
-    return known ? { ok: true, member: known } : { ok: false, reason: 'stranger', text: copy.notForYou };
+    const entry = ctx.from ? await personByTelegramId({ store, people }, ctx.from.id) : null;
+    return entry ? { ok: true, member: await memberOf(store, entry) } : { ok: false, reason: 'stranger', text: copy.notForYou };
   }
 
   const pauseDeps = (ctx: BotContext) => ({ store, api: ctx.api, departments, logger });
@@ -77,8 +78,8 @@ export function createMemberCommands(options: MemberCommandOptions) {
     return { answer: copy.resumeConfirmed, lineTopic };
   }
 
-  /** The member's open tasks, soonest deadline first, with the URL buttons of the listed ones. */
-  async function tasks(member: Member): Promise<{ text: string; keyboard?: InlineKeyboard }> {
+  /** The member's open tasks, soonest deadline first, with the URL buttons of the listed ones; shown in the group, only those of its workspace. */
+  async function tasks(member: Member, shown: 'private' | 'group' = 'private'): Promise<{ text: string; keyboard?: InlineKeyboard }> {
     let issues: LinearIssue[];
     try {
       issues = await listAssigned(linear, member.person.email);
@@ -86,7 +87,7 @@ export function createMemberCommands(options: MemberCommandOptions) {
       logError(logger, error, 'tasks_fetch_failed');
       return { text: copy.tasksLinearDown };
     }
-    const open = orderTasks(issues.filter((issue) => isOpen(issue, doneStateName)));
+    const open = orderTasks(issues.filter((issue) => isOpen(issue, doneStateName) && (shown === 'private' || isGroupTask(departments, issue.id))));
     if (open.length === 0) return { text: copy.tasksNone };
     const listed = open.slice(0, copy.MAX_TASKS_LISTED);
     const keyboard = tasksKeyboard(listed);

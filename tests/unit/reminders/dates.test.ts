@@ -109,7 +109,7 @@ describe('reminderKindFor', () => {
         'OVERDUE',
         null,
         null,
-        null,
+        'OVERDUE',
       ]);
       // An issue due Wednesday 28 October, three days after the change.
       expect(reminderKindFor(mornings[3]!, '2026-10-28')).toBe('BEFORE');

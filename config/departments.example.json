@@ -1,5 +1,6 @@
 {
   "chatId": -1001234567890,
+  "workspace": "MAIN",
   "departments": [
     {
       "key": "operations",

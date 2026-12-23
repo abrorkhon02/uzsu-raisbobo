@@ -53,15 +53,19 @@ export function daysBetween(from: IsoDate, to: IsoDate): number {
 /** Days before the due date at which the early reminder goes out. */
 export const DAYS_BEFORE = 3;
 
+/** An open overdue task is asked about the day after its due date and then again every this many days. */
+export const OVERDUE_EVERY_DAYS = 3;
+
 /**
  * The reminder owed on `today` for an issue due on `dueDate`: three days
- * before, on the day, or one day after; null on every other day.
+ * before, on the day, one day after and then every third day while it stays
+ * open; null on every other day.
  */
 export function reminderKindFor(today: IsoDate, dueDate: IsoDate): ReminderKind | null {
   const daysLeft = daysBetween(today, dueDate);
   if (daysLeft === DAYS_BEFORE) return 'BEFORE';
   if (daysLeft === 0) return 'DUE';
-  if (daysLeft === -1) return 'OVERDUE';
+  if (daysLeft < 0 && (-daysLeft - 1) % OVERDUE_EVERY_DAYS === 0) return 'OVERDUE';
   return null;
 }
 

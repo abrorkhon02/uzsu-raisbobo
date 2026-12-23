@@ -87,6 +87,7 @@ export type FakeMethod =
   | 'findUserByEmail'
   | 'listAssignedOpenIssues'
   | 'listOpenIssues'
+  | 'listDueIssues'
   | 'getIssue'
   | 'listTeams'
   | 'listUsers'
@@ -158,8 +159,13 @@ export class FakeLinear implements LinearClient {
       this.enter('listOpenIssues', []);
       return Promise.resolve([...this.issues.values()].map((i) => ({ ...i })));
     }
+    if (query.dueOnOrBefore !== undefined) {
+      const until = query.dueOnOrBefore;
+      this.enter('listDueIssues', [until]);
+      return Promise.resolve([...this.issues.values()].filter((i) => i.dueDate !== null && i.dueDate <= until).map((i) => ({ ...i })));
+    }
     this.enter('listAssignedOpenIssues', [query.assigneeId]);
-    return Promise.resolve([...this.issues.values()].filter((i) => i.assigneeId === query.assigneeId).map((i) => ({ ...i })));
+    return Promise.resolve([...this.issues.values()].filter((i) => query.assigneeId === undefined || i.assigneeId === query.assigneeId).map((i) => ({ ...i })));
   }
 
   listTeams(): Promise<LinearTeam[]> {
