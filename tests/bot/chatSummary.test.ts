@@ -1,18 +1,19 @@
 import type Anthropic from '@anthropic-ai/sdk';
-import { afterAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import { MEMBERSHIP_TTL_MS } from '../../src/access';
 import type { AccessRegister } from '../../src/accessRegister';
 import { CONVERSATION_SUMMARY_SYSTEM } from '../../src/memory/contextBrief';
-import { BRIEF_BLOCK, EARLIER_GAP, SUMMARY_BLOCK } from '../../src/model/prompt';
+import { BRIEF_BLOCK, EARLIER_GAP, HISTORY_INTRO, SUMMARY_BLOCK } from '../../src/model/prompt';
 import type { ChatAnswerOf } from '../../src/store/types';
 import { turnContent } from '../helpers/context';
 import { text } from '../helpers/fakeModel';
 import { createHarness, GROUP_ID, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
-import { privateText } from '../helpers/telegram';
-import { ask, start } from '../helpers/webConversations';
+import { BOT_MENTION, groupText, privateText } from '../helpers/telegram';
+import { answered, ask, start } from '../helpers/webConversations';
 
 // The running summary of a private conversation in the requests of the turns after the start of its history moved.
 
+afterEach(() => vi.useRealTimers());
 afterAll(async () => {
   if (usingPrisma()) await testPrisma().$disconnect();
 });
@@ -42,10 +43,19 @@ const texts = (request: Request): string[] => request.messages.flatMap(({ conten
 /** The answering requests: everything but the calls that write a summary or a brief. */
 const answering = (h: Harness): Request[] => h.model.requests.filter((request) => typeof request.system !== 'string');
 const hasBrief = (request: Request): boolean => texts(request).some((part) => part.startsWith(BRIEF_BLOCK));
-const say = async (h: Harness, words: string): Promise<void> => {
+const say = async (h: Harness, words: string, later = 1): Promise<void> => {
   await h.send(privateText(TG.amina, words));
-  minutes(h, 1);
+  minutes(h, later);
 };
+
+/** A model call that begins and goes on until the test ends it. */
+function heldStep(): { step: () => Promise<Anthropic.Message>; begun: Promise<void>; end: (message: Anthropic.Message) => void } {
+  let begin: () => void = () => undefined;
+  let end: (message: Anthropic.Message) => void = () => undefined;
+  const begun = new Promise<void>((resolve) => (begin = resolve));
+  const ended = new Promise<Anthropic.Message>((resolve) => (end = resolve));
+  return { step: () => (begin(), ended), begun, end };
+}
 
 type Answer = Partial<ChatAnswerOf> & { text: string };
 /** Twenty rows of 1,000 tokens, `answers` among them, an hour ago: the next question keeps 5 to 19 and 0 to 4 leave. */
@@ -113,12 +123,16 @@ describe('the running summary of a private conversation', () => {
   });
 
   it('that takes longer than a question waits is stored behind it for the next one', async () => {
-    const h = await quietChat({}, { briefTimeoutMs: 20 });
-    let done: (message: Anthropic.Message) => void = () => undefined;
-    const late = new Promise<Anthropic.Message>((resolve) => (done = resolve));
-    h.model.script((() => late), text('One.'), text('Two.'), text('Two.'));
-    await say(h, 'What did we settle?');
-    done(text('the late summary'));
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const h = await quietChat();
+    const { step, begun, end } = heldStep();
+    h.model.script(step, text('the brief'), text('One.'), text('Two.'));
+    const asked = say(h, 'What did we settle?');
+    await begun;
+    await vi.advanceTimersByTimeAsync(8000);
+    await asked;
+    await vi.advanceTimersByTimeAsync(16_000);
+    end(text('the late summary'));
     await vi.waitFor(async () => expect((await h.rawStore.conversationSummary(TG.amina.id, null))?.text).toBe('the late summary'));
     await say(h, 'Sure?');
 
@@ -194,31 +208,36 @@ describe('the running summary of a private conversation', () => {
     expect(await h.rawStore.conversationSummary(TG.amina.id, null)).toBeNull();
   });
 
-  it('is written by one of two questions at once, from Telegram and from the app, and the other takes the brief', async () => {
-    const s = await start({ register });
-    const h = await quietChat({}, {}, s.h);
-    let release: () => void = () => undefined;
-    let begun: () => void = () => undefined;
-    const other = new Promise<void>((resolve) => (release = resolve));
-    const writing = new Promise<void>((resolve) => (begun = resolve));
-    h.model.repeat((async (request: Request) => {
-      if (isSummary(request)) {
-        begun();
-        return other.then(() => text('the summary'));
-      }
-      if (typeof request.system === 'string') {
-        release();
-        return text('the brief');
-      }
-      return text('One.');
-    }) as never);
-    const inApp = ask(s, 'And for whom?');
-    await writing;
-    await h.send(privateText(TG.amina, 'What did we settle?'));
-    await inApp;
+  it('still being written is not written a second time by the next question, which takes the brief', async () => {
+    const h = await quietChat({}, { briefTimeoutMs: 20 });
+    const { step, end } = heldStep();
+    h.model.repeat(((request: Request) => (isSummary(request) ? step() : typeof request.system === 'string' ? text('the brief') : text('One.'))));
+    await say(h, 'What did we settle?', 0);
+    await say(h, 'And for whom?', 0);
+    expect(summaryCalls(h)).toHaveLength(1);
+    end(text('the summary'));
+    await vi.waitFor(async () => expect((await h.rawStore.conversationSummary(TG.amina.id, null))?.text).toBe('the summary'));
+    await say(h, 'Sure?');
 
     expect(summaryCalls(h)).toHaveLength(1);
-    expect(answering(h).map((request) => [texts(request)[0]!.startsWith(SUMMARY_BLOCK), hasBrief(request)]).sort()).toEqual([[false, true], [true, false]]);
+    expect(answering(h).map((request) => [texts(request)[0]!.startsWith(SUMMARY_BLOCK), hasBrief(request)])).toEqual([[false, true], [false, true], [true, false]]);
+  });
+
+  it('holds a question up for 8 seconds at most, the brief in its place included', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const h = await quietChat();
+    const { step, begun } = heldStep();
+    h.model.script(step, text('One.'));
+    const asked = h.send(privateText(TG.amina, 'What did we settle?'));
+    await begun;
+    await vi.advanceTimersByTimeAsync(7999);
+    expect(h.model.requests).toHaveLength(1);
+    h.now.value = new Date(h.now.value.getTime() + 8000);
+    await vi.advanceTimersByTimeAsync(1);
+    await asked;
+
+    expect(h.model.requests).toHaveLength(2);
+    expect(texts(answering(h)[0]!)).toContain(EARLIER_GAP);
   });
 
   it('takes a long past in steps, and the brief covers what it does not reach yet', async () => {
@@ -257,6 +276,90 @@ describe('the running summary of a private conversation', () => {
     h.model.script(text('the summary'), text('One.'));
     await say(h, 'What did we settle?');
 
-    expect(recorded.mock.calls.map(([usage]) => [usage.model, usage.pool, usage.telegramUserId])[0]).toEqual(['claude-haiku-5-5', 'exec', TG.amina.id]);
+    // The summary and the answer.
+    expect(recorded.mock.calls.map(([usage]) => [usage.model, usage.pool, usage.telegramUserId])).toEqual(Array(2).fill(['claude-haiku-5-5', 'exec', TG.amina.id]));
+  });
+
+  it('is not written past the spend guard, and the question is told of the gap', async () => {
+    const h = await quietChat();
+    const flush = h.app.spend.flush.bind(h.app.spend);
+    let refused = 0;
+    // The summary, then the brief in its place.
+    h.app.spend.flush = (pool) => ((refused += 1) <= 2 ? Promise.resolve(false) : flush(pool));
+    h.model.script(text('One.'));
+    await say(h, 'What did we settle?');
+
+    expect(h.model.requests).toHaveLength(1);
+    expect(texts(answering(h)[0]!)).toContain(EARLIER_GAP);
+  });
+
+  it('is not written for a question over the hourly limit', async () => {
+    const h = await quietChat();
+    h.model.repeat(text('ok'));
+    for (let index = 0; index < 30; index += 1) await h.send(groupText(TG.amina, GROUP_ID, `${BOT_MENTION} question ${index}`));
+    await say(h, 'What did we settle?');
+
+    expect(answering(h)).toHaveLength(30);
+    expect(summaryCalls(h)).toHaveLength(0);
+  });
+
+  it('is neither read nor written by a question in a group', async () => {
+    const h = await quietChat();
+    h.model.script(text('Friday was settled.'), text('One.'));
+    await say(h, 'What did we settle?');
+    for (let index = 0; index < 110; index += 1) {
+      await h.rawStore.recordChatMessage({ chatId: GROUP_ID, conversationId: null, threadId: null, messageId: 5001 + index, senderId: TG.bek.id, senderName: 'Bek', chatTitle: 'Superheroes', date: h.now.value, text: `group row ${index}` });
+    }
+    const [requests, calls] = [h.model.requests.length, h.storeCalls.length];
+    h.model.script(text('the brief'), text('Two.'));
+    await h.send(groupText(TG.amina, GROUP_ID, `${BOT_MENTION} what did we settle?`));
+
+    const [brief, asked, ...more] = h.model.requests.slice(requests) as [Request, Request];
+    expect(more).toEqual([]);
+    expect([isSummary(brief), hasBrief(asked)]).toEqual([false, true]);
+    expect(texts(asked).filter((part) => part.startsWith(SUMMARY_BLOCK) || part === EARLIER_GAP || part.includes('Friday'))).toEqual([]);
+    expect(h.storeCalls.slice(calls).filter((name) => ['historyStart', 'setHistoryStart', 'conversationSummary', 'claimSummary', 'settleSummary'].includes(name))).toEqual([]);
+    expect((await h.rawStore.conversationSummary(TG.amina.id, null))?.text).toBe('Friday was settled.');
+  });
+
+  it('is neither given to a thread nor made for one, which is told of no gap where nothing is missing', async () => {
+    const s = await start({ register });
+    const h = await quietChat({}, {}, s.h);
+    h.model.script(text('Friday was settled.'), text('One.'), text('Two.'), text('Three.'));
+    const main = answered(await ask(s, 'What did we settle?'));
+    const thread = answered(await ask(s, 'Where?', { new: 'thread', messageId: main.answer!.id, clientId: 'client-0002' })).conversation!;
+    expect(thread.kind).toBe('thread');
+    await ask(s, 'Sure?', { conversation: thread.id, clientId: 'client-0003' });
+
+    expect(h.model.requests).toHaveLength(4);
+    expect(answering(h).map((request) => texts(request).filter((part) => part.startsWith(SUMMARY_BLOCK) || part === EARLIER_GAP).length)).toEqual([1, 0, 0]);
+    expect(JSON.stringify(answering(h).slice(1).map(({ messages }) => messages))).not.toContain('Friday');
+  });
+
+  it('is not missed in a conversation from before it that nothing has left', async () => {
+    const h = await createHarness({ register });
+    await h.rawStore.recordChatMessage({ chatId: TG.amina.id, conversationId: null, threadId: null, messageId: 901, senderId: TG.amina.id, senderName: 'Amina', chatTitle: null, date: h.now.value, text: 'The ladder is in the cellar.' });
+    await h.rawStore.setHistoryStart(TG.amina.id, null, { date: h.now.value, messageId: 901 }, h.now.value);
+    expect(await h.rawStore.conversationSummary(TG.amina.id, null)).toBeNull();
+    minutes(h, 1);
+    h.model.script(text('One.'));
+    await say(h, 'Where is the ladder?');
+
+    expect(h.model.requests).toHaveLength(1);
+    const parts = texts(h.model.requests[0]!);
+    expect(parts[0]).toBe(`${HISTORY_INTRO}\n`);
+    expect(parts[1]).toContain('The ladder is in the cellar.');
+    expect(parts).not.toContain(EARLIER_GAP);
+  });
+
+  it('is written for a conversation whose start had moved before there was one', async () => {
+    const h = await quietChat();
+    await h.rawStore.setHistoryStart(TG.amina.id, null, { date: new Date(h.now.value.getTime() - 61 * 60_000), messageId: 906 }, h.now.value);
+    expect(await h.rawStore.conversationSummary(TG.amina.id, null)).toBeNull();
+    h.model.script(text('the summary'), text('One.'));
+    await say(h, 'What did we settle?');
+
+    expect(material(summaryCalls(h)[0]!).match(/row \d+/g)).toEqual(['row 0', 'row 1', 'row 2', 'row 3', 'row 4']);
+    expect(texts(answering(h)[0]!)[0]).toBe(`${SUMMARY_BLOCK}\n  the summary\n`);
   });
 });
