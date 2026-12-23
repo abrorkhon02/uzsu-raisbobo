@@ -1,0 +1,106 @@
+import { describe, expect, it } from 'vitest';
+import { cardsNamed, fakeClock, key, open, pass, settled, swipe, world, type CardPage } from '../helpers/cardWorld';
+
+fakeClock();
+
+const three = () => world(cardsNamed('OPS-1', 'OPS-2', 'OPS-3'));
+/** Where the focus is, in words: the title of a card, or the name of a control. */
+const focus = (page: CardPage): string => {
+  const node = page.doc.activeElement;
+  return node.classList.contains('slide') ? node.querySelector('h3')!.textContent : node.textContent || (node.getAttribute('aria-label') ?? node.tagName);
+};
+const arrowButton = (page: CardPage, name: 'Previous request' | 'Next request') => page.button(name, page.kard());
+
+describe('one to three cards of a turn', () => {
+  it('show a single card without a counter or arrows', async () => {
+    const page = await open(world(cardsNamed('OPS-1')));
+
+    expect([page.title(), page.counter(), page.kard().querySelectorAll('.pager').length]).toEqual(['Create OPS-1', undefined, 0]);
+    expect(page.button('Do it').textContent).toBe('Do it');
+  });
+
+  it('count up and down with the arrows, which stop at the ends', async () => {
+    const page = await open(three());
+    expect([page.counter(), arrowButton(page, 'Previous request').disabled, arrowButton(page, 'Next request').disabled]).toEqual(['1 of 3', true, false]);
+
+    await page.click(arrowButton(page, 'Next request'));
+    expect([page.title(), page.counter()]).toEqual(['Create OPS-2', '2 of 3']);
+    await pass(400);
+    await page.click(arrowButton(page, 'Next request'));
+    expect([page.counter(), arrowButton(page, 'Previous request').disabled, arrowButton(page, 'Next request').disabled]).toEqual(['3 of 3', false, true]);
+    await pass(400);
+    await page.click(arrowButton(page, 'Previous request'));
+
+    expect(page.counter()).toBe('2 of 3');
+  });
+
+  it('take no tap on the next card while it is still on its way', async () => {
+    const page = await open(three());
+
+    await page.click(arrowButton(page, 'Next request'));
+    await page.tap('Do it');
+    expect(page.calls()).toEqual([]);
+
+    await pass(360);
+    await page.tap('Do it');
+
+    expect(page.calls()).toEqual([{ own: 'OPS-2' }]);
+  });
+
+  it('move by a swipe of more than 48 points, and not by a shorter one or past an end', async () => {
+    const page = await open(three());
+
+    await swipe(page, 200, 250);
+    expect(page.counter()).toBe('1 of 3');
+    await swipe(page, 200, 160);
+    expect(page.counter()).toBe('1 of 3');
+    await swipe(page, 200, 140);
+    expect(page.counter()).toBe('2 of 3');
+    await swipe(page, 200, 260);
+
+    expect([page.counter(), page.title()]).toEqual(['1 of 3', 'Create OPS-1']);
+  });
+
+  it('move by the arrow keys and put the focus on the card that came', async () => {
+    const page = await open(three());
+    page.shown().focus();
+
+    await key(page.shown(), 'ArrowRight');
+    expect([page.counter(), focus(page)]).toEqual(['2 of 3', 'Create OPS-2']);
+    await key(page.shown(), 'ArrowRight');
+    await key(page.shown(), 'ArrowRight');
+    expect([page.counter(), focus(page)]).toEqual(['3 of 3', 'Create OPS-3']);
+    await key(page.shown(), 'ArrowLeft');
+
+    expect([page.counter(), focus(page)]).toEqual(['2 of 3', 'Create OPS-2']);
+  });
+
+  it('leave the arrow keys to a text being typed', async () => {
+    const page = await open(three());
+
+    await key(page.shown().querySelector('input')!, 'ArrowRight');
+
+    expect(page.counter()).toBe('1 of 3');
+  });
+
+  it('move the focus from an arrow that reached its end to the other one', async () => {
+    const page = await open(world(cardsNamed('OPS-1', 'OPS-2')));
+    arrowButton(page, 'Next request').focus();
+
+    await page.click(arrowButton(page, 'Next request'));
+
+    expect(focus(page)).toBe('Previous request');
+  });
+
+  it('put the focus on the card, never on Do it, after a press and on the card that follows it', async () => {
+    const page = await open(three());
+    const yes = page.button('Do it');
+    yes.focus();
+
+    await page.click(yes);
+    expect(focus(page)).toBe('Create OPS-1');
+    await settled();
+
+    expect([page.title(), focus(page)]).toEqual(['Create OPS-2', 'Create OPS-2']);
+  });
+});

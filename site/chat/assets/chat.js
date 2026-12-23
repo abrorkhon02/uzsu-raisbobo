@@ -15,7 +15,7 @@ import { announcer, backSteps, pageHold } from './layers.js?v=0c31afa6e647';
 import { DELETE_FAILED, navigation } from './menu.js?v=4d3671ff4afe';
 import { asksElsewhere, byAge, mergeRows, printed, watchChanges } from './sync.js?v=2615553e8c3a';
 import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=a2c23c4922a9';
-import { answeredCards, cardsBusy, cardsView, changeCards, deckSpots, nextDecks, pressable, readCards, seenCards } from './cards.js?v=725d4ff72278';
+import { answeredCards, cardsBusy, cardsView, changeCards, deckSpots, nextDecks, pressable, readCards, seenCards } from './cards.js?v=18759825bf8d';
 import { nextRun, planOf, QUIET_MS, showsRun, workView } from './work.js?v=1872d09f4919';
 
 export { DRAFT_KEY, FOLLOWUP_KEY, FROM_CHAT_KEY, MAX_QUOTE_CHARS, STARTED_KEY, markFromChat, takeFollowUp } from './handoff.js?v=3732c1d73aec';

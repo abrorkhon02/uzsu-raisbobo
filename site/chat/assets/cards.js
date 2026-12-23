@@ -528,11 +528,24 @@ export function cardsView({ doc, reduced, say, grown, toggled, act }) {
     if (changed) {
       grow(record.card, from, record.card.offsetHeight, 320);
       for (const child of record.card.children) fade(child, 220, 60);
-      if (shown === 'closed') say(tallyOf(record.deck.items));
+      if (shown === 'closed') sayClosed(record);
     }
     if (held === null || record.card.contains(doc.activeElement)) return;
     const control = held === '' ? null : record.card.querySelector(`[data-key="${held}"]:not(:disabled)`);
     (control ?? (shown === 'closed' ? record.card.querySelector('.phead') : null) ?? (shown === 'cards' || shown === 'own' ? record.slides[record.at]?.node : null) ?? record.card).focus({ preventScroll: true });
+  };
+
+  const sayEnd = (record, line) => {
+    record.told = line;
+    say(line);
+  };
+  /** A closing line that only repeats what was just read out, as that of a single card does, is not read again. */
+  const sayClosed = (record) => {
+    const { items } = record.deck;
+    const [first] = items;
+    const line = items.length === 1 && !TOLD.has(first.state) ? `${first.title}, ${WORDS[first.state]}` : tallyOf(items);
+    if (line !== record.told) say(line);
+    record.told = null;
   };
 
   /** Once the card has shown its result, the next one comes; a card that did not go through stays in view. */
@@ -574,11 +587,11 @@ export function cardsView({ doc, reduced, say, grown, toggled, act }) {
       record.run = null;
       record.ran = true;
       record.current = null;
-      say(tallyOf(deck.items));
+      sayEnd(record, tallyOf(deck.items));
       settle(record, 900, record.card.contains(doc.activeElement));
     } else if (!ran && ended.length > 0) {
       const item = ended.at(-1);
-      say(`${item.title}, ${WORDS[item.state]}`);
+      sayEnd(record, `${item.title}, ${WORDS[item.state]}`);
       settle(record, SETTLE_MS, record.card.contains(doc.activeElement));
     }
   };
