@@ -1,5 +1,5 @@
 import { TIER_RANK, type LookupLog, type Tier } from '../access';
-import { answerTurn, drawnFrom, openFollowUp, privateTurnKey, sameReply, withoutQuote, type AnswerTurnDeps, type AnswerTurnResult, type ConversationStart, type FollowUpContext, type SlotClaim } from '../bot/answerTurn';
+import { answerTurn, drawnFrom, openFollowUp, privateTurnKey, sameReply, withoutQuote, type AnswerTurnAnswer, type AnswerTurnDeps, type AnswerTurnResult, type ConversationStart, type FollowUpContext, type SlotClaim } from '../bot/answerTurn';
 import { keepAnswer } from '../bot/keepAnswer';
 import type { AnswerDelivery } from '../bot/answerDelivery';
 import type { FileRefusal } from '../bot/attachments';
@@ -14,10 +14,11 @@ import { logError } from '../logger';
 import { isPageId, pageEnd, pageExpired, pageLink } from '../pages/answerPages';
 import { inOriginGroup, newDecision, type Decision } from '../pages/pageAccess';
 import type { AnswerPage, ChatContextRow, ChatReplyRef, ChatRowCursor, Conversation, ConversationId, PageOrigin, StoredSource } from '../store/types';
-import { summaryRowParts, threadRowParts, type SummaryRowPart } from '../summaries/summaryRows';
+import { answerShapes, isLong, isOfferable, type AnswerShape } from '../pages/wholeAnswers';
+import { pagedRowParts, type PagedRow, type SummaryRowPart } from '../summaries/summaryRows';
 import { conversationTitle } from '../conversationTitle';
 import { conversationCalls, conversationName, type ConversationAction } from './conversationCalls';
-import { Conversations, holds, isMessageId, parseConversation, type NewConversationTarget, type OpenConversation } from './conversations';
+import { Conversations, LIST_MAX, holds, isMessageId, parseConversation, type NewConversationTarget, type OpenConversation } from './conversations';
 import { uploadCall, WaitingFiles, type HeldFiles, type UploadInput, type UploadOutcome } from './files';
 import { HeldVoices, voiceCall, type VoiceInput, type VoiceOutcome } from './voice';
 
@@ -278,20 +279,20 @@ export function createChatApi(deps: ChatDeps): ChatApi {
   /**
    * What a reply may carry, judged by the stored row it names in the conversation the call names: the quote is the
    * client's word. A summary shown without a row, or whose page is gone, leaves nothing to tell it by, so a quote is then
-   * dropped unless the row itself holds it. A thread shows its answers whole, so there the page must hold the quote, or the
-   * row when the page does not open for this person now.
+   * dropped unless the row itself holds it. Of an answer shown whole the page must hold the quote; in a separate chat or a
+   * thread the row must when the page does not open for this person now.
    * `summary` is the summary page the row shows.
    */
-  const repliedTo = async (userId: number, conversationId: ConversationId, reply: ChatReplyRef, origin: FollowUpContext | undefined, inThread: boolean): Promise<Named> => {
+  const repliedTo = async (userId: number, conversationId: ConversationId, reply: ChatReplyRef, origin: FollowUpContext | undefined): Promise<Named> => {
     // The answer a thread follows was read fresh, under its own access rule, as the thread was opened.
     if (reply.messageId === undefined) return origin !== undefined && reply.quote !== undefined && holdsQuote(origin.markdown, reply.quote) ? { reply } : {};
     const row = await answer.store.getChatMessage(userId, conversationId, reply.messageId);
     if (row === null) return { reply: withoutQuote(reply) };
     if (row.answerPageId === undefined) return { reply };
     const page = await answer.store.getAnswerPage(row.answerPageId);
-    const shown = inThread && page !== null ? (await threadRowParts(answer, userId, [{ messageId: reply.messageId, bot: true, pageId: page.id, text: row.text }], now)).whole.get(reply.messageId) : undefined;
-    const held = shown ?? row.text;
-    const kept = (page !== null && !inThread) || (reply.quote !== undefined && holdsQuote(held, reply.quote)) ? reply : withoutQuote(reply);
+    const text = page === null ? undefined : (await pagedRowParts(answer, userId, [{ messageId: reply.messageId, bot: true, pageId: page.id, text: row.text }], now)).whole.get(reply.messageId);
+    const inPart = page !== null && conversationId === null && (text === undefined || isLong(text));
+    const kept = inPart || (reply.quote !== undefined && holdsQuote(text ?? row.text, reply.quote)) ? reply : withoutQuote(reply);
     return page?.kind === 'summary' ? { reply: kept, summary: page } : { reply: kept };
   };
 
@@ -384,7 +385,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     if (origin !== undefined && fileIds.length > 0) return { kind: 'bad_request' };
     const followedPage = starts ? undefined : pageId;
     // The conversation a reply is in is the one the call names; a conversation it starts has no messages yet.
-    const named = reply === undefined ? undefined : await repliedTo(userId, 'start' in target ? target.start.parentConversationId : conversationId, reply, origin, !starts && origin !== undefined);
+    const named = reply === undefined ? undefined : await repliedTo(userId, 'start' in target ? target.start.parentConversationId : conversationId, reply, origin);
     const summary = named?.summary;
     // A thread always follows the answer it started from. Elsewhere a follow-up names the page it continues, and a reply to
     // a summary follows the summary's page, unless the send names another page or carries files. The page's own access
@@ -468,8 +469,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     // Over the daily cap: nothing was stored, so there is no question to show, only the limit.
     if (result.kind === 'limit') return { kind: 'ok', body: LIMIT_BODY };
     const answerRow = result.answer;
-    // A thread shows its answers whole, from their pages under the rule of opening them; one that does not open now leaves the part above.
-    const whole = origin === undefined || answerRow?.pageId === undefined ? undefined : (await threadRowParts(answer, userId, [{ messageId: answerRow.id, bot: true, pageId: answerRow.pageId, text: answerRow.markdown }], now)).whole.get(answerRow.id);
+    const { whole, thread } = answerRow === null ? {} : await shownNow(userId, conversationId, answerRow);
     if (whole !== undefined && answerRow !== null && answerRow.ofSummary !== true) {
       const { kind } = await answer.access.tier(userId, { fresh: true });
       sources = kind === 'none' ? {} : await sourcesNow(userId, conversationId, kind, answerRow.id, whole);
@@ -487,6 +487,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
                 at: answerRow.at.toISOString(),
                 markdown: answerRow.markdown,
                 ...(whole === undefined ? {} : { whole }),
+                ...(thread === undefined ? {} : { thread }),
                 ...(answerRow.pageId === undefined ? {} : { pageId: answerRow.pageId }),
                 ...(answerRow.ofSummary === true ? { summary: true } : {}),
                 ...(answerRow.unsaved === true ? { unsaved: true } : {}),
@@ -552,6 +553,61 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     }
   };
 
+  /**
+   * How the answers among these rows of one conversation, oldest first, show now: the page texts shown whole and the way
+   * into a thread, by message id. `texts` has the page of every row whose page opens; a row without a page is its own text.
+   */
+  const shownRows = async (userId: number, conversationId: ConversationId, rows: readonly (PagedRow & Pick<ChatContextRow, 'date' | 'card'>)[], texts: ReadonlyMap<number, string>): Promise<{ whole: Map<number, string>; threads: Map<number, NonNullable<AnswerShape['thread']>> }> => {
+    const main = conversationId === null;
+    const answers = rows
+      .filter((row) => row.bot && !row.card)
+      .map(({ messageId, date, pageId, text }) => ({ id: messageId, at: date, pageId, text: pageId === undefined ? text : texts.get(messageId) }));
+    const started = main && answers.some(({ text }) => text !== undefined && isOfferable(text)) ? (await answer.store.listConversations(userId, LIST_MAX)).filter((row) => row.kind === 'thread') : [];
+    const shapes = answerShapes(
+      answers.map(({ pageId, ...read }) => {
+        const dates = started.flatMap((row) => ((row.parentConversationId === null && row.originMessageId === read.id) || (pageId !== undefined && row.originPageId === pageId) ? [row.createdAt.getTime()] : []));
+        return { ...read, threadAt: dates.length === 0 ? undefined : new Date(Math.min(...dates)) };
+      }),
+      main,
+    );
+    return {
+      whole: new Map([...texts].filter(([id]) => shapes.get(id)?.whole === true)),
+      threads: new Map([...shapes].flatMap(([id, { thread }]) => (thread === undefined ? [] : [[id, thread] as const]))),
+    };
+  };
+
+  /** The rows before `rows` in the main chat, when the first answer among these may be offered a thread: whether it is depends on the answer before it. */
+  const offerLead = async (userId: number, conversationId: ConversationId, tier: Exclude<Tier['kind'], 'none'>, rows: readonly ChatContextRow[]): Promise<ChatContextRow[]> => {
+    const [oldest] = rows;
+    const first = rows.find((row) => row.bot && !row.card);
+    if (conversationId !== null || oldest === undefined || first === undefined || (first.pageId === undefined && !isOfferable(first.text))) return [];
+    return answer.memory.dmHistory(userId, null, tier, { date: oldest.date, messageId: oldest.messageId });
+  };
+
+  /** How an answer just given shows in its conversation, as a read of the history shows it. What cannot be read leaves the answer as it was given. */
+  const shownNow = async (userId: number, conversationId: ConversationId, { id, at, markdown, pageId, unsaved }: AnswerTurnAnswer): Promise<{ whole?: string | undefined; thread?: AnswerShape['thread'] }> => {
+    // No thread can start from an answer that is neither stored nor on a page.
+    if (pageId === undefined && (conversationId !== null || unsaved === true)) return {};
+    try {
+      const own = { messageId: id, bot: true, pageId, text: markdown, date: at, card: false };
+      const texts = (await pagedRowParts(answer, userId, [own], now)).whole;
+      const text = pageId === undefined ? markdown : texts.get(id);
+      let rows: Parameters<typeof shownRows>[2] = [own];
+      if (conversationId === null && text !== undefined && isOfferable(text)) {
+        const { kind } = await answer.access.tier(userId, { fresh: true });
+        const stored = kind === 'none' ? [] : await answer.memory.dmHistory(userId, null, kind);
+        const before = stored.slice(0, Math.max(0, stored.findIndex((row) => row.messageId === id)));
+        for (const [messageId, page] of (await pagedRowParts(answer, userId, before, now)).whole) texts.set(messageId, page);
+        rows = [...before, own];
+      }
+      const { whole, threads } = await shownRows(userId, conversationId, rows, texts);
+      return { whole: whole.get(id), thread: threads.get(id) };
+    } catch (error) {
+      logError(answer.logger, error, 'answer_shape_failed');
+      return {};
+    }
+  };
+
   const history = async (userId: number, body: Record<string, unknown>): Promise<ChatOutcome> => {
     const before = parseCursor(body.before);
     const from = parseCursor(body.from);
@@ -579,8 +635,12 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     // Seen up to the last message date read before the rows: a row is stored before it moves the conversation's date, so a
     // message that arrives during the read stays new.
     const row = before === undefined ? target.row : undefined;
-    const paged = (target.row?.kind === 'thread' ? threadRowParts : summaryRowParts)(answer, userId, rows, now);
-    const [limit, details, { summaries, whole, unproven }, sources] = await Promise.all([
+    const paged = offerLead(userId, target.id, tier.kind, rows).then(async (lead) => {
+      const all = [...lead, ...rows];
+      const parts = await pagedRowParts(answer, userId, all, now);
+      return { ...parts, ...(await shownRows(userId, target.id, all, parts.whole)) };
+    });
+    const [limit, details, { summaries, whole, threads, unproven }, sources] = await Promise.all([
       tier.kind !== 'exec' && answer.assistant.memberCapReached(userId),
       before === undefined && owes(),
       paged,
@@ -611,6 +671,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
           ...summaryFields(summaries.get(row.messageId)),
           ...(unproven.has(row.messageId) ? { unproven: true } : {}),
           ...(whole.has(row.messageId) ? { whole: whole.get(row.messageId) } : {}),
+          ...(threads.has(row.messageId) ? { thread: threads.get(row.messageId) } : {}),
           clientId: origins.get(`${userId}:${row.messageId}`)?.clientId,
         })),
       },

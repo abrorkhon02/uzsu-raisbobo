@@ -675,3 +675,10 @@ Decision: a request carries a few tools and `load_tools`; the other tools wait i
 Why: owner, 2026-12-23, on the 30,551 tokens of instructions sent with every call: "gotta do smth here even my opus claude code agents dont use that much for instructions".
 Status: built, not released. Forty questions on the real model called the expected tool in 40 of 40 cases, with 42% fewer tokens sent. The idea offer stays in every request: inside a group the model never loaded it.
 Overrules: none.
+
+### D-095 2026-12-23 Whole answers in the main chat, threads for the long ones
+
+Decision: in the Mini App the main chat shows an answer of up to 1,200 characters whole. A longer one shows its summary and the button "Continue in a thread", which replaces "Open full answer". An answer of 600 to 1,200 characters that covers several points (a list of four or more items, a table, or two or more headings, judged by code) is whole and offers a thread with the same button in a quiet colour, but not right after an offer that was ignored. Separate chats and threads show every answer whole. Chat summaries follow the same rule and stay stored only on their page. Telegram keeps its limits.
+Why: owner, 2026-12-23, "He's now showing short answer instead of full one and forcing users to use threads".
+Status: built, not released. No migration.
+Overrules: the first part with "Open full answer" for answers with a table or a long list in the Mini App, and for every long answer in a separate chat.

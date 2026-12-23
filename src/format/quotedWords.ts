@@ -44,7 +44,7 @@ function bare(text: string): string {
 }
 
 /** The text of an answer as the pages show it, a line for each of its lines. */
-function shownWords(markdown: string): string {
+export function shownText(markdown: string): string {
   const lines = markdown.split(/\r\n?|\n/);
   const out: string[] = [];
   let within: 'code' | 'table' | 'list' | 'text' | undefined;
@@ -80,11 +80,17 @@ function shownWords(markdown: string): string {
   return out.join('\n');
 }
 
+/** How many titles a text has: headings, and paragraphs of bold text alone. */
+export function titleCount(markdown: string): number {
+  const lines = markdown.split(/\r\n?|\n/);
+  return lines.filter((line, at) => HEADING.test(line) || (BOLD_TITLE.test(line) && isBlank(lines[at - 1]) && (isBlank(lines[at + 1]) || startsBlock(lines[at + 1] ?? '', lines[at + 2])))).length;
+}
+
 const startsBlock = (line: string, next: string | undefined): boolean => FENCE_OPEN.test(line) || HEADING.test(line) || isItem(line) || RULE.test(line) || startsTable(line, next);
 
 /** Whether a stored answer shows the quoted words, whatever its Markdown and line breaks. */
 export function holdsQuote(markdown: string, quote: string): boolean {
   const words = bare(quote);
   // A long run of spaces shows as one, and several of the patterns above would go back and forth over it.
-  return words !== '' && bare(shownWords(markdown.replace(SPACES, ' '))).includes(words);
+  return words !== '' && bare(shownText(markdown.replace(SPACES, ' '))).includes(words);
 }

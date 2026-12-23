@@ -925,7 +925,7 @@ started from, so a conversation stays as long as any thread under it, at any dep
 
 **Widths.** Below 560 px the chat and the answer page keep the phone layout; from 560 px the column grows with the window (`clamp(480px, min(88cqw, 100cqw - 80px), 960px)` in the chat, up to 960 px on the answer page), running text stops at 720 px and the person's own bubble at 560 px, tables and code take the whole column, and sheets, menus, the first screen and the details form keep their size.
 
-**Long answers.** A long answer is sent as its summary plus an "Open full answer"
+**Long answers.** In Telegram a long answer is sent as its summary plus an "Open full answer"
 button. In a private chat the button opens the Mini App page directly. In a group
 it is a t.me link with `startapp=<page id>`, and the Mini App opens the page from
 it. Without `RAIS_WEBAPP_SHORTNAME` a group gets the standard in-chat reply, details cut at the usual tier limits, and no page. The code is
@@ -1111,22 +1111,38 @@ over: two photos with one caption are two questions, and a Telegram turn may sti
 - A thread is stored only while the answer, the page and the conversation it starts
   from stand. A delete or a removal at the same moment either refuses the thread or
   takes it along.
-- A thread shows its answers whole. A bot row of a thread that has a page carries
+- The server decides for every answer row how it shows (`answerShapes` in
+  `src/pages/wholeAnswers.ts`), the same in the answer of `send` and in `history`; the
+  page only draws it. A separate chat and a thread show every answer whole. The main chat
+  shows an answer of up to 1,200 characters whole, with or without a table or a list. A
+  longer one shows its first part and carries `thread: "button"`, the button "Continue in a
+  thread", which opens or reopens the thread with the whole answer on top. An answer of 600
+  to 1,200 characters that covers several points (a list of four or more items, a table, or
+  two or more headings) is whole and carries `thread: "offer"`, the same button in a quiet
+  colour. Characters are counted as the reader sees them: no markup, addresses, source
+  marks or sources.
+- An offer does not come right after one that was ignored, which means that no thread was
+  started from that answer before the next one came. A thread started later adds no offer
+  below it. An answer that has a thread carries no offer, and the page hides it as soon as
+  the thread's line stands under the answer.
+- An answer given in the main chat of the Mini App is kept on a page from 1,201 characters on when it has details;
+  Telegram keeps its own limits. An answer longer than 1,200 characters that has no page,
+  such as one given in Telegram below those limits, shows all of its row above the button.
+- A bot row that is shown whole and has a page carries
   `whole`, the Markdown of that page, beside `markdown`, both in the answer of `send`
   and in `history`; summary pages are included. `whole` is read from the page on every
-  read, under the rule of opening it (`threadRowParts` in `src/summaries/summaryRows.ts`,
+  read, under the rule of opening it (`pagedRowParts` in `src/summaries/summaryRows.ts`,
   all pages of a history in one read). A page that is gone or closed to the reader gives
-  no `whole`: the row then shows the stored first part alone, or the closed line for a
-  summary, and leaves no link to the page. The main chat and a separate chat carry no
-  `whole` and keep the first part with "Open full answer".
-- Nothing inside a thread leads into another thread: no "Open full answer", no thread
+  no `whole` and no `thread`: the row then shows the stored first part alone, or the closed
+  line for a summary, and leaves no way to the page.
+- Nothing inside a thread leads into another thread: no "Continue in a thread", no thread
   line under an answer and no "Start thread" in its menu. A thread already under one of
   its answers opens from the menu.
-- A quote in a reply inside a thread is kept only when the text the thread shows holds
+- A quote in a reply to an answer shown whole is kept only when the text shown holds
   it: that of the page, or the stored row when the page is gone or does not open for the
   person now. A quote it does not hold is dropped and the reply stays. One of a row whose
-  page is gone is read by the model and not stored. Outside a thread a quote from a row with a
-  standing page goes along as sent.
+  page is gone is read by the model and not stored. In the main chat a quote from a row with a
+  standing page that is not shown whole goes along as sent.
 - A thread under a chat summary, or under an answer in such a thread, is itself drawn
   from that summary: its answers are kept on summary pages, `history` shows them as
   pages and marks the thread with `summary: true` in `conversation`, a later

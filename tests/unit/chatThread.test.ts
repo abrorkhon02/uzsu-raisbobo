@@ -10,8 +10,10 @@ interface Row {
   at: string;
   markdown: string;
   pageId?: string;
-  /** In a thread: the text of the whole page. */
+  /** The text of the whole page. */
   whole?: string;
+  /** The way into a thread the server puts under it. */
+  thread?: 'button' | 'offer';
   sources?: Array<{ title: string; url: string }>;
   reply?: { messageId?: number; quote?: string };
 }
@@ -46,7 +48,7 @@ function world(conversations: Told[] = [], rows: Record<string, Row[]> = {}) {
   const server = {
     conversations: conversations.map((item) => ({ ...item })),
     rows: {
-      main: [row(1, 'user', 'Venue?'), row(2, 'rais', 'Hall B is booked.', { pageId: PAGE }), row(3, 'user', 'Who has the keys?'), row(4, 'rais', 'Rustam has them.')],
+      main: [row(1, 'user', 'Venue?'), row(2, 'rais', 'Hall B is booked.', { pageId: PAGE, thread: 'button' }), row(3, 'user', 'Who has the keys?'), row(4, 'rais', 'Rustam has them.')],
       t1: [row(21, 'user', 'How many seats?'), row(22, 'rais', 'One hundred and twenty.')],
       ...rows,
     } as Record<string, Row[]>,
@@ -203,6 +205,36 @@ describe('a thread as a view in its chat', () => {
     expect(page.byId('text').getAttribute('aria-label')).toBe('Ask a follow-up');
     expect(page.button.shown).toBe(true);
     expect(page.navigations).toEqual([]);
+  });
+
+  it('opens on an offer under an answer shown whole, also one without a page', async () => {
+    const server = world([], { main: [row(1, 'user', 'Venue?'), row(2, 'rais', 'Hall B.', { pageId: PAGE, whole: 'Hall B holds 120 people.', thread: 'offer' }), row(3, 'user', 'Keys?'), row(4, 'rais', 'Rustam has them.', { thread: 'offer' })] });
+    const page = await open(server);
+    expect(page.find('.ai[data-id="2"]', msgs(page)).querySelector('p')!.textContent).toBe('Hall B holds 120 people.');
+    expect(msgs(page).querySelectorAll('button.open').map((node) => [node.className, node.textContent])).toEqual([['open quiet', 'Continue in a thread'], ['open quiet', 'Continue in a thread']]);
+
+    await page.click(fullAnswer(page, 2));
+    expect(heading(page)).toBe('Venue meeting');
+    await goBack(page);
+    await page.click(fullAnswer(page, 4));
+
+    expect(answerText(page)).toBe('Rustam has them.');
+  });
+
+  it('takes the offer away once the answer has its thread, and leaves the button of a long one', async () => {
+    const lunch: Told = { ...venue, id: 't2', pageId: OTHER, messageId: 4 };
+    const page = await open(world([venue, lunch], { main: [row(1, 'user', 'Venue?'), row(2, 'rais', 'Hall B.', { pageId: PAGE, thread: 'offer' }), row(3, 'user', 'Lunch?'), row(4, 'rais', 'Soup.', { pageId: OTHER, thread: 'button' })] }));
+
+    expect(msgs(page).querySelectorAll('button.open').map((node) => [node.getAttribute('data-id'), node.hidden])).toEqual([['2', true], ['4', false]]);
+    expect(lines(page).length).toBe(2);
+  });
+
+  it('is reopened, not started anew, by the button of an answer that has one', async () => {
+    const page = await open(world([venue]));
+
+    await page.click(fullAnswer(page, 2));
+
+    expect(msgs(page).textContent).toContain('One hundred and twenty.');
   });
 
   it('leaves nothing behind when a thread is opened and left without a question', async () => {
@@ -1113,7 +1145,7 @@ describe('a follow-up from an answer page', () => {
   describe('leads back', () => {
     const budget: Told = { id: 'c1', kind: 'chat', title: 'Budget', at: '2026-03-10T10:00:00.000Z' };
     const lunch: Told = { id: 't2', kind: 'thread', title: 'Lunch', at: '2026-03-10T11:00:00.000Z', pageId: OTHER, messageId: 32, messages: 2 };
-    const inBudget = { c1: [row(31, 'user', 'What does lunch cost?'), row(32, 'rais', 'Lunch for 120.', { pageId: OTHER })], t2: [row(41, 'user', 'Per head?'), row(42, 'rais', 'Nine euros.')] };
+    const inBudget = { c1: [row(31, 'user', 'What does lunch cost?'), row(32, 'rais', 'Lunch for 120.', { pageId: OTHER, thread: 'button' })], t2: [row(41, 'user', 'Per head?'), row(42, 'rais', 'Nine euros.')] };
     /** The page of an answer in the Budget chat, as the server names that chat with it. */
     const held = (conversations: Told[]) => {
       const server = world(conversations, { c1: [...inBudget.c1], t2: [...inBudget.t2] });

@@ -4,7 +4,7 @@
 
 import { centered, el, icon } from './common.js?v=4c3843422647';
 import { cutTitle } from './conversations.js?v=e0fbbce25467';
-import { byAge } from './sync.js?v=937fe877e192';
+import { byAge } from './sync.js?v=dc67ba7b0b3b';
 import { cards } from './markdown.js?v=515c66728472';
 import { sourceRow } from './sources.js?v=2f499fba388a';
 import { answerText } from './quote.js?v=93ca6b9245e5';
@@ -189,7 +189,7 @@ export function threadViews({ root, msgs, stage, composer, store, avatar, ctx, b
     const hadLine = dest.lines?.has(left.messageId) === true;
     const done = move(false, () => show(dest, { quiet: true }));
     const line = [...msgs.querySelectorAll('.tline')].find((node) => node.dataset.id === String(left.messageId));
-    const link = [...msgs.querySelectorAll('.ai[data-id]')].find((node) => node.dataset.id === String(left.messageId))?.querySelector('.open');
+    const link = [...msgs.querySelectorAll('.ai[data-id]')].find((node) => node.dataset.id === String(left.messageId))?.querySelector('button.open');
     (line ?? link ?? document.getElementById('menubtn'))?.focus({ preventScroll: true });
     if (line !== undefined && !hadLine) {
       line.animate?.(reduced() ? [{ opacity: 0 }, { opacity: 1 }] : [{ opacity: 0, transform: 'translateY(6px)' }, { opacity: 1, transform: 'none' }], { duration: reduced() ? 120 : 220, delay: reduced() ? 0 : 80, easing: CURVE, fill: 'backwards' });
@@ -331,6 +331,9 @@ export function threadViews({ root, msgs, stage, composer, store, avatar, ctx, b
       const row = state.rows.find((item) => String(item.id) === bubble.dataset.id);
       const thread = row === undefined ? undefined : of(row);
       const count = thread === undefined ? 0 : (thread.messages ?? 0);
+      // The line stands in place of an offer to start the thread.
+      const offer = bubble.querySelector('button.quiet');
+      if (offer !== null) offer.hidden = count > 0;
       if (count === 0) continue;
       const words = `${count} ${count === 1 ? 'message' : 'messages'}`;
       const label = `Thread, ${words}${thread.unread ? ', new reply' : ''}`;

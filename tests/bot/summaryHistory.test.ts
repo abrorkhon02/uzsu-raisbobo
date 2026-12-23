@@ -44,6 +44,8 @@ interface Row {
   pageId?: string;
   summary?: true;
   firstPart?: string;
+  whole?: string;
+  thread?: string;
   closed?: true;
   unproven?: true;
 }
@@ -94,7 +96,7 @@ async function shown(h: Harness, n: number, over: Partial<AnswerPage> = {}, rowT
 const plain = { kind: undefined, sourceChatIds: undefined, markdown: 'The ladder is in the cellar.\n\nBehind the door.' };
 
 describe('a chat summary in the web history', () => {
-  it('shows the first part of its page beside its neutral line, and an ordinary answer with a page as before', async () => {
+  it('shows the first part of its page beside its neutral line, and an ordinary answer with its whole page', async () => {
     const { h, answers } = await world();
     const summary = await shown(h, 1, { markdown: `${BODY}\n\n${Array.from({ length: 40 }, (_, i) => `- Point ${i} of the hall`).join('\n')}` });
     const ordinary = await shown(h, 2, plain, 'The ladder is in the cellar.');
@@ -104,13 +106,27 @@ describe('a chat summary in the web history', () => {
     expect(first).toMatchObject({ ...summary, summary: true });
     expect(first!.firstPart).toMatch(/^Summary of DE InfoCom:\n\nBek paints the \*\*zebraladder\*\* on Friday\.\n\n- Point 0 of the hall\n/);
     expect(first!.firstPart).not.toContain('Point 39');
-    expect(second).toEqual(ordinary);
+    expect(first!.whole).toContain('Point 39');
+    expect(second).toEqual({ ...ordinary, whole: plain.markdown });
+  });
+
+  it('of 1,200 characters stands whole, and one more leaves its first part and the way into a thread', async () => {
+    const { h, answers } = await world();
+    await shown(h, 1, { markdown: `Summary of Harbour:\n\n${'x'.repeat(1180)}` });
+    await shown(h, 2, { markdown: `Summary of Harbour:\n\n${'y'.repeat(1181)}` });
+
+    const [short, long] = await answers();
+
+    expect([short!.whole, short!.thread]).toEqual([`Summary of Harbour:\n\n${'x'.repeat(1180)}`, undefined]);
+    expect([long!.whole, long!.thread, long!.markdown]).toEqual([undefined, 'button', LINE]);
+    expect(long!.firstPart!.length).toBeLessThan(700);
+    expect((await h.rawStore.getChatMessage(AMINA, null, short!.id))!.text).toBe(LINE);
   });
 
   it('closes when the role that allowed it is lost between two reads', async () => {
     const { h, roleIn, answers } = await world();
     const row = await shown(h, 1);
-    expect(await answers()).toEqual([{ ...row, summary: true, firstPart: BODY }]);
+    expect(await answers()).toEqual([{ ...row, summary: true, firstPart: BODY, whole: BODY }]);
 
     await roleIn(null);
 
@@ -122,7 +138,7 @@ describe('a chat summary in the web history', () => {
     await roleIn('operations');
     h.tg.setStatus(DE_INFOCOM, AMINA, 'member');
     const row = await shown(h, 1);
-    expect(await answers()).toEqual([{ ...row, summary: true, firstPart: BODY }]);
+    expect(await answers()).toEqual([{ ...row, summary: true, firstPart: BODY, whole: BODY }]);
 
     h.tg.setStatus(DE_INFOCOM, AMINA, 'left');
 
@@ -132,7 +148,7 @@ describe('a chat summary in the web history', () => {
   it('is shown on the last instant of its 30 days and closed one millisecond later', async () => {
     const { h, answers } = await world();
     const row = await shown(h, 1, { createdAt: new Date(h.now.value.getTime() - 30 * DAY) });
-    expect(await answers()).toEqual([{ ...row, summary: true, firstPart: BODY }]);
+    expect(await answers()).toEqual([{ ...row, summary: true, firstPart: BODY, whole: BODY }]);
 
     h.now.value = new Date(h.now.value.getTime() + 1);
 
@@ -157,23 +173,23 @@ describe('a chat summary in the web history', () => {
     const ordinary = await shown(h, 2, plain, 'The ladder is in the cellar.');
     vi.spyOn(h.app.answerDeps.store, 'listStructureRoles').mockRejectedValue(new Error('database down'));
 
-    expect(await answers()).toEqual([{ ...summary, summary: true, unproven: true }, ordinary]);
+    expect(await answers()).toEqual([{ ...summary, summary: true, unproven: true }, { ...ordinary, whole: plain.markdown }]);
   });
 
-  it('is neither open nor closed while the summary pages cannot be read, and the rest of the history loads', async () => {
+  it('is neither open nor closed while the pages cannot be read, and the rest of the history loads', async () => {
     const { h, answers } = await world();
     const summary = await shown(h, 1);
     const ordinary = await shown(h, 2, plain, 'The ladder is in the cellar.');
-    vi.spyOn(h.app.answerDeps.store, 'listSummaryPages').mockRejectedValue(new Error('database down'));
+    vi.spyOn(h.app.answerDeps.store, 'listAnswerPages').mockRejectedValue(new Error('database down'));
 
-    expect(await answers()).toEqual([{ ...summary, summary: true, unproven: true }, ordinary]);
+    expect(await answers()).toEqual([{ ...summary, summary: true, unproven: true }, { ...ordinary, unproven: true }]);
   });
 
   it('asked in a group closes when its asker leaves that group', async () => {
     const { h, answers } = await world();
     h.tg.setStatus(DE_OPS, AMINA, 'member');
     const row = await shown(h, 1, { chatId: DE_OPS });
-    expect(await answers()).toEqual([{ ...row, summary: true, firstPart: BODY }]);
+    expect(await answers()).toEqual([{ ...row, summary: true, firstPart: BODY, whole: BODY }]);
 
     h.tg.setStatus(DE_OPS, AMINA, 'left');
 
@@ -263,7 +279,7 @@ describe('an open chat that holds a summary', () => {
     const { h, roleIn, answers } = await world();
     const row = await shown(h, 1);
     const from = { at: row.at, id: 0 };
-    expect(await answers({ from })).toEqual([{ ...row, summary: true, firstPart: BODY }]);
+    expect(await answers({ from })).toEqual([{ ...row, summary: true, firstPart: BODY, whole: BODY }]);
 
     await roleIn(null);
 

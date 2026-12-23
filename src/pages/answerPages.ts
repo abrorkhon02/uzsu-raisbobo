@@ -32,7 +32,7 @@ const LIST_ITEM = /^\s*(?:[-*+]|\d{1,3}[.)])\s+\S/;
 const TABLE_RULE = /^\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)*\|?\s*$/;
 
 /** Whether a Markdown text holds a table: a row of cells followed by its separator line. */
-function hasTable(markdown: string): boolean {
+export function hasTable(markdown: string): boolean {
   const lines = markdown.split('\n');
   return lines.some((line, index) => {
     const next = lines[index + 1];
@@ -40,8 +40,10 @@ function hasTable(markdown: string): boolean {
   });
 }
 
+export const isListItem = (line: string): boolean => LIST_ITEM.test(line);
+
 function listItems(markdown: string): number {
-  return markdown.split('\n').filter((line) => LIST_ITEM.test(line)).length;
+  return markdown.split('\n').filter(isListItem).length;
 }
 
 /**

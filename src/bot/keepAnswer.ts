@@ -5,6 +5,7 @@ import { errorSummary, type Logger } from '../logger';
 import type { AnswerRow, ChatMemory } from '../memory/chatMemory';
 import type { PageButton } from '../format/deliver';
 import { needsPage, newPageId } from '../pages/answerPages';
+import { isLong } from '../pages/wholeAnswers';
 import type { AnswerRank, PageOrigin, Store, StoredSource } from '../store/types';
 import { firstPart } from '../summaries/summaryPage';
 import { truncate } from '../text';
@@ -135,10 +136,12 @@ export async function keepAnswer(deps: KeepDeps, input: KeepInput): Promise<Kept
   };
 }
 
-async function storePage(deps: KeepDeps, page: KeepPage, { tier, rank, summary, originChatId }: KeepInput): Promise<KeptPage | null> {
+async function storePage(deps: KeepDeps, page: KeepPage, { tier, rank, summary, originChatId, markdownRows }: KeepInput): Promise<KeptPage | null> {
   const full = parseAnswer(filterMarkdownLinks(page.markdown, page.links), tier, Infinity);
-  if (summary === undefined ? !needsPage(full.summary, full.details) : summary.sourceChatIds.length === 0) return null;
   const markdown = wholeText(full);
+  // The main chat of the Mini App shows the first part of a long answer, so the rest needs a page there sooner than in Telegram.
+  const cutInApp = markdownRows === true && page.conversationId === undefined && full.details !== null && isLong(markdown);
+  if (summary === undefined ? !needsPage(full.summary, full.details) && !cutInApp : summary.sourceChatIds.length === 0) return null;
   const origin: PageOrigin =
     summary !== undefined ? { kind: 'summary', sourceChatIds: summary.sourceChatIds } : page.sourceChatIds === undefined || page.sourceChatIds.length === 0 ? {} : { sourceChatIds: page.sourceChatIds };
   const id = newPageId();

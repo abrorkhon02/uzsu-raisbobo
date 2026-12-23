@@ -173,6 +173,7 @@ interface Stored {
   at: string;
   markdown: string;
   pageId?: string;
+  thread?: string;
   sources?: Array<{ title: string; url: string; ours?: boolean }>;
   marks?: Array<{ at: number; n: number }>;
 }
@@ -361,7 +362,7 @@ describe('the sheet of a narrow screen', () => {
   });
 
   it('is closed by Telegram Back before the thread it is over', async () => {
-    const page = await chat([answer(2, 'Hall B is booked.', { pageId: PAGE })]);
+    const page = await chat([answer(2, 'Hall B is booked.', { pageId: PAGE, thread: 'button' })]);
     await page.click(page.find('.open', bubble(page)));
     await later();
     const block = () => page.find('.ans');
@@ -494,7 +495,7 @@ describe('a number in the text', () => {
   });
 
   it('opens its source in the answer a thread follows', async () => {
-    const page = await chat([answer(2, 'Hall B is booked.', { pageId: PAGE })]);
+    const page = await chat([answer(2, 'Hall B is booked.', { pageId: PAGE, thread: 'button' })]);
     await page.click(page.find('.open', bubble(page)));
     await later();
 
@@ -504,7 +505,7 @@ describe('a number in the text', () => {
   });
 
   it('opens its source in a message of a thread', async () => {
-    const page = await chat([answer(2, 'Hall B is booked.', { pageId: PAGE })], [answer(22, TEXT, { sources: [BUDGET, GUIDE], marks: MARKS })]);
+    const page = await chat([answer(2, 'Hall B is booked.', { pageId: PAGE, thread: 'button' })], [answer(22, TEXT, { sources: [BUDGET, GUIDE], marks: MARKS })]);
     await page.click(page.find('.open', bubble(page)));
     await later();
 

@@ -12,10 +12,10 @@ import { bubbleFiles, fileRecord, goesAlong, HEIC, paintProgress, refusalLine, r
 import { longTexts } from './fold.js?v=5fe9abe2e44e';
 import { attachMenu, trayDrawing } from './attach.js?v=7c655e803d25';
 import { chatCalls, conversationStore } from './conversations.js?v=e0fbbce25467';
-import { threadViews } from './thread.js?v=08c3d4447464';
+import { threadViews } from './thread.js?v=541793704cc9';
 import { announcer, backSteps, pageHold } from './layers.js?v=0c31afa6e647';
 import { DELETE_FAILED, navigation } from './menu.js?v=978cf5cc42f7';
-import { asksElsewhere, byAge, mergeRows, placeUnsent, printed, watchChanges } from './sync.js?v=937fe877e192';
+import { asksElsewhere, byAge, mergeRows, placeUnsent, printed, watchChanges } from './sync.js?v=dc67ba7b0b3b';
 import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=a2c23c4922a9';
 
 export { DRAFT_KEY, FOLLOWUP_KEY, FROM_CHAT_KEY, MAX_QUOTE_CHARS, STARTED_KEY, markFromChat, takeFollowUp } from './handoff.js?v=3566f8853dde';
@@ -116,8 +116,9 @@ function rowFrom(value) {
       delete row.pageId;
     }
   }
-  // In a thread an answer comes with the text of its whole page beside the first part.
+  // An answer shown whole comes with the text of its page beside the first part.
   if (value.role === 'rais' && row.closed !== true && typeof value.whole === 'string') Object.assign(row, { markdown: value.whole, whole: true });
+  if (value.role === 'rais' && row.closed !== true && (value.thread === 'button' || value.thread === 'offer')) row.thread = value.thread;
   // Whether its page opens could not be told just now: what the page shows of it already stays.
   if (value.role === 'rais' && value.unproven === true) row.unproven = true;
   if (value.role === 'user') {
@@ -1393,8 +1394,9 @@ function answerBubble(row, state, withRow, options) {
   });
   const wide = blocks.some((node) => node.tag === 'div' && node.attrs?.class === 'tbl');
   const children = blocks.map((node) => (node.tag === 'div' && node.attrs?.class === 'tbl' ? { ...node, attrs: { ...node.attrs, role: 'region', 'aria-label': 'Table, scrolls sideways' } } : node));
-  // Nothing in a thread leads into another one.
-  if (row.pageId !== undefined && options?.thread !== true) children.push(el('a', { class: 'open', href: `/a/${row.pageId}` }, 'Open full answer', icon('chevron', 16, '2.25')));
+  if (row.thread !== undefined) {
+    children.push(el('button', { class: row.thread === 'offer' ? 'open quiet' : 'open', type: 'button', 'data-action': 'thread-start', 'data-id': String(row.id) }, 'Continue in a thread', icon('chevron', 16, '2.25')));
+  }
   const line = sourceRow(lineSources(row, taken));
   if (line !== null) children.push(line);
   // A closed summary has no actions, so it is neither selected nor given an empty toolbar.
@@ -3513,12 +3515,7 @@ function boot() {
     const anchor = origin.closest('a[href], a[data-url]');
     if (anchor instanceof globalThis.HTMLAnchorElement) {
       event.preventDefault();
-      const href = anchor.getAttribute('href') ?? '';
-      if (href.startsWith('/a/')) {
-        const id = anchor.closest('.ai')?.dataset.id;
-        const row = chat.state.rows.find((item) => String(item.id) === id);
-        if (row !== undefined) void followIn(threads.openAnswer(row), event.detail === 0);
-      } else void openLink(webApp, linkOf(event));
+      void openLink(webApp, linkOf(event));
       return;
     }
     if (origin.closest('.pick, .acts, .moremenu, .popmenu') !== null && origin.closest('button') === null) return;

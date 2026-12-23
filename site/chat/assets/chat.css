@@ -126,8 +126,10 @@ html[data-scheme="dark"] .ui{--bg:#121212;--ground:#000000;--text:#ededed;--surf
 .tbl th,.tbl td{padding:10px 14px;text-align:left;white-space:nowrap;overflow-wrap:normal;border-top:1px solid var(--tline)}
 .tbl thead th{border-top:0;background:color-mix(in srgb,var(--text) 6%,var(--surface));font-weight:600}
 .tbl tbody th{font-weight:500}
-.ai a.open{position:relative;display:inline-flex;align-items:center;gap:2px;margin-top:var(--s3);color:var(--ink);font:600 15px/22px var(--sans);text-decoration:none}
-.ai a.open::after{content:"";position:absolute;inset:-11px -8px}
+.ai>button.open{position:relative;display:inline-flex;align-items:center;gap:2px;margin-top:var(--s3);padding:0;border:0;background:none;color:var(--ink);font:600 15px/22px var(--sans);text-align:left;cursor:pointer}
+.ai>button.open[hidden]{display:none}
+.ai>button.open.quiet{color:var(--muted);font-weight:500}
+.ai>button.open::after{content:"";position:absolute;inset:-11px -8px}
 
 /* A number behind a sentence: its digit is drawn, never text. Links stand above the area around it. */
 .cite{position:relative;margin-left:4px;padding:2.5px 7px;border-radius:9px;background:color-mix(in srgb,var(--text) 9%,transparent);color:var(--muted);font:600 11px/1 var(--sans);font-variant-numeric:tabular-nums;vertical-align:1px;white-space:nowrap;cursor:pointer}
@@ -149,8 +151,8 @@ html[data-scheme="dark"] .ui{--bg:#121212;--ground:#000000;--text:#ededed;--surf
 @keyframes rvIn{from{opacity:0;transform:translateY(5px)}to{opacity:1;transform:translateY(0)}}
 /* Reduced motion: one short cross-fade of the whole answer, no per-word motion */
 .ai.rev{animation:msgFade .15s ease-out both}
-.ai a.open{transition:transform .12s ease-out}
-.ai a.open:active{transform:scale(.97)}
+.ai>button.open{transition:transform .12s ease-out}
+.ai>button.open:active{transform:scale(.97)}
 
 /* Actions: the newest answer always carries a row in flow: Copy, React, Reply, More */
 .acts{position:relative;display:flex;align-items:center;gap:2px;align-self:flex-start}
@@ -665,7 +667,7 @@ html[data-scheme="dark"] .drawer{--hover:color-mix(in srgb,var(--text) 11%,var(-
   .icw.swap svg:first-child,.icw.swapback svg:last-child{animation:icOut .1s linear both}
   .icw.swap svg:last-child,.icw.swapback svg:first-child{animation:icIn .1s linear both}
   .hdr .who.chattl:active{transform:none}
-  .ib:active,.ab:active,.qp:active,.sug:active,.act:active,.primary:active,.qblock:active,.sh-x:active,.moremenu button:active,.ai a.open:active,.gr:not(.sk):active{transform:none}
+  .ib:active,.ab:active,.qp:active,.sug:active,.act:active,.primary:active,.qblock:active,.sh-x:active,.moremenu button:active,.ai>button.open:active,.gr:not(.sk):active{transform:none}
 }
 
 /* The thread view: a compact header with the way back over the title, in the chat's own list and composer. */
