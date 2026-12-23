@@ -110,7 +110,9 @@ beforeEach(() => {
   vi.stubGlobal('removeEventListener', () => {});
 });
 
-afterEach(() => {
+afterEach(async () => {
+  // A check under way ends while its page still has a `window`.
+  await flush();
   vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();

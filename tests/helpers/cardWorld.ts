@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, vi } from 'vitest';
-import { fire, type FakeElement } from './fakeDom';
+import { fire, type FakeElement, type FakeText } from './fakeDom';
 import { flush, openPage, type Reply } from './miniApp';
 
 // The real chat page over a server that holds cards waiting for a yes. The clock is faked, so checks, the settle of an
@@ -173,7 +173,7 @@ export async function open(server: World) {
       return rest;
     });
   /** The text of the card as a reader gets it, without what is taken out of the page. */
-  const text = (node: FakeElement): string => (node.hasAttribute('hidden') ? '' : node.childNodes.map((child) => (child.nodeType === 3 ? child.textContent : text(child as FakeElement))).join(''));
+  const text = (node: FakeElement): string => (node.hasAttribute('hidden') ? '' : node.childNodes.map((child) => (child.nodeType === 3 ? (child as FakeText).data : text(child as FakeElement))).join(''));
 
   return { ...page, msgs, said, decks, kard, slides, shown, title, counter, button, tap, press, calls, text: (index = 0) => text(kard(index)) };
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { card, cardsNamed, checked, fakeClock, ok, open, settled, world, type CardPage, type Result, type World } from '../helpers/cardWorld';
+import { card, cardsNamed, checked, fakeClock, ok, open, settled, world, type CardPage, type Result } from '../helpers/cardWorld';
 import type { Reply } from '../helpers/miniApp';
 
 fakeClock();
@@ -69,7 +69,7 @@ describe('what a press of a card can answer', () => {
     ['a busy server', (): Reply => ({ status: 503, body: { state: 'busy' } })],
   ])('offers Try again after %s', async (_name, confirm) => {
     const server = world(cardsNamed('OPS-1'));
-    server.confirm = confirm as World['confirm'];
+    server.confirm = confirm;
     const page = await open(server);
 
     await page.tap('Do it');
