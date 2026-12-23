@@ -147,8 +147,9 @@ person gets no tier.
   effort `low` with the member `maxAnswerTokens`, the member daily request
   cap and the member monthly pool, at most 2 tool rounds (plus one free round when a
   file is opened, and the last call without tools, up to 5 model calls, or 6 when a refused Linear write also gets its
-  free round) and 3 tool calls per round. Web search is not
-  offered to an officer.
+  free round) and 3 tool calls per round. When no Linear card was posted yet, a Linear write asked for after the
+  last round still runs, once per turn, which is one more model call: looking up the team and the tasks can take both
+  rounds. Web search is not offered to an officer.
 - Tools: the member knowledge, memory, reminder, Google file, code question (when configured) and meeting tools
   (not `whats_new`), plus the Linear read tools, the Linear write tools and
   the status round tools only when the person's register entry carries a
@@ -1940,8 +1941,8 @@ than the asker. A priority the issue already has is left off the card.
 
 `create_issue`, `set_due_date`, `update_issue` and the steps of `linear_batch` set no due date before today, a Berlin
 day (`dueDateFor` in `src/tools/dueDates.ts`). A past day becomes the same day of the next year when that one is still
-to come and nearer to today, so "15 January" said in December is the next one whatever year the model wrote; the card
-shows the year and the result tells the model in `due_dates`. Any other past day is refused with a tool error: "1 Dec
+to come and nearer to today, so "15 January" said in December is the next one whatever year the model wrote. The card
+shows it like any date, with the year when it is not the current one, and the result tells the model in `due_dates`. Any other past day is refused with a tool error: "1 Dec
 2026 is in the past; today is 23 Dec 2026. Ask the person for another date." No card is posted then, and a
 `linear_batch` call is refused whole, with the number of each such step.
 

@@ -173,6 +173,27 @@ describe('officer Linear changes', () => {
     expect(await h.actionLog()).toEqual([{ telegramUserId: OFFICER.id, kind: 'set_due_date', linearIdentifier: 'OPS-12', outcome: 'done' }]);
   });
 
+  const LOOKUPS = [{ name: 'list_teams', input: {} }, { name: 'list_issues', input: {} }];
+  const TASK = { name: 'create_issue', input: { team: 'OPS', title: 'Print the volunteer list' } };
+
+  it('posts the card of a change asked for after both lookup rounds', async () => {
+    const { h } = await officerHarness();
+    await ask(h, ...LOOKUPS, TASK);
+    expect(h.model.toolResults(3)[0]!.is_error).toBeUndefined();
+    expect(h.tg.cardsIn(GROUP_ID)).toHaveLength(1);
+  });
+
+  it('runs no other lookup after both rounds, and no second change after the late one', async () => {
+    const { h } = await officerHarness();
+    await ask(h, ...LOOKUPS, { name: 'list_people', input: {} });
+    expect(h.model.toolResults(3)[0]).toMatchObject({ is_error: true });
+
+    const second = await officerHarness();
+    await ask(second.h, ...LOOKUPS, { name: 'create_issue', input: { team: 'IT', title: 'Print the volunteer list' } }, TASK);
+    expect(second.h.model.toolResults(4)[0]).toMatchObject({ is_error: true });
+    expect(second.h.tg.cardsIn(GROUP_ID)).toEqual([]);
+  });
+
   it('refuses a change of another team issue at proposal, with no card', async () => {
     const { h, linear } = await officerHarness();
     await ask(h, { name: 'set_due_date', input: { identifier: 'IT-7', due_date: '2026-11-30' } });

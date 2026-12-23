@@ -43,7 +43,7 @@ export const WEB_SEARCH_MAX_USES = 5;
 /**
  * Tool rounds of one member answer: at most four answering model calls per counted request, besides the context brief: one
  * that asks for each round, one that asks past the limit, and the last call that must answer. The free rounds (one refused Linear
- * write, one opened file) and one answer sent back to be checked come on top, as before.
+ * write, one opened file, an officer's Linear write after the last round) and one answer sent back to be checked come on top, as before.
  */
 export const MAX_MEMBER_TOOL_ROUNDS = 2;
 /** Tool calls dispatched per round of a member answer; further calls of the same response get a limit notice. */
@@ -678,6 +678,7 @@ export class Assistant {
     let failedTools = 0;
     let freeGuardRoundUsed = false;
     let freeOpenRoundUsed = false;
+    let lateWriteUsed = false;
     // Set when the model asks for tools past the round limit: it gets one more call, in which no tool can run, to answer from
     // what it has. A web search that pauses there gets no such call, and the turn ends with the fixed line.
     let lastCall = false;
@@ -808,8 +809,16 @@ export class Assistant {
             // A member's round that opens a file is not counted, once per turn; past the last round it is let through to try.
             const mayOpen = !freeRound && !freeOpenRoundUsed && turn.context.tier === 'member' && calls.slice(0, turn.maxCallsPerRound).some((call) => call.name === 'open_chat_file');
             const pastLast = rounds >= turn.maxRounds;
+            // An officer's first Linear write still runs after the last round, once per turn: looking up the team and the tasks takes both rounds, and the card is what was asked for.
+            const lateWrite =
+              pastLast &&
+              !freeRound &&
+              !lateWriteUsed &&
+              turn.context.tier === 'member' &&
+              turn.context.turn?.cards?.linearPosted !== true &&
+              calls.slice(0, turn.maxCallsPerRound).some((call) => LINEAR_WRITE_TOOLS.has(call.name));
             if (freeRound) freeGuardRoundUsed = true;
-            else if (pastLast && !mayOpen) {
+            else if (pastLast && !mayOpen && !lateWrite) {
               lastCall = true;
               failedTools += calls.length;
               logger.info({ event: 'last_call', rounds }, 'round limit reached, answering without tools');
@@ -819,6 +828,7 @@ export class Assistant {
               );
               continue;
             } else rounds += 1;
+            if (lateWrite) lateWriteUsed = true;
             const guardRefusalCounts = turn.context.turn?.cards?.linearPosted === true;
             const held = turn.files.length;
             const results = await this.runTools(calls, turn, sources, citations, lookups, searchedInTurn, refusedLinear, turnUrls, changed);
