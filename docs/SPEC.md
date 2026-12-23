@@ -1506,6 +1506,12 @@ summary pages), `src/summaries/chatSummaries.ts` (target, roles, material) and
 which goes to the model in a `request` block after the material, whatever language the
 chat is in.
 
+- When a summary ends the turn: only when it is all that was asked. Once another lookup of the turn gave a result (a
+  read tool or a web search, in an earlier round or in the same response), nothing of the chat is read or summarised.
+  The call then returns one fixed notice, and the model answers from what the other tools found and says in one line that a
+  summary can be asked for on its own. The notice is decided before the call's input is read, so it is the same words for an
+  allowed, a forbidden and an unknown chat. Lookups that failed, searches of stored messages or of the web that found nothing, `load_tools` and tools that change something do not count.
+  A summary called beside lookups runs after them. The rule is the same in every tier.
 - Naming a chat: the group key from the register, its branch and team words (for example
   `DE InfoCom`, or `UK IT`), or its stored chat title. Each step matches across all
   configured groups and then keeps only the groups the asker may summarise; a refused
@@ -1766,6 +1772,12 @@ anything runs; invalid input returns an `is_error` tool result, never a throw
 into the loop. Tool results are JSON with only the fields listed here. Their date fields (`date`, `due`,
 `due_date`, `target_date`, `asked_at`, `answered_at`) and the due date of a compact issue row read as people
 write them, "25 Dec 2026", "25 Dec 2026, 18:00" or, for a full timestamp, the card form; tool inputs keep ISO.
+
+A failed tool is an error result the model reads, and the turn goes on. When Linear rejects a request (HTTP 4xx other than
+401, 403, 408 and 429) the result says to change or leave out the filters, or to answer from the other results; when Linear is
+out of reach, refuses the key or limits the rate, it says to try again later. The log line `tool_failed` holds the error's class and code, the tool's name and, as
+`reason`, the GraphQL `extensions.code` of a refused answer when that is one word of at most 40 letters, digits and `_`;
+never the message or the arguments.
 
 ### Tool groups: what a request carries
 

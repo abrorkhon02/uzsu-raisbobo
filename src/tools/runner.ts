@@ -100,6 +100,8 @@ import { ERROR_NOTICE, NOT_PUBLIC_NOTICE, REFUSED_NOTICE, readPublicGoogleFile, 
 export interface ToolOutcome {
   content: string;
   isError: boolean;
+  /** A search of stored messages that found none. */
+  empty?: true;
   /**
    * Addresses in the result that Rais built or the API returned as structured fields (an issue's url, a page's url, a
    * Meet link): the turn's answer may link them. Each tool opts in by naming its fields; never taken from text a person wrote.
@@ -584,6 +586,9 @@ const readableDates = (key: string, value: unknown): unknown => (typeof value ==
 const ok = (value: unknown, links?: readonly string[]): ToolOutcome => ({ content: JSON.stringify(value, readableDates), isError: false, ...(links === undefined || links.length === 0 ? {} : { links }) });
 const fail = (message: string): ToolOutcome => ({ content: JSON.stringify({ error: message }), isError: true });
 
+/** Said when Linear answers a request with a 4xx: trying the same again would not help. */
+const LINEAR_REJECTED = 'Linear rejected this request. Change or leave out the filters, or answer from the other results.';
+
 /** Pages given with the question itself, before any search. */
 const MAX_COVERING_PAGES = 2;
 
@@ -792,12 +797,15 @@ export class ToolRunner {
         const specific = workspaceProblem(error);
         if (specific !== null) return fail(specific);
       }
-      logError(this.options.logger, error, 'tool_failed');
+      const reason = error instanceof LinearError ? error.reason : undefined;
+      logError(this.options.logger, error, 'tool_failed', { tool: name, ...(reason === undefined ? {} : { reason }) });
       if (name === 'poll_results' || name === 'poll_non_voters' || POLL_WRITE_TOOLS.has(name)) return fail(POLL_STORE_FAILED);
       if (REMINDER_TOOL_NAMES.has(name)) return fail(REMINDER_STORE_FAILED);
       if (name === 'propose_idea') return fail(IDEA_STORE_FAILED);
       if (name === 'open_my_details' || name === 'list_missing_details') return fail(DETAILS_STORE_FAILED);
       if (CALENDAR_TOOL_NAMES.has(name)) return fail(error instanceof MeetingError || error instanceof GoogleError ? MEETING_GOOGLE_FAILED : MEETING_STORE_FAILED);
+      // 401, 403 and 429 have codes of their own; 408 is a timeout.
+      if (error instanceof LinearError && /^HTTP_4(?!08)\d\d$/.test(error.code)) return fail(LINEAR_REJECTED);
       return fail('The tool failed, probably because Linear could not be reached. Tell the person to try again later.');
     }
   }
@@ -1354,7 +1362,7 @@ export class ToolRunner {
     try {
       switch (name) {
         case 'search_chat_memory':
-          return ok(await this.searchMemory(memory, asker, input as ToolInput<'search_chat_memory'>, context));
+          return await this.searchMemory(memory, asker, input as ToolInput<'search_chat_memory'>, context);
         case 'open_chat_file':
           return await this.openChatFile(input as ToolInput<'open_chat_file'>, context);
         case 'forget_message':
@@ -1372,7 +1380,7 @@ export class ToolRunner {
     }
   }
 
-  private async searchMemory(memory: ChatMemory, asker: MemoryAsker, input: ToolInput<'search_chat_memory'>, context: ToolContext) {
+  private async searchMemory(memory: ChatMemory, asker: MemoryAsker, input: ToolInput<'search_chat_memory'>, context: ToolContext): Promise<ToolOutcome> {
     // The question being answered, and the other messages of its album, are stored too and would only echo themselves.
     const current = context.turn;
     const own = new Set(current === undefined ? [] : [current.messageId, ...(current.siblingIds ?? [])].map((id) => `${context.chat.id}:${id}`));
@@ -1387,7 +1395,7 @@ export class ToolRunner {
     });
     noteRecalledMeetLinks(context.turn, context.chat.id, found);
     context.turn?.chatFiles?.found(found.map((message) => message.ref));
-    return { notice: RECALL_NOTICE, messages: found.map(recalledFields) };
+    return { ...ok({ notice: RECALL_NOTICE, messages: found.map(recalledFields) }), ...(found.length === 0 ? { empty: true } : {}) };
   }
 
   /** Opens a file of this private chat or of a message a search of this turn returned. A refusal is the whole reply, so the model never words around it. */

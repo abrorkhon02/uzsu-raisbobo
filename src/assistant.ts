@@ -29,11 +29,11 @@ import { CHECK_FIRST, claimsUnchecked } from './model/unchecked';
 import { maxRequestCostMicroUsd, type SpendLedger } from './model/spend';
 import { containsEmail } from './notion/write';
 import type { AnswerRank, ConversationSummary, MemberRequestOutcome, SpendPool, Store } from './store/types';
-import { canSummariseGroup, collectSummaryMaterial, fitSummary, loadSummaryRoles, redact, resolveSummaryTarget, SUMMARY_ASK_THERE, SUMMARY_ASK_THERE_AFTER, SUMMARY_DENIED, SUMMARY_OWN_CHAT, SUMMARY_WRONG_DAYS, SUMMARY_UNREACHABLE, summaryNoMessages, summaryRange, summaryRefusal, type SummaryMaterial, type SummaryRange, type TargetResolution } from './summaries/chatSummaries';
+import { canSummariseGroup, collectSummaryMaterial, fitSummary, loadSummaryRoles, redact, resolveSummaryTarget, SUMMARY_ASK_THERE, SUMMARY_ASK_THERE_AFTER, SUMMARY_DENIED, SUMMARY_NOT_ALONE, SUMMARY_OWN_CHAT, SUMMARY_WRONG_DAYS, SUMMARY_UNREACHABLE, summaryNoMessages, summaryRange, summaryRefusal, type SummaryMaterial, type SummaryRange, type TargetResolution } from './summaries/chatSummaries';
 import { summaryDays, summaryExtent, summaryHeader, summaryPeriod, withoutOwnHeading, type SummaryAbout } from './summaries/summaryPage';
 import { summaryPlacement } from './summaries/scope';
 import type { Pick } from './text';
-import { CALENDAR_TOOL_NAMES, FOLLOW_UP_TOOLS, inputSchemas, isToolName, LINEAR_WRITE_TOOLS, mailTools, TOOLS } from './tools/definitions';
+import { CALENDAR_TOOL_NAMES, FOLLOW_UP_TOOLS, inputSchemas, isToolName, LINEAR_WRITE_TOOLS, LOOKUP_TOOLS, mailTools, TOOLS } from './tools/definitions';
 import { CARD_GROUPS, groupedTools, groupsNamedIn, LOAD_TOOLS, loadedContent, TurnGroups, type GroupRules } from './tools/groups';
 import { closePings, noteMeetLinks, noteRecalledMeetLinks, type ExecToolContext, type FileTurn, type MemberToolContext, type ToolContext, type ToolOutcome, type ToolRunner, type TurnFacts } from './tools/runner';
 
@@ -610,7 +610,7 @@ export class Assistant {
     ]);
     // Undefined outside a private conversation, and once the API refused the request it was in.
     let history = built;
-    const historyCalls = { count: 0 };
+    const lookups: Lookups = { historyCalls: 0, gaveResult: false, summaryHeld: false };
     const pages = await this.pagesFor(turn);
     const citations = new Citations();
     const groups = new TurnGroups(turn.tools, turn.groupRules, (name) => this.options.tools.whyNotOffered(name, turn.context));
@@ -772,6 +772,7 @@ export class Assistant {
 
       if (response.content.some(isSearchBlock)) {
         searchedInTurn = true;
+        if (response.content.some((block) => block.type === 'web_search_tool_result' && Array.isArray(block.content) && block.content.length > 0)) lookups.gaveResult = true;
         // Search results are untrusted: earlier grants are dropped and no more are given in this turn, and no invite either.
         closePings(turn.context.turn?.pings);
         if (turn.context.turn) turn.context.turn.inviteEligible = false;
@@ -820,7 +821,7 @@ export class Assistant {
             } else rounds += 1;
             const guardRefusalCounts = turn.context.turn?.cards?.linearPosted === true;
             const held = turn.files.length;
-            const results = await this.runTools(calls, turn, sources, citations, historyCalls, searchedInTurn, refusedLinear, turnUrls, changed);
+            const results = await this.runTools(calls, turn, sources, citations, lookups, searchedInTurn, refusedLinear, turnUrls, changed);
             if (calls.length > 0) lookedUp = true;
             if (results === null) return lost();
             if (!Array.isArray(results)) {
@@ -851,11 +852,12 @@ export class Assistant {
       reaction = turn.reactions === true ? marked.reaction : undefined;
       // A posted confirmation card is the whole answer: its own text says what will happen and its done line follows the press.
       // A short one-paragraph note beside it only restates the card and is withheld; text is sent when a tool failed,
-      // the model asks the person something, or the answer carries more than the card (several paragraphs or a long text).
+      // a summary was held back, the model asks the person something, or the answer carries more than the card (several
+      // paragraphs or a long text).
       const cardsPosted = turn.context.turn?.cards?.posted ?? 0;
       if (cardsPosted > 0) {
         const { notDone, rest } = splitNotDone(text);
-        if (rest.length === 0 || restatesCard(rest, failedTools)) {
+        if (rest.length === 0 || (!lookups.summaryHeld && restatesCard(rest, failedTools))) {
           logger.info({ event: 'answer_withheld', cards: cardsPosted, not_done: notDone.length > 0 }, 'the text beside a posted card is withheld');
           return { ...finish(notDone), withheld: true };
         }
@@ -983,19 +985,24 @@ export class Assistant {
    * starts (bad input, unknown repository) is an ordinary error result, and
    * the rest of the response then runs in order. The round's call cap is
    * applied first: an ask_code past it is not run and gets the limit notice.
+   * A summarize_chat call runs after the lookups of its response: once any
+   * lookup of the turn gave a result, no summary is made and the call gets
+   * one fixed notice, decided before its input is read, so that it tells
+   * nothing about the chat it names.
    */
   private async runTools(
     calls: Anthropic.ToolUseBlock[],
     turn: Turn,
     sources: SourceCollector,
     citations: Citations,
-    historyCalls: { count: number },
+    lookups: Lookups,
     searched: boolean,
     refusedLinear: ReadonlySet<number>,
     turnUrls: Set<string>,
     changed: string[],
   ): Promise<Anthropic.ToolResultBlockParam[] | Ending | null> {
-    const results: Anthropic.ToolResultBlockParam[] = [];
+    // Kept by the position of the call, whatever the order the calls run in.
+    const results = new Array<Anthropic.ToolResultBlockParam>(calls.length);
     const fileTurn: FileTurn = !searched && turn.context.turn?.onlyRepliedFiles === true ? 'replied' : 'other';
     // Loaded or not, an offered tool runs; one that was not offered never does.
     const offers = (name: string): boolean => turn.tools.some((tool) => tool.name === name);
@@ -1016,30 +1023,36 @@ export class Assistant {
     const refusal = calls.some((call, index) => refusedLinear.has(index) && (call.name === 'create_issue' || call.name === 'add_comment'))
       ? SEPARATE_LINEAR_MESSAGE_REFUSAL
       : MULTIPLE_LINEAR_CHANGES_REFUSAL;
-    for (const [index, call] of calls.entries()) {
+    for (const [index, call] of summariesAfterLookups(calls)) {
       const asked = askedCode.get(index);
       if (asked !== undefined) {
-        results.push({ type: 'tool_result', tool_use_id: call.id, content: asked.content, ...(asked.isError ? { is_error: true } : {}) });
+        results[index] = { type: 'tool_result', tool_use_id: call.id, content: asked.content, ...(asked.isError ? { is_error: true } : {}) };
         continue;
       }
       if (refusedLinear.has(index)) {
-        results.push({
+        results[index] = {
           type: 'tool_result',
           tool_use_id: call.id,
           content: JSON.stringify({ error: refusal }),
           is_error: true,
-        });
+        };
         continue;
       }
       if (turn.maxCallsPerRound !== undefined && index >= turn.maxCallsPerRound) {
-        results.push({ type: 'tool_result', tool_use_id: call.id, content: TOOL_LIMIT_NOTICE, is_error: true });
+        results[index] = { type: 'tool_result', tool_use_id: call.id, content: TOOL_LIMIT_NOTICE, is_error: true };
         continue;
       }
       if (!(await turn.stillServed())) return null;
+      if (call.name === 'summarize_chat' && offers(call.name) && lookups.gaveResult) {
+        lookups.summaryHeld = true;
+        this.options.logger.info({ event: 'summary_held' }, 'a chat summary beside other lookups is not made');
+        results[index] = { type: 'tool_result', tool_use_id: call.id, content: SUMMARY_NOT_ALONE };
+        continue;
+      }
       turn.live.step(call.name);
       const outcome =
         call.name === 'ask_chat_history' && offers(call.name)
-          ? await this.askHistory(call.input, turn, historyCalls)
+          ? await this.askHistory(call.input, turn, lookups)
           : call.name === 'summarize_chat' && offers(call.name)
             ? await this.askSummary(call.input, turn)
             : await this.options.tools.run(call.name, call.input, toolContext());
@@ -1048,18 +1061,19 @@ export class Assistant {
       if (outcome.fixedReply !== undefined) return { kind: 'fixed', text: outcome.fixedReply, record: false, ...(outcome.after === undefined ? {} : { after: outcome.after }) };
       if (outcome.file !== undefined) turn.files.push(outcome.file);
       if (outcome.changed !== undefined) changed.push(outcome.changed);
+      if (!outcome.isError && outcome.empty !== true && LOOKUP_TOOLS.has(call.name)) lookups.gaveResult = true;
       if (!outcome.isError) sources.note(call.name, outcome.content, call.input);
       // Only the structured addresses a tool opted in; never anything read from its text.
       if (!outcome.isError) for (const url of outcome.links ?? []) addTurnUrl(turnUrls, url);
       // A tool name is model output; only names of real tools reach the log.
       const tool = isToolName(call.name) ? call.name : 'unknown_tool';
       this.options.logger.debug({ event: 'tool_call', tool, isError: outcome.isError }, 'tool call');
-      results.push({
+      results[index] = {
         type: 'tool_result',
         tool_use_id: call.id,
         content: outcome.isError ? outcome.content : citations.withIds(call.name, outcome.content),
         ...(outcome.isError ? { is_error: true } : {}),
-      });
+      };
     }
     return results;
   }
@@ -1227,16 +1241,16 @@ export class Assistant {
    * chat's stored messages in the range, read under the window's access rule.
    * At most MAX_HISTORY_CALLS per turn; later calls are not run.
    */
-  private async askHistory(input: unknown, turn: Turn, historyCalls: { count: number }): Promise<ToolOutcome> {
+  private async askHistory(input: unknown, turn: Turn, lookups: Lookups): Promise<ToolOutcome> {
     const fail = (error: string) => ({ content: JSON.stringify({ error }), isError: true });
     const parsed = inputSchemas.ask_chat_history.safeParse(input ?? {});
     if (!parsed.success) return fail(`invalid input: ${parsed.error.issues.map((issue) => issue.message).join('; ')}`);
-    if (historyCalls.count >= MAX_HISTORY_CALLS) return fail(HISTORY_LIMIT_NOTICE);
-    historyCalls.count += 1;
+    if (lookups.historyCalls >= MAX_HISTORY_CALLS) return fail(HISTORY_LIMIT_NOTICE);
+    lookups.historyCalls += 1;
     const { question, range } = parsed.data;
     const lines = await this.options.memory.history(windowKey(turn.context), range, question);
     noteMeetLinks(turn.context.turn, lines.filter((line) => !line.bot).map((line) => line.text));
-    if (lines.length === 0) return { content: JSON.stringify({ range, answer: 'No stored messages of this chat in that range.' }), isError: false };
+    if (lines.length === 0) return { content: JSON.stringify({ range, answer: 'No stored messages of this chat in that range.' }), isError: false, empty: true };
     const answer = await this.brief.ask(transcript(lines), question, { pool: turn.pool, userId: turn.userId });
     if (answer === null) return fail('The chat history could not be read right now. Answer from what you have.');
     return { content: JSON.stringify({ notice: HISTORY_NOTICE, range, answer }), isError: false };
@@ -1336,6 +1350,8 @@ export class Assistant {
     const reachable = this.options.probeChat === undefined ? true : await this.options.probeChat(target.chatId).catch(() => false);
     if (!reachable) return refused(SUMMARY_UNREACHABLE, elsewhere, [target.chatId]);
     const includeExec = isExec && (placement === 'private' || currentChatId === askerId);
+    // The one name of the chat, for the model and for the reader.
+    const title = redact(target.title ?? (await this.storedTitle(target.chatId)) ?? UNTITLED_CHAT);
     let material: SummaryMaterial;
     try {
       const current = turn.context.turn;
@@ -1343,22 +1359,20 @@ export class Assistant {
         currentChatId === target.chatId && current !== undefined ? [current.messageId, ...(current.siblingIds ?? [])] : [];
       // Officer-rank answers only for a requester of that rank: an exec, or a member on the officer path.
       const include = { exec: includeExec, officer: isExec || (turn.context.tier === 'member' && turn.context.officer === true) };
-      material = await collectSummaryMaterial(store, target, include, clock(), { people: this.options.people, logger }, excludeMessageIds, days.range);
+      material = await collectSummaryMaterial(store, { ...target, title }, include, clock(), { people: this.options.people, logger }, excludeMessageIds, days.range);
     } catch (error) {
       logError(logger, error, 'summary_material_failed');
       return failed(elsewhere);
     }
-    const titled = async (): Promise<string> => redact(target.title ?? (await this.storedTitle(target.chatId)) ?? UNTITLED_CHAT);
     if (days.range !== undefined && material.messages === 0) {
       const newest = material.newestOutside === undefined ? undefined : berlinDate(material.newestOutside);
-      const line = this.summaryFilter(summaryNoMessages(await titled(), spokenDays(days.range.first, days.range.last, clock(), 'en'), newest === undefined ? undefined : spokenDays(newest, newest, clock(), 'en')));
+      const line = this.summaryFilter(summaryNoMessages(title, spokenDays(days.range.first, days.range.last, clock(), 'en'), newest === undefined ? undefined : spokenDays(newest, newest, clock(), 'en')));
       if (containsEmail(line)) return failed(elsewhere);
       return { summary: { kind: 'summary_line', text: line, targetIds: [target.chatId], placement, ...concerns } };
     }
     const raw = await this.brief.summarize(material.text, turn.text, { pool: turn.pool, userId: turn.userId });
     if (raw === null) return failed(elsewhere);
     const summary = fitSummary(redact(raw).trim());
-    const title = await titled();
     const text = this.summaryText(title, summary, material, days.range);
     if (containsEmail(text)) return failed(elsewhere);
     return { summary: { kind: 'summary', text, about: { title, period: summaryPeriod(material.from, material.to) }, targetIds: [target.chatId], placement, ...concerns } };
@@ -1410,6 +1424,23 @@ export class Assistant {
     const { counts, costMicroUsd } = usageCost(model, usage, webSearchRequests(usage));
     return this.spend.record({ at, pool, telegramUserId, model, ...counts, costMicroUsd });
   }
+}
+
+/** What one turn has looked up so far. */
+interface Lookups {
+  /** The ask_chat_history calls that ran. */
+  historyCalls: number;
+  /** Whether a lookup gave a result; from then on a summary is not all that was asked. */
+  gaveResult: boolean;
+  /** Whether a summary was not made for that reason: the answer says so, beside a card too. */
+  summaryHeld: boolean;
+}
+
+/** The calls of a response with their positions, each summarize_chat moved behind the last lookup. */
+function summariesAfterLookups(calls: readonly Anthropic.ToolUseBlock[]): [number, Anthropic.ToolUseBlock][] {
+  const last = calls.findLastIndex((call) => LOOKUP_TOOLS.has(call.name));
+  const place = ([index, call]: [number, Anthropic.ToolUseBlock]): number => (call.name === 'summarize_chat' && index < last ? last + 0.5 : index);
+  return [...calls.entries()].sort((a, b) => place(a) - place(b));
 }
 
 /** A block of the model's own web search: the search call or its results. */
