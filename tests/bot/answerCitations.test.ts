@@ -373,9 +373,33 @@ describe('numbers in a long answer', () => {
     expect(cited(opened)).toEqual({ markdown: `Book a room.\n\n${DETAILS}\n\nAsk for a key.`, sources: [FEES, KEYS, ROOMS], marks: [{ at: 11, n: 1 }, { at: END, n: 2 }] });
   });
 
+  it('without a page are all of them beside its first part, on top of its thread and on the page a group gets', async () => {
+    const { h, port } = await start();
+    const details = DETAILS.split('\n').slice(0, 27).join('\n');
+    const end = 14 + details.length + 2 + 13;
+    const marks = [{ at: 11, n: 1 }, { at: end, n: 2 }];
+    h.model.script(readAll, text(`Book a room [[s2]].\n---details---\n${details}\n\nAsk for a key [[s3]].${ALL}`), text('At nine.'));
+
+    const answer = (await live(h, port, TG.amina.id)) as Shown & { firstPart: string };
+    expect(answer).toMatchObject({ firstPart: 'Book a room.', markdown: `Book a room.\n\n${details}\n\nAsk for a key.`, marks });
+    expect(answer).not.toHaveProperty('pageId');
+    expect((await reloaded(h, port, TG.amina.id)).marks).toEqual(marks);
+
+    const started = await post(port, 'send', { initData: signed(h, TG.amina.id), text: 'since when?', clientId: 'client-0002', new: 'thread', messageId: answer.id });
+    const { conversation } = JSON.parse(started.body) as { conversation: { id: string } };
+    const thread = JSON.parse((await post(port, 'history', { initData: signed(h, TG.amina.id), conversation: conversation.id })).body) as { conversation: { marks: unknown } };
+    expect(thread.conversation.marks).toEqual(marks);
+
+    expect((await post(port, 'post', { initData: signed(h, TG.amina.id), answerId: answer.id, targetChatId: GROUP_ID })).status).toBe(200);
+    const pageId = /startapp=([A-Za-z0-9_-]{22})/.exec(JSON.stringify(h.tg.messagesTo(GROUP_ID).at(-1)!.payload))![1]!;
+    expect((await openedPage(h, port, TG.amina.id, pageId)).marks).toEqual(marks);
+  });
+
   it('given in a thread, which shows it whole, are all of them at once', async () => {
     const { h, port } = await start();
-    h.model.script(text('Ask at the desk.'), readAll, text(LONG));
+    // A thread only searches; found in this order, rooms is s1, fees s2 and keys s3 again.
+    const findAll = tools(...['rooms', 'fees', 'keys'].map((query) => ({ name: 'search_knowledge', input: { query } })));
+    h.model.script(text('Ask at the desk.'), findAll, text(LONG));
     const first = await live(h, port, TG.member.id);
 
     const res = await post(port, 'send', { initData: signed(h, TG.member.id), text: 'and then?', clientId: 'client-0002', new: 'thread', messageId: first.id });

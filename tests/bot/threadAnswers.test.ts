@@ -36,7 +36,7 @@ async function rows(s: Started, conversation?: string): Promise<Shown[]> {
   return (JSON.parse(res.body) as { rows: Shown[] }).rows;
 }
 
-const LAST_LINE = '- Note 23: padding that keeps the details long';
+const LAST_LINE = '- Note 39: padding that keeps the details long';
 
 describe('a long answer in a thread', () => {
   it('comes whole with the send and with every later history', async () => {

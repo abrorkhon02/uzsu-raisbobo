@@ -158,12 +158,13 @@ describe('the page of an answer in the main chat', () => {
 
   it('is not stored for an answer shown whole whose addresses alone make it long', async () => {
     const s = await start({ pages: true });
-    const address = `https://t.me/${'y'.repeat(700)}`;
+    const address = `https://www.notion.so/${'y'.repeat(700)}`;
     s.h.model.script(model('Hall B is free.', `[One](${address}), [two](${address}) and [three](${address}).${' More words.'.repeat(30)}`));
 
     const { answer } = answered(await ask(s, 'which hall?'));
 
     expect(answer).not.toHaveProperty('pageId');
+    expect(answer!.markdown.split(address)).toHaveLength(4);
     expect(answer!.markdown).toMatch(/More words\.$/);
   });
 
@@ -238,6 +239,26 @@ describe('Post to chat of a long answer without a page', () => {
     expect(sent.text).toContain('Hall B is free.');
     expect(sent.text).not.toContain('the far end');
     expect(await s.h.rawStore.getAnswerPage(pageId)).toMatchObject({ chatId: GROUP_ID, posted: true, question: 'which hall?', markdown: `Hall B is free.\n\n${details}` });
+  });
+});
+
+describe('the page Post to chat makes of an answer without one', () => {
+  it.each([
+    ['[voice message] which hall?', 'which hall?'],
+    ['[PDF: plan.pdf]\n[photo]\nwhich hall?', 'which hall?'],
+    ['[PDF: plan.pdf]', 'What is this?'],
+  ])('is headed for the question %j with %j', async (stored, heading) => {
+    const s = await start({ pages: true });
+    s.h.tg.setStatus(GROUP_ID, AMINA, 'member');
+    await chat(s.h, TRIP, AMINA, 'Harbour trip');
+    const row = { chatId: AMINA, conversationId: TRIP, threadId: null, chatTitle: null, date: s.h.now.value };
+    await s.h.rawStore.recordChatMessage({ ...row, messageId: MAIN_ROW, senderId: AMINA, senderName: 'Amina', text: stored });
+    await s.h.rawStore.recordChatMessage({ ...row, messageId: MAIN_ROW + 1, senderId: null, senderName: 'RaisBobo', text: `Hall B is free.\n\n${'word '.repeat(400)}`, answer: { replyTo: MAIN_ROW, askerId: AMINA, tier: 'exec', rank: 'exec', card: false } });
+
+    expect((await call(s, 'post', { conversation: TRIP, answerId: MAIN_ROW + 1, targetChatId: GROUP_ID })).status).toBe(200);
+
+    const pageId = /startapp=([A-Za-z0-9_-]{22})/.exec(JSON.stringify(s.h.tg.messagesTo(GROUP_ID).at(-1)!.payload))![1]!;
+    expect((await s.h.rawStore.getAnswerPage(pageId))!.question).toBe(heading);
   });
 });
 

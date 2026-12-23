@@ -368,7 +368,7 @@ describe('sources in separate chats and threads', () => {
 
   it('are listed on the page of a full answer made in a thread', async () => {
     const { h, port } = await start();
-    h.model.script(text('At the portal.'), readGuide, text(`${LONG}\n---sources: page-open---`));
+    h.model.script(text('At the portal.'), findGuide, text(`${LONG}\n---sources: page-open---`));
     const first = await asks(h, port, TG.member.id, {});
     const { answer } = await asks(h, port, TG.member.id, { new: 'thread', messageId: first.answer.id });
 

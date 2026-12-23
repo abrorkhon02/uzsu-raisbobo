@@ -148,7 +148,7 @@ export function threadViews({ root, msgs, stage, composer, store, avatar, ctx, b
   /** An answer without a page, as a thread not stored yet shows it: from its row, under the question it answered. */
   const fromRow = (row, rows) => {
     const asked = rows.slice(0, rows.indexOf(row)).reverse().find((item) => item.role === 'user');
-    return { origin: row.full?.markdown ?? row.markdown, sources: row.sources, marks: row.full === undefined ? row.marks : row.full.marks, heading: asked === undefined ? '' : cutTitle(asked.markdown) };
+    return { origin: row.full ?? row.markdown, sources: row.sources, marks: row.marks, heading: asked === undefined ? '' : cutTitle(asked.markdown) };
   };
 
   /** The thread of a row, or the entry of one that does not exist before its first message. */

@@ -1131,14 +1131,18 @@ over: two photos with one caption are two questions, and a Telegram turn may sti
   holds it, not only a page, for as long as the row is kept. An answer given in a separate
   chat gets no page; chat summaries keep theirs. One given in the main chat gets a page only
   when it is shown in part and has details that make it longer than 1,500 characters. A
-  thread and Telegram keep their own rule (`needsPage`).
+  thread, Telegram and an answer drawn from the page of other chats, which must close with
+  them, keep the rule of `needsPage`.
 - A main chat answer longer than 1,200 characters without a page stands whole in its row.
   The row then carries `firstPart` beside `markdown`: the summary, cut as that of a page
-  (`parseAnswer`). The page shows that part above the button, and the thread opened from it
-  shows the whole. Without details to leave out there is no `firstPart` and the answer
-  stands whole above the button.
+  (`parseAnswer`). The page shows that part above the button, with the numbers that stand in
+  it, and the thread opened from it shows the whole with all of them. Without details to leave out there is no `firstPart` and the answer
+  stands whole above the button. An answer that could not be stored shows whole without a
+  button.
 - Post to chat sends an answer without a page as Telegram shows a long answer: when it
-  passes Telegram's limits, the group gets a page of its own.
+  passes Telegram's limits, the group gets a page of its own, headed by the question. Of a
+  question with files or a recording the heading has its words only, and "What is this?"
+  when it has none.
 - A bot row that is shown whole and has a page carries
   `whole`, the Markdown of that page, beside `markdown`, both in the answer of `send`
   and in `history`; summary pages are included. `whole` is read from the page on every

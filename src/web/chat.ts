@@ -19,7 +19,7 @@ import { pagedRowParts, type SummaryRowPart } from '../summaries/summaryRows';
 import { conversationTitle, wordsOfStored } from '../conversationTitle';
 import { FILE_QUESTION } from '../model/files';
 import { conversationCalls, conversationName, type ConversationAction } from './conversationCalls';
-import { Conversations, LIST_MAX, holds, isMessageId, parseConversation, type NewConversationTarget, type OpenConversation } from './conversations';
+import { Conversations, holds, isMessageId, parseConversation, type NewConversationTarget, type OpenConversation } from './conversations';
 import { uploadCall, WaitingFiles, type HeldFiles, type UploadInput, type UploadOutcome } from './files';
 import { shownAnswers, type ShownAnswer } from './shownAnswers';
 import { HeldVoices, voiceCall, type VoiceInput, type VoiceOutcome } from './voice';
@@ -597,7 +597,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     // Seen up to the last message date read before the rows: a row is stored before it moves the conversation's date, so a
     // message that arrives during the read stays new.
     const row = before === undefined ? target.row : undefined;
-    const read = shownAnswers(answer, { userId, conversationId: target.id, tier: async () => tier.kind }, rows, decision, now);
+    const read = shownAnswers(answer, { userId, conversationId: target.id, tier: () => tier.kind }, rows, decision, now);
     const [limit, details, { summaries, shown, unproven }, sources] = await Promise.all([
       tier.kind !== 'exec' && answer.assistant.memberCapReached(userId),
       before === undefined && owes(),

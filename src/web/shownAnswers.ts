@@ -19,7 +19,7 @@ export interface ShownAnswersDeps extends SummaryRowDeps {
 export interface AnswerReader {
   userId: number;
   conversationId: ConversationId;
-  tier: () => Promise<Tier['kind']>;
+  tier: () => Tier['kind'] | Promise<Tier['kind']>;
 }
 
 type AnswerRowShown = PagedRow & Pick<ChatContextRow, 'date' | 'card'>;

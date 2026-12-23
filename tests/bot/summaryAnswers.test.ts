@@ -129,6 +129,19 @@ describe('a web question that follows a summary page', () => {
     await expectNoTrace(h);
   });
 
+  it('leads into no thread when its page cannot be stored, however long it is', async () => {
+    const { h, ask } = await world();
+    await shown(h);
+    vi.spyOn(h.app.answerDeps.store, 'createAnswerPage').mockRejectedValue(new Error('database down'));
+    const details = 'word '.repeat(300).trim();
+    h.model.script(text(`Bek does.\n---details---\n${details}`));
+
+    const sent = await ask({ text: 'Who paints?', pageId: SUMMARY_PAGE });
+
+    expect(sent.answer).toMatchObject({ markdown: `Bek does.\n\n${details}`, unsaved: true });
+    for (const field of ['thread', 'firstPart']) expect(sent.answer).not.toHaveProperty(field);
+  });
+
   it('keeps no row of the answer when its page cannot be stored', async () => {
     const { h, ask } = await world();
     await shown(h);
