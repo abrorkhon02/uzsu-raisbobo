@@ -3,7 +3,7 @@
 // answer and the motion between the two views. chat.js holds the conversations; nothing of an answer is stored.
 
 import { centered, el, icon } from './common.js?v=4c3843422647';
-import { cutTitle } from './conversations.js?v=d8d8c975618f';
+import { cutTitle } from './conversations.js?v=b01de7185f75';
 import { byAge } from './sync.js?v=9f87f43d381c';
 import { cards } from './markdown.js?v=515c66728472';
 import { sourceRow } from './sources.js?v=6a50c2fc6043';
@@ -60,7 +60,7 @@ export function threadViews({ root, msgs, stage, composer, store, avatar, ctx, b
   const home = (entry, gone = []) => {
     const from = entry.from;
     if (from !== undefined && !from.removed && !gone.includes(from)) return from;
-    const parent = entry.parent === undefined ? store.main : store.known(entry.parent);
+    const parent = entry.parent === undefined || store.isLost(entry.parent) ? store.main : store.known(entry.parent);
     return parent.removed || gone.includes(parent) ? store.main : parent;
   };
 

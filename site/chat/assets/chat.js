@@ -14,10 +14,10 @@ import { keyedList } from './list.js?v=26a6f2581157';
 import { appear, CALM_MS, CURVE, farewell, listMotion, rowSlot, wayOut } from './motion.js?v=917b85c094b6';
 import { longTexts } from './fold.js?v=b17a062dfa13';
 import { attachMenu, trayDrawing } from './attach.js?v=7c655e803d25';
-import { chatCalls, conversationStore } from './conversations.js?v=d8d8c975618f';
-import { threadViews } from './thread.js?v=7c2e0526b299';
+import { chatCalls, conversationStore } from './conversations.js?v=b01de7185f75';
+import { threadViews } from './thread.js?v=153b70a0ffaa';
 import { announcer, backSteps, pageHold } from './layers.js?v=042c171b2880';
-import { DELETE_FAILED, navigation } from './menu.js?v=a328d0c7deb5';
+import { DELETE_FAILED, navigation } from './menu.js?v=9f83552086ed';
 import { asksElsewhere, byAge, mergeRows, placeUnsent, printed, watchChanges } from './sync.js?v=9f87f43d381c';
 import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=9f13b95f9117';
 import { joinWaiting, keepWaiting, keptWaiting, waitingRow } from './waiting.js?v=a5d8dd6cc4db';
@@ -531,6 +531,19 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     set({ rows: [...rows, local], failed: [...state.failed, notSent({ clientId: message.clientId, text: message.text, localId: local.id, pageId: message.pageId ?? undefined, reply })], ...rest }, 'end');
   };
 
+  /** A question not sent, for words that come back to this chat and have no room in its field. */
+  const addUnsent = ({ text, pageId, reply = null }) => asUnsent({ clientId: newId(), text, files: [], bar: reply, pageId });
+
+  /** Empties a chat that is gone of every question it did not send, with the files of the one that waited; returns their words. */
+  const takeUnsent = () => {
+    const { rows, waiting } = state;
+    const own = rows.filter((row) => row.local === true);
+    if (own.length === 0 && waiting === null && state.draft === null && state.form === null) return [];
+    set({ rows: rows.filter((row) => row.local !== true), failed: [], pending: null, waiting: null, draft: null, form: null });
+    waiting?.files.forEach(drop);
+    return [...own.map((row) => row.markdown), waiting?.text ?? ''];
+  };
+
   /** Lets a message wait again, ahead of one that waits since then. */
   const waitAgain = (message, stage, patch = {}) => {
     const waiting = state.waiting === null ? { ...message, stage } : joinWaiting(message, state.waiting, stage);
@@ -702,12 +715,15 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     const voice = state.pending?.voice;
     /** Keeps the question in the thread as one to retry. */
     const fail = (patch = {}, why = {}) => set({ pending: null, failed: [...state.failed, notSent({ clientId, text, localId, pageId, reply, ...why })], ...patch }, 'end');
+    /** The chat went while the call ran, and gave up the words of this question. */
+    const over = () => state.pending === null && (state.phase === 'blocked' || state.phase === 'removed');
     let status;
     let body;
     if (voice === undefined) ({ status, body } = await api.send(text, clientId, pageId, reply, ...(fileIds.length > 0 ? [fileIds] : [])));
     else {
       const onHeard = () => set({ rows: state.rows.map((row) => (row.id === localId ? { ...row, markdown: voice.words } : row)) });
       const result = await hearAndSend(api, voice, { clientId, pageId, reply, onHeard });
+      if (over()) return;
       if ('refusal' in result) {
         const chip = voiceChip('Voice message', voiceRefusalLine(result.refusal));
         if (FINAL_REFUSALS.has(result.refusal)) return withdraw({ back: [chip] });
@@ -715,6 +731,7 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
       }
       ({ status, body } = result);
     }
+    if (over()) return;
     // Refused because the conversation is being deleted: the question stays, to be sent again once it is restored.
     if ((status === 403 || isRemoved(status, body)) && gone()) return fail();
     if (isRemoved(status, body)) return set({ phase: 'removed', pending: null });
@@ -1245,6 +1262,8 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     editWaiting,
     removeWaiting,
     removeUnsent,
+    addUnsent,
+    takeUnsent,
     sendVoice,
     holdSend,
     detailsFirst,
@@ -1365,6 +1384,22 @@ export function restoreDraft(field, draft) {
   if (merged === null) return false;
   field.value = merged;
   return true;
+}
+
+/**
+ * Gives messages that were not sent back to `chat`, in order: into its field ahead of what stands there, as far as they
+ * fit whole, the others as questions not sent. Returns those in the field.
+ */
+function giveBack(chat, field, parts) {
+  const placed = [];
+  const wordsOf = (list) => list.map((part) => part.text).join('\n');
+  for (const part of parts) {
+    if (joined(field, wordsOf([...placed, part])) !== null) placed.push(part);
+    // Drafts put together may be longer than one message.
+    else for (let at = 0; at < part.text.length; at += MAX_TEXT_CHARS) chat.addUnsent({ ...part, text: part.text.slice(at, at + MAX_TEXT_CHARS) });
+  }
+  if (placed.length > 0) restoreDraft(field, { text: wordsOf(placed) });
+  return placed;
 }
 
 /**
@@ -1913,15 +1948,15 @@ export function hideBackOnPageshow(webApp, target) {
 
 /**
  * Hands a follow-up kept from an answer page to the chat once it has loaded: sends it with its page, puts its text
- * into the composer field when today's limit is reached, or returns it to keep while the chat is not ready so a
+ * into the composer field when today's limit is reached (without room there it stands as not sent), or returns it to keep while the chat is not ready so a
  * retry after a failed load can deliver it. Returns the entry still waiting, or null when it is delivered.
  */
 export async function deliverFollowUp(chat, entry, field) {
   if (entry === null) return null;
   if (chat.state.phase !== 'ready') return entry;
   if (chat.state.limit) {
-    restoreDraft(field, { text: entry.text });
-    if (entry.reply !== undefined) chat.keep({ reply: entry.reply, pageId: chat.state.draftPage });
+    const [placed] = giveBack(chat, field, [entry]);
+    if (placed?.reply !== undefined) chat.keep({ reply: entry.reply, pageId: chat.state.draftPage });
     return null;
   }
   if (isTaken(chat.state)) return entry;
@@ -2065,7 +2100,10 @@ function boot() {
     if (item === entry) noteOpen();
     writeWaiting();
   });
-  const store = conversationStore(calls, (item) => handOver(item));
+  const store = conversationStore(calls, (item) => {
+    item.removed = true;
+    handOver(item);
+  });
   /** The conversation on screen, and the chat that holds it. */
   let entry = store.main;
   let chat = null;
@@ -2530,16 +2568,6 @@ function boot() {
     follow = { frame: globalThis.requestAnimationFrame(step) };
   };
 
-  /** Puts words a thread could not take back into the composer of the main chat. */
-  const giveBack = (words) => {
-    const field = entry === store.main ? text : { value: store.main.draft };
-    restoreDraft(field, { text: words });
-    if (field !== text) store.main.draft = field.value;
-    else {
-      autosize();
-      syncSend();
-    }
-  };
   /** Sends the follow-up waiting on a thread, once its chat can take it. */
   const deliver = async (item) => {
     const waiting = item.followUp;
@@ -2554,38 +2582,47 @@ function boot() {
       syncSend();
     }
   };
+  /** The words of a chat that its field holds or is still to take; the field and the entry are empty then. */
+  const takeTyped = (item) => {
+    const onScreen = item === entry;
+    const { draft = null, form = null } = item.chat?.state ?? {};
+    // A chat that is not on screen has not put into its field what came back since.
+    const back = [draft !== null && draft !== (onScreen ? restored : item.restored) ? draft.text : '', form !== null && form !== formAsked ? form.text : ''];
+    const typed = onScreen ? text.value : item.draft;
+    item.draft = '';
+    if (onScreen) text.value = '';
+    return [...back, typed];
+  };
   /**
-   * A chat is gone, closed here or deleted elsewhere: what was not sent in it goes to the main chat, which keeps its own.
-   * The field goes along when the chat never opened, since it holds words an earlier visit left.
+   * A chat is gone without the reader's doing, closed here or deleted elsewhere: every word not sent in it goes to the
+   * main chat, once. It is emptied first, so whatever tells of its end again finds nothing more.
    */
   const handOver = (item) => {
-    const { asks = [], followUp: asked, kept: before } = item;
-    delete item.asks;
+    const { followUp: asked, kept: before } = item;
     delete item.followUp;
     delete item.kept;
-    if (item.main) return;
-    const words = [...asks, asked?.text ?? '', item.chat?.state.waiting?.text ?? '', before?.text ?? ''];
-    if (item.opened !== true) {
-      const field = item === entry ? text : null;
-      words.push(field?.value ?? item.draft);
-      item.draft = '';
-      if (field !== null) field.value = '';
+    const typed = takeTyped(item);
+    const asks = item.chat?.takeUnsent() ?? [];
+    const waits = asks.pop();
+    const parts = [...asks, asked?.text, waits, before?.text, ...typed].filter((words = '') => words.trim() !== '').map((words) => ({ text: words }));
+    const { main } = store;
+    if (parts.length > 0) {
+      const field = entry === main ? text : { value: main.draft };
+      giveBack(main.chat, field, parts);
+      if (field !== text) main.draft = field.value;
+      else {
+        autosize();
+        syncSend();
+      }
     }
-    const left = words.filter((part) => part.trim() !== '');
-    if (left.length > 0) giveBack(left.join('\n'));
-    item.chat?.removeWaiting()?.commit();
-    if (before !== undefined) writeWaiting();
+    if (parts.length > 0 || before !== undefined) writeWaiting();
   };
-  /** Follows the questions of a chat that wait to be sent or answered, and gives their words back when the chat closes. */
+  /** Sends the follow-up of a chat that opened; one that closed gives its words back, and the main chat keeps its own. */
   const settleFollowUp = (item, state) => {
-    if (state.phase === 'blocked' || state.phase === 'removed') handOver(item);
-    else if (state.phase !== 'ready') return;
-    else {
-      item.opened = true;
-      const open = new Set([state.pending, ...state.failed].map((sent) => sent?.localId));
-      item.asks = state.rows.filter((row) => row.local === true && open.has(row.id)).map((row) => row.markdown);
-      if (item.followUp !== undefined) globalThis.queueMicrotask(() => void deliver(item));
-    }
+    if (state.phase === 'blocked' || state.phase === 'removed') {
+      if (item.main) writeWaiting();
+      else handOver(item);
+    } else if (state.phase === 'ready' && item.followUp !== undefined) globalThis.queueMicrotask(() => void deliver(item));
   };
   /**
    * The quote at a place in the answer a thread follows: of the text the thread shows, else of its page read now. Empty
@@ -3145,6 +3182,8 @@ function boot() {
       mic.disabled = unnamed();
       return;
     }
+    // Taken back while the answer still comes in, the message leaves nothing to hold its start for: the list goes on to the end.
+    if (was?.waiting?.stage === 'due' && state.waiting === null && state.pending === null) keptStart = null;
     // The tray and the waiting message are their own: drawing the list again for them would end a running reveal.
     if ((changed.includes('tray') || changed.includes('waiting')) && changed.every((key) => ['tray', 'waiting', 'note'].includes(key))) {
       motion.begin();
@@ -3435,10 +3474,17 @@ function boot() {
     const start = item.start?.clientId ?? item.chat?.state.pending?.clientId;
     return { ...whereOf(item), ...(item.main || item.id !== null || start === undefined ? {} : { start }) };
   };
+  /** What a main chat that refuses its reader holds unsent, for a later visit: its field and its questions do not show. */
+  const lockedIn = ({ main, kept: before = null, chat: held, draft }) => {
+    if (!main || held?.state.phase !== 'blocked') return null;
+    const { rows, waiting, reply, draftPage } = held.state;
+    const words = [...rows.filter((row) => row.local === true).map((row) => row.markdown), waiting?.text ?? '', before?.text ?? '', entry.main ? text.value : draft];
+    return { text: words.filter((part) => part.trim() !== '').join('\n'), bar: before?.bar ?? waiting?.bar ?? reply, pageId: before?.pageId ?? waiting?.pageId ?? draftPage };
+  };
   /** Keeps every message that waits, and those of an earlier visit whose conversation was not opened yet, for a reload. */
   const writeWaiting = () => {
     const items = store.all().filter((item) => !item.removed).flatMap((item) => {
-      const waiting = item.kept ?? item.chat?.state.waiting ?? null;
+      const waiting = lockedIn(item) ?? item.kept ?? item.chat?.state.waiting ?? null;
       if (waiting === null || waiting.text === '') return [];
       const { text: words, bar, pageId } = waiting;
       return [{ text: words, reply: storedBar(bar), pageId, ...homeOf(item) }];
@@ -3448,11 +3494,13 @@ function boot() {
   /** Puts the message an earlier visit left waiting into the draft of its conversation, ahead of what stands there. */
   const bringBack = (item) => {
     const { kept } = item;
-    if (kept === undefined) return;
+    if (kept === undefined || item.chat.state.phase === 'blocked') return;
     delete item.kept;
-    item.draft = [kept.text, item.draft].filter((words) => words.trim() !== '').join('\n');
+    const field = { value: item.draft };
+    const [placed] = giveBack(item.chat, field, [{ text: kept.text, reply: kept.bar, pageId: kept.pageId }]);
+    item.draft = field.value;
     const { reply, draftPage } = item.chat.state;
-    item.chat.keep({ reply: reply ?? kept.bar, pageId: draftPage ?? kept.pageId });
+    if (placed !== undefined) item.chat.keep({ reply: reply ?? placed.reply, pageId: draftPage ?? placed.pageId });
     writeWaiting();
   };
   /** Notes the conversation on screen for a reload: its ids, never a word of it. The main chat and a chat not stored yet are not noted. */

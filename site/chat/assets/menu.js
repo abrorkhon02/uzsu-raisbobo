@@ -2,7 +2,7 @@
 // a thread, and the one Undo after a delete. It draws what the store holds; showing a conversation is chat.js's work.
 
 import { icon } from './common.js?v=4c3843422647';
-import { isUsed, titleFor, whenLabel } from './conversations.js?v=d8d8c975618f';
+import { isUsed, titleFor, whenLabel } from './conversations.js?v=b01de7185f75';
 import { mount } from './markdown.js?v=515c66728472';
 import { appear, CALM_MS, CURVE as OUT, farewell, fingerSpeed, FLICK_PX_PER_MS, SWIPE_SLOP_PX, wayOut } from './motion.js?v=917b85c094b6';
 

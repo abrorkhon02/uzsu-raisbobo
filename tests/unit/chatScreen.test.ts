@@ -209,6 +209,7 @@ describe('chat screen: history', () => {
 
     expect(Object.keys(chat).sort()).toEqual([
       'addFiles',
+      'addUnsent',
       'cancelFile',
       'cancelReply',
       'clearCopied',
@@ -256,6 +257,7 @@ describe('chat screen: history', () => {
       'subscribe',
       'sync',
       'takeOut',
+      'takeUnsent',
       'takes',
       'toggleMenu',
       'toggleMoreReactions',
@@ -1289,5 +1291,18 @@ describe('follow-up from an answer page', () => {
     expect(field.value).toBe('Why?');
     expect(fake.calls.send).toEqual([]);
     expect(view(chat.state, CTX).composer).toEqual({ locked: true, canSend: false });
+  });
+
+  it('keeps a follow-up as a question not sent, for its page, when the limit is reached and the field has no room for it', async () => {
+    const field = { value: 'm'.repeat(3996) };
+    const fake = fakeApi({ history: [reply(200, { rows: [], limit: true })] });
+    const { chat } = chatWith(fake.api);
+    await chat.load();
+
+    expect(await deliverFollowUp(chat, { pageId: FOLLOW_PAGE, text: 'Why?' }, field)).toBeNull();
+
+    expect(field.value).toBe('m'.repeat(3996));
+    expect(chat.state.rows.map((row) => row.markdown)).toEqual(['Why?']);
+    expect(chat.state.failed.map((item) => [item.text, item.pageId])).toEqual([['Why?', FOLLOW_PAGE]]);
   });
 });

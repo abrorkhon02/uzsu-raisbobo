@@ -1171,6 +1171,35 @@ describe('a message that waits while Rais answers', () => {
     expect([msgs.scrollTop, msgs.scrollHeight - msgs.clientHeight]).toEqual([820, 820]);
   });
 
+  it('goes to the end by the button to the latest answer', async () => {
+    const { page, msgs } = await keeping({ reduced: true });
+
+    await page.click(page.find('[data-action="latest"]'));
+
+    expect([msgs.scrollTop, msgs.scrollHeight - msgs.clientHeight]).toEqual([820, 820]);
+  });
+
+  it('follows the next answer to its end for a reader who stands at the end by then', async () => {
+    const { page, msgs, reply } = await keeping({ reduced: true });
+    scrollTo(page, msgs.scrollHeight - msgs.clientHeight);
+
+    await reply(1, answered(22, 'Done.'));
+    const end = msgs.scrollHeight - msgs.clientHeight;
+
+    expect([end > 820, msgs.scrollTop]).toEqual([true, end]);
+  });
+
+  it.each([['the x', 'waiting-remove'], ['the pencil', 'waiting-edit']])('goes on to the end of the answer when the message is taken back by %s on the way', async (_name, action) => {
+    const { page, msgs, sent, reply } = await asking();
+    await send(page, 'By date');
+    await reply(0, answered(20, LONG));
+    await act(page, action);
+    await later(600);
+    arrive();
+
+    expect([sent, msgs.scrollTop]).toEqual([['Three?'], msgs.scrollHeight - msgs.clientHeight]);
+  });
+
   it('follows the next answer again once the reader has moved the list', async () => {
     const { page, msgs, reply } = await keeping({ reduced: true });
     fire(msgs, 'wheel', { deltaY: 10 });

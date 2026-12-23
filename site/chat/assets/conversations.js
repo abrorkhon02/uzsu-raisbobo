@@ -231,6 +231,8 @@ export function chatCalls(initData, told = () => {}) {
 export function conversationStore(calls, dropped = () => {}) {
   const main = entryOf({ main: true });
   let entries = [];
+  /** The conversations a read of the list no longer had. */
+  const lost = new Set();
   const byId = (id) => entries.find((entry) => entry.id === id);
 
   /** The threads under a conversation, and theirs. */
@@ -256,6 +258,7 @@ export function conversationStore(calls, dropped = () => {}) {
     const listedIds = new Set();
     for (const told of body.conversations.filter(isConversation)) {
       listedIds.add(told.id);
+      lost.delete(told.id);
       // The chat whose first question started this one takes its id, before the reply to that question brings it.
       const starter = entries.find((item) => startedAs(item, told));
       let entry = starter ?? byId(told.id);
@@ -277,6 +280,7 @@ export function conversationStore(calls, dropped = () => {}) {
     const stays = (entry) => entry.removed || entry.restoring === true || entry.id === null || listedIds.has(entry.id) || !before.has(entry.id) || keep(entry) || entry.chat?.state.pending != null;
     const gone = entries.filter((entry) => !stays(entry));
     entries = entries.filter((entry) => !gone.includes(entry));
+    for (const entry of gone) lost.add(entry.id);
     gone.forEach(dropped);
     return true;
   };
@@ -288,6 +292,7 @@ export function conversationStore(calls, dropped = () => {}) {
     count: () => listed('chat').length + listed('thread').length,
     find: (id) => byId(id),
     all: () => [main, ...entries],
+    isLost: (id) => lost.has(id),
     under,
     unread: (except) => entries.some((entry) => entry !== except && entry.unread && !entry.removed && isUsed(entry)),
     /** A new chat. It joins the menu with its first message, and nowhere else is it kept. */

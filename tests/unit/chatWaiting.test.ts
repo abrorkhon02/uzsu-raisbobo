@@ -563,6 +563,149 @@ describe('a waiting message in a chat that goes away', () => {
   });
 });
 
+describe('the words of a chat that is gone', () => {
+  const REFUSED = { status: 403, body: { state: 'not_available' } };
+  const REMOVED = { status: 410, body: { state: 'removed' } };
+  const DOWN = { status: 500, body: {} };
+  const mainRows = ['Who approves leave?', 'Your line manager approves it.'];
+  /** Budget with a question that failed, a message held behind it and typed text, over a server that can lose the chat. */
+  async function losing(asked: [string, string] = ['First', 'Second'], typed = 'Typed') {
+    const conversations = [BUDGET];
+    const gone: { reply: Reply | null } = { reply: null };
+    const own = (body: Record<string, unknown>, other: Reply) => (body.conversation !== undefined && gone.reply !== null ? gone.reply : other);
+    const rais = server(conversations, {
+      '/api/chat/history': (body) => own(body, ok({ rows: HISTORY, mark: 'm', answering: false })),
+      '/api/chat/changes': (body) => own(body, ok({ mark: 'm' })),
+    });
+    const page = await rais.open();
+    await goTo(page, 'Budget');
+    for (const words of asked) await ask(page, words);
+    await typing(page, typed);
+    const lose = async (reply: Reply) => {
+      gone.reply = reply;
+      conversations.length = 0;
+      await page.telegram('activated');
+    };
+    return { rais, page, lose };
+  }
+
+  it.each([
+    ['is refused', REFUSED],
+    ['was removed', REMOVED],
+  ])('go to the main chat once, typed text too, when it %s on screen', async (_name, reply) => {
+    const { rais, page, lose } = await losing();
+    await rais.answer(0, DOWN);
+    await lose(reply);
+    if (reply === REMOVED) await goTo(page, null);
+    await page.telegram('activated');
+
+    expect([messages(page), field(page).value, row(page)]).toEqual([mainRows, 'First\nSecond\nTyped', null]);
+  });
+
+  it('go to the main chat once, typed text too, when it is no longer in the list', async () => {
+    const { rais, page, lose } = await losing();
+    await rais.answer(0, DOWN);
+    await goTo(page, null);
+    await typing(page, 'Own');
+    await lose(REMOVED);
+    await page.telegram('activated');
+
+    expect([messages(page), field(page).value]).toEqual([mainRows, 'First\nSecond\nTyped\nOwn']);
+  });
+
+  it('go to the main chat once when the reader is in a thread of it, whose Back then leads to the main chat', async () => {
+    const { rais, page, lose } = await losing();
+    await rais.answer(0, DOWN);
+    await press(page, 'more');
+    await press(page, 'thread-start');
+    await lose(REMOVED);
+    await page.click(page.byId('chattl').querySelector('.way')!);
+
+    expect([messages(page), field(page).value]).toEqual([mainRows, 'First\nSecond\nTyped']);
+  });
+
+  it('are not given back a second time by a send that ends after the chat went', async () => {
+    const { rais, page, lose } = await losing();
+    await lose(REMOVED);
+    await rais.answer(0, { status: 409, body: { state: 'details' } });
+    await goTo(page, null);
+
+    expect(field(page).value).toBe('First\nSecond\nTyped');
+  });
+
+  it('go along also when they came back to its field while it was not on screen', async () => {
+    const { rais, page, lose } = await losing(['First', 'Second'], '');
+    await goTo(page, null);
+    await rais.answer(0, LIMIT);
+    await lose(REMOVED);
+
+    expect(field(page).value).toBe('Second\nFirst');
+  });
+
+  it('go with a chat the reader deletes here', async () => {
+    const { rais, page, lose } = await losing();
+    await rais.answer(0, DOWN);
+    await page.click(page.find('[data-nav="titlemenu"]', page.byId('chattl')));
+    await page.click(page.find('[data-nav="delete"]', page.byId('navpop')));
+    await lose(REMOVED);
+
+    expect([messages(page), field(page).value]).toEqual([mainRows, '']);
+  });
+
+  /** The questions of the main chat that were not sent, each with whether it has its x. */
+  const unsent = (page: Page) => {
+    const buttons = (action: string) => page.byId('msgs').querySelectorAll(`[data-action="${action}"]`).map((node) => node.getAttribute('data-id'));
+    return page.byId('msgs').querySelectorAll('.me[data-id]').filter((node) => buttons('retry').includes(node.getAttribute('data-id'))).map((node) => [node.querySelector('p')!.textContent, buttons('unsent-remove').includes(node.getAttribute('data-id'))]);
+  };
+
+  it.each([
+    ['fit the field to the last character', 1499, ''],
+    ['are one character too many for the field', 1500, 'b'.repeat(1500)],
+  ])('stand in the main chat as not sent from the part on that has no room, when they %s', async (_name, length, left) => {
+    const [long, short] = ['a'.repeat(2500), 'b'.repeat(length)];
+    const { rais, page, lose } = await losing([long, short], '');
+    await rais.answer(0, DOWN);
+    await goTo(page, null);
+    await lose(REMOVED);
+
+    expect([field(page).value, unsent(page)]).toEqual(left === '' ? [`${long}\n${short}`, []] : [long, [[left, true]]]);
+  });
+
+  it('stand in the main chat as not sent when its field is full, which stays as typed', async () => {
+    const { rais, page, lose } = await losing();
+    await rais.answer(0, DOWN);
+    await goTo(page, null);
+    await typing(page, 'm'.repeat(4000));
+    await lose(REMOVED);
+
+    expect([field(page).value, unsent(page)]).toEqual(['m'.repeat(4000), [['First', true], ['Second', true], ['Typed', true]]]);
+  });
+
+  const waitsIn = (words: string, where: object = {}) => ({ text: words, reply: null, pageId: null, ...where });
+  const kept = (storage: Map<string, string>) => (JSON.parse(storage.get('rais.waiting') ?? '[]') as { text: string; reply: { quote: string } | null }[]).map((item) => [item.text, item.reply?.quote]);
+  const closed = (main: Reply, other: Reply) => ({ '/api/chat/history': (body: Record<string, unknown>) => (body.conversation === undefined ? main : other) });
+  const open = ok({ rows: HISTORY, mark: 'm', answering: false });
+
+  it('stand beside those the main chat kept when both have no room in its field after a reload', async () => {
+    const [own, other] = ['m'.repeat(3000), 'k'.repeat(3000)];
+    const storage = new Map([['rais.waiting', JSON.stringify([waitsIn(own), waitsIn(other, { conversation: 'n1' })])], ['rais.open', JSON.stringify({ conversation: 'n1' })]]);
+    const page = await server([], closed(open, REFUSED)).open({ storage });
+
+    expect([field(page).value, unsent(page)]).toEqual([other, [[own, true]]]);
+  });
+
+  it.each([
+    ['another chat is open', { conversation: 'n1' }],
+    ['it is open itself', null],
+  ])('stay stored when the main chat refuses its reader while %s', async (_name, before) => {
+    const storage = new Map([['rais.waiting', JSON.stringify([waitsIn('Main words', { reply: { messageId: 2, label: 'Replying to Rais', quote: 'Your line manager' } })])], ...(before === null ? [] : [['rais.open', JSON.stringify(before)] as [string, string]])]);
+    const page = await server([BUDGET], closed(REFUSED, open)).open({ storage });
+    if (before !== null) await goTo(page, null);
+
+    expect(kept(storage)).toEqual([['Main words', 'Your line manager']]);
+  });
+});
+
 describe('the limit reached at the turn of a waiting message', () => {
   async function limited(meanwhile: (page: Page) => Promise<void>): Promise<Page> {
     const rais = server([BUDGET]);

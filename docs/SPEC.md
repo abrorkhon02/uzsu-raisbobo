@@ -1315,7 +1315,8 @@ tokens.
 | A file is refused | loses that file and stays as "Not sent" |
 | The daily limit at its turn | returns to an empty field with the notice; with text in the field, in a conversation that is not open, or as a recording it stays as "Not sent" |
 | Its conversation is being deleted | is not sent, and is "Not sent" after Undo |
-| Its conversation was closed, removed or deleted on another device | its words return to the field of the main chat, also those an earlier visit left |
+| Its conversation was closed, removed or deleted on another device | its words, the questions not sent there and the text typed in its field return to the field of the main chat, also those an earlier visit left. What has no room there within 4000 characters stands in the main chat as a question not sent |
+| The main chat refuses its reader | its words stay stored for a later visit |
 | It is a recording over the day's number of voice messages at its turn | is dropped with the notice, as any recording |
 | The page is reloaded | its words are a draft in its conversation, never sent by the page. Files and recordings do not outlast the page |
 
