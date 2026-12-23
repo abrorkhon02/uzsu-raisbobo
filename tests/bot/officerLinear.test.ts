@@ -288,7 +288,7 @@ describe('officer Linear changes', () => {
     await ask(h, { name: 'create_issue', input: { team: 'IT', title: 'New laptop' } });
     expect(h.model.toolResults(1)[0]).toMatchObject({ is_error: true, content: JSON.stringify({ error: '"IT" is not one of your teams; yours: OPS' }) });
 
-    await ask(h, { name: 'create_issue', input: { team: 'OPS', title: 'Print posters', assignee: 'me' } });
+    await ask(h, { name: 'create_issue', input: { team: 'OPS', title: 'Print posters', assignee: 'me', no_due_date: true } });
     expect(h.tg.cardsIn(GROUP_ID)).toHaveLength(1);
   });
 
@@ -318,7 +318,7 @@ describe('officer Linear changes', () => {
 
 describe('officer reply-task assignee by @username', () => {
   const replied = (extra: Record<string, unknown> = {}) => ({ message_id: 311, date: 1_700_000_000, chat: groupChat(GROUP_ID), from: TG.amina, text: 'The poster needs a new date', ...extra });
-  const input = (assignee: string) => ({ team: 'OPS', title: 'Poster date', description: 'The poster needs a new date', from_reply: true, assignee });
+  const input = (assignee: string) => ({ team: 'OPS', title: 'Poster date', description: 'The poster needs a new date', from_reply: true, assignee, no_due_date: true });
 
   it('assigns the team member whose @username is given', async () => {
     const { h, linear } = await officerHarness();

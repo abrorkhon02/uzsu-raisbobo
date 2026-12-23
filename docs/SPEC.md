@@ -2260,6 +2260,13 @@ shows it like any date, with the year when it is not the current one, and the re
 2026 is in the past; today is 23 Dec 2026. Ask the person for another date." No card is posted then, and a
 `linear_batch` call is refused whole, with the number of each such step.
 
+A new task with an assignee and no due date gets no card at first, because only tasks with a date are reminded.
+`create_issue`, and `linear_batch` with such a create step, then return `not_proposed` and tell the model to ask one
+question in the asker's language ("By when?"), one for all such tasks, and to call again. `no_due_date: true` on the
+task, for an asker who said there is no date or named none after being asked, posts the card. A task without an
+assignee and a change to an existing task ask nothing. A task made from a reply gets its card at once, because the
+next message no longer replies to its source; the model then says that without a date nobody is reminded.
+
 - `linear_invite` (exec only; never offered to officers or members, an officer's call is
   refused with `officer_tool_refused`). A call whose message holds no email address, no word for Linear or an
   invite, no project and no Linear team key, for a person without an email in the register, is refused in every chat
@@ -2487,7 +2494,7 @@ Both tiers get three tools, `set_reminder`, `list_reminders` and `cancel_reminde
 - `set_reminder` takes `text` (up to 500 characters), `due` (ISO 8601 with a UTC offset, in the future and at most 365 days ahead), `repeat` (`none`, `daily` or `weekly`, at the same Berlin time) and `target` (`me`, `here` or `team`).
 - A reminder for a team or other people is not set in private. In a private chat it is refused and nothing is stored, when the target is `team`; the model picks the target, and code does not read the person's words for it. The refusal tells an exec to ask in the team's group and names up to 8 groups Telegram says they are in now; it tells a member that leadership sets reminders there. In a group `team` is the same as `here`.
 - `target` `me` stores a private reminder at once, with no card, and the result says that nobody but the asker gets it; Rais sends it by private message, so the person must have started him in private; the result says so only when it was asked for in a group, and in the private chat says that it comes there. It is stored with the asker's Telegram id as the chat. Caps: 10 active per exec, 3 per member.
-- `target` `here` is for execs in a group or topic. It posts a card ("Set a reminder"); nothing is stored until the asker presses "Do it", and the press stores one reminder with the topic. The press ends the card without a reminder when the time has passed meanwhile or the chat holds 20 active reminders. A member asking for `here` in a chat is refused. In a private chat `here` means `me`.
+- `target` `here` is for execs in a group or topic. It posts a card ("Set a reminder"); nothing is stored until the asker presses "Do it", and the press stores one reminder with the topic. The finished card says where and when it comes, in Berlin time ("✅ Rais posts it here on Fri 29 Jan 2027, 10:00."). The press ends the card without a reminder when the time has passed meanwhile or the chat holds 20 active reminders. A member asking for `here` in a chat is refused. In a private chat `here` means `me`.
 - A chat excluded from memory (`memory.exclude`) refuses every reminder, because a reminder keeps its text.
 - `list_reminders` shows an exec the active reminders of this chat and their own private ones, and a member only their own private ones, each with a short id, text, Berlin time, repeat and place.
 - `cancel_reminder` takes the short id (at least 4 characters) or words of the text. A member cancels only their own; an exec also cancels any reminder of the group they ask in, and never another person's private one. Several matches cancel nothing and ask which.
@@ -3867,7 +3874,8 @@ converter (see "Answer format").
   the place, the text and whether there is a post: none when the task is closed,
   no longer the person's, not due any more or without a place now. The private
   message does not change with it. When Linear does not answer, the post counts as
-  a failure and is tried again with the run 10 minutes later.
+  a failure and is tried again with the run 10 minutes later; a snoozed task whose private
+  message went out is not posted again.
 - One private message per person and day, with sound, for all their tasks of
   every board. One task: its line, link, team and date, with the four buttons and
   `Open in Linear`. Several tasks: the sections `Today`, `In 3 days`, `Late` and
