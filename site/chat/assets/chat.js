@@ -10,11 +10,11 @@ import { DRAFT_KEY, MAX_MESSAGE_ID, MAX_QUOTE_CHARS, MAX_TEXT_CHARS, MIN_MESSAGE
 import { bubbleFiles, fileRecord, goesAlong, HEIC, paintProgress, refusalLine, refusalOf, splitStored, uploadLine } from './files.js?v=54dca3ed000a';
 import { longTexts } from './fold.js?v=5fe9abe2e44e';
 import { attachMenu, trayDrawing } from './attach.js?v=7c655e803d25';
-import { chatCalls, conversationStore } from './conversations.js?v=2ee18b715a30';
-import { threadViews } from './thread.js?v=dbf5e1222197';
+import { chatCalls, conversationStore } from './conversations.js?v=19554c4812e6';
+import { threadViews } from './thread.js?v=71ea871cbb37';
 import { announcer, backSteps, pageHold } from './layers.js?v=0c31afa6e647';
-import { DELETE_FAILED, navigation } from './menu.js?v=7096a68b6b14';
-import { asksElsewhere, byAge, mergeRows, placeUnsent, printed, watchChanges } from './sync.js?v=8c8ecd820389';
+import { DELETE_FAILED, navigation } from './menu.js?v=5e59d403472e';
+import { asksElsewhere, byAge, mergeRows, placeUnsent, printed, watchChanges } from './sync.js?v=2279a2694695';
 import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=a2c23c4922a9';
 
 export { DRAFT_KEY, FOLLOWUP_KEY, FROM_CHAT_KEY, MAX_QUOTE_CHARS, STARTED_KEY, markFromChat, takeFollowUp } from './handoff.js?v=3566f8853dde';
@@ -304,11 +304,17 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     if (isRemoved(status, body)) return set({ phase: 'removed' });
     if (status !== 200 || body === null || !Array.isArray(body.rows)) return set({ phase: 'failed', busy: status === 503 });
     // A question that was not sent outlasts the read, unless its answer is in it.
-    const settled = (item) => body.rows.some((row) => row.role === 'rais' && row.clientId === item.clientId);
-    const failed = state.failed.some(settled) ? state.failed.filter((item) => !settled(item)) : state.failed;
+    const read = body.rows.filter(isRow);
+    const settled = state.failed.filter((item) => isAnswered(read, item.clientId));
+    const failed = settled.length === 0 ? state.failed : state.failed.filter((item) => !settled.includes(item));
     // Stored without an answer, it stands here once, as the bubble that can be sent again.
     const waits = (row) => row.role === 'user' && failed.some((item) => item.clientId === row.clientId && rowOf(item.localId) !== undefined);
-    const stored = body.rows.filter((row) => isRow(row) && !waits(row)).map(rowFrom);
+    const stored = read
+      .filter((row) => !waits(row))
+      .map((row) => {
+        const sent = row.role === 'user' ? settled.find((item) => item.clientId === row.clientId) : undefined;
+        return sent === undefined ? rowFrom(row) : { ...rowFrom(row), localId: sent.localId };
+      });
     const rows = placeUnsent(stored, state.rows, failed);
     const hasMore = body.rows.length >= PAGE_SIZE;
     mark = body.mark ?? null;
@@ -347,7 +353,7 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
       const bubble = state.rows.find((row) => row.local === true && row.id === sent.localId);
       const running = sent === state.pending;
       // A send that failed here but was answered there: its reply was lost on the way.
-      const settled = !running && fresh.some((row) => row.role === 'rais' && origin.get(row.id) === sent.clientId);
+      const settled = !running && isAnswered(read, sent.clientId);
       return bubble === undefined ? [] : [{ bubble, clientId: sent.clientId, running, settled }];
     });
     const settled = new Set(own.filter((item) => item.settled).map((item) => item.bubble.id));
@@ -397,7 +403,12 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
    */
   const sync = async ({ offScreen = false } = {}) => {
     if (state.phase !== 'ready') return true;
+    const sought = state.failed.filter((item) => item.seeking === true);
     const check = await api.changes();
+    // The look for the conversation a lost first send may have started has ended: other questions may go out again.
+    if (check.seeking !== true && state.failed.some((item) => sought.includes(item))) {
+      set({ failed: state.failed.map((item) => (sought.includes(item) ? { ...item, seeking: undefined } : item)) });
+    }
     if (state.phase !== 'ready' || locks(check)) return true;
     if (check.status !== 200 || typeof check.body?.mark !== 'string') return false;
     if (busy(offScreen)) return true;
@@ -461,15 +472,19 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
 
   /**
    * Takes a question that was not sent out of the thread: its text and quoted reply return to the composer, `back` to
-   * the tray. A text the composer has no room for stays as a failed message, whose retry takes the tray's files along.
+   * the tray. It stays as a question not sent when the composer has no room for the text, or holds another quote than
+   * the question's own; the files in the tray are then its own, and go with its retry alone.
    */
   const withdraw = ({ back = [], ...patch } = {}) => {
-    const { text, pageId, reply, localId } = state.pending;
+    const { text, pageId, reply, localId, voice } = state.pending;
     const tray = [...back, ...state.tray];
-    if (patch.form === undefined && text !== '' && !fits(text)) {
+    const asks = text !== '' || back.some(goesAlong) || (voice !== undefined && patch.limit === true);
+    if (patch.form === undefined && asks && ((text !== '' && !fits(text)) || (reply !== undefined && state.reply !== null))) {
       const rows = state.rows.map((row) => (row.id === localId ? { ...row, files: [] } : row));
-      const failed = { clientId: newId(), text, localId, withTray: pageId === undefined, ...(pageId === undefined ? {} : { pageId }), ...(reply === undefined ? {} : { reply }) };
-      return set({ rows, pending: null, tray, failed: [...state.failed, failed], ...patch }, 'end');
+      for (const file of back) file.waitsFor = localId;
+      // A recording is heard again under the new id.
+      if (voice !== undefined) voice.words = undefined;
+      return set({ rows, pending: null, tray, failed: [...state.failed, notSent({ clientId: newId(), text, localId, pageId, reply })], ...patch }, 'end');
     }
     const bar = bars.get(reply);
     return set({
@@ -616,7 +631,7 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
       const quote = await placed(at);
       if (state.pending?.clientId !== clientId) return;
       // The answer could not be read just now: the question waits with its quote and never goes without it.
-      if (quote === null) return set({ pending: null, failed: [...state.failed, { clientId, text, localId, ...(pageId === undefined ? {} : { pageId }), reply }] }, 'end');
+      if (quote === null) return set({ pending: null, failed: [...state.failed, notSent({ clientId, text, localId, pageId, reply })] }, 'end');
       reply = withWords(reply, quote);
     }
     if (removing.size > 0) {
@@ -635,7 +650,7 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     const fileIds = files.map((file) => file.fileId);
     const voice = state.pending?.voice;
     /** Keeps the question in the thread as one to retry. */
-    const fail = (patch = {}, why = {}) => set({ pending: null, failed: [...state.failed, { clientId, text, localId, ...(pageId === undefined ? {} : { pageId }), ...(reply === undefined ? {} : { reply }), ...why }], ...patch }, 'end');
+    const fail = (patch = {}, why = {}) => set({ pending: null, failed: [...state.failed, notSent({ clientId, text, localId, pageId, reply, ...why })], ...patch }, 'end');
     let status;
     let body;
     if (voice === undefined) ({ status, body } = await api.send(text, clientId, pageId, reply, ...(fileIds.length > 0 ? [fileIds] : [])));
@@ -677,7 +692,7 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
       // A fresh client id: the server binds a retry to the page its first send named, and this retry names none.
       // A recording is heard again under that id.
       if (voice !== undefined) voice.words = undefined;
-      return set({ pending: null, failed: [...state.failed, { clientId: newId(), text, localId, ...(reply === undefined ? {} : { reply }) }] }, 'end');
+      return set({ pending: null, failed: [...state.failed, notSent({ clientId: newId(), text, localId, reply })] }, 'end');
     }
     // Over today's limit nothing was kept: the bubble goes, the text returns to the field with its quote and the chat locks.
     if (status === 200 && body !== null && typeof body === 'object' && body.notice === 'limit' && (body.question === undefined || body.question === null)) {
@@ -688,7 +703,8 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     if (!ok) {
       // Turned away before anything of it was stored: other questions of this person are still being answered.
       if (status === 503 && body?.reason === 'crowded') return fail({}, { crowded: true });
-      return fail({}, status === 0 || status >= 500 ? { lost: true } : {});
+      // One that may have started this conversation is looked for before another question can start a second one.
+      return fail({}, status === 0 || status >= 500 ? { lost: true, ...(api.unborn?.() === true ? { seeking: true } : {}) } : {});
     }
     const reaction = REACTIONS.has(body.question.reaction) ? { reaction: body.question.reaction } : {};
     const answered = isRow({ ...body.answer, role: 'rais' });
@@ -758,7 +774,7 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
   const send = async (raw, pageId, quoted) => {
     const text = typeof raw === 'string' ? raw.trim() : '';
     // Only the composer (no pageId) takes what it holds; an answer page names its page and a suggestion passes null.
-    const files = pageId !== undefined || state.draftPage !== null ? [] : state.tray.filter(goesAlong);
+    const files = pageId !== undefined || state.draftPage !== null ? [] : state.tray.filter(goesFree);
     if ((text === '' && files.length === 0) || !canSend(state)) return;
     const clientId = newId();
     const { followUp, reply } = startTurn(clientId, { text, files, pageId, quoted });
@@ -797,10 +813,11 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
   /** Sends the question of the bubble `localId` again, once no other one is under way. */
   const retry = async (localId) => {
     const failed = state.failed.find((item) => item.localId === localId);
-    if (failed === undefined || state.pending !== null || state.sealing) return;
+    if (failed === undefined || !canRetry(state, failed)) return;
     sending();
     const reply = failed.reply;
-    const files = failed.withTray === true ? state.tray.filter(goesAlong) : filesOn(failed.localId);
+    const files = [...filesOn(localId), ...state.tray.filter((file) => goesAlong(file) && file.waitsFor === localId)];
+    for (const file of files) file.waitsFor = undefined;
     const waits = files.length > 0 ? { uploading: files.some((file) => file.status === 'up') } : {};
     const others = state.failed.filter((item) => item !== failed);
     const drawn = state.rows.map((row) => (row.id === localId && files.length > 0 ? { ...row, files } : row));
@@ -835,7 +852,7 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
       const voice = rowOf(localId)?.voice;
       if (voice !== undefined) voice.words = undefined;
     }
-    set({ failed: state.failed.map((item) => ({ ...item, clientId: newId(), lost: undefined })) });
+    set({ failed: state.failed.map((item) => ({ ...item, clientId: newId(), lost: undefined, seeking: undefined })) });
     return true;
   };
 
@@ -1098,11 +1115,26 @@ const isRemoved = (status, body) => status === 410 && body !== null && typeof bo
 /** Whether words can be quoted: with no field to ask in, or none that takes a question today, there is nothing to quote for. */
 export const canQuote = (state) => state.phase === 'ready' && !state.limit;
 
+/** Whether a new question has to wait: one is under way, or a lost one is looked for that may have started this conversation. */
+const isTaken = (state) => state.pending !== null || state.sealing || state.failed.some((item) => item.seeking === true);
+
 /** Whether the chat takes a question now: loaded, under the limit and not waiting for an answer. */
-const canSend = (state) => state.phase === 'ready' && !state.limit && state.pending === null && !state.sealing;
+const canSend = (state) => state.phase === 'ready' && !state.limit && !isTaken(state);
+
+/** Whether a question not sent can be tried again now. One that is looked for can: it goes out under its own id. */
+const canRetry = (state, item) => !state.limit && (item.seeking === true ? state.pending === null && !state.sealing : !isTaken(state));
+
+/** The record of a question that was not sent; `why` holds what else is known of it. */
+const notSent = ({ clientId, text, localId, pageId, reply, ...why }) => ({ clientId, text, localId, ...(pageId === undefined ? {} : { pageId }), ...(reply === undefined ? {} : { reply }), ...why });
+
+/** Whether rows of the history hold the answer to the send under `clientId`: it then waits no longer, though its reply was lost. */
+const isAnswered = (rows, clientId) => rows.some((row) => row.role === 'rais' && row.clientId === clientId);
+
+/** Whether a file of the tray goes with the next question: not one that waits for the retry of its own. */
+const goesFree = (file) => goesAlong(file) && file.waitsFor === undefined;
 
 /** Whether the composer holds files that would go with a question, which then needs no text. */
-const hasFiles = (state) => state.draftPage === null && state.tray?.some(goesAlong) === true;
+const hasFiles = (state) => state.draftPage === null && state.tray?.some(goesFree) === true;
 
 /**
  * Hands the text of a field to the chat when the chat takes it, and empties the field only then. While an answer is
@@ -1370,6 +1402,7 @@ const failureOf = (state, row) => state.failed.find((item) => item.localId === r
 const CROWDED = 'Rais is still answering three other questions. Try again when one is done.';
 
 function failedBlock(row, state) {
+  const failure = failureOf(state, row);
   const quote = row.reply?.quote;
   const quoted = quote !== undefined && quote !== '' && row.reply !== undefined ? [quoteBlock(row.reply, state)] : [];
   const files = row.files?.length > 0 ? bubbleFiles(row.files) : [];
@@ -1380,8 +1413,8 @@ function failedBlock(row, state) {
     { class: 'mw' },
     el('div', { class: 'fl' }, el('span', { class: 'fi', role: 'img', 'aria-label': 'Not sent. Try again' }, icon('alert')), bubble),
     ...wordsUnder(row),
-    el('button', { class: 'ib retry', type: 'button', 'aria-label': 'Not sent. Try again', 'data-action': 'retry', 'data-id': String(row.id), ...(state.pending === null ? {} : { disabled: '' }) }, icon('retry')),
-    ...(failureOf(state, row)?.crowded === true ? [el('p', { class: 'why' }, CROWDED)] : []),
+    el('button', { class: 'ib retry', type: 'button', 'aria-label': 'Not sent. Try again', 'data-action': 'retry', 'data-id': String(row.id), ...(canRetry(state, failure) ? {} : { disabled: '' }) }, icon('retry')),
+    ...(failure.crowded === true ? [el('p', { class: 'why' }, CROWDED)] : []),
   );
 }
 
@@ -1672,7 +1705,7 @@ export async function deliverFollowUp(chat, entry, field) {
     if (entry.reply !== undefined) chat.keep({ reply: entry.reply, pageId: chat.state.draftPage });
     return null;
   }
-  if (chat.state.pending !== null) return entry;
+  if (isTaken(chat.state)) return entry;
   await chat.send(entry.text, entry.pageId, entry.reply);
   return null;
 }
@@ -1926,11 +1959,13 @@ function boot() {
   };
   /** Focuses the composer's field; while that is locked, the newest question, or else a file of the tray. */
   const focusField = () => (text.disabled ? (msgs.querySelector('.mrow')?.querySelector('.me') ?? tray.querySelector('button')) : text)?.focus({ preventScroll: true });
-  /** The control of a question's bubble that takes focus: Retry on one that failed, else the bubble; null once it is gone. */
+  /** The control of a question's bubble that takes focus: Retry on one that failed, else the bubble; null once it is gone or cannot be tried again now. */
   const questionNode = (id) => {
     const row = chat.state.rows.find((item) => String(item.id) === id || item.localId === id);
     if (row === undefined) return null;
-    return msgs.querySelector(failureOf(chat.state, row) !== undefined ? `[data-action="retry"][data-id="${row.id}"]` : `.me[data-id="${row.id}"]`);
+    const failure = failureOf(chat.state, row);
+    if (failure !== undefined && !canRetry(chat.state, failure)) return null;
+    return msgs.querySelector(failure !== undefined ? `[data-action="retry"][data-id="${row.id}"]` : `.me[data-id="${row.id}"]`);
   };
   const refocus = (key) => {
     if (key === null || document.activeElement !== document.body) return;
@@ -2227,7 +2262,7 @@ function boot() {
   const deliver = async (item) => {
     const waiting = item.followUp;
     const { state } = item.chat;
-    if (waiting === undefined || state.phase !== 'ready' || state.pending !== null || state.sealing) return;
+    if (waiting === undefined || state.phase !== 'ready' || isTaken(state)) return;
     delete item.followUp;
     const field = item === entry ? text : { value: item.draft };
     await deliverFollowUp(item.chat, waiting, field);

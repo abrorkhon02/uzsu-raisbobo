@@ -47,7 +47,8 @@ export function mergeRows(rows, { fresh, origin }, { readAs, own }) {
   const sends = new Map(own.map((item) => [item.clientId, { ...item, asked: fresh.findLast((row) => row.role === 'user' && origin.get(row.id) === item.clientId) }]));
   const merged = fresh.flatMap((row) => {
     const mine = sends.get(origin.get(row.id));
-    if (mine !== undefined && row === mine.asked) return [mine.settled ? { ...refreshed(mine.bubble, row), id: row.id, localId: mine.bubble.id, at: row.at, markdown: row.markdown, local: undefined } : mine.bubble];
+    if (mine !== undefined && row === mine.asked && mine.settled) return [{ ...refreshed(mine.bubble, row), id: row.id, localId: mine.bubble.id, at: row.at, markdown: row.markdown, local: undefined }];
+    if (mine !== undefined && row === mine.asked && mine.running) return [mine.bubble];
     if (mine !== undefined && !mine.settled) return [];
     const old = held.get(row.id);
     return [old === undefined ? row : refreshed(old, row, readAs.get(row.id))];
@@ -59,21 +60,26 @@ export function mergeRows(rows, { fresh, origin }, { readAs, own }) {
     while (at > 0 && (merged[at - 1].local === true || byAge(merged[at - 1], row) > 0)) at -= 1;
     merged.splice(at, 0, row);
   }
-  // Nothing of these sends is stored yet: a running one comes after all that is, one not sent stays below the row it followed.
-  const loose = [...sends.values()].filter((item) => item.asked === undefined);
-  merged.push(...loose.filter((item) => item.running).map((item) => item.bubble));
-  return placeUnsent(merged, rows, loose.filter((item) => !item.running).map((item) => ({ localId: item.bubble.id })));
+  // A running send nothing is stored of comes after all that is; one not sent stays below the row it followed, stored or not.
+  const open = [...sends.values()].filter((item) => !item.settled);
+  merged.push(...open.filter((item) => item.running && item.asked === undefined).map((item) => item.bubble));
+  return placeUnsent(merged, rows, open.filter((item) => !item.running).map((item) => ({ localId: item.bubble.id })));
 }
 
-/** Puts the bubbles of the questions not sent into `placed`, each below the row it follows in `rows`. */
+/**
+ * Puts the bubbles of the questions not sent into `placed`, each below the row it follows in `rows`. That row may be a
+ * bubble there and the stored question here, which keeps the bubble's id as `localId`, and an answer goes with its question.
+ */
 export function placeUnsent(placed, rows, unsent) {
   const waits = new Set(unsent.map((item) => item.localId));
   const result = [...placed];
   rows.forEach((row, at) => {
     if (!waits.has(row.id)) return;
-    const there = new Set(result.map((item) => item.id));
-    const above = rows.slice(0, at).findLast((item) => there.has(item.id));
-    result.splice(above === undefined ? 0 : result.findIndex((item) => item.id === above.id) + 1, 0, row);
+    const placeOf = (item) => result.findIndex((other) => other.id === item.id || other.localId === item.id);
+    const above = rows.slice(0, at).findLast((item) => placeOf(item) >= 0);
+    let below = above === undefined ? 0 : placeOf(above) + 1;
+    if (above?.role === 'user') while (result[below]?.role === 'rais') below += 1;
+    result.splice(below, 0, row);
   });
   return result;
 }

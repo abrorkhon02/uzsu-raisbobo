@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import {
   createChat,
   deliverFollowUp,
@@ -746,7 +746,8 @@ describe('chat screen: sending', () => {
   });
 
   it('keeps a question that was not sent where it stood when the chat is loaded again', async () => {
-    const { api } = fakeApi({ history: [reply(200, { rows: HISTORY }), reply(200, { rows: HISTORY })], send: [reply(500, null)] });
+    const elsewhere = { id: 20, role: 'user', at: '2026-03-10T10:05:00.000Z', markdown: 'Asked elsewhere' };
+    const { api } = fakeApi({ history: [reply(200, { rows: HISTORY }), reply(200, { rows: [...HISTORY, elsewhere] })], send: [reply(500, null)] });
     const { chat } = chatWith(api);
     await chat.load();
     await chat.send('Hello');
@@ -754,6 +755,45 @@ describe('chat screen: sending', () => {
     await chat.load();
 
     expect(withClass(view(chat.state, CTX).msgs.nodes, 'fl').map(textIn)).toEqual(['Hello']);
+    expect(chat.state.rows.map((row) => row.markdown).slice(2)).toEqual(['Thanks', 'Hello', 'Asked elsewhere']);
+  });
+
+  it('keeps a question that was not sent below the one before it when a load finds that one answered', async () => {
+    const found = [
+      { id: 20, role: 'user', at: '2026-03-10T10:00:01.000Z', markdown: 'First', clientId: 'client-id-0001' },
+      { id: 21, role: 'rais', at: '2026-03-10T10:00:02.000Z', markdown: 'Answer to the first', clientId: 'client-id-0001' },
+    ];
+    const { api } = fakeApi({ history: [reply(200, { rows: HISTORY }), reply(200, { rows: [...HISTORY, ...found] })], send: [reply(500, null), reply(500, null)] });
+    const { chat } = chatWith(api);
+    await chat.load();
+    await chat.send('First');
+    await chat.send('Second');
+
+    await chat.load();
+
+    expect(chat.state.rows.map((row) => row.markdown).slice(2)).toEqual(['Thanks', 'First', 'Answer to the first', 'Second']);
+    expect(chat.state.failed.map((item) => item.text)).toEqual(['Second']);
+  });
+
+  it('keeps a recording with a quote as a question not sent at today’s limit while the composer holds another quote', async () => {
+    const { api } = fakeApi({ history: [reply(200, { rows: [...HISTORY, { id: 4, role: 'rais', at: '2026-03-10T09:14:00.000Z', markdown: 'You are welcome.' }] })] });
+    let limit!: (value: ChatReply) => void;
+    api.voice = () => Promise.resolve(reply(200, { state: 'heard', transcript: 'When is it?' }));
+    api.sendVoice = () => new Promise((resolve) => (limit = resolve));
+    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:recording');
+    onTestFinished(() => void vi.restoreAllMocks());
+    const { chat } = chatWith(api);
+    await chat.load();
+    chat.startReply(2, 'line manager');
+    const sending = chat.sendVoice({ blob: new Blob(['spoken']), type: 'audio/webm', seconds: 2, bars: [1, 2] });
+    await vi.waitFor(() => expect(limit).toBeTypeOf('function'));
+    chat.startReply(4, 'welcome');
+
+    limit(reply(200, { answer: null, notice: 'limit' }));
+    await sending;
+
+    expect(chat.state.rows.slice(4).map((row) => [row.voice?.url, row.reply?.quote])).toEqual([['blob:recording', 'line manager']]);
+    expect([chat.state.failed.length, chat.state.reply?.quote]).toEqual([1, 'welcome']);
   });
 
   it('shows a question that was not sent once when the chat is loaded again and the server holds it without an answer', async () => {
