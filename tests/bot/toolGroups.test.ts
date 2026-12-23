@@ -85,8 +85,8 @@ describe('tools in groups', () => {
     await h.send(privateText(TG.amina, 'hello'));
     await h.send(privateText(TG.member, 'hello'));
 
-    expect(h.model.toolResults(1)[0]!.content).toBe('{"error":"There is no such group. The groups are: linear_lists, linear_changes, status, reminders, polls, memory, details, google_files, ideas, about."}');
-    expect(h.model.toolResults(3)[0]!.content).toBe('{"error":"There is no such group. The groups are: reminders, memory, google_files, ideas, about."}');
+    expect(h.model.toolResults(1)[0]!.content).toBe('{"error":"There is no such group. The groups are: linear_lists, linear_changes, status, reminders, polls, memory, details, google_files, about."}');
+    expect(h.model.toolResults(3)[0]!.content).toBe('{"error":"There is no such group. The groups are: reminders, memory, google_files, about."}');
   });
 
   it('gives the reason of a missing group the person may know about, and none to a person who may not', async () => {
@@ -98,7 +98,7 @@ describe('tools in groups', () => {
     const meetings = 'Meetings are not available: Google Calendar is not connected. Tell the person that leadership can connect it with /calendar. Nothing was done.';
     const errors = (index: number): string[] => h.model.toolResults(index).map((result) => (JSON.parse(result.content as string) as { error: string }).error);
     expect(errors(1)).toEqual([meetings, 'mail is not configured']);
-    expect(errors(3)).toEqual([meetings, 'There is no such group. The groups are: reminders, memory, google_files, ideas, about.']);
+    expect(errors(3)).toEqual([meetings, 'There is no such group. The groups are: reminders, memory, google_files, about.']);
   });
 
   it('takes no round of the limit for a load: a member still has both rounds after three', async () => {

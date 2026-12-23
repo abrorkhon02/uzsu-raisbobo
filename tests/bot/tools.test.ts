@@ -365,7 +365,7 @@ describe('requests to the model', () => {
     const [first, second] = h.model.requests;
     expect(JSON.stringify(first!.system)).toBe(JSON.stringify(second!.system));
     expect(JSON.stringify(first!.tools)).toBe(JSON.stringify(second!.tools));
-    expect(((first!.tools ?? []) as { name: string; defer_loading?: boolean }[]).filter((entry) => entry.defer_loading !== true).map((entry) => entry.name)).toEqual(['list_issues', 'get_issue', 'search_knowledge', 'search_chat_memory', 'open_chat_file', 'ask_chat_history', 'summarize_chat', 'find_people', 'load_tools']);
+    expect(((first!.tools ?? []) as { name: string; defer_loading?: boolean }[]).filter((entry) => entry.defer_loading !== true).map((entry) => entry.name)).toEqual(['list_issues', 'get_issue', 'search_knowledge', 'search_chat_memory', 'open_chat_file', 'ask_chat_history', 'summarize_chat', 'find_people', 'propose_idea', 'load_tools']);
     expect(((first!.tools ?? []) as { name: string }[]).map((entry) => entry.name).filter((name) => name !== 'load_tools').sort()).toEqual(toolList({ ideas: true }).map((entry) => entry.name).sort());
     expect(first!.system).toHaveLength(1);
     const block = (first!.system as Array<{ type: string; text: string; cache_control?: unknown }>)[0]!;

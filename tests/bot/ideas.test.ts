@@ -325,9 +325,9 @@ describe('the idea card payload', () => {
 describe('the inbox switched off', () => {
   const IDEAS_OFF = '{"error":"Ideas are not collected just now. Say nothing about ideas; answer without proposing one."}';
 
-  /** The model asks for the group of ideas and proposes one in the same step. */
-  async function loadAndPropose(who: Who): Promise<void> {
-    h.model.script(tools({ name: 'load_tools', input: { group: 'ideas' } }, { name: 'propose_idea', input: { title: TITLE, summary: SUMMARY } }), text('Offered.'));
+  /** The model proposes an idea although the tool is not offered. */
+  async function proposeAnyway(who: Who): Promise<void> {
+    h.model.script(tool('propose_idea', { title: TITLE, summary: SUMMARY }), text('Offered.'));
     await h.send(privateText(who, 'please add a weekly digest'));
   }
 
@@ -338,12 +338,12 @@ describe('the inbox switched off', () => {
       counted += 1;
     });
 
-    await loadAndPropose(OWNER);
+    await proposeAnyway(OWNER);
 
     const request = h.model.requests[1]!;
     expect(JSON.stringify(request)).not.toContain(IDEA_PROMPT);
     expect((request.tools as { name: string }[]).map((t) => t.name)).not.toContain('propose_idea');
-    expect(h.model.toolResults(1).map((result) => result.content)).toEqual([IDEAS_OFF, IDEAS_OFF]);
+    expect(h.model.toolResults(1).map((result) => result.content)).toEqual([IDEAS_OFF]);
     expect(counted).toBe(0);
     expect(h.tg.cardsIn(OWNER.id)).toEqual([]);
     expect(await ideas()).toEqual([]);
@@ -354,10 +354,10 @@ describe('the inbox switched off', () => {
     h.tg.setStatus(GROUP_ID, TG.member.id, 'left');
     h.tg.setStatus(MEMBERS, TG.member.id, 'member');
 
-    await loadAndPropose(TG.member);
+    await proposeAnyway(TG.member);
 
     expect(JSON.stringify(h.model.requests[1]!)).not.toContain(IDEA_PROMPT);
-    expect(h.model.toolResults(1).map((result) => result.content)).toEqual([IDEAS_OFF, IDEAS_OFF]);
+    expect(h.model.toolResults(1).map((result) => result.content)).toEqual([IDEAS_OFF]);
     expect(h.tg.cardsIn(TG.member.id)).toEqual([]);
   });
 
@@ -375,10 +375,13 @@ describe('the inbox switched off', () => {
   });
 
   it('offers propose_idea and its prompt while the inbox has an owner', async () => {
-    h.model.script(tool('load_tools', { group: 'ideas' }), text('Hello.'));
+    h.model.script(text('Hello.'));
     await h.send(privateText(OWNER, 'hi'));
-    expect(JSON.stringify(h.model.requests[1]!.messages.at(-1))).toContain(IDEA_PROMPT);
-    expect((h.model.requests[0]!.tools as { name: string }[]).map((t) => t.name)).toContain('propose_idea');
+    const request = h.model.requests[0]!;
+    expect(JSON.stringify(request.system)).toContain('Ideas: when the person asks you to do something no tool of yours does');
+    // It waits in no group: a question no tool answers names none.
+    expect((request.tools as { name: string; defer_loading?: boolean }[]).find((t) => t.name === 'propose_idea')?.defer_loading).toBeUndefined();
+    expect((request.tools as { name: string }[]).map((t) => t.name)).toContain('propose_idea');
   });
 });
 

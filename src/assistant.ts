@@ -626,7 +626,7 @@ export class Assistant {
       ...(corrected === null ? [] : [CARD_GROUPS[corrected.kind]]),
     ];
     // What the model and the tools said since the question, a load of tools the words already asked for included.
-    const said: Anthropic.MessageParam[] = [...groups.preload(named)];
+    const said: Anthropic.MessageParam[] = [...groups.preload(named.filter((group) => group !== null))];
     // Set once a tool ran; a load of tools is no lookup.
     let lookedUp = false;
 

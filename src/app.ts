@@ -361,13 +361,13 @@ export function createApp(options: AppOptions): App {
     const features = { ...toolFeatures, details };
     const memberKnowledge = options.memberKnowledge ?? null;
     return {
-      system: systemBlocks(options.knowledge, { notion, webSearch: webSearchOn, details }),
+      system: systemBlocks(options.knowledge, { notion, webSearch: webSearchOn, details, ideas: ideasOn }),
       toolDefinitions: toolList(features),
-      memberSystem: memberSystemBlocks(memberKnowledge, { notion, webSearch: webSearchOn, details }),
+      memberSystem: memberSystemBlocks(memberKnowledge, { notion, webSearch: webSearchOn, details, ideas: ideasOn }),
       memberTools: memberToolList(features),
-      officerSystem: officerSystemBlocks(memberKnowledge, { notion, details }),
+      officerSystem: officerSystemBlocks(memberKnowledge, { notion, details, ideas: ideasOn }),
       officerTools: officerToolList(features),
-      officerUnlinkedSystem: officerSystemBlocks(memberKnowledge, { notion, linked: false, details }),
+      officerUnlinkedSystem: officerSystemBlocks(memberKnowledge, { notion, linked: false, details, ideas: ideasOn }),
       officerUnlinkedTools: officerToolList({ ...features, linked: false }),
       groupRules: { exec: groupRules('exec', { notion, mail: mail !== null, details }), officer: groupRules('officer', { notion, details }), member: groupRules('member', { notion, details }) },
     };

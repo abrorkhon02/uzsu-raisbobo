@@ -1514,9 +1514,9 @@ write them, "25 Dec 2026", "25 Dec 2026, 18:00" or, for a full timestamp, the ca
 
 ### Tool groups: what a request carries
 
-`src/tools/groups.ts` gives every tool one place. Nine stand in every request: `list_issues`, `get_issue`,
+`src/tools/groups.ts` gives every tool one place. Ten stand in every request: `list_issues`, `get_issue`,
 `search_knowledge`, `get_knowledge_page`, `search_chat_memory`, `open_chat_file`, `ask_chat_history`,
-`summarize_chat`, `find_people`; the web search joins them as before. All others belong to one group and are sent
+`summarize_chat`, `find_people`, `propose_idea`; the web search joins them as before. All others belong to one group and are sent
 with `defer_loading`, so they stay outside the cached prefix until a `tool_reference` names them.
 
 | Group | Tools |
@@ -1531,7 +1531,7 @@ with `defer_loading`, so they stay outside the cached prefix until a `tool_refer
 | `memory` | `forget_message`, `save_to_knowledge` |
 | `details` | `open_my_details`, `update_person`, `list_missing_details` |
 | `mail` | `search_mail`, `get_mail` |
-| `google_files`, `code`, `ideas` | `read_google_file`; `ask_code`; `propose_idea` |
+| `google_files`, `code` | `read_google_file`; `ask_code` |
 | `about` | `whats_new`, and the guide Rais introduces himself from |
 
 - The model loads a group with `load_tools {group}`. Its description has one line per group, built from the tools
@@ -1554,7 +1554,9 @@ with `defer_loading`, so they stay outside the cached prefix until a `tool_refer
   groups offered to the person.
 - While a card of the asker waits in a conversation, the group that made it is loaded for any message of theirs
   there. Words that take something back also load the group of the newest card, waiting or not.
-- The system prompt, the nine tools and `load_tools` are the same for everybody of a tier. Mail depends on the
+- `propose_idea` and its rule stand in every request while the idea box is on: a question no tool answers names no
+  group, and in the comparison with the real model Rais did not load one for it.
+- The system prompt, the ten tools and `load_tools` are the same for everybody of a tier. Mail depends on the
   person, so its line goes into their own message.
 - The cost guard counts a deferred tool only once a message of the request references it.
 

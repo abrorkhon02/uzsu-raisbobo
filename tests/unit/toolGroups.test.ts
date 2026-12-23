@@ -33,11 +33,10 @@ describe('where every tool stands', () => {
       mail: ['search_mail', 'get_mail'],
       google_files: ['read_google_file'],
       code: ['ask_code'],
-      ideas: ['propose_idea'],
       about: ['whats_new'],
     };
 
-    expect(always).toEqual(['list_issues', 'get_issue', 'search_knowledge', 'get_knowledge_page', 'search_chat_memory', 'open_chat_file', 'ask_chat_history', 'summarize_chat', 'find_people', 'load_tools']);
+    expect(always).toEqual(['list_issues', 'get_issue', 'search_knowledge', 'get_knowledge_page', 'search_chat_memory', 'open_chat_file', 'ask_chat_history', 'summarize_chat', 'find_people', 'propose_idea', 'load_tools']);
     expect(Object.fromEntries(Object.keys(groups).map((group) => [group, references(EVERYTHING, group)]))).toEqual(groups);
     expect([...always.filter((name) => name !== 'load_tools'), ...Object.values(groups).flat()].sort()).toEqual(EVERYTHING.map((tool) => tool.name).sort());
   });
@@ -87,10 +86,10 @@ describe('the cached part of a request', () => {
 
 describe('the rules of a group', () => {
   it('come beside the references, never inside the tool result', () => {
-    const loaded = new TurnGroups(EVERYTHING, groupRules('exec', { notion: true })).load(call('ideas'));
-    expect(loaded.result.content).toEqual([{ type: 'tool_reference', tool_name: 'propose_idea' }]);
+    const loaded = new TurnGroups(EVERYTHING, groupRules('exec', { notion: true })).load(call('reminders'));
+    expect(loaded.result.content).toEqual(['set_reminder', 'list_reminders', 'cancel_reminder'].map((name) => ({ type: 'tool_reference', tool_name: name })));
     expect(loaded.rules).toHaveLength(1);
-    expect(loaded.rules[0]).toContain('Ideas: when the person asks you to do something no tool of yours does');
+    expect(loaded.rules[0]).toContain('Reminders: set_reminder with target "me" sends a private message');
   });
 
   it('are given once: a second load of a group repeats nothing', () => {

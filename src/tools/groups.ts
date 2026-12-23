@@ -12,7 +12,7 @@ export const LOAD_TOOLS = 'load_tools';
 /** Loads the model may ask for in one turn; none of them costs a round of the step limit. */
 export const MAX_LOADS_PER_TURN = 3;
 
-export const TOOL_GROUPS = ['linear_lists', 'linear_changes', 'status', 'meetings', 'reminders', 'polls', 'notion_edit', 'memory', 'details', 'mail', 'google_files', 'code', 'ideas', 'about'] as const;
+export const TOOL_GROUPS = ['linear_lists', 'linear_changes', 'status', 'meetings', 'reminders', 'polls', 'notion_edit', 'memory', 'details', 'mail', 'google_files', 'code', 'about'] as const;
 export type ToolGroup = (typeof TOOL_GROUPS)[number];
 
 /** The rules of each group for one tier; they travel with the group's tools. */
@@ -34,6 +34,8 @@ export const TOOL_PLACES: Readonly<Record<ToolName, Place>> = {
   find_people: 'always',
   list_issues: 'always',
   get_issue: 'always',
+  // No word of a question tells that no tool does what is asked, so the offer to the developer never waits in a group.
+  propose_idea: 'always',
 
   list_teams: inGroup('linear_lists', 'list the teams'),
   list_people: inGroup('linear_lists', 'list the Linear users'),
@@ -87,7 +89,6 @@ export const TOOL_PLACES: Readonly<Record<ToolName, Place>> = {
 
   read_google_file: inGroup('google_files', 'read a public Google Docs, Sheets or Slides link'),
   ask_code: inGroup('code', 'answer a question about source code'),
-  propose_idea: inGroup('ideas', 'offer the developer a request that no tool can do'),
   whats_new: inGroup('about', 'tell what is new in Rais'),
 };
 
@@ -134,8 +135,8 @@ export function groupsNamedIn(question: string): ToolGroup[] {
   return TOOL_GROUPS.filter((group) => GROUP_WORDS[group]?.test(question) === true);
 }
 
-/** The group that made a card, so that a word on the card finds the tools that can change it. */
-export const CARD_GROUPS: Readonly<Record<PendingKind, ToolGroup>> = {
+/** The group that made a card, so that a word on the card finds the tools that can change it; null for a tool of every request. */
+export const CARD_GROUPS: Readonly<Record<PendingKind, ToolGroup | null>> = {
   set_due_date: 'linear_changes',
   set_state: 'linear_changes',
   assign: 'linear_changes',
@@ -156,7 +157,7 @@ export const CARD_GROUPS: Readonly<Record<PendingKind, ToolGroup>> = {
   pin_message: 'polls',
   unpin_message: 'polls',
   chat_reminder: 'reminders',
-  send_idea: 'ideas',
+  send_idea: null,
   meeting_create: 'meetings',
   meeting_update: 'meetings',
   meeting_cancel: 'meetings',

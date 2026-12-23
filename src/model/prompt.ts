@@ -252,14 +252,16 @@ export interface PromptFeatures {
   webSearch?: boolean;
   /** The details form can be opened. */
   details?: boolean;
+  /** The idea box is on. */
+  ideas?: boolean;
 }
 
 /**
  * The system blocks, with a 1 hour cache breakpoint on the last one. They hold what every answer needs; the rules of a
  * tool group travel with its tools (`groupRules`).
  */
-export function systemBlocks(knowledge: string | null, { notion = false, webSearch = false, details = false }: PromptFeatures = {}): Anthropic.TextBlockParam[] {
-  const parts = [SYSTEM_PROMPT, ...(notion ? [NOTION_PROMPT] : []), MEMORY_PROMPT, HISTORY_RULE, SUMMARY_RULE, POST_RULE, FILE_PROMPT, ...(details ? [OWN_DETAILS_RULE] : []), ...(webSearch ? [WEB_SEARCH_PROMPT] : [])];
+export function systemBlocks(knowledge: string | null, { notion = false, webSearch = false, details = false, ideas = false }: PromptFeatures = {}): Anthropic.TextBlockParam[] {
+  const parts = [SYSTEM_PROMPT, ...(notion ? [NOTION_PROMPT] : []), MEMORY_PROMPT, HISTORY_RULE, SUMMARY_RULE, POST_RULE, FILE_PROMPT, ...(details ? [OWN_DETAILS_RULE] : []), ...(ideas ? [IDEA_PROMPT] : []), ...(webSearch ? [WEB_SEARCH_PROMPT] : [])];
   return withKnowledge(parts.join('\n\n'), knowledge);
 }
 
@@ -268,8 +270,8 @@ export function systemBlocks(knowledge: string | null, { notion = false, webSear
  * when offered, and the member fact sheet (config/knowledge.members.md), never
  * the exec one.
  */
-export function memberSystemBlocks(memberKnowledge: string | null, { notion = false, webSearch = false, details = false }: PromptFeatures = {}): Anthropic.TextBlockParam[] {
-  const parts = [MEMBER_PROMPT, ...(notion ? [MEMBER_NOTION_PROMPT] : []), MEMBER_MEMORY_PROMPT, HISTORY_RULE, SUMMARY_RULE, POST_RULE, FILE_PROMPT, ...(details ? [OWN_DETAILS_RULE] : []), ...(webSearch ? [WEB_SEARCH_PROMPT] : [])];
+export function memberSystemBlocks(memberKnowledge: string | null, { notion = false, webSearch = false, details = false, ideas = false }: PromptFeatures = {}): Anthropic.TextBlockParam[] {
+  const parts = [MEMBER_PROMPT, ...(notion ? [MEMBER_NOTION_PROMPT] : []), MEMBER_MEMORY_PROMPT, HISTORY_RULE, SUMMARY_RULE, POST_RULE, FILE_PROMPT, ...(details ? [OWN_DETAILS_RULE] : []), ...(ideas ? [IDEA_PROMPT] : []), ...(webSearch ? [WEB_SEARCH_PROMPT] : [])];
   return withKnowledge(parts.join('\n\n'), memberKnowledge);
 }
 
@@ -279,15 +281,15 @@ export function memberSystemBlocks(memberKnowledge: string | null, { notion = fa
  * officer not linked to Linear gets the unlinked prompt, without the Linear
  * rule.
  */
-export function officerSystemBlocks(memberKnowledge: string | null, { notion = false, linked = true, details = false }: Omit<PromptFeatures, 'webSearch'> & { linked?: boolean } = {}): Anthropic.TextBlockParam[] {
-  const parts = [linked ? OFFICER_PROMPT : OFFICER_UNLINKED_PROMPT, ...(notion ? [MEMBER_NOTION_PROMPT] : []), ...(linked ? [OFFICER_LINEAR_PROMPT] : []), MEMBER_MEMORY_PROMPT, HISTORY_RULE, SUMMARY_RULE, POST_RULE, FILE_PROMPT, ...(details ? [OWN_DETAILS_RULE] : [])];
+export function officerSystemBlocks(memberKnowledge: string | null, { notion = false, linked = true, details = false, ideas = false }: Omit<PromptFeatures, 'webSearch'> & { linked?: boolean } = {}): Anthropic.TextBlockParam[] {
+  const parts = [linked ? OFFICER_PROMPT : OFFICER_UNLINKED_PROMPT, ...(notion ? [MEMBER_NOTION_PROMPT] : []), ...(linked ? [OFFICER_LINEAR_PROMPT] : []), MEMBER_MEMORY_PROMPT, HISTORY_RULE, SUMMARY_RULE, POST_RULE, FILE_PROMPT, ...(details ? [OWN_DETAILS_RULE] : []), ...(ideas ? [IDEA_PROMPT] : [])];
   return withKnowledge(parts.join('\n\n'), memberKnowledge);
 }
 
 /** The rules of the tool groups of a tier, each sent once its group is loaded. An officer not linked to Linear has the member's. */
 export function groupRules(tier: GuideTier, { notion = false, mail = false, details = false }: { notion?: boolean; mail?: boolean; details?: boolean } = {}): GroupRules {
   const guide = guideText(tier, { notion, mail: mail && tier === 'exec' ? ['mail'] : [] });
-  const shared: GroupRules = { ideas: IDEA_PROMPT, ...(details ? { details: detailsPrompt(tier === 'exec') } : {}) };
+  const shared: GroupRules = details ? { details: detailsPrompt(tier === 'exec') } : {};
   if (tier === 'exec') {
     return {
       ...shared,
