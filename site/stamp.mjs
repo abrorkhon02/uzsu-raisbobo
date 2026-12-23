@@ -56,6 +56,8 @@ const WAITING_JS = 'chat/assets/waiting.js';
 const SOURCES_JS = 'chat/assets/sources.js';
 const SOURCES_CSS = 'chat/assets/sources.css';
 const CHAT_CSS = 'chat/assets/chat.css';
+const PRESS_JS = 'chat/assets/press.js';
+const PRESS_CSS = 'chat/assets/press.css';
 const COMMON = 'chat/assets/common.js';
 const DETAILS_JS = 'chat/assets/details.js';
 const DETAILS_CSS = 'chat/assets/details.css';
@@ -86,6 +88,7 @@ const leaves = {
   'motion.js': motion,
   'draw.js': draw,
   'work.js': hash(workJs),
+  'press.js': hash(read(PRESS_JS)),
 };
 const quoteJs = stamped(read(QUOTE_JS), leaves);
 const sheetJs = stamped(read(SHEET_JS), leaves);
@@ -105,14 +108,15 @@ const threadJs = stamped(read(THREAD_JS), { ...answering, 'conversations.js': ha
 const chatJs = stamped(read(CHAT_JS), { ...answering, 'files.js': hash(filesJs), 'attach.js': hash(attachJs), 'voice.js': hash(voiceJs), 'fold.js': hash(foldJs), 'cards.js': hash(cardsJs), 'conversations.js': hash(conversationsJs), 'menu.js': hash(menuJs), 'thread.js': hash(threadJs), 'waiting.js': hash(waitingJs) });
 const detailsJs = stamped(read(DETAILS_JS), leaves);
 const pageJs = stamped(read(PAGE_JS), answering);
-const shell = stamped(read(SHELL), { 'chat.js': hash(chatJs), 'chat.css': hash(read(CHAT_CSS)), 'sources.css': hash(read(SOURCES_CSS)), 'rais-avatar.png': leaves['rais-avatar.png'] });
+const shell = stamped(read(SHELL), { 'chat.js': hash(chatJs), 'chat.css': hash(read(CHAT_CSS)), 'sources.css': hash(read(SOURCES_CSS)), 'press.css': hash(read(PRESS_CSS)), 'rais-avatar.png': leaves['rais-avatar.png'] });
 
-const pageShell = stamped(read(PAGE_SHELL), { 'page.js': hash(pageJs), 'page.css': hash(read(PAGE_CSS)), 'sources.css': hash(read(SOURCES_CSS)) });
+const pageShell = stamped(read(PAGE_SHELL), { 'page.js': hash(pageJs), 'page.css': hash(read(PAGE_CSS)), 'sources.css': hash(read(SOURCES_CSS)), 'press.css': hash(read(PRESS_CSS)) });
 
 const detailsShell = stamped(read(DETAILS_SHELL), {
   'details.js': hash(detailsJs),
   'details.css': hash(read(DETAILS_CSS)),
   'chat.css': hash(read(CHAT_CSS)),
+  'press.css': hash(read(PRESS_CSS)),
   'rais-avatar.png': leaves['rais-avatar.png'],
 });
 

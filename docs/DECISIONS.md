@@ -724,3 +724,10 @@ Decision: in the Mini App an answer with two or more sections shows as cards in 
 Why: owner, 2026-12-23, "Can we have the formatting from threads in normal chat? It's really amazing and I would love to have similar one in normal chats, even if a bit narrower version".
 Status: released 2026-12-23 with #157.
 Overrules: nothing.
+
+### D-100 2026-12-23 Every control shows its own press
+
+Decision: in the Mini App and on the answer page every control that reacts to a tap has a pressed state in its own shape, of three kinds: a round or icon control scales to .9 with a round fill behind a bare icon or a slightly darker fill; a pill, a button with words or a card that is one button scales to .97 and darkens; a row of a list or menu fills in its own radius and a link in text fades, neither scales. Down in 80 ms, back in 220 ms, seen for at least 120 ms from the first touch, dropped when the finger starts to scroll, none on a disabled control or on the bubble around a pressed one. Reduced motion keeps the colour change and drops the scale.
+Why: owner, 2026-12-23, "when you click on a button, any button basically, it has this quadratic shape ... Can we remove that? ... Or put our own proper ... animation ... trigger state".
+Status: built, not released.
+Overrules: the separate press rules of single controls.

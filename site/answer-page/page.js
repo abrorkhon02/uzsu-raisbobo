@@ -2,6 +2,7 @@
 // (the shared Markdown module) and mounted with createElement, createElementNS, setAttribute and
 // createTextNode only: answer text is never handed to an HTML parser, so it cannot become markup.
 
+import './press.js?v=0d2309d2454c';
 import { linkOf, openLink } from './links.js?v=52288b8c5115';
 import { cards, mount as mountTree } from './markdown.js?v=1dfb22f56072';
 import { FOLLOWUP_KEY, followUpEntry, takeFromChat } from './handoff.js?v=3566f8853dde';
