@@ -5,22 +5,22 @@
 import { applyTheme, centered, el, icon } from './common.js?v=4c3843422647';
 import { linkOf, openLink } from './links.js?v=52288b8c5115';
 import { drawNumbered, isSource, mount as mountTree, parseInline, readBlocks, takeSources, textOf } from './markdown.js?v=515c66728472';
-import { keepsVertical, sheetOff, sheetPull } from './sheet.js?v=8d484c8ffd35';
-import { sourceLayers, sourceRow } from './sources.js?v=d8867ecb5d14';
+import { keepsVertical, sheetOff, sheetPull } from './sheet.js?v=7aa356954b89';
+import { sourceLayers, sourceRow } from './sources.js?v=6a50c2fc6043';
 import { answerText, placeOf, quoteAt, quoteOf, quoting, replyBar, replying, selectionPop } from './quote.js?v=477f0e8a823d';
 import { DRAFT_KEY, MAX_MESSAGE_ID, MAX_QUOTE_CHARS, MAX_TEXT_CHARS, MIN_MESSAGE_ID, PAGE_ID, STARTED_KEY, sessionStore, takeFollowUp } from './handoff.js?v=3566f8853dde';
 import { bubbleFiles, fileRecord, goesAlong, HEIC, paintProgress, refusalLine, refusalOf, splitStored, uploadLine } from './files.js?v=54dca3ed000a';
 import { keyedList } from './list.js?v=26a6f2581157';
-import { appear, CALM_MS, CURVE, farewell, listMotion, wayOut } from './motion.js?v=ec08355477e0';
-import { longTexts } from './fold.js?v=dd387f38ade5';
+import { appear, CALM_MS, CURVE, farewell, listMotion, rowSlot, wayOut } from './motion.js?v=917b85c094b6';
+import { longTexts } from './fold.js?v=b17a062dfa13';
 import { attachMenu, trayDrawing } from './attach.js?v=7c655e803d25';
-import { chatCalls, conversationStore } from './conversations.js?v=9541a1df1187';
-import { threadViews } from './thread.js?v=22e8e5fe66d9';
+import { chatCalls, conversationStore } from './conversations.js?v=4ec7da431b29';
+import { threadViews } from './thread.js?v=2cf0447aa3f1';
 import { announcer, backSteps, pageHold } from './layers.js?v=042c171b2880';
-import { DELETE_FAILED, navigation } from './menu.js?v=320ba7cae35d';
+import { DELETE_FAILED, navigation } from './menu.js?v=a75733e3eaf9';
 import { asksElsewhere, byAge, mergeRows, placeUnsent, printed, watchChanges } from './sync.js?v=9f87f43d381c';
-import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=9c6a6fe68b32';
-import { joinWaiting, keepWaiting, keptWaiting, waitingRow } from './waiting.js?v=15aaf2ade89b';
+import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=9f13b95f9117';
+import { joinWaiting, keepWaiting, keptWaiting, waitingRow } from './waiting.js?v=92ec95c2351d';
 
 export { DRAFT_KEY, FOLLOWUP_KEY, FROM_CHAT_KEY, MAX_QUOTE_CHARS, STARTED_KEY, markFromChat, takeFollowUp } from './handoff.js?v=3566f8853dde';
 export { icon } from './common.js?v=4c3843422647';
@@ -50,6 +50,8 @@ const POST_REFUSED_NOTE = 'You can’t post this answer there.';
 const POST_FAILED_NOTE = 'Couldn’t post. Try again.';
 const POST_PARTIAL_NOTE = 'Posted in part.';
 const ANSWERED = 'Rais answered';
+const NEXT_WAITS = 'Next message waiting';
+const NEXT_NOT_SENT = 'Next message not sent';
 const LOADING = 'Loading chat';
 const SEND_FAILED = 'Couldn’t send. Try again.';
 const CARD_NOTE = 'Rais sent the answer to your Telegram chat.';
@@ -2090,7 +2092,13 @@ function boot() {
   const HEADER = 72;
   const CLEAR = HEADER + 12;
 
-  const say = announcer(announce);
+  const speak = announcer(announce);
+  /** What the live region was last told during the draw under way. */
+  let said = null;
+  const say = (line) => {
+    said = line;
+    speak(line);
+  };
   /** The chat whose loading has been told. */
   let toldLoading = null;
   /** Set once the layers and the menu are made; a draw before that has nothing to bring in line. */
@@ -2831,11 +2839,28 @@ function boot() {
     go?.();
   };
 
+  const waitRow = rowSlot({ slot: waitSlot, reduced });
   let waitingDrawn = null;
+  let waitingOf = null;
+  /** What the draw under way has to say about the waiting message. */
+  let waitingNews = null;
   const syncWaiting = ({ waiting }) => {
-    if (waiting === waitingDrawn) return;
+    const same = waitingOf === chat;
+    if (same && waiting === waitingDrawn) return;
+    const was = same ? waitingDrawn : null;
+    const held = waiting?.stage === 'held';
+    const turned = held !== (was?.stage === 'held');
+    // Said once as a message starts to wait and once as it is not sent, not for what another chat already held.
+    if (same && waiting !== null && held && turned) waitingNews = NEXT_NOT_SENT;
+    else if (same && waiting !== null && was === null) waitingNews = NEXT_WAITS;
     waitingDrawn = waiting;
-    waitSlot.replaceChildren(...(waiting === null ? [] : build([waitingRow(waiting)])));
+    waitingOf = chat;
+    const focused = waitSlot.contains(document.activeElement) ? document.activeElement.getAttribute('data-action') : null;
+    waitRow.put(waiting === null ? null : build([waitingRow(waiting)])[0], { still: !same, ms: turned ? 160 : 200 });
+    if (focused === null) return;
+    const control = waitSlot.querySelector(`[data-action="${focused}"]`);
+    if (control === null) focusField();
+    else control.focus({ preventScroll: true });
   };
 
   const settleScroll = () => {
@@ -3051,6 +3076,14 @@ function boot() {
   let heldAt;
 
   const render = (state) => {
+    said = null;
+    draw(state);
+    const news = waitingNews;
+    waitingNews = null;
+    // One live region: what else this draw said goes first, so that neither line is lost.
+    if (news !== null) say(said === null ? news : `${said.replace(/\.$/, '')}. ${news}`);
+  };
+  const draw = (state) => {
     const was = drawn;
     if (was?.rows.at(-1)?.id !== state.rows.at(-1)?.id) watch.touch();
     // A copy confirmation only swaps icons: drawing the list again would replay the entry of a floating toolbar.
@@ -3232,6 +3265,8 @@ function boot() {
 
     syncNote(state, screen);
     syncReply(was, state, screen);
+    const goes = waitingOf === chat && was?.waiting != null && state.waiting === null && state.pending?.clientId === was.waiting.clientId;
+    const rise = goes ? waitSlot.getBoundingClientRect().top - msgs.getBoundingClientRect().top : undefined;
     syncWaiting(state);
     syncField({ bare: state.draftPage !== null || inThread, words: inThread ? FOLLOW_UP : asked.placeholder });
     text.setAttribute('aria-label', inThread ? FOLLOW_UP : asked.label);
@@ -3267,7 +3302,7 @@ function boot() {
     selPop.place();
     // Not for older messages coming in above, nor for messages that come or go elsewhere while the reader is further up.
     const sameRows = was !== null && was.rows.length === state.rows.length && was.rows.every((row, at) => row.id === state.rows[at].id);
-    motion.end({ moves: was?.phase === 'ready' && state.phase === 'ready' && !older && (before.atEnd || !background || sameRows), sent: (state.anchor === 'end' || before.atEnd) && state.rows.some((row) => row.local === true && animated.has(String(row.id))), from });
+    motion.end({ moves: was?.phase === 'ready' && state.phase === 'ready' && !older && (before.atEnd || !background || sameRows), sent: (state.anchor === 'end' || before.atEnd) && state.rows.some((row) => row.local === true && animated.has(String(row.id))), from, rise });
 
     if (state.draft !== null && state.draft !== restored) {
       restored = state.draft;
@@ -3755,8 +3790,16 @@ function boot() {
       trayslot.style.transition = '';
     }
   };
+  /** A change of the composer that may move the waiting row: the move takes over what the rest gave or took at once. */
+  const levelled = (change) => {
+    const height = composer.offsetHeight;
+    if (!change()) return false;
+    autosize({ instant: true });
+    waitRow.give(composer.offsetHeight - height);
+    return true;
+  };
   const submit = () => {
-    if (asOne(() => submitFrom(chat, text))) text.focus({ preventScroll: true });
+    if (asOne(() => levelled(() => submitFrom(chat, text)))) text.focus({ preventScroll: true });
   };
   composer.addEventListener('submit', (event) => {
     event.preventDefault();
@@ -4006,13 +4049,19 @@ function boot() {
       if (keyboard && document.activeElement === document.body) focusField();
     }
     else if (action === 'unsent-remove') offerBack(chat.removeUnsent(id), keyboard, `[data-action="unsent-remove"][data-id="${id}"]`);
-    else if (action === 'waiting-remove') offerBack(chat.removeWaiting(), keyboard, '[data-action="waiting-remove"]');
+    else if (action === 'waiting-remove') {
+      offerBack(chat.removeWaiting(), keyboard, '[data-action="waiting-remove"]');
+      // By keyboard the focus is on Undo by now.
+      if (!keyboard) focusField();
+    }
     else if (action === 'waiting-edit') {
-      asOne(() => {
+      // The words stand in the field at once, in part of the room the row is still giving up.
+      asOne(() => levelled(() => {
         chat.editWaiting();
         return true;
-      });
-      text.focus({ preventScroll: true });
+      }));
+      focusField();
+      text.setSelectionRange?.(text.value.length, text.value.length);
     }
     else if (action === 'retry-targets') void chat.retryTargets();
     else if (action === 'reload') {

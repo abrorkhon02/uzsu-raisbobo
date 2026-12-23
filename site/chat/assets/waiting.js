@@ -8,7 +8,7 @@
 
 import { el, icon } from './common.js?v=4c3843422647';
 import { MAX_TEXT_CHARS } from './handoff.js?v=3566f8853dde';
-import { clock } from './voice.js?v=9c6a6fe68b32';
+import { clock } from './voice.js?v=9f13b95f9117';
 
 /** Where the waiting messages of this visit are kept, in sessionStorage only. */
 export const WAITING_KEY = 'rais.waiting';
@@ -29,14 +29,15 @@ export function joinWaiting(first, more, stage) {
   return { ...first, text, files, bar: first.bar ?? more.bar, pageId, stage };
 }
 
-/** The row above the field: the clock, the words, the names of the files, the pencil and the x. A recording has no pencil. */
+/** The row above the field: its sign, the words, the names of the files, the pencil and the x. A recording has no pencil. */
 export function waitingRow(waiting) {
   const held = waiting.stage === 'held';
   const words = waiting.voice === undefined ? waiting.text : `Voice message, ${clock(waiting.voice.seconds)}`;
+  const sign = held ? 'pause' : waiting.voice !== undefined ? 'mic' : waiting.files.length > 0 ? 'file' : 'clock';
   return el(
     'div',
     { class: held ? 'waitrow held' : 'waitrow', role: 'group', 'aria-label': 'Next message' },
-    el('span', { class: 'wi', role: 'img', 'aria-label': held ? 'Not sent' : 'Waiting' }, icon(held ? 'alert' : 'clock', 18)),
+    el('span', { class: 'wi', role: 'img', 'aria-label': held ? 'Not sent' : 'Waiting' }, icon(sign, 18)),
     el(
       'span',
       { class: 'wb' },

@@ -930,7 +930,8 @@ describe('a message that waits while Rais answers', () => {
     arrive();
     return { ...opened, field, sent, reply };
   }
-  const waits = (page: Page): string | null => page.byId('waiting').querySelector('.wt')?.textContent ?? null;
+  // A row on its way out still stands in the slot, out of reach.
+  const waits = (page: Page): string | null => page.byId('waiting').children.find((node) => !node.inert)?.querySelector('.wt')?.textContent ?? null;
   const act = (page: Page, action: string) => page.click(page.find(`[data-action="${action}"]`));
   const later = async (ms: number): Promise<void> => {
     await vi.advanceTimersByTimeAsync(ms);
@@ -948,7 +949,7 @@ describe('a message that waits while Rais answers', () => {
     await page.click(title === null ? page.find('[data-nav="main"]', drawer) : page.find('[data-nav="open"]', row));
   };
 
-  it('keeps a reader at the end there when its row comes back, and the list makes the room in one move', async () => {
+  it('keeps a reader at the end there when its row comes back', async () => {
     const { page, msgs } = await asking();
     await send(page, 'By date');
     await act(page, 'waiting-remove');
@@ -960,7 +961,6 @@ describe('a message that waits while Rais answers', () => {
     await page.click(page.find('.undo', page.byId('toastw')));
 
     expect([waits(page), msgs.scrollTop]).toEqual(['By date', 372]);
-    expect([...new Set(slides().filter(({ node }) => node.parentElement === msgs).map(startOf))]).toEqual([52]);
   });
 
   it('leaves a reader further up at the message in view as it starts to wait', async () => {
@@ -972,15 +972,14 @@ describe('a message that waits while Rais answers', () => {
     expect([waits(page), msgs.scrollTop, slides()]).toEqual(['By date', 100, []]);
   });
 
-  it('gives its room to the field in one move when it is taken back', async () => {
-    const { page, msgs, field } = await asking();
+  it('has its words in the field at once when it is taken back', async () => {
+    const { page, field } = await asking();
     for (const words of ['By date', 'UK only', 'Short']) await send(page, words);
     arrive();
 
     await act(page, 'waiting-edit');
 
-    expect([field.value, field.style.height, msgs.scrollTop]).toEqual(['By date\nUK only\nShort', '60px', 360]);
-    expect([...new Set(slides().filter(({ node }) => node.parentElement === msgs).map(startOf))]).toEqual([-12]);
+    expect([waits(page), field.value, field.style.height]).toEqual([null, 'By date\nUK only\nShort', '60px']);
   });
 
   it('goes when the walk down a long answer has come to its end', async () => {
@@ -1050,17 +1049,166 @@ describe('a message that waits while Rais answers', () => {
     expect(page.find('.wi', page.byId('waiting')).getAttribute('aria-label')).toBe('Not sent');
   });
 
-  it('comes into the list from the field, as a question sent by hand', async () => {
+  it('rises into the list out of the row it stood in', async () => {
     const { page, reply } = await asking();
+    Object.defineProperty(page.byId('waiting'), 'getBoundingClientRect', { value: () => ({ top: 500 }) });
     await send(page, 'By date');
     await reply(0, answered(20, LONG));
     await later(480);
     arrive();
     await later(80);
-    const entry = (words: string) => slides().filter(({ node }) => node.contains(asked(page, words))).map(({ frames, timing }) => [String(frames[0]!.transform).split(' ')[1], timing.duration]);
-    const own = entry('By date');
+    const own = slides().filter(({ node }) => node.contains(asked(page, 'By date'))).map((move) => [(move.node as FakeElement & { offsetTop: number }).offsetTop - page.byId('msgs').scrollTop + startOf(move), move.timing.duration]);
 
-    expect([waits(page), own]).toEqual([null, [['scale(0.96)', 280]]]);
+    expect([waits(page), own]).toEqual([null, [[500, 320]]]);
+  });
+
+  /** How the height of the row's slot was moved: from, to and how long. */
+  const heights = () => moves.filter(({ node }) => node.id === 'waiting').map(({ frames, timing }) => [frames[0]!.height, frames[1]!.height, timing.duration]);
+  /** A slot that is as high as its row, `ROW` px with one line of words and 20 px more for each further one. */
+  const measured = (page: Page): void => {
+    const slot = page.byId('waiting');
+    const high = (node: FakeElement) => ROW + ((node.querySelector('.wt')?.textContent ?? '').split('\n').length - 1) * 20;
+    Object.defineProperty(slot, 'offsetHeight', { get: () => (slot.children.length > 0 ? high(slot.children[0]!) : 0) });
+    Object.defineProperty(FakeElement.prototype, 'offsetHeight', { configurable: true, get: function (this: FakeElement) { return this.className.startsWith('waitrow') ? high(this) : (layout(this) ?? 0); } });
+  };
+  const fades = (name: string) => moves.filter(({ node, frames }) => node.className.split(' ').includes(name) && 'opacity' in frames[0]!).map(({ timing }) => timing.duration);
+
+  it('opens its height as a message starts to wait, in 240 ms', async () => {
+    const { page } = await asking();
+    measured(page);
+
+    await send(page, 'By date');
+
+    expect(heights()).toEqual([['0px', '52px', 240]]);
+  });
+
+  it('closes its height in 240 ms as it is removed, out of reach while it goes', async () => {
+    const { page } = await asking();
+    measured(page);
+    await send(page, 'By date');
+    arrive();
+
+    await act(page, 'waiting-remove');
+    const going = [heights(), page.byId('waiting').children.map((node) => node.inert), page.byId('waiting').querySelectorAll('[data-action]').length];
+    arrive();
+
+    expect([...going, page.byId('waiting').children.length]).toEqual([[['52px', '0px', 240]], [true], 0, 0]);
+  });
+
+  it('takes its place at once under reduced motion, and only fades for 120 ms', async () => {
+    const { page } = await asking({ reduced: true });
+    measured(page);
+    await send(page, 'By date');
+    const came = [heights(), fades('waitrow')];
+    arrive();
+
+    await act(page, 'waiting-remove');
+    const left = page.byId('composer').querySelectorAll('.leaving').map((node) => [node.inert, (node.style as unknown as { zIndex: string }).zIndex]);
+
+    expect([came, heights(), page.byId('waiting').children.length, left, fades('leaving')]).toEqual([[[], [120]], [], 0, [[true, '-1']], [120]]);
+  });
+
+  it('follows the height of a joined line in 200 ms', async () => {
+    const { page } = await asking();
+    measured(page);
+    await send(page, 'By date');
+    arrive();
+
+    await send(page, 'UK only');
+
+    expect(heights()).toEqual([['52px', '72px', 200]]);
+  });
+
+  it('brings in the sign and the words Not sent in 160 ms as it is held', async () => {
+    const { page, reply } = await asking();
+    await send(page, 'By date');
+    arrive();
+
+    await reply(0, DOWN);
+
+    expect([fades('wi'), fades('wn')]).toEqual([[160], [160]]);
+  });
+
+  it('is drawn in its place without motion when its chat is opened again', async () => {
+    const { page } = await asking({ other: EIGHT });
+    await send(page, 'By date');
+    await visit(page, 'Budget');
+    arrive();
+
+    await visit(page, null);
+
+    expect([waits(page), heights()]).toEqual(['By date', []]);
+  });
+
+  it('says once that the message waits, not again for a joined line', async () => {
+    const { page } = await asking();
+
+    await send(page, 'By date');
+    const first = page.byId('announce').textContent;
+    page.byId('announce').textContent = '';
+    await send(page, 'UK only');
+
+    expect([first, page.byId('announce').textContent]).toEqual(['Next message waiting', '']);
+  });
+
+  it('says once that the message was not sent, after what else is told with it', async () => {
+    const { page, reply } = await asking();
+    await send(page, 'By date');
+
+    await reply(0, DOWN);
+    const told = page.byId('announce').textContent;
+    page.byId('announce').textContent = '';
+    await send(page, 'UK only');
+
+    expect([told, page.byId('announce').textContent]).toEqual(['Couldn’t send. Try again. Next message not sent', '']);
+  });
+
+  /** Where the reader is: a control by its name, the field by its id. */
+  const at_ = (page: Page) => page.doc.activeElement.getAttribute('data-action') ?? page.doc.activeElement.id ?? page.doc.activeElement.className;
+
+  it('leaves the reader in the field with the cursor at the end after the pencil', async () => {
+    const { page, field } = await asking();
+    const cursor: number[] = [];
+    Object.assign(field, { setSelectionRange: (start: number, end: number) => cursor.push(start, end) });
+    await send(page, 'By date');
+
+    await act(page, 'waiting-edit');
+
+    expect([page.doc.activeElement === field, cursor]).toEqual([true, [7, 7]]);
+  });
+
+  it('leaves the reader in the field after the x', async () => {
+    const { page, field } = await asking();
+    await send(page, 'By date');
+
+    await act(page, 'waiting-remove');
+
+    expect(page.doc.activeElement === field).toBe(true);
+  });
+
+  it('takes a reader by keyboard to Undo after the x, and from there to the x of the row that is back', async () => {
+    const { page } = await asking();
+    Object.assign(page.doc, { querySelector: (selector: string) => page.byId('composer').querySelector(selector) });
+    await send(page, 'By date');
+
+    fire(page.find('[data-action="waiting-remove"]'), 'click', { detail: 0 });
+    await flush();
+    const offered = page.doc.activeElement.className;
+    fire(page.find('.undo', page.byId('toastw')), 'click', { detail: 0 });
+    await flush();
+
+    expect([offered, at_(page)]).toEqual(['undo', 'waiting-remove']);
+  });
+
+  it('keeps the reader on its pencil when the row is drawn again', async () => {
+    const { page, reply } = await asking();
+    await send(page, 'By date');
+    arrive();
+    page.find('[data-action="waiting-edit"]').focus();
+
+    await reply(0, DOWN);
+
+    expect([at_(page), page.find('.wi', page.byId('waiting')).getAttribute('aria-label'), page.byId('waiting').contains(page.doc.activeElement)]).toEqual(['waiting-edit', 'Not sent', true]);
   });
 
   it('stays with its chat, its row and the draft beside it, when another one is opened and left', async () => {

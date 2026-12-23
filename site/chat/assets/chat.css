@@ -240,9 +240,17 @@ button.rx:active{transform:scale(.94)}
 
 /* Reply bar above the composer: icon, label, one ellipsised line and cancel */
 .waitslot:empty{display:none}
-.waitrow{display:flex;align-items:center;gap:var(--s2);padding-left:var(--s3)}
-.waitrow .wb{display:grid;flex:1;min-width:0;overflow-wrap:anywhere;font:400 15px/20px var(--sans)}
-.waitrow .wt{display:-webkit-box;overflow:hidden;-webkit-box-orient:vertical;-webkit-line-clamp:2;white-space:pre-line}
+.waitrow{display:flex;align-items:center;gap:var(--s2);min-height:48px;padding:2px 6px 2px 14px;border-radius:24px;background:var(--surface);box-shadow:inset 0 0 0 1px var(--line)}
+.waitrow .wi{display:grid;place-items:center;flex:none;width:20px;color:var(--muted)}
+.waitrow.held .wi{color:var(--danger)}
+.waitrow.held .wi svg{stroke:none}
+.waitrow .wb{display:grid;grid-template-columns:minmax(0,1fr);flex:1;min-width:0;padding:4px 0;color:var(--text);font:400 15px/20px var(--sans);overflow-wrap:anywhere}
+.waitrow .wt{display:-webkit-box;overflow:hidden;-webkit-box-orient:vertical;-webkit-line-clamp:2;white-space:pre-line;text-wrap:pretty}
+.waitrow .wn{color:var(--danger);font:500 13px/18px var(--sans)}
+.waitrow .wf{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted);font:400 13px/18px var(--sans)}
+.waitrow .ib{width:44px;height:44px;border-radius:50%;color:var(--muted)}
+.waitrow .ib::after{inset:0}
+.waitrow .ib+.ib{margin-left:calc(-1 * var(--s2))}
 .replyslot{display:grid}
 .replyslot:empty{display:none}
 .replybar{display:flex;align-items:center;gap:10px;min-height:48px;padding:4px 4px 4px 12px;border-radius:16px;background:var(--surface);box-shadow:inset 0 0 0 1px var(--edge);animation:replyIn .16s ease-out both}
