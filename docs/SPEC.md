@@ -1304,8 +1304,8 @@ tokens.
 
 | What happens | The waiting message |
 | --- | --- |
-| The answer is on the page, with its cards | is sent once, also when another conversation is open |
-| The answer failed, was refused, asks for the details form or is only the fixed line (`unanswered: true`) | stays as "Not sent" and is not sent by itself |
+| The answer is on the page, with its cards; a card alone (`notice: "card_in_chat"`) is an answer too | is sent once, also when another conversation is open |
+| The answer failed, was refused, asks for the details form, is empty with no card or is only the fixed line (`unanswered: true`) | stays as "Not sent" and is not sent by itself |
 | Try again on the question it waited for is answered | is sent as if it had waited; an answer to any other question does not send it |
 | The arrow beside the empty field, once nothing runs | is sent |
 | Another message is sent before it goes | takes it as a new line. The new one stays in the field when both hold a quote, when they name different answer pages, when files would join a follow-up to an answer page, past 4000 characters, or when either is a recording |
@@ -1315,10 +1315,11 @@ tokens.
 | A file is refused | loses that file and stays as "Not sent" |
 | The daily limit at its turn | returns to an empty field with the notice; with text in the field, in a conversation that is not open, or as a recording it stays as "Not sent" |
 | Its conversation is being deleted | is not sent, and is "Not sent" after Undo |
-| Its conversation was closed or removed | its words return to the field of the main chat |
+| Its conversation was closed, removed or deleted on another device | its words return to the field of the main chat, also those an earlier visit left |
+| It is a recording over the day's number of voice messages at its turn | is dropped with the notice, as any recording |
 | The page is reloaded | its words are a draft in its conversation, never sent by the page. Files and recordings do not outlast the page |
 
-- `/api/chat/send` returns `unanswered: true` with every kind of question when the turn ended with a fixed line in place of an answer, also on a replay. It is left out when the turn had changed something or posted a card before it failed.
+- `/api/chat/send` returns `unanswered: true` with every kind of question when the turn ended with a fixed line in place of an answer, also on a replay. The line of a chat summary that was refused or failed is one; the line that a chat has no messages in the days asked for, or the question which chat is meant, is not. It is left out when the turn had changed something or posted a card before it failed.
 - The words are kept in `sessionStorage` under `rais.waiting`, each with the ids of its conversation; a quote of an answer that a thread follows is kept by its place only.
 - The daily limit counts the message when it is sent. A second try of its send uses the same client id.
 

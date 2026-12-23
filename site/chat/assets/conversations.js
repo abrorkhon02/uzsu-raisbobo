@@ -224,8 +224,11 @@ export function chatCalls(initData, told = () => {}) {
   };
 }
 
-/** The entries of the page: the main chat and, newest first, the chats and threads the server or this visit knows. */
-export function conversationStore(calls) {
+/**
+ * The entries of the page: the main chat and, newest first, the chats and threads the server or this visit knows.
+ * `dropped` is told each entry that goes because the server no longer has its conversation.
+ */
+export function conversationStore(calls, dropped = () => {}) {
   const main = entryOf({ main: true });
   let entries = [];
   const byId = (id) => entries.find((entry) => entry.id === id);
@@ -271,7 +274,10 @@ export function conversationStore(calls) {
       entry.unread = told.unread === true && entry.chat?.state.pending == null && !keep(entry);
     }
     for (const entry of entries) if (before.has(entry.id) && !listedIds.has(entry.id) && sending(entry)) move(entry, null);
-    entries = entries.filter((entry) => entry.removed || entry.restoring === true || entry.id === null || listedIds.has(entry.id) || !before.has(entry.id) || keep(entry) || entry.chat?.state.pending != null);
+    const stays = (entry) => entry.removed || entry.restoring === true || entry.id === null || listedIds.has(entry.id) || !before.has(entry.id) || keep(entry) || entry.chat?.state.pending != null;
+    const gone = entries.filter((entry) => !stays(entry));
+    entries = entries.filter((entry) => !gone.includes(entry));
+    gone.forEach(dropped);
     return true;
   };
 

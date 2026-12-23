@@ -169,7 +169,7 @@ export type AnswerTurnResult =
       summary?: { askerId: number; targetIds: readonly number[]; rank: AnswerRank };
       /** `card_in_chat`: the answer is a card posted in the private chat. */
       notice?: 'card_in_chat';
-      /** The answer is a fixed line (busy, a limit, a failed model call) and the turn changed nothing: the same question may be asked again. */
+      /** The answer is a fixed line (busy, a limit, a failed model call, a summary refused or not made) and the turn changed nothing: the same question may be asked again. */
       unanswered?: true;
     }
   /** The files do not fit one question of the tier it is answered in: nothing was stored, asked or counted. */
@@ -513,7 +513,8 @@ async function concludeTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: 
   const ofSummary = 'summary' in summary || input.followUp?.kind === 'summary' ? { ofSummary: true as const } : {};
   const reaction = reply.kind === 'model' && reply.reaction !== undefined && (await storeReaction(deps, userId, conversationId, questionId, reply.reaction)) ? reply.reaction : undefined;
   const askedQuestion = { ...question, ...(reaction === undefined ? {} : { reaction }) };
-  return { kind: 'answered', question: askedQuestion, ...told, answer: { id: answerId, at: answeredAt, ...shown, ...ofSummary, ...(records && kept.rowKept ? {} : { unsaved: true as const }) }, rank, ...summary, ...(reply.kind === 'fixed' && reply.changed !== true ? { unanswered: true as const } : {}) };
+  const unanswered = (reply.kind === 'fixed' || (reply.kind === 'summary_line' && reply.unmade === true)) && reply.changed !== true;
+  return { kind: 'answered', question: askedQuestion, ...told, answer: { id: answerId, at: answeredAt, ...shown, ...ofSummary, ...(records && kept.rowKept ? {} : { unsaved: true as const }) }, rank, ...summary, ...(unanswered ? { unanswered: true as const } : {}) };
 }
 
 /**

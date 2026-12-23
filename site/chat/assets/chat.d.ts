@@ -197,6 +197,8 @@ export interface ChatController {
   voiceNote(line: string): void;
   clearVoiceNote(): void;
   retry(localId: string): Promise<void>;
+  /** Removes a question that was not sent; `undo` brings it back, `commit` gives up its files. Null when there is none. */
+  removeUnsent(localId: string): { undo(): void; commit(): void } | null;
   /** The place a quote stands for while its words are not known. */
   placeOf(reply: ChatReplyRef | undefined): { start: number; end: number } | undefined;
   freeRoom(): void;

@@ -112,6 +112,8 @@ export interface SummaryReply extends SummaryOutcome {
 /** A line about a summary that was not made: a denial, a failure or a list of ambiguous keys. It gets no page and no row. */
 export interface SummaryLine extends SummaryOutcome {
   kind: 'summary_line';
+  /** The summary was refused or failed, so the line answers nothing. Left out when it tells a result or asks which chat is meant. */
+  unmade?: true;
 }
 
 /**
@@ -1268,7 +1270,10 @@ export class Assistant {
     const outcome = (text: string, elsewhere: boolean, targetIds: readonly number[] = []): { summary: SummaryLine } => ({
       summary: { kind: 'summary_line', text, targetIds, placement: elsewhere ? 'private' : 'here', ...concerns },
     });
-    const failed = (elsewhere: boolean) => ({ summary: { ...outcome(failedText, elsewhere).summary, after: failedAfter } });
+    const refused = (text: string, elsewhere: boolean, targetIds: readonly number[] = []): { summary: SummaryLine } => ({
+      summary: { ...outcome(text, elsewhere, targetIds).summary, unmade: true },
+    });
+    const failed = (elsewhere: boolean) => ({ summary: { ...refused(failedText, elsewhere).summary, after: failedAfter } });
     let roles: Awaited<ReturnType<typeof loadSummaryRoles>>;
     try {
       roles = await loadSummaryRoles(store, register, askerId);
@@ -1304,13 +1309,13 @@ export class Assistant {
       if (currentChatId < 0 && !elsewhere) {
         // In the named group itself its history answers everyone served there, by that tool's own access rule.
         const readable = !(register.memory?.exclude ?? []).includes(currentChatId) && turn.tools.some((tool) => tool.name === 'ask_chat_history');
-        return readable ? fail(SUMMARY_OWN_CHAT) : outcome(SUMMARY_DENIED, false);
+        return readable ? fail(SUMMARY_OWN_CHAT) : refused(SUMMARY_DENIED, false);
       }
       const refusal = await summaryRefusal(parsed.data.chat, register, store, memberOf).catch((error: unknown) => {
         logError(logger, error, 'summary_resolve_failed');
         return SUMMARY_DENIED;
       });
-      const made = outcome(refusal, elsewhere);
+      const made = refused(refusal, elsewhere);
       return refusal === SUMMARY_ASK_THERE ? { summary: { ...made.summary, after: SUMMARY_ASK_THERE_AFTER } } : made;
     }
     if (resolution.kind === 'ambiguous') {
@@ -1323,13 +1328,13 @@ export class Assistant {
     const placement = summaryPlacement({ currentChatId, askerId, targetChatId: target.chatId });
     const elsewhere = placement === 'private';
     const targetGroup = register.groups.find((group) => group.chatId === target.chatId);
-    if (targetGroup === undefined || !(await canSummarise(targetGroup))) return outcome(SUMMARY_DENIED, elsewhere);
-    if ((register.memory?.exclude ?? []).includes(target.chatId)) return outcome(SUMMARY_DENIED, elsewhere);
+    if (targetGroup === undefined || !(await canSummarise(targetGroup))) return refused(SUMMARY_DENIED, elsewhere);
+    if ((register.memory?.exclude ?? []).includes(target.chatId)) return refused(SUMMARY_DENIED, elsewhere);
     // Judged only now, so a refused asker learns nothing about dates.
     const days = summaryRange(parsed.data.from, parsed.data.to, clock());
-    if ('error' in days) return elsewhere ? outcome(SUMMARY_WRONG_DAYS, true, [target.chatId]) : fail(days.error);
+    if ('error' in days) return elsewhere ? refused(SUMMARY_WRONG_DAYS, true, [target.chatId]) : fail(days.error);
     const reachable = this.options.probeChat === undefined ? true : await this.options.probeChat(target.chatId).catch(() => false);
-    if (!reachable) return { summary: { kind: 'summary_line', text: SUMMARY_UNREACHABLE, targetIds: [target.chatId], placement, ...concerns } };
+    if (!reachable) return refused(SUMMARY_UNREACHABLE, elsewhere, [target.chatId]);
     const includeExec = isExec && (placement === 'private' || currentChatId === askerId);
     let material: SummaryMaterial;
     try {

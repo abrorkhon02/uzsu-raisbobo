@@ -14,10 +14,10 @@ import { keyedList } from './list.js?v=26a6f2581157';
 import { appear, CALM_MS, CURVE, farewell, listMotion, rowSlot, wayOut } from './motion.js?v=917b85c094b6';
 import { longTexts } from './fold.js?v=b17a062dfa13';
 import { attachMenu, trayDrawing } from './attach.js?v=7c655e803d25';
-import { chatCalls, conversationStore } from './conversations.js?v=4ec7da431b29';
-import { threadViews } from './thread.js?v=2cf0447aa3f1';
+import { chatCalls, conversationStore } from './conversations.js?v=d8d8c975618f';
+import { threadViews } from './thread.js?v=7c2e0526b299';
 import { announcer, backSteps, pageHold } from './layers.js?v=042c171b2880';
-import { DELETE_FAILED, navigation } from './menu.js?v=054f54c3d103';
+import { DELETE_FAILED, navigation } from './menu.js?v=a328d0c7deb5';
 import { asksElsewhere, byAge, mergeRows, placeUnsent, printed, watchChanges } from './sync.js?v=9f87f43d381c';
 import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=9f13b95f9117';
 import { joinWaiting, keepWaiting, keptWaiting, waitingRow } from './waiting.js?v=a5d8dd6cc4db';
@@ -527,7 +527,8 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
   /** A question of its own in the thread, not sent: for a message that can neither wait nor return to the composer. */
   const asUnsent = (message, patch = {}) => {
     const { local, reply } = bubbleOf(message.clientId, message);
-    set({ rows: [...state.rows, local], failed: [...state.failed, notSent({ clientId: message.clientId, text: message.text, localId: local.id, pageId: message.pageId ?? undefined, reply })], ...patch }, 'end');
+    const { rows = state.rows, ...rest } = patch;
+    set({ rows: [...rows, local], failed: [...state.failed, notSent({ clientId: message.clientId, text: message.text, localId: local.id, pageId: message.pageId ?? undefined, reply })], ...rest }, 'end');
   };
 
   /** Lets a message wait again, ahead of one that waits since then. */
@@ -780,8 +781,8 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     if (body.filesKept === true) patch.tray = [...files, ...state.tray];
     // Likewise the words of a recording: they go to an empty field, to be sent as a typed question.
     if (body.wordsKept === true && voice?.words !== undefined && state.draftPage === null && blank()) patch.draft = { text: voice.words };
-    // A fixed line in place of an answer is nothing to go on from.
-    if (answered && body.unanswered !== true && state.waiting?.stage === 'waiting') patch.waiting = { ...state.waiting, stage: 'due' };
+    // A card is an answer too, one a correction must reach. A fixed line in place of an answer is nothing to go on from.
+    if ((answered || body.notice === 'card_in_chat') && body.unanswered !== true && state.waiting?.stage === 'waiting') patch.waiting = { ...state.waiting, stage: 'due' };
     // The server put the question into a thread this page already had: what was said there before is read too.
     const joined = body.conversation?.joined === true;
     if (joined) patch.hasMore = true;
@@ -2064,7 +2065,7 @@ function boot() {
     if (item === entry) noteOpen();
     writeWaiting();
   });
-  const store = conversationStore(calls);
+  const store = conversationStore(calls, (item) => handOver(item));
   /** The conversation on screen, and the chat that holds it. */
   let entry = store.main;
   let chat = null;
@@ -2550,18 +2551,34 @@ function boot() {
       syncSend();
     }
   };
+  /**
+   * A chat is gone, closed here or deleted elsewhere: what was not sent in it goes to the main chat, which keeps its own.
+   * The field goes along when the chat never opened, since it holds words an earlier visit left.
+   */
+  const handOver = (item) => {
+    const { asks = [], followUp: asked, kept: before } = item;
+    delete item.asks;
+    delete item.followUp;
+    delete item.kept;
+    if (item.main) return;
+    const words = [...asks, asked?.text ?? '', item.chat?.state.waiting?.text ?? '', before?.text ?? ''];
+    if (item.opened !== true) {
+      const field = item === entry ? text : null;
+      words.push(field?.value ?? item.draft);
+      item.draft = '';
+      if (field !== null) field.value = '';
+    }
+    const left = words.filter((part) => part.trim() !== '');
+    if (left.length > 0) giveBack(left.join('\n'));
+    item.chat?.removeWaiting()?.commit();
+    if (before !== undefined) writeWaiting();
+  };
   /** Follows the questions of a chat that wait to be sent or answered, and gives their words back when the chat closes. */
   const settleFollowUp = (item, state) => {
-    if (state.phase === 'blocked' || state.phase === 'removed') {
-      // The message that waits leaves a closed chat with them; the main chat keeps its own.
-      const waited = item.main ? '' : (item.chat.state.waiting?.text ?? '');
-      const words = [...(item.asks ?? []), item.followUp?.text ?? '', waited].filter((text) => text !== '');
-      delete item.followUp;
-      delete item.asks;
-      if (!item.main && words.length > 0) giveBack(words.join('\n'));
-      if (!item.main) item.chat.removeWaiting()?.commit();
-    } else if (state.phase !== 'ready') return;
+    if (state.phase === 'blocked' || state.phase === 'removed') handOver(item);
+    else if (state.phase !== 'ready') return;
     else {
+      item.opened = true;
       const open = new Set([state.pending, ...state.failed].map((sent) => sent?.localId));
       item.asks = state.rows.filter((row) => row.local === true && open.has(row.id)).map((row) => row.markdown);
       if (item.followUp !== undefined) globalThis.queueMicrotask(() => void deliver(item));
@@ -3390,7 +3407,11 @@ function boot() {
   /** A thread keeps what it starts from, so it is a thread again after a reload, stored or not. */
   const whereOf = (item) => (item.main ? {} : { conversation: item.id ?? 'new', ...(item.kind === 'thread' ? { thread: { pageId: item.pageId, messageId: item.messageId, parent: item.parent } } : {}) });
   /** The same for words kept with it: a conversation the server has not named yet is known by the id of its first send. */
-  const homeOf = (item) => ({ ...whereOf(item), ...(item.main || item.id !== null || item.start === undefined ? {} : { start: item.start.clientId }) });
+  const homeOf = (item) => {
+    // A first send still at its uploads has not named the start yet; it will be under this id.
+    const start = item.start?.clientId ?? item.chat?.state.pending?.clientId;
+    return { ...whereOf(item), ...(item.main || item.id !== null || start === undefined ? {} : { start }) };
+  };
   /** Keeps every message that waits, and those of an earlier visit whose conversation was not opened yet, for a reload. */
   const writeWaiting = () => {
     const items = store.all().filter((item) => !item.removed).flatMap((item) => {

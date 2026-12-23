@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createChat, type ChatApi, type ChatReply } from '../../site/chat/assets/chat.js';
 import { fire } from '../helpers/fakeDom';
 import { flush, openPage, type OpenOptions, type Page, type Reply } from '../helpers/miniApp';
 
@@ -19,7 +20,7 @@ const stored = (id: number, answer: string, more: Record<string, unknown> = {}):
   ok({ question: { id, at: `2026-03-10T10:00:${id}.000Z` }, answer: { id: id + 1, at: `2026-03-10T10:00:${id + 1}.000Z`, markdown: answer }, ...more });
 
 /** A server that leaves every send open, under a page that shows an answer at once unless a test asks for motion: `answer(at, reply)` answers the one at `at`. `seen` is what the page showed as each came. */
-function server(conversations: unknown[] = []) {
+function server(conversations: unknown[] = [], more: NonNullable<OpenOptions['serve']> = {}) {
   const finish: Array<(reply: Reply) => void> = [];
   const seen: string[][] = [];
   let shown = (): string[] => [];
@@ -35,6 +36,7 @@ function server(conversations: unknown[] = []) {
       seen.push(shown());
       return new Promise<Reply>((resolve) => finish.push(resolve));
     },
+    ...more,
   };
   return {
     seen,
@@ -189,6 +191,17 @@ describe('a message sent while Rais answers', () => {
     await rais.answer(0, stored(20, 'Shall I plan it for 18:00?'));
 
     expect(rais.seen[1]).toEqual(['Who approves leave?', 'Your line manager approves it.', 'Plan the briefing at 18:00', 'Shall I plan it for 18:00?', 'Make it 20:00']);
+  });
+
+  // A turn whose answer is an action card alone replies in this form.
+  it('goes when the answer is an action card alone', async () => {
+    const rais = server();
+    const page = await rais.open();
+    await ask(page, 'Meeting tomorrow at 19:00');
+    await ask(page, 'make it 20:00');
+    await rais.answer(0, ok({ question: { id: 20, at: '2026-03-10T10:00:20.000Z' }, answer: null, notice: 'card_in_chat' }));
+
+    expect([row(page), texts(page)]).toEqual([null, ['Meeting tomorrow at 19:00', 'make it 20:00']]);
   });
 
   it('takes a second one as a new line and goes as one message', async () => {
@@ -379,6 +392,16 @@ describe('a waiting message whose answer does not come', () => {
     expect([row(page), texts(page), messages(page).at(-1)]).toEqual([['Not sent', 'Second'], ['First'], 'I could not answer that.']);
   });
 
+  it('stays when the turn ended with neither an answer nor a card', async () => {
+    const rais = server();
+    const page = await rais.open();
+    await ask(page, 'First');
+    await ask(page, 'Second');
+    await rais.answer(0, ok({ question: { id: 20, at: '2026-03-10T10:00:20.000Z' }, answer: null }));
+
+    expect([row(page), texts(page)]).toEqual([['Not sent', 'Second'], ['First']]);
+  });
+
   it('goes once when the failed question is tried again and answered', async () => {
     const rais = server();
     const page = await rais.open();
@@ -496,6 +519,48 @@ describe('a waiting message in a chat that goes away', () => {
 
     expect([left, field(page).value, texts(page)]).toEqual([null, 'First\nSecond', ['First']]);
   });
+
+  it('returns to the field of the main chat when its chat was deleted on another device', async () => {
+    const conversations = [BUDGET];
+    const rais = server(conversations);
+    const page = await rais.open();
+    await goTo(page, 'Budget');
+    await ask(page, 'First');
+    await ask(page, 'Second');
+    await rais.answer(0, { status: 500, body: {} });
+    await goTo(page, null);
+    const before = field(page).value;
+    conversations.length = 0;
+    await page.telegram('activated');
+
+    expect([before, field(page).value, page.storage.get('rais.waiting')]).toEqual(['', 'First\nSecond', undefined]);
+  });
+
+  /** A visit that ended while `Second` waited in Budget, on the main chat or on Budget itself. */
+  async function leftWaiting(onMain: boolean): Promise<Map<string, string>> {
+    const storage = new Map<string, string>();
+    const page = await server([BUDGET]).open({ storage });
+    await goTo(page, 'Budget');
+    await ask(page, 'First');
+    await ask(page, 'Second');
+    if (onMain) await goTo(page, null);
+    return storage;
+  }
+
+  it('returns there after a reload too, when its chat is no longer in the list', async () => {
+    const storage = await leftWaiting(true);
+    const page = await server([]).open({ storage });
+
+    expect([field(page).value, row(page), storage.get('rais.waiting')]).toEqual(['Second', null, undefined]);
+  });
+
+  it('returns there after a reload that comes back to its chat, when the server no longer opens it', async () => {
+    const storage = await leftWaiting(false);
+    const history = (body: Record<string, unknown>) => (body.conversation === undefined ? ok({ rows: HISTORY, mark: 'm', answering: false }) : { status: 403, body: { state: 'not_available' } });
+    const page = await server([], { '/api/chat/history': history }).open({ storage });
+
+    expect([messages(page), field(page).value, texts(page)]).toEqual([['Who approves leave?', 'Your line manager approves it.'], 'Second', []]);
+  });
 });
 
 describe('the limit reached at the turn of a waiting message', () => {
@@ -528,6 +593,40 @@ describe('the limit reached at the turn of a waiting message', () => {
     await goTo(page, null);
 
     expect([elsewhere, field(page).value, row(page)]).toEqual(['', '', ['Not sent', 'Second']]);
+  });
+});
+
+describe('the limit reached while another message waits already', () => {
+  const buttons = (page: Page) => page.byId('msgs').querySelectorAll('[data-action="retry"], [data-action="unsent-remove"]').map((node) => node.getAttribute('data-action'));
+
+  it('leaves a quoted message in the list as a question to try again or remove', async () => {
+    const rais = server();
+    const page = await rais.open();
+    await ask(page, 'First');
+    await quote(page);
+    await ask(page, 'With one quote');
+    await rais.answer(0, stored(20, 'Done.'));
+    await quote(page);
+    await ask(page, 'With another quote');
+    await typing(page, 'typed since');
+    await rais.answer(1, LIMIT);
+
+    expect([row(page), messages(page).slice(2), field(page).value]).toEqual([['Not sent', 'With another quote'], ['First', 'Done.', 'With one quote'], 'typed since']);
+    expect(buttons(page).sort()).toEqual(['retry', 'unsent-remove']);
+  });
+
+  it('leaves a recording in the list as a question to try again or remove', async () => {
+    const rais = server();
+    const page = await rais.open({ navigator: microphone });
+    await ask(page, 'First');
+    await speak(page);
+    await rais.answer(0, stored(20, 'Done.'));
+    await upload(0, 200, { state: 'heard', transcript: 'only the UK ones' });
+    await ask(page, 'And by date');
+    await rais.answer(1, LIMIT);
+
+    expect([row(page), page.byId('msgs').querySelectorAll('.me[data-id]').length]).toEqual([['Not sent', 'And by date'], 3]);
+    expect(buttons(page).sort()).toEqual(['retry', 'unsent-remove']);
   });
 });
 
@@ -609,6 +708,37 @@ describe('a file that waits', () => {
     expect([row(page), texts(page)]).toEqual([['Not sent', 'Read it'], ['First', 'First']]);
   });
 
+  it('leaves the message, held, when the person cleared their uploads elsewhere', async () => {
+    const { rais, page } = await withFile('Read it');
+    await upload(0, 410, { state: 'files_gone' });
+    const note = page.byId('note').textContent;
+    await rais.answer(0, stored(20, 'Done.'));
+
+    expect([row(page), waitingFiles(page), tray(page), texts(page)]).toEqual([['Not sent', 'Read it'], [], [], ['First']]);
+    expect(note).toBe('Add your files again.');
+  });
+
+  it('leaves the message, held, when its upload is answered by the details form', async () => {
+    const { rais, page } = await withFile('Read it');
+    await upload(0, 409, { state: 'details' });
+    await rais.answer(0, stored(20, 'Done.'));
+
+    expect([row(page), waitingFiles(page), texts(page)]).toEqual([['Not sent', 'Read it'], [], ['First']]);
+  });
+
+  it('counts toward the five files a person can have waiting', async () => {
+    const rais = server();
+    const page = await rais.open();
+    await ask(page, 'First');
+    for (const name of ['a', 'b', 'c', 'd']) await choose(page, `${name}.pdf`);
+    await ask(page, 'Read them');
+    await choose(page, 'fifth.pdf');
+    const fifth = FakeXhr.sent.length;
+    await choose(page, 'sixth.pdf');
+
+    expect([fifth, FakeXhr.sent.length, tray(page)]).toEqual([5, 5, ['fifth.pdf', 'sixth.pdf']]);
+  });
+
   it('returns to the composer with its text by the pencil', async () => {
     const { page } = await withFile('Read it', () => arrive(0));
     await press(page, 'waiting-edit');
@@ -687,6 +817,22 @@ describe('a recording that waits', () => {
     expect([row(page), field(page).value]).toEqual([['Not sent', 'Voice message, 0:02'], '']);
   });
 
+  it('stands in the list, not sent, when a removed message came back while it was recorded', async () => {
+    const rais = server();
+    const page = await rais.open({ navigator: microphone });
+    await ask(page, 'First');
+    await ask(page, 'Second');
+    await press(page, 'waiting-remove');
+    await page.click(page.byId('mic'));
+    await vi.advanceTimersByTimeAsync(17);
+    await vi.advanceTimersByTimeAsync(2000);
+    // The recording is still being finished when the message comes back.
+    fire(page.byId('rsend'), 'click');
+    await undo(page);
+
+    expect([row(page), page.byId('msgs').querySelectorAll('.me[data-id]').length, page.byId('msgs').querySelectorAll('[data-action="unsent-remove"]').length]).toEqual([['Waiting', 'Second'], 3, 1]);
+  });
+
   it('leaves text typed after it in the field', async () => {
     const { page } = await withRecording();
     await ask(page, 'And by date');
@@ -739,6 +885,32 @@ describe('a waiting message after a reload', () => {
     expect(sends(page).map((body) => [body.text, body.conversation])).toEqual([['Second', 'n1']]);
   });
 
+  it('stands after the question whose file was still going up, in the one new chat of both', async () => {
+    const storage = new Map<string, string>();
+    const before = await server().open({ storage });
+    await before.click(before.byId('newchat'));
+    await choose(before, 'plan.pdf');
+    await ask(before, 'First');
+    await ask(before, 'Second');
+
+    const page = await server().open({ storage });
+
+    expect(field(page).value).toBe('First\nSecond');
+  });
+
+  it('keeps no words of a quoted summary in the storage of the browser', async () => {
+    const storage = new Map<string, string>();
+    const summary = { ...HISTORY[1], markdown: 'Summary: Ops, 9 Mar', pageId: 'page-000000000000000001', summary: true, firstPart: 'Zebra ladder painted.' };
+    const page = await server([], { '/api/chat/history': () => ok({ rows: [HISTORY[0], summary], mark: 'm', answering: false }) }).open({ storage });
+    await ask(page, 'First');
+    await quote(page);
+    const quoted = page.byId('reply').querySelector('.rb-t')?.textContent;
+    await ask(page, 'Second');
+    const [kept] = JSON.parse(storage.get('rais.waiting')!) as Array<{ text: string; reply: { messageId: number; quote: string } }>;
+
+    expect([quoted, kept!.text, kept!.reply.messageId, kept!.reply.quote]).toEqual(['Zebra ladder painted.', 'Second', 2, '']);
+  });
+
   it('follows the question that was handed back by the details form', async () => {
     const storage = new Map<string, string>();
     const rais = server();
@@ -763,6 +935,99 @@ describe('a waiting message after a reload', () => {
     const page = await server().open({ storage });
 
     expect(field(page).value).toBe('');
+  });
+});
+
+describe('a message due while its chat takes no question', () => {
+  // Driven over the chat alone: on the page the offer to bring a question back ends with the next send.
+  const reply = (body: unknown): Promise<ChatReply> => Promise.resolve({ status: 200, body });
+  const START = { rows: HISTORY, mark: 'm', answering: false };
+
+  /** A loaded chat whose sends and later calls the test answers itself; `sent` holds the texts that went out. */
+  async function chatOver(more: Partial<ChatApi>) {
+    const sent: string[] = [];
+    const finish: Array<(reply: ChatReply) => void> = [];
+    const api = {
+      history: () => reply(START),
+      changes: () => reply({ mark: 'm' }),
+      news: () => reply(START),
+      send: (text: string) => {
+        sent.push(text);
+        return new Promise<ChatReply>((resolve) => finish.push(resolve));
+      },
+      ...more,
+    } as unknown as ChatApi;
+    let ids = 0;
+    const chat = createChat({ api, newId: () => `client-id-${(ids += 1)}`, now: () => new Date() });
+    await chat.load();
+    const answer = async (at: number, result: Reply) => {
+      finish[at]!(result);
+      await flush();
+    };
+    return { chat, sent, answer };
+  }
+
+  /** `First` got no reply, so no other question goes out until it was looked for; it was removed and is brought back while `Second` runs. `Third` is due. */
+  async function dueBehindLost() {
+    const over = await chatOver({ unborn: () => true });
+    const { chat, answer } = over;
+    void chat.send('First');
+    await answer(0, { status: 0, body: null });
+    const removed = chat.removeUnsent(chat.state.failed[0]!.localId)!;
+    void chat.send('Second');
+    void chat.send('Third');
+    removed.undo();
+    await answer(1, stored(20, 'Done.'));
+    return over;
+  }
+
+  it('goes when a check has ended the look for the lost question', async () => {
+    const { chat, sent } = await dueBehindLost();
+    const during = [...sent];
+    await chat.sync();
+
+    expect([during, sent]).toEqual([['First', 'Second'], ['First', 'Second', 'Third']]);
+  });
+
+  it('goes when the lost question is removed', async () => {
+    const { chat, sent } = await dueBehindLost();
+    const during = [...sent];
+    chat.removeUnsent(chat.state.failed[0]!.localId);
+
+    expect([during, sent]).toEqual([['First', 'Second'], ['First', 'Second', 'Third']]);
+  });
+
+  it('goes when the chat, read again as the answer came, is loaded', async () => {
+    let read = (_reply: ChatReply): void => {};
+    let reads = 0;
+    const history = () => ((reads += 1) === 1 ? reply(START) : new Promise<ChatReply>((resolve) => (read = resolve)));
+    const { chat, sent, answer } = await chatOver({ history });
+    void chat.send('First');
+    void chat.send('Second');
+    void chat.load();
+    await answer(0, stored(20, 'Done.'));
+    const during = [...sent];
+    read({ status: 200, body: START });
+    await flush();
+
+    expect([during, sent]).toEqual([['First'], ['First', 'Second']]);
+  });
+});
+
+describe('a new chat that holds nothing but a held message', () => {
+  it('is still in the menu, with the message, after another chat was opened', async () => {
+    const page = await server().open();
+    await page.click(page.byId('newchat'));
+    await choose(page, 'plan.pdf');
+    await ask(page, 'First');
+    await ask(page, 'Second');
+    await upload(0, 422, { state: 'file_refused', reason: 'broken' });
+    await typing(page, '');
+    await goTo(page, null);
+    const elsewhere = row(page);
+    await goTo(page, 'New chat');
+
+    expect([elsewhere, row(page)]).toEqual([null, ['Not sent', 'Second']]);
   });
 });
 
