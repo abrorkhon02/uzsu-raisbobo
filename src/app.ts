@@ -447,7 +447,7 @@ export function createApp(options: AppOptions): App {
 
   let stopping = false;
   const confirm = (userId: number, pressed: PressedCards): Promise<ConfirmOutcome> => {
-    const run = confirmCards({ actions, store: options.store, access, lock, logger, stopping: () => stopping }, userId, pressed);
+    const run = confirmCards({ actions, store: options.store, access, memory, lock, logger, stopping: () => stopping }, userId, pressed);
     background(async () => void (await run.catch(() => undefined)));
     return run;
   };

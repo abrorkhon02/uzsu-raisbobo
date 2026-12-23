@@ -24,8 +24,9 @@ export interface Decision {
   reads: PageReads;
 }
 
-export function newDecision({ access, memory }: { access: Access; memory: { readsOn(access: Access): PageReads } }): Decision {
-  const view = access.forDecision();
+/** `retry` false: a lookup that meets a rate limit fails at once instead of waiting it out. */
+export function newDecision({ access, memory }: { access: Access; memory: { readsOn(access: Access): PageReads } }, how: { retry?: boolean } = {}): Decision {
+  const view = access.forDecision(how);
   return { access: view, reads: memory.readsOn(view) };
 }
 
@@ -57,7 +58,7 @@ export async function mayOpenPage(access: Access, userId: number, page: PageGate
 /** What stands in place of the text of an answer that is not given to its reader now, closed to them or not proven open. */
 export const CLOSED_ANSWER_LINE = 'Answer drawn from a group chat';
 
-/** What an answer was drawn from: its row and its page hold the same, and both close with it. */
+/** What an answer or a confirmation card was drawn from: its row and its page hold the same, and all of them close with it. */
 export interface AnswerOrigins {
   /** Set for the row of a chat summary, which goes by the scope of a summary: its asker may summarise a chat they do not read. */
   kind?: 'summary';

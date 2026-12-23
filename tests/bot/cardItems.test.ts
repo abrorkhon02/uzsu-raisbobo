@@ -96,6 +96,16 @@ describe('the items of a waiting card', () => {
         facts: [{ label: 'Task', value: 'OPS-12' }, { label: 'Title', value: 'Book the big hall', before: 'Book the hall' }, { label: 'Add labels', value: 'Venue' }, { label: 'Remove labels', value: 'Idea' }, { label: 'Priority', value: 'High', before: 'Medium' }],
       },
     ],
+    [
+      'a change of a task with an address in its title, without the address',
+      { kind: 'update_issue', ...ASKER, ...ISSUE, title: 'Ask bek@example.test', newTitle: 'Ask Bek' },
+      { what: 'Change a task in Linear', title: 'Ask [email removed]', facts: [{ label: 'Task', value: 'OPS-12' }, { label: 'Title', value: 'Ask Bek', before: 'Ask [email removed]' }] },
+    ],
+    [
+      'a comment on a task with an address in its title, without the address',
+      { kind: 'add_comment', ...ASKER, ...ISSUE, title: 'Ask bek@example.test', body: 'Done.' },
+      { what: 'Comment in Linear', title: 'Ask [email removed]', text: 'Done.', facts: [{ label: 'Task', value: 'OPS-12' }] },
+    ],
     ['a new task with nothing but its title', { kind: 'create_issue', ...ASKER, teamId: 'team-ops', teamName: 'Operations', title: 'Buy kites', description: null, assigneeId: null, assigneeName: null, dueDate: null }, { what: 'New task in Linear', title: 'Buy kites', facts: [{ label: 'Team', value: 'Operations' }] }],
     [
       'an invite, without the address',

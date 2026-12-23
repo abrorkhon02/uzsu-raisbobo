@@ -267,6 +267,9 @@ export const cardStatus = {
   unconfirmed: '⚠️ Not confirmed, it may already be in Linear. Check before asking again.',
 } as const;
 
+/** Why a single action is not done when it was possibly made, whatever its kind. */
+export const MAY_BE_DONE = '⚠️ Not confirmed, it may be done already. Check before asking again.';
+
 /** The status line of an officer's Linear card refused at the press, before any change. */
 export const linearStatus = {
   /** A repeated new issue or comment that was found in Linear instead of made again. */

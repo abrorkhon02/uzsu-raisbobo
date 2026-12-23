@@ -56,6 +56,7 @@ import type {
   NewApplicationDelivery,
   NewConversation,
   NewMemberJoin,
+  ListedCard,
   NewPendingAction,
   NewRegisterPerson,
   NewPoll,
@@ -191,7 +192,7 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     return Promise.resolve(row ? { ...row, payload: structuredClone(row.payload) } : null);
   }
 
-  openCards(userId: number, conversationId: ConversationId, endedSince: Date, reader: Pick<ChatContextQuery, 'includeExecRows' | 'includeOfficerRows'>): Promise<PendingAction[]> {
+  openCards(userId: number, conversationId: ConversationId, endedSince: Date, reader: Pick<ChatContextQuery, 'includeExecRows' | 'includeOfficerRows'>): Promise<ListedCard[]> {
     const open = [...this.pending.values()].filter((row) => {
       if (row.telegramUserId !== userId || row.chatId !== userId || !(row.state === 'running' || (row.state === 'pending' && row.expiresAt > endedSince) || (row.resolvedAt !== null && row.resolvedAt > endedSince))) return false;
       const answer = this.chatAnswers.get(`${userId}:${row.cardMessageId}`);
@@ -201,7 +202,12 @@ export class MemoryStore extends MemoryReminderStore implements Store {
       return (question !== undefined || asked > 0) && (question?.conversationId ?? null) === conversationId;
     });
     open.sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime() || a.cardMessageId! - b.cardMessageId!);
-    return Promise.resolve(open.map((row) => ({ ...row, payload: structuredClone(row.payload) })));
+    return Promise.resolve(
+      open.map((row) => {
+        const { rank, originChatId, sourceChatIds = [] } = this.chatAnswers.get(`${userId}:${row.cardMessageId}`)!;
+        return { ...row, payload: structuredClone(row.payload), origins: { rank: rank ?? null, ...(originChatId === undefined ? {} : { originChatId }), ...(sourceChatIds.length === 0 ? {} : { sourceChatIds: [...sourceChatIds] }) } };
+      }),
+    );
   }
 
   private transition(id: string, when: (row: PendingAction) => boolean, change: Partial<PendingAction>): Promise<boolean> {

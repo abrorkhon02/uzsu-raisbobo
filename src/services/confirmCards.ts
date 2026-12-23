@@ -1,6 +1,8 @@
 import type { Access } from '../access';
 import type { KeyedLock } from '../keyedLock';
 import { logError, type Logger } from '../logger';
+import { messageOrigins, type ChatMemory } from '../memory/chatMemory';
+import { newDecision, originsJudge, type OriginsJudge } from '../pages/pageAccess';
 import type { PendingAction, Store } from '../store/types';
 import { MAX_BATCH_CARD_STEPS, MAX_MEMBER_BATCH_CARD_STEPS } from '../tools/definitions';
 import { asksWhichYes, namesSteps, parsePayload, runsWithOthers } from '../tools/actions';
@@ -9,8 +11,10 @@ import { storedEnd, type CardEnd } from './cardEnd';
 
 export interface ConfirmDeps {
   actions: Pick<ActionService, 'press'>;
-  store: Pick<Store, 'getPending'>;
-  access: Pick<Access, 'provenTier'>;
+  store: Pick<Store, 'getPending' | 'getChatMessage'>;
+  access: Access;
+  /** The source checks a card drawn from other chats is judged by. */
+  memory: Pick<ChatMemory, 'readsOn'>;
   /** The lock the card buttons in Telegram run under. */
   lock: KeyedLock;
   logger: Logger;
@@ -50,7 +54,8 @@ function standing(row: PendingAction | null, refused: boolean): Omit<ConfirmedCa
  * `ActionService.press`, so each has the fresh access checks and the one claim of a press in Telegram, and one that
  * fails stops no other. Two calls of one person run one after the other; a card that has already ended answers how it
  * ended and never runs again. A step number to leave out that a waiting card does not have refuses the whole call before
- * any card is pressed.
+ * any card is pressed. A waiting card is pressed only while the chats it was drawn from are open to the person
+ * (`shutAnswer`); a press in Telegram, where its message shows the text, does not ask that.
  */
 export async function confirmCards(deps: ConfirmDeps, userId: number, asked: PressedCards): Promise<ConfirmOutcome> {
   const tier = await deps.access.provenTier(userId, { fresh: true });
@@ -61,16 +66,17 @@ export async function confirmCards(deps: ConfirmDeps, userId: number, asked: Pre
   if (pressed.cards.length > most || pressed.skip.length > most) return { kind: 'too_many' };
   const without = asked.without ?? new Map<string, readonly number[]>();
   return deps.lock.run(`confirm:${userId}`, async () => {
+    const judge = originsJudge(() => newDecision(deps), userId);
     for (const [id, steps] of without) {
       const row = await deps.store.getPending(id);
       // A card that is not this person's to press, or has ended, answers for itself below.
       if (row === null || !ownCard(row, userId) || row.state !== 'pending') continue;
       const payload = parsePayload(row.payload);
-      if (payload !== null && !namesSteps(payload, steps)) return { kind: 'no_such_step' as const };
+      if (payload !== null && !namesSteps(payload, steps) && (await shutAnswer(deps, row, judge)) === null) return { kind: 'no_such_step' as const };
     }
     const pressAll = async (ids: readonly string[], press: Press): Promise<ConfirmedCard[]> => {
       const cards: ConfirmedCard[] = [];
-      for (const id of ids) cards.push({ id, ...(await pressCard(deps, userId, id, press, without.get(id))) });
+      for (const id of ids) cards.push({ id, ...(await pressCard(deps, userId, id, press, judge, without.get(id))) });
       return cards;
     };
     const skipped = await pressAll(pressed.skip, 'no');
@@ -83,7 +89,18 @@ function ownCard(row: PendingAction, userId: number): row is PendingAction & { c
   return row.telegramUserId === userId && row.chatId === userId && row.cardMessageId !== null;
 }
 
-async function pressCard({ actions, store, lock, logger, stopping }: ConfirmDeps, userId: number, id: string, press: Press, leaveOut: readonly number[] = []): Promise<Omit<ConfirmedCard, 'id'>> {
+/**
+ * What a waiting card answers that was drawn from chats not proven open to the person now, by the rule of its row in the
+ * history: as another person's card once they are closed, as after any check that failed while that is not known. Null
+ * when it may be pressed. A card whose row is gone names no chats, so it counts as closed.
+ */
+async function shutAnswer({ store }: Pick<ConfirmDeps, 'store'>, row: PendingAction & { cardMessageId: number }, judge: OriginsJudge): Promise<Omit<ConfirmedCard, 'id'> | null> {
+  const stored = await store.getChatMessage(row.chatId, null, row.cardMessageId);
+  const verdict = stored === null ? 'closed' : await judge(messageOrigins(stored));
+  return verdict === 'open' ? null : verdict === 'closed' ? { state: 'refused' } : { state: 'failed', again: true };
+}
+
+async function pressCard({ actions, store, lock, logger, stopping }: ConfirmDeps, userId: number, id: string, press: Press, judge: OriginsJudge, leaveOut: readonly number[] = []): Promise<Omit<ConfirmedCard, 'id'>> {
   if (stopping()) return { state: 'failed', again: true };
   const pressOnce = (row: PendingAction, messageId: number): Promise<PressResult> => actions.press({ fromId: userId, chatId: row.chatId, messageId, choice: press === 'no' ? 'no' : 'do', id, ...(leaveOut.length === 0 ? {} : { leaveOut }) });
   try {
@@ -95,6 +112,8 @@ async function pressCard({ actions, store, lock, logger, stopping }: ConfirmDeps
     if (row.state === 'pending') {
       const payload = parsePayload(row.payload);
       if (payload === null || (press === 'do' && !runsWithOthers(payload)) || (press === 'own' && asksWhichYes(payload))) return { state: 'refused' };
+      const shut = await shutAnswer({ store }, row, judge);
+      if (shut !== null) return shut;
       const { after, unproven, taken } = await pressOnce(row, row.cardMessageId);
       const end = after === undefined ? undefined : await lock.run(`action:${id}`, after);
       if (end) return end === 'again' ? { state: 'failed', again: true } : { state: end };
@@ -104,7 +123,11 @@ async function pressCard({ actions, store, lock, logger, stopping }: ConfirmDeps
     // A press beside this call may still be at work on it.
     await lock.run(`action:${id}`, () => Promise.resolve());
     let left = await store.getPending(id);
-    // That press gave the card back: a cancel can still be made.
+    // That press gave the card back, so it waits: a cancel can still be made.
+    if (beside && left?.state === 'pending') {
+      const shut = await shutAnswer({ store }, row, judge);
+      if (shut !== null) return shut;
+    }
     if (beside && press === 'no' && left?.state === 'pending') {
       const { after, unproven, taken } = await pressOnce(row, row.cardMessageId);
       if (after !== undefined) await lock.run(`action:${id}`, after);
