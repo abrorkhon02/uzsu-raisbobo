@@ -1399,13 +1399,19 @@ describe('a question that waits while its answer page cannot be read', () => {
   });
 
   it('is left waiting by Try again of the second one, and is asked below it later', async () => {
-    const { page } = await both();
+    const { server, page } = await both();
     await wait(120_000);
 
     await tryAgain(page, 1);
     expect(questions(page)).toEqual([EARLIER, ['Hall B', 'Why Hall B?', 'not sent'], ['One hundred and twenty.', 'And parking?', 'sent']]);
+    let arrive = () => {};
+    server.serve[SEND] = (body) => new Promise<Reply>((resolve) => (arrive = () => resolve(server.send(body))));
     await tryAgain(page, 0);
+    const onItsWay = shown(page);
+    arrive();
+    await flush();
 
+    expect(onItsWay).toEqual(['How many seats?', 'One hundred and twenty.', 'And parking?', 'Noted.', 'Why Hall B?']);
     expect(shown(page)).toEqual(['How many seats?', 'One hundred and twenty.', 'And parking?', 'Noted.', 'Why Hall B?', 'Noted.']);
     expect(sends(page).slice(1)).toEqual([['And parking?', 'One hundred and twenty.'], ['Why Hall B?', 'Hall B']]);
   });

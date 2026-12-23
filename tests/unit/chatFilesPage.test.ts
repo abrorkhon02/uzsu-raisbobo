@@ -979,6 +979,19 @@ describe('chat files: after the send', () => {
     ]);
   });
 
+  it('sends a question that was not sent once with its file by Try again, after a second one was not sent either', async () => {
+    const page = await ready([{ status: 503, body: { state: 'busy' } }, { status: 500, body: null }, answered()]);
+    await submit(page, 'Something else');
+    const waiting = mine(page).slice(1).map((node) => [words(node), tiles(node).map((tile) => tile[0])]);
+
+    await page.click(list(page).querySelector('[data-action="retry"]')!);
+
+    expect(waiting).toEqual([['Read it', ['report.pdf']], ['Something else', []]]);
+    expect(sends(page).map((body) => [body.text, body.files])).toEqual([['Read it', ['id-0']], ['Something else', undefined], ['Read it', ['id-0']]]);
+    expect(mine(page).slice(1).map((node) => [words(node), tiles(node).map((tile) => tile[0])])).toEqual([['Read it', ['report.pdf']], ['Something else', []]]);
+    expect(list(page).querySelectorAll('[data-action="retry"]')).toHaveLength(1);
+  });
+
   it('puts the files back after a fixed line and asks again with a new client id', async () => {
     const page = await ready([answered({ filesKept: true }), answered()]);
     expect(chips(page).map((chip) => chip[0])).toEqual(['report.pdf']);

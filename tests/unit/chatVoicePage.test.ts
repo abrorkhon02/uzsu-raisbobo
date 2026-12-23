@@ -507,6 +507,21 @@ describe('voice messages: after a typed question that was not sent', () => {
 
     expect([field(page), bubbles(page).length, retries(page), sends(page).map((body) => body.voice)]).toEqual(['', 1, 1, [undefined, true]]);
   });
+
+  it('sends a recording that was not sent once by Try again, after a typed question was not sent either', async () => {
+    const page = await open({ send: [{ status: 500, body: null }, { status: 500, body: null }, answered()] });
+    await speak(page);
+    await heard();
+    await submit(page, 'Who books the hall?');
+    const waiting = [bubbles(page).length, retries(page)];
+
+    await page.click(list(page).querySelector('[data-action="retry"]')!);
+
+    expect(waiting).toEqual([1, 2]);
+    expect(sends(page).map((body) => [body.voice ?? false, body.text ?? null])).toEqual([[true, null], [false, 'Who books the hall?'], [true, null]]);
+    expect(sends(page)[2]!.clientId).toBe(sends(page)[0]!.clientId);
+    expect([bubbles(page).length, retries(page), FakeXhr.sent.length]).toEqual([1, 1, 1]);
+  });
 });
 
 describe('voice messages: between the send and the finished recording', () => {
