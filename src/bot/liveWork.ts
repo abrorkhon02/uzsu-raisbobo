@@ -80,6 +80,10 @@ export class LiveWork {
       work.first = Math.max(0, verbs.indexOf(this.pick(verbs)));
       work.since = this.clock().getTime();
     };
+    const finish = (step: WorkStep, end: StepEnd): void => {
+      step.state = end === 'not_run' ? 'failed' : end;
+      if (end === 'failed' || end === 'not_run') step.note = workNotes[end];
+    };
     return {
       steps: () => (work === undefined ? undefined : listed(work.steps)),
       begin: () => {
@@ -97,13 +101,16 @@ export class LiveWork {
         const step = work?.steps.get(id);
         if (step !== undefined) step.state = 'running';
       },
-      end: (id, end: StepEnd) => {
+      end: (id, end) => {
         const step = work?.steps.get(id);
-        if (step === undefined) return;
-        step.state = end === 'not_run' ? 'failed' : end;
-        if (end === 'failed' || end === 'not_run') step.note = workNotes[end];
+        if (step !== undefined) finish(step, end);
       },
       stop: () => {
+        // A turn may end with steps under way or not begun, as when access is lost or a call throws.
+        for (const step of work?.steps.values() ?? []) {
+          if (step.state === 'running') finish(step, 'failed');
+          else if (step.state === 'waiting') finish(step, 'not_run');
+        }
         if (work !== undefined && this.running.get(key) === work) this.running.delete(key);
         return Promise.resolve();
       },

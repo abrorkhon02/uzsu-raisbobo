@@ -3,29 +3,77 @@ import { cardsNamed, checked, fakeClock, open, settled, world } from '../helpers
 
 fakeClock();
 
+/** The word and the line under it on the first card, and its buttons. */
+const first = (page: Awaited<ReturnType<typeof open>>): unknown[] => {
+  const slide = page.slides()[0]!;
+  return [slide.querySelector('.outcome b')?.textContent, slide.querySelector('.outcome small')?.textContent, slide.querySelectorAll('button').map((node) => node.textContent)];
+};
+
 describe('a card decided in Telegram meanwhile', () => {
   it.each([
-    ['pressed Do it', '✅ Created OPS-1.', 'Done', undefined],
-    ['cancelled', 'Cancelled.', 'Skipped', undefined],
-    ['expired', '⏳ Expired', 'Changed meanwhile', 'Left as it is'],
-    ['left without a status line', 'Handled.', 'No longer waiting', 'It was answered elsewhere'],
-  ])('shows how it ended when it was %s there', async (_name, line, word, small) => {
+    ['done', 'Done', undefined],
+    ['skipped', 'Skipped', undefined],
+    ['expired', 'Expired', 'Nothing was changed'],
+    ['changed', 'Changed meanwhile', 'Left as it is'],
+    ['partly', 'Partly done', 'Only some changes were made'],
+    ['unconfirmed', 'Not confirmed', 'It may be done already'],
+  ])('reads as the server says it ended: %s', async (state, word, small) => {
     const server = world(cardsNamed('OPS-1', 'OPS-2'));
     const page = await open(server);
 
-    server.end('OPS-1', line);
+    server.end('OPS-1', state);
     await checked();
 
-    const first = page.slides()[0]!;
-    expect([first.querySelector('.outcome b')!.textContent, first.querySelector('.outcome small')?.textContent]).toEqual([word, small]);
-    expect(first.querySelectorAll('button').map((node) => node.textContent)).toEqual([]);
+    expect(first(page)).toEqual([word, small, []]);
+  });
+
+  it('is not judged by a last line of its message that looks like an end', async () => {
+    const server = world(cardsNamed('OPS-1', 'OPS-2'));
+    const page = await open(server);
+
+    server.rows.main = server.rows.main!.map((entry) => (entry.id === 3 ? { ...entry, markdown: `${entry.markdown}\n✅ Created OPS-1.` } : entry));
+    server.end('OPS-1', 'expired');
+    await checked();
+
+    expect(first(page)).toEqual(['Expired', 'Nothing was changed', []]);
+  });
+
+  it('takes the end the server settles on after a first one', async () => {
+    const server = world(cardsNamed('OPS-1', 'OPS-2'));
+    const page = await open(server);
+    server.end('OPS-1', 'unconfirmed');
+    await checked();
+
+    server.end('OPS-1', 'partly');
+    await checked();
+
+    expect(first(page)).toEqual(['Partly done', 'Only some changes were made', []]);
+  });
+
+  it('is no longer waiting when it ended too long ago for the server to say how', async () => {
+    const server = world(cardsNamed('OPS-1', 'OPS-2'));
+    const page = await open(server);
+
+    server.forget('OPS-1');
+    await checked();
+
+    expect(first(page)).toEqual(['No longer waiting', 'It ended a while ago', []]);
+  });
+
+  it('stays the message it is for a page that opens after its end', async () => {
+    const server = world(cardsNamed('OPS-1'));
+    server.end('OPS-1', 'done');
+
+    const page = await open(server);
+
+    expect([page.msgs.querySelectorAll('.kard').length, page.msgs.textContent.includes('Card 3')]).toEqual([0, true]);
   });
 
   it('gives way to the next card still waiting, and takes no press any more', async () => {
     const server = world(cardsNamed('OPS-1', 'OPS-2'));
     const page = await open(server);
 
-    server.end('OPS-1', '✅ Created OPS-1.');
+    server.end('OPS-1', 'done');
     await checked();
     await settled();
 
@@ -37,7 +85,7 @@ describe('a card decided in Telegram meanwhile', () => {
     const server = world(cardsNamed('OPS-1', 'OPS-2'));
     const page = await open(server);
 
-    server.end('OPS-1', 'Replaced by the card below.');
+    server.end('OPS-1', 'changed', { replaced: true });
     await checked();
 
     expect([page.slides().length, page.title(), page.counter()]).toEqual([1, 'Create OPS-2', undefined]);

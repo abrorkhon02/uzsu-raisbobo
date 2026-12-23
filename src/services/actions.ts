@@ -56,7 +56,7 @@ import {
 } from '../tools/actions';
 import { MAX_CHAT_REMINDERS, MAX_MEETING_INVITEES, MAX_MEMBER_MEETINGS_PER_DAY } from '../tools/definitions';
 import { BatchPages, callbackData, notModified, pageCallbackData, pendingKeyboard, withinTier, type BatchPage } from './batchPages';
-import { cardEnd, mayHaveLanded, WriteStands, type CardEnd } from './cardEnd';
+import { cardEnd, mayHaveLanded, REPLACED, storedEnd, wasReplaced, WriteStands, type CardEnd } from './cardEnd';
 import { correctedCards, type PostedCard } from './corrections';
 import { failedIds, foundNote, LinearRejection, withWriteIds, writeGate, writeIdsFor, type AskerRole, type WriteGateDeps, type WriteIds } from './linearWrites';
 import { dropCancelled, runIssues, withOfficerLock, type CancelDeps } from './updateIssues';
@@ -161,6 +161,8 @@ export const CARDS_TIER_MAX_AGE_MS = 30 * 1000;
 
 /** A pending action can be confirmed for this long. */
 export const PENDING_TTL_MS = 10 * 60 * 1000;
+/** How long the Mini App is told how a card ended. A page left open meanwhile learns it when it is looked at again. */
+export const ENDED_CARDS_MS = 30 * 60 * 1000;
 /** Resolved actions, and their payload, are deleted this long after they resolve. */
 export const RESOLVED_RETENTION_MS = 24 * 60 * 60 * 1000;
 /** An action running this long was left behind by a stopped process. */
@@ -267,9 +269,9 @@ export interface PressResult {
 
 /** The cards of a conversation. */
 export interface OpenCards {
-  /** Null when Telegram could not be asked who may see them. */
-  cards: OpenCard[] | null;
-  /** Changes whenever a card appears, starts or ends, also while `cards` is null; empty without a card. */
+  /** Those that wait or run and those that ended a short time ago; null when Telegram could not be asked who may see them. */
+  cards: (OpenCard | LeftCard)[] | null;
+  /** Changes whenever a card appears, starts or ends, also while `cards` is null; empty when none waits or runs. */
   mark: string;
 }
 
@@ -286,6 +288,13 @@ export interface OpenCard {
   state: 'waiting' | 'running';
   /** Whether it may run together with others on one press. */
   doAll: boolean;
+}
+
+/** A card that ended, for a page that still shows it: how, and nothing it said. */
+export interface LeftCard extends Pick<OpenCard, 'id' | 'messageId' | 'kind'> {
+  state: CardEnd;
+  /** A corrected card took its place. */
+  replaced?: true;
 }
 
 export interface ActionServiceOptions {
@@ -549,7 +558,7 @@ export class ActionService {
         // Noted before the cancel: a card that is given back after it is ended by its run.
         const run = this.returnable.get(card.id);
         if (run !== undefined) run.replacedBy = posted.id;
-        if (row === null || !(await store.cancelPending(card.id, clock()))) continue;
+        if (row === null || !(await store.cancelPending(card.id, clock(), REPLACED))) continue;
         waiting.splice(waiting.indexOf(card), 1);
         question.replaced?.push(this.cardWords(card.payload));
         const closed = this.closeReplaced(row, card.payload, posted.id);
@@ -572,23 +581,35 @@ export class ActionService {
   /**
    * The cards of the person's private chat that wait or run and were asked for in this conversation, oldest first. What a
    * card says is shown on an answer of Telegram asked for as `lookup` says, by the rank its row is stored with and the rule
-   * its press is judged by. `reader` is the tier the caller has read. Without a card nothing is asked.
+   * its press is judged by. `reader` is the tier the caller has read. Without such a card nothing is asked. Cards that
+   * ended within ENDED_CARDS_MS come with how they ended; they say nothing else, so the tier the caller has read is enough.
    */
   async openCards(telegramUserId: number, conversationId: ConversationId, reader: ReaderTier, lookup: CardLookup): Promise<OpenCards> {
     const { store, access, clock } = this.options;
     const now = clock();
+    const endedSince = new Date(now.getTime() - ENDED_CARDS_MS);
     const rowsFor = (tier: ReaderTier): Promise<PendingAction[]> =>
-      store.openCards(telegramUserId, conversationId, now, { includeExecRows: tier === 'exec', includeOfficerRows: TIER_RANK[tier] >= TIER_RANK.officer });
+      store.openCards(telegramUserId, conversationId, endedSince, { includeExecRows: tier === 'exec', includeOfficerRows: TIER_RANK[tier] >= TIER_RANK.officer });
     let rows = await rowsFor(reader);
-    const mark = rows.map(({ id, state }) => `${id}:${state}`).join(',');
-    if (rows.length === 0) return { cards: [], mark };
+    // A card past its time reads as expired before the sweep has ended it.
+    const endOf = (row: PendingAction): CardEnd | null => (row.state === 'pending' && row.expiresAt <= now ? cardEnd({ state: 'expired' }) : storedEnd(row));
+    const left = (row: PendingAction, state: CardEnd): LeftCard[] =>
+      row.cardMessageId === null ? [] : [{ id: row.id, messageId: row.cardMessageId, kind: row.kind, state, ...(wasReplaced(row) ? { replaced: true as const } : {}) }];
+    // Of the open ones only: an end that is no longer told is no news.
+    const mark = rows.flatMap((row) => (endOf(row) === null ? [`${row.id}:${row.state}`] : [])).join(',');
+    if (mark === '') return { cards: rows.flatMap((row) => left(row, endOf(row)!)), mark };
     const proven = await access.provenTier(telegramUserId, lookup === 'fresh' ? { fresh: true } : { retry: false, maxAgeMs: CARDS_TIER_MAX_AGE_MS });
     if (proven === null) return { cards: null, mark };
     if (proven.kind === 'none') return { cards: [], mark };
     if (proven.kind !== reader) rows = await rowsFor(proven.kind);
     const today = berlinDate(now);
-    const cards: OpenCard[] = [];
+    const cards: (OpenCard | LeftCard)[] = [];
     for (const row of rows) {
+      const end = endOf(row);
+      if (end !== null) {
+        cards.push(...left(row, end));
+        continue;
+      }
       const payload = parsePayload(row.payload);
       const role = payload === null ? null : this.privateRole(proven.kind, row.kind);
       if (payload === null || row.cardMessageId === null || role === null || !withinTier(payload, role === 'exec')) continue;
@@ -692,7 +713,7 @@ export class ActionService {
       const by = this.returnable.get(row.id)?.replacedBy ?? null;
       if (by !== null) {
         // The correction may have ended the card itself, right after the release.
-        if (await store.cancelPending(row.id, clock())) await this.closeReplaced(row, payload, by);
+        if (await store.cancelPending(row.id, clock(), REPLACED)) await this.closeReplaced(row, payload, by);
         return cardEnd({ state: 'cancelled' });
       }
       logger.info({ event: 'action_waiting_source_unchecked', kind: payload.kind }, 'source not looked up, action waits again');

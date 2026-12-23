@@ -741,7 +741,8 @@ asker only. `verb` is a line of the same rotation. `steps` lists the tool calls 
 (`STEPS_SHOWN_FROM`), each `{ id, text, state, note? }`: `text` is a fixed sentence per tool and
 never holds a word of the question or of what was found, a tool without one reads "Look something
 up", `state` is `waiting`, `running`, `done`, `failed` or `waiting_for_you` (the step posted a
-card), and a failed step has a fixed `note`. The work is held in memory only, is never logged,
+card), and a failed step has a fixed `note`. A chat summary that ends the turn is `done` when it was made and `failed`
+when a line stands in its place; a step the turn ended before is `failed`. The work is held in memory only, is never logged,
 and is shown for as long as the turn runs, however long the answer takes.
 The response of `POST /api/chat/send` carries `steps`, the same list with the final states, when
 it has three or more; it comes from the turn's own status before that is dropped, is kept in
@@ -1081,14 +1082,20 @@ send that is unknown, has ended or belongs to somebody else answers `{}`.
 
 `changes`, and `history` without `before`, also carry `cards`: the confirmation cards of this conversation that wait or
 run, oldest first, to their asker only, and absent when there are none. Each is
-`{ id, messageId, kind, title, lines, state, doAll }`. `messageId` is the `id` of the card's row in the history of the
+`{ id, messageId, kind, title, lines, state, doAll }`. For 30 minutes after a card ended (`ENDED_CARDS_MS`) the list
+keeps `{ id, messageId, kind, state }` of it, where `state` is how it ended in the words of the table below, and
+`replaced: true` when a corrected card took its place. A card past its ten minutes is `expired` there at once, before
+the sweep has ended it. `messageId` is the `id` of the card's row in the history of the
 main chat, where every card is stored, so the page shows a card once. `title` and `lines` are the text of the chat
-message without markup, a long list of changes whole instead of in pages. `state` is `waiting` or `running`, and
+message without markup, a long list of changes whole instead of in pages. The `state` of an open card is `waiting` or `running`, and
 `doAll` says whether Do all may run the card. A card that appears, starts or ends changes the `mark`. A card shows
 only while the rank its row is stored with is open to the asker, as for every row of the history, and while the asker
 may still press it.
 
-Who may see the cards is asked of Telegram only when there is a card. `history` asks afresh and answers 503
+An open page takes the end of a card from this list and never from the text of the chat; for a card that ended longer
+ago it says only that it no longer waits.
+
+Who may see the cards is asked of Telegram only when one waits or runs. `history` asks afresh and answers 503
 `{"state":"busy"}` when Telegram cannot say. `changes` takes a membership answer remembered for up to 30 seconds and
 never waits out a rate limit. That one answer decides for every card, with no lookup per card. When it gets no answer, it returns the rest, leaves `cards` out and adds
 `cardsUnknown: true`, so the page keeps the cards it shows.
@@ -1120,10 +1127,11 @@ The answer is `{ cards: [{ id, state, again? }] }`, first the cards to run and t
 | The change was possibly made: Linear, Telegram, Notion, Google or the database did not confirm it, a new meeting is in the calendar but could be neither stored nor removed, the run was interrupted, the stored card no longer says how it failed, or the card cannot be read back after an error. | `unconfirmed` |
 | Nothing was made: the change did not work, a list stopped before any of its changes was made, or the card was cancelled because Telegram could not say whether the asker still has access. The card never runs again. | `failed` |
 | The card was not started and still waits: the server is stopping, a check failed, or the source message of a save or forget card could not be looked up, by this press or by another one it waited for. It can be pressed again. | `failed` with `again: true` |
-| The card expired, was replaced or was cancelled, or what it changes is no longer what it showed, such as the source message of a save or forget card that the asker can no longer use, or an invited address that has an account or an open invite by now. | `changed` |
+| A corrected card took its place, or what it changes is no longer what it showed, such as the source message of a save or forget card that the asker can no longer use, or an invited address that has an account or an open invite by now. | `changed` |
 | This call may not press the card, it does not exist, or access ended before the change. | `refused` |
 | Another press is still at work on the card. | `running` |
-| A card named in `skip` is cancelled. | `skipped` |
+| The asker cancelled the card, by this call or before it. | `skipped` |
+| Nobody pressed the card in its ten minutes. | `expired` |
 
 A save or forget card whose source could not be looked up also waits again after a press in Telegram, and a message in
 the chat says "I could not check the message just now. Press again in a moment." A toast says the same when Telegram
@@ -1134,6 +1142,9 @@ Telegram is waited for, so two devices run each card once. The log holds the num
 Only a reader proven to be in no group gets the common 403, which locks the page. A person may check 120 times a
 minute; checks that fail sign-in count per address, 60 a minute, apart from every other limit. Only a failed check is
 logged. A chat locked at the daily limit unlocks on a reload.
+
+A press whose answer did not arrive (no connection, or an error that is not the server's own `busy`) shows as not
+confirmed, without a button, until the next check says what became of the card.
 
 Known limit: the client ids are held in memory for 24 hours, 10,000 rows at most. After a restart of the server a
 question whose reply was lost may show twice, once with Retry, until the page is reloaded. The code is

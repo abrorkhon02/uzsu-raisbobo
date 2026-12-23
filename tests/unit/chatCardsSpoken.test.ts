@@ -43,7 +43,7 @@ describe('what is read out about cards', () => {
     const page = await open(server);
     const from = page.said.length;
 
-    server.end('OPS-1', 'Cancelled.');
+    server.end('OPS-1', 'skipped');
     await checked();
     await checked();
 

@@ -9,12 +9,12 @@ import type { CardNote, InviteTargetResult, IssuesItemResult } from '../tools/ac
 // The one owner of what a pressed card answers in the Mini App: the press, a second call and a card found already ended
 // all read it here.
 
-const CARD_ENDS = ['done', 'partly', 'unconfirmed', 'failed', 'changed', 'refused'] as const;
+const CARD_ENDS = ['done', 'partly', 'unconfirmed', 'failed', 'changed', 'refused', 'skipped', 'expired'] as const;
 
 /**
  * How a card ended. `partly`: some of its changes were made. `unconfirmed`: the change was possibly made, so asking again
  * could make it twice. `failed`: nothing was made. `changed`: what the card showed is no longer so. `refused`: the asker
- * may not run it any more.
+ * may not run it any more. `skipped`: the asker cancelled it. `expired`: nobody pressed it in time.
  */
 export type CardEnd = (typeof CARD_ENDS)[number];
 
@@ -36,7 +36,8 @@ const NOT_INVITED_NOTES: readonly CardNote[] = ['pending', 'existing'];
 
 export function cardEnd({ state, note, parts = [], access }: EndedCard): CardEnd {
   if (access !== undefined) return access === 'refused' ? 'refused' : 'failed';
-  if (state === 'cancelled' || state === 'expired') return 'changed';
+  if (state === 'expired') return 'expired';
+  if (state === 'cancelled') return 'changed';
   const made = parts.filter((part) => part === 'done' || part === 'added' || part === 'already').length;
   if (made > 0) return made === parts.length ? 'done' : 'partly';
   if (state === 'done') return note === 'partial' ? 'partly' : note !== undefined && NOT_INVITED_NOTES.includes(note) ? 'changed' : 'done';
@@ -46,15 +47,25 @@ export function cardEnd({ state, note, parts = [], access }: EndedCard): CardEnd
   return note !== undefined && CHANGED_NOTES.includes(note) ? 'changed' : 'failed';
 }
 
+/** Kept as the end of a card that a corrected one took the place of; as an end it is `changed`. */
+export const REPLACED = 'replaced';
+
+const keptEnd = (payload: unknown): unknown => (payload as { end?: unknown } | null)?.end;
+
+/** Whether a corrected card took the place of this one. */
+export const wasReplaced = ({ state, payload }: Pick<PendingAction, 'state' | 'payload'>): boolean => state === 'cancelled' && keptEnd(payload) === REPLACED;
+
 /**
  * The end of a card whose row has left `pending`; null while it runs. The run leaves its end in place of the payload it
  * clears. A failed row without one lost its reason, so it does not claim that nothing was made.
  */
 export function storedEnd({ state, payload }: PendingAction): CardEnd | null {
-  const kept = (payload as { end?: unknown } | null)?.end;
+  const kept = keptEnd(payload);
   const end = CARD_ENDS.find((known) => known === kept);
   if (end !== undefined) return end;
   if (state === 'pending' || state === 'running') return null;
+  // The press of Cancel clears the payload in the same write; every other cancel leaves its end, or for a moment the payload.
+  if (state === 'cancelled' && Object.keys(payload ?? {}).length === 0) return 'skipped';
   return cardEnd({ state: state === 'failed' ? 'unconfirmed' : state });
 }
 

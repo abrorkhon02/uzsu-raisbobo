@@ -27,7 +27,7 @@ type Press = 'do' | 'own' | 'no';
 /** What became of one card: how it ended, `running` while another press is at work on it, `refused` when this call may not press it. */
 export interface ConfirmedCard {
   id: string;
-  state: CardEnd | 'running' | 'skipped';
+  state: CardEnd | 'running';
   /** On a failed card that was never started, because the server is stopping or a check or a source lookup failed: it still waits and can be pressed again. */
   again?: true;
 }
@@ -35,10 +35,9 @@ export interface ConfirmedCard {
 export type ConfirmOutcome = { kind: 'ok'; cards: ConfirmedCard[] } | { kind: 'refused' } | { kind: 'busy' } | { kind: 'too_many' };
 
 /** What a card that this call did not press itself has come to. `refused`: whether its press was, by the rule and not for a failed check or another press at work. */
-function standing(row: PendingAction | null, press: Press, refused: boolean): Omit<ConfirmedCard, 'id'> {
+function standing(row: PendingAction | null, refused: boolean): Omit<ConfirmedCard, 'id'> {
   if (row?.state === 'pending') return refused ? { state: 'refused' } : { state: 'failed', again: true };
   if (row === null) return { state: 'refused' };
-  if (row.state === 'cancelled' && press === 'no') return { state: 'skipped' };
   return { state: storedEnd(row) ?? 'running' };
 }
 
@@ -95,11 +94,11 @@ async function pressCard({ actions, store, lock, logger, stopping }: ConfirmDeps
       refused = taken !== true && unproven !== true;
       left = await store.getPending(id);
     }
-    return standing(left, press, refused);
+    return standing(left, refused);
   } catch (error) {
     logError(logger, error, 'confirm_card_failed');
     const row = await store.getPending(id).catch(() => undefined);
     // Unread, the card may have run: the answer must not invite to ask for the change again.
-    return row === undefined ? { state: 'unconfirmed' } : standing(row, press, false);
+    return row === undefined ? { state: 'unconfirmed' } : standing(row, false);
   }
 }

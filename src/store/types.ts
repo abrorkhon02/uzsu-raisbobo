@@ -933,12 +933,12 @@ export interface Store extends ReminderStore {
   deletePending(id: string): Promise<void>;
   getPending(id: string): Promise<PendingAction | null>;
   /**
-   * The cards in the person's private chat that run or still wait at `now` and were asked for in this conversation,
-   * oldest first. The question a card answers tells the conversation: one asked in Telegram is of the main chat, and a card
+   * The cards in the person's private chat that run or wait, or that ended or ran out of time after `endedSince`, and
+   * were asked for in this conversation, oldest first. The question a card answers tells the conversation: one asked in Telegram is of the main chat, and a card
    * whose web question is not stored, yet or any more, is left out. Cards of a higher rank than the reader's are left out
    * as `chatContext` leaves out their rows.
    */
-  openCards(userId: number, conversationId: ConversationId, now: Date, reader: Pick<ChatContextQuery, 'includeExecRows' | 'includeOfficerRows'>): Promise<PendingAction[]>;
+  openCards(userId: number, conversationId: ConversationId, endedSince: Date, reader: Pick<ChatContextQuery, 'includeExecRows' | 'includeOfficerRows'>): Promise<PendingAction[]>;
   /** pending -> running when not expired at `now`, stamping the claim time; true when this call won the claim. */
   claimPending(id: string, now: Date): Promise<boolean>;
   /** running -> pending, giving back the claim of a run that started nothing; true when the card waits again. */
@@ -962,8 +962,8 @@ export interface Store extends ReminderStore {
    * row's own purge deletes them with it. True when this call changed the row.
    */
   finishWithResult(id: string, outcome: 'done' | 'failed' | 'interrupted', now: Date, result: BatchResult): Promise<boolean>;
-  /** pending -> cancelled when not expired at `now`, clearing the payload; true when this call changed it. */
-  cancelPending(id: string, now: Date): Promise<boolean>;
+  /** pending -> cancelled when not expired at `now`, clearing the payload, with `end` kept in its place as `clearPayload` does; true when this call changed it. */
+  cancelPending(id: string, now: Date, end?: string): Promise<boolean>;
   /** pending -> expired when expired at `now`, clearing the payload; true when this call changed it. */
   expirePending(id: string, now: Date): Promise<boolean>;
   /** Pending actions whose time ran out at `now`. */

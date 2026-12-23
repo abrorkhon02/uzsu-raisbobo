@@ -142,15 +142,25 @@ export interface ChatCard {
   doAll: boolean;
 }
 
+/** A card that ended a short time ago, as the page reads it. */
+export interface ChatEndedCard extends Pick<ChatCard, 'id' | 'messageId'> {
+  state: 'done' | 'skipped' | 'changed' | 'failed' | 'partly' | 'unconfirmed' | 'refused' | 'expired';
+  ended: true;
+  /** A corrected card took its place. */
+  replaced: boolean;
+}
+
 /** A card as the page keeps it for the visit, with what became of it. */
 export interface ChatCardItem extends Omit<ChatCard, 'state'> {
-  state: 'waiting' | 'running' | 'left' | 'done' | 'skipped' | 'changed' | 'failed' | 'partly' | 'unconfirmed' | 'refused' | 'ended';
+  state: 'waiting' | 'running' | 'left' | 'done' | 'skipped' | 'changed' | 'failed' | 'partly' | 'unconfirmed' | 'refused' | 'expired' | 'ended';
   /** On a failed card that was never started: it can be pressed again. */
   again?: true;
   /** A press of this page is under way. */
   pending?: 'do' | 'own' | 'skip';
   /** Another press was at work: the next check asks again. */
   ask?: 'do' | 'own' | 'skip';
+  /** On an unconfirmed card: the answer to its press did not arrive, and the next check settles it. */
+  lost?: true;
   revising?: true;
   seen?: true;
   asked?: true;

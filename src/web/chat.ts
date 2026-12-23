@@ -4,7 +4,7 @@ import { answerTurn, drawnFrom, openFollowUp, privateTurnKey, sameReply, without
 import { keepAnswer } from '../bot/keepAnswer';
 import type { AnswerDelivery } from '../bot/answerDelivery';
 import type { ShownWork, WorkStep } from '../bot/liveWork';
-import type { CardLookup, OpenCard } from '../services/actions';
+import type { CardLookup, OpenCards } from '../services/actions';
 import type { PressedCards } from '../services/confirmCards';
 import type { FileRefusal } from '../bot/attachments';
 import { BURST_MAX_FILES } from '../bot/bursts';
@@ -540,16 +540,19 @@ export function createChatApi(deps: ChatDeps): ChatApi {
   /**
    * What an open conversation compares to learn of a change: the mark of its newest state, and whether a turn of this
    * conversation, for the main chat from Telegram or the web, is under way, with the work it shows and the cards that wait
-   * or run. The turn is read first, so one that ends in between already has its rows in the mark. The cards are part of the
+   * or run, or ended a short time ago. The turn is read first, so one that ends in between already has its rows in the mark. The cards are part of the
    * mark: a card is a row of the main chat, whichever conversation asked for it. `cardsUnknown` stands in for the cards when
    * Telegram could not be asked who may see them.
    */
-  const chatState = async (userId: number, conversationId: ConversationId, tier: Exclude<Tier['kind'], 'none'>, lookup: CardLookup): Promise<{ answering?: true; work?: ShownWork; cards?: OpenCard[]; cardsUnknown?: true; mark: string }> => {
+  const chatState = async (userId: number, conversationId: ConversationId, tier: Exclude<Tier['kind'], 'none'>, lookup: CardLookup): Promise<{ answering?: true; work?: ShownWork; cards?: NonNullable<OpenCards['cards']>; cardsUnknown?: true; mark: string }> => {
     const turn = { ...(answer.lock.busy(privateTurnKey(userId, conversationId)) ? { answering: true as const } : {}), ...workShown(userId, conversationId) };
     const { cards, mark: shown } = await answer.openCards(userId, conversationId, tier, lookup);
     const mark = await answer.memory.dmMark(userId, conversationId, tier);
-    if (shown === '') return { ...turn, mark };
-    return { ...turn, ...(cards === null ? { cardsUnknown: true as const } : cards.length === 0 ? {} : { cards }), mark: createHash('sha256').update(`${mark}:${shown}`).digest('base64url').slice(0, 22) };
+    return {
+      ...turn,
+      ...(cards === null ? { cardsUnknown: true as const } : cards.length === 0 ? {} : { cards }),
+      mark: shown === '' ? mark : createHash('sha256').update(`${mark}:${shown}`).digest('base64url').slice(0, 22),
+    };
   };
 
   /** Stored sources judged for this reader and against the text above them, as every read returns them. */

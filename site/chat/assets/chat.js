@@ -20,8 +20,8 @@ import { announcer, backSteps, pageHold } from './layers.js?v=042c171b2880';
 import { DELETE_FAILED, navigation } from './menu.js?v=24ae42f0b706';
 import { asksElsewhere, byAge, mergeRows, placeUnsent, printed, watchChanges } from './sync.js?v=05c13ad01a39';
 import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=eebecb166959';
-import { answeredCards, cardsBusy, cardsView, changeCards, deckSpots, nextDecks, pressable, readCards, seenCards } from './cards.js?v=fa143090936c';
-import { nextRun, planOf, QUIET_MS, showsRun, workView } from './work.js?v=ac65d44a100c';
+import { answeredCards, cardsBusy, cardsView, changeCards, deckSpots, nextDecks, pressable, readCards, seenCards } from './cards.js?v=ba948afaf8ef';
+import { nextRun, planOf, QUIET_MS, showsRun, workView } from './work.js?v=a00c6a701974';
 
 export { DRAFT_KEY, FOLLOWUP_KEY, FROM_CHAT_KEY, MAX_QUOTE_CHARS, STARTED_KEY, markFromChat, takeFollowUp } from './handoff.js?v=3566f8853dde';
 export { icon } from './common.js?v=4c3843422647';
@@ -484,7 +484,9 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     const reply = await api.confirm(how === 'own' ? { own: ids[0] } : how === 'skip' ? { skip: ids } : { cards: ids });
     if (state.phase !== 'ready' || locks(reply)) return;
     mark = null;
-    set({ decks: answeredCards(state.decks, ids, reply.status === 200 ? reply.body?.cards : undefined) });
+    // Without an answer of the server itself, the press may have run.
+    const lost = reply.status === 200 || reply.status === 0 || (reply.status >= 500 && reply.body?.state !== 'busy');
+    set({ decks: answeredCards(state.decks, ids, reply.status === 200 ? reply.body?.cards : undefined, lost) });
   };
   /**
    * Do it on one card ('own') or on those of a list ('cards'), or Cancel ('skip'). A card under way is not pressed a

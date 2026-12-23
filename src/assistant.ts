@@ -1059,7 +1059,10 @@ export class Assistant {
             ? await this.askSummary(call.input, turn)
             : await this.options.tools.run(call.name, call.input, toolContext());
       if (outcome === null) return null;
-      if ('summary' in outcome) return outcome.summary;
+      if ('summary' in outcome) {
+        turn.live.end(call.id, outcome.summary.kind === 'summary' ? 'done' : 'failed');
+        return outcome.summary;
+      }
       turn.live.end(call.id, outcome.isError ? 'failed' : (turn.context.turn?.cards?.posted ?? 0) > cardsBefore ? 'waiting_for_you' : 'done');
       if (outcome.fixedReply !== undefined) return { kind: 'fixed', text: outcome.fixedReply, record: false, ...(outcome.after === undefined ? {} : { after: outcome.after }) };
       if (outcome.file !== undefined) turn.files.push(outcome.file);

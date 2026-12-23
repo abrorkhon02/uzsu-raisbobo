@@ -70,6 +70,20 @@ describe('the work of a running answer', () => {
     answered(await sent);
   });
 
+  it('is not shown to another person in the main chat, which has the same name for everybody', async () => {
+    const s = await start();
+    const last = heldStep(text('All is well.'));
+    s.h.model.script(last.step);
+    const sent = ask(s, 'how is the secret regatta going?');
+    await last.arrived;
+
+    expect(await changes(s)).toMatchObject({ answering: true, work: { verb: 'Raisonating...' } });
+    expect(await changes(s, {}, BEK)).toEqual({ mark: expect.any(String) as string });
+
+    last.release();
+    answered(await sent);
+  });
+
   it('ends with the answer', async () => {
     const s = await start();
     const last = heldStep(text('All is well.'));

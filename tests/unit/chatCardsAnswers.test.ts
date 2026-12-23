@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { card, cardsNamed, checked, fakeClock, ok, open, settled, world, type CardPage, type Result } from '../helpers/cardWorld';
+import { card, cardsNamed, checked, fakeClock, ok, open, pass, settled, world, type CardPage, type Result, type World } from '../helpers/cardWorld';
 import type { Reply } from '../helpers/miniApp';
 
 fakeClock();
@@ -66,10 +66,35 @@ describe('what a press of a card can answer', () => {
 
   it.each([
     ['a network failure', () => Promise.reject(new Error('offline'))],
-    ['a busy server', (): Reply => ({ status: 503, body: { state: 'busy' } })],
-  ])('offers Try again after %s', async (_name, confirm) => {
+    ['a gateway that gave up waiting', (): Reply => ({ status: 504, body: null })],
+  ])('is not confirmed after %s, and offers no press', async (_name, confirm) => {
     const server = world(cardsNamed('OPS-1'));
     server.confirm = confirm;
+    const page = await open(server);
+
+    await page.tap('Do it');
+
+    expect([outcome(page), controls(page)]).toEqual([['Not confirmed', 'It may be done already'], []]);
+  });
+
+  it.each([
+    ['done', (server: World) => server.end('OPS-1', 'done'), ['Done', undefined], []],
+    ['still waiting', () => undefined, ['Not done', 'It did not get through'], ['Try again']],
+  ] as const)('is settled by the next check after a lost answer: %s', async (_name, change, word, buttons) => {
+    const server = world(cardsNamed('OPS-1', 'OPS-2'));
+    server.confirm = () => Promise.reject(new Error('offline'));
+    const page = await open(server);
+    await page.tap('Do it');
+
+    change(server);
+    await pass(1600);
+
+    expect([outcome(page), controls(page)]).toEqual([word, buttons]);
+  });
+
+  it('offers Try again after a busy server', async () => {
+    const server = world(cardsNamed('OPS-1'));
+    server.confirm = (): Reply => ({ status: 503, body: { state: 'busy' } });
     const page = await open(server);
 
     await page.tap('Do it');

@@ -1,7 +1,25 @@
 import { describe, expect, it } from 'vitest';
-import { cardsNamed, fakeClock, held, ok, open, world } from '../helpers/cardWorld';
+import { createChat, type ChatApi } from '../../site/chat/assets/chat.js';
+import { cardsNamed, fakeClock, held, ok, open, turn, world } from '../helpers/cardWorld';
 
 fakeClock();
+
+describe('the chat behind the cards', () => {
+  it('sends no second press of a card whose first one is not answered yet', async () => {
+    const calls: unknown[] = [];
+    const api = {
+      history: () => Promise.resolve(ok({ rows: turn(cardsNamed('OPS-1')), mark: 'm1', cards: cardsNamed('OPS-1') })),
+      confirm: (body: unknown) => (calls.push(body), held().reply),
+    } as unknown as ChatApi;
+    const chat = createChat({ api, newId: () => 'client-id-0001', now: () => new Date('2026-03-10T10:00:00.000Z') });
+    await chat.load();
+
+    void chat.press(['OPS-1'], 'own');
+    void chat.press(['OPS-1'], 'own');
+
+    expect(calls).toEqual([{ own: 'OPS-1' }]);
+  });
+});
 
 async function waiting(names: string[]) {
   const server = world(cardsNamed(...names));

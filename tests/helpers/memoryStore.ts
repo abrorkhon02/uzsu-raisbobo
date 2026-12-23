@@ -185,9 +185,9 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     return Promise.resolve(row ? { ...row, payload: structuredClone(row.payload) } : null);
   }
 
-  openCards(userId: number, conversationId: ConversationId, now: Date, reader: Pick<ChatContextQuery, 'includeExecRows' | 'includeOfficerRows'>): Promise<PendingAction[]> {
+  openCards(userId: number, conversationId: ConversationId, endedSince: Date, reader: Pick<ChatContextQuery, 'includeExecRows' | 'includeOfficerRows'>): Promise<PendingAction[]> {
     const open = [...this.pending.values()].filter((row) => {
-      if (row.telegramUserId !== userId || row.chatId !== userId || !(row.state === 'running' || (row.state === 'pending' && row.expiresAt > now))) return false;
+      if (row.telegramUserId !== userId || row.chatId !== userId || !(row.state === 'running' || (row.state === 'pending' && row.expiresAt > endedSince) || (row.resolvedAt !== null && row.resolvedAt > endedSince))) return false;
       const answer = this.chatAnswers.get(`${userId}:${row.cardMessageId}`);
       const asked = answer?.replyTo;
       if (typeof asked !== 'number' || rankHidden(answer!, reader)) return false;
@@ -238,8 +238,8 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     return this.transition(id, (r) => r.state === 'running', { state: outcome, resolvedAt: now, payload: structuredClone(result) });
   }
 
-  cancelPending(id: string, now: Date): Promise<boolean> {
-    return this.transition(id, (r) => r.state === 'pending' && r.expiresAt > now, { state: 'cancelled', resolvedAt: now, payload: {} });
+  cancelPending(id: string, now: Date, end?: string): Promise<boolean> {
+    return this.transition(id, (r) => r.state === 'pending' && r.expiresAt > now, { state: 'cancelled', resolvedAt: now, payload: end === undefined ? {} : { end } });
   }
 
   expirePending(id: string, now: Date): Promise<boolean> {

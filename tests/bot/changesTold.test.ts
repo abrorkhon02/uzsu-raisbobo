@@ -115,6 +115,27 @@ describe('a change beside a posted card', () => {
   });
 });
 
+describe('the steps of a turn that a chat summary ends', () => {
+  const NOT_REACHED = { state: 'failed', note: 'Rais did not get to this. The answer goes on without it.' };
+
+  it.each([
+    ['done when it was made', text('Bek found a hall.'), { state: 'done' }],
+    ['failed when it was not', new Error('boom'), { state: 'failed', note: 'This did not work. The answer goes on without it.' }],
+  ])('have the summary %s, and what came after it as not reached', async (_name, made, summary) => {
+    server = await startChatServer({ register: REGISTER, pages: true });
+    await withSummary(server.h);
+    server.h.model.script(tools({ name: 'list_teams', input: {} }, { name: 'summarize_chat', input: { chat: 'DE Infocom' } }, { name: 'list_people', input: {} }), made);
+
+    const { body } = await askWeb(server.port, signed(server.h, TG.amina.id), 'summarise DE Infocom');
+
+    expect((JSON.parse(body) as { steps: object[] }).steps).toEqual([
+      { id: '1', text: 'Look up Linear teams', state: 'done' },
+      { id: '2', text: expect.any(String) as string, ...summary },
+      { id: '3', text: 'Look up people in Linear', ...NOT_REACHED },
+    ]);
+  });
+});
+
 describe('a change before a reply that ends the turn from inside a tool', () => {
   it('is told ahead of a chat summary, which keeps its header, and is known to the next turn', async () => {
     await withSummary(h);

@@ -32,6 +32,8 @@ export interface Card {
   state: 'waiting' | 'running';
   doAll: boolean;
 }
+/** A card that ended, as the server tells it for a while. */
+type Listed = Card | (Pick<Card, 'id' | 'messageId' | 'kind'> & { state: string; replaced?: true });
 export const card = (name: string, messageId: number, extra: Partial<Card> = {}): Card => ({ id: name, messageId, kind: 'create_issue', title: `Create ${name}`, lines: ['Operations'], state: 'waiting', doAll: true, ...extra });
 
 /** One question, one answer and the card rows 3, 4, ... of its cards. */
@@ -68,7 +70,7 @@ interface Pressed {
 export function world(cards: Card[] = [], rows: Row[] = turn(cards)) {
   const server = {
     rows: { main: rows, [TRIP]: [row(50, 'user', 'When do we sail?'), row(51, 'rais', 'On Friday.')] } as Record<string, Row[]>,
-    cards: { main: cards, [TRIP]: [] } as Record<string, Card[]>,
+    cards: { main: cards, [TRIP]: [] } as Record<string, Listed[]>,
     mark: 1,
     /** Set to answer every check with this. */
     check: null as Reply | null,
@@ -80,11 +82,14 @@ export function world(cards: Card[] = [], rows: Row[] = turn(cards)) {
     changed(): void {
       server.mark += 1;
     },
-    /** A card ends in Telegram or by a press: it leaves the list and its message takes the status line. */
-    end(id: string, line: string, key = 'main'): void {
-      const ended = server.cards[key]!.find((item) => item.id === id)!;
-      server.cards[key] = server.cards[key]!.filter((item) => item.id !== id);
-      server.rows.main = server.rows.main!.map((entry) => (entry.id === ended.messageId ? { ...entry, markdown: `${entry.markdown}\n${line}` } : entry));
+    /** A card ends in Telegram or by a press: the list says how, and nothing else of it. */
+    end(id: string, state: string, extra: { replaced?: true } = {}): void {
+      server.cards.main = server.cards.main!.map((item) => (item.id === id ? { id, messageId: item.messageId, kind: item.kind, state, ...extra } : item));
+      server.changed();
+    },
+    /** The time an ended card is told is over. */
+    forget(id: string): void {
+      server.cards.main = server.cards.main!.filter((item) => item.id !== id);
       server.changed();
     },
   };

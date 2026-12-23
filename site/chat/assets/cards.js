@@ -1,7 +1,7 @@
 // The requests that wait for the person's own yes: what the page keeps of the cards a check or a read brings, what it
 // pressed itself, and the card that shows them, one at a time or, from four on, as one list. The first part is pure;
 // `cardsView` builds and patches the nodes, every word of them set as text.
-import { kit, rehome } from './work.js?v=ac65d44a100c';
+import { kit, rehome } from './draw.js?v=371a823285a5';
 
 /** From this many requests of one turn on, they can also be done together from a list. */
 const LIST_FROM = 4;
@@ -12,8 +12,10 @@ const SETTLE_MS = 550;
 
 const OPEN = new Set(['waiting', 'running', 'left']);
 /** Ended in a way the person has to know about: such a card stays until it was seen. */
-const TOLD = new Set(['failed', 'partly', 'unconfirmed', 'changed', 'refused', 'ended']);
-const ANSWERS = new Set(['done', 'partly', 'unconfirmed', 'failed', 'changed', 'refused', 'running', 'skipped']);
+const TOLD = new Set(['failed', 'partly', 'unconfirmed', 'changed', 'refused', 'expired', 'ended']);
+const ANSWERS = new Set(['done', 'partly', 'unconfirmed', 'failed', 'changed', 'refused', 'running', 'skipped', 'expired']);
+/** The ways a card ends as the server tells them. */
+const ENDS = new Set([...ANSWERS].filter((state) => state !== 'running'));
 
 /** What a card that ended other than done or skipped says about itself. */
 const SENTENCES = {
@@ -23,13 +25,12 @@ const SENTENCES = {
   unconfirmed: ['Not confirmed', 'It may be done already'],
   changed: ['Changed meanwhile', 'Left as it is'],
   refused: ['Not run', 'It cannot be run here'],
-  ended: ['No longer waiting', 'It was answered elsewhere'],
+  expired: ['Expired', 'Nothing was changed'],
+  ended: ['No longer waiting', 'It ended a while ago'],
 };
 const SAVE_REFUSED = ['Not run', 'Press it in Telegram'];
-const WORDS = { waiting: 'waiting', running: 'in progress', done: 'done', skipped: 'skipped', left: 'left out', failed: 'failed', partly: 'partly done', unconfirmed: 'not confirmed', changed: 'changed meanwhile', refused: 'not run', ended: 'no longer waiting' };
-const TALLY = ['done', 'skipped', 'left', 'partly', 'unconfirmed', 'changed', 'failed', 'refused', 'ended'];
-/** The status lines of an ended card as its chat message carries them. */
-const DONE_LINES = new Set(['Written to Notion.', 'Saved in the register.', 'Reminder set.', 'Sent to the developer.', 'Message forgotten.']);
+const WORDS = { waiting: 'waiting', running: 'in progress', done: 'done', skipped: 'skipped', left: 'left out', failed: 'failed', partly: 'partly done', unconfirmed: 'not confirmed', changed: 'changed meanwhile', refused: 'not run', expired: 'expired', ended: 'no longer waiting' };
+const TALLY = ['done', 'skipped', 'left', 'partly', 'unconfirmed', 'changed', 'failed', 'refused', 'expired', 'ended'];
 
 export const sentenceOf = (item) => {
   if (item.state === 'refused' && item.kind === 'save_fact') return SAVE_REFUSED;
@@ -40,8 +41,8 @@ export const sentenceOf = (item) => {
 export function readCards(body) {
   if (body === null || typeof body !== 'object' || body.cardsUnknown === true || body.unborn === true || typeof body.mark !== 'string') return null;
   return (Array.isArray(body.cards) ? body.cards : [])
-    .filter((card) => typeof card?.id === 'string' && Number.isSafeInteger(card.messageId) && typeof card.title === 'string')
-    .map((card) => ({
+    .filter((card) => typeof card?.id === 'string' && Number.isSafeInteger(card.messageId) && (ENDS.has(card.state) || typeof card.title === 'string'))
+    .map((card) => (ENDS.has(card.state) ? { id: card.id, messageId: card.messageId, state: card.state, ended: true, replaced: card.replaced === true } : {
       id: card.id,
       messageId: card.messageId,
       kind: typeof card.kind === 'string' ? card.kind : '',
@@ -50,18 +51,6 @@ export function readCards(body) {
       state: card.state === 'running' ? 'running' : 'waiting',
       doAll: card.doAll === true,
     }));
-}
-
-/** How the chat message of an ended card says it ended; null while it has no status line this page knows. */
-function endInRow(rows, messageId) {
-  const row = rows.find((item) => item.id === messageId);
-  if (row === undefined) return null;
-  const last = row.markdown.trim().split('\n').at(-1).trim();
-  if (last === 'Cancelled.') return 'skipped';
-  if (last === 'Replaced by the card below.') return 'replaced';
-  if (last === '⏳ Expired') return 'changed';
-  if (last.startsWith('✅') || DONE_LINES.has(last)) return 'done';
-  return last.startsWith('⚠️') ? 'unconfirmed' : null;
 }
 
 /** The reader's question a card was asked under, null where the page does not hold its row. */
@@ -74,39 +63,42 @@ function turnOf(rows, messageId) {
 
 const same = (one, two) => JSON.stringify(one) === JSON.stringify(two);
 const without = (item, ...keys) => Object.fromEntries(Object.entries(item).filter(([key]) => !keys.includes(key)));
+/** Whether what the page shows of a card is not its end yet: it can be pressed, is at work, or its press brought no answer. */
+const unsettled = (item) => OPEN.has(item.state) || (item.state === 'failed' && item.again === true) || item.lost === true;
 /** A card that can still be pressed: it waits, or it was never started. */
 export const pressable = (item) => item.pending === undefined && (item.state === 'waiting' || (item.state === 'failed' && item.again === true));
 
 /**
  * The decks after a read of the cards. A deck holds the cards of one turn and keeps the answered ones for this visit.
- * A card the list no longer has, and that this page is not pressing, was answered elsewhere: its chat message says how.
+ * The list says how a card ended for some time after; one it no longer has, and that this page is not pressing, ended
+ * before that. An ended card that no deck holds stands in the chat as its message.
  * `listed` null changes nothing. Returns `decks` itself when nothing changed.
  */
 export function nextDecks(decks, listed, rows) {
   if (listed === null) return decks;
   const byId = new Map(listed.map((card) => [card.id, card]));
   const known = new Set(decks.flatMap((deck) => deck.items.map((item) => item.id)));
-  const fresh = listed.filter((card) => !known.has(card.id));
+  const fresh = listed.filter((card) => !known.has(card.id) && card.ended !== true);
   let next = decks.map((deck) => ({
     ...deck,
     items: deck.items.flatMap((item) => {
       const card = byId.get(item.id);
-      if (card !== undefined) {
-        if (!OPEN.has(item.state) && !(item.state === 'failed' && item.again === true)) return [item];
-        const held = item.state === 'left' && card.state === 'waiting' ? 'left' : item.state === 'failed' && card.state === 'waiting' ? 'failed' : card.state;
-        return [{ ...without(item, 'again'), ...card, state: held, ...(held === 'failed' ? { again: true } : {}) }];
+      if (card !== undefined && card.ended !== true) {
+        if (!unsettled(item)) return [item];
+        // A press that brought no answer and left the card waiting did not get through.
+        const held = item.state === 'left' && card.state === 'waiting' ? 'left' : (item.state === 'failed' || item.lost === true) && card.state === 'waiting' ? 'failed' : card.state;
+        return [{ ...without(item, 'again', 'lost'), ...card, state: held, ...(held === 'failed' ? { again: true } : {}) }];
       }
-      if (!OPEN.has(item.state) && !(item.state === 'failed' && item.again === true)) return [item];
-      const end = endInRow(rows, item.messageId);
+      if (card === undefined && !unsettled(item)) return [item];
       // A change in the person's own words replaces the card: the new one takes this place.
       if (item.revising === true) {
         const at = fresh.findIndex((entry) => entry.kind === item.kind);
         if (at >= 0) return fresh.splice(at, 1);
       }
-      if (end === 'replaced') return [];
-      // A press under way answers for itself; the card's message may already say how it went.
-      if (end === null && item.pending !== undefined) return [{ ...item, state: item.state === 'left' ? 'left' : 'waiting' }];
-      return [{ ...without(item, 'again', 'ask'), state: end ?? 'ended' }];
+      if (card !== undefined) return card.replaced ? [] : [{ ...without(item, 'again', 'ask', 'lost'), state: card.state }];
+      // A press under way answers for itself.
+      if (item.pending !== undefined) return [{ ...item, state: item.state === 'left' ? 'left' : 'waiting' }];
+      return [{ ...without(item, 'again', 'ask', 'lost'), state: item.lost === true ? item.state : 'ended' }];
     }),
   }));
   for (const card of fresh) {
@@ -136,16 +128,17 @@ export function changeCards(decks, ids, change) {
 }
 
 /**
- * The decks after a press of `ids` was answered. A card without an answer, as after a failed call, still waits as far as
- * the page knows: it offers Try again, and the next check says what became of it.
+ * The decks after a press of `ids` was answered. A card without an answer still waits when the server took the call for
+ * nothing: it offers Try again. With `lost`, the answer did not arrive and the press may have run: the card is not
+ * confirmed until the next check says what became of it.
  */
-export function answeredCards(decks, ids, results) {
+export function answeredCards(decks, ids, results, lost = false) {
   const byId = new Map((Array.isArray(results) ? results : []).map((result) => [result?.id, result]));
   return changeCards(decks, ids, (item) => {
-    const rest = without(item, 'pending', 'again', 'ask');
+    const rest = without(item, 'pending', 'again', 'ask', 'lost');
     const result = byId.get(item.id);
-    // Left the list while it was pressed, and its message said how: that stands where the call brought nothing.
-    if (result === undefined || !ANSWERS.has(result.state)) return OPEN.has(item.state) ? { ...rest, state: 'failed', again: true } : rest;
+    // A check said how it ended while it was pressed: that stands where the call brought nothing.
+    if (result === undefined || !ANSWERS.has(result.state)) return !OPEN.has(item.state) ? rest : lost ? { ...rest, state: 'unconfirmed', lost: true } : { ...rest, state: 'failed', again: true };
     if (result.state === 'running') return { ...rest, state: 'running', ask: item.pending ?? 'own' };
     return { ...rest, state: result.state, ...(result.state === 'failed' && result.again === true ? { again: true } : {}) };
   });
@@ -159,8 +152,8 @@ export const seenCards = (decks) =>
     (item) => ({ ...item, seen: true }),
   );
 
-/** Whether a press or a card at work is under way, which the page checks on at the quicker pace. */
-export const cardsBusy = (decks) => decks.some((deck) => deck.items.some((item) => item.pending !== undefined || item.state === 'running'));
+/** Whether a press or a card at work is under way, or a press brought no answer, which the page checks on at the quicker pace. */
+export const cardsBusy = (decks) => decks.some((deck) => deck.items.some((item) => item.pending !== undefined || item.state === 'running' || item.lost === true));
 
 /**
  * Where each deck stands in the list of `rows`: under the answer of its turn, else where its last card is, else at the
@@ -206,10 +199,12 @@ const kindIcon = (kind) => {
   if (kind.startsWith('meeting') || kind === 'set_due_date' || kind === 'chat_reminder') return 'date';
   return kind.startsWith('notion') || kind === 'add_comment' || kind === 'save_fact' || kind === 'forget_message' ? 'note' : 'create';
 };
+/** Ended without a run: drawn with the lighter mark. */
+const UNTOUCHED = new Set(['changed', 'expired', 'ended']);
 const markOf = (state) => {
   if (state === 'done') return 'done';
   if (state === 'skipped' || state === 'left') return 'dropped';
-  return state === 'changed' || state === 'ended' ? 'changed' : 'failed';
+  return UNTOUCHED.has(state) ? 'changed' : 'failed';
 };
 
 /**
@@ -379,7 +374,7 @@ export function cardsView({ doc, reduced, say, inPlace, moved, act }) {
     if (item.pending !== undefined && item.state === 'waiting') return svg('waiting', '14', '2');
     if (item.state === 'running') return star();
     if (item.state === 'waiting') return svg(kindIcon(item.kind), '17', '1.8');
-    return svg(markOf(item.state), '16', item.state === 'changed' || item.state === 'ended' ? '2' : '2.4');
+    return svg(markOf(item.state), '16', UNTOUCHED.has(item.state) ? '2' : '2.4');
   };
   const reasonRow = (record, item, prefix) => {
     const shown = record.why.has(item.id);
@@ -482,16 +477,16 @@ export function cardsView({ doc, reduced, say, inPlace, moved, act }) {
     const { items } = record.deck;
     // A changed card was left as it is: it does not mark the whole line.
     const worst = items.find((item) => TOLD.has(item.state) && item.state !== 'changed')?.state ?? (items.some((item) => item.state === 'done') ? 'done' : 'skipped');
-    const mark = () => slot(svg(markOf(worst), '16', worst === 'ended' ? '2' : '2.4'));
+    const mark = () => slot(svg(markOf(worst), '16', UNTOUCHED.has(worst) ? '2' : '2.4'));
     const row = (item) => {
-      const head = [slot(svg(markOf(item.state), '16', item.state === 'changed' || item.state === 'ended' ? '2' : '2.4')), words('span', { class: 'st', title: item.title }, item.title)];
+      const head = [slot(svg(markOf(item.state), '16', UNTOUCHED.has(item.state) ? '2' : '2.4')), words('span', { class: 'st', title: item.title }, item.title)];
       if (!TOLD.has(item.state)) return make('li', { 'data-st': item.state }, ...head, words('span', { class: 'vh' }, `, ${WORDS[item.state]}`));
       return make('li', { 'data-st': item.state, class: 'has-why' }, button('row why', `c-${item.id}`, { 'data-id': item.id, 'aria-expanded': String(record.why.has(item.id)), 'aria-label': `${item.title}, ${WORDS[item.state]}` }, ...head, chev()), reasonRow(record, item, 'c-'));
     };
     if (items.length === 1 && !TOLD.has(items[0].state)) {
       record.card.replaceChildren(make('div', { class: 'line' }, mark(), words('span', { class: 'sum' }, items[0].title), words('span', { class: 'vh' }, `, ${WORDS[items[0].state]}`)));
     } else {
-      const head = button('phead', 'closed', { 'aria-expanded': String(record.listOpen), 'data-worst': TOLD.has(worst) && worst !== 'ended' ? 'failed' : 'done' }, mark(), words('span', { class: 'sum' }, tallyOf(items)), chev());
+      const head = button('phead', 'closed', { 'aria-expanded': String(record.listOpen), 'data-worst': TOLD.has(worst) && !UNTOUCHED.has(worst) ? 'failed' : 'done' }, mark(), words('span', { class: 'sum' }, tallyOf(items)), chev());
       const done = make('ul', { class: 'done-list' }, ...items.map(row));
       done.hidden = !record.listOpen;
       record.card.replaceChildren(head, done);

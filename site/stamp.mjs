@@ -63,13 +63,16 @@ const PAGE_CSS = 'answer-page/page.css';
 const SHELL = 'chat/index.html';
 const DETAILS_SHELL = 'chat/details.html';
 const WORK_JS = 'chat/assets/work.js';
+const DRAW_JS = 'chat/assets/draw.js';
 const CARDS_JS = 'chat/assets/cards.js';
 const PAGE_SHELL = 'answer-page/page.html';
 
 const links = hash(read(LINKS));
 const markdownJs = stamped(read(MARKDOWN), { 'links.js': links });
 const motion = hash(read(MOTION_JS));
-const workJs = stamped(read(WORK_JS), { 'motion.js': motion });
+const drawJs = stamped(read(DRAW_JS), { 'motion.js': motion });
+const draw = hash(drawJs);
+const workJs = stamped(read(WORK_JS), { 'motion.js': motion, 'draw.js': draw });
 const leaves = {
   'links.js': links,
   'markdown.js': hash(markdownJs),
@@ -80,6 +83,7 @@ const leaves = {
   'layers.js': hash(read(LAYERS_JS)),
   'list.js': hash(read(LIST_JS)),
   'motion.js': motion,
+  'draw.js': draw,
   'work.js': hash(workJs),
 };
 const quoteJs = stamped(read(QUOTE_JS), leaves);
@@ -110,7 +114,7 @@ const detailsShell = stamped(read(DETAILS_SHELL), {
   'rais-avatar.png': leaves['rais-avatar.png'],
 });
 
-const next = new Map([[MARKDOWN, markdownJs], [QUOTE_JS, quoteJs], [SHEET_JS, sheetJs], [SOURCES_JS, sourcesJs], [FILES_JS, filesJs], [ATTACH_JS, attachJs], [VOICE_JS, voiceJs], [FOLD_JS, foldJs], [WORK_JS, workJs], [CARDS_JS, cardsJs], [CONVERSATIONS_JS, conversationsJs], [MENU_JS, menuJs], [THREAD_JS, threadJs], [CHAT_JS, chatJs], [DETAILS_JS, detailsJs], [PAGE_JS, pageJs], [SHELL, shell], [DETAILS_SHELL, detailsShell], [PAGE_SHELL, pageShell]]);
+const next = new Map([[MARKDOWN, markdownJs], [QUOTE_JS, quoteJs], [SHEET_JS, sheetJs], [SOURCES_JS, sourcesJs], [FILES_JS, filesJs], [ATTACH_JS, attachJs], [VOICE_JS, voiceJs], [FOLD_JS, foldJs], [DRAW_JS, drawJs], [WORK_JS, workJs], [CARDS_JS, cardsJs], [CONVERSATIONS_JS, conversationsJs], [MENU_JS, menuJs], [THREAD_JS, threadJs], [CHAT_JS, chatJs], [DETAILS_JS, detailsJs], [PAGE_JS, pageJs], [SHELL, shell], [DETAILS_SHELL, detailsShell], [PAGE_SHELL, pageShell]]);
 const stale = [...next].filter(([name, text]) => read(name) !== text).map(([name]) => name);
 
 if (process.argv.includes('--check')) {
