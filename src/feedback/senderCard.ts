@@ -10,10 +10,13 @@ import type { CaseEvent, CaseSummary, Push, SenderCase } from './types';
 
 const { buttons } = copy;
 
+/** What brought the case where it stands, with the result or the reason; undefined while nobody moved it. */
+export const stateEvent = ({ status, events }: Pick<SenderCase, 'status' | 'events'>): CaseEvent | undefined => events.findLast((event) => event.to === status);
+
 /** The card of a case for its sender, in HTML. */
 export function senderCard({ kind, country, reference, anonymous, submittedOn, body, status, events }: SenderCase): string {
   const on = readableDate(submittedOn);
-  const state = events.findLast((event) => event.to === status);
+  const state = stateEvent({ status, events });
   const entries = events.flatMap((event) => {
     if (event.kind === 'SENDER_ADDITION') return [entry(copy.addedByYou(readableDate(event.on)), event.text)];
     return event.kind === 'PUBLIC_REPLY' ? [replyIn(event)] : [];
@@ -30,7 +33,7 @@ export function senderCard({ kind, country, reference, anonymous, submittedOn, b
 
 /** What is new in a case of a named sender: a new state it still has, with the result or the reason, and the replies. Null when nothing is. */
 export function newsOf({ reference, status, events }: Push): string | null {
-  const state = events.findLast((event) => event.to === status);
+  const state = stateEvent({ status, events });
   const replies = events.filter((event) => event.kind === 'PUBLIC_REPLY').map(replyIn);
   if (state === undefined && replies.length === 0) return null;
   return fitted([caseLines.news(reference), ...(state === undefined ? [] : [entry(STATE_LABELS[status], state.text)])], [replies]);

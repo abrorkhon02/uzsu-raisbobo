@@ -6,7 +6,8 @@ export type CaseKind = (typeof CASE_KINDS)[number];
 
 /** The countries that have a leadership group of their own. */
 export type TeamCountry = 'DE' | 'UK';
-export type CaseCountry = TeamCountry | 'Global';
+export const CASE_COUNTRIES = ['DE', 'UK', 'Global'] as const satisfies readonly (TeamCountry | 'Global')[];
+export type CaseCountry = (typeof CASE_COUNTRIES)[number];
 
 /**
  * `team`: the open leadership topic of a country. `confidential`: the confidential readers of a country, and the Star

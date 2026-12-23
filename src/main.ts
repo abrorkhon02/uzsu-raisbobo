@@ -379,7 +379,7 @@ async function main(): Promise<void> {
             ...(pagesOn
               ? {
                   pages: { store, access: app.access, reads: app.answerDeps.memory, ...(app.answerDeps.memberPage === undefined ? {} : { memberPage: app.answerDeps.memberPage }), botToken: env.BOT_TOKEN },
-                  chat: { answer: { ...app.answerDeps, botUsername: () => app.bot.botInfo.username }, delivery: app.delivery, botToken: env.BOT_TOKEN },
+                  chat: { answer: { ...app.answerDeps, botUsername: () => app.bot.botInfo.username }, delivery: app.delivery, botToken: env.BOT_TOKEN, ...(app.feedback === null ? {} : { feedback: app.feedback.desk }) },
                 }
               : {}),
           })

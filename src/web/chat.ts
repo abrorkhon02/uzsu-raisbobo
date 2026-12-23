@@ -25,6 +25,9 @@ import { pagedRowParts, type SummaryRowPart } from '../summaries/summaryRows';
 import { conversationTitle, wordsOfStored } from '../conversationTitle';
 import { FILE_QUESTION } from '../model/files';
 import { hasCodeBlock } from '../format/html';
+import type { FeedbackDesk } from '../feedback/desk';
+import type { Sender } from '../feedback/types';
+import { feedbackCalls } from './feedbackCalls';
 import { conversationCalls, conversationName, type ConversationAction } from './conversationCalls';
 import { Conversations, isMessageId, parseConversation, type NewConversationTarget, type OpenConversation } from './conversations';
 import { mentionCalls, type MentionAction } from './mentionCalls';
@@ -44,6 +47,8 @@ export interface ChatDeps {
   /** The only path a post's answer takes to Telegram. */
   delivery: Pick<AnswerDelivery, 'deliver' | 'summaryAllowed'>;
   botToken: string;
+  /** The rules of feedback; its call is refused without them. */
+  feedback?: FeedbackDesk;
   /** The clock for sign-in age, the rate limit and the replay window; defaults to the system clock. */
   now?: () => Date;
 }
@@ -57,6 +62,8 @@ export type ChatOutcome = { kind: 'ok'; body: unknown; count?: number } | { kind
 
 export interface ChatApi {
   handle(action: ChatAction, userId: number, body: Record<string, unknown>): Promise<ChatOutcome>;
+  /** The call of the feedback pages. Apart from the others, since nothing may be logged of it but its status. */
+  feedback(sender: Sender, body: Record<string, unknown>): Promise<ChatOutcome>;
   /** Takes one file for a later send of the same person. */
   upload(userId: number, input: UploadInput): Promise<UploadOutcome>;
   /** Transcribes one recording for a later send of the same person and client id. */
@@ -82,6 +89,8 @@ export const UPLOAD_LIMIT = 30;
 export const VOICE_LIMIT = 30;
 /** Changes one person may make to the notes about them on the page within LIMIT_WINDOW_MS. */
 export const NOTE_LIMIT = 60;
+/** Searches for a person, looks with an access key and changes of cases one person may make on the feedback pages within LIMIT_WINDOW_MS. */
+export const FEEDBACK_LIMIT = 60;
 /** Conversations of one person, the main chat included, in which a turn may run at once. */
 export const RUNNING_MAX = 3;
 const LIMIT_WINDOW_MS = 10 * 60 * 1000;
@@ -243,6 +252,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
   const mayUpload = perPerson(UPLOAD_LIMIT);
   const mayVoice = perPerson(VOICE_LIMIT);
   const mayNote = perPerson(NOTE_LIMIT);
+  const mayFeedback = perPerson(FEEDBACK_LIMIT);
   const conversations = new Conversations(answer, now);
   const waiting = new WaitingFiles(() => now().getTime());
   const voices = new HeldVoices(() => now().getTime());
@@ -284,10 +294,12 @@ export function createChatApi(deps: ChatDeps): ChatApi {
 
   const { calls: fieldCalls, picksNow, rowPicks } = mentionCalls({ answer });
   const notes = noteCalls({ answer, now, mayChange: (userId) => mayNote(userId, now().getTime()) });
+  const feedback = deps.feedback === undefined ? null : feedbackCalls({ answer, desk: deps.feedback, now, mayCall: (userId) => mayFeedback(userId, now().getTime()) });
   const calls = conversationCalls({
     answer,
     conversations,
     now,
+    feedback: feedback !== null,
     removed: (userId, messageIds) => {
       for (const messageId of messageIds) {
         const entry = replays.get(`${userId}:${origins.get(`${userId}:${messageId}`)?.clientId}`);
@@ -985,6 +997,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
   };
 
   return {
+    feedback: async (sender, body) => (feedback === null ? { kind: 'refused' } : feedback(sender, body)),
     upload: (userId, input) => uploadCall({ access: answer.access, details: answer.details, logger: answer.logger, waiting, conversation: sentFor(userId, input.conversation), mayUpload: () => mayUpload(userId, now().getTime()) }, userId, input),
     voice: (userId, input) =>
       voiceCall(

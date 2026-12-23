@@ -2,12 +2,10 @@ import { InlineKeyboard } from 'grammy';
 import { escapeHtml } from '../text';
 import { COUNTRY_LABELS, feedbackCopy as copy, KIND_LABELS } from './copy';
 import type { Concerned } from './people';
-import { CASE_KINDS, type CaseCountry, type CaseKind } from './routes';
+import { CASE_COUNTRIES, CASE_KINDS, type CaseCountry, type CaseKind } from './routes';
 import { SUBJECTS_MAX, type NewCase } from './types';
 
 // The card of a case that is not sent yet: what the sender chose and how it is drawn. No call to Telegram, and drawing changes nothing.
-
-const COUNTRIES: readonly CaseCountry[] = ['DE', 'UK', 'Global'];
 
 type Menu = 'main' | 'kind' | 'country' | 'person';
 
@@ -75,7 +73,7 @@ export async function choose(choices: Choices, action: string | undefined, value
       return {
         ...choices,
         kind: CASE_KINDS.find((kind) => action === 'kind' && kind === value) ?? choices.kind,
-        country: COUNTRIES.find((country) => action === 'country' && country === value) ?? choices.country,
+        country: CASE_COUNTRIES.find((country) => action === 'country' && country === value) ?? choices.country,
         menu: 'main',
       };
   }
@@ -84,7 +82,7 @@ export async function choose(choices: Choices, action: string | undefined, value
 export const noReaderLine = ({ concerned }: Choices): string => (concerned.length === 0 ? copy.noReader : copy.noReaderWithNames);
 
 /** The case as it goes to the store; the same values the card shows. */
-export const factsOf = ({ kind, country, body, globalOnly, concerned }: Choices): NewCase => ({
+export const factsOf = ({ kind, country, body, globalOnly, concerned }: Pick<Choices, 'kind' | 'country' | 'body' | 'globalOnly' | 'concerned'>): NewCase => ({
   kind,
   country,
   body,
@@ -107,7 +105,7 @@ export function drawCard(id: string, choices: Choices, seenBy: string | null, no
       for (const kind of CASE_KINDS) keyboard.text(KIND_LABELS[kind], data('kind', kind)).row();
       return { text: [...head, quoted].join('\n'), keyboard: keyboard.text(buttons.back, data('main')) };
     case 'country':
-      for (const country of COUNTRIES) keyboard.text(COUNTRY_LABELS[country], data('country', country)).row();
+      for (const country of CASE_COUNTRIES) keyboard.text(COUNTRY_LABELS[country], data('country', country)).row();
       return { text: [...head, quoted].join('\n'), keyboard: keyboard.text(buttons.back, data('main')) };
     case 'person': {
       const [unclear] = choices.unclear;

@@ -16,6 +16,13 @@ const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const isId = (value: unknown): value is string => typeof value === 'string' && UUID.test(value);
 const REFUSED: ChatOutcome = { kind: 'refused' };
 
+/** Runs a call for a person who holds a tier now. */
+export async function admitted(access: Pick<AnswerTurnDeps['access'], 'provenTier'>, userId: number, work: () => Promise<ChatOutcome>): Promise<ChatOutcome> {
+  const tier = await access.provenTier(userId, { fresh: true });
+  if (tier === null) return { kind: 'busy' };
+  return tier.kind === 'none' ? REFUSED : work();
+}
+
 function shownNote({ id, text, at, version, source }: Note): Record<string, unknown> {
   return { id, text, at: at.toISOString(), version, ...(source === undefined ? {} : { source }) };
 }
@@ -27,13 +34,7 @@ function shownNote({ id, text, at, version, source }: Note): Record<string, unkn
 export function noteCalls({ answer, now, mayChange }: NoteCallDeps): Record<NoteAction, (userId: number, body: Record<string, unknown>) => Promise<ChatOutcome>> {
   const { access, store } = answer;
 
-  /** Runs a call for a person who holds a tier now. */
-  const admitted = async (userId: number, work: () => Promise<ChatOutcome>): Promise<ChatOutcome> => {
-    const tier = await access.provenTier(userId, { fresh: true });
-    if (tier === null) return { kind: 'busy' };
-    return tier.kind === 'none' ? REFUSED : work();
-  };
-  const changing = (userId: number, work: () => Promise<ChatOutcome>): Promise<ChatOutcome> => admitted(userId, () => (mayChange(userId) ? work() : Promise.resolve({ kind: 'limited' })));
+  const changing = (userId: number, work: () => Promise<ChatOutcome>): Promise<ChatOutcome> => admitted(access, userId, () => (mayChange(userId) ? work() : Promise.resolve({ kind: 'limited' })));
 
   const listed = async (userId: number, id: string): Promise<Record<string, unknown>> => {
     const note = (await store.notes.list(userId)).notes.find((each) => each.id === id);
@@ -43,7 +44,7 @@ export function noteCalls({ answer, now, mayChange }: NoteCallDeps): Record<Note
 
   return {
     notes: (userId) =>
-      admitted(userId, async () => {
+      admitted(access, userId, async () => {
         const { enabled, notes } = await store.notes.list(userId);
         return { kind: 'ok', count: notes.length, body: { enabled, notes: notes.map(shownNote) } };
       }),

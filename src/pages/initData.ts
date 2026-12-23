@@ -10,6 +10,13 @@ export interface VerifiedUser {
   userId: number;
 }
 
+/** The names in initData that `verifyInitData` accepted, as Telegram signed them. */
+export function namesIn(initData: string): { username: string | null; displayName: string } {
+  const { username, first_name: first, last_name: last } = JSON.parse(new URLSearchParams(initData).get('user')!) as Record<string, unknown>;
+  const words = (value: unknown): string => (typeof value === 'string' ? value : '');
+  return { username: words(username) || null, displayName: [words(first), words(last)].filter(Boolean).join(' ') };
+}
+
 /**
  * Verifies Telegram Mini App initData as Telegram specifies it: the
  * data-check-string is every received field except `hash`, as key=value pairs

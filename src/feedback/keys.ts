@@ -9,6 +9,8 @@ const random = (length: number): string => Array.from({ length }, () => ALPHABET
 
 /** The form of a reference, as part of a pattern. */
 export const REFERENCE = 'UZ-[0-9A-Z]{4}';
+const IS_REFERENCE = new RegExp(`^${REFERENCE}$`);
+export const isReference = (text: string): boolean => IS_REFERENCE.test(text);
 
 /** Names a case; not a secret, and says nothing about when it was sent. */
 export const newReference = (): string => `UZ-${random(4)}`;

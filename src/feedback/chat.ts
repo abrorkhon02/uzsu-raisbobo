@@ -4,18 +4,16 @@ import type { Message, User } from 'grammy/types';
 import type { BotContext } from '../bot/context';
 import { berlinDate, type Clock } from '../clock';
 import type { Logger } from '../logger';
-import type { Store } from '../store/types';
-import { feedbackCopy as copy, readerLines, ROUTE_LABELS } from './copy';
-import type { DailyLimit } from './dailyLimit';
-import type { FeedbackDelivery } from './delivery';
+import { feedbackCopy as copy, readerLines } from './copy';
+import type { FeedbackDesk } from './desk';
 import { choose, drawCard, factsOf, isFull, menuOf, newChoices, noReaderLine, withPerson, type Choices } from './draftCard';
 import { codeOf } from './errorCode';
 import { askedOf, belongingOf, type Belonging, NOTHING_STORED, type Stored } from './ownership';
 import type { FeedbackReaders } from './readers';
 import { openKeyboard } from './senderCard';
 import type { FeedbackSenders } from './senders';
-import { asWritten, concerned, NAME_MIN, peopleNamed, type Concerned, type Leaders } from './people';
-import { routeOf, type CaseCountry, type CaseKind, type Circles, type Readers } from './routes';
+import { NAME_MIN, type Concerned } from './people';
+import type { CaseCountry, CaseKind } from './routes';
 import { NAME_MAX, SENDER_TEXT_MAX, type CaseStore, type Sender } from './types';
 
 // Giving feedback in the private chat. A case that is not sent yet lives in memory only: no row and no log line joins a
@@ -61,22 +59,14 @@ export interface ProposingTurn {
 
 export interface FeedbackChatOptions {
   api: Pick<Api, 'sendMessage' | 'editMessageText' | 'deleteMessage'>;
-  cases: Pick<CaseStore, 'create' | 'storedKeys' | 'isCard'>;
-  circles: () => Promise<Circles>;
-  register: Pick<Store, 'findRegisterPeople' | 'matchRegisterPeople' | 'findRegisterPersonByContact'>;
-  names: (ids: readonly number[]) => Promise<string[]>;
-  leaders: () => Promise<Leaders>;
-  /** Whether Rais serves this person right now; false when that could not be checked. */
-  served: (userId: number) => Promise<boolean>;
-  limit: DailyLimit;
-  delivery: Pick<FeedbackDelivery, 'deliver'>;
+  cases: Pick<CaseStore, 'storedKeys' | 'isCard'>;
+  desk: Pick<FeedbackDesk, 'countryOf' | 'matches' | 'concerned' | 'written' | 'routing' | 'readerNames' | 'submit'>;
   /** What a reader does with a sent case. */
   readers: Pick<FeedbackReaders, 'press' | 'answer' | 'refuseKey'>;
   /** What its sender does with it. */
   senders: Pick<FeedbackSenders, 'press' | 'mine' | 'open' | 'add'>;
   clock: Clock;
   logger: Logger;
-  background: (work: () => Promise<void>) => void;
 }
 
 export class FeedbackChat {
@@ -231,8 +221,7 @@ export class FeedbackChat {
     if (text === '') return this.say(from.id, copy.ask, await this.options.senders.mine(from.id));
     if (text.length > SENDER_TEXT_MAX) return this.say(from.id, copy.tooLong(text.length));
     try {
-      const own = await this.options.register.findRegisterPersonByContact({ telegramId: from.id });
-      const draft = draftOf(from, newChoices(text, 'FEEDBACK', own?.country ?? 'Global'));
+      const draft = draftOf(from, newChoices(text, 'FEEDBACK', await this.options.desk.countryOf(from.id)));
       await this.post(draft);
       const before = this.drafts.get(from.id);
       this.drafts.set(from.id, draft);
@@ -262,20 +251,20 @@ export class FeedbackChat {
   }
 
   private async addPerson(draft: Draft, name: string, next = false): Promise<void> {
-    // The register is for the people Rais serves. Anybody else gets one answer to every name, whether it is held or not.
-    if (!(await this.options.served(draft.sender.telegramId))) {
+    const { desk } = this.options;
+    const people = await desk.matches(draft.sender.telegramId, name);
+    if (people === null) {
       draft.choices = withPerson(draft.choices, await this.written(name));
       return;
     }
-    const leaders = await this.options.leaders();
-    const matches = name.trim().length < NAME_MIN ? [] : (await peopleNamed(this.options.register, name.trim())).map((person) => concerned(person, leaders));
+    const matches = await desk.concerned(people);
     const unclear = { name, matches };
     const { choices } = draft;
     if (matches.length === 1) draft.choices = withPerson(choices, matches[0]!);
     else draft.choices = { ...choices, unclear: next ? [unclear, ...choices.unclear] : [...choices.unclear, unclear] };
   }
 
-  private readonly written = async (name: string): Promise<Concerned> => asWritten(name, await this.options.leaders());
+  private readonly written = (name: string): Promise<Concerned> => this.options.desk.written(name);
 
   /** Posts the card anew below what was written since, in place of the one before. */
   private async post(draft: Draft): Promise<void> {
@@ -312,15 +301,11 @@ export class FeedbackChat {
 
   private async render({ id, sender, choices }: Draft, note?: string): Promise<{ text: string; keyboard: InlineKeyboard; shown: readonly number[] | null }> {
     if (menuOf(choices) !== 'main') return { ...drawCard(id, choices, null), shown: null };
-    const routing = routeOf(factsOf(choices), await this.options.circles());
+    const { desk } = this.options;
+    const facts = factsOf(choices);
+    const routing = await desk.routing(facts);
     if (routing.state === 'no_reader') return { ...drawCard(id, choices, null, note), shown: null };
-    return { ...drawCard(id, choices, await this.readersFor(sender, choices, routing), note), shown: routing.readers };
-  }
-
-  /** The names of the readers, or for a person Rais does not serve only the groups they are in. */
-  private async readersFor(sender: Sender, choices: Choices, { route, readers }: Readers): Promise<string> {
-    if (await this.options.served(sender.telegramId)) return (await this.options.names(readers)).join(', ');
-    return route === 'confidential' && choices.concerned.length > 0 ? `${ROUTE_LABELS.confidential}, ${ROUTE_LABELS.star}` : ROUTE_LABELS[route];
+    return { ...drawCard(id, choices, (await desk.readerNames(sender.telegramId, facts, routing)).join(', '), note), shown: routing.readers };
   }
 
   private async press(ctx: BotContext, data: string): Promise<void> {
@@ -358,7 +343,7 @@ export class FeedbackChat {
 
   /** Returns what the press is answered with. */
   private async send(draft: Draft): Promise<string | undefined> {
-    const { api, cases, limit, logger, background, delivery } = this.options;
+    const { api, desk } = this.options;
     const { choices, sender, shown } = draft;
     const { telegramId } = sender;
     if (shown === null) {
@@ -367,11 +352,9 @@ export class FeedbackChat {
     }
     draft.sending = true;
     let sent = false;
-    let counted = false;
     try {
-      counted = limit.take(telegramId);
-      if (!counted) return copy.limit;
-      const result = await cases.create(factsOf(choices), choices.anonymous ? null : sender, shown);
+      const result = await desk.submit(factsOf(choices), sender, choices.anonymous, shown);
+      if (result.state === 'limit') return copy.limit;
       if (result.state === 'readers_changed') {
         await this.edit(draft, copy.readersChanged);
         return copy.readersChanged;
@@ -382,8 +365,6 @@ export class FeedbackChat {
       }
       sent = true;
       this.close(draft);
-      background(() => delivery.deliver(result.id));
-      logger.info({ event: 'feedback_created', kind: choices.kind }, 'feedback case created');
       if (result.key === null) {
         const told = copy.sent(result.reference);
         return await api.editMessageText(telegramId, draft.messageId!, told, { reply_markup: openKeyboard(result.reference) }).then(
@@ -402,10 +383,7 @@ export class FeedbackChat {
       await this.remove(draft);
       return told;
     } finally {
-      if (!sent) {
-        draft.sending = false;
-        if (counted) limit.giveBack(telegramId);
-      }
+      if (!sent) draft.sending = false;
     }
   }
 

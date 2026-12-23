@@ -8,6 +8,7 @@ import type { BriefProvider } from './brief/types';
 import { GroupAnswers } from './bot/answers';
 import { callbackComposer, earlyCallbacksComposer, noteUndoComposer } from './bot/callbacks';
 import { DEV_MESSAGE_READ_DAYS, devMessagesComposer } from './devMessages';
+import type { FeedbackDesk } from './feedback/desk';
 import { feedbackService, type FeedbackOptions } from './feedback/service';
 import { ideasComposer } from './ideas';
 import { calendarComposer } from './calendar/commands';
@@ -200,8 +201,8 @@ export interface App {
   reminders: Reminders | null;
   /** The door of the member chat; null when the door features are off. */
   door: DoorService | null;
-  /** Sends the cards and the news feedback cases owe; its tick runs each minute. Null while feedback is off. */
-  feedback: { tick(): Promise<void> } | null;
+  /** Sends the cards and the news feedback cases owe; its tick runs each minute. `desk` serves its pages in the Mini App. Null while feedback is off. */
+  feedback: { tick(): Promise<void>; desk: FeedbackDesk } | null;
   /** Our own Telegram chats for the link rule, without the bot's username. */
   linkTargets: TelegramTargets;
   /** The Google Calendar connection; null when the calendar is off. main.ts serves its web routes. */

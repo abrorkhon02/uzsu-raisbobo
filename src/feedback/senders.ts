@@ -7,9 +7,9 @@ import type { Logger } from '../logger';
 import { HTML_OPTIONS } from '../text';
 import { answerMessage, answerPress } from './answers';
 import { caseLines, feedbackCopy as copy, readerLines, senderLines } from './copy';
-import type { FeedbackDelivery } from './delivery';
+import type { FeedbackDesk } from './desk';
 import { codeOf, meaningOf } from './errorCode';
-import { holdsOnly, REFERENCE } from './keys';
+import { holdsOnly, isReference } from './keys';
 import type { Belonging } from './ownership';
 import { listKeyboard, mineKeyboard, newsOf, openKeyboard, senderCard, senderKeyboard, senderPressOf } from './senderCard';
 import { isClosed } from './steps';
@@ -22,7 +22,6 @@ import type { CaseStore, Push, SenderCase, SenderProof } from './types';
 const HELD_MS = 30 * 60 * 1000;
 /** The most cases of the list. */
 const LISTED_MAX = 10;
-const IS_REFERENCE = new RegExp(`^${REFERENCE}$`);
 
 export type SenderDetails = Extract<Belonging, { as: 'details' }>;
 
@@ -45,11 +44,10 @@ type NewsOutcome = 'sent' | 'refused' | 'uncertain' | 'failed';
 
 export interface FeedbackSendersOptions {
   api: Pick<Api, 'sendMessage' | 'editMessageText' | 'deleteMessage'>;
-  cases: Pick<CaseStore, 'ofSender' | 'casesOf' | 'addDetails' | 'withdraw' | 'pushes' | 'pushed'>;
-  delivery: Pick<FeedbackDelivery, 'deliver'>;
+  cases: Pick<CaseStore, 'ofSender' | 'casesOf' | 'pushes' | 'pushed'>;
+  desk: Pick<FeedbackDesk, 'addDetails' | 'withdraw'>;
   clock: Clock;
   logger: Logger;
-  background: (work: () => Promise<void>) => void;
 }
 
 export class FeedbackSenders {
@@ -91,8 +89,8 @@ export class FeedbackSenders {
     }
     const proof = carried === null ? null : this.proofOf(carried, person);
     if (carried === null || proof === null) return copy.sendKeyAgain;
-    const { cases } = this.options;
-    const result = action === 'sure' ? await cases.withdraw(proof) : await cases.ofSender(proof);
+    const { cases, desk } = this.options;
+    const result = action === 'sure' ? await desk.withdraw(proof) : await cases.ofSender(proof);
     // Closed by a reader since the card was drawn.
     if (result.state === 'closed') return this.showClosed(person, carried, proof, messageId);
     if (result.state !== 'done') return readerLines.notAvailable;
@@ -102,7 +100,6 @@ export class FeedbackSenders {
       return undefined;
     }
     if (action === 'sure') {
-      this.bringUpToDate(shown);
       // The case is withdrawn whether the card can show it or not.
       await this.redraw(person, messageId, shown, carried).catch((error: unknown) => this.failed('feedback_card_failed', error));
       return undefined;
@@ -158,7 +155,7 @@ export class FeedbackSenders {
     this.questions.delete(at);
     let result: Awaited<ReturnType<CaseStore['addDetails']>>;
     try {
-      result = await this.options.cases.addDetails(proof, text ?? '');
+      result = await this.options.desk.addDetails(proof, text ?? '');
     } catch (error) {
       this.failed('feedback_details_failed', error);
       return again(readerLines.notSaved);
@@ -181,7 +178,6 @@ export class FeedbackSenders {
           return readerLines.notAvailable;
         }));
       case 'done':
-        this.bringUpToDate(result.case);
         await this.discard(person, questionId, message.message_id);
         await this.redraw(person, question.cardId, result.case, question.proof).catch((error: unknown) => this.failed('feedback_card_failed', error));
     }
@@ -232,7 +228,7 @@ export class FeedbackSenders {
 
   /** What the buttons carry, as the store asks for it. Null for a key that is held no more, or for somebody else. */
   private proofOf(carried: string, person: number): SenderProof | null {
-    if (IS_REFERENCE.test(carried)) return { telegramId: person, reference: carried };
+    if (isReference(carried)) return { telegramId: person, reference: carried };
     const held = this.held.get(carried);
     if (held === undefined || held.person !== person || !this.isFresh(held.usedAt)) return null;
     held.usedAt = this.now();
@@ -260,10 +256,6 @@ export class FeedbackSenders {
       if (meaning === 'later' || meaning === 'unknown') throw error;
       if (meaning === 'refused') await this.post(person, shown, carried);
     }
-  }
-
-  private bringUpToDate({ id }: SenderCase): void {
-    this.options.background(() => this.options.delivery.deliver(id));
   }
 
   /** Takes a message out of the chat; one that Telegram keeps is emptied. */
