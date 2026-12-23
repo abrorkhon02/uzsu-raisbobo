@@ -205,7 +205,8 @@ html[data-scheme="dark"] .ui{--bg:#121212;--ground:#000000;--text:#ededed;--surf
 /* Reaction chips under the bubble: the reader's own on an answer, Rais's on a question */
 .rxs{display:flex;gap:6px;align-self:flex-start}
 .rxs.end{align-self:flex-end}
-.msgs>.ai+.rxs,.msgs>.me+.rxs,.msgs>.mrow+.rxs{margin-top:6px}
+.msgs>.me+.rxs,.msgs>.mrow+.rxs{margin-top:6px}
+.msgs>.ai+.rxs{margin-top:10px}
 .msgs>.rxs+*{margin-top:24px}
 .msgs>.rxs+.acts{margin-top:4px}
 /* The newest answer's chip takes its 44 px upward: the action row's buttons start right under it */
@@ -220,13 +221,13 @@ button.rx::after{content:"";position:absolute;inset:-8px 0}
 .rxc{font-variant-numeric:tabular-nums}
 .rx.pop{animation:rxpop .22s cubic-bezier(.34,1.56,.64,1) both}
 @keyframes rxpop{from{opacity:0;transform:scale(.82)}to{opacity:1;transform:scale(1)}}
-/* With a fine pointer the floating toolbar of an older answer stands beside its chip, so neither covers the other */
-@media (hover:hover) and (pointer:fine){
-  .ai:has(+.rxs)>.pick{left:64px}
-  .msgs>.ai:has(>.pick.on)+.rxs{margin-top:6px}
-}
+/* The floating toolbar of an older answer stands beside its chip, on one line with it: the 28 px chip and the 36 px
+   toolbar share their middle, 24 px under the bubble */
+.ui .msgs>.ai:has(+.rxs)>.pick{left:56px;top:calc(100% + 6px)}
+.msgs>.ai:has(>.pick.on)+.rxs{margin-top:10px}
+.msgs>.ai+.rxs+.foot{margin-top:10px}
 /* An emoji chosen with a mouse: the toolbar leaves with the picker, where it stands, until the next hover */
-.ui .msgs>.ai>.pick.spent{visibility:hidden;opacity:0;pointer-events:none;transform:none;animation:none;transition:opacity .1s ease-in,visibility 0s linear .1s,left 0s linear .1s}
+.ui .msgs>.ai>.pick.spent{visibility:hidden;opacity:0;pointer-events:none;transform:none;animation:none;transition:opacity .1s ease-in,visibility 0s linear .1s,left 0s linear .1s,top 0s linear .1s}
 
 /* More menu: popover growing from the action row */
 .moremenu{position:absolute;left:0;right:auto;bottom:calc(100% + 6px);z-index:3;width:196px;padding:6px;border-radius:18px;background:var(--raise);box-shadow:0 0 0 1px var(--edge),0 10px 24px -8px rgba(0,0,0,.5);transform-origin:24px 100%;animation:popIn .16s cubic-bezier(.2,.8,.2,1) both}
@@ -1021,16 +1022,18 @@ html[data-scheme="dark"] .drawer{--hover:color-mix(in srgb,var(--text) 11%,var(-
 .ai.deck>.card:first-child{margin-top:0}
 .ai.deck>.src{margin-left:var(--s4)}
 .ai.deck>.src{margin-top:var(--s2);margin-bottom:0}
-/* The toolbar clears the sources, which have no padding of a bubble under them */
-.ai.deck:has(>.src)>.pick{top:calc(100% + 4px)}
-/* An older answer with the button right under it: the toolbar stands under the button, and a tapped one leaves the button
+/* The toolbar clears the sources, whose line ends close to the bubble's edge */
+.ai:has(>.src)>.pick{top:calc(100% + 4px)}
+.msgs>.ai:has(>.src):has(>.pick.on)+*{margin-top:52px}
+/* An older answer with the button or the line of its thread right under it: the toolbar stands below that, and a tapped one leaves it
    in its place and makes its room after it */
-.ui .msgs>.ai:has(+.foot)>.pick{top:calc(100% + 46px)}
-.msgs>.ai:has(>.pick.on)+.foot{margin-top:4px}
-.msgs>.ai:has(>.pick.on)+.foot+*{margin-top:52px}
-/* The button is outside its bubble, so the toolbar is held while the pointer or the keyboard is on the button */
+.ui .msgs>.ai:has(+.foot)>.pick,.ui .msgs>.ai:has(+.tline)>.pick{top:calc(100% + 46px)}
+.msgs>.ai:has(>.pick.on)+:is(.foot,.tline),.msgs>.ai:has(>.src):has(>.pick.on)+:is(.foot,.tline){margin-top:4px}
+.msgs>.ai:has(>.src):has(>.pick.on)+.rxs{margin-top:10px}
+.msgs>.ai:has(>.pick.on)+:is(.foot,.tline)+*{margin-top:52px}
+/* Both are outside the bubble, so the toolbar is held while the pointer or the keyboard is on them */
 @media (hover:hover) and (pointer:fine){
-  .msgs>.ai:has(+.foot:hover)>.pick.auto:not(.spent),.msgs>.ai:has(+.foot:focus-within)>.pick.auto:not(.spent){visibility:visible;opacity:1;transform:none;transition-delay:0s}
+  .msgs>.ai:has(+:is(.foot,.tline):hover)>.pick.auto:not(.spent),.msgs>.ai:has(+:is(.foot,.tline):focus-within)>.pick.auto:not(.spent){visibility:visible;opacity:1;transform:none;transition-delay:0s}
 }
 /* A phone holds the button and the four actions on one line: a smaller pill without its chevron, its touch area still 44 px.
    The thread line keeps its icon where the button's stands. */
