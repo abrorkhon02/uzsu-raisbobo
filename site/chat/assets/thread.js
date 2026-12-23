@@ -372,6 +372,8 @@ export function threadViews({ root, msgs, stage, composer, store, avatar, ctx, b
       const count = thread === undefined ? 0 : (thread.messages ?? 0);
       // The line stands in place of an offer to start the thread.
       const way = bubble.querySelector('button.open');
+      // The keyboard goes from the one to the other.
+      const held = way !== null && way === document.activeElement;
       if (way !== null) {
         if (count > 0 && way.classList.contains('quiet')) way.hidden = true;
         else if (way.hidden) offers.push(way);
@@ -408,6 +410,7 @@ export function threadViews({ root, msgs, stage, composer, store, avatar, ctx, b
       let at = nodes.indexOf(bubble) + 1;
       if (nodes[at]?.classList.contains('rxs')) at += 1;
       if (nodes[at] !== line) msgs.insertBefore(line, nodes[at] ?? null);
+      if (held && way.hidden) line.focus({ preventScroll: true });
       entry.lines.add(row.id);
     }
     for (const node of old.values()) {

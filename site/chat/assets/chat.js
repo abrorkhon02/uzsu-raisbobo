@@ -15,7 +15,7 @@ import { appear, CALM_MS, CURVE, farewell, listMotion, wayOut } from './motion.j
 import { longTexts } from './fold.js?v=dd387f38ade5';
 import { attachMenu, trayDrawing } from './attach.js?v=7c655e803d25';
 import { chatCalls, conversationStore } from './conversations.js?v=a2dbe10913ac';
-import { threadViews } from './thread.js?v=e6760eae5fd0';
+import { threadViews } from './thread.js?v=3f9294d78f94';
 import { announcer, backSteps, pageHold } from './layers.js?v=042c171b2880';
 import { DELETE_FAILED, navigation } from './menu.js?v=c8a37f609f83';
 import { asksElsewhere, byAge, mergeRows, placeUnsent, printed, watchChanges } from './sync.js?v=9f87f43d381c';

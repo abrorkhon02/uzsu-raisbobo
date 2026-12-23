@@ -791,8 +791,9 @@ export function createChatApi(deps: ChatDeps): ChatApi {
       },
       placement: {},
     });
-    // A transport failure is an error of the server, never an authorization outcome: it reaches the HTTP error path.
-    if (result.state === 'failed' || result.state === 'unknown') throw result.error instanceof Error ? result.error : new Error(`group post ${result.state}`);
+    // A transport failure is an error of the server, never an authorization outcome: it reaches the HTTP error path. Not once
+    // some of it went out: trying again would send that part twice.
+    if ((result.state === 'failed' || result.state === 'unknown') && result.acknowledged.length === 0) throw result.error instanceof Error ? result.error : new Error(`group post ${result.state}`);
     const [first] = result.acknowledged;
     if (first === undefined) return { kind: 'refused' };
     // Stopped after some of it went out: the group holds a part of the answer and no page button.

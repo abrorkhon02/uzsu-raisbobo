@@ -818,6 +818,16 @@ describe('the button into a thread under an answer', () => {
     expect([cameBy(page, 2), cameBy(page, 3)]).toEqual([[], [-6]]);
   });
 
+  it('hands the keyboard to the line of its thread', async () => {
+    const { page, server } = await open(OFFERED);
+    page.find('button.open', bubble(page, 2)).focus();
+
+    server.conversations = [THREAD];
+    await page.telegram('activated');
+
+    expect(page.doc.activeElement.getAttribute('aria-label')).toBe('Thread, 2 messages');
+  });
+
   it('fades back in when the thread is gone', async () => {
     const { page, server } = await open(OFFERED);
     server.conversations = [THREAD];

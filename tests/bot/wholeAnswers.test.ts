@@ -437,6 +437,18 @@ describe('Post to chat', () => {
     expect(second).toMatch(/^<blockquote expandable><pre> {2}seat\([^<]* {2}seat\(1299, "b"\);<\/pre><\/blockquote>$/);
     expect(texts.join('').match(/seat\(/g)).toHaveLength(300);
   });
+
+  it('says that only a part went out when Telegram stops it after the first message', async () => {
+    const s = await start({ pages: true });
+    await chat(s.h, TRIP, AMINA, 'Harbour trip');
+    const answerId = await stored(s, TRIP, `Run this.\n\n\`\`\`\n${'open the hall\n'.repeat(500)}\`\`\``);
+    s.h.tg.setStatus(GROUP_ID, AMINA, 'member');
+    s.h.tg.failNext('sendMessage', 403, 'Forbidden: bot was kicked', GROUP_ID, 1);
+
+    const { status, body } = await call(s, 'post', { conversation: TRIP, answerId, targetChatId: GROUP_ID }, AMINA);
+
+    expect([status, body]).toEqual([200, '{"state":"partial"}']);
+  });
 });
 
 describe('a thread under the answer to a forwarded message', () => {
