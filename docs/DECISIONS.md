@@ -822,3 +822,16 @@ Decision: everyone sends feedback to Rais. Fixed rules in code choose the reader
 Why: owner, 2026-12-23. People did not know whom to tell, the Feedback Toaster serves Germany only, and leaders sit in the very groups that would read feedback about them.
 Status: partly built, not released. The tables, the rules, the store, `/feedback`, the proposal by the model, the draft card, the delivery to the readers and what readers and senders do with a case in Telegram, the pinned board of open cases in each group and the reminder after 3 quiet days exist; the form and the move from the Toaster are open. Names of the register are shown only to people Rais serves. A name that fits nobody is kept as the sender wrote it and shown to the readers only; one word of it, of three letters or more, that begins a word in the name of somebody of UzSU Global is enough to count the case as about that person, so in doubt it does not reach them. The same word then takes out the readers of feedback about UzSU Global whom it fits. The price is a wrong match: a case about somebody who shares such a name goes to those readers instead of UzSU Global, or cannot be sent when nobody is left. A case about UzSU Global itself cannot be sent while `aboutGlobal` names nobody for its country.
 Overrules: nothing.
+
+### D-113 2026-12-23 Email addresses are written normally
+
+Decision: Rais writes an email address the way it is typed, in every chat, the app and plain text. Web addresses keep the link rule.
+Why: owner, 2026-12-23. Addresses came out as `name[@]site[.]com`, which nobody can copy.
+Status: built, not released.
+Overrules: the part of the link rule that made email addresses inert.
+
+### D-114 2026-12-23 A German phrase now and then
+
+Decision: where joking is allowed, Rais mixes a short, funny German phrase into about one reply in four, at random, whatever the language of the chat, without a translation. The phrase is decoration and never carries information, because many readers, in the UK above all, know no German. Never in an answer to a serious question (D-109).
+Why: owner, 2026-12-23, to show that Rais is made in Germany.
+Status: built, not released.

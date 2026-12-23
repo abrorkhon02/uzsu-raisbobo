@@ -283,8 +283,8 @@ describe('a true answer about cards and buttons of the world', () => {
 
       const { markdown } = (JSON.parse(body) as { answer: { markdown: string } }).answer;
       expect(lines.length).toBeGreaterThan(10);
-      // Addresses are made unclickable by the link rule, and a blank line parts the first lines from the rest.
-      expect(markdown.split('\n').filter((line) => line !== '')).toEqual(lines.map((line) => line.replace('anna@example.com', 'anna[@]example[.]com')));
+      // A blank line parts the first lines from the rest.
+      expect(markdown.split('\n').filter((line) => line !== '')).toEqual(lines);
     } finally {
       await server.close();
     }
