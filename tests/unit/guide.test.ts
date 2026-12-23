@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { MAX_DETAILS_CHARS } from '../../src/format/answer';
 import { guideText, introDetails, offeredToolNames } from '../../src/model/guide';
-import { MEMBER_PROMPT, SYSTEM_PROMPT, memberPreamble, memberSystemBlocks, modelJoke, preamble, systemBlocks } from '../../src/model/prompt';
+import { groupRules, MEMBER_PROMPT, SYSTEM_PROMPT, memberPreamble, modelJoke, preamble } from '../../src/model/prompt';
 
 
 const FULL = { notion: true, mail: ['IT'] };
@@ -139,10 +139,11 @@ describe('the RaisBobo guide', () => {
     expect(introDetails('member', { notion: true }).length).toBeLessThanOrEqual(MAX_DETAILS_CHARS.member);
   });
 
-  it('is part of the system prompts of both tiers', () => {
-    expect(systemBlocks(null, { notion: true, mail: true }).map((block) => block.text).join('\n')).toContain(guideText('exec', FULL).split('\n')[0]);
-    expect(memberSystemBlocks(null, { notion: true }).map((block) => block.text).join('\n')).toContain(guideText('member', FULL).split('\n')[0]);
-    expect(memberSystemBlocks(null, { notion: true }).map((block) => block.text).join('\n')).not.toContain('Do it');
+  it('comes with the group that introduces Rais, for every tier', () => {
+    expect(groupRules('exec', { notion: true, mail: true }).about).toContain('Guide to yourself: when someone asks you to introduce yourself');
+    expect(groupRules('officer', { notion: true }).about).toContain('Linear changes in your teams, each on a card you confirm');
+    expect(groupRules('member', { notion: true }).about).toContain('**🏛 UzSU and life abroad**');
+    expect(groupRules('member', { notion: true }).about).not.toContain('Do it');
   });
 });
 

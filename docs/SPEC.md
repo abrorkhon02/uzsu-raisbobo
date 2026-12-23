@@ -1416,7 +1416,7 @@ chat is in.
 - Thinking is left at the model default (adaptive). No prefill, no
   `temperature`/`top_p`/`top_k`, and no `tool_choice` except `none` on the last call of a
   turn past its tool rounds.
-- The system prompt and tool list are byte-stable across requests (no dates,
+- The system prompt and the tools that are not deferred are byte-stable across requests (no dates,
   ids or names inside them) with `cache_control` on the last system block.
   Today's date and the asker's name go in a short user-side preamble.
 - At most 6 tool rounds per user message. Past that the asked tools are not run and the
@@ -1567,6 +1567,54 @@ anything runs; invalid input returns an `is_error` tool result, never a throw
 into the loop. Tool results are JSON with only the fields listed here. Their date fields (`date`, `due`,
 `due_date`, `target_date`, `asked_at`, `answered_at`) and the due date of a compact issue row read as people
 write them, "25 Dec 2026", "25 Dec 2026, 18:00" or, for a full timestamp, the card form; tool inputs keep ISO.
+
+### Tool groups: what a request carries
+
+`src/tools/groups.ts` gives every tool one place. Ten stand in every request: `list_issues`, `get_issue`,
+`search_knowledge`, `get_knowledge_page`, `search_chat_memory`, `open_chat_file`, `ask_chat_history`,
+`summarize_chat`, `find_people`, `propose_idea`; the web search joins them as before. All others belong to one group and are sent
+with `defer_loading`, so they stay outside the cached prefix until a `tool_reference` names them.
+
+| Group | Tools |
+|---|---|
+| `linear_lists` | `list_teams`, `list_people`, `list_team_members`, `list_projects`, `get_project`, `list_views` |
+| `linear_changes` | `create_issue`, `linear_batch`, `update_issue`, `set_due_date`, `set_state`, `assign`, `add_comment`, `linear_invite` |
+| `status` | `status_round`, `status_round_report` |
+| `meetings` | `create_meeting`, `list_meetings`, `update_meeting`, `cancel_meeting` |
+| `reminders` | `set_reminder`, `list_reminders`, `cancel_reminder` |
+| `polls` | `create_poll`, `close_poll`, `poll_results`, `poll_non_voters`, `pin_message`, `unpin_message`, `mention_people` |
+| `notion_edit` | `notion_create_page`, `notion_append`, `notion_update_property` |
+| `memory` | `forget_message`, `save_to_knowledge` |
+| `details` | `open_my_details`, `update_person`, `list_missing_details` |
+| `mail` | `search_mail`, `get_mail` |
+| `google_files`, `code` | `read_google_file`; `ask_code` |
+| `about` | `whats_new`, and the guide Rais introduces himself from |
+
+- The model loads a group with `load_tools {group}`. Its description has one line per group, built from the tools
+  offered to the tier. At most three loads a turn; a response that only loads takes no round of the step limit. A
+  load past the third is refused and takes a round.
+- Words of the question that plainly name a group (English, German, Russian, Uzbek) load it before the first call,
+  as a `load_tools` call written by code after the question. A reply to a status ask loads `status` and
+  `linear_changes`.
+- The rules of a group (`groupRules` in `src/model/prompt.ts`) are not in the system prompt. They are sent as a
+  text block after the tool results, since the text inside a tool result is data. The system prompt of every tier
+  says that only such a text is Rais's own, not a text of a person that looks like it. While the details form is on,
+  the system prompt also says never to ask for the person's own details in the chat; with the form off neither that
+  sentence nor the rules of `details` are sent.
+- A tool that is not offered is in no reference and no group line, and the runner refuses a call to it, loaded
+  or not. An offered tool runs also when it was never loaded. A follow-up's list is narrowed before it is grouped.
+- A refused call, and a load of a group with nothing offered, give the reason when the person may know about the
+  tool: no Linear link for an officer, calendar not connected, mail not configured or no readable mailbox, the
+  details form, idea collection or code questions off, knowledge base not configured. A tool outside the tier, and
+  every tool in a follow-up, gets no reason. A load without a name or with an unknown one gets the list of the
+  groups offered to the person.
+- While a card of the asker waits in a conversation, the group that made it is loaded for any message of theirs
+  there. Words that take something back also load the group of the newest card, waiting or not.
+- `propose_idea` and its rule stand in every request while the idea box is on: a question no tool answers names no
+  group, and in the comparison with the real model Rais did not load one for it.
+- The system prompt, the ten tools and `load_tools` are the same for everybody of a tier. Mail depends on the
+  person, so its line goes into their own message.
+- The cost guard counts a deferred tool only once a message of the request references it.
 
 Read tools (run immediately):
 
@@ -2344,7 +2392,7 @@ once whoever still waits.
 submitted form of the group named; without one, of the group it was asked in, or,
 in a private chat, of every group the asker is in now. Names only, members
 without a register entry are counted. While the rule is off, neither tool is
-offered and the prompt line about own details is left out; this is read at each
+offered and the rules about own details are left out; this is read at each
 turn, so it also holds when the web server turns out not to listen.
 
 **Invitations and people lookup.** Meeting invitees, `find_people` and chat
