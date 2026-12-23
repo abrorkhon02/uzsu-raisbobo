@@ -197,6 +197,8 @@ export interface TurnFacts {
   chatTitle: string | null;
   /** The message it replies to in the same chat, if any. */
   replyTo?: { messageId: number; date: Date; /** The topic of the replied message, null outside a topic. */ topicId?: number | null; /** The replied message was written by a bot (Rais itself included). */ fromBot?: boolean };
+  /** The message a question from the web chat replies to. Kept apart from `replyTo`, which tools act on as the message meant by "this". */
+  webReplyTo?: number;
   /** The other messages of the album this turn answers: part of the question, so left out of its context. */
   siblingIds?: readonly number[];
   /** The turn's pending stores; a card posted in the turn adds its own, so the turn ends only once the card is stored. */
@@ -2686,6 +2688,7 @@ export class ToolRunner {
   /** Posts the confirmation card of a payload; nothing changes until the asker presses. */
   private async post(payload: ActionPayload, context: ToolContext): Promise<ToolOutcome> {
     const replaced: string[] = [];
+    const repliesTo = context.turn?.webReplyTo ?? context.turn?.replyTo?.messageId;
     const posted = await this.options.actions.propose(
       payload,
       context.tier === 'exec' ? context.asker.telegramId : context.askerId,
@@ -2699,6 +2702,7 @@ export class ToolRunner {
             ...joinOrigins({ sourceChatIds: context.turn.chatFiles?.sourceChats() }, context.turn.quoted),
             ...(context.turn.stored ? { stored: context.turn.stored } : {}),
             ...(context.turn.askerText === undefined ? {} : { words: context.turn.askerText }),
+            ...(repliesTo === undefined ? {} : { repliesTo }),
             replaced,
           }
         : undefined,

@@ -748,7 +748,9 @@ asker only. `verb` is a line of the same rotation. `steps` lists the tool calls 
 never holds a word of the question or of what was found, a tool without one reads "Look something
 up", `state` is `waiting`, `running`, `done`, `failed` or `waiting_for_you` (the step posted a
 card), and a failed step has a fixed `note`. A chat summary that ends the turn is `done` when it was made and `failed`
-when a line stands in its place; a step the turn ended before is `failed`. The work is held in memory only, is never logged,
+when a line stands in its place; a step the turn ended before is `failed`. Once a call of a tool ends `done` or
+`waiting_for_you`, the earlier `failed` steps of the same tool leave the list; the other steps keep their `id`, and with
+fewer than three left there is no list. The work is held in memory only, is never logged,
 and is shown for as long as the turn runs, however long the answer takes.
 The response of `POST /api/chat/send` carries `steps`, the same list with the final states, when
 it has three or more; it comes from the turn's own status before that is dropped, is kept in
@@ -2229,7 +2231,14 @@ expires after 10 minutes, and the card is edited to the outcome (done, failed,
 cancelled, expired, interrupted). A new card that corrects a waiting one takes its place
 (`src/services/corrections.ts`): the old action is cancelled in the store, so a press on it is refused with
 "Already handled.", and its card loses its buttons and reads "Replaced by the card below." The application
-decides, never the model. Both cards must be of the same asker, chat and topic and answer different messages, and one of these must hold.
+decides, never the model. Both cards must be of the same asker, chat and topic and answer different messages.
+A reply comes first: the message replies to the old card, in the Mini App or in Telegram, and that card still waits. The new card
+takes the place of that card when it writes everything the old one would, whatever the words are. Otherwise it does when
+the message has words of its own, none of them asks for one more or something new, the two cards have a kind of action in
+common (all changes of one task are one kind, a list has the kinds of its steps), and the new one has at least as many
+actions. Steps named in a line "Leave out: <title>" count for neither. Those lines and the title of the changed step
+before the colon come from the page and are not read as words of the person. Without such a
+reply, or when it does not hold, one of these must hold.
 (a) The new one writes everything the old one would on the same existing issue, meeting, person or page.
 (b) Both are for a new thing of the same title (task, meeting, reminder, poll, page, idea) or are texts for the same
 issue or page, and the words are a correction. Then only the last turn that left such a card is meant.

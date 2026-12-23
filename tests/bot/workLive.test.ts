@@ -168,6 +168,62 @@ describe('the work of a running answer', () => {
     await sent;
   });
 
+  const ISSUE = (identifier: string): Call => ({ name: 'get_issue', input: { identifier } });
+
+  it('drops a failed step once a later call of its tool works, and keeps the numbers of the others', async () => {
+    const s = await start();
+    const last = heldStep(text('All is well.'));
+    s.h.model.script(tools(LOOK[0]!, ISSUE('OPS-999')), tools(ISSUE('OPS-12'), LOOK[2]!), tools(LOOK[0]!), last.step);
+    const sent = ask(s, 'how is it going?');
+    await last.arrived;
+
+    expect((await changes(s)).work?.steps).toEqual([
+      { id: '1', text: 'Look up Linear teams', state: 'done' },
+      { id: '3', text: 'Read a Linear task', state: 'done' },
+      { id: '4', text: 'Look up people in Linear', state: 'done' },
+      { id: '5', text: 'Look up Linear teams', state: 'done' },
+    ]);
+    last.release();
+    await sent;
+  });
+
+  it('drops a failed step once a later call of its tool posts a card', async () => {
+    const s = await start();
+    const last = heldStep(text('Shall I go on?'));
+    const due = (identifier: string): Call => ({ name: 'set_due_date', input: { identifier, due_date: '2026-11-30' } });
+    s.h.model.script(tools(LOOK[0]!, LOOK[2]!, due('OPS-999')), tools(due('OPS-12')), last.step);
+    const sent = ask(s, 'move it');
+    await last.arrived;
+
+    expect(states(await changes(s))).toEqual(['done', 'done', 'waiting_for_you']);
+    last.release();
+    await sent;
+  });
+
+  it('keeps a failed step whose tool fails again', async () => {
+    const s = await start();
+    const last = heldStep(text('No such task.'));
+    s.h.model.script(tools(LOOK[0]!, ISSUE('OPS-999')), tools(ISSUE('OPS-998')), last.step);
+    const sent = ask(s, 'how is it going?');
+    await last.arrived;
+
+    expect(states(await changes(s))).toEqual(['done', 'failed', 'failed']);
+    last.release();
+    await sent;
+  });
+
+  it('shows no list when fewer than three steps remain', async () => {
+    const s = await start();
+    const last = heldStep(text('All is well.'));
+    s.h.model.script(tools(LOOK[0]!, ISSUE('OPS-999')), tools(ISSUE('OPS-12')), last.step);
+    const sent = ask(s, 'how is it going?');
+    await last.arrived;
+
+    expect((await changes(s)).work).toEqual({ verb: 'Raisonating...', startedAt: '2026-11-08T12:00:00.000Z' });
+    last.release();
+    await sent;
+  });
+
   it('has no step for loading a group of tools', async () => {
     const s = await start();
     const last = heldStep(text('All is well.'));

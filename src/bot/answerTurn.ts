@@ -454,6 +454,7 @@ async function runTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: Path,
     cards: { posted: 0 },
     pings: newTurnPings(),
     askerText: text,
+    ...(input.reply?.messageId === undefined ? {} : { webReplyTo: input.reply.messageId }),
     ...(input.quoted === undefined ? {} : { quoted: joinOrigins(input.quoted) }),
     // A follow-up carries the page's question and Markdown as quoted context; the runner allows only the follow-up reads.
     ...(input.followUp === undefined ? {} : { followUpContext: [followUpBlock(input.followUp), ...earlier].join('\n\n') }),

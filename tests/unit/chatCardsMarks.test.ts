@@ -76,6 +76,21 @@ describe('a step left out before a correction', () => {
     expect(rows(page).map(([, state]) => state)).toEqual(['waiting', 'waiting', 'waiting']);
   });
 
+  it('is gone from the new version Rais made without it, which alone is done, also after a reload', async () => {
+    const server = world([batch()]);
+    const page = await open(server);
+    await page.press('Leave out: Pay the deposit');
+    await change(page, 1, 'Make it due 20 January');
+
+    await corrected(server, [item('Print posters', { facts: [{ label: 'Team', value: 'Operations' }, { label: 'Due', value: '20 January' }] }), item('Send the call')]);
+    const again = await open(server);
+    const lists = [page, again].map((each) => [rows(each).map(([title]) => title), foot(each)[0], each.decks().length]);
+    await again.press('Do all 2');
+
+    expect(lists).toEqual([[['Print posters', 'Send the call'], ['Do all 2', false], 1], [['Print posters', 'Send the call'], ['Do all 2', false], 1]]);
+    expect(again.calls()).toEqual([{ cards: ['b2'] }]);
+  });
+
   it('is named in the change sent to Rais', async () => {
     const page = await open(world([batch()]));
     await page.press('Leave out: Pay the deposit');

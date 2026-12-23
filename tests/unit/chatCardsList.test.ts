@@ -37,6 +37,13 @@ describe('two or more actions of a turn', () => {
     expect(foot(page)).toEqual(['Do 4', 'One by one']);
   });
 
+  it('say who a new task is for and when it is due', async () => {
+    const facts = [{ label: 'Team', value: 'Operations' }, { label: 'Assignee', value: 'Bek' }, { label: 'Due', value: '20 January' }, { label: 'Priority', value: 'High' }];
+    const { page } = await listOf([card('OPS-1', 3, { items: [item('Print menus', { facts })] }), card('OPS-2', 4)]);
+
+    expect(page.kard().querySelectorAll('.rows .rs')[0]!.textContent).toBe('New task · Bek · 20 January');
+  });
+
   it('leave a row out and bring it back, and do the rest', async () => {
     const { page } = await listOf();
 

@@ -3,8 +3,8 @@ import { stepPayload, type ActionPayload } from '../tools/actions';
 
 // Which waiting card a new card corrects. Decided here from the two payloads and the asker's own words, never by the
 // model: a card takes the place of an earlier one when it writes everything the earlier one would on the same existing
-// thing, or when the asker's words correct it for certain. When in doubt both cards stay: an extra card costs a press, a
-// lost one costs the request.
+// thing, when the asker's words correct it for certain, or when the asker replied to it and the new card is its new
+// version. When in doubt both cards stay: an extra card costs a press, a lost one costs the request.
 
 /** One thing a card writes: what it is about, and which parts of it the card sets. */
 interface Write {
@@ -188,14 +188,83 @@ function sharesPart(next: ActionPayload, old: ActionPayload): boolean {
   return before.length === 0 || after.length === 0 || after.some((part) => before.includes(part));
 }
 
-/** The waiting cards, oldest first, that a new card of the turn `questionId` takes the place of. */
-export function correctedCards(waiting: readonly PostedCard[], next: ActionPayload, questionId: number, words: string): PostedCard[] {
+/** The waiting card the asker's message replies to. */
+export interface AnsweredCard {
+  id: string;
+  /** What each of its actions is about, in order, as the asker was shown it. */
+  titles: readonly string[];
+}
+
+type Step = Exclude<ActionPayload, { kind: 'linear_batch' }>;
+const stepsOf = (payload: ActionPayload): Step[] => (payload.kind === 'linear_batch' ? payload.steps.map((step) => stepPayload(payload.askerName, step)) : [payload]);
+
+const LEAVE_OUT = 'Leave out: ';
+
+/**
+ * A change of a list as the page sends it, read against the titles of the list: the asker's own words, without the title
+ * of the changed step before them and without the lines that name the steps left out, and how often each title is named so.
+ */
+function readChange(words: string, titles: readonly string[]): { own: string; out: Map<string, number> } {
+  const out = new Map<string, number>();
+  const own = words.split('\n').filter((line) => {
+    const title = line.startsWith(LEAVE_OUT) ? line.slice(LEAVE_OUT.length).trim() : null;
+    if (title === null || !titles.some((name) => name.trim() === title)) return true;
+    out.set(title, (out.get(title) ?? 0) + 1);
+    return false;
+  });
+  const text = own.join('\n');
+  const heads = titles.map((title) => `${title.trim()}: `).filter((head) => text.startsWith(head));
+  return { own: text.slice(Math.max(0, ...heads.map((head) => head.length))).trim(), out };
+}
+
+/** What one step writes; a text is one with its place and its words. `once`: each such write is one of its own, so two of them need two. */
+function writeOf(step: Step): Write & { once: boolean } {
+  if (step.kind === 'add_comment') return { target: `comment:${step.issueId}:${plain(step.body)}`, parts: [], once: true };
+  if (step.kind === 'notion_append') return { target: `text:${step.targetId}:${plain(step.text)}`, parts: [], once: true };
+  const { writes, named } = writesOf(step)!;
+  return { ...writes[0]!, once: named };
+}
+
+/** Whether `next` writes everything these steps do. */
+function writesAll(next: readonly Step[], steps: readonly Step[]): boolean {
+  const free = next.map(writeOf);
+  return steps.map(writeOf).every((write) => {
+    const at = free.findIndex((other) => other.target === write.target && write.parts.every((part) => other.parts.includes(part)));
+    if (at >= 0 && write.once) free.splice(at, 1);
+    return at >= 0;
+  });
+}
+
+/**
+ * Whether `next` is the new version of the card the asker replied to. It is when it writes everything that card would,
+ * whatever the words are; else when the words ask for nothing more or new, both hold a kind of action in common and
+ * `next` holds no fewer of them. The steps the message leaves out do not count.
+ */
+function newVersion(next: ActionPayload, old: ActionPayload, titles: readonly string[], words: string): boolean {
+  const list = old.kind === 'linear_batch';
+  const { own, out } = readChange(words, list ? titles : []);
+  const named = (title: string): number => titles.filter((other) => other.trim() === title.trim()).length;
+  // Of two steps with one title the message does not tell which is left out: then both are looked for, and only their number counts less.
+  const kept = stepsOf(old).filter((_, index) => (out.get(titles[index]?.trim() ?? '') ?? 0) < named(titles[index] ?? ''));
+  const leftOut = [...out].reduce((sum, [title, times]) => sum + Math.min(times, named(title)), 0);
+  const steps = stepsOf(next);
+  if (kept.length === 0) return false;
+  if (writesAll(steps, kept)) return true;
+  if (own === '' || ADDS.test(own) || ASKS_ANEW.test(own)) return false;
+  const families = new Set(kept.map((step) => familyOf(step.kind)));
+  return steps.some((step) => families.has(familyOf(step.kind))) && steps.length >= stepsOf(old).length - leftOut;
+}
+
+/** The waiting cards, oldest first, that a new card of the turn `questionId` takes the place of. `answered` is the one the message replies to. */
+export function correctedCards(waiting: readonly PostedCard[], next: ActionPayload, questionId: number, words: string, answered?: AnsweredCard): PostedCard[] {
   const earlier = waiting.filter((card) => card.questionId !== questionId);
   const same = earlier.flatMap((card) => {
     const covered = covers(next, card.payload);
     return covered === null ? [] : [{ card, named: covered.named }];
   });
   const covered = same.filter(({ named }) => !named).map(({ card }) => card);
+  const replied = earlier.find((card) => card.id === answered?.id);
+  if (replied !== undefined && newVersion(next, replied.payload, answered!.titles, words)) return earlier.filter((card) => card === replied || covered.includes(card));
   if (covered.length > 0) return covered;
   const wording = correction(words, next);
   if (wording === null) return [];

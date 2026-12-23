@@ -898,6 +898,16 @@ describe('a card given back while its source is looked up', () => {
     expect(await confirm(s, { own: id })).toEqual([200, { cards: [{ id, state: 'changed' }] }]);
   });
 
+  it('waits again beside the card for another message that a reply to it asked for meanwhile', async () => {
+    const { s, id, end } = await held();
+    await exchange(s.h, null, 900_011, 'Where are the kites?');
+    s.h.model.script(tool(FORGET.name, { ref: `${AMINA}:900011` }), text('Ready.'));
+    answered(await ask(s, 'the kites message please', { clientId: 'client-kites', reply: { messageId: s.h.tg.cardsIn(AMINA)[0]!.messageId } }));
+    await end();
+
+    expect((await shown(s)).cards?.map(({ id: listedId, state }) => [listedId === id, state])).toEqual([[true, 'waiting'], [false, 'waiting']]);
+  });
+
   it('stays interrupted when recovery ended it meanwhile', async () => {
     const { s, id, end } = await held();
     await s.h.advance(6 * MINUTE);

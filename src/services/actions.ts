@@ -66,7 +66,7 @@ import { MAX_CHAT_REMINDERS, MAX_MEETING_INVITEES, MAX_MEMBER_MEETINGS_PER_DAY }
 import { BatchPages, callbackData, notModified, pageCallbackData, pendingKeyboard, resultsWithinTier, withinTier, type BatchPage } from './batchPages';
 import { builtResults, cardEnd, finishKeeping, keptResults, mayHaveLanded, REPLACED, storedEnd, wasReplaced, WriteStands, type CardEnd, type CardResult, type EndedRow } from './cardEnd';
 import { judgeCard } from './confirmCards';
-import { correctedCards, type PostedCard } from './corrections';
+import { correctedCards, type AnsweredCard, type PostedCard } from './corrections';
 import { failedIds, foundNote, LinearRejection, withWriteIds, writeGate, writeIdsFor, type AskerRole, type WriteGateDeps, type WriteIds } from './linearWrites';
 import { dropCancelled, runIssues, withOfficerLock, type CancelDeps } from './updateIssues';
 
@@ -267,6 +267,8 @@ export interface CardQuestion {
   stored?: Promise<void>[];
   /** The asker's own words of the turn: they tell a correction of a waiting card from one more request. */
   words?: string;
+  /** The message of the placement's chat the question replies to: a waiting card with this id is the one a new card may be the new version of. */
+  repliesTo?: number;
   /** Gets the title and fields of each waiting card the posted card took the place of. */
   replaced?: string[];
 }
@@ -592,13 +594,15 @@ export class ActionService {
     const key = conversationKey(telegramUserId, placement, question.conversationId);
     const before = this.waiting.get(key) ?? [];
     const waiting: PostedCard[] = [];
+    let answered: AnsweredCard | undefined;
     const judge = this.judgeFor(telegramUserId);
     try {
       for (const card of before) {
         const state = (await store.getPending(card.id))?.state;
         if (state === 'pending' || (state === 'running' && this.returnable.has(card.id))) waiting.push(card);
+        if (state === 'pending' && card.messageId === question.repliesTo) answered = { id: card.id, titles: this.shownItems(card.payload, berlinDate(clock())).map(({ title }) => title) };
       }
-      for (const card of correctedCards(waiting, posted.payload, posted.questionId, question.words ?? '')) {
+      for (const card of correctedCards(waiting, posted.payload, posted.questionId, question.words ?? '', answered)) {
         const row = await store.getPending(card.id);
         // Noted before the cancel: a card that is given back after it is ended by its run.
         const run = this.returnable.get(card.id);
