@@ -1,4 +1,4 @@
-import type { Access, LookupLog, Tier } from '../access';
+import { TIER_RANK, type Access, type LookupLog, type Tier } from '../access';
 import type { AnswerRank } from '../store/types';
 
 // The access policy of discussion memory: which chats one asker may read
@@ -34,6 +34,11 @@ export interface ReadScope {
   /** Whether the bot's answers of the officer rank may be read: on the exec path, or on the officer path while the asker is an officer or an exec. */
   officerRows: boolean;
 }
+
+/** Whether a reader of this rank may read what needs `needed`. */
+export const rankReaches = (reader: AnswerRank, needed: AnswerRank): boolean => TIER_RANK[reader] >= TIER_RANK[needed];
+
+export const higherRank = (one: AnswerRank, other: AnswerRank): AnswerRank => (rankReaches(one, other) ? one : other);
 
 /** The one check of the chats an answer or a page was drawn from. */
 export type SourceReads = Pick<MemoryAccess, 'readsAll'>;

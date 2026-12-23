@@ -50,6 +50,8 @@ import type {
   ChatRowCursor,
   ChatMessageRecord,
   StoredSource,
+  ConversationSummary,
+  SummaryClaim,
   ChatReplyRef,
   Conversation,
   ConversationPurge,
@@ -1097,7 +1099,7 @@ export class PrismaStore extends PrismaReminderStore implements Store {
     const rows = await this.prisma.$queryRaw<ChatContextSqlRow[]>`
       SELECT m."message_id", m."sent_at", m."sender_id", m."sender_name", m."text", (m."reply_to" IS NOT NULL) AS "bot", m."card", m."page_id",
         CASE WHEN m."card" THEN (SELECT p."state"::text FROM "pending_actions" p WHERE p."chat_id" = m."chat_id" AND p."card_message_id" = m."message_id" LIMIT 1) END AS "card_state",
-        CASE WHEN m."card" THEN (SELECT p."resolved_at" FROM "pending_actions" p WHERE p."chat_id" = m."chat_id" AND p."card_message_id" = m."message_id" LIMIT 1) END AS "card_ended_at", m."answer_rank", m."reaction", m."sources", m."origin_chat_id",
+        CASE WHEN m."card" THEN (SELECT p."resolved_at" FROM "pending_actions" p WHERE p."chat_id" = m."chat_id" AND p."card_message_id" = m."message_id" LIMIT 1) END AS "card_ended_at", m."answer_rank", m."reaction", m."sources", m."origin_chat_id", ${query.forSummary === true ? GROUP_BOUND : Prisma.sql`false`} AS "group_bound",
         m."quoted_message_id", CASE WHEN m."quote_rank" = ANY(${quoteRanks}::text[]) THEN m."quote_text" END AS "quote_text"
       FROM "chat_messages" m
       WHERE m."chat_id" = ${BigInt(query.chatId)} AND ${inConversation(query.chatId, query.conversationId, Prisma.sql`m.`)} AND m."thread_id" IS NOT DISTINCT FROM ${query.threadId}
@@ -1105,7 +1107,7 @@ export class PrismaStore extends PrismaReminderStore implements Store {
         AND (${query.excludeMessageId}::integer IS NULL OR m."message_id" <> ${query.excludeMessageId}::integer)
         AND (m."reply_to" IS NULL OR EXISTS (
           SELECT 1 FROM "chat_messages" q WHERE q."chat_id" = m."chat_id" AND q."message_id" = m."reply_to")) ${execRows} ${officerRows} ${before}
-      ORDER BY m."sent_at" DESC, m."message_id" DESC
+      ORDER BY ${query.forSummary === true ? Prisma.sql`m."sent_at", m."message_id"` : Prisma.sql`m."sent_at" DESC, m."message_id" DESC`}
       LIMIT ${query.limit}`;
     return rows.map((row) => ({
       messageId: row.message_id,
@@ -1118,6 +1120,7 @@ export class PrismaStore extends PrismaReminderStore implements Store {
       ...(row.card_state === null ? {} : { cardState: row.card_state }),
       ...(row.card_ended_at === null ? {} : { cardEndedAt: row.card_ended_at }),
       ...(row.origin_chat_id === null ? {} : { originChatId: Number(row.origin_chat_id) }),
+      ...(row.group_bound ? { groupBound: true as const } : {}),
       ...(row.page_id === null ? {} : { pageId: row.page_id }),
       ...(row.bot ? { rank: row.answer_rank } : {}),
       ...(row.sources === null ? {} : { sources: parseStoredSources(row.sources) }),
@@ -1138,7 +1141,38 @@ export class PrismaStore extends PrismaReminderStore implements Store {
       INSERT INTO "conversation_memory" ("chat_id", "conversation_id", "from_sent_at", "from_message_id", "updated_at")
       VALUES (${BigInt(chatId)}, ${conversationId}::uuid, ${start.date}, ${start.messageId}, ${at})
       ON CONFLICT ("chat_id", (COALESCE("conversation_id", '00000000-0000-0000-0000-000000000000'::uuid)))
-      DO UPDATE SET "from_sent_at" = EXCLUDED."from_sent_at", "from_message_id" = EXCLUDED."from_message_id", "updated_at" = EXCLUDED."updated_at"`;
+      DO UPDATE SET "from_sent_at" = EXCLUDED."from_sent_at", "from_message_id" = EXCLUDED."from_message_id", "updated_at" = EXCLUDED."updated_at"
+        WHERE ("conversation_memory"."from_sent_at", "conversation_memory"."from_message_id") < (EXCLUDED."from_sent_at", EXCLUDED."from_message_id")`;
+  }
+
+  async conversationSummary(chatId: number, conversationId: ConversationId): Promise<ConversationSummary | null> {
+    const [row] = await this.prisma.$queryRaw<SummarySqlRow[]>`SELECT ${SUMMARY_COLUMNS} FROM "conversation_memory" WHERE ${memoryOf(chatId, conversationId)}`;
+    return row === undefined ? null : toSummary(row);
+  }
+
+  claimSummary(chatId: number, conversationId: ConversationId, { at, staleBefore, discard }: { at: Date; staleBefore: Date; discard: boolean }): Promise<SummaryClaim | null> {
+    const thrownAway = discard ? Prisma.sql`"summary" = NULL, "summary_rank" = NULL, "summary_view" = NULL, "summary_to_sent_at" = NULL, "summary_to_message_id" = NULL,` : Prisma.empty;
+    return this.prisma.$transaction(async (tx) => {
+      // Waits for every deletion still open in the chat; the trigger on chat_messages takes this lock shared.
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended('conversation_summary', ${BigInt(chatId)}))`;
+      const [row] = await tx.$queryRaw<(SummarySqlRow & { summary_epoch: number; from_sent_at: Date; from_message_id: number })[]>`
+        UPDATE "conversation_memory" SET ${thrownAway} "summary_claimed_at" = ${at}, "summary_epoch" = "summary_epoch" + 1
+        WHERE ${memoryOf(chatId, conversationId)} AND ("summary_claimed_at" IS NULL OR "summary_claimed_at" <= ${staleBefore})
+          AND NOT EXISTS (SELECT 1 FROM "conversations" c WHERE c."id" = ${conversationId}::uuid AND c."kind" = 'thread')
+        RETURNING ${SUMMARY_COLUMNS}, "summary_epoch", "from_sent_at", "from_message_id"`;
+      return row === undefined ? null : { epoch: row.summary_epoch, start: { date: row.from_sent_at, messageId: row.from_message_id }, summary: toSummary(row) };
+    });
+  }
+
+  async settleSummary(chatId: number, conversationId: ConversationId, epoch: number, summary: ConversationSummary | null): Promise<boolean> {
+    const written =
+      summary === null
+        ? Prisma.empty
+        : Prisma.sql`"summary" = ${summary.text}, "summary_rank" = ${summary.text === null ? null : summary.rank}, "summary_view" = ${summary.view},
+            "summary_to_sent_at" = ${summary.to.date}, "summary_to_message_id" = ${summary.to.messageId},`;
+    const settled = await this.prisma.$executeRaw`
+      UPDATE "conversation_memory" SET ${written} "summary_claimed_at" = NULL WHERE ${memoryOf(chatId, conversationId)} AND "summary_epoch" = ${epoch}`;
+    return settled > 0;
   }
 
   async chatMark(chatId: number, conversationId: ConversationId, since: Date): Promise<string> {
@@ -2249,6 +2283,7 @@ interface ChatContextSqlRow {
   reaction: string | null;
   sources: unknown;
   origin_chat_id: bigint | null;
+  group_bound: boolean;
 }
 
 interface ChatMessageRow {
@@ -2279,6 +2314,27 @@ const STARTED_A_THREAD = Prisma.sql`EXISTS (SELECT 1 FROM "conversations" c WHER
 
 /** The page `p` was made in a conversation that is deleted: it is out of every read, and back when the delete is undone. */
 const WENT_WITH_CONVERSATION = Prisma.sql`EXISTS (SELECT 1 FROM "conversations" d WHERE d."id" = p."conversation_id" AND d."deleted_at" IS NOT NULL)`;
+
+/** The row of a private conversation in conversation_memory. */
+const memoryOf = (chatId: number, conversationId: ConversationId): Prisma.Sql => Prisma.sql`"chat_id" = ${BigInt(chatId)} AND "conversation_id" IS NOT DISTINCT FROM ${conversationId}::uuid`;
+
+const SUMMARY_COLUMNS = Prisma.sql`"summary", "summary_rank", "summary_view", "summary_to_sent_at", "summary_to_message_id"`;
+
+interface SummarySqlRow {
+  summary: string | null;
+  summary_rank: AnswerRank | null;
+  summary_view: AnswerRank | null;
+  summary_to_sent_at: Date | null;
+  summary_to_message_id: number | null;
+}
+
+function toSummary({ summary, summary_rank: rank, summary_view: view, summary_to_sent_at: date, summary_to_message_id: messageId }: SummarySqlRow): ConversationSummary | null {
+  return view === null || date === null || messageId === null ? null : { text: summary, rank: rank ?? 'member', view, to: { date, messageId } };
+}
+
+/** Whether the answer `m` is bound to a group; one whose page is gone can no longer tell and counts as bound. */
+const GROUP_BOUND = Prisma.sql`(m."origin_chat_id" IS NOT NULL OR (m."page_id" IS NOT NULL AND NOT EXISTS (
+  SELECT 1 FROM "answer_pages" p WHERE p."id" = m."page_id" AND p."kind" = 'answer' AND p."origin_chat_id" IS NULL AND p."chat_id" > 0 AND COALESCE(cardinality(p."source_chat_ids"), 0) = 0)))`;
 
 /** Deletes the pages `p` the condition names and leaves a tombstone of each; the count. */
 async function deletePages(tx: Prisma.TransactionClient, which: Prisma.Sql, now: Date): Promise<number> {

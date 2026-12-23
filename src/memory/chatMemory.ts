@@ -6,15 +6,16 @@ import { isReaction } from '../format/reactions';
 import { tokenize } from '../knowledge/index';
 import { logError, type Logger } from '../logger';
 import type { People } from '../people';
-import type { AnswerRank, ChatContextRow, ChatMessageRecord, ChatRowCursor, ConversationId, NewConversation, PurgedConversations, SavedFact, Store, StoredSource } from '../store/types';
+import type { AnswerRank, ChatContextRow, ChatMessageRecord, ChatRowCursor, ConversationId, ConversationSummary, NewConversation, PurgedConversations, SavedFact, Store, StoredSource, SummaryClaim } from '../store/types';
 import { STATUS_ASK_RETENTION_DAYS } from '../statusRoundRules';
 import { truncate } from '../text';
-import { BOT_LABEL, BOT_NAME, FILE_MARKER_PATTERN, HISTORY_MAX_ROWS, MEMORY_DAYS, MEMORY_MS, OLDER_MESSAGES, RECENT_MAX_CHARS, RECENT_MESSAGES, UNDO_MS, WINDOW_DAYS, WINDOW_MAX_CHARS, WINDOW_MS } from './constants';
-import { cutHistory, uncachedCut } from './history';
+import { BOT_LABEL, BOT_NAME, FILE_MARKER_PATTERN, HISTORY_MAX_ROWS, MEMORY_DAYS, MEMORY_MS, OLDER_MESSAGES, RECENT_MAX_CHARS, RECENT_MESSAGES, SUMMARY_CLAIM_MS, SUMMARY_STEP_CHARS, SUMMARY_STEP_ROWS, UNDO_MS, WINDOW_DAYS, WINDOW_MAX_CHARS, WINDOW_MS } from './constants';
+import { cutHistory, isBefore, uncachedCut } from './history';
 import { cardMark, contextLine, senderLabel, transcript, type ContextLine } from './lines';
-import { MemoryAccess, type AccessCheck, type MemoryAsker, type ReadScope } from './memoryAccess';
+import { higherRank, MemoryAccess, rankReaches, type AccessCheck, type MemoryAsker, type ReadScope } from './memoryAccess';
 import type { PageReads } from '../pages/pageAccess';
 import { summaryEvidence } from '../summaries/summaryAccess';
+import { isSummaryLine } from '../summaries/summaryPage';
 
 export { MEMORY_DAYS, MEMORY_MS, OLDER_MESSAGES, RECENT_MAX_CHARS, RECENT_MESSAGES, WINDOW_DAYS, WINDOW_MAX_CHARS, WINDOW_MS };
 
@@ -134,11 +135,28 @@ export interface ConversationHistory {
   older: ContextLine[];
   /** The start mark moved in this turn. */
   moved: boolean;
+  /** Where the history starts; null while there is no row. */
+  start: ChatRowCursor | null;
+  /** The running summary as this reader may have it, null without one. */
+  summary: ConversationSummary | null;
 }
 
+/** Writes the running summary anew from the one so far and the messages after it, oldest first; null when it can not. */
+export type SummaryWriter = (earlier: string | null, messages: readonly ContextLine[]) => Promise<string | null>;
+
+/** Whether the summary covers everything before the start of the history. */
+export const reachesStart = (summary: ConversationSummary | null, start: ChatRowCursor | null): boolean => start === null || (summary !== null && !isBefore(summary.to, start));
+
+/** A summary holds for a reader who may read all it was made from and for whom nothing was left out of it. */
+const summaryFor = (summary: ConversationSummary | null, reader: AnswerRank): ConversationSummary | null =>
+  summary !== null && rankReaches(reader, summary.rank) && rankReaches(summary.view, reader) ? summary : null;
+
+/** What the summary may take from a row: nothing of an answer bound to a group but the title line of a summary page. */
+const mayCondense = (row: ChatContextRow): boolean => row.groupBound !== true || isSummaryLine(row.text);
+
 /**
- * What is still told of the rows that left the history, oldest first: the newest OLDER_MESSAGES within WINDOW_MAX_CHARS, which
- * the context brief condenses for each question. The place where a stored summary of them is to be made.
+ * What is still told of the rows that left the history, oldest first: the newest OLDER_MESSAGES within WINDOW_MAX_CHARS. The
+ * context brief condenses those the running summary does not reach.
  */
 function leaving(rows: readonly ContextLine[]): ContextLine[] {
   return newestWithin(rows.slice(-OLDER_MESSAGES).reverse(), WINDOW_MAX_CHARS);
@@ -389,7 +407,7 @@ export class ChatMemory {
    */
   async conversation(key: WindowKey, short = false): Promise<ConversationHistory | null> {
     const { store, clock, logger } = this.options;
-    const none: ConversationHistory = { history: [], older: [], moved: false };
+    const none: ConversationHistory = { history: [], older: [], moved: false, start: null, summary: null };
     const now = clock();
     let mark: ChatRowCursor | null;
     try {
@@ -412,7 +430,81 @@ export class ChatMemory {
       }
     }
     const cut = short ? uncachedCut(history, now) : 0;
-    return { history: history.slice(cut), older: leaving([...left, ...history.slice(0, cut)].filter((line) => line.date >= since)), moved };
+    let summary: ConversationSummary | null = null;
+    try {
+      summary = summaryFor(await store.conversationSummary(key.chatId, key.conversationId), await this.readerRank(key));
+    } catch (error) {
+      logError(logger, error, 'conversation_summary_unread');
+    }
+    return { history: history.slice(cut), older: leaving([...left, ...history.slice(0, cut)].filter((line) => line.date >= since)), moved, start, summary };
+  }
+
+  /** The highest rank of the bot's rows this turn may read, by the rule `rows` reads them under. */
+  private async readerRank(key: WindowKey): Promise<AnswerRank> {
+    const { execRows, officerRows } = await this.policy.scope(askerOf(key), key.chatId, { fresh: false });
+    return execRows ? 'exec' : officerRows ? 'officer' : 'member';
+  }
+
+  /**
+   * One step of the running summary: takes in the messages between its end and the stored start of the history, at most
+   * SUMMARY_STEP_CHARS of them, and stores it. A stored summary this reader may not have, or that left out rows they may
+   * read, is thrown away first and made again from the oldest message. The rows are read as for the history, after the
+   * claim, so what is forgotten meanwhile ends it. Null when it was not written: another question is writing it, the writer
+   * failed, or a message it covers was forgotten. Never rejects.
+   */
+  async fillSummary(key: WindowKey, write: SummaryWriter): Promise<ConversationSummary | null> {
+    const { store, clock, logger } = this.options;
+    const { chatId, conversationId } = key;
+    let claim: SummaryClaim | null = null;
+    let next: ConversationSummary | null = null;
+    let stored = false;
+    let taken = 0;
+    try {
+      const view = await this.readerRank(key);
+      const before = await store.conversationSummary(chatId, conversationId);
+      const at = clock();
+      claim = await store.claimSummary(chatId, conversationId, { at, staleBefore: new Date(at.getTime() - SUMMARY_CLAIM_MS), discard: before !== null && summaryFor(before, view) === null });
+      if (claim === null) return null;
+      const { start } = claim;
+      const earlier = summaryFor(claim.summary, view);
+      if (earlier !== null && reachesStart(earlier, start)) {
+        next = earlier;
+      } else {
+        // The question itself is no exception here: its own row can stand before the start.
+        const found = await this.rows({ ...key, messageId: 0, siblingIds: [] }, earlier?.to.date ?? new Date(0), SUMMARY_STEP_ROWS, true);
+        if (found !== null) {
+          const ahead = found.filter((row) => earlier === null || !isBefore(row, earlier.to));
+          let size = 0;
+          const step = ahead.filter((row) => isBefore(row, start)).filter((row, index) => {
+            size += row.text.length;
+            return index === 0 || size <= SUMMARY_STEP_CHARS;
+          });
+          const used = step.filter(mayCondense);
+          taken = used.length;
+          const text = used.length === 0 ? (earlier?.text ?? null) : await write(earlier?.text ?? null, used.map((row) => this.toLine({ ...row, text: truncate(row.text, SUMMARY_STEP_CHARS) })));
+          if (used.length === 0 || text !== null) {
+            // Rows left over, by the size of the step or by the limit of the read, are for the next question.
+            const last = step.at(-1);
+            const more = found.length >= SUMMARY_STEP_ROWS || (ahead[step.length] !== undefined && isBefore(ahead[step.length]!, start));
+            const to = more && last !== undefined ? { date: last.date, messageId: last.messageId + 1 } : start;
+            // An answer from before ranks was readable at this rank, which is all that is known of it.
+            const rank = used.reduce<AnswerRank>((highest, row) => (row.bot ? higherRank(highest, row.rank ?? view) : highest), earlier?.rank ?? 'member');
+            next = { text, rank: text === null ? 'member' : rank, view, to };
+          }
+        }
+      }
+    } catch (error) {
+      logError(logger, error, 'conversation_summary_not_filled');
+      next = null;
+    }
+    if (claim === null) return null;
+    try {
+      stored = await store.settleSummary(chatId, conversationId, claim.epoch, next);
+    } catch (error) {
+      logError(logger, error, 'conversation_summary_not_stored');
+    }
+    logger.info({ event: 'conversation_summary', rows: taken, outcome: next === null ? 'failed' : stored ? 'stored' : 'overtaken' }, 'conversation summary step ended');
+    return stored ? next : null;
   }
 
   /**
@@ -529,7 +621,7 @@ export class ChatMemory {
   }
 
   /** The rows of the key's chat, conversation and thread dated `since` or later, newest first, or null when the asker may not read them or the read failed. */
-  private async rows(key: WindowKey, since: Date, limit: number): Promise<ChatContextRow[] | null> {
+  private async rows(key: WindowKey, since: Date, limit: number, forSummary = false): Promise<ChatContextRow[] | null> {
     const { store, logger } = this.options;
     try {
       const { chats, execRows, officerRows } = await this.policy.scope(askerOf(key), key.chatId, {
@@ -547,6 +639,7 @@ export class ChatMemory {
         limit: limit + siblings.size,
         includeExecRows: execRows,
         includeOfficerRows: officerRows,
+        ...(forSummary ? { forSummary: true as const } : {}),
       });
       return siblings.size === 0 ? found : found.filter((row) => !siblings.has(row.messageId)).slice(0, limit);
     } catch (error) {

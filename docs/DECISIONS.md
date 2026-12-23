@@ -675,3 +675,10 @@ Decision: a request carries a few tools and `load_tools`; the other tools wait i
 Why: owner, 2026-12-23, on the 30,551 tokens of instructions sent with every call: "gotta do smth here even my opus claude code agents dont use that much for instructions".
 Status: built, not released. Forty questions on the real model called the expected tool in 40 of 40 cases, with 42% fewer tokens sent. The idea offer stays in every request: inside a group the model never loaded it.
 Overrules: none.
+
+### D-093 2026-12-23 A private chat keeps a running summary of what left its history
+
+Decision: when the start of a private chat's history moves, one Haiku call of at most 1,500 tokens adds the leaving messages to a stored summary, which then stands unchanged ahead of the history until the next move. It takes the place of the brief written for every question. It carries the highest rank of its sources, holds nothing of an answer bound to a group, and goes in the same transaction as any message it covers. A database trigger does that, so that no way to delete a message can miss it, an older server after a rollback included.
+Why: owner, 2026-12-23, layer 1 of the personal memory: a question two days later about something settled earlier gets the decision with its date, without a search.
+Status: built, not released. Not measured on the real model: the quality of the summaries and how often a step ends within 8 seconds.
+Overrules: the brief of D-089 for private conversations, wherever the summary reaches.
