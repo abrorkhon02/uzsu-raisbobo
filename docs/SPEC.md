@@ -1938,12 +1938,12 @@ than the asker. A priority the issue already has is left off the card.
   2500 (shown whole on the card, which stays under Telegram's 4096 limit),
   optional assignee, optional due date)
 
-`create_issue`, `set_due_date`, `update_issue` and the steps of `linear_batch` refuse a due date before today, a
-Berlin day (`pastDueProblem` in `src/tools/dueDates.ts`). The error names the date with its year and today's date. It
-also names the same day of the next year when that day is still to come and nearer to today than the past one: "15 Jan
-2026 is in the past; today is 23 Dec 2026. If the person means the next one, call again with 2027-01-15; if they name a
-past date on purpose, ask them for another." Otherwise it says to ask the person for another date. No card is posted. A
-`linear_batch` call is refused whole, with the number of each such step. Today and later days are taken.
+`create_issue`, `set_due_date`, `update_issue` and the steps of `linear_batch` set no due date before today, a Berlin
+day (`dueDateFor` in `src/tools/dueDates.ts`). A past day becomes the same day of the next year when that one is still
+to come and nearer to today, so "15 January" said in December is the next one whatever year the model wrote; the card
+shows the year and the result tells the model in `due_dates`. Any other past day is refused with a tool error: "1 Dec
+2026 is in the past; today is 23 Dec 2026. Ask the person for another date." No card is posted then, and a
+`linear_batch` call is refused whole, with the number of each such step.
 
 - `linear_invite` (exec only; never offered to officers or members, an officer's call is
   refused with `officer_tool_refused`). A call whose message holds no email address, no word for Linear or an

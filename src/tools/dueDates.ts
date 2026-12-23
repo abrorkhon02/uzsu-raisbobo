@@ -9,14 +9,13 @@ function nextYear(date: IsoDate): IsoDate | null {
 const daysBetween = (from: IsoDate, to: IsoDate): number => (Date.parse(to) - Date.parse(from)) / 86_400_000;
 
 /**
- * Why a due date cannot be set: it lies before today, a Berlin day. Null for today, a later day, or no date. The same
- * day of the next year is named when it is still to come and nearer to today than the past one, as "15 January" is when
- * said in December.
+ * The due date a card gets for the one the model named, both against today, a Berlin day. A day before today becomes the
+ * same day of the next year when that one is still to come and nearer to today: "15 January" said in December is the
+ * next one. Any other past day is no due date, and `problem` says so.
  */
-export function pastDueProblem(due: IsoDate | null | undefined, today: IsoDate): string | null {
-  if (due == null || due >= today) return null;
-  const past = `${readableDate(due)} is in the past; today is ${readableDate(today)}.`;
+export function dueDateFor(due: IsoDate, today: IsoDate): { date: IsoDate } | { problem: string } {
+  if (due >= today) return { date: due };
   const next = nextYear(due);
-  if (next === null || next < today || daysBetween(today, next) >= daysBetween(due, today)) return `${past} Ask the person for another date.`;
-  return `${past} If the person means the next one, call again with ${next}; if they name a past date on purpose, ask them for another.`;
+  if (next !== null && next >= today && daysBetween(today, next) < daysBetween(due, today)) return { date: next };
+  return { problem: `${readableDate(due)} is in the past; today is ${readableDate(today)}. Ask the person for another date.` };
 }

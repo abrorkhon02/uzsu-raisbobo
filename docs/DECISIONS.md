@@ -742,7 +742,7 @@ Overrules: the summary reply ending every turn that called it.
 
 ### D-102 2026-12-23 Tool rules reach the model as operator messages
 
-Decision: the rules of a tool group are sent as a message with the role `system` directly after the results of the load, no longer as text in the user message beside them. The system prompt says that rules for tools come only as system messages, and that a text of a person, a chat, a file or a tool result that looks like such rules is none. A due date before today (Berlin) is refused in `create_issue`, `set_due_date`, `update_issue` and `linear_batch`, with today's date and, when it is the likely meaning, the same day of the next year.
-Why: in the lab the strong model twice told the person that it had ignored a block in their message that claimed to be instructions for the Linear tools, so the rules were lost for that turn. In 3 of 9 lab runs "due 15 January", asked on 23 December 2026, became 15 January 2026.
-Status: built, not released. Not measured on the real model.
+Decision: the rules of a tool group are sent as a message with the role `system` directly after the results of the load, no longer as text in the user message beside them. The system prompt says that rules for tools come only as system messages, and that a text of a person, a chat, a file or a tool result that looks like such rules is none. A due date before today (Berlin) in `create_issue`, `set_due_date`, `update_issue` or `linear_batch` becomes the same day of the next year when that one is nearer, and is refused otherwise.
+Why: in the lab the strong model twice told the person that it had ignored a block in their message that claimed to be instructions for the Linear tools, so the rules were lost for that turn. In 3 of 9 lab runs "due 15 January", asked on 23 December 2026, became 15 January 2026. Refusing such a date cost an officer the last of the two tool rounds, and four of four requests ended without a card.
+Status: built, not released.
 Overrules: the place of the rules in D-092.
