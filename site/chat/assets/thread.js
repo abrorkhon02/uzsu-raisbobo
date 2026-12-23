@@ -99,7 +99,7 @@ export function threadViews({ root, msgs, stage, composer, store, avatar, ctx, b
     const top = msgs.scrollTop;
     stop();
     ghost.classList.add('over');
-    root.appendChild(ghost);
+    stage.parentElement.appendChild(ghost);
     const list = ghost.querySelector('.msgs');
     if (list !== null) list.scrollTop = top;
     return () => {
@@ -126,13 +126,13 @@ export function threadViews({ root, msgs, stage, composer, store, avatar, ctx, b
       fade();
       return done;
     }
-    const width = root.offsetWidth;
+    const width = stage.offsetWidth;
     const under = -UNDER * width;
     const was = run === null ? null : { live: offset(stage), ghost: offset(run.ghost) };
     const ghost = still(header);
     const top = msgs.scrollTop;
     stop();
-    root.appendChild(ghost);
+    stage.parentElement.appendChild(ghost);
     const list = ghost.querySelector('.msgs');
     if (list !== null) list.scrollTop = top;
     const done = swap();

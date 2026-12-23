@@ -17,17 +17,17 @@ import { longTexts } from './fold.js?v=33e3d15dc6ad';
 import { readingPlace } from './place.js?v=cd97092d4cff';
 import { attachMenu, trayDrawing } from './attach.js?v=9f6db6a16321';
 import { chatCalls, conversationStore } from './conversations.js?v=8904f232b9a1';
-import { threadViews } from './thread.js?v=ff6accf27885';
-import { answeredPicks, droppedLine, joinPicks, MAX_PICKS, mentionBox, pickBody, pickRow, readPicks, wordsOf as typedWords } from './mention.js?v=4de5cc057f13';
+import { threadViews } from './thread.js?v=aa980f1371d6';
+import { answeredPicks, droppedLine, joinPicks, MAX_PICKS, mentionBox, pickBody, pickRow, readPicks, wordsOf as typedWords } from './mention.js?v=4810dede2677';
 import { announcer, backSteps, pageHold } from './layers.js?v=042c171b2880';
-import { DELETE_FAILED, navigation } from './menu.js?v=cceffa9831bb';
+import { DELETE_FAILED, navigation } from './menu.js?v=49b0a8aa5c44';
 import { asksElsewhere, byAge, mergeRows, placeUnsent, printed, watchChanges } from './sync.js?v=c33c6c6dbb8f';
 import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=2f619771bebd';
 import { cardsView } from './cards.js?v=eb134e6e646b';
 import { answeredCards, cardsBusy, changeCards, deckSpots, heirsOf, newestOf, nextDecks, pressable, readCards, seenCards, underChange } from './decks.js?v=593a26d7d04f';
 import { chooseStep, fixed, leaveCard, wantStep } from './steps.js?v=e169a2903f80';
 import { nextRun, planOf, QUIET_MS, showsRun, workView } from './work.js?v=ee8a3309320e';
-import { joinWaiting, keepWaiting, keptWaiting, waitingRow } from './waiting.js?v=2c51f068eb02';
+import { joinWaiting, keepWaiting, keptWaiting, waitingRow } from './waiting.js?v=2bdb1b39392c';
 
 export { DRAFT_KEY, FOLLOWUP_KEY, FROM_CHAT_KEY, MAX_QUOTE_CHARS, STARTED_KEY, markFromChat, takeFollowUp } from './handoff.js?v=3566f8853dde';
 export { icon } from './common.js?v=4c3843422647';
@@ -3357,6 +3357,7 @@ function boot() {
   };
   /** Moves the list to where `aim` says, at once with reduced motion; the reader's own input stops it on the way. */
   const glide = (aim, done) => {
+    jumpingTo = null;
     window.cancelAnimationFrame(scrollAnim);
     scrollAnim = 0;
     if (reduced()) {
@@ -3381,6 +3382,7 @@ function boot() {
   };
 
   const scrollToEnd = () => {
+    jumpingTo = null;
     if (endTop() > msgs.scrollTop) {
       glide(endTop, settleScroll);
       return;
@@ -4188,6 +4190,7 @@ function boot() {
   /** `exact` keeps the place left to the pixel; `quiet` leaves the change to the motion of the thread view. */
   const show = (next, { exact = false, quiet = false } = {}) => {
     if (next === entry) return Promise.resolve();
+    jumpingTo = null;
     const fade = !quiet && reduced() && typeof stage.animate === 'function' ? threads.hold() : null;
     leaveConversation({ exact });
     entry = next;
@@ -4581,8 +4584,7 @@ function boot() {
       if (plusMenu.isOpen()) plusMenu.close();
       else plusMenu.open();
     } else if (action === 'attach-photo' || action === 'attach-file' || action === 'attach-camera') {
-      plusMenu.close();
-      add.focus({ preventScroll: true });
+      plusMenu.back();
       pickers[action.slice('attach-'.length)].click();
     } else if (action === 'mic') {
       if (!chat.detailsFirst()) await recorder.start();

@@ -434,12 +434,19 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
     }
   };
 
+  /** The list starts afresh each time it comes into view. */
+  const startList = () => {
+    query = '';
+    const words = drawer.querySelector('.search input');
+    if (words !== null) words.value = '';
+    printedList = '';
+    hadRows = false;
+  };
+
   /** Puts the drawer and its scrim on the page, on their way in or under a finger. */
   const unveil = () => {
     turn += 1;
-    query = '';
-    printedList = '';
-    hadRows = false;
+    startList();
     scrim.hidden = false;
     drawer.hidden = false;
     reach(true);
@@ -455,13 +462,6 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
     drawer.hidden = true;
     scrim.hidden = true;
     settle();
-  };
-
-  /** The list starts afresh each time it comes into view. */
-  const startList = () => {
-    query = '';
-    printedList = '';
-    hadRows = false;
   };
 
   /** What the styles of a wide window go by, and nothing else does. */
@@ -533,6 +533,7 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
     for (const node of [drawer, pane, newchat]) restored(node);
     tucked = !tucked;
     keepHidden(tucked);
+    if (tucked && renaming?.where === 'menu') renaming = null;
     if (!tucked) startList();
     drawer.hidden = false;
     reach(!tucked);

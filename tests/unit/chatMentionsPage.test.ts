@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cardsNamed, oneByOne, world as cardWorld } from '../helpers/cardWorld';
-import { fire } from '../helpers/fakeDom';
+import { fire, pressDown } from '../helpers/fakeDom';
 import { flush, openPage, type OpenOptions, type Page, type Reply } from '../helpers/miniApp';
 
 // What a question names with "@", from the list of the message field to the body of the send. The real page is driven
@@ -476,5 +476,22 @@ describe('a group that could not be checked', () => {
 
     expect(shown).toEqual(['Group', 'Group', 0]);
     expect(sends(page)).toEqual([{ ...plain, text: 'Who is in it?', mentions: [LEADS] }]);
+  });
+});
+
+describe('a press on a name in a sent message', () => {
+  it.each([
+    ['by touch takes the focus off the field, so that no keyboard comes with the card', true, false],
+    ['with a mouse leaves the focus in the field', false, true],
+  ])('%s', async (_name, coarsePointer, stays) => {
+    const question = { id: 20, role: 'user', at: '2026-03-10T09:00:00.000Z', markdown: 'Who is in it?', mentions: [LEADS] };
+    const page = await server({ '/api/chat/history': () => ok({ rows: [question], mark: 'm', answering: false }) }).open({ coarsePointer });
+    field(page).focus();
+
+    const chip = page.find('.me .mt button');
+    pressDown(chip);
+    await page.click(chip);
+
+    expect([page.find('.atcard').isConnected, page.doc.activeElement === field(page)]).toEqual([true, stays]);
   });
 });

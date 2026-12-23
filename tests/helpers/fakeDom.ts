@@ -504,3 +504,10 @@ export function fire(target: FakeElement, type: string, extra: Partial<FakeEvent
   for (const element of path) if (!held) run(element.listeners.get(type) ?? []);
   if (!held) run(target.ownerDocument.listeners.get(type) ?? []);
 }
+
+/** What the browser does on a press before the click: the control takes the focus, unless the page holds that back. */
+export function pressDown(target: FakeElement): void {
+  let held = false;
+  fire(target, 'mousedown', { preventDefault: () => (held = true) });
+  if (!held) target.focus();
+}
