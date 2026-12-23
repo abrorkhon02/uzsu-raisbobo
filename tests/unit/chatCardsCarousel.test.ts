@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cardsNamed, fakeClock, key, open, pass, settled, swipe, world, type CardPage } from '../helpers/cardWorld';
+import { cardsNamed, fakeClock, key, pass, settled, swipe, world, type CardPage, oneByOne } from '../helpers/cardWorld';
 
 fakeClock();
 
@@ -13,14 +13,14 @@ const arrowButton = (page: CardPage, name: 'Previous request' | 'Next request') 
 
 describe('one to three cards of a turn', () => {
   it('show a single card without a counter or arrows', async () => {
-    const page = await open(world(cardsNamed('OPS-1')));
+    const page = await oneByOne(world(cardsNamed('OPS-1')));
 
     expect([page.title(), page.counter(), page.kard().querySelectorAll('.pager').length]).toEqual(['Create OPS-1', undefined, 0]);
     expect(page.button('Do it').textContent).toBe('Do it');
   });
 
   it('count up and down with the arrows, which stop at the ends', async () => {
-    const page = await open(three());
+    const page = await oneByOne(three());
     expect([page.counter(), arrowButton(page, 'Previous request').disabled, arrowButton(page, 'Next request').disabled]).toEqual(['1 of 3', true, false]);
 
     await page.click(arrowButton(page, 'Next request'));
@@ -35,7 +35,7 @@ describe('one to three cards of a turn', () => {
   });
 
   it('take no tap on the next card while it is still on its way', async () => {
-    const page = await open(three());
+    const page = await oneByOne(three());
 
     await page.click(arrowButton(page, 'Next request'));
     await page.tap('Do it');
@@ -48,7 +48,7 @@ describe('one to three cards of a turn', () => {
   });
 
   it('move by a swipe of more than 48 points, and not by a shorter one or past an end', async () => {
-    const page = await open(three());
+    const page = await oneByOne(three());
 
     await swipe(page, 200, 250);
     expect(page.counter()).toBe('1 of 3');
@@ -62,7 +62,7 @@ describe('one to three cards of a turn', () => {
   });
 
   it('move by the arrow keys and put the focus on the card that came', async () => {
-    const page = await open(three());
+    const page = await oneByOne(three());
     page.shown().focus();
 
     await key(page.shown(), 'ArrowRight');
@@ -76,7 +76,7 @@ describe('one to three cards of a turn', () => {
   });
 
   it('leave the arrow keys to a text being typed', async () => {
-    const page = await open(three());
+    const page = await oneByOne(three());
 
     await key(page.shown().querySelector('input')!, 'ArrowRight');
 
@@ -84,7 +84,7 @@ describe('one to three cards of a turn', () => {
   });
 
   it('move the focus from an arrow that reached its end to the other one', async () => {
-    const page = await open(world(cardsNamed('OPS-1', 'OPS-2')));
+    const page = await oneByOne(world(cardsNamed('OPS-1', 'OPS-2')));
     arrowButton(page, 'Next request').focus();
 
     await page.click(arrowButton(page, 'Next request'));
@@ -93,7 +93,7 @@ describe('one to three cards of a turn', () => {
   });
 
   it('put the focus on the card, never on Do it, after a press and on the card that follows it', async () => {
-    const page = await open(three());
+    const page = await oneByOne(three());
     const yes = page.button('Do it');
     yes.focus();
 

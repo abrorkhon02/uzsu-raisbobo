@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { card, cardRow, cardsNamed, CHANGES, checked, fakeClock, ok, open, pass, row, SEND, turn, world, type CardPage, type World } from '../helpers/cardWorld';
+import { card, cardRow, cardsNamed, CHANGES, checked, fakeClock, ok, pass, row, SEND, turn, world, type CardPage, type World, oneByOne } from '../helpers/cardWorld';
 
 fakeClock();
 
@@ -9,7 +9,7 @@ const sent = (page: CardPage) => page.requests.filter((request) => request.path 
 
 describe('changing a card in own words', () => {
   it('sends the typed words as a reply to the card message', async () => {
-    const page = await open(world(cardsNamed('OPS-1')));
+    const page = await oneByOne(world(cardsNamed('OPS-1')));
 
     await page.type(field(page), 'Make it for Friday');
     await send(page);
@@ -19,7 +19,7 @@ describe('changing a card in own words', () => {
   });
 
   it('takes Do it away while words are typed and not sent', async () => {
-    const page = await open(world(cardsNamed('OPS-1')));
+    const page = await oneByOne(world(cardsNamed('OPS-1')));
     const sendButton = () => page.shown().querySelector('.snd')!;
     expect([sendButton().hidden, page.button('Do it').disabled]).toEqual([true, false]);
 
@@ -31,7 +31,7 @@ describe('changing a card in own words', () => {
   });
 
   it('keeps the typed words while another change waits that they cannot join', async () => {
-    const page = await open(world(cardsNamed('OPS-1', 'OPS-2')));
+    const page = await oneByOne(world(cardsNamed('OPS-1', 'OPS-2')));
     await page.type(page.byId('text'), 'What is left?');
     await page.click(page.byId('go'));
 
@@ -46,7 +46,7 @@ describe('changing a card in own words', () => {
   });
 
   it('leaves the field and its focus alone as Do it goes', async () => {
-    const page = await open(world(cardsNamed('OPS-1')));
+    const page = await oneByOne(world(cardsNamed('OPS-1')));
     const used = field(page);
     used.focus();
 
@@ -56,7 +56,7 @@ describe('changing a card in own words', () => {
   });
 
   it('takes a typed change of a skipped card into the message field', async () => {
-    const page = await open(world(cardsNamed('OPS-1')));
+    const page = await oneByOne(world(cardsNamed('OPS-1')));
     await page.type(page.byId('text'), 'What is left?');
     await page.type(field(page), 'Make it for Friday');
 
@@ -67,7 +67,7 @@ describe('changing a card in own words', () => {
 
   it('takes no Do it while the change is answered, until the cards are read after that', async () => {
     const server = world(cardsNamed('OPS-1'));
-    const page = await open(server);
+    const page = await oneByOne(server);
     await page.type(field(page), 'Make it for Friday');
     await send(page);
     const doIt = () => page.button('Do it').disabled;
@@ -83,7 +83,7 @@ describe('changing a card in own words', () => {
 
   it('takes no Do it between the answer to a change and the cards it brings', async () => {
     const server = world(cardsNamed('OPS-1'));
-    const page = await open(server);
+    const page = await oneByOne(server);
     await page.type(field(page), 'Make it for Friday');
     await send(page);
     server.check = { status: 503, body: { state: 'busy' } };
@@ -96,7 +96,7 @@ describe('changing a card in own words', () => {
 
   it('takes no Do it while the change stands as not sent, and takes it again once that is removed', async () => {
     const server = world(cardsNamed('OPS-1'));
-    const page = await open(server);
+    const page = await oneByOne(server);
     await page.type(field(page), 'Make it for Friday');
     await send(page);
     await server.sends[0]!.finish({ status: 503, body: { state: 'busy' } });
@@ -109,7 +109,7 @@ describe('changing a card in own words', () => {
 
   it('puts the card that comes back into the place of the one it replaces', async () => {
     const server = world(cardsNamed('OPS-1', 'OPS-2'));
-    const page = await open(server);
+    const page = await oneByOne(server);
     await page.type(field(page), 'Call it OPS-5');
     await send(page);
 
@@ -126,7 +126,7 @@ describe('changing a card in own words', () => {
   it('asks Rais again with a reply to the card that did not go through', async () => {
     const server = world(cardsNamed('OPS-1'));
     server.confirm = () => ok({ cards: [{ id: 'OPS-1', state: 'failed' }] });
-    const page = await open(server);
+    const page = await oneByOne(server);
     await page.tap('Do it');
 
     await page.tap('Ask Rais again');
@@ -149,7 +149,7 @@ describe('a change that is asked again after its answer failed', () => {
 
   it('takes no Do it from its card while it is under way', async () => {
     const cards = cardsNamed('OPS-1');
-    const page = await open(world(cards, [...turn(cards), failedChange(3), row(12, 'rais', FAILED)]));
+    const page = await oneByOne(world(cards, [...turn(cards), failedChange(3), row(12, 'rais', FAILED)]));
     expect(page.button('Do it').disabled).toBe(false);
 
     await askAgain(page);
@@ -160,7 +160,7 @@ describe('a change that is asked again after its answer failed', () => {
 
   it('leaves the other cards free', async () => {
     const cards = cardsNamed('OPS-1', 'OPS-2');
-    const page = await open(world(cards, [...turn(cards), failedChange(4), row(12, 'rais', FAILED)]));
+    const page = await oneByOne(world(cards, [...turn(cards), failedChange(4), row(12, 'rais', FAILED)]));
 
     await askAgain(page);
 
@@ -171,7 +171,7 @@ describe('a change that is asked again after its answer failed', () => {
 describe('an answered change', () => {
   it('keeps Do it away while a check still says an answer is under way', async () => {
     const server = world(cardsNamed('OPS-1'));
-    const page = await open(server);
+    const page = await oneByOne(server);
     await page.type(field(page), 'Make it Friday');
     await send(page);
     let answering = true;
@@ -195,7 +195,7 @@ describe('words typed on a card that is over', () => {
     ['left with its whole deck', (server: World) => { server.end('OPS-1', 'skipped', { replaced: true }); server.end('OPS-2', 'skipped', { replaced: true }); }],
   ])('go to the message field once when it %s', async (_name, change) => {
     const server = world(cardsNamed('OPS-1', 'OPS-2'));
-    const page = await open(server);
+    const page = await oneByOne(server);
     await page.type(field(page), 'Give it to Olim');
 
     change(server);
@@ -210,7 +210,7 @@ describe('words typed on a card that is over', () => {
 
   it('stay out of the message field when they were sent', async () => {
     const server = world(cardsNamed('OPS-1', 'OPS-2'));
-    const page = await open(server);
+    const page = await oneByOne(server);
     await page.type(field(page), 'Give it to Olim');
     await send(page);
 
@@ -223,7 +223,7 @@ describe('words typed on a card that is over', () => {
 
   it('stay in the field of a card that runs, until it has ended', async () => {
     const server = world(cardsNamed('OPS-1'));
-    const page = await open(server);
+    const page = await oneByOne(server);
     await page.type(field(page), 'Give it to Olim');
 
     server.cards.main = [card('OPS-1', 3, { state: 'running' })];
@@ -234,7 +234,7 @@ describe('words typed on a card that is over', () => {
   });
 
   it('stand in the chat as not sent while a change of another card is in the message field', async () => {
-    const page = await open(world(cardsNamed('OPS-1', 'OPS-2')));
+    const page = await oneByOne(world(cardsNamed('OPS-1', 'OPS-2')));
     await ask(page, 'What is left?');
     await page.type(field(page), 'Make it Friday');
     await send(page);
@@ -250,7 +250,7 @@ describe('words typed on a card that is over', () => {
   });
 
   it('stand in the chat as not sent when the message field has no room for them', async () => {
-    const page = await open(world(cardsNamed('OPS-1')));
+    const page = await oneByOne(world(cardsNamed('OPS-1')));
     const long = 'y'.repeat(3990);
     await page.type(composer(page), long);
     await page.type(field(page), 'Give it to Olim');

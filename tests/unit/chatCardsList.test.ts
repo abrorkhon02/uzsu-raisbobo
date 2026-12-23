@@ -1,40 +1,39 @@
 import { describe, expect, it } from 'vitest';
 import type { FakeElement } from '../helpers/fakeDom';
-import { card, checked, fakeClock, ok, open, settled, pass, world, type CardPage } from '../helpers/cardWorld';
+import { card, checked, fakeClock, item, ok, open, settled, pass, world, key, type CardPage } from '../helpers/cardWorld';
 
 fakeClock();
 
 /** Four that Do all may run and two that need their own yes. */
-const mixed = () => [card('OPS-1', 3), card('OPS-2', 4), card('OPS-3', 5), card('OPS-4', 6), card('poll', 7, { kind: 'poll', title: 'Post the poll', doAll: false }), card('pin', 8, { kind: 'pin', title: 'Pin the note', doAll: false })];
+const mixed = () => [card('OPS-1', 3), card('OPS-2', 4), card('OPS-3', 5), card('OPS-4', 6), card('poll', 7, { kind: 'poll', title: 'Post the poll', doAll: false, items: [item('Post the poll', { what: 'Post a poll' })] }), card('pin', 8, { kind: 'pin', title: 'Pin the note', doAll: false })];
 const four = () => [card('OPS-1', 3), card('OPS-2', 4), card('OPS-3', 5), card('OPS-4', 6)];
 
 const rows = (page: CardPage): [string, string][] => page.kard().querySelectorAll('.rows li').map((li) => [li.querySelector('.rt')!.textContent, li.getAttribute('data-st')!]);
 const foot = (page: CardPage): string[] => page.kard().querySelectorAll('.bfoot button').map((node) => node.textContent);
-const ownRow = (page: CardPage): FakeElement | undefined => page.kard().querySelectorAll('button').find((node) => node.classList.contains('own'));
 const closedLine = (page: CardPage): string => page.kard().querySelector('.phead .sum')!.textContent;
 
 async function listOf(cards = four()) {
   const server = world(cards);
   const page = await open(server);
-  await page.press('Do all');
   return { server, page };
 }
 
-describe('four or more cards of a turn', () => {
-  it('offer the choice of all at once or one by one', async () => {
+const disabled = (page: CardPage): boolean[] => page.kard().querySelectorAll('.bfoot button').map((node) => (node as unknown as { disabled: boolean }).disabled);
+const openRow = (page: CardPage, index: number): Promise<void> => page.click(page.kard().querySelectorAll('.rows .rtx')[index]!);
+const fieldOfRow = (page: CardPage, index: number): FakeElement => page.kard().querySelectorAll('.rows li')[index]!.querySelector('input')!;
+
+describe('two or more actions of a turn', () => {
+  it('open as one list with no summary card in between', async () => {
     const page = await open(world(mixed()));
 
-    expect([page.kard().querySelector('h3')!.textContent, page.kard().querySelectorAll('.choose button').map((node) => node.textContent)]).toEqual(['6 actions', ['Do all', 'One by one']]);
-    expect(page.text()).toContain('Linear, Telegram');
-    await page.press('One by one');
-    expect([page.title(), page.counter()]).toEqual(['Create OPS-1', '1 of 6']);
+    expect([page.kard().querySelector('h3')!.textContent, foot(page), page.slides().length]).toEqual(['6 actions', ['Do 4', 'One by one'], 0]);
   });
 
-  it('list the ones Do all may run and count the others apart', async () => {
+  it('list the ones that ask first with the others and leave them out of the count', async () => {
     const { page } = await listOf(mixed());
 
-    expect(rows(page)).toEqual([['Create OPS-1', 'waiting'], ['Create OPS-2', 'waiting'], ['Create OPS-3', 'waiting'], ['Create OPS-4', 'waiting']]);
-    expect(page.text()).toContain('2 need their own yes');
+    expect(rows(page).map(([title]) => title)).toEqual(['Create OPS-1', 'Create OPS-2', 'Create OPS-3', 'Create OPS-4', 'Post the poll', 'Pin the note']);
+    expect(page.kard().querySelectorAll('.rows .rs').map((node) => node.textContent).slice(3, 5)).toEqual(['New task', 'Post a poll, asks you first']);
     expect(foot(page)).toEqual(['Do 4', 'One by one']);
   });
 
@@ -44,46 +43,33 @@ describe('four or more cards of a turn', () => {
     await page.press('Leave out: Create OPS-2');
     expect([rows(page)[1], foot(page)]).toEqual([['Create OPS-2', 'left'], ['Do 3', 'One by one']]);
     await page.press('Bring back: Create OPS-2');
-    expect([rows(page)[1], foot(page)]).toEqual([['Create OPS-2', 'waiting'], ['Do 4', 'One by one']]);
+    expect([rows(page)[1], foot(page)]).toEqual([['Create OPS-2', 'waiting'], ['Do all 4', 'One by one']]);
     await page.press('Leave out: Create OPS-3');
     await page.press('Do 3');
 
     expect(page.calls()).toEqual([{ cards: ['OPS-1', 'OPS-2', 'OPS-4'] }]);
   });
 
-  it('leave out of the count and of Do all a card with a change typed in its field', async () => {
-    const page = await open(world(four()));
-    await page.press('One by one');
-    await page.type(page.shown().querySelector('input')!, 'Make it Friday');
+  it('switch Do and One by one off while a field holds words, and on again once Escape empties it', async () => {
+    const { page } = await listOf();
+    await openRow(page, 0);
+    await page.type(fieldOfRow(page, 0), 'Make it Friday');
+    const typed = [foot(page), disabled(page), (page.button('Leave out: Create OPS-2', page.kard()) as unknown as { disabled: boolean }).disabled];
+    await openRow(page, 1);
+    const still = page.kard().querySelectorAll('.rows input').map((node) => (node as unknown as { value: string }).value);
 
-    await page.press('Do all');
-    const drawn = [rows(page), foot(page)];
-    await page.press('Do 3');
+    await key(fieldOfRow(page, 0), 'Escape');
 
-    expect(drawn).toEqual([[['Create OPS-1', 'queued'], ['Create OPS-2', 'waiting'], ['Create OPS-3', 'waiting'], ['Create OPS-4', 'waiting']], ['Do 3', 'One by one']]);
-    expect(page.calls()).toEqual([{ cards: ['OPS-2', 'OPS-3', 'OPS-4'] }]);
-  });
-
-  it('keep the way to the cards when every one not left out has a change typed', async () => {
-    const page = await open(world(four()));
-    await page.press('One by one');
-    for (const next of [true, true, true, false]) {
-      await page.type(page.shown().querySelector('input')!, 'Make it Friday');
-      if (next) await page.press('Next request');
-      await settled();
-    }
-
-    await page.press('Do all');
-    const all = [foot(page), page.button('Do all', page.kard()).disabled];
-    await page.press('Leave out: Create OPS-2');
-
-    expect([all, foot(page)]).toEqual([[['Do all', 'One by one'], true], ['Do all', 'One by one']]);
+    expect(typed).toEqual([['Do all 4', 'One by one'], [true, true], false]);
+    expect(still).toEqual(['Make it Friday', '']);
+    expect(disabled(page)).toEqual([false, false]);
+    expect(page.calls()).toEqual([]);
   });
 
   it('skip everything once every row is left out', async () => {
     const { page } = await listOf();
     for (const name of ['OPS-1', 'OPS-2', 'OPS-3', 'OPS-4']) await page.press(`Leave out: Create ${name}`);
-    expect(foot(page)).toEqual(['Skip all', 'One by one']);
+    expect(foot(page)).toEqual(['Skip all']);
 
     await page.press('Skip all');
 
@@ -95,7 +81,7 @@ describe('four or more cards of a turn', () => {
     await page.press('Leave out: Create OPS-2');
     await page.press('Do 3');
     await pass(1000);
-    expect(foot(page)).toEqual(['Skip 1', 'One by one']);
+    expect(foot(page)).toEqual(['Skip 1']);
 
     await page.press('Skip 1');
 
@@ -118,8 +104,8 @@ describe('four or more cards of a turn', () => {
     const line = page.kard().querySelector('.rows .rs')!.textContent;
     await page.press('Skip all');
 
-    const left = [names.map((name) => [`Create ${name}`, 'left']), ['Skip all', 'One by one']];
-    expect([first, later, line]).toEqual([left, left, 'Not skipped · Operations']);
+    const left = [names.map((name) => [`Create ${name}`, 'left']), ['Skip all']];
+    expect([first, later, line]).toEqual([left, left, 'Not skipped · Left out']);
     expect(page.calls()).toEqual([{ skip: names }, { skip: names }]);
   });
 
@@ -152,15 +138,15 @@ describe('four or more cards of a turn', () => {
     expect(closedLine(page)).toBe('6 done');
   });
 
-  it('go back from the first own-yes card to the list', async () => {
+  it('go back from the first card that asks first to the list', async () => {
     const { page } = await listOf(mixed());
     await page.press('Do 4');
     await pass(1000);
 
-    await page.press('Back to the list');
+    await page.press('Show list');
 
-    expect(rows(page).map(([, state]) => state)).toEqual(['done', 'done', 'done', 'done']);
-    expect(ownRow(page)!.textContent).toBe('2 need their own yes');
+    expect(rows(page).map(([, state]) => state)).toEqual(['done', 'done', 'done', 'done', 'waiting', 'waiting']);
+    expect(foot(page)).toEqual(['One by one']);
   });
 
   it('keep a changed row in the list and count it in the closing line that comes by itself', async () => {
@@ -169,9 +155,9 @@ describe('four or more cards of a turn', () => {
 
     await page.press('Do 4');
     await pass(1000);
-    expect(rows(page).map(([, state]) => state)).toEqual(['done', 'changed', 'done', 'done']);
+    expect(rows(page).map(([, state]) => state)).toEqual(['done', 'changed', 'done', 'done', 'waiting', 'waiting']);
 
-    await page.click(ownRow(page)!);
+    await page.press('One by one');
     await page.tap('Do it');
     await settled();
     await page.tap('Do it');

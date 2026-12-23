@@ -18,6 +18,8 @@ const ICONS = {
   changed: [['path', { d: 'M19.5 9A8 8 0 0 0 5 8' }], ['path', { d: 'M5 4v4h4' }], ['path', { d: 'M4.5 15A8 8 0 0 0 19 16' }], ['path', { d: 'M19 20v-4h-4' }]],
   create: [['rect', { x: '4', y: '4', width: '16', height: '16', rx: '4' }], ['path', { d: 'M12 8.5v7M8.5 12h7' }]],
   date: [['rect', { x: '4', y: '5', width: '16', height: '15', rx: '3' }], ['path', { d: 'M4 10h16M9 3v4M15 3v4' }]],
+  msg: [['path', { d: 'M21 4L3 11l7 3 3 7z' }], ['path', { d: 'M10 14l5-5' }]],
+  arrow: [['path', { d: 'M5 12h14M13 6l6 6-6 6' }]],
   note: [['path', { d: 'M7 3h7l4 4v14H7z' }], ['path', { d: 'M14 3v4h4M10 12h5M10 16h5' }]],
 };
 

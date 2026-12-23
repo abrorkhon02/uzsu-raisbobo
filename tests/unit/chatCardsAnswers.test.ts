@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { card, cardsNamed, checked, fakeClock, ok, open, pass, settled, world, type CardPage, type Result, type World } from '../helpers/cardWorld';
+import { card, cardsNamed, checked, fakeClock, ok, pass, settled, world, type CardPage, type Result, type World, oneByOne } from '../helpers/cardWorld';
 import type { Reply } from '../helpers/miniApp';
 
 fakeClock();
@@ -8,7 +8,7 @@ fakeClock();
 async function answered(result: Omit<Result, 'id'>, cards = cardsNamed('OPS-1')) {
   const server = world(cards);
   server.confirm = () => ok({ cards: [{ id: cards[0]!.id, ...result }] });
-  const page = await open(server);
+  const page = await oneByOne(server);
   await page.tap('Do it');
   return { server, page };
 }
@@ -52,7 +52,7 @@ describe('what a press of a card can answer', () => {
   it('asks again with the next check about a card that is still running', async () => {
     const server = world(cardsNamed('OPS-1'));
     server.confirm = () => ok({ cards: [{ id: 'OPS-1', state: 'running' }] });
-    const page = await open(server);
+    const page = await oneByOne(server);
 
     await page.tap('Do it');
     expect(page.button('Do it').disabled).toBe(true);
@@ -70,7 +70,7 @@ describe('what a press of a card can answer', () => {
   ])('is not confirmed after %s, and offers no press', async (_name, confirm) => {
     const server = world(cardsNamed('OPS-1'));
     server.confirm = confirm;
-    const page = await open(server);
+    const page = await oneByOne(server);
 
     await page.tap('Do it');
 
@@ -84,7 +84,7 @@ describe('what a press of a card can answer', () => {
   ] as const)('is settled by the next check after a lost answer: %s', async (_name, change, word, buttons) => {
     const server = world(cardsNamed('OPS-1', 'OPS-2'));
     server.confirm = () => Promise.reject(new Error('offline'));
-    const page = await open(server);
+    const page = await oneByOne(server);
     await page.tap('Do it');
 
     change(server);
@@ -96,7 +96,7 @@ describe('what a press of a card can answer', () => {
   it('offers Try again after a busy server', async () => {
     const server = world(cardsNamed('OPS-1'));
     server.confirm = (): Reply => ({ status: 503, body: { state: 'busy' } });
-    const page = await open(server);
+    const page = await oneByOne(server);
 
     await page.tap('Do it');
 
@@ -106,7 +106,7 @@ describe('what a press of a card can answer', () => {
   it('closes the page when the reader may not press any more', async () => {
     const server = world(cardsNamed('OPS-1'));
     server.confirm = () => ({ status: 403, body: { state: 'denied' } });
-    const page = await open(server);
+    const page = await oneByOne(server);
 
     await page.tap('Do it');
 
@@ -126,7 +126,7 @@ describe('a skip that did not get through', () => {
   it.each(NOT_THROUGH)('leaves the card waiting when it was %s, also after the next check, and Skip skips once more', async (_name, confirm) => {
     const server = world(cardsNamed('OPS-1'));
     server.confirm = confirm;
-    const page = await open(server);
+    const page = await oneByOne(server);
     const seen = () => [page.shown().querySelector('.unskipped')?.textContent, controls(page), page.button('Do it').disabled];
 
     await page.tap('Skip');
@@ -143,7 +143,7 @@ describe('a skip that did not get through', () => {
   it('is read out', async () => {
     const server = world(cardsNamed('OPS-1'));
     server.confirm = LOST;
-    const page = await open(server);
+    const page = await oneByOne(server);
 
     await page.tap('Skip');
 
@@ -156,7 +156,7 @@ describe('a skip that did not get through', () => {
   ] as const)('gives way to what the next check says: %s', async (_name, change, word) => {
     const server = world(cardsNamed('OPS-1', 'OPS-2'));
     server.confirm = LOST;
-    const page = await open(server);
+    const page = await oneByOne(server);
     await page.tap('Skip');
 
     change(server);
@@ -168,7 +168,7 @@ describe('a skip that did not get through', () => {
   it('says nothing of the skip any more once Do it is pressed', async () => {
     const server = world(cardsNamed('OPS-1'));
     server.confirm = LOST;
-    const page = await open(server);
+    const page = await oneByOne(server);
     await page.tap('Skip');
 
     server.confirm = () => new Promise<Reply>(() => undefined);

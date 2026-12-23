@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { card, cardRow, cardsNamed, CHANGES, checked, fakeClock, held, ok, open, pass, row, SEND, TRIP, turn, world, type CardPage } from '../helpers/cardWorld';
+import { card, cardRow, cardsNamed, CHANGES, checked, fakeClock, held, ok, open, pass, row, SEND, TRIP, turn, world, type CardPage, oneByOne } from '../helpers/cardWorld';
 
 // A message that waits while Rais answers, where it meets action cards and the card of a turn that did not work.
 
@@ -152,7 +152,7 @@ describe('a change typed into a card', () => {
 
   it('has the card that comes back take the place of the one it changes, once it has waited', async () => {
     const server = world(cardsNamed('OPS-1', 'OPS-2'));
-    const page = await open(server);
+    const page = await oneByOne(server);
     await ask(page, 'What is left?');
     await change(page, 'Call it OPS-5');
     await server.sends[0]!.finish(answer(11, 'The venue.'));
@@ -164,7 +164,7 @@ describe('a change typed into a card', () => {
     await server.sends[1]!.finish(answer(13, 'Here.'));
     await checked();
 
-    expect(page.slides().map((slide) => slide.querySelector('h3')!.textContent)).toEqual(['Create OPS-5', 'Create OPS-2']);
+    expect(page.kard().querySelectorAll('h3').map((node) => node.textContent)).toEqual(['Create OPS-5', 'Create OPS-2']);
   });
 
   it('keeps its reply to a card whose message the chat does not hold', async () => {

@@ -67,6 +67,7 @@ const SHELL = 'chat/index.html';
 const DETAILS_SHELL = 'chat/details.html';
 const WORK_JS = 'chat/assets/work.js';
 const DRAW_JS = 'chat/assets/draw.js';
+const ITEMS_JS = 'chat/assets/items.js';
 const CARDS_JS = 'chat/assets/cards.js';
 const PAGE_SHELL = 'answer-page/page.html';
 
@@ -101,7 +102,7 @@ const attachJs = stamped(read(ATTACH_JS), { 'files.js': hash(filesJs) });
 const voiceJs = stamped(read(VOICE_JS), leaves);
 const waitingJs = stamped(read(WAITING_JS), { ...leaves, 'voice.js': hash(voiceJs) });
 const foldJs = stamped(read(FOLD_JS), leaves);
-const cardsJs = stamped(read(CARDS_JS), leaves);
+const cardsJs = stamped(read(CARDS_JS), { ...leaves, 'items.js': hash(read(ITEMS_JS)) });
 const conversationsJs = stamped(read(CONVERSATIONS_JS), { ...leaves, 'files.js': hash(filesJs), 'voice.js': hash(voiceJs) });
 const menuJs = stamped(read(MENU_JS), { ...leaves, 'conversations.js': hash(conversationsJs) });
 const threadJs = stamped(read(THREAD_JS), { ...answering, 'conversations.js': hash(conversationsJs) });

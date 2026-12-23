@@ -338,7 +338,6 @@ div.qblock{cursor:inherit}
 /* The glasses and the verb: alone for a simple question, the first line of the plan otherwise */
 .turn .wl,.ui .turn .phead{display:flex;align-items:center;gap:var(--s2);width:100%;min-width:0;min-height:44px;padding:0 var(--s4);color:var(--muted);font:500 15px/20px var(--sans);text-align:left}
 .ui .turn .phead{border:0;border-radius:20px;background:none;cursor:pointer}
-.turn .phead:active{background:var(--box)}
 .turn .wl .slot,.turn .phead>.slot{color:var(--ink)}
 .turn .vb{display:grid;grid-template-columns:minmax(0,1fr);align-items:center;flex:1;min-width:0}
 /* Two lines of 20 px fit the 44 px line, so a long verb wraps and the card keeps its height */
@@ -368,7 +367,6 @@ div.qblock{cursor:inherit}
 .turn .steps li{color:var(--muted)}
 .turn .steps .row,.ui .turn .steps .row{display:flex;align-items:center;gap:var(--s2);width:100%;min-width:0;min-height:36px;padding:0;border:0;border-radius:10px;background:none;color:inherit;font:400 15px/20px var(--sans);text-align:left}
 .ui .turn .steps button.row{min-height:44px;cursor:pointer}
-.turn .steps button.row:active{background:var(--box)}
 .turn .st{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .turn .steps li[data-st="running"],.turn .steps li[data-st="failed"],.turn .steps li[data-st="you"]{color:var(--text)}
 .turn .steps li[data-st="running"] .st{font-weight:600}
@@ -388,13 +386,9 @@ div.qblock{cursor:inherit}
 .turn .kard.ask,.turn .kard.err{flex:none;overflow-wrap:break-word}
 .turn .vps{overflow:hidden;border-radius:20px;touch-action:pan-y}
 .turn .track{display:flex;transition:transform .32s cubic-bezier(.2,.8,.2,1)}
-.turn .slide{flex:0 0 100%;min-width:0;display:flex;flex-direction:column;padding:var(--s1) var(--s4) var(--s4);outline-offset:-4px!important;border-radius:20px}
-.ui .turn .slide h3{display:flex;align-items:center;min-height:44px;padding-block:var(--s1);font:600 16px/20px var(--sans);text-wrap:balance}
-.ui .turn .kard.multi .slide h3{padding-inline-end:124px}
-.ui .turn .slide .meta{margin:calc(-1 * var(--s1)) 0 var(--s3);color:var(--muted);font:400 14px/20px var(--sans)}
-.turn .slide .meta span{display:block}
-.turn .answer{margin-top:auto;height:96px}
-.turn .answer.told{height:124px}
+.turn .slide{flex:0 0 100%;min-width:0;display:flex;flex-direction:column;padding:var(--s2) var(--s4) var(--s4);outline-offset:-4px!important;border-radius:20px}
+.turn .answer{margin-top:auto;padding-top:var(--s4);height:112px}
+.turn .answer.told{height:140px}
 .ui .turn .unskipped{height:20px;margin:0 0 var(--s2);color:var(--text);font:400 14px/20px var(--sans)}
 .turn .field{display:flex;align-items:center;height:44px;margin-bottom:var(--s2);border-radius:22px;background:var(--ground);box-shadow:inset 0 0 0 1px var(--edge)}
 .turn .field:focus-within{box-shadow:inset 0 0 0 2px var(--accent)}
@@ -407,7 +401,6 @@ div.qblock{cursor:inherit}
 .ui .turn .yes,.ui .turn .no{position:relative;height:44px;padding:0 var(--s4);border:0;border-radius:22px;font:600 15px/20px var(--sans);cursor:pointer;transition:transform .12s ease-out,opacity .15s ease-out}
 .ui .turn .yes{background:var(--accent);color:var(--on-accent)}
 .ui .turn .no{background:color-mix(in srgb,var(--text) 10%,var(--kard));color:var(--text)}
-.turn .yes:active,.turn .no:active{transform:scale(.97)}
 .ui .turn .kard button:disabled{cursor:default;opacity:.4;transform:none}
 .ui .turn .kard button[aria-busy="true"]{opacity:1;color:transparent}
 .turn .kard button[aria-busy="true"]::after{content:"";position:absolute;left:50%;top:50%;width:18px;height:18px;margin:-9px;border-radius:50%;border:2px solid var(--on-accent);border-right-color:transparent;animation:turn .8s linear infinite}
@@ -425,50 +418,68 @@ div.qblock{cursor:inherit}
 .ui .turn .stood button{width:100%}
 .turn .pager{position:absolute;z-index:1;top:var(--s1);right:var(--s1);display:flex;align-items:center;height:44px}
 .ui .turn .pager button{display:grid;place-items:center;width:44px;height:44px;padding:0;border:0;border-radius:50%;background:none;color:var(--text);cursor:pointer}
-.turn .pager button:active{background:var(--box)}
 .ui .turn .pager button:disabled{opacity:.3;cursor:default;background:none}
 .turn .pager span{min-width:36px;color:var(--muted);font:500 13px/18px var(--sans);font-variant-numeric:tabular-nums;text-align:center;white-space:nowrap}
 .turn .batch{overflow:hidden}
+.turn .bhead[hidden]{display:none}
 .turn .bhead{display:flex;align-items:center;gap:var(--s2);min-height:44px;padding:var(--s1) var(--s4) 0}
 .ui .turn .bhead h3{flex:1;min-width:0;font:600 16px/20px var(--sans);text-wrap:balance}
 .turn .bhead .pos{color:var(--muted)}
-.turn .choose{padding:0 var(--s4) var(--s4)}
-.ui .turn .choose .meta{margin:calc(-1 * var(--s1)) 0 var(--s3);color:var(--muted);font:400 14px/20px var(--sans)}
 /* The list is the one part that scrolls, so the button under it never leaves the card. A cut row shows there is more. */
-.ui .turn .rows{list-style:none;margin:0;padding:0 var(--s1) 0 var(--s4);max-height:clamp(182px,calc(var(--room,700px) - 360px),338px);overflow-y:auto;scrollbar-width:none}
-.turn .rows::-webkit-scrollbar{display:none}
-.turn .rows.more{-webkit-mask-image:linear-gradient(#000 calc(100% - 32px),transparent);mask-image:linear-gradient(#000 calc(100% - 32px),transparent)}
-.turn .rline{display:flex;align-items:flex-start;gap:var(--s2);min-height:52px}
-.turn .rline>.slot{margin-top:7px;color:var(--muted)}
-.ui .turn .rtx{flex:1;min-width:0;min-height:52px;padding:7px 0;border:0;border-radius:10px;background:none;color:var(--text);font:400 15px/20px var(--sans);text-align:left;cursor:pointer}
-.ui .turn .rtx[tabindex="-1"]{cursor:default}
-.ui .turn .rtx:focus-visible{outline-offset:-2px}
 .turn .rt,.turn .rs{display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .turn .rs{color:var(--muted);font:400 13px/18px var(--sans)}
-.turn .full .rt,.turn .full .rs{overflow:visible;white-space:normal;overflow-wrap:anywhere}
-.ui .turn .rdrop{display:grid;place-items:center;flex:none;width:44px;height:44px;margin-top:4px;padding:0;border:0;border-radius:50%;background:none;color:var(--muted);cursor:pointer}
-.turn .rdrop:active{background:var(--box)}
 .turn .rend{display:grid;place-items:center;flex:none;width:44px;height:52px;color:var(--muted)}
 .turn .rows li[data-st="left"] .rt{color:var(--muted);text-decoration:line-through}
 .turn .rows li[data-st="done"] .rt,.turn .rows li[data-st="skipped"] .rt{color:var(--muted)}
 .turn .rows li[data-st="running"] .rt{font-weight:600}
-.turn .rows li:is([data-st="failed"],[data-st="partly"],[data-st="unconfirmed"],[data-st="refused"]) .rline>.slot,.turn .done-list li:is([data-st="failed"],[data-st="partly"],[data-st="unconfirmed"],[data-st="refused"]) .slot{color:var(--bad)}
-.turn .rows li:is([data-st="changed"],[data-st="ended"]) .rline>.slot,.turn .done-list li:is([data-st="changed"],[data-st="ended"]) .slot{color:var(--ink)}
+.turn .rows li:is([data-st="failed"],[data-st="partly"],[data-st="unconfirmed"],[data-st="refused"]) .rline .slot,.turn .done-list li:is([data-st="failed"],[data-st="partly"],[data-st="unconfirmed"],[data-st="refused"]) .slot{color:var(--bad)}
+.turn .rows li:is([data-st="changed"],[data-st="ended"]) .rline .slot,.turn .done-list li:is([data-st="changed"],[data-st="ended"]) .slot{color:var(--ink)}
 .ui .turn .rows .whyt p{padding-inline-end:44px}
 /* The way to ask again from a reason */
 .ui .turn .whyt .link{display:flex;align-items:center;min-height:44px;margin:0;padding:0;border:0;background:none;color:var(--ink);font:600 14px/20px var(--sans);cursor:pointer}
-.ui .turn .own{display:flex;align-items:center;gap:var(--s2);width:100%;min-height:44px;margin:0;padding:0 var(--s4);border:0;background:none;color:var(--muted);font:500 14px/20px var(--sans);text-align:left}
-.ui .turn button.own{cursor:pointer}
-.ui .turn button.own:active{background:var(--box)}
-.turn .own .sum{font-size:14px}
-.turn .own .rend{width:28px;height:44px;margin-inline-end:calc(-1 * var(--s2))}
-.turn .bfoot{display:grid;gap:var(--s2);padding:var(--s2) var(--s4) var(--s4)}
-.turn .bfoot:empty{padding:0 0 var(--s3)}
-.ui .turn .bfoot>.yes{width:100%}
+/* one action: what will happen, its words and facts */
+.ui .turn .where{min-height:28px;color:var(--muted);font:500 13px/18px var(--sans);padding-top:var(--s1)}
+.ui .turn .kard.multi .where{min-height:36px;padding-inline-end:124px}
+.ui .turn .slide h3{font:600 20px/26px var(--sans);letter-spacing:-.01em;text-wrap:balance}
+.ui .turn .desc{margin-top:var(--s2);color:var(--text);font:400 15px/22px var(--sans);white-space:pre-line;text-wrap:pretty}
+.ui .turn .desc.clamp{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:4;overflow:hidden}
+.ui .turn .more{display:flex;align-items:center;min-width:44px;min-height:44px;margin:-6px 0 -10px;padding:0;border:0;background:none;color:var(--ink);font:600 14px/20px var(--sans);cursor:pointer}
+.ui .turn .more[hidden]{display:none}
+.turn .facts{display:grid;grid-template-columns:minmax(68px,max-content) minmax(0,1fr);gap:var(--s2) var(--s3);margin:var(--s4) 0 0}
+.turn .facts dt{max-width:112px;color:var(--muted);font:400 13px/20px var(--sans)}
+.turn .facts dd{margin:0;color:var(--text);font:400 15px/20px var(--sans);font-variant-numeric:tabular-nums}
+.turn .facts s{color:var(--muted)}
+.turn .facts b{font-weight:600}
+.turn .facts .arrow{margin:0 6px;vertical-align:-2px;color:var(--muted)}
+.ui .turn .yes.danger{background:var(--danger);color:var(--on-danger)}
+.turn .kard .yes.danger[aria-busy="true"]::after{border-color:var(--on-danger);border-right-color:transparent}
+/* what was chosen for a step that waits for the others */
+.turn .btns .tick{position:absolute;left:14px;top:14px}
+.ui .turn .btns button[aria-pressed="false"]{background:none;box-shadow:inset 0 0 0 1px var(--kline);color:var(--text)}
+/* the list */
+.ui .turn .rows{list-style:none;margin:0;padding:var(--s1) var(--s4) 0}
+.turn .rows>li+li{border-top:1px solid var(--kline)}
+.turn .rline{display:flex;align-items:flex-start;gap:var(--s1)}
+.ui .turn .rtx{display:flex;align-items:flex-start;gap:var(--s2);flex:1;min-width:0;min-height:60px;padding:10px 0;border:0;border-radius:10px;background:none;color:var(--text);font:400 15px/20px var(--sans);text-align:left;cursor:pointer}
+.ui .turn .rtx[aria-disabled="true"]{cursor:default}
+.ui .turn .rtx:focus-visible{outline-offset:-2px}
+.turn .rtx>.slot{justify-items:start;width:28px;height:21px;color:var(--muted)}
+.turn .rtx>.tx{flex:1;min-width:0}
+.turn .rtx .rt{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;font:600 16px/21px var(--sans);white-space:normal;text-wrap:pretty}
+.turn .rtx .rs{display:block;margin-top:1px;color:var(--muted);font:400 13px/18px var(--sans);white-space:normal;font-variant-numeric:tabular-nums}
+.turn .rs svg{margin-inline-end:4px;vertical-align:-2px;color:var(--ink)}
+.ui .turn .rdrop{display:grid;place-items:center;flex:none;width:44px;height:44px;margin:8px -12px 0 0;padding:0;border:0;border-radius:50%;background:none;color:var(--muted);cursor:pointer}
+.turn .open{padding-bottom:var(--s2)}
+.turn .open[hidden]{display:none}
+.ui .turn .open .desc{margin-top:0}
+.turn .open .facts{margin-top:var(--s3)}
+.turn .open .field{margin:var(--s4) 0 var(--s2)}
+/* the buttons of a long list stay at the visible bottom edge */
+.turn .bfoot{position:sticky;bottom:0;z-index:2;display:grid;gap:var(--s2);padding:var(--s4) var(--s4);border-top:1px solid var(--kline);border-radius:0 0 20px 20px;background:var(--kard);box-shadow:inset 1px -1px 0 var(--kline),inset -1px 0 0 var(--kline)}
+.turn .bfoot:empty{position:static;padding:0 0 var(--s3);border-top:0}
+.ui .turn .bfoot .wide{width:100%}
 .turn .swap{display:flex;justify-content:center;padding-bottom:var(--s1)}
 .ui .turn .swap button{min-width:120px;height:44px;padding:0 var(--s4);border:0;border-radius:22px;background:none;color:var(--ink);font:600 14px/20px var(--sans);font-variant-numeric:tabular-nums;cursor:pointer}
-.turn .swap button:active{background:var(--box)}
-.turn .batch .swapped .slide{padding-bottom:var(--s1)}
 /* After the last request, and a single request once answered: one line in the same card */
 .turn .line{display:flex;align-items:center;gap:var(--s2);min-height:44px;padding:0 var(--s4);color:var(--muted);font:500 15px/20px var(--sans)}
 .turn .line .slot{color:var(--muted)}
@@ -816,7 +827,6 @@ html[data-scheme="dark"] .drawer{--hover:color-mix(in srgb,var(--text) 11%,var(-
   .turn .mk .base,.turn .mk .temple{opacity:1}
   .turn .star,.turn .star g{animation:none}
   .turn .chev,.turn .track,.turn .yes,.turn .no{transition:none}
-  .turn .yes:active,.turn .no:active{transform:none}
   .turn .kard button[aria-busy="true"]::after{animation:none}
   .skl,.gr.sk .tile.g,.gr.sk .radio{animation:none}
   .skb{opacity:.5;animation:skIn .12s linear calc(.15s - var(--waited,0ms)) backwards}

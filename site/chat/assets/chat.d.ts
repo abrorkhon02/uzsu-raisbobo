@@ -131,6 +131,14 @@ export interface ChatPlan {
   steps: ChatStep[];
 }
 
+export interface ChatCardPart {
+  what: string;
+  title: string;
+  text?: string;
+  facts: { label: string; value: string; before?: string }[];
+  leftOut?: true;
+}
+
 export interface ChatCard {
   id: string;
   /** The id of the card's message as a row of the history. */
@@ -138,6 +146,8 @@ export interface ChatCard {
   kind: string;
   title: string;
   lines: string[];
+  /** The actions of the card, one per step. */
+  parts: ChatCardPart[];
   state: 'waiting' | 'running';
   doAll: boolean;
 }
@@ -162,6 +172,9 @@ export interface ChatCardItem extends Omit<ChatCard, 'state'> {
   /** On an unconfirmed card: the answer to its press did not arrive, and the next check settles it. */
   lost?: true;
   revising?: true;
+  /** The steps of a list card, by number, that are left out or skipped, and those marked to go. */
+  out?: number[];
+  go?: number[];
   seen?: true;
   asked?: true;
 }
@@ -289,7 +302,8 @@ export interface ChatController {
   /** The place a quote stands for while its words are not known. */
   placeOf(reply: ChatReplyRef | undefined): { start: number; end: number } | undefined;
   press(ids: string[], how: 'own' | 'cards' | 'skip'): Promise<void>;
-  leaveCard(id: string): void;
+  leaveCard(id: string, step?: number): void;
+  chooseStep(id: string, step: number, choice: 'go' | 'out' | 'back'): void;
   seeCard(id: string): void;
   changeRequest(id: string, text: string): boolean;
   askAboutCard(id: string): void;

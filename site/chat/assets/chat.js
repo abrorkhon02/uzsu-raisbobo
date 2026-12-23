@@ -21,8 +21,8 @@ import { announcer, backSteps, pageHold } from './layers.js?v=042c171b2880';
 import { DELETE_FAILED, navigation } from './menu.js?v=9544c0d209c5';
 import { asksElsewhere, byAge, mergeRows, placeUnsent, printed, watchChanges } from './sync.js?v=05c13ad01a39';
 import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=e9b96cde351c';
-import { answeredCards, cardsBusy, cardsView, changeCards, deckSpots, nextDecks, pressable, readCards, seenCards, underChange } from './cards.js?v=92b07c995b4a';
-import { nextRun, planOf, QUIET_MS, showsRun, workView } from './work.js?v=b078ccb91aab';
+import { answeredCards, cardsBusy, cardsView, changeCards, deckSpots, nextDecks, pressable, readCards, seenCards, underChange } from './cards.js?v=54cbdc5e418d';
+import { nextRun, planOf, QUIET_MS, showsRun, workView } from './work.js?v=9b92b34d7cdf';
 import { joinWaiting, keepWaiting, keptWaiting, waitingRow } from './waiting.js?v=d443ebb606a5';
 
 export { DRAFT_KEY, FOLLOWUP_KEY, FROM_CHAT_KEY, MAX_QUOTE_CHARS, STARTED_KEY, markFromChat, takeFollowUp } from './handoff.js?v=3566f8853dde';
@@ -515,7 +515,10 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
   const changeCard = (id, change) => set({ decks: changeCards(state.decks, [id], change) });
   /** One call for the cards of one press; what it brings back stands on them, and the next check reads the chat again. */
   const confirm = async (ids, how) => {
-    const reply = await api.confirm(how === 'own' ? { own: ids[0] } : how === 'skip' ? { skip: ids } : { cards: ids });
+    // The steps of a list card that the person left out or skipped.
+    const out = Object.fromEntries(ids.map(cardById).filter((item) => item?.out?.length > 0).map((item) => [item.id, item.out]));
+    const without = Object.keys(out).length > 0 ? { without: out } : {};
+    const reply = await api.confirm(how === 'own' ? { own: ids[0], ...without } : how === 'skip' ? { skip: ids } : { cards: ids, ...without });
     if (state.phase !== 'ready' || locks(reply)) return;
     mark = null;
     // Without an answer of the server itself, the press may have run.
@@ -547,11 +550,25 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
       else if (ids.length > 0) void confirm(ids, how === 'do' ? 'cards' : 'skip');
     }
   };
-  const leaveCard = (id) => changeCard(id, (item) => {
+  /**
+   * What the person chose for one step of a list card: it goes, it is left out, or with 'back' it is open again. A card
+   * with every step left out is left out as a whole.
+   */
+  const chooseStep = (id, step, choice) => changeCard(id, (item) => {
     if (item.pending !== undefined || (item.state !== 'waiting' && item.state !== 'left')) return item;
     const { lost: _, notSkipped: __, ...rest } = item;
-    return { ...rest, state: item.state === 'left' ? 'waiting' : 'left' };
+    const steps = (list, wanted) => [...(list ?? []).filter((one) => one !== step), ...(wanted ? [step] : [])].sort((a, b) => a - b);
+    const out = steps(item.out, choice === 'out');
+    return { ...rest, out, go: steps(item.go, choice === 'go'), state: out.length === item.parts.length ? 'left' : 'waiting' };
   });
+  const leaveCard = (id, step) => {
+    if (step !== undefined) return chooseStep(id, step, cardById(id)?.out?.includes(step) ? 'back' : 'out');
+    return changeCard(id, (item) => {
+      if (item.pending !== undefined || (item.state !== 'waiting' && item.state !== 'left')) return item;
+      const { lost: _, notSkipped: __, out: ___, go: ____, ...rest } = item;
+      return { ...rest, state: item.state === 'left' ? 'waiting' : 'left' };
+    });
+  };
   const seeCard = (id) => changeCard(id, (item) => ({ ...item, seen: true }));
   /** The bar of a message about a card. `said` are its words, which mean nothing in another chat. */
   const cardBar = (item, said) => ({ ...replying(''), messageId: item.messageId, card: item.id, said });
@@ -1413,6 +1430,7 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     send,
     press,
     leaveCard,
+    chooseStep,
     seeCard,
     changeRequest,
     typeOnCard,
@@ -2694,6 +2712,7 @@ function boot() {
             watch.hurry();
           },
           leave: own.leaveCard,
+          choose: own.chooseStep,
           seen: own.seeCard,
           change: own.changeRequest,
           typing: own.typeOnCard,

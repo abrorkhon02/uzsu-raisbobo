@@ -29,12 +29,20 @@ export interface Card {
   kind: string;
   title: string;
   lines: string[];
+  items: Item[];
   state: 'waiting' | 'running';
   doAll: boolean;
 }
+export interface Item {
+  what: string;
+  title: string;
+  text?: string;
+  facts: { label: string; value: string; before?: string }[];
+}
+export const item = (title: string, extra: Partial<Item> = {}): Item => ({ what: 'New task in Linear', title, facts: [{ label: 'Team', value: 'Operations' }], ...extra });
 /** A card that ended, as the server tells it for a while. */
 type Listed = Card | (Pick<Card, 'id' | 'messageId' | 'kind'> & { state: string; replaced?: true });
-export const card = (name: string, messageId: number, extra: Partial<Card> = {}): Card => ({ id: name, messageId, kind: 'create_issue', title: `Create ${name}`, lines: ['Operations'], state: 'waiting', doAll: true, ...extra });
+export const card = (name: string, messageId: number, extra: Partial<Card> = {}): Card => ({ id: name, messageId, kind: 'create_issue', title: `Create ${name}`, lines: ['Operations'], state: 'waiting', doAll: true, items: [item(extra.title ?? `Create ${name}`)], ...extra });
 
 /** One question, one answer and the card rows 3, 4, ... of its cards. */
 export function turn(cards: Card[], answer = 'These wait for your yes.'): Row[] {
@@ -184,6 +192,15 @@ export async function open(server: World) {
 }
 
 export type CardPage = Awaited<ReturnType<typeof open>>;
+
+/** Opens the chat and takes every deck that shows a list to its cards one by one. */
+export async function oneByOne(server: World): Promise<CardPage> {
+  const page = await open(server);
+  for (let index = 0; index < page.decks().length; index += 1) {
+    if (page.kard(index).querySelector('.rows') !== null) await page.press('One by one', index);
+  }
+  return page;
+}
 
 export async function swipe(page: CardPage, from: number, to: number): Promise<void> {
   const vps = page.kard().querySelector('.vps')!;

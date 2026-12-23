@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cardsNamed, checked, fakeClock, open, settled, world } from '../helpers/cardWorld';
+import { cardsNamed, checked, fakeClock, settled, world, oneByOne } from '../helpers/cardWorld';
 
 fakeClock();
 
@@ -19,7 +19,7 @@ describe('a card decided in Telegram meanwhile', () => {
     ['unconfirmed', 'Not confirmed', 'It may be done already'],
   ])('reads as the server says it ended: %s', async (state, word, small) => {
     const server = world(cardsNamed('OPS-1', 'OPS-2'));
-    const page = await open(server);
+    const page = await oneByOne(server);
 
     server.end('OPS-1', state);
     await checked();
@@ -29,7 +29,7 @@ describe('a card decided in Telegram meanwhile', () => {
 
   it('is not judged by a last line of its message that looks like an end', async () => {
     const server = world(cardsNamed('OPS-1', 'OPS-2'));
-    const page = await open(server);
+    const page = await oneByOne(server);
 
     server.rows.main = server.rows.main!.map((entry) => (entry.id === 3 ? { ...entry, markdown: `${entry.markdown}\n✅ Created OPS-1.` } : entry));
     server.end('OPS-1', 'expired');
@@ -40,7 +40,7 @@ describe('a card decided in Telegram meanwhile', () => {
 
   it('takes the end the server settles on after a first one', async () => {
     const server = world(cardsNamed('OPS-1', 'OPS-2'));
-    const page = await open(server);
+    const page = await oneByOne(server);
     server.end('OPS-1', 'unconfirmed');
     await checked();
 
@@ -52,7 +52,7 @@ describe('a card decided in Telegram meanwhile', () => {
 
   it('is no longer waiting when it ended too long ago for the server to say how', async () => {
     const server = world(cardsNamed('OPS-1', 'OPS-2'));
-    const page = await open(server);
+    const page = await oneByOne(server);
 
     server.forget('OPS-1');
     await checked();
@@ -64,14 +64,14 @@ describe('a card decided in Telegram meanwhile', () => {
     const server = world(cardsNamed('OPS-1'));
     server.end('OPS-1', 'done');
 
-    const page = await open(server);
+    const page = await oneByOne(server);
 
     expect([page.msgs.querySelectorAll('.kard').length, page.msgs.textContent.includes('Card 3')]).toEqual([0, true]);
   });
 
   it('gives way to the next card still waiting, and takes no press any more', async () => {
     const server = world(cardsNamed('OPS-1', 'OPS-2'));
-    const page = await open(server);
+    const page = await oneByOne(server);
 
     server.end('OPS-1', 'done');
     await checked();
@@ -83,7 +83,7 @@ describe('a card decided in Telegram meanwhile', () => {
 
   it('leaves the deck when a newer card replaced it', async () => {
     const server = world(cardsNamed('OPS-1', 'OPS-2'));
-    const page = await open(server);
+    const page = await oneByOne(server);
 
     server.end('OPS-1', 'changed', { replaced: true });
     await checked();

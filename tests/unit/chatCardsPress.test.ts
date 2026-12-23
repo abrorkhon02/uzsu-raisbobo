@@ -57,12 +57,11 @@ describe('a card pressed twice', () => {
     expect(page.calls()).toEqual([{ skip: ['OPS-1'] }]);
   });
 
-  it('runs a list once for two taps on Do 4', async () => {
+  it('runs a list once for two taps on Do all 4', async () => {
     const { page } = await waiting(['OPS-1', 'OPS-2', 'OPS-3', 'OPS-4']);
-    await page.press('Do all');
 
-    await page.press('Do 4');
-    await page.press('Do 4');
+    await page.press('Do all 4');
+    await page.press('Do all 4');
 
     expect(page.calls()).toEqual([{ cards: ['OPS-1', 'OPS-2', 'OPS-3', 'OPS-4'] }]);
   });
