@@ -209,8 +209,11 @@ describe('chat screen: history', () => {
 
     expect(Object.keys(chat).sort()).toEqual([
       'addFiles',
+      'askAboutCard',
+      'askAnswerAgain',
       'cancelFile',
       'cancelReply',
+      'changeRequest',
       'clearCopied',
       'clearHighlight',
       'clearNote',
@@ -224,6 +227,7 @@ describe('chat screen: history', () => {
       'holdSend',
       'jumpTo',
       'keep',
+      'leaveCard',
       'load',
       'loadOlder',
       'lookAgain',
@@ -233,12 +237,14 @@ describe('chat screen: history', () => {
       'openSheet',
       'pick',
       'post',
+      'press',
       'react',
       'refuse',
       'removeFile',
       'reread',
       'retry',
       'retryTargets',
+      'seeCard',
       'select',
       'send',
       'sendVoice',
@@ -727,7 +733,7 @@ describe('chat screen: sending', () => {
   });
 
   it('keeps the failed message and retries it under the same clientId, once', async () => {
-    const { chat, calls, issued } = await readyWith([reply(500, null), reply(200, { question: { id: 20, at: '2026-03-10T10:00:01.000Z' }, answer: ANSWER })]);
+    const { chat, calls, issued } = await readyWith([reply(503, { state: 'busy' }), reply(200, { question: { id: 20, at: '2026-03-10T10:00:01.000Z' }, answer: ANSWER })]);
 
     await chat.send('Hello');
     const failed = view(chat.state, CTX);

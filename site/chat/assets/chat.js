@@ -15,7 +15,7 @@ import { announcer, backSteps, pageHold } from './layers.js?v=0c31afa6e647';
 import { DELETE_FAILED, navigation } from './menu.js?v=4d3671ff4afe';
 import { asksElsewhere, byAge, mergeRows, printed, watchChanges } from './sync.js?v=2615553e8c3a';
 import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=a2c23c4922a9';
-import { answeredCards, cardsBusy, cardsView, changeCards, deckSpots, nextDecks, pressable, readCards, seenCards } from './cards.js?v=ad79bc7e4dc4';
+import { answeredCards, cardsBusy, cardsView, changeCards, deckSpots, nextDecks, pressable, readCards, seenCards } from './cards.js?v=725d4ff72278';
 import { nextRun, planOf, QUIET_MS, showsRun, workView } from './work.js?v=1872d09f4919';
 
 export { DRAFT_KEY, FOLLOWUP_KEY, FROM_CHAT_KEY, MAX_QUOTE_CHARS, STARTED_KEY, markFromChat, takeFollowUp } from './handoff.js?v=3732c1d73aec';
@@ -740,7 +740,8 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     if (!ok) {
       // Turned away before anything of it was stored: other questions of this person are still being answered.
       if (status === 503 && body?.reason === 'crowded') return fail({}, { crowded: true });
-      return fail({}, status === 0 || status >= 500 ? { lost: true, ...(status >= 500 ? { broke: true } : {}) } : {});
+      // 503 is a server too busy to take the question, so it only reads as not sent.
+      return fail({}, status === 0 || status >= 500 ? { lost: true, ...(status >= 500 && status !== 503 ? { broke: true } : {}) } : {});
     }
     const reaction = REACTIONS.has(body.question.reaction) ? { reaction: body.question.reaction } : {};
     const answered = isRow({ ...body.answer, role: 'rais' });
@@ -1382,6 +1383,7 @@ function answerBubble(row, state, withRow, options) {
 
 /** Under a question the server turned away because RUNNING_MAX others of this person still run. */
 const CROWDED = 'Rais is still answering three other questions. Try again when one is done.';
+const ERR_EASE = 'cubic-bezier(.2,.8,.2,1)';
 
 /** The turn did not work: one sentence and a way to try again, full width. */
 const errorCard = (attrs) =>
@@ -2156,6 +2158,38 @@ function boot() {
     }
     return view;
   };
+  /** Which error card is which, so a redraw of one already up does not bring it in a second time. */
+  const errorKeys = () => [...msgs.querySelectorAll('.kard.err button')].map((node) => `${node.dataset.action} ${node.dataset.id ?? ''}`);
+  /** A card that just came up grows and fades in; a reader at the end follows it down while it grows. */
+  const growErrors = (before, atEnd) => {
+    if (reduced()) return;
+    const now = errorKeys();
+    [...msgs.querySelectorAll('.kard.err')].forEach((card, at) => {
+      if (before.includes(now[at])) return;
+      const turn = card.parentElement;
+      const entry = turn.animate?.([{ height: '0px', opacity: 0, overflow: 'hidden' }, { height: `${turn.offsetHeight}px`, opacity: 1, overflow: 'hidden' }], { duration: 320, easing: ERR_EASE });
+      if (entry === undefined || !atEnd) return;
+      const keepEnd = () => {
+        msgs.scrollTop = msgs.scrollHeight;
+        if (entry.playState === 'running') window.requestAnimationFrame(keepEnd);
+      };
+      window.requestAnimationFrame(keepEnd);
+    });
+  };
+  /** The card leaves before the question it offers to send again goes out. */
+  const leaveError = (button, again) => {
+    const turn = button.closest('.kard.err')?.parentElement;
+    if (turn === undefined || reduced() || typeof turn.animate !== 'function') return void again();
+    if (turn.inert) return;
+    turn.inert = true;
+    const exit = turn.animate([{ height: `${turn.offsetHeight}px`, opacity: 1, overflow: 'hidden' }, { height: '0px', opacity: 0, overflow: 'hidden' }], { duration: 220, easing: ERR_EASE, fill: 'forwards' });
+    exit.onfinish = () => {
+      again();
+      // A retry the chat did not take leaves the card where it was.
+      turn.inert = false;
+      exit.cancel();
+    };
+  };
   /** The cards alone change: a reader at the end follows them, any other keeps the place. */
   const patchCards = (state) => {
     const atEnd = follow === null && nearEnd();
@@ -2748,7 +2782,7 @@ function boot() {
       return;
     }
     // News of the cards alone changes them, where no message comes or goes with it.
-    const placed = (item) => JSON.stringify([item.decks?.map((deck) => deck.key), [...deckSpots(item.decks ?? [], item.rows).hidden]]);
+    const placed = (item) => JSON.stringify([item.decks?.map((deck) => [deck.key, deck.under]), [...deckSpots(item.decks ?? [], item.rows).hidden]]);
     if (was !== null && was.decks !== state.decks && Object.keys(state).every((key) => key === 'decks' || key === 'anchor' || state[key] === was[key]) && placed(was) === placed(state)) {
       patchCards(state);
       return;
@@ -2845,12 +2879,13 @@ function boot() {
     msgs.className = screen.msgs.className;
     if (screen.msgs.busy) msgs.setAttribute('aria-busy', 'true');
     else msgs.removeAttribute('aria-busy');
+    const errors = errorKeys();
     msgs.replaceChildren(...build(screen.msgs.nodes));
     threads.paint(state);
     paintWork(state, focused);
     actionsOf().paint(msgs, state.decks ?? [], focused);
     // An answer that just arrived may have put cards up: they are read at once.
-    if (was?.pending != null && state.pending === null) watch.check();
+    if (was?.pending != null && state.pending === null && state.failed === null) watch.check();
     if (background) for (const node of msgs.querySelectorAll('.moremenu, .pick.on')) node.classList.add('still');
     player.paint();
     // Before anything reads a height or sets the scroll: a long message is never drawn in full first.
@@ -2916,6 +2951,8 @@ function boot() {
       lastScrollTop = msgs.scrollTop;
       syncLatest();
     } else syncEnd();
+    // A chat that is loading or has just been switched to shows its card as it stands.
+    if (was?.phase === 'ready' && state.phase === 'ready') growErrors(errors, before.atEnd);
     threads.head();
     fadeStamps();
     const panel = openPanel();
@@ -3539,8 +3576,10 @@ function boot() {
     else if (action === 'close-sheet') chat.closeSheet();
     else if (action === 'pick') chat.pick(id);
     else if (action === 'post') void chat.post();
-    else if (action === 'retry') void chat.retry();
-    else if (action === 'ask-again') void chat.askAnswerAgain(id);
+    else if (action === 'retry' || action === 'ask-again') {
+      const own = chat;
+      leaveError(target, () => void (action === 'retry' ? own.retry() : own.askAnswerAgain(id)));
+    }
     else if (action === 'retry-targets') void chat.retryTargets();
     else if (action === 'reload') {
       const load = () => (entry.main ? loadChat() : chat.load());

@@ -122,8 +122,8 @@ describe('the card of an answer being made', () => {
     await server.sends.main!.finish(answer(20, 'Two things.'));
     await pass(9500);
 
-    // The check already due at 6000 still comes; the ones after it are four seconds apart.
-    expect(server.checks).toEqual([1500, 3000, 4500, 6000, 10_000, 14_000]);
+    // The answer is followed at once by one check, which reads its cards; the ones after it are four seconds apart.
+    expect(server.checks).toEqual([1500, 3000, 4500, 4500, 8500, 12_500]);
   });
 
   it('asks about a chat that has no id yet by the client id of its send, and shows the work of that', async () => {
@@ -160,7 +160,7 @@ describe('the card of an answer being made', () => {
 
     await end(server);
 
-    expect(page.byId('msgs').querySelectorAll('.turn').length).toBe(0);
+    expect(page.byId('msgs').querySelectorAll('.think').length).toBe(0);
     expect(page.byId('root').classList.contains('thinking')).toBe(false);
   });
 

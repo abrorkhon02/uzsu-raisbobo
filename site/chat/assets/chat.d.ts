@@ -151,6 +151,8 @@ export interface ChatCardItem extends Omit<ChatCard, 'state'> {
 export interface ChatDeck {
   key: string;
   turn: number | string | null;
+  /** The answer a deck of an unheld turn stands under. */
+  under?: number | string;
   items: ChatCardItem[];
 }
 

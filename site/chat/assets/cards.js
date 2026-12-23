@@ -113,9 +113,18 @@ export function nextDecks(decks, listed, rows) {
     const turn = turnOf(rows, card.messageId);
     const at = next.findIndex((deck) => deck.turn === turn && (turn !== null || deck.items.some((item) => OPEN.has(item.state))));
     if (at < 0) next.push({ key: `d${card.id}`, turn, items: [card] });
-    else next[at] = { ...next[at], items: [...next[at].items, card] };
+    else next[at] = { ...without(next[at], 'under'), items: [...next[at].items, card] };
   }
-  next = next.filter((deck) => deck.items.length > 0).map((deck) => ({ ...deck, turn: turnOf(rows, Math.max(...deck.items.map((item) => item.messageId))) ?? deck.turn }));
+  // A thread's list holds no card message and the server names no question for a card: its deck stands under the answer
+  // that was newest when the cards came, and stays there when the reader writes on.
+  const newest = rows.at(-1)?.role === 'rais' ? rows.at(-1).id : undefined;
+  next = next
+    .filter((deck) => deck.items.length > 0)
+    .map((deck) => {
+      const turn = turnOf(rows, Math.max(...deck.items.map((item) => item.messageId))) ?? deck.turn;
+      const under = turn === null ? (deck.under ?? newest) : undefined;
+      return { ...without(deck, 'under'), turn, ...(under === undefined ? {} : { under }) };
+    });
   return same(next, decks) ? decks : next;
 }
 
@@ -164,6 +173,7 @@ export function deckSpots(decks, rows) {
   for (const deck of decks) {
     const ids = new Set(deck.items.map((item) => item.messageId));
     let at = rows.findLastIndex((row) => ids.has(row.id));
+    if (at < 0 && deck.under !== undefined) at = rows.findIndex((row) => row.id === deck.under);
     if (at < 0) {
       tail.push(deck.key);
       continue;
@@ -183,7 +193,7 @@ export const closedDeck = (deck) => !deck.items.some(holds);
 export const tallyOf = (items) =>
   TALLY.map((state) => [state, items.filter((item) => item.state === state).length])
     .filter(([, count]) => count > 0)
-    .map(([state, count]) => `${count} ${WORDS[state]}`)
+    .map(([state, count]) => `${count} ${state === 'changed' ? 'changed' : WORDS[state]}`)
     .join(', ');
 
 const sourceOf = (kind) => {
@@ -471,8 +481,9 @@ export function cardsView({ doc, reduced, say, grown, toggled, act }) {
 
   const closed = (record) => {
     const { items } = record.deck;
-    const worst = items.find((item) => TOLD.has(item.state))?.state ?? (items.some((item) => item.state === 'done') ? 'done' : 'skipped');
-    const mark = () => slot(svg(markOf(worst), '16', worst === 'changed' || worst === 'ended' ? '2' : '2.4'));
+    // A changed card was left as it is: it does not mark the whole line.
+    const worst = items.find((item) => TOLD.has(item.state) && item.state !== 'changed')?.state ?? (items.some((item) => item.state === 'done') ? 'done' : 'skipped');
+    const mark = () => slot(svg(markOf(worst), '16', worst === 'ended' ? '2' : '2.4'));
     const row = (item) => {
       const head = [slot(svg(markOf(item.state), '16', item.state === 'changed' || item.state === 'ended' ? '2' : '2.4')), words('span', { class: 'st', title: item.title }, item.title)];
       if (!TOLD.has(item.state)) return make('li', { 'data-st': item.state }, ...head, words('span', { class: 'vh' }, `, ${WORDS[item.state]}`));
@@ -481,7 +492,7 @@ export function cardsView({ doc, reduced, say, grown, toggled, act }) {
     if (items.length === 1 && !TOLD.has(items[0].state)) {
       record.card.replaceChildren(make('div', { class: 'line' }, mark(), words('span', { class: 'sum' }, items[0].title), words('span', { class: 'vh' }, `, ${WORDS[items[0].state]}`)));
     } else {
-      const head = button('phead', 'closed', { 'aria-expanded': String(record.listOpen), 'data-worst': TOLD.has(worst) && worst !== 'changed' && worst !== 'ended' ? 'failed' : 'done' }, mark(), words('span', { class: 'sum' }, tallyOf(items)), chev());
+      const head = button('phead', 'closed', { 'aria-expanded': String(record.listOpen), 'data-worst': TOLD.has(worst) && worst !== 'ended' ? 'failed' : 'done' }, mark(), words('span', { class: 'sum' }, tallyOf(items)), chev());
       const done = make('ul', { class: 'done-list' }, ...items.map(row));
       done.hidden = !record.listOpen;
       record.card.replaceChildren(head, done);
@@ -534,7 +545,11 @@ export function cardsView({ doc, reduced, say, grown, toggled, act }) {
         const after = items.findIndex((entry, at) => at > record.at && entry.state === 'waiting');
         const next = after >= 0 ? after : items.findIndex((entry) => entry.state === 'waiting');
         if (next >= 0) go(record, next, focus);
-        else if (record.shown === 'own' && listed(record.deck).some(holds)) show(record, 'list');
+        else if (record.shown === 'own') {
+          if (listed(record.deck).some((row) => row.state !== 'changed' && holds(row))) show(record, 'list');
+          // The last own yes is given: a changed row counts as read, so the closing line comes by itself and counts it.
+          else if (!own(record.deck).some(holds)) for (const row of listed(record.deck).filter(holds)) act.seen(row.id);
+        }
       }
     } else if (record.shown === 'list' && openRows(record.deck).length === 0 && retryRows(record.deck).length === 0 && !listed(record.deck).some(holds) && own(record.deck).some(holds)) {
       show(record, 'own');
@@ -606,8 +621,8 @@ export function cardsView({ doc, reduced, say, grown, toggled, act }) {
     const items = record.shown === 'cards' || record.shown === 'own' ? slideItems(record) : [];
     const item = items[record.at];
     const id = target.dataset.id;
-    // The card stays under the finger.
-    toggled();
+    // A line opened in place stays under the finger; a change of view keeps a reader at the end at the end.
+    if (has('phead') || has('why')) toggled();
     if (has('phead')) {
       record.listOpen = unfold(target, target.nextElementSibling);
       record.sig = signature(record);
