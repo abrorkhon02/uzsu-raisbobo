@@ -694,7 +694,7 @@ Overrules: the brief of D-089 for private conversations, wherever the summary re
 
 Decision: in the Mini App a message sent while Rais answers waits in a slim row above the field and is sent by itself once the answer is on the page. One waits per conversation; a second one joins it as a new line. The pencil takes it back into the field and the x removes it with Undo. After a failure, a refusal, the details form or a fixed line in place of an answer the row says "Not sent" and it is never sent by itself, except when Try again on the question it waited for is answered. After a reload its words are a draft and are not sent. A question that was not sent can be removed on its own.
 Why: owner, 2026-12-23, "yes!" to a waiting line and "B" to the drawn row. A correction such as "make it 20:00" has to reach the card it corrects, so it goes after the answer and never into a failure.
-Status: built with the drawn look and motion, not released. A "Send now" that stops the running answer may come later; a queue of several messages and reordering are dropped.
+Status: released 2026-12-23 with #156. A "Send now" that stops the running answer may come later; a queue of several messages and reordering are dropped.
 Overrules: none.
 
 ### D-095 2026-12-23 Whole answers in the main chat, threads for the long ones
@@ -722,5 +722,5 @@ Overrules: nothing.
 
 Decision: in the Mini App an answer with two or more sections shows as cards in the main chat, in separate chats and among the follow-ups of a thread, as a thread shows it, one step smaller. The text before the first section stays a bubble. With one section or none the answer stays the bubble it was. A quote made in a card belongs to the whole answer, and the jump back marks the whole answer. Telegram messages, the answer page and the model's instructions are unchanged.
 Why: owner, 2026-12-23, "Can we have the formatting from threads in normal chat? It's really amazing and I would love to have similar one in normal chats, even if a bit narrower version".
-Status: built, not released.
+Status: released 2026-12-23 with #157.
 Overrules: nothing.

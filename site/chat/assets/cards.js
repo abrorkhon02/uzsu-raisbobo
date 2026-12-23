@@ -421,7 +421,7 @@ export function cardsView({ doc, reduced, say, inPlace, moved, act }) {
     const skipping = rows.some((item) => item.pending === 'skip');
     const press = (cls, key, name, text, disabled) => off(button(cls, key, record.run?.by === name || (name === 'do' && skipping) ? { 'aria-busy': 'true' } : {}, doc.createTextNode(text)), disabled || running || skipping);
     const skipAll = !running && undone === 0 && left;
-    const doIt = () => press('yes do', 'do', 'do', skipAll ? 'Skip all' : `Do ${running ? record.run.label : open || 'all'}`, open === 0 && !skipAll);
+    const doIt = () => press('yes do', 'do', 'do', skipAll ? (rows.every((item) => item.state === 'left') ? 'Skip all' : `Skip ${rows.filter((item) => item.state === 'left').length}`) : `Do ${running ? record.run.label : open || 'all'}`, open === 0 && !skipAll);
     const retry = () => press('yes retry', 'retry', 'retry', 'Try again', false);
     const buttons = running ? record.run.buttons : failed > 0 && undone > 0 ? 'both' : failed > 0 ? 'again' : undone > 0 || left ? 'pick' : 'none';
     const foot = {

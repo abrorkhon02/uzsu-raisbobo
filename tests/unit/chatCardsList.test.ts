@@ -90,6 +90,18 @@ describe('four or more cards of a turn', () => {
     expect(page.calls()).toEqual([{ skip: ['OPS-1', 'OPS-2', 'OPS-3', 'OPS-4'] }]);
   });
 
+  it('skip only the row left out once the others are done', async () => {
+    const { page } = await listOf();
+    await page.press('Leave out: Create OPS-2');
+    await page.press('Do 3');
+    await pass(1000);
+    expect(foot(page)).toEqual(['Skip 1', 'One by one']);
+
+    await page.press('Skip 1');
+
+    expect(page.calls()).toEqual([{ cards: ['OPS-1', 'OPS-3', 'OPS-4'] }, { skip: ['OPS-2'] }]);
+  });
+
   it('take the own-yes cards one by one after Do all, and then close by themselves', async () => {
     const { page } = await listOf(mixed());
 

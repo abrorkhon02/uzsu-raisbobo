@@ -20,7 +20,7 @@ import { announcer, backSteps, pageHold } from './layers.js?v=042c171b2880';
 import { DELETE_FAILED, navigation } from './menu.js?v=9544c0d209c5';
 import { asksElsewhere, byAge, mergeRows, placeUnsent, printed, watchChanges } from './sync.js?v=05c13ad01a39';
 import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=e9b96cde351c';
-import { answeredCards, cardsBusy, cardsView, changeCards, deckSpots, nextDecks, pressable, readCards, seenCards, underChange } from './cards.js?v=83d99f1f6fc5';
+import { answeredCards, cardsBusy, cardsView, changeCards, deckSpots, nextDecks, pressable, readCards, seenCards, underChange } from './cards.js?v=d96ac4fc3645';
 import { nextRun, planOf, QUIET_MS, showsRun, workView } from './work.js?v=b078ccb91aab';
 import { joinWaiting, keepWaiting, keptWaiting, waitingRow } from './waiting.js?v=d443ebb606a5';
 
