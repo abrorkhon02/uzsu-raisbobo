@@ -4,6 +4,7 @@ import { drawnFromChats } from '../pages/pageAccess';
 import type { Store } from '../store/types';
 import type { ToolInput } from '../tools/definitions';
 import type { ToolContext } from '../tools/runner';
+import { restsOn } from './said';
 import { NOTE_MAX_CHARS, noteText, type NoteTextProblem } from './text';
 import { NOTES_MAX, type Note } from './types';
 import { asksToForgetAll } from './words';
@@ -25,6 +26,7 @@ const TURN_FULL = `${MAX_TURN_NOTES} notes were made in this turn, which is the 
 const NOTES_FULL = `There are ${NOTES_MAX} notes, which is the most. Merge this into one of them with replaces, or leave it. ${NOTHING}`;
 const UNKNOWN_ID = `None of your notes has that id. ${NOTHING}`;
 const AMBIGUOUS_ID = `That id fits more than one note. ${NOTHING}`;
+const NOT_SAID = `A note must rest on words the person typed to you themselves, copied exactly in said. ${NOTHING}`;
 const ALL_NOT_ASKED = `They did not ask in their own words to forget everything. Give the ids of the notes they mean, or ask them. ${NOTHING}`;
 
 const TEXT_REFUSALS: Record<NoteTextProblem, string> = {
@@ -79,6 +81,7 @@ export async function changeNotes(store: Store, call: { name: 'remember'; input:
     return { done: { status: 'forgotten', count: forgotten.length } };
   }
   if (changes.filter(({ verb }) => verb !== 'forgot').length >= MAX_TURN_NOTES) return { refused: TURN_FULL };
+  if (!restsOn(call.input.said, [turn.askerText ?? '', ...(turn.typedBefore ?? [])])) return { refused: NOT_SAID };
   const read = noteText(call.input.text);
   if ('problem' in read) return { refused: `Not noted: ${TEXT_REFUSALS[read.problem]}.` };
   const replaced = call.input.replaces === undefined ? undefined : noteOf(notes, call.input.replaces);

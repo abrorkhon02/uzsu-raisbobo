@@ -29,6 +29,7 @@ import { CHECK_FIRST, claimsUnchecked } from './model/unchecked';
 import { maxRequestCostMicroUsd, type SpendLedger } from './model/spend';
 import { containsEmail } from './notion/write';
 import { inOwnPrivateChat, shortNoteId } from './notes/noteTools';
+import { typedBy, typedPart } from './notes/said';
 import { joinOrigins, oneGroup } from './pages/pageAccess';
 import type { AnswerRank, ConversationSummary, MemberRequestOutcome, SpendPool, Store } from './store/types';
 import { canSummariseGroup, collectSummaryMaterial, fitSummary, loadSummaryRoles, redact, resolveSummaryTarget, SUMMARY_ASK_THERE, SUMMARY_ASK_THERE_AFTER, SUMMARY_DENIED, SUMMARY_NOT_ALONE, SUMMARY_OWN_CHAT, SUMMARY_WRONG_DAYS, SUMMARY_UNREACHABLE, summaryNoMessages, summaryRange, summaryRefusal, type SummaryMaterial, type SummaryRange, type TargetResolution } from './summaries/chatSummaries';
@@ -1263,6 +1264,7 @@ export class Assistant {
     const facts = turn.context.turn;
     const people = (lines: readonly ContextLine[]): string[] => lines.filter((line) => !line.bot).map((line) => line.text);
     noteMeetLinks(facts, people(recent));
+    if (facts !== undefined) facts.typedBefore = recent.filter((line) => typedBy(line, key.askerId)).map((line) => typedPart(line.text));
     const [earlier, recalled, otherChats] = await Promise.all([before(), this.autoRecall(key, turn.text, recent), this.otherChats(key)]);
     const { summary, brief, older, gap } = earlier;
     const blocks: string[] = [];
@@ -1345,8 +1347,8 @@ export class Assistant {
     const lines = await this.options.memory.history(windowKey(turn.context), range, question);
     noteMeetLinks(turn.context.turn, lines.filter((line) => !line.bot && line.elsewhere === undefined).map((line) => line.text));
     if (lines.length === 0) return { content: JSON.stringify({ range, answer: 'No stored messages of this chat in that range.' }), isError: false, empty: true };
-    // The answer is drawn from every line, Rais's own included.
-    if (turn.context.turn !== undefined && lines.some((line) => line.bot)) turn.context.turn.othersText = true;
+    // The answer is drawn from every line, Rais's own and forwards included.
+    if (turn.context.turn !== undefined && lines.some((line) => !typedBy(line, turn.userId))) turn.context.turn.othersText = true;
     const answer = await this.brief.ask(transcript(lines), question, { pool: turn.pool, userId: turn.userId });
     if (answer === null) return fail('The chat history could not be read right now. Answer from what you have.');
     return { content: JSON.stringify({ notice: HISTORY_NOTICE, range, answer }), isError: false };

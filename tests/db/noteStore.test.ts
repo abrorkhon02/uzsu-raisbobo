@@ -1,4 +1,5 @@
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
+import { purgeNotesOf } from '../../src/notes/prismaNoteStore';
 import { PrismaStore } from '../../src/store/prismaStore';
 import type { ConversationId } from '../../src/store/types';
 import { testPrisma, truncateAll } from '../helpers/harness';
@@ -86,6 +87,21 @@ describe('the chat a note came from', () => {
     expect((await texts()).sort()).toEqual(['No calls before 10', 'Plans the harbour trip']);
   });
 
+  it('takes along, when it is deleted, what an answer elsewhere shows and offers of its notes', async () => {
+    const trip = await kept('Plans the harbour trip', { conversationId: TRIP });
+    const calls = await kept('No calls before 10', { conversationId: TRIP });
+    const [forgot] = await notes.forget(AMINA, [trip.note], NOW);
+    const { change } = await kept('No calls before 11', { replaces: calls.note });
+    await notes.placeChanges(AMINA, [forgot!.id, change], 5);
+    const updated = { id: change, verb: 'updated', text: 'No calls before 11' };
+    const lines = async () => (await notes.changesOf(AMINA, [5], LATER)).get(5)!.sort((a, b) => a.verb.localeCompare(b.verb));
+    expect(await lines()).toEqual([{ id: forgot!.id, verb: 'forgot', text: 'Plans the harbour trip', undoable: true }, { ...updated, undoable: true }]);
+
+    await store.deleteConversation(AMINA, TRIP, NOW);
+
+    expect(await lines()).toEqual([{ ...updated, undoable: false }]);
+  });
+
   it('takes its notes along when it is purged after a delete', async () => {
     await kept('Plans the harbour trip', { conversationId: TRIP });
     await store.deleteConversation(AMINA, TRIP, NOW);
@@ -94,6 +110,25 @@ describe('the chat a note came from', () => {
 
     expect(await prisma.memoryNote.count()).toBe(0);
     expect(await prisma.memoryChange.count()).toBe(0);
+  });
+
+  it('keeps the text it gave away from an undo that waits while it is purged', async () => {
+    const { note } = await kept('No calls before 10', { conversationId: TRIP });
+    const { change } = await kept('No calls before 11', { replaces: note });
+    await store.deleteConversation(AMINA, TRIP, NOW);
+
+    let undone: ReturnType<typeof notes.undo> | undefined;
+    await prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT 1 FROM "conversations" WHERE "id" = ${TRIP}::uuid FOR UPDATE`;
+      undone = notes.undo(AMINA, change, LATER);
+      await expect.poll(async () => (await prisma.$queryRaw<unknown[]>`SELECT 1 FROM pg_stat_activity WHERE "datname" = current_database() AND "wait_event_type" = 'Lock'`).length, { timeout: 4000 }).toBe(1);
+      await purgeNotesOf(tx, [TRIP], [TRIP]);
+      await tx.chatMessage.deleteMany({ where: { conversationId: TRIP } });
+      await tx.conversation.delete({ where: { id: TRIP } });
+    });
+
+    expect(await undone).toEqual({ state: 'gone' });
+    expect(await texts()).toEqual(['No calls before 11']);
   });
 
   it('leaves its notes, without a source, when it is purged for its age', async () => {
@@ -119,6 +154,20 @@ describe('the limit of 50 notes', () => {
     expect(await prisma.memoryNote.count()).toBe(50);
   });
 
+  it('counts the notes hidden with a deleted chat, for a new note and for an undo', async () => {
+    await kept('Plans the harbour trip', { conversationId: TRIP });
+    await fill(49);
+    await store.deleteConversation(AMINA, TRIP, NOW);
+    expect(await remember('One more')).toEqual({ state: 'full' });
+
+    const last = (await notes.list(AMINA)).notes.find((note) => note.text === 'Note 49')!;
+    const [forgot] = await notes.forget(AMINA, [last.id], NOW);
+    await kept('In its place');
+
+    expect(await notes.undo(AMINA, forgot!.id, LATER)).toEqual({ state: 'full' });
+    expect(await prisma.memoryNote.count()).toBe(50);
+  });
+
   it('holds when two notes arrive at the same time', async () => {
     await fill(49);
 
@@ -137,6 +186,45 @@ it('an undo of several forgotten notes brings back none when not all of them fit
 
   expect(await notes.undoForgotten(AMINA, forgot.map(({ id }) => id), LATER)).toEqual({ state: 'full' });
   expect(await prisma.memoryNote.count()).toBe(49);
+});
+
+describe('a forgotten note', () => {
+  const JUST_BEFORE = new Date('2026-12-15T12:09:59.999Z');
+  const TEN_MINUTES = new Date('2026-12-15T12:10:00.000Z');
+
+  it.each([
+    ['comes back one millisecond before ten minutes', JUST_BEFORE, 'undone', ['No calls before 10']],
+    ['stays away from ten minutes on', TEN_MINUTES, 'gone', []],
+  ])('%s', async (_what, at, state, left) => {
+    const { note } = await kept('No calls before 10');
+    await notes.forget(AMINA, [note], NOW);
+
+    expect(await notes.restore(AMINA, note, at)).toMatchObject({ state });
+    expect(await texts()).toEqual(left);
+  });
+
+  it('loses its text to the sweep once it can not come back', async () => {
+    const { note } = await kept('No calls before 10');
+    await notes.forget(AMINA, [note], NOW);
+    const held = async () => (await prisma.memoryChange.findMany({ where: { verb: 'forgot' } })).map(({ text, previous }) => [text, (previous as { text: string } | null)?.text]);
+
+    await notes.sweep(JUST_BEFORE);
+    expect(await held()).toEqual([['No calls before 10', 'No calls before 10']]);
+
+    await notes.sweep(TEN_MINUTES);
+    expect(await held()).toEqual([[null, undefined]]);
+  });
+});
+
+it('"Delete all" takes the notes hidden with a deleted chat too', async () => {
+  await kept('Plans the harbour trip', { conversationId: TRIP });
+  await kept('No calls before 10');
+  await store.deleteConversation(AMINA, TRIP, NOW);
+
+  expect(await notes.clear(AMINA)).toBe(2);
+
+  expect(await prisma.memoryNote.count()).toBe(0);
+  expect(await prisma.memoryChange.count()).toBe(0);
 });
 
 it('no note is made while the person has the notes switched off', async () => {

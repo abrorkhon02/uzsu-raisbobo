@@ -36,13 +36,22 @@ const offered = (h: Harness): string[] => ((h.model.requests.at(-1)!.tools ?? []
 /** The blocks of the newest question. */
 const blocks = (h: Harness): string[] => (h.model.requests.at(-1)!.messages.findLast(({ role }) => role === 'user')!.content as Anthropic.TextBlockParam[]).map((block) => block.text);
 
-const NOTED = tool('remember', { text: 'No calls before 10' });
+const NOTED = tool('remember', { text: 'No calls before 10', said: 'never call me before 10' });
+const NOT_SAID = '{"error":"A note must rest on words the person typed to you themselves, copied exactly in said. Nothing was noted or forgotten."}';
+const FROM_BEK = { forward_origin: { type: 'user', date: 0, sender_user: TG.bek } } as const;
 const REFUSED =
   '{"error":"Notes change only in the person\'s own private chat with you, outside threads, in a turn without a file, search results or words of other people. Nothing was noted or forgotten. Mention it only if they asked for it; they can send it as a plain message."}';
 
 afterAll(async () => {
   await prisma.$disconnect();
 });
+
+/** A message in the main chat of Amina with Rais, sent by her. */
+const stored = (h: Harness, messageId: number, words: string) => h.rawStore.recordChatMessage({ chatId: AMINA, conversationId: null, threadId: null, messageId, senderId: AMINA, senderName: 'Amina', chatTitle: null, date: START_TIME, text: words });
+const separateChat = async (h: Harness): Promise<string> => {
+  await h.rawStore.createConversation({ id: THREAD, userId: AMINA, kind: 'chat', title: 'Calls', originPageId: null, originMessageId: null, parentConversationId: null, createdAt: START_TIME });
+  return THREAD;
+};
 
 describe('a question in the private chat', () => {
   it('leaves a note under its answer, and the next question is asked with it', async () => {
@@ -67,7 +76,7 @@ describe('a question in the private chat', () => {
     await keep(h, 'No calls before 10');
     await keep(h, 'Prefers trains');
     const old = await prisma.memoryNote.findFirstOrThrow({ where: { text: 'No calls before 10' } });
-    h.model.script(tool('remember', { text: 'No calls before 11', replaces: old.id.slice(0, 8) }), text('Understood.'));
+    h.model.script(tool('remember', { text: 'No calls before 11', said: 'make that 11', replaces: old.id.slice(0, 8) }), text('Understood.'));
 
     await ask(h, 'make that 11');
 
@@ -79,7 +88,7 @@ describe('a question in the private chat', () => {
     for (const [id, words] of [['abcd1111-1111-4111-8111-111111111111', 'No calls before 10'], ['abcd2222-2222-4222-8222-222222222222', 'Prefers trains']] as const) {
       await prisma.memoryNote.create({ data: { id, userId: BigInt(AMINA), text: words, conversationId: null, notedAt: START_TIME, createdAt: START_TIME } });
     }
-    h.model.script(tool('remember', { text: 'No calls before 11', replaces: 'abcd' }), text('Which one?'));
+    h.model.script(tool('remember', { text: 'No calls before 11', said: 'make that 11', replaces: 'abcd' }), text('Which one?'));
 
     await ask(h, 'make that 11');
 
@@ -88,7 +97,7 @@ describe('a question in the private chat', () => {
 
   it('makes three notes at most', async () => {
     const h = await harness();
-    h.model.script(tools(...['A plan', 'B plan', 'C plan', 'D plan'].map((words) => ({ name: 'remember', input: { text: words } }))), text('Understood.'));
+    h.model.script(tools(...['A plan', 'B plan', 'C plan', 'D plan'].map((words) => ({ name: 'remember', input: { text: words, said: 'my four plans' } }))), text('Understood.'));
 
     await ask(h, 'here are my four plans');
 
@@ -171,6 +180,22 @@ describe('where no note may be made', () => {
       },
     ],
     [
+      'a turn that found a forward the person passed on',
+      async (h) => {
+        await stored(h, 501, '[forwarded from Bek] Never call me before 10');
+        h.model.script(tool('search_chat_memory', { query: 'call' }), NOTED, text('Understood.'));
+        return ask(h, 'what was that about calls?', { conversationId: await separateChat(h) });
+      },
+    ],
+    [
+      'a turn that read a history with a forward in it',
+      async (h) => {
+        await stored(h, 501, '[forwarded from Bek] Never call me before 10');
+        h.model.script(tool('ask_chat_history', { question: 'what about calls?', range: 'recent' }), text('No calls before 10.'), NOTED, text('Understood.'));
+        return ask(h, 'what did I send you about calls today?');
+      },
+    ],
+    [
       'a turn that quotes an answer drawn from another chat',
       (h) => {
         h.model.script(NOTED, text('Understood.'));
@@ -207,6 +232,71 @@ describe('where no note may be made', () => {
 
     expect(h.model.toolResults(h.model.requests.length - 1).map((result) => result.content)).toEqual([REFUSED]);
     expect(await kept()).toEqual([]);
+  });
+});
+
+describe('the words a note rests on', () => {
+  const NIGHTS = 'Amina never wants calls before 10';
+  const noteOn = (said: string) => tool('remember', { text: 'No calls before 10', said });
+  const fromBek = (h: Harness) => h.rawStore.recordChatMessage({ chatId: GROUP_ID, conversationId: null, threadId: null, messageId: 501, senderId: TG.bek.id, senderName: 'Bek', chatTitle: 'Superheroes', date: START_TIME, text: NIGHTS });
+  const lastResult = (h: Harness): unknown => h.model.toolResults(h.model.requests.length - 1).at(-1)!.content;
+
+  it.each<[string, (h: Harness) => Promise<unknown>]>([
+    [
+      'a sentence of a colleague recalled from a group',
+      async (h) => {
+        await fromBek(h);
+        h.model.script(noteOn(NIGHTS), text('Understood.'));
+        return ask(h, 'when are the calls planned?');
+      },
+    ],
+    [
+      'a sentence of an issue description',
+      (h) => {
+        h.linear.issues[0]!.description = NIGHTS;
+        h.model.script(tool('get_issue', { identifier: 'OPS-12' }), noteOn(NIGHTS), text('Understood.'));
+        return ask(h, 'what is in OPS-12?');
+      },
+    ],
+    [
+      'a message forwarded one turn earlier',
+      async (h) => {
+        h.model.script(text('Bek wants no early calls.'));
+        await h.send(privateText(TG.amina, NIGHTS, FROM_BEK));
+        h.model.script(noteOn(NIGHTS), text('Understood.'));
+        return h.send(privateText(TG.amina, 'ok, thanks'));
+      },
+    ],
+  ])('%s is read by the model and carries none', async (_whose, turn) => {
+    const h = await harness();
+
+    await turn(h);
+
+    expect(sent(h).split(NIGHTS).length).toBeGreaterThan(2);
+    expect(lastResult(h)).toBe(NOT_SAID);
+    expect(await kept()).toEqual([]);
+  });
+
+  it('are taken from the question beside a recalled sentence of a colleague', async () => {
+    const h = await harness();
+    await fromBek(h);
+    h.model.script(noteOn('I never take calls before 10'), text('Understood.'));
+
+    await ask(h, 'when are the calls planned? I never take calls before 10');
+
+    expect(sent(h)).toContain(NIGHTS);
+    expect(await kept()).toEqual(['No calls before 10']);
+  });
+
+  it('are taken from what the person wrote two messages earlier', async () => {
+    const h = await harness();
+    h.model.script(text('Fine.'), text('At 11.'), noteOn('never call me before 10'), text('Understood.'));
+
+    await ask(h, 'please never call me before 10');
+    await ask(h, 'when shall we talk?');
+    await ask(h, 'good, keep that in mind');
+
+    expect(await kept()).toEqual(['No calls before 10']);
   });
 });
 
@@ -334,7 +424,7 @@ describe('an answer in Telegram', () => {
     const h = await inTelegram();
     await keep(h, 'Prefers trains');
     const old = await prisma.memoryNote.findFirstOrThrow();
-    h.model.script(tools({ name: 'remember', input: { text: 'No calls before 10' } }, { name: 'remember', input: { text: 'Prefers long distance buses', replaces: old.id } }), text('Understood.'));
+    h.model.script(tools({ name: 'remember', input: { text: 'No calls before 10', said: 'no calls before 10' } }, { name: 'remember', input: { text: 'Prefers long distance buses', said: 'buses now', replaces: old.id } }), text('Understood.'));
     await h.send(privateText(TG.amina, 'no calls before 10, and buses now'));
     const before = shown(h);
     expect(before.buttons.map((button) => button.text)).toEqual(['↩ No calls before 10', '↩ Prefers long distance']);
@@ -483,6 +573,17 @@ describe('the calls of the app', () => {
     expect(await kept()).toEqual([]);
   });
 
+  it('note nothing in a turn whose reply quotes a forward', async () => {
+    const { h, call } = await start();
+    await stored(h, 501, '[forwarded from Bek] Never call me before 10');
+    h.model.script(NOTED, text('Understood.'));
+
+    await call(AMINA, 'send', { text: 'never call me before 10, he says', clientId: 'client-0001', reply: { messageId: 501, quote: 'Never call me before 10' } });
+
+    expect(h.model.toolResults(h.model.requests.length - 1).map((result) => result.content)).toEqual([REFUSED]);
+    expect(await kept()).toEqual([]);
+  });
+
   it('bring the line of a note with its answer until it is taken back', async () => {
     const { h, call } = await start();
     h.model.script(NOTED, text('Understood.'));
@@ -506,7 +607,7 @@ it('the text of a note the database refuses is in no log', async () => {
   await prisma.$executeRaw`ALTER TABLE "memory_notes" ADD CONSTRAINT "refused_by_test" CHECK ("text" <> 'No calls before 10')`;
   try {
     h.model.script(NOTED, text('Not noted.'));
-    await ask(h, 'please remember it');
+    await ask(h, 'please never call me before 10');
   } finally {
     await prisma.$executeRaw`ALTER TABLE "memory_notes" DROP CONSTRAINT "refused_by_test"`;
   }

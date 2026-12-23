@@ -2,6 +2,8 @@ import { hasCredentialSignal } from '../github/code';
 
 /** The most characters of one note, counted as Postgres counts them. */
 export const NOTE_MAX_CHARS = 160;
+/** The most characters of the person's own words a note rests on. */
+export const SAID_MAX_CHARS = 300;
 
 /** The rule a text breaks, as the page and the model hear it; the text itself is in no refusal. */
 export type NoteTextProblem = 'empty' | 'long' | 'link' | 'email' | 'phone' | 'secret';

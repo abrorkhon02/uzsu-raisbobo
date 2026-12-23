@@ -29,6 +29,7 @@ import { conversationCalls, conversationName, type ConversationAction } from './
 import { Conversations, isMessageId, parseConversation, type NewConversationTarget, type OpenConversation } from './conversations';
 import { mentionCalls, type MentionAction } from './mentionCalls';
 import { uploadCall, WaitingFiles, type HeldFiles, type UploadInput, type UploadOutcome } from './files';
+import { typedBy } from '../notes/said';
 import { noteLines, type ShownNoteLine } from '../notes/shown';
 import type { NoteTextProblem } from '../notes/text';
 import type { ShownNoteChange } from '../notes/types';
@@ -138,6 +139,8 @@ interface Turn {
   quoted: QuotedAnswer | undefined;
   reply: ChatReplyRef | undefined;
   change: string | undefined;
+  /** What the reply quotes is a stored message with somebody else's words, such as a forward. */
+  othersText: boolean;
   /** The reply as the turn takes it: without its quote when the quote may not be kept. */
   carried: ChatReplyRef | undefined;
   picks: readonly MentionPick[];
@@ -168,7 +171,7 @@ function parseReply(value: unknown): ChatReplyRef | undefined | null {
 }
 
 /** What a send replies to: a message by its id, or with a quote alone the answer its thread follows. */
-type Named = { reply?: ChatReplyRef; quoted?: QuotedAnswer; summary?: { id: string } & PageOrigin };
+type Named = { reply?: ChatReplyRef; quoted?: QuotedAnswer; othersText?: true; summary?: { id: string } & PageOrigin };
 
 /** A place in the history a request names, undefined when it names none; null when it is malformed. */
 function parseCursor(value: unknown): ChatRowCursor | undefined | null {
@@ -336,7 +339,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     // A row that names no chat is open to its reader whatever became of its page, whose text `pagedRowParts` judges.
     if (typeof judged === 'string' && drawnFromChats(messageOrigins(row))) return { reply: withoutQuote(reply) };
     const quoted = typeof judged === 'object' ? { quoted: judged } : {};
-    if (row.answerPageId === undefined) return { reply, ...quoted };
+    if (row.answerPageId === undefined) return { reply, ...quoted, ...(row.bot === true || typedBy(row, userId) ? {} : { othersText: true as const }) };
     const parts = page === null ? undefined : await pagedRowParts(answer, userId, [{ messageId: reply.messageId, bot: true, pageId: page.id, text: row.text }], now, decision);
     const text = parts?.whole.get(reply.messageId);
     const inPart = page !== null && conversationId === null && (text === undefined || isLong(text));
@@ -344,10 +347,10 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     return page?.kind === 'summary' ? { reply: kept, summary: page } : { reply: kept, ...quoted };
   };
 
-  const runSend = ({ key, userId, clientId, text, claim, held, conversationId, start, thread, pageId, followed, followUp, quoted, reply, change, carried, picks, voice }: Turn): Promise<SentTurn> => {
+  const runSend = ({ key, userId, clientId, text, claim, held, conversationId, start, thread, pageId, followed, followUp, quoted, othersText, reply, change, carried, picks, voice }: Turn): Promise<SentTurn> => {
     // The work of the turn leaves the board when it ends, so the steps are taken from its own status for the response.
     const live = answer.work.open(userId, conversationId);
-    const sent = answerTurn(answer, { live, userId, conversationId, ...(start === undefined ? {} : { start }), ...(thread ? { thread: true as const } : {}), senderName: '', text, claim, files: held.files, picks, onRow: (messageId) => cameFrom(userId, clientId, messageId), ...(voice ? { voice: true as const } : {}), ...(followUp === undefined ? {} : { followUp }), ...(carried === undefined ? {} : { reply: carried }), ...(quoted === undefined ? {} : { quoted }), ...(change === undefined ? {} : { change }) }).then((result): SentTurn => {
+    const sent = answerTurn(answer, { live, userId, conversationId, ...(start === undefined ? {} : { start }), ...(thread ? { thread: true as const } : {}), senderName: '', text, claim, files: held.files, picks, onRow: (messageId) => cameFrom(userId, clientId, messageId), ...(voice ? { voice: true as const } : {}), ...(followUp === undefined ? {} : { followUp }), ...(carried === undefined ? {} : { reply: carried }), ...(quoted === undefined ? {} : { quoted }), ...(othersText ? { othersText: true as const } : {}), ...(change === undefined ? {} : { change }) }).then((result): SentTurn => {
       const steps = live.steps();
       return steps === undefined ? result : { ...result, steps };
     });
@@ -491,7 +494,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     const start = asked.replayed !== undefined ? asked.start : 'start' in target ? { ...target.start, title: target.title ?? conversationTitle(asked.text) } : undefined;
     let result: SentTurn;
     try {
-      result = await (asked.replayed ?? runSend({ key, userId, clientId, text: asked.text, claim: asked.claim, held: asked.held, conversationId, start, thread: origin !== undefined, pageId: followedPage, followed, followUp, quoted, reply, change, carried, picks, voice }));
+      result = await (asked.replayed ?? runSend({ key, userId, clientId, text: asked.text, claim: asked.claim, held: asked.held, conversationId, start, thread: origin !== undefined, pageId: followedPage, followed, followUp, quoted, othersText: named?.othersText === true && carried?.quote !== undefined, reply, change, carried, picks, voice }));
     } catch (error) {
       // A caller who lost access gets the refusal, not the server error of the turn that failed on the way.
       if ((await answer.access.tier(userId, { fresh: true })).kind === 'none') return { kind: 'refused' };

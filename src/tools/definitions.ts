@@ -1,5 +1,5 @@
 import type Anthropic from '@anthropic-ai/sdk';
-import { NOTE_MAX_CHARS } from '../notes/text';
+import { NOTE_MAX_CHARS, SAID_MAX_CHARS } from '../notes/text';
 import { z } from 'zod';
 import { isIsoDate } from '../clock';
 import { MEMORY_DAYS, WINDOW_DAYS } from '../memory/constants';
@@ -519,6 +519,7 @@ export const inputSchemas = {
   cancel_meeting: z.object({ meeting: meetingRef() }),
   remember: z.object({
     text: z.string({ error: 'text must be a string' }).max(1000, 'text is too long'),
+    said: z.string({ error: 'said must be a string' }).max(SAID_MAX_CHARS, `said has at most ${SAID_MAX_CHARS} characters`),
     replaces: z.string({ error: 'replaces must be a string' }).trim().min(4, 'replaces must be the id of a note').max(36).optional(),
   }),
   forget_notes: z
@@ -1421,9 +1422,10 @@ export const NOTE_TOOLS: Anthropic.Tool[] = [
       type: 'object',
       properties: {
         text: { type: 'string', maxLength: NOTE_MAX_CHARS, description: 'One plain line without the person\'s name, such as "No calls before 10".' },
+        said: { type: 'string', maxLength: SAID_MAX_CHARS, description: "The person's own words this rests on, copied exactly from a message they typed to you: two words or more, or the whole message when it is one word." },
         replaces: { type: 'string', description: 'The id of the note this one takes the place of.' },
       },
-      required: ['text'],
+      required: ['text', 'said'],
     },
   },
   {

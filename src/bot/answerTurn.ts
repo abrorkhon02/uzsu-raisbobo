@@ -189,6 +189,8 @@ export interface AnswerTurnInput {
   change?: string;
   /** What the answer that `reply` quotes is bound to, already checked by the caller; absent when it was drawn from no other chat. */
   quoted?: QuotedAnswer;
+  /** What `reply` quotes is a message of the person that holds somebody else's words, such as a forward. */
+  othersText?: true;
   /** What the question names with "@", as the page sent it: read again by the rank of this turn. */
   picks?: readonly MentionPick[];
   /** Told the id of the question's row, of the row on what was changed, if any, and of the answer's row, each before that row is stored. */
@@ -479,6 +481,7 @@ async function runTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: Path,
     pings: newTurnPings(),
     askerText: text,
     ...(input.thread === true ? { thread: true as const } : {}),
+    ...(input.othersText === true ? { othersText: true as const } : {}),
     ...(changes === undefined ? {} : { changes }),
     ...(input.quoted === undefined && changes === undefined ? {} : { quoted: joinOrigins(input.quoted, changes?.origins) }),
     // A follow-up carries the page's question and Markdown as quoted context; the runner allows only the follow-up reads.

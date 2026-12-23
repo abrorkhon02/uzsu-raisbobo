@@ -227,7 +227,7 @@ export interface TurnFacts {
   thread?: true;
   /**
    * Set once words the asker did not write are in the turn that nothing else here marks: a mail, a message of somebody
-   * else (Rais's answers included) found in the chat memory, a forward the message replies to.
+   * else (Rais's answers and passed-on forwards included) found in the chat memory, a forward the message replies to.
    */
   othersText?: true;
   /** What the turn did to Rais's notes about the asker, in order. */
@@ -253,6 +253,8 @@ export interface TurnFacts {
    * replied-to message, forwards, files or tool results.
    */
   askerText?: string;
+  /** What the asker typed in the earlier messages of this conversation that the model was given word for word in this turn. */
+  typedBefore?: readonly string[];
   /**
    * The Meet links written in the messages of people the turn holds: the asker's own, the one replied to and those of
    * this chat in the context. The only links create_meeting accepts, besides the ones in `askerText`.

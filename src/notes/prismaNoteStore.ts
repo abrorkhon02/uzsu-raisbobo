@@ -15,6 +15,7 @@ interface Previous {
 }
 
 const previousOf = (note: MemoryNote): Prisma.InputJsonObject => ({ text: note.text, conversationId: note.conversationId, at: note.notedAt.toISOString() });
+const previousIn = (change: MemoryChange | null): Previous | null => (change?.previous ?? null) as unknown as Previous | null;
 const shown = ({ id, verb, text }: MemoryChange): NoteChange => ({ id, verb: verb as NoteVerb, text: text ?? '' });
 
 /** Rolls back an undo of several notes that do not all fit. */
@@ -50,7 +51,7 @@ export class PrismaNoteStore implements NoteStore {
         await settle(tx, old.id);
         return { state: 'done', change: await note(tx, { userId, noteId: old.id, verb: 'updated', text, previous: previousOf(old), version, now }) };
       }
-      if (notes.length >= NOTES_MAX) return { state: 'full' };
+      if (await isFull(tx, userId)) return { state: 'full' };
       const created = await tx.memoryNote.create({ data: { id: randomUUID(), userId: BigInt(userId), text, conversationId, notedAt: now, createdAt: now } });
       return { state: 'done', change: await note(tx, { userId, noteId: created.id, verb: 'remembered', text, version: created.version, now }) };
     });
@@ -81,16 +82,16 @@ export class PrismaNoteStore implements NoteStore {
   }
 
   undo(userId: number, change: string, now: Date): Promise<UndoResult> {
-    return this.locked(userId, async (tx) => takeBack(tx, userId, await tx.memoryChange.findFirst({ where: { id: change, userId: BigInt(userId) } }), now));
+    return this.locked(userId, async (tx) => takeBack(tx, userId, change, now));
   }
 
   async undoForgotten(userId: number, changes: readonly string[], now: Date): Promise<{ state: 'undone'; count: number } | { state: 'gone' | 'full' }> {
     try {
       const count = await this.locked(userId, async (tx) => {
-        const rows = await tx.memoryChange.findMany({ where: { id: { in: [...changes] }, userId: BigInt(userId), verb: 'forgot' }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] });
+        const rows = await tx.memoryChange.findMany({ where: { id: { in: [...changes] }, userId: BigInt(userId), verb: 'forgot' }, select: { id: true }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] });
         let back = 0;
-        for (const row of rows) {
-          const { state } = await takeBack(tx, userId, row, now);
+        for (const { id } of rows) {
+          const { state } = await takeBack(tx, userId, id, now);
           if (state === 'full') throw new NotesFull();
           if (state === 'undone') back += 1;
         }
@@ -104,7 +105,10 @@ export class PrismaNoteStore implements NoteStore {
   }
 
   restore(userId: number, id: string, now: Date): Promise<UndoResult> {
-    return this.locked(userId, async (tx) => takeBack(tx, userId, await tx.memoryChange.findFirst({ where: { noteId: id, userId: BigInt(userId), verb: 'forgot', undoneAt: null }, orderBy: { version: 'desc' } }), now));
+    return this.locked(userId, async (tx) => {
+      const forgot = await tx.memoryChange.findFirst({ where: { noteId: id, userId: BigInt(userId), verb: 'forgot', undoneAt: null }, orderBy: { version: 'desc' }, select: { id: true } });
+      return forgot === null ? { state: 'gone' } : takeBack(tx, userId, forgot.id, now);
+    });
   }
 
   clear(userId: number): Promise<number> {
@@ -127,11 +131,14 @@ export class PrismaNoteStore implements NoteStore {
     const found = new Map<number, ShownNoteChange[]>();
     if (rows.length === 0) return found;
     const notes = new Map((await visible(this.prisma, userId)).map((row) => [row.id, row]));
+    const away = await deletedAmong(this.prisma, rows.map((row) => previousIn(row)?.conversationId ?? null));
     for (const row of rows) {
       const current = notes.get(row.noteId);
+      // What came from a deleted chat stays away with it, as in `takeBack`.
+      const sourceAway = away.has(previousIn(row)?.conversationId ?? null);
       // The line of a note whose chat is deleted is hidden with it.
       if (row.verb !== 'forgot' && current === undefined) continue;
-      const undoable = row.verb === 'forgot' ? current === undefined && inTime(row, now) : current?.version === row.version && (row.verb === 'remembered' || row.previous !== null);
+      const undoable = row.verb === 'forgot' ? !sourceAway && current === undefined && inTime(row, now) : current?.version === row.version && (row.verb === 'remembered' || (row.previous !== null && !sourceAway));
       if (row.verb === 'forgot' && !undoable) continue;
       found.set(row.messageId!, [...(found.get(row.messageId!) ?? []), { ...shown(row), undoable }]);
     }
@@ -177,10 +184,18 @@ async function isEnabled(db: Tx, userId: number): Promise<boolean> {
 /** The person's notes, newest first, without those whose conversation is deleted. */
 async function visible(db: Tx, userId: number): Promise<MemoryNote[]> {
   const notes = await db.memoryNote.findMany({ where: { userId: BigInt(userId) }, orderBy: [{ notedAt: 'desc' }, { createdAt: 'desc' }, { id: 'asc' }] });
-  const gone = await db.conversation.findMany({ where: { id: { in: notes.flatMap((row) => row.conversationId ?? []) }, deletedAt: { not: null } }, select: { id: true } });
-  const hidden = new Set(gone.map((row) => row.id));
-  return notes.filter((row) => row.conversationId === null || !hidden.has(row.conversationId));
+  const hidden = await deletedAmong(db, notes.map((row) => row.conversationId));
+  return notes.filter((row) => !hidden.has(row.conversationId));
 }
+
+/** Which of these conversations are deleted; the main chat never is. */
+async function deletedAmong(db: Tx, conversations: readonly ConversationId[]): Promise<ReadonlySet<ConversationId>> {
+  const rows = await db.conversation.findMany({ where: { id: { in: conversations.flatMap((id) => id ?? []) }, deletedAt: { not: null } }, select: { id: true } });
+  return new Set(rows.map((row) => row.id));
+}
+
+/** Whether the person has all the notes they may have. Hidden ones count, so a deleted chat can always bring its notes back. */
+const isFull = async (tx: Tx, userId: number): Promise<boolean> => (await tx.memoryNote.count({ where: { userId: BigInt(userId) } })) >= NOTES_MAX;
 
 function toNote({ id, text, version, notedAt, conversationId }: MemoryNote, titles: ReadonlyMap<string, string>): Note {
   const title = conversationId === null ? null : titles.get(conversationId);
@@ -204,12 +219,19 @@ async function remove(tx: Tx, noteId: string): Promise<void> {
 
 const inTime = (change: MemoryChange, now: Date): boolean => change.createdAt.getTime() > now.getTime() - UNDO_MS;
 
-async function takeBack(tx: Tx, userId: number, change: MemoryChange | null, now: Date): Promise<UndoResult> {
+async function takeBack(tx: Tx, userId: number, id: string, now: Date): Promise<UndoResult> {
+  const read = () => tx.memoryChange.findFirst({ where: { id, userId: BigInt(userId) } });
+  // Held as in `remember`: what came from a deleted chat stays away with it. Everything else is read behind this lock, since a purge of the chat may have cleared it meanwhile.
+  const source = previousIn(await read())?.conversationId ?? null;
+  if (source !== null) {
+    const chat = await tx.$queryRaw<{ deleted: boolean }[]>`SELECT "deleted_at" IS NOT NULL AS "deleted" FROM "conversations" WHERE "id" = ${source}::uuid FOR SHARE`;
+    if (chat[0]?.deleted === true) return { state: 'gone' };
+  }
+  const change = await read();
   if (change === null || change.undoneAt !== null || change.text === null) return { state: 'gone' };
   const { noteId } = change;
   const verb = change.verb as NoteVerb;
-  const notes = await visible(tx, userId);
-  const current = notes.find((row) => row.id === noteId);
+  const current = (await visible(tx, userId)).find((row) => row.id === noteId);
   const done = async (text: string): Promise<UndoResult> => {
     await tx.memoryChange.update({ where: { id: change.id }, data: { undoneAt: now, text: null, previous: Prisma.DbNull } });
     return { state: 'undone', verb, text, noteId };
@@ -219,13 +241,8 @@ async function takeBack(tx: Tx, userId: number, change: MemoryChange | null, now
     await remove(tx, noteId);
     return done(change.text);
   }
-  const before = change.previous as unknown as Previous | null;
+  const before = previousIn(change);
   if (before === null) return { state: 'gone' };
-  // Held as in `remember`: what came from a deleted chat stays away with it.
-  if (before.conversationId !== null) {
-    const chat = await tx.$queryRaw<{ deleted: boolean }[]>`SELECT "deleted_at" IS NOT NULL AS "deleted" FROM "conversations" WHERE "id" = ${before.conversationId}::uuid FOR SHARE`;
-    if (chat[0]?.deleted === true) return { state: 'gone' };
-  }
   const back = { text: before.text, conversationId: before.conversationId, notedAt: new Date(before.at), version: change.version + 1 };
   if (verb === 'updated') {
     if (current?.version !== change.version) return { state: 'gone' };
@@ -233,7 +250,7 @@ async function takeBack(tx: Tx, userId: number, change: MemoryChange | null, now
     return done(before.text);
   }
   if (!inTime(change, now) || (await tx.memoryNote.count({ where: { id: noteId } })) > 0) return { state: 'gone' };
-  if (notes.length >= NOTES_MAX) return { state: 'full' };
+  if (await isFull(tx, userId)) return { state: 'full' };
   await tx.memoryNote.create({ data: { id: noteId, userId: BigInt(userId), ...back, createdAt: back.notedAt } });
   return done(before.text);
 }
