@@ -666,5 +666,5 @@ Overrules: the exec ceiling of USD 70.
 
 Decision: a request carries a few tools and `load_tools`; the other tools wait in named groups and come with their rules when a question needs them. Words of a question that plainly name a group, and a card that waits, load the group before the first model call.
 Why: owner, 2026-12-23, on the 30,551 tokens of instructions sent with every call: "gotta do smth here even my opus claude code agents dont use that much for instructions".
-Status: built, not released.
+Status: built, not released. Forty questions on the real model called the expected tool in 40 of 40 cases, with 42% fewer tokens sent. The idea offer stays in every request: inside a group the model never loaded it.
 Overrules: none.
