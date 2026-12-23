@@ -803,7 +803,7 @@ the answers it sent are stored, so the next turn's window holds them.
    The request of a member or officer names no asker, so their own lines in the recent messages, the brief's
    input and the recalled messages carry "(the person asking)" after the sender. Every tier's prompt says that
    what someone else wrote about themselves is not true of the person asking.
-2. Older part: the 100 messages before the recent ones (in a private conversation, before the start of its history) within the last 30 days,
+2. Older part: the 100 messages before the recent ones (in a private conversation, those before its history that the running summary below does not reach) within the last 30 days,
    capped at 100,000 characters, never sent word for word. A Haiku call
    (`claude-haiku-5-5`, effort low, at most 3,000 output tokens, 1,000 for the
    member pool, 8 second timeout) writes a context brief for the message being
@@ -838,6 +838,30 @@ it. The opening line and every block of the person end with a line break, so tha
   conversation without a start begins 30 days back. The row goes with its conversation. That of the main chat goes with the daily purge, once it is
   older than 180 days or no message of the main chat is left. When the start cannot be read, the turn has no history and sends the
   newest 100 messages as one block instead.
+- What left it is kept as a running summary (`conversation_memory`, `src/memory/conversationSummary.ts`), which stands ahead of the
+  opening line, labelled as an incomplete earlier part and data without force, and so in the cached part. It is written
+  when it does not reach the start of the history, from the summary so far and the messages after it, by `claude-haiku-5-5`
+  asked for at most 350 words, one fact a line, the newest and the decided ones first, with at most 1,500 output tokens and
+  160,000 characters or 1,000 rows a step, more than one ordinary move leaves out. A text cut off at the token limit is used up to its last
+  whole line, or to its last whole sentence when it has no line break.
+- The question waits at most 8 seconds for the step and the brief together, beside the other lookups. The brief, of the messages the
+  stored summary leaves out, starts when the step has taken 4.5 seconds, or at once when it failed before that or ended short of the start.
+  Whichever is ready first ends the wait: a finished summary that reaches the start goes out without the brief, and a brief that is ready
+  before the step goes out with the summary stored so far, if there is one. The step then goes on, up to 25 seconds, and is stored
+  for the next question. With neither, one line tells the model that earlier messages are not shown. The summary that goes out is
+  always the stored one as this reader may have it, read again after the step and after the brief, so one forgotten meanwhile does not
+  go out; the same line then tells of messages the brief does not cover. A brief nobody waits for any more is not sent.
+- A step whose call was sent and failed, was refused, came back empty or was cut off before its first whole line or sentence is not tried again for this
+  conversation for 10 minutes, held in the process; the brief stands in. One the budget check kept from being sent is tried with the next question. Both calls pass the budget check and are recorded as usage, a
+  brief nobody waited for included, and neither is made for a person at the hourly limit.
+- One call writes the summary of a conversation at a time: it holds a claim, which ends by itself after 60 seconds. A thread has none, nor has a group.
+- The summary carries the highest rank of its rows and the rank of the reader it was written for. A reader below the first does not get
+  it, and for one above the second it would be missing rows: for both it is thrown away and made again from the rows they may
+  read, by the read the history uses. An answer bound to a group, by its row or its page, or whose page is gone, never goes in;
+  of a summary page only its title line does.
+- A trigger on `chat_messages` clears the summary, in the same transaction, when a message before the start of the history is
+  deleted or its text changes, whatever does it, the 180-day purge included, and ends a claim that is open. The next question makes it
+  again from what is stored. `conversation_summary` is logged with a row count and the outcome only.
 - It carries a 1 hour cache mark at its end and one on the block before the person's last run of messages, where it ended a
   question ago, because the API finds an earlier entry only within 20 blocks of a mark and reminders, briefs or the person's own
   messages can put more than that between two questions. With the system mark and the 5 minute mark on the tail these are 4, the
