@@ -1,7 +1,7 @@
 // The requests that wait for the person's own yes: what the page keeps of the cards a check or a read brings, what it
 // pressed itself, and the card that shows them, one at a time or, from four on, as one list. The first part is pure;
 // `cardsView` builds and patches the nodes, every word of them set as text.
-import { kit, rehome } from './draw.js?v=3cf2a90c35ba';
+import { kit, rehome } from './draw.js?v=0fc7ec1994e9';
 
 /** From this many requests of one turn on, they can also be done together from a list. */
 const LIST_FROM = 4;
@@ -739,14 +739,12 @@ export function cardsView({ doc, reduced, say, inPlace, moved, act }) {
       }
       for (const deck of decks) {
         const spot = msgs.querySelector(`[data-deck="${deck.key}"]`);
-        const known = records.has(deck.key);
         const record = recordFor(deck.key);
         if (spot !== null) rehome(record, spot);
         record.node.setAttribute('data-deck', deck.key);
         record.deck = deck;
         news(record, deck);
         draw(record);
-        if (!known) fade(record.card, 320, 0, 6);
       }
       if (focused !== null && msgs.contains(focused) && doc.activeElement !== focused) focused.focus({ preventScroll: true });
     },

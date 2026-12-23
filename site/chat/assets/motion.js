@@ -25,7 +25,7 @@ const PART_MS = 140;
 /** What comes with an answer, or a card on its own, shows at its place when that is clear, one after another. */
 const FOLLOW_MS = 200;
 const FOLLOW_STEP_MS = 50;
-const FOLLOW_Y = 8;
+const FOLLOW_Y = 4;
 const FOLLOW_ORDER = ['.deckrow', 'button.open', '.acts'];
 /** The share of a move after which its rows have made room: CURVE has them all but there. */
 const ROOM = 0.75;
@@ -251,8 +251,6 @@ export function listMotion({ msgs, stage, field, reduced, shown = () => {} }) {
     const due = [...new Set([...waiting.keys(), ...nodes])].sort((one, other) => rank(one) - rank(other));
     due.forEach((node, at) => {
       waiting.get(node)?.run.cancel();
-      // A card's own way in gives way to this one.
-      if (node.matches('.deckrow')) for (const run of node.firstElementChild?.getAnimations?.() ?? []) run.cancel();
       // `translate`, so that a move of the row, which is a transform, goes on under it.
       const [from, to] = calm ? [{}, {}] : [{ translate: `0 ${FOLLOW_Y}px` }, { translate: '0 0' }];
       const run = node.animate([{ opacity: 0, visibility: 'hidden', ...from }, { opacity: 1, visibility: 'visible', ...to }], { duration: calm ? CALM_MS : FOLLOW_MS, delay: ready + (calm ? 0 : at * FOLLOW_STEP_MS), easing: calm ? 'linear' : CURVE, fill: 'backwards' });
@@ -338,7 +336,13 @@ export function listMotion({ msgs, stage, field, reduced, shown = () => {} }) {
     const comers = back.length === 0 ? [] : [...after].filter(([row, now]) => seen(now) && !held.has(row) && (back.some(([other]) => other === row) || now.node.matches('.ts, .acts, .rxs, .tline, .tr')));
     let answer = null;
     const arrived = [...after].find(([row]) => !before.has(row) && row.matches('.ai.enter, .ai.rev'))?.[1];
-    const cards = [...after.keys()].filter((row) => row.matches('.deckrow') && !before.has(row) && !held.has(row)).reverse();
+    // A card that another row passes does not travel across it: it goes at once and comes in at its new place.
+    const orders = [[...before.keys()].filter((row) => after.has(row)), [...after.keys()].filter((row) => before.has(row))];
+    const passed = (card) => {
+      const [was, now] = orders.map((rows) => new Set(rows.slice(0, rows.indexOf(card))));
+      return was.size !== now.size || [...was].some((row) => !now.has(row));
+    };
+    const cards = [...after.keys()].filter((row) => row.matches('.deckrow') && (before.has(row) ? passed(row) : !held.has(row))).reverse();
     const brings = arrived !== undefined || cards.length > 0;
     for (const [row, now] of after) {
       const was = before.get(row);
@@ -348,7 +352,7 @@ export function listMotion({ msgs, stage, field, reduced, shown = () => {} }) {
         // One that keeps its place keeps the move it is in.
         if (calm || (was.top === now.top && was.node === now.node)) continue;
         const y = was.top + was.y - now.top;
-        if ((seen(was) || seen(now)) && Math.abs(y) >= 1 && Math.abs(y) <= reach) start(row, now.node, { y, scale: was.scale }, { duration: far === null ? GLIDE_MS : FAR_MS });
+        if (!cards.includes(row) && (seen(was) || seen(now)) && Math.abs(y) >= 1 && Math.abs(y) <= reach) start(row, now.node, { y, scale: was.scale }, { duration: far === null ? GLIDE_MS : FAR_MS });
         else {
           moves.get(row)?.run.cancel();
           moves.delete(row);
@@ -431,6 +435,8 @@ export function listMotion({ msgs, stage, field, reduced, shown = () => {} }) {
         for (const chip of was.node.children) chip.classList.remove('pop');
         if (!calm) for (const chip of was.node.children) chip.animate([{ transform: 'scale(1)' }, { transform: 'scale(.82)' }], { duration: GONE_MS, easing: CURVE, fill: 'forwards' });
       }
+      // Under reduced motion the rows are in their places at once, and one may stand where this would fade.
+      if (calm && [...after].some(([other, now]) => before.has(other) && !cards.includes(other) && now.top < was.top + was.height && now.top + now.height > was.top)) return;
       const shift = was === thought && answer !== null ? answer.top - was.top : (shifts.get(above?.[0]) ?? 0);
       leave(was, shift);
     });

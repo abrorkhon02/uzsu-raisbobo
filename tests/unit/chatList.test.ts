@@ -39,7 +39,7 @@ const topOf = (node: FakeElement): number => {
 interface Move {
   node: FakeElement;
   frames: Array<Record<string, unknown>>;
-  timing: { duration: number };
+  timing: { duration: number; delay?: number };
   running: boolean;
   run: { onfinish: (() => void) | null };
 }
@@ -1052,6 +1052,117 @@ describe('a card between the messages', () => {
     await page.click(plan(page));
 
     expect([msgs.querySelector('.stw')?.hidden, slides()]).toEqual([false, []]);
+  });
+});
+
+describe('what comes in after an answer', () => {
+  const HALL = { id: 'HALL', messageId: 22, kind: 'create_issue', title: 'Create HALL', lines: [], state: 'waiting', doAll: true };
+  const card22: Row = { ...a(22, 'Card 22'), card: true };
+  const UNCARDED: Row[] = [...FOUR, q(20, 'Three?'), { ...a(21, 'Third.'), thread: 'offer' }];
+  const ANSWERED: Row[] = [...UNCARDED, card22];
+  const KINDS = ['deckrow', 'open', 'acts', 'think'];
+  /** The fades under way, in the order they were set out: what fades, from when and for how long. */
+  const fades = () =>
+    moves
+      .filter(({ node, frames, running }) => running && 'opacity' in frames[0]! && KINDS.some((kind) => node.classList.contains(kind)))
+      .map(({ node, timing }) => [KINDS.find((kind) => node.classList.contains(kind)), timing.delay ?? 0, timing.duration]);
+  const cardRow = (page: Page): FakeElement => page.find('.deckrow', page.byId('msgs'));
+
+  /** A question on its way with the line of the work under it; `reply` answers it with one card. `early` has the card up before that. */
+  async function asking({ reduced = false, early = null as Row[] | null } = {}) {
+    const chat = await open(FOUR, { reduced });
+    let take: (reply: Reply) => void = () => undefined;
+    let clientId: unknown;
+    chat.server.send = (body) => {
+      clientId = body.clientId;
+      return new Promise((resolve) => (take = resolve));
+    };
+    await send(chat.page, 'Three?');
+    if (early !== null) {
+      Object.assign(chat.server, { rows: early.map((row) => (row.id === 20 ? { ...row, clientId } : row)), cards: [HALL], work: { verb: 'Reading', startedAt: at(20) } });
+      await news();
+    }
+    arrive();
+    const reply = async () => {
+      Object.assign(chat.server, { rows: ANSWERED, cards: [HALL], work: undefined });
+      take(ok({ question: { id: 20, at: at(20) }, answer: { ...a(21, 'Third.'), thread: 'offer' }, cards: [HALL] }));
+      await flush();
+    };
+    return { ...chat, reply };
+  }
+
+  it('shows the card, the button into a thread and the actions 50 ms apart, once the rows have made room', async () => {
+    const { reply } = await asking();
+
+    await reply();
+    await news();
+
+    expect(fades()).toEqual([['think', 0, 100], ['deckrow', 180, 200], ['open', 230, 200], ['acts', 280, 200]]);
+  });
+
+  it('shows them together once the line of the work is gone under reduced motion', async () => {
+    const { reply } = await asking({ reduced: true });
+
+    await reply();
+    await news();
+
+    expect(fades()).toEqual([['think', 0, 120], ['deckrow', 120, 120], ['open', 120, 120], ['acts', 120, 120]]);
+  });
+
+  it('holds them until the words of the answer are in', async () => {
+    const { reply } = await asking();
+    const words = function (this: FakeElement) {
+      const word = this.querySelector('.w');
+      return word === null ? [] : [{ effect: { target: word, getComputedTiming: () => ({ endTime: 900 }) }, currentTime: 0 }];
+    };
+    Object.defineProperty(FakeElement.prototype, 'getAnimations', { configurable: true, value: words });
+    onTestFinished(() => void Reflect.deleteProperty(FakeElement.prototype, 'getAnimations'));
+
+    await reply();
+    await news();
+
+    expect(fades()).toEqual([['think', 0, 100], ['deckrow', 900, 200], ['open', 950, 200], ['acts', 1000, 200]]);
+  });
+
+  it('starts no wait over when the list is drawn again in the middle of one', async () => {
+    const { page, server, reply } = await asking();
+    await reply();
+    await news();
+    scrollTo(page, 100_000);
+    for (const { run } of slides()) run.onfinish?.();
+    for (const { node, run } of moves) if (!node.classList.contains('think')) Object.assign(run, { currentTime: 100 });
+
+    server.rows = [q(1, 'One, changed?'), ...ANSWERED.slice(1)];
+    await news();
+
+    expect(fades()).toEqual([['think', 0, 100], ['deckrow', 80, 200], ['open', 130, 200], ['acts', 180, 200]]);
+  });
+
+  it('brings in a card that comes later once, and nothing in it by itself', async () => {
+    const { page, server } = await open(UNCARDED);
+
+    Object.assign(server, { rows: ANSWERED, cards: [HALL] });
+    await news();
+
+    expect(moves.filter(({ node }) => cardRow(page).contains(node)).map(({ node, timing }) => [node === cardRow(page), timing.delay, timing.duration])).toEqual([[true, 180, 200]]);
+  });
+
+  it('brings a card that the question passes in at its new place, without a way across it', async () => {
+    const { page, reply } = await asking({ early: [...FOUR, card22] });
+
+    await reply();
+
+    expect(slides().filter(({ node }) => node === cardRow(page))).toEqual([]);
+    expect(fades().filter(([kind]) => kind === 'deckrow')).toEqual([['deckrow', 180, 200]]);
+  });
+
+  it('takes the line of the work away at once where a card stands under reduced motion', async () => {
+    const { page, reply } = await asking({ reduced: true, early: [...FOUR, q(20, 'Three?'), card22] });
+
+    await reply();
+
+    expect(page.byId('msgs').querySelectorAll('.think')).toEqual([]);
+    expect(fades().filter(([kind]) => kind === 'think')).toEqual([]);
   });
 });
 
