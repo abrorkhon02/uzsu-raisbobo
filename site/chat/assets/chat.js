@@ -19,7 +19,7 @@ import { chatCalls, conversationStore } from './conversations.js?v=194013ca0049'
 import { threadViews } from './thread.js?v=94b0935046d5';
 import { answeredPicks, droppedLine, joinPicks, MAX_PICKS, mentionBox, pickBody, pickRow, readPicks, wordsOf as typedWords } from './mention.js?v=d4ea45bcd296';
 import { announcer, backSteps, pageHold } from './layers.js?v=042c171b2880';
-import { DELETE_FAILED, navigation } from './menu.js?v=c1d7516d9b57';
+import { DELETE_FAILED, navigation } from './menu.js?v=19794f8db715';
 import { asksElsewhere, byAge, mergeRows, placeUnsent, printed, watchChanges } from './sync.js?v=c33c6c6dbb8f';
 import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=e9b96cde351c';
 import { cardsView } from './cards.js?v=2e0d7fe43946';
@@ -4251,7 +4251,8 @@ function boot() {
     sheet: () => sourcesLayer.stops() ?? (chat.state.sheet === null ? null : [...(layer.querySelector('.sheet')?.querySelectorAll('button, [tabindex="0"]') ?? [])].filter((node) => !node.disabled)),
     menu: () => menu?.stops() ?? null,
     behindBoth: [root.querySelector('.hdr'), stage, composer],
-    behindSheet: ['drawer', 'navpop', 'toastw'].map((id) => document.getElementById(id)),
+    // On a wide window the menu's two buttons stand outside the header.
+    behindSheet: ['drawer', 'navpop', 'toastw', 'menubtn', 'newchat'].map((id) => document.getElementById(id)),
   });
 
   /** A message's More menu closes and gives the focus back to its button. */
@@ -4325,6 +4326,8 @@ function boot() {
   root.addEventListener('drop', (event) => {
     if (!carriesFiles(event)) return;
     event.preventDefault();
+    // A menu that stands beside the chat is no part of where files are dropped.
+    if (root.getAttribute('data-side') === 'open' && event.target.closest?.('.pane') == null) return;
     if (threads.isThread(entry)) chat.notify(THREAD_FILES_NOTE);
     else if (takesFiles()) chat.addFiles([...event.dataTransfer.files]);
   });

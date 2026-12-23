@@ -1776,3 +1776,90 @@ describe('a new chat whose first reply is lost', () => {
     expect(bodies(page, LIST)).toHaveLength(before);
   });
 });
+
+/**
+ * A window of this size. The harness's `matchMedia` knows pointers and motion only, so what asks for a width or a height
+ * is answered here, and a change of size is told to who listens.
+ */
+function windowOf(width: number, height: number) {
+  const size: Record<string, number> = { width, height };
+  const heard: Array<() => void> = [];
+  const stub = vi.stubGlobal.bind(vi);
+  const spy = vi.spyOn(vi, 'stubGlobal').mockImplementation((name, value) => {
+    if (name !== 'matchMedia') return stub(name, value);
+    const rest = value as (query: string) => object;
+    return stub(name, (query: string) => {
+      const limits = [...query.matchAll(/min-(width|height): (\d+)px/g)];
+      if (limits.length === 0) return rest(query);
+      return {
+        get matches() {
+          return limits.every(([, side, least]) => size[side!]! >= Number(least));
+        },
+        addEventListener: (_type: string, listener: () => void) => heard.push(listener),
+      };
+    });
+  });
+  onTestFinished(() => spy.mockRestore());
+  return {
+    async resize(toWidth: number, toHeight: number): Promise<void> {
+      Object.assign(size, { width: toWidth, height: toHeight });
+      for (const listener of heard) listener();
+      await flush();
+    },
+  };
+}
+
+describe('the menu beside the chat on a wide window', () => {
+  const budget = () => world([chatOf('c1', 'Budget', '2026-03-10T09:30:00.000Z')], { c1: [row(3, 'user', 'What is left?'), row(4, 'rais', 'Two hundred euros.')] });
+  const toggle = (page: Page) => [page.byId('menubtn').getAttribute('aria-label'), page.byId('menubtn').getAttribute('aria-expanded')];
+
+  it('stands open from the start, with nothing on the page inert', async () => {
+    windowOf(872, 600);
+    const page = await open(budget());
+
+    expect([menuOpen(page), rowTitles(page)]).toEqual([true, ['Budget']]);
+    expect(toggle(page)).toEqual(['Hide menu', 'true']);
+    expect(page.byId('navscrim').hidden).toBe(true);
+    expect(['stage', 'composer', 'drawer'].map((id) => Boolean(page.byId(id).inert))).toEqual([false, false, false]);
+  });
+
+  it('stays open when a chat is chosen, and marks its row', async () => {
+    windowOf(1440, 900);
+    const page = await open(budget());
+
+    await page.click(inRow(page, 'Budget'));
+
+    expect(page.byId('msgs').textContent).toContain('Two hundred euros.');
+    expect(menuOpen(page)).toBe(true);
+    expect(inRow(page, 'Budget').getAttribute('aria-current')).toBe('page');
+  });
+
+  it('stays hidden after a reload once its button hid it', async () => {
+    const kept = new Map<string, string>();
+    vi.stubGlobal('localStorage', { getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => kept.set(key, value), removeItem: (key: string) => kept.delete(key) });
+    windowOf(1440, 900);
+    const first = await open(budget());
+
+    await first.click(first.byId('menubtn'));
+    expect([menuOpen(first), ...toggle(first), kept.get('rais.menu')]).toEqual([false, 'Show menu', 'false', 'closed']);
+
+    const second = await open(budget());
+    expect([menuOpen(second), ...toggle(second)]).toEqual([false, 'Show menu', 'false']);
+  });
+
+  it('closes when the window passes under 872 px of width or 600 px of height, and what is written stays', async () => {
+    const screen = windowOf(872, 600);
+    const page = await open(budget());
+    page.byId('text').value = 'Half a question';
+
+    await screen.resize(871, 600);
+    expect([menuOpen(page), ...toggle(page)]).toEqual([false, 'Open history', 'false']);
+    expect(page.byId('text').value).toBe('Half a question');
+
+    await screen.resize(872, 600);
+    expect(menuOpen(page)).toBe(true);
+
+    await screen.resize(872, 599);
+    expect([menuOpen(page), page.byId('navscrim').hidden]).toEqual([false, true]);
+  });
+});

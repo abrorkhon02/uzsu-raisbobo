@@ -780,3 +780,10 @@ Decision: a fix extends the test that covers its rule; it brings a new test only
 Why: owner, 2026-12-23, on the number of tests. The suite had grown past the product code, partly with one test per review finding.
 Status: in force. The first seven files of the page and the web chat are trimmed.
 Overrules: nothing.
+
+### D-107 2026-12-23 The menu stands open on a wide window
+
+Decision: from 872 px of width and 600 px of height the Mini App's menu stands open beside the chat as a column of 312 px. It can be hidden with its button, and the device remembers that. Under either limit it is the drawer, unchanged. Ctrl or Cmd with the full stop is not bound.
+Why: owner, 22 Dec 2026, approved board of the wide screens. A wide window has room for the list and the chat at once.
+Status: built, not released.
+Overrules: nothing.
