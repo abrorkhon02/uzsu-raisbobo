@@ -208,12 +208,12 @@ describe('numbers in an answer', () => {
     expect(h.tg.latestShown(TG.amina.id).buttons.map((button) => button.text)).toEqual(['About p9', 'About p8', 'About p7']);
   });
 
-  it('are in no reminder and on no card', async () => {
+  it('are in no reminder and on no card, where addresses are written normally', async () => {
     const { h } = await start();
-    h.model.script(readAll, tools({ name: 'set_reminder', input: { text: 'Book a room [[s1]]', due: '2026-11-13T09:00:00+01:00', target: 'me' } }, { name: 'create_issue', input: { team: 'OPS', title: 'Order keys [[s3]]' } }), text(''));
+    h.model.script(readAll, tools({ name: 'set_reminder', input: { text: 'Book a room with anna[@]example[.]com [[s1]]', due: '2026-11-13T09:00:00+01:00', target: 'me' } }, { name: 'create_issue', input: { team: 'OPS', title: 'Order keys [[s3]]' } }), text(''));
     await h.send(privateText(TG.amina, 'remind me to book a room, and create a task to order keys'));
 
-    expect((await h.rawStore.listActiveChatReminders({ createdBy: TG.amina.id })).map((reminder) => reminder.text)).toEqual(['Book a room']);
+    expect((await h.rawStore.listActiveChatReminders({ createdBy: TG.amina.id })).map((reminder) => reminder.text)).toEqual(['Book a room with anna@example.com']);
     expect(h.tg.cardsIn(TG.amina.id)[0]!.text).toBe('Create issue in Operations\n\nOrder keys');
   });
 
@@ -413,7 +413,7 @@ describe('numbers in a long answer', () => {
 
   it('stay behind their words when addresses in the older form are written normally, in Telegram and on the page', async () => {
     const { h, port } = await start();
-    h.model.script(readAll, text(`Write to anna[@]example[.]com [[s2]].\n---details---\n${DETAILS}\n\nOr to bob[@]example[.]com [[s3]].${ALL}`));
+    h.model.script(readAll, text(`Write to anna[@]example[.]com[[s2]].\n---details---\n${DETAILS}\n\nOr to bob[@]example[.]com [[s3]].${ALL}`));
     await h.send(privateText(TG.member, 'what now?'));
 
     expect(h.tg.messagesTo(TG.member.id).at(-1)!.payload.text).toBe('Write to <code>anna@example.com</code>.');

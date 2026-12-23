@@ -333,7 +333,9 @@ describe('readableEmails', () => {
   });
 
   it('writes a mail link as its label and address', () => {
-    expect(readableEmails('[Anna](mailto:anna@example.com) or [bob@example.com](mailto:bob@example.com?subject=Hi)')).toBe('Anna (anna@example.com) or bob@example.com');
+    expect(readableEmails('[Anna](mailto:anna@example.com) or [bob@example.com](mailto:bob@example.com?subject=Hi) or [aanna@example.com](mailto:anna@example.com)')).toBe(
+      'Anna (anna@example.com) or bob@example.com or aanna@example.com (anna@example.com)',
+    );
   });
 
   it('does so in an answer the pages show', () => {

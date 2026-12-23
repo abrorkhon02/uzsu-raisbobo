@@ -639,8 +639,9 @@ function emailWithin(text: string): [from: number, to: number] | null {
   const tail = EMAIL_TAIL.exec(text);
   const end = tail?.index ?? text.length;
   const lead = EMAIL_LEAD.exec(text)?.[0] ?? '';
+  let from = lead.length;
   // An underscore that no other one closes belongs to the name before the @.
-  const from = tail?.[0].includes('_') === true ? lead.length : lead.replace(/_+$/, '').length;
+  if (tail?.[0].includes('_') !== true) while (lead[from - 1] === '_') from -= 1;
   return EMAIL.test(text.slice(from, end)) ? [from, end] : null;
 }
 
@@ -1279,18 +1280,24 @@ export function filterMarkdownLinks(markdown: string, policy: LinkPolicy): strin
 
 /** An address as this rule used to write it (`anna[@]example[.]com`), alone between spaces, brackets, quotes or marks. */
 const INERT_EMAIL =
-  /(?<![^\s()<>{}"'`*_«»,;\u201C\u201E\u2018])[\w+-]{1,64}(?:(?:\[\.\]|\.)[\w+-]{1,64}){0,10}\[@\][\w-]{1,64}(?:(?:\[\.\]|\.)[\w-]{1,64}){1,10}(?![\w/#[@-]|[:?][^\s()<>"'*_.,!\u201D\u2019])/g;
+  /(?<![^\s()<>{}"'`*_«»,;\u201C\u201E\u2018])[\w+-]{1,64}(?:(?:\[\.\]|\.)[\w+-]{1,64}){0,10}\[@\][\w-]{1,64}(?:(?:\[\.\]|\.)[\w-]{1,64}){1,10}(?![\w/#@-]|\[[.@:/]\]|[:?][^\s()<>"'*_.,!\u201D\u2019])/g;
 
 const MAIL_LINK = /\[([^[\]\n]{1,200})\]\(mailto:([^()\s?]{3,254})(?:\?[^()\s]{0,2000})?\)/gi;
 
-/** Model text with its email addresses written normally: those copied from older messages in the inert form, and mail links, which no surface shows. */
+/** Text of the model with the addresses it copied from older messages in the inert form written normally. */
+export function normalEmails(text: string): string {
+  return text.replace(INERT_EMAIL, (shown) => {
+    const written = shown.replaceAll('[@]', '@').replaceAll('[.]', '.');
+    return emailWithin(written) === null ? shown : written;
+  });
+}
+
+/** An answer with its email addresses written normally, also those in mail links, which no surface shows. */
 export function readableEmails(text: string): string {
-  return text
-    .replace(INERT_EMAIL, (shown) => {
-      const written = shown.replaceAll('[@]', '@').replaceAll('[.]', '.');
-      return emailWithin(written) === null ? shown : written;
-    })
-    .replace(MAIL_LINK, (link, label: string, address: string) => (!EMAIL.test(address) ? link : label.includes(address) ? label : `${label} (${address})`));
+  return normalEmails(text).replace(MAIL_LINK, (link, label: string, address: string) => {
+    if (!EMAIL.test(address)) return link;
+    return label.replace(/^[*_~`]+|(?<![*_~`])[*_~`]+$/g, '') === address ? label : `${label} (${address})`;
+  });
 }
 
 /**
