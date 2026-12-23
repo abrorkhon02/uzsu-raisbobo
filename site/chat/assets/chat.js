@@ -15,10 +15,10 @@ import { appear, CALM_MS, CURVE, farewell, listMotion, wayOut } from './motion.j
 import { longTexts } from './fold.js?v=dd387f38ade5';
 import { attachMenu, trayDrawing } from './attach.js?v=7c655e803d25';
 import { chatCalls, conversationStore } from './conversations.js?v=a2dbe10913ac';
-import { threadViews } from './thread.js?v=f040233190af';
+import { threadViews } from './thread.js?v=3f9294d78f94';
 import { announcer, backSteps, pageHold } from './layers.js?v=042c171b2880';
 import { DELETE_FAILED, navigation } from './menu.js?v=c8a37f609f83';
-import { asksElsewhere, byAge, mergeRows, placeUnsent, printed, watchChanges } from './sync.js?v=937fe877e192';
+import { asksElsewhere, byAge, mergeRows, placeUnsent, printed, watchChanges } from './sync.js?v=9f87f43d381c';
 import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=9c6a6fe68b32';
 
 export { DRAFT_KEY, FOLLOWUP_KEY, FROM_CHAT_KEY, MAX_QUOTE_CHARS, STARTED_KEY, markFromChat, takeFollowUp } from './handoff.js?v=3566f8853dde';
@@ -119,8 +119,12 @@ function rowFrom(value) {
       delete row.pageId;
     }
   }
-  // In a thread an answer comes with the text of its whole page beside the first part.
+  // An answer shown whole comes with the text of its page beside the first part.
   if (value.role === 'rais' && row.closed !== true && typeof value.whole === 'string') Object.assign(row, { markdown: value.whole, whole: true });
+  // A long answer without a page comes whole beside its first part, for the thread opened from it. The part is the start of
+  // the whole, so the marks count in both; those past its end are not drawn.
+  if (value.role === 'rais' && row.summary !== true && typeof value.firstPart === 'string') Object.assign(row, { full: row.markdown, markdown: value.firstPart });
+  if (value.role === 'rais' && row.closed !== true && (value.thread === 'button' || value.thread === 'offer')) row.thread = value.thread;
   // Whether its page opens could not be told just now: what the page shows of it already stays.
   if (value.role === 'rais' && value.unproven === true) row.unproven = true;
   if (value.role === 'user') {
@@ -1409,8 +1413,9 @@ function answerBubble(row, state, withRow, options) {
   });
   const wide = blocks.some((node) => node.tag === 'div' && node.attrs?.class === 'tbl');
   const children = blocks.map((node) => (node.tag === 'div' && node.attrs?.class === 'tbl' ? { ...node, attrs: { ...node.attrs, role: 'region', 'aria-label': 'Table, scrolls sideways' } } : node));
-  // Nothing in a thread leads into another one.
-  if (row.pageId !== undefined && options?.thread !== true) children.push(el('a', { class: 'open', href: `/a/${row.pageId}` }, 'Open full answer', icon('chevron', 16, '2.25')));
+  if (row.thread !== undefined) {
+    children.push(el('button', { class: row.thread === 'offer' ? 'open quiet' : 'open', type: 'button', 'data-action': 'thread-start', 'data-id': String(row.id) }, 'Continue in a thread', icon('chevron', 16, '2.25')));
+  }
   const line = sourceRow(lineSources(row, taken));
   if (line !== null) children.push(line);
   // A closed summary has no actions, so it is neither selected nor given an empty toolbar.
@@ -2220,15 +2225,15 @@ function boot() {
     const tag = node.tagName.toLowerCase();
     return tag === 'img' || tag === 'svg' || tag === 'br' || node.classList.contains('pick');
   };
-  /** Shown in one piece: code, a table, the sources, a number and any link, so its underline never shows ahead of its words. */
+  /** Shown in one piece: code, a table, the sources, a number, the button into a thread and any link, so its underline never shows ahead of its words. */
   const isRevealWhole = (node) => {
     const tag = node.tagName.toLowerCase();
-    return tag === 'pre' || tag === 'code' || tag === 'a' || node.classList.contains('cite') || node.classList.contains('tbl') || node.classList.contains('src');
+    return tag === 'pre' || tag === 'code' || tag === 'a' || node.classList.contains('cite') || node.classList.contains('tbl') || node.classList.contains('src') || node.classList.contains('open');
   };
   /** Inline code, a number and a link in the text only fade: a transform does not apply to them. */
   const isInlineWhole = (node) => {
     const tag = node.tagName.toLowerCase();
-    return tag === 'code' || node.classList.contains('cite') || (tag === 'a' && !node.classList.contains('open'));
+    return tag === 'code' || tag === 'a' || node.classList.contains('cite');
   };
   const isRevealText = (node) => ['p', 'h3', 'li'].includes(node.tagName.toLowerCase());
   /** Wraps each word of a text node in an inline span, so line breaks and link underlines stay as they were. */
@@ -2825,6 +2830,13 @@ function boot() {
     });
   };
 
+  /** How far the first of these places whose message is still listed has moved in the list since they were read. */
+  const drift = (places) => {
+    const now = new Map(rowPlaces().map(({ id, top }) => [id, top]));
+    const stays = places.find(({ id }) => now.has(id));
+    return stays === undefined ? 0 : now.get(stays.id) - stays.top;
+  };
+
   /** The screen of the chat; the open picker is no part of the list, `syncPicker` puts it there. */
   const viewOf = (state) => view({ ...withQuotes(state), picker: null }, ctx(), { thread: threads.isThread(entry), started: (row) => threads.of(row) !== undefined });
 
@@ -3015,11 +3027,8 @@ function boot() {
     drawTray(state.tray);
     paintAll();
 
-    if (inView.length > 0) {
-      const after = new Map(rowPlaces().map(({ id, top }) => [id, top]));
-      const stays = inView.find(({ id }) => after.has(id));
-      if (stays !== undefined) before.top += after.get(stays.id) - stays.top;
-    } else if (older && !inThread) before.top += motion.height() - before.height;
+    if (inView.length > 0) before.top += drift(inView);
+    else if (older && !inThread) before.top += motion.height() - before.height;
 
     // A live answer never pulls a reader who scrolled up, and a long one is walked down rather than jumped to.
     const holdForAnswer = liveAnswers.size > 0 && !before.atEnd;
@@ -3042,8 +3051,9 @@ function boot() {
     fadeStamps();
     syncPicker(was, state);
     selPop.place();
-    // Not for older messages coming in above, nor for news while the reader is further up.
-    motion.end({ moves: was?.phase === 'ready' && state.phase === 'ready' && !older && (before.atEnd || !background), sent: state.anchor === 'end' && state.rows.some((row) => row.local === true && animated.has(String(row.id))), from });
+    // Not for older messages coming in above, nor for messages that come or go elsewhere while the reader is further up.
+    const sameRows = was !== null && was.rows.length === state.rows.length && was.rows.every((row, at) => row.id === state.rows[at].id);
+    motion.end({ moves: was?.phase === 'ready' && state.phase === 'ready' && !older && (before.atEnd || !background || sameRows), sent: state.anchor === 'end' && state.rows.some((row) => row.local === true && animated.has(String(row.id))), from });
 
     if (state.draft !== null && state.draft !== restored) {
       restored = state.draft;
@@ -3157,13 +3167,22 @@ function boot() {
       keepDraft(storage, { ...item.chat.unsent(), ...whereOf(item) });
     } else if (draftOwner === item) takeDraft(storage);
   };
-  /** The lines under the answers follow the list; a reader at the very end stays there. */
+  /** The lines under the answers follow the list; a reader at the very end stays there, any other one at the message in view. */
   const redrawLines = () => {
-    const atEnd = motion.height() - msgs.scrollTop - msgs.clientHeight < 2;
+    const { scrollTop } = msgs;
+    const atEnd = motion.height() - scrollTop - msgs.clientHeight < 2;
+    // What stands under the header is not in view.
+    const inView = atEnd ? [] : rowPlaces().filter(({ bottom }) => bottom > scrollTop + HEADER);
+    motion.begin();
     threads.lines(chat.state);
-    if (follow !== null) return;
-    if (atEnd) msgs.scrollTop = motion.height();
-    syncEnd();
+    if (follow === null) {
+      const place = scrollTop + drift(inView);
+      if (atEnd) msgs.scrollTop = motion.height();
+      // The browser may have moved the list by a guess of its own.
+      else if (msgs.scrollTop !== place) msgs.scrollTop = place;
+      syncEnd();
+    }
+    motion.end({ moves: true });
   };
   /**
    * A new conversation whose first reply was lost is looked for, so that it is not listed a second time. One found while
@@ -3740,12 +3759,7 @@ function boot() {
     const anchor = origin.closest('a[href], a[data-url]');
     if (anchor instanceof globalThis.HTMLAnchorElement) {
       event.preventDefault();
-      const href = anchor.getAttribute('href') ?? '';
-      if (href.startsWith('/a/')) {
-        const id = anchor.closest('.ai')?.dataset.id;
-        const row = chat.state.rows.find((item) => String(item.id) === id);
-        if (row !== undefined) void followIn(threads.openAnswer(row), event.detail === 0);
-      } else void openLink(webApp, linkOf(event));
+      void openLink(webApp, linkOf(event));
       return;
     }
     if (origin.closest('.pick, .acts, .moremenu, .popmenu') !== null && origin.closest('button') === null) return;

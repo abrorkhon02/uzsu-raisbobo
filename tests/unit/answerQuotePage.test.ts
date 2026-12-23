@@ -25,7 +25,7 @@ function world() {
   const server = { page: ANSWER, send: SENT as Reply | Promise<Reply>, limited: false, thread: [] as object[] };
   const main = [
     { id: 1, role: 'user', at: at(1), markdown: 'The hall?' },
-    { id: 2, role: 'rais', at: at(2), markdown: 'Hall B is booked.', pageId: PAGE },
+    { id: 2, role: 'rais', at: at(2), markdown: 'Hall B is booked.', pageId: PAGE, thread: 'button' },
   ];
   const serve = {
     '/api/chat/history': (body: Record<string, unknown>): Reply => ({ status: 200, body: { rows: body.conversation === undefined ? main : server.thread, mark: `m${server.thread.length}`, ...(server.limited ? { limit: true } : {}) } }),

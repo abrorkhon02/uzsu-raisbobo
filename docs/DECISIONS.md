@@ -683,9 +683,16 @@ Why: owner, 2026-12-23, layer 1 of the personal memory: a question two days late
 Status: released 2026-12-23 with #153. Measured on the real model on 2026-12-23: six steps, with 17,000 and 66,000 tokens in, took 3.3 to 4.0 seconds, so a brief after 3 seconds would have started beside nearly every step for nothing; hence 4.5. Not measured on the real model: the quality of the summaries.
 Overrules: the brief of D-089 for private conversations, wherever the summary reaches.
 
+### D-095 2026-12-23 Whole answers in the main chat, threads for the long ones
+
+Decision: in the Mini App the main chat shows an answer of up to 1,200 characters whole. A longer one shows its summary and the button "Continue in a thread", which replaces "Open full answer". An answer of 600 to 1,200 characters that covers several points (a list of four or more items, a table, or two or more headings, judged by code) is whole and offers a thread with the same button in a quiet colour, but not right after an offer that was ignored. Separate chats and threads show every answer whole. Chat summaries follow the same rule and stay stored only on their page. Telegram keeps its limits. What the reader sees in the main chat or a separate chat, Rais remembers there: the row holds it, not only a page. So an answer in a separate chat gets no page, and one in the main chat gets a page only when it is shown in part and longer than 1,500 characters with its details. A row without a page holds the whole answer for as long as the conversation keeps its messages; from 1,201 characters on the chat shows its first part and the thread the whole. The first part is cut at a line within 600 characters, or at a word when the line is long, and never ends with a heading. An answer drawn from other chats or from the page of a group is the exception: with details and longer than 1,200 characters, or with a table or a long list, it stands on a page that closes with them, and its row holds the summary only. On a post into a group an answer without a page gets one when it is long, except a text with a code block and an answer that came through Telegram, which may be code and go out without a page.
+Why: owner, 2026-12-23, "He's now showing short answer instead of full one and forcing users to use threads".
+Status: built, not released. No migration.
+Overrules: the first part with "Open full answer" for answers with a table or a long list in the Mini App, and for every long answer in a separate chat.
+
 ### D-096 2026-12-23 Everything in the Mini App moves, and one place moves the list
 
 Decision: every change on the chat page has a transition. The message list keeps the node of each row, and `site/chat/assets/motion.js` alone moves it: a change is applied at once with its final scroll place, and the rows in view travel there in one move. A bottom sheet follows the finger from its handle and closes past a third or on a flick; a finger from the left edge pulls the menu in. An answer no taller than half the view comes up with its words in one move, a longer one is walked down. The bar above the field and the height of the composer change at once, since their travel would lay the list out on every frame.
 Why: owner, 2026-12-22: "everything needs an animation and transition", "we need to make the mini app as smooth as possible".
-Status: built, not released. Not tried in Telegram on a phone.
+Status: released 2026-12-23 with #154. Not tried in Telegram on a phone.
 Overrules: nothing.

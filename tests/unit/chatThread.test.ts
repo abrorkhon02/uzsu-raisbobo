@@ -10,8 +10,13 @@ interface Row {
   at: string;
   markdown: string;
   pageId?: string;
-  /** In a thread: the text of the whole page. */
+  /** The part to show of a long answer without a page. */
+  firstPart?: string;
+  marks?: Array<{ at: number; n: number }>;
+  /** The text of the whole page. */
   whole?: string;
+  /** The way into a thread the server puts under it. */
+  thread?: 'button' | 'offer';
   sources?: Array<{ title: string; url: string }>;
   reply?: { messageId?: number; quote?: string };
 }
@@ -46,7 +51,7 @@ function world(conversations: Told[] = [], rows: Record<string, Row[]> = {}) {
   const server = {
     conversations: conversations.map((item) => ({ ...item })),
     rows: {
-      main: [row(1, 'user', 'Venue?'), row(2, 'rais', 'Hall B is booked.', { pageId: PAGE }), row(3, 'user', 'Who has the keys?'), row(4, 'rais', 'Rustam has them.')],
+      main: [row(1, 'user', 'Venue?'), row(2, 'rais', 'Hall B is booked.', { pageId: PAGE, thread: 'button' }), row(3, 'user', 'Who has the keys?'), row(4, 'rais', 'Rustam has them.')],
       t1: [row(21, 'user', 'How many seats?'), row(22, 'rais', 'One hundred and twenty.')],
       ...rows,
     } as Record<string, Row[]>,
@@ -203,6 +208,121 @@ describe('a thread as a view in its chat', () => {
     expect(page.byId('text').getAttribute('aria-label')).toBe('Ask a follow-up');
     expect(page.button.shown).toBe(true);
     expect(page.navigations).toEqual([]);
+  });
+
+  it('opens on an offer under an answer shown whole, also one without a page', async () => {
+    const server = world([], { main: [row(1, 'user', 'Venue?'), row(2, 'rais', 'Hall B.', { pageId: PAGE, whole: 'Hall B holds 120 people.', thread: 'offer' }), row(3, 'user', 'Keys?'), row(4, 'rais', 'Rustam has them.', { thread: 'offer' })] });
+    const page = await open(server);
+    expect(page.find('.ai[data-id="2"]', msgs(page)).querySelector('p')!.textContent).toBe('Hall B holds 120 people.');
+    expect(msgs(page).querySelectorAll('button.open').map((node) => [node.className, node.textContent])).toEqual([['open quiet', 'Continue in a thread'], ['open quiet', 'Continue in a thread']]);
+
+    await page.click(fullAnswer(page, 2));
+    expect(heading(page)).toBe('Venue meeting');
+    await goBack(page);
+    await page.click(fullAnswer(page, 4));
+
+    expect(answerText(page)).toBe('Rustam has them.');
+  });
+
+  it('takes the offer away once the answer has its thread, and leaves the button of a long one', async () => {
+    const lunch: Told = { ...venue, id: 't2', pageId: OTHER, messageId: 4 };
+    const page = await open(world([venue, lunch], { main: [row(1, 'user', 'Venue?'), row(2, 'rais', 'Hall B.', { pageId: PAGE, thread: 'offer' }), row(3, 'user', 'Lunch?'), row(4, 'rais', 'Soup.', { pageId: OTHER, thread: 'button' })] }));
+
+    expect(msgs(page).querySelectorAll('button.open').map((node) => [node.getAttribute('data-id'), node.hidden])).toEqual([['2', true], ['4', false]]);
+    expect(lines(page).length).toBe(2);
+  });
+
+  it('offers the thread again once it is deleted', async () => {
+    const page = await open(world([venue], { main: [row(1, 'user', 'Venue?'), row(2, 'rais', 'Hall B.', { pageId: PAGE, thread: 'offer' })] }));
+    expect(fullAnswer(page, 2).hidden).toBe(true);
+
+    await rowMenu(page, 'Seats');
+    await page.click(page.find('[data-nav="delete"]', page.byId('navpop')));
+
+    expect(lines(page)).toEqual([]);
+    expect(fullAnswer(page, 2).hidden).toBe(false);
+  });
+
+  it('shows the first part of a long answer without a page, and the whole with all its numbers on top of its thread', async () => {
+    const sources = [{ title: 'Halls', url: 'https://example.org/halls' }, { title: 'Food', url: 'https://example.org/food' }];
+    const long = row(2, 'rais', 'Hall B is free.\n\nSoup is served.', { firstPart: 'Hall B is free.', thread: 'button', sources, marks: [{ at: 14, n: 1 }, { at: 31, n: 2 }] });
+    const page = await open(world([], { main: [row(1, 'user', 'Venue?'), long] }));
+    const numbers = (element: FakeElement | null) => (element?.querySelectorAll('.cite') ?? []).map((node) => node.getAttribute('data-n'));
+    const bubble = page.find('.ai[data-id="2"]', msgs(page));
+    expect(bubble.textContent).toContain('Hall B is free');
+    expect(bubble.textContent).not.toContain('Soup');
+    expect(numbers(bubble)).toEqual(['1']);
+
+    await page.click(fullAnswer(page, 2));
+
+    const top = msgs(page).querySelector('.ans');
+    expect(top?.textContent).toContain('Soup is served');
+    expect(numbers(top)).toEqual(['1', '2']);
+  });
+
+  it('puts the whole on top of its thread as the server has it now, not as the page first read it', async () => {
+    const server = world([], { main: [row(1, 'user', 'Venue?'), row(2, 'rais', 'Hall B is free.\n\nSoup is served.', { firstPart: 'Hall B is free.', thread: 'button' })] });
+    const page = await open(server);
+    server.rows.main![1] = row(2, 'rais', 'Hall C is free.\n\nTea is served.', { firstPart: 'Hall C is free.', thread: 'button' });
+    server.mark = 'n';
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(page.find('.ai[data-id="2"]', msgs(page)).textContent).toContain('Hall C is free');
+
+    await page.click(fullAnswer(page, 2));
+
+    const top = msgs(page).querySelector('.ans')?.textContent;
+    expect(top).toContain('Tea is served');
+    expect(top).not.toContain('Soup');
+  });
+
+  it('has the whole on top from its first moment, never the part the chat shows', async () => {
+    const page = await open(world([], { main: [row(1, 'user', 'Venue?'), row(2, 'rais', 'Hall B is free.\n\nSoup is served.', { firstPart: 'Hall B is free.', thread: 'button' })] }));
+
+    fire(fullAnswer(page, 2), 'click');
+
+    // Nothing was awaited since the tap.
+    expect(msgs(page).querySelector('.ans')?.querySelectorAll('p').map((node) => node.textContent)).toEqual(['Hall B is free.', 'Soup is served.']);
+  });
+
+  it('shows placeholders and not the part of the chat while the page of its answer is read', async () => {
+    let read: (reply: Reply) => void = () => undefined;
+    const server = world();
+    const page = await openPage('index.html', { serve: { ...server.serve, [`/api/answers/${PAGE}`]: () => new Promise<Reply>((resolve) => (read = resolve)) } });
+
+    await page.click(fullAnswer(page, 2));
+    const waiting = [msgs(page).querySelectorAll('.skb').length, msgs(page).textContent.includes('Hall B is booked.')];
+    read(answerPage('Venue meeting', 'Hall B holds 120 people.'));
+    await flush();
+
+    expect([waiting, answerText(page)]).toEqual([[3, false], 'Hall B holds 120 people.']);
+  });
+
+  it('is one thread, whether the button or Start thread in More opens it', async () => {
+    const page = await open(world([], { main: [row(1, 'user', 'Keys?'), row(2, 'rais', 'Rustam has them.', { thread: 'offer' })] }));
+    // A second tap lands on the button that has just left the page.
+    const button = fullAnswer(page, 2);
+    fire(button, 'click');
+    fire(button, 'click');
+    await flush();
+    await page.type(page.byId('text'), 'Until when');
+    await goBack(page);
+
+    await more(page, 2, 'thread-start');
+    const typed = page.byId('text').value;
+    await page.click(page.byId('go'));
+
+    expect(typed).toBe('Until when');
+    expect(bodies(page, SEND).map((body) => [body.new, body.messageId])).toEqual([['thread', 2]]);
+    await goBack(page);
+    expect(lineLabels(page)).toEqual(['Thread, 2 messages']);
+  });
+
+  it('is reopened, not started anew, by the button of an answer that has one', async () => {
+    const page = await open(world([venue]));
+
+    await page.click(fullAnswer(page, 2));
+
+    expect(msgs(page).textContent).toContain('One hundred and twenty.');
   });
 
   it('leaves nothing behind when a thread is opened and left without a question', async () => {
@@ -734,6 +854,16 @@ describe('a thread as a view in its chat', () => {
     expect(page.doc.activeElement.getAttribute('aria-label')).toBe('Thread, Seats, back to Rais');
   });
 
+  it('takes the keyboard back to the button a thread was opened with when nothing was asked in it', async () => {
+    const page = await open(world());
+    await enter(page, fullAnswer(page, 2));
+
+    await enter(page, way(page)!);
+
+    const { activeElement } = page.doc;
+    expect([activeElement.tagName.toLowerCase(), activeElement.getAttribute('data-action'), activeElement.getAttribute('data-id')]).toEqual(['button', 'thread-start', '2']);
+  });
+
   it('takes the keyboard to the field of a thread just started on a short answer', async () => {
     const page = await open(world());
     await page.click(msgs(page).querySelector('[data-action="more"][data-id="4"]')!);
@@ -1166,7 +1296,7 @@ describe('a follow-up from an answer page', () => {
   describe('leads back', () => {
     const budget: Told = { id: 'c1', kind: 'chat', title: 'Budget', at: '2026-03-10T10:00:00.000Z' };
     const lunch: Told = { id: 't2', kind: 'thread', title: 'Lunch', at: '2026-03-10T11:00:00.000Z', pageId: OTHER, messageId: 32, messages: 2 };
-    const inBudget = { c1: [row(31, 'user', 'What does lunch cost?'), row(32, 'rais', 'Lunch for 120.', { pageId: OTHER })], t2: [row(41, 'user', 'Per head?'), row(42, 'rais', 'Nine euros.')] };
+    const inBudget = { c1: [row(31, 'user', 'What does lunch cost?'), row(32, 'rais', 'Lunch for 120.', { pageId: OTHER, thread: 'button' })], t2: [row(41, 'user', 'Per head?'), row(42, 'rais', 'Nine euros.')] };
     /** The page of an answer in the Budget chat, as the server names that chat with it. */
     const held = (conversations: Told[]) => {
       const server = world(conversations, { c1: [...inBudget.c1], t2: [...inBudget.t2] });

@@ -366,10 +366,11 @@ describe('sources in separate chats and threads', () => {
     expect(closed).not.toHaveProperty('sources');
   });
 
-  it('are listed on the page of a full answer made in a separate chat', async () => {
+  it('are listed on the page of a full answer made in a thread', async () => {
     const { h, port } = await start();
-    h.model.script(readGuide, text(`${LONG}\n---sources: page-open---`));
-    const { answer } = await asks(h, port, TG.member.id, { new: 'chat' });
+    h.model.script(text('At the portal.'), findGuide, text(`${LONG}\n---sources: page-open---`));
+    const first = await asks(h, port, TG.member.id, {});
+    const { answer } = await asks(h, port, TG.member.id, { new: 'thread', messageId: first.answer.id });
 
     expect((await openedPage(h, port, TG.member.id, answer.pageId!)).sources).toEqual([{ title: 'Member guide', url: GUIDE, ours: true }]);
     publish();

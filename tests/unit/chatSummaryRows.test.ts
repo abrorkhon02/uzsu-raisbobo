@@ -13,7 +13,7 @@ const CLOSED = 'This answer isn’t available to you.';
 
 const at = (second: number): string => new Date(Date.UTC(2026, 2, 10, 9, 0, second)).toISOString();
 const question = (id: number, markdown: string) => ({ id, role: 'user', at: at(id), markdown });
-const summaryRow = (part: { firstPart: string } | { closed: true }) => ({ id: 2, role: 'rais', at: at(2), markdown: LINE, pageId: PAGE_ID, summary: true, ...part });
+const summaryRow = (part: { firstPart: string } | { closed: true }) => ({ id: 2, role: 'rais', at: at(2), markdown: LINE, pageId: PAGE_ID, summary: true, ...('firstPart' in part ? { thread: 'button' } : {}), ...part });
 /** A summary row between two other messages, so that it is not the newest one and holds its own action buttons. */
 const historyWith = (part: { firstPart: string } | { closed: true }) => [question(1, 'What happened there?'), summaryRow(part), question(3, 'Thanks')];
 const ok = (body: unknown): Reply => ({ status: 200, body });
@@ -22,7 +22,7 @@ const open = (rows: unknown[], send?: Reply): Promise<Page> =>
   openPage('index.html', { replies: { '/api/chat/history': [ok({ rows })], ...(send === undefined ? {} : { '/api/chat/send': [send] }) } });
 
 const bubble = (page: Page) => page.find('.ai[data-id="2"]');
-const links = (page: Page) => bubble(page).querySelectorAll('a').map((node) => [node.getAttribute('href'), node.textContent]);
+const links = (page: Page) => bubble(page).querySelectorAll('button.open').map((node) => [node.getAttribute('data-action'), node.textContent]);
 
 /** Selects `words` of the summary bubble, which offers Quote and Reply over them. */
 async function select(page: Page, words: string): Promise<void> {
@@ -43,11 +43,11 @@ afterEach(() => {
 });
 
 describe('a chat summary in the web chat', () => {
-  it('shows the first part of an open summary with a link to the full answer', async () => {
+  it('shows the first part of an open summary with the way into its thread', async () => {
     const page = await open(historyWith({ firstPart: FIRST_PART }));
 
     expect(bubble(page).querySelector('p')!.textContent).toBe('The zebrabudget was agreed.');
-    expect(links(page)).toEqual([[`/a/${PAGE_ID}`, 'Open full answer']]);
+    expect(links(page)).toEqual([['thread-start', 'Continue in a thread']]);
   });
 
   it('says a closed summary is not available', async () => {
@@ -57,7 +57,7 @@ describe('a chat summary in the web chat', () => {
   });
 
   it('offers no actions on a closed summary, and keeps them on an open one', async () => {
-    const actions = (page: Page) => page.byId('msgs').querySelectorAll('button[data-id="2"]').map((node) => node.getAttribute('aria-label'));
+    const actions = (page: Page) => page.byId('msgs').querySelectorAll('button[data-id="2"]').filter((node) => !node.classList.contains('open')).map((node) => node.getAttribute('aria-label'));
 
     expect(actions(await open(historyWith({ closed: true })))).toEqual([]);
     expect(actions(await open(historyWith({ firstPart: FIRST_PART })))).toEqual(['Copy', 'React', 'Reply', 'More']);
@@ -71,6 +71,13 @@ describe('a chat summary in the web chat', () => {
 
     expect(await offered(historyWith({ closed: true }))).toEqual([0, null, '-1']);
     expect(await offered([...historyWith({ closed: true }), { id: 4, role: 'rais', at: at(4), markdown: 'You are welcome.' }])).toEqual([1, null, '-1']);
+  });
+
+  it('leads into no thread from a closed summary, whatever its row says', async () => {
+    const [asked, closed] = historyWith({ closed: true });
+    const page = await open([asked!, { ...closed!, thread: 'button' }]);
+
+    expect(page.byId('msgs').querySelectorAll('button.open')).toEqual([]);
   });
 
   it('offers no link on a closed summary', async () => {
@@ -130,7 +137,7 @@ describe('an open chat: a summary whose page closes', () => {
       serve: {
         '/api/chat/history': () => ok({ mark: server.mark, rows: server.rows }),
         '/api/chat/changes': () => ok({ mark: server.mark }),
-        '/api/chat/send': () => ok({ question: { id: 1, at: at(1) }, answer: { id: 2, at: at(2), markdown: FIRST_PART, pageId: PAGE_ID, summary: true } }),
+        '/api/chat/send': () => ok({ question: { id: 1, at: at(1) }, answer: { id: 2, at: at(2), markdown: FIRST_PART, pageId: PAGE_ID, thread: 'button', summary: true } }),
       },
     });
     await page.type(page.byId('text'), 'What happened there?');

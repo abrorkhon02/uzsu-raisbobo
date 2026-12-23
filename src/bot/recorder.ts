@@ -1,6 +1,7 @@
 import type { Message } from 'grammy/types';
 import type { Middleware } from 'grammy';
 import type { ChatMemory } from '../memory/chatMemory';
+import { FORWARD_MARKER } from '../memory/constants';
 import { isForwardedSummary, SUMMARY_FORWARD_MARKER } from '../summaries/summaryPage';
 import { forwardLabel, isForwarded, memoryText } from './attachments';
 import type { BotContext } from './context';
@@ -36,7 +37,7 @@ export function messageRecorded(ctx: BotContext): Promise<void> {
  */
 function textOf(message: Message, botId: number): string | undefined {
   const text = isForwardedSummary(message, botId) ? SUMMARY_FORWARD_MARKER : memoryText(message);
-  return text !== undefined && isForwarded(message) ? `[forwarded from ${forwardLabel(message)}] ${text}` : text;
+  return text !== undefined && isForwarded(message) ? `${FORWARD_MARKER}${forwardLabel(message)}] ${text}` : text;
 }
 
 function senderName(message: Message): string {

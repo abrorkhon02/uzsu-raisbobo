@@ -4,7 +4,7 @@
 
 import { centered, el, icon } from './common.js?v=4c3843422647';
 import { cutTitle } from './conversations.js?v=a2dbe10913ac';
-import { byAge } from './sync.js?v=937fe877e192';
+import { byAge } from './sync.js?v=9f87f43d381c';
 import { cards } from './markdown.js?v=515c66728472';
 import { sourceRow } from './sources.js?v=d8867ecb5d14';
 import { answerText } from './quote.js?v=477f0e8a823d';
@@ -181,7 +181,7 @@ export function threadViews({ root, msgs, stage, composer, store, avatar, ctx, b
   /** An answer without a page, as a thread not stored yet shows it: from its row, under the question it answered. */
   const fromRow = (row, rows) => {
     const asked = rows.slice(0, rows.indexOf(row)).reverse().find((item) => item.role === 'user');
-    return { origin: row.markdown, sources: row.sources, marks: row.marks, heading: asked === undefined ? '' : cutTitle(asked.markdown) };
+    return { origin: row.full ?? row.markdown, sources: row.sources, marks: row.marks, heading: asked === undefined ? '' : cutTitle(asked.markdown) };
   };
 
   /** The thread of a row, or the entry of one that does not exist before its first message. */
@@ -223,7 +223,7 @@ export function threadViews({ root, msgs, stage, composer, store, avatar, ctx, b
     const swap = () => show(dest, { quiet: true });
     const done = unmoved ? cut(swap) : move(false, swap);
     const line = [...msgs.querySelectorAll('.tline')].find((node) => node.dataset.id === String(left.messageId));
-    const link = [...msgs.querySelectorAll('.ai[data-id]')].find((node) => node.dataset.id === String(left.messageId))?.querySelector('.open');
+    const link = [...msgs.querySelectorAll('.ai[data-id]')].find((node) => node.dataset.id === String(left.messageId))?.querySelector('button.open');
     (line ?? link ?? document.getElementById('menubtn'))?.focus({ preventScroll: true });
     if (line !== undefined && !hadLine) {
       line.animate?.(reduced() ? [{ opacity: 0 }, { opacity: 1 }] : [{ opacity: 0, transform: 'translateY(6px)' }, { opacity: 1, transform: 'none' }], { duration: reduced() ? 120 : 220, delay: reduced() ? 0 : 80, easing: CURVE, fill: 'backwards' });
@@ -363,12 +363,21 @@ export function threadViews({ root, msgs, stage, composer, store, avatar, ctx, b
     const seen = linedFor === entry;
     linedFor = state.phase === 'ready' ? entry : null;
     entry.lines = new Set();
+    const offers = [];
     // A line that says the same stays the node it was, so the focus on it stays too.
     const old = new Map([...msgs.querySelectorAll('.tline')].map((node) => [node.dataset.id, node]));
     for (const bubble of state.phase === 'ready' && !isThread(entry) ? msgs.querySelectorAll('.ai[data-id]') : []) {
       const row = state.rows.find((item) => String(item.id) === bubble.dataset.id);
       const thread = row === undefined ? undefined : of(row);
       const count = thread === undefined ? 0 : (thread.messages ?? 0);
+      // The line stands in place of an offer to start the thread.
+      const way = bubble.querySelector('button.open');
+      // The keyboard goes from the one to the other.
+      const held = way !== null && way === document.activeElement;
+      if (way !== null) {
+        if (count > 0 && way.classList.contains('quiet')) way.hidden = true;
+        else if (way.hidden) offers.push(way);
+      }
       if (count === 0) continue;
       const words = `${count} ${count === 1 ? 'message' : 'messages'}`;
       const label = `Thread, ${words}${thread.unread ? ', new reply' : ''}`;
@@ -401,6 +410,7 @@ export function threadViews({ root, msgs, stage, composer, store, avatar, ctx, b
       let at = nodes.indexOf(bubble) + 1;
       if (nodes[at]?.classList.contains('rxs')) at += 1;
       if (nodes[at] !== line) msgs.insertBefore(line, nodes[at] ?? null);
+      if (held && way.hidden) line.focus({ preventScroll: true });
       entry.lines.add(row.id);
     }
     for (const node of old.values()) {
@@ -408,6 +418,9 @@ export function threadViews({ root, msgs, stage, composer, store, avatar, ctx, b
       node.remove();
       go?.();
     }
+    // Only now, so a line that goes fades where it stood.
+    for (const way of offers) way.hidden = false;
+    if (seen) appear(offers, LINE_MS);
   };
 
   /** Fades the header's title in once the answer's heading has scrolled away, and lines the header off the list. */

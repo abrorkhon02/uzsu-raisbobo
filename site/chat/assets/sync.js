@@ -26,7 +26,7 @@ function refreshed(row, next, last) {
   }
   // A row shown whole and one shown in part are different texts of the same answer.
   if (next.closed === true || next.whole !== row.whole || (last !== undefined && last !== next.markdown)) result.markdown = next.markdown;
-  for (const key of ['pageId', 'sources', 'reaction', 'card', 'reply', 'summary', 'closed', 'whole', 'unproven']) {
+  for (const key of ['pageId', 'sources', 'reaction', 'card', 'reply', 'summary', 'closed', 'whole', 'full', 'thread', 'unproven']) {
     if (next[key] === undefined) delete result[key];
     else result[key] = next[key];
   }

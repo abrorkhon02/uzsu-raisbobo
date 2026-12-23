@@ -1,3 +1,4 @@
+import { toTelegramHtml } from '../../src/format/html';
 import { describe, expect, it } from 'vitest';
 import { keepAnswer } from '../../src/bot/keepAnswer';
 import { unaskedPolicy } from '../../src/format/links';
@@ -81,6 +82,15 @@ describe('what is kept of a chat summary', () => {
 });
 
 describe('the first part of a summary', () => {
+  it.each(['## Costs', '**Costs**', 'TL;DR', '**Costs:**\n\n### Hall B'])('leaves out the heading %j when its text is cut off', (heading) => {
+    const line = 'x'.repeat(300);
+    expect(firstPart(`${line}\n\n${heading}\n\n${'y'.repeat(400)}`)).toBe(`${line}…`);
+  });
+
+  it('keeps a heading at its start together with the words after it', () => {
+    expect(firstPart(`## Costs\n\n${'word '.repeat(200)}`)).toBe(`## Costs\n\n${'word '.repeat(117).trim()}…`);
+  });
+
   it('is the whole text up to 600 characters and ends at a line above that', () => {
     const line = 'x'.repeat(299);
     expect(firstPart(`${line}\n${'y'.repeat(300)}`)).toBe(`${line}\n${'y'.repeat(300)}`);
@@ -91,6 +101,28 @@ describe('the first part of a summary', () => {
     const cut = firstPart(`Summary of DE InfoCom:\n\n${'word '.repeat(110)}**${'bold '.repeat(60)}**`);
 
     expect(cut).toBe(`Summary of DE InfoCom:\n\n${'word '.repeat(110).trimEnd()}…`);
+  });
+
+  const LINE = 'x'.repeat(300);
+
+  it('keeps a spoiler hidden when the heading after it is left out', () => {
+    const cut = firstPart(`${LINE}\n\n||the joke||\n\n## Next\n\n${'y'.repeat(400)}`);
+
+    expect(cut).toBe(`${LINE}\n\n||the joke||\n…`);
+    expect(toTelegramHtml(cut)).toBe(`${LINE}\n\n<tg-spoiler>the joke</tg-spoiler>\n…`);
+  });
+
+  it('keeps a code block closed when the heading after it is left out', () => {
+    const cut = firstPart(`${LINE}\n\n\`\`\`\nnpm run fair\n\`\`\`\n\n## Next\n\n${'y'.repeat(400)}`);
+
+    expect(cut).toBe(`${LINE}\n\n\`\`\`\nnpm run fair\n\`\`\`\n…`);
+    expect(toTelegramHtml(cut)).toBe(`${LINE}\n\n<pre>npm run fair</pre>\n…`);
+  });
+
+  it('closes a code block when a long line in it is cut at a word', () => {
+    const cut = firstPart(`Hi.\n\`\`\`\nrun \`${'a '.repeat(400)}\n\`\`\``);
+
+    expect(cut).toBe(`Hi.\n\`\`\`\nrun \`${'a '.repeat(293).trimEnd()}\n\`\`\`\n…`);
   });
 });
 

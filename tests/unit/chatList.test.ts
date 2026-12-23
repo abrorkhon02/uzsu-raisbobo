@@ -11,6 +11,8 @@ interface Row {
   role: 'user' | 'rais';
   at: string;
   markdown: string;
+  whole?: string;
+  thread?: 'button' | 'offer';
 }
 
 const at = (second: number): string => new Date(Date.UTC(2026, 2, 10, 9, 0, second)).toISOString();
@@ -21,7 +23,9 @@ const ok = (body: unknown = {}): Reply => ({ status: 200, body });
 const VIEW = 300;
 const HEIGHTS: Record<string, number> = { me: 100, ai: 100, mrow: 100, mw: 100, ans: 60, acts: 40, ts: 20 };
 const isList = (node: FakeElement | null): boolean => node?.id === 'msgs';
-const heightOf = (node: FakeElement): number => HEIGHTS[node.className.split(' ')[0] ?? ''] ?? 0;
+/** An answer is higher by the button into a thread while that shows. */
+const buttonOf = (node: FakeElement): number => (node.className.split(' ')[0] === 'ai' && node.querySelector('button.open')?.hidden === false ? 34 : 0);
+const heightOf = (node: FakeElement): number => (HEIGHTS[node.className.split(' ')[0] ?? ''] ?? 0) + buttonOf(node);
 const topOf = (node: FakeElement): number => {
   const siblings = node.parentElement?.children ?? [];
   return siblings.slice(0, siblings.indexOf(node)).reduce((sum, one) => sum + heightOf(one), 0);
@@ -81,7 +85,7 @@ function addLayout(): void {
 
 /** The page over a server whose rows a test may change, with the list at its end. */
 async function open(rows: Row[], { reduced = false, other = [] as Row[] } = {}) {
-  const server = { rows, send: (_body: Record<string, unknown>): Reply | Promise<Reply> => new Promise(() => undefined) };
+  const server = { rows, conversations: [SEPARATE] as object[], send: (_body: Record<string, unknown>): Reply | Promise<Reply> => new Promise(() => undefined) };
   const page = await openPage('index.html', {
     layout,
     serve: {
@@ -90,7 +94,7 @@ async function open(rows: Row[], { reduced = false, other = [] as Row[] } = {}) 
         if (body.conversation === 'c1') return ok({ rows: other, mark: 'c1', conversation: SEPARATE });
         return ok({ rows: body.before === undefined ? server.rows : [], mark: JSON.stringify(server.rows) });
       },
-      '/api/chat/conversations': () => ok({ conversations: [SEPARATE] }),
+      '/api/chat/conversations': () => ok({ conversations: server.conversations }),
       '/api/chat/send': (body) => server.send(body),
       '/api/chat/react': (body) => ok({ reaction: body.emoji }),
     },
@@ -446,7 +450,7 @@ describe('the message list: its movement', () => {
       layout,
       serve: {
         '/api/chat/changes': () => ok({ mark: 'm' }),
-        '/api/chat/history': () => ok({ rows: [q(1, 'The hall?'), { ...a(2, 'Booked.'), pageId: PAGE }], mark: 'm' }),
+        '/api/chat/history': () => ok({ rows: [q(1, 'The hall?'), { ...a(2, 'Booked.'), pageId: PAGE, thread: 'button' }], mark: 'm' }),
         '/api/chat/conversations': () => ok({ conversations: [] }),
         [`/api/answers/${PAGE}`]: () => ok({ question: 'The hall?', createdAt: at(2), removeAt: at(50), markdown: 'Booked.' }),
         '/api/chat/send': () => new Promise(() => undefined),
@@ -772,6 +776,109 @@ describe('the message list: what comes and goes', () => {
     expect(msgs.scrollTop - end).toBe(100);
     const start = (id: number) => moves.filter(({ node }) => node === bubble(page, id)).map(startOf).find((y) => y !== 0);
     expect([start(8), start(9)]).toEqual([100, 100]);
+  });
+});
+
+describe('the button into a thread under an answer', () => {
+  const offered = (id: number, markdown: string): Row => ({ ...a(id, markdown), thread: 'offer' });
+  const OFFERED = [q(1, 'One?'), offered(2, 'First.'), ...EIGHT.slice(2)];
+  const THREAD = { id: 't1', kind: 'thread', title: 'Keys', at: '2026-03-10T09:30:00.000Z', messageId: 2, messages: 2 };
+  /** Gives the line under an answer that has a thread its height. */
+  const lined = () => {
+    HEIGHTS.tline = 40;
+    onTestFinished(() => void delete HEIGHTS.tline);
+  };
+  const cameBy = (page: Page, id: number) => slides().filter(({ node }) => node === bubble(page, id)).map(startOf);
+
+  it('goes with its row alone changed, and the rows under it glide up around a reader further up', async () => {
+    const { page, server, msgs } = await open(OFFERED);
+    const before = [1, 2, 3, 4].map((id) => bubble(page, id));
+    scrollTo(page, 50);
+
+    server.rows = [q(1, 'One?'), a(2, 'First.'), ...EIGHT.slice(2)];
+    await news();
+
+    expect(bubble(page, 2).querySelectorAll('button.open')).toEqual([]);
+    expect([1, 2, 3, 4].map((id, k) => bubble(page, id) === before[k])).toEqual([true, true, true, true]);
+    expect(msgs.scrollTop).toBe(50);
+    expect([cameBy(page, 2), cameBy(page, 3)]).toEqual([[], [34]]);
+  });
+
+  it('gives way to the line of its thread, and the rows under it glide by the difference', async () => {
+    lined();
+    const { page, server, msgs } = await open(OFFERED);
+    scrollTo(page, 50);
+
+    server.conversations = [THREAD];
+    await page.telegram('activated');
+
+    expect([bubble(page, 2).querySelector('button.open')?.hidden, msgs.querySelectorAll('.tline').length]).toEqual([true, 1]);
+    expect(msgs.scrollTop).toBe(50);
+    // The line is 40 px high and the button was 34.
+    expect([cameBy(page, 2), cameBy(page, 3)]).toEqual([[], [-6]]);
+  });
+
+  it('hands the keyboard to the line of its thread', async () => {
+    const { page, server } = await open(OFFERED);
+    page.find('button.open', bubble(page, 2)).focus();
+
+    server.conversations = [THREAD];
+    await page.telegram('activated');
+
+    expect(page.doc.activeElement.getAttribute('aria-label')).toBe('Thread, 2 messages');
+  });
+
+  it('fades back in when the thread is gone', async () => {
+    const { page, server } = await open(OFFERED);
+    server.conversations = [THREAD];
+    await page.telegram('activated');
+    moves = [];
+
+    server.conversations = [];
+    await page.telegram('activated');
+
+    const button = page.find('button.open', bubble(page, 2));
+    expect(button.hidden).toBe(false);
+    expect(moves.filter(({ node }) => node === button).map(({ frames, timing }) => [frames, timing.duration])).toEqual([[[{ opacity: 0 }, { opacity: 1 }], 120]]);
+  });
+
+  it('comes back as the line of the thread fades where it stood', async () => {
+    lined();
+    const { page, server } = await open(OFFERED);
+    scrollTo(page, 0);
+    server.conversations = [THREAD];
+    await page.telegram('activated');
+
+    server.conversations = [];
+    await page.telegram('activated');
+
+    // Under the time and two messages, without the 34 px of the button.
+    expect(page.byId('stage').querySelectorAll('.tline').map((line) => [line.classList.contains('leaving'), line.style.top])).toEqual([[true, '220px']]);
+  });
+
+  it('leaves a reader below it at the message in view when the line of its thread comes', async () => {
+    lined();
+    const { page, server, msgs } = await open(OFFERED);
+    // The third message starts at 254, under the time, two messages and the button.
+    scrollTo(page, 300);
+
+    server.conversations = [THREAD];
+    await page.telegram('activated');
+
+    expect(msgs.querySelectorAll('.tline').length).toBe(1);
+    expect(msgs.scrollTop).toBe(306);
+    expect(slides()).toEqual([]);
+  });
+
+  it('comes in as one piece with an answer that arrives', async () => {
+    const { page, server } = await open(FOUR);
+    server.send = () => ok({ question: { id: 20, at: at(20) }, answer: { ...a(21, 'Part.'), whole: 'The whole answer.', thread: 'offer' } });
+
+    await send(page, 'Three?');
+
+    const button = page.find('button.open', bubble(page, 21));
+    expect(bubble(page, 21).querySelector('p')?.querySelectorAll('span').map((word) => word.textContent)).toEqual(['The', 'whole', 'answer.']);
+    expect([button.className, button.querySelectorAll('span').length]).toEqual(['open quiet rb', 0]);
   });
 });
 

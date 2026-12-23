@@ -13,6 +13,8 @@ export const MEMORY_DAYS = 180;
  * it. Read the same way by JavaScript and by Postgres.
  */
 export const FILE_MARKER_PATTERN = '(^|\\n)\\[(photo|(image|PDF|file): [^\\n]*)\\]$';
+/** What the stored text of a forwarded message starts with; the name of who wrote it and a bracket follow. */
+export const FORWARD_MARKER = '[forwarded from ';
 export const MEMORY_MS = MEMORY_DAYS * DAY_MS;
 /** How long a deleted conversation can be brought back; from then on the next sweep removes it for good. */
 export const UNDO_MS = 10 * 60 * 1000;

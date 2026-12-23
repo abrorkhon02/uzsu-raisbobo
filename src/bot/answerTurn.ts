@@ -605,6 +605,7 @@ async function modelAnswer(
     sources: [],
     ...shownSources(storedSources(chosen, { row: markdown }), { tier, memberPage: deps.memberPage }, markdown, 'marks'),
   });
+  const app = input.thread === true ? undefined : input.conversationId === null ? 'main' : 'chat';
   const kept = await keepAnswer(deps, {
     ...keep,
     sources: chosen,
@@ -612,7 +613,7 @@ async function modelAnswer(
     page:
       deps.pages === undefined
         ? null
-        : { markdown: reply.text, links: policy, chatId: input.userId, askerId: input.userId, threadId: null, ...(input.conversationId === null ? {} : { conversationId: input.conversationId }), posted: false, question: input.text || FILE_QUESTION, ...(input.followUp?.sourceChatIds === undefined ? {} : { sourceChatIds: input.followUp.sourceChatIds }) },
+        : { markdown: reply.text, links: policy, chatId: input.userId, askerId: input.userId, threadId: null, ...(input.conversationId === null ? {} : { conversationId: input.conversationId }), ...(app === undefined ? {} : { app }), posted: false, question: input.text || FILE_QUESTION, ...(input.followUp?.sourceChatIds === undefined ? {} : { sourceChatIds: input.followUp.sourceChatIds }) },
   });
   if (kept.page !== null) return { shown: { ...under(kept.page.summary), pageId: kept.page.id }, kept };
   const full = parseAnswer(filtered, tier, Infinity);

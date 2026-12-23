@@ -312,7 +312,7 @@ describe('the numbers at the top of a thread', () => {
   };
 
   it('are those of the page of a full answer', async () => {
-    const page = await open(world({ ...answer('It is free{1}.'), pageId: PAGE }));
+    const page = await open(world({ ...answer('It is free{1}.'), pageId: PAGE, thread: 'button' }));
     await page.click(page.find('.open', msgs(page)));
     await flush();
 
