@@ -1053,7 +1053,8 @@ each set of chats once. A lookup that failed counts as not open.
   only. The card a turn changes is judged again here. A row names one group, so an open card bound to another group than the
   new one is not replaced and both stay. In a turn that changes a card the new cards and the answer hold the chats of that card
   whether or not it is replaced, since the model read it. An answer holds the chats of a replaced card too when the model was
-  told its words. Those chats are looked up again before the answer is kept and before it is given a second time.
+  told its words, and a turn whose words correct the newest card holds the chats of that card from the start, so a chat that closes
+  while the model works closes what was made of it. Words of a card of another group than the quoted answer are not told. Those chats are looked up again before the answer is kept and before it is given a second time.
 - A confirmation card holds the chats of the answer it was proposed from on its own row and closes with them: in the list
   of the Mini App (`cards`), at a press there ("Confirming cards in the app"), at a page turn in Telegram, and in the words
   of the last or a replaced card the model is told, where the neutral line stands instead. One decision judges all cards
@@ -2285,7 +2286,7 @@ cards of one turn only one takes the place. In such a turn the words correct no 
 The changed card is read again before a new one is posted, and a card that took its place meanwhile is followed, but for one
 of the same turn. If it runs, or its run ended (done, failed, not confirmed or broken off), no card is posted and the tool
 fails, saying that the card was pressed meanwhile and how it ended, so nothing new is made unless the person asks. A press
-can still land after that read. When the old card then cannot be ended because it was pressed, the new card is taken back
+can still land after that read. When the old card then cannot be ended because it, or one that took its place, was pressed, the new card is taken back
 (cancelled) and the tool fails in the same way, so no card stands that repeats what was run. A card that was cancelled,
 skipped or expired meanwhile leaves the new one an ordinary card.
 In a turn without a change one of these must hold.

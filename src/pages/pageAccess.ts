@@ -103,6 +103,10 @@ export function joinOrigins(...all: readonly (BoundTo | undefined)[]): BoundTo {
   return { ...(sourceChatIds.length === 0 ? {} : { sourceChatIds }), ...(originChatId === undefined ? {} : { originChatId }) };
 }
 
+/** Whether what is drawn from both can be bound to both: a row and a page name one group. */
+export const oneGroup = (a: BoundTo | undefined, b: BoundTo | undefined): boolean =>
+  a?.originChatId === undefined || b?.originChatId === undefined || a.originChatId === b.originChatId;
+
 export type OriginsJudge = (origins: AnswerOrigins) => Promise<PageVerdict>;
 
 /**

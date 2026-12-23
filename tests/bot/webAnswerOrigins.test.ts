@@ -767,6 +767,42 @@ describe('a card drawn from a chat', () => {
     expect(await rowOf(s, null, answerId)).toMatchObject({ markdown: CLOSED, closed: true });
   });
 
+  it.each([
+    ['closed', leave],
+    ['unknown', (s: Started) => failLookups(s.h, MEMBERS)],
+  ])('that the words correct passes its chats on although they are %s by the time the new card is made, since the model read it', async (_what, shut) => {
+    const s = await setup();
+    await exchange(s.h, null, QUESTION, 'lamps', AMINA, { text: 'The lamp budget is 40.', ...FROM });
+    s.h.model.script(tool('create_issue', { team: 'OPS', title: 'Spend the 40 on lamps' }), text('Card is up.'));
+    answered(await ask(s, 'make a task of that', { reply: REPLY }));
+    s.h.model.script(() => {
+      shut(s);
+      return tool('create_issue', { team: 'OPS', title: 'Spend the 40 on lamps', due_date: '2026-11-30' });
+    }, text('Card is up.'));
+    await ask(s, 'no, make it due 30 November', { clientId: 'client-0002' });
+    recover(s);
+    leave(s);
+
+    const { cards } = await checked(s);
+
+    expect(cards).toHaveLength(1);
+    expect(cards![0]).toMatchObject({ state: 'changed', replaced: true });
+    expect(JSON.stringify(cards)).not.toContain('Spend the 40');
+  });
+
+  it('is not told to a turn that corrects it while quoting an answer of another group, since that turn could not be bound to both', async () => {
+    const s = await setup();
+    await exchange(s.h, null, QUESTION, 'lamps', AMINA, { text: 'The lamp budget is 40.', originChatId: MEMBERS });
+    s.h.model.script(tool('create_issue', { team: 'OPS', title: 'Spend the 40 on lamps' }), text('Card is up.'));
+    answered(await ask(s, 'make a task of that', { reply: REPLY }));
+    await exchange(s.h, null, QUESTION + 10, 'hall', AMINA, { text: 'The hall is free on 5 December.', originChatId: GROUP_ID });
+    s.h.model.script(text('Which one?'));
+
+    answered(await ask(s, 'no, make it that day', { clientId: 'client-0009', reply: { messageId: QUESTION + 11, quote: 'The hall is free on 5 December.' } }));
+
+    expect(JSON.stringify(s.h.model.requests.at(-1)!.messages)).not.toContain('The last card you sent this person');
+  });
+
   it('passes its chats on to a new card that stands beside it, since the model read it', async () => {
     const s = await setup();
     const { id } = await waiting(s);

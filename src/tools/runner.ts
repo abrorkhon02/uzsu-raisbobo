@@ -29,10 +29,10 @@ import type { MemoryAsker } from '../memory/memoryAccess';
 import { joinOrigins, type BoundTo } from '../pages/pageAccess';
 import { latestNotes, noteByVersion } from '../patchNotes';
 import type { People, Person } from '../people';
-import type { ActionService, CardQuestion, CardUnderChange, Placement, ReplacedCard } from '../services/actions';
+import type { ActionService, CardQuestion, CardUnderChange, NewestCard, Placement, ReplacedCard } from '../services/actions';
 import type { CardEnd } from '../services/cardEnd';
 import { fieldProblem, normalizeField, normalizeUsername, REGISTER_FIELDS, type RegisterField } from '../register/fields';
-import { rowConversation, type CalendarMeeting, type ChatReminder, type ConversationId, type MemberDetails, type PendingKind, type PendingState, type Poll, type PollOptionSnapshot, type RegisterPerson, type Store } from '../store/types';
+import { rowConversation, type CalendarMeeting, type ChatReminder, type ConversationId, type MemberDetails, type PendingKind, type Poll, type PollOptionSnapshot, type RegisterPerson, type Store } from '../store/types';
 import { GENERAL_TOPIC_ID, GENERAL_TOPIC_NAME, MAX_STATUS_ROUND_ISSUES, STATUS_ROUND_REPORT_DAYS, normalizeThreadId } from '../statusRoundRules';
 import {
   displayIdentifier,
@@ -683,7 +683,7 @@ export class ToolRunner {
   }
 
   /** The newest card the asker was sent in this conversation; null without one or when it cannot be read. */
-  async newestCard(context: ToolContext): Promise<{ kind: PendingKind; card: string; state: PendingState } | null> {
+  async newestCard(context: ToolContext): Promise<NewestCard | null> {
     try {
       return await this.options.actions.newestCard(context.tier === 'exec' ? context.asker.telegramId : context.askerId, context.placement, context.conversationId);
     } catch (error) {

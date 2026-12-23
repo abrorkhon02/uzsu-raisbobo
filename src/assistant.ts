@@ -28,6 +28,7 @@ import { takesBack } from './services/corrections';
 import { CHECK_FIRST, claimsUnchecked } from './model/unchecked';
 import { maxRequestCostMicroUsd, type SpendLedger } from './model/spend';
 import { containsEmail } from './notion/write';
+import { joinOrigins, oneGroup } from './pages/pageAccess';
 import type { AnswerRank, ConversationSummary, MemberRequestOutcome, SpendPool, Store } from './store/types';
 import { canSummariseGroup, collectSummaryMaterial, fitSummary, loadSummaryRoles, redact, resolveSummaryTarget, SUMMARY_ASK_THERE, SUMMARY_ASK_THERE_AFTER, SUMMARY_DENIED, SUMMARY_NOT_ALONE, SUMMARY_OWN_CHAT, SUMMARY_WRONG_DAYS, SUMMARY_UNREACHABLE, summaryNoMessages, summaryRange, summaryRefusal, type SummaryMaterial, type SummaryRange, type TargetResolution } from './summaries/chatSummaries';
 import { summaryDays, summaryExtent, summaryHeader, summaryPeriod, withoutOwnHeading, type SummaryAbout } from './summaries/summaryPage';
@@ -609,7 +610,7 @@ export class Assistant {
       return left.sourceLost === true ? { ...this.fixedEnding('chatFileNoAccess'), record: false } : null;
     };
     const changes = turn.context.turn?.changes;
-    const [{ blocks: context, cardWaits, history: built }, rosters, recentFiles, country, corrected, openCard] = await Promise.all([
+    const [{ blocks: context, cardWaits, history: built }, rosters, recentFiles, country, newest, openCard] = await Promise.all([
       this.turnContext(turn),
       this.rosters(turn),
       chatFiles?.listing() ?? null,
@@ -618,6 +619,11 @@ export class Assistant {
       changes === undefined && turn.context.turn?.followUpContext === undefined && takesBack(turn.context.turn?.askerText ?? turn.text) ? this.options.tools.newestCard(turn.context) : null,
       turn.context.turn?.followUpContext === undefined ? this.options.tools.openCardKind(turn.context) : null,
     ]);
+    // What is made of the words of that card is bound to the chats it was drawn from, also when one closes while the model works.
+    // A turn is bound to one group, so a card of another group than the quoted answer is not told.
+    const facts = turn.context.turn;
+    const corrected = newest !== null && oneGroup(facts?.quoted, newest.origins) ? newest : null;
+    if (facts !== undefined && corrected !== null) facts.quoted = joinOrigins(facts.quoted, corrected.origins);
     // Undefined outside a private conversation, and once the API refused the request it was in.
     let history = built;
     const lookups: Lookups = { historyCalls: 0, gaveResult: false, summaryHeld: false };

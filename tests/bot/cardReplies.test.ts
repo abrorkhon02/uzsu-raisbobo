@@ -473,6 +473,26 @@ describe('a card pressed while the message that changes it is answered', () => {
     expect(created(s)).toEqual(['Print banners', 'Book the DJ', 'Print menus']);
   });
 
+  it('has the new version taken back when another conversation replaced the card while it is posted and that one ran', async () => {
+    const s = await start();
+    await seed(s.h);
+    const old = await asked(s, 'banners, a DJ and menus please', [PARTY]);
+
+    const { told } = await changed(s, old, () => {
+      s.h.onStore('cancelPending', async () => {
+        s.h.onStore('cancelPending', null);
+        const id = '99999999-9999-4999-8999-000000000078';
+        await s.h.rawStore.createPending({ id, telegramUserId: AMINA, chatId: AMINA, kind: 'create_issue', payload: {}, createdAt: s.h.now.value, expiresAt: new Date(s.h.now.value.getTime() + 60_000) });
+        await s.h.rawStore.cancelPending(old.id, s.h.now.value, { end: 'replaced', by: id });
+        await s.h.rawStore.claimPending(id, s.h.now.value);
+      });
+      return Promise.resolve();
+    });
+
+    expect(told).toBe(`The person pressed the card this message changes while you worked, and it is running now. ${TOLD}`);
+    expect(await waiting(s)).toEqual([]);
+  });
+
   it('gets no new version when what was pressed is the card that took its place in another conversation', async () => {
     const s = await start();
     await seed(s.h);

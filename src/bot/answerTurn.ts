@@ -12,7 +12,7 @@ import { indentLaterLines, messageOrigins } from '../memory/chatMemory';
 import { RECENT_MAX_CHARS, RECENT_MESSAGES } from '../memory/constants';
 import { FILE_QUESTION, fitTexts } from '../model/files';
 import { pageExpired } from '../pages/answerPages';
-import { drawnFromChats, joinOrigins, newDecision, openAnswerPage, originGroupOf, originsJudge, type BoundTo, type Decision, type PageOpening, type PageVerdict } from '../pages/pageAccess';
+import { drawnFromChats, joinOrigins, newDecision, openAnswerPage, oneGroup, originGroupOf, originsJudge, type BoundTo, type Decision, type PageOpening, type PageVerdict } from '../pages/pageAccess';
 import type { Person } from '../people';
 import type { AnswerPage, AnswerRank, ChatMessageRecord, ChatReplyRef, ConversationId, MemberRequestOutcome, NewConversation, PageOrigin, PageTier, StoredSource } from '../store/types';
 import { closePings, newTurnPings, type TurnFacts } from '../tools/runner';
@@ -152,8 +152,7 @@ export async function openQuoted(deps: Pick<FollowUpDeps, 'access' | 'memory'>, 
  */
 export function bindsWith(quoted: BoundTo, followed: PageOrigin | undefined): boolean {
   if (followed === undefined) return true;
-  const oneGroup = quoted.originChatId === undefined || followed.originChatId === undefined || quoted.originChatId === followed.originChatId;
-  return oneGroup && (followed.kind !== 'summary' || drawnFrom(quoted, followed));
+  return oneGroup(quoted, followed) && (followed.kind !== 'summary' || drawnFrom(quoted, followed));
 }
 
 /** What a conversation starts as; its id, its person and its date come with its first question. */

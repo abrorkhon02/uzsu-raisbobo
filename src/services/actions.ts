@@ -16,7 +16,7 @@ import type { KnowledgeSource } from '../notion/sync';
 import { NotionPartialWriteError, type NotionClient } from '../notion/types';
 import { containsEmail, propertyBody, textToBlocks } from '../notion/write';
 import { MEMORY_MS, messageOrigins, type ChatMemory } from '../memory/chatMemory';
-import { CLOSED_ANSWER_LINE, drawnFromChats, joinOrigins, newDecision, originsJudge, type BoundTo, type OriginsJudge } from '../pages/pageAccess';
+import { CLOSED_ANSWER_LINE, drawnFromChats, joinOrigins, newDecision, oneGroup, originsJudge, type BoundTo, type OriginsJudge } from '../pages/pageAccess';
 import { pollTotalsOf } from './pollSnapshot';
 import { storeFactSink, type FactSink } from '../memory/factSink';
 import { safeUrl } from '../reminders/html';
@@ -115,6 +115,14 @@ class InviteRejection extends Error {
 
 /** Changes and cancels of one meeting run one at a time, so two cards pressed together cannot both pass the revision check. */
 const meetingLock = new KeyedLock();
+
+/** The newest card of a conversation, as the model is told of it. */
+export interface NewestCard {
+  kind: PendingKind;
+  card: string;
+  state: PendingState;
+  origins: BoundTo;
+}
 
 /** What a new card is bound to: all that it and the open cards it takes the place of were drawn from, at the highest of their ranks. */
 const boundWith = (own: ListedCard['origins'], taken: readonly PostedCard[]): ListedCard['origins'] => ({
@@ -594,13 +602,16 @@ export class ActionService {
 
   /**
    * The newest card the asker was sent in this conversation within the time a card lives, as its title and fields, with
-   * what became of it; null without one. The words of a card drawn from chats not proven open to the asker now are a neutral line.
+   * what became of it; null without one. The words of a card drawn from chats not proven open to the asker now are a neutral line;
+   * whoever is told the words of an open one is told its `origins`, to which what is made of them is bound.
    */
-  async newestCard(telegramUserId: number, placement: Placement, conversationId: ConversationId): Promise<{ kind: PendingKind; card: string; state: PendingState } | null> {
+  async newestCard(telegramUserId: number, placement: Placement, conversationId: ConversationId): Promise<NewestCard | null> {
     const last = this.waiting.get(conversationKey(telegramUserId, placement, conversationId))?.at(-1);
     if (last === undefined || last.postedAt.getTime() <= this.options.clock().getTime() - PENDING_TTL_MS) return null;
     const row = await this.options.store.getPending(last.id);
-    return row === null ? null : { kind: row.kind, card: await this.cardWords(last, this.judgeFor(telegramUserId)), state: row.state };
+    if (row === null) return null;
+    const open = (await this.judgeFor(telegramUserId)(last.origins)) === 'open';
+    return { kind: row.kind, card: open ? this.shownWords(last.payload) : CLOSED_ANSWER_LINE, state: row.state, origins: open ? joinOrigins(last.origins) : {} };
   }
 
   /** What the newest card of this conversation that still waits for the asker's press is about; null when none waits. */
@@ -726,7 +737,7 @@ export class ActionService {
       for (const card of correctedCards(waiting, next, question.messageId, question.words ?? '', changes)) {
         const open = (await judge(card.origins)) === 'open';
         if (open) {
-          if (bound.originChatId !== undefined && card.origins.originChatId !== undefined && bound.originChatId !== card.origins.originChatId) continue;
+          if (!oneGroup(bound, card.origins)) continue;
           bound = boundWith(bound, [card]);
         }
         taken.push({ card, open });
@@ -763,9 +774,8 @@ export class ActionService {
         const run = changed ? undefined : this.returnable.get(card.id);
         if (run !== undefined) run.replacedBy = posted.id;
         if (!(await store.cancelPending(card.id, clock(), { end: REPLACED, by: posted.id }))) {
-          const after = changed ? await store.getPending(card.id) : null;
-          const pressed = after === null ? null : pressedEnd(after);
-          if (pressed !== null && (await this.takeBack(posted, question))) return pressed;
+          const now = changed ? await this.cardChangedNow(card.id, key, question.messageId) : null;
+          if (now !== null && 'pressed' in now && (await this.takeBack(posted, question))) return now.pressed;
           continue;
         }
         this.forgetWaiting(card.id);
