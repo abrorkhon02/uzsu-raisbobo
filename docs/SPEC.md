@@ -477,7 +477,7 @@ Answers and Sources, option A). Code: `src/format/`.
   results the text cites. A page given with the question before any search counts only when
   the marker or a mark names it. Deduplicated by url, at most three (`MAX_SOURCES`) as
   buttons under the Telegram message, the first three in the order of their numbers, and at
-  most eight (`MAX_APP_SOURCES`) as the source row in the Mini App. Both limits count only what
+  most eight (`MAX_APP_SOURCES`) under the answer in the Mini App. Both limits count only what
   the reader may see. A web result is listed only
   where the text shown holds no link, decided for each place: a Telegram message may
   carry the link while the app, whose stored text has none, lists the result. An address
@@ -501,8 +501,21 @@ Answers and Sources, option A). Code: `src/format/`.
   their marks, so nothing tells that one is missing. The Mini App gets `marks: [{ at, n }]` beside
   `sources` with a sent answer, in the history, for the answer a thread follows and on the page of a long
   answer; `n` stands at offset `at` of the text. None come with a single source, with an
-  answer from before marks, or with the row of a Telegram message. The page does not show the
-  numbers yet.
+  answer from before marks, or with the row of a Telegram message.
+- Sources in the Mini App (`site/chat/assets/sources.js`): a chat bubble, the answers of a
+  thread and the answer page draw them alike. Under the answer stands one line: "N sources",
+  or for a single source its title, which is the link itself. The list has one row per source,
+  with its title and below it the site, "UzSU page" for Notion, left out where the title
+  already says it. Where the text has numbers, each row carries its number. Under 560 px the
+  list is a sheet that holds the focus and Tab, from 560 px a popover. Escape, Telegram's Back,
+  the close button of the sheet and a tap beside close it, a tap on a bubble only closes it, and
+  the focus returns to what opened it.
+- A number in the text opens a small card with its sources, at any width, by a tap, Enter or
+  Space; a long press, a drag and a tap that selects text open nothing. A popover or card stays
+  with what opened it while the page moves by itself. It closes once that leaves the screen, its
+  answer goes or its sources change, and when the person scrolls.
+- A source of a known site opens at once. Any other first asks, showing the site and the
+  address, cut in the middle where it is too long. Only http and https addresses are listed.
 - Sources are stored with the answer's row (`chat_messages.sources`: title, address,
   Notion page id, `marks` for the row's text and `pageMarks` for its page), apart from the text the model reads back. The chat history and the page
   of a long answer give them back through `shownSources`, judged at every read: anyone but
@@ -693,7 +706,7 @@ the pages holds for answers too.
   backslash is not linked. A label or an address longer than 1900 characters is not linked,
   because the pages read either only up to 2000.
 - Web sources in a chat bubble: a group in parentheses that holds only links leaves the
-  sentence and its links join the source row under the answer, after the knowledge sources,
+  sentence and its links join the sources of the line under the answer, after the knowledge sources,
   each address once. A group after a colon or inside another parenthesis stays in the
   sentence, and a list item or table cell that holds nothing else keeps its links. The page
   works this out from the stored text. A link that is part of a sentence stays there, and

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { filterMarkdownLinks, turnLinkSet, unaskedPolicy } from '../../src/format/links';
-import type { FakeElement } from '../helpers/fakeDom';
-import { openPage, type Page } from '../helpers/miniApp';
+import { FakeElement, fire } from '../helpers/fakeDom';
+import { flush, openPage, type Page, type Reply } from '../helpers/miniApp';
 
 // The chat page opened on stored answers, as on every reload: the source row is made from the stored text alone.
 
@@ -33,6 +33,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.useRealTimers();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
@@ -147,5 +148,561 @@ describe('web sources in a chat bubble', () => {
     await page.click(page.find('[data-action="copy"]'));
 
     expect(copied).toEqual([`Berlin is cloudy, 4 °C ([WMO](${WMO}), [Weather25](${W25})).`]);
+  });
+});
+
+// The line under an answer, the sheet and the popover it opens and the numbers of the text, used as a person does.
+
+const GUIDE = { title: 'Travel guide', url: 'https://uzsu.notion.site/travel' };
+const HALL = { title: 'Hall plan', url: 'https://example.org/hall' };
+const BUDGET = { title: 'Budget', url: 'https://www.studentsunion.uz/budget' };
+const EIGHT = Array.from({ length: 8 }, (_, k) => ({ title: `Source ${k + 1} title`, url: `https://example.org/${k + 1}` }));
+const TEXT = 'Hall B is booked. Lunch is at one.';
+/** A number after each sentence: 1 the guide, 2 the hall plan. */
+const MARKS = [
+  { at: 'Hall B is booked.'.length, n: 1 },
+  { at: TEXT.length, n: 2 },
+];
+const CITED = { sources: [GUIDE, HALL], marks: MARKS };
+const PAGE = 'p'.repeat(22);
+const AT = '2026-03-10T09:12:00.000Z';
+
+interface Stored {
+  id: number;
+  role: 'rais' | 'user';
+  at: string;
+  markdown: string;
+  pageId?: string;
+  sources?: Array<{ title: string; url: string }>;
+  marks?: Array<{ at: number; n: number }>;
+}
+const answer = (id: number, markdown: string, extra: Partial<Stored> = {}): Stored => ({ id, role: 'rais', at: AT, markdown, ...extra });
+
+const ok = (body: unknown): Reply => ({ status: 200, body });
+const pageReply = { question: 'Venue', createdAt: '2026-03-02T10:00:00.000Z', removeAt: '2026-04-01T10:00:00.000Z', markdown: TEXT, ...CITED };
+
+/** A chat whose stored rows a test can change under the open page. */
+async function chat(rows: Stored[] = [answer(2, TEXT, CITED)], thread: Stored[] = []) {
+  const server = { rows, mark: 'm', thread };
+  const stored = thread.length === 0 ? [] : [{ id: 't1', kind: 'thread', title: 'Seats', at: AT, pageId: PAGE, messageId: 2, messages: thread.length }];
+  const page = await openPage('index.html', {
+    serve: {
+      '/api/chat/history': (body) => ok({ rows: body.conversation === undefined ? server.rows : server.thread, mark: server.mark, answering: false }),
+      '/api/chat/changes': () => ok({ mark: server.mark }),
+      '/api/chat/conversations': () => ok({ conversations: stored }),
+      [`/api/answers/${PAGE}`]: () => ok(pageReply),
+    },
+  });
+  const openLink = vi.fn();
+  const showPopup = vi.fn((_params: { message: string }, pick: (button: string) => void) => pick('open'));
+  const button = { shown: false };
+  const webApp = (globalThis as unknown as { Telegram: { WebApp: { BackButton: object } } }).Telegram.WebApp;
+  Object.assign(webApp, { openLink, showPopup });
+  Object.assign(webApp.BackButton, { show: () => (button.shown = true), hide: () => (button.shown = false) });
+  return Object.assign(page, { server, openLink, showPopup, button });
+}
+
+async function answerPage(extra: Record<string, unknown> = {}) {
+  const page = await openPage('answer', { pathname: `/a/${PAGE}`, replies: { [`/api/answers/${PAGE}`]: [ok({ ...pageReply, ...extra })] } });
+  const openLink = vi.fn();
+  const showPopup = vi.fn((_params: { message: string }, pick: (button: string) => void) => pick('open'));
+  Object.assign((globalThis as unknown as { Telegram: { WebApp: object } }).Telegram.WebApp, { openLink, showPopup });
+  return Object.assign(page, { openLink, showPopup });
+}
+
+const widen = () => vi.stubGlobal('matchMedia', (query: string) => ({ matches: query === '(min-width: 560px)', addEventListener() {}, removeEventListener() {} }));
+
+const later = async (ms = 400): Promise<void> => {
+  await vi.advanceTimersByTimeAsync(ms);
+  await flush();
+};
+const bubble = (page: Page, id = 2): FakeElement => page.find(`.ai[data-id="${id}"]`);
+const lineOf = (within: FakeElement): FakeElement => within.querySelector('.src-line')!;
+const numbers = (within: FakeElement): FakeElement[] => within.querySelectorAll('.cite');
+const layers = (page: Page): FakeElement[] => page.doc.body.querySelectorAll('.src-layer').filter((layer) => !layer.classList.contains('leaving'));
+const dialog = (page: Page): FakeElement | null => layers(page)[0]?.querySelector('[role="dialog"]') ?? null;
+/** The rows of what is open: title, second line, number badge and address. */
+const rows = (page: Page) =>
+  (dialog(page)?.querySelectorAll('a') ?? []).map((a) => [a.querySelector('.src-title')!.textContent, a.querySelector('.src-site')?.textContent ?? null, a.querySelector('.src-num')?.textContent ?? null, a.getAttribute('href') ?? `asks ${a.getAttribute('data-url')}`]);
+const isOpen = (page: Page): boolean => dialog(page) !== null;
+const titles = (page: Page) => rows(page).map(([title]) => title);
+const press = async (page: Page, element: FakeElement, extra: Record<string, unknown> = {}): Promise<void> => {
+  fire(element, 'click', { detail: 0, ...extra });
+  await flush();
+};
+const escape = async (page: Page): Promise<void> => {
+  fire(page.doc.activeElement, 'keydown', { key: 'Escape' });
+  await flush();
+};
+// Elements are compared to booleans: a failed comparison of two of the fake ones cannot be printed.
+const focused = (page: Page) => page.doc.activeElement;
+
+interface Box {
+  top: number;
+  bottom: number;
+  left?: number;
+  right?: number;
+}
+/** Where things stand on an 800 by 390 screen with the composer from 600 down; a number or a line is at `place`. */
+function layout(place: { current: Box }) {
+  vi.stubGlobal('innerHeight', 800);
+  vi.stubGlobal('innerWidth', 390);
+  vi.spyOn(FakeElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: FakeElement) {
+    const box: Box = this.classList.contains('composer') ? { top: 600, bottom: 800 } : this.classList.contains('src-layer') ? { top: 0, bottom: 800 } : this.classList.contains('cite') || this.classList.contains('src-line') ? place.current : { top: 0, bottom: 0 };
+    const left = box.left ?? 20;
+    const right = box.right ?? 40;
+    return { ...box, left, right, width: right - left, height: box.bottom - box.top };
+  });
+}
+
+describe('the line under an answer', () => {
+  it.each([
+    [2, [GUIDE, HALL], '2 sources'],
+    [8, EIGHT, '8 sources'],
+  ])('counts %s sources', async (_n, sources, text) => {
+    const page = await chat([answer(2, TEXT, { sources })]);
+
+    expect(lineOf(bubble(page)).textContent).toBe(text);
+  });
+
+  it('is the link itself for one source, which opens at once', async () => {
+    const page = await chat([answer(2, TEXT, { sources: [GUIDE] })]);
+    const solo = lineOf(bubble(page));
+
+    expect([solo.tagName, solo.getAttribute('href'), solo.textContent]).toEqual(['A', GUIDE.url, 'Travel guideUzSU page']);
+    await press(page, solo);
+    expect(page.openLink.mock.calls).toEqual([[GUIDE.url]]);
+    expect(isOpen(page)).toBe(false);
+  });
+
+  it('is absent without a source', async () => {
+    const page = await chat([answer(2, TEXT)]);
+
+    expect(bubble(page).querySelectorAll('.src').length).toBe(0);
+  });
+
+  it('lists each row with its title, its site or "UzSU page" and no second line where the title is the site', async () => {
+    const same = { title: 'Example.org', url: 'https://www.example.org/x' };
+    const page = await chat([answer(2, TEXT, { sources: [GUIDE, HALL, same] })]);
+
+    await press(page, lineOf(bubble(page)));
+
+    expect(rows(page)).toEqual([
+      ['Travel guide', 'UzSU page', null, GUIDE.url],
+      ['Hall plan', 'example.org', null, 'asks https://example.org/hall'],
+      ['Example.org', null, null, 'asks https://www.example.org/x'],
+    ]);
+  });
+
+  it('puts the number on each row only where the text has numbers', async () => {
+    const page = await chat([answer(2, TEXT, CITED), answer(3, TEXT, { sources: [GUIDE, HALL] })]);
+    const badges = async (id: number) => {
+      await press(page, lineOf(bubble(page, id)));
+      const read = rows(page).map((r) => r[2]);
+      await escape(page);
+      await later();
+      return read;
+    };
+
+    expect(await badges(2)).toEqual(['1', '2']);
+    expect(await badges(3)).toEqual([null, null]);
+  });
+});
+
+describe('the sheet of a narrow screen', () => {
+  it('holds the focus, and the line says it is open', async () => {
+    const page = await chat();
+
+    await press(page, lineOf(bubble(page)));
+
+    expect(dialog(page)?.getAttribute('aria-modal')).toBe('true');
+    expect(dialog(page)?.querySelector('h2')?.textContent).toBe('2 sources');
+    expect(focused(page) === dialog(page)).toBe(true);
+    expect(lineOf(bubble(page)).getAttribute('aria-expanded')).toBe('true');
+    expect(page.button.shown).toBe(true);
+  });
+
+  it.each([
+    ['Escape', (page: Page) => escape(page)],
+    ['Telegram Back', (page: Page) => page.back()],
+    ['the x', (page: Page) => press(page, dialog(page)!.querySelector('.src-x')!)],
+    ['a tap beside it', (page: Page) => press(page, layers(page)[0]!.querySelector('.src-scrim')!)],
+  ])('closes by %s and gives the focus back to the line', async (_how, close) => {
+    const page = await chat();
+    await press(page, lineOf(bubble(page)));
+
+    await close(page);
+
+    expect(isOpen(page)).toBe(false);
+    expect(focused(page) === lineOf(bubble(page))).toBe(true);
+    expect(lineOf(bubble(page)).getAttribute('aria-expanded')).toBe('false');
+    expect(page.button.shown).toBe(false);
+    await later();
+    expect(page.doc.body.querySelectorAll('.src-layer').length).toBe(0);
+  });
+
+  it('is closed by Telegram Back before the thread it is over', async () => {
+    const page = await chat([answer(2, 'Hall B is booked.', { pageId: PAGE })]);
+    await page.click(page.find('.open', bubble(page)));
+    await later();
+    const block = () => page.find('.ans');
+    await press(page, lineOf(block()));
+
+    await page.back();
+
+    expect(isOpen(page)).toBe(false);
+    expect(page.doc.body.querySelectorAll('.ans').length).toBe(1);
+    await page.back();
+    await later();
+    expect(page.doc.body.querySelectorAll('.ans').length).toBe(0);
+  });
+
+  it('keeps Tab inside, from the last row round to the x and back', async () => {
+    const page = await chat();
+    await press(page, lineOf(bubble(page)));
+    const stops = () => [dialog(page)!.querySelector('.src-x')!, ...dialog(page)!.querySelectorAll('a')];
+    const tab = async (shiftKey = false) => {
+      fire(focused(page), 'keydown', { key: 'Tab', shiftKey });
+      await flush();
+      return stops().indexOf(focused(page));
+    };
+
+    expect([await tab(), await tab(), await tab(), await tab()]).toEqual([0, 1, 2, 0]);
+    expect(await tab(true)).toBe(2);
+  });
+
+  it('gives the focus to the line of the answer as it was drawn again', async () => {
+    const page = await chat();
+    await press(page, lineOf(bubble(page)));
+    const before = lineOf(bubble(page));
+    page.server.rows = [answer(2, 'Hall C is booked. Lunch is at one.', CITED)];
+    page.server.mark = 'n';
+    await later(5000);
+    expect(lineOf(bubble(page)) === before).toBe(false);
+
+    await escape(page);
+
+    expect(focused(page) === lineOf(bubble(page))).toBe(true);
+  });
+});
+
+describe('the popover of a wide screen', () => {
+  it('lists the sources without holding the page', async () => {
+    const page = await chat();
+    widen();
+
+    await press(page, lineOf(bubble(page)));
+
+    expect(layers(page)[0]?.classList.contains('pop')).toBe(true);
+    expect(dialog(page)?.getAttribute('aria-modal')).toBeNull();
+    expect(titles(page)).toEqual(['Travel guide', 'Hall plan']);
+    expect(focused(page) === dialog(page)).toBe(true);
+  });
+
+  it.each([
+    ['Escape', (page: Page) => escape(page)],
+    ['Telegram Back', (page: Page) => page.back()],
+    ['a second press of its line', (page: Page) => press(page, lineOf(bubble(page)))],
+  ])('closes by %s and gives the focus back', async (_how, close) => {
+    const page = await chat();
+    widen();
+    await press(page, lineOf(bubble(page)));
+
+    await close(page);
+
+    expect(isOpen(page)).toBe(false);
+    expect(focused(page) === lineOf(bubble(page))).toBe(true);
+  });
+
+  it('only closes on a tap on a bubble', async () => {
+    // The newest answer has its actions in a row of their own, so the tapped one is the older answer.
+    const page = await chat([answer(2, 'Earlier.'), answer(3, TEXT, CITED)]);
+    widen();
+    await press(page, lineOf(bubble(page, 3)));
+
+    await press(page, bubble(page, 2), { detail: 1 });
+
+    expect(isOpen(page)).toBe(false);
+    expect(bubble(page, 2).querySelectorAll('.pick.on').length).toBe(0);
+    // The same tap selects it once nothing is open.
+    await press(page, bubble(page, 2), { detail: 1 });
+    expect(bubble(page, 2).querySelectorAll('.pick.on').length).toBe(1);
+  });
+
+  it('closes on a tap beside on the composer and leaves the focus where it went', async () => {
+    const page = await chat();
+    widen();
+    await press(page, lineOf(bubble(page)));
+    page.byId('text').focus();
+
+    await press(page, page.byId('text'), { detail: 1 });
+
+    expect(isOpen(page)).toBe(false);
+    expect(focused(page) === page.byId('text')).toBe(true);
+  });
+
+  it('closes on Tab past its last row and on Shift+Tab past its first, back to its line', async () => {
+    const page = await chat();
+    widen();
+    const tabFrom = async (pick: (links: FakeElement[]) => FakeElement, shiftKey: boolean) => {
+      await press(page, lineOf(bubble(page)));
+      const from = pick(dialog(page)!.querySelectorAll('a'));
+      from.focus();
+      fire(from, 'keydown', { key: 'Tab', shiftKey });
+      await flush();
+      const closed = dialog(page) === null && focused(page) === lineOf(bubble(page));
+      await later();
+      return closed;
+    };
+
+    expect(await tabFrom((links) => links.at(-1)!, false)).toBe(true);
+    expect(await tabFrom((links) => links[0]!, true)).toBe(true);
+  });
+});
+
+describe('a number in the text', () => {
+  it.each([
+    [0, ['Travel guide']],
+    [1, ['Hall plan']],
+  ])('number %s in a chat bubble opens its own source', async (at, expected) => {
+    const page = await chat();
+
+    await press(page, numbers(bubble(page))[at]!);
+
+    expect(titles(page)).toEqual(expected);
+    expect(numbers(bubble(page))[at]!.getAttribute('aria-expanded')).toBe('true');
+    expect(layers(page)[0]?.classList.contains('card')).toBe(true);
+  });
+
+  it('opens its source in the answer a thread follows', async () => {
+    const page = await chat([answer(2, 'Hall B is booked.', { pageId: PAGE })]);
+    await page.click(page.find('.open', bubble(page)));
+    await later();
+
+    await press(page, numbers(page.find('.ans'))[1]!);
+
+    expect(titles(page)).toEqual(['Hall plan']);
+  });
+
+  it('opens its source in a message of a thread', async () => {
+    const page = await chat([answer(2, 'Hall B is booked.', { pageId: PAGE })], [answer(22, TEXT, { sources: [BUDGET, GUIDE], marks: MARKS })]);
+    await page.click(page.find('.open', bubble(page)));
+    await later();
+
+    await press(page, numbers(bubble(page, 22))[1]!);
+
+    expect(titles(page)).toEqual(['Travel guide']);
+  });
+
+  it('opens its source on the answer page', async () => {
+    const page = await answerPage();
+
+    await press(page, numbers(page.byId('app'))[1]!);
+
+    expect(titles(page)).toEqual(['Hall plan']);
+    expect(numbers(page.byId('app'))[1]!.getAttribute('aria-expanded')).toBe('true');
+    await escape(page);
+    expect(isOpen(page)).toBe(false);
+    expect(focused(page) === numbers(page.byId('app'))[1]).toBe(true);
+  });
+
+  it('is opened by Enter and by Space', async () => {
+    const page = await chat();
+    const key = async (k: string) => {
+      fire(numbers(bubble(page))[1]!, 'keydown', { key: k });
+      await flush();
+      const read = titles(page);
+      await escape(page);
+      return read;
+    };
+
+    expect([await key('Enter'), await key(' ')]).toEqual([['Hall plan'], ['Hall plan']]);
+  });
+
+  /** A tap that begins at 0, 0 and ends at `to` after `ms`; `selected` is what is selected by then. */
+  const tap = async (page: Page, element: FakeElement, { ms = 0, to = 0, selected = '' } = {}) => {
+    let text = '';
+    page.doc.getSelection = (() => ({ toString: () => text, isCollapsed: text === '' })) as never;
+    fire(element, 'pointerdown', { clientX: 0, clientY: 0 });
+    await vi.advanceTimersByTimeAsync(ms);
+    text = selected;
+    fire(element, 'click', { detail: 1, clientX: to, clientY: 0 });
+    await flush();
+    return dialog(page) !== null;
+  };
+
+  it.each([
+    ['a short still tap', { ms: 499, to: 10 }, true],
+    ['a press held half a second', { ms: 500 }, false],
+    ['a drag of more than ten points', { to: 11 }, false],
+    ['a tap that selected text', { selected: 'Hall' }, false],
+  ])('%s opens it: %j', async (_name, how, opens) => {
+    const page = await chat();
+
+    expect(await tap(page, numbers(bubble(page))[0]!, how)).toBe(opens);
+  });
+});
+
+describe('a popover while the page moves', () => {
+  const opened = async () => {
+    const place = { current: { top: 300, bottom: 320 } as Box };
+    const page = await chat();
+    layout(place);
+    await press(page, numbers(bubble(page))[0]!);
+    const style = () => (dialog(page) as FakeElement).style;
+    return { page, place, style };
+  };
+
+  it('stays with its number after it moved', async () => {
+    const { place, style } = await opened();
+    expect(style().top).toBe('292px');
+
+    place.current = { top: 200, bottom: 220 };
+    await later(50);
+
+    expect(style().top).toBe('192px');
+  });
+
+  it('stays with its number after a new message and a refresh redrew the answer', async () => {
+    const { page, place, style } = await opened();
+    const before = numbers(bubble(page))[0]!;
+    page.server.rows = [answer(2, 'Hall B is booked! Lunch is at one.', CITED), answer(3, 'Also the keys.')];
+    page.server.mark = 'n';
+    await later(5000);
+    place.current = { top: 250, bottom: 270 };
+    await later(50);
+
+    expect(bubble(page, 3).textContent).toContain('Also the keys.');
+    expect(numbers(bubble(page))[0] === before).toBe(false);
+    expect(titles(page)).toEqual(['Travel guide']);
+    expect(style().top).toBe('242px');
+    expect(numbers(bubble(page))[0]!.getAttribute('aria-expanded')).toBe('true');
+  });
+
+  it.each([
+    ['above the screen', { top: -40, bottom: -20 }],
+    ['behind the composer', { top: 600, bottom: 620 }],
+    ['past the right edge', { top: 300, bottom: 320, left: 390, right: 410 }],
+  ])('closes once the number is %s', async (_where, to) => {
+    const { page, place } = await opened();
+
+    place.current = to;
+    await later(50);
+
+    expect(isOpen(page)).toBe(false);
+  });
+
+  it('closes once its answer goes', async () => {
+    const { page } = await opened();
+
+    page.server.rows = [answer(3, 'Something else.')];
+    page.server.mark = 'n';
+    await later(5000);
+
+    expect(isOpen(page)).toBe(false);
+  });
+
+  it('closes once the sources of its answer change', async () => {
+    const { page } = await opened();
+
+    page.server.rows = [answer(2, TEXT, { sources: [BUDGET, HALL], marks: MARKS })];
+    page.server.mark = 'n';
+    await later(5000);
+
+    expect(isOpen(page)).toBe(false);
+  });
+
+  const messages = (page: Page) => page.byId('msgs');
+  it.each([
+    ['a wheel', (page: Page) => fire(messages(page), 'wheel')],
+    ['a finger', (page: Page) => fire(messages(page), 'touchmove')],
+    ['the arrow keys', (page: Page) => fire(messages(page), 'keydown', { key: 'ArrowDown' })],
+    ['a dragged scrollbar', (page: Page) => fire(messages(page), 'pointerdown', { clientX: 0, clientY: 0 })],
+  ])('closes when the person scrolls by %s', async (_how, act) => {
+    const { page } = await opened();
+
+    act(page);
+    fire(messages(page), 'scroll');
+    await flush();
+
+    expect(isOpen(page)).toBe(false);
+  });
+
+  it('stays when the page scrolls by itself', async () => {
+    const { page } = await opened();
+
+    fire(messages(page), 'wheel');
+    await later(200);
+    fire(messages(page), 'scroll');
+    await flush();
+
+    expect(titles(page)).toEqual(['Travel guide']);
+  });
+});
+
+describe('opening a source', () => {
+  const press1 = async (page: Page, title: string) => {
+    await press(page, lineOf(bubble(page)));
+    const row = dialog(page)!.querySelectorAll('a').find((a) => a.querySelector('.src-title')!.textContent === title)!;
+    await press(page, row);
+  };
+
+  it('opens a known site at once and closes the list', async () => {
+    const page = await chat([answer(2, TEXT, { sources: [GUIDE, BUDGET] })]);
+
+    await press1(page, 'Budget');
+
+    expect(page.showPopup).not.toHaveBeenCalled();
+    expect(page.openLink.mock.calls).toEqual([[BUDGET.url]]);
+    expect(isOpen(page)).toBe(false);
+  });
+
+  it('asks before an unknown site with its whole address', async () => {
+    const url = 'https://example.org/hall/plan?floor=2&room=B';
+    const page = await chat([answer(2, TEXT, { sources: [GUIDE, { title: 'Hall plan', url }] })]);
+    page.showPopup.mockImplementation((_params, pick) => pick('cancel'));
+
+    await press1(page, 'Hall plan');
+
+    expect(page.showPopup.mock.calls[0]![0].message).toBe(`example.org\n${url}\n\nRais hasn't checked this site.`);
+    expect(page.openLink).not.toHaveBeenCalled();
+  });
+
+  it('asks from a row of a number card too, and opens after a yes', async () => {
+    const page = await chat();
+
+    await press(page, numbers(bubble(page))[1]!);
+    await press(page, dialog(page)!.querySelector('a')!);
+
+    expect(page.showPopup).toHaveBeenCalledOnce();
+    expect(page.openLink.mock.calls).toEqual([[HALL.url]]);
+  });
+
+  it('asks on the answer page as well', async () => {
+    const page = await answerPage();
+    page.showPopup.mockImplementation((_params, pick) => pick('cancel'));
+
+    await press(page, lineOf(page.byId('app')));
+    await press(page, dialog(page)!.querySelectorAll('a')[1]!);
+
+    expect(page.showPopup).toHaveBeenCalledOnce();
+    expect(page.openLink).not.toHaveBeenCalled();
+  });
+
+  it('lists only http and https addresses as links, in the chat and on the answer page', async () => {
+    const bad = [
+      { title: 'Script', url: 'javascript:alert(1)' },
+      { title: 'Data', url: 'data:text/html,hi' },
+      { title: 'File', url: 'ftp://example.org/a' },
+    ];
+    const listed = async (page: Page, within: FakeElement) => {
+      await press(page, lineOf(within));
+      return titles(page);
+    };
+
+    const inChat = await chat([answer(2, TEXT, { sources: [...bad, GUIDE, HALL] })]);
+    expect(await listed(inChat, bubble(inChat))).toEqual(['Travel guide', 'Hall plan']);
+    const onPage = await answerPage({ sources: [...bad, GUIDE, HALL], marks: [] });
+    expect(await listed(onPage, onPage.byId('app'))).toEqual(['Travel guide', 'Hall plan']);
   });
 });
