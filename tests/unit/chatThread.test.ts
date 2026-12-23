@@ -139,7 +139,7 @@ const answerText = (page: Page): string | null =>
   msgs(page).querySelector('.ans')?.querySelectorAll('p').find((node) => node.className !== 'by')?.textContent ?? null;
 /** The label and address of each source listed inside this element; an address behind the question for unknown sites reads `asks <address>`. */
 const sourcesIn = (element: FakeElement | null) =>
-  (element?.querySelector('.src')?.querySelectorAll('a') ?? []).map((node) => [node.textContent, node.getAttribute('href') ?? `asks ${node.getAttribute('data-url')}`]);
+  (element?.querySelector('.src')?.querySelectorAll('a') ?? []).map((node) => [(node.querySelector('.src-title') ?? node).textContent, node.getAttribute('href') ?? `asks ${node.getAttribute('data-url')}`]);
 const way = (page: Page): FakeElement | null => page.byId('chattl').querySelector('.way');
 const lines = (page: Page): FakeElement[] => msgs(page).querySelectorAll('.tline');
 const lineLabels = (page: Page): Array<string | null> => lines(page).map((line) => line.getAttribute('aria-label'));

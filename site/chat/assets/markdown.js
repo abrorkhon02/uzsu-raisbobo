@@ -19,7 +19,7 @@ const ATTRS = new Set([
   'class', 'href', 'rel', 'src', 'alt', 'width', 'height', 'scope', 'data-l', 'datetime', 'tabindex', 'type',
   'role', 'aria-hidden', 'aria-label', 'viewBox', 'd', 'fill', 'stroke', 'stroke-width', 'stroke-linecap',
   'stroke-linejoin', 'cx', 'cy', 'r', 'points', 'data-action', 'data-id', 'aria-checked', 'aria-pressed',
-  'aria-modal', 'aria-labelledby', 'aria-busy', 'aria-live', 'aria-expanded', 'aria-disabled', 'disabled', 'id', 'data-url', 'data-n',
+  'aria-modal', 'aria-labelledby', 'aria-busy', 'aria-live', 'aria-expanded', 'aria-disabled', 'disabled', 'id', 'data-url', 'data-n', 'aria-haspopup',
 ]);
 /** An answer page of this site, opened inside the Mini App. */
 const PAGE_HREF = /^\/a\/[A-Za-z0-9_-]{8,64}$/;
@@ -598,15 +598,6 @@ function checkAttribute(tag, name, value, srcs) {
   if (name === 'data-id' && !TOKEN.test(value)) throw new Error('mount: data-id must be a plain token');
   if (name === 'id' && !TOKEN.test(value)) throw new Error('mount: id must be a plain token');
   if (name === 'data-action' && !TOKEN.test(value)) throw new Error('mount: data-action must be a plain token');
-}
-
-/** The sources under a full answer, on its page and in its thread, as the chat's source row shows them: `title` is the label the server made. */
-export function sourceRow(sources) {
-  if (!Array.isArray(sources)) return null;
-  const links = sources
-    .filter(isSource)
-    .map((source) => link(source.url, [source.title]));
-  return links.length === 0 ? null : { tag: 'div', attrs: { class: 'src' }, children: links };
 }
 
 /**

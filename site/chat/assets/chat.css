@@ -137,9 +137,6 @@ html[data-scheme="dark"] .ui{--bg:#121212;--ground:#000000;--text:#ededed;--surf
 /* A table scrolls, so the pressable area stays inside its cell. */
 .tbl .cite::after{height:36px}
 
-.src{display:flex;flex-wrap:wrap;gap:var(--s1) var(--s3);margin-top:var(--s3);font:400 13px/18px var(--sans)}
-.ai .src a,.ans .src a{color:var(--muted);text-decoration-color:color-mix(in srgb,var(--muted) 50%,transparent)}
-
 /* Message enter: a sent bubble rises from the composer; an answer comes up 8px while its words fade in */
 .me.enter{animation:sentIn .2s cubic-bezier(.2,.8,.2,1) both}
 .ai.enter{animation:msgIn .2s cubic-bezier(.2,.8,.2,1) both}

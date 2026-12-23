@@ -3,9 +3,11 @@
 // createTextNode only: answer text is never handed to an HTML parser, so it cannot become markup.
 
 import { linkOf, openLink } from './links.js?v=52288b8c5115';
-import { cards, mount as mountTree, numberOf, sourceRow, sourcesOf } from './markdown.js?v=309aaed05214';
+import { cards, mount as mountTree } from './markdown.js?v=aba878d04be6';
 import { FOLLOWUP_KEY, followUpEntry, takeFromChat } from './handoff.js?v=3566f8853dde';
-import { answerText, placeOf, quoteAt, quoting, replyBar, replying, selectionPop } from './quote.js?v=045bf083a264';
+import { pageHold } from './layers.js?v=0c31afa6e647';
+import { sourceLayers, sourceRow } from './sources.js?v=2a6ab29c8b92';
+import { answerText, placeOf, quoteAt, quoting, replyBar, replying, selectionPop } from './quote.js?v=ea760dc2be11';
 
 export { FOLLOWUP_KEY, FROM_CHAT_KEY, followUpEntry, takeFromChat } from './handoff.js?v=3566f8853dde';
 
@@ -163,8 +165,7 @@ function startTelegram(webApp, onBack) {
   webApp.onEvent?.('themeChanged', () => applyTheme(webApp));
 }
 
-/** `openSource(numbers, node)` is what a press on a number in the answer calls: the sources it names, counted from 1, and its node. */
-function boot(openSource = () => {}) {
+function boot() {
   const app = document.getElementById('app');
   if (app === null) return;
   const webApp = globalThis.Telegram?.WebApp ?? null;
@@ -180,14 +181,19 @@ function boot(openSource = () => {}) {
     storage = undefined;
   }
   const fromChat = takeFromChat(storage, id);
-  startTelegram(webApp, () =>
+  let holdPage = () => {};
+  const sources = sourceLayers({ host: document.body, webApp, changed: () => holdPage() });
+  // Telegram's Back closes the sources first, then leaves the page.
+  startTelegram(webApp, () => {
+    if (sources.isOpen()) return sources.close();
     backToChat({
       fromChat,
       hash: location.hash,
       back: () => globalThis.history.back(),
       replace: (url) => location.replace(url),
-    }),
-  );
+    });
+  });
+  holdPage = pageHold({ sheet: sources.stops, menu: () => null, behindBoth: [app, composer], behindSheet: [] });
   const skeleton = Array.from(app.childNodes, (child) => child.cloneNode(true));
 
   const autosize = () => {
@@ -299,12 +305,7 @@ function boot(openSource = () => {}) {
     }
   };
   const follow = (event) => {
-    const number = numberOf(event);
-    if (number !== null) {
-      event.preventDefault();
-      openSource(sourcesOf(number), number);
-      return;
-    }
+    if (sources.press(event)) return;
     const address = linkOf(event);
     if (address === null) return;
     event.preventDefault();
@@ -321,9 +322,10 @@ function boot(openSource = () => {}) {
     field?.focus();
   });
   document.addEventListener('keydown', (event) => {
-    if (event.key !== 'Escape' || event.isComposing || (!pop.isOpen() && quoted === null)) return;
+    if (event.key !== 'Escape' || event.isComposing || (!sources.isOpen() && !pop.isOpen() && quoted === null)) return;
     event.preventDefault();
-    if (pop.isOpen()) pop.take();
+    if (sources.isOpen()) sources.close();
+    else if (pop.isOpen()) pop.take();
     else quote(null);
   });
   app.addEventListener('click', follow);

@@ -180,6 +180,10 @@ describe('a number', () => {
     await page.click(page.find('.cite', bubble(page)));
     expect(selected()).toBe(false);
 
+    // As with the menus, the first tap beside its open card only closes the card.
+    await page.click(page.find('p', bubble(page)));
+    expect(selected()).toBe(false);
+
     await page.click(page.find('p', bubble(page)));
     expect(selected()).toBe(true);
   });

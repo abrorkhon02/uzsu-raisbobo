@@ -116,8 +116,6 @@ body{margin:0;background:var(--bg);color:var(--text);font:400 17px/27px var(--sa
 .cite::after{content:"";position:absolute;left:50%;top:50%;width:max(44px,100% + 16px);height:44px;transform:translate(-50%,-50%)}
 /* A table scrolls, so the pressable area stays inside its cell. */
 .tbl .cite::after{height:36px}
-.rb .src{display:flex;flex-wrap:wrap;gap:var(--s1) var(--s3);margin-top:var(--s4);font:400 13px/18px var(--sans)}
-.rb .src a{color:var(--muted);text-decoration-color:color-mix(in srgb,var(--muted) 50%,transparent)}
 
 .rb .gone{display:flex;align-items:center;justify-content:center;gap:var(--s2);margin-top:var(--s6);font:400 13px/18px var(--sans);color:var(--soft)}
 

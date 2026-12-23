@@ -19,7 +19,7 @@ async function open(markdown: string, extra: Record<string, unknown> = {}, navig
 }
 
 const linksIn = (element: FakeElement | null): Array<[string, string | null]> | null =>
-  element === null ? null : [...element.querySelectorAll('a')].map((link) => [link.textContent, link.getAttribute('href') ?? `asks ${link.getAttribute('data-url')}`]);
+  element === null ? null : [...element.querySelectorAll('a')].map((link) => [(link.querySelector('.src-title') ?? link).textContent, link.getAttribute('href') ?? `asks ${link.getAttribute('data-url')}`]);
 
 /** The answer's own words, block by block, without the source row. */
 const words = (page: Page): string[] => page.find('.ai').children.filter((child) => !child.classList.contains('src')).map((child) => child.textContent);
