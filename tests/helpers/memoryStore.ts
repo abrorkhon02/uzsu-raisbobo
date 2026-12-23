@@ -810,8 +810,12 @@ export class MemoryStore extends MemoryReminderStore implements Store {
 
   private clearPageQuotes(pageId: string): void {
     for (const row of this.chatMessages.values()) {
-      if (row.reply === undefined || row.reply.messageId !== undefined || this.conversations.get(row.conversationId ?? '')?.originPageId !== pageId) continue;
-      delete row.reply;
+      const thread = this.conversations.get(row.conversationId ?? '');
+      const named = row.reply?.messageId;
+      const quoted = named === undefined ? thread?.originPageId : thread?.kind === 'thread' ? this.chatAnswers.get(`${row.chatId}:${named}`)?.pageId : undefined;
+      if (row.reply?.quote === undefined || quoted !== pageId) continue;
+      if (named === undefined) delete row.reply;
+      else row.reply = { messageId: named };
       delete row.quoteRank;
     }
   }
@@ -918,10 +922,14 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     }
     if (message.conversationId !== null && this.liveConversation(message.chatId, message.conversationId) === null) return Promise.resolve(false);
     const { answer, reply: named, quoteRank, ...row } = message;
-    // A quote without a message is of the page its thread started from, or of a short answer, and goes with that.
+    // A quote without a message is of the page its thread started from, or of a short answer, and goes with that. One that
+    // names an answer inside a thread is of the page of that answer.
     const thread = this.conversations.get(message.conversationId ?? '');
     const ofThread = thread !== undefined && (thread.originPageId === null || this.answerPages.has(thread.originPageId));
-    const stands = named?.messageId === undefined ? ofThread : this.chatMessages.get(`${message.chatId}:${named.messageId}`)?.conversationId === repliesIn;
+    const namedKey = `${message.chatId}:${named?.messageId}`;
+    const namedPage = thread?.kind === 'thread' ? this.chatAnswers.get(namedKey)?.pageId : undefined;
+    const ofAnswer = this.chatMessages.get(namedKey)?.conversationId === repliesIn && (namedPage === undefined || this.answerPages.has(namedPage));
+    const stands = named?.messageId === undefined ? ofThread : ofAnswer;
     const reply = named === undefined || stands ? named : named.messageId === undefined ? undefined : { messageId: named.messageId };
     if (answer !== undefined && !answer.card && message.chatId > 0 && answer.replyTo < 0 && !this.chatMessages.has(`${message.chatId}:${answer.replyTo}`)) return Promise.resolve(false);
     // As the table: the rank is kept only with a quote.

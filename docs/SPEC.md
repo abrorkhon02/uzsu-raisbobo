@@ -1017,9 +1017,11 @@ over: two photos with one caption are two questions, and a Telegram turn may sti
   left out and the question is asked without them; a `reply` with neither field is a
   400. The model reads the quote as quoted data. The question's row keeps it without
   a message id, under the rank of the answer, and the history gives it back that way.
-- The stored quotes of a page go with the page, in the threads of every person: its
+- The stored quotes of a page go with the page, in the threads of every person. They are
+  those of the answer a thread follows and, inside a thread, every quote that names an
+  answer with that page, whether or not the answer's own row holds the words. Its
   30-day purge, its deletion and the removal of the answer by its asker clear them, and
-  a question stored at that moment keeps none. The purge waits for nobody: a page that
+  a question stored at that moment or later keeps none. The purge waits for nobody: a page that
   is in use, or has a quote that is, goes at the next run. A quote of a short answer
   goes with its thread.
 - When the thread follows a summary, or an answer drawn from one, the model reads the
@@ -1046,8 +1048,9 @@ over: two photos with one caption are two questions, and a Telegram turn may sti
   line under an answer and no "Start thread" in its menu. A thread already under one of
   its answers opens from the menu.
 - A quote in a reply inside a thread is kept only when the text the thread shows holds
-  it: that of the page, or the stored row once the page is gone. A quote it does not
-  hold is dropped and the reply stays. Outside a thread a quote from a row with a
+  it: that of the page, or the stored row when the page is gone or does not open for the
+  person now. A quote it does not hold is dropped and the reply stays. One of a row whose
+  page is gone is read by the model and not stored. Outside a thread a quote from a row with a
   standing page goes along as sent.
 - A thread under a chat summary, or under an answer in such a thread, is itself drawn
   from that summary: its answers are kept on summary pages, `history` shows them as

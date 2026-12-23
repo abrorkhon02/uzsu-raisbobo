@@ -10,6 +10,7 @@ describe('a quote of an answer', () => {
     ['code with marks in it', '```\nrate = 2 ** 3 | 1_000\n```', 'rate = 2 ** 3 | 1_000'],
     ['a figure partly in bold', 'Up **1**0 points', 'Up 10 points'],
     ['a title that lost its colon', '**Opening hours:**\n\nFrom noon', 'Opening hours From noon'],
+    ['a title right under a list', '- Food is open\n**Next steps:**\n\nNilufar calls the caterer.', 'Next steps Nilufar calls'],
     ['a title with a symbol', '## ✨ Boats 2 #3\n\nRed', '✨ Boats 2 #3'],
   ])('is held for %s', (_name, markdown, quote) => {
     expect(holdsQuote(markdown, quote)).toBe(true);
@@ -36,6 +37,7 @@ describe('a quote of an answer', () => {
     ['headings and cards', 'Lead 1\n\n# One: two ##\n3 four\n### Five:\n6\n\n**Title:**\n7 #8\n\n**Not a title:**\nfollowed'],
     ['tables', 'Before\n| A \\| b | **2** | |\n|:--|--:|---|\n| 3 | [4](https://example.org/x) | `5_6` |\n| 7 | 8\n\n9'],
     ['nested lists', '1. One\n   - 2 two\n     more 3\n   - *four* 4\n\n2. Five\n10) Six\n- [ ] seven'],
+    ['lines under an item', '- One\n  **Two:**\n\n- Three\n  | 4 | 5 |\n  ---\n**Six:**\n7 eight'],
     ['links', 'See https://example.org/a_b_c (1), [**2** `3`](https://example.org/a_(b)), [x](mailto:a), [[4]](https://example.org) [](https://example.org/z).'],
     ['code', 'Run:\n```sh\n# 1 | 2 **3**\n- 4_5\n```js\n\n```\n6 after'],
     ['emoji and rules', '\u{1F469}‍\u{1F4BB} one 1️⃣ 2\n\n---\n\n## ⚠️ Mind: this\n\n> \u{1F1FA}\u{1F1FF} three'],
@@ -51,6 +53,28 @@ describe('a quote of an answer', () => {
     }
     expect(text.length).toBeGreaterThan(20);
     expect(refused.slice(0, 3)).toEqual([]);
+  });
+
+  it.each([
+    ['list, title, table, heading', 'LBTH'],
+    ['list, title, heading, table', 'LBHT'],
+    ['list, table, title, heading', 'LTBH'],
+    ['list, heading, title, table', 'LHBT'],
+    ['title, list, table, heading', 'BLTH'],
+    ['title, table, list, heading', 'BTLH'],
+    ['table, list, title, heading', 'TLBH'],
+    ['table, heading, list, title', 'THLB'],
+    ['heading, list, title, table', 'HLBT'],
+    ['heading, title, table, list', 'HBTL'],
+  ])('to the end from any place of the page’s text is held for %s with no blank line between', (_name, order) => {
+    const parts: Record<string, string> = { L: '- Food is open\n- Hall 2', B: '**Next steps:**', T: '| Day | Hall |\n|---|---|\n| Mon | 3 |', H: '## Who: calls' };
+    const markdown = [...order].map((part) => parts[part]).join('\n');
+    const text = answerText(markdown);
+    const refused = Array.from({ length: text.length }, (_, start) => quoteAt(text, { start, end: text.length })).filter((quote) => quote !== '' && !holdsQuote(markdown, quote));
+
+    expect(text).toContain('Next steps');
+    expect(text).not.toContain('Next steps:');
+    expect(refused).toEqual([]);
   });
 
   it('is found around a very long run of spaces without going back and forth over it', () => {

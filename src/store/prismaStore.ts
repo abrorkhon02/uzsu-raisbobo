@@ -2274,8 +2274,16 @@ async function deletePages(tx: Prisma.TransactionClient, which: Prisma.Sql, now:
   return gone.length;
 }
 
-/** The quotes of these pages, whoever asked with them: a quote that names no message is of the page its thread started from. */
-const quotesOf = (pageIds: readonly string[]): Prisma.Sql => Prisma.sql`c."origin_page_id" = ANY(${[...pageIds]}::varchar[]) AND m."conversation_id" = c."id" AND m."quoted_message_id" IS NULL AND m."quote_text" IS NOT NULL`;
+/**
+ * The page the quote of the row `m` in the conversation `c` is of. One that names no message is of the page its thread
+ * started from, and one that names an answer inside a thread is of the page of that answer, which a thread shows whole.
+ * Outside a thread only words of the answer's own row can be quoted, so such a quote is of no page.
+ */
+const QUOTED_PAGE = Prisma.sql`CASE WHEN m."quoted_message_id" IS NULL THEN c."origin_page_id" WHEN c."kind" = 'thread' THEN
+  (SELECT q."page_id" FROM "chat_messages" q WHERE q."chat_id" = m."chat_id" AND q."message_id" = m."quoted_message_id") END`;
+
+/** The quotes `m` of these pages in the conversations `c`, whoever asked with them. */
+const quotesOf = (pageIds: readonly string[]): Prisma.Sql => Prisma.sql`m."conversation_id" = c."id" AND m."quote_text" IS NOT NULL AND ${QUOTED_PAGE} = ANY(${[...pageIds]}::varchar[])`;
 
 /** Clears the quotes of these pages, whose rows the caller holds or has deleted. */
 async function clearPageQuotes(tx: Prisma.TransactionClient, pageIds: readonly string[]): Promise<void> {
@@ -2287,7 +2295,7 @@ async function clearPageQuotes(tx: Prisma.TransactionClient, pageIds: readonly s
 async function withQuotesHeld(tx: Prisma.TransactionClient, pageIds: readonly string[]): Promise<string[]> {
   if (pageIds.length === 0) return [];
   const quotes = (lock: Prisma.Sql) => tx.$queryRaw<{ page_id: string; key: string }[]>`
-    SELECT c."origin_page_id" AS "page_id", m."chat_id" || ':' || m."message_id" AS "key" FROM "chat_messages" m, "conversations" c WHERE ${quotesOf(pageIds)} ${lock}`;
+    SELECT ${QUOTED_PAGE} AS "page_id", m."chat_id" || ':' || m."message_id" AS "key" FROM "chat_messages" m, "conversations" c WHERE ${quotesOf(pageIds)} ${lock}`;
   const held = new Set((await quotes(Prisma.sql`FOR UPDATE OF m SKIP LOCKED`)).map((row) => row.key));
   const busy = new Set((await quotes(Prisma.empty)).filter((row) => !held.has(row.key)).map((row) => row.page_id));
   return pageIds.filter((id) => !busy.has(id));
@@ -2475,15 +2483,20 @@ function insertChatMessage(db: Prisma.TransactionClient, message: ChatMessageRec
       : Prisma.sql`WHERE EXISTS (SELECT 1 FROM "chat_messages" WHERE "chat_id" = ${BigInt(message.chatId)} AND "message_id" = ${answer.replyTo} FOR KEY SHARE)`;
   // The lock puts the removal of a quoted answer wholly before this, and no quote is stored, or after it, and it clears the quote.
   const { reply } = message;
-  // A quote without a message is of the page its thread started from, whose delete is held off or found the same way, but
-  // never waited for: a removal that holds the page goes on to this thread. One of a short answer goes with the thread.
+  // The page a quote is of (`QUOTED_PAGE`) has its delete held off or found the same way, but never waited for: a removal
+  // that holds the page goes on to this thread. A quote of a short answer goes with the thread or with that answer.
   const quoted =
     reply?.quote === undefined
       ? Prisma.sql`TRUE`
       : reply.messageId === undefined
         ? Prisma.sql`EXISTS (SELECT 1 FROM "conversations" c WHERE c."id" = ${message.conversationId}::uuid
             AND (c."origin_page_id" IS NULL OR EXISTS (SELECT 1 FROM "answer_pages" p WHERE p."id" = c."origin_page_id" FOR KEY SHARE SKIP LOCKED)))`
-        : Prisma.sql`EXISTS (SELECT 1 FROM "chat_messages" WHERE "chat_id" = ${BigInt(message.chatId)} AND "message_id" = ${reply.messageId} AND ${conversationIs(repliesIn)} FOR KEY SHARE)`;
+        : Prisma.sql`EXISTS (
+            WITH "named" AS MATERIALIZED (
+              SELECT "page_id" FROM "chat_messages" WHERE "chat_id" = ${BigInt(message.chatId)} AND "message_id" = ${reply.messageId} AND ${conversationIs(repliesIn)} FOR KEY SHARE)
+            SELECT 1 FROM "named" n WHERE CASE
+              WHEN n."page_id" IS NULL OR NOT EXISTS (SELECT 1 FROM "conversations" c WHERE c."id" = ${message.conversationId}::uuid AND c."kind" = 'thread') THEN TRUE
+              ELSE EXISTS (SELECT 1 FROM "answer_pages" p WHERE p."id" = n."page_id" FOR KEY SHARE SKIP LOCKED) END)`;
   return db.$executeRaw`
     WITH "quoted" AS MATERIALIZED (SELECT ${quoted} AS "stands")
     INSERT INTO "chat_messages" ("chat_id", "message_id", "thread_id", "sender_id", "sender_name", "chat_title", "sent_at", "text",

@@ -556,3 +556,46 @@ describe('the quotes of a page in the threads that started from it', () => {
     expect(await quotes()).toEqual([{ message_id: -3, ...CLEARED }, { message_id: -4, ...CLEARED }, { message_id: -5, ...KEPT }, { message_id: -6, ...CLEARED }]);
   });
 });
+
+describe('the quotes of an answer inside a thread, which has a page', () => {
+  const LATER = new Date(NOW.getTime() + 60_000);
+  const quote = (messageId: number) =>
+    store.recordChatMessage({ chatId: AMINA, conversationId: THREAD, threadId: null, messageId, senderId: AMINA, senderName: 'Amina', chatTitle: null, date: NOW, text: 'sure?', reply: { messageId: -2, quote: 'At noon.' }, quoteRank: 'exec' });
+  const quotes = () => prisma.$queryRaw`SELECT "message_id", "quoted_message_id", "quote_text", "quote_rank" FROM "chat_messages" WHERE "message_id" < -2 ORDER BY "message_id" DESC`;
+  const purge = () => store.purgeAnswerPages(LATER, new Date(0), LATER);
+  const CLEARED = { quoted_message_id: -2, quote_text: null, quote_rank: null };
+  const KEPT = { quoted_message_id: -2, quote_text: 'At noon.', quote_rank: 'exec' };
+
+  /** The answer -2 of the thread, whose row says less than its page, quoted by the question -3. */
+  beforeEach(async () => {
+    await put(null, 9, 'From where?');
+    await store.createConversation(thread({ originMessageId: 9 }));
+    await put(THREAD, -1, 'when?');
+    await page(THREAD);
+    await answer(THREAD, -2, -1, 'Soon.', PAGE);
+    await quote(-3);
+    expect(await quotes()).toEqual([{ message_id: -3, ...KEPT }]);
+  });
+
+  it('keep the page for the next purge while one of them is held, which the purge does not wait for', async () => {
+    await prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT 1 FROM "chat_messages" WHERE "message_id" = -3 FOR UPDATE`;
+      const purged = purge();
+      expect(await Promise.race([purged, waiting(1).then(() => 'waits')])).toEqual({ pages: 0, tombstones: 0 });
+    });
+    expect(await quotes()).toEqual([{ message_id: -3, ...KEPT }]);
+
+    expect(await purge()).toEqual({ pages: 1, tombstones: 0 });
+    expect(await quotes()).toEqual([{ message_id: -3, ...CLEARED }]);
+  });
+
+  it('take no new one while the page is held by its delete, which the question does not wait for', async () => {
+    await prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT 1 FROM "answer_pages" WHERE "id" = ${PAGE} FOR UPDATE`;
+      const asked = quote(-4);
+      expect(await Promise.race([asked, waiting(1).then(() => 'waits')])).toBe(true);
+    });
+
+    expect(await quotes()).toEqual([{ message_id: -3, ...KEPT }, { message_id: -4, ...CLEARED }]);
+  });
+});
