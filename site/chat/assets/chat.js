@@ -2,6 +2,7 @@
 // that turns the state into plain node trees, and the browser glue. Answer and history text is only ever put on the
 // page through the shared Markdown module's mount (createElement and textContent), never through an HTML parser.
 
+import './press.js?v=0d2309d2454c';
 import { applyTheme, centered, el, icon } from './common.js?v=4c3843422647';
 import { linkOf, openLink } from './links.js?v=52288b8c5115';
 import { cardsOf, drawNumbered, isSource, mount as mountTree, parseInline, readBlocks, takeSources, textOf } from './markdown.js?v=ad622aaec4c1';
