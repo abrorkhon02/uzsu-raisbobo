@@ -130,9 +130,10 @@ describe('what a waiting message names with "@"', () => {
       { ...plain, text: 'First' },
       { ...plain, text: 'Read it\nAnd this', mentions: [FERRY, CREW] },
     ]);
+    expect(page.byId('msgs').querySelectorAll('.me .mt .t').map((node) => node.textContent)).toEqual(['Ferry timetable', 'Crew roster']);
   });
 
-  it('is kept for a reload as kind and id, without its name', async () => {
+  it('is kept for a reload as kind and id, and the pencil brings its names back', async () => {
     const page = await server().open();
     await ask(page, 'First');
     await ask(page, 'Read it', 'fer');
@@ -140,6 +141,8 @@ describe('what a waiting message names with "@"', () => {
     const kept = page.storage.get(WAITING)!;
     expect((JSON.parse(kept) as { mentions: unknown }[]).map(({ mentions }) => mentions)).toEqual([[FERRY]]);
     expect(kept).not.toContain('Ferry timetable');
+    await page.click(page.find('[data-action="waiting-edit"]', page.byId('waiting')));
+    expect(chips(page)).toEqual(['Ferry timetable']);
   });
 
   it('is back in the field after a reload and goes from there', async () => {
@@ -169,6 +172,19 @@ describe('what the message field names with "@"', () => {
     const there = chips(page);
     await page.click(page.byId('menubtn'));
     await page.click(page.find('[data-nav="main"]', drawer));
+
+    expect([there, chips(page)]).toEqual([[], ['Ferry timetable']]);
+  });
+
+  it('stays with a new chat that holds nothing else while another one is open', async () => {
+    const page = await server().open();
+    await page.click(page.byId('newchat'));
+    await name(page, 'fer');
+    await page.click(page.byId('menubtn'));
+    await page.click(page.find('[data-nav="main"]', page.byId('drawer')));
+    const there = chips(page);
+
+    await page.click(page.byId('newchat'));
 
     expect([there, chips(page)]).toEqual([[], ['Ferry timetable']]);
   });
@@ -311,6 +327,21 @@ describe('Enter in the message field', () => {
     expect([during, rows(page)]).toEqual([[typed, [], []], offer]);
   });
 
+  it('has its first row marked for Enter also when the answer comes after the spinner', async () => {
+    let answer = (): void => {};
+    const late = (body: Record<string, unknown>) => (body.query === '' ? offered(body) : new Promise<Reply>((resolve) => (answer = () => resolve(offered(body)))));
+    const page = await server({ '/api/chat/mentions': late }).open({ finePointer: true });
+    await typeOn(page, '@fer');
+    await vi.advanceTimersByTimeAsync(300);
+    const spinning = [rows(page), list(page)?.querySelectorAll('.spin').length];
+    answer();
+    await flush();
+
+    await enter(page);
+
+    expect([spinning, chips(page)]).toEqual([[[], 1], ['Ferry timetable']]);
+  });
+
   it('takes no skill on a touch screen until a row is marked', async () => {
     const page = await server().open({ finePointer: true, coarsePointer: true });
     await page.type(field(page), '/');
@@ -334,7 +365,51 @@ describe('Enter in the message field', () => {
   });
 });
 
+/** Takes "Summarize a chat" from the "/" list, which leaves the tag of the group kind in the field. */
+async function summarize(page: Page): Promise<void> {
+  await page.type(field(page), '/sum');
+  await take(page);
+}
+const summaryGroups = (body: Record<string, unknown>): Reply => ok({ rows: body.kind === 'group' ? [{ ...LEADS, name: 'Alpha leads' }] : [], kinds: [] });
+
 describe('a skill that starts a message', () => {
+  it('lets its start go as a message of its own once a message of that skill was sent', async () => {
+    const rais = server({ '/api/chat/mentions': summaryGroups });
+    const page = await rais.open();
+    await summarize(page);
+    await take(page);
+    await page.click(page.byId('go'));
+    await rais.answer(0, stored(20, 'Done.'));
+
+    await page.type(field(page), 'Summarize');
+    await page.click(page.byId('go'));
+
+    expect(sends(page)).toEqual([{ ...plain, text: 'Summarize', mentions: [LEADS] }, { ...plain, text: 'Summarize' }]);
+  });
+
+  it('lets its bare start go with a quoted message', async () => {
+    const history = () => ok({ rows: [{ id: 2, role: 'rais', at: '2026-03-10T09:00:00.000Z', markdown: 'Minutes of Monday.' }], mark: 'm', answering: false });
+    const page = await server({ '/api/chat/history': history, '/api/chat/mentions': summaryGroups }).open();
+    await page.click(page.find('[data-action="reply"][data-id="2"]', page.byId('msgs')));
+    await summarize(page);
+    await page.type(field(page), 'Summarize ');
+
+    await page.click(page.byId('go'));
+
+    expect(sends(page).map(({ text, mentions }) => [text, mentions])).toEqual([['Summarize', undefined]]);
+  });
+
+  it('is not sent with a lone "@" behind its start once the list is dismissed', async () => {
+    const page = await server({ '/api/chat/mentions': summaryGroups }).open();
+    await summarize(page);
+    fire(page.byId('msgs'), 'pointerdown');
+    const left = field(page).value;
+
+    await page.click(page.byId('go'));
+
+    expect([left, sends(page)]).toEqual(['Summarize @', []]);
+  });
+
   it('is not sent before something stands behind its start', async () => {
     const page = await server().open();
     await page.type(field(page), '/rem');
@@ -350,8 +425,8 @@ describe('a skill that starts a message', () => {
     expect(sends(page)).toEqual([{ ...plain, text: 'Remind me to call at 5' }]);
   });
 
-  it('that needs a group lists the groups, and the one taken goes with it', async () => {
-    const groups = (body: Record<string, unknown>): Reply => ok({ rows: body.kind === 'group' ? [{ ...LEADS, name: 'Alpha leads' }] : [], kinds: [] });
+  it('that needs a group lists the groups, and the one taken goes with it, told apart from its namesake', async () => {
+    const groups = (body: Record<string, unknown>): Reply => ok({ rows: body.kind === 'group' ? [{ ...LEADS, name: 'Alpha leads', second: 'UK', namesake: true }] : [], kinds: [] });
     const page = await server({ '/api/chat/mentions': groups }).open();
     await page.type(field(page), '/sum');
     await take(page);
@@ -360,6 +435,7 @@ describe('a skill that starts a message', () => {
     await page.click(page.byId('go'));
 
     expect(offer).toEqual(['Alpha leads']);
+    expect(page.byId('msgs').querySelectorAll('.me .mt .s').map((node) => node.textContent)).toEqual(['UK']);
     expect(sends(page)).toEqual([{ ...plain, text: 'Summarize', mentions: [LEADS] }]);
   });
 });

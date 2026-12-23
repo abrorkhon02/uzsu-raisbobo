@@ -2,13 +2,14 @@
 // how it outlasts the page. When it waits, goes or stays is decided in chat.js, which holds it as `state.waiting`:
 //   clientId  the id it is sent under, made when it starts to wait and never changed
 //   text, files, voice, bar (its reply bar), pageId (its answer page)
-//   mentions  what it names with "@", as kind and id (or the words searched for) and nothing else; absent without any
+//   mentions  what it names with "@"; absent without any. The names stay in the page's memory: storage gets kind and id
+//             (or the words searched for) and nothing else
 //   stage     'waiting' while Rais answers, 'due' once that answer is on the page, 'held' after anything else: a held
 //             one goes only when the reader sends it, or tries the failed question again and that is answered.
 //   behind    the bubble of the question it was held behind, when that question ended without an answer
 
 import { el, icon } from './common.js?v=4c3843422647';
-import { joinPicks, MAX_PICKS } from './mention.js?v=b57916b1e5a1';
+import { joinPicks, MAX_PICKS } from './mention.js?v=8b7812121d84';
 import { MAX_TEXT_CHARS } from './handoff.js?v=3566f8853dde';
 import { clock } from './voice.js?v=e9b96cde351c';
 

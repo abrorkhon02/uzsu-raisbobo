@@ -160,7 +160,13 @@ export function wordsOf(value) {
 const kindRow = (kind, group) => ({ type: 'kind', kind, name: KINDS[kind].one, icon: KINDS[kind].icon, group });
 const thingRow = (row, group) => ({
   type: 'thing',
-  pick: { kind: row.kind, id: row.id, name: row.name, ...(typeof row.second === 'string' ? { second: row.second } : {}) },
+  pick: {
+    kind: row.kind,
+    id: row.id,
+    name: row.name,
+    ...(typeof row.second === 'string' ? { second: row.second } : {}),
+    ...(row.namesake === true ? { namesake: true } : {}),
+  },
   name: row.name,
   say: KINDS[row.kind].one,
   icon: KINDS[row.kind].icon,
@@ -252,6 +258,8 @@ export function mentionBox({ root, composer, pill, text, attach, msgs, calls, sa
   let dismissed = null;
   let active = null;
   let items = [];
+  /** Whether the list on screen is one that could not be read. */
+  let broken = false;
   /** The answer on screen, kept apart from the one being asked for. */
   let answer = null;
   let asked = null;
@@ -317,14 +325,14 @@ export function mentionBox({ root, composer, pill, text, attach, msgs, calls, sa
   };
   const state = () => (off() ? null : askOf(text.value, text.selectionStart, tag));
 
-  /** Whether the message is no more than the start of a skill. */
-  const atStem = () => stem !== null && wordsOf(text.value).trimEnd() === stem.start.trimEnd();
+  /** Whether the message is no more than the start of a skill, alone or with a lone "@" behind it. */
+  const atStem = () => stem !== null && wordsOf(text.value).trimEnd().replace(/\s*@$/, '') === stem.start.trimEnd();
 
   // The tag, and what a skill's start still lacks, are drawn by a copy of the field behind it, so the field itself stays
   // plain text.
   const drawMirror = () => {
     const at = tag === null ? -1 : text.value.indexOf(MARK);
-    const lacks = tag === null && atStem() ? (stem.hint ?? '') : '';
+    const lacks = tag === null && atStem() && !text.value.trimEnd().endsWith('@') ? (stem.hint ?? '') : '';
     mirror.hidden = at < 0 && lacks === '';
     if (mirror.hidden) return text.removeAttribute('aria-description');
     const over = { left: `${text.offsetLeft}px`, top: `${text.offsetTop}px`, width: `${text.clientWidth}px`, padding: globalThis.getComputedStyle(text).padding };
@@ -437,6 +445,7 @@ export function mentionBox({ root, composer, pill, text, attach, msgs, calls, sa
   /** `list`: the rows to show, or a line in their place. */
   const drawPanel = ({ type, label, q, list, failed = false, empty }) => {
     items = list;
+    broken = failed;
     const shows = JSON.stringify([type, label, q, list.map((row) => [row.type, row.name, row.meta, row.group]), failed, empty]);
     if (panel !== null && shows === drawn) return fit();
     drawn = shows;
@@ -477,11 +486,15 @@ export function mentionBox({ root, composer, pill, text, attach, msgs, calls, sa
     layers();
     if (rows === null) unlink();
     else text.setAttribute('aria-controls', 'at-list');
-    if (active === null || active >= list.length) active = touch() ? -1 : list.length > 0 ? 0 : -1;
+    // A failed list marks no row, so that Enter asks again. A list without rows yet leaves the choice to the first that come.
+    if (failed) active = -1;
+    else if (list.length === 0) active = null;
+    else if (active === null || active >= list.length) active = touch() ? -1 : 0;
     fit();
     paintActive();
     if (failed) tell('Couldn’t search');
-    else if (empty !== null) tell(list.length === 0 ? empty : `${list.length} ${list.length === 1 ? 'suggestion' : 'suggestions'}`);
+    // The last rows, still standing while the next are asked for, are not counted again over what was just said.
+    else if (empty !== null && !pending) tell(list.length === 0 ? empty : `${list.length} ${list.length === 1 ? 'suggestion' : 'suggestions'}`);
   };
 
   /** Asks for the rows. A bare "@" and a kind just chosen are asked at once, a changed query after a short rest. */
@@ -588,6 +601,20 @@ export function mentionBox({ root, composer, pill, text, attach, msgs, calls, sa
   const change = () => {
     active = null;
     changed();
+    update();
+  };
+  /** Asks for a failed list again. The list stays, with the spinner in it until the answer. */
+  const retry = () => {
+    const slash = state()?.type === 'slash';
+    text.focus({ preventScroll: true });
+    forget();
+    skills = null;
+    told = '';
+    slow = true;
+    if (slash) {
+      void loadSkills();
+      skills.slow = true;
+    }
     update();
   };
 
@@ -745,11 +772,7 @@ export function mentionBox({ root, composer, pill, text, attach, msgs, calls, sa
   composer.addEventListener('click', (event) => {
     const option = event.target.closest('.atpanel [role="option"]');
     if (option !== null) return choose(Number(option.dataset.i));
-    if (event.target.closest('[data-retry]') !== null) {
-      forget();
-      skills = null;
-      return update();
-    }
+    if (event.target.closest('[data-retry]') !== null) return retry();
     const drop = event.target.closest('[data-drop]');
     if (drop !== null) return remove(Number(drop.dataset.drop));
     const chip = event.target.closest('[data-chip]');
@@ -828,6 +851,16 @@ export function mentionBox({ root, composer, pill, text, attach, msgs, calls, sa
       // Half a name is not a message: until the first rows or the skills are there, Enter waits with them.
       if (enter && (pending || (skills !== null && skills.list === null && !skills.failed))) return take();
       if (panel === null) return;
+      if (broken && !(active >= 0)) {
+        if (enter) {
+          take();
+          return retry();
+        }
+        if (event.key === 'Tab' && !event.shiftKey) {
+          take();
+          return panel.querySelector('[data-retry]').focus();
+        }
+      }
       const count = items.length;
       if (count > 0 && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
         take();
@@ -918,6 +951,7 @@ export function mentionBox({ root, composer, pill, text, attach, msgs, calls, sa
     },
     clear: () => {
       picks = [];
+      stem = null;
       drawChips();
       update();
     },

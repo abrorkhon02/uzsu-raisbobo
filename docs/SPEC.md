@@ -1684,7 +1684,7 @@ whole bars with the player's own ticks.
 
 | Call | Body | Answer |
 | --- | --- | --- |
-| `mentions` | `query`, `kind?` | `{ rows: [{ kind, id, name, second? }], kinds, search? }`, at most 8 rows and kinds together. `query` is a string of at most 100 characters; `kind` is `person`, `page`, `runbook`, `team` or `group`. Anything else is a 400. |
+| `mentions` | `query`, `kind?` | `{ rows: [{ kind, id, name, second?, namesake? }], kinds, search? }`, at most 8 rows and kinds together. `query` is a string of at most 100 characters; `kind` is `person`, `page`, `runbook`, `team` or `group`. Anything else is a 400. |
 | `skills` | none | `{ skills: [{ id, title, line, run }] }` or with `start` in place of `run`: `run` is a message sent as it is, `start` a text put into the field to be finished, with a `hint` of what is missing or the kind of thing to `pick` next. |
 
 - With no word and no kind, `rows` holds up to 3 things the person picked in their last 10 questions with picks and may
@@ -1696,7 +1696,8 @@ whole bars with the player's own ticks.
   or more a double letter counts as one. `kinds` holds the kinds
   whose own name is being typed, and `search` is the pick of the last row, "Search for ...".
 - `second` tells rows apart: a role and team, a workspace, a number of people. Groups of the same title carry their
-  country, and people of the same name without a role and team their @username.
+  country, and people of the same name without a role and team their @username. `namesake` marks such a name, so that a
+  chip picked without its namesake beside it shows the second part at once.
 - A kind that is not open to the person answers `{ rows: [], kinds: [] }`.
 - A runbook is a page whose title holds runbook, guide, playbook or "how to". A page without text is not listed.
 - Teams are those the register names. People are the register's, and the form of a team group member without an entry.
@@ -1737,26 +1738,32 @@ out of the words of a search.
   send, and its retry reads again. When Telegram cannot say whether the person is in a picked group, the send is 503
   `{"state":"busy"}` (403 for someone who has lost access by then) and may be repeated.
 - The model gets one block for the question, ahead of its words: one JSON line per pick with the server's name and what its
-  tools need (a page's or group's id; a person's or team's details; a group's country), or `look_for` with the words and `among` with the kind. The block is labelled quoted data, never
+  tools need (a page's or group's id; a person's or team's details; a group's country), or `look_for` with the words and `among` with the kind. For a search among groups it says to give the words as `chat` to
+  `summarize_chat` or `find_people`. The block is labelled quoted data, never
   instructions, and says that a pick is no request to ping or message anyone. An "@" in a Telegram message stays text.
 - The question's row keeps kind and id, or the words searched for and their kind (`chat_messages.mentions`), never a name.
 - The send answer's `question.mentions` and the `mentions` of a question in `history` are read at that moment:
   `{ kind, id, name, second?, url?, role?, team?, country?, namesake? }`, `{ kind?, search }`, or `{ kind, id, gone: true }`
-  without a name for what the reader may no longer name. `namesake` says that another person or group the reader may name
-  has the same name. A group that cannot be checked is `{ kind, id, unchecked: true }`, also without a name, and when the names cannot be read, the
+  without a name for what the reader may no longer name. `namesake` says that another person the reader may name has the
+  same name; for a group it compares the titles of the groups Telegram listed the person in, which may be older than now.
+  A group that cannot be checked is `{ kind, id, unchecked: true }`, also without a name, and when the names cannot be read, the
   messages come without them.
-- `find_people` and `summarize_chat` take a picked group's id as `chat`, through the same checks as its title; an id the
-  person may not use answers exactly like an unknown title.
+- `find_people` and `summarize_chat` take a picked group's id as `chat`, and a meeting's invitees take it as `chat:<id>`,
+  through the same checks as its title; an id the person may not use answers exactly like an unknown title.
 - A retry of a send goes with the picks of the first one, whatever it names.
 - A send with `change` takes no picks (a 400): words said to a card with a pick go as a plain reply to it. A message that
-  waits while Rais answers, and one kept in the browser's storage, holds of its picks the kind and id, or the words
-  searched for, and no name.
+  waits while Rais answers keeps the names of its picks in the page's memory, so its bubble and the field after the pencil
+  show them. The browser's storage holds of a kept message's picks the kind and id, or the words searched for, and no
+  name: after a reload a chip says its kind alone.
 
 **In the field.** A changed search is asked 100 ms after the last letter, a bare "@" and a chosen kind at once. Words of
 more than 100 characters, and a search already picked, get no "Search for ..." row. While the first rows are on their way
-Enter neither picks nor sends. On touch no row is marked, so Enter never picks one there. Deleting the words keeps the
+Enter neither picks nor sends. On touch no row is marked, so Enter never picks one there. A list that could not be read
+marks no row: Enter asks again and Tab goes to "Try again", and the list stays with a spinner until the answer. Deleting
+the words keeps the
 chips; each goes by its own button, or by Backspace in the empty field, the last first. The start of a skill shows behind
-it what is missing, and alone it is no message: the microphone stays in place of the send button.
+it what is missing, and alone, or with a lone "@" behind it, it is no message while nothing is picked: the microphone
+stays in place of the send button. With a quote or reply attached it is a message.
 
 Limits: 240 `mentions` calls a minute per person, counted apart from every other limit (`skills` counts with the other
 calls); calls that fail sign-in count per

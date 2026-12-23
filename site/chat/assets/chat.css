@@ -1006,8 +1006,10 @@ html[data-scheme="dark"] .drawer{--hover:color-mix(in srgb,var(--text) 11%,var(-
 .chip.new{animation:popIn .16s cubic-bezier(.2,.8,.2,1) both}
 .chip .t,.me .mt .t{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 /* The name has the room first: what stands behind it gives way before the name does */
-.chip .s,.me .mt .s,.opt .m{flex:0 1000 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-:is(.chip .s,.me .mt .s,.opt .m).long{min-width:4.5em}
+.chip .s,.me .mt .s,.opt .m{flex:none;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+:is(.chip .s,.me .mt .s,.opt .m).long{flex:1 1 0;min-width:4.5em;max-width:max-content}
+.opt:has(>.m.long)>.n{flex-grow:0}
+.opt:has(>.m.long)>.m{max-width:none;text-align:right}
 .chip .s{color:var(--muted);font-weight:400}
 .chip button{position:relative;display:grid;place-items:center;flex:none;width:28px;height:28px;padding:0;border:0;border-radius:50%;background:none;color:var(--muted);cursor:pointer}
 .chip button::after{content:"";position:absolute;inset:-8px}

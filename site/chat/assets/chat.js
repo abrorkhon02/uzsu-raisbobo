@@ -17,7 +17,7 @@ import { longTexts } from './fold.js?v=c347965eea4a';
 import { attachMenu, trayDrawing } from './attach.js?v=972b5798a99a';
 import { chatCalls, conversationStore } from './conversations.js?v=194013ca0049';
 import { threadViews } from './thread.js?v=94b0935046d5';
-import { answeredPicks, droppedLine, joinPicks, MAX_PICKS, mentionBox, pickBody, pickRow, readPicks, wordsOf as typedWords } from './mention.js?v=b57916b1e5a1';
+import { answeredPicks, droppedLine, joinPicks, MAX_PICKS, mentionBox, pickBody, pickRow, readPicks, wordsOf as typedWords } from './mention.js?v=8b7812121d84';
 import { announcer, backSteps, pageHold } from './layers.js?v=042c171b2880';
 import { DELETE_FAILED, navigation } from './menu.js?v=c1d7516d9b57';
 import { asksElsewhere, byAge, mergeRows, placeUnsent, printed, watchChanges } from './sync.js?v=c33c6c6dbb8f';
@@ -26,7 +26,7 @@ import { cardsView } from './cards.js?v=2e0d7fe43946';
 import { answeredCards, cardsBusy, changeCards, deckSpots, heirsOf, newestOf, nextDecks, pressable, readCards, seenCards, underChange } from './decks.js?v=593a26d7d04f';
 import { chooseStep, fixed, leaveCard, wantStep } from './steps.js?v=e169a2903f80';
 import { nextRun, planOf, QUIET_MS, showsRun, workView } from './work.js?v=d27ccd69eb75';
-import { joinWaiting, keepWaiting, keptWaiting, waitingRow } from './waiting.js?v=7b7a462d8afe';
+import { joinWaiting, keepWaiting, keptWaiting, waitingRow } from './waiting.js?v=6b38828a6cfc';
 
 export { DRAFT_KEY, FOLLOWUP_KEY, FROM_CHAT_KEY, MAX_QUOTE_CHARS, STARTED_KEY, markFromChat, takeFollowUp } from './handoff.js?v=3566f8853dde';
 export { icon } from './common.js?v=4c3843422647';
@@ -1049,7 +1049,7 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
   /** The waiting message as it is once `text`, the picks and what else the composer holds has joined it; null when it cannot join. */
   const withComposer = (text, mentions) => {
     const files = freeFiles();
-    const said = { text, files, bar: barWith(state.reply, files, undefined, mentions), pageId: state.draftPage, stage: 'waiting', ...picksOf(pickBody(mentions)) };
+    const said = { text, files, bar: barWith(state.reply, files, undefined, mentions), pageId: state.draftPage, stage: 'waiting', ...picksOf(mentions) };
     return state.waiting === null ? said : joinWaiting(state.waiting, said, 'waiting');
   };
   /** Whether a text of the composer can leave its field now, to be sent or to wait. */
@@ -2613,8 +2613,8 @@ function boot() {
     if (!instant && (collapse || height !== sized.height)) text.style.height = `${height}px`;
     sized = { value, content, height, least: value === '' ? content : sized.least, width, lacks };
   };
-  /** The message in the field: a search under a tag is none, and neither is the bare start of a skill. */
-  const typed = () => (mention.bare() ? '' : typedWords(text.value));
+  /** The message in the field: a search under a tag is none, and neither is the bare start of a skill with no quote or reply. */
+  const typed = () => (mention.bare() && chat.state.reply === null ? '' : typedWords(text.value));
   const syncSend = () => {
     // The button always holds its place; `on` morphs it in, and without it CSS takes it out of reach.
     go.removeAttribute('hidden');
@@ -4146,10 +4146,10 @@ function boot() {
     entry.restored = restored;
     // A thread that said it was removed takes its menu row and the line under its answer with its screen.
     if (entry.kind === 'thread' && chat.state.phase === 'removed' && chat.state.access !== true) entry.removed = true;
-    // An unused new chat leaves no trace, apart from typed text, which the page holds until it closes.
+    // An unused new chat leaves no trace, apart from typed text and picks, which the page holds until it closes.
     if (!isBlank(entry)) return;
     for (const file of chat.state.tray) chat.removeFile(file.key);
-    if (entry.draft.trim() === '') store.forget(entry);
+    if (entry.draft.trim() === '' && entry.picks.length === 0) store.forget(entry);
   };
 
   /** `exact` keeps the place left to the pixel; `quiet` leaves the change to the motion of the thread view. */

@@ -297,10 +297,13 @@ describe('rows that would look the same', () => {
     await rig.group(UK_LEADS, 'Leads', EXEC.userId);
     await rig.group(DE_MEMBERS, 'Leads of tomorrow', EXEC.userId);
     expect((await rig.mentions.list(EXEC, 'leads'))!.rows).toEqual([
-      { kind: 'group', id: '-1001', name: 'Leads', second: 'DE' },
-      { kind: 'group', id: '-1002', name: 'Leads', second: 'UK' },
+      { kind: 'group', id: '-1001', name: 'Leads', second: 'DE', namesake: true },
+      { kind: 'group', id: '-1002', name: 'Leads', second: 'UK', namesake: true },
       { kind: 'group', id: '-1003', name: 'Leads of tomorrow' },
     ]);
+    // Offered again as a recent pick, with no namesake beside it.
+    await asked(rig, EXEC.userId, 1, [{ kind: 'group', id: '-1002' }]);
+    expect((await rig.mentions.list(EXEC, ''))!.rows).toEqual([{ kind: 'group', id: '-1002', name: 'Leads', second: 'UK', namesake: true }]);
     // Picked, the shared title is said to be one, on sending and in the history alike.
     const picks: MentionPick[] = [{ kind: 'group', id: '-1002' }, { kind: 'group', id: '-1003' }];
     const shown = [{ kind: 'group', id: '-1002', name: 'Leads', second: 'UK', namesake: true }, { kind: 'group', id: '-1003', name: 'Leads of tomorrow' }];
@@ -412,8 +415,10 @@ const linesOf = (block: string | undefined): unknown[] => block!.split('\n').sli
 describe('picks as a question is sent', () => {
   it('gives the model what each pick is, read from the server, without an email', async () => {
     const { rig, person } = await everyKind();
-    const picks: MentionPick[] = [{ kind: 'person', id: person }, { kind: 'page', id: 'closed-page' }, { kind: 'team', id: 'alpha-events' }, { kind: 'group', id: '-1001' }, { kind: 'page', search: 'sponsor letter' }];
+    const picks: MentionPick[] = [{ kind: 'person', id: person }, { kind: 'page', id: 'closed-page' }, { kind: 'team', id: 'alpha-events' }, { kind: 'group', id: '-1001' }, { kind: 'page', search: 'sponsor letter' }, { kind: 'group', search: 'crew' }];
     const read = await rig.mentions.read(EXEC, picks);
+    expect(read.block).toContain('For a picked group give its id as chat: find_people tells who is in it, summarize_chat what happened there. For a meeting, "chat:<id of a picked group>" invites its members.');
+    expect(read.block).toContain('For a look_for among group, give its words as chat to summarize_chat or find_people.');
     expect(read.kept).toEqual(picks);
     expect(read.dropped).toEqual([]);
     expect(linesOf(read.block)).toEqual([
@@ -422,6 +427,7 @@ describe('picks as a question is sent', () => {
       { kind: 'team', team: 'Alpha Events', people: ['Alpha Karimova'] },
       { kind: 'group', id: '-1001', group: 'Alpha leads', country: 'DE' },
       { look_for: 'sponsor letter', among: 'page' },
+      { look_for: 'crew', among: 'group' },
     ]);
   });
 

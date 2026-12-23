@@ -57,15 +57,21 @@ export interface MentionRow {
   second?: string;
 }
 
+/** A row of the list. It says a shared name, so that a pick can show at once what tells it apart. */
+export type ListedRow = MentionRow & Pick<PickCard, 'namesake'>;
+
 export interface MentionList {
-  rows: MentionRow[];
+  rows: ListedRow[];
   /** The kinds to offer: all this person has something in, or those whose name is being typed. */
   kinds: MentionKind[];
   /** The pick of the last row, "Search for ..."; absent without a word to look for. */
   search?: MentionPick;
 }
 
-/** What a pick shows beside its row. `namesake`: another person or group this reader may name has the same name. */
+/**
+ * What a pick shows beside its row. `namesake`: another person this reader may name has the same name; for a group, one
+ * of the groups Telegram last listed the person in has the same title, which may be older than now.
+ */
 interface PickCard {
   url?: string;
   role?: string;
@@ -353,8 +359,10 @@ function ranked(entries: readonly Entry[], query: string | undefined): Entry[] {
     .map(({ entry }) => entry);
 }
 
+const listed = ({ row, card }: Entry): ListedRow => (card.namesake === true ? { ...row, namesake: true } : row);
+
 /** The rows with those of one kind together, the kind of the best row first. */
-function byKind(rows: readonly MentionRow[]): MentionRow[] {
+function byKind<T extends MentionRow>(rows: readonly T[]): T[] {
   const order = [...new Set(rows.map((row) => row.kind))];
   return order.flatMap((kind) => rows.filter((row) => row.kind === kind));
 }
@@ -364,12 +372,13 @@ const BLOCK_LABEL =
 const HINTS: readonly { kinds: readonly MentionKind[]; hint: string }[] = [
   { kinds: ['page', 'runbook'], hint: 'Read a picked page by its id with get_knowledge_page, or search_knowledge when that is not offered.' },
   { kinds: ['person', 'team'], hint: 'find_people tells more of a person or team by name.' },
-  { kinds: ['group'], hint: 'For a picked group give its id as chat: find_people tells who is in it, summarize_chat what happened there.' },
+  { kinds: ['group'], hint: 'For a picked group give its id as chat: find_people tells who is in it, summarize_chat what happened there. For a meeting, "chat:<id of a picked group>" invites its members.' },
 ];
 const SEARCH_HINT = 'For a line with look_for, look for those words with your search tools, only among the kind it names when it names one, and say plainly when nothing is there.';
+const GROUP_SEARCH_HINT = 'For a look_for among group, give its words as chat to summarize_chat or find_people.';
 
 function blockOf(lines: readonly Record<string, unknown>[], kinds: ReadonlySet<MentionKind>, searches: boolean): string {
-  const hints = [...HINTS.filter((entry) => entry.kinds.some((kind) => kinds.has(kind))).map(({ hint }) => hint), ...(searches ? [SEARCH_HINT] : [])];
+  const hints = [...HINTS.filter((entry) => entry.kinds.some((kind) => kinds.has(kind))).map(({ hint }) => hint), ...(searches ? [SEARCH_HINT] : []), ...(lines.some((line) => line.among === 'group') ? [GROUP_SEARCH_HINT] : [])];
   return `${[BLOCK_LABEL, ...hints].join(' ')}\n${lines.map((line) => JSON.stringify(line)).join('\n')}`;
 }
 
@@ -392,17 +401,17 @@ export class Mentions {
       readable.all(kind === undefined ? open : [kind], (entry) => query === undefined || bestFit(query, entry.names) !== null),
       filledKinds(readable, named),
     ]);
-    const rows = ranked(entries, query).slice(0, MAX_ROWS - kinds.length).map(({ row }) => row);
+    const rows = ranked(entries, query).slice(0, MAX_ROWS - kinds.length).map(listed);
     return { rows: byKind(rows), kinds, ...(query === undefined ? {} : { search: { ...(kind === undefined ? {} : { kind }), search: query } }) };
   }
 
   /** What the person picked last and may still name. */
-  private async likely(readable: Readable, userId: number): Promise<MentionRow[]> {
-    const rows = new Map<string, MentionRow>();
+  private async likely(readable: Readable, userId: number): Promise<ListedRow[]> {
+    const rows = new Map<string, ListedRow>();
     for (const pick of await this.options.store.recentMentions(userId, LIKELY_QUESTIONS)) {
       if (rows.size === MAX_LIKELY) break;
       const entry = 'id' in pick ? await readable.one(pick) : null;
-      if (entry !== null) rows.set(`${entry.row.kind}:${entry.row.id}`, entry.row);
+      if (entry !== null) rows.set(`${entry.row.kind}:${entry.row.id}`, listed(entry));
     }
     return [...rows.values()];
   }
