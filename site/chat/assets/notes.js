@@ -158,13 +158,14 @@ export function memoryPage({ root, behind, api, ctx, reduced, toast, source, cha
     page.classList.toggle('scrolled', body.scrollTop > 4);
   };
 
-  /** Keeps the open note above the keyboard. */
+  /** Keeps the open note above the keyboard, and above a toast, for which the list has more room at its foot. */
   const reveal = () => {
     const row = body.querySelector('.ed');
     if (row === null) return;
     const box = body.getBoundingClientRect();
     const at = row.getBoundingClientRect();
-    if (at.bottom > box.bottom - 32) body.scrollTop += at.bottom - box.bottom + 40;
+    const room = Math.max(40, Number.parseFloat(globalThis.getComputedStyle?.(body).paddingBottom) || 0);
+    if (at.bottom > box.bottom - room + 8) body.scrollTop += at.bottom - box.bottom + room;
     else if (at.top < box.top) body.scrollTop -= box.top - at.top + 8;
   };
 
@@ -332,9 +333,12 @@ export function memoryPage({ root, behind, api, ctx, reduced, toast, source, cha
     for (const [index, { id }] of [...list].reverse().entries()) {
       const reply = await write('noterestore', { id });
       if (reply.status !== 200 || reply.body?.state !== 'restored' || typeof reply.body.note?.text !== 'string') {
-        // What is still deleted stays on offer, so that the arrow can be pressed again.
-        gone = [...list.slice(0, list.length - index), ...gone];
-        offer(keyboard, reply.status === 200 && reply.body?.state === 'full' ? NOTE_FULL : FAILED);
+        // What is still deleted stays on offer, so that the arrow can be pressed again; a note that is gone for good does not.
+        const lost = reply.status === 403;
+        gone = [...list.slice(0, list.length - index - (lost ? 1 : 0)), ...gone];
+        const words = lost ? NOTE_CHANGED : reply.status === 200 && reply.body?.state === 'full' ? NOTE_FULL : FAILED;
+        if (gone.length > 0) offer(keyboard, words);
+        else toast.tell(words);
         break;
       }
       const note = reply.body.note;
@@ -381,8 +385,11 @@ export function memoryPage({ root, behind, api, ctx, reduced, toast, source, cha
     const reply = await write('notedelete', { id: note.id });
     if (reply.status === 200 && reply.body?.state === 'deleted') return changed();
     gone = gone.filter((item) => item !== note);
-    forget();
-    toast.tell(FAILED);
+    if (gone.length > 0) offer(keyboard, FAILED);
+    else {
+      forget();
+      toast.tell(FAILED);
+    }
     if (state.open) await load();
   };
 
@@ -591,6 +598,10 @@ export function memoryPage({ root, behind, api, ctx, reduced, toast, source, cha
       else if (node === popw) closePop();
     });
   }
+  // Tab goes on from the button the menu hangs on.
+  popw.addEventListener('keydown', (event) => {
+    if (event.key === 'Tab') closePop();
+  });
   body.addEventListener('scroll', edges);
   globalThis.visualViewport?.addEventListener?.('resize', () => {
     if (state.open) reveal();
