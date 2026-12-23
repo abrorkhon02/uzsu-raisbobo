@@ -643,9 +643,9 @@ Overrules: the part of D-082 by which a page posted to a group lists no sources.
 
 ### D-086 2026-12-22 "@" selects anything in the Mini App chat
 
-Decision: one sign, "@", selects people, pages, runbooks, teams and groups, or a search for typed words. The server decides the list per person, by the rights of the tools that read the same things. A pick carries kind and id only, never a name, and is judged fresh at sending; one that does not stand is left out without saying why. A group Telegram cannot be asked about is not one the person is not in: the list or the question answers busy. An "@" pick never pings anyone. "/" lists what the person may ask Rais to do.
+Decision: one sign, "@", selects people, pages, runbooks, teams and groups, or a search for typed words. The server decides the list per person, by the rights of the tools that read the same things. A pick carries kind and id only, never a name, and is judged fresh at sending; one that does not stand is left out without saying why. A group Telegram cannot be asked about is not one the person is not in: the list or the question answers busy, and a question already sent shows the kind alone. A picked group reaches the tools by its id, which opens nothing its title would not. "Summarize a chat" opens the list of groups for whoever may name groups. Deleting the words of a message keeps its picks; each goes by its own button, or by Backspace in the empty field. Routines and a daily brief are not in the "/" list yet. An "@" pick never pings anyone. "/" lists what the person may ask Rais to do.
 Why: owner, 2026-12-22, "@" for every kind of thing with a suggestion list, instead of "#", and a search still possible when nothing is found.
-Status: server built, not released; the page is not built.
+Status: built, not released.
 
 ### D-087 2026-12-22 The Mini App shows Rais at work and confirms cards
 

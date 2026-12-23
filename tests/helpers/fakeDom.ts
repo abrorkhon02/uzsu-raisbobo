@@ -246,6 +246,8 @@ export class FakeElement extends FakeNode {
   }
   classList: TokenList;
   readonly listeners = new Map<string, Listener[]>();
+  /** Those that hear an event on its way down, before the element it is meant for. */
+  readonly capturing = new Map<string, Listener[]>();
   /** The list's content height follows what is mounted, when a test says how. */
   measure: (() => number) | null = null;
   private height = 0;
@@ -316,7 +318,7 @@ export class FakeElement extends FakeNode {
   /** As in a browser: the copy has its own attributes, data, style and classes, and no listeners. */
   override cloneNode(deep = false): FakeNode {
     const copy = super.cloneNode(deep) as FakeElement;
-    return Object.assign(copy, { attrs: new Map(this.attrs), dataset: { ...this.dataset }, style: this.style.copy(), classList: new TokenList(copy), listeners: new Map() });
+    return Object.assign(copy, { attrs: new Map(this.attrs), dataset: { ...this.dataset }, style: this.style.copy(), classList: new TokenList(copy), listeners: new Map(), capturing: new Map() });
   }
   get id(): string {
     return this.attrs.get('id') ?? '';
@@ -376,10 +378,9 @@ export class FakeElement extends FakeNode {
     }
     return false;
   }
-  addEventListener(type: string, listener: Listener): void {
-    const list = this.listeners.get(type) ?? [];
-    list.push(listener);
-    this.listeners.set(type, list);
+  addEventListener(type: string, listener: Listener, options?: unknown): void {
+    const heard = options === true ? this.capturing : this.listeners;
+    heard.set(type, [...(heard.get(type) ?? []), listener]);
   }
   removeEventListener(type: string, listener: Listener): void {
     const list = this.listeners.get(type) ?? [];
@@ -481,11 +482,14 @@ export class FakeDocument {
 
 export function fire(target: FakeElement, type: string, extra: Partial<FakeEvent> = {}): void {
   let stopped = false;
+  let held = false;
   const event: FakeEvent = {
     type,
     target,
     preventDefault() {},
-    stopPropagation() {},
+    stopPropagation() {
+      held = true;
+    },
     stopImmediatePropagation() {
       stopped = true;
     },
@@ -494,10 +498,9 @@ export function fire(target: FakeElement, type: string, extra: Partial<FakeEvent
   const run = (listeners: Listener[]): void => {
     for (const listener of listeners) if (!stopped) listener(event);
   };
-  let cur: FakeNode | null = target;
-  while (cur !== null) {
-    if (cur.nodeType === 1) run((cur as FakeElement).listeners.get(type) ?? []);
-    cur = cur.parentNode;
-  }
-  run(target.ownerDocument.listeners.get(type) ?? []);
+  const path: FakeElement[] = [];
+  for (let cur: FakeNode | null = target; cur !== null; cur = cur.parentNode) if (cur.nodeType === 1) path.push(cur as FakeElement);
+  for (const element of [...path].reverse()) if (!held) run(element.capturing.get(type) ?? []);
+  for (const element of path) if (!held) run(element.listeners.get(type) ?? []);
+  if (!held) run(target.ownerDocument.listeners.get(type) ?? []);
 }

@@ -17,7 +17,7 @@ import { longTexts } from './fold.js?v=c347965eea4a';
 import { attachMenu, trayDrawing } from './attach.js?v=972b5798a99a';
 import { chatCalls, conversationStore } from './conversations.js?v=194013ca0049';
 import { threadViews } from './thread.js?v=94b0935046d5';
-import { answeredPicks, droppedLine, joinPicks, MAX_PICKS, mentionBox, pickBody, pickRow, readPicks, wordsOf as typedWords } from './mention.js?v=34b37e847fd7';
+import { answeredPicks, droppedLine, joinPicks, MAX_PICKS, mentionBox, pickBody, pickRow, readPicks, wordsOf as typedWords } from './mention.js?v=b57916b1e5a1';
 import { announcer, backSteps, pageHold } from './layers.js?v=042c171b2880';
 import { DELETE_FAILED, navigation } from './menu.js?v=c1d7516d9b57';
 import { asksElsewhere, byAge, mergeRows, placeUnsent, printed, watchChanges } from './sync.js?v=c33c6c6dbb8f';
@@ -26,7 +26,7 @@ import { cardsView } from './cards.js?v=2e0d7fe43946';
 import { answeredCards, cardsBusy, changeCards, deckSpots, heirsOf, newestOf, nextDecks, pressable, readCards, seenCards, underChange } from './decks.js?v=593a26d7d04f';
 import { chooseStep, fixed, leaveCard, wantStep } from './steps.js?v=e169a2903f80';
 import { nextRun, planOf, QUIET_MS, showsRun, workView } from './work.js?v=d27ccd69eb75';
-import { joinWaiting, keepWaiting, keptWaiting, waitingRow } from './waiting.js?v=95caae527165';
+import { joinWaiting, keepWaiting, keptWaiting, waitingRow } from './waiting.js?v=7b7a462d8afe';
 
 export { DRAFT_KEY, FOLLOWUP_KEY, FROM_CHAT_KEY, MAX_QUOTE_CHARS, STARTED_KEY, markFromChat, takeFollowUp } from './handoff.js?v=3566f8853dde';
 export { icon } from './common.js?v=4c3843422647';
@@ -2576,25 +2576,26 @@ function boot() {
     if (!head.hasAttribute('tabindex')) head.setAttribute('tabindex', '-1');
     head.focus({ preventScroll: true });
   };
-  /** The field as last measured: its text, the height of that and its own, the height it has when empty, and its width. */
-  let sized = { value: '', content: 0, height: 0, least: 0, width: 0 };
+  /** The field as last measured: its text, the height of that and its own, the height it has when empty, its width, and the height for what a skill's start lacks. */
+  let sized = { value: '', content: 0, height: 0, least: 0, width: 0, lacks: 0 };
   /** Fits the field to its text. One read for each input; the height is written only when it changes. */
   const autosize = ({ instant = false } = {}) => {
     const { value } = text;
     const width = text.clientWidth;
     // Hidden behind a recording it has no size to read; it is measured once it is back.
     if (width === 0 && sized.width > 0) return;
-    let content = text.scrollHeight;
+    const lacks = mention.lacksHeight();
+    let content = Math.max(text.scrollHeight, lacks);
     // Where it stands now, which on its way to a height is not yet that height.
     const stands = text.clientHeight || sized.height;
     // The field is never read lower than it stands, so after a cut, on its way down or at a new width it is measured at 0 px.
-    const shorter = sized.height > sized.least && (!value.startsWith(sized.value) || width !== sized.width);
+    const shorter = sized.height > sized.least && (!value.startsWith(sized.value) || width !== sized.width || lacks < sized.lacks);
     const falling = sized.height > 0 && stands > sized.height;
     const collapse = content <= Math.max(stands, sized.height) && (shorter || falling);
     if (collapse) {
       text.style.transition = 'none';
       text.style.height = '0px';
-      content = text.scrollHeight;
+      content = Math.max(text.scrollHeight, lacks);
     }
     let { height } = sized;
     if (content !== sized.content) {
@@ -2610,12 +2611,14 @@ function boot() {
       text.style.transition = '';
     }
     if (!instant && (collapse || height !== sized.height)) text.style.height = `${height}px`;
-    sized = { value, content, height, least: value === '' ? content : sized.least, width };
+    sized = { value, content, height, least: value === '' ? content : sized.least, width, lacks };
   };
+  /** The message in the field: a search under a tag is none, and neither is the bare start of a skill. */
+  const typed = () => (mention.bare() ? '' : typedWords(text.value));
   const syncSend = () => {
     // The button always holds its place; `on` morphs it in, and without it CSS takes it out of reach.
     go.removeAttribute('hidden');
-    const words = typedWords(text.value);
+    const words = typed();
     go.classList.toggle('on', words.trim() !== '' || hasFiles(chat.state) ? chat.takes(words, mention.picks()) : sendsWaiting(chat.state));
     recorder.sync();
   };
@@ -2664,7 +2667,7 @@ function boot() {
     nodes: recNodes,
     reduced,
     open: () => chat.state.phase === 'ready' && !chat.state.limit,
-    empty: () => typedWords(text.value).trim() === '' && !hasFiles(chat.state) && !sendsWaiting(chat.state),
+    empty: () => typed().trim() === '' && !hasFiles(chat.state) && !sendsWaiting(chat.state),
     ready: () => takesVoice(chat.state),
     opening: () => {
       mention.hide();
@@ -4353,8 +4356,11 @@ function boot() {
     if (event.target.closest?.('[data-action="waiting-remove"]')) event.preventDefault();
   });
   const submit = () => {
-    // A search still being typed under a tag is not a message.
-    if (typedWords(text.value) !== text.value && typedWords(text.value).trim() === '' && !hasFiles(chat.state)) return;
+    // Nothing to send of the field's own: only the message that waits can go, and the field stays as it is.
+    if (text.value.trim() !== '' && typed().trim() === '' && !hasFiles(chat.state)) {
+      if (sendsWaiting(chat.state)) void chat.sendWaiting();
+      return;
+    }
     mention.settle();
     // Without words or files the message that waits goes, and the picks stay for the next one.
     const own = text.value.trim() !== '' || hasFiles(chat.state);

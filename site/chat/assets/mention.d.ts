@@ -10,9 +10,11 @@ export interface Pick {
   second?: string;
   role?: string;
   team?: string;
+  country?: string;
   url?: string;
   gone?: boolean;
   namesake?: boolean;
+  unchecked?: boolean;
 }
 
 export interface PickItem {
@@ -27,7 +29,7 @@ export interface PickItem {
   skill?: Skill;
 }
 
-export type Skill = { id: string; title: string; line: string } & ({ run: string } | { start: string });
+export type Skill = { id: string; title: string; line: string } & ({ run: string } | { start: string; hint?: string; pick?: PickKind });
 
 export const MAX_PICKS: number;
 export const MARK: string;
@@ -56,6 +58,8 @@ export function mentionBox(options: Record<string, unknown>): {
   hide(): void;
   menuOpens(): void;
   picks(): Pick[];
+  bare(): boolean;
+  lacksHeight(): number;
   give(picks: Pick[] | undefined): void;
   set(picks: Pick[]): void;
   clear(): void;

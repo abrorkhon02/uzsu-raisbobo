@@ -11,6 +11,7 @@ const WAITING = 'rais.waiting';
 const FAILED_ANSWER = '⚠️ That did not work, and it is my fault. Try again in a bit.';
 const ok = (body: unknown = {}): Reply => ({ status: 200, body });
 const FERRY = { kind: 'page', id: 'ferry-plan' };
+const LEADS = { kind: 'group', id: '-1001' };
 const CREW = { kind: 'page', id: 'crew-list' };
 const PAGES = [
   { ...FERRY, name: 'Ferry timetable' },
@@ -18,18 +19,25 @@ const PAGES = [
 ];
 const offered = (body: Record<string, unknown>): Reply => ok({ rows: PAGES.filter(({ name }) => body.query !== '' && name.toLowerCase().startsWith(String(body.query).toLowerCase())), kinds: body.query === '' ? ['page'] : [] });
 
+const SKILLS = [
+  { id: 'reminder', title: 'Set a reminder', line: '', start: 'Remind me to ', hint: 'what and when' },
+  { id: 'summary', title: 'Summarize a chat', line: '', start: 'Summarize ', pick: 'group' },
+];
+
 /** The answer to a question stored as `id`. */
 const stored = (id: number, answer: string, question: Record<string, unknown> = {}): Reply =>
   ok({ question: { id, at: `2026-03-10T10:00:${id}.000Z`, ...question }, answer: { id: id + 1, at: `2026-03-10T10:00:${id + 1}.000Z`, markdown: answer } });
 
-function server() {
+function server(own: NonNullable<OpenOptions['serve']> = {}) {
   const finish: Array<(reply: Reply) => void> = [];
   const serve: NonNullable<OpenOptions['serve']> = {
     '/api/chat/history': () => ok({ rows: [], mark: 'm', answering: false }),
     '/api/chat/changes': () => ok({ mark: 'm' }),
     '/api/chat/conversations': () => ok({ conversations: [{ id: 'n1', kind: 'chat', title: 'Budget', at: '2026-03-10T09:30:00.000Z' }] }),
     '/api/chat/mentions': offered,
+    '/api/chat/skills': () => ok({ skills: SKILLS }),
     [SEND]: () => new Promise<Reply>((resolve) => finish.push(resolve)),
+    ...own,
   };
   return {
     open: (options: OpenOptions = {}) => openPage('index.html', { serve, reduced: true, ...options }),
@@ -48,9 +56,12 @@ const sends = (page: Page) =>
     return { text, files, change, reply, mentions };
   });
 const plain = { files: undefined, change: undefined, reply: undefined, mentions: undefined };
+/** The rest a changed query waits for before it is asked. */
+const REST = 100;
 /** Types "@" and the start of a title after what the field holds, and takes the row of the list. */
 async function name(page: Page, start: string): Promise<void> {
   await page.type(field(page), `${field(page).value}@${start}`);
+  await vi.advanceTimersByTimeAsync(REST);
   await page.click(page.find('.atpanel [role="option"]'));
 }
 async function ask(page: Page, words: string, ...starts: string[]): Promise<void> {
@@ -59,6 +70,23 @@ async function ask(page: Page, words: string, ...starts: string[]): Promise<void
   await page.click(page.byId('go'));
 }
 const chips = (page: Page) => page.byId('composer').querySelectorAll('.chip .t').map((node) => node.textContent);
+
+/** The list on screen, not one on its way out. */
+const list = (page: Page) => page.byId('composer').querySelectorAll('.atpanel').find((panel) => !panel.classList.contains('leaving'));
+const rows = (page: Page) => list(page)?.querySelectorAll('.n').map((node) => node.textContent) ?? [];
+/** The line in the place of the rows. */
+const line = (page: Page) => list(page)?.querySelector('.empty')?.textContent;
+const take = (page: Page) => page.click(page.find('[role="option"]', list(page)));
+const queries = (page: Page) => page.requests.filter(({ path }) => path === '/api/chat/mentions').map(({ body }) => (body as { query: string }).query);
+/** Types more behind what the field holds and lets the query rest. */
+async function typeOn(page: Page, more: string): Promise<void> {
+  await page.type(field(page), `${field(page).value}${more}`);
+  await vi.advanceTimersByTimeAsync(REST);
+}
+async function enter(page: Page, event: { isComposing?: boolean } = {}): Promise<void> {
+  fire(field(page), 'keydown', { key: 'Enter', ...event });
+  await flush();
+}
 
 class FakeXhr {
   static sent: FakeXhr[] = [];
@@ -215,5 +243,138 @@ describe('what a question names with "@"', () => {
       { ...plain, text: 'Read it', mentions: [FERRY] },
       { ...plain, text: 'Read it', mentions: [FERRY] },
     ]);
+  });
+});
+
+describe('a search in the "@" list', () => {
+  it.each([
+    ['that is picked already, whatever the spaces', '@zz top', '@zz  top', ['Search for “zz top”']],
+    ['of more than 100 characters under a kind', 'a'.repeat(100), 'a', [`Search for “${'a'.repeat(100)}”`]],
+  ])('offers no second search %s', async (_, first, more, offer) => {
+    const page = await server().open();
+    if (!first.startsWith('@')) {
+      await page.type(field(page), '@');
+      await take(page);
+    }
+    await typeOn(page, first);
+    const before = rows(page);
+    if (first.startsWith('@')) await take(page);
+    const asked = queries(page).length;
+
+    await typeOn(page, more);
+
+    expect([before, rows(page), line(page)]).toEqual([offer, [], 'No match']);
+    expect(queries(page).slice(asked).filter((query) => query.length > 100)).toEqual([]);
+  });
+
+  it('is asked once the typing rests for 100 ms', async () => {
+    const page = await server().open();
+    await page.type(field(page), '@');
+    const bare = queries(page).length;
+    for (const typed of ['@f', '@fe', '@fer']) await page.type(field(page), typed);
+    await vi.advanceTimersByTimeAsync(99);
+    const early = queries(page).slice(bare);
+    await vi.advanceTimersByTimeAsync(1);
+
+    expect([early, queries(page).slice(bare)]).toEqual([[], ['fer']]);
+  });
+
+  it('shows nothing of an answer that comes after the next question', async () => {
+    const late: Array<() => void> = [];
+    const serve = { '/api/chat/mentions': (body: Record<string, unknown>) => (body.query === 'crew' ? new Promise<Reply>((resolve) => late.push(() => resolve(offered(body)))) : offered(body)) };
+    const page = await server(serve).open();
+    await typeOn(page, '@crew');
+    await page.type(field(page), '@fer');
+    await vi.advanceTimersByTimeAsync(REST);
+    late[0]!();
+    await flush();
+
+    expect(rows(page)).toEqual(['Ferry timetable', 'Search for “fer”']);
+  });
+});
+
+describe('Enter in the message field', () => {
+  it.each([
+    ['an "@" search', '@fer', ['Ferry timetable', 'Search for “fer”']],
+    ['the skills', '/', ['Set a reminder', 'Summarize a chat']],
+  ])('sends nothing while the first answer to %s is on its way', async (_, typed, offer) => {
+    const answers: Array<() => void> = [];
+    const held = (reply: (body: Record<string, unknown>) => Reply) => (body: Record<string, unknown>) => (body.query === '' ? reply(body) : new Promise<Reply>((resolve) => answers.push(() => resolve(reply(body)))));
+    const page = await server({ '/api/chat/mentions': held(offered), '/api/chat/skills': held(() => ok({ skills: SKILLS })) }).open({ finePointer: true });
+    await typeOn(page, typed);
+
+    await enter(page);
+    const during = [field(page).value, rows(page), sends(page)];
+    answers[0]!();
+    await flush();
+
+    expect([during, rows(page)]).toEqual([[typed, [], []], offer]);
+  });
+
+  it('takes no skill on a touch screen until a row is marked', async () => {
+    const page = await server().open({ finePointer: true, coarsePointer: true });
+    await page.type(field(page), '/');
+    await enter(page);
+    const untouched = [field(page).value, sends(page)];
+
+    fire(field(page), 'keydown', { key: 'ArrowDown' });
+    await enter(page);
+
+    expect([untouched, field(page).value]).toEqual([['/', []], 'Remind me to ']);
+  });
+
+  it('that ends a composition takes no row, and the next one does', async () => {
+    const page = await server().open({ finePointer: true });
+    await typeOn(page, 'Read @fer');
+    await enter(page, { isComposing: true });
+    const composing = [field(page).value, chips(page)];
+    await enter(page);
+
+    expect([composing, [field(page).value, chips(page)], sends(page)]).toEqual([['Read @fer', []], ['Read ', ['Ferry timetable']], []]);
+  });
+});
+
+describe('a skill that starts a message', () => {
+  it('is not sent before something stands behind its start', async () => {
+    const page = await server().open();
+    await page.type(field(page), '/rem');
+    await take(page);
+    const hint = page.find('.mirror .lacks').textContent;
+    await page.click(page.byId('go'));
+    const bare = [field(page).value, sends(page)];
+
+    await page.type(field(page), 'Remind me to call at 5');
+    await page.click(page.byId('go'));
+
+    expect([hint, bare]).toEqual(['what and when', ['Remind me to ', []]]);
+    expect(sends(page)).toEqual([{ ...plain, text: 'Remind me to call at 5' }]);
+  });
+
+  it('that needs a group lists the groups, and the one taken goes with it', async () => {
+    const groups = (body: Record<string, unknown>): Reply => ok({ rows: body.kind === 'group' ? [{ ...LEADS, name: 'Alpha leads' }] : [], kinds: [] });
+    const page = await server({ '/api/chat/mentions': groups }).open();
+    await page.type(field(page), '/sum');
+    await take(page);
+    const offer = rows(page);
+    await take(page);
+    await page.click(page.byId('go'));
+
+    expect(offer).toEqual(['Alpha leads']);
+    expect(sends(page)).toEqual([{ ...plain, text: 'Summarize', mentions: [LEADS] }]);
+  });
+});
+
+describe('a group that could not be checked', () => {
+  it('is shown by its kind, opens nothing and is asked about again like any other', async () => {
+    const question = { id: 20, role: 'user', at: '2026-03-10T09:00:00.000Z', markdown: 'Who is in it?', mentions: [{ ...LEADS, unchecked: true }] };
+    const page = await server({ '/api/chat/history': () => ok({ rows: [question, { id: 21, role: 'rais', at: '2026-03-10T09:00:01.000Z', markdown: FAILED_ANSWER }], mark: 'm', answering: false }) }).open();
+    const chip = page.find('.me .mt button');
+    await page.click(chip);
+    const card = page.find('.atcard');
+    const shown = [chip.textContent, card.textContent, card.querySelectorAll('.open').length];
+    await page.click(page.find('[data-action="ask-again"]'));
+
+    expect(shown).toEqual(['Group', 'Group', 0]);
+    expect(sends(page)).toEqual([{ ...plain, text: 'Who is in it?', mentions: [LEADS] }]);
   });
 });

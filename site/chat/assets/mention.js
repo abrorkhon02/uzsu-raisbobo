@@ -8,25 +8,32 @@ import { openLink, webAddress } from './links.js?v=52288b8c5115';
 export const MAX_PICKS = 5;
 const MAX_ROWS = 8;
 const CUT = 24;
+/** The longest search the server takes. */
+const MAX_QUERY_CHARS = 100;
+/** How long a changed query rests before it is asked. */
+const REST_MS = 100;
 const SLOW_MS = 300;
 const EXIT_MS = 100;
 /** An unseen mark that opens the tag of a chosen kind in the field. */
 export const MARK = '\u2063';
 
+/** `name` heads the things found; everything that names the kind itself reads `one`. */
 const KINDS = {
-  person: { name: 'People', one: 'Person', icon: 'person', hint: 'Name or team' },
-  page: { name: 'Pages', one: 'Page', icon: 'page', hint: 'Page title' },
-  runbook: { name: 'Runbooks', one: 'Runbook', icon: 'book', hint: 'Runbook title' },
-  team: { name: 'Teams', one: 'Team', icon: 'team', hint: 'Team name' },
-  group: { name: 'Groups', one: 'Group', icon: 'chat', hint: 'Group name' },
+  person: { name: 'People', one: 'Person', icon: 'person', hint: 'name' },
+  page: { name: 'Pages', one: 'Page', icon: 'page', hint: 'title' },
+  runbook: { name: 'Runbooks', one: 'Runbook', icon: 'book', hint: 'title' },
+  team: { name: 'Teams', one: 'Team', icon: 'team', hint: 'name' },
+  group: { name: 'Groups', one: 'Group', icon: 'chat', hint: 'name' },
 };
 const SKILL_ICONS = { tasks: 'tick', summary: 'chat', meeting: 'cal', reminder: 'bell', person: 'person', issue: 'issue', news: 'spark' };
 
 const isKind = (kind) => typeof kind === 'string' && Object.hasOwn(KINDS, kind);
 const cut = (text) => (text.length > CUT ? `${text.slice(0, CUT - 1).trimEnd()}…` : text);
-export const tagText = (kind) => `${MARK}\u00a0\u00a0\u00a0\u00a0${KINDS[kind].name}`;
+export const tagText = (kind) => `${MARK}\u00a0\u00a0\u00a0\u00a0${KINDS[kind].one}`;
+/** The words of a search as the server compares them. */
+const plainWords = (words) => words.trim().replace(/\s+/g, ' ');
 /** A pick and the row that offers it share this; a page and a runbook of one id are the same. */
-const keyOf = (pick) => (pick.search !== undefined ? `search:${pick.kind ?? ''}:${pick.search}` : `${pick.kind === 'runbook' ? 'page' : pick.kind}:${pick.id}`);
+const keyOf = (pick) => (pick.search !== undefined ? `search:${pick.kind ?? ''}:${plainWords(pick.search)}` : `${pick.kind === 'runbook' ? 'page' : pick.kind}:${pick.id}`);
 const sent = (pick) =>
   pick.search !== undefined ? { search: pick.search, ...(pick.kind === undefined ? {} : { kind: pick.kind }) } : { kind: pick.kind, id: pick.id };
 
@@ -50,7 +57,9 @@ export function readPicks(value) {
     if (kind === undefined || typeof item.id !== 'string') return [];
     const pick = { kind, id: item.id };
     if (item.gone === true) return [{ ...pick, gone: true }];
-    for (const field of ['name', 'second', 'role', 'team', 'url']) if (typeof item[field] === 'string' && item[field] !== '') pick[field] = item[field];
+    if (item.unchecked === true) return [{ ...pick, unchecked: true }];
+    if (item.namesake === true) pick.namesake = true;
+    for (const field of ['name', 'second', 'role', 'team', 'country', 'url']) if (typeof item[field] === 'string' && item[field] !== '') pick[field] = item[field];
     return [pick];
   });
 }
@@ -64,13 +73,16 @@ export function answeredPicks(row, mine, told, dropped) {
   return { ...row, ...(picks.length > 0 ? { mentions: picks } : {}), ...(places.length > 0 ? { dropped: places.length } : {}) };
 }
 
+/** What stands behind a name. A long one keeps room for its first letters, so two people of one long name still differ. */
+const secondClass = (name, words) => (words.length > 6 ? `${name} long` : name);
+
 /** What a chip shows. `others` are the names beside it: namesakes carry what tells them apart. */
 export function chipView(pick, others = []) {
   if (pick.search !== undefined) {
-    return { icon: 'search', name: `“${pick.search}”`, short: `“${cut(pick.search)}”`, scope: pick.kind === undefined ? '' : KINDS[pick.kind].name };
+    return { icon: 'search', name: `“${pick.search}”`, short: `“${cut(pick.search)}”`, scope: pick.kind === undefined ? '' : KINDS[pick.kind].one };
   }
   if (pick.gone === true) return { icon: 'alert', name: 'No longer listed', short: 'No longer listed', scope: '' };
-  // A draft brought back after a reload keeps no name.
+  // A draft brought back after a reload keeps no name, and a group that could not be checked has none.
   const name = pick.name ?? KINDS[pick.kind].one;
   const shared = pick.namesake === true || others.filter((other) => other === pick.name).length > 1;
   return { icon: KINDS[pick.kind].icon, name, short: cut(name), scope: shared ? (pick.second ?? pick.role ?? '') : '' };
@@ -99,7 +111,7 @@ export function pickRow(row) {
           },
           icon(view.icon, 16),
           el('span', { class: 't' }, view.short),
-          ...(view.scope === '' ? [] : [el('span', { class: 's' }, view.scope)]),
+          ...(view.scope === '' ? [] : [el('span', { class: secondClass('s', view.scope) }, view.scope)]),
         );
       }),
     ),
@@ -145,7 +157,7 @@ export function wordsOf(value) {
   return at < 0 ? value : value.slice(0, at);
 }
 
-const kindRow = (kind, group) => ({ type: 'kind', kind, name: KINDS[kind].name, icon: KINDS[kind].icon, group });
+const kindRow = (kind, group) => ({ type: 'kind', kind, name: KINDS[kind].one, icon: KINDS[kind].icon, group });
 const thingRow = (row, group) => ({
   type: 'thing',
   pick: { kind: row.kind, id: row.id, name: row.name, ...(typeof row.second === 'string' ? { second: row.second } : {}) },
@@ -160,8 +172,15 @@ export const searchRow = (words, kind) => ({
   pick: { search: words, ...(kind === null ? {} : { kind }) },
   name: `Search for “${words}”`,
   icon: 'search',
-  meta: kind === null ? '' : KINDS[kind].name,
+  meta: kind === null ? '' : KINDS[kind].one,
 });
+const tooLong = (words) => plainWords(words).length > MAX_QUERY_CHARS;
+/** "Search for ...", unless there is nothing to look for, too much of it, or the same search is picked already. */
+function searchRows(q, kind, picks) {
+  if (q === '' || tooLong(q)) return [];
+  const row = searchRow(q, kind);
+  return picks.some((pick) => keyOf(pick) === keyOf(row.pick)) ? [] : [row];
+}
 
 /**
  * The rows of one answer of `mentions`. A bare "@" shows the recent picks and then the kinds; typed words show the
@@ -173,7 +192,7 @@ export function mentionItems(body, { q, kind }, picks = []) {
     (row) => isKind(row?.kind) && typeof row.id === 'string' && typeof row.name === 'string' && !taken.has(keyOf(row)),
   );
   const kinds = kind === null ? (Array.isArray(body?.kinds) ? body.kinds : []).map((item) => (typeof item === 'string' ? item : item?.kind)).filter(isKind) : [];
-  const search = q === '' ? [] : [searchRow(q, kind)];
+  const search = searchRows(q, kind, picks);
   if (kind !== null) return [...things.slice(0, MAX_ROWS - search.length).map((row) => thingRow(row)), ...search];
   if (q === '') return [...things.slice(0, 3).map((row) => thingRow(row, 'Recent')), ...kinds.map((item) => kindRow(item, ''))].slice(0, MAX_ROWS);
   const head = kinds.map((item) => kindRow(item, ''));
@@ -218,7 +237,7 @@ function marked(name, q) {
   return [name.slice(0, at), make('mark', {}, name.slice(at, at + q.length)), name.slice(at + q.length)];
 }
 
-const touch = () => globalThis.matchMedia?.('(pointer: coarse)').matches === true;
+const touch = () => globalThis.matchMedia?.('(pointer:coarse)').matches === true;
 
 /**
  * The lists and chips of the composer. `closed()` says that no list may show now; `run(text)` sends a skill's message as
@@ -228,12 +247,15 @@ const touch = () => globalThis.matchMedia?.('(pointer: coarse)').matches === tru
 export function mentionBox({ root, composer, pill, text, attach, msgs, calls, say, closed, run, changed, question, webApp, closeMenu, layers }) {
   let picks = [];
   let tag = null;
+  /** The skill whose `start` was put into the field, while the field still begins with it. */
+  let stem = null;
   let dismissed = null;
   let active = null;
   let items = [];
   /** The answer on screen, kept apart from the one being asked for. */
   let answer = null;
   let asked = null;
+  let askedKind = null;
   let seq = 0;
   let pending = false;
   let slow = false;
@@ -244,6 +266,7 @@ export function mentionBox({ root, composer, pill, text, attach, msgs, calls, sa
   let card = null;
   let told = '';
   let members = null;
+  let learning = null;
   let drawnPicks = [];
   let drawn = '';
 
@@ -267,15 +290,11 @@ export function mentionBox({ root, composer, pill, text, attach, msgs, calls, sa
 
   /** Whether the person may name people, which names the row of the plus menu. */
   const learn = async () => {
-    if (members !== null) return;
-    members = true;
+    if (members !== null || learning === true) return;
+    learning = true;
     const { status, body } = await calls.mentions({ query: '' });
-    if (status !== 200 || !Array.isArray(body?.kinds)) {
-      members = null;
-      return;
-    }
-    members = !body.kinds.some((kind) => ['person', 'team'].includes(typeof kind === 'string' ? kind : kind?.kind));
-    mentionItem.lastChild.textContent = members ? 'Add a page' : 'Add a person or page';
+    learning = false;
+    if (status === 200 && Array.isArray(body?.kinds)) members = !body.kinds.some((kind) => ['person', 'team'].includes(typeof kind === 'string' ? kind : kind?.kind));
   };
 
   const put = (value, caret) => {
@@ -298,21 +317,29 @@ export function mentionBox({ root, composer, pill, text, attach, msgs, calls, sa
   };
   const state = () => (off() ? null : askOf(text.value, text.selectionStart, tag));
 
-  // The tag is drawn by a copy of the field behind it, so the field itself stays plain text.
+  /** Whether the message is no more than the start of a skill. */
+  const atStem = () => stem !== null && wordsOf(text.value).trimEnd() === stem.start.trimEnd();
+
+  // The tag, and what a skill's start still lacks, are drawn by a copy of the field behind it, so the field itself stays
+  // plain text.
   const drawMirror = () => {
     const at = tag === null ? -1 : text.value.indexOf(MARK);
-    mirror.hidden = at < 0;
-    if (at < 0) {
-      text.removeAttribute('aria-description');
-      return;
+    const lacks = tag === null && atStem() ? (stem.hint ?? '') : '';
+    mirror.hidden = at < 0 && lacks === '';
+    if (mirror.hidden) return text.removeAttribute('aria-description');
+    const over = { left: `${text.offsetLeft}px`, top: `${text.offsetTop}px`, width: `${text.clientWidth}px`, padding: globalThis.getComputedStyle(text).padding };
+    if (lacks !== '') {
+      mirror.replaceChildren(text.value, ...(/\s$/.test(text.value) ? [] : [' ']), make('em', { class: 'lacks' }, lacks));
+      Object.assign(mirror.style, over, { height: 'auto' });
+      return text.setAttribute('aria-description', lacks);
     }
     const kind = KINDS[tag];
     const rest = text.value.slice(at + tagText(tag).length);
-    const label = make('b', {}, make('i', {}, `${MARK}\u00a0\u00a0\u00a0\u00a0`, glyph(kind.icon, 16)), kind.name);
+    const label = make('b', {}, make('i', {}, `${MARK}\u00a0\u00a0\u00a0\u00a0`, glyph(kind.icon, 16)), kind.one);
     mirror.replaceChildren(text.value.slice(0, at), label, rest, ...(rest.trim() === '' ? [make('em', {}, `${rest === '' ? ' ' : ''}${kind.hint}`)] : []));
-    Object.assign(mirror.style, { left: `${text.offsetLeft}px`, top: `${text.offsetTop}px`, width: `${text.clientWidth}px`, height: `${text.offsetHeight}px`, padding: globalThis.getComputedStyle(text).padding });
+    Object.assign(mirror.style, over, { height: `${text.offsetHeight}px` });
     mirror.scrollTop = text.scrollTop;
-    text.setAttribute('aria-description', `Searching in ${kind.name}`);
+    text.setAttribute('aria-description', `Searching in ${kind.one}`);
   };
 
   const drawChips = () => {
@@ -328,7 +355,7 @@ export function mentionBox({ root, composer, pill, text, attach, msgs, calls, sa
           { class: 'ask', type: 'button', 'data-chip': at, 'aria-haspopup': 'dialog', 'aria-expanded': 'false' },
           glyph(view.icon, 16),
           make('span', { class: 't' }, view.short),
-          view.scope === '' ? null : make('span', { class: 's' }, view.scope),
+          view.scope === '' ? null : make('span', { class: secondClass('s', view.scope) }, view.scope),
         );
         const drop = make('button', { type: 'button', 'data-drop': at, 'aria-label': `Remove ${view.name}` }, glyph('close', 14));
         return make('span', { class: fresh.includes(pick) ? 'chip new' : 'chip' }, ask, drop);
@@ -357,6 +384,7 @@ export function mentionBox({ root, composer, pill, text, attach, msgs, calls, sa
   const forget = () => {
     seq += 1;
     asked = null;
+    askedKind = null;
     answer = null;
     pending = false;
     slow = false;
@@ -419,8 +447,8 @@ export function mentionBox({ root, composer, pill, text, attach, msgs, calls, sa
         glyph(row.icon),
         make('span', { class: 'n' }, ...(row.type === 'search' ? [row.name] : marked(row.name, q))),
         row.say === undefined ? null : make('span', { class: 'vh' }, `, ${row.say}`),
-        row.meta ? make('span', { class: 'm' }, row.meta) : null,
-        row.type === 'kind' ? make('span', { class: 'm' }, glyph('chevron', 16)) : null,
+        row.meta ? make('span', { class: secondClass('m', row.meta) }, row.meta) : null,
+        row.type === 'kind' || isKind(row.skill?.pick) ? make('span', { class: 'to' }, glyph('chevron', 16)) : null,
       );
     const groups = [];
     list.forEach((row, at) => {
@@ -449,15 +477,19 @@ export function mentionBox({ root, composer, pill, text, attach, msgs, calls, sa
     layers();
     if (rows === null) unlink();
     else text.setAttribute('aria-controls', 'at-list');
-    if (active === null || active >= list.length) active = type !== 'slash' && touch() ? -1 : list.length > 0 ? 0 : -1;
+    if (active === null || active >= list.length) active = touch() ? -1 : list.length > 0 ? 0 : -1;
     fit();
     paintActive();
     if (failed) tell('Couldn’t search');
     else if (empty !== null) tell(list.length === 0 ? empty : `${list.length} ${list.length === 1 ? 'suggestion' : 'suggestions'}`);
   };
 
+  /** Asks for the rows. A bare "@" and a kind just chosen are asked at once, a changed query after a short rest. */
   const ask = async (st, want) => {
+    const kind = st.kind ?? null;
+    const rests = asked === null ? st.q !== '' : askedKind === kind;
     asked = want;
+    askedKind = kind;
     seq += 1;
     const mine = seq;
     pending = true;
@@ -468,7 +500,10 @@ export function mentionBox({ root, composer, pill, text, attach, msgs, calls, sa
         update();
       }, SLOW_MS);
     }
-    const kind = st.kind ?? null;
+    if (rests) {
+      await new Promise((rested) => window.setTimeout(rested, REST_MS));
+      if (mine !== seq) return;
+    }
     const { status, body } = await calls.mentions({ query: st.q, ...(kind === null ? {} : { kind }) });
     if (mine !== seq) return;
     pending = false;
@@ -516,6 +551,12 @@ export function mentionBox({ root, composer, pill, text, attach, msgs, calls, sa
       forget();
       return drawPanel({ type: st.type, label, q: st.q, list: [], empty: `Up to ${MAX_PICKS} in one message` });
     }
+    if (tooLong(st.q)) {
+      seq += 1;
+      asked = null;
+      pending = false;
+      return drawPanel({ type: st.type, label, q: st.q, list: [], empty: 'No match' });
+    }
     const want = JSON.stringify([kind, st.q]);
     if (asked !== want) void ask(st, want);
     if (answer === null) {
@@ -523,20 +564,19 @@ export function mentionBox({ root, composer, pill, text, attach, msgs, calls, sa
       return drawPanel({ type: st.type, label, q: st.q, list: [], empty: null });
     }
     const failed = answer.body === null && !pending;
-    let list;
-    if (answer.body === null) list = st.q === '' ? [] : [searchRow(st.q, kind)];
-    else {
+    const search = searchRows(st.q, kind, picks);
+    let list = search;
+    if (answer.body !== null) {
       list = mentionItems(answer.body, answer, picks);
       // The last answer stays until the next one. Its search row says the words typed now, and after a change of
       // kind its rows do nothing.
       if (pending) {
         stale = answer.kind !== kind;
-        list = list.flatMap((row) => (row.type !== 'search' ? [row] : st.q === '' ? [] : [searchRow(st.q, kind)]));
-        if (st.q !== '' && !list.some((row) => row.type === 'search')) list.push(searchRow(st.q, kind));
+        list = [...list.filter((row) => row.type !== 'search'), ...search];
       }
     }
     const waiting = pending && answer.body === null;
-    drawPanel({ type: st.type, label, q: st.q, list, failed, empty: waiting && list.length === 0 ? null : kind === null ? 'No match' : 'Nothing here' });
+    drawPanel({ type: st.type, label, q: st.q, list, failed, empty: waiting && list.length === 0 ? null : kind === null || st.q !== '' ? 'No match' : 'Nothing here' });
   };
 
   function update() {
@@ -558,7 +598,7 @@ export function mentionBox({ root, composer, pill, text, attach, msgs, calls, sa
     const before = value.slice(0, st.at);
     const rest = value.slice(text.selectionStart);
     tag = null;
-    picks = [...picks, pick];
+    picks = joinPicks(picks, [pick]);
     put((before + rest).trim() === '' ? '' : before + rest, (before + rest).trim() === '' ? 0 : before.length);
     drawChips();
     chips.scrollTop = chips.scrollHeight;
@@ -566,6 +606,14 @@ export function mentionBox({ root, composer, pill, text, attach, msgs, calls, sa
     forget();
     change();
     tell(`${pick.search === undefined ? KINDS[pick.kind].one : 'Search'} added, ${picks.length} in this message`);
+  };
+
+  /** Puts the tag of a kind between two parts of the text, where the next words are looked for. */
+  const tagAt = (before, kind, rest) => {
+    tag = kind;
+    put(`${before}${tagText(tag)} ${rest}`, before.length + tagText(tag).length + 1);
+    tell(`Searching in ${KINDS[tag].one}`);
+    change();
   };
 
   const choose = (at) => {
@@ -582,10 +630,7 @@ export function mentionBox({ root, composer, pill, text, attach, msgs, calls, sa
       if (st === null) return;
       const before = text.value.slice(0, st.at);
       const rest = text.value.slice(text.selectionStart);
-      tag = row.kind;
-      put(`${before}${tagText(tag)} ${rest}`, before.length + tagText(tag).length + 1);
-      tell(`Searching in ${KINDS[tag].name}`);
-      return change();
+      return tagAt(before, row.kind, rest);
     }
     const { skill } = row;
     skills = null;
@@ -595,6 +640,8 @@ export function mentionBox({ root, composer, pill, text, attach, msgs, calls, sa
       put(value, value.length);
       return change();
     }
+    stem = skill;
+    if (isKind(skill.pick)) return tagAt(skill.start, skill.pick, '');
     put(skill.start, skill.start.length);
     change();
   };
@@ -669,8 +716,9 @@ export function mentionBox({ root, composer, pill, text, attach, msgs, calls, sa
       node = make('div', { class: 'atcard enter', role: 'dialog', 'aria-label': 'Removed' }, make('p', {}, 'This is no longer there, so Rais leaves it out.'), close);
     } else {
       let lines;
-      if (pick.search !== undefined) lines = [pick.kind === undefined ? 'Search' : `Search in ${KINDS[pick.kind].name}`];
-      else if (pick.kind === 'person') lines = pick.role || pick.team ? [pick.role, pick.team && `${pick.team} team`] : [pick.second];
+      if (pick.unchecked === true) lines = [];
+      else if (pick.search !== undefined) lines = [pick.kind === undefined ? 'Search' : `Search in ${KINDS[pick.kind].one}`];
+      else if (pick.kind === 'person') lines = [pick.role ?? (pick.team ? undefined : pick.second), [pick.team && `${pick.team} team`, pick.country].filter(Boolean).join(' · ')];
       else lines = [[KINDS[pick.kind].one, pick.second].filter(Boolean).join(' · ')];
       const url = typeof pick.url === 'string' && webAddress(pick.url) !== null ? pick.url : null;
       const open = url === null ? null : make('button', { type: 'button', class: 'open' }, 'Open');
@@ -740,6 +788,7 @@ export function mentionBox({ root, composer, pill, text, attach, msgs, calls, sa
       tag = null;
       text.value = text.value.replace(/\u2063\u00a0*/g, '');
     }
+    if (stem !== null && !text.value.startsWith(stem.start.trimEnd())) stem = null;
     if (event.data === '/' || event.data === '@' || askOf(text.value, text.selectionStart, tag)?.at !== dismissed) dismissed = null;
     active = null;
     closeCard();
@@ -775,6 +824,9 @@ export function mentionBox({ root, composer, pill, text, attach, msgs, calls, sa
         if (text.value === '' && backspace()) take();
         return;
       }
+      const enter = event.key === 'Enter' && !event.shiftKey;
+      // Half a name is not a message: until the first rows or the skills are there, Enter waits with them.
+      if (enter && (pending || (skills !== null && skills.list === null && !skills.failed))) return take();
       if (panel === null) return;
       const count = items.length;
       if (count > 0 && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
@@ -788,19 +840,15 @@ export function mentionBox({ root, composer, pill, text, attach, msgs, calls, sa
         take();
         return choose(active);
       }
-      if (event.key === 'Enter' && !event.shiftKey) {
-        // A running or failed search, or a list with no row marked: Enter neither picks nor sends.
-        if (mentioning && (pending || count === 0 || active < 0)) return take();
-        if (count > 0) {
-          take();
-          choose(active);
-        }
+      // Without a row to take, a "/" is ordinary text and goes; an "@" search, or a list with no row marked, stays.
+      if (enter && (mentioning || count > 0)) {
+        take();
+        if (active >= 0) choose(active);
       }
     },
     true,
   );
   composer.addEventListener('focusin', () => {
-    void learn();
     update();
   });
   composer.addEventListener('focusout', () => {
@@ -821,6 +869,7 @@ export function mentionBox({ root, composer, pill, text, attach, msgs, calls, sa
     close: () => (card !== null ? closeCard(true) : dismiss()),
     /** Draws again after the chat changed: a locked or uploading composer has no list. */
     sync: () => {
+      if (learning === null && !off()) void learn();
       if (card !== null && !card.anchor.isConnected) closeCard();
       if (panel !== null || off()) update();
     },
@@ -829,6 +878,7 @@ export function mentionBox({ root, composer, pill, text, attach, msgs, calls, sa
       if (panel !== null) dismiss();
       closeCard();
       skillsItem.disabled = text.value !== '' && text.value !== '/';
+      mentionItem.lastChild.textContent = members === false ? 'Add a person or page' : 'Add a page';
       void learn();
     },
     /** Takes the lists off the screen and leaves the field as it is, for a recording. */
@@ -839,6 +889,13 @@ export function mentionBox({ root, composer, pill, text, attach, msgs, calls, sa
       closePanel();
     },
     picks: () => picks,
+    /** Whether the field holds no more than the start of a skill, which is nothing to send. */
+    bare: () => picks.length === 0 && atStem(),
+    /** The height the field needs to show what a skill's start lacks; 0 without it. */
+    lacksHeight: () => {
+      drawMirror();
+      return tag === null && !mirror.hidden ? mirror.scrollHeight : 0;
+    },
     /** Puts picks back ahead of any made since. */
     give: (given) => {
       if (given === undefined || given.length === 0) return;
@@ -850,6 +907,7 @@ export function mentionBox({ root, composer, pill, text, attach, msgs, calls, sa
     set: (next) => {
       picks = [...next];
       tag = null;
+      stem = null;
       dismissed = null;
       forget();
       skills = null;

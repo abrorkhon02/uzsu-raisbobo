@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { MembershipUnknown, rankReaches, TIER_RANK, type Tier } from '../access';
+import { rankReaches, TIER_RANK, type Tier } from '../access';
 import { answerTurn, bindsWith, drawnFrom, openFollowUp, openQuoted, privateTurnKey, sameReply, withoutQuote, type AnswerTurnAnswer, type AnswerTurnDeps, type AnswerTurnResult, type ConversationStart, type FollowUpContext, type QuotedAnswer, type SlotClaim } from '../bot/answerTurn';
 import { keepAnswer } from '../bot/keepAnswer';
 import type { AnswerDelivery } from '../bot/answerDelivery';
@@ -15,9 +15,7 @@ import { isReaction } from '../format/reactions';
 import { movedMarks, placedMarks } from '../format/citations';
 import { shownSources, type ShownSources } from '../format/sources';
 import { logError } from '../logger';
-import type { ShownPick } from '../mentions/mentions';
-import { isMentionKind, parsePicks } from '../mentions/picks';
-import { skillsOf } from '../mentions/skills';
+import { parsePicks } from '../mentions/picks';
 import { isPageId, pageEnd, pageExpired, pageLink } from '../pages/answerPages';
 import { CLOSED_ANSWER_LINE, drawnFromChats, judgeOrigins, newDecision, originsJudge, type Decision } from '../pages/pageAccess';
 import { messageOrigins, rowOrigins } from '../memory/chatMemory';
@@ -29,6 +27,7 @@ import { FILE_QUESTION } from '../model/files';
 import { hasCodeBlock } from '../format/html';
 import { conversationCalls, conversationName, type ConversationAction } from './conversationCalls';
 import { Conversations, isMessageId, parseConversation, type NewConversationTarget, type OpenConversation } from './conversations';
+import { mentionCalls, type MentionAction } from './mentionCalls';
 import { uploadCall, WaitingFiles, type HeldFiles, type UploadInput, type UploadOutcome } from './files';
 import { shownAnswers, type ShownAnswer } from './shownAnswers';
 import { HeldVoices, voiceCall, type VoiceInput, type VoiceOutcome } from './voice';
@@ -44,7 +43,7 @@ export interface ChatDeps {
   now?: () => Date;
 }
 
-export type ChatAction = 'send' | 'history' | 'changes' | 'targets' | 'post' | 'confirm' | 'react' | 'unload' | 'mentions' | 'skills' | ConversationAction;
+export type ChatAction = 'send' | 'history' | 'changes' | 'targets' | 'post' | 'confirm' | 'react' | 'unload' | MentionAction | ConversationAction;
 
 /** The result of one chat call: a body to send, a refusal that answers the one 403 body, the details form that comes first, a request over a limit, a reader whose access could not be checked, a thread whose answer no longer opens, files or a transcript no longer waiting, files refused, or a malformed request. */
 /** Nothing can be decided or run now. `crowded`: the person has RUNNING_MAX turns running already. */
@@ -265,6 +264,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     ended.then(leave, leave);
   };
 
+  const { calls: fieldCalls, picksNow, rowPicks } = mentionCalls({ answer });
   const calls = conversationCalls({
     answer,
     conversations,
@@ -641,24 +641,6 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     }
   };
 
-  /** Stored picks as this reader sees them now, a list for each question; a failed read costs the picks, never the messages. */
-  const picksNow = async (userId: number, rank: Exclude<Tier['kind'], 'none'>, stored: readonly (readonly MentionPick[])[]): Promise<ShownPick[][]> => {
-    if (stored.every((picks) => picks.length === 0)) return [];
-    try {
-      return await answer.mentions.shown({ userId, rank }, stored);
-    } catch (error) {
-      logError(answer.logger, error, 'mentions_not_shown');
-      return [];
-    }
-  };
-
-  /** The picks of the questions of one read, by message id. */
-  const rowPicks = async (userId: number, rows: readonly ChatContextRow[], rank: Exclude<Tier['kind'], 'none'>): Promise<Map<number, ShownPick[]>> => {
-    const naming = rows.filter((row) => row.mentions !== undefined && row.mentions.length > 0);
-    const shown = await picksNow(userId, rank, naming.map((row) => row.mentions!));
-    return new Map(shown.map((picks, index) => [naming[index]!.messageId, picks]));
-  };
-
   const history = async (userId: number, body: Record<string, unknown>): Promise<ChatOutcome> => {
     const before = parseCursor(body.before);
     const from = parseCursor(body.from);
@@ -754,38 +736,6 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     if (target.id === undefined) return { kind: 'ok', body: {} };
     return { kind: 'ok', body: await chatState(userId, target.id, tier.kind, 'check', () => newDecision(answer, { retry: false })) };
   };
-
-  /**
-   * One read of a list for the message field. The tier may come from the minute's answer, since a send judges every pick
-   * and every tool again; a lookup that fails, of the tier or of the list, is `busy`, never an empty list.
-   */
-  const fieldList = async (userId: number, read: (rank: Exclude<Tier['kind'], 'none'>) => Promise<ChatOutcome>): Promise<ChatOutcome> => {
-    try {
-      const tier = await answer.access.provenTier(userId, { retry: false });
-      if (tier === null) return { kind: 'busy' };
-      return tier.kind === 'none' ? { kind: 'refused' } : await read(tier.kind);
-    } catch (error) {
-      // A lookup that failed is in the log already.
-      if (!(error instanceof MembershipUnknown)) logError(answer.logger, error, 'chat_list_failed');
-      return { kind: 'busy' };
-    }
-  };
-
-  /** The rows of the "@" list for what is typed, among one kind when the request names one. */
-  const mentions = async (userId: number, { query, kind }: Record<string, unknown>): Promise<ChatOutcome> => {
-    if (typeof query !== 'string' || (kind !== undefined && !isMentionKind(kind))) return { kind: 'bad_request' };
-    return fieldList(userId, async (rank) => {
-      const list = await answer.mentions.list({ userId, rank }, query, kind);
-      return list === null ? { kind: 'bad_request' } : { kind: 'ok', body: list };
-    });
-  };
-
-  /** The rows of the "/" list: what this person may ask for now. */
-  const skills = (userId: number): Promise<ChatOutcome> =>
-    fieldList(userId, async (rank) => {
-      const list = await skillsOf(answer, userId, await answer.assistant.toolNames({ userId, rank }));
-      return { kind: 'ok', count: list.length, body: { skills: list } };
-    });
 
   const targets = async (userId: number): Promise<ChatOutcome> => {
     const tier = await answer.access.tier(userId, { fresh: true });
@@ -1005,8 +955,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
       if (action === 'confirm') return confirm(userId, body);
       if (action === 'react') return react(userId, body);
       if (action === 'targets') return targets(userId);
-      if (action === 'mentions') return mentions(userId, body);
-      if (action === 'skills') return skills(userId);
+      if (action === 'mentions' || action === 'skills') return fieldCalls[action](userId, body);
       return calls[action](userId, body);
     },
   };

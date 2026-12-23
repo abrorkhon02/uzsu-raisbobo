@@ -156,7 +156,7 @@ describe('the "/" list and a group that cannot be checked', () => {
       groups: [{ key: 'infocom', chatId: DE_LEADS, country: 'DE', kind: 'exec', branch: 'DE', team: 'infocom' }],
       globalRoles: [{ telegramId: EXEC.userId, team: 'it', level: 'executive' }],
     });
-  const skills = async (rig: MentionRig): Promise<string[]> => (await skillsOf(rig, EXEC.userId, new Set(['summarize_chat', 'whats_new']))).map((skill) => skill.id);
+  const skills = async (rig: MentionRig): Promise<string[]> => (await skillsOf(rig, EXEC, new Set(['summarize_chat', 'whats_new']))).map((skill) => skill.id);
 
   it('offers the summary to someone in the group and not to someone outside it', async () => {
     const rig = rigOf();
@@ -301,6 +301,11 @@ describe('rows that would look the same', () => {
       { kind: 'group', id: '-1002', name: 'Leads', second: 'UK' },
       { kind: 'group', id: '-1003', name: 'Leads of tomorrow' },
     ]);
+    // Picked, the shared title is said to be one, on sending and in the history alike.
+    const picks: MentionPick[] = [{ kind: 'group', id: '-1002' }, { kind: 'group', id: '-1003' }];
+    const shown = [{ kind: 'group', id: '-1002', name: 'Leads', second: 'UK', namesake: true }, { kind: 'group', id: '-1003', name: 'Leads of tomorrow' }];
+    expect((await rig.mentions.read(EXEC, picks)).shown).toEqual(shown);
+    expect(await rig.mentions.shown(EXEC, [picks])).toEqual([shown]);
   });
 
   it('tells namesakes without a role and team apart by their username, and shows nobody else’s', async () => {
@@ -317,6 +322,13 @@ describe('rows that would look the same', () => {
       ['Aziz Karimov', '@aziz_one'],
       ['Aziz Karimov', '@aziz_two'],
       ['Aziz Karimov', 'Lead'],
+      ['Aziza Saidova', undefined],
+    ]);
+    const shown = await rig.mentions.shown(EXEC, [rows.map(({ kind, id }) => ({ kind, id }))]);
+    expect(shown[0]!.map((pick) => ('name' in pick ? [pick.name, pick.namesake] : [])).sort()).toEqual([
+      ['Aziz Karimov', true],
+      ['Aziz Karimov', true],
+      ['Aziz Karimov', true],
       ['Aziza Saidova', undefined],
     ]);
   });
@@ -408,7 +420,7 @@ describe('picks as a question is sent', () => {
       { kind: 'person', name: 'Alpha Karimova', telegram_username: 'alpha_k', team: 'Alpha Events', role: 'Lead' },
       { kind: 'page', id: 'closed-page', title: 'Alpha budget', workspace: 'DE' },
       { kind: 'team', team: 'Alpha Events', people: ['Alpha Karimova'] },
-      { kind: 'group', group: 'Alpha leads' },
+      { kind: 'group', id: '-1001', group: 'Alpha leads', country: 'DE' },
       { look_for: 'sponsor letter', among: 'page' },
     ]);
   });
@@ -524,11 +536,11 @@ describe('picks in the history', () => {
     ]);
   });
 
-  it('leaves out a group that cannot be checked, which is not gone, and keeps the picks beside it', async () => {
+  it('shows a group that cannot be checked without its name, not as gone, and keeps the picks beside it', async () => {
     const rig = new MentionRig();
     await rig.group(DE_LEADS, 'Leads', EXEC.userId);
     rig.down.add(DE_LEADS);
-    expect(await rig.mentions.shown(EXEC, [[{ kind: 'group', id: String(DE_LEADS) }, { search: 'letters' }]])).toEqual([[{ search: 'letters' }]]);
+    expect(await rig.mentions.shown(EXEC, [[{ kind: 'group', id: String(DE_LEADS) }, { search: 'letters' }]])).toEqual([[{ kind: 'group', id: '-1001', unchecked: true }, { search: 'letters' }]]);
   });
 
   it('hides a person from someone who is no longer an exec', async () => {

@@ -175,6 +175,19 @@ describe('summaries of other chats: access', () => {
     expect(h.model.requests).toHaveLength(2);
   });
 
+  it('summarises the group named by its id when two groups have one title', async () => {
+    const h = await createHarness({ register: register({ globalRoles: [{ telegramId: TG.amina.id, level: 'chairperson', team: 'other' }] }) });
+    h.tg.setStatus(GROUP_ID, TG.amina.id, 'member');
+    await seedMessage(h, DE_INFOCOM, 'We agreed on the spring poster.', { chatTitle: 'Leads' });
+    await seedMessage(h, UK_INFOCOM, 'We booked the summer hall.', { chatTitle: 'Leads' });
+    h.model.script(tool('summarize_chat', { chat: String(UK_INFOCOM) }), text('The hall is booked.'));
+
+    await h.send(privateText(TG.amina, 'what happened in that group lately?'));
+
+    expect(h.tg.textsTo(TG.amina.id).at(-1)).toBe('Summary of Leads:\n\nThe hall is booked.');
+    expect(summaryInput(h)).toContain('We booked the summer hall.');
+  });
+
   it('quotes the senders and indents later lines, so no name, message or fact reads as another message', async () => {
     const h = await createHarness({ register: register() });
     await aminaInfocomExec(h);
@@ -445,6 +458,7 @@ describe('a member without a role asks about a group', () => {
     await seedMessage(h, UNTAGGED, 'the picnic moved to Sunday');
 
     expect(await askedPrivately(h, 'untagged')).toBe('Your role does not cover summaries of that chat from outside it. Ask me in the group itself.');
+    expect(await askedPrivately(h, String(UNTAGGED))).toBe('Your role does not cover summaries of that chat from outside it. Ask me in the group itself.');
     expect(summaryRequests(h)).toHaveLength(0);
   });
 
@@ -452,6 +466,7 @@ describe('a member without a role asks about a group', () => {
     const h = await memberOf(UNTAGGED);
 
     expect(await askedPrivately(h, 'DE Infocom')).toBe('You cannot summarise that chat.');
+    expect(await askedPrivately(h, String(DE_INFOCOM))).toBe('You cannot summarise that chat.');
     expect(await askedPrivately(h, 'No Such Chat')).toBe('You cannot summarise that chat.');
   });
 

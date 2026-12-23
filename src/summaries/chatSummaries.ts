@@ -150,7 +150,7 @@ function targetOf(group: AccessGroup, title?: string): ResolvedSummaryTarget {
 
 /**
  * Resolves the chat a request names among the groups the asker may summarise:
- * by group key, then by branch and team words, then by the stored chat title
+ * by the chat id a picked group carries, by group key, then by branch and team words, then by the stored chat title
  * of a configured group. Each step matches across all configured groups first
  * and then keeps only the matches the asker may summarise, so the result is
  * the same as filtering first while only matched groups reach `canSummarise`.
@@ -172,6 +172,8 @@ export async function resolveSummaryTarget(
   };
   const trimmed = query.trim();
   const lower = trimmed.toLowerCase();
+  const picked = await allowed(register.groups.filter((group) => String(group.chatId) === trimmed));
+  if (picked.length === 1) return { kind: 'found', target: targetOf(picked[0]!) };
   const keyMatches = await allowed(register.groups.filter((group) => group.key === lower));
   if (keyMatches.length === 1) return { kind: 'found', target: targetOf(keyMatches[0]!) };
   if (keyMatches.length > 1) return { kind: 'ambiguous', keys: keyMatches.map((group) => group.key), chatIds: keyMatches.map((group) => group.chatId) };

@@ -43,8 +43,8 @@ async function inChatNow(chatId: number, context: NamedChatContext): Promise<'al
 }
 
 /**
- * The chat a person names: "this", or a title among the chats they are in, compared by its telling words. With
- * `partial`, for a read that shows the title it found, the only title holding all the words asked for also counts.
+ * The chat a person names: "this", the id of a chat they are in, as a picked group carries it, or a title among those
+ * chats, compared by its telling words. An id of any other chat is an unknown title. With `partial`, for a read that shows the title it found, the only title holding all the words asked for also counts.
  */
 export async function resolveNamedChat(
   chat: string,
@@ -59,11 +59,13 @@ export async function resolveNamedChat(
   const wanted = telling(chat);
   if (wanted.length === 0) return { ok: false, reason: 'not-in-chat' };
   const titles = await ownTitles(context, store);
+  const byId = [...titles.keys()].filter((id) => String(id) === chat.trim());
   const chats = [...titles].map(([id, title]) => ({ id, words: telling(title) }));
   const exact = chats.filter(({ words }) => words.join(' ') === wanted.join(' '));
-  const found = exact.length > 0 || !options.partial ? exact : chats.filter(({ words }) => wanted.every((word) => words.includes(word)));
+  const byTitle = exact.length > 0 || !options.partial ? exact : chats.filter(({ words }) => wanted.every((word) => words.includes(word)));
+  const found = byId.length > 0 ? byId : byTitle.map(({ id }) => id);
   if (found.length !== 1) return { ok: false, reason: found.length === 0 ? 'not-in-chat' : 'several' };
-  const chatId = found[0]!.id;
+  const chatId = found[0]!;
   const named = { ok: true as const, chatId, title: titles.get(chatId) ?? null };
   const status = await inChatNow(chatId, context);
   if (status === 'allowed') return named;
