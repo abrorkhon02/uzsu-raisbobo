@@ -1,5 +1,6 @@
 import type Anthropic from '@anthropic-ai/sdk';
 import { CASE_KINDS } from '../feedback/routes';
+import { NAME_MAX, SUBJECTS_MAX } from '../feedback/types';
 import { NOTE_MAX_CHARS, SAID_MAX_CHARS } from '../notes/text';
 import { z } from 'zod';
 import { isIsoDate } from '../clock';
@@ -484,7 +485,7 @@ export const inputSchemas = {
   propose_feedback: z.object({
     kind: z.enum(CASE_KINDS, { error: `kind must be one of ${CASE_KINDS.join(', ')}` }),
     country: z.enum(['DE', 'UK', 'Global'], { error: 'country must be DE, UK or Global' }),
-    persons: z.array(lineText('person', 100), { error: 'persons must be a list of names' }).max(5),
+    persons: z.array(lineText('person', NAME_MAX), { error: 'persons must be a list of names' }).max(SUBJECTS_MAX),
   }),
   propose_idea: z.object({
     title: lineText('title', MAX_IDEA_TITLE_CHARS),

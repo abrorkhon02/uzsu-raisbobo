@@ -1,5 +1,6 @@
 import type { Message, UserFromGetMe } from 'grammy/types';
 import { COUNTRY_LABELS, KIND_LABELS } from './copy';
+import { holdsKey } from './keys';
 
 // Which messages belong to feedback. Decided here and nowhere else: what belongs to it never reaches the recorder, the
 // model, a note, the search or a log.
@@ -19,7 +20,7 @@ export type Belonging =
   | { as: 'command'; text: string | null }
   /** The answer to a question of Rais; null when it is not a text. */
   | { as: 'text' | 'name'; text: string | null }
-  /** Answers or passes on a message of feedback. */
+  /** Answers or passes on a message of feedback, or holds the key of a case, which must not be kept beside its sender. */
   | { as: 'reply' }
   /** Not feedback. Another command also ends the wait for a text or a name. */
   | { as: 'none'; otherCommand: boolean };
@@ -42,23 +43,25 @@ export function belongingOf(message: Message, me: Pick<UserFromGetMe, 'username'
   const command = commandIn(words, inPrivate, me);
   const passedOn = message.forward_origin !== undefined;
   // A card forwarded without the name of its author looks like a message of the person's own.
-  if (isFromRais(words) || (passedOn && command !== null)) return { as: 'reply' };
+  if (isOfCase(words) || (passedOn && command !== null)) return { as: 'reply' };
   if (command !== null) return { as: 'command', text: message.text === undefined ? null : command };
   const otherCommand = words?.startsWith('/') === true;
   if (!otherCommand && (expected.text || expected.name)) return { as: expected.text ? 'text' : 'name', text: message.text?.trim() ?? null };
   const replied = message.reply_to_message;
   if (replied !== undefined) {
     const answered = replied.text ?? replied.caption;
-    if (isFromRais(answered) || commandIn(answered, inPrivate, me) !== null || expected.taken.includes(replied.message_id)) return { as: 'reply' };
+    if (isOfCase(answered) || commandIn(answered, inPrivate, me) !== null || expected.taken.includes(replied.message_id)) return { as: 'reply' };
   }
   return { as: 'none', otherCommand };
 }
 
-const isFromRais = (text: string | undefined): boolean => text !== undefined && FROM_RAIS.some((mark) => mark.test(text));
+const isOfCase = (text: string | undefined): boolean => text !== undefined && (holdsKey(text) || FROM_RAIS.some((mark) => mark.test(text)));
 
 /** The text after the command, null without it. In a group the command may be meant for another bot. */
 function commandIn(text: string | undefined, inPrivate: boolean, me: Pick<UserFromGetMe, 'username'>): string | null {
-  const words = text?.trim() ?? '';
+  const trimmed = text?.trim() ?? '';
+  const [mention] = /^@\w+\s+/.exec(trimmed) ?? [''];
+  const words = mention.trim().toLowerCase() === `@${me.username.toLowerCase()}` ? trimmed.slice(mention.length) : trimmed;
   const found = COMMAND.exec(words);
   if (found === null || (!inPrivate && found[1] !== undefined && found[1].toLowerCase() !== me.username.toLowerCase())) return null;
   return words.slice(found[0].length).replace(SEPARATORS, '').trim();

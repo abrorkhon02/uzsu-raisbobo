@@ -8,12 +8,12 @@ import type { Store } from '../store/types';
 import { feedbackCopy as copy, ROUTE_LABELS } from './copy';
 import type { DailyLimit } from './dailyLimit';
 import type { FeedbackDelivery } from './delivery';
-import { choose, drawCard, factsOf, isFull, menuOf, newChoices, withPerson, type Choices } from './draftCard';
+import { choose, drawCard, factsOf, isFull, menuOf, newChoices, noReaderLine, withPerson, type Choices } from './draftCard';
 import { codeOf } from './errorCode';
 import { belongingOf } from './ownership';
-import { asWritten, concerned, NAME_MIN, peopleNamed, type Concerned, type NamedPerson } from './people';
+import { asWritten, concerned, NAME_MIN, peopleNamed, type Concerned, type Leaders } from './people';
 import { routeOf, type CaseCountry, type CaseKind, type Circles, type Readers } from './routes';
-import { SENDER_TEXT_MAX, type CaseStore, type Sender } from './types';
+import { NAME_MAX, SENDER_TEXT_MAX, type CaseStore, type Sender } from './types';
 
 // Giving feedback in the private chat. A case that is not sent yet lives in memory only: no row and no log line joins a
 // chat with a case, and a restart closes the open cards.
@@ -24,7 +24,6 @@ const ASKED_MS = 30 * 60 * 1000;
 const TYPED_MS = 10 * 60 * 1000;
 /** How many messages of a person are remembered as taken. */
 const TAKEN_MAX = 50;
-const NAME_MAX = 100;
 const PRESS = /^fb:([\w-]{8}):([a-z]+)(?::(\w+))?$/;
 
 interface Draft {
@@ -63,8 +62,7 @@ export interface FeedbackChatOptions {
   circles: () => Promise<Circles>;
   register: Pick<Store, 'findRegisterPeople' | 'matchRegisterPeople' | 'findRegisterPersonByContact'>;
   names: (ids: readonly number[]) => Promise<string[]>;
-  /** The people of UzSU Global. */
-  global: () => Promise<NamedPerson[]>;
+  leaders: () => Promise<Leaders>;
   /** Whether Rais serves this person right now; false when that could not be checked. */
   served: (userId: number) => Promise<boolean>;
   limit: DailyLimit;
@@ -107,7 +105,7 @@ export class FeedbackChat {
    * The card the model proposes for the messages it answers. The words are those the person typed, never the model's.
    * They belong to feedback from here on, so whatever the turn kept of them goes first; when that fails there is no card.
    */
-  async propose(proposal: Proposal, turn: ProposingTurn): Promise<{ state: 'posted' | 'offered' } | { state: 'line'; text: string }> {
+  async propose(proposal: Proposal, turn: ProposingTurn): Promise<{ state: 'posted' } | { state: 'line'; text: string }> {
     if (!turn.private) return { state: 'line', text: copy.inPrivate };
     await turn.takeBack();
     this.take(turn.from, turn.messageIds);
@@ -115,10 +113,16 @@ export class FeedbackChat {
     const words = typed.filter(({ id }) => turn.messageIds.includes(id));
     this.typed.set(turn.from, typed.filter((message) => !words.includes(message)));
     const from = words[0]?.from;
-    if (from === undefined) return { state: 'line', text: turn.inTelegram ? copy.asText : copy.inTelegram };
-    if (this.drafts.has(turn.from)) return { state: 'line', text: copy.cardOpen };
+    // A case takes typed text only, so a caption or a voice message beside it is not left out in silence.
+    if (from === undefined || words.length < turn.messageIds.length) return { state: 'line', text: turn.inTelegram ? copy.asText : copy.inTelegram };
+    const open = this.drafts.get(turn.from);
+    if (open !== undefined) {
+      // It may stand far above, or be gone from the chat.
+      if (!open.sending) await this.post(open).catch((error: unknown) => this.failed('feedback_answer_failed', error));
+      return { state: 'line', text: copy.cardOpen };
+    }
     const today = berlinDate(this.options.clock());
-    if (this.offered.get(turn.from) === today) return { state: 'offered' };
+    if (this.offered.get(turn.from) === today) return { state: 'line', text: copy.offered };
     const body = words.map(({ text }) => text).join('\n').trim();
     if (body.length > SENDER_TEXT_MAX) return { state: 'line', text: copy.tooLong(body.length) };
     const draft = draftOf(from, newChoices(body, proposal.kind, proposal.country));
@@ -149,6 +153,8 @@ export class FeedbackChat {
     const belonging = belongingOf(message, ctx.me, expected);
     switch (belonging.as) {
       case 'reply':
+        // An answer to this message belongs to feedback as well.
+        this.take(id, [message.message_id]);
         return this.say(id, copy.reply);
       case 'command':
         return this.begin(from, belonging.text);
@@ -212,14 +218,15 @@ export class FeedbackChat {
       draft.choices = withPerson(draft.choices, await this.written(name));
       return;
     }
-    const matches = name.trim().length < NAME_MIN ? [] : (await peopleNamed(this.options.register, name.trim())).map(concerned);
+    const leaders = await this.options.leaders();
+    const matches = name.trim().length < NAME_MIN ? [] : (await peopleNamed(this.options.register, name.trim())).map((person) => concerned(person, leaders));
     const unclear = { name, matches };
     const { choices } = draft;
     if (matches.length === 1) draft.choices = withPerson(choices, matches[0]!);
     else draft.choices = { ...choices, unclear: next ? [unclear, ...choices.unclear] : [...choices.unclear, unclear] };
   }
 
-  private readonly written = async (name: string): Promise<Concerned> => asWritten(name, await this.options.global());
+  private readonly written = async (name: string): Promise<Concerned> => asWritten(name, await this.options.leaders());
 
   /** Posts the card anew below what was written since, in place of the one before. */
   private async post(draft: Draft): Promise<void> {
@@ -322,7 +329,7 @@ export class FeedbackChat {
       }
       if (result.state !== 'sent') {
         await this.edit(draft);
-        return result.state === 'no_reader' ? copy.noReader : copy.failed;
+        return result.state === 'no_reader' ? noReaderLine(choices) : copy.failed;
       }
       sent = true;
       this.close(draft);

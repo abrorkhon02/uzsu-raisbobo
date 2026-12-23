@@ -30,12 +30,14 @@ export const feedbackCopy = {
   inTelegram: 'Write /feedback in our Telegram chat.',
   textOnly: 'Send it as text.',
   asText: 'Write it as text after /feedback.',
+  offered: 'To send this as feedback, write /feedback with the text.',
   cardOpen: 'Send or cancel your open feedback card first.',
   tooLong: (length: number): string => `At most ${SENDER_TEXT_MAX} characters, please. This has ${length}.`,
   shortName: 'Write at least three letters of the name.',
   notFound: (name: string): string => `I do not know "${name}". Write the full name.`,
   which: (name: string): string => `Which "${name}"?`,
   noReader: 'Nobody can read this case, so it cannot be sent.',
+  noReaderWithNames: 'Nobody can read a case with these names, so it cannot be sent.',
   readersChanged: 'The readers have changed. Check them before you send.',
   limit: 'You have sent today\'s five cases. Try again tomorrow.',
   failed: 'That did not work. Try again.',
@@ -50,7 +52,7 @@ export const feedbackCopy = {
   uncertain: (reference: string, route: Route, count: number): string =>
     `Feedback case ${reference} for ${ROUTE_LABELS[route]}: ${count} ${count === 1 ? 'card' : 'cards'} may not have arrived. Rais does not send ${count === 1 ? 'it' : 'them'} again.`,
   unreachable: (reference: string, route: Route, count: number): string =>
-    `Feedback case ${reference} for ${ROUTE_LABELS[route]}: ${count} ${count === 1 ? 'card' : 'cards'} cannot be delivered. ${count === 1 ? 'The reader has' : 'The readers have'} to start the chat with Rais.`,
+    `Feedback case ${reference} for ${ROUTE_LABELS[route]}: ${count} ${count === 1 ? 'card' : 'cards'} cannot be delivered. Check that the reader has started the chat with Rais, or that the group and its topic are open to Rais.`,
   nobody: 'nobody in particular',
   unknownPerson: 'a person whose account is not known',
   namedBySender: (name: string): string => `"${name}" (named by the sender)`,

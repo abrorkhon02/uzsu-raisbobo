@@ -103,6 +103,18 @@ describe('the take-back of what a turn noted', () => {
     expect(await texts()).toEqual(['No calls before 12']);
   });
 
+  it('keeps no word of the turn when the person then forgot the note it wrote over', async () => {
+    const { note } = await kept('No calls before 10');
+    const before = (await notes.list(AMINA)).notes;
+    const { change } = await kept('Was at the regatta meeting', { replaces: note, now: LATER });
+    await notes.forget(AMINA, [note], LATER);
+
+    await notes.revert(AMINA, [change], before);
+
+    expect((await prisma.memoryChange.findMany()).map((row) => [row.text, row.previous])).toEqual([[null, null]]);
+    expect(await prisma.memoryNote.count()).toBe(0);
+  });
+
   it('keeps no word of a note the turn made and the person then forgot', async () => {
     const { note, change } = await kept('Was at the regatta meeting');
     await notes.forget(AMINA, [note], LATER);

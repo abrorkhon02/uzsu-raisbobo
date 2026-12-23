@@ -13,6 +13,9 @@ export const newReference = (): string => `UZ-${random(4)}`;
 /** The key of an anonymous case, as its sender writes it down. */
 export const newKey = (): string => random(KEY_LENGTH).match(/.{4}/g)!.join('-');
 
+/** Whether a message holds a key, also one with misread letters. */
+export const holdsKey = (text: string): boolean => /\b[0-9A-Z]{4}(?:-[0-9A-Z]{4}){3}\b/i.test(text);
+
 /** The digest that is stored; null for what cannot be a key. Case, spaces, dashes and misread letters do not matter. */
 export function hashKey(input: string): string | null {
   const key = input.toUpperCase().replace(/[\s-]/g, '').replace(/O/g, '0').replace(/[IL]/g, '1');

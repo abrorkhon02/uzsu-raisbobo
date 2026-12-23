@@ -144,6 +144,26 @@ describe('a name written for the case', () => {
     expect(sentTo(h, TG.amina.id)).toEqual([`💬 Feedback · ${country} · ${await reference()}\nConcerns: "Nobody Known" (named by the sender)\nFrom: ${from}\n\n${WORDS}`]);
   });
 
+  it('that also fits a reader of feedback about UzSU Global does not go to that reader, and the card says why it cannot be sent', async () => {
+    const h = await world();
+    await h.send(privateText(TG.stranger, `/feedback ${WORDS}`));
+    await h.press(TG.stranger, card(h, TG.stranger.id), 'Country');
+    await h.press(TG.stranger, card(h, TG.stranger.id), 'Germany');
+    await h.press(TG.stranger, card(h, TG.stranger.id), 'Person');
+    await h.send(privateText(TG.stranger, 'bek testova'));
+    expect(shows(h, TG.stranger.id)).toBe(`💬 Feedback · Germany\nConcerns: bek testova\nNobody can read a case with these names, so it cannot be sent.\n${WORDS}`);
+    expect(labels(h, TG.stranger.id)).not.toContain('Send');
+  });
+
+  it('that the register holds without an account is compared with the names of UzSU Global', async () => {
+    const h = await world();
+    await h.rawStore.insertRegisterPerson({ name: 'Amina Linear', telegramId: null, country: 'DE', source: 'people', now: START_TIME });
+    await about(h, TG.dilnoza, 'Amina Linear');
+    expect(shows(h, TG.dilnoza.id)).toContain('Concerns: Amina Linear\nSeen by: Bek Testova\n');
+    await h.press(TG.dilnoza, card(h, TG.dilnoza.id), 'Send');
+    expect(sentTo(h, TG.bek.id)).toEqual([`💬 Feedback · Germany · ${await reference()}\nConcerns: "Amina Linear" (named by the sender)\nFrom: Dilnoza (@dilnoza_s)\n\n${WORDS}`]);
+  });
+
   it('that several people have is chosen from their names, and the one chosen does not read the case', async () => {
     const h = await world();
     await h.send(privateText(TG.dilnoza, `/feedback ${WORDS}`));
@@ -189,11 +209,13 @@ describe('what the turn of a complaint noted about the person', () => {
     const open = card(h, TG.bek.id);
     await complain(h);
 
-    expect(sentTo(h, TG.bek.id).slice(1)).toEqual(['Send or cancel your open feedback card first.']);
-    expect(h.tg.isDeleted(TG.bek.id, open.messageId)).toBe(false);
+    const lines = sentTo(h, TG.bek.id).slice(1);
+    expect(lines[0]).toContain('The sails were torn');
+    expect(lines.slice(1)).toEqual(['Send or cancel your open feedback card first.']);
+    expect(h.tg.isDeleted(TG.bek.id, open.messageId)).toBe(true);
     expect((await prisma.memoryNote.findMany()).map((note) => note.text)).toEqual(['Likes short answers']);
     expect((await chatRows()).join()).not.toContain(WORDS);
-    await h.press(TG.bek, open, 'Send');
+    await h.press(TG.bek, h.tg.message(TG.bek.id, h.tg.messagesTo(TG.bek.id).at(-2)!.messageId!), 'Send');
     expect((await prisma.feedbackCase.findMany()).map((row) => row.body)).toEqual(['The sails were torn']);
   });
 
@@ -207,6 +229,17 @@ describe('what the turn of a complaint noted about the person', () => {
     expect((await chatRows()).join()).not.toContain(WORDS);
   });
 
+  it('leaves no row of a caption beside a text either, and gets no card that would leave it out', async () => {
+    const h = await world();
+    h.tg.addFile('photo-1', Buffer.from('fake-jpeg-bytes'));
+    h.model.script(tool('propose_feedback', { kind: 'FEEDBACK', country: 'DE', persons: [] }));
+    await Promise.all([h.send(privateText(TG.bek, 'The sails were torn')), h.send(photo(TG.bek, WORDS))]);
+
+    expect(h.model.requests).toHaveLength(1);
+    expect(sentTo(h, TG.bek.id)).toEqual(['Write it as text after /feedback.']);
+    expect((await chatRows()).join()).not.toMatch(/regatta|sails/i);
+  });
+
   it('leaves no row of a caption either, though a caption gets no card', async () => {
     const h = await world();
     h.tg.addFile('photo-1', Buffer.from('fake-jpeg-bytes'));
@@ -214,6 +247,18 @@ describe('what the turn of a complaint noted about the person', () => {
     await h.send(photo(TG.bek, WORDS));
 
     expect(sentTo(h, TG.bek.id)).toEqual(['Write it as text after /feedback.']);
+    expect((await chatRows()).join()).not.toContain(WORDS);
+  });
+
+  it('is gone too when a card was offered before on the same day, and the model does not go on with it', async () => {
+    const h = await world();
+    h.model.script(tool('propose_feedback', { kind: 'IDEA', country: 'DE', persons: [] }));
+    await h.send(privateText(TG.bek, 'The sails were torn'));
+    await h.press(TG.bek, card(h, TG.bek.id), 'Cancel');
+    await complain(h);
+
+    expect(sentTo(h, TG.bek.id).slice(1)).toEqual(['To send this as feedback, write /feedback with the text.']);
+    expect((await prisma.memoryNote.findMany()).map((note) => note.text)).toEqual(['Likes short answers']);
     expect((await chatRows()).join()).not.toContain(WORDS);
   });
 
@@ -244,7 +289,7 @@ it('an anonymous case leaves its sender in no feedback table, log line or delive
   expect(await prisma.feedbackCase.count()).toBe(0);
   const shown = card(h, TG.stranger.id);
   expect(plainText(shown.text)).toContain('This chat keeps what you typed. The readers do not see your name.');
-  h.tg.failNext('sendMessage', 400, 'Bad Request: message thread not found', STAR);
+  h.tg.failNext('sendMessage', 429, 'Too Many Requests', STAR);
   await h.press(TG.stranger, shown, 'Send');
   await h.app.feedback!.tick();
 
@@ -308,6 +353,10 @@ describe('what belongs to feedback', () => {
     const command = await written(`/feedback ${WORDS}`);
     const draft = card(h, TG.dilnoza.id);
     await reply(TG.dilnoza, command);
+    // An answer to such a reply.
+    const first = answering(TG.dilnoza, command, 'he hit the table');
+    await h.send(first);
+    await reply(TG.dilnoza, { message_id: first.message!.message_id, text: 'he hit the table' });
     await reply(TG.dilnoza, fromRais(TG.dilnoza.id, draft.messageId));
     await h.press(TG.dilnoza, draft, 'Person');
     const name = await written('Bek Testova');
@@ -359,7 +408,7 @@ describe('what belongs to feedback', () => {
 describe('a card that did not arrive', () => {
   it('is sent by the next tick when Telegram refused it, and is told once to the operator and never sent again when nobody can tell', async () => {
     const h = await world();
-    h.tg.failNext('sendMessage', 400, 'Bad Request: message thread not found', STAR);
+    h.tg.failNext('sendMessage', 429, 'Too Many Requests', STAR);
     await h.send(privateText(TG.stranger, `/feedback ${WORDS}`));
     await h.press(TG.stranger, card(h, TG.stranger.id), 'Send');
     expect(await prisma.feedbackCopy.count({ where: { messageId: { not: null } } })).toBe(0);
@@ -385,7 +434,15 @@ describe('a card that did not arrive', () => {
 
     // Tried by the send and again by the tick.
     expect(h.tg.calls.filter((call) => call.method === 'sendMessage' && call.payload.chat_id === TG.admin.id)).toHaveLength(2);
-    expect(sentTo(h, TG.amina.id).slice(1)).toEqual([`Feedback case ${await reference()} for the Star Chamber: 1 card cannot be delivered. The reader has to start the chat with Rais.`]);
+    expect(sentTo(h, TG.amina.id).slice(1)).toEqual([`Feedback case ${await reference()} for the Star Chamber: 1 card cannot be delivered. Check that the reader has started the chat with Rais, or that the group and its topic are open to Rais.`]);
+  });
+
+  it('to a topic that is gone is told to the operator', async () => {
+    const h = await world();
+    h.tg.failNext('sendMessage', 400, 'Bad Request: message thread not found', STAR);
+    await h.send(privateText(TG.stranger, `/feedback ${WORDS}`));
+    await h.press(TG.stranger, card(h, TG.stranger.id), 'Send');
+    expect(sentTo(h, TG.amina.id)).toEqual([`Feedback case ${await reference()} for the Star Chamber: 1 card cannot be delivered. Check that the reader has started the chat with Rais, or that the group and its topic are open to Rais.`]);
   });
 
   it('that Telegram refused and that could not be given back counts as one that may not have arrived', async () => {
@@ -428,7 +485,7 @@ describe('a case that lost its last reader', () => {
     settings.global = [concerned.id];
     const h = await world(settings);
     await about(h, TG.dilnoza, `${concerned.first_name} Testova`);
-    h.tg.failNext('sendMessage', 400, 'Bad Request: message is too long', TG.bek.id);
+    h.tg.failNext('sendMessage', 429, 'Too Many Requests', TG.bek.id);
     await h.press(TG.dilnoza, card(h, TG.dilnoza.id), 'Send');
     settings.aboutGlobal.DE.length = 0;
     await h.app.feedback!.tick();

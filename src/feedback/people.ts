@@ -7,13 +7,20 @@ export interface Concerned {
   name: string;
   subjects: Subject[];
   /** The name goes with the case, for a person whose account does not say who is meant. */
-  kept: boolean;
+  nameTravels: boolean;
 }
 
 export interface NamedPerson {
   telegramId: number;
   /** Null when neither the register nor Telegram gives one. */
   name: string | null;
+}
+
+/** The people a written name is compared with. */
+export interface Leaders {
+  global: readonly NamedPerson[];
+  /** Those who read feedback about UzSU Global, of every country. */
+  aboutGlobal: readonly NamedPerson[];
 }
 
 type Register = Pick<Store, 'findRegisterPeople' | 'matchRegisterPeople'>;
@@ -24,21 +31,32 @@ const MATCHES_SHOWN = 6;
 export const NAME_MIN = 3;
 
 /** A Telegram id that came from a username does not prove who the person is, so such a person also counts as not resolved: the narrower audience reads. */
-export function concerned({ name, telegramId, telegramIdByUsername, country }: RegisterPerson): Concerned {
-  const known: Subject[] = telegramId === null ? [] : [{ telegramId, country }];
-  return { name, subjects: telegramId === null || telegramIdByUsername ? [...known, { telegramId: null, country }] : known, kept: telegramId === null };
+export function concerned({ name, telegramId, telegramIdByUsername, country }: RegisterPerson, leaders: Leaders): Concerned {
+  const unresolved: Subject = { telegramId: null, country };
+  if (telegramId === null) return { name, subjects: leadersMeant(name, leaders) ?? [unresolved], nameTravels: true };
+  return { name, subjects: telegramIdByUsername ? [{ telegramId, country }, unresolved] : [{ telegramId, country }], nameTravels: false };
+}
+
+/** A name nobody looked up in the register. */
+export function asWritten(written: string, leaders: Leaders): Concerned {
+  const name = written.replace(/\s+/g, ' ').trim();
+  return { name, subjects: leadersMeant(name, leaders) ?? [{ telegramId: null, country: null }], nameTravels: true };
 }
 
 /**
- * A name nobody looked up in the register. It is compared with the names of UzSU Global alone, or a case about one of
- * them would go to them. One word that begins a word of such a name is enough, since people write "Amina opa": a wrong
- * match only moves the case to the readers of feedback about UzSU Global.
+ * Whom of the leaders a name without an account may mean; null when it is nobody of UzSU Global. Without this a case about
+ * one of them would go to them. The case then goes to the readers of feedback about UzSU Global, so each of those the name
+ * fits as well counts as concerned.
  */
-export function asWritten(written: string, global: readonly NamedPerson[]): Concerned {
-  const name = written.replace(/\s+/g, ' ').trim();
-  const words = nameWords(name).filter((word) => [...word].length >= NAME_MIN);
-  const meant = global.filter((person) => nameWords(person.name ?? '').some((part) => words.some((word) => part.startsWith(word))));
-  return { name, subjects: meant.length > 0 ? meant.map(({ telegramId }) => ({ telegramId, country: null })) : [{ telegramId: null, country: null }], kept: true };
+function leadersMeant(name: string, { global, aboutGlobal }: Leaders): Subject[] | null {
+  const fits = (person: NamedPerson): boolean => mayMean(name, person.name ?? '');
+  return global.some(fits) ? [...global, ...aboutGlobal].filter(fits).map(({ telegramId }) => ({ telegramId, country: null })) : null;
+}
+
+/** One word is enough, since people write "Amina opa". */
+export function mayMean(written: string, name: string): boolean {
+  const words = nameWords(written).filter((word) => [...word].length >= NAME_MIN);
+  return nameWords(name).some((part) => words.some((word) => part.startsWith(word)));
 }
 
 /** The register entries a written name may mean; an exact name or username beats a part of one. */

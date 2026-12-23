@@ -31,6 +31,8 @@ describe('a message is to feedback', () => {
     ['the command with a text', said('/feedback The boats were late'), command(WRITTEN)],
     ['the command with a colon', said('/feedback: The boats were late'), command(WRITTEN)],
     ['the command with a comma and a dash', said('/Feedback, \u2013 The boats were late'), command(WRITTEN)],
+    ['the command after a mention of the bot', said(`@${BOT_INFO.username} /feedback The boats were late`), command(WRITTEN)],
+    ['the command after a mention of somebody else', said('@other_bot /feedback The boats were late'), none()],
     ['a longer word that starts like the command', said('/feedbackx'), none(true)],
     ['the command for this bot in a group', inGroup(`/feedback@${BOT_INFO.username} The boats were late`), command(WRITTEN)],
     ['the command for another bot in a group', inGroup('/feedback@other_bot The boats were late'), none(true)],
@@ -48,6 +50,10 @@ describe('a message is to feedback', () => {
     ['an answer to a case card', replyTo({ text: CASE_CARD }), reply],
     ['an answer to the line after Send', replyTo({ text: 'Sent. Your case is UZ-4K2P.' }), reply],
     ['an answer to the line with the access key', replyTo({ text: 'Sent anonymously. Your access key, shown only once:\nAAAA-BBBB' }), reply],
+    ['the key of a case, sent back', said('My key is 4k2p-7XQ1-aaaa-Z09B, was it read?'), reply],
+    ['the key of a case while a text is asked for', said('4K2P-7XQ1-AAAA-Z09B'), reply, awaitsText],
+    ['an answer to the key of a case', replyTo({ text: '4K2P-7XQ1-AAAA-Z09B' }), reply],
+    ['a part of a longer number', said('Order 123e4567-e89b-12d3-a456-426614174000'), none()],
     ['an answer to a text taken before', replyTo({ text: WRITTEN }), reply, { ...nothing, taken: [31] }],
     ['an answer to another message', replyTo({ text: WRITTEN }), none()],
     ['any other text', said(WRITTEN), none()],
@@ -62,6 +68,10 @@ describe('a written name', () => {
     { telegramId: 2, name: 'Olim Karimov' },
     { telegramId: 3, name: null },
   ];
+  const aboutGlobal = [
+    { telegramId: 4, name: 'Bek Testova' },
+    { telegramId: 5, name: 'Dilnoza Rahimova' },
+  ];
   const meant = (...ids: (number | null)[]) => ids.map((telegramId) => ({ telegramId, country: null }));
 
   it.each<[string, string, (number | null)[]]>([
@@ -70,13 +80,15 @@ describe('a written name', () => {
     ['the first three letters of a word', 'Ami', [1]],
     ['two letters', 'Am', [null]],
     ['the end of a word', 'mina', [null]],
+    ['a word that a reader of such feedback shares', 'Bek Testova', [1, 4]],
+    ['the name of such a reader alone', 'Dilnoza', [null]],
     ['other case and accents', 'AM\u00CDNA', [1]],
     ['two of them', 'Amina and Olim', [1, 2]],
-  ])('means a person of UzSU Global by %s: %j', (_what, written, ids) => {
-    expect(asWritten(written, global)).toEqual({ name: written, subjects: meant(...ids), kept: true });
+  ])('means these people by %s: %j', (_what, written, ids) => {
+    expect(asWritten(written, { global, aboutGlobal })).toEqual({ name: written, subjects: meant(...ids), nameTravels: true });
   });
 
   it('is kept with single spaces', () => {
-    expect(asWritten('  Amina \n  opa ', global).name).toBe('Amina opa');
+    expect(asWritten('  Amina \n  opa ', { global, aboutGlobal }).name).toBe('Amina opa');
   });
 });

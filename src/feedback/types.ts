@@ -7,6 +7,8 @@ export const SENDER_TEXT_MAX = 1200;
 export const READER_TEXT_MAX = 800;
 /** The most persons one case names. */
 export const SUBJECTS_MAX = 5;
+/** How long the name of a person concerned may be. */
+export const NAME_MAX = 100;
 /** Details one case takes on one Berlin day; each goes to the readers at once. */
 export const DETAILS_PER_DAY = 10;
 /** Cases one person may send on one Berlin day. */

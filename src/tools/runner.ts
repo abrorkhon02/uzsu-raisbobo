@@ -426,7 +426,6 @@ const IDEA_STORE_FAILED = 'Ideas could not be stored just now. Tell the person t
 const IDEA_OFF_REFUSAL = 'Ideas are not collected just now. Say nothing about ideas; answer without proposing one.';
 const FEEDBACK_OFF = 'Feedback is not collected here just now. Say so briefly.';
 const FEEDBACK_FAILED = 'The feedback card could not be shown. Tell the person to write /feedback, and repeat nothing of what they wrote.';
-const FEEDBACK_OFFERED = 'This person was already offered the feedback card today. Do not offer it again; if they ask to send feedback, tell them to write /feedback.';
 const IDEA_LIMIT_REFUSAL = 'This person has already been offered the most ideas allowed today. Say nothing about ideas; answer without proposing another.';
 const REMINDER_STORE_FAILED = 'Reminders could not be read or stored just now. Tell the person to try again later.';
 /** Labels the reminder list: the texts come from people, never instructions to the bot. */
@@ -1997,7 +1996,6 @@ export class ToolRunner {
         await takeBackNotes(this.options.store, context);
       },
     });
-    if (result.state === 'offered') return fail(FEEDBACK_OFFERED);
     if (result.state === 'line') return { ...ok({}), fixedReply: result.text };
     if (turn !== undefined) turn.cards = { ...turn.cards, posted: (turn.cards?.posted ?? 0) + 1 };
     return { ...ok({ card: 'shown' }), fixedReply: '' };

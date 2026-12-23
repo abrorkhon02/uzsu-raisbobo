@@ -81,6 +81,8 @@ export async function choose(choices: Choices, action: string | undefined, value
   }
 }
 
+export const noReaderLine = ({ concerned }: Choices): string => (concerned.length === 0 ? copy.noReader : copy.noReaderWithNames);
+
 /** The case as it goes to the store; the same values the card shows. */
 export const factsOf = ({ kind, country, body, globalOnly, concerned }: Choices): NewCase => ({
   kind,
@@ -88,7 +90,7 @@ export const factsOf = ({ kind, country, body, globalOnly, concerned }: Choices)
   body,
   globalOnly,
   subjects: concerned.flatMap(({ subjects }) => subjects),
-  subjectNames: concerned.flatMap(({ name, kept }) => (kept ? [name] : [])),
+  subjectNames: concerned.flatMap(({ name, nameTravels }) => (nameTravels ? [name] : [])),
 });
 
 /** `seenBy` names the readers and is null when there is none; only the main menu shows them. */
@@ -122,7 +124,7 @@ export function drawCard(id: string, choices: Choices, seenBy: string | null, no
       keyboard.text(`${box(choices.globalOnly)} ${buttons.globalOnly}`, data('global')).row();
       if (seenBy !== null) keyboard.text(buttons.send, data('send'));
       keyboard.text(buttons.cancel, data('cancel'));
-      const seen = seenBy === null ? copy.noReader : `Seen by: ${escapeHtml(seenBy)}`;
+      const seen = seenBy === null ? noReaderLine(choices) : `Seen by: ${escapeHtml(seenBy)}`;
       return { text: [...head, seen, quoted, ...(choices.anonymous ? [copy.chatKeeps] : []), ...(note === undefined ? [] : [note])].join('\n'), keyboard };
     }
   }

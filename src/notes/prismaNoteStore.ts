@@ -92,8 +92,8 @@ export class PrismaNoteStore implements NoteStore {
         const own = rows.filter((row) => row.noteId === id);
         const last = own.at(-1)!;
         const now = await tx.memoryNote.findUnique({ where: { id }, select: { version: true } });
-        // Nothing but the turn's words was ever in it, so what the person did to it since must not keep them either.
-        if (own[0]!.verb === 'remembered' && now === null) await tx.memoryChange.deleteMany({ where: { noteId: id, userId: BigInt(userId) } });
+        // The note is gone, so its words of the turn must not come back with what the person did to it since either.
+        if (now === null) await tx.memoryChange.deleteMany({ where: { noteId: id, userId: BigInt(userId), version: { gte: own[0]!.version } } });
         // What the person asked to forget stays forgotten.
         if (last.verb === 'forgot' || now?.version !== last.version) continue;
         // A later change of the turn has cleared what the first one would put back.

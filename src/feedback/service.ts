@@ -37,8 +37,11 @@ export function feedbackService({ config, openStore, api, selfId, store, clock, 
     return chat === null ? null : [chat.first_name, chat.last_name].filter(Boolean).join(' ') || null;
   };
   const names = async (ids: readonly number[]): Promise<string[]> => (await named(store, ids, telegramName)).map(({ name }) => name ?? feedbackCopy.unnamedReader);
-  const global = () => named(store, config.global, telegramName);
+  const leaders = async () => {
+    const [global, aboutGlobal] = await Promise.all([config.global, [...new Set(Object.values(config.aboutGlobal).flat())]].map((ids) => named(store, ids, telegramName)));
+    return { global: global!, aboutGlobal: aboutGlobal! };
+  };
   const delivery = new FeedbackDelivery({ api, cases, names, logger, operatorId });
-  const chat = new FeedbackChat({ api, cases, circles, register: store, names, global, served, limit: new DailyLimit(clock), delivery, clock, logger, background });
+  const chat = new FeedbackChat({ api, cases, circles, register: store, names, leaders, served, limit: new DailyLimit(clock), delivery, clock, logger, background });
   return { chat, delivery };
 }

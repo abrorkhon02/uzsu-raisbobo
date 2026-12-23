@@ -3,6 +3,7 @@ import type { Logger } from '../logger';
 import { escapeHtml } from '../text';
 import { COUNTRY_LABELS, feedbackCopy, KIND_LABELS } from './copy';
 import { codeOf } from './errorCode';
+import { mayMean } from './people';
 import type { Route, Subject } from './routes';
 import type { CaseStore, ReaderCase } from './types';
 
@@ -19,7 +20,9 @@ export interface DeliveryOptions {
 
 async function cardOf(shown: ReaderCase, names: DeliveryOptions['names']): Promise<string> {
   const ids = shown.subjects.flatMap(({ telegramId }) => telegramId ?? []);
-  const persons = [...(await names(ids)), ...shown.subjectNames.map(feedbackCopy.namedBySender)];
+  // Whom a written name may mean only decides who reads the case; the card must not say that the sender meant them.
+  const chosen = (await names(ids)).filter((name) => !shown.subjectNames.some((written) => mayMean(written, name)));
+  const persons = [...chosen, ...shown.subjectNames.map(feedbackCopy.namedBySender)];
   if (persons.length === 0 && shown.subjects.length > 0) persons.push(feedbackCopy.unknownPerson);
   const sender = shown.sender === null ? feedbackCopy.anonymous : `${shown.sender.displayName}${shown.sender.username === null ? '' : ` (@${shown.sender.username})`}`;
   return [
@@ -35,7 +38,7 @@ async function cardOf(shown: ReaderCase, names: DeliveryOptions['names']): Promi
 export class FeedbackDelivery {
   /** What was logged last of a case, so that a tick each minute does not repeat it. */
   private readonly told = new Map<string, string>();
-  /** The cases of whose unreachable readers the operator was told. */
+  /** The cases of whose refused cards the operator was told. */
   private readonly unreachable = new Set<string>();
 
   constructor(private readonly options: DeliveryOptions) {}
@@ -106,7 +109,8 @@ export class FeedbackDelivery {
         this.options.logger.error({ event: 'feedback_unclaim_failed', code: codeOf(failure) }, 'a refused feedback card stays claimed');
         return 'uncertain';
       }
-      return error.error_code === 403 || /chat not found/i.test(error.description) ? 'unreachable' : 'failed';
+      // Too many messages at once pass by themselves; every other refusal needs somebody to look.
+      return error.error_code === 429 ? 'failed' : 'unreachable';
     }
     await this.options.cases.delivered(id, messageId, seq);
     return 'sent';

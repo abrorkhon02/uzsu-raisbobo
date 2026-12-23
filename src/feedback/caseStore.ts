@@ -6,6 +6,7 @@ import { hashKey, newKey, newReference } from './keys';
 import { commonCountry, routeOf, routingNow, type CaseCountry, type CaseFacts, type CaseKind, type Circles, type Route, type Routing, type Subject } from './routes';
 import {
   DETAILS_PER_DAY,
+  NAME_MAX,
   READER_TEXT_MAX,
   SENDER_TEXT_MAX,
   type CaseEvent,
@@ -44,8 +45,6 @@ const CLOSED = 3;
 const OPEN_STATUSES = ['RECEIVED', 'SEEN', 'IN_PROGRESS'];
 const SENDER_EVENTS: readonly string[] = ['SENDER_ADDITION', 'WITHDRAWN'] satisfies SenderEventKind[];
 const REFERENCE_TRIES = 20;
-/** As wide as the column. */
-const NAME_MAX = 100;
 
 /**
  * A failed call of the store. The error of the database stays behind, since it can quote the whole row, the text and the
