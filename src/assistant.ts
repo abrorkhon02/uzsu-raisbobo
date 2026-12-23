@@ -1347,6 +1347,8 @@ export class Assistant {
     const reachable = this.options.probeChat === undefined ? true : await this.options.probeChat(target.chatId).catch(() => false);
     if (!reachable) return refused(SUMMARY_UNREACHABLE, elsewhere, [target.chatId]);
     const includeExec = isExec && (placement === 'private' || currentChatId === askerId);
+    // The one name of the chat, for the model and for the reader.
+    const title = redact(target.title ?? (await this.storedTitle(target.chatId)) ?? UNTITLED_CHAT);
     let material: SummaryMaterial;
     try {
       const current = turn.context.turn;
@@ -1354,22 +1356,20 @@ export class Assistant {
         currentChatId === target.chatId && current !== undefined ? [current.messageId, ...(current.siblingIds ?? [])] : [];
       // Officer-rank answers only for a requester of that rank: an exec, or a member on the officer path.
       const include = { exec: includeExec, officer: isExec || (turn.context.tier === 'member' && turn.context.officer === true) };
-      material = await collectSummaryMaterial(store, target, include, clock(), { people: this.options.people, logger }, excludeMessageIds, days.range);
+      material = await collectSummaryMaterial(store, { ...target, title }, include, clock(), { people: this.options.people, logger }, excludeMessageIds, days.range);
     } catch (error) {
       logError(logger, error, 'summary_material_failed');
       return failed(elsewhere);
     }
-    const titled = async (): Promise<string> => redact(target.title ?? (await this.storedTitle(target.chatId)) ?? UNTITLED_CHAT);
     if (days.range !== undefined && material.messages === 0) {
       const newest = material.newestOutside === undefined ? undefined : berlinDate(material.newestOutside);
-      const line = this.summaryFilter(summaryNoMessages(await titled(), spokenDays(days.range.first, days.range.last, clock(), 'en'), newest === undefined ? undefined : spokenDays(newest, newest, clock(), 'en')));
+      const line = this.summaryFilter(summaryNoMessages(title, spokenDays(days.range.first, days.range.last, clock(), 'en'), newest === undefined ? undefined : spokenDays(newest, newest, clock(), 'en')));
       if (containsEmail(line)) return failed(elsewhere);
       return { summary: { kind: 'summary_line', text: line, targetIds: [target.chatId], placement, ...concerns } };
     }
     const raw = await this.brief.summarize(material.text, turn.text, { pool: turn.pool, userId: turn.userId });
     if (raw === null) return failed(elsewhere);
     const summary = fitSummary(redact(raw).trim());
-    const title = await titled();
     const text = this.summaryText(title, summary, material, days.range);
     if (containsEmail(text)) return failed(elsewhere);
     return { summary: { kind: 'summary', text, about: { title, period: summaryPeriod(material.from, material.to) }, targetIds: [target.chatId], placement, ...concerns } };

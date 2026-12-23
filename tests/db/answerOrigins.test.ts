@@ -241,7 +241,7 @@ describe('a summary of a group', () => {
       await store.recordChatMessage({ ...row, messageId: index + 2, date: new Date(NOW.getTime() - 50_000 + index), text, answer: { replyTo: 1, askerId: AMINA, tier: 'member', rank: 'member', card: false, ...from, ...('sourceChatIds' in from ? { sourceChatIds: [...from.sourceChatIds] } : {}) } });
     }
 
-    const material = await collectSummaryMaterial(store, { chatId: CREW, key: 'crew' }, { exec: true, officer: true }, NOW, { people: PEOPLE, logger });
+    const material = await collectSummaryMaterial(store, { chatId: CREW, title: 'crew' }, { exec: true, officer: true }, NOW, { people: PEOPLE, logger });
 
     expect(material.messages).toBe(3);
     expect(material.text).toContain('The crew paints on Friday.');

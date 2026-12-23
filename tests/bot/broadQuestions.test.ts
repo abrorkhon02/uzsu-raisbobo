@@ -17,7 +17,7 @@ const UK_INFOCOM = -1001000000702;
 const QUESTION = 'What should I know before the leadership meeting?';
 const ANSWER = 'Two tasks are open. Ask me for a summary of that chat on its own.';
 const NOTICE =
-  '{"notice":"No summary was made: a chat summary is only given on its own. Answer from what the other tools found, and say in one line that a summary of that chat can be asked for on its own."}';
+  '{"notice":"No summary was made: a chat summary is only given on its own. Answer from what the other tools found, and say in one line that a summary of that chat can be asked for on its own. This is not a failure, so never call it one."}';
 const SUMMARY = { name: 'summarize_chat', input: { chat: 'DE Infocom' } };
 const TASKS = { name: 'list_issues', input: {} };
 

@@ -816,6 +816,18 @@ describe('summaries of other chats: target resolution', () => {
     expect(summaryInput(h)).toContain('Chat: Infocom hub');
   });
 
+  it('names a chat found by branch and team to the model by its stored title, never by its key', async () => {
+    const h = await createHarness({ register: register() });
+    await aminaInfocomExec(h);
+    await seedMessage(h, DE_INFOCOM, 'the infocom plan', { chatTitle: 'Poster friends' });
+    h.model.script(tool('summarize_chat', { chat: 'DE Infocom' }), text('The plan.'));
+
+    await askGroup(h, TG.amina, DE_INFOCOM, 'what happened in DE Infocom?');
+
+    expect(summaryInput(h)).toContain('Chat: Poster friends\n');
+    expect(h.tg.textsTo(DE_INFOCOM).at(-1)).toBe('Summary of Poster friends:\n\nThe plan.');
+  });
+
   it('answers a query matching only chats the asker may not summarise like an unknown name, listing no key', async () => {
     const h = await createHarness({ register: register() });
     await aminaInfocomExec(h);
