@@ -335,7 +335,7 @@ function materialSender(row: { bot?: boolean; senderId: number | null; senderNam
  * The material of one summary: the last 200 stored messages of the chat and
  * the saved facts of that chat, or of the asked days of both. Exec-only rows and facts are included only
  * when the caller determined the delivery may carry them, and the bot's
- * officer-rank answers only for a requester of at least officer rank, with emails and
+ * officer-rank answers only for a requester of at least officer rank, never an answer drawn from another chat, with emails and
  * phone numbers redacted from message text, sender names, the title and facts.
  */
 export async function collectSummaryMaterial(
@@ -359,6 +359,8 @@ export async function collectSummaryMaterial(
       limit: SUMMARY_MESSAGE_LIMIT + excluded.size + 1,
       includeExecRows: include.exec,
       includeOfficerRows: include.officer,
+      // A summary is read by people who may not read the other chats an answer in this one was drawn from.
+      ownChatOnly: true,
     });
     return rows.filter((row) => !excluded.has(row.messageId) && row.text.trim() !== '');
   };

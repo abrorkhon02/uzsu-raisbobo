@@ -49,8 +49,6 @@ export interface KeepPage {
   /** True only for the page Post to chat makes: it opens for the target group, not only its asker. */
   posted: boolean;
   question: string;
-  /** The chats whose files the answer was drawn from: the page opens only while its reader may read them all. */
-  sourceChatIds?: readonly number[];
   /** The sources of a posted page, which has no row of its own to hold them; judged at every read. */
   sources?: readonly StoredSource[];
   /** The button for a page id, or null when none can be made, which stores no page. Absent: the page needs no button (the web chat). */
@@ -74,6 +72,8 @@ export interface KeepInput {
   rank: AnswerRank;
   /** The group whose page the answer was drawn from: its page and its rows are bound to it. */
   originChatId?: number;
+  /** The chats whose files the answer was drawn from: its page and every row of it open only while their reader may read them all. A summary names its own. */
+  sourceChatIds?: readonly number[];
   /** Null stores no page: a fixed line, a code answer, or pages turned off. */
   page: KeepPage | null;
   /** Always a page of its own, however short, and never a row with its text: without a page there is no row. */
@@ -125,6 +125,7 @@ export interface KeptAnswer {
 export async function keepAnswer(deps: KeepDeps, input: KeepInput): Promise<KeptAnswer> {
   const page = input.page === null ? null : await storePage(deps, input.page, input);
   const { row, summary, originChatId } = input;
+  const sourceChatIds = summary?.sourceChatIds ?? input.sourceChatIds ?? [];
   return {
     page,
     rowKept: row !== null && deps.memory !== undefined && (summary === undefined || page !== null),
@@ -139,6 +140,7 @@ export async function keepAnswer(deps: KeepDeps, input: KeepInput): Promise<Kept
         rank: input.rank,
         ...(carries.page && page !== null ? { pageId: page.id } : {}),
         ...(originChatId === undefined ? {} : { originChatId }),
+        ...(sourceChatIds.length === 0 ? {} : { sourceChatIds }),
         ...(carries.sources && summary === undefined && input.sources !== undefined && input.sources.length > 0 ? { sources: storedSources(input.sources, { row: input.markdownRows === true ? text : undefined, page: carries.page && page !== null }) } : {}),
       });
     },
@@ -152,14 +154,14 @@ function getsPage(app: KeepPage['app'], closes: boolean, { summary, details }: A
   return app === 'main' && pastPageLength(summary, details) && isLong(markdown);
 }
 
-async function storePage(deps: KeepDeps, page: KeepPage, { tier, rank, summary, originChatId }: KeepInput): Promise<KeptPage | null> {
+async function storePage(deps: KeepDeps, page: KeepPage, { tier, rank, summary, originChatId, sourceChatIds = [] }: KeepInput): Promise<KeptPage | null> {
   const filtered = filterMarkdownLinks(page.markdown, page.links);
   const full = parseAnswer(filtered, tier, Infinity);
   const markdown = wholeText(full);
-  const closes = originChatId !== undefined || (page.sourceChatIds ?? []).length > 0;
+  const closes = originChatId !== undefined || sourceChatIds.length > 0;
   if (summary === undefined ? !getsPage(page.app, closes, full, markdown) : summary.sourceChatIds.length === 0) return null;
   const origin: PageOrigin =
-    summary !== undefined ? { kind: 'summary', sourceChatIds: summary.sourceChatIds } : page.sourceChatIds === undefined || page.sourceChatIds.length === 0 ? {} : { sourceChatIds: page.sourceChatIds };
+    summary !== undefined ? { kind: 'summary', sourceChatIds: summary.sourceChatIds } : sourceChatIds.length === 0 ? {} : { sourceChatIds };
   const id = newPageId();
   const button = page.link?.(id);
   if (button === null) {

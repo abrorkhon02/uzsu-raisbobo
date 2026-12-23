@@ -500,6 +500,8 @@ const PAGE_ASSET_TYPES: Readonly<Record<string, string>> = {
   'sheet.js': 'text/javascript; charset=utf-8',
   'sources.js': 'text/javascript; charset=utf-8',
   'sources.css': 'text/css; charset=utf-8',
+  'press.js': 'text/javascript; charset=utf-8',
+  'press.css': 'text/css; charset=utf-8',
   'rais.png': 'image/png',
 };
 

@@ -459,6 +459,9 @@ model ChatMessage {
   pageId     String?                  @map("page_id") @db.VarChar(22)
   // Only on an answer drawn from a page of a group: that group, as on answer_pages. A short answer has no page to hold it.
   originChatId BigInt?                @map("origin_chat_id")
+  // Only on the bot's own answers: the chats whose files it was drawn from, on every message of it, as on answer_pages.
+  // With them or an origin group the text is given out only while its reader may read them (`judgeOrigins`).
+  sourceChatIds BigInt[]             @default([]) @map("source_chat_ids")
   // Only on a person's question row sent as a reply from the web chat: the message it quotes (no foreign key), the
   // quoted text, and the asker's access rank when it was stored. Kept apart from `text`, so the search index and model
   // history read `text` only; a history read returns the quote only to a reader who may see answers of that rank. A quote

@@ -399,7 +399,7 @@ describe('a private Telegram reply to a summary', () => {
     const { h } = await world();
     h.model.script(text('Until ten.'));
 
-    await h.send(replying('Until when?', { text: 'The hall is free on Friday.' }));
+    await h.send(replying('Until when?', { text: 'The hall is free on Friday.', date: h.now.value.getTime() / 1000 }));
 
     expect(prompt(h, 0)).toContain('The hall is free on Friday.');
   });

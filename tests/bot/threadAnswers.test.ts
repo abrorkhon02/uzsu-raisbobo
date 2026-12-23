@@ -86,6 +86,24 @@ describe('a long answer in a thread', () => {
     expect((await rows(s, THREAD))[1]).not.toHaveProperty('whole');
   });
 
+  /** What the last question sent to the model. */
+  const heard = (s: Started): string => JSON.stringify(s.h.model.requests.at(-1)!.messages);
+
+  it('is followed by a short answer that the model hears only while its reader is in the chats of the page', async () => {
+    const s = await start();
+    s.h.tg.setStatus(MEMBERS, AMINA, 'member');
+    await s.h.rawStore.createAnswerPage(page(s.h, { sourceChatIds: [MEMBERS] }));
+    s.h.model.script(text('Since the first of May.'), text('No.'), text('No.'));
+    answered(await ask(s, 'since when?', { pageId: PAGE_ID }));
+    answered(await ask(s, 'and he?', { clientId: 'client-0008' }));
+    expect(heard(s)).toContain('Since the first of May.');
+
+    s.h.tg.setStatus(MEMBERS, AMINA, 'left');
+    answered(await ask(s, 'and she?', { clientId: 'client-0009' }));
+
+    expect(heard(s)).not.toContain('Since the first of May.');
+  });
+
   it('is read with all others of the thread at once', async () => {
     const s = await start();
     await thread(s.h);

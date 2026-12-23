@@ -718,9 +718,24 @@ Why: owner, 2026-12-22, "threads do not create another inner threads, always sho
 Status: released 2026-12-23 with #149.
 Overrules: nothing.
 
+### D-098 2026-12-23 The row of an answer closes with the chats it was drawn from
+
+Decision: every stored message of an answer names the chats whose files it was drawn from and the group whose page it follows, not only its page. Its text is given out, in the Mini App, to the model, in a thread, in a post and as a quote, only while the reader is still in them. Otherwise a neutral line stands in its place. One function decides it for rows and pages alike, and a lookup that failed counts as not open. An answer to a reply that quotes such an answer, on Telegram or in the Mini App, takes its chats on. A summary of a group leaves out Rais's answers there that were drawn from another chat, whoever asks for it.
+Why: a short answer has no page and kept no source chat, so a person who left a group could still read, search and quote what Rais had told them from its files.
+Limits: an answer without a page from before the migration has no mark and stays readable. A later question that quotes nothing takes over no chats, although the history it is asked with may hold such an answer, because most later answers would then be bound. A card proposed in a thread is not marked. An answer that rests on group messages found by a search, not on a file, is not marked. On Telegram the "Already done" lines and the "Not done: step" notes ahead of them are not marked unless they are part of a marked answer, and the step titles in the notes may hold words from a chat's file. A message already sent on Telegram stays there. When its row was forgotten or never stored, a reply to it within 180 days still hands its text to the model. A saved fact an exec confirmed from a group's file goes by its own visibility, so it stays readable to someone who left that group.
+Status: built, not released. Migration `20261224100000_answer_source_chats`, then `scripts/mark-answer-sources.sql` once the new build is up.
+Overrules: the limit that a short answer keeps no source chat and stays in the person's own memory after they lost access to the group.
+
 ### D-099 2026-12-23 Section cards in the chat
 
 Decision: in the Mini App an answer with two or more sections shows as cards in the main chat, in separate chats and among the follow-ups of a thread, as a thread shows it, one step smaller. The text before the first section stays a bubble. With one section or none the answer stays the bubble it was. A quote made in a card belongs to the whole answer, and the jump back marks the whole answer. Telegram messages, the answer page and the model's instructions are unchanged.
 Why: owner, 2026-12-23, "Can we have the formatting from threads in normal chat? It's really amazing and I would love to have similar one in normal chats, even if a bit narrower version".
 Status: released 2026-12-23 with #157.
 Overrules: nothing.
+
+### D-100 2026-12-23 Every control shows its own press
+
+Decision: in the Mini App and on the answer page every control that reacts to a tap has a pressed state in its own shape, of three kinds: a round or icon control scales to .9 with a round fill behind a bare icon or a slightly darker fill; a pill, a button with words or a card that is one button scales to .97 and darkens; a row of a list or menu fills in its own radius and a link in text fades, neither scales. Down in 80 ms, back in 220 ms, seen for at least 120 ms from the first touch, dropped when the finger starts to scroll, none on a disabled control or on the bubble around a pressed one. Reduced motion keeps the colour change and drops the scale.
+Why: owner, 2026-12-23, "when you click on a button, any button basically, it has this quadratic shape ... Can we remove that? ... Or put our own proper ... animation ... trigger state".
+Status: built, not released.
+Overrules: the separate press rules of single controls.
