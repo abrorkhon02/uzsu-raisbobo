@@ -140,7 +140,7 @@ describe('the place of a citation of the web search', () => {
     const citations = new Citations();
     const written = `It rains.\n${'---react:👍---\n'.repeat(7_000)}`;
     let block = '';
-    expect(spentOn(() => (block = citations.blockText(cited(written))))).toBeLessThan(1_000);
+    expect(spentOn(() => (block = citations.blockText(cited(written))))).toBeLessThan(200);
     expect(citations.read(block).marks).toEqual([{ at: 9, url: 'https://yr.example/' }]);
   });
 });
