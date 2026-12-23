@@ -569,7 +569,7 @@ describe('the words of a chat that is gone', () => {
   const DOWN = { status: 500, body: {} };
   const mainRows = ['Who approves leave?', 'Your line manager approves it.'];
   /** Budget with a question that failed, a message held behind it and typed text, over a server that can lose the chat. */
-  async function losing(asked: [string, string] = ['First', 'Second'], typed = 'Typed') {
+  async function losing(asked: string[] = ['First', 'Second'], typed = 'Typed') {
     const conversations = [BUDGET];
     const gone: { reply: Reply | null } = { reply: null };
     const own = (body: Record<string, unknown>, other: Reply) => (body.conversation !== undefined && gone.reply !== null ? gone.reply : other);
@@ -640,6 +640,18 @@ describe('the words of a chat that is gone', () => {
     await lose(REMOVED);
 
     expect(field(page).value).toBe('Second\nFirst');
+  });
+
+  it('leave room for words that came back to the main chat while it was not on screen', async () => {
+    const { rais, page, lose } = await losing([], '');
+    await goTo(page, null);
+    await ask(page, 'M'.repeat(2000));
+    await goTo(page, 'Budget');
+    await typing(page, 'b'.repeat(3000));
+    await rais.answer(0, LIMIT);
+    await lose(REFUSED);
+
+    expect([messages(page), field(page).value]).toEqual([[...mainRows, 'b'.repeat(3000)], 'M'.repeat(2000)]);
   });
 
   it('go with a chat the reader deletes here', async () => {

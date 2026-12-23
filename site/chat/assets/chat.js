@@ -2608,6 +2608,12 @@ function boot() {
     const { main } = store;
     if (parts.length > 0) {
       const field = entry === main ? text : { value: main.draft };
+      // What came back to the main chat while another was on screen takes its room first.
+      const { draft = null } = main.chat.state;
+      if (field !== text && draft !== null && draft !== main.restored) {
+        main.restored = draft;
+        giveBack(main.chat, field, [{ text: draft.text }]);
+      }
       giveBack(main.chat, field, parts);
       if (field !== text) main.draft = field.value;
       else {
