@@ -26,7 +26,7 @@ describe('a due date before today', () => {
   ])('is the same day of the next year on the card of %s, and the model is told', async (name, input) => {
     const { error, moved, cards } = await propose(name, input);
     expect(error).toBeNull();
-    expect(moved).toEqual(['due 2027-01-15, as 2026-01-15 is past']);
+    expect(moved).toEqual(['due 2027-01-15']);
     expect(cards).toEqual([expect.stringContaining('15 Jan 2027')]);
   });
 
@@ -38,7 +38,7 @@ describe('a due date before today', () => {
         { action: 'update', identifier: 'OPS-12', due_date: '2026-01-17' },
       ],
     });
-    expect(moved).toEqual(['step 2: due 2027-01-15, as 2026-01-15 is past', 'step 3: due 2027-01-17, as 2026-01-17 is past']);
+    expect(moved).toEqual(['step 2: due 2027-01-15', 'step 3: due 2027-01-17']);
     expect(cards).toHaveLength(1);
     expect(cards[0]!.match(/\d+ Jan \d{4}/g)).toEqual(['16 Jan 2027', '15 Jan 2027', '17 Jan 2027']);
   });

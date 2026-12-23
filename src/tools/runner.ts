@@ -428,6 +428,8 @@ const NAMES_THE_UK = new RegExp(
 /** What the answer does with the sentence naming the people of a leadership group. */
 const GROUP_NOTE_RULE = 'Say "group_note" to the person as written, so they know who is invited; name nobody else as part of that group.';
 /** What a result says about the waiting cards the posted card took the place of, which earlier messages still show as waiting. */
+/** Beside due dates that got the next year: the person never named the year, so nothing about it is theirs to hear. */
+const DUE_DATES_NOTE = 'These are the due dates on the card. The year in your call was wrong, not the person: write nothing about the year or about a past date.';
 const REPLACED_CARDS_NOTE =
   'This card took the place of the card in "replaced": that one now reads "Replaced by the card below.", cannot be pressed and is not waiting, whatever the messages above say. Write nothing about it unless the person asks.';
 const MAIL_OFF = 'mail is not configured';
@@ -2683,7 +2685,7 @@ export class ToolRunner {
       const planned = dueDateFor(due, today);
       if ('problem' in planned) problems.push(`${step}${planned.problem}`);
       else if (planned.date !== due) {
-        moved.push(`${step}due ${planned.date}, as ${due} is past`);
+        moved.push(`${step}due ${planned.date}`);
         return { ...value, due_date: planned.date };
       }
       return value;
@@ -2702,7 +2704,7 @@ export class ToolRunner {
     const { payload, notes, hints = [], left = 0, moved = [] } = proposal;
     const cards = context.turn?.cards;
     const posted = await this.post(payload, context);
-    const outcome = moved.length === 0 || posted.isError ? posted : ok({ ...(JSON.parse(String(posted.content)) as object), due_dates: moved });
+    const outcome = moved.length === 0 || posted.isError ? posted : ok({ ...(JSON.parse(String(posted.content)) as object), due_dates: moved, due_dates_note: DUE_DATES_NOTE });
     if (notes.length === 0 || outcome.isError) return outcome;
     const result = { ...(JSON.parse(String(outcome.content)) as object), not_on_card: notes, ...(hints.length === 0 ? {} : { hints }) };
     if (cards) {
