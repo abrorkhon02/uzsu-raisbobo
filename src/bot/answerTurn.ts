@@ -608,9 +608,7 @@ async function modelAnswer(
     sources: [],
     ...shownSources(storedSources(chosen, { row: markdown }), { tier, memberPage: deps.memberPage }, markdown, 'marks'),
   });
-  // An answer drawn from other chats keeps the page that closes with them, and so does one in a thread.
-  const bound = input.thread === true || (input.followUp?.sourceChatIds ?? []).length > 0;
-  const app = bound ? undefined : input.conversationId === null ? 'main' : 'chat';
+  const app = input.thread === true ? undefined : input.conversationId === null ? 'main' : 'chat';
   const kept = await keepAnswer(deps, {
     ...keep,
     sources: chosen,

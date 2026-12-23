@@ -18,6 +18,7 @@ import { isLong } from '../pages/wholeAnswers';
 import { pagedRowParts, type SummaryRowPart } from '../summaries/summaryRows';
 import { conversationTitle, wordsOfStored } from '../conversationTitle';
 import { FILE_QUESTION } from '../model/files';
+import { hasCodeBlock } from '../format/html';
 import { conversationCalls, conversationName, type ConversationAction } from './conversationCalls';
 import { Conversations, holds, isMessageId, parseConversation, type NewConversationTarget, type OpenConversation } from './conversations';
 import { uploadCall, WaitingFiles, type HeldFiles, type UploadInput, type UploadOutcome } from './files';
@@ -738,7 +739,12 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     const links: LinkPolicy = { ...unaskedPolicy(withBotUsername(answer.linkTargets, botUsername)), open: true };
     const { pages } = answer;
     const sources = row.sources ?? [];
-    // A row may hold a long answer whole and without a page. The group gets it as Telegram shows a long answer.
+    // A row of the Mini App may hold a long answer whole and without a page. The group gets it as Telegram shows a long
+    // answer. A code answer is never stored as a page, and no row says that it is one: a text with a code block goes out as
+    // it is, and so does an answer from Telegram, whose row is plain text. A long one without a page may be code there.
+    const unsplit = page === null;
+    const fromTelegram = conversation.id === null && answerId > 0;
+    const paged = pages !== undefined && !(unsplit && (fromTelegram || hasCodeBlock(row.text)));
     const asked = page === null && record.answerReplyTo !== undefined ? await conversations.ownQuestion(userId, conversation.id, record.answerReplyTo) : null;
     const question = page?.question ?? (wordsOfStored(asked?.text ?? '') || FILE_QUESTION);
     const placed = page === null ? sources : movedMarks(sources.map(({ pageMarks, ...source }) => ({ ...source, marks: pageMarks ?? [] })), page.markdown, text);
@@ -749,9 +755,10 @@ export function createChatApi(deps: ChatDeps): ChatApi {
         tier: answerTier,
         rank,
         page:
-          pages !== undefined
+          paged
             ? {
                 markdown: text,
+                ...(unsplit ? { unsplit: true as const } : {}),
                 links,
                 chatId: target.chatId,
                 askerId: userId,

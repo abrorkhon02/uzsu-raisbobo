@@ -1,8 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
+import { answerTurn, openFollowUp } from '../../src/bot/answerTurn';
 import type { AnswerPage } from '../../src/store/types';
 import { privateText } from '../helpers/telegram';
 import type { Started } from '../helpers/chatWeb';
-import { text } from '../helpers/fakeModel';
+import { text, tool } from '../helpers/fakeModel';
 import { GROUP_ID, TG } from '../helpers/harness';
 import { AMINA, answered, ask, call, chat, DAY, exchange, failLookups, MAIN_ROW, MEMBER, MEMBERS, open, page, PAGE_ID, start, started, TRIP } from '../helpers/webConversations';
 
@@ -59,7 +60,7 @@ describe('an answer given in the main chat', () => {
 
   it.each([
     [1200, undefined, undefined],
-    [1201, 'button', 'Hall B is free.'],
+    [1201, 'button', 'Hall B is free.…'],
   ])('of %i characters has the way into a thread %s and the first part %s', async (length, thread, firstPart) => {
     const s = await start({ pages: true });
     // "Hall B is free." and the line break take 16 of them.
@@ -134,14 +135,20 @@ describe('a long answer in the main chat without a page', () => {
     expect((await rows(s)).flatMap(({ reply }) => reply ?? [])).toEqual([{ messageId: given.id, quote: 'the end' }]);
   });
 
-  it('is whole above the button when it has no details to leave out', async () => {
+  it('is cut at a word when it is one long paragraph', async () => {
     const s = await start({ pages: true });
-    s.h.model.script(text('y'.repeat(2500)));
+    s.h.model.script(text('seats '.repeat(300).trim()));
 
     const { answer } = answered(await ask(s, 'which hall?'));
 
-    expect(answer).toMatchObject({ markdown: 'y'.repeat(2500), thread: 'button' });
-    expect(answer).not.toHaveProperty('firstPart');
+    expect(answer).toMatchObject({ firstPart: `${'seats '.repeat(99).trim()}…`, thread: 'button' });
+  });
+
+  it('starts with the text under its heading, not with the heading alone', async () => {
+    const s = await start({ pages: true });
+    s.h.model.script(model('## Hall costs\n\nHall B costs 200 euros a day.', `${'x'.repeat(1290)} the end`));
+
+    expect(answered(await ask(s, 'which hall?')).answer).toMatchObject({ firstPart: '## Hall costs\n\nHall B costs 200 euros a day.…', thread: 'button' });
   });
 });
 
@@ -179,6 +186,71 @@ describe('the page of an answer in the main chat', () => {
     s.h.tg.setStatus(MEMBERS, AMINA, 'left');
 
     expect((await open(s, pageId!)).status).toBe(403);
+  });
+});
+
+describe('an answer drawn from a page that can close', () => {
+  const END = 'the far end';
+  const LONG = `${'word '.repeat(255)}${END}`;
+  const FROM_CHATS: Partial<AnswerPage> = { sourceChatIds: [MEMBERS] };
+  const FROM_GROUP: Partial<AnswerPage> = { chatId: MEMBERS, posted: true, requiredTier: 'member' };
+  const cases = [
+    ['1,300 characters', 'other chats', 'the main chat', LONG, FROM_CHATS, null],
+    ['1,300 characters', 'other chats', 'a separate chat', LONG, FROM_CHATS, TRIP],
+    ['1,300 characters', 'a group', 'the main chat', LONG, FROM_GROUP, null],
+    ['1,300 characters', 'a group', 'a separate chat', LONG, FROM_GROUP, TRIP],
+    ['a short table', 'other chats', 'the main chat', `${TABLE}\n\n${END}`, FROM_CHATS, null],
+    ['a short table', 'other chats', 'a separate chat', `${TABLE}\n\n${END}`, FROM_CHATS, TRIP],
+    ['a short table', 'a group', 'the main chat', `${TABLE}\n\n${END}`, FROM_GROUP, null],
+    ['a short table', 'a group', 'a separate chat', `${TABLE}\n\n${END}`, FROM_GROUP, TRIP],
+  ] as const;
+
+  /** Amina, in the members group, gets the answer to a question about that page. */
+  async function give(details: string, from: Partial<AnswerPage>, conversationId: string | null): Promise<{ s: Started; body: object; answerId: number }> {
+    const s = await start({ pages: true });
+    s.h.tg.setStatus(MEMBERS, AMINA, 'member');
+    s.h.tg.setStatus(GROUP_ID, AMINA, 'member');
+    await chat(s.h, TRIP, AMINA, 'Harbour trip');
+    await s.h.rawStore.createAnswerPage(page(s.h, from));
+    s.h.model.script(model('Hall B is free.', details));
+    const deps = s.h.app.answerDeps;
+    const followUp = await openFollowUp(deps, AMINA, PAGE_ID, () => s.h.now.value);
+    if (typeof followUp === 'string') throw new Error(followUp);
+    const result = await answerTurn(deps, { userId: AMINA, conversationId, senderName: 'Amina', text: 'which hall?', claim: { counted: false }, followUp });
+    if (result.kind !== 'answered' || result.answer === null) throw new Error(result.kind);
+    const body = conversationId === null ? {} : { conversation: conversationId };
+    expect((await answers(s, body)).at(-1)!.whole ?? (await open(s, result.answer.pageId!)).body).toContain(END);
+    return { s, body, answerId: result.answer.id };
+  }
+
+  async function expectGone({ s, body, answerId }: Awaited<ReturnType<typeof give>>): Promise<void> {
+    const history = await call(s, 'history', body);
+    expect(history.body).toContain('Hall B is free.');
+    expect(history.body).not.toContain(END);
+    // After 31 days the model reads the row only when it searches for it.
+    s.h.model.script(tool('search_chat_memory', { query: 'Hall' }), text('No.'));
+    answered(await ask(s, 'and what else?', { ...body, clientId: 'client-0002' }));
+    const heard = JSON.stringify(s.h.model.requests.at(-1));
+    expect(heard).toContain('Hall B is free.');
+    expect(heard).not.toContain(END);
+    expect((await call(s, 'post', { ...body, answerId, targetChatId: GROUP_ID })).status).toBe(403);
+    expect(s.h.tg.messagesTo(GROUP_ID)).toEqual([]);
+  }
+
+  it.each(cases)('of %s from %s in %s is only its first part once its reader left the group', async (_what, _from, _where, details, from, conversationId) => {
+    const given = await give(details, from, conversationId);
+
+    given.s.h.tg.setStatus(MEMBERS, AMINA, 'left');
+
+    await expectGone(given);
+  });
+
+  it.each(cases)('of %s from %s in %s is only its first part after 31 days', async (_what, _from, _where, details, from, conversationId) => {
+    const given = await give(details, from, conversationId);
+
+    given.s.h.now.value = new Date(given.s.h.now.value.getTime() + 31 * DAY);
+
+    await expectGone(given);
   });
 });
 
@@ -247,6 +319,12 @@ describe('the page Post to chat makes of an answer without one', () => {
     ['[voice message] which hall?', 'which hall?'],
     ['[PDF: plan.pdf]\n[photo]\nwhich hall?', 'which hall?'],
     ['[PDF: plan.pdf]', 'What is this?'],
+    ['which hall?\n[PDF: plan.pdf]', 'which hall?'],
+    ['which hall?\n[photo]', 'which hall?'],
+    ['which hall?\n[voice message] the big one', 'which hall?\nthe big one'],
+    ['[forwarded from Bek] my salary is 900', 'What is this?'],
+    ['[forwarded from Bek] my salary is 900\n[PDF: contract.pdf]', 'What is this?'],
+    ['[forwarded from Bek] [voice message] my salary is 900\nplease keep it quiet', 'What is this?'],
   ])('is headed for the question %j with %j', async (stored, heading) => {
     const s = await start({ pages: true });
     s.h.tg.setStatus(GROUP_ID, AMINA, 'member');
@@ -259,6 +337,67 @@ describe('the page Post to chat makes of an answer without one', () => {
 
     const pageId = /startapp=([A-Za-z0-9_-]{22})/.exec(JSON.stringify(s.h.tg.messagesTo(GROUP_ID).at(-1)!.payload))![1]!;
     expect((await s.h.rawStore.getAnswerPage(pageId))!.question).toBe(heading);
+  });
+});
+
+describe('Post to chat', () => {
+  /** What the group got of a stored answer: its texts, and whether a page came with it. */
+  async function posted(s: Started, answerId: number, body: object): Promise<{ texts: unknown[]; paged: boolean }> {
+    s.h.tg.setStatus(GROUP_ID, AMINA, 'member');
+    expect((await call(s, 'post', { ...body, answerId, targetChatId: GROUP_ID })).status).toBe(200);
+    const sent = s.h.tg.messagesTo(GROUP_ID).map(({ payload }) => payload);
+    return { texts: sent.map((payload) => payload.text), paged: JSON.stringify(sent).includes('startapp=') };
+  }
+  /** Amina's stored exchange with this answer, which has no page. */
+  async function stored(s: Started, conversationId: string | null, answer: string): Promise<number> {
+    const row = { chatId: AMINA, conversationId, threadId: null, chatTitle: null, date: s.h.now.value };
+    await s.h.rawStore.recordChatMessage({ ...row, messageId: MAIN_ROW, senderId: AMINA, senderName: 'Amina', text: 'which hall?' });
+    await s.h.rawStore.recordChatMessage({ ...row, messageId: MAIN_ROW + 1, senderId: null, senderName: 'RaisBobo', text: answer, answer: { replyTo: MAIN_ROW, askerId: AMINA, tier: 'exec', rank: 'exec', card: false } });
+    return MAIN_ROW + 1;
+  }
+
+  it('gives the group the same first part as the main chat shows, an opinion with its TL;DR', async () => {
+    const s = await start({ pages: true });
+    await chat(s.h, TRIP, AMINA, 'Harbour trip');
+    const opinion = () => model('TL;DR\n\nTake Hall B, it is the bigger one.', `${'x'.repeat(1600)} the end`);
+    s.h.model.script(opinion());
+    const { answer } = answered(await ask(s, 'which hall?', { conversation: TRIP }));
+
+    expect(await posted(s, answer!.id, { conversation: TRIP })).toEqual({ texts: ['TL;DR\n\nTake Hall B, it is the bigger one.…'], paged: true });
+  });
+
+  it('stores no page of an answer with a code block, which may be a code answer', async () => {
+    const s = await start({ pages: true });
+    await chat(s.h, TRIP, AMINA, 'Harbour trip');
+    const answerId = await stored(s, TRIP, `The scan checks the pass.\n\n\`\`\`ts\nconst seat = 1;\n\`\`\`\n\n${'word '.repeat(400)}the end`);
+
+    const { texts, paged } = await posted(s, answerId, { conversation: TRIP });
+
+    expect(paged).toBe(false);
+    expect(texts.join('\n')).toContain('the end');
+  });
+
+  it('stores no page of a long answer from Telegram that has none there, whose code would show no block', async () => {
+    const s = await start({ pages: true });
+    const answerId = await stored(s, null, `The scan checks the pass.\n\nconst seat = 1;\n\n${'word '.repeat(400)}the end`);
+
+    const { texts, paged } = await posted(s, answerId, {});
+
+    expect(paged).toBe(false);
+    expect(texts.join('\n')).toContain('the end');
+  });
+});
+
+describe('a thread under the answer to a forwarded message', () => {
+  it('is not named with the words of that message', async () => {
+    const s = await start({ pages: true });
+    s.h.model.script(text('It is about pay.'), text('Yes.'));
+    await s.h.send(privateText(TG.amina, 'my salary is 900', { forward_origin: { type: 'user', sender_user: TG.bek, date: 0 } }));
+    const [answer] = await answers(s);
+
+    const { conversation } = answered(await ask(s, 'really?', { new: 'thread', messageId: answer!.id }));
+
+    expect(conversation!.title).toBe('Question about a file');
   });
 });
 
@@ -444,6 +583,22 @@ describe('a quote that nothing shown can tell', () => {
     answered(await ask(s, 'since when?', { conversation: TRIP, reply: { messageId: MAIN_ROW + 3, quote: 'words of its page' } }));
 
     expect((await rows(s, { conversation: TRIP })).flatMap(({ reply }) => reply ?? [])).toEqual([{ messageId: MAIN_ROW + 3, quote: 'words of its page' }]);
+  });
+});
+
+describe('a question that replies to a summary', () => {
+  it('asks Telegram about the summarised chat once for the reply and the page together', async () => {
+    const s = await start();
+    s.h.tg.setStatus(GROUP_ID, AMINA, 'member');
+    await s.h.rawStore.createAnswerPage(page(s.h, { id: id(1), kind: 'summary', sourceChatIds: [GROUP_ID] }));
+    await exchange(s.h, null, MAIN_ROW, 'lamp', AMINA, { pageId: id(1) });
+    s.h.tg.calls.length = 0;
+    const askedOfGroup = () => s.h.tg.calls.filter(({ method, payload }) => method === 'getChatMember' && payload['chat_id'] === GROUP_ID).length;
+    s.h.model.script(text('Since May.'));
+
+    answered(await ask(s, 'since when?', { reply: { messageId: MAIN_ROW + 1 } }));
+
+    expect(askedOfGroup()).toBe(5);
   });
 });
 

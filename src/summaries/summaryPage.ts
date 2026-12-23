@@ -1,5 +1,6 @@
 import type { Message } from 'grammy/types';
 import { capDetails } from '../format/answer';
+import { isTitleLine } from '../format/quotedWords';
 import type { Language } from '../language';
 import { truncate } from '../text';
 
@@ -123,16 +124,32 @@ export function isForwardedSummary(message: Message, botId: number): boolean {
   return author === botId && hasSummaryHeader(message.text ?? message.caption ?? '');
 }
 
-/** The first part of a page, for the chat itself: whole when short, else cut at a line, or at a word when the line is long. */
+/**
+ * The first part of a long text, a page or an answer whose row holds all of it, for the chat itself: whole when short,
+ * else cut at a line, or at a word when the line is long. It never ends with a heading whose text was cut off.
+ */
 export function firstPart(markdown: string): string {
   if (markdown.length <= FIRST_PART_CHARS) return markdown;
-  const atLine = capDetails(markdown, FIRST_PART_CHARS);
+  const cut = capDetails(markdown, FIRST_PART_CHARS);
+  // Without a line break to end at, that cut can fall inside a word.
+  const atLine = markdown.slice(0, FIRST_PART_CHARS - 1).includes('\n') ? withoutLastTitle(cut) : '';
   if (atLine.length > FIRST_PART_CHARS / 3) return atLine;
   let kept = markdown.slice(0, FIRST_PART_CHARS - 1);
   do {
     kept = kept.slice(0, Math.max(0, kept.search(/\s+\S*$/)));
   } while (kept !== '' && !closed(kept));
-  return kept.length > atLine.length ? `${kept}…` : atLine;
+  return kept.length > atLine.length ? `${kept}…` : atLine || cut;
+}
+
+const LEAD_IN = /^\s*TL;?DR\s*:?\s*$/i;
+
+/** A text cut at a line without the headings it ends with; empty when it holds nothing else. */
+function withoutLastTitle(cut: string): string {
+  const lines = cut.replace(/…$/, '').split('\n');
+  const isTitle = (line: string): boolean => isTitleLine(line) || LEAD_IN.test(line);
+  if (!isTitle(lines.at(-1)!)) return cut;
+  while (lines.length > 0 && (isTitle(lines.at(-1)!) || lines.at(-1)!.trim() === '')) lines.pop();
+  return lines.length === 0 ? '' : `${lines.join('\n')}…`;
 }
 
 /** Whether a cut text leaves no bold, code, spoiler or link open, which would show its marks. */

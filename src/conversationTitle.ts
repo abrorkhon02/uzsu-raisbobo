@@ -1,3 +1,4 @@
+import { FILE_MARKER_PATTERN, FORWARD_MARKER } from './memory/constants';
 import { singleLine, splitMessage } from './text';
 
 export const MAX_TITLE_CHARS = 60;
@@ -21,9 +22,17 @@ export function titleOfStored(question: string | undefined): string {
   return conversationTitle(wordsOfStored(question));
 }
 
-/** The words of a stored question, without what names its files or its recording. */
+const FIRST_FILES = /^(?:\[(?:photo|(?:image|PDF|file): [^\n]*)\](?:\n|$))+/;
+const LAST_FILE = new RegExp(FILE_MARKER_PATTERN);
+
+/**
+ * The words of a stored question, without what names its files or its recording. Files stand before the words of a
+ * question from the Mini App and behind those from Telegram, where a recording stands behind its caption too. A forwarded
+ * message has none: its words are somebody else's.
+ */
 export function wordsOfStored(question: string): string {
-  return question.replace(/^(?:\[(?:photo|(?:image|PDF|file): [^\n]*)\](?:\n|$))+/, '').replace(/^\[voice message\] ?/, '');
+  if (question.startsWith(FORWARD_MARKER)) return '';
+  return question.replace(FIRST_FILES, '').replace(LAST_FILE, '').replace(/(^|\n)\[voice message\] ?/, '$1').trim();
 }
 
 /** A title a person typed: 1 to MAX_TITLE_CHARS characters on one line without control characters; null for anything else. */

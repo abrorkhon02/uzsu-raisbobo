@@ -81,6 +81,15 @@ describe('what is kept of a chat summary', () => {
 });
 
 describe('the first part of a summary', () => {
+  it.each(['## Costs', '**Costs**', 'TL;DR', '**Costs:**\n\n### Hall B'])('leaves out the heading %j when its text is cut off', (heading) => {
+    const line = 'x'.repeat(300);
+    expect(firstPart(`${line}\n\n${heading}\n\n${'y'.repeat(400)}`)).toBe(`${line}…`);
+  });
+
+  it('keeps a heading at its start together with the words after it', () => {
+    expect(firstPart(`## Costs\n\n${'word '.repeat(200)}`)).toBe(`## Costs\n\n${'word '.repeat(117).trim()}…`);
+  });
+
   it('is the whole text up to 600 characters and ends at a line above that', () => {
     const line = 'x'.repeat(299);
     expect(firstPart(`${line}\n${'y'.repeat(300)}`)).toBe(`${line}\n${'y'.repeat(300)}`);

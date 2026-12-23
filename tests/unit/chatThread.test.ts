@@ -260,6 +260,21 @@ describe('a thread as a view in its chat', () => {
     expect(numbers(top)).toEqual(['1', '2']);
   });
 
+  it('puts the whole on top of its thread as the server has it now, not as the page first read it', async () => {
+    const server = world([], { main: [row(1, 'user', 'Venue?'), row(2, 'rais', 'Hall B is free.\n\nSoup is served.', { firstPart: 'Hall B is free.', thread: 'button' })] });
+    const page = await open(server);
+    server.rows.main![1] = row(2, 'rais', 'Hall C is free.\n\nTea is served.', { firstPart: 'Hall C is free.', thread: 'button' });
+    server.mark = 'n';
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(page.find('.ai[data-id="2"]', msgs(page)).textContent).toContain('Hall C is free');
+
+    await page.click(fullAnswer(page, 2));
+
+    const top = msgs(page).querySelector('.ans')?.textContent;
+    expect(top).toContain('Tea is served');
+    expect(top).not.toContain('Soup');
+  });
+
   it('is reopened, not started anew, by the button of an answer that has one', async () => {
     const page = await open(world([venue]));
 

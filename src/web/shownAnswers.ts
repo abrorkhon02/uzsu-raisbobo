@@ -1,9 +1,9 @@
 import type { Tier } from '../access';
-import { parseAnswer } from '../format/answer';
 import type { ChatMemory } from '../memory/chatMemory';
 import type { Decision } from '../pages/pageAccess';
 import { answerShapes, isOfferable, type AnswerShape } from '../pages/wholeAnswers';
 import type { ChatContextRow, ConversationId, Store } from '../store/types';
+import { firstPart } from '../summaries/summaryPage';
 import { pagedRowParts, type PagedRow, type RowParts, type SummaryRowDeps } from '../summaries/summaryRows';
 import { LIST_MAX } from './conversations';
 
@@ -28,7 +28,7 @@ type AnswerRowShown = PagedRow & Pick<ChatContextRow, 'date' | 'card'>;
 export interface ShownAnswer {
   /** The text of its page, where that is shown whole. */
   whole?: string;
-  /** The part to show of a row that holds a long answer whole; absent when that cannot be cut. */
+  /** The part to show of a row that holds a long answer whole. */
   firstPart?: string;
   thread?: NonNullable<AnswerShape['thread']>;
 }
@@ -59,17 +59,11 @@ export async function shownAnswers(
   const shown = new Map(
     answers.map(({ id, pageId, text }): [number, ShownAnswer] => {
       const { whole: isWhole, thread } = shapes.get(id)!;
-      const part = pageId === undefined && !isWhole && text !== undefined ? firstPartOf(text) : undefined;
+      const part = pageId === undefined && !isWhole && text !== undefined ? firstPart(text) : undefined;
       return [id, { ...(pageId !== undefined && isWhole && text !== undefined ? { whole: text } : {}), ...(part === undefined ? {} : { firstPart: part }), ...(thread === undefined ? {} : { thread }) }];
     }),
   );
   return { summaries, unproven, shown };
-}
-
-/** The first part of a stored answer, cut as the summary of a page is; undefined when it has no details to leave out. */
-function firstPartOf(text: string): string | undefined {
-  const { summary, details } = parseAnswer(text, 'exec', Infinity);
-  return details === null ? undefined : summary;
 }
 
 /** The rows before `rows` in the main chat, when the first answer among these may be offered a thread: whether it is depends on the answer before it. */

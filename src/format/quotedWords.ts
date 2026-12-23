@@ -80,6 +80,9 @@ export function shownText(markdown: string): string {
   return out.join('\n');
 }
 
+/** Whether a line reads as a title: a heading, or bold text alone. */
+export const isTitleLine = (line: string): boolean => HEADING.test(line) || BOLD_TITLE.test(line);
+
 /** How many titles a text has: headings, and paragraphs of bold text alone. */
 export function titleCount(markdown: string): number {
   const lines = markdown.split(/\r\n?|\n/);
