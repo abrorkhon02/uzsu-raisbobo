@@ -1784,12 +1784,11 @@ export class PrismaStore extends PrismaReminderStore implements Store {
       const due = Prisma.sql`((p."created_at" < ${pagesBefore} AND (cardinality(p."source_chat_ids") > 0 OR NOT ${STARTED_A_THREAD}))
           OR (p."conversation_id" IS NOT NULL AND p."created_at" < ${new Date(now.getTime() - PAGE_ROW_MS)} AND NOT ${STARTED_A_THREAD}
             AND NOT EXISTS (SELECT 1 FROM "chat_messages" m WHERE m."conversation_id" = p."conversation_id" AND m."page_id" = p."id")))`;
-      // Messages are locked before pages, as a removal does. The delete clears the quotes stored in between.
-      const quoted = await tx.$queryRaw<{ id: string }[]>`SELECT p."id" FROM "answer_pages" p WHERE ${due} AND ${STARTED_A_THREAD}`;
-      await clearPageQuotes(tx, quoted.map((row) => row.id));
-      // A thread being started holds its page. The delete looks for threads again under the lock, so it sees one stored meanwhile.
-      const held = await tx.$queryRaw<{ id: string }[]>`SELECT p."id" FROM "answer_pages" p WHERE ${due} ORDER BY p."id" FOR UPDATE`;
-      const pages = held.length === 0 ? 0 : await deletePages(tx, Prisma.sql`p."id" = ANY(${held.map((row) => row.id)}::varchar[]) AND ${due}`, now);
+      // Never waits for a row, so it can stop nobody: a page or a quote of it that is held leaves the page to the next run. A
+      // thread being started holds its page. The delete looks for threads again under the lock, so it sees one stored meanwhile.
+      const held = await tx.$queryRaw<{ id: string }[]>`SELECT p."id" FROM "answer_pages" p WHERE ${due} FOR UPDATE SKIP LOCKED`;
+      const free = await withQuotesHeld(tx, held.map((row) => row.id));
+      const pages = free.length === 0 ? 0 : await deletePages(tx, Prisma.sql`p."id" = ANY(${free}::varchar[]) AND ${due}`, now);
       return { pages, tombstones };
     });
   }
@@ -2272,12 +2271,23 @@ async function deletePages(tx: Prisma.TransactionClient, which: Prisma.Sql, now:
   return gone.length;
 }
 
-/** Clears the quotes of these pages, whoever asked with them: a quote that names no message is of the page its thread started from. */
+/** The quotes of these pages, whoever asked with them: a quote that names no message is of the page its thread started from. */
+const quotesOf = (pageIds: readonly string[]): Prisma.Sql => Prisma.sql`c."origin_page_id" = ANY(${[...pageIds]}::varchar[]) AND m."conversation_id" = c."id" AND m."quoted_message_id" IS NULL AND m."quote_text" IS NOT NULL`;
+
+/** Clears the quotes of these pages, whose rows the caller holds or has deleted. */
 async function clearPageQuotes(tx: Prisma.TransactionClient, pageIds: readonly string[]): Promise<void> {
   if (pageIds.length === 0) return;
-  await tx.$executeRaw`
-    UPDATE "chat_messages" m SET "quote_text" = NULL, "quote_rank" = NULL FROM "conversations" c
-    WHERE c."origin_page_id" = ANY(${[...pageIds]}::varchar[]) AND m."conversation_id" = c."id" AND m."quoted_message_id" IS NULL AND m."quote_text" IS NOT NULL`;
+  await tx.$executeRaw`UPDATE "chat_messages" m SET "quote_text" = NULL, "quote_rank" = NULL FROM "conversations" c WHERE ${quotesOf(pageIds)}`;
+}
+
+/** Holds the quotes of these pages, which the caller holds, without waiting; the pages none of whose quotes someone else holds. */
+async function withQuotesHeld(tx: Prisma.TransactionClient, pageIds: readonly string[]): Promise<string[]> {
+  if (pageIds.length === 0) return [];
+  const quotes = (lock: Prisma.Sql) => tx.$queryRaw<{ page_id: string; key: string }[]>`
+    SELECT c."origin_page_id" AS "page_id", m."chat_id" || ':' || m."message_id" AS "key" FROM "chat_messages" m, "conversations" c WHERE ${quotesOf(pageIds)} ${lock}`;
+  const held = new Set((await quotes(Prisma.sql`FOR UPDATE OF m SKIP LOCKED`)).map((row) => row.key));
+  const busy = new Set((await quotes(Prisma.empty)).filter((row) => !held.has(row.key)).map((row) => row.page_id));
+  return pageIds.filter((id) => !busy.has(id));
 }
 
 // Locks of conversations. A turn holds its turn lock (KeyedLock, in this process) before any row lock; a delete, a
@@ -2288,6 +2298,8 @@ async function clearPageQuotes(tx: Prisma.TransactionClient, pageIds: readonly s
 // this order for a delete, a removal and a restore, `holdInOrder` for what a new or restored thread starts from. The
 // purge locks by id, but skips a conversation that is locked and takes it on its next run, so it never waits for one. In
 // the main chat a removal holds its question, the answers and their pages instead, before it looks for the threads under them.
+// The quotes of a page are locked after it: a removal waits for them, the purge of old pages takes neither when one is
+// held, and a message, which holds its thread, stores no quote of a page that is held.
 
 /** Holds the person's standing conversation until the commit; false when there is none. */
 async function lockConversation(tx: Prisma.TransactionClient, userId: number, id: string): Promise<boolean> {
@@ -2460,14 +2472,14 @@ function insertChatMessage(db: Prisma.TransactionClient, message: ChatMessageRec
       : Prisma.sql`WHERE EXISTS (SELECT 1 FROM "chat_messages" WHERE "chat_id" = ${BigInt(message.chatId)} AND "message_id" = ${answer.replyTo} FOR KEY SHARE)`;
   // The lock puts the removal of a quoted answer wholly before this, and no quote is stored, or after it, and it clears the quote.
   const { reply } = message;
-  // A quote without a message is of the page its thread started from, whose delete is held off or found the same way; one
-  // of a short answer goes with the thread.
+  // A quote without a message is of the page its thread started from, whose delete is held off or found the same way, but
+  // never waited for: a removal that holds the page goes on to this thread. One of a short answer goes with the thread.
   const quoted =
     reply?.quote === undefined
       ? Prisma.sql`TRUE`
       : reply.messageId === undefined
         ? Prisma.sql`EXISTS (SELECT 1 FROM "conversations" c WHERE c."id" = ${message.conversationId}::uuid
-            AND (c."origin_page_id" IS NULL OR EXISTS (SELECT 1 FROM "answer_pages" p WHERE p."id" = c."origin_page_id" FOR KEY SHARE)))`
+            AND (c."origin_page_id" IS NULL OR EXISTS (SELECT 1 FROM "answer_pages" p WHERE p."id" = c."origin_page_id" FOR KEY SHARE SKIP LOCKED)))`
         : Prisma.sql`EXISTS (SELECT 1 FROM "chat_messages" WHERE "chat_id" = ${BigInt(message.chatId)} AND "message_id" = ${reply.messageId} AND ${conversationIs(repliesIn)} FOR KEY SHARE)`;
   return db.$executeRaw`
     WITH "quoted" AS MATERIALIZED (SELECT ${quoted} AS "stands")

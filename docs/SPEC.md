@@ -907,7 +907,10 @@ chat, on Telegram or in the Mini App, always makes such a page; see "Cross-chat 
 either `firstPart`, the first part of the page while it opens for the reader, or `closed: true`. The text is read
 from the page on every read (`src/summaries/summaryRows.ts`). A closed row shows "This answer isn’t available to
 you." without the page link. A page that closes leaves the `mark` of `POST /api/chat/changes` as it is, so an open
-chat takes the text off the screen at its next read of the history.
+chat takes the text off the screen at its next read of the history. A page that could not be read or judged because a
+lookup failed for a moment is not closed: its row, in a thread that of any answer with a page, comes with
+`unproven: true` instead, and the response has no `mark`. The page keeps what it shows of that row and reads the
+history again at its next check.
 
 An own message, typed or a voice transcript, of more than 12 lines shows its first 9 with `Show more`, which opens it
 in place until a reload; the whole text stays in the page (`site/chat/assets/fold.js`). The action row under the last
@@ -1012,6 +1015,11 @@ over: two photos with one caption are two questions, and a Telegram turn may sti
   left out and the question is asked without them; a `reply` with neither field is a
   400. The model reads the quote as quoted data. The question's row keeps it without
   a message id, under the rank of the answer, and the history gives it back that way.
+- The stored quotes of a page go with the page, in the threads of every person: its
+  30-day purge, its deletion and the removal of the answer by its asker clear them, and
+  a question stored at that moment keeps none. The purge waits for nobody: a page that
+  is in use, or has a quote that is, goes at the next run. A quote of a short answer
+  goes with its thread.
 - When the thread follows a summary, or an answer drawn from one, the model reads the
   quote and the row keeps nothing of it: no words of a summary are in a row, the
   history, a log line or browser storage.

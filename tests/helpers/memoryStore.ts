@@ -919,8 +919,9 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     if (message.conversationId !== null && this.liveConversation(message.chatId, message.conversationId) === null) return Promise.resolve(false);
     const { answer, reply: named, quoteRank, ...row } = message;
     // A quote without a message is of the page its thread started from, or of a short answer, and goes with that.
-    const originPageId = this.conversations.get(message.conversationId ?? '')?.originPageId ?? null;
-    const stands = named?.messageId === undefined ? originPageId === null || this.answerPages.has(originPageId) : this.chatMessages.get(`${message.chatId}:${named.messageId}`)?.conversationId === repliesIn;
+    const thread = this.conversations.get(message.conversationId ?? '');
+    const ofThread = thread !== undefined && (thread.originPageId === null || this.answerPages.has(thread.originPageId));
+    const stands = named?.messageId === undefined ? ofThread : this.chatMessages.get(`${message.chatId}:${named.messageId}`)?.conversationId === repliesIn;
     const reply = named === undefined || stands ? named : named.messageId === undefined ? undefined : { messageId: named.messageId };
     if (answer !== undefined && !answer.card && message.chatId > 0 && answer.replyTo < 0 && !this.chatMessages.has(`${message.chatId}:${answer.replyTo}`)) return Promise.resolve(false);
     // As the table: the rank is kept only with a quote.

@@ -25,7 +25,7 @@ const replies = async (userId: number, conversationId: string): Promise<(ChatRep
 const thread = (userId: number, id: string, originPageId: string | null, originMessageId: number | null = null) =>
   store.createConversation({ id, userId, kind: 'thread', title: 'Hall', originPageId, originMessageId, parentConversationId: null, createdAt: START });
 
-/** Amina's page, posted in a group, with a quoting question in a thread of hers and in one of Bek's, and one more page with its own. */
+/** Amina's page, with a quoting question in a thread of hers and in one of Bek's, and one more page with its own. */
 beforeEach(async () => {
   store = await makeStore();
   const page: AnswerPage = { id: PAGE, chatId: AMINA, askerId: AMINA, threadId: null, requiredTier: 'member', posted: false, question: 'Who has the hall?', markdown: 'Nilufar at night', createdAt: START };
@@ -51,7 +51,7 @@ describe('a stored quote of an answer page', () => {
     expect(await replies(AMINA, THREADS.other)).toEqual([{ quote: 'Nilufar at night' }]);
   });
 
-  it('goes with the page when a later question is asked after that', async () => {
+  it('is not kept with a question asked after the page is gone', async () => {
     await store.deleteAnswerPage(PAGE);
 
     await question(BEK, THREADS.bek, -202, { quote: 'Nilufar at night' });

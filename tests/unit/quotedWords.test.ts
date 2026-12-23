@@ -54,10 +54,12 @@ describe('a quote of an answer', () => {
   });
 
   it('is found around a very long run of spaces without going back and forth over it', () => {
-    const spaces = ' '.repeat(20_000);
-    const began = performance.now();
+    const spaces = ' '.repeat(60_000);
+    // Processor time, which waiting for other programs does not add to: a few milliseconds, or over ten seconds going back and forth.
+    const before = process.cpuUsage();
 
     expect(holdsQuote(`# Hall${spaces}B is booked\n\n**Nilufar${spaces}at night`, 'Hall B is booked **Nilufar at night')).toBe(true);
-    expect(performance.now() - began).toBeLessThan(300);
+    const { user, system } = process.cpuUsage(before);
+    expect((user + system) / 1_000_000).toBeLessThan(3);
   });
 });

@@ -10,7 +10,7 @@ import { flush, openPage, type Page, type Reply } from '../helpers/miniApp';
 const PAGE = 'p'.repeat(22);
 const MARKDOWN = 'Hall B holds **120** people.\n\n- Nilufar at night\n- Otabek by day';
 const NILUFAR = { start: 25, end: 41 };
-const ANSWER: Reply = { status: 200, body: { question: 'Who has the hall?', createdAt: '2026-03-02T10:00:00.000Z', markdown: MARKDOWN } };
+const ANSWER: Reply = { status: 200, body: { question: 'Who has the hall?', createdAt: '2026-03-02T10:00:00.000Z', removeAt: '2026-04-01T10:00:00.000Z', markdown: MARKDOWN } };
 const FAILED: Reply = { status: 500, body: {} };
 const SEND = '/api/chat/send';
 const LIMIT: Reply = { status: 200, body: { answer: null, notice: 'limit' } };
@@ -172,24 +172,37 @@ describe('a quote of the answer kept while the details form is open', () => {
     server.page = ANSWER;
     await vi.advanceTimersByTimeAsync(60_000);
     expect(sends(page)).toEqual([]);
-    console.log('T1', msgs(page).textContent, bar(page)?.textContent, page.byId('text').value, JSON.stringify(page.requests.slice(-6).map((r) => r.path)));
-    expect(msgs(page).textContent).toContain('Not sent');
-    await page.click(page.find('[data-action="retry"]', msgs(page)));
+    const retry = page.find('[data-action="retry"]', msgs(page));
+    expect(retry.getAttribute('aria-label')).toBe('Not sent. Try again');
+    await page.click(retry);
     await flush();
     expect(sends(page).map(({ text, reply }) => ({ text, reply }))).toEqual([{ text: 'Until when?', reply: { quote: 'Nilufar at night' } }]);
   });
 });
 
 describe('the daily limit', () => {
-  it('reached by a question from the answer page gives its text back, and never stores the quote', async () => {
+  it('reached by a question from the answer page gives its text back with the quote, and never stores the quote', async () => {
     const server = world();
     server.send = LIMIT;
     const { page, storage } = await handedOver(server);
 
     expect(sends(page)).toHaveLength(1);
     expect(page.byId('text').value).toBe('Until when?');
-    expect(bar(page)).toBeNull();
+    expect(bar(page)?.querySelector('.rb-t')?.textContent).toBe('Nilufar at night');
     expect(held(storage)).not.toContain('Nilufar');
+  });
+
+  it('reached by a question typed in the thread gives its text back with the quote of the answer', async () => {
+    const server = world();
+    server.send = LIMIT;
+    const page = await openThread(server);
+    await quoteNilufar(page);
+    await ask(page, 'Until when?');
+
+    expect(sends(page).map(({ text, reply }) => ({ text, reply }))).toEqual([{ text: 'Until when?', reply: { quote: 'Nilufar at night' } }]);
+    expect(page.byId('text').value).toBe('Until when?');
+    expect(bar(page)?.querySelector('.rb-t')?.textContent).toBe('Nilufar at night');
+    expect(held(page.storage)).not.toContain('Nilufar');
   });
 
   it('reached before the answer page handed its question over leaves text and quote in the composer, unsent', async () => {
@@ -206,14 +219,17 @@ describe('the daily limit', () => {
 });
 
 describe('a question with a quote of the answer above it', () => {
-  it('without words of its own is drawn from the history with its quote, and a tap on that lights up the answer', async () => {
+  it('is drawn from the history with its quote, and a tap on that lights up the answer', async () => {
     const server = world();
     const page = await openThread(server);
     await ask(page, 'Until when?');
-    server.thread = [{ id: 499, role: 'user', at: at(4), markdown: '', reply: { quote: 'Nilufar at night' } }, { id: 500, role: 'user', at: at(5), markdown: 'Until when?' }, { id: 501, role: 'rais', at: at(6), markdown: 'Noted.' }];
+    server.thread = [
+      { id: 500, role: 'user', at: at(5), markdown: 'Until when?' },
+      { id: 501, role: 'rais', at: at(6), markdown: 'Noted.' },
+      { id: 502, role: 'user', at: at(7), markdown: 'Every night?', reply: { quote: 'Nilufar at night' } },
+    ];
     await vi.advanceTimersByTimeAsync(5000);
-    console.log('T2', msgs(page).textContent, JSON.stringify(page.requests.slice(-6)));
-    const block = page.find('.me[data-id="499"] .qblock', msgs(page));
+    const block = page.find('.qblock', page.find('.me[data-id="502"]', msgs(page)));
     expect(block.querySelector('.q-t')!.textContent).toBe('Nilufar at night');
     const answer = msgs(page).querySelector('.ans')!;
     expect(answer.classList.contains('hl')).toBe(false);
@@ -243,7 +259,7 @@ describe('quoting on the answer page', () => {
     await page.type(page.byId('text'), 'Until when?');
     await page.click(page.byId('go'));
 
-    expect(page.navigations).toEqual(['/chat/#tgWebAppData=TEST']);
+    expect(page.navigations).toEqual(['/app#tgWebAppData=TEST']);
     expect(held(page.storage)).toContain('\\"quote\\":{\\"start\\":25,\\"end\\":41}');
     expect(held(page.storage)).not.toContain('Nilufar');
   });

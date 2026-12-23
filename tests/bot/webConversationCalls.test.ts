@@ -144,7 +144,7 @@ describe('the list of conversations', () => {
     expect((await list(s))[0]!.unread).toBe(false);
   });
 
-  it('names the send that started a chat from its first question on until ten minutes later,', async () => {
+  it('names the send that started a chat from its first question on until ten minutes later', async () => {
     const s = await start();
     await seed(s.h);
     const { step, finish } = slow('At noon.');

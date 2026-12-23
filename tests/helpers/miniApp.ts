@@ -153,6 +153,7 @@ export async function openPage(shell: Shell, options: OpenOptions = {}) {
   vi.stubGlobal('document', doc);
   stubPageWindow();
   vi.stubGlobal('addEventListener', () => {});
+  vi.stubGlobal('scrollTo', () => {});
   vi.stubGlobal('location', { pathname: options.pathname ?? '/', hash: '#tgWebAppData=TEST', assign: (url: string) => navigations.push(url), replace: (url: string) => navigations.push(url) });
   vi.stubGlobal('Telegram', { WebApp: webApp });
   vi.stubGlobal('visualViewport', viewport);

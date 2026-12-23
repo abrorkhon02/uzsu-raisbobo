@@ -668,9 +668,9 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
       if (voice !== undefined) voice.words = undefined;
       return set({ pending: null, failed: { clientId: newId(), text, localId, ...(reply === undefined ? {} : { reply }) } }, 'end');
     }
-    // Over today's limit nothing was kept: the bubble goes, the text returns to the field and the chat locks.
+    // Over today's limit nothing was kept: the bubble goes, the text returns to the field with its quote and the chat locks.
     if (status === 200 && body !== null && typeof body === 'object' && body.notice === 'limit' && (body.question === undefined || body.question === null)) {
-      return withdraw({ back: files, limit: true, note: { kind: 'info', text: LIMIT_NOTE }, reply: state.reply });
+      return withdraw({ back: files, limit: true, note: { kind: 'info', text: LIMIT_NOTE } });
     }
     const ok = status === 200 && body !== null && typeof body === 'object' && body.question !== null && typeof body.question === 'object' && Number.isSafeInteger(body.question.id) && typeof body.question.at === 'string';
     // With no reply, or a server that broke while answering, the question may be stored all the same.
