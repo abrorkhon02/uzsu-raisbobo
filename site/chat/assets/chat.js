@@ -17,7 +17,7 @@ import { announcer, backSteps, pageHold } from './layers.js?v=0c31afa6e647';
 import { DELETE_FAILED, navigation } from './menu.js?v=2447debb305d';
 import { asksElsewhere, byAge, mergeRows, placeUnsent, printed, watchChanges } from './sync.js?v=937fe877e192';
 import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=a2c23c4922a9';
-import { joinWaiting, keepWaiting, keptWaiting, waitingRow } from './waiting.js?v=d7dcf4451f6e';
+import { joinWaiting, keepWaiting, keptWaiting, waitingRow } from './waiting.js?v=6e249775af18';
 
 export { DRAFT_KEY, FOLLOWUP_KEY, FROM_CHAT_KEY, MAX_QUOTE_CHARS, STARTED_KEY, markFromChat, takeFollowUp } from './handoff.js?v=3566f8853dde';
 export { icon } from './common.js?v=4c3843422647';
@@ -272,7 +272,7 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     const { pending, failed } = state;
     state = { ...state, ...patch, anchor };
     // Whatever ends the question without its answer on the page leaves the waiting message to the reader.
-    if (pending !== null && state.pending === null && state.waiting?.stage === 'waiting') state = { ...state, waiting: { ...state.waiting, stage: 'held' } };
+    if (pending !== null && state.pending === null && state.waiting?.stage === 'waiting') state = { ...state, waiting: { ...state.waiting, stage: 'held', behind: pending.localId } };
     // What a read leaves out for the bubble of a send depends on how that send stands.
     if (state.pending !== pending || state.failed !== failed) mark = null;
     for (const listener of listeners) listener(state);
@@ -530,7 +530,7 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     const { waiting } = state;
     if (waiting === null || !waiting.files.includes(file)) return waiting;
     const files = waiting.files.filter((item) => item !== file);
-    return files.length === 0 && waiting.text === '' ? null : { ...waiting, files, stage: 'held' };
+    return files.length === 0 && waiting.text === '' ? null : { ...waiting, files, stage: 'held', behind: undefined };
   };
 
   const filesGone = () => {
@@ -768,8 +768,8 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     if (body.filesKept === true) patch.tray = [...files, ...state.tray];
     // Likewise the words of a recording: they go to an empty field, to be sent as a typed question.
     if (body.wordsKept === true && voice?.words !== undefined && state.draftPage === null && blank()) patch.draft = { text: voice.words };
-    // A fixed line that hands the question back is no answer to go on from.
-    if (answered && body.filesKept !== true && body.wordsKept !== true && state.waiting?.stage === 'waiting') patch.waiting = { ...state.waiting, stage: 'due' };
+    // A fixed line in place of an answer is nothing to go on from.
+    if (answered && body.unanswered !== true && state.waiting?.stage === 'waiting') patch.waiting = { ...state.waiting, stage: 'due' };
     // The server put the question into a thread this page already had: what was said there before is read too.
     const joined = body.conversation?.joined === true;
     if (joined) patch.hasMore = true;
@@ -891,7 +891,7 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
       const tray = [...waiting.files.filter((file) => file.status === 'error'), ...state.tray];
       if (files.length === 0 && waiting.text === '' && waiting.voice === undefined) return set({ tray });
       const whole = files.length === waiting.files.length;
-      return waitAgain({ ...waiting, files }, whole && state.pending !== null && waiting.stage === 'waiting' ? 'waiting' : 'held', { tray });
+      return waitAgain({ ...waiting, files, behind: whole ? waiting.behind : undefined }, whole && state.pending !== null && waiting.stage === 'waiting' ? 'waiting' : 'held', { tray });
     });
     set({ waiting: null });
     return removed;
@@ -983,7 +983,9 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     const rows = placeUnsent([...drawn.filter((row) => row.local !== true), ...drawn.filter((row) => row.id === localId)], drawn, others);
     const voice = rowOf(failed.localId)?.voice;
     const spoken = voice === undefined ? {} : { voice };
-    set({ failed: others, rows, tray: state.tray.filter((file) => !files.includes(file) && !(voice !== undefined && file.voice === true)), pending: { ...spoken, localId: failed.localId, clientId: failed.clientId, text: failed.text, ...(failed.pageId === undefined ? {} : { pageId: failed.pageId }), ...(reply === undefined ? {} : { reply }), ...waits }, menu: null, picker: null }, 'end');
+    // The message held when this question failed waits for it once more.
+    const waiting = state.waiting?.stage === 'held' && state.waiting.behind === localId ? { ...state.waiting, stage: 'waiting' } : state.waiting;
+    set({ failed: others, rows, waiting, tray: state.tray.filter((file) => !files.includes(file) && !(voice !== undefined && file.voice === true)), pending: { ...spoken, localId: failed.localId, clientId: failed.clientId, text: failed.text, ...(failed.pageId === undefined ? {} : { pageId: failed.pageId }), ...(reply === undefined ? {} : { reply }), ...waits }, menu: null, picker: null }, 'end');
     await dispatch(failed.clientId, failed.text, failed.pageId, reply, failed.localId);
   };
 
@@ -3256,6 +3258,8 @@ function boot() {
     made.subscribe((state) => {
       if (item.kind === 'thread') follows(item, state);
       settleFollowUp(item, state);
+      // It took the waiting message out of a closed chat, and that later state is drawn already.
+      if (made.state !== state) return;
       keepUploading(item);
       if (state.waiting !== item.queued) {
         item.queued = state.waiting;

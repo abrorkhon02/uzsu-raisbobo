@@ -1217,9 +1217,31 @@ tokens.
 
 - The quote is cut at 500 characters. The title, the date, Rais's name and the host under a source are no part of it.
 - The answer page hands a quote over as `quote: { start, end }`, its place in the plain text of the answer, never as words. The chat reads the page and takes the words from there; a place that does not fit the text gives no quote. When that read fails the question is not sent: it stays in the thread with Try again, which reads the page again. Its bubble shows the quote as soon as the page can be read, and stands under the skeleton until then.
-- A question that was not sent stays on screen until it is sent, in every chat. A later question, typed or spoken, does not replace it: each stands in the order asked, keeps its own files and quote, and has its own Try again. When a thread or a separate chat closes, the words of all of them return to the composer of the main chat.
+- A question that was not sent stays on screen until it is sent, in every chat. A later question, typed or spoken, does not replace it: each stands in the order asked, keeps its own files and quote, and has its own Try again and its own x, which removes that question alone with its files and offers Undo. When a thread or a separate chat closes, the words of all of them return to the composer of the main chat.
 - A quote kept with a draft while the details form is open is kept by its place too. No words of an answer that a thread follows are in `sessionStorage` or `localStorage`.
 - A tap on the quote in a sent question goes to the answer on top of the thread and marks it for a moment.
+
+**A message that waits.** A message sent while Rais answers leaves the field at once and waits in a row above it, one per conversation, with a clock, its words, the names of its files, a pencil and an x.
+
+| What happens | The waiting message |
+| --- | --- |
+| The answer is on the page, with its cards | is sent once, also when another conversation is open |
+| The answer failed, was refused, asks for the details form or is only the fixed line (`unanswered: true`) | stays as "Not sent" and is not sent by itself |
+| Try again on the question it waited for is answered | is sent as if it had waited; an answer to any other question does not send it |
+| The arrow beside the empty field, once nothing runs | is sent |
+| Another message is sent before it goes | takes it as a new line. The new one stays in the field when both hold a quote, when they name different answer pages, when files would join a follow-up to an answer page, past 4000 characters, or when either is a recording |
+| The pencil | returns to the composer with its quote and files, ahead of what is typed there. It stays when both hold a quote or the text has no room. A recording has no pencil |
+| The x | is gone, with Undo; its files are given up when the offer ends. After Undo it waits again while the answer still runs, else it is "Not sent" |
+| A file still goes up at its turn | is in the thread and waits for the upload |
+| A file is refused | loses that file and stays as "Not sent" |
+| The daily limit at its turn | returns to an empty field with the notice; with text in the field, in a conversation that is not open, or as a recording it stays as "Not sent" |
+| Its conversation is being deleted | is not sent, and is "Not sent" after Undo |
+| Its conversation was closed or removed | its words return to the field of the main chat |
+| The page is reloaded | its words are a draft in its conversation, never sent by the page. Files and recordings do not outlast the page |
+
+- `/api/chat/send` returns `unanswered: true` with every kind of question when the turn ended with a fixed line in place of an answer, also on a replay. It is left out when the turn had changed something or posted a card before it failed.
+- The words are kept in `sessionStorage` under `rais.waiting`, each with the ids of its conversation; a quote of an answer that a thread follows is kept by its place only.
+- The daily limit counts the message when it is sent. A second try of its send uses the same client id.
 
 **Reactions.** A message of the Mini App chat holds at most one emoji from one
 server list (`src/format/reactions.ts`): 👍 ❤️ 😂 🎉 🤔 🙏 🔥 👏 😍 😮 😢 👎 👀 💯 ✅ 🤝.

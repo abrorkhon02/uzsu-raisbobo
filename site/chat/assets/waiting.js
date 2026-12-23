@@ -3,7 +3,8 @@
 //   clientId  the id it is sent under, made when it starts to wait and never changed
 //   text, files, voice, bar (its reply bar), pageId (its answer page)
 //   stage     'waiting' while Rais answers, 'due' once that answer is on the page, 'held' after anything else: a held
-//             one goes only when the reader sends it.
+//             one goes only when the reader sends it, or tries the failed question again and that is answered.
+//   behind    the bubble of the question it was held behind, when that question ended without an answer
 
 import { el, icon } from './common.js?v=4c3843422647';
 import { MAX_TEXT_CHARS } from './handoff.js?v=3566f8853dde';

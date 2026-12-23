@@ -54,6 +54,7 @@ async function mountChat(options: MountOptions = {}): Promise<Mounted> {
   go.setAttribute('hidden', '');
   pill.appendChild(text);
   pill.appendChild(go);
+  composer.appendChild(doc.make('div', { id: 'waiting', class: 'waitslot' }));
   composer.appendChild(reply);
   composer.appendChild(note);
   const trayslot = doc.make('div', { id: 'trayslot' });

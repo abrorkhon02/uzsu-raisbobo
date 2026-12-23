@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { fire } from '../helpers/fakeDom';
 import { flush, openPage, type OpenOptions, type Page, type Reply } from '../helpers/miniApp';
 
 // A message sent while Rais still answers: it waits above the field and goes when the answer is on the page. The real
@@ -28,6 +29,8 @@ function server(conversations: unknown[] = []) {
     '/api/chat/conversations': () => ok({ conversations }),
     '/api/chat/unload': () => ok({ state: 'unloaded' }),
     '/api/chat/remove': (body) => ok({ removed: [body.message] }),
+    '/api/chat/delete': () => ok(),
+    '/api/chat/restore': () => ok(),
     [SEND]: () => {
       seen.push(shown());
       return new Promise<Reply>((resolve) => finish.push(resolve));
@@ -69,6 +72,76 @@ async function goTo(page: Page, title: string | null): Promise<void> {
   const named = drawer.querySelectorAll('.trow').find((node) => node.querySelector('.rt')?.textContent === title);
   await page.click(title === null ? page.find('[data-nav="main"]', drawer) : named!.querySelector('[data-nav="open"]')!);
 }
+/** An upload of a file or a recording, which a test ends when it wants to. */
+class FakeXhr {
+  static sent: FakeXhr[] = [];
+  upload = {};
+  onload?: () => void;
+  onabort?: () => void;
+  status = 0;
+  responseText = '';
+  headers: Record<string, string> = {};
+  open(): void {}
+  setRequestHeader(name: string, value: string): void {
+    this.headers[name] = value;
+  }
+  send(): void {
+    FakeXhr.sent.push(this);
+  }
+  abort(): void {
+    this.onabort?.();
+  }
+}
+
+class FakeRecorder {
+  static isTypeSupported = (type: string): boolean => type === 'audio/mp4';
+  state = 'inactive';
+  mimeType = 'audio/mp4';
+  ondataavailable?: (event: { data: Blob }) => void;
+  onstop?: () => void;
+  start(): void {
+    this.state = 'recording';
+  }
+  stop(): void {
+    this.state = 'inactive';
+    void Promise.resolve().then(() => {
+      this.ondataavailable!({ data: new Blob(['spoken']) });
+      this.onstop!();
+    });
+  }
+}
+
+const microphone = {
+  mediaDevices: { getUserMedia: () => Promise.resolve({ getTracks: () => [{ addEventListener: () => {}, stop: () => {} }] }) },
+};
+
+async function upload(at: number, status: number, body: unknown): Promise<void> {
+  const request = FakeXhr.sent[at]!;
+  request.status = status;
+  request.responseText = JSON.stringify(body);
+  request.onload!();
+  await flush();
+}
+const arrive = (at: number) => upload(at, 200, { fileId: 'any', kind: 'pdf', name: 'x', bytes: 1, pages: 2 });
+const fileId = (at: number) => FakeXhr.sent[at]!.headers['x-file-id'];
+async function choose(page: Page, name: string): Promise<void> {
+  const input = page.byId('pick-file');
+  Object.assign(input, { files: [{ name, type: 'application/pdf', size: 1000 }] });
+  fire(input, 'change');
+  await flush();
+}
+/** Records two seconds and sends them. */
+async function speak(page: Page): Promise<void> {
+  await page.click(page.byId('mic'));
+  await vi.advanceTimersByTimeAsync(2000);
+  await page.click(page.byId('rsend'));
+}
+const waitingFiles = (page: Page) => page.byId('waiting').querySelectorAll('.wf').map((node) => node.textContent);
+const tray = (page: Page) => (page.byId('trayslot').classList.contains('on') ? page.byId('tray').querySelectorAll('.pend') : []).map((node) => node.querySelector('.file-n')!.textContent);
+const unloaded = (page: Page) => page.requests.filter((request) => request.path === '/api/chat/unload').map((request) => (request.body as { fileId?: string }).fileId);
+/** The names of the buttons in the row above the field. */
+const offers = (page: Page) => page.byId('waiting').querySelectorAll('button').map((node) => node.getAttribute('aria-label'));
+
 const typing = (page: Page, value: string) => page.type(field(page), value);
 /** Quotes the stored answer into the reply bar. */
 const quote = async (page: Page) => {
@@ -78,6 +151,9 @@ const quote = async (page: Page) => {
 beforeEach(() => {
   vi.useFakeTimers();
   vi.setSystemTime(new Date('2026-03-10T10:00:00.000Z'));
+  FakeXhr.sent = [];
+  vi.stubGlobal('XMLHttpRequest', FakeXhr);
+  vi.stubGlobal('MediaRecorder', FakeRecorder);
 });
 
 afterEach(() => {
@@ -192,6 +268,17 @@ describe('a waiting message, taken back', () => {
     expect(texts(page)).toEqual(['First']);
   });
 
+  it('stays in its row at the pencil while the reply bar holds another quote', async () => {
+    const page = await server().open();
+    await ask(page, 'First');
+    await quote(page);
+    await ask(page, 'About this');
+    await quote(page);
+    await press(page, 'waiting-edit');
+
+    expect([row(page), field(page).value]).toEqual([['Waiting', 'About this'], '']);
+  });
+
   it('is gone with the x and is not sent', async () => {
     const rais = server();
     const page = await rais.open();
@@ -269,16 +356,65 @@ describe('a waiting message whose answer does not come', () => {
     expect([before, held, row(page), texts(page)]).toEqual([false, true, null, ['First', 'Second']]);
   });
 
-  it('stays when the failed question is answered at the second try', async () => {
+  it('goes out together with what is typed next, as one message', async () => {
+    const rais = server();
+    const page = await rais.open();
+    await ask(page, 'First');
+    await ask(page, 'Second');
+    await rais.answer(0, { status: 500, body: {} });
+    await ask(page, 'Third');
+
+    expect([row(page), field(page).value, texts(page)]).toEqual([null, '', ['First', 'Second\nThird']]);
+  });
+
+  it('stays when Rais could only give his fixed line', async () => {
+    const rais = server();
+    const page = await rais.open();
+    await ask(page, 'First');
+    await ask(page, 'Second');
+    await rais.answer(0, stored(20, 'I could not answer that.', { unanswered: true }));
+
+    expect([row(page), texts(page), messages(page).at(-1)]).toEqual([['Not sent', 'Second'], ['First'], 'I could not answer that.']);
+  });
+
+  it('goes once when the failed question is tried again and answered', async () => {
     const rais = server();
     const page = await rais.open();
     await ask(page, 'First');
     await ask(page, 'Second');
     await rais.answer(0, { status: 500, body: {} });
     await press(page, 'retry');
+    const during = [row(page), texts(page)];
     await rais.answer(1, stored(20, 'Done.'));
 
+    expect(during).toEqual([['Waiting', 'Second'], ['First', 'First']]);
+    expect([row(page), texts(page)]).toEqual([null, ['First', 'First', 'Second']]);
+  });
+
+  it('stays when the failed question fails again', async () => {
+    const rais = server();
+    const page = await rais.open();
+    await ask(page, 'First');
+    await ask(page, 'Second');
+    await rais.answer(0, { status: 500, body: {} });
+    await press(page, 'retry');
+    await rais.answer(1, { status: 500, body: {} });
+
     expect([row(page), texts(page)]).toEqual([['Not sent', 'Second'], ['First', 'First']]);
+  });
+
+  it('stays when an older question than the one it waited for is tried again and answered', async () => {
+    const rais = server();
+    const page = await rais.open();
+    await ask(page, 'Older');
+    await rais.answer(0, { status: 500, body: {} });
+    await ask(page, 'First');
+    await ask(page, 'Second');
+    await rais.answer(1, { status: 500, body: {} });
+    await press(page, 'retry');
+    await rais.answer(2, stored(20, 'Done.'));
+
+    expect([row(page), texts(page)]).toEqual([['Not sent', 'Second'], ['Older', 'First', 'Older']]);
   });
 
   it('becomes an unsent question when its own send fails, tried again under the same id', async () => {
@@ -327,6 +463,39 @@ describe('a waiting message in another chat', () => {
   });
 });
 
+describe('a waiting message in a chat that goes away', () => {
+  async function inBudget() {
+    const rais = server([BUDGET]);
+    const page = await rais.open();
+    await goTo(page, 'Budget');
+    await ask(page, 'First');
+    await ask(page, 'Second');
+    return { rais, page };
+  }
+
+  it('is not sent while the delete of its chat can be undone, and is there after Undo', async () => {
+    const { rais, page } = await inBudget();
+    await page.click(page.find('[data-nav="titlemenu"]', page.byId('chattl')));
+    await page.click(page.find('[data-nav="delete"]', page.byId('navpop')));
+    await rais.answer(0, stored(20, 'Done.'));
+    await page.click(page.find('[data-nav="undo"]', page.byId('toastw')));
+
+    expect([page.byId('chattl').textContent, row(page), texts(page)]).toEqual(['Budget', ['Not sent', 'Second'], ['First']]);
+  });
+
+  it.each([
+    ['is refused', { status: 403, body: { state: 'not_available' } }],
+    ['was removed', { status: 410, body: { state: 'removed' } }],
+  ])('returns to the field of the main chat when its chat %s', async (_name, reply) => {
+    const { rais, page } = await inBudget();
+    await rais.answer(0, reply);
+    const left = row(page);
+    await goTo(page, null);
+
+    expect([left, field(page).value, texts(page)]).toEqual([null, 'First\nSecond', ['First']]);
+  });
+});
+
 describe('the limit reached at the turn of a waiting message', () => {
   async function limited(meanwhile: (page: Page) => Promise<void>): Promise<Page> {
     const rais = server([BUDGET]);
@@ -360,6 +529,140 @@ describe('the limit reached at the turn of a waiting message', () => {
   });
 });
 
+describe('a file that waits', () => {
+  /** The first question is under way and `plan.pdf` was sent after it with these words. */
+  async function withFile(words: string, before = async () => {}) {
+    const rais = server();
+    const page = await rais.open();
+    await ask(page, 'First');
+    await choose(page, 'plan.pdf');
+    await before();
+    await ask(page, words);
+    return { rais, page };
+  }
+
+  it('goes with its text when the answer is there', async () => {
+    const { rais, page } = await withFile('Read it', () => arrive(0));
+    const during = [row(page), waitingFiles(page), tray(page)];
+    await rais.answer(0, stored(20, 'Done.'));
+
+    expect(during).toEqual([['Waiting', 'Read it'], ['plan.pdf'], []]);
+    expect(sends(page).map((body) => [body.text, body.files])).toEqual([['First', undefined], ['Read it', [fileId(0)]]]);
+  });
+
+  it('is waited for when it is still going up as the answer comes', async () => {
+    const { rais, page } = await withFile('Read it');
+    await rais.answer(0, stored(20, 'Done.'));
+    const during = texts(page);
+    await arrive(0);
+
+    expect(during).toEqual(['First']);
+    expect(sends(page).map((body) => [body.text, body.files])).toEqual([['First', undefined], ['Read it', [fileId(0)]]]);
+  });
+
+  it('holds the message when its upload fails', async () => {
+    const { rais, page } = await withFile('Read it');
+    await upload(0, 422, { state: 'file_refused', reason: 'broken' });
+    await rais.answer(0, stored(20, 'Done.'));
+
+    expect([row(page), waitingFiles(page), tray(page), texts(page)]).toEqual([['Not sent', 'Read it'], [], ['plan.pdf'], ['First']]);
+  });
+
+  it('holds the message also through a second try of the failed question', async () => {
+    const { rais, page } = await withFile('Read it');
+    await rais.answer(0, { status: 500, body: {} });
+    await upload(0, 422, { state: 'file_refused', reason: 'broken' });
+    await press(page, 'retry');
+    await rais.answer(1, stored(20, 'Done.'));
+
+    expect([row(page), texts(page)]).toEqual([['Not sent', 'Read it'], ['First', 'First']]);
+  });
+
+  it('returns to the composer with its text by the pencil', async () => {
+    const { page } = await withFile('Read it', () => arrive(0));
+    await press(page, 'waiting-edit');
+
+    expect([row(page), field(page).value, tray(page)]).toEqual([null, 'Read it', ['plan.pdf']]);
+  });
+
+  it('is let go only when Undo has ended', async () => {
+    const { page } = await withFile('Read it', () => arrive(0));
+    await press(page, 'waiting-remove');
+    await vi.advanceTimersByTimeAsync(5999);
+    const offered = unloaded(page);
+    await vi.advanceTimersByTimeAsync(1);
+    await flush();
+
+    expect([offered, unloaded(page)]).toEqual([[undefined], [undefined, fileId(0)]]);
+  });
+
+  it('is back with its text after Undo and goes with it', async () => {
+    const { rais, page } = await withFile('Read it', () => arrive(0));
+    await press(page, 'waiting-remove');
+    await undo(page);
+    await rais.answer(0, stored(20, 'Done.'));
+
+    expect(sends(page).map((body) => [body.text, body.files])).toEqual([['First', undefined], ['Read it', [fileId(0)]]]);
+  });
+});
+
+describe('a recording that waits', () => {
+  async function withRecording() {
+    const rais = server();
+    const page = await rais.open({ navigator: microphone });
+    await ask(page, 'First');
+    await speak(page);
+    return { rais, page };
+  }
+
+  it('is sent once, under the id it was heard under', async () => {
+    const { rais, page } = await withRecording();
+    const during = [row(page), FakeXhr.sent.length, texts(page)];
+    await rais.answer(0, stored(20, 'Done.'));
+    await upload(0, 200, { state: 'heard', transcript: 'only the UK ones' });
+    await rais.answer(1, stored(30, 'Three.'));
+
+    expect(during).toEqual([['Waiting', 'Voice message, 0:02'], 0, ['First']]);
+    expect(FakeXhr.sent.length).toBe(1);
+    expect(sends(page).slice(1).map((body) => [body.voice, body.text, body.clientId])).toEqual([[true, undefined, FakeXhr.sent[0]!.headers['x-client-id']]]);
+  });
+
+  it('keeps its id through a failed send and a second try', async () => {
+    const { rais, page } = await withRecording();
+    await rais.answer(0, stored(20, 'Done.'));
+    await upload(0, 200, { state: 'heard', transcript: 'only the UK ones' });
+    await rais.answer(1, { status: 500, body: {} });
+    await press(page, 'retry');
+    const [, second, third] = sends(page);
+
+    expect([third, FakeXhr.sent.length]).toEqual([second, 1]);
+  });
+
+  it('can be removed but not edited', async () => {
+    const { rais, page } = await withRecording();
+    const offered = offers(page);
+    await press(page, 'waiting-remove');
+    await rais.answer(0, stored(20, 'Done.'));
+
+    expect([offered, row(page), FakeXhr.sent.length]).toEqual([['Remove next message'], null, 0]);
+  });
+
+  it('stays waiting at the limit', async () => {
+    const { rais, page } = await withRecording();
+    await rais.answer(0, stored(20, 'Done.'));
+    await upload(0, 200, { state: 'heard', transcript: 'only the UK ones' });
+    await rais.answer(1, LIMIT);
+
+    expect([row(page), field(page).value]).toEqual([['Not sent', 'Voice message, 0:02'], '']);
+  });
+
+  it('leaves text typed after it in the field', async () => {
+    const { page } = await withRecording();
+    await ask(page, 'And by date');
+
+    expect([row(page), field(page).value, texts(page)]).toEqual([['Waiting', 'Voice message, 0:02'], 'And by date', ['First']]);
+  });
+});
 
 describe('a waiting message after a reload', () => {
   it('is a draft with its quote in the field of the main chat, and is not sent', async () => {

@@ -675,3 +675,10 @@ Decision: a request carries a few tools and `load_tools`; the other tools wait i
 Why: owner, 2026-12-23, on the 30,551 tokens of instructions sent with every call: "gotta do smth here even my opus claude code agents dont use that much for instructions".
 Status: built, not released. Forty questions on the real model called the expected tool in 40 of 40 cases, with 42% fewer tokens sent. The idea offer stays in every request: inside a group the model never loaded it.
 Overrules: none.
+
+### D-094 2026-12-23 A message sent while Rais answers waits for the answer
+
+Decision: in the Mini App a message sent while Rais answers waits in a slim row above the field and is sent by itself once the answer is on the page. One waits per conversation; a second one joins it as a new line. It can be taken back into the field or removed. After a failure, a refusal, the details form or a fixed line in place of an answer it is held and never sent by itself, except when Try again on the question it waited for is answered. After a reload its words are a draft and are not sent. A question that was not sent can be removed on its own.
+Why: owner, 2026-12-23, "yes!" to a waiting line and "B" to the drawn row. A correction such as "make it 20:00" has to reach the card it corrects, so it goes after the answer and never into a failure.
+Status: built, not released. Open: the drawn look and motion of the row. A "Send now" that stops the running answer may come later; a queue of several messages and reordering are dropped.
+Overrules: none.
