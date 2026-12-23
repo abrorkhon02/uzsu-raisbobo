@@ -13,7 +13,7 @@ export interface ChatRow {
   at: string;
   markdown: string;
   pageId?: string;
-  sources?: Array<{ url: string; title: string }>;
+  sources?: Array<{ url: string; title: string; ours?: true }>;
   /** Where the numbers of the sources stand in `markdown`, each counted from 1. */
   marks?: Array<{ at: number; n: number }>;
   reply?: ChatReplyRef;

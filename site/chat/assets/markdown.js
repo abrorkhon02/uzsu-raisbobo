@@ -54,7 +54,8 @@ const MAX_NUMBER = 31;
 const NUMBERS = /[\uFDD0-\uFDEF]+/g;
 
 const unnumbered = (text) => text.replace(NUMBERS, '');
-const isSource = (source) => typeof source?.url === 'string' && typeof source.title === 'string' && webAddress(source.url) !== null;
+/** Whether an entry of a list of sources can be shown: with a title, and an address the pages open. */
+export const isSource = (source) => typeof source?.url === 'string' && typeof source.title === 'string' && webAddress(source.url) !== null;
 
 /** The marks that have a place in the text and a source in the list, in order; none when a source of the list is not shown, as the numbers count them all. */
 function usableMarks(text, { sources, marks }) {

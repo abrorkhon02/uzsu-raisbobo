@@ -3,24 +3,24 @@
 // page through the shared Markdown module's mount (createElement and textContent), never through an HTML parser.
 
 import { applyTheme, centered, el, icon } from './common.js?v=4c3843422647';
-import { linkOf, openLink, webAddress } from './links.js?v=52288b8c5115';
-import { drawNumbered, mount as mountTree, parseInline, readBlocks, takeSources, textOf } from './markdown.js?v=aba878d04be6';
-import { sourceLayers, sourceRow } from './sources.js?v=9b8fb76f538a';
-import { answerText, placeOf, quoteAt, quoteOf, quoting, replyBar, replying, selectionPop } from './quote.js?v=ea760dc2be11';
+import { linkOf, openLink } from './links.js?v=52288b8c5115';
+import { drawNumbered, isSource, mount as mountTree, parseInline, readBlocks, takeSources, textOf } from './markdown.js?v=4e40e26764e8';
+import { sourceLayers, sourceRow } from './sources.js?v=d9c08e97edb5';
+import { answerText, placeOf, quoteAt, quoteOf, quoting, replyBar, replying, selectionPop } from './quote.js?v=5c3b82780e2b';
 import { DRAFT_KEY, MAX_MESSAGE_ID, MAX_QUOTE_CHARS, MAX_TEXT_CHARS, MIN_MESSAGE_ID, PAGE_ID, STARTED_KEY, sessionStore, takeFollowUp } from './handoff.js?v=3566f8853dde';
 import { bubbleFiles, fileRecord, goesAlong, HEIC, paintProgress, refusalLine, refusalOf, splitStored, uploadLine } from './files.js?v=54dca3ed000a';
 import { longTexts } from './fold.js?v=5fe9abe2e44e';
 import { attachMenu, trayDrawing } from './attach.js?v=7c655e803d25';
 import { chatCalls, conversationStore } from './conversations.js?v=e0fbbce25467';
-import { threadViews } from './thread.js?v=3bb8a050bbe1';
+import { threadViews } from './thread.js?v=3356bf9ade11';
 import { announcer, backSteps, pageHold } from './layers.js?v=0c31afa6e647';
-import { DELETE_FAILED, navigation } from './menu.js?v=435f96db82d8';
+import { DELETE_FAILED, navigation } from './menu.js?v=67f793ac1320';
 import { asksElsewhere, byAge, mergeRows, placeUnsent, printed, watchChanges } from './sync.js?v=937fe877e192';
 import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=a2c23c4922a9';
 
 export { DRAFT_KEY, FOLLOWUP_KEY, FROM_CHAT_KEY, MAX_QUOTE_CHARS, STARTED_KEY, markFromChat, takeFollowUp } from './handoff.js?v=3566f8853dde';
 export { icon } from './common.js?v=4c3843422647';
-export { quoteOf } from './quote.js?v=ea760dc2be11';
+export { quoteOf } from './quote.js?v=5c3b82780e2b';
 
 export const AVATAR_SRC = '/app/assets/rais-avatar.png?v=5aefdc30220a';
 /** The details form, a page of its own, and the start parameter that asks for it. */
@@ -94,8 +94,8 @@ function rowFrom(value) {
   const row = { id: value.id, role: value.role, at: value.at, markdown: value.markdown };
   if (typeof value.pageId === 'string' && PAGE_ID.test(value.pageId)) row.pageId = value.pageId;
   if (Array.isArray(value.sources)) {
-    const sources = value.sources.filter((source) => source !== null && typeof source === 'object' && typeof source.url === 'string' && webAddress(source.url) !== null);
-    if (sources.length > 0) row.sources = sources.map((source) => ({ title: typeof source.title === 'string' ? source.title : '', url: source.url }));
+    const sources = value.sources.filter(isSource);
+    if (sources.length > 0) row.sources = sources.map((source) => ({ title: source.title, url: source.url, ...(source.ours === true ? { ours: true } : {}) }));
     // The marks count the sources as they came.
     if (sources.length > 0 && sources.length === value.sources.length && Array.isArray(value.marks)) row.marks = value.marks;
   }
@@ -1372,8 +1372,8 @@ function userBubble(row, state) {
   return el('div', { class: classes.join(' '), 'data-id': String(row.id), 'data-action': 'select', tabindex: '0' }, ...children);
 }
 
-/** What the line under an answer lists: its stored sources by the label the server made, then the web sources taken from its text that are not among them, each address once. */
-function shownSources(row, taken) {
+/** What the line under an answer lists: its stored sources, then the web sources taken from its text that are not among them, each address once. */
+function lineSources(row, taken) {
   const stored = row.sources ?? [];
   const shown = new Set(stored.map((source) => new URL(source.url).href));
   const all = [...stored];
@@ -1395,7 +1395,7 @@ function answerBubble(row, state, withRow, options) {
   const children = blocks.map((node) => (node.tag === 'div' && node.attrs?.class === 'tbl' ? { ...node, attrs: { ...node.attrs, role: 'region', 'aria-label': 'Table, scrolls sideways' } } : node));
   // Nothing in a thread leads into another one.
   if (row.pageId !== undefined && options?.thread !== true) children.push(el('a', { class: 'open', href: `/a/${row.pageId}` }, 'Open full answer', icon('chevron', 16, '2.25')));
-  const line = sourceRow(shownSources(row, taken));
+  const line = sourceRow(lineSources(row, taken));
   if (line !== null) children.push(line);
   // A closed summary has no actions, so it is neither selected nor given an empty toolbar.
   const selectable = !withRow && row.closed !== true;

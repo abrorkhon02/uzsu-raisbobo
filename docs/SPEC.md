@@ -482,17 +482,20 @@ Answers and Sources, option A). Code: `src/format/`.
   where the text shown holds no link, decided for each place: a Telegram message may
   carry the link while the app, whose stored text has none, lists the result. An address
   in code is no link. A Notion
-  page is named by its title, a web result by its host first (`yr.no: Cologne weather`),
-  since a page chooses its own title. A bare host in the text opens the address the
+  page is named by its title, a web result in Telegram by its host first (`yr.no: Cologne weather`),
+  since a page chooses its own title; the Mini App shows the host on a line of its own. A bare host in the text opens the address the
   answer names, then the one it cites, then the only one on that site; with several it
   opens the site's front page.
 - Marks (`src/format/citations.ts`): code gives each knowledge page of a turn a short id,
   `cite` (`s1`, `s2`), beside its result, and the model writes `[[s1]]` behind a sentence that
   rests on it (`MARKS_RULE`). A valid mark makes its page a source, also when the marker leaves
   it out. A web result gets its place from the citations of the API, never from a mark of the
-  model. Every mark is taken off before anything reads the answer, one with an unknown id or a
-  malformed one without leaving a place, so stored text, history, Telegram and posts hold none.
-  They are also taken out of every text in a tool's input before the call runs. Places are UTF-16 offsets beside the
+  model. Every mark is taken off before anything reads the answer, so stored text, history, Telegram
+  and posts hold none. A mark is any `[[...]]` on one line that holds an `s<number>`, whatever else is
+  in it; the ids in it that this turn gave become numbers. Single or round brackets around nothing
+  but ids this turn gave (`[s1, s2]`, `(s1)`) go too, without a number. In code, and in every text of a tool's
+  input, which is read before the call runs, double brackets go only with an id of this turn; single
+  ones in code stay. Any other bracket is the text's own. Places are UTF-16 offsets beside the
   text and move with it through the link rule and the details marker; one that cannot be
   carried over for certain, or that would stand inside a word, a link or code, is dropped, and
   its source stays. At most 40 marks of an answer are read.
@@ -505,8 +508,9 @@ Answers and Sources, option A). Code: `src/format/`.
 - Sources in the Mini App (`site/chat/assets/sources.js`): a chat bubble, the answers of a
   thread and the answer page draw them alike. Under the answer stands one line: "N sources",
   or for a single source its title, which is the link itself. The list has one row per source,
-  with its title and below it the site, "UzSU page" for Notion, left out where the title
-  already says it. Where the text has numbers, each row carries its number. Under 560 px the
+  with its title and below it the site, left out where the title already says it. "UzSU page"
+  stands there only for a source the server marks `ours`, one with the id of one of our Notion pages;
+  a link from the text and a web result, also one on Notion, show their host. Where the text has numbers, each row carries its number. Under 560 px the
   list is a sheet that holds the focus and Tab, from 560 px a popover. Escape, Telegram's Back,
   the close button of the sheet and a tap beside close it, a tap on a bubble only closes it, and
   the focus returns to what opened it.

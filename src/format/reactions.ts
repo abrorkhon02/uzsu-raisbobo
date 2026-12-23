@@ -1,4 +1,4 @@
-import { isClosingFence, isOpeningFence } from './html';
+import { hasOpenFence, isClosingFence, isOpeningFence } from './html';
 
 /** The emojis a reaction may be, for the person and for Rais; the first six are the quick row. */
 export const REACTIONS = ['👍', '❤️', '😂', '🎉', '🤔', '🙏', '🔥', '👏', '😍', '😮', '😢', '👎', '👀', '💯', '✅', '🤝'] as const;
@@ -24,6 +24,13 @@ function takeLeading(text: string): { rest: string; emoji?: string } {
   const after = text.slice(all.length);
   const kept = open !== undefined && close === undefined && /^[^\r\n]/.test(after) ? open : '';
   return { rest: kept + after, emoji };
+}
+
+/** A text without the marker lines it ends with, unless they stand in a code block. */
+export function beforeReaction(text: string): string {
+  const body = text.trimEnd();
+  const line = body.lastIndexOf('\n') + 1;
+  return MARKER_LINE.test(body.slice(line).trim()) && !hasOpenFence(body.slice(0, line)) ? beforeReaction(body.slice(0, line)) : text;
 }
 
 /**

@@ -24,9 +24,9 @@ const register: AccessRegister = {
 
 const EXTRA = ['p4', 'p5', 'p6', 'p7', 'p8', 'p9'];
 const pages = ['rooms', 'fees', 'keys', ...EXTRA].map((name) => knowledgePage({ id: `page-${name}`, title: `About ${name}`, text: `All on ${name}.`, publicUrl: `https://uzsu.notion.site/${name}` }));
-const ROOMS = { title: 'About rooms', url: 'https://uzsu.notion.site/rooms' };
-const FEES = { title: 'About fees', url: 'https://uzsu.notion.site/fees' };
-const KEYS = { title: 'About keys', url: 'https://uzsu.notion.site/keys' };
+const ROOMS = { title: 'About rooms', url: 'https://uzsu.notion.site/rooms', ours: true };
+const FEES = { title: 'About fees', url: 'https://uzsu.notion.site/fees', ours: true };
+const KEYS = { title: 'About keys', url: 'https://uzsu.notion.site/keys', ours: true };
 
 let server: WebServer | null = null;
 let index: KnowledgeIndex;
@@ -63,7 +63,8 @@ interface Shown {
   role?: string;
   markdown: string;
   pageId?: string;
-  sources?: { title: string; url: string }[];
+  sources?: { title: string; url: string; ours?: boolean }[];
+  reaction?: string;
   marks?: { at: number; n: number }[];
 }
 
@@ -178,9 +179,40 @@ describe('numbers in an answer', () => {
 
     expect(cited(await live(h, port, TG.member.id))).toEqual({
       markdown: 'Today: Berlin is cold. Cologne is mild.',
-      sources: [{ title: 'yr.no: Weather', url: berlin }, { title: 'yr.no: Weather', url: cologne }],
+      sources: [{ title: 'Weather', url: berlin }, { title: 'Weather', url: cologne }],
       marks: [{ at: 21, n: 1 }, { at: 38, n: 2 }],
     });
+  });
+
+  it('come with a Notion page of someone else that is not marked as ours', async () => {
+    const { h, port } = await start();
+    const foreign = 'https://other.notion.site/Fees-0123456789abcdef0123456789abcdef';
+    h.model.script(readAll, message([...searched(foreign), block('Book a room [[s1]]. '), block('It is free', foreign), block(`.\n---sources: page-rooms, ${foreign}---`)], 'end_turn'));
+
+    // An exec, since no member sees a Notion page that is not published to members.
+    expect(cited(await live(h, port, TG.amina.id))).toEqual({
+      markdown: 'Book a room. It is free.',
+      sources: [{ title: 'About rooms', url: expect.any(String) as string, ours: true }, { title: 'Weather', url: foreign }],
+      marks: [{ at: 11, n: 1 }, { at: 23, n: 2 }],
+    });
+  });
+
+  it('stand in an answer that opens with a copied time and a reaction', async () => {
+    const { h, port } = await start();
+    h.model.script(text('Hello.'), readAll, text(`[2026-11-08 13:00] ---react:👍---\nBook a room [[s1]]. It is free [[s2]].${ALL}`));
+    await live(h, port, TG.member.id);
+
+    expect(cited(await live(h, port, TG.member.id, 'client-0002'))).toEqual({ markdown: 'Book a room. It is free.', sources: [ROOMS, FEES, KEYS], marks: [{ at: 11, n: 1 }, { at: 23, n: 2 }] });
+    const { rows } = JSON.parse((await post(port, 'history', { initData: signed(h, TG.member.id) })).body) as { rows: Shown[] };
+    expect(rows.filter((row) => row.role === 'user').at(-1)!.reaction).toBe('👍');
+  });
+
+  it('are taken from the text of a tool, whose own brackets stay', async () => {
+    const { h } = await start();
+    h.model.script(tools({ name: 'create_issue', input: { team: 'OPS', title: 'Rooms [s1] and [s2] are closed' } }), text(''));
+    await h.send(privateText(TG.amina, 'create a task that rooms [s1] and [s2] are closed'));
+
+    expect(h.tg.cardsIn(TG.amina.id)[0]!.text).toBe('Create issue in Operations\n\nRooms [s1] and [s2] are closed');
   });
 
   it('are left out under a single source, and without any source', async () => {
@@ -341,7 +373,7 @@ describe('numbers of stored answers', () => {
       senderId: null,
       senderName: 'RaisBobo',
       text: 'An old answer.',
-      answer: { replyTo: 4, askerId: TG.member.id, tier: 'member', rank: 'member', card: false, sources: [{ ...ROOMS, pageId: 'page-rooms' }, { ...FEES, pageId: 'page-fees' }] },
+      answer: { replyTo: 4, askerId: TG.member.id, tier: 'member', rank: 'member', card: false, sources: [{ title: 'About rooms', url: ROOMS.url, pageId: 'page-rooms' }, { title: 'About fees', url: FEES.url, pageId: 'page-fees' }] },
     });
 
     expect(cited(await reloaded(h, port, TG.member.id))).toEqual({ markdown: 'An old answer.', sources: [ROOMS, FEES], marks: undefined });

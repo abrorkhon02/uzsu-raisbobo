@@ -153,7 +153,7 @@ describe('web sources in a chat bubble', () => {
 
 // The line under an answer, the sheet and the popover it opens and the numbers of the text, used as a person does.
 
-const GUIDE = { title: 'Travel guide', url: 'https://uzsu.notion.site/travel' };
+const GUIDE = { title: 'Travel guide', url: 'https://uzsu.notion.site/travel', ours: true };
 const HALL = { title: 'Hall plan', url: 'https://example.org/hall' };
 const BUDGET = { title: 'Budget', url: 'https://www.studentsunion.uz/budget' };
 const EIGHT = Array.from({ length: 8 }, (_, k) => ({ title: `Source ${k + 1} title`, url: `https://example.org/${k + 1}` }));
@@ -173,7 +173,7 @@ interface Stored {
   at: string;
   markdown: string;
   pageId?: string;
-  sources?: Array<{ title: string; url: string }>;
+  sources?: Array<{ title: string; url: string; ours?: boolean }>;
   marks?: Array<{ at: number; n: number }>;
 }
 const answer = (id: number, markdown: string, extra: Partial<Stored> = {}): Stored => ({ id, role: 'rais', at: AT, markdown, ...extra });
@@ -292,6 +292,25 @@ describe('the line under an answer', () => {
       ['Hall plan', 'example.org', null, 'asks https://example.org/hall'],
       ['Example.org', null, null, 'asks https://www.example.org/x'],
     ]);
+  });
+
+  it('names a Notion page by its site where the server does not call it ours, in the list and alone', async () => {
+    const foreign = { title: 'UzSU fees', url: 'https://other.notion.site/fees' };
+    const page = await chat([answer(2, TEXT, { sources: [GUIDE, foreign] }), answer(3, TEXT, { sources: [foreign] }), answer(4, `Pay first ([Fees](${foreign.url})).`)]);
+
+    await press(page, lineOf(bubble(page)));
+
+    expect(rows(page)).toEqual([
+      ['Travel guide', 'UzSU page', null, GUIDE.url],
+      ['UzSU fees', 'other.notion.site', null, foreign.url],
+    ]);
+    expect([3, 4].map((id) => lineOf(bubble(page, id)).textContent)).toEqual(['UzSU feesother.notion.site', 'Feesother.notion.site']);
+  });
+
+  it('shows the site of a web result once', async () => {
+    const page = await chat([answer(2, TEXT, { sources: [{ title: 'Cologne weather', url: 'https://www.yr.no/cologne' }] })]);
+
+    expect(lineOf(bubble(page)).textContent).toBe('Cologne weatheryr.no');
   });
 
   it('puts the number on each row only where the text has numbers', async () => {

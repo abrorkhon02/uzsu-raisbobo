@@ -3,8 +3,8 @@
 // from the answer's own line on the page, so a list that was drawn again stays right.
 
 import { el, icon } from './common.js?v=4c3843422647';
-import { linkOf, openLink, webAddress } from './links.js?v=52288b8c5115';
-import { link, mount, numberOf, sourcesOf } from './markdown.js?v=aba878d04be6';
+import { linkOf, openLink } from './links.js?v=52288b8c5115';
+import { isSource, link, mount, numberOf, sourcesOf } from './markdown.js?v=4e40e26764e8';
 
 const POPOVER_FROM = '(min-width: 560px)';
 /** Room between a popover and the window's edges, and between it and what opened it. */
@@ -19,15 +19,16 @@ const POPOVER_OUT_MS = 120;
 /** A scroll this soon after a wheel, a finger or a key that scrolls is the person's own. */
 const OWN_MS = 200;
 const SCROLL_KEYS = new Set(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' ']);
-const NOTION = ['notion.so', 'notion.com', 'notion.site'];
 /** What holds one answer and its line: a chat bubble, the answer of a thread, the answer page. */
 const ANSWER = '.ai, .ans, #app';
 
-/** Where a source leads, as its second line says it. */
-function siteOf(address) {
-  const host = new URL(address).hostname;
-  if (NOTION.some((domain) => host === domain || host.endsWith(`.${domain}`))) return { kind: 'file', site: 'UzSU page' };
-  return { kind: 'globe', site: host.replace(/^www\./, '') };
+/** Where a source leads, as its second line says it. Only the server knows which pages are ours (`ours`): a Notion address may be anyone's. */
+const siteOf = ({ url, ours }) => (ours === true ? { kind: 'file', site: 'UzSU page' } : { kind: 'globe', site: new URL(url).hostname.replace(/^www\./, '') });
+
+/** A link to a source, which holds what `listed` reads back from the page. */
+function sourceLink(source, className, children, attrs = {}) {
+  const anchor = link(source.url, children);
+  return { ...anchor, attrs: { ...anchor.attrs, class: source.ours === true ? `${className} ours` : className, ...attrs } };
 }
 
 const tile = (kind) => el('span', { class: 'src-tile', 'aria-hidden': 'true' }, icon(kind, 18));
@@ -38,18 +39,18 @@ const under = (title, site) => (title.toLowerCase().replace(/^www\./, '') === si
 const words = (title, site) => el('span', { class: 'src-text' }, el('span', { class: 'src-title' }, title), ...under(title, site).map((line) => el('span', { class: 'src-site' }, line)));
 
 /**
- * The line under an answer for its sources, `{ title, url }` in number order; null without one. One source is a link with
+ * The line under an answer for its sources, `{ title, url, ours }` in number order; null without one. One source is a link with
  * its title. More are a button that opens the list, which the links behind it hold.
  */
 export function sourceRow(sources) {
   if (!Array.isArray(sources)) return null;
-  const shown = sources.filter((source) => typeof source?.url === 'string' && typeof source.title === 'string' && webAddress(source.url) !== null);
+  const shown = sources.filter(isSource);
   if (shown.length === 0) return null;
   if (shown.length === 1) {
-    const [{ title, url }] = shown;
-    const { kind, site } = siteOf(url);
-    const anchor = link(url, [tile(kind), words(title || site, site), icon('out', 16)]);
-    return el('div', { class: 'src one' }, { ...anchor, attrs: { ...anchor.attrs, class: 'src-line solo', 'aria-label': ['Source', title || site, ...under(title || site, site)].join(', ') } });
+    const [source] = shown;
+    const { kind, site } = siteOf(source);
+    const title = source.title || site;
+    return el('div', { class: 'src one' }, sourceLink(source, 'src-line solo', [tile(kind), words(title, site), icon('out', 16)], { 'aria-label': ['Source', title, ...under(title, site)].join(', ') }));
   }
   return el(
     'div',
@@ -57,11 +58,11 @@ export function sourceRow(sources) {
     el(
       'button',
       { class: 'src-line', type: 'button', 'data-action': 'sources', 'aria-haspopup': 'dialog', 'aria-expanded': 'false' },
-      el('span', { class: 'src-stack', 'aria-hidden': 'true' }, ...shown.slice(0, 3).map((source) => tile(siteOf(source.url).kind))),
+      el('span', { class: 'src-stack', 'aria-hidden': 'true' }, ...shown.slice(0, 3).map((source) => tile(siteOf(source).kind))),
       el('span', { class: 'src-count' }, `${shown.length} sources`),
       icon('chevron', 16),
     ),
-    el('span', { class: 'src-list' }, ...shown.map((source) => link(source.url, [source.title]))),
+    el('span', { class: 'src-list' }, ...shown.map((source) => sourceLink(source, 'src-item', [source.title]))),
   );
 }
 
@@ -70,20 +71,22 @@ function listed(answer) {
   return [...(answer.querySelector('.src')?.querySelectorAll('a') ?? [])].map((anchor) => {
     const url = anchor.getAttribute('href') ?? anchor.getAttribute('data-url');
     const title = (anchor.querySelector('.src-title') ?? anchor).textContent;
-    return { url, title: title || siteOf(url).site };
+    const ours = anchor.classList.contains('ours');
+    return { url, ours, title: title || siteOf({ url, ours }).site };
   });
 }
 
 /** One row of the list, a link to the source. `number` is drawn on its tile; null where the text has no numbers. */
-function rowOf({ title, url }, number) {
-  const { kind, site } = siteOf(url);
-  const anchor = link(url, [
+function rowOf(source, number) {
+  const { title } = source;
+  const { kind, site } = siteOf(source);
+  const children = [
     el('span', { class: 'src-mark' }, tile(kind), ...(number === null ? [] : [el('span', { class: 'src-num', 'aria-hidden': 'true' }, String(number))])),
     words(title, site),
     icon('out', 16),
-  ]);
+  ];
   const name = [...(number === null ? [] : [`Source ${number}`]), title, ...under(title, site)].join(', ');
-  return el('li', null, { ...anchor, attrs: { ...anchor.attrs, class: 'src-row', 'aria-label': name } });
+  return el('li', null, sourceLink(source, 'src-row', children, { 'aria-label': name }));
 }
 
 /**

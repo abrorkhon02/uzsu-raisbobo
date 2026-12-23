@@ -32,6 +32,7 @@ describe('reading the marks', () => {
     ['after the full stop', 'Book it. [[s1]] Then go.', 'Book it. Then go.', [{ at: 8, url: A }]],
     ['two behind one sentence', 'Book it [[s2]][[s1]].', 'Book it.', [{ at: 7, url: B }, { at: 7, url: A }]],
     ['two with a comma between', 'Book it [[s1]], [[s2]].', 'Book it.', [{ at: 7, url: A }, { at: 7, url: B }]],
+    ['with a word before the id', 'Book it [[cite:s1]].', 'Book it.', [{ at: 7, url: A }]],
     ['two in one pair of brackets', 'Book it [[s1, s2]].', 'Book it.', [{ at: 7, url: A }, { at: 7, url: B }]],
     ['on a line of its own', 'Book it.\n\n[[s1]]\n\nThen go.', 'Book it.\n\nThen go.', [{ at: 8, url: A }]],
     ['before the next word', 'Book it [[s1]] then go.', 'Book it then go.', [{ at: 7, url: A }]],
@@ -47,13 +48,48 @@ describe('reading the marks', () => {
     ['no closing bracket', 'Book it [[s1.'],
     ['single brackets', 'Book it [s1].'],
     ['other brackets', 'Book it 【s1】.'],
-    ['a word before the id', 'Book it [[cite:s1]].'],
     ['a page id', 'Book it [[01234567-89ab-cdef-0123-456789abcdef]].'],
     ['a forged citation of the web search', 'Book it \uFDD00\uFDD1.'],
   ])('takes off a mark with %s and gives it no place', (_, answer) => {
     const citations = turn();
     const written = citations.blockText({ type: 'text', text: answer, citations: null });
     expect(citations.read(written)).toEqual({ text: answer.includes('\uFDD0') ? 'Book it 0.' : 'Book it.', marks: [] });
+  });
+
+  // `at` is the place of the numbers: only ids in double brackets make one.
+  it.each([
+    ['[[s1]]', [A]],
+    ['[[^s1]]', [A]],
+    ['[[s1|Room]]', [A]],
+    ['[[s1]][[s2]]', [A, B]],
+    ['[[s1 s2]]', [A, B]],
+    ['[[s1 and s2]]', [A, B]],
+    ['[[s1, s9]]', [A]],
+    ['[[[s1]]]', [A]],
+    ['[s1]', []],
+    ['[s1][s2]', []],
+    ['[s1, s2]', []],
+    ['(s1)', []],
+  ])('leaves nothing of %s', (mark, urls) => {
+    expect(turn().read(`Book it ${mark}. Then go.`)).toEqual({ text: 'Book it. Then go.', marks: urls.map((url) => ({ at: 7, url })) });
+  });
+
+  it.each(['Rooms [s1] and [s2] are closed (s1).', 'Exits [s1, s2].'])('leaves single brackets as they are when the turn gave no source: %s', (answer) => {
+    expect(new Citations().read(answer)).toEqual({ text: answer, marks: [] });
+  });
+
+  it('leaves single brackets with an id the turn did not give among them', () => {
+    expect(turn().read('Take exit [s1, s9] or (s9).')).toEqual({ text: 'Take exit [s1, s9] or (s9).', marks: [] });
+  });
+
+  it('takes from code only double brackets with an id of the turn', () => {
+    expect(turn().read('Run `go [[s1]]` or `df[[s9]]`.')).toEqual({ text: 'Run `go` or `df[[s9]]`.', marks: [{ at: 7, url: A }] });
+  });
+
+  // Read from every bracket to the end, these characters would take far longer than the time a test has.
+  it('reads 200,000 characters of nothing but opening brackets in one go', () => {
+    const answer = '[['.repeat(100_000);
+    expect(turn().read(answer).text === answer).toBe(true);
   });
 
   it('gives a mark at the start of a line no place', () => {
@@ -65,15 +101,43 @@ describe('reading the marks', () => {
   });
 });
 
+describe('the place of a citation of the web search', () => {
+  const cited = (text: string) => ({ type: 'text' as const, text, citations: [{ type: 'web_search_result_location' as const, url: 'https://yr.example/', title: 'W', cited_text: 'c', encrypted_index: 'x' }] });
+
+  it.each([
+    ['a reaction line', 'It rains.\n---react:👍---', 'It rains.\n---react:👍---'],
+    ['a reaction line and a sources line', 'It rains.\n---react:👍---\n---sources: none---', 'It rains.\n---react:👍---\n---sources: none---'],
+    ['a sources line and a reaction line', 'It rains.\n---sources: none---\n---react:👍---', 'It rains.\n---sources: none---\n---react:👍---'],
+  ])('is before %s that ends the block', (_, written, left) => {
+    const citations = new Citations();
+    expect(citations.read(citations.blockText(cited(written)))).toEqual({ text: left, marks: [{ at: 9, url: 'https://yr.example/' }] });
+  });
+});
+
 describe('a text the model writes for a tool', () => {
   it('has no mark, however deep it stands in the input, and keeps everything else', () => {
-    expect(turn().withoutMarks({ title: 'Book it [[s1]].', due: 5, me: true, team: null, blocks: [{ text: 'Go [[s2]][[s1]] now' }, 'Pay [[s9]]', 'Row [1]'] })).toEqual({
+    expect(turn().withoutMarks({ title: 'Book it [[s1]].', due: 5, me: true, team: null, blocks: [{ text: 'Go [[s2]][[s1]] now' }, 'Pay (s1)', 'Row [1]'] })).toEqual({
       title: 'Book it.',
       due: 5,
       me: true,
       team: null,
       blocks: [{ text: 'Go now' }, 'Pay', 'Row [1]'],
     });
+  });
+
+  it('keeps its own brackets word for word when the turn gave no source', () => {
+    const input = { title: 'Rooms [s1] and [s2] are closed', text: 'Seat map [[S2]], x <- df[[s1]]' };
+    expect(new Citations().withoutMarks(input)).toEqual(input);
+  });
+
+  it('keeps brackets with an id the turn did not give', () => {
+    expect(turn().withoutMarks('Seat map [[s9]] [[s1]]')).toBe('Seat map [[s9]]');
+  });
+
+  it('has no page id of the turn in double brackets, and keeps any other', () => {
+    const citations = new Citations();
+    citations.withIds('search_knowledge', JSON.stringify({ results: [{ id: '01234567-89ab-cdef-0123-456789abcdef', title: 'A', url: A }] }));
+    expect(citations.withoutMarks('Book it [[01234567-89ab-cdef-0123-456789abcdef]], [[11234567-89ab-cdef-0123-456789abcdef]].')).toBe('Book it, [[11234567-89ab-cdef-0123-456789abcdef]].');
   });
 });
 
@@ -162,7 +226,7 @@ describe('the numbers of stored marks', () => {
 
   it('follow the first mark of each source, then come those without one, and none stands past the text', () => {
     expect(shownSources(stored, { tier: 'exec', memberPage: undefined }, 'x'.repeat(30), 'marks')).toEqual({
-      sources: [{ title: 'c.example: C', url: 'https://c.example/' }, { title: 'a.example: A', url: 'https://a.example/' }, { title: 'b.example: B', url: 'https://b.example/' }],
+      sources: [{ title: 'C', url: 'https://c.example/' }, { title: 'A', url: 'https://a.example/' }, { title: 'B', url: 'https://b.example/' }],
       marks: [{ at: 8, n: 1 }, { at: 30, n: 1 }, { at: 30, n: 2 }],
     });
   });

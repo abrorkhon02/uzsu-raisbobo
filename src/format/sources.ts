@@ -1,5 +1,5 @@
 import type { StoredSource } from '../store/types';
-import { MAX_APP_SOURCES, MAX_SOURCES, sourceLabel, type AnswerSource, type AnswerTier } from './answer';
+import { MAX_APP_SOURCES, MAX_SOURCES, sourceTitle, type AnswerSource, type AnswerTier } from './answer';
 import { holdsLink, linkAllowed, type LinkPolicy } from './links';
 import { notionPageOnWeb } from '../notion/link';
 import { truncate } from '../text';
@@ -204,8 +204,8 @@ export const listedSources = <S extends StoredSource>(sources: readonly S[], rea
 
 /** What a page of the Mini App gets of an answer's sources; empty without any. */
 export interface ShownSources {
-  /** In the order of their numbers, the first is 1; `title` is the finished label. */
-  sources?: { title: string; url: string }[];
+  /** In the order of their numbers, the first is 1. `ours` marks one of our Notion pages; the page names any other by the site of its address. */
+  sources?: { title: string; url: string; ours?: true }[];
   /** The numbers in the text: `n` stands at the UTF-16 offset `at`. None under a single source. */
   marks?: { at: number; n: number }[];
 }
@@ -221,7 +221,7 @@ export function shownSources(sources: readonly StoredSource[], reader: SourceRea
   const listed = cited.sort((a, b) => first(a) - first(b)).slice(0, MAX_APP_SOURCES);
   if (listed.length === 0) return {};
   const marks = listed.length < 2 ? [] : listed.flatMap(({ at }, index) => at.map((place) => ({ at: place, n: index + 1 }))).sort((a, b) => a.at - b.at || a.n - b.n);
-  return { sources: listed.map(({ source }) => ({ title: sourceLabel(source), url: source.url })), ...(marks.length === 0 ? {} : { marks }) };
+  return { sources: listed.map(({ source }) => ({ title: sourceTitle(source), url: source.url, ...(source.pageId === undefined ? {} : { ours: true as const }) })), ...(marks.length === 0 ? {} : { marks }) };
 }
 
 /** Stored offsets as read back; a list that holds anything else is no list. */

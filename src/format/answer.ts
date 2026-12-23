@@ -246,11 +246,18 @@ export interface SourceButton {
  * How a source is named wherever sources are listed: a Notion page by its title, with the DE/UK prefix when present, and
  * anything else by its host first, since a web page chooses its own title and could call itself one of ours.
  */
-export function sourceLabel({ title, url, pageId, workspace }: AnswerSource): string {
-  const name = title.replace(/[\p{Cc}\p{Cf}]/gu, ' ').replace(/\s+/g, ' ').trim();
-  const host = new URL(url).hostname.replace(/^www\./, '');
-  if (pageId === undefined) return name === '' ? host : `${host}: ${name}`;
-  return `${workspace === undefined ? '' : `${workspace} · `}${name || host}`;
+export function sourceLabel(source: AnswerSource): string {
+  const title = sourceTitle(source);
+  const host = siteOf(source);
+  return source.pageId !== undefined || title === host ? title : `${host}: ${title}`;
+}
+
+const siteOf = ({ url }: AnswerSource): string => new URL(url).hostname.replace(/^www\./, '');
+
+/** The title of a source alone, for a place that shows its site beside it; the site where it has none. */
+export function sourceTitle(source: AnswerSource): string {
+  const name = source.title.replace(/[\p{Cc}\p{Cf}]/gu, ' ').replace(/\s+/g, ' ').trim();
+  return `${source.pageId === undefined || source.workspace === undefined ? '' : `${source.workspace} · `}${name || siteOf(source)}`;
 }
 
 /**
