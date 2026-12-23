@@ -51,6 +51,35 @@ describe('four or more cards of a turn', () => {
     expect(page.calls()).toEqual([{ cards: ['OPS-1', 'OPS-2', 'OPS-4'] }]);
   });
 
+  it('leave out of the count and of Do all a card with a change typed in its field', async () => {
+    const page = await open(world(four()));
+    await page.press('One by one');
+    await page.type(page.shown().querySelector('input')!, 'Make it Friday');
+
+    await page.press('Do all');
+    const drawn = [rows(page), foot(page)];
+    await page.press('Do 3');
+
+    expect(drawn).toEqual([[['Create OPS-1', 'queued'], ['Create OPS-2', 'waiting'], ['Create OPS-3', 'waiting'], ['Create OPS-4', 'waiting']], ['Do 3', 'One by one']]);
+    expect(page.calls()).toEqual([{ cards: ['OPS-2', 'OPS-3', 'OPS-4'] }]);
+  });
+
+  it('keep the way to the cards when every one not left out has a change typed', async () => {
+    const page = await open(world(four()));
+    await page.press('One by one');
+    for (const next of [true, true, true, false]) {
+      await page.type(page.shown().querySelector('input')!, 'Make it Friday');
+      if (next) await page.press('Next request');
+      await settled();
+    }
+
+    await page.press('Do all');
+    const all = [foot(page), page.button('Do all', page.kard()).disabled];
+    await page.press('Leave out: Create OPS-2');
+
+    expect([all, foot(page)]).toEqual([[['Do all', 'One by one'], true], ['Do all', 'One by one']]);
+  });
+
   it('skip everything once every row is left out', async () => {
     const { page } = await listOf();
     for (const name of ['OPS-1', 'OPS-2', 'OPS-3', 'OPS-4']) await page.press(`Leave out: Create ${name}`);

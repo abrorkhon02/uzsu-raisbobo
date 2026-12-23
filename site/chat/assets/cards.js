@@ -1,7 +1,7 @@
 // The requests that wait for the person's own yes: what the page keeps of the cards a check or a read brings, what it
 // pressed itself, and the card that shows them, one at a time or, from four on, as one list. The first part is pure;
 // `cardsView` builds and patches the nodes, every word of them set as text.
-import { kit, rehome } from './draw.js?v=0fc7ec1994e9';
+import { kit, rehome } from './draw.js?v=ab017129197c';
 
 /** From this many requests of one turn on, they can also be done together from a list. */
 const LIST_FROM = 4;
@@ -65,8 +65,11 @@ const same = (one, two) => JSON.stringify(one) === JSON.stringify(two);
 const without = (item, ...keys) => Object.fromEntries(Object.entries(item).filter(([key]) => !keys.includes(key)));
 /** Whether what the page shows of a card is not its end yet: it can be pressed, is at work, or its press brought no answer. */
 const unsettled = (item) => OPEN.has(item.state) || (item.state === 'failed' && item.again === true) || item.lost === true;
-/** A card that can still be pressed: it waits, or it was never started. */
-export const pressable = (item) => item.pending === undefined && (item.state === 'waiting' || (item.state === 'failed' && item.again === true));
+/**
+ * A card Do it may run: it waits, or it was never started, and no change of it is on its way, which would run the old
+ * version. The one rule for a single card, a list and the keyboard.
+ */
+export const pressable = (item) => item.changing !== true && item.pending === undefined && (item.state === 'waiting' || (item.state === 'failed' && item.again === true));
 
 /**
  * The decks after a read of the cards. A deck holds the cards of one turn and keeps the answered ones for this visit.
@@ -120,6 +123,10 @@ export function nextDecks(decks, listed, rows) {
   return same(next, decks) ? decks : next;
 }
 
+/** The decks with `changing` on exactly the cards of the set `ids`; `decks` itself when that is so already. */
+export const underChange = (decks, ids) =>
+  changeCards(decks, decks.flatMap((deck) => deck.items.filter((item) => (item.changing === true) !== ids.has(item.id)).map((item) => item.id)), (item) => (ids.has(item.id) ? { ...item, changing: true } : without(item, 'changing')));
+
 /** The decks with each card of `ids` changed by `change`; `decks` itself when none of them is there. */
 export function changeCards(decks, ids, change) {
   const wanted = new Set(ids);
@@ -144,7 +151,7 @@ export function answeredCards(decks, ids, results, lost = false) {
   });
 }
 
-/** Every held result counts as read: the person has sent the next message. */
+/** Every held result counts as read: the person has sent the next message. One that goes by itself reads nothing. */
 export const seenCards = (decks) =>
   changeCards(
     decks,
@@ -210,7 +217,7 @@ const markOf = (state) => {
 /**
  * The nodes of one conversation's decks. A deck keeps one element for the visit, so that the card shown, a typed change
  * and what was opened stay through every redraw of the list. The presses go out through `act`: press(ids, how),
- * leave(id), seen(id), change(id, text) and askAgain(id). What the cards change by themselves goes through `moved`, by
+ * leave(id), seen(id), change(id, text), typing(id, has), giveBack(text) and askAgain(id). What the cards change by themselves goes through `moved`, by
  * which the list makes room, or `inPlace`, by which it also stays under the finger.
  */
 export function cardsView({ doc, reduced, say, inPlace, moved, act }) {
@@ -243,8 +250,10 @@ export function cardsView({ doc, reduced, say, inPlace, moved, act }) {
   const listed = (deck) => deck.items.filter((item) => item.doAll);
   const own = (deck) => deck.items.filter((item) => !item.doAll);
   const batch = (deck) => deck.items.length >= LIST_FROM && listed(deck).length > 0;
-  const openRows = (deck) => listed(deck).filter((item) => item.state === 'waiting' && item.pending === undefined);
-  const retryRows = (deck) => listed(deck).filter((item) => item.state === 'failed' && item.again === true && item.pending === undefined);
+  /** The rows not decided yet, also those a change is on its way for. */
+  const undecided = (deck) => listed(deck).filter((item) => item.state === 'waiting' && item.pending === undefined);
+  const openRows = (deck) => undecided(deck).filter(pressable);
+  const retryRows = (deck) => listed(deck).filter((item) => item.state === 'failed' && pressable(item));
   const slideItems = (record) => (record.shown === 'own' ? own(record.deck) : record.deck.items);
   /** The card shown first in a carousel: the first one still to be answered, else the first one that did not go through. */
   const firstAt = (items) => {
@@ -319,17 +328,17 @@ export function cardsView({ doc, reduced, say, inPlace, moved, act }) {
       const input = entry.box.querySelector('input');
       if (input !== null) {
         input.value = record.drafts.get(item.id) ?? '';
-        sync(record, entry, input);
       }
       if (changed) fade(entry.box.firstElementChild, 200);
     });
+    record.slides.forEach((entry, at) => sync(entry, items[at]));
     record.pos.textContent = `${record.at + 1} of ${items.length}`;
     const back = record.shown === 'own' && record.at === 0;
     record.prev.setAttribute('aria-label', back ? 'Back to the list' : 'Previous request');
     record.prev.disabled = record.at === 0 && !back;
     record.next.disabled = record.at === items.length - 1;
     place(record);
-    const swaps = record.shown === 'cards' && batch(record.deck) && openRows(record.deck).length > 0;
+    const swaps = record.shown === 'cards' && batch(record.deck) && undecided(record.deck).length > 0;
     if (swaps && record.swap.parentElement === null) record.card.appendChild(record.swap);
     else if (!swaps && record.swap.parentElement !== null) record.swap.remove();
     record.vps.classList.toggle('swapped', swaps);
@@ -345,12 +354,12 @@ export function cardsView({ doc, reduced, say, inPlace, moved, act }) {
     else record.card.removeAttribute('aria-roledescription');
     record.card.setAttribute('aria-label', record.deck.items.length > 1 ? 'Requests waiting for you' : 'Request waiting for you');
   };
-  /** With a change typed and not sent, Do it would run the old version. */
-  const sync = (record, entry, input) => {
-    const has = input.value.trim() !== '';
-    entry.box.querySelector('.snd').hidden = !has;
+  /** What a card's field and its change allow, set on the nodes that are there: the field may be in use. */
+  const sync = (entry, item) => {
+    const send = entry.box.querySelector('.snd');
+    if (send !== null) send.hidden = entry.box.querySelector('input').value.trim() === '';
     const yes = entry.box.querySelector('.yes');
-    if (yes !== null && !input.disabled) yes.disabled = has;
+    if (yes !== null) yes.disabled = !pressable(item);
   };
 
   const go = (record, to, focus) => {
@@ -371,7 +380,7 @@ export function cardsView({ doc, reduced, say, inPlace, moved, act }) {
 
   const rowMark = (item, current) => {
     if (current) return star();
-    if (item.pending !== undefined && item.state === 'waiting') return svg('waiting', '14', '2');
+    if (item.state === 'waiting' && !pressable(item)) return svg('waiting', '14', '2');
     if (item.state === 'running') return star();
     if (item.state === 'waiting') return svg(kindIcon(item.kind), '17', '1.8');
     return svg(markOf(item.state), '16', UNTOUCHED.has(item.state) ? '2' : '2.4');
@@ -390,6 +399,7 @@ export function cardsView({ doc, reduced, say, inPlace, moved, act }) {
     const rows = listed(deck);
     const current = running ? (rows.find((item) => item.pending !== undefined && item.state === 'running') ?? rows.find((item) => item.pending !== undefined && item.state === 'waiting')) : undefined;
     const open = openRows(deck).length;
+    const undone = undecided(deck).length;
     const failed = retryRows(deck).length;
     const left = rows.some((item) => item.state === 'left');
     const ownOpen = own(deck).filter(holds).length;
@@ -397,8 +407,8 @@ export function cardsView({ doc, reduced, say, inPlace, moved, act }) {
       const told = TOLD.has(item.state) && item.pending === undefined;
       const toggles = !running && item.pending === undefined && (item.state === 'waiting' || item.state === 'left');
       const full = record.full.has(item.id) || (told && record.why.has(item.id));
-      const state = item.pending !== undefined && item !== current && item.state === 'waiting' ? 'queued' : item === current ? 'running' : item.state;
-      const text = button('rtx', `t-${item.id}`, { 'data-id': item.id, 'aria-expanded': String(told ? record.why.has(item.id) : full), ...(told ? { 'data-why': 'yes' } : {}) }, words('span', { class: 'rt' }, item.title), words('span', { class: 'rs' }, item.lines.join(' · ')), ...(item.state === 'waiting' && item.pending === undefined ? [] : [words('span', { class: 'vh' }, `, ${state === 'queued' ? 'waiting' : WORDS[state]}`)]));
+      const state = item !== current && item.state === 'waiting' && !pressable(item) ? 'queued' : item === current ? 'running' : item.state;
+      const text = button('rtx', `t-${item.id}`, { 'data-id': item.id, 'aria-expanded': String(told ? record.why.has(item.id) : full), ...(told ? { 'data-why': 'yes' } : {}) }, words('span', { class: 'rt' }, item.title), words('span', { class: 'rs' }, item.lines.join(' · ')), ...(item.state === 'waiting' && pressable(item) ? [] : [words('span', { class: 'vh' }, `, ${state === 'queued' ? 'waiting' : WORDS[state]}`)]));
       const end = toggles
         ? button('rdrop', `x-${item.id}`, { 'data-id': item.id, 'aria-label': `${item.state === 'left' ? 'Bring back' : 'Leave out'}: ${item.title}` }, item.state === 'left' ? svg('undo', '18', '2') : svg('x', '15', '2'))
         : make('span', { class: 'rend' }, ...(told ? [chev()] : []));
@@ -410,10 +420,10 @@ export function cardsView({ doc, reduced, say, inPlace, moved, act }) {
     const one = () => off(button('no one', 'one', {}, doc.createTextNode('One by one')), running);
     const skipping = rows.some((item) => item.pending === 'skip');
     const press = (cls, key, name, text, disabled) => off(button(cls, key, record.run?.by === name || (name === 'do' && skipping) ? { 'aria-busy': 'true' } : {}, doc.createTextNode(text)), disabled || running || skipping);
-    const skipAll = !running && open === 0 && left;
-    const doIt = () => press('yes do', 'do', 'do', skipAll ? 'Skip all' : `Do ${running ? record.run.label : open}`, open === 0 && !skipAll);
+    const skipAll = !running && undone === 0 && left;
+    const doIt = () => press('yes do', 'do', 'do', skipAll ? 'Skip all' : `Do ${running ? record.run.label : open || 'all'}`, open === 0 && !skipAll);
     const retry = () => press('yes retry', 'retry', 'retry', 'Try again', false);
-    const buttons = running ? record.run.buttons : failed > 0 && open > 0 ? 'both' : failed > 0 ? 'again' : open > 0 || left ? 'pick' : 'none';
+    const buttons = running ? record.run.buttons : failed > 0 && undone > 0 ? 'both' : failed > 0 ? 'again' : undone > 0 || left ? 'pick' : 'none';
     const foot = {
       both: () => [make('div', { class: 'btns' }, doIt(), retry()), one()],
       again: () => [make('div', { class: 'btns' }, retry(), one())],
@@ -560,7 +570,7 @@ export function cardsView({ doc, reduced, say, inPlace, moved, act }) {
           else if (!own(record.deck).some(holds)) for (const row of listed(record.deck).filter(holds)) act.seen(row.id);
         }
       }
-    } else if (record.shown === 'list' && openRows(record.deck).length === 0 && retryRows(record.deck).length === 0 && !listed(record.deck).some(holds) && own(record.deck).some(holds)) {
+    } else if (record.shown === 'list' && undecided(record.deck).length === 0 && retryRows(record.deck).length === 0 && !listed(record.deck).some(holds) && own(record.deck).some(holds)) {
       show(record, 'own');
     }
     moved(() => draw(record));
@@ -617,6 +627,17 @@ export function cardsView({ doc, reduced, say, inPlace, moved, act }) {
     act.press(ids, 'cards');
   };
 
+  /** Cancels cards. What stands typed in their fields goes to the composer, as the fields go with the cards. */
+  const skip = (record, ids) => {
+    act.press(ids, 'skip');
+    const typed = ids.map((id) => (record.drafts.get(id) ?? '').trim()).filter((words) => words !== '');
+    for (const id of ids) {
+      record.drafts.delete(id);
+      act.typing(id, false);
+    }
+    if (typed.length > 0) act.giveBack(typed.join('\n'));
+  };
+
   const click = (record, event) => {
     if (record.swiped) {
       record.swiped = false;
@@ -645,7 +666,7 @@ export function cardsView({ doc, reduced, say, inPlace, moved, act }) {
       if (openRows(record.deck).length > 0) runList(record, openRows(record.deck), 'do');
       else {
         const left = listed(record.deck).filter((entry) => entry.state === 'left').map((entry) => entry.id);
-        act.press(left, 'skip');
+        skip(record, left);
       }
     } else if (has('retry')) runList(record, retryRows(record.deck), 'retry');
     else if (has('rdrop')) act.leave(id);
@@ -657,7 +678,7 @@ export function cardsView({ doc, reduced, say, inPlace, moved, act }) {
       if (had && target.disabled) (has('next') ? record.prev : record.next).focus();
     } else if (has('bring')) act.leave(item.id);
     else if (has('yes') || has('again1')) act.press([item.id], 'own');
-    else if (has('no')) act.press([item.id], 'skip');
+    else if (has('no')) skip(record, [item.id]);
   };
   /** A cut name opens in place; a row that ended some other way opens its reason, and counts as seen once shut again. */
   const open = (record, target) => {
@@ -677,9 +698,10 @@ export function cardsView({ doc, reduced, say, inPlace, moved, act }) {
   const typed = (record, event) => {
     const input = event.target.closest('.field input');
     if (input === null) return;
-    const items = slideItems(record);
-    record.drafts.set(items[record.at].id, input.value);
-    sync(record, record.slides[record.at], input);
+    const { id } = slideItems(record)[record.at];
+    record.drafts.set(id, input.value);
+    act.typing(id, input.value.trim() !== '');
+    sync(record.slides[record.at], slideItems(record)[record.at]);
   };
   /** A change in the person's own words goes to Rais. The request it brings back still needs its own yes. */
   const submit = (record, event) => {
@@ -690,7 +712,8 @@ export function cardsView({ doc, reduced, say, inPlace, moved, act }) {
     if (value === '' || !act.change(item.id, value)) return;
     record.drafts.delete(item.id);
     input.value = '';
-    sync(record, record.slides[record.at], input);
+    act.typing(item.id, false);
+    sync(record.slides[record.at], slideItems(record)[record.at]);
   };
   const arrow = (record, event) => {
     if ((record.shown !== 'cards' && record.shown !== 'own') || (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') || event.target.tagName === 'INPUT' || slideItems(record).length < 2) return;

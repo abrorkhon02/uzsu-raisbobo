@@ -230,6 +230,7 @@ describe('chat screen: history', () => {
       'holdSend',
       'jumpTo',
       'keep',
+      'keepTyped',
       'leaveCard',
       'load',
       'loadOlder',
@@ -268,6 +269,7 @@ describe('chat screen: history', () => {
       'toggleMenu',
       'toggleMoreReactions',
       'togglePicker',
+      'typeOnCard',
       'unsent',
       'voiceNote',
     ]);

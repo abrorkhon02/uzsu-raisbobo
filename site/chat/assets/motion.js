@@ -245,21 +245,27 @@ export function listMotion({ msgs, stage, field, reduced, shown = () => {} }) {
    */
   const follow = (nodes, wait) => {
     const calm = reduced();
-    for (const [node, { run }] of waiting) if (node.parentNode === null || progressOf(run, 0) > 0) waiting.delete(node);
-    const ready = Math.max(wait, ...[...waiting.values()].map((held) => held.ready - (held.run.currentTime ?? 0)));
+    for (const node of waiting.keys()) if (node.parentNode === null) waiting.delete(node);
+    // One whose fade has begun is still on its way, and is not shown a second time.
+    const unseen = [...waiting].filter(([, { run }]) => progressOf(run, 0) === 0);
+    const ready = Math.max(wait, ...unseen.map(([, held]) => held.ready - (held.run.currentTime ?? 0)));
     const rank = (node) => FOLLOW_ORDER.findIndex((kind) => node.matches(kind));
-    const due = [...new Set([...waiting.keys(), ...nodes])].sort((one, other) => rank(one) - rank(other));
+    const due = [...new Set([...unseen.map(([node]) => node), ...nodes])].sort((one, other) => rank(one) - rank(other));
     due.forEach((node, at) => {
-      waiting.get(node)?.run.cancel();
+      const last = waiting.get(node)?.run;
       // `translate`, so that a move of the row, which is a transform, goes on under it.
       const [from, to] = calm ? [{}, {}] : [{ translate: `0 ${FOLLOW_Y}px` }, { translate: '0 0' }];
       const run = node.animate([{ opacity: 0, visibility: 'hidden', ...from }, { opacity: 1, visibility: 'visible', ...to }], { duration: calm ? CALM_MS : FOLLOW_MS, delay: ready + (calm ? 0 : at * FOLLOW_STEP_MS), easing: calm ? 'linear' : CURVE, fill: 'backwards' });
       waiting.set(node, { run, ready });
-      run.onfinish = () => {
-        if (waiting.get(node)?.run !== run) return;
+      last?.cancel();
+      // One that is cancelled or has left the page is waited for no longer either.
+      const over = () => {
+        if (waiting.has(node) && waiting.get(node).run !== run) return;
         waiting.delete(node);
         if (!coming()) shown();
       };
+      run.onfinish = over;
+      run.oncancel = over;
     });
   };
 
@@ -336,13 +342,14 @@ export function listMotion({ msgs, stage, field, reduced, shown = () => {} }) {
     const comers = back.length === 0 ? [] : [...after].filter(([row, now]) => seen(now) && !held.has(row) && (back.some(([other]) => other === row) || now.node.matches('.ts, .acts, .rxs, .tline, .tr')));
     let answer = null;
     const arrived = [...after].find(([row]) => !before.has(row) && row.matches('.ai.enter, .ai.rev'))?.[1];
-    // A card that another row passes does not travel across it: it goes at once and comes in at its new place.
+    // A card that another row passes does not travel across it: it goes at once and comes in at its new place. One that
+    // holds the focus would lose it that way, so it moves like any row.
     const orders = [[...before.keys()].filter((row) => after.has(row)), [...after.keys()].filter((row) => before.has(row))];
     const passed = (card) => {
       const [was, now] = orders.map((rows) => new Set(rows.slice(0, rows.indexOf(card))));
       return was.size !== now.size || [...was].some((row) => !now.has(row));
     };
-    const cards = [...after.keys()].filter((row) => row.matches('.deckrow') && (before.has(row) ? passed(row) : !held.has(row))).reverse();
+    const cards = [...after.keys()].filter((row) => row.matches('.deckrow') && (before.has(row) ? passed(row) && !row.contains(row.ownerDocument.activeElement) : !held.has(row))).reverse();
     const brings = arrived !== undefined || cards.length > 0;
     for (const [row, now] of after) {
       const was = before.get(row);

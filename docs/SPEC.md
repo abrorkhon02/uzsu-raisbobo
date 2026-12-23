@@ -1399,6 +1399,7 @@ tokens.
 | The answer is on the page, with its cards; a card alone (`notice: "card_in_chat"`) is an answer too | is sent once, also when another conversation is open. The page reads the cards right after the answer and waits for that one check; a card that still runs its action does not hold the message |
 | The answer failed, was refused, asks for the details form, is empty with no card or is only the fixed line (`unanswered: true`) | stays as "Not sent" and is not sent by itself |
 | A change is typed into a card's own field while Rais answers | takes it as a new line and goes as a reply to that card. Where the two cannot be one message the words stay in the card's field. With nothing under way the change is sent at once, past a held message |
+| It holds a change of a card | keeps that card from Do it, as below, until it is removed or answered |
 | Try again on the question it waited for, or on the error card of its failed answer, is answered | is sent as if it had waited; an answer to any other question does not send it |
 | The arrow beside the empty field, once nothing runs | is sent |
 | Another message is sent before it goes | takes it as a new line. The new one stays in the field when both hold a quote, when they name different answer pages, when files would join a follow-up to an answer page, past 4000 characters, or when either is a recording |
@@ -1414,6 +1415,8 @@ tokens.
 | The page is reloaded | its words are a draft in its conversation, never sent by the page. Files and recordings do not outlast the page |
 
 - `/api/chat/send` returns `unanswered: true` with every kind of question when the turn ended with a fixed line in place of an answer, also on a replay. The line of a chat summary that was refused or failed is one; the line that a chat has no messages in the days asked for, or the question which chat is meant, is not. It is left out when the turn had changed something or posted a card before it failed.
+- A card takes no Do it while a change of it is on its way, since the press would run the old version: while words stand in its field, its reply bar is in the composer, it is in the waiting message, it is being answered or it stands as not sent, and after the answer until the cards are read again. This holds for a single card, for the list and for the keyboard. In a list the row shows the clock and is not counted in "Do N", which reads "Do all" and takes no press when no row is left to do. Once the change is taken back the card can be pressed again.
+- Skip stays possible all that time. Words typed in the field of a skipped card go to the composer, and a change already sent or waiting goes on.
 - The words are kept in `sessionStorage` under `rais.waiting`, each with the ids of its conversation; a quote of an answer that a thread follows is kept by its place only.
 - The daily limit counts the message when it is sent. A second try of its send uses the same client id.
 

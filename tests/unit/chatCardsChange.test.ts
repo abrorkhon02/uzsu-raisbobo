@@ -45,6 +45,68 @@ describe('changing a card in own words', () => {
     expect(field(page).value).toBe('Make it for Friday');
   });
 
+  it('leaves the field and its focus alone as Do it goes', async () => {
+    const page = await open(world(cardsNamed('OPS-1')));
+    const used = field(page);
+    used.focus();
+
+    await page.type(used, 'M');
+
+    expect([page.button('Do it').disabled, field(page) === used, page.doc.activeElement === used]).toEqual([true, true, true]);
+  });
+
+  it('takes a typed change of a skipped card into the message field', async () => {
+    const page = await open(world(cardsNamed('OPS-1')));
+    await page.type(page.byId('text'), 'What is left?');
+    await page.type(field(page), 'Make it for Friday');
+
+    await page.tap('Skip');
+
+    expect([page.calls(), page.byId('text').value]).toEqual([[{ skip: ['OPS-1'] }], 'Make it for Friday\nWhat is left?']);
+  });
+
+  it('takes no Do it while the change is answered, until the cards are read after that', async () => {
+    const server = world(cardsNamed('OPS-1'));
+    const page = await open(server);
+    await page.type(field(page), 'Make it for Friday');
+    await send(page);
+    const doIt = () => page.button('Do it').disabled;
+    const under = [doIt(), page.button('Skip').disabled];
+
+    server.rows.main = [...server.rows.main!, row(5, 'user', 'Make it for Friday'), row(6, 'rais', 'Which Friday?')];
+    server.changed();
+    await server.sends[0]!.finish(ok({ question: { id: 5, at: '2026-03-10T10:00:01.000Z' }, answer: { id: 6, at: '2026-03-10T10:00:02.000Z', markdown: 'Which Friday?' } }));
+    await checked();
+
+    expect([under, doIt()]).toEqual([[true, false], false]);
+  });
+
+  it('takes no Do it between the answer to a change and the cards it brings', async () => {
+    const server = world(cardsNamed('OPS-1'));
+    const page = await open(server);
+    await page.type(field(page), 'Make it for Friday');
+    await send(page);
+    server.check = { status: 503, body: { state: 'busy' } };
+
+    await server.sends[0]!.finish(ok({ question: { id: 5, at: '2026-03-10T10:00:01.000Z' }, answer: { id: 6, at: '2026-03-10T10:00:02.000Z', markdown: 'Here.' } }));
+    await page.tap('Do it');
+
+    expect([page.button('Do it').disabled, page.calls()]).toEqual([true, []]);
+  });
+
+  it('takes no Do it while the change stands as not sent, and takes it again once that is removed', async () => {
+    const server = world(cardsNamed('OPS-1'));
+    const page = await open(server);
+    await page.type(field(page), 'Make it for Friday');
+    await send(page);
+    await server.sends[0]!.finish({ status: 503, body: { state: 'busy' } });
+    const unsent = page.button('Do it').disabled;
+
+    await page.click(page.find('[data-action="unsent-remove"]', page.msgs));
+
+    expect([unsent, page.button('Do it').disabled]).toEqual([true, false]);
+  });
+
   it('puts the card that comes back into the place of the one it replaces', async () => {
     const server = world(cardsNamed('OPS-1', 'OPS-2'));
     const page = await open(server);

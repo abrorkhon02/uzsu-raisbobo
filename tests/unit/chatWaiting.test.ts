@@ -554,6 +554,17 @@ describe('a waiting message in a chat that goes away', () => {
     expect([field(page).value, row(page), storage.get('rais.waiting')]).toEqual(['Second', null, undefined]);
   });
 
+  it('returns there without the change to a card that had joined it', async () => {
+    const storage = await leftWaiting(true);
+    const [left] = JSON.parse(storage.get('rais.waiting')!) as object[];
+    const change = { messageId: 90, label: 'Replying to Rais', quote: '', card: 'OPS-1', said: 'Make it Friday', revises: true };
+    storage.set('rais.waiting', JSON.stringify([{ ...left, text: 'Second\nMake it Friday', reply: change }]));
+
+    const page = await server([]).open({ storage });
+
+    expect(field(page).value).toBe('Second');
+  });
+
   it('returns there after a reload that comes back to its chat, when the server no longer opens it', async () => {
     const storage = await leftWaiting(false);
     const history = (body: Record<string, unknown>) => (body.conversation === undefined ? ok({ rows: HISTORY, mark: 'm', answering: false }) : { status: 403, body: { state: 'not_available' } });

@@ -41,7 +41,9 @@ interface Move {
   frames: Array<Record<string, unknown>>;
   timing: { duration: number; delay?: number };
   running: boolean;
-  run: { onfinish: (() => void) | null };
+  /** How far it is: 0 while it waits for its start, 0.5 in the middle. */
+  at: number;
+  run: { onfinish: (() => void) | null; oncancel: (() => void) | null };
 }
 /** Every animation a script has started since the page opened. */
 let moves: Move[] = [];
@@ -75,8 +77,12 @@ function addLayout(): void {
     return { top, left: 0, right: 0, bottom: top + heightOf(row), width: 0, height: heightOf(row) };
   };
   const animate = function (this: FakeElement, frames: Move['frames'], timing: Move['timing']) {
-    const run = { effect: { getComputedTiming: () => ({ progress: 0 }) }, onfinish: null, finished: Promise.resolve(), cancel: () => void (move.running = false) };
-    const move: Move = { node: this, frames, timing, running: true, run };
+    const run = { effect: { getComputedTiming: () => ({ progress: move.at }) }, onfinish: null, oncancel: null, finished: Promise.resolve(), cancel: () => {
+      if (!move.running) return;
+      move.running = false;
+      run.oncancel?.();
+    } } as Move['run'] & { cancel(): void };
+    const move: Move = { node: this, frames, timing, running: true, at: 0, run };
     moves.push(move);
     return run;
   };
@@ -133,6 +139,10 @@ const arrive = (): void => {
     if (move.running) move.run.onfinish?.();
     move.running = false;
   }
+};
+const arriveOne = (move: Move): void => {
+  move.running = false;
+  move.run.onfinish?.();
 };
 /** The question was not taken; a 500 would show the card of an answer that broke instead. */
 const DOWN: Reply = { status: 503, body: null };
@@ -1156,6 +1166,28 @@ describe('what comes in after an answer', () => {
     expect(fades().filter(([kind]) => kind === 'deckrow')).toEqual([['deckrow', 180, 200]]);
   });
 
+  it('keeps a card out of sight and reach until its turn', async () => {
+    const { page, reply } = await asking();
+
+    await reply();
+    await news();
+
+    const [card] = moves.filter(({ node }) => node === cardRow(page));
+    expect([card!.frames.map(({ visibility }) => visibility), (card!.timing as { fill?: string }).fill]).toEqual([['hidden', 'visible'], 'backwards']);
+  });
+
+  it('moves a card that holds the focus like any row when the question passes it', async () => {
+    const { page, reply } = await asking({ early: [...FOUR, card22] });
+    const field = cardRow(page).querySelector('input')!;
+    field.focus();
+
+    await reply();
+
+    expect(fades().filter(([kind]) => kind === 'deckrow')).toEqual([]);
+    expect(slides().filter(({ node }) => node === cardRow(page)).length).toBe(1);
+    expect(page.doc.activeElement).toBe(field);
+  });
+
   it('takes the line of the work away at once where a card stands under reduced motion', async () => {
     const { page, reply } = await asking({ reduced: true, early: [...FOUR, q(20, 'Three?'), card22] });
 
@@ -1390,6 +1422,41 @@ describe('a message that waits while Rais answers', () => {
     await flush();
 
     expect([before, sent]).toEqual([[1, ['Three?']], ['Three?', 'By date']]);
+  });
+
+  /** The card of the answer in the middle of its fade, with everything else in its place and a message waiting for it. */
+  async function halfway() {
+    const chat = await asking();
+    await send(chat.page, 'By date');
+    Object.assign(chat.server, { rows: carded('Yes.'), cards: [HALL] });
+    await chat.reply(0, answered(20, 'Yes.'));
+    await later(1500);
+    const fade = moves.find(({ node, frames }) => node.classList.contains('deckrow') && 'visibility' in frames[0]!)!;
+    moves.filter((other) => other !== fade && other.running).forEach(arriveOne);
+    fade.at = 0.5;
+    return { ...chat, fade };
+  }
+
+  it('goes when a card has come in that the list was drawn again around', async () => {
+    const { server, sent, fade } = await halfway();
+    server.rows = [q(1, 'One, changed?'), ...carded('Yes.').slice(1)];
+    await news();
+    const before = [[...sent], fade.running];
+
+    arriveOne(fade);
+    await flush();
+
+    expect([before, sent]).toEqual([[['Three?'], true], ['Three?', 'By date']]);
+  });
+
+  it('goes when the way in of the card is cancelled', async () => {
+    const { sent, fade } = await halfway();
+    const before = [...sent];
+
+    (fade.run as unknown as { cancel(): void }).cancel();
+    await flush();
+
+    expect([before, sent]).toEqual([['Three?'], ['Three?', 'By date']]);
   });
 
   it.each([

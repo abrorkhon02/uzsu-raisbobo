@@ -48,6 +48,38 @@ describe('a message that waits for an answer with cards', () => {
     expect([texts(page), waits(page), page.title()]).toEqual([['Book the hall', 'Make it 20:00'], null, 'Create HALL']);
   });
 
+  it('goes when the check of the cards fails', async () => {
+    const server = world([], turn([]));
+    const page = await open(server);
+    await ask(page, 'Book the hall');
+    await ask(page, 'Make it 20:00');
+    server.check = { status: 503, body: { state: 'busy' } };
+
+    await server.sends[0]!.finish(answer(11, 'This waits.'));
+    await shown();
+
+    expect([texts(page), waits(page)]).toEqual([['Book the hall', 'Make it 20:00'], null]);
+  });
+
+  it('leaves how a card ended to be read when it goes by itself, and takes it as read with the next message', async () => {
+    const server = world(cardsNamed('OPS-1'));
+    const page = await open(server);
+    await ask(page, 'What is left?');
+    await ask(page, 'And by when?');
+    server.end('OPS-1', 'expired');
+    await checked();
+    const closed = () => page.kard().classList.contains('closed');
+
+    await server.sends[0]!.finish(answer(11, 'The venue.'));
+    await shown();
+    const alone = [texts(page).length, closed()];
+    await server.sends[1]!.finish(answer(13, 'On Friday.'));
+    await shown();
+    await ask(page, 'Thanks');
+
+    expect([alone, texts(page).length, closed()]).toEqual([[2, false], 3, true]);
+  });
+
   it('goes while a card still runs its action', async () => {
     const server = world(cardsNamed('OPS-1'));
     server.confirm = () => new Promise(() => undefined);
@@ -118,6 +150,60 @@ describe('a change typed into a card', () => {
     expect(sent(page).map(({ text, reply }) => [text, reply])).toEqual([['What is left?', undefined], ['And by when?\nMake it Friday', { messageId: 3 }]]);
   });
 
+  it('has the card that comes back take the place of the one it changes, once it has waited', async () => {
+    const server = world(cardsNamed('OPS-1', 'OPS-2'));
+    const page = await open(server);
+    await ask(page, 'What is left?');
+    await change(page, 'Call it OPS-5');
+    await server.sends[0]!.finish(answer(11, 'The venue.'));
+    await shown();
+
+    server.cards.main = [card('OPS-2', 4), card('OPS-5', 15)];
+    server.rows.main = [...server.rows.main!, row(11, 'user', 'What is left?'), row(12, 'rais', 'The venue.'), row(13, 'user', 'Call it OPS-5'), row(14, 'rais', 'Here.'), cardRow(15)];
+    server.changed();
+    await server.sends[1]!.finish(answer(13, 'Here.'));
+    await checked();
+
+    expect(page.slides().map((slide) => slide.querySelector('h3')!.textContent)).toEqual(['Create OPS-5', 'Create OPS-2']);
+  });
+
+  it('keeps its reply to a card whose message the chat does not hold', async () => {
+    const server = world([card('OPS-1', 90)], turn([]));
+    const page = await open(server);
+    await ask(page, 'What is left?');
+    await change(page, 'Make it Friday');
+
+    await server.sends[0]!.finish(answer(11, 'The venue.'));
+    await shown();
+
+    expect(sent(page).map(({ text, reply }) => [text, reply])).toEqual([['What is left?', undefined], ['Make it Friday', { messageId: 90 }]]);
+  });
+
+  it('keeps Do it from its card while it waits, and gives it back once it is removed', async () => {
+    const page = await open(world(cardsNamed('OPS-1')));
+    await ask(page, 'What is left?');
+    await change(page, 'Make it Friday');
+    await page.tap('Do it');
+    const waiting = [page.button('Do it').disabled, page.button('Skip').disabled, page.calls()];
+
+    await page.click(page.find('[data-action="waiting-remove"]', page.byId('waiting')));
+    await page.tap('Do it');
+
+    expect([waiting, page.calls()]).toEqual([[true, false, []], [{ own: 'OPS-1' }]]);
+  });
+
+  it('keeps Do it from its card in the message field after the pencil, until its reply bar is closed', async () => {
+    const page = await open(world(cardsNamed('OPS-1')));
+    await ask(page, 'What is left?');
+    await change(page, 'Make it Friday');
+    await page.click(page.find('[data-action="waiting-edit"]', page.byId('waiting')));
+    const back = [field(page).value, page.button('Do it').disabled];
+
+    await page.click(page.find('[data-action="cancel-reply"]'));
+
+    expect([back, page.button('Do it').disabled]).toEqual([['Make it Friday', true], false]);
+  });
+
   it('is sent at once past a message that is held', async () => {
     const server = world(cardsNamed('OPS-1'));
     const page = await open(server);
@@ -163,6 +249,18 @@ describe('a chat with cards that is gone', () => {
     await ask(page, 'And dinner?');
     await change(page, 'Make it Friday');
     expect(waits(page)).toEqual(['Waiting', 'And dinner?\nMake it Friday']);
+
+    await lose();
+
+    expect(field(page).value).toBe('When is lunch?\nAnd dinner?');
+  });
+
+  it('hands over nothing of a change the pencil brought back', async () => {
+    const { page, lose } = await trip();
+    await ask(page, 'When is lunch?');
+    await ask(page, 'And dinner?');
+    await change(page, 'Make it Friday');
+    await page.click(page.find('[data-action="waiting-edit"]', page.byId('waiting')));
 
     await lose();
 

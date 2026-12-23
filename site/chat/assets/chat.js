@@ -5,24 +5,24 @@
 import { applyTheme, centered, el, icon } from './common.js?v=4c3843422647';
 import { linkOf, openLink } from './links.js?v=52288b8c5115';
 import { cardsOf, drawNumbered, isSource, mount as mountTree, parseInline, readBlocks, takeSources, textOf } from './markdown.js?v=1dfb22f56072';
-import { keepsVertical, sheetOff, sheetPull } from './sheet.js?v=28ee41643e7e';
-import { sourceLayers, sourceRow } from './sources.js?v=b3f9ea4d86dd';
+import { keepsVertical, sheetOff, sheetPull } from './sheet.js?v=e489801aa9ee';
+import { sourceLayers, sourceRow } from './sources.js?v=104f4d83e975';
 import { answerText, placeOf, quoteAt, quoteOf, quoting, replyBar, replying, selectionPop } from './quote.js?v=9cb5bb343a9f';
 import { DRAFT_KEY, MAX_MESSAGE_ID, MAX_QUOTE_CHARS, MAX_TEXT_CHARS, MIN_MESSAGE_ID, PAGE_ID, STARTED_KEY, sessionStore, takeFollowUp } from './handoff.js?v=3566f8853dde';
 import { bubbleFiles, fileRecord, goesAlong, HEIC, paintProgress, refusalLine, refusalOf, splitStored, uploadLine } from './files.js?v=54dca3ed000a';
 import { keyedList } from './list.js?v=eb5c6f10bdc3';
-import { appear, CALM_MS, CURVE, farewell, listMotion, rowSlot, wayOut } from './motion.js?v=8e977764874a';
-import { longTexts } from './fold.js?v=60bf8232621b';
+import { appear, CALM_MS, CURVE, farewell, listMotion, rowSlot, wayOut } from './motion.js?v=ac9ad2234f83';
+import { longTexts } from './fold.js?v=c347965eea4a';
 import { attachMenu, trayDrawing } from './attach.js?v=7c655e803d25';
-import { chatCalls, conversationStore } from './conversations.js?v=ce5171e599fd';
-import { threadViews } from './thread.js?v=61ca29b5e613';
+import { chatCalls, conversationStore } from './conversations.js?v=dee202bc0472';
+import { threadViews } from './thread.js?v=e27b2fad867f';
 import { announcer, backSteps, pageHold } from './layers.js?v=042c171b2880';
-import { DELETE_FAILED, navigation } from './menu.js?v=b26f19e88d82';
+import { DELETE_FAILED, navigation } from './menu.js?v=9544c0d209c5';
 import { asksElsewhere, byAge, mergeRows, placeUnsent, printed, watchChanges } from './sync.js?v=05c13ad01a39';
-import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=6e7b589292a9';
-import { answeredCards, cardsBusy, cardsView, changeCards, deckSpots, nextDecks, pressable, readCards, seenCards } from './cards.js?v=d0c0c2ee1c28';
-import { nextRun, planOf, QUIET_MS, showsRun, workView } from './work.js?v=5e1af298ccf3';
-import { joinWaiting, keepWaiting, keptWaiting, waitingRow } from './waiting.js?v=660d6848c1a9';
+import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=e9b96cde351c';
+import { answeredCards, cardsBusy, cardsView, changeCards, deckSpots, nextDecks, pressable, readCards, seenCards, underChange } from './cards.js?v=83d99f1f6fc5';
+import { nextRun, planOf, QUIET_MS, showsRun, workView } from './work.js?v=b078ccb91aab';
+import { joinWaiting, keepWaiting, keptWaiting, waitingRow } from './waiting.js?v=d443ebb606a5';
 
 export { DRAFT_KEY, FOLLOWUP_KEY, FROM_CHAT_KEY, MAX_QUOTE_CHARS, STARTED_KEY, markFromChat, takeFollowUp } from './handoff.js?v=3566f8853dde';
 export { icon } from './common.js?v=4c3843422647';
@@ -285,14 +285,29 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     visits += 1;
     mark = null;
   };
+  /** The cards with a change typed in their own field. */
+  const typing = new Set();
+  /** The cards whose change was answered, until a read of the cards says whether it brought a new one. */
+  const unread = new Set();
+  /** The card a question changes, undefined for any other. */
+  const changeOf = (sent) => revised(bars.get(sent?.reply));
+  const revised = (bar) => (bar?.revises === true ? bar.card : undefined);
+  /**
+   * The cards a change is on its way for: in the card's field, the reply bar, the waiting message, a question under way
+   * or one not sent. The one place that says so; `pressable` reads it off the card.
+   */
+  const changing = ({ reply, waiting, pending, failed }) => new Set([...typing, ...unread, revised(reply), revised(waiting?.bar), changeOf(pending), ...failed.map(changeOf)]);
   /** `told` is what the server said of the answer under way, undefined for a change of the page alone. */
   const set = (patch, anchor = 'keep', told) => {
     const { pending, failed, run: before } = state;
     const next = { ...state, ...patch, anchor };
     const run = nextRun(before, next, told, now().getTime());
-    let decks = told === undefined ? next.decks : nextDecks(next.decks, readCards(told), next.rows);
-    // The person has gone on: what a card had to say has been read.
-    if (next.pending !== null && pending === null) decks = seenCards(decks);
+    const listed = told === undefined ? null : readCards(told);
+    const asked = changeOf(pending);
+    if (asked !== undefined && next.pending === null && !changing(next).has(asked)) unread.add(asked);
+    // A check that ran beside the answer may have been asked before it.
+    if (listed !== null && told.answering !== true) unread.clear();
+    const decks = underChange(nextDecks(next.decks, listed, next.rows), changing(next));
     // News that changes neither the chat, the run nor a card is none.
     if (told !== undefined && run === before && decks === state.decks && Object.keys(patch).length === 0) return;
     const plan = before === null || run?.key === before.key || told?.steps === undefined ? null : planOf(before, next, told.steps);
@@ -554,6 +569,15 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     set({ waiting: { ...waiting, clientId: waiting.clientId ?? newId() } });
     return true;
   };
+  /** Notes whether words stand in the field of a card. */
+  const typeOnCard = (id, has) => {
+    if (typing.has(id) === has) return;
+    if (has) typing.add(id);
+    else typing.delete(id);
+    set({});
+  };
+  /** Words typed on a card that was skipped return to the composer. */
+  const keepTyped = (text) => (fits(text) ? set({ draft: { text } }) : addUnsent({ text, pageId: null }));
   /** The cards once a message under `bar` goes out: the one it changes gives its place to the new one. */
   const decksFor = (bar) => (bar?.revises === true ? changeCards(state.decks, [bar.card], (card) => ({ ...card, revising: true })) : state.decks);
   const askAboutCard = (id) => {
@@ -958,7 +982,8 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
       rows: [...state.rows, local],
       pending: { clientId, localId: local.id, text, ...spoken, ...(followUp === undefined ? {} : { pageId: followUp }), ...(reply === undefined ? {} : { reply }), ...waits },
       waiting,
-      decks: decksFor(bar),
+      // The person has gone on: what a card had to say has been read.
+      decks: seenCards(decksFor(bar)),
       tray: stay,
       sealing: false,
       draft: voice === undefined && !own ? null : state.draft,
@@ -986,9 +1011,9 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
 
   /**
    * Sends the message that waits, under the id it has had since it started to. What the reader holds in the composer or
-   * has open meanwhile stays as it is.
+   * has open meanwhile stays as it is. `alone` when it goes by itself: the person may not have read what a card said.
    */
-  const sendWaiting = async () => {
+  const sendWaiting = async ({ alone = false } = {}) => {
     const waited = state.waiting;
     if (waited === null || !canSend(state)) return;
     sending();
@@ -997,7 +1022,7 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     const pageId = waited.pageId ?? undefined;
     set({
       waiting: null,
-      decks: decksFor(waited.bar),
+      decks: alone ? decksFor(waited.bar) : seenCards(decksFor(waited.bar)),
       rows: [...state.rows, local],
       pending: { clientId, localId: local.id, text, waited, ...(voice === undefined ? {} : { voice }), ...(pageId === undefined ? {} : { pageId }), ...(reply === undefined ? {} : { reply }), ...(files.length > 0 ? { uploading: files.some((file) => file.status === 'up') } : {}) },
     }, waited.stage === 'due' ? 'keep' : 'end');
@@ -1008,7 +1033,7 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
   const goOn = () => {
     if (state.waiting?.stage !== 'due' || !canSend(state) || arriving()) return;
     if (gone()) set({ waiting: { ...state.waiting, stage: 'held' } });
-    else void sendWaiting();
+    else void sendWaiting({ alone: true });
   };
 
   /** Takes the waiting message back into the composer, ahead of what is typed there. It stays when both hold a quote or the text has no room. */
@@ -1146,7 +1171,7 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     const voice = rowOf(failed.localId)?.voice;
     const spoken = voice === undefined ? {} : { voice };
     const waiting = releasedBy(localId);
-    set({ failed: others, rows, waiting, tray: state.tray.filter((file) => !files.includes(file) && !(voice !== undefined && file.voice === true)), pending: { ...spoken, localId: failed.localId, clientId: failed.clientId, text: failed.text, ...(failed.pageId === undefined ? {} : { pageId: failed.pageId }), ...(reply === undefined ? {} : { reply }), ...waits }, menu: null, picker: null }, 'end');
+    set({ decks: seenCards(state.decks), failed: others, rows, waiting, tray: state.tray.filter((file) => !files.includes(file) && !(voice !== undefined && file.voice === true)), pending: { ...spoken, localId: failed.localId, clientId: failed.clientId, text: failed.text, ...(failed.pageId === undefined ? {} : { pageId: failed.pageId }), ...(reply === undefined ? {} : { reply }), ...waits }, menu: null, picker: null }, 'end');
     await dispatch(failed.clientId, failed.text, failed.pageId, reply, failed.localId);
   };
 
@@ -1382,6 +1407,8 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     leaveCard,
     seeCard,
     changeRequest,
+    typeOnCard,
+    keepTyped,
     askAboutCard,
     askAnswerAgain,
     /** A line above the composer that passes by itself. */
@@ -2659,6 +2686,8 @@ function boot() {
           leave: own.leaveCard,
           seen: own.seeCard,
           change: own.changeRequest,
+          typing: own.typeOnCard,
+          giveBack: own.keepTyped,
           askAgain: own.askAboutCard,
         },
       });
@@ -2816,16 +2845,17 @@ function boot() {
       syncSend();
     }
   };
-  /** The words of a chat that its field holds or is still to take; the field and the entry are empty then. */
+  /** The words of a chat that its field holds or is still to take, without those said to a card; the field and the entry are empty then. */
   const takeTyped = (item) => {
     const onScreen = item === entry;
-    const { draft = null, form = null } = item.chat?.state ?? {};
+    const { draft = null, form = null, reply = null } = item.chat?.state ?? {};
     // A chat that is not on screen has not put into its field what came back since.
     const back = [draft !== null && draft !== (onScreen ? restored : item.restored) ? draft.text : '', form !== null && form !== formAsked ? form.text : ''];
     const typed = onScreen ? text.value : item.draft;
     item.draft = '';
     if (onScreen) text.value = '';
-    return [...back, typed];
+    // What was said to a card means nothing in another chat, also once the pencil has brought it back.
+    return [...back, typed].map((words) => apart(words, reply?.said));
   };
   /**
    * A chat is gone without the reader's doing, closed here or deleted elsewhere: every word not sent in it goes to the
@@ -2838,7 +2868,7 @@ function boot() {
     const typed = takeTyped(item);
     const asks = item.chat?.takeUnsent() ?? [];
     const waits = asks.pop();
-    const parts = [...asks, asked?.text, waits, before?.text, ...typed].filter((words = '') => words.trim() !== '').map((words) => ({ text: words }));
+    const parts = [...asks, asked?.text, waits, apart(before?.text ?? '', before?.bar?.said), ...typed].filter((words = '') => words.trim() !== '').map((words) => ({ text: words }));
     const { main } = store;
     if (parts.length > 0) {
       const field = entry === main ? text : { value: main.draft };
@@ -3555,12 +3585,14 @@ function boot() {
     pins.clear();
     const closed = was === null ? null : closing();
     const read = was === null ? null : motion.reading(threads.covering());
+    // A card that is put elsewhere in the list keeps the focus it holds.
+    const inCard = document.activeElement?.closest?.('.deckrow') != null ? document.activeElement : null;
     list.sync(screen.msgs.nodes, listId);
     closed?.();
     if (spent !== null) toolbarOf(spent)?.classList.add('spent');
     threads.paint(state);
     paintWork(state);
-    actionsOf().paint(msgs, state.decks ?? []);
+    actionsOf().paint(msgs, state.decks ?? [], inCard);
     // An answer that just arrived may have put cards up: they are read at once.
     if (was?.pending != null && state.pending === null && state.failed.length <= was.failed.length) {
       if (!(Date.now() >= signedUntil)) cardsDue = {};
