@@ -1131,6 +1131,10 @@ function* markdownUnits(text: string, token: RegExp): Generator<MarkdownUnit> {
   }
 }
 
+/** The ranges of the written links, the bare addresses and the code (`code`) of a markdown text, in order. */
+export const markdownSpans = (text: string): { from: number; to: number; code: boolean }[] =>
+  [...markdownUnits(text, OPEN_MARKDOWN_TOKEN)].map(({ from, to, label, bare }) => ({ from, to, code: label === undefined && bare !== true }));
+
 /** The address a markdown target opens, or null when it is refused or, outside an answer, not https. */
 function webTarget(target: string, policy: LinkPolicy): URL | null {
   const open = policy.open === true ? openAddress(target.trim()) : null;

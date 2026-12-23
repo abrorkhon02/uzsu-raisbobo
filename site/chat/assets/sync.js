@@ -30,6 +30,10 @@ function refreshed(row, next, last) {
     if (next[key] === undefined) delete result[key];
     else result[key] = next[key];
   }
+  // Marks count in one text and one list of sources, and go when either is another.
+  const { marks } = result.markdown === next.markdown ? next : JSON.stringify(row.sources) === JSON.stringify(next.sources) ? row : {};
+  if (marks === undefined) delete result.marks;
+  else result.marks = marks;
   if (row.files === undefined && next.files !== undefined) result.files = next.files;
   if (row.voice === undefined && next.voice !== undefined) result.voice = next.voice;
   return result;

@@ -11,6 +11,7 @@ import { FILE_QUESTION, MAX_TURN_BYTES, type AttachedFile } from '../model/files
 import { CODE_WITHHELD_NOTICE, withholdAnswer } from '../code/agent';
 import { sendHtmlPart } from '../format/deliver';
 import { askerLinkSet, withBotUsername, type LinkPolicy, type TelegramTargets } from '../format/links';
+import { placedMarks } from '../format/citations';
 import { chosenSources, type MemberPage } from '../format/sources';
 import { splitHtml } from '../format/split';
 import { logError, type Logger } from '../logger';
@@ -954,7 +955,7 @@ function replySender(turn: Turn, tier: 'exec' | 'member'): (reply: Reply | null)
       ...(register ? { register } : {}),
     };
     if (turn.followed !== undefined) return sendSummaryAnswer(turn, turn.followed, reply.text, links);
-    const sources = chosenSources(reply.sources, links);
+    const sources = placedMarks(chosenSources(reply.sources, links), reply.text, links, tier);
     const { pages } = options;
     // A long answer becomes a page, except a code answer, which is screened and never stored.
     const kept = await keepAnswer(keepDeps(turn), {

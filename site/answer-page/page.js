@@ -3,9 +3,11 @@
 // createTextNode only: answer text is never handed to an HTML parser, so it cannot become markup.
 
 import { linkOf, openLink } from './links.js?v=52288b8c5115';
-import { cards, mount as mountTree, sourceRow } from './markdown.js?v=8bae4ea4b20c';
+import { cards, mount as mountTree } from './markdown.js?v=515c66728472';
 import { FOLLOWUP_KEY, followUpEntry, takeFromChat } from './handoff.js?v=3566f8853dde';
-import { answerText, placeOf, quoteAt, quoting, replyBar, replying, selectionPop } from './quote.js?v=7e59770dc57b';
+import { pageHold } from './layers.js?v=042c171b2880';
+import { sourceLayers, sourceRow } from './sources.js?v=57ae88d3b016';
+import { answerText, placeOf, quoteAt, quoting, replyBar, replying, selectionPop } from './quote.js?v=477f0e8a823d';
 
 export { FOLLOWUP_KEY, FROM_CHAT_KEY, followUpEntry, takeFromChat } from './handoff.js?v=3566f8853dde';
 
@@ -28,8 +30,8 @@ function svg(children, attrs = {}) {
 
 const CLOCK_ICON = () => svg([{ tag: 'circle', attrs: { cx: '12', cy: '12', r: '9' } }, { tag: 'polyline', attrs: { points: '12 7 12 12 15 14' } }], { width: '14', height: '14' });
 
-/** The Markdown as a tree: a lead section before the first card, then one card per h1, h2 or bold-only paragraph. */
-export const parse = (markdown) => cards(markdown, AVATAR_SRC);
+/** The Markdown as a tree: a lead section before the first card, then one card per h1, h2 or bold-only paragraph. `cited` holds the sources and marks of its numbers. */
+export const parse = (markdown, cited) => cards(markdown, AVATAR_SRC, cited);
 
 /** A date in the reader's locale and time zone; the time of day only when asked for. Empty for an invalid date. */
 export function formatDate(iso, locale, timeZone, withTime) {
@@ -67,7 +69,7 @@ export function answerTree(answer, locale, timeZone) {
   const tree = [
     { tag: 'h1', children: [answer.question] },
     { tag: 'p', attrs: { class: 'by' }, children: [{ tag: 'time', attrs: { datetime: answer.createdAt }, children: [formatDate(answer.createdAt, locale, timeZone, false)] }] },
-    ...parse(answer.markdown),
+    ...parse(answer.markdown, answer),
   ];
   const sources = sourceRow(answer.sources);
   if (sources !== null) tree.push(sources);
@@ -179,14 +181,19 @@ function boot() {
     storage = undefined;
   }
   const fromChat = takeFromChat(storage, id);
-  startTelegram(webApp, () =>
+  let holdPage = () => {};
+  const sources = sourceLayers({ host: document.body, webApp, changed: () => holdPage() });
+  // Telegram's Back closes the sources first, then leaves the page.
+  startTelegram(webApp, () => {
+    if (sources.isOpen()) return sources.close();
     backToChat({
       fromChat,
       hash: location.hash,
       back: () => globalThis.history.back(),
       replace: (url) => location.replace(url),
-    }),
-  );
+    });
+  });
+  holdPage = pageHold({ sheet: sources.stops, menu: () => null, behindBoth: [app, composer], behindSheet: [] });
   const skeleton = Array.from(app.childNodes, (child) => child.cloneNode(true));
 
   const autosize = () => {
@@ -298,6 +305,7 @@ function boot() {
     }
   };
   const follow = (event) => {
+    if (sources.press(event)) return;
     const address = linkOf(event);
     if (address === null) return;
     event.preventDefault();
@@ -314,9 +322,10 @@ function boot() {
     field?.focus();
   });
   document.addEventListener('keydown', (event) => {
-    if (event.key !== 'Escape' || event.isComposing || (!pop.isOpen() && quoted === null)) return;
+    if (event.key !== 'Escape' || event.isComposing || (!sources.isOpen() && !pop.isOpen() && quoted === null)) return;
     event.preventDefault();
-    if (pop.isOpen()) pop.take();
+    if (sources.isOpen()) sources.close();
+    else if (pop.isOpen()) pop.take();
     else quote(null);
   });
   app.addEventListener('click', follow);

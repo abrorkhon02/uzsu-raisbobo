@@ -6,7 +6,7 @@ import { CALLBACK_PATH, START_PATH } from '../calendar/config';
 import { SCOPE_EVENTS, SCOPE_MEET_SETTINGS } from '../calendar/google';
 import type { CalendarService, CallbackOutcome } from '../calendar/service';
 import type { Access } from '../access';
-import { shownSources, type MemberPage } from '../format/sources';
+import { shownSources, type MemberPage, type ShownSources } from '../format/sources';
 import { logError, type Logger } from '../logger';
 import { isPageId, pageEnd } from '../pages/answerPages';
 import { verifyInitData } from '../pages/initData';
@@ -243,17 +243,16 @@ async function pageChat({ store }: PagesDeps, userId: number, page: AnswerPage):
 }
 
 /**
- * The sources of an open page for this reader, judged now by the rule of the chat's source row. A summary lists none, a
+ * The sources of an open page and their numbers in its text for this reader, judged now by the rule of the chat's source row. A summary lists none, a
  * page posted to a group the same to every reader, those members may read, and a failed read costs the sources, never the page.
  */
-async function pageSources({ store, access, memberPage }: PagesDeps, userId: number, page: AnswerPage): Promise<{ sources?: { title: string; url: string }[] }> {
+async function pageSources({ store, access, memberPage }: PagesDeps, userId: number, page: AnswerPage): Promise<ShownSources> {
   if (page.kind === 'summary') return {};
   try {
     const stored = page.posted ? (page.sources ?? []) : await store.answerPageSources(page.chatId, page.id);
     if (stored.length === 0) return {};
     const exec = !page.posted && (await access.tier(userId, page.chatId < 0 ? { chatId: page.chatId } : {})).kind === 'exec';
-    const sources = shownSources(stored, { tier: exec ? 'exec' : 'member', memberPage, posted: page.posted }, page.markdown);
-    return sources.length === 0 ? {} : { sources };
+    return shownSources(stored, { tier: exec ? 'exec' : 'member', memberPage, posted: page.posted }, page.markdown, 'pageMarks');
   } catch {
     return {};
   }
@@ -496,6 +495,9 @@ const PAGE_ASSET_TYPES: Readonly<Record<string, string>> = {
   'handoff.js': 'text/javascript; charset=utf-8',
   'common.js': 'text/javascript; charset=utf-8',
   'quote.js': 'text/javascript; charset=utf-8',
+  'layers.js': 'text/javascript; charset=utf-8',
+  'sources.js': 'text/javascript; charset=utf-8',
+  'sources.css': 'text/css; charset=utf-8',
   'rais.png': 'image/png',
 };
 

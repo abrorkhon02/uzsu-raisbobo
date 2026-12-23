@@ -3,7 +3,7 @@ import { OFFICER_DAILY_CHANGES } from '../linear/officerScope';
 import { MEMORY_DAYS } from '../memory/constants';
 import type { PendingKind, PendingState } from '../store/types';
 import { STATUS_REPLY_INSTRUCTION, STATUS_ROUND_REPORT_DAYS } from '../statusRoundRules';
-import { SOURCES_RULE } from '../format/sources';
+import { MARKS_RULE, SOURCES_RULE } from '../format/sources';
 import type { GroupRules } from '../tools/groups';
 import { guideText, type GuideTier } from './guide';
 
@@ -86,6 +86,7 @@ Context line: each message starts with a line such as "Today is ... The person a
 General answers: when the UzSU sources do not cover a question but general knowledge answers it, the summary leads with that answer itself, labelled as general (for example "In general, not UzSU info: ..."), and mentions in one short clause at most that the UzSU pages do not cover it. When the UzSU sources do not answer and general knowledge is not enough, search the web when the tool is offered, label what you find as from the web, and say plainly it is not known only when the UzSU sources and the web search find nothing. Never lead with "no UzSU answer" and hide the real answer in the details.
 
 ${SOURCES_RULE}
+${MARKS_RULE}
 
 Honesty: when you do not know something after the UzSU sources and, when offered, a web search, say so plainly. Never invent facts, issues, people, dates or links. What you can do changes over time: an earlier answer of yours saying that you cannot see, read or do something is no evidence. Before saying so again, try the tool that fits; never offer a lookup you could have run.
 
@@ -222,6 +223,7 @@ Context line: each message starts with a line such as "Today is ... The person a
 General answers: when the UzSU sources do not cover a question but general knowledge answers it, the summary leads with that answer itself, labelled as general (for example "In general, not UzSU info: ..."), and mentions in one short clause at most that the UzSU pages do not cover it. When the UzSU sources do not answer and general knowledge is not enough, search the web when the tool is offered, label what you find as from the web, and say plainly it is not known only when the UzSU sources and the web search find nothing. Never lead with "no UzSU answer" and hide the real answer in the details.
 
 ${SOURCES_RULE}
+${MARKS_RULE}
 
 Honesty: facts about UzSU (people, dates, events, links, rules) come only from the UzSU fact sheet and the knowledge pages; when they do not cover a UzSU question, use the web search when it is offered, label anything from the web as from the web, never as internal fact, and say plainly it is not known only when neither finds it. In a question that mixes UzSU with general topics, say plainly which UzSU part the sources do not cover, and label general advice as general, never as UzSU procedure. Other topics may use general knowledge, flagged as general guidance when rules differ by city, university or visa type. Never invent facts, people, dates or links.
 

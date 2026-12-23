@@ -3,25 +3,26 @@
 // page through the shared Markdown module's mount (createElement and textContent), never through an HTML parser.
 
 import { applyTheme, centered, el, icon } from './common.js?v=4c3843422647';
-import { linkOf, openLink, webAddress } from './links.js?v=52288b8c5115';
-import { link, mount as mountTree, parseInline, readBlocks, takeSources, textOf } from './markdown.js?v=8bae4ea4b20c';
-import { answerText, placeOf, quoteAt, quoteOf, quoting, replyBar, replying, selectionPop } from './quote.js?v=7e59770dc57b';
+import { linkOf, openLink } from './links.js?v=52288b8c5115';
+import { drawNumbered, isSource, mount as mountTree, parseInline, readBlocks, takeSources, textOf } from './markdown.js?v=515c66728472';
+import { sourceLayers, sourceRow } from './sources.js?v=57ae88d3b016';
+import { answerText, placeOf, quoteAt, quoteOf, quoting, replyBar, replying, selectionPop } from './quote.js?v=477f0e8a823d';
 import { DRAFT_KEY, MAX_MESSAGE_ID, MAX_QUOTE_CHARS, MAX_TEXT_CHARS, MIN_MESSAGE_ID, PAGE_ID, STARTED_KEY, sessionStore, takeFollowUp } from './handoff.js?v=3566f8853dde';
 import { bubbleFiles, fileRecord, goesAlong, HEIC, paintProgress, refusalLine, refusalOf, splitStored, uploadLine } from './files.js?v=54dca3ed000a';
 import { keyedList } from './list.js?v=48998ff98ced';
 import { appear, CURVE, farewell, fingerSpeed, FLICK_PX_PER_MS, listMotion, SWIPE_SLOP_PX, wayOut } from './motion.js?v=7aa049996551';
 import { longTexts } from './fold.js?v=e6bf6d859ffa';
 import { attachMenu, trayDrawing } from './attach.js?v=7c655e803d25';
-import { chatCalls, conversationStore } from './conversations.js?v=766ca20fa464';
-import { threadViews } from './thread.js?v=8b1a051303e8';
+import { chatCalls, conversationStore } from './conversations.js?v=bfcc28eb93c4';
+import { threadViews } from './thread.js?v=17b46456beff';
 import { announcer, backSteps, pageHold } from './layers.js?v=042c171b2880';
-import { DELETE_FAILED, navigation } from './menu.js?v=786cbea2529a';
-import { asksElsewhere, byAge, mergeRows, placeUnsent, printed, watchChanges } from './sync.js?v=2279a2694695';
+import { DELETE_FAILED, navigation } from './menu.js?v=9ba2d71d2ba6';
+import { asksElsewhere, byAge, mergeRows, placeUnsent, printed, watchChanges } from './sync.js?v=937fe877e192';
 import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=cd0dfa69c06e';
 
 export { DRAFT_KEY, FOLLOWUP_KEY, FROM_CHAT_KEY, MAX_QUOTE_CHARS, STARTED_KEY, markFromChat, takeFollowUp } from './handoff.js?v=3566f8853dde';
 export { icon } from './common.js?v=4c3843422647';
-export { quoteOf } from './quote.js?v=7e59770dc57b';
+export { quoteOf } from './quote.js?v=477f0e8a823d';
 
 export const AVATAR_SRC = '/app/assets/rais-avatar.png?v=5aefdc30220a';
 /** The details form, a page of its own, and the start parameter that asks for it. */
@@ -95,8 +96,10 @@ function rowFrom(value) {
   const row = { id: value.id, role: value.role, at: value.at, markdown: value.markdown };
   if (typeof value.pageId === 'string' && PAGE_ID.test(value.pageId)) row.pageId = value.pageId;
   if (Array.isArray(value.sources)) {
-    const sources = value.sources.filter((source) => source !== null && typeof source === 'object' && typeof source.url === 'string' && webAddress(source.url) !== null);
-    if (sources.length > 0) row.sources = sources.map((source) => ({ title: typeof source.title === 'string' ? source.title : '', url: source.url }));
+    const sources = value.sources.filter(isSource);
+    if (sources.length > 0) row.sources = sources.map((source) => ({ title: source.title, url: source.url, ...(source.ours === true ? { ours: true } : {}) }));
+    // The marks count the sources as they came.
+    if (sources.length > 0 && sources.length === value.sources.length && Array.isArray(value.marks)) row.marks = value.marks;
   }
   if (REACTIONS.has(value.reaction)) row.reaction = value.reaction;
   if (value.role === 'rais' && value.card === true) row.card = true;
@@ -106,9 +109,12 @@ function rowFrom(value) {
     // The history row of a summary holds a neutral line; its text comes beside it, and only while its page opens.
     row.summary = true;
     if (typeof value.firstPart === 'string') row.markdown = value.firstPart;
+    // The marks belong to the text of the history row.
+    if (row.markdown !== value.markdown) delete row.marks;
     if (value.closed === true) {
       row.closed = true;
       row.markdown = SUMMARY_CLOSED;
+      delete row.marks;
       delete row.pageId;
     }
   }
@@ -1381,26 +1387,31 @@ function userBubble(row, state) {
   return el('div', { class: classes.join(' '), 'data-id': String(row.id), 'data-action': 'select', tabindex: '0' }, ...children);
 }
 
-/** The source row under an answer: its stored sources by the label the server made, then the web sources taken from its text, each address once. */
-function sourceLinks(row, taken) {
-  const shown = new Map();
-  for (const source of row.sources ?? []) shown.set(new URL(source.url).href, link(source.url, [source.title]));
+/** What the line under an answer lists: its stored sources, then the web sources taken from its text that are not among them, each address once. */
+function lineSources(row, taken) {
+  const stored = row.sources ?? [];
+  const shown = new Set(stored.map((source) => new URL(source.url).href));
+  const all = [...stored];
   for (const node of taken) {
     const address = new URL(node.attrs.href).href;
-    if (!shown.has(address)) shown.set(address, link(node.attrs.href, [textOf(node.children)]));
+    if (!shown.has(address)) all.push({ title: textOf(node.children), url: node.attrs.href });
+    shown.add(address);
   }
-  return [...shown.values()];
+  return all;
 }
 
 function answerBubble(row, state, withRow, options) {
-  const taken = [];
-  const blocks = takeSources(readBlocks(row.markdown).map((block) => (block.opener === undefined ? block.node : el('p', null, el('b', null, ...parseInline(block.opener))))), taken);
+  let taken = [];
+  const blocks = drawNumbered(row.markdown, row, (text) => {
+    taken = [];
+    return takeSources(readBlocks(text).map((block) => (block.opener === undefined ? block.node : el('p', null, el('b', null, ...parseInline(block.opener))))), taken);
+  });
   const wide = blocks.some((node) => node.tag === 'div' && node.attrs?.class === 'tbl');
   const children = blocks.map((node) => (node.tag === 'div' && node.attrs?.class === 'tbl' ? { ...node, attrs: { ...node.attrs, role: 'region', 'aria-label': 'Table, scrolls sideways' } } : node));
   // Nothing in a thread leads into another one.
   if (row.pageId !== undefined && options?.thread !== true) children.push(el('a', { class: 'open', href: `/a/${row.pageId}` }, 'Open full answer', icon('chevron', 16, '2.25')));
-  const sources = sourceLinks(row, taken);
-  if (sources.length > 0) children.push(el('div', { class: 'src' }, ...sources));
+  const line = sourceRow(lineSources(row, taken));
+  if (line !== null) children.push(line);
   // A closed summary has no actions, so it is neither selected nor given an empty toolbar.
   const selectable = !withRow && row.closed !== true;
   if (selectable) children.push(toolbar(row, state, options));
@@ -2198,15 +2209,15 @@ function boot() {
     const tag = node.tagName.toLowerCase();
     return tag === 'img' || tag === 'svg' || tag === 'br' || node.classList.contains('pick');
   };
-  /** Shown in one piece: code, a table, the sources and any link, so its underline never shows ahead of its words. */
+  /** Shown in one piece: code, a table, the sources, a number and any link, so its underline never shows ahead of its words. */
   const isRevealWhole = (node) => {
     const tag = node.tagName.toLowerCase();
-    return tag === 'pre' || tag === 'code' || tag === 'a' || node.classList.contains('tbl') || node.classList.contains('src');
+    return tag === 'pre' || tag === 'code' || tag === 'a' || node.classList.contains('cite') || node.classList.contains('tbl') || node.classList.contains('src');
   };
-  /** Inline code and a link in the text only fade: a transform does not apply to them. */
+  /** Inline code, a number and a link in the text only fade: a transform does not apply to them. */
   const isInlineWhole = (node) => {
     const tag = node.tagName.toLowerCase();
-    return tag === 'code' || (tag === 'a' && !node.classList.contains('open'));
+    return tag === 'code' || node.classList.contains('cite') || (tag === 'a' && !node.classList.contains('open'));
   };
   const isRevealText = (node) => ['p', 'h3', 'li'].includes(node.tagName.toLowerCase());
   /** Wraps each word of a text node in an inline span, so line breaks and link underlines stay as they were. */
@@ -3432,11 +3443,20 @@ function boot() {
     chat.notify(line);
   };
   /** A finger at the left edge pulls the menu in, but in a thread, over a sheet, while recording or with text selected. */
-  const edgeIsFree = () => !threads.isThread(entry) && chat.state.sheet === null && !recorder.active() && !selPop.isOpen() && (document.getSelection?.()?.isCollapsed ?? true);
+  const edgeIsFree = () => !threads.isThread(entry) && chat.state.sheet === null && sourcesLayer.stops() === null && !recorder.active() && !selPop.isOpen() && (document.getSelection?.()?.isCollapsed ?? true);
   menu = navigation({ root, store, avatar: AVATAR_SRC, ctx, reduced, current: () => entry, show: visit, showThread, back, home: threads.home, fresh, notify, free: edgeIsFree, opened: refreshList, reread: refreshList, listChanged: redrawLines, say, holdPage: () => holdPage?.(), syncBack: () => syncBack?.() });
 
+  const sourcesLayer = sourceLayers({
+    host: root,
+    webApp,
+    changed: () => {
+      holdPage?.();
+      syncBack?.();
+    },
+  });
+
   holdPage = pageHold({
-    sheet: () => (chat.state.sheet === null ? null : [...(layer.querySelector('.sheet')?.querySelectorAll('button, [tabindex="0"]') ?? [])].filter((node) => !node.disabled)),
+    sheet: () => sourcesLayer.stops() ?? (chat.state.sheet === null ? null : [...(layer.querySelector('.sheet')?.querySelectorAll('button, [tabindex="0"]') ?? [])].filter((node) => !node.disabled)),
     menu: () => menu?.stops() ?? null,
     behindBoth: [root.querySelector('.hdr'), stage, composer],
     behindSheet: ['drawer', 'navpop', 'toastw'].map((id) => document.getElementById(id)),
@@ -3461,6 +3481,7 @@ function boot() {
   syncBack = backSteps({
     webApp,
     layers: [
+      { open: sourcesLayer.isOpen, close: () => sourcesLayer.close() },
       {
         open: plusMenu.isOpen,
         close: () => {
@@ -3798,6 +3819,7 @@ function boot() {
       // A tap on a bubble only closes the menu; a tap on a control also runs it.
       if (target?.dataset.action === 'select') return;
     }
+    if (sourcesLayer.press(event)) return;
     if (target instanceof globalThis.HTMLElement && root.contains(target)) {
       if (target.dataset.action === 'select') {
         const selection = document.getSelection();
@@ -3814,6 +3836,7 @@ function boot() {
       void openLink(webApp, address);
       return;
     }
+    if (sourcesLayer.press(event)) return;
     if (plusMenu.key(event)) return;
     if ((event.key === 'ArrowLeft' || event.key === 'ArrowRight') && ['voice-play', 'voice-seek'].includes(event.target?.dataset?.action)) {
       event.preventDefault();

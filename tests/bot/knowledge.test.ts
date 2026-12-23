@@ -50,6 +50,7 @@ describe('search_knowledge', () => {
       content: {
         results: [
           {
+            cite: 's1',
             id: 'page-hall',
             workspace: 'DE',
             title: 'Hall booking',
@@ -89,6 +90,7 @@ describe('get_knowledge_page', () => {
     await h.send(privateText(TG.amina, 'the hall page please'));
 
     expect(result(1).content).toEqual({
+      cite: 's1',
       workspace: 'DE',
       title: 'Hall booking',
       url: 'https://www.notion.so/page-hall',

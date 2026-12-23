@@ -69,7 +69,7 @@ describe('get_knowledge_page with a pasted Notion link', () => {
     await h.send(privateText(TG.amina, 'what does this say?'));
 
     expect(lastResult()).toEqual({
-      content: { workspace: 'DE', title: 'Board budget', url: `https://www.notion.so/${compact(CLOSED)}`, text: 'The board budget is 900 EUR.', truncated: false },
+      content: { cite: 's1', workspace: 'DE', title: 'Board budget', url: `https://www.notion.so/${compact(CLOSED)}`, text: 'The board budget is 900 EUR.', truncated: false },
       isError: false,
     });
     expect(de.pageReads).toEqual([]);
@@ -119,7 +119,7 @@ describe('get_knowledge_page with a pasted Notion link', () => {
     await h.send(privateText(TG.amina, 'open this'));
 
     expect(lastResult()).toEqual({
-      content: { workspace: 'DE', title: 'Fresh page', url: created.url, text: 'Written this morning.', truncated: false },
+      content: { cite: 's1', workspace: 'DE', title: 'Fresh page', url: created.url, text: 'Written this morning.', truncated: false },
       isError: false,
     });
     expect(h.tg.messagesTo(TG.amina.id)[0]!.payload.text).not.toContain('📄');
