@@ -61,7 +61,8 @@ export function mentionBox(options: Record<string, unknown>): {
   bare(): boolean;
   lacksHeight(): number;
   give(picks: Pick[] | undefined): void;
-  set(picks: Pick[]): void;
+  stem(): Skill | null;
+  set(picks: Pick[], start?: Skill | null): void;
   clear(): void;
   settle(): void;
 };

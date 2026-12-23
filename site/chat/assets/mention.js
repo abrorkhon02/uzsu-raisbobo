@@ -447,7 +447,14 @@ export function mentionBox({ root, composer, pill, text, attach, msgs, calls, sa
     items = list;
     broken = failed;
     const shows = JSON.stringify([type, label, q, list.map((row) => [row.type, row.name, row.meta, row.group]), failed, empty]);
-    if (panel !== null && shows === drawn) return fit();
+    // A failed list marks no row, so that Enter asks again. A list without rows yet leaves the choice to the first that come.
+    if (failed) active = -1;
+    else if (list.length === 0) active = null;
+    else if (active === null || active >= list.length) active = touch() ? -1 : 0;
+    if (panel !== null && shows === drawn) {
+      paintActive();
+      return fit();
+    }
     drawn = shows;
     const opt = (row, at) =>
       make(
@@ -486,10 +493,6 @@ export function mentionBox({ root, composer, pill, text, attach, msgs, calls, sa
     layers();
     if (rows === null) unlink();
     else text.setAttribute('aria-controls', 'at-list');
-    // A failed list marks no row, so that Enter asks again. A list without rows yet leaves the choice to the first that come.
-    if (failed) active = -1;
-    else if (list.length === 0) active = null;
-    else if (active === null || active >= list.length) active = touch() ? -1 : 0;
     fit();
     paintActive();
     if (failed) tell('Couldn’t search');
@@ -554,7 +557,7 @@ export function mentionBox({ root, composer, pill, text, attach, msgs, calls, sa
       if (skills.list === null && !skills.failed && !skills.slow) return closePanel();
       const list = skills.list === null ? [] : skillItems(skills.list, st.q);
       // Ordinary text that starts with a slash is left alone.
-      if (skills.list !== null && list.length === 0 && /\s/.test(st.q)) return closePanel();
+      if ((skills.list !== null || skills.failed) && list.length === 0 && /\s/.test(st.q)) return closePanel();
       return drawPanel({ type: 'slash', label: 'Skills', q: st.q, list, failed: skills.failed, empty: skills.list === null && !skills.failed ? null : 'No match' });
     }
     skills = null;
@@ -937,10 +940,12 @@ export function mentionBox({ root, composer, pill, text, attach, msgs, calls, sa
       drawChips();
       changed();
     },
-    set: (next) => {
+    /** The skill whose start the field holds, kept with the picks of a chat that is left. */
+    stem: () => stem,
+    set: (next, start = null) => {
       picks = [...next];
       tag = null;
-      stem = null;
+      stem = start;
       dismissed = null;
       forget();
       skills = null;

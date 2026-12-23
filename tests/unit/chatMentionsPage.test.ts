@@ -342,6 +342,27 @@ describe('Enter in the message field', () => {
     expect([spinning, chips(page)]).toEqual([[[], 1], ['Ferry timetable']]);
   });
 
+  it('that could not be read is asked for again by Enter, also after a space', async () => {
+    const page = await server({ '/api/chat/mentions': () => ({ status: 500, body: {} }) }).open({ finePointer: true });
+    await typeOn(page, '@fer');
+    await typeOn(page, ' ');
+    const before = queries(page);
+
+    await enter(page);
+    await vi.advanceTimersByTimeAsync(REST);
+
+    expect([before.filter((query) => query === 'fer').length, queries(page).filter((query) => query === 'fer').length]).toEqual([1, 2]);
+  });
+
+  it('of skills that could not be read leaves ordinary text behind a "/" to be sent', async () => {
+    const page = await server({ '/api/chat/skills': () => ({ status: 500, body: {} }) }).open({ finePointer: true });
+    await typeOn(page, '/help me please');
+
+    await enter(page);
+
+    expect(sends(page).map(({ text }) => text)).toEqual(['/help me please']);
+  });
+
   it('takes no skill on a touch screen until a row is marked', async () => {
     const page = await server().open({ finePointer: true, coarsePointer: true });
     await page.type(field(page), '/');
@@ -392,17 +413,20 @@ describe('a skill that starts a message', () => {
     const page = await server({ '/api/chat/history': history, '/api/chat/mentions': summaryGroups }).open();
     await page.click(page.find('[data-action="reply"][data-id="2"]', page.byId('msgs')));
     await summarize(page);
-    await page.type(field(page), 'Summarize ');
 
     await page.click(page.byId('go'));
 
     expect(sends(page).map(({ text, mentions }) => [text, mentions])).toEqual([['Summarize', undefined]]);
   });
 
-  it('is not sent with a lone "@" behind its start once the list is dismissed', async () => {
+  it('is not sent with a lone "@" behind its start, not even after another chat was open', async () => {
     const page = await server({ '/api/chat/mentions': summaryGroups }).open();
     await summarize(page);
     fire(page.byId('msgs'), 'pointerdown');
+    await page.click(page.byId('go'));
+    await page.click(page.byId('newchat'));
+    await page.click(page.byId('menubtn'));
+    await page.click(page.find('[data-nav="main"]', page.byId('drawer')));
     const left = field(page).value;
 
     await page.click(page.byId('go'));

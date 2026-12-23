@@ -17,7 +17,7 @@ import { longTexts } from './fold.js?v=c347965eea4a';
 import { attachMenu, trayDrawing } from './attach.js?v=972b5798a99a';
 import { chatCalls, conversationStore } from './conversations.js?v=194013ca0049';
 import { threadViews } from './thread.js?v=94b0935046d5';
-import { answeredPicks, droppedLine, joinPicks, MAX_PICKS, mentionBox, pickBody, pickRow, readPicks, wordsOf as typedWords } from './mention.js?v=8b7812121d84';
+import { answeredPicks, droppedLine, joinPicks, MAX_PICKS, mentionBox, pickBody, pickRow, readPicks, wordsOf as typedWords } from './mention.js?v=d4ea45bcd296';
 import { announcer, backSteps, pageHold } from './layers.js?v=042c171b2880';
 import { DELETE_FAILED, navigation } from './menu.js?v=c1d7516d9b57';
 import { asksElsewhere, byAge, mergeRows, placeUnsent, printed, watchChanges } from './sync.js?v=c33c6c6dbb8f';
@@ -26,7 +26,7 @@ import { cardsView } from './cards.js?v=2e0d7fe43946';
 import { answeredCards, cardsBusy, changeCards, deckSpots, heirsOf, newestOf, nextDecks, pressable, readCards, seenCards, underChange } from './decks.js?v=593a26d7d04f';
 import { chooseStep, fixed, leaveCard, wantStep } from './steps.js?v=e169a2903f80';
 import { nextRun, planOf, QUIET_MS, showsRun, workView } from './work.js?v=d27ccd69eb75';
-import { joinWaiting, keepWaiting, keptWaiting, waitingRow } from './waiting.js?v=6b38828a6cfc';
+import { joinWaiting, keepWaiting, keptWaiting, waitingRow } from './waiting.js?v=6f0a3c5488bb';
 
 export { DRAFT_KEY, FOLLOWUP_KEY, FROM_CHAT_KEY, MAX_QUOTE_CHARS, STARTED_KEY, markFromChat, takeFollowUp } from './handoff.js?v=3566f8853dde';
 export { icon } from './common.js?v=4c3843422647';
@@ -4141,6 +4141,7 @@ function boot() {
     mention.settle();
     entry.draft = text.value;
     entry.picks = mention.picks();
+    entry.stem = mention.stem();
     // The end is a place of its own: what comes in there while the reader is away is above it once they are back.
     entry.scroll = nearEnd(exact ? 2 : 80) ? null : msgs.scrollTop;
     entry.restored = restored;
@@ -4179,7 +4180,7 @@ function boot() {
     keptStart = null;
     bringBack(next);
     text.value = next.draft;
-    mention.set(next.picks ?? []);
+    mention.set(next.picks ?? [], next.stem);
     const at = threads.isThread(next) ? next.place : undefined;
     // The composer stands at its height before the list is placed above it, so the list comes in by one move.
     trayslot.style.transition = 'none';
@@ -4362,6 +4363,8 @@ function boot() {
       return;
     }
     mention.settle();
+    // The tag left open behind the start of a skill is no part of the message.
+    if (mention.bare()) text.value = text.value.replace(/\s*@\s*$/, '');
     // Without words or files the message that waits goes, and the picks stay for the next one.
     const own = text.value.trim() !== '' || hasFiles(chat.state);
     const goes = () => {
