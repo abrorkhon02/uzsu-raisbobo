@@ -995,6 +995,19 @@ in place until a reload; the whole text stays in the page (`site/chat/assets/fol
 answer goes as a question is sent from the chat, or while one asked elsewhere waits for its answer, and returns if the
 send fails.
 
+**The list on the page.** The message list keeps the node of each row by its kind and message id and changes only what
+differs, so focus, a selection and an open text survive a draw; a sent question keeps its node when the server gives it
+an id (`site/chat/assets/list.js`). A change is applied at once, with its final scroll place. The rows in view then move
+there from where they stood, by transform alone, in 240 ms, and a further change takes over from where they are
+(`site/chat/assets/motion.js`). News while the reader is further up moves nothing, a row more than a screen away does not
+travel, and reduced motion leaves only fades. A row on its way can stretch the scroll height, so the page takes the
+height of the list from `motion.height()`. The arrow beside the newest question stays away while the list goes to its end.
+
+**Fingers on the page.** The bottom sheet follows a finger from its handle or head and closes when it is let go past a
+third of its height or on a flick, else it goes back; its list keeps its own scroll. A finger that starts within 24 px of
+the left edge pulls the menu in, but not in a thread, over a sheet, while a recording runs, with text selected or while
+the page is zoomed in. Only the first finger counts. Reduced motion shows the end at once, with a fade of 120 ms.
+
 **Staying current.** An open, visible chat shows what is asked, answered, edited, reacted to or forgotten elsewhere
 within about five seconds. `POST /api/chat/changes { initData }` returns an opaque `mark` of the newest state and
 `answering: true` while a turn of the main chat runs, from Telegram or the web; the page then shows the thinking
@@ -1359,13 +1372,14 @@ sign-in header.
 
 **Voice messages.** While the field is empty and no file waits, the composer
 shows a microphone, only where the browser records `audio/webm` with Opus,
-`audio/mp4` or `audio/ogg` with Opus. A tap asks for the microphone and puts a
-recording pill (cancel, clock, live level bars, send) in the composer's place. A
+`audio/mp4` or `audio/ogg` with Opus. A tap puts a recording pill (cancel,
+clock, live level bars, send) in the composer's place and, once that is on
+screen, asks for the microphone; send is disabled until the microphone runs. A
 refused, missing or failing microphone shows one line where refusals of files
 stand. Recording stops by itself at 295 seconds, when the page is hidden or left,
 when the system ends the track and when it keeps it muted for more than a second,
-and keeps what it has; stopping releases the microphone. Cancel, Escape and a
-send under one second drop the recording. From the tap on send until the
+and keeps what it has; stopping releases the microphone. Cancel and a send
+under one second drop the recording. From the tap on send until the
 recording is finished no other question starts, a typed one stays in the field,
 and an empty recording shows a line. The site is `site/chat/assets/voice.js`; the
 calls are under "Web chat" in "Voice messages".
@@ -1377,6 +1391,12 @@ the bubble goes, after `failed` it stays with Retry under the same client id. On
 `voice_gone` the page sends the recording again once. A stored voice message has
 no audio: its bubble says `Voice message`, shows its caption and the transcript,
 and copy takes the words. A forwarded recording stays plain text.
+
+The recording pill grows out of the microphone and fades when it goes, shrinking
+back when the recording is dropped. While a recording plays, its button shows
+pause and the progress moves every frame. With reduced motion the pill appears
+and goes at once, the live bars keep one still shape and the progress moves in
+whole bars with the player's own ticks.
 
 ## Cross-chat summaries
 

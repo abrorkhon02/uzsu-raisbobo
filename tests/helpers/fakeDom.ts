@@ -12,6 +12,7 @@ export interface FakeEvent {
   detail?: number;
   relatedTarget?: unknown;
   pointerType?: string;
+  isPrimary?: boolean;
   clientX?: number;
   clientY?: number;
   timeStamp?: number;
@@ -34,6 +35,9 @@ class Style {
   right = '';
   display = '';
   transform = '';
+  copy(): Style {
+    return Object.assign(new Style(), this, { props: new Map(this.props) });
+  }
   setProperty(name: string, value: string): void {
     this.props.set(name, value);
   }
@@ -87,16 +91,21 @@ export class FakeNode {
   }
   insertBefore<T extends FakeNode>(child: T, ref: FakeNode | null): T {
     if (ref === null) return this.appendChild(child);
-    const at = this.childNodes.indexOf(ref);
-    if (at < 0) return this.appendChild(child);
+    if (!this.childNodes.includes(ref)) return this.appendChild(child);
     if (child.parentNode !== null) child.parentNode.removeChild(child);
     child.parentNode = this as unknown as FakeElement;
-    this.childNodes.splice(at, 0, child);
+    // Read once the child is out: one that stood before `ref` has moved it up by one.
+    this.childNodes.splice(this.childNodes.indexOf(ref), 0, child);
     return child;
   }
   removeChild<T extends FakeNode>(child: T): T {
     const at = this.childNodes.indexOf(child);
     if (at >= 0) {
+      // As in a browser, one that is taken out loses the focus, also when it is put back at once.
+      if (child.nodeType === 1) {
+        const element = child as unknown as FakeElement;
+        if (element.contains(element.ownerDocument.activeElement)) element.ownerDocument.activeElement = element.ownerDocument.body;
+      }
       this.childNodes.splice(at, 1);
       child.parentNode = null;
     }
@@ -252,8 +261,20 @@ export class FakeElement extends FakeNode {
     this.tagName = tagName;
     this.classList = new TokenList(this);
   }
+  /** As in a browser: the copy has its own attributes, data, style and classes, and no listeners. */
+  override cloneNode(deep = false): FakeNode {
+    const copy = super.cloneNode(deep) as FakeElement;
+    return Object.assign(copy, { attrs: new Map(this.attrs), dataset: { ...this.dataset }, style: this.style.copy(), classList: new TokenList(copy), listeners: new Map() });
+  }
   get id(): string {
     return this.attrs.get('id') ?? '';
+  }
+  /** As in a browser: the attribute, which a copy keeps. */
+  get placeholder(): string {
+    return this.attrs.get('placeholder') ?? '';
+  }
+  set placeholder(value: string) {
+    this.setAttribute('placeholder', value);
   }
   get className(): string {
     return this.attrs.get('class') ?? '';
