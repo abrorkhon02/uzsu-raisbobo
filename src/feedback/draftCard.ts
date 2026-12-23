@@ -90,7 +90,8 @@ export const factsOf = ({ kind, country, body, globalOnly, concerned }: Choices)
   body,
   globalOnly,
   subjects: concerned.flatMap(({ subjects }) => subjects),
-  subjectNames: concerned.flatMap(({ name, nameTravels }) => (nameTravels ? [name] : [])),
+  // All names or none: beside ids alone the readers could not tell a person the sender chose from one a written name only may mean.
+  subjectNames: concerned.some(({ nameTravels }) => nameTravels) ? concerned.map(({ name }) => name) : [],
 });
 
 /** `seenBy` names the readers and is null when there is none; only the main menu shows them. */

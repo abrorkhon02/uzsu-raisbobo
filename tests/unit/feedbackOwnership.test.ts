@@ -2,8 +2,9 @@ import type { Message } from 'grammy/types';
 import { describe, expect, it } from 'vitest';
 import { caseLines, feedbackCopy, QUESTIONS, readerLines } from '../../src/feedback/copy';
 import { belongingOf, type Belonging, type Expected } from '../../src/feedback/ownership';
-import { asWritten } from '../../src/feedback/people';
+import { asWritten, concerned } from '../../src/feedback/people';
 import { readerCard } from '../../src/feedback/readerCard';
+import type { RegisterPerson } from '../../src/store/types';
 import { BOT_INFO, groupText, photoMessage, plainText, privateChat, privateText, user, type Extra } from '../helpers/telegram';
 
 // Which messages belong to feedback, and whom a written name means.
@@ -61,6 +62,9 @@ describe('a message is to feedback', () => {
     ['the key of a case, sent back', said('My key is 4k2p-7XQ1-aaaa-Z09B, was it read?'), reply],
     ['the key of a case while a text is asked for', said('4K2P-7XQ1-AAAA-Z09B'), reply, awaitsText],
     ['an answer to the key of a case', replyTo({ text: '4K2P-7XQ1-AAAA-Z09B' }), reply],
+    ['the key of a case with spaces', said('My key is 4k2p 7XQ1 aaaa Z09B'), reply],
+    ['the key of a case without dashes', said('4K2P7XQ1AAAAZ09B'), reply],
+    ['words and years of four characters', said('from June 2025 till June 2026 they were late'), none()],
     ['a part of a longer number', said('Order 123e4567-e89b-12d3-a456-426614174000'), none()],
     ['an answer to a text taken before', replyTo({ text: WRITTEN }), reply, { ...nothing, taken: [31] }],
     ['an answer to another message', replyTo({ text: WRITTEN }), none()],
@@ -117,21 +121,27 @@ describe('a written name', () => {
   const aboutGlobal = [
     { telegramId: 4, name: 'Bek Testova' },
     { telegramId: 5, name: 'Dilnoza Rahimova' },
+    { telegramId: 6, name: null },
   ];
   const meant = (...ids: (number | null)[]) => ids.map((telegramId) => ({ telegramId, country: null }));
 
   it.each<[string, string, (number | null)[]]>([
-    ['one matching word of the two', 'Amina opa', [1]],
+    ['one matching word of the two', 'Amina opa', [1, 3, 6]],
     ['a word of address alone', 'opa', [null]],
-    ['the first three letters of a word', 'Ami', [1]],
+    ['the first three letters of a word', 'Ami', [1, 3, 6]],
     ['two letters', 'Am', [null]],
     ['the end of a word', 'mina', [null]],
-    ['a word that a reader of such feedback shares', 'Bek Testova', [1, 4]],
+    ['a word that a reader of such feedback shares', 'Bek Testova', [1, 3, 4, 6]],
     ['the name of such a reader alone', 'Dilnoza', [null]],
-    ['other case and accents', 'AM\u00CDNA', [1]],
-    ['two of them', 'Amina and Olim', [1, 2]],
+    ['other case and accents', 'AM\u00CDNA', [1, 3, 6]],
+    ['two of them', 'Amina and Olim', [1, 2, 3, 6]],
   ])('means these people by %s: %j', (_what, written, ids) => {
     expect(asWritten(written, { global, aboutGlobal })).toEqual({ name: written, subjects: meant(...ids), nameTravels: true });
+  });
+
+  it('counts besides an account that only a username gave', () => {
+    const entry = { name: 'Amina Linear', telegramId: 9, telegramIdByUsername: true, country: 'DE' } as RegisterPerson;
+    expect(concerned(entry, { global, aboutGlobal }).subjects).toEqual([{ telegramId: 9, country: 'DE' }, { telegramId: null, country: 'DE' }, ...meant(1, 3, 6)]);
   });
 
   it('is kept with single spaces', () => {

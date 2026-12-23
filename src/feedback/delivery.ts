@@ -5,7 +5,6 @@ import type { Logger } from '../logger';
 import { escapeHtml, HTML_OPTIONS } from '../text';
 import { caseLines, feedbackCopy } from './copy';
 import { codeOf } from './errorCode';
-import { mayMean } from './people';
 import { readerCard } from './readerCard';
 import type { Route, Subject } from './routes';
 import type { CaseStore, Copy, Delivery, ReaderCase, ReaderEvent } from './types';
@@ -223,7 +222,6 @@ const noticeOf = (reference: string, { kind, text }: ReaderEvent): string => (ki
 async function concernedIn({ subjects, subjectNames }: ReaderCase, names: DeliveryOptions['names']): Promise<string[]> {
   const ids = subjects.flatMap(({ telegramId }) => telegramId ?? []);
   // Whom a written name may mean only decides who reads the case; the card must not say that the sender meant them.
-  const chosen = (await names(ids)).filter((name) => !subjectNames.some((written) => mayMean(written, name)));
-  const persons = [...chosen, ...subjectNames.map(feedbackCopy.namedBySender)];
+  const persons = subjectNames.length > 0 ? subjectNames.map(feedbackCopy.namedBySender) : [...new Set(await names(ids))];
   return persons.length === 0 && subjects.length > 0 ? [feedbackCopy.unknownPerson] : persons;
 }

@@ -30,11 +30,12 @@ const EVERYBODY = 10_000;
 const MATCHES_SHOWN = 6;
 export const NAME_MIN = 3;
 
-/** A Telegram id that came from a username does not prove who the person is, so such a person also counts as not resolved: the narrower audience reads. */
+/** A Telegram id that came from a username does not prove who the person is, so such a person also counts as not resolved, and as whom of the leaders the name may mean: the narrower audience reads. */
 export function concerned({ name, telegramId, telegramIdByUsername, country }: RegisterPerson, leaders: Leaders): Concerned {
   const unresolved: Subject = { telegramId: null, country };
-  if (telegramId === null) return { name, subjects: leadersMeant(name, leaders) ?? [unresolved], nameTravels: true };
-  return { name, subjects: telegramIdByUsername ? [{ telegramId, country }, unresolved] : [{ telegramId, country }], nameTravels: false };
+  const meant = leadersMeant(name, leaders);
+  if (telegramId === null) return { name, subjects: meant ?? [unresolved], nameTravels: true };
+  return { name, subjects: telegramIdByUsername ? [{ telegramId, country }, unresolved, ...(meant ?? [])] : [{ telegramId, country }], nameTravels: false };
 }
 
 /** A name nobody looked up in the register. */
@@ -46,15 +47,16 @@ export function asWritten(written: string, leaders: Leaders): Concerned {
 /**
  * Whom of the leaders a name without an account may mean; null when it is nobody of UzSU Global. Without this a case about
  * one of them would go to them. The case then goes to the readers of feedback about UzSU Global, so each of those the name
- * fits as well counts as concerned.
+ * fits as well counts as concerned, and so does each whose own name is not known now.
  */
 function leadersMeant(name: string, { global, aboutGlobal }: Leaders): Subject[] | null {
-  const fits = (person: NamedPerson): boolean => mayMean(name, person.name ?? '');
-  return global.some(fits) ? [...global, ...aboutGlobal].filter(fits).map(({ telegramId }) => ({ telegramId, country: null })) : null;
+  const fits = (person: NamedPerson): boolean => person.name !== null && mayMean(name, person.name);
+  if (!global.some(fits)) return null;
+  return [...global, ...aboutGlobal].filter((person) => person.name === null || fits(person)).map(({ telegramId }) => ({ telegramId, country: null }));
 }
 
 /** One word is enough, since people write "Amina opa". */
-export function mayMean(written: string, name: string): boolean {
+function mayMean(written: string, name: string): boolean {
   const words = nameWords(written).filter((word) => [...word].length >= NAME_MIN);
   return nameWords(name).some((part) => words.some((word) => part.startsWith(word)));
 }

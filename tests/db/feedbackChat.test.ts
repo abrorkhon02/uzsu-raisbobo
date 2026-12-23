@@ -173,10 +173,13 @@ describe('a name written for the case', () => {
   it('that the register holds without an account is compared with the names of UzSU Global', async () => {
     const h = await world();
     await h.rawStore.insertRegisterPerson({ name: 'Amina Linear', telegramId: null, country: 'DE', source: 'people', now: START_TIME });
-    await about(h, TG.dilnoza, 'Amina Linear');
-    expect(shows(h, TG.dilnoza.id)).toContain('Concerns: Amina Linear\nSeen by: Bek Testova\n');
+    await h.rawStore.insertRegisterPerson({ name: 'Farrukh Linear', telegramId: 7101, country: 'DE', source: 'people', now: START_TIME });
+    await about(h, TG.dilnoza, 'Farrukh Linear');
+    await h.press(TG.dilnoza, card(h, TG.dilnoza.id), 'Person');
+    await h.send(privateText(TG.dilnoza, 'Amina Linear'));
+    expect(shows(h, TG.dilnoza.id)).toContain('Concerns: Farrukh Linear, Amina Linear\nSeen by: Bek Testova\n');
     await h.press(TG.dilnoza, card(h, TG.dilnoza.id), 'Send');
-    expect(sentTo(h, TG.bek.id)).toEqual([`💬 Feedback · Germany · ${await reference()}\nConcerns: "Amina Linear" (named by the sender)\nFrom: Dilnoza (@dilnoza_s), 8 Nov 2026\n\n${WORDS}\n\nReceived`]);
+    expect(sentTo(h, TG.bek.id)).toEqual([`💬 Feedback · Germany · ${await reference()}\nConcerns: "Farrukh Linear" (named by the sender), "Amina Linear" (named by the sender)\nFrom: Dilnoza (@dilnoza_s), 8 Nov 2026\n\n${WORDS}\n\nReceived`]);
   });
 
   it('that several people have is chosen from their names, and the one chosen does not read the case', async () => {
