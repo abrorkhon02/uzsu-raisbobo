@@ -12,6 +12,8 @@ import { choose, drawCard, factsOf, isFull, menuOf, newChoices, noReaderLine, wi
 import { codeOf } from './errorCode';
 import { askedOf, belongingOf, NOTHING_STORED, type Stored } from './ownership';
 import type { FeedbackReaders } from './readers';
+import { openKeyboard } from './senderCard';
+import type { FeedbackSenders } from './senders';
 import { asWritten, concerned, NAME_MIN, peopleNamed, type Concerned, type Leaders } from './people';
 import { routeOf, type CaseCountry, type CaseKind, type Circles, type Readers } from './routes';
 import { NAME_MAX, SENDER_TEXT_MAX, type CaseStore, type Sender } from './types';
@@ -70,6 +72,8 @@ export interface FeedbackChatOptions {
   delivery: Pick<FeedbackDelivery, 'deliver'>;
   /** What a reader does with a sent case. */
   readers: Pick<FeedbackReaders, 'press' | 'answer' | 'refuseKey'>;
+  /** What its sender does with it. */
+  senders: Pick<FeedbackSenders, 'press' | 'mine' | 'open' | 'add'>;
   clock: Clock;
   logger: Logger;
   background: (work: () => Promise<void>) => void;
@@ -94,6 +98,7 @@ export class FeedbackChat {
       const data = ctx.callbackQuery?.data;
       if (data?.startsWith('fb:') === true) return this.press(ctx, data);
       if (data?.startsWith('fc:') === true) return this.options.readers.press(ctx, data);
+      if (data?.startsWith('fs:') === true) return this.options.senders.press(ctx, data);
       // An edit changes no case, and Rais keeps no words of one that turn up in it.
       if (ctx.editedMessage !== undefined) return belongingOf(ctx.editedMessage, ctx.me, await this.storedOf(ctx.editedMessage, ctx.me)).as === 'none' ? next() : undefined;
       const { message } = ctx;
@@ -182,13 +187,16 @@ export class FeedbackChat {
       case 'answer_with_key':
         this.take(id, [message.message_id]);
         return this.options.readers.refuseKey(message, belonging.reference);
-      case 'to_card':
+      case 'details':
         this.take(id, [message.message_id]);
-        return this.say(id, readerLines.useButtons);
+        return this.options.senders.add(message, belonging);
+      case 'key':
+        this.take(id, [message.message_id]);
+        return this.options.senders.open(message, belonging.keys);
       case 'reply':
         // An answer to this message belongs to feedback as well.
         this.take(id, [message.message_id]);
-        return this.say(id, copy.reply);
+        return this.say(id, readerLines.useButtons);
       case 'command':
         return this.begin(from, belonging.text);
       case 'text':
@@ -212,7 +220,7 @@ export class FeedbackChat {
     // Whatever goes wrong from here on, the next message is the text.
     this.asked.set(from.id, this.options.clock().getTime());
     if (text === null) return this.say(from.id, copy.textOnly);
-    if (text === '') return this.say(from.id, copy.ask);
+    if (text === '') return this.say(from.id, copy.ask, await this.options.senders.mine(from.id));
     if (text.length > SENDER_TEXT_MAX) return this.say(from.id, copy.tooLong(text.length));
     try {
       const own = await this.options.register.findRegisterPersonByContact({ telegramId: from.id });
@@ -370,7 +378,7 @@ export class FeedbackChat {
       logger.info({ event: 'feedback_created', kind: choices.kind }, 'feedback case created');
       if (result.key === null) {
         const told = copy.sent(result.reference);
-        return await api.editMessageText(telegramId, draft.messageId!, told).then(
+        return await api.editMessageText(telegramId, draft.messageId!, told, { reply_markup: openKeyboard(result.reference) }).then(
           () => undefined,
           (error: unknown) => {
             this.failed('feedback_answer_failed', error);
@@ -427,8 +435,8 @@ export class FeedbackChat {
     this.typed.set(from.id, [...(this.typed.get(from.id) ?? []).filter(fresh), { id: message.message_id, from, text: message.text, at: now }].slice(-10));
   }
 
-  private async say(chatId: number, text: string): Promise<void> {
-    await this.options.api.sendMessage(chatId, text).catch((error: unknown) => this.failed('feedback_answer_failed', error));
+  private async say(chatId: number, text: string, keyboard?: InlineKeyboard): Promise<void> {
+    await this.options.api.sendMessage(chatId, text, keyboard === undefined ? {} : { reply_markup: keyboard }).catch((error: unknown) => this.failed('feedback_answer_failed', error));
   }
 
   private failed(event: string, error: unknown): void {

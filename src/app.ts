@@ -200,7 +200,7 @@ export interface App {
   reminders: Reminders | null;
   /** The door of the member chat; null when the door features are off. */
   door: DoorService | null;
-  /** Sends the cards feedback cases owe; its tick runs each minute. Null while feedback is off. */
+  /** Sends the cards and the news feedback cases owe; its tick runs each minute. Null while feedback is off. */
   feedback: { tick(): Promise<void> } | null;
   /** Our own Telegram chats for the link rule, without the bot's username. */
   linkTargets: TelegramTargets;
@@ -634,7 +634,7 @@ export function createApp(options: AppOptions): App {
   };
 
   return {
-    bot, actions, recover, sweep, idle, flushBursts: messages.flushBursts, shutdown, mailAccess: mail?.access ?? null, spend, access, delivery, memory, reminders, door: doorService, feedback: feedback?.delivery ?? null, linkTargets, calendar, google, details,
+    bot, actions, recover, sweep, idle, flushBursts: messages.flushBursts, shutdown, mailAccess: mail?.access ?? null, spend, access, delivery, memory, reminders, door: doorService, feedback, linkTargets, calendar, google, details,
     answerDeps: { access, details, assistant, mentions, lock, logger, store: options.store, memory, clock, linkTargets, spend, work, confirmCards: confirm, openCards: (...asked) => actions.openCards(...asked), cardUnderChange: (...asked) => actions.cardUnderChange(...asked), ...(options.transcribe ? { transcribe: options.transcribe } : {}), ...(memberPage ? { memberPage } : {}), ...(options.pages ? { pages: options.pages } : {}) },
   };
 }

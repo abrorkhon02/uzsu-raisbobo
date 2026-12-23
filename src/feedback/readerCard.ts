@@ -1,6 +1,7 @@
 import { InlineKeyboard } from 'grammy';
 import { readableDate } from '../clock';
-import { escapeHtml, TELEGRAM_MAX_TEXT, truncate, visibleLength } from '../text';
+import { escapeHtml, truncate } from '../text';
+import { entry, fitted } from './cardText';
 import { ACTION_LABELS, COUNTRY_LABELS, feedbackCopy as copy, KIND_LABELS, STATE_LINES } from './copy';
 import { actionsOf } from './steps';
 import type { ReaderAction, ReaderCase, ReaderEvent } from './types';
@@ -35,22 +36,8 @@ export function readerCard(shown: ReaderCase, { concerned, others }: CardNames):
   const additions = of('SENDER_ADDITION', ({ on }) => copy.addedOn(readableDate(on)));
   const replies = of('PUBLIC_REPLY', ({ actor }) => copy.replyBy(actor?.name ?? copy.unnamedReader));
   const notes = of('INTERNAL_NOTE', ({ actor }) => copy.noteBy(actor?.name ?? copy.unnamedReader));
-  const total = events.length;
-  const draw = (leftOut: number): string => [...fixed, ...(leftOut === 0 ? [] : [copy.leftOut(leftOut)]), ...additions, ...replies, ...notes].join('\n\n');
-
-  let leftOut = 0;
-  // The line that says how many are left out needs room as well.
-  let over = visibleLength(draw(0)) <= TELEGRAM_MAX_TEXT ? 0 : visibleLength(draw(total)) - TELEGRAM_MAX_TEXT;
-  while (over > 0) {
-    const oldest = [notes, replies, additions].find((entries) => entries.length > 0)?.shift();
-    if (oldest === undefined) break;
-    over -= visibleLength(oldest) + 2;
-    leftOut += 1;
-  }
-  return { text: draw(leftOut), keyboard: keyboardOf(reference, actionsOf(status)) };
+  return { text: fitted(fixed, [additions, replies, notes]), keyboard: keyboardOf(reference, actionsOf(status)) };
 }
-
-const entry = (title: string, text: string | null): string => `<b>${escapeHtml(title)}</b>${text === null ? '' : `\n${escapeHtml(text)}`}`;
 
 function keyboardOf(reference: string, actions: readonly ReaderAction[]): InlineKeyboard | undefined {
   const rows: ReaderAction[][] = [['SEEN', 'IN_PROGRESS'], ['IMPLEMENTED', 'DECLINED'], ['REPLY', 'NOTE']];

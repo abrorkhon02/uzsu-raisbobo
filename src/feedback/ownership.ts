@@ -1,6 +1,6 @@
 import type { Message, UserFromGetMe } from 'grammy/types';
-import { caseLines, COUNTRY_LABELS, feedbackCopy, KIND_LABELS, QUESTIONS, readerLines } from './copy';
-import { candidateHashes, holdsKey } from './keys';
+import { caseLines, COUNTRY_LABELS, feedbackCopy, KIND_LABELS, QUESTIONS, readerLines, senderLines } from './copy';
+import { candidateHashes, keysIn } from './keys';
 import type { AskedAction } from './types';
 
 // Which messages belong to feedback. Decided here and nowhere else: what belongs to it never reaches the recorder, the
@@ -35,9 +35,11 @@ export type Belonging =
   | { as: 'answer'; action: AskedAction; reference: string; text: string | null }
   /** Such an answer with the key of a case in it, so its words go nowhere. */
   | { as: 'answer_with_key'; reference: string }
-  /** Answers a message of Rais to the readers of a case that asks nothing. */
-  | { as: 'to_card' }
-  /** Answers or passes on another message of feedback, or holds the key of a case, which must not be kept beside its sender. */
+  /** The answer of a sender to the question what they want to add; `keys` are the access keys in it, `text` is null when it is not a text. */
+  | { as: 'details'; text: string | null; keys: readonly string[] }
+  /** Holds these access keys, of a case or written like one. They must not be kept beside their sender. */
+  | { as: 'key'; keys: readonly string[] }
+  /** Answers or passes on a message of feedback that asks nothing. */
   | { as: 'reply' }
   /** Not feedback. Another command also ends the wait for a text or a name. */
   | { as: 'none'; otherCommand: boolean };
@@ -60,24 +62,24 @@ const patternOf = (line: (value: string) => string, value = REFERENCE): string =
 
 /** The questions to a reader, under one line with the reader's name. Nothing else may stand there: a notice ends with words of the sender. */
 const ASKED = (Object.keys(QUESTIONS) as AskedAction[]).map((action) => ({ action, mark: new RegExp(`^(?:[^\\n]*\\n)?${patternOf(QUESTIONS[action], `(${REFERENCE})`)}$`) }));
-/** What Rais sends to the readers of a case and what names it: the card, the questions, the notices, the closed case. */
-const TO_READERS = [
+/** What Rais sends about a case, to its sender, its readers or the operator, as far as it names the case or stands out by itself. */
+const ABOUT_A_CASE = [
+  // The card for the readers and the one for the sender.
   new RegExp(`${HEAD} · ${REFERENCE}(?:\\n|$)`),
   ...ASKED.map(({ mark }) => mark),
   new RegExp(`^${patternOf(caseLines.added)}(?:\\n|$)`),
+  new RegExp(`^${patternOf(caseLines.news)}(?:\\n|$)`),
   new RegExp(`^${patternOf(caseLines.withdrew)}$`),
   new RegExp(`^${patternOf(caseLines.closed)}$`),
-];
-/** The lines to a reader that name no case. Anybody may write the same words, so they count only in a message of Rais. */
-const LINES = Object.values(readerLines).map((line) => new RegExp(`^${typeof line === 'string' ? patternOf(() => line) : patternOf(line, '\\d+')}$`));
-/** The other messages of Rais that hold a case: the card of a draft, the line after Send with or without a key, the lines to the operator. */
-const TO_OTHERS = [
+  new RegExp(`^${patternOf(caseLines.cards)} `),
+  // The card of a draft.
   new RegExp(`${HEAD}\\nConcerns: `),
   new RegExp(`^${patternOf(feedbackCopy.sent)}$`),
   new RegExp(`^${patternOf(feedbackCopy.sentAnonymously, '\\S+')}$`),
-  new RegExp(`^${patternOf(caseLines.cards)} `),
   new RegExp(`^${patternOf(() => feedbackCopy.operator)}$`),
 ];
+/** The lines that name no case. Anybody may write the same words, so they count only in a message of Rais. */
+const LINES = [...Object.values(readerLines), ...Object.values(senderLines)].map((line) => new RegExp(`^${typeof line === 'string' ? patternOf(() => line) : patternOf(line, '\\d+')}$`));
 
 type Me = Pick<UserFromGetMe, 'id' | 'username'>;
 
@@ -115,25 +117,26 @@ export function belongingOf(message: Message, me: Me, stored: Stored, expected: 
   const command = commandIn(words, inPrivate, me);
   const passedOn = message.forward_origin !== undefined;
   const replied = message.reply_to_message;
-  const question = replied?.from?.id === me.id && !passedOn ? askedIn(replied.text) : null;
+  const asked = replied?.from?.id === me.id && !passedOn ? replied.text : undefined;
+  const question = askedIn(asked);
   // A key is never kept, not even as a part of an answer.
-  if (words !== undefined && holdsKey(words, stored.keys)) return question === null ? { as: 'reply' } : { as: 'answer_with_key', reference: question.reference };
+  const keys = words === undefined ? [] : keysIn(words, stored.keys);
+  if (asked === senderLines.askDetails) return { as: 'details', text: message.text?.trim() ?? null, keys };
+  if (keys.length > 0) return question === null ? { as: 'key', keys } : { as: 'answer_with_key', reference: question.reference };
   if (question !== null) return { as: 'answer', ...question, text: message.text?.trim() ?? null };
   const origin = message.forward_origin;
   // A card forwarded without the name of its author looks like a message of the person's own.
-  if (isToReaders(words, origin?.type === 'user' && origin.sender_user.id === me.id) || isToOthers(words) || (passedOn && command !== null)) return { as: 'reply' };
+  if (isOfFeedback(words, origin?.type === 'user' && origin.sender_user.id === me.id) || (passedOn && command !== null)) return { as: 'reply' };
   if (command !== null) return { as: 'command', text: message.text === undefined ? null : command };
   const otherCommand = words?.startsWith('/') === true;
   if (!otherCommand && (expected.text || expected.name)) return { as: expected.text ? 'text' : 'name', text: message.text?.trim() ?? null };
   const answered = answeredBy(message, me);
-  if (stored.card || answered.some(({ text, byRais }) => isToReaders(text, byRais))) return { as: 'to_card' };
-  if (answered.some(({ text }) => isToOthers(text) || (text !== undefined && holdsKey(text, stored.keys)) || commandIn(text, inPrivate, me) !== null)) return { as: 'reply' };
+  if (stored.card || answered.some(({ text, byRais }) => isOfFeedback(text, byRais) || (text !== undefined && keysIn(text, stored.keys).length > 0) || commandIn(text, inPrivate, me) !== null)) return { as: 'reply' };
   if (replied !== undefined && expected.taken.includes(replied.message_id)) return { as: 'reply' };
   return { as: 'none', otherCommand };
 }
 
-const isToReaders = (text: string | undefined, byRais: boolean): boolean => text !== undefined && [...TO_READERS, ...(byRais ? LINES : [])].some((mark) => mark.test(text));
-const isToOthers = (text: string | undefined): boolean => text !== undefined && TO_OTHERS.some((mark) => mark.test(text));
+const isOfFeedback = (text: string | undefined, byRais: boolean): boolean => text !== undefined && [...ABOUT_A_CASE, ...(byRais ? LINES : [])].some((mark) => mark.test(text));
 
 function askedIn(text: string | undefined): { action: AskedAction; reference: string } | null {
   for (const { action, mark } of ASKED) {

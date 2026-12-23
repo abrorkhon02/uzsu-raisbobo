@@ -1,11 +1,12 @@
 import type { Message } from 'grammy/types';
 import { describe, expect, it } from 'vitest';
-import { caseLines, feedbackCopy, QUESTIONS, readerLines } from '../../src/feedback/copy';
+import { caseLines, feedbackCopy, QUESTIONS, readerLines, senderLines } from '../../src/feedback/copy';
 import { hashKey } from '../../src/feedback/keys';
 import { askedOf, belongingOf, type Belonging, type Expected, type Stored } from '../../src/feedback/ownership';
 import { asWritten, concerned } from '../../src/feedback/people';
 import { readerCard } from '../../src/feedback/readerCard';
 import { routeOf, type Circle } from '../../src/feedback/routes';
+import { newsOf, senderCard } from '../../src/feedback/senderCard';
 import type { RegisterPerson } from '../../src/store/types';
 import { BOT_INFO, groupText, photoMessage, plainText, privateChat, privateText, user, type Extra } from '../helpers/telegram';
 
@@ -21,6 +22,10 @@ const CASE_CARD = plainText(
     { id: '1', reference: REF, anonymous: true, kind: 'PERSON', country: 'UK', status: 'RECEIVED', body: WRITTEN, submittedOn: '2026-11-08', submittedAt: null, closedOn: null, route: 'star', subjects: [], subjectNames: [], sender: null, events: [] },
     { concerned: ['Bek Testova'], others: ['Admin Testova'] },
   ).text,
+);
+
+const SENDER_CARD = plainText(
+  senderCard({ id: '1', reference: REF, anonymous: true, kind: 'PERSON', country: 'UK', status: 'RECEIVED', body: WRITTEN, submittedOn: '2026-11-08', submittedAt: null, closedOn: null, events: [] }),
 );
 
 const said = (text: string, extra: Extra = {}): Message => privateText(BEK, text, extra).message!;
@@ -39,7 +44,7 @@ const nothing: Expected = { text: false, name: false, taken: [] };
 const awaitsText: Expected = { ...nothing, text: true };
 const awaitsName: Expected = { ...nothing, name: true };
 const reply: Belonging = { as: 'reply' };
-const toCard: Belonging = { as: 'to_card' };
+const key = (...keys: string[]): Belonging => ({ as: 'key', keys });
 const command = (text: string | null): Belonging => ({ as: 'command', text });
 const none = (otherCommand = false): Belonging => ({ as: 'none', otherCommand });
 
@@ -66,21 +71,21 @@ describe('a message is to feedback', () => {
     ['an answer to a caption with the command', replyTo({ caption: '/feedback The boats were late' }), reply],
     ['an answer to a draft card', replyTo({ text: plainText(DRAFT) }), reply],
     ['an answer to the line after Send', replyTo({ text: 'Sent. Your case is UZ-4K2P.' }), reply],
-    ['an answer to the line with the access key', replyTo({ text: 'Sent anonymously. Your access key, shown only once:\nAAAA-BBBB' }), reply],
-    ['the key of a case, sent back', said('My key is 4k2p-7XQ1-aaaa-Z09B, was it read?'), reply],
-    ['the key of a case while a text is asked for', said('4K2P-7XQ1-AAAA-Z09B'), reply, awaitsText],
+    ['an answer to the line with the access key', replyTo({ text: 'Sent anonymously. Your access key, shown only once:\nAAAA-BBBB\nRais cannot write to you about it. Send the key here to read replies.' }), reply],
+    ['the key of a case, sent back', said('My key is 4k2p-7XQ1-aaaa-Z09B, was it read?'), key('4k2p7XQ1aaaaZ09B')],
+    ['the key of a case while a text is asked for', said('4K2P-7XQ1-AAAA-Z09B'), key('4K2P7XQ1AAAAZ09B'), awaitsText],
     ['an answer to the key of a case', replyTo({ text: '4K2P-7XQ1-AAAA-Z09B' }), reply],
-    ['the key of a case with spaces', said('My key is 4k2p 7XQ1 aaaa Z09B'), reply],
-    ['the key of a case without dashes', said('4K2P7XQ1AAAAZ09B'), reply],
-    ['the key of a case with one part per line', said('My key\n4K2P\n7XQ1\nAAAA\nZ09B\nThanks'), reply],
-    ['the key of a case with other dashes and wide spaces', said('4K2P \u2013 7XQ1\u2014AAAA\u00A0 Z09B'), reply],
-    ['the key of a case in two halves, with a misread letter', said('4K2P7XQ1-AAAAZO9B'), reply],
+    ['the key of a case with spaces', said('My key is 4k2p 7XQ1 aaaa Z09B'), key('4k2p7XQ1aaaaZ09B')],
+    ['the key of a case without dashes', said('4K2P7XQ1AAAAZ09B'), key('4K2P7XQ1AAAAZ09B')],
+    ['the key of a case with one part per line', said('My key\n4K2P\n7XQ1\nAAAA\nZ09B\nThanks'), key('4K2P7XQ1AAAAZ09B')],
+    ['the key of a case with other dashes and wide spaces', said('4K2P \u2013 7XQ1\u2014AAAA\u00A0 Z09B'), key('4K2P7XQ1AAAAZ09B')],
+    ['the key of a case in two halves, with a misread letter', said('4K2P7XQ1-AAAAZO9B'), key('4K2P7XQ1AAAAZO9B')],
     ['an answer to the key of a case with spaces', replyTo({ text: 'My key is 4K2P 7XQ1 AAAA Z09B' }), reply],
-    ['a key with dashes that no case has', said('4K2P-7XQ1-AAAA-Z09C'), reply],
+    ['a key with dashes that no case has beside one of a case', said('4K2P-7XQ1-AAAA-Z09C and 4K2P 7XQ1 AAAA Z09B'), key('4K2P-7XQ1-AAAA-Z09C', '4K2P7XQ1AAAAZ09B')],
     ['a date and a time', said('Remind me on June 26th from 10am'), none()],
     ['the command with two times', said('/feedback The meeting ran from 10am till 12pm'), command('The meeting ran from 10am till 12pm')],
     ['the number of a bank account', said('DE89 3704 0044 0532 0130 00'), none()],
-    ['a card quoted from another chat', quoting(CASE_CARD.slice(0, 60)), toCard],
+    ['a card quoted from another chat', quoting(CASE_CARD.slice(0, 60)), reply],
     ['a draft card quoted from another chat', quoting(plainText(DRAFT)), reply],
     ['other words of Rais quoted from another chat', quoting('Lunch is at noon'), none()],
     ['a part of a longer number', said('Order 123e4567-e89b-12d3-a456-426614174000'), none()],
@@ -104,22 +109,33 @@ describe('every message of Rais about a sent case', () => {
   const answer = (action: keyof typeof QUESTIONS): Belonging => ({ as: 'answer', action, reference: 'UZ-4K2P', text: 'did they read it?' });
 
   it.each<[string, string, Belonging]>([
-    ['the card', CASE_CARD, toCard],
+    ['the card', CASE_CARD, reply],
     ['the question for the result', asked('IMPLEMENTED'), answer('IMPLEMENTED')],
     ['the question for the reason', asked('DECLINED'), answer('DECLINED')],
     ['the question for a reply', asked('REPLY'), answer('REPLY')],
     ['the question for a note', asked('NOTE'), answer('NOTE')],
     // The sender wrote the last line, so an answer to it must not close another case.
-    ['the notice of an addition', `${caseLines.added(REF)}\n\n${WRITTEN}\n${QUESTIONS.DECLINED('UZ-9999')}`, toCard],
-    ['the notice of a withdrawal', caseLines.withdrew(REF), toCard],
-    ['the line about a closed case', caseLines.closed(REF), toCard],
-    ['the line about the access', readerLines.notAvailable, toCard],
-    ['the line about the buttons', readerLines.useButtons, toCard],
-    ['the line about an answer without text', readerLines.textOnly, toCard],
-    ['the line about a long answer', readerLines.tooLong(801), toCard],
-    ['the line about an answer that was not saved', readerLines.notSaved, toCard],
-    ['the line about an answer with a key', readerLines.removeKey, toCard],
-    ['the line to an anonymous administrator', readerLines.anonymousAdmin, toCard],
+    ['the notice of an addition', `${caseLines.added(REF)}\n\n${WRITTEN}\n${QUESTIONS.DECLINED('UZ-9999')}`, reply],
+    ['the notice of a withdrawal', caseLines.withdrew(REF), reply],
+    ['the line about a closed case', caseLines.closed(REF), reply],
+    ['the card for the sender', SENDER_CARD, reply],
+    ['the news for the sender', plainText(newsOf({ telegramId: 1, reference: REF, events: [{ id: '1', seq: 1, kind: 'STATUS_CHANGE', text: null, from: 'RECEIVED', to: 'SEEN', on: '2026-11-08', at: null }] })), reply],
+    ['the line after Send', feedbackCopy.sent(REF), reply],
+    ['the question what to add', senderLines.askDetails, { as: 'details', text: 'did they read it?', keys: [] }],
+    ['the list', senderLines.cases, reply],
+    ['the line to open the case again', senderLines.openAgain, reply],
+    ['the line about long details', senderLines.tooLong(1201), reply],
+    ['the line about the limit of a day', senderLines.limit, reply],
+    ['the line about a key that no case has', senderLines.noCaseWithKey, reply],
+    ['the line about a case that did not open', senderLines.notOpened, reply],
+    ['the line in place of a closed card', senderLines.cardClosed, reply],
+    ['the line about the access', readerLines.notAvailable, reply],
+    ['the line about the buttons', readerLines.useButtons, reply],
+    ['the line about an answer without text', readerLines.textOnly, reply],
+    ['the line about a long answer', readerLines.tooLong(801), reply],
+    ['the line about an answer that was not saved', readerLines.notSaved, reply],
+    ['the line about an answer with a key', readerLines.removeKey, reply],
+    ['the line to an anonymous administrator', readerLines.anonymousAdmin, reply],
     ['the line to the operator about a card', feedbackCopy.uncertain(REF, 'star', 1), reply],
     ['the line to the operator about the readers', feedbackCopy.operator, reply],
   ])('is known when it is answered in private or in a group, and when it is passed on: %s', (_what, sent, expected) => {
@@ -130,7 +146,10 @@ describe('every message of Rais about a sent case', () => {
   });
 
   it.each<[string, Message, Belonging]>([
-    ['a question that somebody else wrote', replyTo({ from: BEK, text: asked('DECLINED') }), toCard],
+    ['a question that somebody else wrote', replyTo({ from: BEK, text: asked('DECLINED') }), reply],
+    ['the question what to add that somebody else wrote', replyTo({ from: BEK, text: 'What do you want to add?' }), none()],
+    ['the question what to add quoted from another chat', quoting('What do you want to add?'), reply],
+    ['a photo as the answer what to add', photoMessage(BEK, privateChat(BEK), [{ id: 'photo-1', size: 10, width: 10 }], 'Look', { reply_to_message: { message_id: 31, date: 0, chat: privateChat(BEK), from: BOT_INFO, text: 'What do you want to add?' } }).message!, { as: 'details', text: null, keys: [] }],
     ['the words of such a line from somebody else', replyTo({ from: BEK, text: 'Not available' }), none()],
     ['an answer that holds an access key', said('Their key is 4K2P-7XQ1-AAAA-Z09B', { reply_to_message: { message_id: 31, date: 0, chat: privateChat(BEK), from: BOT_INFO, text: asked('NOTE') } }), { as: 'answer_with_key', reference: 'UZ-4K2P' }],
   ])('is not mistaken: %s', (_what, message, expected) => {

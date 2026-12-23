@@ -1,6 +1,6 @@
 import { escapeHtml } from '../text';
 import type { CaseCountry, CaseKind, Route } from './routes';
-import { READER_TEXT_MAX, SENDER_TEXT_MAX, type AskedAction, type CaseStatus, type ReaderAction } from './types';
+import { DETAILS_PER_DAY, READER_TEXT_MAX, SENDER_TEXT_MAX, type AskedAction, type CaseStatus, type ReaderAction } from './types';
 
 // Every line a person reads about feedback. HTML where a card is built, plain elsewhere. `ownership.ts` knows the messages
 // of Rais about a case by these same lines.
@@ -43,6 +43,16 @@ export const STATE_LINES: Record<CaseStatus, (reader: string) => string> = {
   WITHDRAWN: () => 'Withdrawn',
 };
 
+/** Where a case stands for its sender, who is told no reader. */
+export const STATE_LABELS: Record<CaseStatus, string> = {
+  RECEIVED: 'Received',
+  SEEN: 'Seen',
+  IN_PROGRESS: 'In progress',
+  IMPLEMENTED: 'Done',
+  DECLINED: 'Declined',
+  WITHDRAWN: 'Withdrawn',
+};
+
 /** What a reader is asked after a press. The question is all that is kept of it: the answer is a reply to it. */
 export const QUESTIONS: Record<AskedAction, (reference: string) => string> = {
   IMPLEMENTED: (reference) => `What was the result of case ${reference}?`,
@@ -51,12 +61,13 @@ export const QUESTIONS: Record<AskedAction, (reference: string) => string> = {
   NOTE: (reference) => `Internal note on case ${reference}`,
 };
 
-/** The messages under a reader's card and to the operator that name a case. */
+/** The messages beside a card that name a case. */
 export const caseLines = {
   added: (reference: string): string => `The sender added to case ${reference}`,
   withdrew: (reference: string): string => `The sender withdrew case ${reference}.`,
   closed: (reference: string): string => `Case ${reference} is already closed.`,
   cards: (reference: string): string => `Feedback case ${reference} for`,
+  news: (reference: string): string => `News on your case ${reference}`,
 };
 
 /** The one-line answers of Rais to a reader that name no case. */
@@ -68,6 +79,18 @@ export const readerLines = {
   notSaved: 'Your answer was not saved. Answer the question again.',
   removeKey: 'Remove the access key and answer again.',
   anonymousAdmin: 'Turn off anonymous posting to answer.',
+};
+
+/** The one-line messages of Rais to the sender of a case that name no case. */
+export const senderLines = {
+  askDetails: 'What do you want to add?',
+  openAgain: 'Open the case again to add details.',
+  tooLong: (length: number | string): string => `At most ${SENDER_TEXT_MAX} characters, please. This has ${length}. Answer the question again.`,
+  limit: `This case takes ${DETAILS_PER_DAY} additions a day. Try again tomorrow.`,
+  noCaseWithKey: 'No case has this key.',
+  notOpened: 'The case did not open. Send the key again.',
+  cases: 'Your cases',
+  cardClosed: 'Closed.',
 };
 
 export const feedbackCopy = {
@@ -92,10 +115,9 @@ export const feedbackCopy = {
   gone: 'This card is closed. Write /feedback to start again.',
   cancelled: 'Cancelled. Nothing was sent.',
   sent: (reference: string): string => `Sent. Your case is ${reference}.`,
-  sentAnonymously: (key: string): string => `Sent anonymously. Your access key, shown only once:\n<code>${escapeHtml(key)}</code>`,
-  keyAlert: (key: string): string => `Sent. Your access key, shown only once: ${key}`,
+  sentAnonymously: (key: string): string => `Sent anonymously. Your access key, shown only once:\n<code>${escapeHtml(key)}</code>\nRais cannot write to you about it. Send the key here to read replies.`,
+  keyAlert: (key: string): string => `Sent. Your access key, shown only once: ${key}\nRais cannot write to you about it. Send the key here to read replies.`,
   chatKeeps: 'This chat keeps what you typed. The readers do not see your name.',
-  reply: 'Replies to feedback do not reach anybody yet.',
   operator: 'A feedback case has no reader. Check the feedback settings.',
   uncertain: (reference: string, route: Route, count: number): string =>
     `${caseLines.cards(reference)} ${ROUTE_LABELS[route]}: ${count} ${count === 1 ? 'card' : 'cards'} may not have arrived. Rais does not send ${count === 1 ? 'it' : 'them'} again.`,
@@ -109,10 +131,15 @@ export const feedbackCopy = {
   alsoWith: (names: string): string => `Also with ${names}`,
   addedOn: (date: string): string => `Added by the sender, ${date}`,
   replyBy: (reader: string): string => `Reply by ${reader}`,
+  addedByYou: (date: string): string => `Added by you, ${date}`,
+  replyFromTeam: (date: string): string => `Reply from the team, ${date}`,
+  sentOn: (date: string): string => `Sent ${date}`,
   noteBy: (reader: string): string => `Internal note by ${reader}`,
   leftOut: (count: number): string => (count === 1 ? '1 older entry is left out.' : `${count} older entries are left out.`),
   movedOn: 'The case has moved on.',
   startChat: 'Start a private chat with Rais first.',
+  sendKeyAgain: 'Send your access key again.',
+  noCases: 'You have no cases.',
   buttons: {
     kind: 'Kind',
     country: 'Country',
@@ -124,5 +151,12 @@ export const feedbackCopy = {
     send: 'Send',
     cancel: 'Cancel',
     back: 'Back',
+    myCases: 'My cases',
+    open: 'Open case',
+    add: 'Add details',
+    withdraw: 'Withdraw',
+    withdrawNow: 'Withdraw the case',
+    keep: 'Keep it',
+    close: 'Close',
   },
 } as const;

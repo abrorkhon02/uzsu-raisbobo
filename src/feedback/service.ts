@@ -11,6 +11,7 @@ import { membersFrom } from './members';
 import { named, registeredIds } from './people';
 import { FeedbackReaders } from './readers';
 import type { Circles } from './routes';
+import { FeedbackSenders } from './senders';
 import type { CaseStore } from './types';
 
 export interface FeedbackOptions {
@@ -29,8 +30,8 @@ export interface FeedbackServiceOptions extends FeedbackOptions {
   background: (work: () => Promise<void>) => void;
 }
 
-/** Everything of feedback that runs in the bot. */
-export function feedbackService({ config, openStore, api, selfId, store, clock, logger, operatorId, served, background }: FeedbackServiceOptions): { chat: FeedbackChat; delivery: FeedbackDelivery } {
+/** Everything of feedback that runs in the bot. `tick` runs each minute: the cards of the readers, then the news to the senders. It never rejects. */
+export function feedbackService({ config, openStore, api, selfId, store, clock, logger, operatorId, served, background }: FeedbackServiceOptions): { chat: FeedbackChat; tick: () => Promise<void> } {
   const circles = liveCircles({ config, membersOf: membersFrom({ api, selfId, config, registered: () => registeredIds(store) }), clock, logger });
   const cases = openStore(circles);
   const telegramName = async (id: number): Promise<string | null> => {
@@ -44,6 +45,11 @@ export function feedbackService({ config, openStore, api, selfId, store, clock, 
   };
   const delivery = new FeedbackDelivery({ api, cases, names, clock, logger, operatorId });
   const readers = new FeedbackReaders({ api, selfId, cases, register: store, delivery, logger, background });
-  const chat = new FeedbackChat({ api, cases, circles, register: store, names, leaders, served, limit: new DailyLimit(clock), delivery, readers, clock, logger, background });
-  return { chat, delivery };
+  const senders = new FeedbackSenders({ api, cases, delivery, clock, logger, background });
+  const chat = new FeedbackChat({ api, cases, circles, register: store, names, leaders, served, limit: new DailyLimit(clock), delivery, readers, senders, clock, logger, background });
+  const tick = async (): Promise<void> => {
+    await delivery.tick();
+    await senders.tick();
+  };
+  return { chat, tick };
 }

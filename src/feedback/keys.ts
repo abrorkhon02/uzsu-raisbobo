@@ -21,7 +21,7 @@ const PARTS_MAX = 4;
 const CANDIDATES_MAX = 20;
 
 /** As Rais writes it, also with misread letters. Nothing else looks like this, so it needs no look into the store. */
-const AS_WRITTEN = /\b[0-9A-Z]{4}(?:-[0-9A-Z]{4}){3}\b/i;
+const AS_WRITTEN = /\b[0-9A-Z]{4}(?:-[0-9A-Z]{4}){3}\b/gi;
 
 /** The 16 characters that may be a key, wherever they stand: ordinary words add up to 16 too, so only the store can tell. */
 function candidatesIn(text: string): { key: string; hash: string }[] {
@@ -47,8 +47,12 @@ export function candidateHashes(texts: readonly string[]): string[] {
   return [...new Set(inOrder.map(({ hash }) => hash))].slice(0, CANDIDATES_MAX);
 }
 
-/** Whether a text holds a key; `stored` are those of its digests that belong to a case. */
-export const holdsKey = (text: string, stored: ReadonlySet<string>): boolean => AS_WRITTEN.test(text) || candidatesIn(text).some(({ hash }) => stored.has(hash));
+/** The keys in a text: whatever is written as Rais writes one, and the rest of its digests in `stored`, which belong to a case. */
+export function keysIn(text: string, stored: ReadonlySet<string>): string[] {
+  const written = [...text.matchAll(AS_WRITTEN)].map(([key]) => key);
+  const known = candidatesIn(text).flatMap(({ key, hash }) => (stored.has(hash) ? [key] : []));
+  return [...new Map([...written, ...known].map((key) => [hashKey(key) ?? key, key])).values()];
+}
 
 /** The digest that is stored; null for what cannot be a key. Case, separators and misread letters do not matter. */
 export function hashKey(input: string): string | null {
