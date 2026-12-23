@@ -20,7 +20,7 @@ npm run lab -- --scripted --settings ~/rais-lab/settings.json
 
 The lab is up when it prints `lab ready: http://127.0.0.1:4310`. Ctrl+C ends it; `pg_ctl -D ~/rais-lab/pg stop` ends the database. `-A trust` lets every account of the machine into this database, so it holds nothing but the lab.
 
-`--scripted` answers with fixed texts, without a key and without cost. A question with the word "long" gets a full answer page, "task" a card, "fail" an error, everything else one short text. Without `--scripted` the real model answers; its key comes from `ANTHROPIC_API_KEY` in the environment, and `ELEVENLABS_API_KEY` is optional for voice.
+`--scripted` answers with fixed texts, without a key and without cost. A question with the word "long" gets a long answer, shown in part with "Continue in a thread", "task" a card, "fail" an error, everything else one short text. Without `--scripted` the real model answers; its key comes from `ANTHROPIC_API_KEY` in the environment, and `ELEVENLABS_API_KEY` is optional for voice.
 
 On another machine, start it there and forward both ports with the same numbers, because links carry them:
 

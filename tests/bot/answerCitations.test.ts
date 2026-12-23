@@ -373,6 +373,18 @@ describe('numbers in a long answer', () => {
     expect(cited(opened)).toEqual({ markdown: `Book a room.\n\n${DETAILS}\n\nAsk for a key.`, sources: [FEES, KEYS, ROOMS], marks: [{ at: 11, n: 1 }, { at: END, n: 2 }] });
   });
 
+  it('given in a thread, which shows it whole, are all of them at once', async () => {
+    const { h, port } = await start();
+    h.model.script(text('Ask at the desk.'), readAll, text(LONG));
+    const first = await live(h, port, TG.member.id);
+
+    const res = await post(port, 'send', { initData: signed(h, TG.member.id), text: 'and then?', clientId: 'client-0002', new: 'thread', messageId: first.id });
+
+    const { answer } = JSON.parse(res.body) as { answer: Shown & { whole: string } };
+    expect(answer.whole.slice(END - 13, END)).toBe('Ask for a key');
+    expect(answer.marks).toEqual([{ at: 11, n: 1 }, { at: END, n: 2 }]);
+  });
+
   it('are none in Telegram and in the row of its message, and stand on the page', async () => {
     const { h, port } = await start();
     h.model.script(readAll, text(LONG));

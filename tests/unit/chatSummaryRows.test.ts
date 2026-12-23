@@ -73,6 +73,13 @@ describe('a chat summary in the web chat', () => {
     expect(await offered([...historyWith({ closed: true }), { id: 4, role: 'rais', at: at(4), markdown: 'You are welcome.' }])).toEqual([1, null, '-1']);
   });
 
+  it('leads into no thread from a closed summary, whatever its row says', async () => {
+    const [asked, closed] = historyWith({ closed: true });
+    const page = await open([asked!, { ...closed!, thread: 'button' }]);
+
+    expect(page.byId('msgs').querySelectorAll('button.open')).toEqual([]);
+  });
+
   it('offers no link on a closed summary', async () => {
     const page = await open(historyWith({ closed: true }));
 

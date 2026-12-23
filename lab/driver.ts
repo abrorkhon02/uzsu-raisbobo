@@ -47,7 +47,7 @@ export interface LabAnswer {
   text: string;
   /** False when the app shows the question as not sent. */
   sent: boolean;
-  /** The answer has an "Open full answer" link. */
+  /** The answer shows its first part, with a button that continues it in a thread. */
   hasFullAnswer: boolean;
 }
 export interface UploadFile {
@@ -113,16 +113,15 @@ export class LabApp<Page extends DriverPage> {
     return {
       text: (await answers.last().innerText()).trim(),
       sent: true,
-      hasFullAnswer: (await page.evaluate(`[...document.querySelectorAll('#msgs .ai:not(.think)')].at(-1).querySelector('a.open') !== null`)) === true,
+      hasFullAnswer: (await page.evaluate(`[...document.querySelectorAll('#msgs .ai:not(.think)')].at(-1).querySelector('button.open:not(.quiet)') !== null`)) === true,
     };
   }
 
-  /** Opens the full answer of the newest answer that has one; resolves with its words. */
+  /** Continues the newest long answer in a thread; resolves with the words of the whole answer on top of it. */
   async openFullAnswer(): Promise<string> {
-    await this.page.locator('#msgs a.open').last().click();
-    await this.page.waitForURL(/\/a\//);
-    await until('the full answer', async () => (await this.page.evaluate(`document.querySelector('#app')?.hasAttribute('aria-busy') === false`)) === true, PAGE_MS);
-    return this.page.locator('#app').innerText();
+    await this.page.locator('#msgs .ai>button.open:not(.quiet)').last().click();
+    await until('the thread', async () => (await this.page.evaluate(`document.querySelector('#msgs .ans') !== null`)) === true, PAGE_MS);
+    return this.page.locator('#msgs .ans').innerText();
   }
 
   /** Presses the Back button Telegram draws above the page. */

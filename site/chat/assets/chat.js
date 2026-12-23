@@ -12,10 +12,10 @@ import { bubbleFiles, fileRecord, goesAlong, HEIC, paintProgress, refusalLine, r
 import { longTexts } from './fold.js?v=5fe9abe2e44e';
 import { attachMenu, trayDrawing } from './attach.js?v=7c655e803d25';
 import { chatCalls, conversationStore } from './conversations.js?v=e0fbbce25467';
-import { threadViews } from './thread.js?v=541793704cc9';
+import { threadViews } from './thread.js?v=7a9397895a07';
 import { announcer, backSteps, pageHold } from './layers.js?v=0c31afa6e647';
 import { DELETE_FAILED, navigation } from './menu.js?v=978cf5cc42f7';
-import { asksElsewhere, byAge, mergeRows, placeUnsent, printed, watchChanges } from './sync.js?v=dc67ba7b0b3b';
+import { asksElsewhere, byAge, mergeRows, placeUnsent, printed, watchChanges } from './sync.js?v=9f87f43d381c';
 import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=a2c23c4922a9';
 
 export { DRAFT_KEY, FOLLOWUP_KEY, FROM_CHAT_KEY, MAX_QUOTE_CHARS, STARTED_KEY, markFromChat, takeFollowUp } from './handoff.js?v=3566f8853dde';
@@ -118,6 +118,14 @@ function rowFrom(value) {
   }
   // An answer shown whole comes with the text of its page beside the first part.
   if (value.role === 'rais' && row.closed !== true && typeof value.whole === 'string') Object.assign(row, { markdown: value.whole, whole: true });
+  // A long answer without a page comes whole beside its first part, for the thread opened from it. The marks count in the whole.
+  if (value.role === 'rais' && row.summary !== true && typeof value.firstPart === 'string') {
+    row.full = { markdown: row.markdown, marks: row.marks };
+    row.markdown = value.firstPart;
+    const marks = row.full.markdown.startsWith(row.markdown) ? (row.marks ?? []).filter((mark) => mark?.at <= row.markdown.length) : [];
+    if (marks.length > 0) row.marks = marks;
+    else delete row.marks;
+  }
   if (value.role === 'rais' && row.closed !== true && (value.thread === 'button' || value.thread === 'offer')) row.thread = value.thread;
   // Whether its page opens could not be told just now: what the page shows of it already stays.
   if (value.role === 'rais' && value.unproven === true) row.unproven = true;

@@ -1,10 +1,10 @@
-import { parseAnswer, wholeText, type AnswerSource, type AnswerTier } from '../format/answer';
+import { parseAnswer, wholeText, type AnswerParts, type AnswerSource, type AnswerTier } from '../format/answer';
 import { filterMarkdownLinks, type LinkPolicy } from '../format/links';
 import { storedSources } from '../format/sources';
 import { errorSummary, type Logger } from '../logger';
 import type { AnswerRow, ChatMemory } from '../memory/chatMemory';
 import type { PageButton } from '../format/deliver';
-import { needsPage, newPageId } from '../pages/answerPages';
+import { needsPage, newPageId, pastPageLength } from '../pages/answerPages';
 import { isLong } from '../pages/wholeAnswers';
 import type { AnswerRank, PageOrigin, Store, StoredSource } from '../store/types';
 import { firstPart } from '../summaries/summaryPage';
@@ -37,6 +37,12 @@ export interface KeepPage {
   threadId: number | null;
   /** The conversation the answer is given in; absent for the main chat and groups. */
   conversationId?: string;
+  /**
+   * Set for an answer given in the Mini App outside a thread. A row there holds what its reader sees, so that Rais
+   * remembers it: a separate chat shows every answer whole and stores no page, the main chat stores one only for an
+   * answer it shows in part.
+   */
+  app?: 'main' | 'chat';
   /** True only for the page Post to chat makes: it opens for the target group, not only its asker. */
   posted: boolean;
   question: string;
@@ -136,12 +142,16 @@ export async function keepAnswer(deps: KeepDeps, input: KeepInput): Promise<Kept
   };
 }
 
-async function storePage(deps: KeepDeps, page: KeepPage, { tier, rank, summary, originChatId, markdownRows }: KeepInput): Promise<KeptPage | null> {
+/** Whether an answer that is no summary is stored as a page. */
+function getsPage(app: KeepPage['app'], { summary, details }: AnswerParts, markdown: string): boolean {
+  if (app === 'chat') return false;
+  return app === 'main' ? pastPageLength(summary, details) && isLong(markdown) : needsPage(summary, details);
+}
+
+async function storePage(deps: KeepDeps, page: KeepPage, { tier, rank, summary, originChatId }: KeepInput): Promise<KeptPage | null> {
   const full = parseAnswer(filterMarkdownLinks(page.markdown, page.links), tier, Infinity);
   const markdown = wholeText(full);
-  // The main chat of the Mini App shows the first part of a long answer, so the rest needs a page there sooner than in Telegram.
-  const cutInApp = markdownRows === true && page.conversationId === undefined && full.details !== null && isLong(markdown);
-  if (summary === undefined ? !needsPage(full.summary, full.details) && !cutInApp : summary.sourceChatIds.length === 0) return null;
+  if (summary === undefined ? !getsPage(page.app, full, markdown) : summary.sourceChatIds.length === 0) return null;
   const origin: PageOrigin =
     summary !== undefined ? { kind: 'summary', sourceChatIds: summary.sourceChatIds } : page.sourceChatIds === undefined || page.sourceChatIds.length === 0 ? {} : { sourceChatIds: page.sourceChatIds };
   const id = newPageId();

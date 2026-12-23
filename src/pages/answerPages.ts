@@ -53,7 +53,12 @@ function listItems(markdown: string): number {
  */
 export function needsPage(summary: string, details: string | null): boolean {
   if (details === null || details.trim().length === 0) return false;
-  return summary.length + details.length > PAGE_MIN_CHARS || hasTable(details) || listItems(details) > PAGE_MIN_LIST_ITEMS;
+  return pastPageLength(summary, details) || hasTable(details) || listItems(details) > PAGE_MIN_LIST_ITEMS;
+}
+
+/** Whether an answer has details and is longer than PAGE_MIN_CHARS with them. */
+export function pastPageLength(summary: string, details: string | null): boolean {
+  return details !== null && details.trim().length > 0 && summary.length + details.length > PAGE_MIN_CHARS;
 }
 
 /** A new page id: 128 random bits as 22 base64url characters. */

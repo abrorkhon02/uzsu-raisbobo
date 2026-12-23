@@ -436,7 +436,7 @@ describe('Rais’s reaction', () => {
     expect(body.answer.markdown).toBe('Any time.');
   });
 
-  const DETAILS = Array.from({ length: 24 }, (_, i) => `- Note ${i}: padding that keeps the details long`).join('\n');
+  const DETAILS = Array.from({ length: 40 }, (_, i) => `- Note ${i}: padding that keeps the details long`).join('\n');
   const LONG = `---react:🔥---\nThe short of it.\n---details---\n${DETAILS}`;
 
   it('is not part of the stored page of a long answer', async () => {

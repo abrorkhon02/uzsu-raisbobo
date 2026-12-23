@@ -18,7 +18,12 @@ export function conversationTitle(question: string): string {
 /** The title from a stored question, without the markers of its files or its recording; UNTITLED when there is none. */
 export function titleOfStored(question: string | undefined): string {
   if (question === undefined) return UNTITLED;
-  return conversationTitle(question.replace(/^(?:\[(?:photo|(?:image|PDF|file): [^\n]*)\](?:\n|$))+/, '').replace(/^\[voice message\] ?/, ''));
+  return conversationTitle(wordsOfStored(question));
+}
+
+/** The words of a stored question, without what names its files or its recording. */
+export function wordsOfStored(question: string): string {
+  return question.replace(/^(?:\[(?:photo|(?:image|PDF|file): [^\n]*)\](?:\n|$))+/, '').replace(/^\[voice message\] ?/, '');
 }
 
 /** A title a person typed: 1 to MAX_TITLE_CHARS characters on one line without control characters; null for anything else. */

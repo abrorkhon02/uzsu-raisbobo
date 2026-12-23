@@ -4,7 +4,7 @@
 
 import { centered, el, icon } from './common.js?v=4c3843422647';
 import { cutTitle } from './conversations.js?v=e0fbbce25467';
-import { byAge } from './sync.js?v=dc67ba7b0b3b';
+import { byAge } from './sync.js?v=9f87f43d381c';
 import { cards } from './markdown.js?v=515c66728472';
 import { sourceRow } from './sources.js?v=2f499fba388a';
 import { answerText } from './quote.js?v=93ca6b9245e5';
@@ -148,7 +148,7 @@ export function threadViews({ root, msgs, stage, composer, store, avatar, ctx, b
   /** An answer without a page, as a thread not stored yet shows it: from its row, under the question it answered. */
   const fromRow = (row, rows) => {
     const asked = rows.slice(0, rows.indexOf(row)).reverse().find((item) => item.role === 'user');
-    return { origin: row.markdown, sources: row.sources, marks: row.marks, heading: asked === undefined ? '' : cutTitle(asked.markdown) };
+    return { origin: row.full?.markdown ?? row.markdown, sources: row.sources, marks: row.full === undefined ? row.marks : row.full.marks, heading: asked === undefined ? '' : cutTitle(asked.markdown) };
   };
 
   /** The thread of a row, or the entry of one that does not exist before its first message. */

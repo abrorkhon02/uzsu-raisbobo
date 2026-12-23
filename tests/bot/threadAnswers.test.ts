@@ -101,7 +101,7 @@ describe('a long answer in a thread', () => {
 describe('a long answer in the main chat', () => {
   it('comes with its first part and the way into a thread, and without its other text', async () => {
     const s = await start({ pages: true });
-    s.h.model.script(text(`Nilufar at night.\n---details---\n${'x'.repeat(1300)}\n\n${LAST_LINE}`));
+    s.h.model.script(text(`Nilufar at night.\n---details---\n${'x'.repeat(1500)}\n\n${LAST_LINE}`));
 
     const { answer } = answered(await ask(s, 'who?'));
 

@@ -10,6 +10,9 @@ interface Row {
   at: string;
   markdown: string;
   pageId?: string;
+  /** The part to show of a long answer without a page. */
+  firstPart?: string;
+  marks?: Array<{ at: number; n: number }>;
   /** The text of the whole page. */
   whole?: string;
   /** The way into a thread the server puts under it. */
@@ -227,6 +230,34 @@ describe('a thread as a view in its chat', () => {
 
     expect(msgs(page).querySelectorAll('button.open').map((node) => [node.getAttribute('data-id'), node.hidden])).toEqual([['2', true], ['4', false]]);
     expect(lines(page).length).toBe(2);
+  });
+
+  it('offers the thread again once it is deleted', async () => {
+    const page = await open(world([venue], { main: [row(1, 'user', 'Venue?'), row(2, 'rais', 'Hall B.', { pageId: PAGE, thread: 'offer' })] }));
+    expect(fullAnswer(page, 2).hidden).toBe(true);
+
+    await rowMenu(page, 'Seats');
+    await page.click(page.find('[data-nav="delete"]', page.byId('navpop')));
+
+    expect(lines(page)).toEqual([]);
+    expect(fullAnswer(page, 2).hidden).toBe(false);
+  });
+
+  it('shows the first part of a long answer without a page, and the whole with all its numbers on top of its thread', async () => {
+    const sources = [{ title: 'Halls', url: 'https://example.org/halls' }, { title: 'Food', url: 'https://example.org/food' }];
+    const long = row(2, 'rais', 'Hall B is free.\n\nSoup is served.', { firstPart: 'Hall B is free.', thread: 'button', sources, marks: [{ at: 14, n: 1 }, { at: 31, n: 2 }] });
+    const page = await open(world([], { main: [row(1, 'user', 'Venue?'), long] }));
+    const numbers = (element: FakeElement | null) => (element?.querySelectorAll('.cite') ?? []).map((node) => node.getAttribute('data-n'));
+    const bubble = page.find('.ai[data-id="2"]', msgs(page));
+    expect(bubble.textContent).toContain('Hall B is free');
+    expect(bubble.textContent).not.toContain('Soup');
+    expect(numbers(bubble)).toEqual(['1']);
+
+    await page.click(fullAnswer(page, 2));
+
+    const top = msgs(page).querySelector('.ans');
+    expect(top?.textContent).toContain('Soup is served');
+    expect(numbers(top)).toEqual(['1', '2']);
   });
 
   it('is reopened, not started anew, by the button of an answer that has one', async () => {
@@ -711,6 +742,16 @@ describe('a thread as a view in its chat', () => {
     await enter(page, lines(page)[0]!);
 
     expect(page.doc.activeElement.getAttribute('aria-label')).toBe('Thread, Seats, back to Rais');
+  });
+
+  it('takes the keyboard back to the button a thread was opened with when nothing was asked in it', async () => {
+    const page = await open(world());
+    await enter(page, fullAnswer(page, 2));
+
+    await enter(page, way(page)!);
+
+    const { activeElement } = page.doc;
+    expect([activeElement.tagName.toLowerCase(), activeElement.getAttribute('data-action'), activeElement.getAttribute('data-id')]).toEqual(['button', 'thread-start', '2']);
   });
 
   it('takes the keyboard to the field of a thread just started on a short answer', async () => {

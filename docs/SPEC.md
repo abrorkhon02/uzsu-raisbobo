@@ -1120,14 +1120,25 @@ over: two photos with one caption are two questions, and a Telegram turn may sti
   to 1,200 characters that covers several points (a list of four or more items, a table, or
   two or more headings) is whole and carries `thread: "offer"`, the same button in a quiet
   colour. Characters are counted as the reader sees them: no markup, addresses, source
-  marks or sources.
+  marks or sources. An answer given in Telegram is stored as plain text, so its headings do
+  not count.
 - An offer does not come right after one that was ignored, which means that no thread was
   started from that answer before the next one came. A thread started later adds no offer
-  below it. An answer that has a thread carries no offer, and the page hides it as soon as
+  below it. Offers are not stored: once a thread is deleted, its answer counts as ignored
+  and the offers below it may move by one. An answer that has a thread carries no offer, and the page hides it as soon as
   the thread's line stands under the answer.
-- An answer given in the main chat of the Mini App is kept on a page from 1,201 characters on when it has details;
-  Telegram keeps its own limits. An answer longer than 1,200 characters that has no page,
-  such as one given in Telegram below those limits, shows all of its row above the button.
+- What the reader sees in the main chat or a separate chat, Rais remembers there: the row
+  holds it, not only a page, for as long as the row is kept. An answer given in a separate
+  chat gets no page; chat summaries keep theirs. One given in the main chat gets a page only
+  when it is shown in part and has details that make it longer than 1,500 characters. A
+  thread and Telegram keep their own rule (`needsPage`).
+- A main chat answer longer than 1,200 characters without a page stands whole in its row.
+  The row then carries `firstPart` beside `markdown`: the summary, cut as that of a page
+  (`parseAnswer`). The page shows that part above the button, and the thread opened from it
+  shows the whole. Without details to leave out there is no `firstPart` and the answer
+  stands whole above the button.
+- Post to chat sends an answer without a page as Telegram shows a long answer: when it
+  passes Telegram's limits, the group gets a page of its own.
 - A bot row that is shown whole and has a page carries
   `whole`, the Markdown of that page, beside `markdown`, both in the answer of `send`
   and in `history`; summary pages are included. `whole` is read from the page on every

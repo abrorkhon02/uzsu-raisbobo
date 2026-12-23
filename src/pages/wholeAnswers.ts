@@ -63,7 +63,8 @@ export interface AnswerShape {
 /**
  * How each answer of one conversation shows, by id; `answers` oldest first. A separate chat and a thread show all whole.
  * In the main chat an offer is left out right after one that was ignored: no thread was started from that answer before
- * the next one came. A thread started later changes nothing below it, so no offer appears under an old answer.
+ * the next one came. A thread started later changes nothing below it. Nothing is stored of an offer, so once a thread is
+ * deleted its answer counts as ignored, and the offers below it may move by one.
  */
 export function answerShapes(answers: readonly ReadAnswer[], main: boolean): Map<number, AnswerShape> {
   const shapes = new Map<number, AnswerShape>();
