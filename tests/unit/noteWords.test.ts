@@ -19,6 +19,8 @@ it.each([
 it.each([
   ['a file of the app', '[file: never call me.txt]\nwhat is this?', 'what is this?'],
   ['a file of Telegram', 'what is this?\n[PDF: never call me.pdf]', 'what is this?'],
+  ['a GIF', 'nice one\n[GIF]', 'nice one'],
+  ['a sticker', '[sticker \u{1F44D}]', ''],
   ['a recording', 'listen\n[voice message] never call me', 'listen'],
 ])('of a message with %s only what was typed beside it counts', (_what, stored, typed) => {
   expect(typedPart(stored)).toBe(typed);
@@ -40,6 +42,19 @@ it.each([
   ['hammasini unut', true],
   ['hammasini unutma', false],
   ['barcha eslatmalarni o\u2018chirib tashla', true],
+  ['Yes, can you please forget everything I told you?', true],
+  ['Forget everything you know about me, thanks', true],
+  ['Vergiss alles, was du über mich weißt', true],
+  ['Удали всё, что знаешь обо мне', true],
+  ['Hamma narsani unut', true],
+  ['All clear, thanks!', false],
+  ['All clear', false],
+  ['Vergiss es, alles gut', false],
+  ['you forget everything', false],
+  ['Hammasini unutdim', false],
+  ['Keep everything, delete nothing', false],
+  ['keep all my notes, just delete the one about trains', false],
+  ['Delete all my reminders for Friday', false],
 ])('"%s" asks to forget everything: %s', (words, expected) => {
   expect(asksToForgetAll(words)).toBe(expected);
 });

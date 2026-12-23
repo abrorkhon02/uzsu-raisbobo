@@ -267,6 +267,14 @@ describe('the words a note rests on', () => {
         return h.send(privateText(TG.amina, 'ok, thanks'));
       },
     ],
+    [
+      'a message sent through an inline bot one turn earlier',
+      async (h) => {
+        await h.send(privateText(TG.amina, NIGHTS, { via_bot: { id: 777, is_bot: true, first_name: 'Quotes', username: 'quotes_bot' } }));
+        h.model.script(noteOn(NIGHTS), text('Understood.'));
+        return h.send(privateText(TG.amina, 'ok, thanks'));
+      },
+    ],
   ])('%s is read by the model and carries none', async (_whose, turn) => {
     const h = await harness();
 
@@ -474,6 +482,22 @@ describe('an answer in Telegram', () => {
 
     expect(shown(h).text).toBe('Done.\n\n🔖 Kept: 4 notes');
     expect(await kept()).toEqual(['A plan', 'B plan', 'C plan', 'D plan']);
+  });
+
+  it('brings back the others when the chat of one of four forgotten notes was deleted since', async () => {
+    const h = await inTelegram();
+    await h.rawStore.createConversation({ id: THREAD, userId: AMINA, kind: 'chat', title: 'Calls', originPageId: null, originMessageId: null, parentConversationId: null, createdAt: START_TIME });
+    for (const words of ['A plan', 'B plan', 'C plan']) await keep(h, words);
+    await h.rawStore.notes.remember(AMINA, { text: 'D plan', conversationId: THREAD, now: START_TIME });
+    h.model.script(tool('forget_notes', { all: true }), text('Done.'));
+    await h.send(privateText(TG.amina, 'forget everything you know about me'));
+    const answer = shown(h);
+    await h.rawStore.deleteConversation(AMINA, THREAD, START_TIME);
+
+    await press(h, TG.amina, answer, answer.buttons[0]!.data!);
+
+    expect(shown(h).text).toBe('Done.\n\n🔖 Kept: 3 notes');
+    expect(await kept()).toEqual(['A plan', 'B plan', 'C plan']);
   });
 });
 

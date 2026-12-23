@@ -15,6 +15,8 @@ export const MEMORY_DAYS = 180;
 export const FILE_MARKER_PATTERN = '(^|\\n)\\[(photo|(image|PDF|file): [^\\n]*)\\]$';
 /** What the stored text of a forwarded message starts with; the name of who wrote it and a bracket follow. */
 export const FORWARD_MARKER = '[forwarded from ';
+/** What chat memory keeps of a recording before it is read: a marker, never the audio. */
+export const VOICE_MARKER = '[voice message]';
 export const MEMORY_MS = MEMORY_DAYS * DAY_MS;
 /** How long a deleted conversation can be brought back; from then on the next sweep removes it for good. */
 export const UNDO_MS = 10 * 60 * 1000;

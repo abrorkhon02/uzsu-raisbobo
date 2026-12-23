@@ -108,11 +108,12 @@ describe('the Memory page', () => {
     expect(texts(page)).toEqual(['No calls before 10']);
   });
 
-  it('stops offering a note that can no longer come back, and still offers the others', async () => {
+  it('brings the others back when one of the notes can no longer come back', async () => {
     const [first, second] = [note('n1', 'no calls before 10'), note('n2', 'writes in German')];
     const replies: Reply[] = [{ status: 403, body: {} }, ok({ state: 'restored', note: first })];
+    let held = [first, second];
     const page = await open({
-      '/api/chat/notes': () => ok({ enabled: true, notes: [first, second] }),
+      '/api/chat/notes': () => ok({ enabled: true, notes: held }),
       '/api/chat/notedelete': () => ok({ state: 'deleted' }),
       '/api/chat/noterestore': () => replies.shift()!,
     });
@@ -122,11 +123,10 @@ describe('the Memory page', () => {
     await press(page, 'mem-delete');
     expect(page.find('.toast span').textContent).toBe('2 notes deleted');
 
+    held = [first];
     await page.click(page.find('.toast .undo'));
-    expect([texts(page), page.find('.toast span').textContent]).toEqual([[], 'This note has changed since, or it is gone.']);
-
-    await page.click(page.find('.toast .undo'));
-    expect(texts(page)).toEqual(['No calls before 10']);
+    expect([texts(page), page.find('.toast span').textContent]).toEqual([['No calls before 10'], 'This note has changed since, or it is gone.']);
+    expect(sent(page, '/api/chat/noterestore')).toMatchObject([{ id: 'n2' }, { id: 'n1' }]);
   });
 
   it('keeps offering the note deleted before when the next delete fails', async () => {
@@ -143,7 +143,7 @@ describe('the Memory page', () => {
     held = [second];
     await press(page, 'mem-edit');
     await press(page, 'mem-delete');
-    expect([texts(page), page.find('.toast span').textContent]).toEqual([['Writes in German'], 'That did not work. Try again.']);
+    expect([texts(page), page.find('.toast span').textContent]).toEqual([['Writes in German'], 'Only 1 note deleted']);
 
     await page.click(page.find('.toast .undo'));
     expect(sent(page, '/api/chat/noterestore')).toEqual([{ initData: expect.any(String) as string, id: 'n1' }]);

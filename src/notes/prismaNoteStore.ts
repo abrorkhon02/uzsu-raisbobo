@@ -126,7 +126,12 @@ export class PrismaNoteStore implements NoteStore {
     if (changes.length > 0) await this.prisma.memoryChange.updateMany({ where: { id: { in: [...changes] }, userId: BigInt(userId) }, data: { messageId } });
   }
 
-  async changesOf(userId: number, messageIds: readonly number[], now: Date): Promise<Map<number, ShownNoteChange[]>> {
+  changesOf(userId: number, messageIds: readonly number[], now: Date): Promise<Map<number, ShownNoteChange[]>> {
+    return this.changesUnder(userId, messageIds, now, false);
+  }
+
+  /** With `withAway` also the forgotten notes whose source chat was deleted since: a line in Telegram still counts them. */
+  private async changesUnder(userId: number, messageIds: readonly number[], now: Date, withAway: boolean): Promise<Map<number, ShownNoteChange[]>> {
     const rows = messageIds.length === 0 ? [] : await this.prisma.memoryChange.findMany({ where: { userId: BigInt(userId), messageId: { in: [...messageIds] }, undoneAt: null, text: { not: null } }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] });
     const found = new Map<number, ShownNoteChange[]>();
     if (rows.length === 0) return found;
@@ -138,7 +143,7 @@ export class PrismaNoteStore implements NoteStore {
       const sourceAway = away.has(previousIn(row)?.conversationId ?? null);
       // The line of a note whose chat is deleted is hidden with it.
       if (row.verb !== 'forgot' && current === undefined) continue;
-      const undoable = row.verb === 'forgot' ? !sourceAway && current === undefined && inTime(row, now) : current?.version === row.version && (row.verb === 'remembered' || (row.previous !== null && !sourceAway));
+      const undoable = row.verb === 'forgot' ? (withAway || !sourceAway) && current === undefined && inTime(row, now) : current?.version === row.version && (row.verb === 'remembered' || (row.previous !== null && !sourceAway));
       if (row.verb === 'forgot' && !undoable) continue;
       found.set(row.messageId!, [...(found.get(row.messageId!) ?? []), { ...shown(row), undoable }]);
     }
@@ -147,7 +152,7 @@ export class PrismaNoteStore implements NoteStore {
 
   async besideChange(userId: number, change: string, now: Date): Promise<ShownNoteChange[]> {
     const messageId = (await this.prisma.memoryChange.findFirst({ where: { id: change, userId: BigInt(userId) }, select: { messageId: true } }))?.messageId;
-    return messageId === null || messageId === undefined ? [] : ((await this.changesOf(userId, [messageId], now)).get(messageId) ?? []);
+    return messageId === null || messageId === undefined ? [] : ((await this.changesUnder(userId, [messageId], now, true)).get(messageId) ?? []);
   }
 
   async sweep(now: Date): Promise<number> {
