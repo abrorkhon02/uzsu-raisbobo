@@ -640,3 +640,10 @@ Decision: an answer posted to a group lists its sources in the group text and on
 Why: user test 3, 2026-12-22, posted answers carried no sources, so the group could not check them.
 Status: built, not released. Needs the additive migration `20261222200000_posted_page_sources`.
 Overrules: the part of D-082 by which a page posted to a group lists no sources. A summary and an answer drawn from one still list none.
+
+### D-092 2026-12-23 Tools load in groups when a question needs them
+
+Decision: a request carries a few tools and `load_tools`; the other tools wait in named groups and come with their rules when a question needs them. Words of a question that plainly name a group, and a card that waits, load the group before the first model call.
+Why: owner, 2026-12-23, on the 30,551 tokens of instructions sent with every call: "gotta do smth here even my opus claude code agents dont use that much for instructions".
+Status: built, not released.
+Overrules: none.

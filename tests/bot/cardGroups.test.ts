@@ -58,7 +58,7 @@ async function withCalendar(): Promise<Harness> {
 }
 
 describe('a word on a card', () => {
-  it.each(['no, at 5pm', 'yes but tomorrow', 'add Bek too', 'лучше в пятницу'])('"%s" comes with the meeting tools while a meeting card waits in private', async (words) => {
+  it.each(['no, at 5pm', 'yes but tomorrow', 'add Bek too', 'и Бека тоже позови'])('"%s" comes with the meeting tools while a meeting card waits in private', async (words) => {
     const h = await withCalendar();
     await privateCard(h, 'create_meeting', { title: 'Planning', start: '2026-11-10T18:00:00+01:00' });
     expect(h.tg.cardsIn(TG.amina.id)).toHaveLength(1);
@@ -85,9 +85,9 @@ describe('a word on a card', () => {
     try {
       const { h, port } = server;
       h.model.script(tool('create_issue', ISSUE), text(''));
-      await askWeb(port, signed(h, TG.amina.id), 'please do that');
+      await askWeb(port, signed(h, TG.amina.id), 'please do that', 'client-card-1');
       h.model.script(text('One moment.'));
-      await askWeb(port, signed(h, TG.amina.id), 'add Bek too');
+      await askWeb(port, signed(h, TG.amina.id), 'add Bek too', 'client-card-2');
       expect(loaded(h)).toEqual(['linear_changes']);
     } finally {
       await server.close();

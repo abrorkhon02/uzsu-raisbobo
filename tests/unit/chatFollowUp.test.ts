@@ -456,6 +456,16 @@ describe('chat follow-up send', () => {
     expect(loader.description.split('\n').slice(1)).toEqual(['- reminders: list reminders', '- about: introduce yourself and say what you can do, tell what is new in Rais']);
   });
 
+  it('gives a follow-up no reason for a group it does not have', async () => {
+    const { h, port } = await start();
+    await h.rawStore.createAnswerPage(pageFor(h, PAGE_ID));
+    h.model.script(tool('load_tools', { group: 'meetings' }), text('Follow-up answer.'));
+
+    await followUp(port, signed(h, EXEC.id), 'and then?', PAGE_ID);
+
+    expect(h.model.toolResults(1)[0]!.content).toBe('{"error":"There is no such group. The groups are: reminders, about."}');
+  });
+
   it('delivers and keeps a follow-up judged open by the turn, with no second page check that could take it back', async () => {
     const { h, port } = await start();
     await h.rawStore.createAnswerPage(pageFor(h, PAGE_ID));
