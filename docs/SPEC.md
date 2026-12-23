@@ -1032,6 +1032,15 @@ third of its height or on a flick, else it goes back; its list keeps its own scr
 the left edge pulls the menu in, but not in a thread, over a sheet, while a recording runs, with text selected or while
 the page is zoomed in. Only the first finger counts. Reduced motion shows the end at once, with a fade of 120 ms.
 
+**The press.** Every control that reacts to a tap, in the Mini App and on the answer page, shows that it is pressed,
+in its own shape. A round or icon control shrinks to 90 percent, with a round fill behind a bare icon or a slightly
+darker fill. A pill, a button with words or a card that is one button, a message bubble included, shrinks to 97 percent
+and darkens. A row of a list or menu fills in its own radius, a link in text fades, and neither shrinks. The press goes
+down in 80 ms and back in 220 ms, is seen for at least 120 ms however short the tap, and is dropped when a finger travels
+10 px or starts to scroll. A disabled control shows none, nor does the bubble around a pressed control. With reduced
+motion only the colour changes. The browser's tap highlight is off (`site/chat/assets/press.js` and `press.css`; a new
+control is named there in the list of its kind).
+
 **Staying current.** An open, visible chat shows what is asked, answered, edited, reacted to or forgotten elsewhere
 within about five seconds. `POST /api/chat/changes { initData }` returns an opaque `mark` of the newest state and
 `answering: true` while a turn of the main chat runs, from Telegram or the web; the page then shows the thinking
