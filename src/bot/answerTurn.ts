@@ -1,5 +1,5 @@
-import { higherRank, TIER_RANK } from '../access';
-import { endTurn, leftBehind, type Question, type MemberQuestion, type Reply } from '../assistant';
+import { higherRank, rankReaches, TIER_RANK, type Tier } from '../access';
+import { endTurn, isFixedLine, leftBehind, type Question, type MemberQuestion, type Reply } from '../assistant';
 import { afterChange } from '../copy';
 import { CODE_WITHHELD_NOTICE, withholdAnswer } from '../code/agent';
 import { parseAnswer, wholeText, type AnswerTier } from '../format/answer';
@@ -8,13 +8,13 @@ import { placedMarks } from '../format/citations';
 import { chosenSources, shownSources, storedSources, type ShownSources } from '../format/sources';
 import { filterMarkdownLinks, unaskedPolicy, withBotUsername, type LinkPolicy } from '../format/links';
 import { errorSummary, logError } from '../logger';
-import { indentLaterLines } from '../memory/chatMemory';
+import { indentLaterLines, messageOrigins } from '../memory/chatMemory';
 import { RECENT_MAX_CHARS, RECENT_MESSAGES } from '../memory/constants';
 import { FILE_QUESTION, fitTexts } from '../model/files';
 import { pageExpired } from '../pages/answerPages';
-import { newDecision, openAnswerPage, originGroupOf, type Decision } from '../pages/pageAccess';
+import { drawnFromChats, joinOrigins, newDecision, openAnswerPage, originGroupOf, originsJudge, type BoundTo, type Decision, type PageOpening, type PageVerdict } from '../pages/pageAccess';
 import type { Person } from '../people';
-import type { AnswerRank, ChatMessageRecord, ChatReplyRef, ConversationId, MemberRequestOutcome, NewConversation, PageOrigin, PageTier, StoredSource } from '../store/types';
+import type { AnswerPage, AnswerRank, ChatMessageRecord, ChatReplyRef, ConversationId, MemberRequestOutcome, NewConversation, PageOrigin, PageTier, StoredSource } from '../store/types';
 import { closePings, newTurnPings, type TurnFacts } from '../tools/runner';
 import { attachUpload, cutNotes, leftOutLine, pagesRefusal, uploadMarker, uploadNotes, VOICE_MARKER, type FileRefusal, type UploadedFile } from './attachments';
 import { keepAnswer, type KeepInput, type KeepSummary, type KeptAnswer } from './keepAnswer';
@@ -77,8 +77,8 @@ export type FollowUpContext = PageOrigin & {
   sources?: readonly StoredSource[];
   /** The earlier answer's own tier: the follow-up answer's rank is at least this. */
   requiredTier: PageTier;
-  /** Whether the earlier answer still exists, has not expired and still opens for the asker, read fresh at admission. */
-  stillOpen: () => Promise<boolean>;
+  /** Whether the earlier answer still exists, has not expired and still opens for the asker, read fresh; `unknown` when a lookup failed. */
+  verdictNow: () => Promise<PageVerdict>;
   /** Whether the earlier answer has expired by now: a clock read with no I/O, so it can close a decision after its last fresh read. */
   expired: () => boolean;
 };
@@ -94,8 +94,9 @@ export type Shut = 'closed' | 'unknown';
 /** The page a question follows up on, while it exists, has not expired and opens for this person; otherwise why it does not. */
 export async function openFollowUp(deps: Pick<FollowUpDeps, 'access' | 'store' | 'memory'>, userId: number, pageId: string, now: () => Date, decision = newDecision(deps)): Promise<FollowUpContext | Shut> {
   const open = ({ access, reads }: Decision) => openAnswerPage(deps.store, access, userId, pageId, now, reads);
+  const verdictOf = (opening: PageOpening): PageVerdict => (opening.kind === 'open' ? 'open' : opening.kind === 'refused' && opening.unproven ? 'unknown' : 'closed');
   const opening = await open(decision);
-  if (opening.kind !== 'open') return opening.kind === 'refused' && opening.unproven ? 'unknown' : 'closed';
+  if (opening.kind !== 'open') return verdictOf(opening) === 'unknown' ? 'unknown' : 'closed';
   const { page } = opening;
   const originChatId = originGroupOf(page);
   return {
@@ -105,9 +106,46 @@ export async function openFollowUp(deps: Pick<FollowUpDeps, 'access' | 'store' |
     requiredTier: page.requiredTier,
     ...(page.kind === 'summary' ? { kind: page.kind, sourceChatIds: page.sourceChatIds } : page.sourceChatIds === undefined ? {} : { sourceChatIds: page.sourceChatIds }),
     ...(originChatId === undefined ? {} : { originChatId }),
-    stillOpen: async () => (await open(newDecision(deps))).kind === 'open',
+    verdictNow: async () => verdictOf(await open(newDecision(deps))),
     expired: () => pageExpired(page, now()),
   };
+}
+
+/** What an answer a question quotes is bound to, while it is open to the person: the new answer is bound to the same. */
+export type QuotedAnswer = BoundTo & { /** Read fresh, before the new answer is kept or given again. */ verdictNow: () => Promise<PageVerdict> };
+
+/**
+ * Judges the answer a question quotes, no chat summary, by its row and its page, whichever is there: undefined when it was
+ * drawn from no other chat and needs no judging, else what the new answer takes on, or why its text may not be used.
+ */
+export async function openQuoted(deps: Pick<FollowUpDeps, 'access' | 'memory'>, userId: number, quoted: { row: ChatMessageRecord | null; page: AnswerPage | null }, decision = newDecision(deps)): Promise<QuotedAnswer | Shut | undefined> {
+  const { row, page } = quoted;
+  const drawn = [
+    ...(row === null ? [] : [messageOrigins(row)]),
+    ...(page === null ? [] : [{ rank: page.requiredTier, sourceChatIds: page.sourceChatIds, originChatId: originGroupOf(page) }]),
+  ].filter(drawnFromChats);
+  if (drawn.length === 0) return undefined;
+  const judge = originsJudge(() => decision, userId);
+  const [tier, ...verdicts] = await Promise.all([decision.access.provenTier(userId, { fresh: true }), ...drawn.map(judge)]);
+  if (verdicts.includes('closed') || (tier !== null && !drawn.every(({ rank }) => rankReaches(tier.kind, rank ?? 'member')))) return 'closed';
+  if (tier === null || verdicts.includes('unknown')) return 'unknown';
+  // The row of a summary whose page is gone holds a neutral line: nothing of the chats is in it to take on.
+  if (drawn.some((origins) => 'kind' in origins)) return undefined;
+  const verdictNow = async (): Promise<PageVerdict> => {
+    const again = await openQuoted(deps, userId, quoted);
+    return typeof again === 'object' ? 'open' : (again ?? 'closed');
+  };
+  return { ...joinOrigins(...drawn), verdictNow };
+}
+
+/**
+ * Whether one answer can be bound to both the answer its question follows and the one it quotes: a row and a page name one
+ * group, and what is drawn from a summary names no chat but those of the summary.
+ */
+export function bindsWith(quoted: BoundTo, followed: PageOrigin | undefined): boolean {
+  if (followed === undefined) return true;
+  const oneGroup = quoted.originChatId === undefined || followed.originChatId === undefined || quoted.originChatId === followed.originChatId;
+  return oneGroup && (followed.kind !== 'summary' || drawnFrom(quoted, followed));
 }
 
 /** What a conversation starts as; its id, its person and its date come with its first question. */
@@ -135,6 +173,8 @@ export interface AnswerTurnInput {
   thread?: true;
   /** The message this web chat question replies to, already validated by the caller; the quote reaches the model as data only. */
   reply?: ChatReplyRef;
+  /** What the answer that `reply` quotes is bound to, already checked by the caller; absent when it was drawn from no other chat. */
+  quoted?: QuotedAnswer;
   /** Told the id of the question's row, of the row on what was changed, if any, and of the answer's row, each before that row is stored. */
   onRow?: (messageId: number) => void;
 }
@@ -156,6 +196,8 @@ export interface AnswerTurnAnswer {
 
 export type AnswerTurnResult =
   | { kind: 'refused' }
+  /** A lookup failed once the model was done, so nothing says whether the answer may be kept: it is dropped. A question already stored stays for the retry, which takes it over; one with files or a recording is withdrawn, since a retry stores it anew. */
+  | { kind: 'busy' }
   | {
       kind: 'answered';
       /** `reaction`: the emoji Rais put on the question, once it is stored. */
@@ -221,8 +263,9 @@ export const privateTurnKey = (userId: number, conversationId: ConversationId): 
  * is returned or stored; a long one is stored whole as a page and returned as its summary. A follow-up to an answer
  * page carries the page as context, and its answer keeps a rank at least the page's own. Files go to the model as in
  * the private chat, and the stored question keeps only their placeholders. A question that starts a conversation is
- * stored together with it, and a turn that is refused or fails takes both back. A question that repeats the newest one
- * of its conversation, stored and never answered, takes that row over.
+ * stored together with it, and a turn that is refused or fails takes both back; one that ends busy does so only for a
+ * question with files or a recording. Any other question that repeats the newest one of its conversation, stored and never
+ * answered, takes that row over.
  */
 export async function answerTurn(deps: AnswerTurnDeps, input: AnswerTurnInput): Promise<AnswerTurnResult> {
   const tier = await deps.access.tier(input.userId, { fresh: true });
@@ -244,7 +287,7 @@ export async function answerTurn(deps: AnswerTurnDeps, input: AnswerTurnInput): 
       // the asker, and only then is the tier read that the path, quota and rank follow; it must hold the page's tier. No
       // access read comes after it before the slot and the model call.
       if (input.followUp !== undefined) {
-        if (!(await input.followUp.stillOpen())) return { kind: 'refused' } as const;
+        if ((await input.followUp.verdictNow()) !== 'open') return { kind: 'refused' } as const;
         const admitted = await deps.access.tier(input.userId, { fresh: true });
         if (admitted.kind === 'none') return { kind: 'refused' } as const;
         path = pathOf(admitted);
@@ -291,6 +334,9 @@ async function withdraw({ store }: Pick<AnswerTurnDeps, 'store'>, { userId, conv
   if (start !== undefined && conversationId !== null) await store.discardEmptyConversation(userId, conversationId);
 }
 
+/** Whether a repeated question can take over its stored row: two photos with one caption, or two recordings with the same words, are two questions. */
+const mayTakeOver = ({ files = [], voice }: AnswerTurnInput): boolean => files.length === 0 && voice !== true;
+
 /** The text a question is stored with: a placeholder for each file, then the person's own words. */
 function questionText({ files = [], text, voice }: AnswerTurnInput): string {
   return [...files.map(uploadMarker), ...(text === '' ? [] : [voice === true ? `${VOICE_MARKER} ${text}` : text])].join('\n');
@@ -316,8 +362,7 @@ export function sameReply(one: ChatReplyRef | undefined, two: ChatReplyRef | und
  * on it. A question from Telegram is stored before its turn has the lock and may still wait for it, so it is never taken.
  */
 async function standingQuestion({ memory, store }: Pick<AnswerTurnDeps, 'memory' | 'store'>, input: AnswerTurnInput): Promise<{ id: number; at: Date } | undefined> {
-  // Two photos with one caption, or two recordings with the same words, are two questions.
-  if ((input.files ?? []).length > 0 || input.voice === true) return undefined;
+  if (!mayTakeOver(input)) return undefined;
   const reply = storedReplyOf(input);
   // A quote the row may not hold cannot be compared.
   if (reply?.quote !== input.reply?.quote) return undefined;
@@ -403,6 +448,7 @@ async function runTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: Path,
     cards: { posted: 0 },
     pings: newTurnPings(),
     askerText: text,
+    ...(input.quoted === undefined ? {} : { quoted: joinOrigins(input.quoted) }),
     // A follow-up carries the page's question and Markdown as quoted context; the runner allows only the follow-up reads.
     ...(input.followUp === undefined ? {} : { followUpContext: [followUpBlock(input.followUp), ...earlier].join('\n\n') }),
   };
@@ -434,7 +480,7 @@ async function runTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: Path,
     const result = await concludeTurn(deps, input, path, { reply, rank, facts, stored, question, toldId, answerId, takenOver: standing !== undefined, recordQuestion });
     // Access may have been lost for a moment only: then what was changed is still to be told, and the caller reads the access again.
     const untold = result.kind === 'answered' && result.answer === null && ((facts.changed ?? []).length > 0 || (facts.cards?.notes?.length ?? 0) > 0);
-    if (!untold && (result.kind !== 'refused' || !leftBehind(facts))) return result;
+    if (!untold && ((result.kind !== 'refused' && result.kind !== 'busy') || !leftBehind(facts))) return result;
   } catch (error) {
     if (!leftBehind(facts)) throw error;
     deps.logger.error({ event: 'web_turn_failed_after_change', err: error }, 'a step failed after the turn left something behind');
@@ -444,12 +490,24 @@ async function runTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: Path,
   if (!(await conversationStands(deps, input).catch(() => true))) return { kind: 'refused' };
   // Telegram is asked anew, which the memory goes by when it stores the answer. The caller reads the access again before it shows any of it.
   await deps.access.tier(userId, { fresh: true });
+  // The notes name steps in words that may come from the followed or the quoted answer, so they stay out once it is not open.
+  if (!(await drawnStillOpen(input))) facts.sourceLost = true;
   // The final answer of a turn that left something behind and cannot go on: a retry gets it again and runs nothing twice.
   const markdown = endTurn({ kind: 'fixed', text: '', ...afterChange('failed') }, facts)?.text ?? '';
   const at = clock();
   input.onRow?.(answerId);
-  await memory.recordAnswer({ chatId: userId, conversationId, threadId: null, chatTitle: null, replyTo: questionId, askerId: userId, messageId: answerId, text: markdown, tier: path.tier, rank });
+  await memory.recordAnswer({ chatId: userId, conversationId, threadId: null, chatTitle: null, replyTo: questionId, askerId: userId, messageId: answerId, text: markdown, tier: path.tier, rank, ...joinOrigins(input.followUp, input.quoted) });
   return { kind: 'answered', question, answer: { id: answerId, at, markdown, sources: [] }, rank };
+}
+
+/** Whether the answers this question follows and quotes are open to the asker now; a check that failed counts as not open. */
+async function drawnStillOpen({ followUp, quoted }: AnswerTurnInput): Promise<boolean> {
+  try {
+    const verdicts = await Promise.all([followUp?.verdictNow(), quoted?.verdictNow()]);
+    return verdicts.every((verdict) => verdict === undefined || verdict === 'open');
+  } catch {
+    return false;
+  }
 }
 
 /** What a turn holds once the model is done. */
@@ -478,20 +536,31 @@ async function concludeTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: 
   // closed by the clock-only expiry check. It has stored nothing before this point and nothing kept after it is taken back.
   // Model calls to the answering provider are inside the boundary; nothing else has left the app.
   const followUp = input.followUp;
+  // What a quoted answer was drawn from is in this one too, so it is kept only while that is open.
+  // Proven closed refuses; a lookup that failed proves nothing, so the turn ends as busy.
+  const quoted = input.quoted === undefined ? 'open' : await input.quoted.verdictNow();
   if (followUp !== undefined) {
     if (input.start === undefined && !(await conversationStands(deps, input))) return { kind: 'refused' };
-    if (!(await followUpStillHolds(deps, userId, rank, followUp)) || !(await recordQuestion())) return { kind: 'refused' };
-  } else if (!(await stillAllowed(deps, userId, path)) || !(await conversationStands(deps, input))) {
-    // A question whose turn left something behind stays, or the answer that says so would be hidden with it.
-    if (!takenOver && !leftBehind(facts)) await withdraw(deps, input, questionId);
-    return { kind: 'refused' };
+    const followed = quoted === 'closed' ? 'closed' : await followUpVerdict(deps, userId, rank, followUp);
+    if (followed === 'closed') return { kind: 'refused' };
+    if (quoted === 'unknown' || followed === 'unknown') return { kind: 'busy' };
+    if (!(await recordQuestion())) return { kind: 'refused' };
+  } else {
+    const allowed = quoted === 'open' ? await stillAllowed(deps, userId, path) : quoted;
+    const refused = allowed === 'closed' || !(await conversationStands(deps, input));
+    if (refused || allowed === 'unknown') {
+      // A question whose turn left something behind stays, or the answer that says so would be hidden with it. One put off
+      // stays for the retry to take over, unless the retry would store it a second time.
+      if (!takenOver && !leftBehind(facts) && (refused || !mayTakeOver(input))) await withdraw(deps, input, questionId);
+      return { kind: refused ? 'refused' : 'busy' };
+    }
   }
 
   if (reply === null) return { kind: 'answered', question, answer: null, rank, ...(path.tier === 'exec' && facts.cards!.posted > 0 ? { notice: 'card_in_chat' as const } : {}) };
 
   const answerTier: AnswerTier = path.tier;
-  const originChatId = input.followUp?.originChatId;
-  const keep = { tier: answerTier, rank, ...(originChatId === undefined ? {} : { originChatId }), row: { chatId: userId, conversationId, threadId: null, chatTitle: null, replyTo: questionId, askerId: userId } };
+  const fixedLine = isFixedLine(reply);
+  const keep = { tier: answerTier, rank, ...(fixedLine ? {} : joinOrigins(input.followUp, input.quoted)), row: { chatId: userId, conversationId, threadId: null, chatTitle: null, replyTo: questionId, askerId: userId } };
   const { shown, kept } =
     reply.kind === 'summary'
       ? await summaryAnswer(deps, input, reply, { line: summaryLine(reply.about), sourceChatIds: reply.targetIds }, keep)
@@ -513,7 +582,8 @@ async function concludeTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: 
   const ofSummary = 'summary' in summary || input.followUp?.kind === 'summary' ? { ofSummary: true as const } : {};
   const reaction = reply.kind === 'model' && reply.reaction !== undefined && (await storeReaction(deps, userId, conversationId, questionId, reply.reaction)) ? reply.reaction : undefined;
   const askedQuestion = { ...question, ...(reaction === undefined ? {} : { reaction }) };
-  const unanswered = (reply.kind === 'fixed' || (reply.kind === 'summary_line' && reply.unmade === true)) && reply.changed !== true;
+  // A failed code answer is one all the same: its question goes on from there.
+  const unanswered = fixedLine && reply.kind !== 'model';
   return { kind: 'answered', question: askedQuestion, ...told, answer: { id: answerId, at: answeredAt, ...shown, ...ofSummary, ...(records && kept.rowKept ? {} : { unsaved: true as const }) }, rank, ...summary, ...(unanswered ? { unanswered: true as const } : {}) };
 }
 
@@ -562,17 +632,20 @@ async function storeReaction(deps: AnswerTurnDeps, userId: number, conversationI
  * Whether a follow-up may still be kept: the earlier answer still opens for the asker, and then, as the last read of the decision,
  * the asker holds the answer's rank on a fresh read. The rank is read last so no lower read can follow the one that passes it.
  */
-async function followUpStillHolds(deps: AnswerTurnDeps, userId: number, rank: AnswerRank, followUp: FollowUpContext): Promise<boolean> {
-  if (!(await followUp.stillOpen())) return false;
-  const now = (await deps.access.tier(userId, { fresh: true })).kind;
-  return now !== 'none' && TIER_RANK[now] >= TIER_RANK[rank] && !followUp.expired();
+async function followUpVerdict(deps: AnswerTurnDeps, userId: number, rank: AnswerRank, followUp: FollowUpContext): Promise<PageVerdict> {
+  const verdict = await followUp.verdictNow();
+  if (verdict !== 'open') return verdict;
+  const tier = await deps.access.provenTier(userId, { fresh: true });
+  if (tier === null) return 'unknown';
+  return rankReaches(tier.kind, rank) && !followUp.expired() ? 'open' : 'closed';
 }
 
-/** Whether the user still holds the tier the turn was answered in, read as the chat reads it before each message. */
-async function stillAllowed(deps: AnswerTurnDeps, userId: number, path: Path): Promise<boolean> {
-  if (path.tier === 'exec') return (await deps.access.allowedPerson(path.person.telegramId)) !== null;
-  const kind = (await deps.access.tier(userId, {})).kind;
-  return path.officer ? kind === 'officer' : kind !== 'none';
+/** Whether the user still holds the tier the turn was answered in, read as the chat reads it before each message; a refusal that rests on a failed lookup is `unknown`. */
+async function stillAllowed(deps: AnswerTurnDeps, userId: number, path: Path): Promise<PageVerdict> {
+  const holds = (kind: Tier['kind']): boolean => (path.tier === 'exec' ? kind === 'exec' : path.officer ? kind === 'officer' : kind !== 'none');
+  if (holds((await deps.access.tier(userId, {})).kind)) return 'open';
+  const proven = await deps.access.provenTier(userId, { fresh: true });
+  return proven === null ? 'unknown' : holds(proven.kind) ? 'open' : 'closed';
 }
 
 /** A model answer as the web chat shows it: screened, with the link rule applied, and paged when it is long. */
@@ -614,7 +687,7 @@ async function modelAnswer(
     page:
       deps.pages === undefined
         ? null
-        : { markdown: reply.text, links: policy, chatId: input.userId, askerId: input.userId, threadId: null, ...(input.conversationId === null ? {} : { conversationId: input.conversationId }), ...(app === undefined ? {} : { app }), posted: false, question: input.text || FILE_QUESTION, ...(input.followUp?.sourceChatIds === undefined ? {} : { sourceChatIds: input.followUp.sourceChatIds }) },
+        : { markdown: reply.text, links: policy, chatId: input.userId, askerId: input.userId, threadId: null, ...(input.conversationId === null ? {} : { conversationId: input.conversationId }), ...(app === undefined ? {} : { app }), posted: false, question: input.text || FILE_QUESTION },
   });
   if (kept.page !== null) return { shown: { ...under(kept.page.summary), pageId: kept.page.id }, kept };
   const full = parseAnswer(filtered, tier, Infinity);

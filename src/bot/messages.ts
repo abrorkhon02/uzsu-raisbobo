@@ -23,6 +23,7 @@ import { placementOptions, type Placement } from '../services/actions';
 import type { LinearClient } from '../linear/types';
 import type { OfficerScopes } from '../linear/officerScope';
 import { pageLink } from '../pages/answerPages';
+import { drawnFromChats, joinOrigins } from '../pages/pageAccess';
 import { normalizeThreadId } from '../statusRoundRules';
 import { resolveStatusReply, type StatusAudience, type StatusReply } from '../statusRound';
 import type { AnswerRank, MemberRequestOutcome, Store } from '../store/types';
@@ -38,7 +39,7 @@ import { askAssistant, followUpBlock, SILENT_STATUS } from './answerTurn';
 import type { AnswerDelivery } from './answerDelivery';
 import { keepAnswer } from './keepAnswer';
 import { sendSummaryAnswer, summarySender } from './summarySender';
-import { audienceOf, keepDeps, keepRow, placementOf, rethrow, sender, sourced, storeRow, type Turn } from './turn';
+import { audienceOf, boundTo, keepDeps, keepRow, placementOf, rethrow, sender, sourced, storeRow, type Turn } from './turn';
 import { summaryReply } from './summaryReply';
 import { ChatFiles } from './chatFiles';
 import { fitLoaded, fitTurn, type TurnLimit } from './fitFiles';
@@ -840,13 +841,18 @@ async function officerAudience(turn: Turn, askerId: number): Promise<StatusAudie
 /**
  * Turns a private reply to a chat summary into a follow-up of the summary's page, with the trust of a file: no pings, no
  * invites and no earlier exchange. A summary with no page that opens, and one beside files or forwards, which a follow-up
- * cannot take, leaves an ordinary turn without the summary's text.
+ * cannot take, leaves an ordinary turn without the summary's text. A reply to an answer drawn from other chats stays an
+ * ordinary turn: with its text, and then bound to those chats, only while they are open to the asker.
  */
 async function applySummaryReply(turn: Turn): Promise<void> {
   const { ctx, options, facts, asker } = turn;
   if (ctx.message === undefined) return;
   const reply = await summaryReply(options, ctx.message, ctx.me.id, asker.id);
   if (reply.kind === 'none') return;
+  if (reply.kind === 'quotes') {
+    facts.quoted = joinOrigins(reply.quoted);
+    return;
+  }
   const wordsOnly = turn.candidates.length === 0 && turn.forwarded.length === 0 && !turn.voices.some(untrustedVoice(asker.id));
   if (reply.kind === 'closed' || !wordsOnly || TIER_RANK[asker.rank] < TIER_RANK[reply.followUp.requiredTier]) {
     turn.replyContext = null;
@@ -972,11 +978,11 @@ function replySender(turn: Turn, tier: 'exec' | 'member'): (reply: Reply | null)
               threadId: placement.threadId ?? null,
               posted: false,
               question: turn.text,
-              sourceChatIds: turn.files?.sourceChats() ?? [],
               link: (id) => pageLink({ origin: pages.origin, shortName: pages.shortName, botUsername: ctx.me.username, id, isPrivate: turn.isPrivate }),
             }
           : null,
       row: keepRow(turn),
+      ...boundTo(turn),
       sources,
     });
     const result = await options.delivery.deliver({
@@ -1009,7 +1015,7 @@ function replySender(turn: Turn, tier: 'exec' | 'member'): (reply: Reply | null)
     // What the turn changed stands whatever became of the answer, so it is told in front of that line and remembered.
     // A long answer refused after its first messages may have been cut off before its words on the changes.
     const cut = result.state === 'refused' || (result.state === 'partial' && reply.tells !== undefined);
-    if (cut && sourced(turn).sourceChats !== undefined) {
+    if (cut && drawnFromChats(boundTo(turn))) {
       const refusal = line('chatFileNoAccess', options.pick);
       await (reply.tells === undefined ? sender(turn, false)(refusal) : sender(turn)(`${reply.tells}\n${refusal}`));
     }
@@ -1452,7 +1458,7 @@ function rememberExchange(turn: Turn, question: string, answer: Reply | null): v
   turn.exchanges.delete(turn.key);
   const kept = truncate(turn.answered.join('\n'), EXCHANGE_ANSWER_CHARS);
   const screened = answer.code === true && withholdAnswer(kept) ? CODE_WITHHELD_NOTICE : kept;
-  turn.exchanges.set(turn.key, { question: truncate(question, EXCHANGE_QUESTION_CHARS), answer: screened, at: now, trusted: trustedForFollowUp(turn) && turn.facts.fileOpened !== true, rank: turn.asker.rank });
+  turn.exchanges.set(turn.key, { question: truncate(question, EXCHANGE_QUESTION_CHARS), answer: screened, at: now, trusted: trustedForFollowUp(turn) && !drawnFromChats(boundTo(turn)) && turn.facts.fileOpened !== true, rank: turn.asker.rank });
 }
 
 /** Drops the exchanges kept too long, then the oldest while the map is at its cap, so a new entry always fits. */

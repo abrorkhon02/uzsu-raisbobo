@@ -1,5 +1,6 @@
 import { createHmac } from 'node:crypto';
 import type { AccessRegister } from '../../src/accessRegister';
+import type { CodeSource } from '../../src/github/code';
 import { AnswerDelivery } from '../../src/bot/answerDelivery';
 import { startWebServer } from '../../src/web/server';
 import type { Transcriber } from '../../src/model/transcribe';
@@ -24,6 +25,8 @@ export interface ChatServerOptions {
   webSearchDailyPerUser?: number;
   /** Absent, nobody can be heard. */
   transcribe?: Transcriber;
+  /** Turns the code questions on. */
+  code?: { source: CodeSource; repos: readonly string[] };
   chat?: boolean;
   pages?: boolean;
   /** With `pages`: nobody submitted the details form. */
@@ -40,6 +43,7 @@ export async function startChatServer(options: ChatServerOptions): Promise<Start
     register: options.register,
     ...(options.webSearchDailyPerUser === undefined ? {} : { webSearchDailyPerUser: options.webSearchDailyPerUser }),
     ...(options.transcribe === undefined ? {} : { transcribe: options.transcribe }),
+    ...(options.code === undefined ? {} : { code: options.code }),
     ...(options.pages === true ? { pages: PAGES } : {}),
     ...(options.newcomers === undefined ? {} : { newcomers: options.newcomers }),
   });

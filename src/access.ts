@@ -2,7 +2,7 @@ import type { Api } from 'grammy';
 import type { AccessGroup, AccessRegister } from './accessRegister';
 import type { Clock } from './clock';
 import { withoutRetry } from './bot/rateLimitRetry';
-import { logError, type Logger } from './logger';
+import { errorSummary, logError, type Logger } from './logger';
 import type { People, Person } from './people';
 import type { AnswerRank } from './store/types';
 
@@ -337,7 +337,17 @@ export class Access {
       asked.set(key, answer);
       return answer;
     };
+    let logged = false;
+    view.authorizeFailed = (error, chats) => {
+      if (!logged) this.authorizeFailed(error, chats);
+      logged = true;
+    };
     return view;
+  }
+
+  /** Logs that a check of who may see an answer drawn from `chats` chats threw; the rule of one decision (`forDecision`) logs it once. */
+  authorizeFailed(error: unknown, chats: number): void {
+    this.options.logger.error({ err: errorSummary(error), chats }, 'answer_authorize_failed');
   }
 
   private execPerson(userId: number): Person | undefined {

@@ -228,15 +228,16 @@ describe('an answer drawn from a page that can close', () => {
     return { s, body, answerId: answer.id };
   }
 
-  async function expectGone({ s, body, answerId }: Awaited<ReturnType<typeof give>>): Promise<void> {
+  /** `row`: whether the row is still open to its reader, so that the history shows its text and the model finds it. */
+  async function expectGone({ s, body, answerId }: Awaited<ReturnType<typeof give>>, row: boolean): Promise<void> {
     const history = await call(s, 'history', body);
-    expect(history.body).toContain('Hall B is free.');
+    expect(history.body.includes('Hall B is free.')).toBe(row);
     expect(history.body).not.toContain(END);
     // After 31 days the model reads the row only when it searches for it.
     s.h.model.script(tool('search_chat_memory', { query: 'Hall' }), text('No.'));
     answered(await ask(s, 'and what else?', { ...body, clientId: 'client-0002' }));
     const heard = JSON.stringify(s.h.model.requests.at(-1));
-    expect(heard).toContain('Hall B is free.');
+    expect(heard.includes('Hall B is free.')).toBe(row);
     expect(heard).not.toContain(END);
     expect((await call(s, 'post', { ...body, answerId, targetChatId: GROUP_ID })).status).toBe(403);
     expect(s.h.tg.messagesTo(GROUP_ID)).toEqual([]);
@@ -252,12 +253,21 @@ describe('an answer drawn from a page that can close', () => {
     expect(answer.pageId !== undefined).toBe(stored);
   });
 
-  it.each(cases)('of %s from %s in %s is only its first part once its reader left the group', async (_what, _from, _where, details, from, conversationId) => {
+  it.each(cases)('of %s from %s in %s is gone from the history and from what the model reads once its reader left the group', async (_what, _from, _where, details, from, conversationId) => {
     const given = await give(details, from, conversationId);
 
     given.s.h.tg.setStatus(MEMBERS, AMINA, 'left');
 
-    await expectGone(given);
+    await expectGone(given, false);
+  });
+
+  it('hands its chats to the page Post to chat makes of it', async () => {
+    const { s, answer } = await drawn(model('Hall B is free.', 'word '.repeat(900)), FROM_CHATS, TRIP);
+
+    expect((await call(s, 'post', { conversation: TRIP, answerId: answer.id, targetChatId: GROUP_ID })).status).toBe(200);
+
+    const sent = JSON.stringify(s.h.tg.messagesTo(GROUP_ID).at(-1)!.payload);
+    expect(await s.h.rawStore.getAnswerPage(/startapp=([A-Za-z0-9_-]{22})/.exec(sent)![1]!)).toMatchObject({ chatId: GROUP_ID, posted: true, sourceChatIds: [MEMBERS] });
   });
 
   it.each(cases)('of %s from %s in %s is only its first part after 31 days', async (_what, _from, _where, details, from, conversationId) => {
@@ -265,7 +275,7 @@ describe('an answer drawn from a page that can close', () => {
 
     given.s.h.now.value = new Date(given.s.h.now.value.getTime() + 31 * DAY);
 
-    await expectGone(given);
+    await expectGone(given, true);
   });
 });
 

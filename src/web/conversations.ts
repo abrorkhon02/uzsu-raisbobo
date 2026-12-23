@@ -1,10 +1,11 @@
 import { createHash } from 'node:crypto';
-import { rankReaches, type LookupLog, type Tier } from '../access';
+import { rankReaches, type Tier } from '../access';
 import { openFollowUp, type AnswerTurnDeps, type ConversationStart, type FollowUpContext, type Shut } from '../bot/answerTurn';
 import { conversationTitle, titleOfStored } from '../conversationTitle';
+import { rowOrigins } from '../memory/chatMemory';
 import { MEMORY_MS } from '../memory/constants';
 import { isPageId } from '../pages/answerPages';
-import { inOriginGroup, newDecision, type Decision } from '../pages/pageAccess';
+import { judgeOrigins, newDecision, type Decision } from '../pages/pageAccess';
 import type { AnswerRank, ChatContextRow, ChatMessageRecord, Conversation, ConversationId } from '../store/types';
 
 /** The most conversations one list holds. */
@@ -173,24 +174,23 @@ export class Conversations {
   }
 
   /**
-   * `shownAnswer` for the tier the person holds on a fresh read, which must be the answer's own at least, while they are
-   * in the group whose page the answer was drawn from.
+   * `shownAnswer` for the tier the person holds on a fresh read, which must be the answer's own at least, while the
+   * chats the answer was drawn from are open to them.
    */
-  private async ownAnswer(userId: number, conversationId: ConversationId, messageId: number, { access }: Decision): Promise<ShownAnswer | Shut> {
+  private async ownAnswer(userId: number, conversationId: ConversationId, messageId: number, { access, reads }: Decision): Promise<ShownAnswer | Shut> {
     const tier = await access.provenTier(userId, { fresh: true });
     if (tier === null) return 'unknown';
     if (tier.kind === 'none') return 'closed';
     const shown = await this.shownAnswer(userId, conversationId, tier.kind, messageId);
     if (shown === null || !rankReaches(tier.kind, shown.rank)) return 'closed';
-    const log: LookupLog = { failed: false };
-    if (await inOriginGroup(access, userId, shown.record.answerOriginChatId, { log })) return shown;
-    return log.failed ? 'unknown' : 'closed';
+    const verdict = await judgeOrigins(access, userId, rowOrigins(shown.row), reads);
+    return verdict === 'open' ? shown : verdict;
   }
 
   /**
    * The answer a thread started from, read through its own access rule. A page decides by itself, for
-   * whoever may read it now: a group's reader too, not only the person who asked. A short answer has no page to carry the chats it was drawn from, so the conversation it is in must open too:
-   * inside another thread it closes with that thread's answer.
+   * whoever may read it now: a group's reader too, not only the person who asked. A short answer goes by the chats on its row, and
+   * the conversation it is in must open too: inside another thread it closes with that thread's answer. The thread takes on the chats of both.
    */
   private async origin(userId: number, thread: Pick<Conversation, 'originPageId' | 'originMessageId' | 'parentConversationId'>, decision = this.decide()): Promise<FollowUpContext | Shut> {
     const { originPageId, originMessageId, parentConversationId } = thread;
@@ -203,14 +203,18 @@ export class Conversations {
     const { record, row, rank } = shown;
     const { origin } = parent;
     const originChatId = record.answerOriginChatId ?? origin?.originChatId;
+    const sourceChatIds = [...new Set([...(row.sourceChatIds ?? []), ...(origin?.sourceChatIds ?? [])])];
     return {
       // Inside a thread the answer was drawn from what the thread's own answer was: a summary stays one.
-      ...(origin?.kind === 'summary' ? { kind: origin.kind, sourceChatIds: origin.sourceChatIds } : origin?.sourceChatIds === undefined ? {} : { sourceChatIds: origin.sourceChatIds }),
+      ...(origin?.kind === 'summary' ? { kind: origin.kind, sourceChatIds } : sourceChatIds.length === 0 ? {} : { sourceChatIds }),
       ...(originChatId === undefined ? {} : { originChatId }),
       markdown: row.text,
       ...(row.sources === undefined ? {} : { sources: row.sources }),
       requiredTier: rank,
-      stillOpen: async () => typeof (await this.origin(userId, thread)) === 'object',
+      verdictNow: async () => {
+        const again = await this.origin(userId, thread);
+        return typeof again === 'string' ? again : 'open';
+      },
       // A message of the main chat goes by its own age, one of a conversation with the conversation.
       expired: () => (parent.id === null && this.now().getTime() - record.date.getTime() > MEMORY_MS) || origin?.expired() === true,
     };

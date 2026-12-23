@@ -971,8 +971,8 @@ describe('what one call asks Telegram', () => {
       counts.push(asked().filter((who) => who === `members ${AMINA}`).length);
       await s.close();
     }
-    // Once for the call, once as the turn begins and once before the answer is stored.
-    expect(counts).toEqual([3, 3]);
+    // Once for the call, once as the turn begins, once for the thread's earlier answers the model reads, and once before the answer is stored.
+    expect(counts).toEqual([4, 4]);
   });
 });
 

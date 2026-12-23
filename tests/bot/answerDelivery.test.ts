@@ -109,6 +109,18 @@ describe('I1.2 a 429 is waited out by delivery, which authorizes the retry again
 });
 
 describe('I1.3 every attempt passes the gate', () => {
+  it('sends nothing and logs it when the check of the chats an answer was drawn from throws', async () => {
+    const h = await harness();
+    const throws = () => Promise.reject(new TypeError('no store'));
+    const delivery = new AnswerDelivery({ api: h.app.bot.api, access: h.app.access, store: h.store, clock: () => h.now.value, logger: h.logger, sleep: () => Promise.resolve(), reads: { readsAll: throws, summarisesAll: throws } });
+
+    const result = await delivery.deliver({ audience: { kind: 'private', userId: TG.amina.id, rank: 'exec', sourceChats: [MEMBERS_ID] }, payload: { kind: 'text', text: 'Answer.' } });
+
+    expect(result.state).toBe('refused');
+    expect(attempts(h, 'sendMessage')).toBe(0);
+    expect(h.logs.filter((line) => line.includes('answer_authorize_failed'))).toHaveLength(1);
+  });
+
   it('stops a refused HTML message after its first plain piece when the asker leaves then', async () => {
     const h = await harness();
     expect(htmlToPlain(LINKED_HTML).length).toBeGreaterThan(TELEGRAM_MAX_TEXT);

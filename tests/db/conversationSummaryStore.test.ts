@@ -196,6 +196,7 @@ describe('the running summary in the database', () => {
   it.each<[string, boolean, object, Partial<ChatAnswerOf>]>([
     ['on a page of the private chat is not bound', false, {}, { pageId: OWN_PAGE }],
     ['without a page is not bound', false, {}, {}],
+    ['drawn from the files of a group, without a page, is bound', true, {}, { sourceChatIds: [GROUP] }],
     ['drawn from a page of a group is bound', true, {}, { originChatId: GROUP }],
     ['whose page is gone is bound', true, {}, { pageId: 'gone'.padEnd(22, 'x') }],
     ['on a page of a summary is bound', true, { kind: 'summary', sourceChatIds: [GROUP] }, { pageId: OWN_PAGE }],

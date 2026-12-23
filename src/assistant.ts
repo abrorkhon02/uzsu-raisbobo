@@ -1426,6 +1426,13 @@ function restatesCard(text: string, failedTools: number): boolean {
 export const leftBehind = (left: TurnLeft): boolean => (left.changed ?? []).length > 0 || (left.cards?.posted ?? 0) > 0;
 
 /**
+ * Whether a reply is a fixed line of the code alone (busy, a limit, a refusal, a failed call) and so holds nothing the
+ * turn read. A line that also tells what the turn did is none: its words may come from what was read.
+ */
+export const isFixedLine = (reply: Reply): boolean =>
+  reply.changed !== true && (reply.kind === 'fixed' || (reply.kind === 'model' && reply.fixed === true) || (reply.kind === 'summary_line' && reply.unmade === true));
+
+/**
  * The one exit of a turn, for every kind of reply. When the turn left something behind, its reply carries the notes of its
  * cards and the lines on its changes once, never asks for the same question again, and is marked `changed`. A model
  * answer tells the changes in its own words, unless they were withheld, and is led by the notes; a fixed line follows the
