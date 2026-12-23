@@ -334,7 +334,8 @@ describe('deleting a message', () => {
   it('moves the focus to Undo after a delete by keyboard, and leaves it alone after a tap', async () => {
     const page = await open(world());
 
-    const focused = () => (page.doc.activeElement as FakeElement | null)?.textContent;
+    /** What the focused control is called: the arrow of the toast carries its name, not words. */
+    const focused = () => (page.doc.activeElement as FakeElement | null)?.getAttribute('aria-label');
     await remove(page, 1, 1);
     expect(focused()).not.toBe('Undo');
     await undo(page);

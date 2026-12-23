@@ -28,6 +28,8 @@ import { BOT_LABEL, isThreadLabel, MEMORY_DAYS, MEMORY_MS, type ChatMemory, type
 import type { MemoryAsker } from '../memory/memoryAccess';
 import { OTHER_CHAT_RULE } from '../model/prompt';
 import { joinOrigins, type BoundTo } from '../pages/pageAccess';
+import { changeNotes, mayChangeNotes, NOTE_TURN_REFUSAL, NOTES_CLOSED, NOTES_FAILED } from '../notes/noteTools';
+import type { NoteChange } from '../notes/types';
 import { latestNotes, noteByVersion } from '../patchNotes';
 import type { People, Person } from '../people';
 import type { ActionService, CardQuestion, CardUnderChange, NewestCard, Placement, ReplacedCard } from '../services/actions';
@@ -73,6 +75,7 @@ import {
   MAX_PERSONAL_REMINDERS,
   MAX_REMINDER_DAYS,
   MEMBER_TOOLS,
+  NOTE_TOOL_NAMES,
   DEFAULT_WHATS_NEW_COUNT,
   MAX_PEOPLE_RESULTS,
   MAX_ROSTER_RESULTS,
@@ -220,6 +223,15 @@ export interface TurnFacts {
   statusContext?: string;
   /** The earlier answer page a follow-up question continues, sent to the model as quoted context only. */
   followUpContext?: string;
+  /** The turn belongs to a thread of the web chat. */
+  thread?: true;
+  /**
+   * Set once words the asker did not write are in the turn that nothing else here marks: a mail, a message of somebody
+   * else (Rais's answers and passed-on forwards included) found in the chat memory, a forward the message replies to.
+   */
+  othersText?: true;
+  /** What the turn did to Rais's notes about the asker, in order. */
+  notes?: NoteChange[];
   /** What the answer the question quotes, the card it changes and the cards a new one took the place of were drawn from: whatever is kept of this turn is bound to it too. */
   quoted?: BoundTo;
   /** Marks the status ask this message answered; the model loop runs it once, when the turn is admitted (after the quota and rate checks). */
@@ -241,6 +253,8 @@ export interface TurnFacts {
    * replied-to message, forwards, files or tool results.
    */
   askerText?: string;
+  /** What the asker typed in the earlier messages of this conversation that the model was given word for word in this turn. */
+  typedBefore?: readonly string[];
   /**
    * The Meet links written in the messages of people the turn holds: the asker's own, the one replied to and those of
    * this chat in the context. The only links create_meeting accepts, besides the ones in `askerText`.
@@ -756,6 +770,7 @@ export class ToolRunner {
     if (name === 'open_my_details' || name === 'list_missing_details') return DETAILS_OFF;
     if (name === 'propose_idea') return IDEA_OFF_REFUSAL;
     if (name === 'ask_code') return CODE_OFF;
+    if (NOTE_TOOL_NAMES.has(name)) return NOTES_CLOSED;
     if (name === 'get_knowledge_page') return KNOWLEDGE_OFF;
     return null;
   }
@@ -778,6 +793,10 @@ export class ToolRunner {
     if (context.turn?.followUpContext !== undefined && !FOLLOW_UP_TOOLS.has(name)) {
       this.options.logger.warn({ event: 'follow_up_tool_refused', tool: name }, 'tool refused in a follow-up');
       return fail(FOLLOW_UP_TURN_REFUSAL);
+    }
+    if (NOTE_TOOL_NAMES.has(name) && !mayChangeNotes(context)) {
+      this.options.logger.warn({ event: 'note_tool_refused', tool: name }, 'note tool refused in this turn');
+      return fail(NOTE_TURN_REFUSAL);
     }
     if (context.offers?.(name) === false) {
       this.options.logger.warn({ event: 'tool_not_offered', tool: name }, 'a tool that was not offered is refused');
@@ -804,6 +823,8 @@ export class ToolRunner {
     if (name === 'ask_chat_history') return fail('Chat history is not available here.');
     if (name === 'summarize_chat') return fail('Chat summaries are not available here.');
     if (MEMORY_TOOL_NAMES.has(name)) return this.memoryTool(name, parsed.data, context);
+    if (name === 'remember') return this.noteTool({ name, input: parsed.data as ToolInput<'remember'> }, context);
+    if (name === 'forget_notes') return this.noteTool({ name, input: parsed.data as ToolInput<'forget_notes'> }, context);
     try {
       if (REMINDER_TOOL_NAMES.has(name)) return await this.reminderTool(name, parsed.data, context);
       if (name === 'propose_idea') return await this.ideaTool(parsed.data as ToolInput<'propose_idea'>, context);
@@ -872,8 +893,10 @@ export class ToolRunner {
         return await this.readKnowledge(name, input, 'all', context);
       // Mail bodies and subjects are text people wrote: none of their addresses is vouched for.
       case 'search_mail':
+        if (context.turn !== undefined) context.turn.othersText = true;
         return ok(await this.searchMail(input as ToolInput<'search_mail'>, context));
       case 'get_mail':
+        if (context.turn !== undefined) context.turn.othersText = true;
         return ok(await this.getMail(input as ToolInput<'get_mail'>, context));
       default:
         throw new ToolInputError('not a read tool');
@@ -1424,6 +1447,17 @@ export class ToolRunner {
     }
   }
 
+  /** The log of a failure holds no more than its class and code: a database error can quote the note. */
+  private async noteTool(call: Parameters<typeof changeNotes>[1], context: ToolContext): Promise<ToolOutcome> {
+    try {
+      const outcome = await changeNotes(this.options.store, call, context, this.options.clock());
+      return 'refused' in outcome ? fail(outcome.refused) : ok(outcome.done);
+    } catch (error) {
+      logError(this.options.logger, error, 'note_tool_failed', { tool: call.name });
+      return fail(NOTES_FAILED);
+    }
+  }
+
   private async searchMemory(memory: ChatMemory, asker: MemoryAsker, input: ToolInput<'search_chat_memory'>, context: ToolContext): Promise<ToolOutcome> {
     // The question being answered, and the other messages of its album, are stored too and would only echo themselves.
     const current = context.turn;
@@ -1439,6 +1473,7 @@ export class ToolRunner {
     });
     noteRecalledMeetLinks(context.turn, context.chat.id, found);
     if (context.turn !== undefined) for (const { ref, elsewhere } of found) if (elsewhere !== undefined) (context.turn.otherChatRefs ??= new Map()).set(ref, elsewhere);
+    if (context.turn !== undefined && found.some((message) => message.own !== true)) context.turn.othersText = true;
     context.turn?.chatFiles?.found(found.map((message) => message.ref));
     return { ...ok({ notice: RECALL_NOTICE, messages: found.map(recalledFields) }), ...(found.length === 0 ? { empty: true } : {}) };
   }

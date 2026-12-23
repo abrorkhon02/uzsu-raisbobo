@@ -2,7 +2,7 @@
 // a thread, and the one Undo after a delete. It draws what the store holds; showing a conversation is chat.js's work.
 
 import { icon } from './common.js?v=4c3843422647';
-import { isUsed, titleFor, whenLabel } from './conversations.js?v=8904f232b9a1';
+import { isUsed, titleFor, whenLabel } from './conversations.js?v=3d97606f23f6';
 import { mount } from './markdown.js?v=1dfb22f56072';
 import { appear, CALM_MS, CURVE as OUT, farewell, fingerSpeed, FLICK_PX_PER_MS, SWIPE_SLOP_PX, wayOut } from './motion.js?v=22ceab49f190';
 
@@ -52,7 +52,7 @@ const keepHidden = (hidden) => {
 export const DELETE_FAILED = 'Couldn’t delete. Try again.';
 /** How long a delete can be undone. */
 const UNDO_MS = 6000;
-const UNDO_FAILED = 'Couldn’t undo. Try again.';
+const UNDO_FAILED = 'That did not work. Try again.';
 const RENAME_FAILED = 'Couldn’t rename. Try again.';
 
 function make(tag, attrs, ...children) {
@@ -71,7 +71,7 @@ const glyph = (name, size, width) => mount(document, icon(name, size, width));
  * closes the popovers and menus of the page as it does. `keepingPlace` makes a change that re-wraps the chat and leaves
  * the reader where they were.
  */
-export function navigation({ root, store, avatar, ctx, reduced, current, show, showThread, back, home, fresh, notify, free, closeSmall, opened, reread, listChanged, say, holdPage, syncBack, keepingPlace }) {
+export function navigation({ root, store, avatar, ctx, reduced, current, show, showThread, back, home, fresh, notify, free, closeSmall, opened, reread, listChanged, say, holdPage, syncBack, person, memory, keepingPlace }) {
   const byId = (id) => document.getElementById(id);
   const parts = { menubtn: byId('menubtn'), who: byId('who'), chattl: byId('chattl'), newchat: byId('newchat'), thdots: byId('thdots'), renok: byId('renok'), scrim: byId('navscrim'), drawer: byId('drawer'), popslot: byId('navpop'), toastslot: byId('toastw'), composer: byId('composer'), text: byId('text') };
   if (Object.values(parts).includes(null)) return null;
@@ -368,7 +368,20 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
         ),
         make('div', { class: 'dlist' }),
       );
+      // The person's row opens Memory.
+      if (person !== null) {
+        drawer.appendChild(
+          make(
+            'button',
+            { class: 'merow', type: 'button', 'data-nav': 'memory' },
+            make('span', { class: 'pic', 'aria-hidden': 'true' }, person.initials),
+            make('span', { class: 't' }, make('b', {}, person.name), make('small', {}, 'Memory')),
+            glyph('chevron', 18),
+          ),
+        );
+      }
     }
+    drawer.querySelector('.merow')?.classList.toggle('on', beside() && memory.isOpen());
     drawSearch();
     drawList();
   };
@@ -645,7 +658,7 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
     root.classList.toggle('toasted', toast !== null);
     if (toast === null) return void retire(shown);
     seatToast();
-    const stays = shown !== null && !shown.classList.contains('leaving');
+    const stays = shown !== null && !shown.classList.contains('leaving') && shown.toast.plain === toast.plain && shown.toast.stays === toast.stays;
     if (stays && shown.toast === toast) return;
     if (toast.quiet !== true) say(toast.words);
     // The next offer takes over the toast that stands: only the words change.
@@ -661,11 +674,13 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
     const node = make(
       'div',
       { class: 'toast' },
-      glyph('check', 18),
+      ...(toast.stays === true ? [] : [glyph(toast.plain === true ? 'alert' : 'check', 18)]),
       make('span', {}, toast.words),
-      make('button', { type: 'button', class: 'undo', 'data-nav': 'undo' }, 'Undo'),
+      ...(toast.plain === true ? [] : [make('button', { type: 'button', class: 'undo', 'data-nav': 'undo', 'aria-label': 'Undo' }, glyph('undo', 20))]),
       make('button', { type: 'button', class: 'tx2', 'aria-label': 'Dismiss', 'data-nav': 'dismiss' }, glyph('close', 18)),
     );
+    node.classList.toggle('plain', toast.plain === true);
+    node.classList.toggle('stays', toast.stays === true);
     node.toast = toast;
     node.addEventListener('pointerenter', () => holdToast('pointer'));
     node.addEventListener('pointerleave', () => freeToast('pointer'));
@@ -689,10 +704,14 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
     if (over === null || next === null) toastHeld.clear();
     toastLeft = UNDO_MS;
     if (next !== null && toastHeld.size === 0) runToast();
-    if (over !== next) over?.commit?.(keepalive);
+    if (over === next) return;
+    over?.commit?.(keepalive);
+    over?.closed?.();
   };
 
   const runToast = () => {
+    // One that stays waits for a tap.
+    if (toast?.stays === true) return;
     toastSince = Date.now();
     toastTimer = window.setTimeout(() => dismiss(true), toastLeft);
   };
@@ -788,6 +807,7 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
     // Taken back, so nothing is committed.
     window.clearTimeout(toastTimer);
     toast = null;
+    mine.closed?.();
     draw();
     // Only for the keyboard: by finger or mouse the focus stays where it is.
     if (keyboard) focus(onScreen() ? find(drawer, 'main') : menubtn);
@@ -820,6 +840,7 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
   }
 
   const leaveForAnother = () => {
+    memory.close({ refocus: false });
     renaming = null;
     closePop();
   };
@@ -841,7 +862,11 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
 
   const act = (target, keyboard) => {
     const { nav, key } = target.dataset;
-    if (nav === 'menu' && wide) void turnSide();
+    if (nav === 'memory') {
+      const from = wide ? target : menubtn;
+      if (!wide) void closeMenu(false);
+      memory.open(from);
+    } else if (nav === 'menu' && wide) void turnSide();
     else if (nav === 'menu') openMenu();
     else if (nav === 'close') void closeMenu();
     else if (nav === 'back') {
@@ -1048,9 +1073,24 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
     if (wide && !fits(ROOM_BESIDE)) window.setTimeout(draw, KEYBOARD_MS);
   });
 
+  /** Says `words` in the toast, with nothing to undo; false while an offer to undo a delete still stands there. */
+  const tell = (words) => {
+    if (toast !== null && toast.plain !== true && toast.stays !== true) return false;
+    setToast({ words, plain: true });
+    draw();
+    return true;
+  };
+
   return {
     draw,
     offer,
+    tell,
+    /** Takes the given toast off, when it still stands. */
+    drop: (given) => {
+      if (toast !== given) return;
+      setToast(null);
+      draw();
+    },
     settle: endOffer,
     /** The menu's controls in order while it is open, else null. */
     stops: () => (open ? [...drawer.querySelectorAll('button, input'), ...toastslot.querySelectorAll('button')] : null),
@@ -1058,7 +1098,7 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
     layers: {
       popover: { open: () => pop !== null, close: () => closePop(true) },
       rename: { open: () => renaming !== null, close: cancelRename },
-      toast: { open: () => toast !== null, close: (byKey) => dismiss(byKey) },
+      toast: { open: () => toast !== null && toast.stays !== true, close: (byKey) => dismiss(byKey) },
       drawer: { open: () => open, close: () => void closeMenu() },
     },
   };

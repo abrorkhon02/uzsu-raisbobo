@@ -397,7 +397,8 @@ bursts alike.
   forward is never a command. A burst that holds only forwards is answered as
   "What is this? Summarize what was forwarded." Pings stay closed in any turn
   that carries a forward, as for another person's recording. Chat memory keeps a
-  forward as `[forwarded from <name>] ...`, a transcribed forwarded recording as
+  forward as `[forwarded from <name>] ...`, a message sent through an inline bot the same way under the
+  bot's name, a transcribed forwarded recording as
   `[forwarded from <name>] [voice message] <transcript>` with its caption on the next line.
 - Follow-up: a burst that opens while an earlier turn of the same person in the
   same chat and topic is still running (the conversation lock is held) is a
@@ -766,6 +767,51 @@ the card folds to one line above the answer that opens again; without them (a se
 question asked in Telegram, a reload) the card makes way for the answer. The line also leaves when
 the send fails, the chat is removed, the server says the turn has ended, or two minutes pass
 without news.
+
+## Memory notes
+
+Rais keeps short notes of lasting things a person says about themselves, how they work or what they prefer. The notes belong to that person alone, are the same in Telegram and in the app, and are used only in their own private chat with Rais. They are never used in a group and never shown to anyone else.
+
+**What a note is.** One line of plain text, at most 160 characters, at most 50 notes per person. The notes hidden with a deleted chat count too, so bringing the chat back never goes over the limit. A link, an e-mail address, a phone number, a password or a key is refused in code. The prompt forbids health, money, passwords, private matters of other people, and the person's name, city, position and e-mail, which the register holds. UzSU sources win over a note.
+
+**When one is made.** Through `remember` (with `replaces` for a note that no longer holds) and `forget_notes`, at most three notes in one turn. Both are refused in code outside the person's private chat, in a thread, in a follow-up on an answer page, with memory off, and in a turn that holds a file, a web search, a mail, a summary, a message found by a chat search or a read of the history that the person did not type (a forward they passed on included), a forward, or a reply to words of somebody else. Forgetting everything needs the person's own words for it: one sentence that holds nothing but that request, courtesy included. After any other sentence Rais asks. A thread is asked with the notes and cannot change them.
+
+**Whose words it rests on.** Every `remember` hands over `said`, the person's own words the note rests on, at most 300 characters. Code looks for them as a run of whole words, two or more, in what the person typed, and a shorter message counts only as a whole. Case, punctuation, spaces and the kind of apostrophe do not matter. What the person typed is the question itself, a voice message's transcript included, and their own earlier messages of the same conversation that the model was given word for word. Rais's answers, forwards, messages sent through an inline bot, quotes, file names, the marks of GIFs and stickers, recalled messages, tool results and the transcripts of earlier recordings never count, the last because an uploaded recording of somebody else is stored like a voice message. Without such words nothing is noted. The check proves that the person typed the quoted words, not that the note says the same. The model could still copy a short true quote and note something else, and against that stand the line under the answer and its arrow.
+
+**What the person sees.** The answer ends with "Remembered", "Updated memory" or "Forgot" and the note, with a curved arrow that takes the change back within ten minutes for a forgotten note, and otherwise as long as the note is as that change left it. What came from a chat that is deleted is neither shown nor offered there, except in the answer to a message that was sent again. More than three forgotten notes are one line with one arrow. In Telegram the lines stand at the end of the last message, or in a message of their own when they do not fit, and are not part of the stored answer. An arrow counts for the person in their private chat only.
+
+**The Memory page.** The person's row at the foot of the app's menu, a line under an answer and the link `startapp=memory` open it; on a wide window it stands beside the menu. It holds the "Use memory" switch and the notes, newest first. A note opens in place with its source chat, Save, Cancel and Delete. A deleted note can be brought back from a toast that stays until it is dismissed, the page is left or another message takes its place; when that fails, the arrow is offered again. "Delete all" asks once. Nothing of a note is kept in the browser.
+
+**Chats and notes.** Deleting a chat hides the notes that came from it, and undoing the deletion shows them again. When the deleted chat is purged its notes go too. A chat purged for its age leaves its notes, without a source.
+
+**Off and clear.** With memory off nothing is used or noted, while the notes can still be read, edited and deleted. "Delete all" removes every note and has no undo.
+
+**Storage.** `memory_notes`, `memory_changes` and `memory_settings`. The text of a forgotten note is cleared once it can no longer be brought back. Logs hold ids and counts only.
+
+**Calls of the app.** Each is `POST /api/chat/<action>` and acts for the person of the verified `initData`, at most 60 changes in ten minutes.
+
+| Call | Request | Success (200) |
+|---|---|---|
+| `notes` | `{}` | `{enabled, notes:[{id,text,at,version,source?:{conversation,title}}]}` |
+| `noteedit` | `{id,version,text}` | `{state:'saved',note}` or `{state:'changed'}` |
+| `notedelete` | `{id}` | `{state:'deleted'}` |
+| `noterestore` | `{id}` | `{state:'restored',note}` or `{state:'full'}` |
+| `notesclear` | `{}` | `{state:'cleared'}` |
+| `noteswitch` | `{enabled}` | `{enabled}` |
+| `noteundo` | `{change}` | `{state:'undone',verb,text}` or `{state:'full'}` |
+| `noteundo` | `{changes:[…]}` | `{state:'undone',verb:'forgot',count}` or `{state:'full'}` |
+
+**Refusals**
+- 403 `{state:'not_available'}`: a foreign, unknown, malformed or no longer undoable id, no access, or a bad sign-in.
+- 422 `{state:'note_refused',reason}`: `reason` is `empty`, `long`, `link`, `email`, `phone` or `secret`.
+- 400 `{state:'bad_request'}`: wrong type of `version`, `text` or `enabled`.
+- 429 `{state:'rate_limited',notice:'limit'}`: over the per-person limit. The per-address limit answers without `notice`.
+- 503 `{state:'busy'}`: access could not be checked.
+
+**`memory` on a message**
+- Shape: `[{change,verb,text,undoable}]`. More than three forgotten: `{verb:'forgot',count,changes:[…]}`.
+- It sits on `answer` in `send` and on the row in `history`, which is also the call that opens a chat.
+- If `send` has `answer: null`, it is at the top level of the body.
 
 ## Discussion memory
 

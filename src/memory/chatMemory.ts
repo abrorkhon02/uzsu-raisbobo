@@ -14,6 +14,7 @@ import { ConversationSummaries, type RowReader } from './conversationSummary';
 import { cutHistory, estimateTokens, uncachedCut } from './history';
 import { cardMark, contextLine, senderLabel, transcript, type ContextLine } from './lines';
 import { MemoryAccess, type AccessCheck, type MemoryAsker, type ReadScope } from './memoryAccess';
+import { typedBy } from '../notes/said';
 import { CLOSED_ANSWER_LINE, drawnFromChats, newDecision, originsJudge, type AnswerOrigins, type OriginsJudge, type PageReads } from '../pages/pageAccess';
 import { summaryEvidence } from '../summaries/summaryAccess';
 import { isSummaryLine } from '../summaries/summaryPage';
@@ -74,7 +75,7 @@ export interface RecalledMessage {
   /** On a message of another conversation of the asker's private chat than the one asked from: which one, as `conversationLabel` words it. */
   elsewhere?: string;
   senderName: string;
-  /** The person asking wrote it. */
+  /** The person asking wrote it: no forward they passed on (`typedBy`). */
   own?: true;
   /** The stored text, cut to RECALL_TEXT_MAX characters. */
   text: string;
@@ -700,7 +701,7 @@ export class ChatMemory {
       chatTitle: row.chatTitle,
       ...(elsewhere === undefined ? {} : { elsewhere }),
       senderName: senderLabel({ bot: row.bot === true, person: row.bot === true ? undefined : this.personOf(row.senderId), senderName: row.senderName }),
-      ...(row.bot !== true && row.senderId === asker.id ? { own: true as const } : {}),
+      ...(typedBy(row, asker.id) ? { own: true as const } : {}),
       // A card says what became of it wherever it is read, a search of the memory included.
       text: `${row.card === true ? cardMark(row.cardState) : ''}${truncate(row.text, RECALL_TEXT_MAX)}`,
       ...(row.bot !== true && noteCarriesFile(row) ? { file: true as const } : {}),
@@ -911,6 +912,8 @@ export class ChatMemory {
     try {
       const purged = await store.purgeConversations({ deletedUpTo: new Date(now.getTime() - UNDO_MS), now });
       if (purged.conversations > 0) logger.info({ event: 'conversations_swept', ...purged }, 'deleted conversations removed');
+      const changes = await store.notes.sweep(now);
+      if (changes > 0) logger.info({ event: 'note_changes_swept', changes }, 'ended note changes cleared');
       return purged;
     } catch (error) {
       logError(logger, error, 'conversation_sweep_failed');

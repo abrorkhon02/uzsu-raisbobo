@@ -1064,7 +1064,7 @@ describe('the Undo toast', () => {
 
     await page.click(page.find('.undo', toastNodes(page)[0]));
 
-    expect([toast(page), page.byId('announce').textContent]).toEqual(['Chat deleted', 'Couldn’t undo. Try again.']);
+    expect([toast(page), page.byId('announce').textContent]).toEqual(['Chat deleted', 'That did not work. Try again.']);
   });
 
   it('hands the focus back to where it was, else to the message field, when the keyboard dismisses it', async () => {
@@ -1411,7 +1411,7 @@ describe('Undo of a delete whose reply is lost', () => {
     await lose();
     await server.restored(forbidden);
 
-    expect([rowTitles(page), toast(page), note(page)]).toEqual([['Budget'], 'Chat deleted', 'Couldn’t undo. Try again.']);
+    expect([rowTitles(page), toast(page), note(page)]).toEqual([['Budget'], 'Chat deleted', 'That did not work. Try again.']);
   });
 });
 

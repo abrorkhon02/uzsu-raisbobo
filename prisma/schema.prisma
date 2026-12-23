@@ -890,3 +890,52 @@ model AnswerPageTombstone {
   @@map("answer_page_tombstones")
 }
 
+
+// One short lasting thing about a person, private to them. It is hidden while the conversation it came from is deleted,
+// which every read takes from the row of that conversation.
+model MemoryNote {
+  id             String   @id @db.Uuid
+  userId         BigInt   @map("user_id")
+  text           String   @db.VarChar(160)
+  // Null for the main chat. No foreign key: the purge of an old conversation keeps the note, whose source is then unknown.
+  conversationId String?  @map("conversation_id") @db.Uuid
+  version        Int      @default(1)
+  notedAt        DateTime @map("noted_at") @db.Timestamptz(3)
+  createdAt      DateTime @map("created_at") @db.Timestamptz(3)
+
+  @@index([userId, notedAt])
+  @@index([conversationId])
+  @@map("memory_notes")
+}
+
+// What an answer, or a delete on the Memory page, did to one note: the line under that answer and its undo.
+model MemoryChange {
+  id        String    @id @db.Uuid
+  userId    BigInt    @map("user_id")
+  // The answer the line stands under; null until it is delivered, and for a delete on the page.
+  messageId Int?      @map("message_id")
+  noteId    String    @map("note_id") @db.Uuid
+  // remembered, updated or forgot (CHECK in the migration).
+  verb      String    @db.VarChar(10)
+  // Cleared with its note, once undone, and for a forgotten note when its undo ends.
+  text      String?   @db.VarChar(160)
+  // What an undo puts back: {text, conversationId, at}.
+  previous  Json?
+  // The version the note had after it: it can be undone only while the note still has it.
+  version   Int
+  undoneAt  DateTime? @map("undone_at") @db.Timestamptz(3)
+  createdAt DateTime  @map("created_at") @db.Timestamptz(3)
+
+  @@index([userId, messageId])
+  @@index([noteId])
+  @@index([createdAt])
+  @@map("memory_changes")
+}
+
+// The person's switch of the notes; no row means on.
+model MemorySetting {
+  userId  BigInt  @id @map("user_id")
+  enabled Boolean
+
+  @@map("memory_settings")
+}

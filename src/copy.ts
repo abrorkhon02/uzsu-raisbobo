@@ -250,6 +250,18 @@ export const toast = {
   stale: 'This button no longer works.',
   /** Telegram or the source message could not be looked up, so the card still waits. Also sent as a message, when the press was answered before that was known. */
   unchecked: 'I could not check the message just now. Press again in a moment.',
+  noteGone: 'This note has changed since, or it is gone.',
+  notesFull: 'Memory is full. Delete a note first.',
+} as const;
+
+/** The lines under an answer that changed the notes about its asker, and what an undo turns each into. */
+export const noteLine = {
+  sign: '🔖',
+  done: { remembered: 'Remembered', updated: 'Updated memory', forgot: 'Forgot' },
+  undone: { remembered: 'Not remembered', updated: 'Kept', forgot: 'Kept' },
+  many: (count: number): string => `${count} ${count === 1 ? 'note' : 'notes'}`,
+  /** The undo button: the arrow alone, never a word for it. */
+  undo: '↩',
 } as const;
 
 /** The status line of a card that has ended; a card still waiting has none. */
@@ -600,6 +612,8 @@ const workSteps: Readonly<Record<ToolName | 'web_search', string>> = {
   set_reminder: 'Prepare a reminder',
   list_reminders: 'List reminders',
   cancel_reminder: 'Cancel a reminder',
+  remember: 'Update memory',
+  forget_notes: 'Update memory',
   create_meeting: 'Prepare a meeting',
   list_meetings: 'List meetings',
   update_meeting: 'Prepare a change to a meeting',

@@ -20,7 +20,7 @@ import { normalizeTurnUrl, readableEmails } from './format/links';
 import { REACTIONS, takeReaction, type Reaction } from './format/reactions';
 import { Citations, markedSources, movedMarks, type MarkedText } from './format/citations';
 import { takeSources } from './format/sources';
-import { BRIEF_BLOCK, changedCardBlock, currentMessageLabel, EARLIER_GAP, HISTORY_NOTICE, memberMessageLabel, memberPreamble, preamble, mailNote, HISTORY_INTRO, NOT_DONE_PREFIX, OTHER_CHATS_BLOCK, PAGES_BLOCK, RECALL_BLOCK, RECENT_BLOCK, ROSTER_BLOCK, STATES_BLOCK, SUMMARY_BLOCK, countryNote, newestCardBlock } from './model/prompt';
+import { BRIEF_BLOCK, changedCardBlock, currentMessageLabel, EARLIER_GAP, HISTORY_NOTICE, memberMessageLabel, memberPreamble, preamble, mailNote, HISTORY_INTRO, NOT_DONE_PREFIX, OTHER_CHATS_BLOCK, PAGES_BLOCK, RECALL_BLOCK, RECENT_BLOCK, ROSTER_BLOCK, STATES_BLOCK, SUMMARY_BLOCK, countryNote, newestCardBlock, NOTES_BLOCK, NOTES_OFF } from './model/prompt';
 import { languageOf } from './language';
 import type { People } from './people';
 import { namesOwnCard, NO_CARD_POSTED } from './model/cardClaims';
@@ -28,13 +28,15 @@ import { takesBack } from './services/corrections';
 import { CHECK_FIRST, claimsUnchecked } from './model/unchecked';
 import { maxRequestCostMicroUsd, type SpendLedger } from './model/spend';
 import { containsEmail } from './notion/write';
+import { inOwnPrivateChat, shortNoteId } from './notes/noteTools';
+import { typedBy, typedPart } from './notes/said';
 import { joinOrigins, oneGroup } from './pages/pageAccess';
 import type { AnswerRank, ConversationSummary, MemberRequestOutcome, SpendPool, Store } from './store/types';
 import { canSummariseGroup, collectSummaryMaterial, fitSummary, loadSummaryRoles, redact, resolveSummaryTarget, SUMMARY_ASK_THERE, SUMMARY_ASK_THERE_AFTER, SUMMARY_DENIED, SUMMARY_NOT_ALONE, SUMMARY_OWN_CHAT, SUMMARY_WRONG_DAYS, SUMMARY_UNREACHABLE, summaryNoMessages, summaryRange, summaryRefusal, type SummaryMaterial, type SummaryRange, type TargetResolution } from './summaries/chatSummaries';
 import { summaryDays, summaryExtent, summaryHeader, summaryPeriod, withoutOwnHeading, type SummaryAbout } from './summaries/summaryPage';
 import { summaryPlacement } from './summaries/scope';
 import type { Pick } from './text';
-import { CALENDAR_TOOL_NAMES, FOLLOW_UP_TOOLS, inputSchemas, isToolName, LINEAR_WRITE_TOOLS, LOOKUP_TOOLS, mailTools, TOOLS } from './tools/definitions';
+import { CALENDAR_TOOL_NAMES, FOLLOW_UP_TOOLS, inputSchemas, isToolName, LINEAR_WRITE_TOOLS, LOOKUP_TOOLS, mailTools, NOTE_TOOLS, TOOLS } from './tools/definitions';
 import { CARD_GROUPS, groupedTools, groupsNamedIn, LOAD_TOOLS, roundMessages, TurnGroups, type GroupRules } from './tools/groups';
 import { closePings, noteMeetLinks, noteRecalledMeetLinks, type ExecToolContext, type FileTurn, type MemberToolContext, type ToolContext, type ToolOutcome, type ToolRunner, type TurnFacts } from './tools/runner';
 
@@ -259,6 +261,7 @@ export interface TurnLeft {
   cards?: TurnFacts['cards'];
   changed?: string[];
   sourceLost?: boolean;
+  notes?: TurnFacts['notes'];
 }
 
 /** The cache mark of the history of a private conversation. */
@@ -620,8 +623,9 @@ export class Assistant {
         return !left.sourceLost;
       },
     };
+    const notes = await this.notesAbout(offered);
     // A follow-up's tool list is narrowed once, here, so what the model is offered and what dispatch honours are one list.
-    const turn = offered.context.turn?.followUpContext === undefined ? offered : { ...offered, tools: offered.tools.filter((tool) => isToolName(tool.name) && FOLLOW_UP_TOOLS.has(tool.name)) };
+    const turn = offered.context.turn?.followUpContext === undefined ? { ...offered, tools: [...offered.tools, ...notes.tools] } : { ...offered, tools: offered.tools.filter((tool) => isToolName(tool.name) && FOLLOW_UP_TOOLS.has(tool.name)) };
     const { clock, logger } = this.options;
     const lost = (): Ending | null => {
       logger.info({ event: 'access_lost' }, 'access lost while answering');
@@ -652,6 +656,7 @@ export class Assistant {
     const question: Anthropic.ContentBlockParam[] = [
       { type: 'text', text: turn.preamble },
       ...(country === null ? [] : [{ type: 'text' as const, text: countryNote(country) }]),
+      ...(notes.block === null ? [] : [{ type: 'text' as const, text: notes.block }]),
       ...context.map((block) => ({ type: 'text' as const, text: block })),
       ...(turn.replyContext === undefined ? [] : [{ type: 'text' as const, text: turn.replyContext }]),
       ...(turn.context.turn?.statusContext === undefined ? [] : [{ type: 'text' as const, text: turn.context.turn.statusContext }]),
@@ -1139,6 +1144,25 @@ export class Assistant {
     return results;
   }
 
+  /**
+   * What the turn gets of Rais's notes about the asker, nothing outside their private chat: the notes or the word that
+   * they are off, and the tools to change them, which a thread and a follow-up go without.
+   */
+  private async notesAbout({ context, userId }: Turn): Promise<{ block: string | null; tools: Anthropic.Tool[] }> {
+    const none = { block: null, tools: [] };
+    if (!inOwnPrivateChat(context)) return none;
+    try {
+      const { enabled, notes } = await this.options.store.notes.list(userId);
+      if (!enabled) return { block: NOTES_OFF, tools: [] };
+      const lines = notes.map((note) => `${shortNoteId(note)}, ${berlinDate(note.at)}, ${JSON.stringify(note.text)}`);
+      const readOnly = context.turn?.thread === true || context.turn?.followUpContext !== undefined;
+      return { block: lines.length === 0 ? null : `${NOTES_BLOCK}\n${lines.join('\n')}`, tools: readOnly ? [] : NOTE_TOOLS };
+    } catch (error) {
+      logError(this.options.logger, error, 'notes_read_failed');
+      return none;
+    }
+  }
+
   /** What the turn is told of its chat: the history of a private conversation, else the window, also when the start of the history can not be read. A follow-up on a page keeps the window. */
   private async turnContext(turn: Turn): Promise<TurnContext> {
     const key = windowKey(turn.context);
@@ -1241,6 +1265,7 @@ export class Assistant {
     const facts = turn.context.turn;
     const people = (lines: readonly ContextLine[]): string[] => lines.filter((line) => !line.bot).map((line) => line.text);
     noteMeetLinks(facts, people(recent));
+    if (facts !== undefined) facts.typedBefore = recent.filter((line) => typedBy(line, key.askerId)).map((line) => typedPart(line.text));
     const [earlier, recalled, otherChats] = await Promise.all([before(), this.autoRecall(key, turn.text, recent), this.otherChats(key)]);
     const { summary, brief, older, gap } = earlier;
     const blocks: string[] = [];
@@ -1323,6 +1348,8 @@ export class Assistant {
     const lines = await this.options.memory.history(windowKey(turn.context), range, question);
     noteMeetLinks(turn.context.turn, lines.filter((line) => !line.bot && line.elsewhere === undefined).map((line) => line.text));
     if (lines.length === 0) return { content: JSON.stringify({ range, answer: 'No stored messages of this chat in that range.' }), isError: false, empty: true };
+    // The answer is drawn from every line, Rais's own and forwards included.
+    if (turn.context.turn !== undefined && lines.some((line) => !typedBy(line, turn.userId))) turn.context.turn.othersText = true;
     const answer = await this.brief.ask(transcript(lines), question, { pool: turn.pool, userId: turn.userId });
     if (answer === null) return fail('The chat history could not be read right now. Answer from what you have.');
     return { content: JSON.stringify({ notice: HISTORY_NOTICE, range, answer }), isError: false };
@@ -1525,8 +1552,8 @@ function restatesCard(text: string, failedTools: number): boolean {
   return failedTools === 0 && !text.includes('?') && !text.includes('\n') && text.length <= CARD_NOTE_MAX_CHARS;
 }
 
-/** Whether a turn left something behind, a change or a posted card: asking the same again would make it twice. */
-export const leftBehind = (left: TurnLeft): boolean => (left.changed ?? []).length > 0 || (left.cards?.posted ?? 0) > 0;
+/** Whether a turn left something behind, a change, a posted card or a changed note: asking the same again would make it twice. */
+export const leftBehind = (left: TurnLeft): boolean => (left.changed ?? []).length > 0 || (left.cards?.posted ?? 0) > 0 || (left.notes ?? []).length > 0;
 
 /**
  * Whether a reply is a fixed line of the code alone (busy, a limit, a refusal, a failed call) and so holds nothing the

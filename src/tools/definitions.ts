@@ -1,4 +1,5 @@
 import type Anthropic from '@anthropic-ai/sdk';
+import { NOTE_MAX_CHARS, SAID_MAX_CHARS } from '../notes/text';
 import { z } from 'zod';
 import { isIsoDate } from '../clock';
 import { MEMORY_DAYS, WINDOW_DAYS } from '../memory/constants';
@@ -517,6 +518,14 @@ export const inputSchemas = {
       'give at least one change: start, duration_minutes, title, add_invitees or remove_invitees',
     ),
   cancel_meeting: z.object({ meeting: meetingRef() }),
+  remember: z.object({
+    text: z.string({ error: 'text must be a string' }).max(1000, 'text is too long'),
+    said: z.string({ error: 'said must be a string' }).max(SAID_MAX_CHARS, `said has at most ${SAID_MAX_CHARS} characters`),
+    replaces: z.string({ error: 'replaces must be a string' }).trim().min(4, 'replaces must be the id of a note').max(36).optional(),
+  }),
+  forget_notes: z
+    .object({ ids: z.array(z.string().trim().min(4, 'an id is the id of a note').max(36)).min(1).max(50).optional(), all: z.boolean().optional() })
+    .refine(({ ids, all }) => (ids === undefined) === (all === true), { error: 'give either ids or all: true' }),
   cancel_reminder: z.object({ reminder: z.string({ error: 'reminder must be a string' }).trim().min(1, 'reminder must not be empty').max(MAX_REMINDER_TEXT_CHARS) }),
   set_due_date: z.object({ identifier, due_date: isoDate.nullable() }),
   set_state: z.object({
@@ -635,12 +644,17 @@ export function isToolName(name: string): name is ToolName {
 /** The discussion memory tools; the runner answers them from ChatMemory, never from Linear. */
 export const MEMORY_TOOL_NAMES: ReadonlySet<string> = new Set<ToolName>(['search_chat_memory', 'open_chat_file', 'forget_message', 'save_to_knowledge']);
 
+/** The tools of the person's own notes, every tier. The assistant offers them (`NOTE_TOOLS`) only where a note may be written. */
+export const NOTE_TOOL_NAMES: ReadonlySet<string> = new Set<ToolName>(['remember', 'forget_notes']);
+
 /**
  * The only tools a member may run: the read-only Notion knowledge search,
- * recall of chat messages, questions about this chat's history, and
- * forgetting their own messages. Never save.
+ * recall of chat messages, questions about this chat's history,
+ * forgetting their own messages, and Rais's notes about themselves. Never save.
  */
 export const MEMBER_TOOLS: ReadonlySet<string> = new Set<ToolName>([
+  'remember',
+  'forget_notes',
   'search_knowledge',
   'get_knowledge_page',
   'search_chat_memory',
@@ -1398,6 +1412,31 @@ export const REMINDER_TOOLS: Anthropic.Tool[] = [
       type: 'object',
       properties: { reminder: { type: 'string', maxLength: MAX_REMINDER_TEXT_CHARS, description: 'The short id, or part of the text.' } },
       required: ['reminder'],
+    },
+  },
+];
+
+/** Rais's notes about the person asking. They write at once, without a card: the line under the answer has its own undo. */
+export const NOTE_TOOLS: Anthropic.Tool[] = [
+  {
+    name: 'remember',
+    description: 'Keep one lasting thing the person said about themselves as a short note, which later answers to them are given. Follow the "Memory" rules. No card is posted.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        text: { type: 'string', maxLength: NOTE_MAX_CHARS, description: 'One plain line without the person\'s name, such as "No calls before 10".' },
+        said: { type: 'string', maxLength: SAID_MAX_CHARS, description: "The person's own words this rests on, copied exactly from a message they typed to you: two words or more, or the whole message when it is one word." },
+        replaces: { type: 'string', description: 'The id of the note this one takes the place of.' },
+      },
+      required: ['text', 'said'],
+    },
+  },
+  {
+    name: 'forget_notes',
+    description: 'Forget notes about the person when they ask for it: by their ids, or all of them only when they asked for all.',
+    input_schema: {
+      type: 'object',
+      properties: { ids: { type: 'array', items: { type: 'string' }, description: 'Ids of the notes.' }, all: { type: 'boolean' } },
     },
   },
 ];
