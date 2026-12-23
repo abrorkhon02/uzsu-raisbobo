@@ -2,7 +2,7 @@
 // for 180 days; no other table holds message content, except the text a person asked
 // Rais to remind them of, kept in ChatReminder until the reminder is finished plus 180 days,
 // and the owner's messages for the development session, kept in DevMessage until 30 days
-// after the session reads them.
+// after the session reads them. Feedback is kept apart, in FeedbackCase and FeedbackEvent, until 12 months after the case is closed.
 //
 // Polls Rais created and the votes cast on them live in Poll and PollAnswer and are
 // deleted after the same 180 days as the messages.
@@ -938,4 +938,135 @@ model MemorySetting {
   enabled Boolean
 
   @@map("memory_settings")
+}
+
+// Feedback cases (SPEC "Feedback"). The CHECKs and triggers of the migration hold the rules of the anonymous case, of the
+// readers and of the life cycle. An anonymous case has no sender and no time of day; no table links it to a person.
+model FeedbackCase {
+  id              String    @id @db.Uuid
+  // UZ-XXXX, random.
+  reference       String    @unique @db.VarChar(7)
+  // SHA-256 of the key of an anonymous case, which is shown once and stored nowhere.
+  accessKeyHash   String?   @unique @map("access_key_hash") @db.Char(64)
+  anonymous       Boolean
+  // IDEA, FEEDBACK, PERSON or COMPLIANCE.
+  kind            String    @db.VarChar(10)
+  // DE, UK or Global.
+  country         String    @db.VarChar(6)
+  // team, confidential, star, global or about_global.
+  route           String    @db.VarChar(12)
+  // The sender chose "UzSU Global only".
+  globalOnly      Boolean   @map("global_only")
+  // How many FeedbackSubject rows the case was created with, and has for life.
+  subjectCount    Int       @map("subject_count") @db.SmallInt
+  // RECEIVED, SEEN, IN_PROGRESS, IMPLEMENTED, DECLINED or WITHDRAWN.
+  status          String    @default("RECEIVED") @db.VarChar(11)
+  body            String    @db.VarChar(1200)
+  submittedOn     DateTime  @map("submitted_on") @db.Date
+  submittedAt     DateTime? @map("submitted_at") @db.Timestamptz(3)
+  closedOn        DateTime? @map("closed_on") @db.Date
+  // The seq of the newest event.
+  eventSeq        Int       @default(0) @map("event_seq")
+  // Its copies are not all made yet.
+  deliveryPending Boolean   @default(true) @map("delivery_pending")
+  senderId        String?   @unique @map("sender_id") @db.Uuid
+
+  sender   FeedbackSender?   @relation(fields: [senderId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  subjects FeedbackSubject[]
+  events   FeedbackEvent[]
+  copies   FeedbackCopy[]
+
+  @@index([route, status])
+  @@index([closedOn])
+  @@index([deliveryPending])
+  @@map("feedback_cases")
+}
+
+// The sender of one named case; an anonymous case has none.
+model FeedbackSender {
+  id          String        @id @db.Uuid
+  telegramId  BigInt        @map("telegram_id")
+  username    String?       @db.VarChar(64)
+  displayName String        @map("display_name") @db.VarChar(256)
+  case        FeedbackCase?
+
+  @@index([telegramId])
+  @@map("feedback_senders")
+}
+
+// A person the case is about; never the sender's data, and no name. Without a Telegram id the person was not resolved.
+model FeedbackSubject {
+  id         String       @id @db.Uuid
+  caseId     String       @map("case_id") @db.Uuid
+  telegramId BigInt?      @map("telegram_id")
+  registerId String?      @map("register_id") @db.Uuid
+  // DE, UK or Global, as at the sending.
+  country    String?      @db.VarChar(6)
+  case       FeedbackCase @relation(fields: [caseId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@unique([caseId, telegramId])
+  @@map("feedback_subjects")
+}
+
+model FeedbackEvent {
+  id          String       @id @db.Uuid
+  caseId      String       @map("case_id") @db.Uuid
+  // The order of the events; times cannot give it, since what an anonymous sender does has a date only.
+  seq         Int
+  // STATUS_CHANGE, PUBLIC_REPLY and INTERNAL_NOTE of a reader; SENDER_ADDITION and WITHDRAWN of the sender.
+  kind        String       @db.VarChar(15)
+  text        String?      @db.VarChar(1200)
+  fromStatus  String?      @map("from_status") @db.VarChar(11)
+  toStatus    String?      @map("to_status") @db.VarChar(11)
+  // The reader; null for what the sender did.
+  actorId     BigInt?      @map("actor_id")
+  actorName   String?      @map("actor_name") @db.VarChar(64)
+  occurredOn  DateTime     @map("occurred_on") @db.Date
+  occurredAt  DateTime?    @map("occurred_at") @db.Timestamptz(3)
+  // The named sender has not been told yet.
+  pushPending Boolean      @default(false) @map("push_pending")
+  case        FeedbackCase @relation(fields: [caseId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  notices FeedbackNotice[]
+
+  @@unique([caseId, seq])
+  @@index([pushPending])
+  @@map("feedback_events")
+}
+
+// One card of a case in Telegram.
+model FeedbackCopy {
+  id              String       @id @db.Uuid
+  caseId          String       @map("case_id") @db.Uuid
+  // TEAM, CONFIDENTIAL and STAR in a group; PRIVATE in the private chat of one reader.
+  kind            String       @db.VarChar(12)
+  chatId          BigInt       @map("chat_id")
+  threadId        Int?         @map("thread_id")
+  messageId       Int?         @map("message_id")
+  deliveryPending Boolean      @default(true) @map("delivery_pending")
+  // The case has moved on since the card was last written.
+  refreshPending  Boolean      @default(false) @map("refresh_pending")
+  case            FeedbackCase @relation(fields: [caseId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  notices FeedbackNotice[]
+
+  @@unique([caseId, kind, chatId])
+  @@index([deliveryPending])
+  @@index([refreshPending])
+  @@map("feedback_copies")
+}
+
+// The message under a card that tells its readers what the sender added or that the case was withdrawn.
+model FeedbackNotice {
+  id              String        @id @db.Uuid
+  copyId          String        @map("copy_id") @db.Uuid
+  eventId         String        @map("event_id") @db.Uuid
+  deliveryPending Boolean       @default(true) @map("delivery_pending")
+  copy            FeedbackCopy  @relation(fields: [copyId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  event           FeedbackEvent @relation(fields: [eventId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@unique([copyId, eventId])
+  @@index([eventId])
+  @@index([deliveryPending])
+  @@map("feedback_notices")
 }

@@ -810,6 +810,48 @@ Rais keeps short notes of lasting things a person says about themselves, how the
 - It sits on `answer` in `send` and on the row in `history`, which is also the call that opens a chat.
 - If `send` has `answer: null`, it is at the top level of the body.
 
+## Feedback
+
+Feedback goes through Rais (D-111). So far the tables, the routing rules, the settings file and the store exist, in `src/feedback/`. No command, card, form or start-up code uses them yet, and the Feedback Toaster keeps running until its open cases are closed.
+
+**A case.** Kind (`IDEA`, `FEEDBACK`, `PERSON`, `COMPLIANCE`), country (DE, UK, Global), a text of at most 1200 characters, the persons it is about, "UzSU Global only" or not, named or anonymous. Its reference is `UZ-` and four random characters. One person sends at most 5 cases on a Berlin day.
+
+**Who reads it.** Rules in code decide, in `src/feedback/routes.ts`. A model may propose the kind and the persons, never the readers. The first line that fits counts.
+
+| Case | Readers | Route |
+|---|---|---|
+| About UzSU Global itself (`global`) | The people of `aboutGlobal`; with nobody there the case cannot be sent | `about_global` |
+| "UzSU Global only" chosen, about a person of `globalOnlyAbout`, or about a person without a known Telegram id | UzSU Global | `global` |
+| About a member of the Star Chamber or of a leadership group (`team` of a country) | Star Chamber | `star` |
+| About anybody else | The confidential readers of that person's country and the Star Chamber; for several countries, an unknown one or one without confidential readers, the Star Chamber alone | `confidential`, `star` |
+| `PERSON` or `COMPLIANCE` about nobody in particular | The confidential readers of the case's country; without any, the Star Chamber | `confidential`, `star` |
+| `IDEA` or `FEEDBACK` about nobody in particular | The leadership group of the case's country; for Global the Star Chamber | `team`, `star` |
+
+Then, always:
+- Nobody reads feedback about themselves. The persons concerned are taken out of the readers, and a group with one of them in it gets nothing: its other members get a private message each.
+- With no reader left, or when the members of a group cannot be read, only UzSU Global reads the case. Usual readers who were missed that way get their cards once the group can be read again, unless the case was already sent under that rule.
+- The readers are worked out anew for every card, update and action, from members at most 60 seconds old. The route is kept for life. Later changes of the settings or of the groups can only narrow the audience of a case, never widen it past its route.
+- A person who may not read a case gets the same answer as for one that does not exist.
+
+**The settings.** `config/feedback.json`, server-only; `config/feedback.example.json` shows the format. Without the file feedback is off. A wrong file is refused by the name of the field, never with an id. Every chat may be listed once, so a confidential topic is never inside a leadership group. The source of the members must fail when it cannot be sure that nobody is missing.
+
+**Life of a case.** `RECEIVED`, `SEEN`, `IN_PROGRESS`, then `IMPLEMENTED` with a result or `DECLINED` with a reason. Readers move it forward only and may skip steps. The sender may withdraw it while it is open (`WITHDRAWN`) and add up to 10 details on a Berlin day. A closed case stays closed. Readers write public replies and internal notes, at most 800 characters, also after the closing. The sender sees results, reasons and replies, never a note and never who wrote. Of two actions at once one wins.
+
+**What the database holds to.** An anonymous case has no sender and no time of day. Kind, country, route, persons concerned and sender never change. A copy fits its route: a leadership copy only for an idea or feedback about nobody, private copies only on `global` and `about_global`. A person concerned never has a private copy and never acts on the case. A closed status is final, and one sender row belongs to one case.
+
+**Anonymity and its limits.** Anonymous is a setting of the case. The store is given nothing about the sender. The case and what its sender does later carry a date without a time, and the key, 80 random bits, is shown once and kept only as a SHA-256. The daily limit counts in memory under a key that is made new each Berlin day, so a restart starts the count at zero. What this cannot do:
+- Telegram tells the bot who writes. That nothing of it is kept rests on the code, and people with access to the server are trusted.
+- Readers get a case at once, so the moment it arrives, the writing style and small details can give a sender away. The order of the events shows between which actions of the readers a detail was added.
+- A text that was typed in the chat stays in the chat.
+- A sender who names themselves as the person concerned, or who is also one of the readers, is stored as that, like anybody else would be. Nothing marks them as the sender.
+- A card that was posted in a group before a person concerned joined stays there. It gets no more updates.
+
+**Retention.** A case is deleted 12 months after it was closed, with its sender, persons concerned, events, copies and notices. An open case stays.
+
+**Logs.** Event names, kinds, routes, counts and error codes only. An error of the store carries the code of the database and never its message, which can quote a whole row.
+
+**Storage.** `feedback_cases`, `feedback_senders`, `feedback_subjects` (ids and a country, no name), `feedback_events`, `feedback_copies` and `feedback_notices`.
+
 ## Discussion memory
 
 RaisBobo keeps the chat messages it receives and the answers it sends, word for
@@ -2726,7 +2768,8 @@ The transcript is held in process memory for ten minutes, under the person and t
 ## Data and logs
 
 Prisma models (message content only in `ChatMessage` and `SavedFact`, see
-"Discussion memory", and `DevMessage`, see "Development channel"):
+"Discussion memory", and `DevMessage`, see "Development channel"; feedback
+is kept apart, see "Feedback"):
 
 - `PendingAction`: id, telegram user id, chat id, card message id, kind,
   validated payload JSON, created at, expires at, claimed at, state.
@@ -4384,7 +4427,7 @@ or the calendar is off): `RAIS_HTTP_PORT` (default 3390, `0` turns it off), `CAL
 `people.json`, `access.json` (the register; optional, see Access; its groups
 may carry `branch` and `team`, and it holds `memory.exclude` and
 `globalRoles`), `knowledge.md`, `knowledge.members.md` (the member fact sheet), `mailboxes.json`,
-`application-routes.json` and `departments.json`. When `config/mailboxes.json` exists, every
+`application-routes.json`, `departments.json` and `feedback.json`. When `config/mailboxes.json` exists, every
 `MAIL_PASSWORD_<LABEL>` variable it names must also be set. Config errors name
 the rule, never the value.
 

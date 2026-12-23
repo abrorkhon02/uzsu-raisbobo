@@ -1,0 +1,391 @@
+import { randomUUID } from 'node:crypto';
+import { Prisma, type FeedbackEvent, type PrismaClient } from '@prisma/client';
+import { berlinDate, type Clock } from '../clock';
+import { hashKey, newKey, newReference } from './keys';
+import { routeOf, routingNow, type CaseCountry, type CaseFacts, type CaseKind, type Circles, type Route, type Routing } from './routes';
+import {
+  DETAILS_PER_DAY,
+  READER_TEXT_MAX,
+  SENDER_TEXT_MAX,
+  type CaseEvent,
+  type CaseStatus,
+  type CaseStore,
+  type CaseSummary,
+  type Copy,
+  type CopyKind,
+  type CreateResult,
+  type Delivery,
+  type EventKind,
+  type NewCase,
+  type Push,
+  type Reader,
+  type ReaderCase,
+  type ReaderEvent,
+  type ReaderResult,
+  type ReaderStatus,
+  type Sender,
+  type SenderCase,
+  type SenderEventKind,
+  type SenderProof,
+  type SenderResult,
+  type TextProblem,
+} from './types';
+
+type Tx = Prisma.TransactionClient;
+
+const FULL = { sender: true, subjects: { orderBy: { id: 'asc' } }, events: { orderBy: { seq: 'asc' } } } satisfies Prisma.FeedbackCaseInclude;
+type CaseRow = Prisma.FeedbackCaseGetPayload<{ include: typeof FULL }>;
+type SummaryRow = Omit<CaseRow, 'sender' | 'subjects' | 'events'>;
+
+/** How far along a status is. */
+const STEP: Record<CaseStatus, number> = { RECEIVED: 0, SEEN: 1, IN_PROGRESS: 2, IMPLEMENTED: 3, DECLINED: 3, WITHDRAWN: 3 };
+const CLOSED = 3;
+const OPEN_STATUSES = ['RECEIVED', 'SEEN', 'IN_PROGRESS'];
+const SENDER_EVENTS: readonly string[] = ['SENDER_ADDITION', 'WITHDRAWN'] satisfies SenderEventKind[];
+const REFERENCE_TRIES = 20;
+
+/**
+ * A failed call of the store. The error of the database stays behind, since it can quote the whole row, the text and the
+ * sender included.
+ */
+export class FeedbackStoreError extends Error {
+  constructor(readonly code: string) {
+    super(`the feedback store failed: ${code}`);
+    this.name = 'FeedbackStoreError';
+  }
+}
+
+/** The cases in Postgres. Every change of a case holds the lock of its row. */
+export class PrismaCaseStore implements CaseStore {
+  constructor(
+    private readonly prisma: PrismaClient,
+    private readonly circles: () => Promise<Circles>,
+    private readonly clock: Clock,
+  ) {}
+
+  async create(draft: NewCase, sender: Sender | null): Promise<CreateResult> {
+    const body = readText(draft.body, SENDER_TEXT_MAX);
+    if (typeof body !== 'string') return body;
+    const { kind, country, globalOnly } = draft;
+    const subjects = draft.subjects.filter(({ telegramId }, index, all) => telegramId === null || all.findIndex((other) => other.telegramId === telegramId) === index);
+    const routing = routeOf({ kind, country, globalOnly, subjects }, await this.circles());
+    if (routing.state === 'no_reader') return { state: 'no_reader' };
+    const now = this.clock();
+    const key = sender === null ? newKey() : null;
+    return this.transaction(async (tx) => {
+      const id = randomUUID();
+      const senderId = sender === null ? null : randomUUID();
+      if (sender !== null) await tx.feedbackSender.create({ data: { id: senderId!, telegramId: BigInt(sender.telegramId), username: sender.username, displayName: sender.displayName } });
+      const data = {
+        id,
+        accessKeyHash: key === null ? null : hashKey(key),
+        anonymous: sender === null,
+        kind,
+        country,
+        route: routing.route,
+        globalOnly,
+        subjectCount: subjects.length,
+        body,
+        submittedOn: today(now),
+        submittedAt: sender === null ? null : now,
+        senderId,
+      };
+      for (let tries = 0; tries < REFERENCE_TRIES; tries += 1) {
+        const reference = newReference();
+        const { count } = await tx.feedbackCase.createMany({ data: [{ ...data, reference }], skipDuplicates: true });
+        if (count === 0) continue;
+        await tx.feedbackSubject.createMany({
+          data: subjects.map((subject) => ({ id: randomUUID(), caseId: id, telegramId: big(subject.telegramId), registerId: subject.registerId, country: subject.country })),
+        });
+        return { state: 'sent', id, reference, key };
+      }
+      throw new FeedbackStoreError('no_free_reference');
+    });
+  }
+
+  ofSender(proof: SenderProof): Promise<SenderResult> {
+    return this.asSender<never>(proof, (_tx, row) => ({ state: 'done', case: toSenderCase(row) }));
+  }
+
+  async casesOf(telegramId: number): Promise<CaseSummary[]> {
+    const rows = await this.transaction((tx) =>
+      tx.feedbackCase.findMany({ where: { anonymous: false, sender: { telegramId: BigInt(telegramId) } }, orderBy: [{ submittedAt: 'desc' }, { reference: 'asc' }] }),
+    );
+    return rows.map(toSummary);
+  }
+
+  async addDetails(proof: SenderProof, text: string): Promise<SenderResult<TextProblem | 'closed' | 'limit'>> {
+    const details = readText(text, SENDER_TEXT_MAX);
+    if (typeof details !== 'string') return details;
+    return this.asSender<TextProblem | 'closed' | 'limit'>(proof, async (tx, row) => {
+      if (isClosed(row)) return { state: 'closed' };
+      const day = today(this.clock()).getTime();
+      if (row.events.filter((event) => event.kind === 'SENDER_ADDITION' && event.occurredOn.getTime() === day).length >= DETAILS_PER_DAY) return { state: 'limit' };
+      return { state: 'done', case: toSenderCase(await this.append(tx, row, { kind: 'SENDER_ADDITION', text: details })) };
+    });
+  }
+
+  withdraw(proof: SenderProof): Promise<SenderResult<'closed'>> {
+    return this.asSender<'closed'>(proof, async (tx, row) =>
+      isClosed(row) ? { state: 'closed' } : { state: 'done', case: toSenderCase(await this.append(tx, row, { kind: 'WITHDRAWN', text: null, to: 'WITHDRAWN' })) },
+    );
+  }
+
+  open(readerId: number, reference: string): Promise<ReaderResult> {
+    return this.asReader<never>(readerId, reference, (_tx, row) => ({ state: 'done', case: toReaderCase(row) }));
+  }
+
+  move(reader: Reader, reference: string, to: ReaderStatus, text: string | null): Promise<ReaderResult<TextProblem | 'closed' | 'not_forward'>> {
+    return this.asReader<TextProblem | 'closed' | 'not_forward'>(reader.telegramId, reference, async (tx, row) => {
+      if (isClosed(row)) return { state: 'closed' };
+      if (STEP[to] <= STEP[row.status as CaseStatus]) return { state: 'not_forward' };
+      const reason = STEP[to] === CLOSED ? readText(text ?? '', READER_TEXT_MAX) : null;
+      if (reason !== null && typeof reason !== 'string') return reason;
+      return { state: 'done', case: toReaderCase(await this.append(tx, row, { kind: 'STATUS_CHANGE', text: reason, to, reader })) };
+    });
+  }
+
+  reply(reader: Reader, reference: string, text: string): Promise<ReaderResult<TextProblem>> {
+    return this.write(reader, reference, 'PUBLIC_REPLY', text);
+  }
+
+  note(reader: Reader, reference: string, text: string): Promise<ReaderResult<TextProblem>> {
+    return this.write(reader, reference, 'INTERNAL_NOTE', text);
+  }
+
+  async openCases(route: Route, viewer: { readerId: number } | { chatId: number }): Promise<ReaderCase[]> {
+    const circles = await this.circles();
+    const rows = await this.transaction((tx) =>
+      tx.feedbackCase.findMany({ where: { route, status: { in: OPEN_STATUSES } }, include: FULL, orderBy: [{ submittedOn: 'asc' }, { reference: 'asc' }] }),
+    );
+    return rows
+      .filter((row) => {
+        const routing = routingOf(row, circles);
+        return 'readerId' in viewer ? mayRead(viewer.readerId, routing) : routing.state === 'ok' && routing.groups.some((group) => group.chatId === viewer.chatId);
+      })
+      .map(toReaderCase);
+  }
+
+  async casesToDeliver(): Promise<string[]> {
+    const owed = { OR: [{ deliveryPending: true }, { refreshPending: true }, { notices: { some: { deliveryPending: true } } }] };
+    const rows = await this.transaction((tx) => tx.feedbackCase.findMany({ where: { OR: [{ deliveryPending: true }, { copies: { some: owed } }] }, select: { id: true } }));
+    return rows.map((row) => row.id);
+  }
+
+  async deliveriesOf(caseId: string): Promise<Delivery[]> {
+    const circles = await this.circles();
+    return this.transaction(async (tx) => {
+      const row = await locked(tx, Prisma.sql`"id" = ${caseId}::uuid`);
+      if (row === null) return [];
+      const routing = routingOf(row, circles);
+      if (routing.state === 'no_reader') return [];
+      const read = () => tx.feedbackCopy.findMany({ where: { caseId }, include: { notices: { where: { deliveryPending: true }, orderBy: { event: { seq: 'asc' } } } }, orderBy: { id: 'asc' } });
+      const isOwed = (copy: Awaited<ReturnType<typeof read>>[number]): boolean => copy.deliveryPending || copy.refreshPending || copy.notices.length > 0;
+      if (!row.deliveryPending && !(await read()).some(isOwed)) return [];
+      await tx.feedbackCopy.createMany({
+        data: [
+          ...routing.groups.map(({ kind, chatId, topicId }) => ({ id: randomUUID(), caseId, kind, chatId: BigInt(chatId), threadId: topicId })),
+          ...routing.people.map((person) => ({ id: randomUUID(), caseId, kind: 'PRIVATE', chatId: BigInt(person) })),
+        ],
+        skipDuplicates: true,
+      });
+      // With the members of a group unknown the usual readers are still to come.
+      if (row.deliveryPending && !routing.unread) await tx.feedbackCase.update({ where: { id: caseId }, data: { deliveryPending: false } });
+      const shown = toReaderCase(row);
+      // A card that its place may not have now keeps what it is owed until it may.
+      const allowed = ({ kind, chatId }: { kind: string; chatId: bigint }): boolean =>
+        kind === 'PRIVATE' ? mayRead(Number(chatId), routing) : routing.groups.some((group) => group.kind === kind && group.chatId === Number(chatId));
+      return (await read())
+        .filter((copy) => isOwed(copy) && allowed(copy))
+        .map((copy) => ({
+          copy: toCopy(copy),
+          case: shown,
+          seq: row.eventSeq,
+          refresh: copy.refreshPending,
+          notices: copy.notices.map((notice) => ({ id: notice.id, event: shown.events.find((event) => event.id === notice.eventId)! })),
+        }));
+    });
+  }
+
+  async delivered(copyId: string, messageId: number, seq: number): Promise<void> {
+    await this.transaction(async (tx) => {
+      const copy = await tx.feedbackCopy.findUnique({ where: { id: copyId }, select: { caseId: true } });
+      const row = copy === null ? null : await locked(tx, Prisma.sql`"id" = ${copy.caseId}::uuid`);
+      if (row === null) return;
+      await tx.feedbackCopy.update({ where: { id: copyId }, data: { deliveryPending: false, messageId, refreshPending: row.eventSeq > seq } });
+      // What the sender did while the first card was on its way is told under it.
+      const missed = row.events.filter((event) => event.seq > seq && SENDER_EVENTS.includes(event.kind));
+      await tx.feedbackNotice.createMany({ data: missed.map((event) => ({ id: randomUUID(), copyId, eventId: event.id })), skipDuplicates: true });
+    });
+  }
+
+  async noticeDelivered(noticeId: string): Promise<void> {
+    await this.transaction((tx) => tx.feedbackNotice.updateMany({ where: { id: noticeId }, data: { deliveryPending: false } }));
+  }
+
+  async pushes(): Promise<Push[]> {
+    const rows = await this.transaction((tx) =>
+      tx.feedbackCase.findMany({ where: { events: { some: { pushPending: true } } }, include: { sender: true, events: { where: { pushPending: true }, orderBy: { seq: 'asc' } } } }),
+    );
+    return rows.flatMap(({ sender, reference, events }) => (sender === null ? [] : [{ telegramId: Number(sender.telegramId), reference, events: events.map(toEvent) }]));
+  }
+
+  async pushed(eventIds: readonly string[]): Promise<void> {
+    await this.transaction((tx) => tx.feedbackEvent.updateMany({ where: { id: { in: [...eventIds] } }, data: { pushPending: false } }));
+  }
+
+  purge(): Promise<number> {
+    return this.transaction(async (tx) => {
+      const gone = await tx.$queryRaw<{ sender_id: string | null }[]>`
+        DELETE FROM "feedback_cases" WHERE "closed_on" <= ${berlinDate(this.clock())}::date - interval '12 months' RETURNING "sender_id"`;
+      await tx.feedbackSender.deleteMany({ where: { id: { in: gone.flatMap((row) => row.sender_id ?? []) } } });
+      return gone.length;
+    });
+  }
+
+  private async write(reader: Reader, reference: string, kind: 'PUBLIC_REPLY' | 'INTERNAL_NOTE', text: string): Promise<ReaderResult<TextProblem>> {
+    return this.asReader<TextProblem>(reader.telegramId, reference, async (tx, row) => {
+      const words = readText(text, READER_TEXT_MAX);
+      return typeof words !== 'string' ? words : { state: 'done', case: toReaderCase(await this.append(tx, row, { kind, text: words, reader })) };
+    });
+  }
+
+  /** Runs `work` on the case if this person is one of its readers now. */
+  private async asReader<Refusal extends string>(readerId: number, reference: string, work: (tx: Tx, row: CaseRow) => ReaderResult<Refusal> | Promise<ReaderResult<Refusal>>): Promise<ReaderResult<Refusal>> {
+    // Asked before the transaction, so that no lock waits for Telegram; judged inside it, on the case as it is there.
+    const circles = await this.circles();
+    return this.transaction(async (tx): Promise<ReaderResult<Refusal>> => {
+      const row = await locked(tx, Prisma.sql`"reference" = ${written(reference)}`);
+      return row === null || !mayRead(readerId, routingOf(row, circles)) ? { state: 'not_found' } : work(tx, row);
+    });
+  }
+
+  private async asSender<Refusal extends string>(proof: SenderProof, work: (tx: Tx, row: CaseRow) => SenderResult<Refusal> | Promise<SenderResult<Refusal>>): Promise<SenderResult<Refusal>> {
+    const hash = 'key' in proof ? hashKey(proof.key) : null;
+    if ('key' in proof && hash === null) return { state: 'not_found' };
+    const theirs =
+      'key' in proof
+        ? Prisma.sql`"access_key_hash" = ${hash}`
+        : Prisma.sql`"reference" = ${written(proof.reference)} AND "sender_id" IN (SELECT "id" FROM "feedback_senders" WHERE "telegram_id" = ${BigInt(proof.telegramId)})`;
+    return this.transaction(async (tx): Promise<SenderResult<Refusal>> => {
+      const row = await locked(tx, theirs);
+      return row === null ? { state: 'not_found' } : work(tx, row);
+    });
+  }
+
+  /** Adds an event to a locked case and marks what is now owed to its cards and to a named sender. */
+  private async append(tx: Tx, row: CaseRow, event: { kind: EventKind; text: string | null; to?: CaseStatus; reader?: Reader }): Promise<CaseRow> {
+    const { kind, text, to, reader } = event;
+    const now = this.clock();
+    const seq = row.eventSeq + 1;
+    await tx.feedbackCase.update({
+      where: { id: row.id },
+      data: { eventSeq: seq, ...(to === undefined ? {} : { status: to, closedOn: STEP[to] === CLOSED ? today(now) : null }) },
+    });
+    const { id } = await tx.feedbackEvent.create({
+      data: {
+        id: randomUUID(),
+        caseId: row.id,
+        seq,
+        kind,
+        text,
+        fromStatus: to === undefined ? null : row.status,
+        toStatus: to ?? null,
+        actorId: reader === undefined ? null : BigInt(reader.telegramId),
+        actorName: reader === undefined ? null : [...reader.name].slice(0, 64).join(''),
+        occurredOn: today(now),
+        occurredAt: reader === undefined && row.anonymous ? null : now,
+        pushPending: !row.anonymous && (kind === 'STATUS_CHANGE' || kind === 'PUBLIC_REPLY'),
+      },
+    });
+    const cards = await tx.feedbackCopy.findMany({ where: { caseId: row.id, messageId: { not: null } }, select: { id: true } });
+    await tx.feedbackCopy.updateMany({ where: { id: { in: cards.map((card) => card.id) } }, data: { refreshPending: true } });
+    if (reader === undefined) await tx.feedbackNotice.createMany({ data: cards.map((card) => ({ id: randomUUID(), copyId: card.id, eventId: id })) });
+    return tx.feedbackCase.findUniqueOrThrow({ where: { id: row.id }, include: FULL });
+  }
+
+  private async transaction<T>(work: (tx: Tx) => Promise<T>): Promise<T> {
+    try {
+      return await this.prisma.$transaction(work);
+    } catch (error) {
+      throw error instanceof FeedbackStoreError ? error : new FeedbackStoreError(codeOf(error));
+    }
+  }
+}
+
+/** The case behind a condition, held until the end of the transaction and read behind that lock. */
+async function locked(tx: Tx, condition: Prisma.Sql): Promise<CaseRow | null> {
+  const [hit] = await tx.$queryRaw<{ id: string }[]>`SELECT "id" FROM "feedback_cases" WHERE ${condition} FOR UPDATE`;
+  return hit === undefined ? null : tx.feedbackCase.findUnique({ where: { id: hit.id }, include: FULL });
+}
+
+const routingOf = (row: CaseRow, circles: Circles): Routing => routingNow(row.route as Route, factsOf(row), circles);
+
+const mayRead = (person: number, routing: Routing): boolean => routing.state === 'ok' && routing.readers.includes(person);
+
+const isClosed = (row: CaseRow): boolean => STEP[row.status as CaseStatus] === CLOSED;
+
+/** The code of Prisma or of Postgres, never a message. */
+function codeOf(error: unknown): string {
+  if (error instanceof Prisma.PrismaClientKnownRequestError) return error.code;
+  return (error instanceof Error ? /code: "([0-9A-Z]{5})"/.exec(error.message)?.[1] : undefined) ?? 'unknown';
+}
+
+/** The text as it is stored. Postgres holds no NUL. */
+function readText(text: string, max: number): string | { state: TextProblem } {
+  const words = text.replaceAll('\0', '').trim();
+  if (words === '') return { state: 'empty' };
+  return words.length > max ? { state: 'too_long' } : words;
+}
+
+const written = (reference: string): string => reference.trim().toUpperCase();
+const today = (now: Date): Date => new Date(`${berlinDate(now)}T00:00:00.000Z`);
+const isoDate = (date: Date): string => date.toISOString().slice(0, 10);
+const big = (id: number | null): bigint | null => (id === null ? null : BigInt(id));
+const plain = (id: bigint | null): number | null => (id === null ? null : Number(id));
+
+function factsOf(row: CaseRow): CaseFacts {
+  return {
+    kind: row.kind as CaseKind,
+    country: row.country as CaseCountry,
+    globalOnly: row.globalOnly,
+    subjects: row.subjects.map(({ telegramId, registerId, country }) => ({ telegramId: plain(telegramId), registerId, country: country as CaseCountry | null })),
+  };
+}
+
+function toSummary(row: SummaryRow): CaseSummary {
+  const { id, reference, anonymous, body, submittedOn, submittedAt, closedOn } = row;
+  return {
+    id,
+    reference,
+    anonymous,
+    kind: row.kind as CaseKind,
+    country: row.country as CaseCountry,
+    status: row.status as CaseStatus,
+    body,
+    submittedOn: isoDate(submittedOn),
+    submittedAt,
+    closedOn: closedOn === null ? null : isoDate(closedOn),
+  };
+}
+
+const toSenderCase = (row: CaseRow): SenderCase => ({ ...toSummary(row), events: row.events.filter((event) => event.kind !== 'INTERNAL_NOTE').map(toEvent) });
+
+function toReaderCase(row: CaseRow): ReaderCase {
+  const { sender } = row;
+  return {
+    ...toSummary(row),
+    route: row.route as Route,
+    subjects: [...factsOf(row).subjects],
+    sender: sender === null ? null : { telegramId: Number(sender.telegramId), username: sender.username, displayName: sender.displayName },
+    events: row.events.map((event): ReaderEvent => ({ ...toEvent(event), actor: event.actorId === null ? null : { telegramId: Number(event.actorId), name: event.actorName! } })),
+  };
+}
+
+function toEvent({ id, seq, kind, text, fromStatus, toStatus, occurredOn, occurredAt }: FeedbackEvent): CaseEvent {
+  return { id, seq, kind: kind as EventKind, text, from: fromStatus as CaseStatus | null, to: toStatus as CaseStatus | null, on: isoDate(occurredOn), at: occurredAt };
+}
+
+function toCopy({ id, kind, chatId, threadId, messageId }: { id: string; kind: string; chatId: bigint; threadId: number | null; messageId: number | null }): Copy {
+  return { id, kind: kind as CopyKind, chatId: Number(chatId), threadId, messageId };
+}

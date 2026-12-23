@@ -1,0 +1,157 @@
+import type { IsoDate } from '../clock';
+import type { CaseCountry, CaseFacts, CaseKind, GroupKind, Route, Subject } from './routes';
+
+/** The most characters of what a sender writes. */
+export const SENDER_TEXT_MAX = 1200;
+/** The most characters of what a reader writes. */
+export const READER_TEXT_MAX = 800;
+/** Details one case takes on one Berlin day; each goes to the readers at once. */
+export const DETAILS_PER_DAY = 10;
+/** Cases one person may send on one Berlin day. */
+export const CASES_PER_DAY = 5;
+
+export type CaseStatus = 'RECEIVED' | 'SEEN' | 'IN_PROGRESS' | 'IMPLEMENTED' | 'DECLINED' | 'WITHDRAWN';
+/** Where a reader may move a case. */
+export type ReaderStatus = Exclude<CaseStatus, 'RECEIVED' | 'WITHDRAWN'>;
+export type SenderEventKind = 'SENDER_ADDITION' | 'WITHDRAWN';
+export type EventKind = 'STATUS_CHANGE' | 'PUBLIC_REPLY' | 'INTERNAL_NOTE' | SenderEventKind;
+export type CopyKind = GroupKind | 'PRIVATE';
+
+export interface Sender {
+  telegramId: number;
+  username: string | null;
+  displayName: string;
+}
+
+export interface Reader {
+  telegramId: number;
+  name: string;
+}
+
+/** How a sender shows that a case is theirs: the key of an anonymous one, or the verified Telegram id of a named one. */
+export type SenderProof = { key: string } | { telegramId: number; reference: string };
+
+export interface NewCase extends CaseFacts {
+  body: string;
+}
+
+/** One thing that happened to a case, as its sender sees it: no reader is named. */
+export interface CaseEvent {
+  id: string;
+  seq: number;
+  kind: EventKind;
+  text: string | null;
+  from: CaseStatus | null;
+  to: CaseStatus | null;
+  on: IsoDate;
+  /** Null for what an anonymous sender did. */
+  at: Date | null;
+}
+
+export interface ReaderEvent extends CaseEvent {
+  actor: Reader | null;
+}
+
+export interface CaseSummary {
+  id: string;
+  reference: string;
+  anonymous: boolean;
+  kind: CaseKind;
+  country: CaseCountry;
+  status: CaseStatus;
+  body: string;
+  submittedOn: IsoDate;
+  /** Null for an anonymous case. */
+  submittedAt: Date | null;
+  closedOn: IsoDate | null;
+}
+
+/** A case for its sender, without internal notes. */
+export interface SenderCase extends CaseSummary {
+  events: CaseEvent[];
+}
+
+/** A case for one of its readers. */
+export interface ReaderCase extends CaseSummary {
+  route: Route;
+  subjects: Subject[];
+  sender: Sender | null;
+  events: ReaderEvent[];
+}
+
+export type TextProblem = 'empty' | 'too_long';
+
+/** `key` is given here once and stored nowhere; a named case has none. */
+export type CreateResult = { state: 'sent'; id: string; reference: string; key: string | null } | { state: 'no_reader' | TextProblem };
+
+/** `not_found` is the one answer for a case that does not exist and for one this person may not read. */
+export type ReaderResult<Refusal extends string = never> = { state: 'done'; case: ReaderCase } | { state: 'not_found' | Refusal };
+export type SenderResult<Refusal extends string = never> = { state: 'done'; case: SenderCase } | { state: 'not_found' | Refusal };
+
+/** One card of a case in Telegram. */
+export interface Copy {
+  id: string;
+  kind: CopyKind;
+  chatId: number;
+  threadId: number | null;
+  /** Null until it is delivered. */
+  messageId: number | null;
+}
+
+/** What one card is owed. Good for the moment only: asked again before each send, since the readers may have changed. */
+export interface Delivery {
+  copy: Copy;
+  case: ReaderCase;
+  /** The newest event `case` holds; handed back with what was sent. */
+  seq: number;
+  /** The card is there and shows an older state. */
+  refresh: boolean;
+  /** Messages owed under the card, oldest first. */
+  notices: { id: string; event: ReaderEvent }[];
+}
+
+/** What a named sender has not been told yet, oldest first. */
+export interface Push {
+  telegramId: number;
+  reference: string;
+  events: CaseEvent[];
+}
+
+/**
+ * The feedback cases. What a reader sees or does is checked against the readers of that moment, in the transaction that
+ * reads or changes the case; a person the case is about is never one of them.
+ */
+export interface CaseStore {
+  /** `sender` is null for an anonymous case: then nothing about the sender reaches the store. */
+  create(draft: NewCase, sender: Sender | null): Promise<CreateResult>;
+
+  /** The case as its sender sees it. */
+  ofSender(proof: SenderProof): Promise<SenderResult>;
+  /** The named cases of a person, newest first. */
+  casesOf(telegramId: number): Promise<CaseSummary[]>;
+  addDetails(proof: SenderProof, text: string): Promise<SenderResult<TextProblem | 'closed' | 'limit'>>;
+  withdraw(proof: SenderProof): Promise<SenderResult<'closed'>>;
+
+  open(readerId: number, reference: string): Promise<ReaderResult>;
+  /** Forward only, steps may be skipped; `text` is the result or the reason of a closing. */
+  move(reader: Reader, reference: string, to: ReaderStatus, text: string | null): Promise<ReaderResult<TextProblem | 'closed' | 'not_forward'>>;
+  /** The sender sees it, without the name of the reader. */
+  reply(reader: Reader, reference: string, text: string): Promise<ReaderResult<TextProblem>>;
+  /** The sender never sees it. */
+  note(reader: Reader, reference: string, text: string): Promise<ReaderResult<TextProblem>>;
+  /** The open cases of a route, oldest first, that this person may read or that may be named in this group. */
+  openCases(route: Route, viewer: { readerId: number } | { chatId: number }): Promise<ReaderCase[]>;
+
+  /** The cases that owe a card, a refresh or a notice. */
+  casesToDeliver(): Promise<string[]>;
+  /** Makes the copies the readers of this moment need, and gives what is owed to those who may still have it. */
+  deliveriesOf(caseId: string): Promise<Delivery[]>;
+  /** The card was sent, or brought up to date, with the case as it was at `seq`. */
+  delivered(copyId: string, messageId: number, seq: number): Promise<void>;
+  noticeDelivered(noticeId: string): Promise<void>;
+  pushes(): Promise<Push[]>;
+  pushed(eventIds: readonly string[]): Promise<void>;
+
+  /** Deletes the cases closed 12 months ago or longer, with everything that belongs to them. Returns how many. */
+  purge(): Promise<number>;
+}

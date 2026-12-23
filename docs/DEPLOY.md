@@ -409,6 +409,7 @@ rsync -rlptv --delete \
   --exclude config/mailboxes.json \
   --exclude config/application-routes.json \
   --exclude config/departments.json \
+  --exclude config/feedback.json \
   --exclude config/google-oauth.json \
   /tmp/raisbobo-release/ <host>:/home/raisbobo/app
 ```
@@ -417,7 +418,7 @@ The test lab (`docs/LAB.md`) never goes to the server: `.gitattributes` keeps `l
 
 Notes on the `rsync` call:
 
-- `--delete` removes files that left the repository. The excludes protect the server-only `.env`, `config/people.json`, `config/knowledge.md`, `config/knowledge.members.md`, `config/access.json`, `config/mailboxes.json`, `config/application-routes.json`, `config/departments.json`, `config/google-oauth.json` and the build output. Write each exclude without a trailing slash.
+- `--delete` removes files that left the repository. The excludes protect the server-only `.env`, `config/people.json`, `config/knowledge.md`, `config/knowledge.members.md`, `config/access.json`, `config/mailboxes.json`, `config/application-routes.json`, `config/departments.json`, `config/feedback.json`, `config/google-oauth.json` and the build output. Write each exclude without a trailing slash.
 - rsync from macOS keeps the local uid. Fix ownership afterwards:
 
 ```sh

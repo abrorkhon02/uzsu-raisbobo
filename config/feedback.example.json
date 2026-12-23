@@ -1,0 +1,16 @@
+{
+  "global": [100000001],
+  "aboutGlobal": [100000002, 100000003],
+  "globalOnlyAbout": [100000002],
+  "starChamber": { "chatId": -1001234567801, "topicId": 5 },
+  "countries": {
+    "DE": {
+      "team": { "chatId": -1001234567890, "topicId": 7 },
+      "confidential": { "chatId": -1001234567802, "topicId": 3 }
+    },
+    "UK": {
+      "team": { "chatId": -1001234567891, "topicId": 9 },
+      "confidential": [100000004, 100000005]
+    }
+  }
+}
